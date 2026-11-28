@@ -1190,11 +1190,11 @@ namespace Harken.Unity
         public VnResult SetSuspended(bool suspended)
         {
             // Explicit host lifecycle takes ownership from automatic endpoint recovery.
-            retryOutputResume = false;
-            return SetSuspendedCore(suspended);
+            outputRetry = OutputRetry.None;
+            return SetSuspendedCore(suspended, notifyReady: true);
         }
 
-        private VnResult SetSuspendedCore(bool suspended)
+        private VnResult SetSuspendedCore(bool suspended, bool notifyReady)
         {
             string operation = suspended
                 ? "HarkenEngine.Suspend"
@@ -1211,9 +1211,10 @@ namespace Harken.Unity
             State = suspended || result != VnResult.VN_OK
                 ? HarkenRuntimeState.Suspended
                 : HarkenRuntimeState.Ready;
+            if (!suspended && result == VnResult.VN_OK) outputRetry = OutputRetry.None;
             ObserveResult(operation, result);
             if (wasSuspended && !suspended && result == VnResult.VN_OK &&
-                !starting && !publishingStartupResult)
+                (notifyReady || startupReadyPending) && !starting && !publishingStartupResult)
             {
                 PublishReady(suspendingSession);
             }

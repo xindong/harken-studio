@@ -9,7 +9,8 @@ namespace Harken.Unity
 {
     public partial class HarkenAudioSystem
     {
-        private bool retryOutputResume;
+        private enum OutputRetry { None, Endpoint, HostResume }
+        private OutputRetry outputRetry;
 #if UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
         private WindowsOutputNotifications outputNotifications;
         private double nextOutputRetry;
@@ -26,7 +27,7 @@ namespace Harken.Unity
 
         private void StopWatchingOutput()
         {
-            retryOutputResume = false;
+            outputRetry = OutputRetry.None;
 #if UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
             var watcher = outputNotifications;
             outputNotifications = null;
@@ -46,7 +47,7 @@ namespace Harken.Unity
         {
 #if UNITY_EDITOR_WIN || (UNITY_STANDALONE_WIN && !UNITY_EDITOR)
             if (outputNotifications == null) return;
-            retryOutputResume = true;
+            outputRetry = OutputRetry.HostResume;
             nextOutputRetry = Time.realtimeSinceStartupAsDouble + 1.0;
 #endif
         }
@@ -57,18 +58,17 @@ namespace Harken.Unity
             var watcher = outputNotifications;
             if (watcher == null || applicationPaused || hostExiting || shuttingDown) return;
             bool changed = watcher.Consume();
-            if (!changed && (!retryOutputResume || Time.realtimeSinceStartupAsDouble < nextOutputRetry)) return;
+            if (!changed && (outputRetry == OutputRetry.None || Time.realtimeSinceStartupAsDouble < nextOutputRetry)) return;
             if (IsReady)
             {
-                retryOutputResume = true;
-                SetSuspendedCore(true);
+                outputRetry = OutputRetry.Endpoint;
+                SetSuspendedCore(true, notifyReady: false);
             }
             // Result listeners can explicitly suspend the host or replace the session.
-            if (!retryOutputResume || !ReferenceEquals(owner, session) || !owner.IsActive ||
+            if (outputRetry == OutputRetry.None || !ReferenceEquals(owner, session) || !owner.IsActive ||
                 applicationPaused || hostExiting || shuttingDown) return;
             nextOutputRetry = Time.realtimeSinceStartupAsDouble + 1.0;
-            var resumed = SetSuspendedCore(false);
-            if (resumed == VnResult.VN_OK && ReferenceEquals(owner, session)) retryOutputResume = false;
+            SetSuspendedCore(false, notifyReady: outputRetry == OutputRetry.HostResume);
 #endif
         }
     }
