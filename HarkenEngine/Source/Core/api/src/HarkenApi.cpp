@@ -7926,7 +7926,10 @@ bool MakeEffectParamCommand(
     }
     const harken::EffectParamMeta* meta =
         harken::FindEffectParamMeta(effectType, paramIndex);
-    if (meta != nullptr && meta->supportsTransition) {
+    // Delay time uses an internal tap fade even for ordinary setter commands.
+    const bool movesDelayTap = effectType == VN_EFFECT_FEEDBACK_DELAY &&
+                               paramIndex == harken::kDelayParamTimeMs;
+    if ((meta != nullptr && meta->supportsTransition) || movesDelayTap) {
         transitionFrames =
             harken::CompressorTransitionFrames(
                 engine.config.mixRate.SampleRate());
