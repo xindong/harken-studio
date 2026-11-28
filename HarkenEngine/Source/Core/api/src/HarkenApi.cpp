@@ -114267,7 +114267,10 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
     if (engine->callbackFatalSticky) {
         return VN_NOT_INITIALIZED;
     }
-    if (outHandle == nullptr) return VN_INVALID_ARG;
+    if (outHandle == nullptr) {
+        TraceStateful(engine, harken::kTraceCallLoadPack).MarkUnreplayable();
+        return VN_INVALID_ARG;
+    }
     harken::VariableOperationScope variableOperation(engine);
     if (desc != nullptr && desc->structSize == sizeof(VnPackLoadDesc)) {
         // Provider acquire/release may reenter the API while engine state is borrowed.

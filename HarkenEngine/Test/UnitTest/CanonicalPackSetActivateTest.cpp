@@ -2623,6 +2623,9 @@ TEST(CanonicalPackSetActivate, JournalsFailedCanonicalLoadWithoutPublish) {
     VnPackHandle vintageHandle = 0;
     EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_LoadPack(&vintage, &vintageHandle));
     EXPECT_EQ(0u, vintageHandle);
+    EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(&vintage, nullptr));
+    EXPECT_EQ(VN_INVALID_ARG,
+              Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&contentLoad), nullptr));
     ASSERT_EQ(VN_OK, Vn_TraceStop());
 
     EXPECT_EQ(nullptr, PackMasterHolder(session.Engine()));
@@ -2642,6 +2645,8 @@ TEST(CanonicalPackSetActivate, JournalsFailedCanonicalLoadWithoutPublish) {
         std::uint16_t type = 0;
         std::memcpy(&payloadBytes, bytes.data() + offset, sizeof(payloadBytes));
         std::memcpy(&type, bytes.data() + offset + 4, sizeof(type));
+        std::uint16_t flags = 0;
+        std::memcpy(&flags, bytes.data() + offset + 6, sizeof(flags));
         offset += harken::kTraceRecordHeaderBytes;
         ASSERT_LE(payloadBytes, bytes.size() - offset);
         if (type == harken::kTraceRecordApiCall && payloadBytes >= 2) {
@@ -2649,11 +2654,14 @@ TEST(CanonicalPackSetActivate, JournalsFailedCanonicalLoadWithoutPublish) {
             std::memcpy(&callId, bytes.data() + offset, sizeof(callId));
             if (callId == harken::kTraceCallLoadPack) {
                 ++loadCalls;
+                if (loadCalls > 3) {
+                    EXPECT_NE(0u, flags & harken::kTraceFlagArgsUnreplayable);
+                }
             }
         }
         offset += payloadBytes;
     }
-    EXPECT_EQ(3u, loadCalls);
+    EXPECT_EQ(5u, loadCalls);
 
     std::string command = std::string("\"") + HARKEN_HOST_PATH +
         "\" trace-replay \"" + journalPath + "\" 2>&1";
