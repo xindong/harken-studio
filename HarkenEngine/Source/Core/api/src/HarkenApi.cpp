@@ -77733,8 +77733,9 @@ struct CapturedGroupStop {
 
     VnResult Prepare(harken::Engine& engine, VnEmitterHandle emitter,
                      std::uint32_t direct, std::uint32_t& commands, std::uint32_t fadeMs) {
-        if (!engine.config.automaticStopTransport || commands < 2 ||
-            AtomicBatchFitsCapacities(engine, commands)) return VN_OK;
+        // StopAll must reach every captured target in the same render quantum.
+        if (commands < 2 || (emitter != 0 && (!engine.config.automaticStopTransport ||
+            AtomicBatchFitsCapacities(engine, commands)))) return VN_OK;
         slot = engine.commands.PrepareGroupStop();
         if (slot == UINT32_MAX) return VN_BACKPRESSURE;
         directTargets = direct;
@@ -114263,6 +114264,7 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
     if (engine->callbackFatalSticky) {
         return VN_NOT_INITIALIZED;
     }
+    if (outHandle == nullptr) return VN_INVALID_ARG;
     harken::VariableOperationScope variableOperation(engine);
     if (desc != nullptr && desc->structSize == sizeof(VnPackLoadDesc)) {
         // Provider acquire/release may reenter the API while engine state is borrowed.
@@ -114278,9 +114280,7 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
         VnPackHandle handle = 0;
         const VnResult result =
             harken::LoadCanonicalPack(*engine, load, &handle);
-        if (outHandle != nullptr) {
-            *outHandle = handle;
-        }
+        *outHandle = handle;
         if (engine->trace == nullptr || !harken::tracing::Active(engine->trace.get())) return result;
         std::uint64_t packStableId = load->packStableId;
         std::uint64_t contentRevision = 0;
@@ -114306,7 +114306,7 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
     TraceStateful(engine, harken::kTraceCallLoadPack).PackDesc(desc);
     try {
         if (desc == nullptr || desc->structSize != sizeof(VnPackDesc) ||
-            desc->utf8Path == nullptr || outHandle == nullptr) {
+            desc->utf8Path == nullptr) {
             return VN_INVALID_ARG;
         }
         std::uint32_t packFormatVersion = 0;
