@@ -21426,6 +21426,120 @@ TEST(PlayableStart, QueueInitialStreamWaitPreservesSignalOnlyResidentSuccessorOr
     }
 }
 
+TEST(PlayableStart, StreamedMusicStemsStartTogetherAboveSixteenActiveStreams) {
+    for (const auto workers : {0u, 2u}) for (const std::uint32_t lateStart : {0u, 576u}) {
+        SCOPED_TRACE(::testing::Message() << "workers=" << workers << " lateStart=" << lateStart);
+        auto config = harkentest::MakeNullConfig(32, 64, 48000);
+        config.renderWorkerCount = workers;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        harken::detail::VoicePoolReleaseTestAccess::SetWorkerDeadline(
+            engine.voices, harken::CpuClockTicksPerSecond());
+        constexpr std::uint32_t kFrames = 4096;
+        const std::vector<float> resident(kFrames, 0.25f);
+        harkentest::StreamSpec firstSpec;
+        firstSpec.soundId = kSound;
+        const auto firstPath = (harkentest::TestTempDirectory(HARKEN_TEMP_DIR) / "music_growth_first.stream").string();
+        harkentest::WriteFileBytes(firstPath, harkentest::BuildStreamBytes(firstSpec, resident));
+        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(kSound, firstPath.c_str()));
+        harkentest::StreamSpec spec;
+        spec.soundId = kSecondSound;
+        const auto path = (harkentest::TestTempDirectory(HARKEN_TEMP_DIR) / "music_growth_second.stream").string();
+        harkentest::WriteFileBytes(path, harkentest::BuildStreamBytes(spec, std::vector<float>(kFrames, -0.5f)));
+        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(kSecondSound, path.c_str()));
+        harken::StreamManager::StreamFacts firstFacts{}, facts{};
+        ASSERT_TRUE(engine.streams.FindFile(kSound, &firstFacts));
+        ASSERT_TRUE(engine.streams.FindFile(kSecondSound, &facts));
+        DirectCompositeSegmentWorldImage image(firstFacts.contentRevision, facts.contentRevision);
+        constexpr auto streamingSlot = static_cast<std::size_t>(
+            harken::playableproperties::PlayablePropertyIdV1::StreamingMode) - 1;
+        for (unsigned stem = 0; stem < 2; ++stem) {
+            image.properties[stem].payload.presentMask |= UINT64_C(1) << streamingSlot;
+            image.properties[stem].payload.values[streamingSlot].bits = 1;
+            image.properties[stem].programSemanticFingerprint = harken::ComputePlayablePropertyFingerprintV1(image.properties[stem]);
+            image.schedule.placements[stem].content.expectedProgramSemanticFingerprint = image.properties[stem].programSemanticFingerprint;
+            image.schedule.occurrences[stem].childPlayable = image.schedule.placements[stem].content;
+            image.schedule.occurrences[stem].occurrenceSemanticFingerprint =
+                harken::ComputePlayableOccurrenceFingerprintV1(image.schedule.occurrences[stem]);
+        }
+        auto& placement = image.schedule.placements[1];
+        placement.authoredStart = static_cast<std::int64_t>(lateStart) * 1000000000 / 48000;
+        placement.content.expectedProgramSemanticFingerprint = image.properties[1].programSemanticFingerprint;
+        image.schedule.occurrences[1].childPlayable = placement.content;
+        image.schedule.occurrences[1].occurrenceSemanticFingerprint =
+            harken::ComputePlayableOccurrenceFingerprintV1(image.schedule.occurrences[1]);
+        image.schedule.track.scheduleSemanticFingerprint = harken::ComputeTrackScheduleFingerprintV1(image.schedule.track);
+        image.trackRef.trackScheduleSemanticFingerprint = image.schedule.track.scheduleSemanticFingerprint;
+        image.segment.scheduleSemanticFingerprint = harken::ComputeSegmentScheduleFingerprintV1(image.segment);
+        auto install = PlayableWorldInstall(image.world);
+        install.trackSchedules = &image.schedule.track;
+        install.trackScheduleCount = 1;
+        install.segmentSchedules = &image.segment;
+        install.segmentScheduleCount = 1;
+        install.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(install);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, install).status);
+        std::vector<VnVoiceHandle> background;
+        for (unsigned index = 0; index < 17; ++index) {
+            harken::StreamManager::ReplacementRequest request;
+            request.fileIndex = facts.fileIndex; request.sourceGeneration = facts.sourceGeneration;
+            request.contentRevision = facts.contentRevision; request.loopEndFrame = kFrames;
+            request.loopCount = 0;
+            harken::StreamManager::PreparedToken token;
+            ASSERT_EQ(VN_OK, engine.streams.BeginReplacement(request, &token));
+            engine.streams.SyncServe();
+            harken::StreamManager::PreparedStream stream;
+            ASSERT_EQ(VN_OK, engine.streams.TransferReplacement(token, &stream));
+            VnVoiceHandle voice = 0;
+            ASSERT_EQ(VN_OK, engine.voices.PlayStream(stream.ring, 1, 48000, 0, -40, 1, 0, false, 0, 0, 0,
+                harken::ResolvePanGains(engine.config.mixChannelLayout, 0), 0, kFrames, 0, kFrames, 0,
+                harken::ResampleProfile::LegacyCompatibility, &voice));
+            ASSERT_TRUE(engine.voices.BindStreamRingToken(voice, stream.ring, stream.ringToken));
+            engine.voices.ApplyPlay(voice, voice, 0, engine.mixer.BlocksRendered());
+            background.push_back(voice);
+        }
+        ASSERT_EQ(17u, engine.voices.ActiveCount());
+        const auto beforeBackground = engine.mixer.BlocksRendered();
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(beforeBackground + 1, engine.mixer.BlocksRendered());
+        constexpr float backgroundMix = -0.5f * 0.01f * 17;
+        ASSERT_NEAR(backgroundMix, engine.nullBackend.LastBlock()[0], 1e-6f);
+        harken::PlayableStartRequest request{};
+        request.root = image.Root();
+        const auto started = harken::StartPlayable(engine, request);
+        ASSERT_EQ(harken::PlayableStartStatus::Accepted, started.status);
+        ASSERT_NE(0u, started.instance);
+        std::vector<float> output;
+        for (unsigned block = 0; block < 256; ++block) {
+            ASSERT_EQ(VN_OK, Vn_Update());
+            engine.streams.SyncServe();
+            const auto before = engine.mixer.BlocksRendered();
+            engine.nullBackend.Pump(1);
+            ASSERT_EQ(before + 1, engine.mixer.BlocksRendered());
+            for (unsigned frame = 0; frame < config.blockFrames; ++frame)
+                output.push_back(engine.nullBackend.LastBlock()[frame * 2] - backgroundMix);
+        }
+        const auto first = std::find_if(output.begin(), output.end(), [](float value) { return std::abs(value) > 0.00001f; });
+        ASSERT_NE(output.end(), first) << OccupancyDump(engine);
+        const auto offset = static_cast<std::size_t>(first - output.begin());
+        ASSERT_LE(offset + lateStart + kFrames, output.size());
+        for (std::size_t frame = offset; frame < output.size(); ++frame) {
+            const float expected = (frame < offset + kFrames ? 0.25f : 0.0f) +
+                (frame >= offset + lateStart && frame < offset + lateStart + kFrames ? -0.5f : 0.0f);
+            ASSERT_NEAR(expected, output[frame], 0.00001f)
+                << "frame=" << frame << " offset=" << offset << OccupancyDump(engine);
+        }
+        EXPECT_FALSE(engine.playableInstances.Classify(started.instance).live) << OccupancyDump(engine);
+        engine.streams.SyncServe();
+        ASSERT_EQ(17u, engine.voices.ActiveCount());
+        for (auto voice : background)
+            engine.voices.ApplyStop(voice, 0, 0, engine.notifications, engine.mixer.BlocksRendered());
+        engine.streams.SyncServe();
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+        EXPECT_FALSE(engine.runtimeRecreateRequired);
+    }
+}
+
 TEST(PlayableStart, MusicSegmentStreamedAndResidentStemsStartSampleAligned) {
     for (const auto workers : {0u, 2u}) for (const std::uint32_t lateStart : {0u, 576u}) {
         SCOPED_TRACE(::testing::Message() << "workers=" << workers << " lateStart=" << lateStart);
