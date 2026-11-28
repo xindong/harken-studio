@@ -1,5 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
+#include "harken/media/VorbisDecoder.h"
 
 #include "harken/core/MediaContentRevision.h"
 #include "harken/core/MonitorLifecycleSink.h"
@@ -327,7 +328,7 @@ VnResult StreamManager::ResolvePackSource(
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
         range->chunkFrames == 0 || range->chunkFrames > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES ||
-        range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames))
+        (!range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
         return VN_INVALID_ARG;
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
@@ -356,6 +357,7 @@ VnResult StreamManager::ResolvePackSource(
         record->packPrivate = true;
         record->packRange = range;
         record->packBlobOffset = range->blobOffset;
+        record->vorbis = range->vorbis;
         record->source = range->source;
         record->toc.sampleRate = range->sampleRate;
         record->toc.channelCount = static_cast<std::uint16_t>(range->channelCount);
@@ -527,6 +529,10 @@ VnResult StreamManager::ActivateSlot(std::uint32_t slot,
         file.activeStreams.fetch_add(1, std::memory_order_relaxed);
         const auto token = InitializeSlot(slot, fileIndex, file, startFrame,
                                          loopStartFrame, loopEndFrame, loopCount);
+        if (!token) {
+            file.activeStreams.fetch_sub(1, std::memory_order_relaxed);
+            return VN_BACKPRESSURE;
+        }
         request.onlyGeneration = m_slots[slot].ring.generation.load(std::memory_order_relaxed);
         if (outRingToken != nullptr) *outRingToken = token;
     }
@@ -544,6 +550,24 @@ std::uint64_t StreamManager::InitializeSlot(
     for (std::uint32_t ch = 0; ch < file.toc.channelCount; ++ch)
         planes[ch] = m_ringStorage[ch].TryAt(slot * m_ringFrames);
     s.ring.Wire(planes, m_ringFrames);
+    if (file.vorbis) {
+        const auto& media = file.vorbis->Media();
+        const auto frameLimit = std::max<std::uint32_t>(m_ringFrames, media.blockLong);
+        // Include the two seek segments straddling the window and a preroll packet.
+        const auto segments = std::uint64_t(frameLimit) / media.seekGranularity + 3;
+        const auto headers = (std::uint64_t(frameLimit) / (media.blockShort / 2) + 5) * sizeof(StreamPacketHeader);
+        if (file.vorbis->maxSegmentBytes > (SIZE_MAX - headers) / segments) return 0;
+        try {
+            s.ring.packetStorage.resize(static_cast<std::size_t>(segments * file.vorbis->maxSegmentBytes + headers));
+            s.ring.packetScratch.resize(file.vorbis->maxPacketBytes);
+            s.ring.packetDecoder = file.vorbis->Acquire();
+        } catch (const std::bad_alloc&) { return 0; }
+        if (!s.ring.packetDecoder) return 0;
+        s.ring.capacity = frameLimit;
+        s.ring.packetRead.store(0, std::memory_order_relaxed);
+        s.ring.packetWrite.store(0, std::memory_order_relaxed);
+    }
+
 #if HARKEN_ENGINE_DEV
     PublishPlaybackObservation(s);
 #endif
@@ -557,6 +581,7 @@ std::uint64_t StreamManager::InitializeSlot(
         s.promotionPending = false;
     }
     s.passGoal = 0;
+    s.packetCapacityLimited = false;
     s.preparationOwner = StreamSlot::PreparationOwner::None;
     s.preparationGeneration = 0;
     s.fileIndex = fileIndex;
@@ -574,6 +599,7 @@ std::uint64_t StreamManager::InitializeSlot(
             m_testActivationStartFrame.load(std::memory_order_relaxed);
     }
     s.nextFrame = effectiveStart;
+    if (file.vorbis) ResetPacketCursor(s, file);
     s.loopStartFrame = loopStartFrame;
     s.loopEndFrame = loopEndFrame;
     s.loopInfinite = (loopCount == 0);
@@ -643,6 +669,10 @@ VnResult StreamManager::BeginReplacement(
         const auto ringToken = InitializeSlot(
             slot, request.fileIndex, file, request.targetFrame,
             request.loopStartFrame, request.loopEndFrame, request.loopCount);
+        if (!ringToken) {
+            file.activeStreams.fetch_sub(1, std::memory_order_relaxed);
+            return VN_BACKPRESSURE;
+        }
         auto& prepared = m_slots[slot];
         prepared.preparationGeneration = ++m_lastPreparationGeneration;
         prepared.preparationOwner = StreamSlot::PreparationOwner::Prepared;
@@ -1134,6 +1164,12 @@ void StreamManager::DetachRetiredSlots() {
             else slot.io.cancelled.store(true, std::memory_order_release);
             continue;
         }
+        if (slot.ring.packetDecoder) {
+            slot.ring.packetDecoder->Retire();
+            slot.ring.packetDecoder = nullptr;
+            std::vector<std::uint8_t>().swap(slot.ring.packetStorage);
+            std::vector<std::uint8_t>().swap(slot.ring.packetScratch);
+        }
         m_files[slot.fileIndex]->activeStreams.fetch_sub(
             1, std::memory_order_relaxed);
         slot.window.validBytes = 0;
@@ -1285,6 +1321,13 @@ bool StreamManager::TryCopyReadWindow(const ChunkJob& job, std::vector<float>& s
 
 bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
                               ReadWindow& window, const StreamByteSource& source) {
+    if (const auto& encoded = job.file->vorbis) {
+        const auto& media = encoded->Media();
+        staging.resize((static_cast<std::size_t>(job.chunkBytes) + sizeof(float) - 1) / sizeof(float));
+        const auto at = job.file->packBlobOffset + encoded->prefixBytes + (job.chunkIndex ? media.seek[job.chunkIndex].packetOffset : 0);
+        return ReadStreamBytes(source, at, staging.data(), static_cast<std::size_t>(job.chunkBytes),
+            job.cancellation) == StreamReadStatus::Ok;
+    }
     staging.resize(static_cast<std::size_t>(job.chunkFrames) * job.channels);
     if (job.file->packPrivate) {
         // Pack blobs are whole-media planar; each channel is a separate range.
@@ -1332,6 +1375,7 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
                                   const std::vector<float>& staging,
                                   std::uint64_t checksum) {
     const StreamFile& file = *job.file;
+    if (file.vorbis) return checksum == file.vorbis->Media().segmentChecksums[job.chunkIndex];
     if (checksum != file.chunkChecksums[job.chunkIndex]) {
         return false;
     }
@@ -1371,8 +1415,98 @@ void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
     }
 }
 
+void StreamManager::ResetPacketCursor(StreamSlot& slot, const StreamFile& file) {
+    const auto& media = file.vorbis->Media();
+    slot.packetPreviousBlock = 0;
+    slot.packetOffset = media.packetBytes;
+    slot.packetDiscard = 0;
+    if (const auto* seek = media.Seek(slot.nextFrame)) {
+        slot.packetOffset = seek->packetOffset;
+        slot.packetDiscard = slot.nextFrame - seek->frame + seek->discardFrames;
+        if (slot.nextFrame == media.loopStart && media.loopEnd) {
+            slot.packetOffset = media.loopStartPacket;
+            slot.packetDiscard = media.loopDiscard;
+        }
+    }
+}
+
+bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
+    auto& slot = *cursor.slot;
+    auto& ring = slot.ring;
+    auto& file = *m_files[slot.fileIndex];
+    const auto& media = file.vorbis->Media();
+    slot.packetCapacityLimited = false;
+    const auto fail = [&]() {
+        ring.MarkEndOfData(StreamTerminalReason::IntegrityAbort);
+        slot.feedStopped = true;
+        return false;
+    };
+    while (!slot.feedStopped) {
+        const bool wrap = slot.loopInfinite || slot.loopPassesRemaining > 1;
+        const auto limit = wrap ? slot.loopEndFrame : media.frames;
+        if (slot.nextFrame >= limit) {
+            if (wrap) {
+                slot.nextFrame = slot.loopStartFrame;
+                if (!slot.loopInfinite) --slot.loopPassesRemaining;
+                ResetPacketCursor(slot, file);
+                continue;
+            }
+            ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
+            slot.feedStopped = true;
+            return false;
+        }
+        if (cursor.framesServed >= cursor.maxServeFrames) return false;
+        if (slot.packetOffset >= media.packetBytes) return fail();
+        const auto point = std::upper_bound(media.seek.begin(), media.seek.end(), slot.packetOffset,
+            [](std::uint64_t offset, const VorbisSeekPoint& entry) { return offset < entry.packetOffset; });
+        if (point == media.seek.begin()) return fail();
+        const auto index = static_cast<std::uint32_t>(point - media.seek.begin() - 1);
+        const auto begin = index ? media.seek[index].packetOffset : 0;
+        const auto end = point == media.seek.end() ? media.packetBytes : point->packetOffset;
+        if (slot.stagedChunk != index) {
+            *job = {&file, index, media.seekGranularity, media.channels, end - begin};
+            return true;
+        }
+        const auto offset = slot.packetOffset - begin;
+        const auto* data = reinterpret_cast<const std::uint8_t*>(slot.staging.data());
+        const auto available = end - slot.packetOffset;
+        if (available < 4) return fail();
+        const auto bytes = LoadLE32(data + offset);
+        if (!bytes || bytes > available - 4) return fail();
+        const auto block = file.vorbis->Settings().PacketBlock(data + offset + 4, bytes);
+        if (block <= 0) return fail();
+        const auto decoded = slot.packetPreviousBlock ? (slot.packetPreviousBlock + block) / 4 : 0;
+        const auto discard = std::min<std::uint64_t>(slot.packetDiscard, decoded);
+        const auto frames = static_cast<std::uint32_t>(std::min<std::uint64_t>(decoded - discard, limit - slot.nextFrame));
+        const auto recordBytes = sizeof(StreamPacketHeader) + std::uint64_t(bytes);
+        const auto at = ring.packetWrite.load(std::memory_order_relaxed);
+        const auto used = at - ring.packetRead.load(std::memory_order_acquire);
+        if (recordBytes > ring.packetStorage.size() - used || (frames && !ring.WriteAvailable())) {
+            slot.packetCapacityLimited = true;
+            return false;
+        }
+        const StreamPacketHeader header{bytes, frames, static_cast<std::uint32_t>(discard),
+            slot.packetPreviousBlock ? 0u : 1u};
+        ring.CopyIn(at, &header, sizeof(header));
+        ring.CopyIn(at + sizeof(header), data + offset + 4, bytes);
+        ring.packetWrite.store(at + recordBytes, std::memory_order_release);
+        ring.PublishWrite(frames);
+        slot.packetPreviousBlock = static_cast<std::uint32_t>(block);
+        slot.packetDiscard -= discard;
+        slot.packetOffset += std::uint64_t(bytes) + 4;
+        slot.nextFrame += frames;
+        cursor.framesServed += frames;
+        const auto occupancy = ring.ReadAvailable();
+        auto seen = m_ringHighWaterFrames.load(std::memory_order_relaxed);
+        while (occupancy > seen && !m_ringHighWaterFrames.compare_exchange_weak(
+            seen, occupancy, std::memory_order_relaxed)) {}
+    }
+    return false;
+}
+
 bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
     StreamSlot& slot = *cursor.slot;
+    if (m_files[slot.fileIndex]->vorbis) return AdvancePacketSlot(cursor, job);
     if (slot.feedStopped) {
         return false;
     }

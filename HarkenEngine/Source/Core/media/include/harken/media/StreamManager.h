@@ -84,6 +84,7 @@ enum class StreamWorkerState : std::uint32_t {
     Stopped = 4
 };
 
+class VorbisStreamMedia;
 class StreamManager {
 public:
     explicit StreamManager(const EngineConfig& config);
@@ -381,6 +382,7 @@ private:
         // only; source, blob location and checksums are owned copies so
         // in-flight reads outlive the Pack entry.
         bool packPrivate = false;
+        std::shared_ptr<const VorbisStreamMedia> vorbis;
         std::weak_ptr<const PackMediaRange> packRange;
         std::uint64_t packBlobOffset = 0;
         std::shared_ptr<const StreamByteSource> source;
@@ -449,6 +451,9 @@ private:
         SlotIoJob io;
         ReadWindow window;
         std::uint64_t passGoal = 0;
+        std::uint64_t packetOffset = 0, packetDiscard = 0;
+        std::uint32_t packetPreviousBlock = 0;
+        bool packetCapacityLimited = false;
         std::uint64_t exceptionSerial = 0;
 #if HARKEN_ENGINE_DEV
         VnMonitorStreamFactV1 observation{};
@@ -606,6 +611,8 @@ private:
         bool scalarOnly = false;
     };
     ServiceCursor BeginSlotService(StreamSlot& slot) const;
+    static void ResetPacketCursor(StreamSlot&, const StreamFile&);
+    bool AdvancePacketSlot(ServiceCursor&, ChunkJob*);
     bool AdvanceSlot(ServiceCursor& cursor, ChunkJob* job);
 
     std::uint32_t m_ringFrames = 0; // per-slot capacity, power of two
@@ -630,6 +637,11 @@ private:
     std::condition_variable m_steadyWake;
     std::deque<StreamSlot*> m_readySteady; // one entry per outstanding steady slot
     std::unique_ptr<StreamFile> m_cleanup;
+    struct RefillCandidate {
+        StreamSlot* slot;
+        double remainingSeconds;
+    };
+    std::vector<RefillCandidate> m_refillCandidates;
     std::size_t m_sourceCursor = 0, m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;
     std::array<GrowingRowStorage<float>, kMaxChannels> m_ringStorage;

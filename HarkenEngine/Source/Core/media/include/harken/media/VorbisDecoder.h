@@ -1,6 +1,7 @@
 #ifndef HARKEN_MEDIA_VORBIS_DECODER_H
 #define HARKEN_MEDIA_VORBIS_DECODER_H
 #include "harken/media/VorbisMedia.h"
+#include "harken/media/StreamByteSource.h"
 #include "harken/core/MediaCodec.h"
 #include "harken/core/PcmView.h"
 #include <array>
@@ -29,8 +30,10 @@ public:
     unsigned LongBlock() const noexcept;
     std::size_t Bytes() const noexcept;
     std::size_t StateBytes() const noexcept;
+    long PacketBlock(const std::uint8_t* packet, std::size_t bytes) const noexcept;
     bool ValidateResident(const VorbisMedia& media) const noexcept;
 private:
+    friend class VorbisStreamMedia;
     friend class VorbisSettingsCache;
     friend class VorbisStatePool;
     VorbisSettings() = default;
@@ -91,6 +94,7 @@ public:
     struct State : MediaDecoder {
         bool Read(std::uint64_t frame, std::uint32_t frames,
                   std::uint32_t renderThread, PCMView& output) noexcept override;
+        StreamDecodeResult ReadStream(StreamRing&, std::uint32_t, std::uint32_t, PCMView&) noexcept override;
         void Restart() noexcept;
         bool Decode(VorbisWorkspace& workspace, const std::uint8_t* packet, std::size_t bytes,
                     const float* (&pcm)[8], unsigned& frames, std::uint64_t generation = 0) noexcept;
@@ -98,6 +102,8 @@ public:
     private:
         friend class VorbisStatePool;
         friend class VorbisResident;
+        friend class VorbisStreamMedia;
+        VorbisCodec* codec = nullptr;
         const VorbisResident* resident = nullptr;
         std::uint64_t packetOffset = 0;
         std::uint64_t nextFrame = UINT64_MAX;
@@ -148,6 +154,23 @@ public:
     VorbisSettingsCache settings;
     VorbisStatePool states;
     std::vector<std::unique_ptr<VorbisWorkspace>> workspaces;
+};
+
+class VorbisStreamMedia {
+public:
+    static std::shared_ptr<VorbisStreamMedia> Prepare(VorbisCodec& codec, const StreamByteSource& source,
+        std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result);
+    const VorbisMedia& Media() const noexcept { return media_; }
+    const VorbisSettings& Settings() const noexcept { return *settings_; }
+    MediaDecoder* Acquire() const noexcept;
+    std::size_t MetadataBytes() const noexcept;
+    std::uint64_t prefixBytes = 0;
+    std::size_t maxSegmentBytes = 0;
+    std::uint32_t maxPacketBytes = 0;
+private:
+    VorbisCodec* codec_ = nullptr;
+    VorbisMedia media_;
+    std::shared_ptr<const VorbisSettings> settings_;
 };
 
 class VorbisResident final : public EncodedMedia {

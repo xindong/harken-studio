@@ -48,9 +48,9 @@ bool VorbisMedia::VerifySegment(std::size_t index) const noexcept {
     return Fnv1a64(packets + begin, static_cast<std::size_t>(end - begin), segmentChecksumSeed) == segmentChecksums[index];
 }
 
-bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& output,
-                        std::size_t indexBudget, const std::uint64_t* computedChecksum) {
-    if (!data || bytes < sizeof(HkPackVorbisHeader)) return false;
+bool ParsePackVorbisPrefix(const void* data, std::size_t prefixBytes, std::uint64_t bytes,
+                           VorbisMedia& output, std::size_t indexBudget) {
+    if (!data || prefixBytes < sizeof(HkPackVorbisHeader)) return false;
     const auto* header = static_cast<const std::uint8_t*>(data);
     if (LoadLE32(header + offsetof(HkPackVorbisHeader, version)) != HK_PACK_VORBIS_VERSION ||
         LoadLE16(header + offsetof(HkPackVorbisHeader, reserved)) != 0) return false;
@@ -81,14 +81,14 @@ bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& outpu
     if (count != gridCount + extraLoopPoint) return false;
     const auto packetDataOffset = sizeof(HkPackVorbisHeader) + std::uint64_t(m.identBytes) + m.setupBytes +
         std::uint64_t(count) * sizeof(HkPackVorbisSeek);
-    if (packetDataOffset >= bytes) return false;
+    if (packetDataOffset >= bytes || packetDataOffset > prefixBytes) return false;
     m.ident = header + sizeof(HkPackVorbisHeader);
     m.setup = m.ident + m.identBytes;
     if (m.ident[0] != 1 || std::memcmp(m.ident + 1, "vorbis", 6) ||
         LoadLE32(m.ident + 7) != 0 || m.ident[11] != m.channels || LoadLE32(m.ident + 12) != m.sampleRate ||
         (1u << (m.ident[28] & 15)) != m.blockShort || (1u << (m.ident[28] >> 4)) != m.blockLong ||
         m.ident[29] != 1 || m.setup[0] != 5 || std::memcmp(m.setup + 1, "vorbis", 6)) return false;
-    m.packets = header + packetDataOffset;
+    m.packets = nullptr;
     m.packetBytes = bytes - packetDataOffset;
     if (gridCount > indexBudget / sizeof(VorbisSeekPoint)) throw std::bad_alloc{};
     m.seek.reserve(static_cast<std::size_t>(gridCount));
@@ -102,12 +102,8 @@ bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& outpu
         if ((i && frame <= lastFrame) || frame >= m.frames || offset < packetDataOffset ||
             offset >= bytes || discard > m.blockLong / 2) return false;
         const auto relative = offset - packetDataOffset;
-        while (packet < relative) {
-            const std::uint8_t* payload; std::uint32_t size;
-            if (!m.Packet(packet, payload, size) || (payload[0] & 1)) return false;
-            packet += std::uint64_t(size) + 4;
-        }
-        if (packet != relative) return false;
+        if (relative < packet) return false;
+        packet = relative;
         if (m.loopEnd && frame == m.loopStart) {
             m.loopStartPacket = relative; m.loopDiscard = discard; foundLoop = true;
         }
@@ -117,12 +113,27 @@ bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& outpu
         } else if (!m.loopEnd || frame != m.loopStart) return false;
         lastFrame = frame;
     }
-    while (packet < m.packetBytes) {
-        const std::uint8_t* payload; std::uint32_t size;
-        if (!m.Packet(packet, payload, size) || (payload[0] & 1)) return false;
-        packet += std::uint64_t(size) + 4;
-    }
     if (!foundLoop || m.seek.size() != gridCount) return false;
+    output = std::move(m);
+    return true;
+}
+
+bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& output,
+                        std::size_t indexBudget, const std::uint64_t* computedChecksum) {
+    VorbisMedia m;
+    if (!ParsePackVorbisPrefix(data, bytes, bytes, m, indexBudget)) return false;
+    m.packets = static_cast<const std::uint8_t*>(data) + bytes - m.packetBytes;
+    std::size_t seek = 0;
+    bool loop = !m.loopEnd;
+    for (std::uint64_t at = 0; at < m.packetBytes;) {
+        while (seek < m.seek.size() && m.seek[seek].packetOffset == at) ++seek;
+        if (m.loopStartPacket == at) loop = true;
+        const std::uint8_t* payload = nullptr;
+        std::uint32_t size = 0;
+        if (!m.Packet(at, payload, size) || (payload[0] & 1)) return false;
+        at += sizeof(std::uint32_t) + std::uint64_t(size);
+    }
+    if (seek != m.seek.size() || !loop) return false;
     m.revision = computedChecksum ? *computedChecksum : Fnv1a64(data, bytes);
     if (!m.revision) m.revision = 1;
     output = std::move(m);

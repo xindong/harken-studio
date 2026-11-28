@@ -1342,7 +1342,7 @@ struct FileCanonicalSource {
         std::uint64_t residentBytes = fileBytes;
         std::uint32_t maxStreamChannels = 0;
         for (std::size_t i = 0; i < image.media.size(); ++i) {
-            streamed[i] = image.media[i].sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR &&
+            streamed[i] =
                 ResolvePackMediaDemand(demand, image, image.media[i].soundId) ==
                 PackMediaDemand::Stream;
             if (streamed[i] != 0) {
@@ -1428,10 +1428,12 @@ struct FileCanonicalSource {
                 const auto step = static_cast<std::size_t>(std::min<std::uint64_t>(
                     count - cursor, media.blobOffset + media.blobBytes - position));
                 if (media.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
-                    auto& blob = compressed[index];
-                    if (position == media.blobOffset)
-                        detail::DecodeResize(blob, static_cast<std::size_t>(media.blobBytes), completedStaging);
-                    std::memcpy(blob.data() + (position - media.blobOffset), bytes + cursor, step);
+                    if (!streamed[index]) {
+                        auto& blob = compressed[index];
+                        if (position == media.blobOffset)
+                            detail::DecodeResize(blob, static_cast<std::size_t>(media.blobBytes), completedStaging);
+                        std::memcpy(blob.data() + (position - media.blobOffset), bytes + cursor, step);
+                    }
                     const auto hashes = Fnv1a64Pair(bytes + cursor, step, bytes + cursor, step, hash, checksums[index]);
                     hash = hashes[0]; checksums[index] = hashes[1];
                     cursor += step;
@@ -1506,6 +1508,21 @@ struct FileCanonicalSource {
                 const auto& media = image.media[i];
                 const auto budget = scratch.Budget();
                 const auto available = budget ? budget->limit - budget->live : SIZE_MAX - media.blobBytes;
+                if (streamed[i]) {
+                    auto range = std::make_shared<PackMediaRange>();
+                    range->source = file;
+                    range->blobOffset = media.blobOffset;
+                    range->sampleRate = media.sampleRate;
+                    range->channelCount = media.channelCount;
+                    range->frameCount = media.frameCount;
+                    range->loop = CanonicalPcmLoop(media);
+                    range->packFlags = media.flags;
+                    const auto result = registry.PrepareStreamVorbis(media.soundId, range, media.blobBytes,
+                        checksums[i], static_cast<std::size_t>(available), &completed[i]);
+                    if (result != VN_OK) return result;
+                    completedStaging.Add(sizeof(PackMediaRange) + range->vorbis->MetadataBytes());
+                    continue;
+                }
                 auto result = registry.PrepareResidentVorbis(media.soundId, std::move(compressed[i]),
                     static_cast<std::size_t>(std::min<std::uint64_t>(SIZE_MAX - media.blobBytes, available)
                                              + media.blobBytes), &completed[i]);
@@ -1544,7 +1561,7 @@ struct FileCanonicalSource {
             detail::DecodeResize(staging,
                 static_cast<std::size_t>(kPackMediaRangeChunkFrames) * maxStreamChannels, scanScratch);
             for (const auto index : physicalOrder) {
-                if (streamed[index] == 0) continue;
+                if (streamed[index] == 0 || completed[index].IsPrepared()) continue;
                 const auto prepared = PrepareStreamRange(image.media[index], chunkSums[index].Take(),
                     staging, &completed[index], completedStaging);
                 if (prepared == VN_BAD_PACK) return prepared;

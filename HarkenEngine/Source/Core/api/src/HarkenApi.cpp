@@ -38035,17 +38035,28 @@ void ServiceStreamResyncs(harken::Engine& engine) noexcept {
         }
         if (!engine.voices.CaptureStreamRingToken(row.handle, &oldRingToken) ||
             engine.streams.FreeSlotCount() <= engine.pendingStreamReservations) continue;
-        std::uint32_t slot = UINT32_MAX;
-        harken::StreamRing* ring = nullptr;
-        std::uint64_t ringToken = 0;
-        VnResult prepared = VN_DEVICE_ERROR;
-        try {
-            prepared = engine.streams.PrepareSeekSlot(row.fileIndex, row.contentRevision, target,
-                row.prebufferFrames, &slot, &ring, &ringToken);
-        } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
-            prepared = VN_DEVICE_ERROR;
+        harken::StreamManager::StreamFacts facts{};
+        if (!engine.streams.FactsForFileIndex(row.fileIndex, &facts) ||
+            facts.contentRevision != row.contentRevision) continue;
+        harken::StreamManager::ReplacementRequest request{};
+        request.fileIndex = row.fileIndex;
+        request.sourceGeneration = facts.sourceGeneration;
+        request.contentRevision = row.contentRevision;
+        request.targetFrame = target;
+        request.loopEndFrame = row.frameCount;
+        request.prebufferTargetFrames = row.prebufferFrames;
+        request.pendingSlotReservations = engine.pendingStreamReservations;
+        harken::StreamManager::PreparedToken preparation;
+        if (engine.streams.BeginReplacement(request, &preparation) != VN_OK) continue;
+        harken::StreamManager::PreparedStream replacement;
+        if (engine.streams.TransferReplacement(preparation, &replacement) != VN_OK) {
+            (void)engine.streams.CancelReplacement(preparation);
+            continue;
         }
-        if (prepared != VN_OK) continue;
+        // Render checks this candidate at its exact scheduled frame and
+        // requests a fresh target if preparation misses that boundary.
+        auto* ring = replacement.ring;
+        const auto ringToken = replacement.ringToken;
         const std::uint64_t ticket = kResyncTicketBit | ++engine.streamResyncTickets;
         std::uint64_t token = 0;
         if (!engine.streamSeekHandoffs.Prepare(ticket, row.handle, oldRingToken, ring, ringToken,
@@ -113153,6 +113164,7 @@ VnResult Vn_Update(void) {
         // re-enter the drains mid-iteration.
         return VN_OK;
     }
+    const std::uint64_t updateBeginTicks = harken::CpuClockTicks();
     engine->commands.ReclaimGroupStops();
 
     // Until the first output admission the device only writes silence. Apply
@@ -113191,10 +113203,6 @@ VnResult Vn_Update(void) {
         record.code = harken::kLogCodeStreamWorkerFailed;
         engine->logicLogRing.Push(record);
     }
-    /* Self-measurement window opens at entry and closes just before the
-     * return below; everything the pump does — including any session-trace
-     * writes — is honest update cost. */
-    const std::uint64_t updateBeginTicks = harken::CpuClockTicks();
     engine->variables.AcknowledgeFinishedTimelineReadUses(engine->mixer.BlocksRendered());
     harken::RefreshRetainedPackSignals(*engine);
     harken::remote::Pump();
@@ -129925,10 +129933,8 @@ struct CanonicalResidentUpgrades {
             std::any_of(prepared.begin(), prepared.end(),
                 [&](const auto& upgrade) { return upgrade.SoundId() == soundId; }))
             return VN_OK;
-        const auto facts = reference.Facts();
-        charge.Add(detail::DecodeBytes(facts.frames * facts.channelCount, sizeof(float)));
         PCMRegistry::PreparedResidentUpgrade upgrade;
-        const auto result = engine.registry.PrepareResidentUpgrade(reference, &upgrade);
+        const auto result = engine.registry.PrepareResidentUpgrade(reference, &upgrade, charge);
         // A fresh staged registration is not registered yet; it already has
         // the storage its demand selected.
         if (result == VN_STALE_HANDLE) return VN_OK;

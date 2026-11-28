@@ -207,6 +207,7 @@ public:
         VnSoundId m_soundId{};
         std::shared_ptr<Entry> m_target;
         detail::PcmSampleBuffer m_samples;
+        std::shared_ptr<VorbisResident> m_encoded;
     };
 
     struct PackReferenceRegistration {
@@ -339,6 +340,8 @@ public:
     VnResult PrepareVorbisSamples(VnSoundId soundId, VorbisCodec& codec,
         std::vector<std::uint8_t> bytes, std::size_t budget, PreparedPackSamples* out, bool packFormat = false,
         const std::uint64_t* verifiedChecksum = nullptr);
+    VnResult PrepareStreamVorbis(VnSoundId id, std::shared_ptr<PackMediaRange> range,
+        std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out);
     VnResult PrepareResidentVorbis(VnSoundId soundId, std::vector<std::uint8_t> bytes,
         std::size_t budget, PreparedPackSamples* out, const std::uint64_t* verifiedChecksum = nullptr);
 
@@ -355,7 +358,7 @@ public:
     // Reads and verifies a range-only entry into private resident storage.
     // Refuses an entry that already has resident samples or has no range.
     VnResult PrepareResidentUpgrade(const PackReference& reference,
-                                    PreparedResidentUpgrade* out);
+                                    PreparedResidentUpgrade* out, detail::PackDecodeCharge& charge);
     // Logic thread. Render readers capture PCMView by value, so publishing
     // the planes here cannot race a reader of the entry.
     void CommitResidentUpgrade(PreparedResidentUpgrade* prepared) noexcept;

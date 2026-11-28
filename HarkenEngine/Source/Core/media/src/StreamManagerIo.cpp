@@ -434,7 +434,7 @@ void StreamManager::ServiceRequests() {
                 if (slot.ring.generation.load(std::memory_order_relaxed) != target.generation ||
                     slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) continue;
                 if (slot.exceptionSerial != target.exceptionSerial) request.result = VN_BAD_STREAM_FILE;
-                else if (slot.ioLane >= 0 || (!slot.feedStopped &&
+                else if (slot.ioLane >= 0 || (!slot.feedStopped && !slot.packetCapacityLimited &&
                          slot.ring.writeIndex.load(std::memory_order_relaxed) < target.writeIndex)) request.done = false;
             }
             if (request.result != VN_OK) request.done = true;
@@ -529,33 +529,33 @@ void StreamManager::DispatchIo() {
     if (m_slots.size() == 0) return;
     auto& prepare = *m_ioLanes[kPreparationIoLane];
     std::size_t queuedSteady = 0;
-    for (std::size_t choice = 0; choice <= m_slots.size(); ++choice) {
-        const bool steady = choice != 0;
-        if (!steady && prepare.state.load(std::memory_order_acquire) != 0) continue;
-        StreamSlot* selected = nullptr;
-        double leastTime = std::numeric_limits<double>::infinity();
-        for (std::size_t n = 0; n < m_slots.size(); ++n) {
-            auto& slot = m_slots[(m_slotCursor + n) % m_slots.size()];
-            if (slot.ioLane >= 0 || slot.feedStopped ||
-                slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
-                slot.ring.startPromoted.load(std::memory_order_acquire) != steady ||
-                slot.passGoal <= slot.ring.writeIndex.load(std::memory_order_relaxed)) continue;
-            const double time = static_cast<double>(slot.ring.ReadAvailable()) /
-                                m_files[slot.fileIndex]->toc.sampleRate;
-            if (time < leastTime) { selected = &slot; leastTime = time; }
+    m_refillCandidates.clear();
+    StreamSlot* preparation = nullptr;
+    double leastTime = std::numeric_limits<double>::infinity();
+    for (std::size_t n = 0; n < m_slots.size(); ++n) {
+        auto& slot = m_slots[(m_slotCursor + n) % m_slots.size()];
+        if (slot.ioLane >= 0 || slot.feedStopped || slot.packetCapacityLimited ||
+            slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
+            slot.passGoal <= slot.ring.writeIndex.load(std::memory_order_relaxed)) continue;
+        const double time = static_cast<double>(slot.ring.ReadAvailable()) / m_files[slot.fileIndex]->toc.sampleRate;
+        if (slot.ring.startPromoted.load(std::memory_order_acquire)) {
+            m_refillCandidates.push_back({&slot, time});
+        } else if (time < leastTime) {
+            preparation = &slot;
+            leastTime = time;
         }
-        if (!selected) {
-            // Remaining steady choices observe the same eligibility set.
-            // The preparation choice must still yield to steady work.
-            if (steady) break;
-            continue;
-        }
-        auto& slot = *selected;
+    }
+    std::sort(m_refillCandidates.begin(), m_refillCandidates.end(),
+        [](const RefillCandidate& a, const RefillCandidate& b) {
+            if (a.remainingSeconds != b.remainingSeconds) return a.remainingSeconds < b.remainingSeconds;
+            return a.slot->index < b.slot->index;
+        });
+    const auto submit = [&](StreamSlot& slot, bool steady) {
         auto cursor = BeginSlotService(slot);
         cursor.maxServeFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(
             cursor.maxServeFrames, slot.passGoal - slot.ring.writeIndex.load(std::memory_order_relaxed)));
         ChunkJob job;
-        if (!AdvanceSlot(cursor, &job)) continue;
+        if (!AdvanceSlot(cursor, &job)) return;
         slot.stagedChunk = kNoChunk;
         m_slotCursor = static_cast<std::size_t>(slot.index) + 1;
         if (steady) {
@@ -578,6 +578,17 @@ void StreamManager::DispatchIo() {
             prepare.chunk = job;
             dispatch(prepare);
         }
+    };
+    if (preparation && prepare.state.load(std::memory_order_acquire) == 0)
+        submit(*preparation, false);
+    for (auto begin = m_refillCandidates.begin(); begin != m_refillCandidates.end();) {
+        const auto end = std::find_if(begin + 1, m_refillCandidates.end(),
+            [&](const auto& c) { return c.remainingSeconds != begin->remainingSeconds; });
+        const auto first = std::lower_bound(begin, end, m_slotCursor,
+            [](const auto& c, std::size_t cursor) { return c.slot->index < cursor; });
+        for (auto it = first; it != end; ++it) submit(*it->slot, true);
+        for (auto it = begin; it != first; ++it) submit(*it->slot, true);
+        begin = end;
     }
     if (queuedSteady > 1) m_steadyWake.notify_one();
 }

@@ -21,6 +21,9 @@
 #include "harken/core/EngineConfig.h"
 
 #include <atomic>
+#include <algorithm>
+#include <cstring>
+#include <vector>
 #include <cstdint>
 
 namespace harken {
@@ -105,7 +108,26 @@ inline StreamLifecycleWinner LifecycleWinnerForTerminalReason(
     return StreamLifecycleWinner::NaturalEnd;
 }
 
+class MediaDecoder;
 struct StreamRing {
+    // Byte cursors describe compressed records. The normal frame cursors count
+    // their playable output, including samples still held in the decoder.
+    MediaDecoder* packetDecoder = nullptr;
+    std::vector<std::uint8_t> packetStorage, packetScratch;
+    std::atomic<std::uint64_t> packetWrite{0}, packetRead{0};
+    void CopyIn(std::uint64_t at, const void* data, std::size_t bytes) {
+        const auto pos = static_cast<std::size_t>(at % packetStorage.size());
+        const auto first = std::min(bytes, packetStorage.size() - pos);
+        std::memcpy(packetStorage.data() + pos, data, first);
+        std::memcpy(packetStorage.data(), static_cast<const std::uint8_t*>(data) + first, bytes - first);
+    }
+    void CopyOut(std::uint64_t at, void* data, std::size_t bytes) const {
+        const auto pos = static_cast<std::size_t>(at % packetStorage.size());
+        const auto first = std::min(bytes, packetStorage.size() - pos);
+        std::memcpy(data, packetStorage.data() + pos, first);
+        std::memcpy(static_cast<std::uint8_t*>(data) + first, packetStorage.data(), bytes - first);
+    }
+
     // One plane per channel, `capacity` floats each, wired once at init
     // into pool-owned storage. Only the first channelCount planes carry
     // data for the current stream.
@@ -180,7 +202,7 @@ struct StreamRing {
     std::uint32_t WriteAvailable() const {
         const std::uint64_t w = writeIndex.load(std::memory_order_relaxed);
         const std::uint64_t r = readIndex.load(std::memory_order_acquire);
-        return capacity - static_cast<std::uint32_t>(w - r);
+        return capacity - static_cast<std::uint32_t>(std::min<std::uint64_t>(capacity, w - r));
     }
 
     // Largest contiguous span writable from the current write position:

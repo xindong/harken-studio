@@ -308,8 +308,21 @@ bool FeedResamplerFromStream(VoiceRenderContext& ctx) {
     // order could pair a stale (empty) span with a fresh ended flag and
     // truncate the tail.
     const bool ended = ring.SourceEnded();
+    if (ring.packetDecoder && ring.ReadAvailable()) {
+        const auto count = std::min(kResampleChunkFrames, rs.FreeFrames());
+        if (!count) return false;
+        PCMView view{};
+        const auto result = ring.packetDecoder->ReadStream(ring, count, ctx.mediaRenderThread, view);
+        if (result != StreamDecodeResult::Ready) {
+            ctx.mediaDecodeFailed = result == StreamDecodeResult::Invalid;
+            return false;
+        }
+        rs.PushPCM(view, 0, static_cast<std::uint32_t>(view.frames));
+        ring.AdvanceRead(static_cast<std::uint32_t>(view.frames));
+        return true;
+    }
     const float* planes[kMaxChannels] = {};
-    const std::uint32_t span = ring.ContiguousRead(planes);
+    const std::uint32_t span = ring.packetDecoder ? 0 : ring.ContiguousRead(planes);
     if (span > 0) {
         const std::uint32_t chunk = std::min(kResampleChunkFrames,
             std::min(span, rs.FreeFrames()));
@@ -627,7 +640,7 @@ bool PreparePlainPcm(const VoiceRenderContext& ctx, std::uint32_t blockFrames,
             extra > UINT64_MAX - rs.writeIndex || ctx.streamRing->SourceEnded())
             return false;
         const float* planes[kMaxChannels] = {};
-        if (ctx.streamRing->ContiguousRead(planes) < extra) return false;
+        if ((ctx.streamRing->packetDecoder ? ctx.streamRing->ReadAvailable() : ctx.streamRing->ContiguousRead(planes)) < extra) return false;
         feedFrames = static_cast<std::uint32_t>(extra);
         return true;
     }

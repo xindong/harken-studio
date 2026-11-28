@@ -50,6 +50,9 @@ struct VorbisMedia {
     bool VerifySegment(std::size_t index) const noexcept;
 };
 
+bool ParsePackVorbisPrefix(const void* data, std::size_t prefixBytes, std::uint64_t bytes,
+                           VorbisMedia& output, std::size_t indexBudget);
+
 // A supplied checksum must have been computed over this exact immutable span.
 bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& output,
                         std::size_t indexBudget = SIZE_MAX,

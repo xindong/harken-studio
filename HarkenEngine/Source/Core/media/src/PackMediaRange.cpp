@@ -1,4 +1,5 @@
 #include "harken/media/PackMediaRange.h"
+#include "harken/media/VorbisDecoder.h"
 
 #include "harken/media/PackFormat.h"
 #include "harken/core/MediaCodec.h"
@@ -130,6 +131,34 @@ MediaContentMatch MatchMediaContent(const PCMView& leftResident, const PackMedia
     // When both sides carry a range, either may be streamed later, so compare
     // the ranges themselves; resident samples must not vouch for a range whose
     // file changed in place.
+    if ((leftRange && leftRange->vorbis) || (rightRange && rightRange->vorbis)) {
+        const auto size = [](const PackMediaRange* range, const PCMView& view) -> std::uint64_t {
+            if (range && range->vorbis) return range->vorbis->prefixBytes + range->vorbis->Media().packetBytes;
+            return view.encoded ? view.encoded->ContentBytes().size() : 0;
+        };
+        const auto bytes = size(leftRange, leftResident);
+        if (!bytes || bytes != size(rightRange, rightResident)) return MediaContentMatch::Different;
+        const auto copy = [](const PackMediaRange* range, const PCMView& view, std::uint64_t at,
+                             std::span<std::uint8_t> destination) {
+            if (range && range->vorbis) return ReadStreamBytes(*range->source, range->blobOffset + at,
+                destination.data(), destination.size(), {}) == StreamReadStatus::Ok;
+            std::memcpy(destination.data(), view.encoded->ContentBytes().data() + at, destination.size());
+            return true;
+        };
+        std::array<std::uint8_t, 8192> left{}, right{};
+        std::uint64_t hash = kFnv1a64OffsetBasis;
+        for (std::uint64_t at = 0; at < bytes;) {
+            const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(bytes - at, left.size()));
+            if (!copy(leftRange, leftResident, at, std::span(left).first(n))) return MediaContentMatch::LeftFailed;
+            if (!copy(rightRange, rightResident, at, std::span(right).first(n))) return MediaContentMatch::RightFailed;
+            if (std::memcmp(left.data(), right.data(), n)) return MediaContentMatch::Different;
+            hash = Fnv1a64(left.data(), n, hash);
+            at += n;
+        }
+        if (leftRange && leftRange->vorbis && hash != leftRange->contentRevision) return MediaContentMatch::LeftFailed;
+        if (rightRange && rightRange->vorbis && hash != rightRange->contentRevision) return MediaContentMatch::RightFailed;
+        return MediaContentMatch::Equal;
+    }
     const bool bothRanges = leftRange != nullptr && rightRange != nullptr;
     const PCMView leftView = bothRanges ? PCMView{} : leftResident;
     const PCMView rightView = bothRanges ? PCMView{} : rightResident;

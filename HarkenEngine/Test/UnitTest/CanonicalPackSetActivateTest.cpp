@@ -3854,24 +3854,34 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
     }
     const auto blocks = static_cast<std::uint32_t>((media.frames + 255) / 256 + 8);
     harkentest::Capture reference;
-    for (const bool encoded : {false, true}) {
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        const bool encoded = mode != 0;
+        const bool streamed = mode == 2;
+        SCOPED_TRACE(mode);
         EngineSession session(StreamConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
         auto& engine = *session.Engine();
         PathSet set("pack-vorbis-resident");
         ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
-            false, planar, 0, true, encoded ? media.revision : 0, encoded ? &fixture.media : nullptr)));
+            streamed, planar, 0, true, encoded ? media.revision : 0, encoded ? &fixture.media : nullptr)));
         if (encoded) {
             VnCanonicalPackSetActivationReportV1 report{};
             ASSERT_EQ(VN_OK, Activate(set.members, report));
+            if (streamed) {
+                const auto ref = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
+                ASSERT_TRUE(ref.Range() && ref.Range()->vorbis);
+                EXPECT_FALSE(ref.View().Valid());
+            }
             const auto decoded = PostAndCapture(&engine, blocks);
             const auto start = Audible(reference);
-            ASSERT_EQ(start, Audible(decoded));
+            const auto actual = Audible(decoded);
+            if (!streamed) ASSERT_EQ(start, actual);
+            ASSERT_LE(actual + media.frames, decoded.left.size());
             ASSERT_LE(start + media.frames, decoded.left.size());
             ASSERT_EQ(reference.left.size(), decoded.left.size());
             for (std::size_t frame = start; frame < start + media.frames; ++frame) {
-                ASSERT_NEAR(reference.left[frame], decoded.left[frame], 2e-5f) << frame;
-                ASSERT_NEAR(reference.right[frame], decoded.right[frame], 2e-5f) << frame;
+                ASSERT_NEAR(reference.left[frame], decoded.left[actual + frame - start], 2e-5f) << frame;
+                ASSERT_NEAR(reference.right[frame], decoded.right[actual + frame - start], 2e-5f) << frame;
             }
         } else {
             VnCanonicalPackSetActivationReportV1 report{};
