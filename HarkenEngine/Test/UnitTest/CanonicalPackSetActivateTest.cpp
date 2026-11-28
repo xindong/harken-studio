@@ -3842,6 +3842,51 @@ harkentest::Capture ResidentReference(const char* name, const std::vector<float>
 
 } // namespace packstream
 
+TEST(CanonicalPackSetActivate, ShortVorbisLoopStartsWhenCompressedBufferIsFull) {
+    using namespace packstream;
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto fixture = harken::test::MakeVorbisFixture(1, false, 100, 104, 4096, true, 173);
+    PathSet paths("vorbis-short-loop");
+    ASSERT_TRUE(harkentest::WriteBytes(paths.content, fixture.media));
+    auto range = std::make_shared<harken::PackMediaRange>();
+    range->source = harken::OpenStreamByteSource(paths.content.c_str());
+    range->sampleRate = 48000;
+    range->channelCount = 1;
+    range->frameCount = fixture.reference.size();
+    range->loop.startFrame = 100;
+    range->loop.endFrame = 104;
+    harken::PCMRegistry::PreparedPackSamples samples;
+    ASSERT_EQ(VN_OK, engine.registry.PrepareStreamVorbis(kSound, range, fixture.media.size(),
+        harken::Fnv1a64(fixture.media.data(), fixture.media.size()), SIZE_MAX, &samples));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(range, &facts));
+    harken::StreamManager::ReplacementRequest request{};
+    request.fileIndex = facts.fileIndex;
+    request.sourceGeneration = facts.sourceGeneration;
+    request.contentRevision = facts.contentRevision;
+    request.targetFrame = request.loopStartFrame = 100;
+    request.loopEndFrame = 104;
+    request.loopCount = 0;
+    request.prebufferTargetFrames = 4096;
+    harken::StreamManager::PreparedToken token;
+    ASSERT_EQ(VN_OK, engine.streams.BeginReplacement(request, &token));
+    engine.streams.SyncServe();
+    ASSERT_EQ(harken::StreamManager::PreparationState::Ready, engine.streams.QueryReplacement(token));
+    harken::StreamManager::PreparedStream prepared;
+    ASSERT_EQ(VN_OK, engine.streams.TakeReplacement(token, &prepared));
+    for (unsigned frame = 0; frame < 32; frame += 4) {
+        harken::PCMView view;
+        ASSERT_EQ(harken::StreamDecodeResult::Ready, prepared.ring->packetDecoder->ReadStream(*prepared.ring, 4, 0, view));
+        ASSERT_EQ(4u, view.frames);
+        for (unsigned n = 0; n < 4; ++n) EXPECT_NEAR(fixture.reference[100 + n], view.ReadSample(0, n), 0.0002f);
+        prepared.ring->AdvanceRead(4);
+        engine.streams.SyncServe();
+    }
+    EXPECT_TRUE(engine.streams.RetirePreparedSlot(prepared.ring, prepared.ringToken));
+}
+
 TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgainstReference) {
     using namespace packstream;
     const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, 4096, true, 173);

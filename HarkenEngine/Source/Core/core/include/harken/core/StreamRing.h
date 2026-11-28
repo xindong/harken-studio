@@ -114,6 +114,10 @@ struct StreamRing {
     // their playable output, including samples still held in the decoder.
     MediaDecoder* packetDecoder = nullptr;
     std::vector<std::uint8_t> packetStorage, packetScratch;
+    std::atomic<std::uint32_t> filledFrameLimit{UINT32_MAX};
+    std::uint32_t PrebufferTarget(std::uint32_t requested) const noexcept {
+        return std::min(requested, filledFrameLimit.load(std::memory_order_acquire));
+    }
     std::atomic<std::uint64_t> packetWrite{0}, packetRead{0};
     void CopyIn(std::uint64_t at, const void* data, std::size_t bytes) {
         const auto pos = static_cast<std::size_t>(at % packetStorage.size());
@@ -184,6 +188,7 @@ struct StreamRing {
             next = 1;
         }
         generation.store(next, std::memory_order_relaxed);
+        filledFrameLimit.store(UINT32_MAX, std::memory_order_relaxed);
         startPromoted.store(false, std::memory_order_relaxed);
         appliedFrame.store(UINT64_MAX, std::memory_order_relaxed);
         appliedAudioBlock.store(0, std::memory_order_relaxed);

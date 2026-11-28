@@ -23129,6 +23129,11 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         cut.spatial.attenuationDistanceScaling;
     voice.attenuationId = cut.spatial.attenuationRef;
     voice.loopCount = cut.loopCount;
+    if (streamed && cut.loopCount == 1u && cut.pathCount >= 2) {
+        const auto& parent = cut.path[cut.pathCount - 2];
+        voice.timelineResync = parent.rowKind == harken::ResolvedPlayablePathRowKindV1::Occurrence &&
+            parent.contentPropertyKind == harken::playableproperties::ContentPropertyKindV1::Track;
+    }
     voice.spatialized = cut.spatial.is3DEnabled;
     voice.attenuationResolved = cut.spatial.attenuationRef != VnObjectId{};
     return harken::PlayableStartStatus::Accepted;
@@ -23284,7 +23289,7 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
             facts.target = finalTarget;
             facts.authoredDurationFrames = authoredDurationFrames;
             facts.sourceOutputOffsetFrames = sourceOutputOffsetFrames;
-            facts.timelineResync = timelineClip && facts.streamed && facts.loopCount == 1u;
+            facts.timelineResync |= timelineClip && facts.streamed && facts.loopCount == 1u;
             return PopulateTimelineVoiceInstallColumns(
                 engine, cut, source, bindings, path, sends, effects);
         }, out);

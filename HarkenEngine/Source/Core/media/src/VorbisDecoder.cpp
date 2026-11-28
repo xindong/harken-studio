@@ -438,7 +438,11 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
                 if (next >= rows || (next && media.seek[next].packetOffset != at)) return false;
                 begin = at;
                 end = next + 1 == rows ? media.packetBytes : media.seek[next + 1].packetOffset;
-                if (end <= begin || end - begin > remaining - stream->settings_->Bytes()) return false;
+                if (end <= begin) return false;
+                if (end - begin > remaining - stream->settings_->Bytes()) {
+                    result = VorbisPrepareResult::OutOfMemory;
+                    return false;
+                }
                 segment.resize(static_cast<std::size_t>(end - begin));
                 if (ReadStreamBytes(source, offset + prefixSize + begin, segment.data(), segment.size(), {}) != StreamReadStatus::Ok)
                     return false;

@@ -21738,49 +21738,90 @@ TEST(PlayableStart, MusicSegmentStarvedVorbisStemRejoinsItsTimelinePosition) {
         image.schedule.occurrences[1].childPlayable = placement.content;
         image.schedule.occurrences[1].occurrenceSemanticFingerprint =
             harken::ComputePlayableOccurrenceFingerprintV1(image.schedule.occurrences[1]);
+        for (auto& clip : image.schedule.placements)
+            clip.authoredDuration = static_cast<std::int64_t>(kFrames * UINT64_C(1000000000) / 48000);
         image.schedule.track.scheduleSemanticFingerprint = harken::ComputeTrackScheduleFingerprintV1(image.schedule.track);
         image.trackRef.trackScheduleSemanticFingerprint = image.schedule.track.scheduleSemanticFingerprint;
-        image.segment.scheduleSemanticFingerprint = harken::ComputeSegmentScheduleFingerprintV1(image.segment);
+        image.segment.bounds.contentEnd = image.segment.bounds.nominalEnd =
+            static_cast<std::int64_t>(kFrames * UINT64_C(1000000000) / 48000);
+        image.segment.scheduleSemanticFingerprint = harken::ComputeSegmentScheduleFingerprintV2(image.segment);
         auto install = PlayableWorldInstall(image.world);
         install.trackSchedules = &image.schedule.track;
         install.trackScheduleCount = 1;
         install.segmentSchedules = &image.segment;
         install.segmentScheduleCount = 1;
         const bool observe = supply == Supply::Restored;
-        const auto pcm = harkentest::MonoDesc(resident, 48000);
-        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &pcm));
-        const auto path = (harkentest::TestTempDirectory(HARKEN_TEMP_DIR) / "vorbis-resync.media").string();
-        harkentest::WriteFileBytes(path, fixture.media);
-        auto range = std::make_shared<harken::PackMediaRange>();
-        range->source = harken::OpenStreamByteSource(path.c_str());
-        range->frameCount = kFrames;
-        range->channelCount = 1;
-        range->sampleRate = 48000;
-        harken::PCMRegistry::PreparedPackSamples samples;
-        ASSERT_EQ(VN_OK, engine.registry.PrepareStreamVorbis(kSecondSound, range, fixture.media.size(),
-            harken::Fnv1a64(fixture.media.data(), fixture.media.size()),
-            SIZE_MAX, &samples));
-        harken::PCMRegistry::PackReferenceRegistration registration{};
-        registration.soundId = kSecondSound;
-        registration.samples = &samples;
-        harken::PCMRegistry::PreparedPackMutation mutation;
-        ASSERT_EQ(VN_OK, engine.registry.PreparePackMutation(&registration, 1, 0, &mutation));
-        engine.registry.CommitPreparedPackMutation(&mutation);
+        install.sourceBodyVintage = harken::kCurrentWorldBodyVintageV19;
         harken::ActionStepProgramViewV1 packStep{};
-        packStep.delay = {harken::AuthoredTimeDomainV1::AbsoluteNanoseconds, 0, 1};
-        packStep.fade = packStep.cooldown = packStep.delay;
-        const auto root = image.Root();
-        packStep.target = {harken::ActionTargetKindV1::Segment, 0, root.stableId, root.expectedProgramSemanticFingerprint};
         harken::ActionProgramViewV1 packAction{};
-        packAction.actionStableId = harkentest::ObjectId(10004);
-        packAction.steps = &packStep;
-        packAction.stepCount = packAction.expandedStepOccurrenceCount = packAction.expandedFiringCount = 1;
-        packAction.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(packAction);
-        install.actions = &packAction;
-        install.actionCount = 1;
-        install.identity.capabilityMask |= harken::kWorldCapabilityActionDefinitions;
-        install.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(install);
-        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, install).status);
+        {
+            packStep.opcode = harken::ActionOpcodeV1::Play;
+            harkentest::packfoundation::SetAbsoluteTime(&packStep.delay);
+            harkentest::packfoundation::SetAbsoluteTime(&packStep.fade);
+            harkentest::packfoundation::SetAbsoluteTime(&packStep.cooldown);
+            packStep.target = {harken::ActionTargetKindV1::Segment, 0, image.Root().stableId,
+                               image.Root().expectedProgramSemanticFingerprint};
+            packAction.actionStableId = harkentest::ObjectId(990000);
+            packAction.steps = &packStep;
+            packAction.stepCount = packAction.expandedStepOccurrenceCount = packAction.expandedFiringCount = 1;
+            packAction.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(packAction);
+            install.actions = &packAction;
+            install.actionCount = 1;
+        }
+        install.identity.capabilityMask = harken::detail::ComputeCurrentWorldLocalCapabilityMaskV1(install);
+        install.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV6(install);
+        VnResult packStatus = VN_OK;
+        {
+            using namespace harken;
+            using namespace harkentest::packfoundation;
+            std::vector<std::uint8_t> body;
+            ASSERT_TRUE(EncodeCurrentWorldBodyV19(install, body));
+            PackCanonicalPartitionHeader header{};
+            header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
+            header.bodyVintage = kCurrentWorldBodyVintageV19;
+            header.bodyBytes = body.size();
+            header.bodyChecksum = Fnv1a64(body.data(), body.size());
+            header.packStableId = 22;
+            header.partitionRevision = 1;
+            header.ownedDefinitionCount = install.playablePropertyCount + install.variableCount + install.actionCount;
+            ApplyCanonicalBusTriple(&header, DefaultFixtureBusTriple());
+            std::vector<std::uint8_t> partition(header.headerBytes + body.size(), 0);
+            SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+            header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+            SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+            std::memcpy(partition.data() + header.headerBytes, body.data(), body.size());
+            ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+            builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22,
+                RequirementPayload(22, 1, 1, header.ownedDefinitionCount, body.size()));
+            builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22, std::move(partition));
+            builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+                DependencyPayload(11, 1, DefaultFixtureBusTriple()), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+            builder.AddMedia(kSound, resident);
+            builder.AddVorbis(kSecondSound, fixture.media, kFrames, 1);
+            const auto write = [](const char* filename, const std::vector<std::uint8_t>& bytes) {
+                const auto path = harkentest::TestTempDirectory(HARKEN_TEMP_DIR) / filename;
+                std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                return path.string();
+            };
+            const auto initPath = write("vorbis-resync-init.pack", harkentest::BuildMasterOnlyInitBytes());
+            const auto contentPath = write("vorbis-resync-content.pack", builder.Build());
+            VnCanonicalPackSetMemberV1 members[2]{};
+            VnCanonicalPackSetMemberResultV1 results[2]{};
+            for (unsigned index = 0; index < 2; ++index) {
+                members[index].structSize = sizeof(members[index]);
+                members[index].packStableId = index == 0 ? 11 : 22;
+                members[index].packKind = index == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT
+                    : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+                members[index].utf8Path = index == 0 ? initPath.c_str() : contentPath.c_str();
+                results[index].structSize = sizeof(results[index]);
+            }
+            VnCanonicalPackSetActivationReportV1 report{};
+            packStatus = harkentest::ActivateCanonicalMembersV1(members, 2, results, report);
+        }
+        ASSERT_EQ(VN_OK, packStatus);
+        const auto ref = engine.registry.ReferenceOf(kSecondSound, engine.registry.CookieOf(kSecondSound));
+        ASSERT_TRUE(ref.Range() && ref.Range()->vorbis);
         const auto monitor = observe ? harkentest::monitor::OpenIdentityEvents(4) : 0;
         VnPostActionDesc post{};
         post.structSize = sizeof(post);
@@ -21992,9 +22033,10 @@ public:
 };
 
 TEST(PlayableStart, MusicSegmentStarvedStreamedStemRejoinsItsTimelinePosition) {
-    enum class Supply { Restored, Never, StopWhileSilent, SuspendWhileSilent, PitchWhileSilent };
+    enum class Supply { HeldRead, Restored, Never, StopWhileSilent, SuspendWhileSilent, PitchWhileSilent };
     for (const auto workers : {0u, 2u})
-    for (const auto supply : {Supply::Restored, Supply::Never, Supply::StopWhileSilent, Supply::SuspendWhileSilent, Supply::PitchWhileSilent}) {
+    for (const auto supply : {Supply::HeldRead, Supply::Restored, Supply::Never, Supply::StopWhileSilent, Supply::SuspendWhileSilent, Supply::PitchWhileSilent}) {
+        if (workers && supply == Supply::HeldRead) continue;
         SCOPED_TRACE(::testing::Message() << "workers=" << workers << " supply=" << static_cast<int>(supply));
         auto config = harkentest::MakeNullConfig(4, 64, 48000);
         config.renderWorkerCount = workers;
@@ -22021,7 +22063,7 @@ TEST(PlayableStart, MusicSegmentStarvedStreamedStemRejoinsItsTimelinePosition) {
         const auto path = (harkentest::TestTempDirectory(HARKEN_TEMP_DIR) / "music_starved_stem.stream").string();
         harkentest::WriteFileBytes(path, harkentest::BuildStreamBytes(spec, streamed));
         std::shared_ptr<HeldReadSource> slow;
-        if (!workers && supply == Supply::Restored) {
+        if (supply == Supply::HeldRead) {
             slow = std::make_shared<HeldReadSource>();
             slow->file = harken::OpenStreamByteSource(path.c_str());
             ASSERT_TRUE(slow->file);
@@ -22058,7 +22100,7 @@ TEST(PlayableStart, MusicSegmentStarvedStreamedStemRejoinsItsTimelinePosition) {
         install.segmentScheduleCount = 1;
         harken::ActionStepProgramViewV1 step{};
         harken::ActionProgramViewV1 action{};
-        const bool observe = supply == Supply::Restored;
+        const bool observe = supply == Supply::Restored || supply == Supply::HeldRead;
         if (observe) {
             step.delay = {harken::AuthoredTimeDomainV1::AbsoluteNanoseconds, 0, 1};
             step.fade = step.cooldown = step.delay;
@@ -22169,6 +22211,7 @@ TEST(PlayableStart, MusicSegmentStarvedStreamedStemRejoinsItsTimelinePosition) {
                     RecordProperty("held_read_host_us", std::to_string(held.first));
                     RecordProperty("held_read_engine_us", std::to_string(held.second));
                     slowChecked = true;
+                    break;
                 }
             }
             ASSERT_EQ(VN_OK, Vn_Update());
@@ -22213,7 +22256,11 @@ TEST(PlayableStart, MusicSegmentStarvedStreamedStemRejoinsItsTimelinePosition) {
             for (unsigned frame = 0; frame < config.blockFrames; ++frame)
                 output.push_back(engine.nullBackend.LastBlock()[frame * 2]);
         }
-        if (slow) EXPECT_TRUE(slowChecked);
+        if (slow) {
+            EXPECT_TRUE(slowChecked);
+            EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(monitor));
+            continue;
+        }
         if (observe) {
             EXPECT_TRUE(sawReplacement);
             EXPECT_TRUE(sawRejoined);

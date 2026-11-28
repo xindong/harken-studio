@@ -2224,7 +2224,7 @@ VariableReadCutStatus VoicePool::TimelineStreamStartStatus(std::uint32_t renderS
         terminal == StreamTerminalReason::ProducerFailure) return VariableReadCutStatus::Failed;
     return ring.startPromoted.load(std::memory_order_acquire) &&
         (terminal == StreamTerminalReason::NaturalEnd ||
-         ring.ReadAvailable() >= render.prebufferTargetFrames)
+         ring.ReadAvailable() >= ring.PrebufferTarget(render.prebufferTargetFrames))
         ? VariableReadCutStatus::Applied : VariableReadCutStatus::Waiting;
 }
 
@@ -2940,7 +2940,7 @@ void VoicePool::PublishStreamObservation(Slot& slot, std::uint64_t blockIndex) n
     value.ringReadIndex = ring.readIndex.load(std::memory_order_relaxed);
     value.ringWriteIndex = ring.writeIndex.load(std::memory_order_acquire);
     value.bufferedFrames = static_cast<std::uint32_t>(value.ringWriteIndex - value.ringReadIndex);
-    value.prebufferTargetFrames = render.prebufferTargetFrames;
+    value.prebufferTargetFrames = ring.PrebufferTarget(render.prebufferTargetFrames);
     value.audioBlock = blockIndex + 1;
     value.frameBegin = blockIndex * m_blockFrames;
     value.frameEnd = value.frameBegin + m_blockFrames;
@@ -3180,7 +3180,7 @@ VnResult VoicePool::CanApplySeek(
         if ((terminal == StreamTerminalReason::IntegrityAbort ||
              terminal == StreamTerminalReason::ProducerFailure) ||
             (stream->replacementRing->ReadAvailable() <
-                 stream->prebufferTargetFrames &&
+                 stream->replacementRing->PrebufferTarget(stream->prebufferTargetFrames) &&
              terminal == StreamTerminalReason::None)) {
             return VN_DEVICE_ERROR;
         }
@@ -3425,7 +3425,7 @@ void VoicePool::ServiceStreamResync(std::uint32_t slotIndex, Slot& slot,
         const StreamTerminalReason terminal = stream.replacementRing->TerminalReason();
         ready = terminal == StreamTerminalReason::NaturalEnd ||
             (terminal == StreamTerminalReason::None &&
-             stream.replacementRing->ReadAvailable() >= stream.prebufferTargetFrames);
+             stream.replacementRing->ReadAvailable() >= stream.replacementRing->PrebufferTarget(stream.prebufferTargetFrames));
     }
     if (ready) {
         stream.replacementRing->appliedReplacementSerial.store(serial, std::memory_order_relaxed);

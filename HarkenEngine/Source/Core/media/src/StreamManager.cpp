@@ -558,11 +558,13 @@ std::uint64_t StreamManager::InitializeSlot(
         const auto headers = (std::uint64_t(frameLimit) / (media.blockShort / 2) + 5) * sizeof(StreamPacketHeader);
         if (file.vorbis->maxSegmentBytes > (SIZE_MAX - headers) / segments) return 0;
         try {
-            s.ring.packetStorage.resize(static_cast<std::size_t>(segments * file.vorbis->maxSegmentBytes + headers));
-            s.ring.packetScratch.resize(file.vorbis->maxPacketBytes);
+            std::vector<std::uint8_t> storage(static_cast<std::size_t>(segments * file.vorbis->maxSegmentBytes + headers));
+            std::vector<std::uint8_t> scratch(file.vorbis->maxPacketBytes);
             s.ring.packetDecoder = file.vorbis->Acquire();
+            if (!s.ring.packetDecoder) return 0;
+            s.ring.packetStorage.swap(storage);
+            s.ring.packetScratch.swap(scratch);
         } catch (const std::bad_alloc&) { return 0; }
-        if (!s.ring.packetDecoder) return 0;
         s.ring.capacity = frameLimit;
         s.ring.packetRead.store(0, std::memory_order_relaxed);
         s.ring.packetWrite.store(0, std::memory_order_relaxed);
@@ -705,7 +707,7 @@ StreamManager::PreparationState StreamManager::QueryReplacement(
     if (terminal == StreamTerminalReason::IntegrityAbort ||
         terminal == StreamTerminalReason::ProducerFailure) return PreparationState::Failed;
     if (terminal == StreamTerminalReason::NaturalEnd ||
-        slot.ring.ReadAvailable() >= slot.prebufferTargetFrames)
+        slot.ring.ReadAvailable() >= slot.ring.PrebufferTarget(slot.prebufferTargetFrames))
         return PreparationState::Ready;
     return PreparationState::Preparing;
 }
@@ -747,7 +749,7 @@ bool StreamManager::CapturePlayback(std::uint64_t token, PlaybackObservation* ou
     const auto read = slot.ring.readIndex.load(std::memory_order_acquire);
     const auto written = slot.ring.writeIndex.load(std::memory_order_acquire);
     value.bufferedFrames = static_cast<std::uint32_t>(written - read);
-    value.prebufferTargetFrames = slot.prebufferTargetFrames;
+    value.prebufferTargetFrames = slot.ring.PrebufferTarget(slot.prebufferTargetFrames);
     value.terminal = slot.ring.TerminalReason();
     if (value.terminal == StreamTerminalReason::IntegrityAbort ||
         value.terminal == StreamTerminalReason::ProducerFailure || WorkerState() == StreamWorkerState::Failed) {
@@ -811,7 +813,7 @@ StreamManager::PreparationState StreamManager::PromoteTransferredStream(
     if (terminal == StreamTerminalReason::IntegrityAbort ||
         terminal == StreamTerminalReason::ProducerFailure) return PreparationState::Failed;
     if (terminal != StreamTerminalReason::NaturalEnd &&
-        slot.ring.ReadAvailable() < slot.prebufferTargetFrames)
+        slot.ring.ReadAvailable() < slot.ring.PrebufferTarget(slot.prebufferTargetFrames))
         return PreparationState::Preparing;
     slot.ring.startPromoted.store(true, std::memory_order_release);
     if (slot.promotionPending) {
@@ -871,7 +873,7 @@ VnResult StreamManager::PrepareSeekSlot(
 
     StreamRing* ring = RingOf(slot);
     const std::uint32_t required =
-        std::min(prebufferTargetFrames, ring->capacity);
+        ring->PrebufferTarget(std::min(prebufferTargetFrames, ring->capacity));
     const StreamTerminalReason terminal = ring->TerminalReason();
     if ((terminal == StreamTerminalReason::IntegrityAbort ||
          terminal == StreamTerminalReason::ProducerFailure) ||
@@ -1272,7 +1274,7 @@ void StreamManager::PublishPlaybackObservation(StreamSlot& slot) {
     value.ringReadIndex = slot.ring.readIndex.load(std::memory_order_acquire);
     value.ringWriteIndex = slot.ring.writeIndex.load(std::memory_order_acquire);
     value.bufferedFrames = static_cast<std::uint32_t>(value.ringWriteIndex - value.ringReadIndex);
-    value.prebufferTargetFrames = slot.prebufferTargetFrames;
+    value.prebufferTargetFrames = slot.ring.PrebufferTarget(slot.prebufferTargetFrames);
     value.terminalReason = static_cast<std::uint32_t>(slot.ring.TerminalReason());
     const bool failed = value.terminalReason == static_cast<std::uint32_t>(StreamTerminalReason::IntegrityAbort) ||
         value.terminalReason == static_cast<std::uint32_t>(StreamTerminalReason::ProducerFailure);
@@ -1481,7 +1483,9 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
         const auto recordBytes = sizeof(StreamPacketHeader) + std::uint64_t(bytes);
         const auto at = ring.packetWrite.load(std::memory_order_relaxed);
         const auto used = at - ring.packetRead.load(std::memory_order_acquire);
-        if (recordBytes > ring.packetStorage.size() - used || (frames && !ring.WriteAvailable())) {
+        if (recordBytes > ring.packetStorage.size() - used || frames > ring.WriteAvailable()) {
+            const auto buffered = ring.ReadAvailable();
+            if (buffered) ring.filledFrameLimit.store(buffered, std::memory_order_release);
             slot.packetCapacityLimited = true;
             return false;
         }
