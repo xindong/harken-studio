@@ -33,6 +33,12 @@ namespace Harken.Test
                 InstallNativeResolver(true);
                 return RunAbiFidelity() && RunAttenuationAbi() ? 0 : 1;
             }
+            if (args.Length == 1 && args[0] == "--action-language")
+            {
+                InstallNativeResolver(true);
+                ActionLanguageContract.Run();
+                return 0;
+            }
             bool requireNative = false;
             string exportRoot = null;
             string archiveRoot = null;

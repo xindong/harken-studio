@@ -78652,12 +78652,10 @@ bool PackCurrentMediaTouchesGuardedVoice(harken::Engine& engine,
         return false;
     }
     for (const harken::PackEntry& entry : *entries) {
-        if (engine.registry.CookieOf(entry.soundId) !=
-            entry.registrationCookie) {
+        if (!entry.registration.Valid() && engine.registry.CookieOf(entry.soundId) != entry.registrationCookie)
             continue;
-        }
-        const harken::PCMView current = engine.registry.Lookup(entry.soundId);
-        if (current.Valid() && CurrentPcmGenerationTouchesGuardedVoice(
+        const auto current = entry.registration.Valid() ? entry.registration.View() : engine.registry.Lookup(entry.soundId);
+        if (current.useCount != nullptr && CurrentPcmGenerationTouchesGuardedVoice(
                                    engine, current.useCount)) {
             return true;
         }
@@ -84750,9 +84748,13 @@ VnResult ResolveStopLeafSilence(
     } else {
         harken::EngineTimelineVoiceInstallIdentity installation{};
         const bool installed = engine.CaptureTimelineVoiceInstallIdentity(row.renderHandle, &installation);
-        const harken::PCMView media =
-            engine.registry.Lookup(row.leaf.stableId != VnObjectId{} ? row.leaf.stableId
-                                                          : row.root.stableId);
+        const auto sound = row.leaf.stableId != VnObjectId{} ? row.leaf.stableId : row.root.stableId;
+        harken::PCMView media;
+        const auto& lease = row.Invocation().packLease;
+        if (lease.leaseToken != 0) {
+            if (engine.packs.LookupExactClosure(lease.resourceClosureToken, sound, engine.registry, &media) != VN_OK)
+                return VN_CAPABILITY_UNAVAILABLE;
+        } else media = engine.registry.Lookup(sound);
         if ((!installed && (media.frames == 0 || media.sampleRate == 0)) ||
             engine.config.mixRate.SampleRate() == 0) {
             *outMissing = true;
@@ -85905,7 +85907,7 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             const VnResult acquired =
                 plan->engine->AcquirePackIdentityLease(
                     step.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred,
-                    &found, &plan->engine->originalActionFiringPreparation);
+                    &found, &plan->engine->originalActionFiringPreparation, 0, &owner.pack);
             if (acquired != VN_OK) {
                 plan->result = acquired;
                 return false;
@@ -86322,7 +86324,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 planned.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred, &target,
                 planned.step->opcode == harken::ActionOpcodeV1::Play
                     ? &engine.actionDeferredScratch[recordStart].originalPackLease
-                    : nativeTarget ? &engine.originalDeferredTargetPreparation : nullptr);
+                    : nativeTarget ? &engine.originalDeferredTargetPreparation : nullptr, 0, &firing.owner.pack);
             if (acquired != VN_OK ||
                 target.readiness != harken::PackIdentityReadiness::Active) {
                 plan->result = acquired == VN_OK ? VN_UNKNOWN_ID : acquired;
@@ -86413,7 +86415,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                     harken::PackIdentityLookup extra{};
                     const VnResult extraAcquired = engine.AcquirePackIdentityLease(
                         planned.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred,
-                        &extra, nativeTarget ? &scratch.originalPackLease : nullptr);
+                        &extra, nativeTarget ? &scratch.originalPackLease : nullptr, 0, &firing.owner.pack);
                     if (extraAcquired != VN_OK ||
                         extra.readiness != harken::PackIdentityReadiness::Active) {
                         plan->result =
@@ -86793,7 +86795,7 @@ bool ReleaseImmediateActionPlayableLease(
 bool AcquireImmediateActionPlayableAnchor(
     ImmediateActionPlan& plan,
     harken::EngineActionPlayScratch* scratch,
-    const harken::ActionObjectRefV1& target) noexcept {
+    const harken::ActionObjectRefV1& target, std::uint32_t plannedStepIndex) noexcept {
     if (scratch == nullptr || plan.engine == nullptr) {
         return false;
     }
@@ -86857,7 +86859,8 @@ bool AcquireImmediateActionPlayableAnchor(
     harken::PackIdentityLookup found;
     const VnResult acquired = plan.engine->AcquirePackIdentityLease(
         target.stableId, harken::PackLeaseSlice::Playable, &found,
-        &scratch->storage.originalPackLease);
+        &scratch->storage.originalPackLease, 0,
+        &plan.engine->actionFiringPlanScratch[plan.engine->actionStepPlanScratch[plannedStepIndex].firingIndex].owner.pack);
     if (acquired != VN_OK) {
         plan.result = acquired;
         return false;
@@ -89006,7 +89009,7 @@ bool PrepareImmediateActionSoundPlay(
         plan.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
-    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target)) {
+    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) {
         return false;
     }
     if (scratch->packLeaseOwned) {
@@ -100012,7 +100015,7 @@ bool PrepareImmediateActionContainerPlay(
         plan.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
-    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target)) {
+    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) {
         return false;
     }
     const auto world = scratch->packLeaseOwned
@@ -104158,7 +104161,7 @@ bool PrepareImmediateActionCompositePlay(
         plan.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
-    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target)) {
+    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) {
         return false;
     }
     const harken::PlayableKindV1 rootKind =
@@ -121366,10 +121369,10 @@ static VnResult PostActionObserved(const VnPostActionDesc* desc,
                        VnActionFiringHandle* outFiring,
                        const harken::MonitorRequestContext& request,
                        harken::monitor::RequestObservation* observation,
-                       harken::detail::ActionAdmissionValidator validator, const void* context) {
+                       harken::detail::ActionAdmissionValidator validator, const void* context, std::uint64_t ownerPackStableId) {
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
     return harken::detail::PostActionWithValidation(
-        desc, outFiring, validator, context, true, request, observation);
+        desc, outFiring, validator, context, true, request, observation, ownerPackStableId);
 }
 
 } // extern "C"
@@ -121386,7 +121389,8 @@ bool harken::detail::DirectWorldHasActionProgram(VnActionId actionId) noexcept {
 VnResult harken::detail::PostActionWithValidation(
     const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     ActionAdmissionValidator validator, const void* context,
-    bool journalCall, const MonitorRequestContext& request, monitor::RequestObservation* observation) {
+    bool journalCall, const MonitorRequestContext& request, monitor::RequestObservation* observation,
+    std::uint64_t ownerPackStableId) {
     try {
         if (outFiring == nullptr) {
             return VN_INVALID_ARG;
@@ -121477,7 +121481,7 @@ VnResult harken::detail::PostActionWithValidation(
                     const VnResult acquired =
                         engine->AcquirePackIdentityLease(desc->actionId,
                             harken::PackLeaseSlice::SharedActionAndDeferred, &found,
-                            &engine->originalActionFiringPreparation);
+                            &engine->originalActionFiringPreparation, ownerPackStableId);
                     if (acquired != VN_OK) {
                         return acquired;
                     }
@@ -132322,7 +132326,7 @@ VnResult UnloadCanonicalPack(Engine& engine, VnPackHandle handle,
 
 
 static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
-                              const VnPackLoadDesc* desc) try {
+                              const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* supplied = nullptr) try {
     if (desc == nullptr) {
         return VN_INVALID_ARG;
     }
@@ -132352,7 +132356,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         if (existing.handle != handle && existing.readiness == PackOwnerReadiness::Active)
             demand.Retain(existing);
     const auto resolver = demand.Resolver();
-    if ((desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
+    if (!supplied && (desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
         std::string path;
         const auto rooted = ResolveCanonicalFilePath(*desc, &path);
         if (rooted != VN_OK) return rooted;
@@ -132397,6 +132401,12 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
     if (!boundedFile) {
         const VnResult adopted = AdoptOwnedPackBytes(span, &owned);
         if (adopted != VN_OK) return adopted;
+    }
+    if (supplied) {
+        samples = std::move(*supplied);
+        owned.reset();
+        staging.Reset();
+        boundedFile = true;
     }
     if (!boundedFile) {
         const auto prepared = PrepareCompressedMember(engine, image, owned.get(), samples, sampleStaging);
@@ -132517,6 +132527,12 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
     return VN_PACK_RESIDENT_CAPACITY;
 }
 
+
+VnResult ReplaceProvisionalCanonicalContentForTests(Engine& engine, VnPackHandle handle,
+    const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* samples) {
+    if (samples == nullptr) return VN_INVALID_ARG;
+    return ReplaceCanonicalPackAttempt(engine, handle, desc, samples);
+}
 
 VnResult ReplaceCanonicalPack(Engine& engine, VnPackHandle handle, const VnPackLoadDesc* desc) {
     const bool file = desc && desc->structSize == sizeof(*desc) && !(desc->flags & VN_PACK_LOAD_FLAG_PROVIDER);
@@ -132855,7 +132871,7 @@ VnResult Vn_SetEmitterValues(VnEmitterHandle emitter, const VnVariableBatchDescV
 
 static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     harken::detail::ActionAdmissionValidator validator, const void* context,
-    uint64_t expectedInit = 0, uint64_t expectedRevision = 0) {
+    uint64_t expectedInit = 0, uint64_t expectedRevision = 0, uint64_t ownerPackStableId = 0) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::NativeAPI, harken::monitor::kOperationPostAction);
@@ -132866,7 +132882,7 @@ static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHand
         !engine->runtimeRecreateRequired && !harken::detail::CanonicalSetMutationBlocked() &&
         (!current || current->initHandle != expectedInit || current->ledger.setRevision != expectedRevision);
     const auto result = harken::detail::NormalizeApiResult(superseded ? VN_STALE_HANDLE :
-        PostActionObserved(desc, outFiring, request, &observation, validator, context));
+        PostActionObserved(desc, outFiring, request, &observation, validator, context, ownerPackStableId));
     const bool readable = desc && desc->structSize == sizeof(*desc);
     harken::monitor::ObserveOperation(harken::monitor::kOperationPostAction, result,
         harken::monitor::kEntityAction, readable ? desc->actionId : VnObjectId{},
@@ -132920,7 +132936,7 @@ VnResult Vn_PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_
         post.actionId = row.rootActionId;
         post.emitter = desc->emitter;
         post.callerSeed = desc->callerSeed;
-        return PostWithMonitor(&post, outFiring, validate, &expected, expected.init, expected.revision);
+        return PostWithMonitor(&post, outFiring, validate, &expected, expected.init, expected.revision, expected.pack);
     }
     return VN_UNKNOWN_ID;
 }

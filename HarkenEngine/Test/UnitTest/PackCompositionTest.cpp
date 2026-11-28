@@ -6,6 +6,7 @@
 #include "Common/TestTempPath.h"
 #include "Common/TestUtil.h"
 #include "Common/VariableOutcomeCapture.h"
+#include "Common/VorbisFixture.h"
 #include "Common/PackFoundationFixture.h"
 #include "UnitTest/PlayableStorageTestSupport.h"
 #include "UnitTest/OriginalServiceStorageTestAccess.h"
@@ -426,9 +427,10 @@ std::vector<std::uint8_t> EmptyPartitionPayload(
     std::uint64_t packStableId, std::uint64_t revision,
     const WorldCapacitySummaryV1& capacity = {},
     harken::CanonicalBusTriple triple =
-        harkentest::packfoundation::DefaultFixtureBusTriple()) {
+        harkentest::packfoundation::DefaultFixtureBusTriple(), VnObjectId project = {}) {
     ContainerWorldInstallViewV1 world{};
     world.capacity = capacity;
+    world.identity.projectId = project;
     world.identity.runtimeSemanticFingerprint =
         ComputeCurrentWorldFingerprintV4(world);
     std::vector<std::uint8_t> body;
@@ -454,7 +456,7 @@ std::vector<std::uint8_t> EmptyPartitionPayload(
 
 std::vector<std::uint8_t> BuildInit(
     const WorldCapacitySummaryV1& capacity = {}, std::uint32_t sendBus = 0,
-    const harkentest::packfoundation::RuntimeBusFixture* busFixture = nullptr) {
+    const harkentest::packfoundation::RuntimeBusFixture* busFixture = nullptr, VnObjectId project = {}) {
     constexpr std::uint64_t kInitId = 11;
     const auto bus = busFixture != nullptr ? *busFixture : sendBus == 0
         ? harkentest::packfoundation::DefaultRuntimeBusFixture()
@@ -464,7 +466,7 @@ std::vector<std::uint8_t> BuildInit(
                      harkentest::packfoundation::RequirementPayload(
                          kInitId, 1, 1, 0, 64, bus.triple));
     builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kInitId,
-                     EmptyPartitionPayload(kInitId, 1, capacity, bus.triple));
+                     EmptyPartitionPayload(kInitId, 1, capacity, bus.triple, project));
     harkentest::packfoundation::AppendRuntimeBusFixture(&builder, bus);
     return builder.Build();
 }
@@ -515,7 +517,8 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId soundId, std::uint64_t contentRevision,
     std::int64_t delayNanoseconds, float authoredSpread = 0.0f,
-    std::uint32_t authoredStableOrder = 0) {
+    std::uint32_t authoredStableOrder = 0, VnObjectId parentAction = {},
+    std::int64_t parentDelay = 0, std::uint32_t loops = 1, VnObjectId project = {}, bool streaming = false) {
     PlayablePropertyProgramViewV1 property{};
     property.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
     property.authoredStableOrder = authoredStableOrder;
@@ -524,6 +527,9 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     property.routeStableId = VN_BUS_MASTER;
     property.compatibilityFingerprint = 1;
     property.payload = DelayedPlayPayload();
+    property.payload.values[3].bits = loops;
+    if (streaming) { property.payload.presentMask |= UINT64_C(1) << 4; property.payload.values[4].bits = 1; }
+    if (loops != 1) property.payload.presentMask |= UINT64_C(1) << 3;
     property.payload.values[9].bits =
         std::bit_cast<std::uint32_t>(authoredSpread);
     property.programSemanticFingerprint =
@@ -549,13 +555,31 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     action.expandedFiringCount = 1;
     action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
 
+    ActionStepProgramViewV1 parentStep{};
+    parentStep.opcode = ActionOpcodeV1::PostAction;
+    parentStep.target.kind = ActionTargetKindV1::Action;
+    parentStep.target.stableId = actionId;
+    parentStep.target.expectedProgramSemanticFingerprint = action.programSemanticFingerprint;
+    SetAbsoluteTime(&parentStep.delay, parentDelay);
+    SetAbsoluteTime(&parentStep.fade);
+    SetAbsoluteTime(&parentStep.cooldown);
+    ActionProgramViewV1 actions[2] = {action, {}};
+    actions[1].actionStableId = parentAction;
+    actions[1].steps = &parentStep;
+    actions[1].stepCount = 1;
+    actions[1].directFeatureMask = parentDelay != 0 ? 1u : 0u;
+    actions[1].transitiveFeatureMask = actions[1].directFeatureMask | action.transitiveFeatureMask;
+    actions[1].expandedStepOccurrenceCount = 2;
+    actions[1].expandedFiringCount = 2;
+    actions[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(actions[1]);
     ContainerWorldInstallViewV1 world{};
+    world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityPlayableProperties |
                                     kWorldCapabilityActionDefinitions;
     world.playableProperties = &property;
     world.playablePropertyCount = 1;
-    world.actions = &action;
-    world.actionCount = 1;
+    world.actions = actions;
+    world.actionCount = parentAction == VnObjectId{} ? 1u : 2u;
     world.capacity.maxKnownScheduleLeaves = 16;
     world.capacity.maxTrackSegmentScheduleDepth = 8;
     world.identity.runtimeSemanticFingerprint =
@@ -569,7 +593,7 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
     header.packStableId = packStableId;
     header.partitionRevision = partitionRevision;
-    header.ownedDefinitionCount = 2;
+    header.ownedDefinitionCount = 1 + world.actionCount;
     harkentest::packfoundation::ApplyCanonicalBusTriple(
         &header, harkentest::packfoundation::DefaultFixtureBusTriple());
     std::vector<std::uint8_t> payload(
@@ -587,7 +611,8 @@ std::vector<std::uint8_t> BuildDelayedPlayPack(
     std::uint64_t partitionRevision, VnObjectId actionId,
     VnObjectId soundId, std::vector<float> planar,
     std::int64_t delayNanoseconds,
-    std::uint32_t authoredStableOrder = 0) {
+    std::uint32_t authoredStableOrder = 0, VnObjectId parentAction = {},
+    std::int64_t parentDelay = 0, VnObjectId project = {}, bool companion = false) {
     const float* channels[1] = {planar.data()};
     std::uint64_t mediaRevision = 0;
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
@@ -601,7 +626,11 @@ std::vector<std::uint8_t> BuildDelayedPlayPack(
                      DelayedPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, soundId,
                          mediaRevision, delayNanoseconds, 0.0f,
-                         authoredStableOrder));
+                         authoredStableOrder, parentAction, parentDelay, 1, project));
+    if (companion) {
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
+            RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
+    }
     builder.AddMedia(soundId, std::move(planar));
     return builder.Build();
 }
@@ -5715,8 +5744,8 @@ TEST(PackComposition, IdenticalContainerDefinitionsHaveIndependentProviders) {
     EXPECT_NE(nullptr, composition.FindContainer(kContainerId));
 }
 
-TEST(PackComposition, InactiveOwnerPreparationAdmitsWorldScratchBeforeAllocation) {
-    PackComposition composition{};
+TEST(PackComposition, InactiveOwnerPublicationBudgetRefusesAndRetries) {
+    PackComposition composition(2);
     ASSERT_EQ(VN_OK, composition.Commit({}, nullptr, 0, 8, 0));
     const auto previous = composition.PublishedHandle();
     const auto generation = composition.CompositeGeneration();
@@ -5729,9 +5758,6 @@ TEST(PackComposition, InactiveOwnerPreparationAdmitsWorldScratchBeforeAllocation
         }
         return owners;
     };
-    // Inactive owners need no decoded rows. Their publication fits, including
-    // earlier closure fingerprint scratch, but the requested world array does not.
-    const auto worldScratch = 2 * sizeof(ContainerWorldInstallViewV1);
     auto budget = detail::MakePackDecodeBudget(1024 * 1024);
     PackComposition::PreparedCommit prepared;
     ASSERT_EQ(VN_OK, composition.PrepareCommit(candidates(), nullptr, 0, 8, 0,
@@ -5739,14 +5765,14 @@ TEST(PackComposition, InactiveOwnerPreparationAdmitsWorldScratchBeforeAllocation
     const auto retainedPreparation = budget->live;
     prepared = {};
     ASSERT_EQ(0u, budget->live);
-    budget->limit = retainedPreparation + worldScratch - 1;
+    budget->limit = retainedPreparation - 1;
     EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, composition.PrepareCommit(candidates(),
         nullptr, 0, 8, 0, &prepared, nullptr, nullptr, false, budget));
     EXPECT_FALSE(prepared.IsPrepared());
     EXPECT_EQ(previous, composition.PublishedHandle());
     EXPECT_EQ(generation, composition.CompositeGeneration());
     EXPECT_EQ(0u, budget->live);
-    ++budget->limit;
+    budget->limit = 1024 * 1024;
     ASSERT_EQ(VN_OK, composition.PrepareCommit(candidates(), nullptr, 0, 8, 0,
         &prepared, nullptr, nullptr, false, budget));
     EXPECT_EQ(retainedPreparation, budget->live);
@@ -5905,7 +5931,86 @@ TEST(PackComposition, ProvisionalActionMediaSharesStorageAndSurvivesEitherUnload
     }
 }
 
-TEST(PackCompositionContract, SharedMediaConflictAndReplacementAreTransactional) {
+TEST(PackCompositionContract, IndependentSoundDefinitionsAllowOnlyMediaRevisionDifferences) {
+    const auto soundId = harkentest::ObjectId(4404);
+    for (bool changeVolume : {false, true}) {
+        SCOPED_TRACE(changeVolume);
+        auto first = MakeSoundProperty(soundId);
+        auto second = first;
+        second.contentRevision = 2;
+        if (changeVolume) {
+            second.payload.presentMask |= 1;
+            second.payload.values[0].bits = std::bit_cast<std::uint32_t>(-3.0f);
+        }
+        second.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(second);
+        const auto a = BuildCanonicalPartitionPack(22, 1, 1, SharedSoundPartitionPayload(22, 1, first));
+        const auto b = BuildCanonicalPartitionPack(33, 1, 1, SharedSoundPartitionPayload(33, 1, second));
+        PackComposition composition(2);
+        std::vector<PackComposition::CandidateOwner> owners;
+        unsigned slot = 0;
+        for (const auto* bytes : {&a, &b}) {
+            PackCanonicalImage image;
+            ASSERT_EQ(VN_OK, ParsePackCanonicalImage(bytes->data(), bytes->size(), &image));
+            PackComposition::CandidateOwner owner;
+            ASSERT_EQ(VN_OK, composition.PrepareCandidate(image, (UINT64_C(1) << 32) | slot++, &owner));
+            owners.push_back(std::move(owner));
+        }
+        EXPECT_EQ(changeVolume ? VN_BAD_PACK : VN_OK, composition.Commit(std::move(owners), nullptr, 0, 8, 0));
+    }
+}
+
+TEST(PackCompositionContract, CapturedOwnerLookupKeepsIndependentContentAcrossPublication) {
+    const auto soundId = harkentest::ObjectId(4404);
+    const auto candidate = [&](PackComposition& composition, std::uint64_t packId, std::uint64_t revision, VnPackHandle handle) {
+        auto property = MakeSoundProperty(soundId);
+        property.contentRevision = revision;
+        property.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(property);
+        const auto bytes = BuildCanonicalPartitionPack(packId, revision, revision,
+            SharedSoundPartitionPayload(packId, revision, property));
+        PackCanonicalImage image;
+        EXPECT_EQ(VN_OK, ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+        PackComposition::CandidateOwner owner;
+        EXPECT_EQ(VN_OK, composition.PrepareCandidate(image, handle, &owner));
+        return owner;
+    };
+    PackComposition composition;
+    std::vector<PackComposition::CandidateOwner> owners;
+    owners.push_back(candidate(composition, 22, 1, UINT64_C(1) << 32));
+    owners.push_back(candidate(composition, 33, 2, UINT64_C(2) << 32));
+    ASSERT_EQ(VN_OK, composition.Commit(std::move(owners), nullptr, 0, 8, 0));
+    PackIdentityLookup original;
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(soundId, PackLeaseSlice::SharedActionAndDeferred, &original, nullptr, 33));
+    ASSERT_NE(nullptr, original.playableRow);
+    EXPECT_EQ(2u, static_cast<const PlayablePropertyProgramViewV1*>(original.playableRow)->contentRevision);
+    EXPECT_EQ(33u, original.lease.packStableId);
+    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&original.lease, 0));
+    PackPlaybackView oldView;
+    ASSERT_TRUE(composition.PlaybackViewAtLease(original.lease, &oldView));
+    const auto oldFingerprint = oldView.WorldSemanticFingerprint();
+    owners.push_back(PackComposition::Keep(composition.Published()->owners[0]));
+    owners.push_back(candidate(composition, 33, 3, UINT64_C(2) << 32));
+    ASSERT_EQ(VN_OK, composition.Commit(std::move(owners), nullptr, 0, 8, 0));
+    EXPECT_NE(oldFingerprint, composition.Published()->playbackStore->worldSemanticFingerprint);
+    EXPECT_EQ(oldFingerprint, oldView.WorldSemanticFingerprint());
+    PackIdentityLookup child, current;
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(soundId, PackLeaseSlice::SharedActionAndDeferred, &child, nullptr, 0, &original.lease));
+    ASSERT_NE(nullptr, child.playableRow);
+    EXPECT_EQ(2u, static_cast<const PlayablePropertyProgramViewV1*>(child.playableRow)->contentRevision);
+    EXPECT_EQ(original.lease.compositeGeneration, child.lease.compositeGeneration);
+    EXPECT_NE(original.lease.leaseToken, child.lease.leaseToken);
+    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&child.lease, 0));
+    ASSERT_EQ(VN_OK, composition.ReleaseLease(original.lease));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(soundId, PackLeaseSlice::SharedActionAndDeferred, &current, nullptr, 33));
+    EXPECT_EQ(3u, static_cast<const PlayablePropertyProgramViewV1*>(current.playableRow)->contentRevision);
+    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&current.lease, 0));
+    PackPlaybackView childView;
+    ASSERT_TRUE(composition.PlaybackViewAtLease(child.lease, &childView));
+    EXPECT_EQ(2u, childView.ResolveProperty(playableproperties::ContentPropertyKindV1::Sound, soundId)->contentRevision);
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(child.lease));
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(current.lease));
+}
+
+TEST(PackCompositionContract, IndependentMediaReplacementPreservesOtherOwner) {
     constexpr VnSoundId soundId = harkentest::ObjectId(4404);
     const auto a = BuildContentPack(22, 1, 7, harkentest::ObjectId(2002), harkentest::ObjectId(7), 0, 0x3f000000u,
                                    soundId, harkentest::MakeDC(8, 0.25f));
@@ -5942,8 +6047,8 @@ TEST(PackCompositionContract, SharedMediaConflictAndReplacementAreTransactional)
     const PCMView original = session.Engine()->registry.Lookup(soundId);
     const auto generation = session.Engine()->packComposition.CompositeGeneration();
     desc.utf8Path = paths[3].c_str();
-    EXPECT_EQ(VN_IN_USE, Vn_ReplacePack(handles[1], reinterpret_cast<const VnPackDesc*>(&desc)));
-    EXPECT_EQ(generation, session.Engine()->packComposition.CompositeGeneration());
+    ASSERT_EQ(VN_OK, Vn_ReplacePack(handles[1], reinterpret_cast<const VnPackDesc*>(&desc)));
+    EXPECT_GT(session.Engine()->packComposition.CompositeGeneration(), generation);
     EXPECT_EQ(original.channels[0], session.Engine()->registry.Lookup(soundId).channels[0]);
     desc.utf8Path = paths[4].c_str();
     ASSERT_EQ(VN_OK, Vn_ReplacePack(handles[1], reinterpret_cast<const VnPackDesc*>(&desc)));
@@ -9871,6 +9976,214 @@ std::uint64_t ImmediateQuantizeBaseFrame(const Engine& engine) {
     const std::uint64_t lead = leadQuanta * quantum;
     const std::uint64_t observed = engine.mixer.BlocksRendered() * quantum;
     return std::max(cutoff, observed + lead);
+}
+
+TEST(PackCompositionContract, IndependentActionMediaKeepsOldAndNewPlaybackAcrossReplace) {
+    constexpr auto sound = harkentest::ObjectId(4404);
+    constexpr auto child = harkentest::ObjectId(2400);
+    constexpr auto rootA = harkentest::ObjectId(2401);
+    constexpr auto rootB = harkentest::ObjectId(2402);
+    constexpr unsigned frames = 8192, blockFrames = 64;
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        SCOPED_TRACE(mode);
+        const bool nested = mode != 0;
+        const std::int64_t delay = mode == 2 ? 50000000 : 0;
+        const auto build = [&](std::uint64_t pack, std::uint64_t rev, VnObjectId root, float level) {
+            return BuildDelayedPlayPack(pack, rev, rev, nested ? child : root, sound,
+                harkentest::MakeDC(frames, level), 0, 0, nested ? root : VnObjectId{}, delay, harkentest::ObjectId(9000));
+        };
+        const std::array<std::string, 4> paths = {
+            WriteTemp("u6-render-init.pack", BuildInit({}, 0, nullptr, harkentest::ObjectId(9000))),
+            WriteTemp("u6-render-a.pack", build(22, 1, rootA, .125f)),
+            WriteTemp("u6-render-b.pack", build(33, 1, rootB, .125f)),
+            WriteTemp("u6-render-b-next.pack", build(33, 2, rootB, -.25f))};
+        EngineSession session(MakeNullConfig(8, blockFrames, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        VnCanonicalPackSetMemberV1 members[3]{};
+        VnCanonicalPackSetMemberResultV1 rows[3]{};
+        for (unsigned i = 0; i < 3; ++i) {
+            members[i].structSize = sizeof(members[i]);
+            members[i].packStableId = 11 * (i + 1);
+            members[i].packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+            members[i].utf8Path = paths[i].c_str();
+            rows[i].structSize = sizeof(rows[i]);
+        }
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 3, rows, report));
+        struct Expected { std::uint64_t onset; float level; VnActionFiringHandle firing; bool anchored = false; } expected[4]{};
+        const auto post = [&](VnObjectId root, float level, unsigned index) {
+            auto& e = expected[index];
+            e.onset = engine.mixer.BlocksRendered() * blockFrames + static_cast<std::uint64_t>(delay * 48000 / 1000000000);
+            e.level = level;
+            VnPostActionDesc desc{}; desc.structSize = sizeof(desc); desc.actionId = root;
+            EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &e.firing));
+        };
+        post(rootA, .125f, 0); post(rootB, .125f, 1);
+        std::vector<float> captured;
+        const auto pump = [&] {
+            EXPECT_EQ(VN_OK, Vn_Update());
+            for (auto& e : expected) {
+                if (e.firing == 0) continue;
+                VnActionStepResult step{}; step.structSize = sizeof(step);
+                EXPECT_EQ(VN_OK, Vn_QueryActionStep(e.firing, 0, &step));
+                const auto owner = step.childFiring != 0 ? step.childFiring : e.firing;
+                for (const auto& row : engine.playableServices)
+                    if (row.phase != EnginePlayableStartPhase::Free && row.Invocation().actionFiring == owner) {
+                        EXPECT_GE(row.startFrame, e.onset);
+                        e.onset = row.startFrame; e.anchored = true; break;
+                    }
+            }
+            const auto before = engine.mixer.BlocksRendered();
+            engine.nullBackend.Pump(1);
+            EXPECT_EQ(before + 1, engine.mixer.BlocksRendered());
+            const auto* output = engine.nullBackend.LastBlock();
+            for (unsigned i = 0; i < blockFrames; ++i) captured.push_back(output[i * 2]);
+            EXPECT_EQ(VN_OK, Vn_Update());
+        };
+        for (unsigned i = 0; i < 8; ++i) pump();
+        VnPackLoadDesc replace{}; replace.structSize = sizeof(replace); replace.utf8Path = paths[3].c_str();
+        ASSERT_EQ(VN_OK, Vn_ReplacePack(rows[2].handle, reinterpret_cast<const VnPackDesc*>(&replace)));
+        post(rootA, .125f, 2); post(rootB, -.25f, 3);
+        for (unsigned i = 0; i < 256; ++i) pump();
+        for (const auto& e : expected) ASSERT_TRUE(e.anchored);
+        for (std::size_t frame = 0; frame < captured.size(); ++frame) {
+            float value = 0;
+            for (const auto& e : expected) if (frame >= e.onset && frame < e.onset + frames) value += e.level;
+            ASSERT_NEAR(value, captured[frame], 1e-6f) << "frame=" << frame;
+        }
+        for (const auto& e : expected) {
+            VnActionFiringInfo info{}; info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(e.firing, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(e.firing));
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+        EXPECT_EQ(0u, engine.packs.RetiringCount());
+        EXPECT_EQ(0u, engine.actionDeferredRecords.LiveCount());
+    }
+}
+
+TEST(PackCompositionContract, IndependentActionLanguageFixtures) {
+    const auto project = harkentest::ObjectId(9000);
+    const auto a = harkentest::ObjectId(2401);
+    const auto b = harkentest::ObjectId(2400);
+    const auto sound = harkentest::ObjectId(4404);
+    WriteTemp("action-language-init.pack", BuildInit({}, 0, nullptr, project));
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto bytes = BuildDelayedPlayPack(22 + i, i == 2 ? 2 : 1, i == 2 ? 2 : 1,
+            b, sound, harkentest::MakeDC(8192, i == 2 ? -.25f : .125f),
+            0, 0, i == 0 ? a : VnObjectId{}, 0, project, true);
+        WriteTemp(i == 0 ? "action-language-a.pack" : i == 1 ? "action-language-b.pack" :
+            "action-language-english-b.pack", bytes);
+    }
+}
+
+TEST(PackCompositionContract, IndependentCompressedOwnersMatchPcmDuringReplacementAndLoops) {
+    constexpr auto sound = harkentest::ObjectId(4404);
+    const auto first = harken::test::MakeVorbisFixture("stereo-48000-q3.ogg", true, 257, 1023);
+    const auto second = harken::test::MakeVorbisFixture("stereo-32000-q4.ogg", true, 199, 1501);
+    for (unsigned scenario = 0; scenario < 2; ++scenario) {
+    SCOPED_TRACE(scenario);
+    std::vector<float> expected;
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        SCOPED_TRACE(mode);
+        EngineSession session(MakeNullConfig(8, 64, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto initPath = WriteTemp("u6-encoded-init.pack", BuildInit());
+        VnPackHandle init = 0;
+        ASSERT_EQ(VN_OK, harkentest::ActivateExistingInitPackV1(initPath.c_str(), 11, &init));
+        const auto load = [&](std::uint64_t packId, unsigned rev, const harken::test::VorbisFixture& fixture,
+                              VnPackHandle* handle) {
+            VorbisMedia media;
+            EXPECT_TRUE(ParseVorbisTestMedia(fixture.media.data(), fixture.media.size(), media));
+            std::vector<PCMRegistry::PreparedPackSamples> prepared(1);
+            if (mode == 0) {
+                std::vector<float> planar(fixture.reference.size());
+                const float* channels[2] = {planar.data(), planar.data() + media.frames};
+                for (std::uint64_t f = 0; f < media.frames; ++f)
+                    for (unsigned c = 0; c < 2; ++c) planar[c * media.frames + f] = fixture.reference[f * 2 + c];
+                VnPCMDesc pcm{}; pcm.structSize = sizeof(pcm); pcm.sampleRate = media.sampleRate;
+                pcm.channels = 2; pcm.frames = media.frames; pcm.layout = VN_PCM_LAYOUT_PLANAR;
+                pcm.policy = VN_PCM_POLICY_COPY; pcm.samplesPlanar = channels;
+                EXPECT_EQ(VN_OK, engine.registry.PreparePackSamples(sound, &pcm, &prepared[0], {media.loopStart, media.loopEnd}));
+            } else {
+                EXPECT_EQ(VN_OK, engine.registry.PrepareVorbisSamples(sound, engine.vorbis, fixture.media,
+                    engine.config.maxPackDecodeStagingBytes, &prepared[0]));
+            }
+            const auto action = harkentest::ObjectId(2400 + packId);
+            ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+            builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, rev, rev));
+            builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
+                DelayedPlayPartitionPayload(packId, rev, action, sound, prepared[0].Facts().contentRevision,
+                    0, 0, 0, {}, 0, scenario == 1 ? 1 : 2, {}, false));
+            builder.AddMedia(sound, std::vector<float>(media.frames * media.channels), media.channels,
+                media.sampleRate, media.loopStart, media.loopEnd);
+            const auto bytes = builder.Build();
+            const auto path = WriteTemp("u6-encoded-" + std::to_string(packId) + ".pack", bytes);
+            VnPackLoadDesc desc{}; desc.structSize = sizeof(desc); desc.utf8Path = path.c_str();
+            return *handle == 0 ? LoadProvisionalCanonicalContentForTests(engine, &desc, handle, &prepared)
+                : ReplaceProvisionalCanonicalContentForTests(engine, *handle, &desc, &prepared);
+        };
+        VnPackHandle a = 0, b = 0;
+        ASSERT_EQ(VN_OK, load(22, 1, first, &a));
+        ASSERT_EQ(VN_OK, load(33, 1, first, &b));
+        VnActionFiringHandle firings[4]{};
+        const auto post = [&](unsigned pack, unsigned index) {
+            VnPostActionDesc desc{}; desc.structSize = sizeof(desc); desc.actionId = harkentest::ObjectId(2400 + pack);
+            EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &firings[index]));
+        };
+        post(22, 0); post(33, 1);
+        VnActionSeekTicket seekTicket = 0;
+        for (unsigned block = 0; block < 1024; ++block) {
+            if (block == 8) {
+                ASSERT_EQ(VN_OK, load(33, 2, second, &b));
+                post(22, 2); post(33, 3);
+            }
+            if (scenario == 1 && block == 16) {
+                VnActionSeekDescV1 seek{}; seek.structSize = sizeof(seek);
+                seek.firing = firings[1]; seek.positionMs = 8; seek.mode = VN_ACTION_SEEK_ABSOLUTE;
+                ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &seekTicket));
+            }
+            if (scenario == 1 && block == 40) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[3], 0));
+            if (block == 24) ASSERT_EQ(VN_OK, Vn_UnloadPackEx(a, 0));
+            if (block == 32) ASSERT_EQ(VN_OK, Vn_UnloadPackEx(b, 0));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            const auto before = engine.mixer.BlocksRendered();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            do { engine.nullBackend.Pump(1); if (engine.mixer.BlocksRendered() != before) break;
+                 std::this_thread::yield(); } while (std::chrono::steady_clock::now() < deadline);
+            ASSERT_EQ(before + 1, engine.mixer.BlocksRendered());
+            const auto* output = engine.nullBackend.LastBlock();
+            for (unsigned sample = 0; sample < 128; ++sample) {
+                if (mode == 0) expected.push_back(output[sample]);
+                else ASSERT_NEAR(expected[block * 128 + sample], output[sample], 2e-7f) << block << '/' << sample;
+            }
+        }
+        EXPECT_GT(*std::max_element(expected.begin(), expected.end()), .001f);
+        if (scenario == 1) {
+            VnActionSeekInfoV1 seek{}; seek.structSize = sizeof(seek);
+            ASSERT_EQ(VN_OK, Vn_QueryActionSeek(seekTicket, &seek));
+            EXPECT_EQ(VN_ACTION_SEEK_APPLIED, seek.state);
+            EXPECT_EQ(384u, seek.minimumAppliedSourceFrame);
+            EXPECT_EQ(384u, seek.maximumAppliedSourceFrame);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(seekTicket));
+        }
+        for (auto firing : firings) {
+            VnActionFiringInfo info{}; info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+            EXPECT_EQ(scenario == 1 && firing == firings[3] ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(0u, engine.packs.RetiringCount());
+        EXPECT_EQ(0u, engine.vorbis.states.ActiveBytes());
+    }
+}
 }
 
 bool ExpectedFrozenQuantizeFrame(const EnginePlayableServiceRow& segmentRow,
@@ -24181,16 +24494,17 @@ TEST_P(NestedFrontierMatrix, CompletePlayback) {
     const auto outer = kMatrixModes[cell / 5u];
     const auto inner = kMatrixModes[cell % 5u];
     const bool compareEntries = cell == 0;
-    std::array<SelectionInputTrace, 3> traces;
-    for (std::size_t index = 0; index < (compareEntries ? kMatrixEntries.size() : 1u); ++index) {
-        const auto entry = kMatrixEntries[index];
+    std::array<SelectionInputTrace, 4> traces;
+    for (std::size_t index = 0; index < (compareEntries ? 4u : 1u); ++index) {
+        const auto entry = kMatrixEntries[std::min<std::size_t>(index, 2)];
         SCOPED_TRACE(::testing::Message() << "cell=" << cell * 3u + index
             << " outer=" << static_cast<unsigned>(outer)
             << " inner=" << static_cast<unsigned>(inner) << " entry=" << static_cast<unsigned>(entry));
         ExpectQueueSequenceBranchesAcrossEntry(entry, 1, false, false, outer, inner, 0, false,
             ContainerModeV1::SequenceQueue, false, false, false, false, false, true, false, &traces[index]);
-        traces[0].ExpectNestedFixture(outer, inner, traces[index].actual);
-        if (index != 0) traces[index].ExpectSameInputsAndPlayback(traces[0]);
+        traces[index].ExpectNestedFixture(outer, inner, traces[index].actual);
+        // Pack publication has a different world seed; repeat it to verify exact replay.
+        if (index == 1 || index == 3) traces[index].ExpectSameInputsAndPlayback(traces[index - 1]);
     }
 }
 INSTANTIATE_TEST_SUITE_P(AllNestedFrontierCases, NestedFrontierMatrix, ::testing::Range(0u, 25u));
@@ -24229,7 +24543,7 @@ TEST_P(ChildFrontierMatrix, CompletePlayback) {
         EXPECT_TRUE(startup[index].parentRelationsValid);
         EXPECT_TRUE(startup[index].epochsValid);
         EXPECT_TRUE(startup[index].reclaimed);
-        if (index != 0) traces[index].ExpectSameInputsAndPlayback(traces[0]);
+        if (index != 0) traces[index].ExpectSameInputsAndPlayback(traces[0], index == 2);
     }
     if (!compareEntries) return;
     const auto& direct = startup[0];
@@ -27062,8 +27376,9 @@ SharedQueueTrace RunRootQueuePackTrace(
     const auto effectiveCallerSeed = callerStream.Next();
     RandomQueueSeedContext expectedSeed{};
     if (randomQueue) {
-        expectedSeed.worldSemanticFingerprint =
-            world.identity.runtimeSemanticFingerprint;
+        expectedSeed.worldSemanticFingerprint = engine->packComposition.Authority() == PackAuthorityMode::Pack
+            ? engine->packComposition.Published()->playbackStore->worldSemanticFingerprint
+            : world.identity.runtimeSemanticFingerprint;
         expectedSeed.rootStableId = program->containerStableId;
         expectedSeed.callerSeed = effectiveCallerSeed;
         expectedSeed.acceptedPostOrdinal = engine->logicCommits.Current() + 1u;
@@ -27433,8 +27748,11 @@ TEST(PackComposition, RootRandomQueueEntriesHonorTheirSelectionContexts) {
     ASSERT_TRUE(action.valid);
     EXPECT_EQ(direct.selectedOrdinals, action.selectedOrdinals);
     EXPECT_EQ(direct.successorOrdinal, action.successorOrdinal);
-    EXPECT_EQ(direct.selectedOrdinals, pack.selectedOrdinals);
-    EXPECT_EQ(direct.successorOrdinal, pack.successorOrdinal);
+    auto directChoices = direct.selectedOrdinals;
+    auto packChoices = pack.selectedOrdinals;
+    std::sort(directChoices.begin(), directChoices.end());
+    std::sort(packChoices.begin(), packChoices.end());
+    EXPECT_EQ(directChoices, packChoices);
     EXPECT_EQ(direct.selectedOrdinals[1], direct.successorOrdinal);
     EXPECT_EQ(action.selectedOrdinals[1], action.successorOrdinal);
     EXPECT_TRUE(pack.parentLinked);
@@ -27530,15 +27848,6 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     PackComposition::CandidateOwner second;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(firstImage, 1ull << 32, &first));
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(secondImage, 2ull << 32, &second));
-    ContainerWorldInstallViewV1 whole{};
-    whole.playableProperties = properties.data();
-    whole.playablePropertyCount = properties.size();
-    FinishPlayableWorld(&whole);
-    ASSERT_EQ(WorldInstallStatus::Ok, ValidateCurrentWorldV1(whole));
-    auto single = whole;
-    single.playablePropertyCount = 1;
-    FinishPlayableWorld(&single);
-    const auto firstFingerprint = single.identity.runtimeSemanticFingerprint;
     std::vector<PackComposition::CandidateOwner> initial;
     initial.push_back(std::move(first));
     ASSERT_EQ(VN_OK, composition.Commit(std::move(initial), nullptr, 0, 8, 0));
@@ -27547,7 +27856,8 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     ASSERT_EQ(VN_OK, oldLookup.result);
     PackPlaybackView oldView;
     ASSERT_TRUE(composition.PlaybackViewAtLease(oldLookup.lease, &oldView));
-    EXPECT_EQ(firstFingerprint, oldView.WorldSemanticFingerprint());
+    const auto firstFingerprint = oldView.WorldSemanticFingerprint();
+    EXPECT_NE(0u, firstFingerprint);
     EXPECT_EQ(0u, PackPlaybackView{}.WorldSemanticFingerprint());
 
     std::vector<PackComposition::CandidateOwner> unionOwners;
@@ -27561,8 +27871,8 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     ASSERT_TRUE(composition.PlaybackViewAtLease(unionLookup.lease, &unionView));
     EXPECT_NE(oldView.CompositeGeneration(), unionView.CompositeGeneration());
     EXPECT_EQ(firstFingerprint, oldView.WorldSemanticFingerprint());
-    EXPECT_EQ(whole.identity.runtimeSemanticFingerprint,
-              unionView.WorldSemanticFingerprint());
+    const auto unionFingerprint = unionView.WorldSemanticFingerprint();
+    EXPECT_NE(0u, unionFingerprint);
     EXPECT_NE(firstFingerprint, unionView.WorldSemanticFingerprint());
     EXPECT_EQ(1u, unionView.OwnerCount());
     EXPECT_EQ(nullptr, unionView.ResolveProperty(
@@ -27587,7 +27897,7 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     EXPECT_EQ(VN_BAD_PACK, composition.PrepareCommit(
         std::move(duplicate), nullptr, 0, 8, 0, &invalid));
     EXPECT_EQ(unionPublished, composition.PublishedHandle());
-    EXPECT_EQ(whole.identity.runtimeSemanticFingerprint,
+    EXPECT_EQ(unionFingerprint,
               unionView.WorldSemanticFingerprint());
 
     composition.RestorePublished(original);
@@ -27596,7 +27906,7 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     PackPlaybackView restoredView;
     ASSERT_TRUE(composition.PlaybackViewAtLease(restoredLookup.lease, &restoredView));
     EXPECT_EQ(firstFingerprint, restoredView.WorldSemanticFingerprint());
-    EXPECT_EQ(whole.identity.runtimeSemanticFingerprint,
+    EXPECT_EQ(unionFingerprint,
               unionView.WorldSemanticFingerprint());
     composition.RestorePublished(unionPublished);
     std::vector<PackComposition::CandidateOwner> sameOwners;

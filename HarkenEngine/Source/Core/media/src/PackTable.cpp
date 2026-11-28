@@ -244,6 +244,24 @@ void PackTable::ResetRetiringRow(RetiringGeneration& row) noexcept {
     row.state = RetiringState::Free;
 }
 
+bool PackTable::RetiringDrained(const RetiringGeneration& row) const noexcept {
+    for (const auto& entry : row.packEntries) {
+        if (!entry.registration.HasReaders()) continue;
+        bool durableOwner = false;
+        if (entry.registration.OwnsSamples()) {
+            for (const auto& slot : m_slots) {
+                if (!slot.loaded) continue;
+                for (const auto& live : slot.entries)
+                    durableOwner |= live.registration.SharesEntry(entry.registration);
+            }
+        }
+        if (!durableOwner) return false;
+    }
+    for (const auto& entry : row.entries)
+        if (!entry.Drained()) return false;
+    return true;
+}
+
 void PackTable::ReleaseRetiringRow(RetiringGeneration& row) noexcept {
     ResetRetiringRow(row);
     if (row.generation == std::numeric_limits<std::uint64_t>::max()) {
@@ -841,7 +859,7 @@ VnResult PackTable::CommitPreparedReplace(PreparedReplaceToken* token,
     // Pin the old generation only while voices still read it; a fully
     // drained one (nothing was playing) frees right here on the logic
     // thread.
-    if (old->closureRefCount == 0 && old->Drained()) {
+    if (old->closureRefCount == 0 && RetiringDrained(*old)) {
         ReleaseRetiringRow(*old);
     } else {
         old->state = RetiringState::Live;
@@ -854,7 +872,7 @@ void PackTable::SweepRetiring(RetainResourceTokenFn retain,
                               void* retainCtx) {
     for (RetiringGeneration& row : m_retiring) {
         if (row.state != RetiringState::Live || row.closureRefCount != 0 ||
-            !row.Drained()) {
+            !RetiringDrained(row)) {
             continue;
         }
         if (row.resourceToken != 0 &&
@@ -1230,6 +1248,7 @@ VnResult PackTable::PrepareCanonicalSet(
             const float* samples = nullptr;
             PCMRegistry::PreparedPackSamples* prepared = nullptr;
             PCMRegistry::PackReference reference;
+            std::size_t registrationIndex = SIZE_MAX;
 
             const PackMediaRange* Range() const noexcept {
                 return prepared != nullptr ? prepared->Range() : nullptr;
@@ -1246,7 +1265,8 @@ VnResult PackTable::PrepareCanonicalSet(
                 return view;
             }
         };
-        std::map<VnSoundId, MediaSource> mediaUnion;
+        std::map<VnSoundId, std::vector<MediaSource>> mediaUnion;
+        std::vector<std::vector<std::size_t>> memberGroups(members.size());
         const auto sameMedia = [](const MediaSource& left, const MediaSource& right) {
             const auto& a = *left.media;
             const auto& b = *right.media;
@@ -1260,8 +1280,16 @@ VnResult PackTable::PrepareCanonicalSet(
                 return MediaContentMatch::Equal;
             return MatchMediaContent(left.View(), left.Range(), right.View(), right.Range());
         };
-        for (const auto& member : members) {
+        std::vector<std::size_t> memberOrder(members.size());
+        for (std::size_t i = 0; i < members.size(); ++i) memberOrder[i] = i;
+        std::sort(memberOrder.begin(), memberOrder.end(), [&](auto left, auto right) {
+            return members[left].revisionKey.packStableId < members[right].revisionKey.packStableId;
+        });
+        std::size_t groupCount = 0;
+        for (const auto memberIndex : memberOrder) {
+            const auto& member = members[memberIndex];
             if (member.keep) continue;
+            memberGroups[memberIndex].resize(member.media->size());
             for (std::size_t entry = 0; entry < member.media->size(); ++entry) {
                 const auto& media = (*member.media)[entry];
                 MediaSource source;
@@ -1279,131 +1307,152 @@ VnResult PackTable::PrepareCanonicalSet(
                 } else {
                     source.samples = reinterpret_cast<const float*>(member.bytes->get() + media.blobOffset);
                 }
-                const auto [it, inserted] = mediaUnion.emplace(media.soundId, source);
-                if (!inserted) {
-                    const auto match = sameMedia(it->second, source);
-                    if (match == MediaContentMatch::LeftFailed ||
-                        match == MediaContentMatch::RightFailed) return VN_BAD_PACK;
-                    if (match != MediaContentMatch::Equal) {
-                        m_conflictingSoundId = media.soundId;
-                        return VN_IN_USE;
-                    }
+                auto& groups = mediaUnion[media.soundId];
+                std::size_t group = 0;
+                for (; group < groups.size(); ++group) {
+                    const auto match = sameMedia(groups[group], source);
+                    if (match == MediaContentMatch::LeftFailed || match == MediaContentMatch::RightFailed)
+                        return VN_BAD_PACK;
+                    if (match == MediaContentMatch::Equal) break;
                 }
+                if (group == groups.size()) { groups.push_back(std::move(source)); ++groupCount; }
+                memberGroups[memberIndex][entry] = group;
             }
         }
-        const auto unaffectedOwns = [&](VnSoundId id, std::uint64_t cookie) {
+        const auto unaffectedReference = [&](VnSoundId id, const PCMRegistry::PackReference& current) {
+            PCMRegistry::PackReference result;
             for (std::size_t index = 0; index < m_slots.size(); ++index) {
                 const auto& slot = m_slots[index];
-                if (!slot.loaded || prepared.m_changes[index].touched) {
-                    continue;
-                }
+                if (!slot.loaded || prepared.m_changes[index].touched) continue;
                 for (const auto& entry : slot.entries) {
-                    if (entry.soundId == id && entry.registrationCookie == cookie &&
-                        entry.registration.OwnsSamples()) {
-                        return true;
-                    }
+                    if (entry.soundId != id || entry.registrationCookie != current.Cookie()) continue;
+                    if (entry.registration.SharesEntry(current)) return current;
+                    if (!result.Valid()) result = entry.registration;
                 }
             }
-            return false;
+            return result;
         };
         std::vector<PCMRegistry::PackReferenceRegistration> registrations;
-        registrations.reserve(mediaUnion.size());
-        std::vector<std::array<const float*, kMaxChannels>> planes(mediaUnion.size());
-        std::size_t sourceIndex = 0;
-        for (auto& [id, source] : mediaUnion) {
+        registrations.reserve(groupCount);
+        std::vector<std::array<const float*, kMaxChannels>> planes(groupCount);
+        std::map<VnSoundId, bool> preserveCurrent;
+        std::size_t planeIndex = 0;
+        const auto matchesReference = [&](const PackEntry& old, const MediaSource& source) {
             const auto& media = *source.media;
+            const auto facts = old.registration.Facts();
             const auto loop = CanonicalPcmLoop(media);
+            if (facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
+                facts.frames != media.frameCount || facts.loop.startFrame != loop.startFrame ||
+                facts.loop.endFrame != loop.endFrame || old.flags != media.flags ||
+                old.loopStartFrame != media.loopStartFrame || old.loopEndFrame != media.loopEndFrame)
+                return MediaContentMatch::Different;
+            const auto range = old.registration.Range();
+            return MatchMediaContent(old.registration.View(), range.get(), source.View(), source.Range());
+        };
+        for (auto& [id, groups] : mediaUnion) {
             const auto cookie = registry.CookieOf(id);
-            if (cookie != 0) {
-                const PackEntry* old = FindEntryBySound(id, registry);
-                if (old == nullptr || !old->registration.OwnsSamples()) {
-                    m_conflictingSoundId = id;
-                    return VN_IN_USE;
+            const auto current = registry.ReferenceOf(id, cookie);
+            const PackEntry* currentEntry = cookie == 0 ? nullptr : FindEntryBySound(id, registry);
+            if (cookie != 0 && (currentEntry == nullptr || !currentEntry->registration.OwnsSamples())) {
+                m_conflictingSoundId = id;
+                return VN_IN_USE;
+            }
+            const auto remaining = unaffectedReference(id, current);
+            preserveCurrent[id] = remaining.SharesEntry(current) && current.Valid();
+            if (remaining.Valid() && !preserveCurrent[id]) {
+                PCMRegistry::PackReferenceRegistration promotion;
+                promotion.soundId = id; promotion.identity = remaining;
+                registrations.push_back(std::move(promotion));
+            }
+            for (std::size_t group = 0; group < groups.size(); ++group) {
+                auto& source = groups[group];
+                const auto tryReference = [&](const PackEntry& entry) {
+                    const auto match = matchesReference(entry, source);
+                    if (match == MediaContentMatch::Equal) source.reference = entry.registration;
+                    return match;
+                };
+                if (currentEntry != nullptr && tryReference(*currentEntry) == MediaContentMatch::RightFailed)
+                    return VN_BAD_PACK;
+                for (const auto& slot : m_slots) {
+                    if (!slot.loaded || source.reference.Valid()) continue;
+                    for (const auto& entry : slot.entries) {
+                        if (entry.soundId != id || !entry.registration.OwnsSamples()) continue;
+                        if (tryReference(entry) == MediaContentMatch::RightFailed) return VN_BAD_PACK;
+                        if (source.reference.Valid()) break;
+                    }
                 }
-                const PCMView view = old->registration.View();
-                const auto facts = old->registration.Facts();
-                const auto oldRange = old->registration.Range();
-                bool equal = facts.sampleRate == media.sampleRate &&
-                    facts.channelCount == media.channelCount && facts.frames == media.frameCount &&
-                    (!view.Valid() || view.stride == 1) &&
-                    facts.loop.startFrame == loop.startFrame &&
-                    facts.loop.endFrame == loop.endFrame &&
-                    old->flags == media.flags &&
-                    old->loopStartFrame == media.loopStartFrame &&
-                    old->loopEndFrame == media.loopEndFrame;
-                if (equal) {
-                    // A published range whose file changed in place no longer
-                    // proves equality; only the candidate's own failure refuses.
-                    const auto match = MatchMediaContent(view, oldRange.get(), source.View(), source.Range());
-                    if (match == MediaContentMatch::RightFailed) return VN_BAD_PACK;
-                    equal = match == MediaContentMatch::Equal;
-                }
-                if (equal) {
-                    source.reference = old->registration;
+                const bool publish = !remaining.Valid() && group == 0;
+                if (publish && current.Valid() && source.reference.SharesEntry(current)) {
+                    preserveCurrent[id] = true;
                     continue;
                 }
-                if (unaffectedOwns(id, cookie)) {
-                    m_conflictingSoundId = id;
-                    return VN_IN_USE;
+                if (!publish && source.reference.Valid()) continue;
+                PCMRegistry::PackReferenceRegistration registration{};
+                registration.soundId = id;
+                registration.publishCurrent = publish;
+                if (source.reference.Valid()) {
+                    if (current.Valid() && source.reference.Cookie() == cookie)
+                        registration.identity = source.reference;
+                    else registration.content = source.reference;
                 }
+                if (!source.reference.Valid()) {
+                    if (source.prepared != nullptr) registration.samples = source.prepared;
+                    else {
+                        const auto& media = *source.media;
+                        auto& channelPlanes = planes[planeIndex++];
+                        for (std::uint32_t ch = 0; ch < media.channelCount; ++ch)
+                            channelPlanes[ch] = source.samples + static_cast<std::size_t>(ch) * media.frameCount;
+                        registration.loop = CanonicalPcmLoop(media);
+                        registration.desc.structSize = sizeof(VnPCMDesc);
+                        registration.desc.sampleRate = media.sampleRate;
+                        registration.desc.channels = media.channelCount;
+                        registration.desc.layout = VN_PCM_LAYOUT_PLANAR;
+                        registration.desc.policy = VN_PCM_POLICY_COPY;
+                        registration.desc.frames = media.frameCount;
+                        registration.desc.samplesPlanar = channelPlanes.data();
+                    }
+                }
+                source.registrationIndex = registrations.size();
+                registrations.push_back(std::move(registration));
+                source.reference = {};
             }
-            PCMRegistry::PackReferenceRegistration registration{};
-            registration.soundId = id;
-            if (source.prepared != nullptr) {
-                registration.samples = source.prepared;
-                registrations.push_back(registration);
-                continue;
-            }
-            auto& channelPlanes = planes[sourceIndex++];
-            for (std::uint32_t ch = 0; ch < media.channelCount; ++ch) {
-                channelPlanes[ch] = source.samples + static_cast<std::size_t>(ch) * media.frameCount;
-            }
-            registration.loop = loop;
-            registration.desc.structSize = sizeof(VnPCMDesc);
-            registration.desc.sampleRate = media.sampleRate;
-            registration.desc.channels = media.channelCount;
-            registration.desc.layout = VN_PCM_LAYOUT_PLANAR;
-            registration.desc.policy = VN_PCM_POLICY_COPY;
-            registration.desc.frames = media.frameCount;
-            registration.desc.samplesPlanar = channelPlanes.data();
-            registrations.push_back(registration);
         }
         std::map<VnSoundId, PreparedSetMutation::RetiringMedia> retiring;
         for (std::size_t index = 0; index < m_slots.size(); ++index) {
-            if (!prepared.m_changes[index].touched || !m_slots[index].loaded) {
-                continue;
-            }
+            if (!prepared.m_changes[index].touched || !m_slots[index].loaded) continue;
             for (const auto& entry : m_slots[index].entries) {
-                if (registry.CookieOf(entry.soundId) != entry.registrationCookie ||
-                    unaffectedOwns(entry.soundId, entry.registrationCookie)) {
-                    continue;
-                }
-                const auto next = mediaUnion.find(entry.soundId);
-                if (next != mediaUnion.end() &&
-                    next->second.reference.Cookie() == entry.registrationCookie) {
-                    continue;
+                const auto current = registry.ReferenceOf(entry.soundId, entry.registrationCookie);
+                if (!current.Valid() || !current.SharesEntry(entry.registration)) continue;
+                const auto next = preserveCurrent.find(entry.soundId);
+                if (next != preserveCurrent.end() && next->second) continue;
+                if (next == preserveCurrent.end()) {
+                    const auto remaining = unaffectedReference(entry.soundId, current);
+                    if (remaining.SharesEntry(current)) continue;
+                    if (remaining.Valid() && !retiring.contains(entry.soundId)) {
+                        PCMRegistry::PackReferenceRegistration promotion{};
+                        promotion.soundId = entry.soundId; promotion.identity = remaining;
+                        registrations.push_back(std::move(promotion));
+                    }
                 }
                 retiring.emplace(entry.soundId, PreparedSetMutation::RetiringMedia{
                     entry.soundId, entry.registrationCookie, index});
             }
         }
         prepared.m_retiringMedia.reserve(retiring.size());
-        for (const auto& [id, row] : retiring) {
-            prepared.m_retiringMedia.push_back(row);
-        }
+        for (const auto& [id, row] : retiring) prepared.m_retiringMedia.push_back(row);
         const VnResult staged = registry.PreparePackMutation(
             registrations.data(), registrations.size(), retiring.size(), &prepared.m_pcm);
-        if (staged != VN_OK) {
-            return staged;
-        }
-        for (auto& [id, source] : mediaUnion) {
-            if (!source.reference.Valid()) {
-                source.reference = prepared.m_pcm.ReferenceOf(id);
-            }
-        }
-        for (const auto index : prepared.m_members) {
-            for (auto& entry : prepared.m_changes[index].entries) {
-                entry.registration = mediaUnion.at(entry.soundId).reference;
+        if (staged != VN_OK) return staged;
+        for (auto& [id, groups] : mediaUnion)
+            for (auto& source : groups)
+                if (!source.reference.Valid()) source.reference = prepared.m_pcm.ReferenceAt(source.registrationIndex);
+        for (std::size_t memberIndex = 0; memberIndex < members.size(); ++memberIndex) {
+            const auto index = prepared.m_members[memberIndex];
+            auto& entries = prepared.m_changes[index].entries;
+            for (std::size_t entryIndex = 0; entryIndex < entries.size(); ++entryIndex) {
+                auto& entry = entries[entryIndex];
+                const auto& identity = mediaUnion.at(entry.soundId)[memberGroups[memberIndex][entryIndex]].reference;
+                entry.registration = identity;
                 entry.registrationCookie = entry.registration.Cookie();
             }
         }
@@ -1541,7 +1590,7 @@ void PackTable::CommitPreparedSet(PreparedSetMutation* prepared,
     }
     for (auto& change : prepared->m_changes) {
         if (auto* row = RetiringRowFor(change.predecessor)) {
-            if (change.retainAnchor || row->closureRefCount != 0 || !row->Drained()) {
+            if (change.retainAnchor || row->closureRefCount != 0 || !RetiringDrained(*row)) {
                 row->state = RetiringState::Live;
             } else {
                 ReleaseRetiringRow(*row);
@@ -1586,86 +1635,86 @@ VnResult PackTable::PrepareCanonicalMedia(
         samples == nullptr ? parsedMedia.size() : 0);
     registrations.reserve(parsedMedia.size());
     const Slot* predecessor = SlotFor(replacing);
+    std::vector<std::size_t> registrationIndices(parsedMedia.size(), SIZE_MAX);
     for (std::size_t i = 0; i < parsedMedia.size(); ++i) {
-        const PackTocEntry& media = parsedMedia[i];
-        const PcmLoopRegion loop = CanonicalPcmLoop(media);
+        const auto& media = parsedMedia[i];
+        const auto loop = CanonicalPcmLoop(media);
         auto* prepared = samples != nullptr ? &(*samples)[i] : nullptr;
-        const auto preparedView = prepared != nullptr ? prepared->View() : PCMView{};
-        const auto preparedFacts = prepared != nullptr ? prepared->Facts() : PcmMediaFacts{};
-        if (prepared != nullptr &&
-            (!prepared->IsPrepared() || prepared->SoundId() != media.soundId ||
-             preparedFacts.sampleRate != media.sampleRate ||
-             preparedFacts.channelCount != media.channelCount || preparedFacts.frames != media.frameCount ||
-             (preparedView.Valid() && preparedView.stride != 1) ||
-             preparedFacts.loop.startFrame != loop.startFrame ||
-             preparedFacts.loop.endFrame != loop.endFrame))
-            return VN_INVALID_ARG;
-        const float* blob = prepared == nullptr
-            ? reinterpret_cast<const float*>(bytes.get() + media.blobOffset) : nullptr;
-        const std::uint64_t cookie = registry.CookieOf(media.soundId);
-        if (cookie != 0) {
-            const PackEntry* existing = FindEntryBySound(media.soundId, registry);
-            if (existing == nullptr || !existing->registration.OwnsSamples()) {
-                return VN_IN_USE;
+        PCMView candidate = prepared != nullptr ? prepared->View() : PCMView{};
+        if (prepared != nullptr) {
+            const auto facts = prepared->Facts();
+            if (!prepared->IsPrepared() || prepared->SoundId() != media.soundId ||
+                facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
+                facts.frames != media.frameCount || (candidate.Valid() && candidate.stride != 1) ||
+                facts.loop.startFrame != loop.startFrame || facts.loop.endFrame != loop.endFrame)
+                return VN_INVALID_ARG;
+        } else {
+            const auto* blob = reinterpret_cast<const float*>(bytes.get() + media.blobOffset);
+            candidate.sampleRate = media.sampleRate;
+            candidate.channelCount = media.channelCount;
+            candidate.frames = media.frameCount;
+            candidate.loop = loop;
+            for (std::uint32_t ch = 0; ch < media.channelCount; ++ch)
+                candidate.channels[ch] = planes[i][ch] = blob + static_cast<std::size_t>(ch) * media.frameCount;
+        }
+        const auto* range = prepared != nullptr ? prepared->Range() : nullptr;
+        const auto cookie = registry.CookieOf(media.soundId);
+        const auto current = registry.ReferenceOf(media.soundId, cookie);
+        const auto* currentEntry = cookie != 0 ? FindEntryBySound(media.soundId, registry) : nullptr;
+        if (cookie != 0 && (currentEntry == nullptr || !currentEntry->registration.OwnsSamples()))
+            return VN_IN_USE;
+        PCMRegistry::PackReference matching;
+        const auto matchEntry = [&](const PackEntry& old) {
+            const auto facts = old.registration.Facts();
+            if (facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
+                facts.frames != media.frameCount || facts.loop.startFrame != loop.startFrame ||
+                facts.loop.endFrame != loop.endFrame || old.flags != media.flags ||
+                old.loopStartFrame != media.loopStartFrame || old.loopEndFrame != media.loopEndFrame)
+                return MediaContentMatch::Different;
+            const auto oldRange = old.registration.Range();
+            const auto match = MatchMediaContent(old.registration.View(), oldRange.get(), candidate, range);
+            if (match == MediaContentMatch::Equal) matching = old.registration;
+            return match;
+        };
+        if (currentEntry != nullptr && matchEntry(*currentEntry) == MediaContentMatch::RightFailed)
+            return VN_BAD_PACK;
+        for (const auto& slot : m_slots) {
+            if (!slot.loaded || matching.Valid()) continue;
+            for (const auto& old : slot.entries) {
+                if (old.soundId != media.soundId || !old.registration.OwnsSamples()) continue;
+                if (matchEntry(old) == MediaContentMatch::RightFailed) return VN_BAD_PACK;
+                if (matching.Valid()) break;
             }
-            const PCMView view = existing->registration.View();
-            const auto facts = existing->registration.Facts();
-            const auto existingRange = existing->registration.Range();
-            bool equal = facts.sampleRate == media.sampleRate &&
-                facts.channelCount == media.channelCount && facts.frames == media.frameCount &&
-                (!view.Valid() || view.stride == 1) &&
-                facts.loop.startFrame == loop.startFrame &&
-                facts.loop.endFrame == loop.endFrame &&
-                existing->flags == media.flags &&
-                existing->loopStartFrame == media.loopStartFrame &&
-                existing->loopEndFrame == media.loopEndFrame;
-            if (equal) {
-                PCMView candidate = preparedView;
-                if (prepared == nullptr) {
-                    candidate = view;
-                    candidate.sampleFormat = PcmSampleFormat::Float32;
-                    candidate.contentRevision = 0;
-                    for (std::uint32_t ch = 0; ch < media.channelCount; ++ch)
-                        candidate.channels[ch] = blob + static_cast<std::size_t>(ch) * media.frameCount;
-                    candidate.sampleRate = media.sampleRate;
-                    candidate.channelCount = media.channelCount;
-                    candidate.frames = media.frameCount;
-                    candidate.stride = 1;
-                    candidate.loop = loop;
-                }
-                const auto match = MatchMediaContent(view, existingRange.get(), candidate,
-                                                prepared != nullptr ? prepared->Range() : nullptr);
-                if (match == MediaContentMatch::RightFailed) return VN_BAD_PACK;
-                equal = match == MediaContentMatch::Equal;
-            }
-            if (equal) {
-                entries[i].registration = existing->registration;
-                entries[i].registrationCookie = cookie;
-                continue;
-            }
-            if (predecessor == nullptr ||
-                OtherPackReferences(replacing, media.soundId, cookie)) {
-                m_conflictingSoundId = media.soundId;
-                return VN_IN_USE;
-            }
+        }
+        const bool publish = cookie == 0 ||
+            (predecessor != nullptr && !OtherPackReferences(replacing, media.soundId, cookie));
+        if (matching.Valid() && (!publish || matching.SharesEntry(current))) {
+            entries[i].registration = matching;
+            entries[i].registrationCookie = matching.Cookie();
+            continue;
         }
         PCMRegistry::PackReferenceRegistration registration{};
         registration.soundId = media.soundId;
-        if (prepared != nullptr) {
-            registration.samples = prepared;
-        } else {
-            for (std::uint32_t ch = 0; ch < media.channelCount; ++ch)
-                planes[i][ch] = blob + static_cast<std::size_t>(ch) * media.frameCount;
-            registration.loop = loop;
-            registration.desc.structSize = sizeof(VnPCMDesc);
-            registration.desc.sampleRate = media.sampleRate;
-            registration.desc.channels = media.channelCount;
-            registration.desc.layout = VN_PCM_LAYOUT_PLANAR;
-            registration.desc.policy = VN_PCM_POLICY_COPY;
-            registration.desc.frames = media.frameCount;
-            registration.desc.samplesPlanar = planes[i].data();
+        registration.publishCurrent = publish;
+        if (matching.Valid()) {
+            if (matching.Cookie() == cookie) registration.identity = matching;
+            else registration.content = matching;
         }
-        registrations.push_back(registration);
+        if (!matching.Valid()) {
+            if (prepared != nullptr) registration.samples = prepared;
+            else {
+                registration.loop = loop;
+                registration.desc.structSize = sizeof(VnPCMDesc);
+                registration.desc.sampleRate = media.sampleRate;
+                registration.desc.channels = media.channelCount;
+                registration.desc.layout = VN_PCM_LAYOUT_PLANAR;
+                registration.desc.policy = VN_PCM_POLICY_COPY;
+                registration.desc.frames = media.frameCount;
+                registration.desc.samplesPlanar = planes[i].data();
+            }
+        }
+        registrationIndices[i] = registrations.size();
+        registrations.push_back(std::move(registration));
     }
     std::size_t retiringCount = 0;
     if (predecessor != nullptr) {
@@ -1685,9 +1734,11 @@ VnResult PackTable::PrepareCanonicalMedia(
     if (staged != VN_OK) {
         return staged;
     }
-    for (PackEntry& entry : entries) {
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        auto& entry = entries[i];
         if (!entry.registration.Valid()) {
-            entry.registration = out->ReferenceOf(entry.soundId);
+            const auto identity = out->ReferenceAt(registrationIndices[i]);
+            entry.registration = identity;
             entry.registrationCookie = entry.registration.Cookie();
         }
     }
@@ -1821,10 +1872,14 @@ VnResult PackTable::CanUnload(VnPackHandle handle,
     for (const PackEntry& entry : slot->entries) {
         // Cookie provenance controls removal of the current registration;
         // original readers independently control the lifetime of Pack bytes.
-        const PCMView original = entry.registration.View();
-        if (!entry.registration.OwnsSamples() && original.useCount != nullptr &&
-            original.useCount->load(std::memory_order_acquire) != 0) {
-            return VN_IN_USE;
+        if (entry.registration.HasReaders()) {
+            bool retained = false;
+            for (const auto& peer : m_slots) {
+                if (&peer == slot || !peer.loaded) continue;
+                for (const auto& reference : peer.entries)
+                    retained |= reference.registration.SharesEntry(entry.registration);
+            }
+            if (!entry.registration.OwnsSamples() || !retained) return VN_IN_USE;
         }
         if (registry.CookieOf(entry.soundId) != entry.registrationCookie ||
             OtherPackReferences(handle, entry.soundId, entry.registrationCookie)) {
@@ -2077,13 +2132,14 @@ void PackTable::CommitPreparedMutation(
         return;
     }
     for (const PackEntry& owned : slot->entries) {
-        if (OtherPackReferences(prepared->m_handle, owned.soundId,
+        if (!prepared->m_pcm.ReferenceOf(owned.soundId).Valid() &&
+            (OtherPackReferences(prepared->m_handle, owned.soundId,
                                 owned.registrationCookie) ||
             std::any_of(prepared->m_entries.begin(), prepared->m_entries.end(),
                 [&](const PackEntry& next) {
                     return next.soundId == owned.soundId &&
                         next.registrationCookie == owned.registrationCookie;
-                })) {
+                }))) {
             continue;
         }
         PCMRegistry::RetiredGeneration generation;
@@ -2238,7 +2294,7 @@ VnResult PackTable::ReplacePreparedV2(
     slot->closureRefCount = 0;
     CommitResourceRevisionToken(resourceToken);
     if (outPredecessor == nullptr) {
-        if (old->closureRefCount == 0 && old->Drained()) {
+        if (old->closureRefCount == 0 && RetiringDrained(*old)) {
             ReleaseRetiringRow(*old);
         } else {
             old->state = RetiringState::Live;
@@ -2256,7 +2312,7 @@ void PackTable::ParkRetiredReplace(VnPackHandle handle,
     if (row == nullptr) {
         return;
     }
-    if (retainAnchor || row->closureRefCount != 0 || !row->Drained()) {
+    if (retainAnchor || row->closureRefCount != 0 || !RetiringDrained(*row)) {
         row->state = RetiringState::Live;
     } else {
         ReleaseRetiringRow(*row);
@@ -2305,7 +2361,7 @@ void PackTable::RestorePreparedReplaceV2(VnPackHandle handle,
     row->resourceToken = successorToken;
     row->closureRefCount = successorClosureRefCount;
     row->packEntries = std::move(successorPackEntries);
-    if (row->closureRefCount == 0 && row->Drained()) {
+    if (row->closureRefCount == 0 && RetiringDrained(*row)) {
         ReleaseRetiringRow(*row);
     } else {
         row->state = RetiringState::Live;

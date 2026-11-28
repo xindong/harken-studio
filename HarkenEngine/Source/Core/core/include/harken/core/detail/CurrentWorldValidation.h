@@ -145,6 +145,10 @@ HARKEN_CORE_DETAIL_HIDDEN WorldInstallStatus ValidateCurrentWorldCompositeV1(
 HARKEN_CORE_DETAIL_HIDDEN WorldInstallStatus ValidateCurrentWorldPartitionLocalV1(
     const ContainerWorldInstallViewV1& world) noexcept;
 
+// Call only after the constituent rows passed full validation in their own closure.
+HARKEN_CORE_DETAIL_HIDDEN WorldInstallStatus ValidateCurrentWorldAggregateV1(
+    const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept;
+
 HARKEN_CORE_DETAIL_HIDDEN WorldInstallStatus ValidateCurrentWorldWithBudget(
     const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept;
 

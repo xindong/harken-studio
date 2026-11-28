@@ -70,9 +70,14 @@ std::vector<float> Linear(const std::vector<std::uint8_t>& ogg) {
 
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
     std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
+    return MakeVorbisFixture("signal-" + std::to_string(channels) + ".ogg", streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
+}
+
+VorbisFixture MakeVorbisFixture(const std::string& fileName, bool streaming,
+    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
     Require(granularity != 0);
     const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
-        "Fixtures" / "Vorbis" / ("signal-" + std::to_string(channels) + ".ogg");
+        "Fixtures" / "Vorbis" / fileName;
     std::ifstream file(path, std::ios::binary);
     std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
     Require(!ogg.empty() && ogg.size() < std::numeric_limits<long>::max());
@@ -101,7 +106,7 @@ VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
     Require(pageResult == 0 && ended && packets.size() > 4);
     Headers headers;
     for (std::size_t i = 0; i < 3; ++i) headers.Read(packets[i], i == 0);
-    Require(static_cast<unsigned>(headers.info.channels) == channels);
+    const auto channels = static_cast<unsigned>(headers.info.channels);
     std::vector<std::uint64_t> offsets, starts, ends;
     std::vector<std::uint8_t> data;
     long previous = 0; std::uint64_t produced = 0;

@@ -33,6 +33,7 @@ namespace Harken
             packSource = source;
             ProjectId = names.Project.ToString();
             initNames = names;
+            names.Session = this;
         }
 
         internal void CompletePackSourceStartup(VnCanonicalPackSetActivationReportV1 report, NameTable.Table names)
@@ -182,7 +183,7 @@ namespace Harken
         {
             VnResult allowed = PackMutationAllowed();
             if (allowed != VnResult.VN_OK) return allowed;
-            bool resident = captured == null && initSelection != null && Language.Length == 0 && expectedId == 0 &&
+            bool resident = captured == null && initSelection != null && Language.Length == 0 && !HasActionLanguageOverrides && expectedId == 0 &&
                 !refresh && names.Length != 0;
             if (resident && HarkenEngine.NativeAbiMinor >= 2 && !directEntryMissing && !cancellation.CanBeCanceled &&
                 names.Length <= SmallBatchLimit && (directoryLease == null ? KnownOwnerCount == 0 :
@@ -222,7 +223,7 @@ namespace Harken
                 if (captured != null)
                     foreach (PackMetadataInput input in captured.Values)
                     {
-                        VnResult current = packSource.Validate(input);
+                        VnResult current = ValidateSelectedPack(input);
                         if (!active) return VnResult.VN_NOT_INITIALIZED;
                         if (current != VnResult.VN_OK) return current;
                     }
@@ -261,8 +262,8 @@ namespace Harken
                     PackMetadataInput input;
                     VnResult result;
                     if (captured != null && captured.TryGetValue(name, out input))
-                        result = packSource.Validate(input);
-                    else result = packSource.Capture(name, project, initBytes, out input, retained);
+                        result = ValidateSelectedPack(input);
+                    else result = CaptureSelectedPack(name, project, out input, retained);
                     if (!active) return VnResult.VN_NOT_INITIALIZED;
                     if (result != VnResult.VN_OK) return result;
                     if (expectedId != 0 && input.Facts.packStableId != expectedId) return VnResult.VN_PACK_STALE_REVISION;
@@ -294,11 +295,21 @@ namespace Harken
                     retained += input.RetainedResidentBytes;
                     acquired[i] = owner;
                 }
+                var nextSources = actionSources;
+                var nextPending = pendingActionSources;
+                if (pendingActionSources.Count != 0 && changes.Count != 0)
+                {
+                    nextSources = new Dictionary<VnObjectId, PackSource>(actionSources);
+                    nextPending = new Dictionary<string, PackSource>(pendingActionSources, StringComparer.Ordinal);
+                    foreach (PackMetadataInput input in changes.Values)
+                        if (nextPending.TryGetValue(input.Names.Name, out PackSource selected))
+                        { nextSources[input.Names.RootId] = selected; nextPending.Remove(input.Names.Name); }
+                }
                 if (changes.Count != 0)
                 {
                     foreach (PackMetadataInput input in changes.Values)
                     {
-                        VnResult current = packSource.Validate(input);
+                        VnResult current = ValidateSelectedPack(input);
                         if (!active) return VnResult.VN_NOT_INITIALIZED;
                         if (current != VnResult.VN_OK) return current;
                     }
@@ -309,6 +320,8 @@ namespace Harken
                     VnResult result = CommitActionPacks(nextPacks, nextNames, changes);
                     if (result != VnResult.VN_OK) return result;
                 }
+                actionSources = nextSources;
+                pendingActionSources = nextPending;
                 // Everything which can allocate or reject preceded native publication.
                 foreach (SharedPack owner in acquired) ++owner.Requests;
                 return VnResult.VN_OK;

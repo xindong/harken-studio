@@ -128,6 +128,30 @@ namespace Harken
                                     ulong callerSeed,
                                     out ActionFiring firing)
         {
+            var session = NameTable.LanguageSession;
+            if (session != null && NameTable.FindAction(actionId, out var action) == VnResult.VN_OK)
+            {
+                // A nested copy can have the same Action id in a different language.
+                var binding = action.Owner.Binding;
+                binding.rootActionId = actionId;
+                string name = action.Owner.Names.Name;
+                byte* key = stackalloc byte[129];
+                for (int i = 0; i < name.Length; ++i) key[i] = (byte)name[i];
+                key[name.Length] = 0;
+                fixed (char* chars = name)
+                {
+                    var request = new VnNamedResidentPostV1
+                    {
+                        structSize = (uint)sizeof(VnNamedResidentPostV1), keys = (IntPtr)key, keyCapacity = 129,
+                        name = (IntPtr)chars, nameUnits = (uint)name.Length, rows = (IntPtr)(&binding), rowCount = 1,
+                        initHandle = session.InitPack.Handle, setRevision = session.SetRevision,
+                        emitter = emitter.Handle, callerSeed = callerSeed
+                    };
+                    var posted = HarkenNative.Vn_PostNamedResidentActionV1(request, out ulong ownedHandle);
+                    firing = new ActionFiring(ownedHandle);
+                    return posted;
+                }
+            }
             VnPostActionDesc desc = default;
             desc.structSize = (uint)sizeof(VnPostActionDesc);
             desc.actionId = actionId;

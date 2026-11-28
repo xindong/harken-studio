@@ -352,7 +352,8 @@ VnResult PCMRegistry::UnregisterPCM(VnSoundId soundId) {
     if (it == m_entries.end()) {
         return VN_UNKNOWN_ID;
     }
-    if (it->second->uses.load(std::memory_order_acquire) != 0) {
+    if (it->second->view.useCount != nullptr &&
+        it->second->view.useCount->load(std::memory_order_acquire) != 0) {
         return VN_IN_USE;
     }
     m_entries.erase(it);
@@ -395,7 +396,8 @@ VnResult PCMRegistry::PrepareReplacePCM(VnSoundId soundId,
     out->m_desc = desc;
     out->m_contentRevision = contentRevision;
     out->m_loop = loop;
-    out->m_generation = &it->second->uses;
+    out->m_generation = it->second->view.useCount;
+    out->m_registrationCookie = it->second->cookie;
     return VN_OK;
 }
 
@@ -405,7 +407,7 @@ VnResult PCMRegistry::CommitPreparedReplacePCM(
         return VN_INVALID_ARG;
     }
     auto it = m_entries.find(token->m_soundId);
-    if (it == m_entries.end() || &it->second->uses != token->m_generation ||
+    if (it == m_entries.end() || it->second->cookie != token->m_registrationCookie ||
         HasRetired(token->m_soundId)) {
         return VN_IN_USE;
     }
@@ -912,6 +914,13 @@ VnResult PCMRegistry::PreparePackMutation(
 
     PreparedPackMutation prepared;
     prepared.m_staged.reserve(registrationCount);
+    prepared.m_references.reserve(registrationCount);
+    const auto append = [&](const PackReferenceRegistration& registration, std::shared_ptr<Entry> entry) {
+        if (registration.publishCurrent && !prepared.m_staged.emplace(registration.soundId, entry).second)
+            return false;
+        prepared.m_references.push_back(MakeReference(entry));
+        return true;
+    };
     std::uint64_t nextCookie = m_nextCookie;
     std::uint64_t followingRevision = 0;
     bool followingComputed = false;
@@ -925,11 +934,29 @@ VnResult PCMRegistry::PreparePackMutation(
                 return VN_INVALID_ARG;
             if (PcmRegisterFaultForTests() == PcmRegisterFault::MapCommit)
                 throw std::bad_alloc{};
-            auto [it, inserted] = prepared.m_staged.try_emplace(registration.soundId);
-            if (!inserted) return VN_IN_USE;
-            it->second = std::move(samples.m_entry);
+            auto entry = std::move(samples.m_entry);
+            if (registration.identity.Valid()) entry->cookie = registration.identity.Cookie();
+            else {
+                if (nextCookie == 0) nextCookie = 1;
+                entry->cookie = nextCookie++;
+            }
+            if (!append(registration, std::move(entry))) return VN_IN_USE;
+            continue;
+        }
+        if (registration.identity.Valid()) {
+            if (!append(registration, std::const_pointer_cast<Entry>(registration.identity.entry_))) return VN_IN_USE;
+            continue;
+        }
+        if (registration.content.Valid()) {
+            auto entry = std::make_shared<Entry>();
+            const auto& source = registration.content.entry_;
+            entry->view = source->view;
+            entry->range = source->range;
+            entry->encoded = source->encoded;
+            entry->contentOwner = source->contentOwner ? source->contentOwner : source;
             if (nextCookie == 0) nextCookie = 1;
-            it->second->cookie = nextCookie++;
+            entry->cookie = nextCookie++;
+            if (!append(registration, std::move(entry))) return VN_IN_USE;
             continue;
         }
         const VnResult valid = ValidateDesc(&registration.desc);
@@ -983,15 +1010,11 @@ VnResult PCMRegistry::PreparePackMutation(
         if (PcmRegisterFaultForTests() == PcmRegisterFault::MapCommit) {
             throw std::bad_alloc{};
         }
-        auto [it, inserted] =
-            prepared.m_staged.try_emplace(registration.soundId, std::make_shared<Entry>());
-        if (!inserted) {
-            return VN_IN_USE;
-        }
+        auto owned = std::make_shared<Entry>();
         if (nextCookie == 0) {
             nextCookie = 1;
         }
-        Entry& entry = *it->second;
+        Entry& entry = *owned;
         entry.ownedSamples = StageSamples(registration.desc);
         entry.cookie = nextCookie++;
         entry.view.channelCount = registration.desc.channels;
@@ -1001,10 +1024,11 @@ VnResult PCMRegistry::PreparePackMutation(
         entry.view.loop = registration.loop;
         entry.view.useCount = &entry.uses;
         SetSamplePointers(entry.view, registration.desc, entry.ownedSamples);
+        if (!append(registration, std::move(owned))) return VN_IN_USE;
     }
 
     const std::size_t successorCount =
-        m_entries.size() - retiringCount + registrationCount;
+        m_entries.size() - retiringCount + prepared.m_staged.size();
     m_entries.reserve(successorCount);
     prepared.m_owner = this;
     prepared.m_nextCookie = nextCookie;
