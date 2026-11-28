@@ -446,27 +446,43 @@ QToolButton[navigationRole="chevron"] {
    Tab Widget
    ========================================================================== */
 
-QTabWidget::pane {
+QTabWidget {
+    background-color: @bgSecondary@;
     border: @borderWidth@px solid @borderPrimary@;
-    background-color: @bgPrimary@;
-    border-radius: 0 0 @radiusMedium@px @radiusMedium@px;
 }
+
+QTabWidget::pane {
+    background-color: @bgPrimary@;
+    border: @borderWidth@px solid @borderPrimary@;
+}
+
+QTabWidget::pane:top { top: -@borderWidth@px; }
+QTabWidget::pane:bottom { bottom: -@borderWidth@px; }
+QTabWidget[layoutDirection="LeftToRight"]::pane:left,
+QTabWidget[layoutDirection="RightToLeft"]::pane:right { left: -@borderWidth@px; }
+QTabWidget[layoutDirection="LeftToRight"]::pane:right,
+QTabWidget[layoutDirection="RightToLeft"]::pane:left { right: -@borderWidth@px; }
+
+QTabBar { background: transparent; }
 
 QTabBar::tab {
     background-color: @bgSecondary@;
     color: @textSecondary@;
     padding: @controlGap@px @textPadding@px;
-    margin-right: @tightGap@px;
-    border-top-left-radius: @radiusSmall@px;
-    border-top-right-radius: @radiusSmall@px;
-    border: @borderWidth@px solid transparent;
-    border-top: @accentBorderWidth@px solid transparent;
+    margin: @borderWidth@px;
 }
 
 QTabBar::tab:selected {
-    background-color: @bgSelected@;
+    margin: 0;
+    border: @borderWidth@px solid @borderPrimary@;
+    background-color: @bgPrimary@;
     color: @accent@;
 }
+
+QTabBar::tab:top:selected { border-bottom-color: transparent; }
+QTabBar::tab:bottom:selected { border-top-color: transparent; }
+QTabBar::tab:left:selected { border-right-color: transparent; }
+QTabBar::tab:right:selected { border-left-color: transparent; }
 
 QTabBar::tab:hover:!selected {
     background-overlay: @hoverOverlay@;
@@ -1443,8 +1459,8 @@ QWidget#settingsSearchBar {
 
 #settingsCategoryList {
     background-color: @bgSecondary@;
+    selection-background-color: @bgPrimary@;
     border: none;
-    border-right: @borderWidth@px solid @borderPrimary@;
     outline: none;
 }
 
@@ -1456,7 +1472,7 @@ QWidget#settingsSearchBar {
 }
 
 #settingsCategoryList::item:selected {
-    background-color: @bgSelected@;
+    background-color: @bgPrimary@;
     color: @accent@;
 }
 
@@ -1827,26 +1843,26 @@ harken--studio--ObjectRefWidget[inputInvalid="true"][dimmed="false"]:enabled {
 #AssistantPanel QPushButton#assistantSend[turnActive="true"]:pressed { background-color: @error@; }
 #inspectorSectionSeparator,
 #informationSeparator { background-color: @borderPrimary@; border: none; }
-QWidget#inspectorTabBar {
-    background-color: @bgSecondary@;
-    border-bottom: @borderWidth@px solid @borderPrimary@;
+QWidget#inspectorTabBar[dockPageTabs="true"] {
+    border-top: @borderWidth@px solid @borderPrimary@;
 }
 QWidget#inspectorTabBar QToolButton {
     background-color: @bgSecondary@;
     border: none;
-    border-top: @accentBorderWidth@px solid transparent;
-    border-bottom: @accentBorderWidth@px solid transparent;
+    border-bottom: @borderWidth@px solid @borderPrimary@;
     border-radius: 0px;
     color: @textPrimary@;
     @bodyFont@
     padding: 0px @textPadding@px;
 }
-QWidget#inspectorTabBar QToolButton:hover { background-overlay: @hoverOverlay@; color: @textPrimary@; }
+QWidget#inspectorTabBar QToolButton:hover:!checked { background-overlay: @hoverOverlay@; }
 QWidget#inspectorTabBar QToolButton:pressed { background-color: @bgTertiary@; color: @textPrimary@; }
 QWidget#inspectorTabBar QToolButton:checked {
-    background-color: @bgSelected@;
+    background-color: @bgPrimary@;
+    border-bottom-color: transparent;
     color: @accent@;
 }
+QWidget#inspectorTabContent { background-color: @bgPrimary@; }
 QScrollArea[inspectorTabPage="true"] { border: @borderWidth@px solid @borderPrimary@; }
 QLabel[bindingUnit="dB"],
 QLabel[bindingUnit="cent"] { color: @textSecondary@; }

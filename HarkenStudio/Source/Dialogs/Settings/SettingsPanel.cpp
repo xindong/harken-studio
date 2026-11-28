@@ -7,11 +7,79 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
 #include <QResizeEvent>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace harken::studio {
+
+namespace {
+
+class SettingsCategoryList final : public QListWidget
+{
+public:
+    SettingsCategoryList(QScrollBar* outerScrollBar, QWidget* parent)
+        : QListWidget(parent), outerScrollBar_(outerScrollBar)
+    {
+        outerScrollBar_->hide();
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        connect(verticalScrollBar(), &QScrollBar::valueChanged, outerScrollBar_, &QScrollBar::setValue);
+        connect(outerScrollBar_, &QScrollBar::valueChanged, verticalScrollBar(), &QScrollBar::setValue);
+    }
+
+protected:
+    void updateGeometries() override
+    {
+        QListWidget::updateGeometries();
+        const auto* bar = verticalScrollBar();
+        const QSignalBlocker blocker(outerScrollBar_);
+        outerScrollBar_->setRange(bar->minimum(), bar->maximum());
+        outerScrollBar_->setPageStep(bar->pageStep());
+        outerScrollBar_->setSingleStep(bar->singleStep());
+        outerScrollBar_->setValue(bar->value());
+        outerScrollBar_->setVisible(bar->minimum() < bar->maximum());
+    }
+
+    QItemSelectionModel::SelectionFlags selectionCommand(const QModelIndex& index, const QEvent*) const override
+    {
+        return index.isValid() ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate;
+    }
+
+    void scrollContentsBy(int dx, int dy) override
+    {
+        QListWidget::scrollContentsBy(dx, dy);
+        viewport()->update();
+    }
+
+    void paintEvent(QPaintEvent* event) override
+    {
+        QListWidget::paintEvent(event);
+        const auto& theme = ThemeManager::instance();
+        const QRect bounds = viewport()->rect();
+        const int width = theme.metrics().borderWidth;
+        const QRect divider(isRightToLeft() ? 0 : bounds.width() - width, 0, width, bounds.height());
+        const QRect current = visualRect(currentIndex());
+        QRegion edges = QRegion(divider).subtracted(current);
+        if (outerScrollBar_->isVisibleTo(parentWidget()))
+            edges += QRect(isRightToLeft() ? bounds.width() - width : 0, 0, width, bounds.height());
+        if (current.intersects(bounds)) {
+            if (current.top() > bounds.top())
+                edges += QRect(0, current.top(), bounds.width(), width);
+            if (current.bottom() < bounds.bottom() || horizontalScrollBar()->isVisibleTo(this))
+                edges += QRect(0, current.bottom() - width + 1, bounds.width(), width);
+        }
+        QPainter painter(viewport());
+        painter.setClipRegion(edges);
+        painter.fillRect(bounds, theme.colors().borderPrimary);
+    }
+
+private:
+    QScrollBar* outerScrollBar_;
+};
+
+}
 
 SettingsPanel::SettingsPanel(QWidget* parent)
     : QWidget(parent)
@@ -39,16 +107,24 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->setSpacing(0);
 
-    categoryList_ = new QListWidget();
+    categorySidebar_ = new QWidget(this);
+    auto* sidebarLayout = new QHBoxLayout(categorySidebar_);
+    sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->setSpacing(0);
+    auto* categoryScrollBar = new QScrollBar(Qt::Vertical, categorySidebar_);
+    sidebarLayout->addWidget(categoryScrollBar);
+    categoryList_ = new SettingsCategoryList(categoryScrollBar, categorySidebar_);
     categoryList_->setObjectName(QStringLiteral("settingsCategoryList"));
     categoryList_->setTextElideMode(Qt::ElideNone);
     categoryList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    ThemeManager::instance().bindMetrics(categoryList_, [this](const ThemeMetrics&) {
+    categoryList_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    sidebarLayout->addWidget(categoryList_, 1);
+    ThemeManager::instance().bindMetrics(categorySidebar_, [this](const ThemeMetrics&) {
         updateCategoryWidth();
     });
     connect(categoryList_, &QListWidget::currentRowChanged,
             this, &SettingsPanel::onCategoryChanged);
-    contentLayout->addWidget(categoryList_);
+    contentLayout->addWidget(categorySidebar_);
 
     contentStack_ = new QStackedWidget();
     contentStack_->setObjectName(QStringLiteral("settingsContentStack"));
@@ -149,8 +225,8 @@ void SettingsPanel::resizeEvent(QResizeEvent* event)
 
 void SettingsPanel::updateCategoryWidth()
 {
-    categoryList_->setFixedWidth(qMin(ThemeManager::instance().metrics().panel.sidebarWidth,
-                                     contentsRect().width() / 3));
+    categorySidebar_->setFixedWidth(qMin(ThemeManager::instance().metrics().panel.sidebarWidth,
+                                        contentsRect().width() / 3));
 }
 
 }

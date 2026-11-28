@@ -60,6 +60,26 @@ QStringList appearanceStates(const QStyleOption* option)
         if (header->position == QStyleOptionHeader::End) states.append(QStringLiteral("last"));
         if (header->position == QStyleOptionHeader::OnlyOneSection) states.append(QStringLiteral("only-one"));
     }
+    if (const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option)) {
+        switch (tab->shape) {
+        case QTabBar::RoundedNorth:
+        case QTabBar::TriangularNorth:
+            states.append(QStringLiteral("top"));
+            break;
+        case QTabBar::RoundedSouth:
+        case QTabBar::TriangularSouth:
+            states.append(QStringLiteral("bottom"));
+            break;
+        case QTabBar::RoundedWest:
+        case QTabBar::TriangularWest:
+            states.append(QStringLiteral("left"));
+            break;
+        case QTabBar::RoundedEast:
+        case QTabBar::TriangularEast:
+            states.append(QStringLiteral("right"));
+            break;
+        }
+    }
     if (const auto* item = qstyleoption_cast<const QStyleOptionViewItem*>(option))
         if (item->features & QStyleOptionViewItem::Alternate) states.append(QStringLiteral("alternate"));
     return states;
@@ -691,8 +711,14 @@ QRect HarkenStyle::subElementRect(SubElement element, const QStyleOption* option
         const auto visual = theme().widgetAppearance().visual(widget, option->state, u"tab");
         if (const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option)) {
             QStyleOptionTab copy = *tab;
-            copy.rect = option->rect.marginsRemoved(visual.padding + visual.borders + visual.margin);
-            return QProxyStyle::subElementRect(element, &copy, widget);
+            const auto insets = visual.padding + visual.borders + visual.margin;
+            copy.rect = option->rect.marginsRemoved(insets);
+            QRect text = QProxyStyle::subElementRect(element, &copy, widget);
+            if (tab->shape == QTabBar::RoundedEast || tab->shape == QTabBar::TriangularEast)
+                text.translate(insets.top(), insets.right());
+            if (tab->shape == QTabBar::RoundedWest || tab->shape == QTabBar::TriangularWest)
+                text.translate(insets.bottom(), insets.left());
+            return text;
         }
     }
     if (widget && (element == SE_ItemViewItemText || element == SE_ItemViewItemDecoration
@@ -867,6 +893,7 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
             surface = true;
             break;
         case PE_FrameTabWidget:
+            paintVisual(painter, widget->rect(), theme().widgetAppearance().visual(widget, option->state));
             part = u"pane";
             surface = true;
             break;
@@ -1090,7 +1117,7 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
         drawControl(CE_TabBarTabLabel, option, painter, widget);
         return;
     case CE_TabBarTabShape:
-        paintVisual(painter, option->rect, theme().widgetAppearance().visual(widget, option->state, u"tab"), true);
+        paintVisual(painter, option->rect, theme().widgetAppearance().visual(widget, option->state, u"tab", appearanceStates(option)), true);
         return;
     case CE_TabBarTabLabel:
         if (const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option)) {
