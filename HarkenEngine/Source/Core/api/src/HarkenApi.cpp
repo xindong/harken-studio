@@ -132877,16 +132877,19 @@ VnResult Vn_SetEmitterValues(VnEmitterHandle emitter, const VnVariableBatchDescV
 
 static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     harken::detail::ActionAdmissionValidator validator, const void* context,
-    uint64_t expectedInit = 0, uint64_t expectedRevision = 0, uint64_t ownerPackStableId = 0) {
+    uint64_t expectedInit = 0, uint64_t expectedRevision = 0, uint64_t ownerPackStableId = 0,
+    VnPackHandle expectedOwnerHandle = 0) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::NativeAPI, harken::monitor::kOperationPostAction);
     harken::monitor::RequestObservation observation(request);
     auto* engine = harken::detail::ActiveEngine();
     const auto* current = expectedInit && engine ? engine->packComposition.Published() : nullptr;
+    const auto* owner = current ? FindPublishedOwner(*current, ownerPackStableId) : nullptr;
     const bool superseded = expectedInit && engine && !engine->callbackFatalSticky &&
         !engine->runtimeRecreateRequired && !harken::detail::CanonicalSetMutationBlocked() &&
-        (!current || current->initHandle != expectedInit || current->ledger.setRevision != expectedRevision);
+        (!current || current->initHandle != expectedInit || current->ledger.setRevision != expectedRevision ||
+         !owner || owner->handle != expectedOwnerHandle);
     const auto result = harken::detail::NormalizeApiResult(superseded ? VN_STALE_HANDLE :
         PostActionObserved(desc, outFiring, request, &observation, validator, context, ownerPackStableId));
     const bool readable = desc && desc->structSize == sizeof(*desc);
@@ -132942,7 +132945,8 @@ VnResult Vn_PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_
         post.actionId = row.rootActionId;
         post.emitter = desc->emitter;
         post.callerSeed = desc->callerSeed;
-        return PostWithMonitor(&post, outFiring, validate, &expected, expected.init, expected.revision, expected.pack);
+        return PostWithMonitor(&post, outFiring, validate, &expected, expected.init, expected.revision,
+                               expected.pack, expected.handle);
     }
     return VN_UNKNOWN_ID;
 }
