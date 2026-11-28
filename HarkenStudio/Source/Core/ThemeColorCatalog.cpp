@@ -137,7 +137,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("background.primary"), QStringLiteral("Background"),
          QStringLiteral("Main background"),
-         QStringLiteral("Main work areas, curve plots and meter canvases."),
+         QStringLiteral("Main work areas, active page tabs and settings categories, curve plots and meter canvases."),
          {
              {QStringLiteral("background.primary"), std::nullopt},
              {QStringLiteral("qtPalette.window"), std::nullopt},
@@ -201,7 +201,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("background.selected"), QStringLiteral("Interaction"),
          QStringLiteral("Selected background"),
-         QStringLiteral("Selected rows, cells, tabs and segmented options, open menu bar items and the current command in popup menus."),
+         QStringLiteral("Selected data rows, cells and segmented options, open menu bar items and the current command in popup menus."),
          {
              {QStringLiteral("background.selected"), std::nullopt},
          }},

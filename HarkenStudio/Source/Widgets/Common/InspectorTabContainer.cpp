@@ -5,6 +5,7 @@
 
 #include <QButtonGroup>
 #include <QHBoxLayout>
+#include <QPainter>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -13,6 +14,30 @@
 #include <QVBoxLayout>
 
 namespace harken::studio {
+
+namespace {
+
+class InspectorTabButton final : public QToolButton
+{
+public:
+    using QToolButton::QToolButton;
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QToolButton::paintEvent(event);
+        if (!isChecked()) return;
+        const auto& theme = ThemeManager::instance();
+        const int stroke = theme.metrics().borderWidth;
+        QPainter painter(this);
+        if (geometry().left() > 0)
+            painter.fillRect(0, 0, stroke, height(), theme.colors().borderPrimary);
+        if (geometry().right() < parentWidget()->rect().right())
+            painter.fillRect(width() - stroke, 0, stroke, height(), theme.colors().borderPrimary);
+    }
+};
+
+}
 
 InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement frame)
     : QFrame(parent), frame_(frame)
@@ -24,6 +49,7 @@ InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement fra
     bar_ = new QWidget(this);
     bar_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     bar_->setObjectName(QStringLiteral("inspectorTabBar"));
+    bar_->setProperty("dockPageTabs", frame_ == FramePlacement::Page);
     bar_->setAttribute(Qt::WA_StyledBackground, true);
     barLayout_ = new QHBoxLayout(bar_);
     barLayout_->setSpacing(0);
@@ -50,7 +76,7 @@ InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement fra
     ThemeManager::instance().bindMetrics(this, [this, stackMargin](const ThemeMetrics& metrics) {
         const int margin = metrics.inspector.pageMargin;
         stackMargin->setContentsMargins(margin, margin, margin, margin);
-        barLayout_->setContentsMargins(0, 0, 0, metrics.borderWidth);
+        barLayout_->setContentsMargins(0, frame_ == FramePlacement::Page ? metrics.borderWidth : 0, 0, 0);
         bar_->setMinimumHeight(metrics.layout.sectionHeaderHeight);
     });
 }
@@ -72,7 +98,7 @@ void InspectorTabContainer::addTab(QWidget* contentWidget,
 
     const int index = stack_->addWidget(scroll);
 
-    auto* button = new QToolButton(bar_);
+    auto* button = new InspectorTabButton(bar_);
     button->setText(QString(tabTitle).replace(QLatin1Char('&'), QStringLiteral("&&")));
     button->setAccessibleName(tabTitle);
     button->setToolTip(tabTitle);
