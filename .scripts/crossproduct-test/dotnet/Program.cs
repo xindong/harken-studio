@@ -66,7 +66,6 @@ internal static class Program
             Require(preparation.Release(), "release");
             Require(session.Shutdown(), "shutdown");
             session = null;
-            Harken.Test.ActionLanguageContract.Run(directory);
             AsyncSourceChecks.Run(directory, actionName);
             Console.WriteLine("PASS");
             return 0;

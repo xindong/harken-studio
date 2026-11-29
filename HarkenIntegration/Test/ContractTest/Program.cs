@@ -93,8 +93,6 @@ namespace Harken.Test
             int namePost = RunNamePostAndProvider();
             int zeroGc = RunZeroGc();   // 0 PASS, 1 FAIL, 2 SKIP
             int remoteNative = RemoteCommunicationContract.RunNative();
-            string languageExport = Environment.GetEnvironmentVariable("HARKEN_ACTION_LANGUAGE_EXPORT");
-            if (!string.IsNullOrEmpty(languageExport)) ActionLanguageContract.Run(languageExport);
             bool metadataVersionOk = PackMetadataVersionContract.Run();
 
             Console.WriteLine();

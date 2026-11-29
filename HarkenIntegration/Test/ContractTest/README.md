@@ -22,9 +22,7 @@ verification, which builds and exports its projects on every run. Its default
 Integration consumer also checks independent language selection for two Actions
 sharing one Sound, rollback after a failed change, and a session-wide reset.
 The native-only gate checks rejection of a selected content handle that is
-no longer valid. To repeat the full language test with the contract runner,
-set `HARKEN_ACTION_LANGUAGE_EXPORT` to the freshly generated consumer
-project's selected-platform export before running `--require-native`.
+no longer valid.
 
 To validate a real exported selected-platform directory independently:
 

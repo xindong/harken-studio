@@ -27,6 +27,8 @@ internal sealed class AsyncSourceChecks
         using (var context = new ControlContext()) context.Run(checks.ShutdownFromReadCallback);
         using (var context = new ControlContext()) context.Run(checks.MetadataCallbackCannotAwaitItself);
         using (var context = new ControlContext()) context.Run(checks.LanguageSwitchRollback);
+        using (var context = new ControlContext()) context.Run(checks.IndependentActionLanguage);
+        Console.WriteLine("[Action language] Independent selection, rollback and session reset PASS.");
     }
 
     private byte[] Read(string path)
@@ -220,7 +222,7 @@ internal sealed class AsyncSourceChecks
         {
             ActionPreparationResult ready = await session.PrepareActionsAsync(new[] { action }, session.ProjectId);
             Ok(ready.Result, "prepare before language switch");
-            ulong revision = session.SetRevision;
+            Ok(Actions.Resolve(action, out ActionResolved prior), "resolve before language switch");
             using (var cancellation = new CancellationTokenSource())
             {
                 Task<VnResult> switching = session.SetLanguageAsync("Unexported", cancellation.Token);
@@ -234,15 +236,68 @@ internal sealed class AsyncSourceChecks
             corrupt = true;
             Check(await session.SetLanguageAsync("Unexported") == VnResult.VN_BAD_PACK,
                 "invalid fallback metadata refuses the selection");
-            Check(session.Language == string.Empty && session.SetRevision == revision && ready.Preparation.IsPrepared,
+            Check(session.Language == string.Empty && ready.Preparation.IsPrepared,
                 "failed selections preserve the previous publication");
+            Ok(Actions.Post(in prior, Emitter.None, 0, out _), "previous binding survives rollback");
             corrupt = false;
             Ok(await session.SetLanguageAsync("Unexported"), "retry language selection");
             pending.SetResult(null);
             await Task.Yield();
-            Check(session.Language == "Unexported" && session.SetRevision == revision,
+            Check(session.Language == "Unexported" && ready.Preparation.IsPrepared,
                 "a late read cannot replace the committed fallback");
+            Ok(Actions.Post(in prior, Emitter.None, 0, out _), "unchanged fallback binding remains usable");
             Ok(ready.Preparation.Release(), "release after switch");
+        }
+    }
+
+    private async Task IndependentActionLanguage()
+    {
+        foreach (bool asynchronous in new[] { false, true })
+        {
+            var reads = new List<string>();
+            bool fail = false;
+            byte[] Reader(string path)
+            {
+                reads.Add(path);
+                if (fail && path == "Japanese/PlayVoice.json") return Encoding.UTF8.GetBytes("{");
+                return Read(path);
+            }
+            var source = asynchronous ? PackSource.FromAsyncReader(async (path, token) =>
+                { await Task.Yield(); return Reader(path); }, "English") : PackSource.FromReader(Reader, "English");
+            var config = Config();
+            config.maxResidentDefinitionBytes = 64 * 1024 * 1024;
+            var start = await PackBootstrap.StartAsync(source, config);
+            Ok(start.Result, "independent Init");
+            using (var session = start.Session)
+            {
+                var ready = await session.PrepareActionsAsync(new[] { "PlayVoiceCaller", "PlayVoice" }, session.ProjectId);
+                Ok(ready.Result, "independent shared Sound preparation");
+                Ok(Actions.Resolve("PlayVoiceCaller", out ActionResolved a), "independent A resolve");
+                Ok(Actions.Resolve("PlayVoice", out ActionResolved b), "independent B resolve");
+                Ok(Actions.Post(in b, Emitter.None, 1, out ActionFiring old), "B root resolves its own copy");
+
+                fail = true;
+                Check(await session.SetActionLanguageAsync("PlayVoice", "Japanese") == VnResult.VN_BAD_PACK, "independent failed replacement");
+                Check(ready.Preparation.IsPrepared, "independent rollback retains requests");
+                Ok(Actions.Post(in b, Emitter.None, 2, out _), "failed replacement retains B resolved token");
+                fail = false; reads.Clear();
+                Ok(await session.SetActionLanguageAsync("PlayVoice", "Japanese"), "independent B language switch");
+                Check(reads.Contains("Japanese/PlayVoice.bytes") && !reads.Exists(path => path.Contains("PlayVoiceCaller")), "local switch reads only B");
+                Check(session.Language == "English" && ready.Preparation.IsPrepared, "A global language and requests unchanged");
+                Ok(old.Query(out _), "old B firing remains owned");
+                Ok(Actions.Resolve("PlayVoiceCaller", out a), "unchanged A resolve");
+                Ok(Actions.Resolve("PlayVoice", out b), "new B resolve");
+                Ok(Actions.Post(in a, Emitter.None, 3, out _), "A still uses original copy");
+                Ok(Actions.Post(in b, Emitter.None, 4, out _), "resolved B uses changed copy despite A nested copy");
+                Ok(Actions.Post("PlayVoice", Emitter.None, 5, out _), "named B uses changed copy");
+                Ok(Actions.Post(b.ActionId, Emitter.None, 6, out _), "numeric B uses its root owner");
+                reads.Clear();
+                Ok(await session.SetLanguageAsync("English"), "session-wide reset to English");
+                Check(reads.Contains("English/PlayVoice.bytes") && session.Language == "English",
+                      "global reset reads the original English voice");
+                Ok(Actions.Post("PlayVoice", Emitter.None, out _), "post after global reset");
+                Ok(ready.Preparation.Release(), "independent requests release");
+            }
         }
     }
 
