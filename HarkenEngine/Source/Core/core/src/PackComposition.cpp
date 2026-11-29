@@ -2035,7 +2035,11 @@ bool SameLocalSoundRelations(const PackComposition::PublishedOwner& left,
     };
     return std::ranges::equal(rows(left.view), rows(right.view),
         [](const SignalRelationV1& a, const SignalRelationV1& b) {
-            return a.stableId == b.stableId && a.source == b.source && a.target == b.target &&
+            // Both source references name this Sound. Their property fingerprints
+            // are validated against their own partitions before composition.
+            auto source = b.source;
+            source.expectedPropertyFingerprint = a.source.expectedPropertyFingerprint;
+            return a.stableId == b.stableId && a.source == source && a.target == b.target &&
                    a.consumer == b.consumer && SameFloatBits(a.sendGainDb, b.sendGainDb);
         });
 }
@@ -2286,7 +2290,9 @@ VnResult ValidateCompositeScope(
             if (relation.source.kind == SignalEndpointKindV1::Sound &&
                 FindPlayableProperty(owner.view, playableproperties::ContentPropertyKindV1::Sound,
                                      relation.source.stableId)) {
-                const auto* firstProvider = BinaryFind(published.index, relation.source.stableId);
+                const auto* firstProvider = member == nullptr ? BinaryFind(published.index, relation.source.stableId)
+                    : FindIdentityInClosure(published, *member, relation.source.stableId);
+                if (firstProvider == nullptr) return VN_BAD_PACK;
                 if (&published.owners[firstProvider->packSlot] != &owner) continue;
             }
             scratch.signalRelations.push_back(relation);
