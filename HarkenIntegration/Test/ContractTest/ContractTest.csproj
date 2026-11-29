@@ -36,7 +36,6 @@
     <!-- The harness itself. -->
     <Compile Include="Program.cs" />
     <Compile Include="ActionLanguageContract.cs" />
-    <None Update="Fixtures\IndependentActionLanguages\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="VariableApiContract.cs" />
     <Compile Include="RemoteCommunicationContract.cs" />
     <Compile Include="ExportedPackContract.cs" />

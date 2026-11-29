@@ -33,12 +33,6 @@ namespace Harken.Test
                 InstallNativeResolver(true);
                 return RunAbiFidelity() && RunAttenuationAbi() ? 0 : 1;
             }
-            if (args.Length == 1 && args[0] == "--action-language")
-            {
-                InstallNativeResolver(true);
-                ActionLanguageContract.Run();
-                return 0;
-            }
             bool requireNative = false;
             string exportRoot = null;
             string archiveRoot = null;
@@ -99,6 +93,8 @@ namespace Harken.Test
             int namePost = RunNamePostAndProvider();
             int zeroGc = RunZeroGc();   // 0 PASS, 1 FAIL, 2 SKIP
             int remoteNative = RemoteCommunicationContract.RunNative();
+            string languageExport = Environment.GetEnvironmentVariable("HARKEN_ACTION_LANGUAGE_EXPORT");
+            if (!string.IsNullOrEmpty(languageExport)) ActionLanguageContract.Run(languageExport);
             bool metadataVersionOk = PackMetadataVersionContract.Run();
 
             Console.WriteLine();
@@ -535,6 +531,7 @@ namespace Harken.Test
                 {
                     return 1;
                 }
+                ActionLanguageContract.CheckNativeAdmission();
                 if (!CheckActionFiringStateContract())
                 {
                     return 1;

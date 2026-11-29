@@ -147,9 +147,18 @@ namespace Harken
                         initHandle = session.InitPack.Handle, setRevision = session.SetRevision,
                         emitter = emitter.Handle, callerSeed = callerSeed
                     };
-                    var posted = HarkenNative.Vn_PostNamedResidentActionV1(request, out ulong ownedHandle);
-                    firing = new ActionFiring(ownedHandle);
-                    return posted;
+                    try
+                    {
+                        var posted = HarkenNative.Vn_PostNamedResidentActionV1(request, out ulong ownedHandle);
+                        firing = new ActionFiring(ownedHandle);
+                        return posted;
+                    }
+                    catch (EntryPointNotFoundException)
+                    {
+                        // Posting by ID cannot distinguish the root's selected language from a nested copy.
+                        firing = default;
+                        return VnResult.VN_CAPABILITY_UNAVAILABLE;
+                    }
                 }
             }
             VnPostActionDesc desc = default;

@@ -18,7 +18,13 @@ authoritative and disables native-library search fallbacks.
 Pack metadata version rules are checked with hand-written JSON. Behavior that
 needs real Studio exports (startup, preparation, language and platform selection,
 renaming, ownership, audible playback) is covered by the cross-product
-verification, which builds and exports its projects on every run.
+verification, which builds and exports its projects on every run. Its default
+Integration consumer also checks independent language selection for two Actions
+sharing one Sound, rollback after a failed change, and a session-wide reset.
+The native-only gate checks rejection of a selected content handle that is
+no longer valid. To repeat the full language test with the contract runner,
+set `HARKEN_ACTION_LANGUAGE_EXPORT` to the freshly generated consumer
+project's selected-platform export before running `--require-native`.
 
 To validate a real exported selected-platform directory independently:
 
