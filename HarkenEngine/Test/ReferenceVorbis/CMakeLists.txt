@@ -25,6 +25,8 @@ configure_file(${hkoref_SOURCE_DIR}/include/ogg/config_types.h.in
 
 # Qualify against the full upstream decoder and its private floor metadata.
 # Isolated header names keep fixture callers bound to this exact release.
+configure_file(${hkvref_SOURCE_DIR}/include/vorbis/vorbisenc.h
+               ${ref_include}/harken_reference/vorbisenc.h COPYONLY)
 configure_file(${hkvref_SOURCE_DIR}/include/vorbis/vorbisfile.h
                ${ref_include}/harken_reference/vorbisfile.h COPYONLY)
 configure_file(${hkvref_SOURCE_DIR}/include/vorbis/codec.h

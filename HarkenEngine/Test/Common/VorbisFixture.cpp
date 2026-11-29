@@ -2,7 +2,7 @@
 #include "harken/media/PackFormat.h"
 #include <harken_reference/vorbisfile.h>
 extern "C" int harken_test_vorbis_floor_supported(const vorbis_info* info);
-#include <vorbis/vorbisenc.h>
+#include <harken_reference/vorbisenc.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
