@@ -612,7 +612,7 @@ std::vector<std::uint8_t> BuildDelayedPlayPack(
     VnObjectId soundId, std::vector<float> planar,
     std::int64_t delayNanoseconds,
     std::uint32_t authoredStableOrder = 0, VnObjectId parentAction = {},
-    std::int64_t parentDelay = 0, VnObjectId project = {}, bool companion = false) {
+    std::int64_t parentDelay = 0, VnObjectId project = {}) {
     const float* channels[1] = {planar.data()};
     std::uint64_t mediaRevision = 0;
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
@@ -627,10 +627,6 @@ std::vector<std::uint8_t> BuildDelayedPlayPack(
                          packStableId, partitionRevision, actionId, soundId,
                          mediaRevision, delayNanoseconds, 0.0f,
                          authoredStableOrder, parentAction, parentDelay, 1, project));
-    if (companion) {
-        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
-            RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
-    }
     builder.AddMedia(soundId, std::move(planar));
     return builder.Build();
 }
@@ -10066,25 +10062,10 @@ TEST(PackCompositionContract, IndependentActionMediaKeepsOldAndNewPlaybackAcross
     }
 }
 
-TEST(PackCompositionContract, IndependentActionLanguageFixtures) {
-    const auto project = harkentest::ObjectId(9000);
-    const auto a = harkentest::ObjectId(2401);
-    const auto b = harkentest::ObjectId(2400);
-    const auto sound = harkentest::ObjectId(4404);
-    WriteTemp("action-language-init.pack", BuildInit({}, 0, nullptr, project));
-    for (unsigned i = 0; i < 3; ++i) {
-        const auto bytes = BuildDelayedPlayPack(22 + i, i == 2 ? 2 : 1, i == 2 ? 2 : 1,
-            b, sound, harkentest::MakeDC(8192, i == 2 ? -.25f : .125f),
-            0, 0, i == 0 ? a : VnObjectId{}, 0, project, true);
-        WriteTemp(i == 0 ? "action-language-a.pack" : i == 1 ? "action-language-b.pack" :
-            "action-language-english-b.pack", bytes);
-    }
-}
-
 TEST(PackCompositionContract, IndependentCompressedOwnersMatchPcmDuringReplacementAndLoops) {
     constexpr auto sound = harkentest::ObjectId(4404);
-    const auto first = harken::test::MakeVorbisFixture("stereo-48000-q3.ogg", true, 257, 1023);
-    const auto second = harken::test::MakeVorbisFixture("stereo-32000-q4.ogg", true, 199, 1501);
+    const auto first = harken::test::EncodeStereoLoopFixture(48000, 0.3f, 257, 1023);
+    const auto second = harken::test::EncodeStereoLoopFixture(32000, 0.4f, 199, 1501);
     for (unsigned scenario = 0; scenario < 2; ++scenario) {
     SCOPED_TRACE(scenario);
     std::vector<float> expected;

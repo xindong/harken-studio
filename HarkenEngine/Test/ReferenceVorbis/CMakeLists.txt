@@ -34,7 +34,7 @@ configure_file(${hkvref_SOURCE_DIR}/lib/codec_internal.h
 set(vorbis_sources
     analysis.c bitrate.c block.c codebook.c envelope.c floor0.c floor1.c
     info.c lookup.c lpc.c lsp.c mapping0.c mdct.c psy.c registry.c res0.c
-    sharedbook.c smallft.c synthesis.c vorbisfile.c window.c)
+    sharedbook.c smallft.c synthesis.c vorbisenc.c vorbisfile.c window.c)
 list(TRANSFORM vorbis_sources PREPEND "${hkvref_SOURCE_DIR}/lib/")
 add_library(harken_test_vorbis_reference STATIC ${vorbis_sources}
     ${hkoref_SOURCE_DIR}/src/bitwise.c

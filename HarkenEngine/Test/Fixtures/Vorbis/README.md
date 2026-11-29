@@ -5,7 +5,5 @@ carry distinct tones and short deterministic transients to detect ordering,
 seek, loop and tail errors. The temporary packet container is generated in
 memory by the tests; only the original Ogg inputs are stored here.
 
-The Action language replacement tests use two additional stereo inputs from
-the same synthetic signal generator (commit 39b2b48b1, generate.py with
---matrix-only). stereo-48000-q3.ogg has 48137 frames at 48 kHz and Vorbis
-quality 3. stereo-32000-q4.ogg has 32137 frames at 32 kHz and quality 4.
+Action language replacement tests encode 48 kHz and 32 kHz stereo signals in memory
+with the test reference encoder, then compare Runtime output to reference PCM.

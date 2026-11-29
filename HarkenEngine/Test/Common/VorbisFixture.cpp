@@ -2,7 +2,9 @@
 #include "harken/media/PackFormat.h"
 #include <harken_reference/vorbisfile.h>
 extern "C" int harken_test_vorbis_floor_supported(const vorbis_info* info);
+#include <vorbis/vorbisenc.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -68,18 +70,10 @@ std::vector<float> Linear(const std::vector<std::uint8_t>& ogg) {
 }
 }
 
-VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
-    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
-    return MakeVorbisFixture("signal-" + std::to_string(channels) + ".ogg", streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
-}
-
-VorbisFixture MakeVorbisFixture(const std::string& fileName, bool streaming,
+namespace {
+VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
     std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
     Require(granularity != 0);
-    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
-        "Fixtures" / "Vorbis" / fileName;
-    std::ifstream file(path, std::ios::binary);
-    std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
     Require(!ogg.empty() && ogg.size() < std::numeric_limits<long>::max());
     OggReader reader;
     std::memcpy(ogg_sync_buffer(&reader.sync, static_cast<long>(ogg.size())), ogg.data(), ogg.size());
@@ -183,6 +177,62 @@ VorbisFixture MakeVorbisFixture(const std::string& fileName, bool streaming,
     out.insert(out.end(), data.begin(), data.end());
     result.reference = Linear(ogg); Require(result.reference.size() == frames * channels);
     return result;
+}
+
+} // namespace
+
+VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
+    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
+    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
+        "Fixtures" / "Vorbis" / ("signal-" + std::to_string(channels) + ".ogg");
+    std::ifstream file(path, std::ios::binary);
+    std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
+    return BuildFixture(ogg, streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
+}
+
+VorbisFixture EncodeStereoLoopFixture(int rate, float quality, unsigned loopStart, unsigned loopEnd) {
+    Headers headers;
+    Require(vorbis_encode_init_vbr(&headers.info, 2, rate, quality) == 0);
+    vorbis_dsp_state dsp{};
+    Require(vorbis_analysis_init(&dsp, &headers.info) == 0);
+    struct ClearDsp { vorbis_dsp_state* dsp; ~ClearDsp() { vorbis_dsp_clear(dsp); } } clearDsp{&dsp};
+    vorbis_block block{};
+    Require(vorbis_block_init(&dsp, &block) == 0);
+    struct ClearBlock { vorbis_block* block; ~ClearBlock() { vorbis_block_clear(block); } } clearBlock{&block};
+    OggReader stream;
+    Require(ogg_stream_init(&stream.stream, 1) == 0);
+    stream.hasStream = true;
+    ogg_packet ident{}, comment{}, setup{};
+    Require(vorbis_analysis_headerout(&dsp, &headers.comment, &ident, &comment, &setup) == 0);
+    for (auto* packet : {&ident, &comment, &setup}) Require(ogg_stream_packetin(&stream.stream, packet) == 0);
+    std::vector<std::uint8_t> ogg;
+    const auto flush = [&] {
+        ogg_page page{};
+        while (ogg_stream_flush(&stream.stream, &page)) {
+            ogg.insert(ogg.end(), page.header, page.header + page.header_len);
+            ogg.insert(ogg.end(), page.body, page.body + page.body_len);
+        }
+    };
+    flush();
+
+    const int frames = rate + 137;
+    auto** pcm = vorbis_analysis_buffer(&dsp, frames);
+    for (int channel = 0; channel < 2; ++channel) {
+        for (int i = 0; i < frames; ++i) {
+            pcm[channel][i] = static_cast<float>(0.12 * std::sin((213 + 97 * channel) * 6.283185307179586 * i / rate));
+        }
+    }
+    Require(vorbis_analysis_wrote(&dsp, frames) == 0);
+    Require(vorbis_analysis_wrote(&dsp, 0) == 0);
+    while (vorbis_analysis_blockout(&dsp, &block) == 1) {
+        Require(vorbis_analysis(&block, nullptr) == 0);
+        Require(vorbis_bitrate_addblock(&block) == 0);
+        ogg_packet data{};
+        while (vorbis_bitrate_flushpacket(&dsp, &data) == 1)
+            Require(ogg_stream_packetin(&stream.stream, &data) == 0);
+    }
+    flush();
+    return BuildFixture(ogg, true, loopStart, loopEnd, 4096, false, 0);
 }
 
 void ValidateVorbisFixtureSetup(const std::uint8_t* ident, std::size_t identBytes,
