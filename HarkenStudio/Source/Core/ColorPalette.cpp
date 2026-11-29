@@ -34,6 +34,7 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
 
     auto& waveform = target.domains.waveform;
     const auto& sourceWaveform = source.domains.waveform;
+    waveform.rulerBackground = sourceWaveform.rulerBackground;
     waveform.trimHandle = sourceWaveform.trimHandle;
     waveform.loopHandle = sourceWaveform.loopHandle;
     waveform.staticMode = sourceWaveform.staticMode;
@@ -48,6 +49,7 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
 
     auto& meter = target.domains.meter;
     const auto& sourceMeter = source.domains.meter;
+    meter.rulerBackground = sourceMeter.rulerBackground;
     meter.interaction.colors = sourceMeter.interaction.colors;
     meter.peakMeter.colors = sourceMeter.peakMeter.colors;
     meter.spectrumMeter.colors = sourceMeter.spectrumMeter.colors;

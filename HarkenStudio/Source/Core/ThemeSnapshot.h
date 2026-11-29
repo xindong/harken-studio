@@ -62,7 +62,8 @@ struct ThemeColors
     QColor masterFooterBackground;
     QColor primaryHeaderBackground;
     QColor secondaryHeaderBackground;
-    QColor tertiaryHeaderBackground;
+    QColor tableShellBackground;
+    QColor tableContentBackground;
     QColor legacyBgHover;
     QColor hoverOverlay;
     QColor bgSelected;
@@ -494,6 +495,7 @@ struct ThirdPartyStyles
 
 struct WaveformStyle
 {
+    QColor rulerBackground;
     QColor trimHandle;
     QColor loopHandle;
 
@@ -560,6 +562,7 @@ enum class CurveColorRole
 struct CurveStyle
 {
     struct Colors {
+        QColor rulerBackground;
         QColor canvasBackground;
         QColor canvasBorder;
         QColor plotBackground;
@@ -652,6 +655,7 @@ struct CurveStyle
 
 struct MeterStyle
 {
+    QColor rulerBackground;
     struct Interaction {
         struct Colors {
             QColor crosshair;
@@ -861,6 +865,9 @@ struct DomainColors
 
     struct Timeline {
         QColor entry;
+        QColor rulerBackground;
+        QColor trackBackground;
+        QColor trackBackgroundAlternate;
         QColor exit;
         QColor transition;
         QColor clip;

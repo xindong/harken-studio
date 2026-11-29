@@ -23,6 +23,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QScrollArea>
 #include <QStyle>
 #include <QUuid>
@@ -166,13 +167,26 @@ QRect TimelineHeaderColumn::laneRect(int index) const
     return row ? QRect(row->mapTo(this, QPoint()), row->size()) : QRect();
 }
 
-void TimelineHeaderColumn::paintEvent(QPaintEvent*)
+void TimelineHeaderColumn::paintEvent(QPaintEvent* event)
 {
-    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track)
-        return;
     const auto theme = ThemeManager::instance().snapshot();
     QPainter painter(this);
-    painter.fillRect(rect(), theme->ui.colors.panelBackground);
+    if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track) {
+        QRegion background = event->region();
+        for (int lane = 0; lane < laneLayout_->count(); ++lane) {
+            const QRect row = laneRect(lane);
+            if (row.top() > event->rect().bottom())
+                break;
+            if (!row.intersects(event->rect()))
+                continue;
+            painter.fillRect(row, TimelineRenderer::trackBackground(theme->domains.timeline, lane));
+            background -= row;
+        }
+        for (const QRect& area : background)
+            painter.fillRect(area, theme->ui.colors.contentBackground);
+        return;
+    }
+    painter.fillRect(rect(), theme->domains.timeline.rulerBackground);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font());
     const auto ticks = TimelineRenderer::amplitudeTicks(panel_->trackWaveformRect(),

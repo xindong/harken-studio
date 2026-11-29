@@ -475,7 +475,6 @@ void PublisherPanel::setupUI()
     packTree_->headerItem()->setToolTip(kColCost,
         tr("Media preparation and pack writing time; excludes shared compilation and publication."));
     packTree_->setPinnedTrailingColumns({kColResult, kColCost});
-    packTree_->setAccentedColumns({kColResult, kColCost});
     packTree_->setColumnSeparatorBefore(kColResult);
     packTree_->setSelectionMode(QAbstractItemView::NoSelection);
     packTree_->setEditTriggers(QAbstractItemView::NoEditTriggers);

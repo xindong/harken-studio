@@ -95,9 +95,6 @@ void TableItemDelegate::initStyleOption(QStyleOptionViewItem* option, const QMod
         if (tree->rowProgressEndColumn() >= 0) option->backgroundBrush = Qt::NoBrush;
     }
     const auto& colors = themeManager_->colors();
-    if (index.model()->headerData(index.column(), Qt::Horizontal, TableColumnAccentRole).toBool()
-        && !index.siblingAtColumn(0).data(TableGroupRole).toBool())
-        option->features |= QStyleOptionViewItem::Alternate;
     QColor text = colors.textPrimary;
     switch (static_cast<TableTextState>(index.data(TableTextRole).toInt())) {
     case TableTextState::Muted: text = colors.textSecondary; break;
@@ -132,24 +129,16 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const auto numberColumn = option.widget ? option.widget->property("rowNumberColumn") : QVariant();
     const bool composite = option.widget && option.widget->property("compositeTable").toBool();
     const bool plain = numberColumn.isValid() ? index.column() != numberColumn.toInt() : composite;
-    if (composite || plain) {
-        const auto background = index.data(Qt::BackgroundRole).value<QBrush>();
-        painter->fillRect(option.rect, background.style() == Qt::NoBrush
-            ? QBrush(themeManager_->colors().contentBackground) : background);
-    }
     if (plain) styled.state &= ~(QStyle::State_Selected | QStyle::State_HasFocus);
     const auto* tree = qobject_cast<const ProportionalTreeWidget*>(option.widget);
     const auto& colors = themeManager_->colors();
     if (tree && tree->rowProgressEndColumn() >= 0) {
-        painter->fillRect(option.rect, colors.contentBackground);
         if (styled.state.testFlag(QStyle::State_Selected)) {
             painter->fillRect(option.rect, colors.bgSelected);
         } else {
             const auto background = index.data(Qt::BackgroundRole).value<QBrush>();
             if (background.style() != Qt::NoBrush)
                 painter->fillRect(option.rect, background);
-            else if (index.model()->headerData(index.column(), Qt::Horizontal, TableColumnAccentRole).toBool())
-                painter->fillRect(option.rect, themeManager_->snapshot()->qtPalette.alternateBase);
         }
         const auto row = index.siblingAtColumn(0);
         const auto progress = row.data(TableRowProgressRole);

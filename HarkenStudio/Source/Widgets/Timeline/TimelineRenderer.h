@@ -32,7 +32,6 @@ struct TimelineStyleView
     QColor axisText;
     QColor uniformTimeAxisGrid;
     QColor axisTick;
-    QColor alternateLaneBackground;
     QColor accent;
     QColor textPrimary;
     DomainColors::Timeline timeline;
@@ -46,7 +45,7 @@ struct TimelineStyleView
 struct TimelineLaneRect
 {
     QRect rect;
-    bool alternate = false;
+    int index = 0;
     bool highlighted = false;
     bool selected = false;
     QColor accent;
@@ -195,6 +194,7 @@ struct TimelineRenderData
 class TimelineRenderer
 {
 public:
+    static QColor trackBackground(const DomainColors::Timeline& colors, int index);
     static int clipTitleHeight(const ThemeMetrics& metrics);
     static QRect markerHandleRect(int x, int height, TimelineMarkerShape shape,
                                   const ThemeMetrics::TimeAxis& geometry);

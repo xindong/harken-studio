@@ -264,8 +264,6 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     const ThemeSnapshotPtr theme = ThemeManager::instance().snapshot();
-    painter.fillRect(rect(), theme->ui.colors.contentBackground);
-
     if (presentation_ == Presentation::TrimEditor) {
         paintTimeline(painter);
         drawAxisCrosshair(painter, theme->domains.curve, crosshairRect(), crosshair());
@@ -275,6 +273,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
         return;
     }
 
+    painter.fillRect(rect(), theme->ui.colors.contentBackground);
     painter.setPen(theme->ui.colors.borderPrimary);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 

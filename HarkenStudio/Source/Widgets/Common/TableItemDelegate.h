@@ -12,7 +12,6 @@ enum TableDataRole {
     TableDropTargetRole,
     TableCursorRole,
     TableGroupCollapsibleRole,
-    TableColumnAccentRole,
     TableRowProgressRole,
     TableRowProgressStateRole
 };

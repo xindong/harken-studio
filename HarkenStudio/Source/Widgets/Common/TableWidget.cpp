@@ -214,6 +214,7 @@ void TableWidget::ensureRows()
     rowsLayout->setAlignment(Qt::AlignTop);
     rows_->installEventFilter(this);
     scroll_->setWidget(rows_);
+    rows_->setAutoFillBackground(false);
     layout_->insertWidget(0, scroll_);
     initializeScrollArea(scroll_);
     applySizing();

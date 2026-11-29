@@ -93,7 +93,7 @@ protected:
         const bool selected = option.state.testFlag(QStyle::State_Selected);
         painter->save();
         painter->setClipRect(option.rect, Qt::IntersectClip);
-        painter->fillRect(rect, selected ? colors.bgSelected : colors.contentBackground);
+        painter->fillRect(rect, selected ? colors.bgSelected : colors.bgSecondary);
         painter->setPen(colors.borderSecondary);
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(rect.adjusted(0, 0, -1, -1));
@@ -199,6 +199,7 @@ MonitorPanel::MonitorPanel(QWidget* parent)
 
     details_ = new QTextBrowser(this);
     details_->setObjectName(QStringLiteral("MonitorDetails"));
+    details_->setProperty("surfaceRole", QStringLiteral("content"));
     ThemeManager::instance().bindMetrics(details_, [this](const ThemeMetrics& metrics) {
         details_->setMaximumHeight(metrics.panel.minimumHeight);
     });

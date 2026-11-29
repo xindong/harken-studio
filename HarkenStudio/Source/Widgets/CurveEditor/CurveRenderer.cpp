@@ -1,4 +1,5 @@
 #include "CurveRenderer.h"
+#include "Widgets/Common/ChartBackground.h"
 
 #include <QFont>
 #include <QPainter>
@@ -202,9 +203,11 @@ void CurveRenderer::render(QPainter& painter,
 
 void CurveRenderer::renderBackground(QPainter& painter, const CurveStyle& style, const CurveRenderData& data)
 {
+    const QRect plot = data.graphRect.toRect();
+    drawChartCanvas(painter, data.canvasRect.toRect(), plot, data.axes,
+        style.colors.canvasBackground, style.colors.rulerBackground, plot);
+    painter.fillRect(plot, style.colors.plotBackground);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(data.canvasRect, style.colors.canvasBackground);
-    painter.fillRect(data.graphRect, style.colors.plotBackground);
     if (data.frameVisible) {
         painter.setPen(QPen(style.colors.canvasBorder, 1.0));
         painter.setBrush(Qt::NoBrush);

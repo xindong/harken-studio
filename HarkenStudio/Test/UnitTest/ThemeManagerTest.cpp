@@ -745,13 +745,16 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString secondaryAccentKey = QStringLiteral("accent.secondary");
     const QString backgroundKey = QStringLiteral("background.primary");
     const QString oldHeaderKey = QStringLiteral("header.background");
-    const QString tableHeaderKey = QStringLiteral("header.tertiary");
+    const QString tertiaryKey = QStringLiteral("header.tertiary");
+    const QString tableHeaderKey = QStringLiteral("tableHeader.background");
+    const QString shellKey = QStringLiteral("table.shellBackground");
+    const QString rulerKey = QStringLiteral("ruler.background");
+    const QString meterRulerKey = QStringLiteral("meter.rulerBackground");
     const QStringList retiredKeys{QStringLiteral("meter.lufsMomentary"),
         QStringLiteral("meter.lufsShortTerm"), QStringLiteral("meter.lufsIntegrated"),
         QStringLiteral("knob.indicator"), QStringLiteral("bus.background"),
         QStringLiteral("timeline.clipBorder"), QStringLiteral("timeline.clipSelectedBorder"),
-        QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track"),
-        QStringLiteral("track.background"), QStringLiteral("track.backgroundAlternate")};
+        QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track")};
     const QColor packageColor(QStringLiteral("#80123456"));
     const QColor builtinColor(QStringLiteral("#9000ffff"));
     const QColor privateColor(QStringLiteral("#a0ff00ff"));
@@ -773,7 +776,12 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                                    {QStringLiteral("slider.track"), privateColor.name(QColor::HexArgb)},
                                    {QStringLiteral("text.primary"), QStringLiteral("invalid")}}},
             {builtinId, QVariantMap{{key, builtinColor.name(QColor::HexArgb)},
-                                   {oldHeaderKey, privateColor.name(QColor::HexArgb)},
+                                   {oldHeaderKey, mutedColor.name(QColor::HexArgb)},
+                                   {tertiaryKey, privateColor.name(QColor::HexArgb)},
+                                   {rulerKey, mutedColor.name(QColor::HexArgb)},
+                                   {meterRulerKey, secondaryColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("track.background"), mutedColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("track.backgroundAlternate"), privateColor.name(QColor::HexArgb)},
                                    {infoKey, privateColor.name(QColor::HexArgb)},
                                    {backgroundKey, QStringLiteral("#00ff00")},
                                    {mutedKey, mutedColor.name(QColor::HexArgb)},
@@ -792,7 +800,12 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         expected[builtinId][dark].insert(secondaryKey, mutedColor);
         expected[builtinId][dark].insert(tickKey, mutedColor);
         expected[builtinId][dark].insert(backgroundKey, QColor(Qt::green));
-        expected[builtinId][dark].insert(tableHeaderKey, privateColor);
+        expected[builtinId][dark].insert(shellKey, privateColor);
+        for (const auto& domain : {"curve", "timeline", "waveform"})
+            expected[builtinId][dark].insert(QLatin1StringView(domain) + QStringLiteral(".rulerBackground"), mutedColor);
+        expected[builtinId][dark].insert(meterRulerKey, secondaryColor);
+        expected[builtinId][dark].insert(QStringLiteral("timeline.trackBackground"), mutedColor);
+        expected[builtinId][dark].insert(QStringLiteral("timeline.trackBackgroundAlternate"), privateColor);
         expected[builtinId][dark].insert(secondaryAccentKey, QColor(160, 95, 160));
         expected[missingId][format == QStringLiteral("ThemePaletteColors") ? dark : QString()]
             .insert(infoKey, privateColor);
@@ -829,6 +842,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
             auto builtinPalettes = storedColors.value(builtinId).toMap();
             builtinPalettes.insert(light, QVariantMap{
                 {oldHeaderKey, privateColor.name(QColor::HexArgb)},
+                {tertiaryKey, mutedColor.name(QColor::HexArgb)},
                 {tableHeaderKey, secondaryColor.name(QColor::HexArgb)},
                 {infoKey, privateColor.name(QColor::HexArgb)},
                 {secondaryAccentKey, builtinColor.name(QColor::HexArgb)},
@@ -840,7 +854,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                 {secondaryKey, secondaryColor.name(QColor::HexArgb)}});
             storedColors.insert(builtinId, builtinPalettes);
             expected[builtinId][light].insert(secondaryKey, secondaryColor);
-            expected[builtinId][light].insert(tableHeaderKey, secondaryColor);
+            expected[builtinId][light].insert(shellKey, secondaryColor);
             expected[builtinId][light].insert(tickKey, secondaryColor);
             expected[builtinId][light].insert(backgroundKey, QColor(Qt::red));
             expected[builtinId][light].insert(secondaryAccentKey, QColor(111, 144, 144));
@@ -870,6 +884,10 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
             EXPECT_EQ(manager.snapshot()->ui.colors.accent, builtinColor);
             EXPECT_EQ(manager.snapshot()->ui.colors.textSecondary, mutedColor);
             EXPECT_EQ(manager.snapshot()->ui.colors.borderTick, mutedColor);
+            auto reset = manager.appearance();
+            reset.colors[builtinId][dark].remove(meterRulerKey);
+            expected[builtinId][dark].remove(meterRulerKey);
+            ASSERT_TRUE(manager.applyAppearance(reset).ok());
         }
         harken::studio::ThemeManager restored(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
         EXPECT_EQ(restored.appearance().colors, expected);

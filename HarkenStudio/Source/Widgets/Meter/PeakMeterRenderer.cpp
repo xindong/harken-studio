@@ -2,6 +2,7 @@
 
 #include "Core/ThemeAssetResolver.h"
 #include "Core/FontManager.h"
+#include "Widgets/Common/ChartBackground.h"
 #include "MeterInteractionRenderer.h"
 #include "MeterScale.h"
 
@@ -140,12 +141,14 @@ void PeakMeterRenderer::render(QPainter& painter,
     const auto& metrics = style.peakMeter.metrics;
     const bool inlineScale = frame.layoutMode == PeakMeterLayoutMode::Inline;
     const qreal annotationOpacity = inlineScale ? 0.5 : 1.0;
-    painter.fillRect(frame.canvasBounds, colors.canvasBackground);
-    QRect plot;
+    QRegion bars;
     for (int index = 0; index < frame.barCount; ++index) {
-        plot = plot.united(frame.bars[index].bounds);
+        bars += frame.bars[index].bounds;
         painter.fillRect(frame.bars[index].bounds, colors.trackBackground);
     }
+    const QRect plot = bars.boundingRect();
+    drawChartCanvas(painter, frame.canvasBounds, plot, inlineScale ? Qt::Orientations{} : Qt::Vertical,
+        colors.canvasBackground, style.rulerBackground, bars);
     painter.save();
     painter.setOpacity(painter.opacity() * annotationOpacity);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));

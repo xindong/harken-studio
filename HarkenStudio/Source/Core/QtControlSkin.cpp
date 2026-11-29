@@ -511,7 +511,8 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@masterFooterBackground@"), color(colors().masterFooterBackground));
     replace(QStringLiteral("@primaryHeaderBackground@"), color(colors().primaryHeaderBackground));
     replace(QStringLiteral("@secondaryHeaderBackground@"), color(colors().secondaryHeaderBackground));
-    replace(QStringLiteral("@tertiaryHeaderBackground@"), color(colors().tertiaryHeaderBackground));
+    replace(QStringLiteral("@tableShellBackground@"), color(colors().tableShellBackground));
+    replace(QStringLiteral("@tableContentBackground@"), color(colors().tableContentBackground));
     replace(QStringLiteral("@borderPrimary@"), color(colors().borderPrimary));
     replace(QStringLiteral("@borderSecondary@"), color(colors().borderSecondary));
     replace(QStringLiteral("@textPrimary@"), color(colors().textPrimary));
@@ -613,7 +614,7 @@ QString QtControlSkin::colorSwatchStyle(const QColor& color)
 QColor QtControlSkin::customValueTextColor(const QStyleOptionViewItem& item, const ControlVisual& visual) const
 {
     if (!(item.state & QStyle::State_Enabled)) return colors().textDisabled;
-    QColor background = colors().contentBackground;
+    QColor background = item.palette.color(QPalette::Base);
     QColor surface = visual.background;
     if (!surface.isValid()) {
         if (item.state & QStyle::State_Selected) surface = item.palette.color(QPalette::Highlight);

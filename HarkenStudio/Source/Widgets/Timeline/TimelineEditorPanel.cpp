@@ -364,6 +364,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     scrollRow_->setContentsMargins(0, 0, 0, 0);
     scrollRow_->setSpacing(0);
     horizontalSpacer_ = new QWidget(timelinePage_);
+    horizontalSpacer_->setObjectName(QStringLiteral("timelineScrollSpacer"));
     scrollRow_->addWidget(horizontalSpacer_);
     auto* scrollControls = new QFrame(timelinePage_);
     scrollControls->setObjectName(QStringLiteral("timelineScrollControls"));

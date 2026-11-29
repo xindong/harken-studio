@@ -84,6 +84,7 @@ struct CurveRenderData
 {
     bool frameVisible = true;
     bool clipToPlot = false;
+    Qt::Orientations axes;
     QRectF canvasRect;
     QRectF graphRect;
     QFont tickFont;

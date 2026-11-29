@@ -1024,7 +1024,10 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
         if (const auto* scroll = qobject_cast<const QAbstractScrollArea*>(widget)) {
             painter->save();
             painter->setClipRegion(QRegion(option->rect).subtracted(QRegion(scroll->viewport()->geometry())), Qt::IntersectClip);
-            paintVisual(painter, option->rect, visual);
+            auto frame = visual;
+            if (widget->property("tableBody").toBool() || widget->property("tableRole") == QLatin1String("data"))
+                frame.background = QColor();
+            paintVisual(painter, option->rect, frame);
             painter->restore();
         }
         else if (!widget->testAttribute(Qt::WA_StyledBackground)) paintVisual(painter, option->rect, visual);

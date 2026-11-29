@@ -315,8 +315,11 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     const int axisWidth = plot.left();
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font(), painter.device());
-    painter.fillRect(rect(), colors.panelBackground);
-    painter.fillRect(plot, colors.contentBackground);
+    const auto& waveStyle = theme->domains.waveform;
+    painter.fillRect(0, 0, width(), rulerHeight, waveStyle.rulerBackground);
+    painter.fillRect(0, rulerHeight, axisWidth, plot.height(), waveStyle.rulerBackground);
+    painter.fillRect(axisWidth, rulerHeight, width() - axisWidth, plot.height(), colors.contentBackground);
+    painter.fillRect(0, plot.bottom() + 1, width(), height() - plot.bottom() - 1, colors.contentBackground);
 
     const auto timeTicks = timeAxisTicks();
     drawTimeAxisRuler(painter, colors, timeAxisMetrics(), QRect(plot.left(), 0, plot.width(), rulerHeight), timeTicks);
@@ -326,7 +329,6 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     const bool detailCovers = detail_.isValid() && viewStart_ >= double(detailStart_)
         && viewStart_ + viewFrameCount() <= double(detailStart_ + detailCount_);
     const auto& data = detailCovers ? detail_ : peaks_;
-    const auto& waveStyle = theme->domains.waveform;
     painter.save();
     painter.setClipRect(channelArea);
     const QRect wave = channelWaveformRect();

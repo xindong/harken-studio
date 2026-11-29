@@ -31,11 +31,34 @@ namespace harken::studio {
 namespace {
 
 const QStringList retiredStudioDefaultColorRoles{QStringLiteral("accent.hover"), QStringLiteral("background.hover"),
-                                                QStringLiteral("slider.track"), QStringLiteral("track.background"),
-                                                QStringLiteral("track.backgroundAlternate")};
-const QMap<QString, QString> renamedStudioDefaultColorRoles{
-    {QStringLiteral("status.info"), QStringLiteral("accent.secondary")},
-    {QStringLiteral("header.background"), QStringLiteral("header.tertiary")}};
+                                                QStringLiteral("slider.track")};
+const QList<std::pair<QString, QStringList>> replacedStudioDefaultColorRoles{
+    {QStringLiteral("status.info"), {QStringLiteral("accent.secondary")}},
+    {QStringLiteral("tableHeader.background"), {QStringLiteral("table.shellBackground")}},
+    {QStringLiteral("header.tertiary"), {QStringLiteral("table.shellBackground")}},
+    {QStringLiteral("header.background"), {QStringLiteral("table.shellBackground")}},
+    {QStringLiteral("track.background"), {QStringLiteral("timeline.trackBackground")}},
+    {QStringLiteral("track.backgroundAlternate"), {QStringLiteral("timeline.trackBackgroundAlternate")}},
+    {QStringLiteral("ruler.background"), {QStringLiteral("curve.rulerBackground"),
+        QStringLiteral("waveform.rulerBackground"), QStringLiteral("meter.rulerBackground"),
+        QStringLiteral("timeline.rulerBackground")}}};
+
+bool migrateStoredColorRoles(ThemeColorOverrides& colors, const ThemeColorOverrides* saved = nullptr)
+{
+    bool changed = false;
+    for (const auto& [oldKey, replacements] : replacedStudioDefaultColorRoles)
+    {
+        const auto prior = colors.constFind(oldKey);
+        if (prior == colors.cend() || (saved && *prior != saved->value(oldKey)))
+            continue;
+        const QColor value = colors.take(oldKey);
+        for (const QString& replacement : replacements)
+            if (!colors.contains(replacement))
+                colors.insert(replacement, value);
+        changed = true;
+    }
+    return changed;
+}
 
 void writeStyleOverrides(ISettingsStorage& storage, const ThemeAppearance& appearance)
 {
@@ -420,16 +443,7 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
                 for (const auto& key : retiredStudioDefaultColorRoles)
                     if (saved.contains(key) && overrides->value(key) == saved.value(key))
                         overrides->remove(key);
-                for (const auto& [oldKey, newKey] : renamedStudioDefaultColorRoles.asKeyValueRange())
-                {
-                    const auto prior = saved.constFind(oldKey);
-                    if (prior != saved.cend() && overrides->value(oldKey) == *prior)
-                    {
-                        if (!overrides->contains(newKey))
-                            overrides->insert(newKey, *prior);
-                        overrides->remove(oldKey);
-                    }
-                }
+                migrateStoredColorRoles(*overrides, &saved);
                 const auto prior = saved.value(secondary, saved.value(info));
                 if (prior.isValid() && prior.alphaF() != 1.0f && overrides->value(secondary) == prior)
                     normalizeOpaqueThemeColors(base->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
@@ -726,8 +740,8 @@ ThemeAppearance ThemeManager::persistedAppearance() const
     {
         if (std::none_of(palettes.cbegin(), palettes.cend(), [&](const auto& colors) {
                 return colors.contains(secondary)
-                    || std::any_of(renamedStudioDefaultColorRoles.keyBegin(), renamedStudioDefaultColorRoles.keyEnd(),
-                                   [&](const QString& key) { return colors.contains(key); })
+                    || std::any_of(replacedStudioDefaultColorRoles.cbegin(), replacedStudioDefaultColorRoles.cend(),
+                                   [&](const auto& replacement) { return colors.contains(replacement.first); })
                     || std::any_of(retiredStudioDefaultColorRoles.cbegin(), retiredStudioDefaultColorRoles.cend(),
                                    [&](const QString& key) { return colors.contains(key); });
             }))
@@ -740,17 +754,8 @@ ThemeAppearance ThemeManager::persistedAppearance() const
             for (const auto& key : retiredStudioDefaultColorRoles)
                 if (colors.remove(key))
                     normalized = true;
-            for (const auto& [oldKey, newKey] : renamedStudioDefaultColorRoles.asKeyValueRange())
-            {
-                const auto old = colors.constFind(oldKey);
-                if (old != colors.cend())
-                {
-                    if (!colors.contains(newKey))
-                        colors.insert(newKey, *old);
-                    colors.remove(oldKey);
-                    normalized = true;
-                }
-            }
+            if (migrateStoredColorRoles(colors))
+                normalized = true;
         }
         for (const auto& palette : base.candidate->palettes)
         {

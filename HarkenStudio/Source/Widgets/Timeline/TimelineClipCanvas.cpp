@@ -66,7 +66,7 @@ TimelineStyleView TimelineMarkerRuler::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.panelBackground;
+    style.canvasBackground = snapshot->domains.timeline.rulerBackground;
     style.canvasBorder = snapshot->ui.colors.borderPrimary;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;

@@ -43,8 +43,8 @@ QSize colorSwatchSize(const ThemeMetrics& metrics)
 class SwatchIcon final : public QIconEngine
 {
 public:
-    SwatchIcon(const QColor& color, const QPalette& palette, const QColor& border, const ThemeMetrics& metrics)
-        : color_(color), palette_(palette), border_(border), size_(colorSwatchSize(metrics)),
+    SwatchIcon(const QColor& color, const QColor& border, const ThemeMetrics& metrics)
+        : color_(color), border_(border), size_(colorSwatchSize(metrics)),
           colorHeight_(metrics.colorPreview.swatchHeight), alphaHeight_(metrics.colorPreview.alphaHeight),
           borderWidth_(metrics.borderWidth) {}
 
@@ -70,12 +70,12 @@ public:
         painter->translate(rect.topLeft());
         painter->scale(qreal(rect.width()) / size_.width(), qreal(rect.height()) / size_.height());
         const QRect colorRect(0, 0, size_.width(), colorHeight_);
-        painter->fillRect(colorRect, palette_.color(QPalette::Base));
+        painter->fillRect(colorRect, Qt::white);
         const int cell = qMax(1, colorHeight_ / 4);
         for (int y = 0; y < colorRect.height(); y += cell)
             for (int x = 0; x < colorRect.width(); x += cell)
                 if ((x / cell + y / cell) % 2 == 0)
-                    painter->fillRect(QRect(x, y, cell, cell).intersected(colorRect), palette_.color(QPalette::AlternateBase));
+                    painter->fillRect(QRect(x, y, cell, cell).intersected(colorRect), Qt::lightGray);
         painter->fillRect(colorRect, color_);
         const QRect alphaRect(borderWidth_, colorHeight_, qMax(0, size_.width() - borderWidth_ * 2), alphaHeight_);
         painter->fillRect(alphaRect, Qt::black);
@@ -93,7 +93,6 @@ public:
 
 private:
     QColor color_;
-    QPalette palette_;
     QColor border_;
     QSize size_;
     int colorHeight_;
@@ -618,9 +617,9 @@ void AppearancePage::refreshColors()
         const QColor value = effectiveColor(*role);
         const QColor original = basePalette_->colors.value(role->key);
         item->setText(1, ColorEditorDialog::hexText(value));
-        item->setIcon(1, QIcon(new SwatchIcon(value, palette(), themeManager_->colors().borderSecondary, themeManager_->metrics())));
+        item->setIcon(1, QIcon(new SwatchIcon(value, themeManager_->colors().borderSecondary, themeManager_->metrics())));
         item->setText(2, ColorEditorDialog::hexText(original));
-        item->setIcon(2, QIcon(new SwatchIcon(original, palette(), themeManager_->colors().borderSecondary, themeManager_->metrics())));
+        item->setIcon(2, QIcon(new SwatchIcon(original, themeManager_->colors().borderSecondary, themeManager_->metrics())));
         item->setData(1, TableTextRole, static_cast<int>(
             value == original ? TableTextState::Normal : TableTextState::Custom));
     }

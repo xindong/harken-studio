@@ -67,31 +67,24 @@ void drawViewport(QPainter& painter,
                   const TimelineStyleView& style,
                   const TimelineRenderData& data)
 {
-    if (data.viewport.isEmpty())
-        return;
-    painter.fillRect(data.viewport, style.canvasBackground);
-}
-
-void drawLaneRects(QPainter& painter,
-                   const TimelineStyleView& style,
-                   const TimelineRenderData& data)
-{
+    QRegion background(data.viewport);
     for (const TimelineLaneRect& lane : data.laneRects) {
-        QColor fill = lane.alternate ? style.alternateLaneBackground : style.canvasBackground;
+        background -= lane.rect;
+        QColor fill = TimelineRenderer::trackBackground(style.timeline, lane.index);
         if (lane.selected)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
         if (lane.highlighted)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Emphasis);
         painter.fillRect(lane.rect, fill);
         if (lane.selected)
-            painter.fillRect(lane.rect, withOpacity(style.accent.isValid()
-                                                      ? style.accent
-                                                      : fill, 28 / 255.0));
+            painter.fillRect(lane.rect, withOpacity(style.accent.isValid() ? style.accent : fill, 28 / 255.0));
         if (lane.accent.isValid())
             painter.fillRect(QRect(lane.rect.left(), lane.rect.top(),
                                    3, lane.rect.height()),
                              lane.accent);
     }
+    for (const QRect& area : background)
+        painter.fillRect(area, style.canvasBackground);
 }
 
 void drawGrid(QPainter& painter,
@@ -252,7 +245,7 @@ void drawClipItem(QPainter& painter,
     drawEmergence(painter, item, style, titleHeight);
     const QRect title(item.rect.topLeft(), QSize(item.rect.width(),
         std::min(item.rect.height(), titleHeight)));
-    painter.fillRect(title, style.canvasBackground);
+    painter.fillRect(title, TimelineRenderer::trackBackground(style.timeline, item.laneIndex));
     painter.fillRect(title, clipTitleFill(item, style));
     drawClipChrome(painter, item, style, labelRect, metrics);
     painter.restore();
@@ -456,6 +449,11 @@ void TimelineRenderer::drawCursorHandle(QPainter& painter, const QColor& color, 
     painter.restore();
 }
 
+QColor TimelineRenderer::trackBackground(const DomainColors::Timeline& colors, int index)
+{
+    return index % 2 == 0 ? colors.trackBackground : colors.trackBackgroundAlternate;
+}
+
 int TimelineRenderer::clipTitleHeight(const ThemeMetrics& metrics)
 {
     return QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height()
@@ -478,8 +476,6 @@ void TimelineRenderer::render(QPainter& painter,
 {
     if (!data.viewport.isEmpty()) {
         drawViewport(painter, style, data);
-        if (!data.frameless)
-            drawLaneRects(painter, style, data);
         drawGrid(painter, style, data);
         drawSemanticBands(painter, style, data);
         if (!data.frameless)

@@ -327,7 +327,6 @@ TimelineStyleView TimelineCanvas::styleView() const
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.axisTick = snapshot->ui.colors.borderTick;
-    style.alternateLaneBackground = snapshot->ui.colors.panelBackground;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.waveform = snapshot->domains.waveform;
@@ -470,7 +469,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         rect.rect = laneRect(lane);
         if (rect.rect.bottom() < exposed.top() || rect.rect.top() > exposed.bottom())
             continue;
-        rect.alternate = lane % 2 == 1;
+        rect.index = lane;
         rect.highlighted = !data.frameless && ((dropVisible_ && dropLegal_ && dropLane_ == lane)
             || (dragMode_ == DragMode::Move && previewLane_ == lane));
         rect.selected = false;
@@ -518,6 +517,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             TimelineClipItem item;
             fillClipItem(item, clip.laneIndex, clipIndex, area, clip.guid, start,
                          clip.duration);
+            item.laneIndex = drawLane;
             item.residual = false;
             item.state = TimelineClipVisualState::Selected;
             data.clipItems.append(item);

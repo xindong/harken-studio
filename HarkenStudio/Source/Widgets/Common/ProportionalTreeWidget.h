@@ -20,7 +20,6 @@ public:
                                     ThemeManager* themeManager = nullptr);
     void setColumnsHidden(const QList<int>& columns, bool hidden);
     void setPinnedTrailingColumns(const QList<int>& columns);
-    void setAccentedColumns(const QList<int>& columns);
     void setColumnSeparatorBefore(int column);
     void setRowProgressEndColumn(int column);
     int rowProgressEndColumn() const { return progressEndColumn_; }

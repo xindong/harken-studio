@@ -28,7 +28,6 @@ signals:
     void sectionPositionsChanged();
 
 protected:
-    void initStyleOptionForIndex(QStyleOptionHeader* option, int logicalIndex) const override;
     bool event(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;

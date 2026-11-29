@@ -387,7 +387,7 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     EXPECT_EQ(qApp->palette().color(QPalette::Window), panelBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::Base), contentBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::ToolTipBase), raisedBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::AlternateBase), panelBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::AlternateBase), contentBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::Button), controlBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::Text), primary);
     EXPECT_EQ(qApp->palette().color(QPalette::PlaceholderText), secondary);

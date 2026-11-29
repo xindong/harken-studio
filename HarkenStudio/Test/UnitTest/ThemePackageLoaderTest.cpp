@@ -435,7 +435,7 @@ TEST(ThemePackageLoader, RejectsUnknownAndDuplicateBindingTargets)
     }
 }
 
-TEST(ThemePackageLoader, RetiredTargetsInOlderPackagesPreserveOtherBindingsAndPaletteValues)
+TEST(ThemePackageLoader, OlderColorTokensAndBindingsRespectExplicitDomainValues)
 {
     QTemporaryDir root;
     ASSERT_TRUE(root.isValid());
@@ -443,12 +443,21 @@ TEST(ThemePackageLoader, RetiredTargetsInOlderPackagesPreserveOtherBindingsAndPa
     const QString custom = QStringLiteral("theme.custom");
     ASSERT_TRUE(writeColorPackage(root.path(), inherited, harken::studio::builtinThemeId(), {
         {QStringLiteral("header.background"), QStringLiteral("#553344")},
+        {QStringLiteral("ruler.background"), QStringLiteral("#536677")},
         {QStringLiteral("track.background"), QStringLiteral("#ff0000")},
         {QStringLiteral("track.backgroundAlternate"), QStringLiteral("#00ff00")}}));
+    ASSERT_TRUE(writeFile(QDir(root.filePath(inherited)).filePath(QStringLiteral("visuals/curve.json")),
+        R"json({"colors":{"curve.rulerBackground":"#124568"}})json"));
     const auto base = harken::studio::loadThemePackageCandidate(root.path(), inherited);
     ASSERT_TRUE(base.ok());
     for (const auto& palette : base.candidate->palettes) {
-        EXPECT_EQ(palette.snapshot->ui.colors.tertiaryHeaderBackground, QColor("#553344"));
+        EXPECT_EQ(palette.snapshot->ui.colors.tableShellBackground, QColor("#553344"));
+        EXPECT_EQ(palette.snapshot->domains.curve.colors.rulerBackground, QColor("#124568"));
+        EXPECT_EQ(palette.snapshot->domains.waveform.rulerBackground, QColor("#536677"));
+        EXPECT_EQ(palette.snapshot->domains.meter.rulerBackground, QColor("#536677"));
+        EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, QColor("#536677"));
+        EXPECT_EQ(palette.snapshot->domains.timeline.trackBackground, QColor(Qt::red));
+        EXPECT_EQ(palette.snapshot->domains.timeline.trackBackgroundAlternate, QColor(Qt::green));
         EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.background")));
         EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.backgroundAlternate")));
     }
@@ -459,15 +468,28 @@ TEST(ThemePackageLoader, RetiredTargetsInOlderPackagesPreserveOtherBindingsAndPa
     ASSERT_TRUE(writeColorDefinition(root.path(), custom, colorDefinition(role, bindings)));
     const auto retired = harken::studio::loadThemePackageCandidate(root.path(), custom);
     ASSERT_TRUE(retired.ok());
-    EXPECT_TRUE(retired.candidate->colorRoles.isEmpty());
+    ASSERT_EQ(retired.candidate->colorRoles.size(), 1);
+    for (const auto& palette : retired.candidate->palettes)
+        EXPECT_EQ(palette.snapshot->domains.timeline.trackBackground, palette.colors.value(role));
 
     bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("header.background")}});
+    bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("ruler.background")},
+                                {QStringLiteral("alpha"), 128}});
+    bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("meter.rulerBackground")}});
     ASSERT_TRUE(writeColorDefinition(root.path(), custom, colorDefinition(role, bindings)));
     const auto mixed = harken::studio::loadThemePackageCandidate(root.path(), custom);
     ASSERT_TRUE(mixed.ok());
     ASSERT_EQ(mixed.candidate->colorRoles.size(), 1);
-    for (const auto& palette : mixed.candidate->palettes)
-        EXPECT_EQ(palette.snapshot->ui.colors.tertiaryHeaderBackground, palette.colors.value(role));
+    for (const auto& palette : mixed.candidate->palettes) {
+        const QColor value = palette.colors.value(role);
+        EXPECT_EQ(palette.snapshot->ui.colors.tableShellBackground, value);
+        EXPECT_EQ(palette.snapshot->domains.meter.rulerBackground, value);
+        QColor translucent = value;
+        translucent.setAlpha(128);
+        EXPECT_EQ(palette.snapshot->domains.curve.colors.rulerBackground, translucent);
+        EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, translucent);
+        EXPECT_EQ(palette.snapshot->domains.waveform.rulerBackground, translucent);
+    }
 }
 
 TEST(ThemePackageLoader, ExplicitPalettesRejectDirectAssignmentsToTheirBoundTargets)

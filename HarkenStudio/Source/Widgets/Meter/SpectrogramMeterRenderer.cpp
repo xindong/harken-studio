@@ -1,6 +1,7 @@
 #include "SpectrogramMeterRenderer.h"
 #include "MeterScale.h"
 #include "Core/FontManager.h"
+#include "Widgets/Common/ChartBackground.h"
 
 #include <QPainter>
 #include <QPen>
@@ -24,7 +25,8 @@ void SpectrogramMeterRenderer::render(
     const auto& spectrogram = style.spectrogramMeter;
     const auto& colors = spectrogram.colors;
     const auto& metrics = spectrogram.metrics;
-    painter.fillRect(frame.canvasBounds, colors.canvasBackground);
+    drawChartCanvas(painter, frame.canvasBounds, frame.hasPlot ? frame.plotBounds : QRect{},
+        Qt::Vertical, colors.canvasBackground, style.rulerBackground);
     if (!frame.hasPlot)
         return;
 

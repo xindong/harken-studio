@@ -1,6 +1,5 @@
 
 #include "ReorderHeaderView.h"
-#include "TableItemDelegate.h"
 
 #include <QApplication>
 #include <QEvent>
@@ -60,14 +59,6 @@ void ReorderHeaderView::restorePinnedTrailingSections()
         const int to = count() - pinnedTrailingSections_.size() + i;
         if (from >= 0 && from != to) moveSection(from, to);
     }
-}
-
-void ReorderHeaderView::initStyleOptionForIndex(QStyleOptionHeader* option, int logicalIndex) const
-{
-    QHeaderView::initStyleOptionForIndex(option, logicalIndex);
-    if (property("columnAccents").toBool())
-        option->state.setFlag(QStyle::State_On,
-            model()->headerData(logicalIndex, orientation(), TableColumnAccentRole).toBool());
 }
 
 void ReorderHeaderView::setSlideProgress(qreal progress)

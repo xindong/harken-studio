@@ -151,9 +151,12 @@ Studio Default 在 Colors 中用 Lines 调整布局边界、控件边框和坐�
 | 强调底上的前景 | `accent.text` | 实色强调控件和强调底色选区内的文字与单色图标 |
 | 工作区 | `background.primary` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
 | 窗口栏位 | `masterHeader.background`、`toolbar.background`、`masterFooter.background` | 分别对应窗口及 Dock 标题栏、主工具栏和窗口底部的日志状态栏 |
-| 面板与正文 | `panel.background`、`content.background` | 面板主体取前者。Explorer 分区、Inspector 字段区、表格和绘图区取后者。Timeline 轨道复用两者交替显示 |
-| 分区与表格栏位 | `header.primary`、`header.secondary`、`header.tertiary` | 一级分区标题取 Primary，嵌套分区标题取 Secondary。表格列头与表尾操作栏（含分组表尾）共用 Tertiary |
-| 控件与浮层 | `background.secondary`、`background.tertiary` | 前者用于输入框、按钮及滑轨，后者用于菜单、浮动刻度读数与平台对比弹窗 |
+| 面板与正文 | `panel.background`、`content.background` | Panel 用于面板主体。Content 用于 Explorer 分区、Inspector 字段区、只读输出、轨道下方留白、波形、曲线与仪表绘图区，包括未点亮的电平槽 |
+| 分区标题 | `header.primary`、`header.secondary` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
+| 表格外壳与正文 | `table.shellBackground`、`table.contentBackground` | Background 分类下的 Table shell background 用于列头与表尾操作栏（含分组表尾）。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
+| 固定标尺带 | `timeline.rulerBackground`、`waveform.rulerBackground`、`curve.rulerBackground`、`meter.rulerBackground` | 分别归入 Timeline、Waveform、Curves、Meters。时间线的时间、标记、dB 带使用 Timeline 色，音源裁切的时间与幅度尺使用 Waveform 色。绘图区上直接叠画的坐标文字与网格保留绘图区底色 |
+| 时间线轨道 | `timeline.trackBackground`、`timeline.trackBackgroundAlternate` | 独立 Track 使用基础轨道色。Segment 内从第一条轨道起交替使用两色，每条轨道的名称与画布对应。Dark 取原配色 `#0F1318` / `#131820`，Light 取 `#F8FAFC` / `#EEF3F7` |
+| 控件与浮层 | `background.secondary`、`background.tertiary` | Control 用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised 用于菜单、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `background.hoverOverlay` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
 | 选中背景 | `background.selected` | 展开的菜单标题、弹出菜单中的当前命令、树和列表中的数据行、表格单元格及分段选项使用选中底色，Dark 默认为 `#143C48`，Light 默认为 `#ACD6E0` |
 | 拖放叠色（Drop overlay） | `background.dropTarget` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
@@ -208,7 +211,7 @@ Studio Default 的横向参数滑杆、纵向推子和紧凑滑杆使用 `backgr
 
 补正后 `harken_studio` 与 `harken_studio_tests` 构建通过，64 项主题、设置、控件、表格和时间刻度相关测试通过。新增通用回归检查：已有不透明子控件在连续纯颜色预览和取消时收到重绘，保持布局、编辑内容、选区与原生样式不变。Dark / Light 的实际 Preferences 调色器、三种表格和 Dock 离屏核对共 166 项通过；直接读取窗口绘制缓冲区检查点击 OK 前的边界像素，没有调用强制重绘来掩盖刷新遗漏。较早的 112 项静态核对未覆盖这类连续预览问题，也沿用了错误的表格外框分类。此次核对未改写用户配色，不覆盖完整工程和原生输入。QSS 归属检查与 `git diff --check` 通过，记录和样张位于 `.temp/border-preview-fix/`。
 
-Timeline clip 当前无描边，与轨道上下边缘各留 1px；标题使用独立背景的 title tab。主体和普通标题优先使用对象颜色，否则使用 `timeline.clip`；选中或拖动标题无对象颜色时使用 `timeline.clipSelected`，该职责同时保留名义范围背景的用途。标题先填充画布基础表面，再按状态叠加颜色，保留源 RGBA 的 Alpha；波形位于标题下方。普通 clip 按开始时间由早到晚绘制，同起点保留存储顺序；鼠标按相反顺序命中，拖动预览保持置顶。重叠标题仅在左端连续可见区域内对名称做右侧省略，左端被遮挡时不绘制名称，不向右侧空白段避让；Blend 保留原有名称避让。画布轨道分界与左侧标题区对齐，使用 `border.primary`，不借用时间刻度的 `border.tick`。
+Timeline clip 当前无描边，与轨道上下边缘各留 1px；标题使用独立背景的 title tab。主体和普通标题优先使用对象颜色，否则使用 `timeline.clip`；选中或拖动标题无对象颜色时使用 `timeline.clipSelected`，该职责同时保留名义范围背景的用途。标题先填充所在轨道的底色，再按状态叠加颜色，保留源 RGBA 的 Alpha；波形位于标题下方。普通 clip 按开始时间由早到晚绘制，同起点保留存储顺序；鼠标按相反顺序命中，拖动预览保持置顶。重叠标题仅在左端连续可见区域内对名称做右侧省略，左端被遮挡时不绘制名称，不向右侧空白段避让；Blend 保留原有名称避让。画布轨道分界与左侧标题区对齐，使用 `border.primary`，不借用时间刻度的 `border.tick`。
 
 Timeline 的 Entry 使用 `timeline.entry` 黄色、Exit 使用 `timeline.exit` 红色，播放与编辑 Cursor 使用 `music.cursor` 绿色；三者均由主题职责控制，画布不再局部覆盖 Cursor 颜色。Marker 位于刻度轴底部的 12px 区域，复用 Source 波形视图 trim 的双握槽手柄，Entry 向右、Exit 向左；悬停与选中按同一职责色加亮。
 
@@ -272,21 +275,21 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 
 ## 用户颜色定制
 
-Studio Default 提供 81 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
+Studio Default 提供 88 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
 
 | 分类 | 数量 | 开放范围 |
 |---|---|---|
 | Foreground | 4 | 主要前景、次要前景、标题前景、强调底上的前景 |
 | States | 6 | 主要强调、次级强调、成功、警告、错误、禁用 |
 | Tools | 6 | 播放、停止、复位、平台联动、远程连接、数据采集 |
-| Background | 11 | 工作区、主标题栏、主工具栏、主底栏、面板、正文、三级标题、控件、浮层 |
+| Background | 12 | 工作区、主标题栏、主工具栏、主底栏、面板、正文、一级标题、二级标题、表格外壳、表格正文、控件、浮层 |
 | Interaction | 3 | 悬停叠色、选中背景、拖放叠色 |
 | Lines | 3 | 布局边界、控件边框、网格与刻度 |
-| Categorical palette | 7 | 区分多个条目的七个分类色 |
-| Waveform | 7 | 静态波形低/高幅度、三段频率贡献、裁剪及循环标记 |
-| Curves | 4 | 音量衰减、音高衰减、参数绑定、Grid 淡变 |
-| Meters | 8 | Peak 四段渐变、RMS、峰值保持、频谱主线/峰值线 |
-| Timeline | 7 | Clip 背景、上下文范围高亮、Clip 文字、播放游标、进入/退出/过渡标记 |
+| Categorical palette | 7 | 区分多个条目的七个分类色，包括转换编辑器的文件大小分段及对应区间的刻度带 |
+| Waveform | 8 | 波形标尺、静态波形低/高幅度、三段频率贡献、裁剪及循环标记 |
+| Curves | 5 | 曲线标尺、音量衰减、音高衰减、参数绑定、Grid 淡变 |
+| Meters | 9 | 仪表标尺、Peak 四段渐变、RMS、峰值保持、频谱主线/峰值线 |
+| Timeline | 10 | 基础与交替轨道色、时间线标尺、Clip 背景、上下文范围高亮、Clip 文字、播放游标、进入/退出/过渡标记 |
 | Blueprint | 11 | 画布、节点标题与主体、网格点、三类端口、三类关系连线、节点波形 |
 | Startup | 4 | 启动波浪的暗部、低色阶、高色阶和高光 |
 
@@ -302,7 +305,7 @@ Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色�
 
 主题选择、色卡选择、完成颜色编辑、恢复默认及 Information Language 均即时保存。切换主题选择目标主题的默认色卡，重新加载主题和程序重启则保留已保存的主题与所选色卡。颜色对话框实时预览编辑结果。OK 保存当前颜色，Cancel、Esc 或关闭选色器恢复已提交外观。关闭或停靠 Preferences 不撤销已保存设置；AI 连接配置仍使用独立的 Save Connection 事务。
 
-升级使用 Studio Default 职责目录的色卡时，旧 `header.background` 覆盖迁入 `header.tertiary`，显式设置的新值优先。旧 `track.background` 和 `track.backgroundAlternate` 覆盖随独立轨道背景职责一起移除。
+升级使用 Studio Default 职责目录的色卡时，表头旧色按 `tableHeader.background`、`header.tertiary`、`header.background` 的顺序迁入 `table.shellBackground`。旧版统一的 `ruler.background` 值分别迁入四个领域；已有的 `track.background` 与 `track.backgroundAlternate` 值迁入 Timeline 对应轨道色。各项显式新值优先。
 
 主题选择保存在 `Appearance/ThemeId`，色卡选择保存在 `Appearance/PaletteId`。颜色覆盖以主题 ID、色卡 ID、职责键分层保存在 `Appearance/ThemePaletteColors`，不修改主题包或项目。旧设置在读取时迁移到所属主题的默认色卡；测试 Amber 不再作为可选配色保留。暂不可用主题的旧默认覆盖以空色卡键暂存，主题恢复后再迁入其声明的默认色卡；已有明确色卡覆盖优先。活动职责失效导致恢复失败时，仍保留其他主题与色卡的覆盖，避免随后保存时丢失。
 
@@ -388,7 +391,7 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 
 | 曲线与波形绘制位置 | Studio Default 来源 |
 |---|---|
-| `curve.canvasBackground` | `panel.background` |
+| `curve.canvasBackground` | `content.background` |
 | `curve.canvasBorder` | `border.primary` |
 | `curve.plotBackground` | `content.background` |
 | `curve.handleFill` | `background.secondary` |
@@ -413,7 +416,7 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `meter.interaction.readoutBackground` | `background.tertiary` |
 | `meter.interaction.readoutText` | `text.primary` |
 | `meter.peakMeter.canvasBackground`、`meter.spectrum.canvasBackground`、`meter.spectrogram.canvasBackground`、`meter.spectrogram.emptyHistory` | `content.background` |
-| `meter.peakMeter.trackBackground` | `background.secondary` |
+| `meter.peakMeter.trackBackground` | `content.background` |
 | `meter.peakMeter.grid`、`meter.spectrum.horizontalGrid`、`meter.spectrum.verticalGrid`、`meter.spectrogram.grid` | `border.tick` |
 | `meter.peakMeter.tickText`、`meter.spectrum.axisText`、`meter.spectrogram.axisText` | `text.secondary` |
 | `meter.peakMeter.label` | `text.primary` |

@@ -54,7 +54,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.masterFooterBackground = QColor("#0D111A");
     colors.primaryHeaderBackground = QColor("#1B2130");
     colors.secondaryHeaderBackground = QColor("#171C28");
-    colors.tertiaryHeaderBackground = QColor("#1B2130");
+    colors.tableShellBackground = QColor("#1B2130");
+    colors.tableContentBackground = colors.contentBackground;
     colors.legacyBgHover = QColor("#212838");
     colors.hoverOverlay = QColor("#14E0E0E0");
     colors.bgSelected = QColor("#143C48");
@@ -155,6 +156,13 @@ ThemeSnapshot createBuiltinDarkTheme()
     qtAds.dropOverlayOpacity = 0.08;
 
     auto& domains = theme.domains;
+    const QColor rulerBackground("#171C28");
+    domains.timeline.trackBackground = QColor("#0F1318");
+    domains.timeline.trackBackgroundAlternate = QColor("#131820");
+    domains.waveform.rulerBackground = rulerBackground;
+    domains.curve.colors.rulerBackground = rulerBackground;
+    domains.meter.rulerBackground = rulerBackground;
+    domains.timeline.rulerBackground = rulerBackground;
 
     domains.startup.wavePalette = {{
         QColor("#06121F"),
@@ -326,7 +334,8 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.masterFooterBackground = QColor("#E2E8EF");
     colors.primaryHeaderBackground = QColor("#DCE4EC");
     colors.secondaryHeaderBackground = QColor("#EEF3F7");
-    colors.tertiaryHeaderBackground = QColor("#E2E8EF");
+    colors.tableShellBackground = QColor("#E2E8EF");
+    colors.tableContentBackground = colors.contentBackground;
     colors.legacyBgHover = QColor("#DCE5EE");
     colors.hoverOverlay = QColor("#14202B38");
     colors.bgSelected = QColor("#ACD6E0");
@@ -364,6 +373,13 @@ ThemeSnapshot createBuiltinLightTheme()
     qtAds.dropOverlayOpacity = 0.10;
 
     auto& domains = theme.domains;
+    const QColor rulerBackground("#E8EDF3");
+    domains.timeline.trackBackground = QColor("#F8FAFC");
+    domains.timeline.trackBackgroundAlternate = QColor("#EEF3F7");
+    domains.waveform.rulerBackground = rulerBackground;
+    domains.curve.colors.rulerBackground = rulerBackground;
+    domains.meter.rulerBackground = rulerBackground;
+    domains.timeline.rulerBackground = rulerBackground;
     domains.startup.wavePalette = {{
         QColor("#BACFDF"), QColor("#92B6CD"), QColor("#578BAA"), QColor("#256585"),
     }};

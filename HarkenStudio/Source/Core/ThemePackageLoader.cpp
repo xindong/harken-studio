@@ -20,6 +20,7 @@
 #include <functional>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 namespace harken::studio {
 
@@ -711,6 +712,13 @@ std::optional<SemanticDocuments> loadDocuments(
                          documents.assets, diagnostics))
         return std::nullopt;
 
+    const QString legacyRuler = QStringLiteral("ruler.background");
+    const std::pair<QString, ThemeVisualDto SemanticDocuments::*> rulerTargets[]{
+        {QStringLiteral("curve.rulerBackground"), &SemanticDocuments::curve},
+        {QStringLiteral("waveform.rulerBackground"), &SemanticDocuments::waveform},
+        {QStringLiteral("meter.rulerBackground"), &SemanticDocuments::meter},
+        {QStringLiteral("timeline.rulerBackground"), &SemanticDocuments::timeline}};
+    QSet<QString> explicitTargets;
     if (colors)
     {
         const auto parsed = parseThemeColorDefinition(
@@ -721,14 +729,44 @@ std::optional<SemanticDocuments> loadDocuments(
             return std::nullopt;
         }
         documents.colors = *parsed.value;
+        for (const auto& role : std::as_const(documents.colors->roles))
+            for (const auto& binding : role.bindings)
+                explicitTargets.insert(binding.target);
         for (auto& role : documents.colors->roles)
-            role.bindings.removeIf([](const ThemeColorBinding& binding) {
-                return binding.target == QStringLiteral("track.background")
-                    || binding.target == QStringLiteral("track.backgroundAlternate");
-            });
+        {
+            const auto old = std::find_if(role.bindings.begin(), role.bindings.end(),
+                [&](const ThemeColorBinding& binding) { return binding.target == legacyRuler; });
+            if (old == role.bindings.end())
+                continue;
+            const auto alpha = old->alpha;
+            role.bindings.erase(old);
+            for (const auto& [key, visual] : rulerTargets)
+                if (!explicitTargets.contains(key) && !(documents.*visual).colors.contains(key))
+                    role.bindings.append({key, alpha});
+        }
     }
-    documents.tokens.colors.remove(QStringLiteral("track.background"));
-    documents.tokens.colors.remove(QStringLiteral("track.backgroundAlternate"));
+    if (documents.tokens.colors.contains(legacyRuler))
+    {
+        const QString value = documents.tokens.colors.take(legacyRuler);
+        for (const auto& [key, visual] : rulerTargets)
+        {
+            auto& assignments = (documents.*visual).colors;
+            if (!assignments.contains(key) && !explicitTargets.contains(key))
+                assignments.insert(key, value);
+        }
+    }
+    const auto migrateToken = [&](const QString& oldKey, const QString& key, QMap<QString, QString>& assignments) {
+        if (documents.tokens.colors.contains(oldKey)) {
+            const QString value = documents.tokens.colors.take(oldKey);
+            if (!assignments.contains(key) && !explicitTargets.contains(key))
+                assignments.insert(key, value);
+        }
+    };
+    for (const QString& alias : {QStringLiteral("tableHeader.background"), QStringLiteral("header.tertiary"),
+                                 QStringLiteral("header.background")})
+        migrateToken(alias, QStringLiteral("table.shellBackground"), documents.tokens.colors);
+    migrateToken(QStringLiteral("track.background"), QStringLiteral("timeline.trackBackground"), documents.timeline.colors);
+    migrateToken(QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"), documents.timeline.colors);
 
     for (auto assetIt = documents.assets.assets.begin();
          assetIt != documents.assets.assets.end(); ++assetIt)
@@ -844,8 +882,13 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("masterFooter.background", ui.colors.masterFooterBackground);
     COLOR_SLOT("header.primary", ui.colors.primaryHeaderBackground);
     COLOR_SLOT("header.secondary", ui.colors.secondaryHeaderBackground);
-    COLOR_SLOT("header.tertiary", ui.colors.tertiaryHeaderBackground);
-    COLOR_SLOT("header.background", ui.colors.tertiaryHeaderBackground);
+    COLOR_SLOT("table.shellBackground", ui.colors.tableShellBackground);
+    COLOR_SLOT("table.contentBackground", ui.colors.tableContentBackground);
+    COLOR_SLOT("track.background", domains.timeline.trackBackground);
+    COLOR_SLOT("track.backgroundAlternate", domains.timeline.trackBackgroundAlternate);
+    COLOR_SLOT("tableHeader.background", ui.colors.tableShellBackground);
+    COLOR_SLOT("header.tertiary", ui.colors.tableShellBackground);
+    COLOR_SLOT("header.background", ui.colors.tableShellBackground);
     COLOR_SLOT("shell.closeHover", ui.colors.shellCloseHover);
     COLOR_SLOT("shell.closePressed", ui.colors.shellClosePressed);
 #undef COLOR_SLOT
@@ -873,6 +916,7 @@ auto curveColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("curve.plotBackground", domains.curve.colors.plotBackground);
     COLOR_SLOT("curve.grid", domains.curve.colors.grid);
     COLOR_SLOT("curve.plotBorder", domains.curve.colors.plotBorder);
+    COLOR_SLOT("curve.rulerBackground", domains.curve.colors.rulerBackground);
     COLOR_SLOT("curve.axisText", domains.curve.colors.axisText);
     COLOR_SLOT("curve.handleLine", domains.curve.colors.handleLine);
     COLOR_SLOT("curve.handleBorder", domains.curve.colors.handleBorder);
@@ -921,6 +965,7 @@ auto waveformColorSlot(const QString& key, Snapshot& theme)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
+    COLOR_SLOT("waveform.rulerBackground", domains.waveform.rulerBackground);
     COLOR_SLOT("waveform.dbScale.grid", domains.waveform.dbScale.grid);
     COLOR_SLOT("waveform.dbScale.label", domains.waveform.dbScale.label);
     COLOR_SLOT("waveform.trimHandle", domains.waveform.trimHandle);
@@ -990,6 +1035,7 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
+    COLOR_SLOT("meter.rulerBackground", domains.meter.rulerBackground);
     COLOR_SLOT("meter.interaction.crosshair", domains.meter.interaction.colors.crosshair);
     COLOR_SLOT("meter.interaction.readoutBackground", domains.meter.interaction.colors.readoutBackground);
     COLOR_SLOT("meter.interaction.readoutText", domains.meter.interaction.colors.readoutText);
@@ -1102,6 +1148,9 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("timeline.entry", domains.timeline.entry);
     COLOR_SLOT("timeline.exit", domains.timeline.exit);
     COLOR_SLOT("timeline.transition", domains.timeline.transition);
+    COLOR_SLOT("timeline.rulerBackground", domains.timeline.rulerBackground);
+    COLOR_SLOT("timeline.trackBackground", domains.timeline.trackBackground);
+    COLOR_SLOT("timeline.trackBackgroundAlternate", domains.timeline.trackBackgroundAlternate);
     COLOR_SLOT("timeline.clip", domains.timeline.clip);
     COLOR_SLOT("timeline.clipSelected", domains.timeline.clipSelected);
     COLOR_SLOT("timeline.clipText", domains.timeline.clipText);
@@ -1520,8 +1569,7 @@ bool applySemantics(const SemanticDocuments& documents,
     const auto applyDomainVisual = [&](const ThemeVisualDto& document,
                                        const std::optional<QString>& relative,
                                        ColorApplier colorApplier) {
-        return !relative
-            || applySemanticDocument(document, prefix + *relative,
+        return applySemanticDocument(document, prefix + relative.value_or(package.manifest.entries.tokens),
                                      colorApplier, applyNoDomainMetric,
                                      theme, diagnostics);
     };
@@ -1698,8 +1746,7 @@ bool collectRoleOverrides(const SemanticDocuments& documents,
         || !collect(documents.waveform.colors, package.manifest.entries.visuals.waveform))
         return false;
 #define COLLECT_VISUAL(name) \
-    if (package.manifest.entries.visuals.name \
-        && !collect(documents.name.colors, *package.manifest.entries.visuals.name)) return false
+    if (!collect(documents.name.colors, package.manifest.entries.visuals.name.value_or(package.manifest.entries.tokens))) return false
     COLLECT_VISUAL(nodeGraph);
     COLLECT_VISUAL(blueprint);
     COLLECT_VISUAL(timeline);

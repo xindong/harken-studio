@@ -65,6 +65,7 @@ TEST(SpectrogramMeterRenderer, HistoryColorsComposeOnceOverCanvas)
     auto style = harken::studio::createBuiltinDarkTheme().domains.meter;
     auto& colors = style.spectrogramMeter.colors;
     colors.canvasBackground = QColor(24, 48, 72);
+    style.rulerBackground = colors.canvasBackground;
     colors.grid = Qt::transparent;
     harken::studio::SpectrogramHistory history(48000, 2048, 4);
     harken::studio::SpectrogramMeterRenderFrame frame;

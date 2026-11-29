@@ -173,6 +173,7 @@ AboutDialog::AboutDialog(QWidget* parent, bool showDeveloperInformation)
 
         auto* developerInfo = new QPlainTextEdit(diagnosticsText_, this);
         developerInfo->setObjectName(QStringLiteral("aboutDeveloperInformation"));
+        developerInfo->setProperty("surfaceRole", QStringLiteral("content"));
         developerInfo->setReadOnly(true);
         developerInfo->setLineWrapMode(QPlainTextEdit::NoWrap);
         ThemeManager::instance().bindMetrics(developerInfo, [developerInfo](const ThemeMetrics& metrics) {

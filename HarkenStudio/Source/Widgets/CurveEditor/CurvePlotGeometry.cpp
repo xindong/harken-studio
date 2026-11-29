@@ -76,6 +76,9 @@ CurvePlotData CurvePlotGeometry::renderData() const
     const QFontMetrics fontMetrics(data.tickFont);
     data.canvasRect = bounds_;
     data.graphRect = graphRect();
+    data.axes = Qt::Vertical;
+    if (profile_.xAxisVisible)
+        data.axes |= Qt::Horizontal;
     data.xAxisLabel = profile_.xAxisVisible ? profile_.xAxisLabel : QString{};
     data.yAxisLabel = profile_.yAxisLabel;
 

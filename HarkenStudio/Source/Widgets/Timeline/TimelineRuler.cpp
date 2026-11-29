@@ -157,7 +157,7 @@ TimelineStyleView TimelineRuler::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.panelBackground;
+    style.canvasBackground = snapshot->domains.timeline.rulerBackground;
     style.canvasBorder = snapshot->ui.colors.borderPrimary;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
@@ -177,12 +177,15 @@ void TimelineRuler::paintEvent(QPaintEvent*)
     const TimelineStyleView style = styleView();
     const int rulerHeight = timeRulerHeight();
     const int headerWidth = panel_->laneHeaderWidth();
-    painter.fillRect(rect(), style.canvasBackground);
-
     const int canvasWidth = std::max(1, panel_->timelineViewportWidth());
     const auto theme = ThemeManager::instance().snapshot();
     const bool dualAxis = panel_->hasSecondaryAxis();
     const int labelHeight = markerLane_->isVisible() ? markerLane_->y() : rulerHeight;
+    const int gap = panel_->laneHeaderGap();
+    painter.fillRect(0, 0, headerWidth - gap, height(), style.canvasBackground);
+    painter.fillRect(headerWidth, 0, canvasWidth, labelHeight, style.canvasBackground);
+    painter.fillRect(headerWidth + canvasWidth, 0, width() - headerWidth - canvasWidth,
+        height(), style.canvasBackground);
     auto primaryColors = theme->ui.colors;
     primaryColors.textSecondary = primaryColors.textPrimary;
     drawTimeAxisRuler(painter, primaryColors, theme->ui.metrics.timeAxis,
@@ -190,11 +193,11 @@ void TimelineRuler::paintEvent(QPaintEvent*)
         panel_->timeTicks(), FontRole::Body, TimeAxisLabelAlignment::AfterTick, dualAxis);
     painter.setPen(style.canvasBorder);
     painter.drawLine(0, rulerHeight - 1, width(), rulerHeight - 1);
-    if (const int gap = panel_->laneHeaderGap(); gap > 0) {
+    if (gap > 0) {
         const bool highlighted = panel_->laneHeaderResizeHighlighted();
         const int border = theme->ui.metrics.borderWidth;
         const QRect gapRect(headerWidth - gap, 0, gap, height());
-        painter.fillRect(gapRect, highlighted ? theme->ui.colors.accent : theme->qtPalette.window);
+        painter.fillRect(gapRect, highlighted ? theme->ui.colors.accent : theme->ui.colors.contentBackground);
         if (!highlighted) {
             painter.fillRect(gapRect.left(), 0, border, height(), theme->ui.colors.borderPrimary);
             painter.fillRect(gapRect.right() + 1 - border, 0, border, height(), theme->ui.colors.borderPrimary);

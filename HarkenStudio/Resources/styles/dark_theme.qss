@@ -41,12 +41,15 @@ harken--studio--ComponentRecipeHost {
     background: transparent;
 }
 
-QWidget#timelineHeaderColumn QFrame#listBox {
+QScrollArea#timelineViewport,
+QWidget#timelineHeaderColumn QFrame#listBox,
+QWidget#timelineHeaderColumn QScrollArea[tableBody="true"] {
     background: transparent;
     border: none;
 }
 
 QWidget#timelineHeaderColumn QWidget#timelineLane {
+    background: transparent;
     border-left: none;
     border-bottom: @borderWidth@px solid transparent;
 }
@@ -82,31 +85,31 @@ QFrame#timelineHeaderResizeBar[highlighted="true"] {
     border-color: @accent@;
 }
 
-QWidget#timelineLaneHost {
-    background-color: @contentBackground@;
-}
-
 QFrame#timelineViewportPage {
-    background-color: @contentBackground@;
+    background: transparent;
     border: @borderWidth@px solid @borderPrimary@;
     border-radius: 0;
 }
 
 QFrame#timelineScrollControls {
-    background: transparent;
+    background-color: @contentBackground@;
     border: none;
     border-top: @borderWidth@px solid @borderPrimary@;
 }
 
 QFrame#timelineVerticalTools,
 QFrame#timelineScrollCorner {
-    background: transparent;
+    background-color: @contentBackground@;
     border: none;
     border-left: @borderWidth@px solid @borderPrimary@;
 }
 
 QFrame#timelineScrollCorner {
     border-top: @borderWidth@px solid @borderPrimary@;
+}
+
+QWidget#timelineScrollSpacer {
+    background-color: @contentBackground@;
 }
 
 QToolButton[tone="warning"]:checked {
@@ -1027,16 +1030,17 @@ QListView::item {
 }
 
 QTableView, QTableWidget {
+    background-color: @tableContentBackground@;
+    alternate-background-color: @tableContentBackground@;
     border-color: @borderSecondary@;
     gridline-color: @borderSecondary@;
 }
 
-QHeaderView, QTableCornerButton::section {
-    background-color: @tertiaryHeaderBackground@;
-}
+QHeaderView { background-color: transparent; }
+QTableCornerButton::section { background-color: @tableShellBackground@; }
 
 QHeaderView::section {
-    background-color: @tertiaryHeaderBackground@;
+    background-color: @tableShellBackground@;
     color: @textSecondary@;
     padding: @tableCellPaddingY@px @tableCellPaddingX@px;
     border: none;
@@ -1047,11 +1051,6 @@ QHeaderView::section {
 
 QHeaderView::section:!last:!only-one {
     border-right: @borderWidth@px solid @borderSecondary@;
-}
-
-QHeaderView[columnAccents="true"]::section:checked {
-    background-color: @bgSelected@;
-    color: @textSecondary@;
 }
 
 QHeaderView::up-arrow, QHeaderView::down-arrow {
@@ -1660,7 +1659,7 @@ QLabel[textScale="body"] { @bodyFont@ }
 QLabel[fontEmphasis="strong"] { font-weight: @emphasisWeight@; }
 
 QFrame#listBox {
-    background-color: @contentBackground@;
+    background-color: transparent;
     border: @borderWidth@px solid @borderSecondary@;
 }
 QFrame#listBox[dropActive="true"] { border-color: @accent@; }
@@ -1669,15 +1668,15 @@ QFrame#sourceLanguageDropIndicator {
     border: @borderWidth@px solid @accent@;
 }
 QScrollArea[tableBody="true"] {
-    background-color: @contentBackground@;
+    background-color: @tableContentBackground@;
     border: none;
 }
-QWidget#tableHeaderClip,
-QWidget#listHead {
-    background-color: @tertiaryHeaderBackground@;
+QWidget#tableHeaderClip {
+    background-color: @tableShellBackground@;
     border: none;
     border-bottom: @borderWidth@px solid @borderSecondary@;
 }
+QWidget#listHead { background: transparent; border: none; }
 QWidget#listHead QLabel {
     color: @textSecondary@;
     @bodyFont@
@@ -1692,7 +1691,7 @@ QWidget#listHead QLabel[lastColumn="false"][resizeHovered="true"]:enabled {
 }
 QFrame#listBox QWidget#listRow,
 QFrame#listBox QWidget[listRow="true"] {
-    background: @contentBackground@;
+    background: transparent;
     border: none;
     border-bottom: @borderWidth@px solid @borderSecondary@;
     border-left: @accentBorderWidth@px solid transparent;
@@ -1707,7 +1706,7 @@ QFrame#listBox QWidget[listRow="true"][selected="true"] {
 }
 QFrame#listBox[cellSelection="true"] QWidget#listRow[selected="true"],
 QFrame#listBox[cellSelection="true"] QWidget[listRow="true"][selected="true"] {
-    background-color: @contentBackground@;
+    background-color: transparent;
 }
 QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"] {
     border-left: @accentBorderWidth@px solid transparent;
@@ -1717,7 +1716,7 @@ QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"][selected="tr
     background-color: @bgSelected@;
 }
 QWidget#listFoot {
-    background-color: @tertiaryHeaderBackground@;
+    background-color: @tableShellBackground@;
     border: none;
     border-top: @borderWidth@px solid @borderSecondary@;
 }
@@ -1887,8 +1886,11 @@ QToolButton[shellRole="sidebarToggle"] {
     padding: @controlGap@px @textPadding@px;
 }
 
-QProgressBar[shellRole="statusProgress"] {
+QProgressBar {
     background-color: @bgSecondary@;
+}
+
+QProgressBar[shellRole="statusProgress"] {
     border: @borderWidth@px solid @borderSecondary@;
     border-radius: @radiusSmall@px;
     text-align: center;
@@ -1975,7 +1977,8 @@ QWidget#MeterSettingsPopup QComboBox {
 }
 
 QFrame#listBox QAbstractItemView[tableRole="data"] {
-    background-color: @contentBackground@;
+    background-color: @tableContentBackground@;
+    alternate-background-color: @tableContentBackground@;
     selection-color: @textPrimary@;
     border: none;
 }
@@ -2004,16 +2007,14 @@ QAbstractItemView[tableRole="data"]::item {
     border: none;
 }
 QAbstractItemView[tableRole="data"]::item:selected { background-color: @bgSelected@; }
-QAbstractItemView[columnAccents="true"]::item:alternate:!selected { background-color: @alternateBase@; }
 QAbstractItemView[tableRole="data"]::item:hover:!selected { background-overlay: @hoverOverlay@; }
 QAbstractItemView[rowProgress="true"]::item,
 QAbstractItemView[rowProgress="true"]::item:selected,
-QAbstractItemView[rowProgress="true"]::item:hover:!selected,
-QAbstractItemView[rowProgress="true"]::item:alternate:!selected { background-color: transparent; }
+QAbstractItemView[rowProgress="true"]::item:hover:!selected { background-color: transparent; }
 QFrame#tableRowInsertion { background-color: @accent@; border: none; }
 QFrame[matrixTable="true"] QTableView { gridline-color: @borderSecondary@; }
 QFrame[matrixHeader="true"] {
-    background-color: @tertiaryHeaderBackground@;
+    background-color: transparent;
     border: none;
 }
 QFrame[matrixHeader="true"][selected="true"] { background-color: @bgSelected@; }
