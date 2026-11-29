@@ -31,7 +31,11 @@ namespace harken::studio {
 namespace {
 
 const QStringList retiredStudioDefaultColorRoles{QStringLiteral("accent.hover"), QStringLiteral("background.hover"),
-                                                QStringLiteral("slider.track")};
+                                                QStringLiteral("slider.track"), QStringLiteral("track.background"),
+                                                QStringLiteral("track.backgroundAlternate")};
+const QMap<QString, QString> renamedStudioDefaultColorRoles{
+    {QStringLiteral("status.info"), QStringLiteral("accent.secondary")},
+    {QStringLiteral("header.background"), QStringLiteral("header.tertiary")}};
 
 void writeStyleOverrides(ISettingsStorage& storage, const ThemeAppearance& appearance)
 {
@@ -416,12 +420,15 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
                 for (const auto& key : retiredStudioDefaultColorRoles)
                     if (saved.contains(key) && overrides->value(key) == saved.value(key))
                         overrides->remove(key);
-                const auto oldInfo = saved.constFind(info);
-                if (oldInfo != saved.cend() && overrides->value(info) == *oldInfo)
+                for (const auto& [oldKey, newKey] : renamedStudioDefaultColorRoles.asKeyValueRange())
                 {
-                    if (!overrides->contains(secondary))
-                        overrides->insert(secondary, *oldInfo);
-                    overrides->remove(info);
+                    const auto prior = saved.constFind(oldKey);
+                    if (prior != saved.cend() && overrides->value(oldKey) == *prior)
+                    {
+                        if (!overrides->contains(newKey))
+                            overrides->insert(newKey, *prior);
+                        overrides->remove(oldKey);
+                    }
                 }
                 const auto prior = saved.value(secondary, saved.value(info));
                 if (prior.isValid() && prior.alphaF() != 1.0f && overrides->value(secondary) == prior)
@@ -438,8 +445,7 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
             {
                 const bool active = theme.key() == appearance.themeId
                     && palette.key() == appearance.paletteId;
-                const bool known = !active
-                    || findThemeColorRole(result.candidate->colorRoles, color.key());
+                const bool known = !active || selected->colors.contains(color.key());
                 if (known && color->isValid())
                     continue;
                 result.diagnostics.append({known ? ThemePackageErrorCode::InvalidColor
@@ -714,13 +720,14 @@ ThemeAppearance ThemeManager::persistedAppearance() const
         appearance.paletteId.clear();
     }
     storage_->endGroup();
-    const QString retiredInfo = QStringLiteral("status.info");
     const QString secondary = QStringLiteral("accent.secondary");
     bool normalized = false;
     for (auto [owner, palettes] : appearance.colors.asKeyValueRange())
     {
         if (std::none_of(palettes.cbegin(), palettes.cend(), [&](const auto& colors) {
-                return colors.contains(retiredInfo) || colors.contains(secondary)
+                return colors.contains(secondary)
+                    || std::any_of(renamedStudioDefaultColorRoles.keyBegin(), renamedStudioDefaultColorRoles.keyEnd(),
+                                   [&](const QString& key) { return colors.contains(key); })
                     || std::any_of(retiredStudioDefaultColorRoles.cbegin(), retiredStudioDefaultColorRoles.cend(),
                                    [&](const QString& key) { return colors.contains(key); });
             }))
@@ -733,13 +740,17 @@ ThemeAppearance ThemeManager::persistedAppearance() const
             for (const auto& key : retiredStudioDefaultColorRoles)
                 if (colors.remove(key))
                     normalized = true;
-            auto info = colors.find(retiredInfo);
-            if (info == colors.end())
-                continue;
-            if (!colors.contains(secondary))
-                colors.insert(secondary, *info);
-            colors.remove(retiredInfo);
-            normalized = true;
+            for (const auto& [oldKey, newKey] : renamedStudioDefaultColorRoles.asKeyValueRange())
+            {
+                const auto old = colors.constFind(oldKey);
+                if (old != colors.cend())
+                {
+                    if (!colors.contains(newKey))
+                        colors.insert(newKey, *old);
+                    colors.remove(oldKey);
+                    normalized = true;
+                }
+            }
         }
         for (const auto& palette : base.candidate->palettes)
         {
@@ -824,7 +835,7 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     p.drawRoundedRect(back, radius, radius);
 
     p.setPen(Qt::NoPen);
-    p.setBrush(themeColors.bgPrimary);
+    p.setBrush(themeColors.bgSecondary);
     p.drawRoundedRect(front, radius, radius);
     if (active) {
         QColor fill = themeColors.accent;

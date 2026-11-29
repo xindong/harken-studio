@@ -172,7 +172,7 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
         return;
     const auto theme = ThemeManager::instance().snapshot();
     QPainter painter(this);
-    painter.fillRect(rect(), theme->ui.colors.bgSecondary);
+    painter.fillRect(rect(), theme->ui.colors.panelBackground);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font());
     const auto ticks = TimelineRenderer::amplitudeTicks(panel_->trackWaveformRect(),

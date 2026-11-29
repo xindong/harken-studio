@@ -107,7 +107,7 @@ void MixingRowCanvas::paintEvent(QPaintEvent*)
     for (int i = 0; i < data.overlays.size(); ++i)
         data.overlays[i].color = unselectedClipColor(colors.categoricalColor(overlayClips_[i]));
     if (!isEnabled()) {
-        style.colors.plotBackground = colors.bgSecondary;
+        style.colors.plotBackground = colors.panelBackground;
         style.colors.axisText = colors.textDisabled;
     }
     CurveRenderer::renderBackground(painter, style, data);

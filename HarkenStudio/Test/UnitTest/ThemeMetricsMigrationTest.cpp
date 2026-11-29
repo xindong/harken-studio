@@ -367,14 +367,16 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     const QColor primary(QStringLiteral("#ffc8a0e0"));
     const QColor secondary(QStringLiteral("#ffb0c9df"));
     const QColor title(QStringLiteral("#ff73b493"));
-    const QColor mainBackground(QStringLiteral("#ff263040"));
+    const QColor panelBackground(QStringLiteral("#ff263040"));
+    const QColor contentBackground(QStringLiteral("#ff413550"));
     const QColor controlBackground(QStringLiteral("#ff354152"));
     const QColor raisedBackground(QStringLiteral("#ff465668"));
     auto preview = manager->appearance();
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.primary"), primary);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.secondary"), secondary);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.title"), title);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.primary"), mainBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("panel.background"), panelBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("content.background"), contentBackground);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.secondary"), controlBackground);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.tertiary"), raisedBackground);
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
@@ -382,11 +384,11 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     EXPECT_EQ(label->palette().color(QPalette::WindowText), primary);
     EXPECT_EQ(headerLabel->palette().color(QPalette::WindowText), secondary);
     EXPECT_EQ(localLabel->palette().color(QPalette::WindowText), QColor(QStringLiteral("#ccee77")));
-    EXPECT_EQ(qApp->palette().color(QPalette::Window), mainBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::Base), controlBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::ToolTipBase), controlBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::AlternateBase), raisedBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::Button), raisedBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::Window), panelBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::Base), contentBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::ToolTipBase), raisedBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::AlternateBase), panelBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::Button), controlBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::Text), primary);
     EXPECT_EQ(qApp->palette().color(QPalette::PlaceholderText), secondary);
     EXPECT_EQ(editor->palette().color(QPalette::PlaceholderText), secondary);
@@ -1034,7 +1036,7 @@ TEST(ThemeMetricsMigration, OwnedPanelSurfaceSurvivesVisibilityAndColorPreview)
     auto preview = manager->appearance();
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("border.primary"),
                                              QColor(QStringLiteral("#945bd1")));
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.primary"),
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("panel.background"),
                                              QColor(QStringLiteral("#1a2836")));
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     panel.show();
@@ -1078,7 +1080,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
                     EXPECT_EQ(image.pixelColor(0, center.y()), border);
                     EXPECT_EQ(image.pixelColor(image.width() - 1, center.y()), border);
                     if (value == 0)
-                        EXPECT_EQ(image.pixelColor(center), manager->colors().bgPrimary);
+                        EXPECT_EQ(image.pixelColor(center), manager->colors().bgSecondary);
                     if (value == 100)
                         EXPECT_EQ(image.pixelColor(center), manager->colors().accent);
                     EXPECT_EQ(progress.geometry(), geometry);
@@ -1425,7 +1427,7 @@ TEST(ThemeMetricsMigration, WindowChromePreservesControlBoundsAndSurfaceAcrossPr
             }
             const auto image = renderWidget(*bar);
             EXPECT_EQ(image.pixelColor(image.width() / 2, image.height() - 2),
-                      theme.snapshot()->qtPalette.window);
+                      theme.colors().masterHeaderBackground);
         }
     };
 

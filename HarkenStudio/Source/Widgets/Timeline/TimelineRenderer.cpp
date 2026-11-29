@@ -77,8 +77,7 @@ void drawLaneRects(QPainter& painter,
                    const TimelineRenderData& data)
 {
     for (const TimelineLaneRect& lane : data.laneRects) {
-        QColor fill = lane.alternate ? style.trackBackgroundAlt
-                                     : style.trackBackground;
+        QColor fill = lane.alternate ? style.alternateLaneBackground : style.canvasBackground;
         if (lane.selected)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
         if (lane.highlighted)

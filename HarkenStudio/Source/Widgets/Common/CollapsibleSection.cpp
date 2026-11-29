@@ -1,6 +1,8 @@
 
 #include "CollapsibleSection.h"
+#include "InspectorTabContainer.h"
 #include "LayoutDebugTint.h"
+#include "PaneSection.h"
 #include "../../Core/ThemeManager.h"
 #include "../../Core/QtControlSkin.h"
 #include "../../Core/ThemeAssetCatalog.h"
@@ -248,6 +250,9 @@ void CollapsibleSection::refreshAppearance()
     const QtControlSkin skin(theme.snapshot());
     const auto& colors = theme.colors();
     const int lvl = level_ < 0 ? 0 : level_;
+    bool nested = lvl > 0;
+    for (QWidget* parent = parentWidget(); parent && !nested; parent = parent->parentWidget())
+        nested = qobject_cast<InspectorTabContainer*>(parent) || qobject_cast<PaneSection*>(parent);
     const auto applyStyle = [&theme](QWidget* widget, QString source) {
         const auto& native = theme.widgetAppearance().updateWidgetStyle(widget, std::move(source));
         if (widget->styleSheet() != native) widget->setStyleSheet(native);
@@ -255,7 +260,8 @@ void CollapsibleSection::refreshAppearance()
         widget->update();
     };
     QString headerStyle = skin.collapsibleHeaderStyle(
-        indicatorColor_, hasCustomIndicator_, lvl, hasTopSeparator_, headerTintColor_);
+        indicatorColor_, hasCustomIndicator_, lvl, hasTopSeparator_,
+        nested ? colors.secondaryHeaderBackground : colors.primaryHeaderBackground, headerTintColor_);
     if (headerWidget_)
         headerStyle += QStringLiteral("QToolButton { padding-right: %1px; }")
             .arg(headerWidget_->sizeHint().width() + 2 * theme.metrics().layout.sectionGap);

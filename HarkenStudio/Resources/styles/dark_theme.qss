@@ -8,7 +8,7 @@
    ========================================================================== */
 
 QWidget {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     color: @textPrimary@;
     selection-background-color: @accent@;
     selection-color: @accentText@;
@@ -56,7 +56,7 @@ QWidget#timelineHeaderColumn QFrame#listBox[cellSelection="true"] QWidget[tableR
 }
 
 QFrame#timelineHeaderResizeBar {
-    background-color: @window@;
+    background-color: @contentBackground@;
     border: none;
     border-left: @borderWidth@px solid @borderPrimary@;
     border-right: @borderWidth@px solid @borderPrimary@;
@@ -83,11 +83,11 @@ QFrame#timelineHeaderResizeBar[highlighted="true"] {
 }
 
 QWidget#timelineLaneHost {
-    background-color: @window@;
+    background-color: @contentBackground@;
 }
 
 QFrame#timelineViewportPage {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
     border-radius: 0;
 }
@@ -147,11 +147,11 @@ QLabel {
 }
 
 QMainWindow {
-    background-color: @window@;
+    background-color: @bgPrimary@;
 }
 
 QMainWindow::separator {
-    background-color: @window@;
+    background-color: @bgPrimary@;
     width: @splitterExtent@px;
     height: @splitterExtent@px;
 }
@@ -165,7 +165,7 @@ QMainWindow::separator:hover {
    ========================================================================== */
 
 QMenuBar {
-    background-color: @bgSecondary@;
+    background-color: @masterHeaderBackground@;
     border-bottom: @borderWidth@px solid @borderPrimary@;
     padding: @controlGap@px;
 }
@@ -192,11 +192,7 @@ QMenuBar::item:disabled {
 }
 
 QWidget[surfaceRole="popup"] {
-    border: @borderWidth@px solid @borderPrimary@;
-}
-
-QLabel#timelineCursorValue,
-QLabel#sourceTrimValue {
+    background-color: @bgTertiary@;
     border: @borderWidth@px solid @borderPrimary@;
 }
 
@@ -237,7 +233,7 @@ QMenu::separator {
    ========================================================================== */
 
 QToolBar {
-    background-color: @window@;
+    background-color: @panelBackground@;
     border: none;
     border-top: @borderWidth@px solid @borderPrimary@;
     spacing: @controlGap@px;
@@ -298,6 +294,9 @@ QToolButton[segmentedControl="true"][auditionOnly="true"][segmentPosition="last"
     border-left-color: @accent@;
 }
 
+QToolBar#platformBar {
+    background-color: @toolbarBackground@;
+}
 QToolBar#platformBar QToolButton {
     padding: 0px;
     min-height: @controlHeight@px;
@@ -358,7 +357,7 @@ QToolBar#platformBar QToolButton#platformBarAll:checked:hover:enabled {
     background-overlay: @hoverOverlay@;
 }
 QWidget#playbackControls {
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
     border-radius: @radiusMedium@px;
 }
 QWidget#playbackControls QToolButton {
@@ -404,7 +403,7 @@ QAbstractButton[flatIconButton="true"] {
 }
 
 QAbstractButton[flatIconButton="true"][iconButtonBackground="true"] {
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 QToolBar#platformBar #playbackControls QToolButton#playBtn[playing="true"]:hover:enabled,
@@ -447,12 +446,12 @@ QToolButton[navigationRole="chevron"] {
    ========================================================================== */
 
 QTabWidget {
-    background-color: @bgSecondary@;
+    background-color: @primaryHeaderBackground@;
     border: @borderWidth@px solid @borderPrimary@;
 }
 
 QTabWidget::pane {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
 }
 
@@ -466,7 +465,7 @@ QTabWidget[layoutDirection="RightToLeft"]::pane:left { right: -@borderWidth@px; 
 QTabBar { background: transparent; }
 
 QTabBar::tab {
-    background-color: @bgSecondary@;
+    background-color: @primaryHeaderBackground@;
     color: @textSecondary@;
     padding: @controlGap@px @textPadding@px;
     margin: @borderWidth@px;
@@ -475,7 +474,7 @@ QTabBar::tab {
 QTabBar::tab:selected {
     margin: 0;
     border: @borderWidth@px solid @borderPrimary@;
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     color: @accent@;
 }
 
@@ -490,13 +489,13 @@ QTabBar::tab:hover:!selected {
 }
 
 QFrame[paneRole="stack"] {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
     border-radius: 0;
 }
 
 QWidget[paneRole="sectionHeader"] {
-    background-color: @bgSecondary@;
+    background-color: @primaryHeaderBackground@;
     border: none;
     border-bottom: @borderWidth@px solid @borderPrimary@;
 }
@@ -539,7 +538,7 @@ QPushButton,
 QComboBox[fieldRole="toolBar"]:enabled,
 QToolButton[splitButtonPart="dropdown"],
 QToolButton[menuActionButtonPart="dropdown"] {
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
     color: @textPrimary@;
 }
 
@@ -639,7 +638,7 @@ QPushButton[danger="true"]:hover {
    ========================================================================== */
 
 QLineEdit, QPlainTextEdit, QTextEdit {
-    background-color: @base@;
+    background-color: @bgSecondary@;
     border: @borderWidth@px solid @borderSecondary@;
     border-radius: 0px;
     padding: @fieldTextPaddingY@px @fieldTextPaddingX@px;
@@ -656,19 +655,15 @@ QLineEdit {
 
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
     border: @borderWidth@px solid @accent@;
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
 }
 
 QLineEdit:hover {
     border-color: @accent@;
 }
 
-QLineEdit:focus {
-    background-color: @bgTertiary@;
-}
-
 QLineEdit:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     color: @textDisabled@;
     border-color: @borderSecondary@;
 }
@@ -686,11 +681,11 @@ QLineEdit[fieldRole="popup"]:hover {
 
 QLineEdit[fieldRole="popup"]:focus {
     border: @borderWidth@px solid @accent@;
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 QLineEdit[fieldRole="popup"]:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     color: @textDisabled@;
     border-color: @borderSecondary@;
 }
@@ -719,11 +714,11 @@ QPlainTextEdit[fieldRole="inspectorText"]:hover {
 
 QPlainTextEdit[fieldRole="inspectorText"]:focus {
     border-color: @accent@;
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 QPlainTextEdit[fieldRole="inspectorText"]:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     color: @textDisabled@;
     border-color: @borderSecondary@;
 }
@@ -756,11 +751,11 @@ QComboBox:hover {
 QComboBox:focus,
 QComboBox:on {
     border: @borderWidth@px solid @accent@;
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 QComboBox:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     color: @textDisabled@;
     border-color: @borderSecondary@;
 }
@@ -846,13 +841,13 @@ QAbstractSpinBox:hover {
 
 QAbstractSpinBox:focus {
     border-color: @accent@;
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 QAbstractSpinBox:disabled {
     color: @textDisabled@;
     border-color: @borderSecondary@;
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
 }
 
 QAbstractSpinBox[fieldRole="compact"] {
@@ -868,13 +863,13 @@ QAbstractSpinBox[fieldRole="compact"]:hover {
 
 QAbstractSpinBox[fieldRole="compact"]:focus {
     border-color: @accent@;
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 QAbstractSpinBox[fieldRole="compact"]:disabled {
     color: @textDisabled@;
     border-color: @borderSecondary@;
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
 }
 
 /* ==========================================================================
@@ -955,7 +950,7 @@ QCheckBox::indicator:disabled,
 QTreeView::indicator:disabled,
 QListView::indicator:disabled,
 QTableView::indicator:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     border-color: @borderSecondary@;
 }
 
@@ -963,7 +958,7 @@ QCheckBox::indicator:checked:disabled,
 QTreeView::indicator:checked:disabled,
 QListView::indicator:checked:disabled,
 QTableView::indicator:checked:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     border-color: @borderSecondary@;
     image: url("@checkboxCheckedDisabled@");
 }
@@ -972,7 +967,7 @@ QCheckBox::indicator:indeterminate:disabled,
 QTreeView::indicator:indeterminate:disabled,
 QListView::indicator:indeterminate:disabled,
 QTableView::indicator:indeterminate:disabled {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     border-color: @borderSecondary@;
     image: url("@checkboxIndeterminateDisabled@");
 }
@@ -990,7 +985,7 @@ QCheckBox[platformMarked="true"] {
    uses for the row underlay and indentation/branch area — it must equal the
    ::item:selected background or selected rows render two-toned. */
 QTreeView, QListView, QTableView, QTableWidget, QTreeWidget, QListWidget {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
     alternate-background-color: @alternateBase@;
     outline: none;
@@ -1036,8 +1031,12 @@ QTableView, QTableWidget {
     gridline-color: @borderSecondary@;
 }
 
+QHeaderView, QTableCornerButton::section {
+    background-color: @tertiaryHeaderBackground@;
+}
+
 QHeaderView::section {
-    background-color: @headerBackground@;
+    background-color: @tertiaryHeaderBackground@;
     color: @textSecondary@;
     padding: @tableCellPaddingY@px @tableCellPaddingX@px;
     border: none;
@@ -1051,7 +1050,7 @@ QHeaderView::section:!last:!only-one {
 }
 
 QHeaderView[columnAccents="true"]::section:checked {
-    background-color: @bgTertiary@;
+    background-color: @bgSelected@;
     color: @textSecondary@;
 }
 
@@ -1080,7 +1079,7 @@ QHeaderView::up-arrow:vertical, QHeaderView::down-arrow:vertical {
 QSlider::groove:horizontal {
     border: none;
     height: @sliderGrooveThickness@px;
-    background-color: @button@;
+    background-color: @bgSecondary@;
     border-radius: @radiusCompact@px;
 }
 
@@ -1237,7 +1236,7 @@ QWidget#CollapsibleContent {
    ========================================================================== */
 
 QScrollArea {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     border: none;
 }
 
@@ -1334,7 +1333,7 @@ QScrollBar[scrollRole="canvas"]::handle:horizontal {
    ========================================================================== */
 
 QGroupBox {
-    background-color: @bgSecondary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
     border-radius: @radiusMedium@px;
     margin-top: @sectionHeaderHeight@px;
@@ -1360,7 +1359,7 @@ QGroupBox::title:disabled {
    ========================================================================== */
 
 #BlueprintToolBar {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     border-bottom: @borderWidth@px solid @borderPrimary@;
 }
 #BlueprintToolSeparator { background-color: @borderPrimary@; border: none; }
@@ -1374,7 +1373,7 @@ QGroupBox::title:disabled {
 
 QLabel#blueprintConnectHint {
     color: @textPrimary@;
-    background-color: @panelBackground@;
+    background-color: @bgTertiary@;
     border: @borderWidth@px solid @borderPrimary@;
     border-radius: @radiusSmall@px;
     padding: @controlGap@px @textPadding@px;
@@ -1411,7 +1410,7 @@ QWidget#NodeContentEditor QToolButton[segmentedControl="true"] {
 
 /* Blueprint status bar */
 #BlueprintStatusBar {
-    background-color: @bgSecondary@;
+    background-color: @panelBackground@;
     border-top: @borderWidth@px solid @borderPrimary@;
 }
 #BlueprintStatusBar QLabel {
@@ -1430,7 +1429,7 @@ QWidget#NodeContentEditor QToolButton[segmentedControl="true"] {
 
 /* Inspector Embedded Editor */
 QWidget#embeddedEditorTitleBar {
-    background-color: @headerBackground@;
+    background-color: @secondaryHeaderBackground@;
     border-top: @borderWidth@px solid @borderPrimary@;
     border-bottom: @borderWidth@px solid @borderPrimary@;
 }
@@ -1458,13 +1457,14 @@ QWidget#settingsSearchBar {
 }
 
 #settingsCategoryList {
-    background-color: @bgSecondary@;
-    selection-background-color: @bgPrimary@;
+    background-color: @panelBackground@;
+    selection-background-color: @panelBackground@;
     border: none;
     outline: none;
 }
 
 #settingsCategoryList::item {
+    background-color: @primaryHeaderBackground@;
     padding: @rowInset@px @textPadding@px;
     color: @textPrimary@;
     border: none;
@@ -1472,7 +1472,7 @@ QWidget#settingsSearchBar {
 }
 
 #settingsCategoryList::item:selected {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     color: @accent@;
 }
 
@@ -1482,13 +1482,13 @@ QWidget#settingsSearchBar {
 }
 
 #settingsContentStack {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
 }
 
 QScrollArea[scrollRole="panel"],
 QScrollArea[scrollRole="panel"] > QWidget > QWidget,
 QScrollBar[scrollRole="panel"]:vertical {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     border: none;
 }
 
@@ -1517,7 +1517,7 @@ QLabel[settingsRole="statusWarning"] { color: @warning@; }
 QLineEdit[settingsRole="invalid"] { border: @borderWidth@px solid @error@; }
 
 #aboutDialog {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
 }
 
 #aboutLogo {
@@ -1530,7 +1530,7 @@ QLineEdit[settingsRole="invalid"] { border: @borderWidth@px solid @error@; }
 }
 
 #aboutSummary {
-    background-color: @bgSecondary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
     border-radius: 0px;
 }
@@ -1556,7 +1556,7 @@ QLabel[aboutRole="value"] {
 
 #startupLoadingWindow,
 #startupLoadingContent {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
 }
 
 #startupLoadingPercent,
@@ -1660,7 +1660,7 @@ QLabel[textScale="body"] { @bodyFont@ }
 QLabel[fontEmphasis="strong"] { font-weight: @emphasisWeight@; }
 
 QFrame#listBox {
-    background-color: @bgSecondary@;
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderSecondary@;
 }
 QFrame#listBox[dropActive="true"] { border-color: @accent@; }
@@ -1669,12 +1669,12 @@ QFrame#sourceLanguageDropIndicator {
     border: @borderWidth@px solid @accent@;
 }
 QScrollArea[tableBody="true"] {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     border: none;
 }
 QWidget#tableHeaderClip,
 QWidget#listHead {
-    background-color: @headerBackground@;
+    background-color: @tertiaryHeaderBackground@;
     border: none;
     border-bottom: @borderWidth@px solid @borderSecondary@;
 }
@@ -1692,7 +1692,7 @@ QWidget#listHead QLabel[lastColumn="false"][resizeHovered="true"]:enabled {
 }
 QFrame#listBox QWidget#listRow,
 QFrame#listBox QWidget[listRow="true"] {
-    background: @bgPrimary@;
+    background: @contentBackground@;
     border: none;
     border-bottom: @borderWidth@px solid @borderSecondary@;
     border-left: @accentBorderWidth@px solid transparent;
@@ -1707,7 +1707,7 @@ QFrame#listBox QWidget[listRow="true"][selected="true"] {
 }
 QFrame#listBox[cellSelection="true"] QWidget#listRow[selected="true"],
 QFrame#listBox[cellSelection="true"] QWidget[listRow="true"][selected="true"] {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
 }
 QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"] {
     border-left: @accentBorderWidth@px solid transparent;
@@ -1717,7 +1717,7 @@ QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"][selected="tr
     background-color: @bgSelected@;
 }
 QWidget#listFoot {
-    background-color: @headerBackground@;
+    background-color: @contentBackground@;
     border: none;
     border-top: @borderWidth@px solid @borderSecondary@;
 }
@@ -1771,13 +1771,13 @@ QWidget[fieldRole="preview"]:disabled,
 QWidget[fieldRole="preview"][dimmed="true"],
 harken--studio--ObjectRefWidget:disabled,
 harken--studio--ObjectRefWidget[dimmed="true"] {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     border-color: @borderSecondary@;
 }
 QWidget[fieldRole="preview"]:hover:enabled,
 harken--studio--ObjectRefWidget[hovered="true"][dimmed="false"]:enabled { border-color: @accent@; }
 QWidget[fieldRole="preview"]:focus {
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
     border-color: @accent@;
 }
 QWidget[fieldRole="preview"][rangeWarning="true"] {
@@ -1807,7 +1807,7 @@ harken--studio--ObjectRefWidget[inputInvalid="true"][dimmed="false"]:enabled {
 }
 
 #AssistantPanel QListWidget#aiChatList {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     border: none;
 }
 #AssistantPanel QListWidget#aiChatList::item { border: none; padding: 0; }
@@ -1847,7 +1847,7 @@ QWidget#inspectorTabBar[dockPageTabs="true"] {
     border-top: @borderWidth@px solid @borderPrimary@;
 }
 QWidget#inspectorTabBar QToolButton {
-    background-color: @bgSecondary@;
+    background-color: @primaryHeaderBackground@;
     border: none;
     border-bottom: @borderWidth@px solid @borderPrimary@;
     border-radius: 0px;
@@ -1855,26 +1855,29 @@ QWidget#inspectorTabBar QToolButton {
     @bodyFont@
     padding: 0px @textPadding@px;
 }
+QWidget#inspectorTabBar[dockPageTabs="false"] QToolButton:!checked { background-color: @secondaryHeaderBackground@; }
 QWidget#inspectorTabBar QToolButton:hover:!checked { background-overlay: @hoverOverlay@; }
-QWidget#inspectorTabBar QToolButton:pressed { background-color: @bgTertiary@; color: @textPrimary@; }
+QWidget#inspectorTabBar QToolButton:pressed { background-overlay: @hoverOverlay@; color: @textPrimary@; }
 QWidget#inspectorTabBar QToolButton:checked {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     border-bottom-color: transparent;
     color: @accent@;
 }
-QWidget#inspectorTabContent { background-color: @bgPrimary@; }
+QWidget#inspectorTabContent { background-color: @panelBackground@; }
+QWidget#inspectorTabContent[framedPage="false"],
+QWidget#inspectorTabBar[dockPageTabs="false"] QToolButton:checked,
+QScrollArea[inspectorTabPage] { background-color: @contentBackground@; }
 QScrollArea[inspectorTabPage="true"] { border: @borderWidth@px solid @borderPrimary@; }
 QLabel[bindingUnit="dB"],
 QLabel[bindingUnit="cent"] { color: @textSecondary@; }
 
-QWidget[surfaceRole="secondary"],
-QWidget[surfaceRole="popup"] { background-color: @bgSecondary@; }
+QWidget[surfaceRole="content"] { background-color: @contentBackground@; }
 
-QWidget[surfaceRole="panel"] {
-    background-color: @bgPrimary@;
+QWidget[surfaceRole="framedContent"] {
+    background-color: @contentBackground@;
     border: @borderWidth@px solid @borderPrimary@;
 }
-QWidget[surfaceRole="panel"][joinedEdge="left"] { border-left: none; }
+QWidget[surfaceRole="framedContent"][joinedEdge="left"] { border-left: none; }
 
 /* ==========================================================================
    Application shell semantic roles
@@ -1885,7 +1888,7 @@ QToolButton[shellRole="sidebarToggle"] {
 }
 
 QProgressBar[shellRole="statusProgress"] {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     border: @borderWidth@px solid @borderSecondary@;
     border-radius: @radiusSmall@px;
     text-align: center;
@@ -1925,7 +1928,7 @@ QToolButton#meterRedoBtn:disabled { color: @textDisabled@; }
 QLabel#meterPeakLabelL,
 QLabel#meterPeakLabelR { color: @accent@; @captionFont@ }
 QLabel#meterClipIndicator {
-    background: @bgTertiary@;
+    background: @bgSecondary@;
     color: @textSecondary@;
     @captionFont@
     font-weight: @emphasisWeight@;
@@ -1937,7 +1940,7 @@ QLabel#meterClipIndicator[clipping="true"] {
 }
 
 QWidget#MeterSubPanelTitleBar {
-    background: @bgPrimary@;
+    background: @primaryHeaderBackground@;
     border-bottom: @borderWidth@px solid @accent@;
 }
 QLabel#meterSubPanelDragHandle { color: @textSecondary@; @bodyFont@ }
@@ -1961,7 +1964,7 @@ QToolButton#meterSubPanelSplitVBtn:hover { background-overlay: @hoverOverlay@; b
 QToolButton#meterSubPanelCloseBtn:hover { background: @error@; border-radius: @radiusSmall@px; }
 
 QWidget#MeterSettingsPopup {
-    background: @bgPrimary@;
+    background: @bgTertiary@;
     border: @borderWidth@px solid @accent@;
     border-radius: @radiusSmall@px;
 }
@@ -1972,12 +1975,12 @@ QWidget#MeterSettingsPopup QComboBox {
 }
 
 QFrame#listBox QAbstractItemView[tableRole="data"] {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     selection-color: @textPrimary@;
     border: none;
 }
 QFrame#listBox QAbstractItemView[tableRole="navigation"] {
-    background-color: @bgPrimary@;
+    background-color: @contentBackground@;
     border: none;
 }
 QScrollBar[scrollRole="table"]:vertical {
@@ -2001,7 +2004,7 @@ QAbstractItemView[tableRole="data"]::item {
     border: none;
 }
 QAbstractItemView[tableRole="data"]::item:selected { background-color: @bgSelected@; }
-QAbstractItemView[columnAccents="true"]::item:alternate:!selected { background-color: @bgSecondary@; }
+QAbstractItemView[columnAccents="true"]::item:alternate:!selected { background-color: @alternateBase@; }
 QAbstractItemView[tableRole="data"]::item:hover:!selected { background-overlay: @hoverOverlay@; }
 QAbstractItemView[rowProgress="true"]::item,
 QAbstractItemView[rowProgress="true"]::item:selected,
@@ -2010,13 +2013,13 @@ QAbstractItemView[rowProgress="true"]::item:alternate:!selected { background-col
 QFrame#tableRowInsertion { background-color: @accent@; border: none; }
 QFrame[matrixTable="true"] QTableView { gridline-color: @borderSecondary@; }
 QFrame[matrixHeader="true"] {
-    background-color: @headerBackground@;
+    background-color: @tertiaryHeaderBackground@;
     border: none;
 }
 QFrame[matrixHeader="true"][selected="true"] { background-color: @bgSelected@; }
 QFrame[matrixHeader="true"][warning="true"] { border-bottom: @borderWidth@px solid @warning@; }
 QLineEdit[tableEditor="true"] {
-    background-color: @bgPrimary@;
+    background-color: @bgSecondary@;
     color: @textPrimary@;
     border: @borderWidth@px solid @accent@;
     min-height: @singleLineContentHeight@px;
@@ -2033,7 +2036,7 @@ QWidget#MonitorTapSelectPanel,
 QWidget#MonitorWaveformPanel,
 QWidget#MonitorScopePanel,
 QWidget#MonitorSpectrumPanel {
-    background-color: @bgPrimary@;
+    background-color: @panelBackground@;
     color: @textPrimary@;
 }
 QLabel#MonitorPerformanceGap,
@@ -2054,7 +2057,7 @@ QLabel#MonitorPerformanceCursor {
 /* @harken-qtads-theme@ */
 
 QSplitter#inspectorEmbeddedSplitter::handle {
-    background-color: @window@;
+    background-color: @panelBackground@;
     height: @splitterExtent@px;
     width: @splitterExtent@px;
 }
@@ -2078,7 +2081,7 @@ QSplitter[splitterRole="border"]::handle:enabled:hover {
    ========================================================================== */
 
 QStatusBar {
-    background-color: @window@;
+    background-color: @masterFooterBackground@;
     border: none;
     color: @textSecondary@;
 }
@@ -2125,7 +2128,7 @@ QSizeGrip {
 
 /* ── Title Bar ─────────────────────────────────────────────────────── */
 #TitleBarWidget {
-    background-color: @window@;
+    background-color: @masterHeaderBackground@;
     border: none;
 }
 
@@ -2141,9 +2144,6 @@ QSizeGrip {
     @bodyFont@
 }
 
-/* Dialog labels — global QWidget rule at top gives every QLabel the deep-space
-   @window@ background, which shows as a dark rectangle behind text on any
-   dialog whose body is bgSecondary. Neutralize inside every QDialog subtree. */
 QDialog QLabel {
     background-color: transparent;
 }
@@ -2159,7 +2159,7 @@ QDialog QLabel {
 
 #titleBarMin:pressed,
 #titleBarMax:pressed {
-    background-color: @bgTertiary@;
+    background-color: @bgSecondary@;
 }
 
 #titleBarClose:hover:enabled {

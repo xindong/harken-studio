@@ -205,7 +205,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     markerValue_ = new QLabel(this, Qt::ToolTip | Qt::WindowTransparentForInput);
     markerValue_->setObjectName(QStringLiteral("timelineMarkerValue"));
     markerValue_->setAttribute(Qt::WA_ShowWithoutActivating);
-    markerValue_->setAutoFillBackground(true);
+    QtControlSkin::setSemanticProperty(markerValue_, "surfaceRole", QStringLiteral("popup"));
     markerValue_->setFrameStyle(QFrame::Box | QFrame::Plain);
     ThemeLayout::margins(markerValue_, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, *themeManager_);
     markerValue_->hide();
@@ -1428,6 +1428,7 @@ void TimelineEditorPanel::editCursorValue()
     const int64_t initial = editCursor_;
     const QUuid owner = boundGuid_;
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     cursorValueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineCursorValueEditor"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -1956,6 +1957,7 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
     const int64_t initial = markerPosition(index);
     const QUuid owner = boundGuid_;
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     markerValueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineMarkerEditor"));
     dialog->setProperty("markerGuid", guid);

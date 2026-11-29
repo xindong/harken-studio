@@ -309,7 +309,7 @@ void StartupRenderer::renderFrame()
         for (int i = 0; i < 4; ++i)
             palette[i] = QVector4D(paletteColors[i].redF(), paletteColors[i].greenF(),
                                    paletteColors[i].blueF(), paletteColors[i].alphaF());
-        const QColor& background = theme_->ui.colors.bgPrimary;
+        const QColor& background = theme_->ui.colors.panelBackground;
         frame.ditherProgram.bind();
         frame.ditherProgram.setUniformValueArray("uPalette", palette, 4);
         frame.ditherProgram.setUniformValue("uBackground",

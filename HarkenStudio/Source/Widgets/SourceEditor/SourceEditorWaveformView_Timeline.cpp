@@ -132,7 +132,7 @@ void SourceEditorWaveformView::setupTimeline()
     handleValue_ = new QLabel(this, Qt::ToolTip | Qt::WindowTransparentForInput);
     handleValue_->setObjectName(QStringLiteral("sourceTrimValue"));
     handleValue_->setAttribute(Qt::WA_ShowWithoutActivating);
-    handleValue_->setAutoFillBackground(true);
+    QtControlSkin::setSemanticProperty(handleValue_, "surfaceRole", QStringLiteral("popup"));
     handleValue_->setFrameStyle(QFrame::Box | QFrame::Plain);
     ThemeLayout::margins(handleValue_, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, ThemeLayout::Space::Panel, ThemeLayout::Space::Control);
     handleValue_->hide();
@@ -304,10 +304,6 @@ void SourceEditorWaveformView::refreshTimelineAppearance()
     const ThemeAssetVariant variant{zoomIn_->iconSize(), devicePixelRatioF(), 0, theme->ui.colors.textPrimary};
     zoomOut_->setIcon(manager.resolveIcon(QString::fromLatin1(ThemeAssetIds::TableRemove), variant).icon);
     zoomIn_->setIcon(manager.resolveIcon(QString::fromLatin1(ThemeAssetIds::TableAdd), variant).icon);
-    QPalette palette = handleValue_->palette();
-    palette.setColor(QPalette::Window, theme->ui.colors.bgSecondary);
-    palette.setColor(QPalette::WindowText, theme->ui.colors.textPrimary);
-    handleValue_->setPalette(palette);
 }
 
 void SourceEditorWaveformView::paintTimeline(QPainter& painter)
@@ -319,8 +315,8 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     const int axisWidth = plot.left();
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics metrics(painter.font(), painter.device());
-    painter.fillRect(rect(), colors.bgSecondary);
-    painter.fillRect(plot, colors.bgPrimary);
+    painter.fillRect(rect(), colors.panelBackground);
+    painter.fillRect(plot, colors.contentBackground);
 
     const auto timeTicks = timeAxisTicks();
     drawTimeAxisRuler(painter, colors, timeAxisMetrics(), QRect(plot.left(), 0, plot.width(), rulerHeight), timeTicks);
@@ -386,7 +382,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         };
         const int left = edge(previewSource_.trimStartFrame);
         const int right = edge(previewSource_.trimEndFrame.value_or(totalFrames()));
-        QColor muted = colors.bgPrimary;
+        QColor muted = colors.contentBackground;
         muted.setAlphaF(muted.alphaF() * 175 / 255.0);
         painter.fillRect(QRect(plot.left(), plot.top(), left - plot.left(), plot.height()), muted);
         painter.fillRect(QRect(right, plot.top(), plot.right() - right + 1, plot.height()), muted);
@@ -403,7 +399,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
             painter.setPen(QPen(color, highlighted ? 2 : 1));
             painter.drawLine(x, plot.top(), x, plot.bottom());
             const QRect grip = trimGripRect(handle);
-            drawTimeAxisHandle(painter, color, colors.bgPrimary, grip);
+            drawTimeAxisHandle(painter, color, colors.contentBackground, grip);
         }
     }
     painter.restore();
@@ -550,6 +546,7 @@ void SourceEditorWaveformView::editHandleValue(Handle handle, int fadeIndex)
     selectedFadeAnchor_ = fadeIndex == 0 ? FadePart::End : FadePart::Start;
     ToolTip::hideText();
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     valueEditor_ = dialog;
     dialog->setObjectName(fadeIndex >= 0 ? QStringLiteral("sourceFadeValueEditor")
                                        : QStringLiteral("sourceTrimValueEditor"));

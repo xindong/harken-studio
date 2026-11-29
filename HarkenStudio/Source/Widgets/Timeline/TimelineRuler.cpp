@@ -76,7 +76,7 @@ TimelineRuler::TimelineRuler(TimelineEditorPanel* panel, QWidget* parent)
     cursorValue_ = new QLabel(this, Qt::ToolTip | Qt::WindowTransparentForInput);
     cursorValue_->setObjectName(QStringLiteral("timelineCursorValue"));
     cursorValue_->setAttribute(Qt::WA_ShowWithoutActivating);
-    cursorValue_->setAutoFillBackground(true);
+    QtControlSkin::setSemanticProperty(cursorValue_, "surfaceRole", QStringLiteral("popup"));
     cursorValue_->setFrameStyle(QFrame::Box | QFrame::Plain);
     ThemeLayout::margins(cursorValue_, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, ThemeLayout::Space::Panel, ThemeLayout::Space::Control);
     cursorValue_->hide();
@@ -101,11 +101,6 @@ void TimelineRuler::refresh()
         dragMode_ = DragMode::None;
         cursorValue_->hide();
     }
-    const auto theme = ThemeManager::instance().snapshot();
-    QPalette palette = cursorValue_->palette();
-    palette.setColor(QPalette::Window, theme->ui.colors.bgSecondary);
-    palette.setColor(QPalette::WindowText, theme->ui.colors.textPrimary);
-    cursorValue_->setPalette(palette);
     if (panel_->isEditCursorVisible() && panel_->isCursorDragActive())
         showCursorValue();
     else
@@ -162,14 +157,12 @@ TimelineStyleView TimelineRuler::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.bgSecondary;
+    style.canvasBackground = snapshot->ui.colors.panelBackground;
     style.canvasBorder = snapshot->ui.colors.borderPrimary;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.axisTick = snapshot->ui.colors.borderTick;
     style.textPrimary = snapshot->ui.colors.textPrimary;
-    style.trackBackground = snapshot->ui.colors.trackBackground;
-    style.trackBackgroundAlt = snapshot->ui.colors.trackBackgroundAlt;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.metrics = snapshot->ui.metrics;

@@ -144,7 +144,7 @@ TransitionFadePopup::TransitionFadePopup(const QString& title,
     const auto& metrics = ThemeManager::instance().metrics().dialog;
     resize(metrics.compactWidth, metrics.compactHeight);
 
-    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("secondary"));
+    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("popup"));
 
     auto* layout = new QVBoxLayout(this);
     ThemeLayout::margins(layout, ThemeLayout::Space::Panel);

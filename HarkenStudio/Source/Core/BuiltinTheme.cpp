@@ -44,9 +44,17 @@ ThemeSnapshot createBuiltinDarkTheme()
         QColor("#EE8FCB"),
     }};
 
-    colors.bgPrimary = QColor("#0D111A");
-    colors.bgSecondary = QColor("#171C28");
-    colors.bgTertiary = QColor("#222836");
+    colors.bgPrimary = QColor("#06080D");
+    colors.bgSecondary = QColor("#222836");
+    colors.bgTertiary = QColor("#2A2E35");
+    colors.panelBackground = QColor("#10151F");
+    colors.contentBackground = QColor("#171C28");
+    colors.masterHeaderBackground = QColor("#1B2130");
+    colors.toolbarBackground = QColor("#131820");
+    colors.masterFooterBackground = QColor("#0D111A");
+    colors.primaryHeaderBackground = QColor("#252A35");
+    colors.secondaryHeaderBackground = QColor("#131820");
+    colors.tertiaryHeaderBackground = QColor("#1B2130");
     colors.legacyBgHover = QColor("#212838");
     colors.hoverOverlay = QColor("#14E0E0E0");
     colors.bgSelected = QColor("#143C48");
@@ -73,13 +81,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
 
-    colors.trackBackground = QColor("#0F1318");
-    colors.trackBackgroundAlt = QColor("#131820");
-
-    theme.inheritedColorSources.insert(QStringLiteral("slider.track"), QStringLiteral("background.tertiary"));
-
-    colors.panelBackground = QColor("#10151F");
-    colors.headerBackground = QColor("#1B2130");
+    theme.inheritedColorSources.insert(QStringLiteral("slider.track"), QStringLiteral("background.secondary"));
 
     colors.shellCloseHover = QColor("#E81123");
     colors.shellClosePressed = QColor("#F1707A");
@@ -142,11 +144,6 @@ ThemeSnapshot createBuiltinDarkTheme()
                    makeTrackHeader(ComponentRecipeBreakpoint::Compact));
 
     auto& palette = theme.qtPalette;
-    palette.window = QColor(0x0B, 0x0E, 0x14);
-    palette.base = QColor(0x08, 0x0A, 0x0F);
-    palette.alternateBase = QColor(0x10, 0x14, 0x1C);
-    palette.toolTipBase = QColor(0x15, 0x19, 0x22);
-    palette.button = QColor(0x25, 0x2A, 0x35);
     palette.brightText = QColor(0xFF, 0xFF, 0xFF);
     palette.light = QColor(0xE0, 0xE0, 0xE0);
     palette.dark = QColor(0x88, 0x88, 0x88);
@@ -154,7 +151,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     palette.disabledHighlight = QColor(0x3C, 0x3C, 0x3C);
 
     auto& qtAds = theme.thirdParty.qtAds;
-    qtAds.chromeBackground = QColor(0x06, 0x08, 0x0D);
     qtAds.activeTabAccentOpacity = 0.35;
     qtAds.dropOverlayOpacity = 0.08;
 
@@ -213,9 +209,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     spectrumMetrics.fillLowerMiddleStop = 0.6;
     spectrumMetrics.fillBottomStop = 1.0;
 
-    auto& spectrogramColors = domains.meter.spectrogramMeter.colors;
-    spectrogramColors.emptyHistory = colors.bgPrimary;
-
     domains.waveform.trimHandle = QColor(0x3E, 0x8E, 0xF7);
     domains.waveform.loopHandle = QColor(0x4A, 0xBD, 0x80);
     domains.waveform.staticMode.quiet = QColor(60, 140, 255, 180);
@@ -256,6 +249,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.pinDomain.targetOk = QColor(0x3D, 0xBA, 0x6E);
     domains.pinDomain.targetBad = QColor(0xDC, 0x3C, 0x3C);
 
+    domains.nodeGraphNode.bodyNormal = QColor("#222836");
+    domains.nodeGraphNode.headerBackground = QColor("#1B2130");
     domains.nodeGraphNode.bodySelected = colors.legacyBgHover;
     domains.nodeGraphNode.borderNormal = QColor(0x10, 0x11, 0x14);
     domains.nodeGraphNode.borderHoverMix = QColor(0xFF, 0xFF, 0xFF);
@@ -321,9 +316,17 @@ ThemeSnapshot createBuiltinLightTheme()
         colors.accent, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
         QColor("#C05A48"), QColor("#2B8352"), QColor("#AD4D86"),
     }};
-    colors.bgPrimary = QColor("#F4F6F9");
-    colors.bgSecondary = QColor("#FFFFFF");
-    colors.bgTertiary = QColor("#E8EDF3");
+    colors.bgPrimary = QColor("#BCC7D3");
+    colors.bgSecondary = QColor("#E8EDF3");
+    colors.bgTertiary = QColor("#FAFCFE");
+    colors.panelBackground = QColor("#EEF2F6");
+    colors.contentBackground = QColor("#FFFFFF");
+    colors.masterHeaderBackground = QColor("#DCE4EC");
+    colors.toolbarBackground = QColor("#F4F6F9");
+    colors.masterFooterBackground = QColor("#E2E8EF");
+    colors.primaryHeaderBackground = QColor("#DCE4EC");
+    colors.secondaryHeaderBackground = QColor("#EEF3F7");
+    colors.tertiaryHeaderBackground = QColor("#E2E8EF");
     colors.legacyBgHover = QColor("#DCE5EE");
     colors.hoverOverlay = QColor("#14202B38");
     colors.bgSelected = QColor("#ACD6E0");
@@ -346,19 +349,10 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.toolAll = colors.success;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
-    colors.trackBackground = QColor("#F8FAFC");
-    colors.trackBackgroundAlt = QColor("#EEF3F7");
-    colors.panelBackground = QColor("#EEF2F6");
-    colors.headerBackground = QColor("#E2E8EF");
     colors.shellCloseHover = QColor("#C93042");
     colors.shellClosePressed = QColor("#A92234");
 
     auto& palette = theme.qtPalette;
-    palette.window = QColor("#EEF2F6");
-    palette.base = QColor("#FFFFFF");
-    palette.alternateBase = QColor("#F1F5F9");
-    palette.toolTipBase = QColor("#FAFCFE");
-    palette.button = QColor("#E8EDF3");
     palette.brightText = QColor("#FFFFFF");
     palette.light = QColor("#FFFFFF");
     palette.dark = QColor("#8696A7");
@@ -366,7 +360,6 @@ ThemeSnapshot createBuiltinLightTheme()
     palette.disabledHighlight = QColor("#CAD5E0");
 
     auto& qtAds = theme.thirdParty.qtAds;
-    qtAds.chromeBackground = QColor("#DCE4EC");
     qtAds.activeTabAccentOpacity = 0.16;
     qtAds.dropOverlayOpacity = 0.10;
 
@@ -401,7 +394,6 @@ ThemeSnapshot createBuiltinLightTheme()
     spectrum.lineGlowNarrow = QColor("#70007B8B");
     spectrum.lineHighlight = QColor("#E0006374");
     spectrum.peakLine = QColor("#A0506174");
-    meter.spectrogramMeter.colors.emptyHistory = colors.bgPrimary;
 
     auto& waveform = domains.waveform;
     waveform.trimHandle = QColor("#326EB4");
@@ -437,6 +429,8 @@ ThemeSnapshot createBuiltinLightTheme()
     domains.pinDomain.targetBad = colors.error;
 
     auto& node = domains.nodeGraphNode;
+    node.bodyNormal = QColor("#E8EDF3");
+    node.headerBackground = QColor("#E2E8EF");
     node.bodySelected = colors.legacyBgHover;
     node.borderNormal = QColor("#A9B7C6");
     node.borderHoverMix = QColor("#34485C");

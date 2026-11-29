@@ -130,7 +130,7 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
         ASSERT_EQ(loaded.candidate->palettes.size(), 2);
         for (const auto& palette : loaded.candidate->palettes) {
-            EXPECT_EQ(palette.snapshot->ui.colors.sliderTrack, palette.snapshot->ui.colors.bgTertiary);
+            EXPECT_EQ(palette.snapshot->ui.colors.sliderTrack, palette.snapshot->ui.colors.bgSecondary);
             for (const auto& role : loaded.candidate->colorRoles) {
                 SCOPED_TRACE(role.key.toStdString());
                 EXPECT_TRUE(palette.colors.value(role.key).isValid());
@@ -199,12 +199,12 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     ASSERT_TRUE(writeColorPackage(root.path(), parentId, harken::studio::builtinThemeId(), {
         {QStringLiteral("text.primary"), parentText.name()},
         {QStringLiteral("text.secondary"), inheritedLabel.name()},
-        {QStringLiteral("background.tertiary"), QStringLiteral("#202530")},
+        {QStringLiteral("background.secondary"), QStringLiteral("#202530")},
         {QStringLiteral("slider.track"), track.name()},
         {QStringLiteral("accent.primary"), QStringLiteral("#1abc9c")}}));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("text.primary"), childText.name()},
-        {QStringLiteral("background.tertiary"), QStringLiteral("#404650")},
+        {QStringLiteral("background.secondary"), QStringLiteral("#404650")},
         {QStringLiteral("accent.primary"), childAccent.name()}}));
 
     const auto parent = harken::studio::loadThemePackageCandidate(root.path(), parentId);
@@ -213,8 +213,8 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     ASSERT_TRUE(child.ok());
     const auto parentSnapshot = parent.candidate->snapshot;
     const auto childSnapshot = child.candidate->snapshot;
-    EXPECT_EQ(parentSnapshot->ui.colors.bgTertiary, QColor("#202530"));
-    EXPECT_EQ(childSnapshot->ui.colors.bgTertiary, QColor("#404650"));
+    EXPECT_EQ(parentSnapshot->ui.colors.bgSecondary, QColor("#202530"));
+    EXPECT_EQ(childSnapshot->ui.colors.bgSecondary, QColor("#404650"));
     EXPECT_EQ(parentSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(childSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
@@ -433,6 +433,41 @@ TEST(ThemePackageLoader, RejectsUnknownAndDuplicateBindingTargets)
         ASSERT_FALSE(loaded.diagnostics.isEmpty());
         EXPECT_TRUE(loaded.diagnostics.front().path.startsWith(QStringLiteral("$.roles[0].bindings[")));
     }
+}
+
+TEST(ThemePackageLoader, RetiredTargetsInOlderPackagesPreserveOtherBindingsAndPaletteValues)
+{
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const QString inherited = QStringLiteral("theme.inherited");
+    const QString custom = QStringLiteral("theme.custom");
+    ASSERT_TRUE(writeColorPackage(root.path(), inherited, harken::studio::builtinThemeId(), {
+        {QStringLiteral("header.background"), QStringLiteral("#553344")},
+        {QStringLiteral("track.background"), QStringLiteral("#ff0000")},
+        {QStringLiteral("track.backgroundAlternate"), QStringLiteral("#00ff00")}}));
+    const auto base = harken::studio::loadThemePackageCandidate(root.path(), inherited);
+    ASSERT_TRUE(base.ok());
+    for (const auto& palette : base.candidate->palettes) {
+        EXPECT_EQ(palette.snapshot->ui.colors.tertiaryHeaderBackground, QColor("#553344"));
+        EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.background")));
+        EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.backgroundAlternate")));
+    }
+
+    ASSERT_TRUE(writeColorPackage(root.path(), custom, inherited, {}));
+    const QString role = QStringLiteral("custom.surface");
+    QJsonArray bindings{QJsonObject{{QStringLiteral("target"), QStringLiteral("track.background")}}};
+    ASSERT_TRUE(writeColorDefinition(root.path(), custom, colorDefinition(role, bindings)));
+    const auto retired = harken::studio::loadThemePackageCandidate(root.path(), custom);
+    ASSERT_TRUE(retired.ok());
+    EXPECT_TRUE(retired.candidate->colorRoles.isEmpty());
+
+    bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("header.background")}});
+    ASSERT_TRUE(writeColorDefinition(root.path(), custom, colorDefinition(role, bindings)));
+    const auto mixed = harken::studio::loadThemePackageCandidate(root.path(), custom);
+    ASSERT_TRUE(mixed.ok());
+    ASSERT_EQ(mixed.candidate->colorRoles.size(), 1);
+    for (const auto& palette : mixed.candidate->palettes)
+        EXPECT_EQ(palette.snapshot->ui.colors.tertiaryHeaderBackground, palette.colors.value(role));
 }
 
 TEST(ThemePackageLoader, ExplicitPalettesRejectDirectAssignmentsToTheirBoundTargets)

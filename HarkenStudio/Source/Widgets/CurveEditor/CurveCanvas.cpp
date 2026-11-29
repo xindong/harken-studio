@@ -1000,7 +1000,7 @@ QDialog* CurveCanvas::createValueEditor()
     dialog->setAttribute(Qt::WA_StyledBackground);
     dialog->setAttribute(Qt::WA_NoMousePropagation);
     qApp->installEventFilter(this);
-    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("secondary"));
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     for (int key : {Qt::Key_Return, Qt::Key_Enter}) {
         auto* shortcut = new QShortcut(QKeySequence(key), dialog);
         shortcut->setContext(Qt::WidgetWithChildrenShortcut);

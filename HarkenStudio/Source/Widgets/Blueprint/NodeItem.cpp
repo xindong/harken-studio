@@ -952,7 +952,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     painter->setPen(borderPen);
     painter->drawRect(QRectF(0, 0, width_, height_));
 
-    painter->setBrush(theme->ui.colors.headerBackground);
+    painter->setBrush(ngn.headerBackground);
     painter->setPen(Qt::NoPen);
     painter->drawRect(QRectF(metrics.borderWidth, metrics.borderWidth, width_ - metrics.borderWidth * 2, nodeHeaderHeight()));
     if (playbackActive_) {

@@ -55,12 +55,13 @@ QString QtAdsThemeAdapter::styleSheet() const
 
 /* --- Container & Dock Widget -------------------------------------------- */
 
-ads--CDockContainerWidget {
+ads--CDockContainerWidget,
+ads--CDockSplitter {
     background-color: @CHROME_BACKGROUND@;
 }
 
 ads--CDockWidget {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
     border: none;
 }
 
@@ -72,14 +73,14 @@ QScrollArea#dockWidgetScrollArea {
 /* --- Dock Area ---------------------------------------------------------- */
 
 ads--CDockAreaWidget {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
     border: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
 }
 
 /* --- Title Bar ---------------------------------------------------------- */
 
 ads--CDockAreaTitleBar {
-    background-color: @BG_SECONDARY@;
+    background-color: @MASTER_HEADER_BACKGROUND@;
     border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
     min-height: @TITLE_BAR_HEIGHT@px;
     padding: 0 0 -@BORDER_WIDTH@px 0;
@@ -111,12 +112,12 @@ ads--CTitleBarButton,
 
 ads--CDockAreaTabBar,
 #tabsContainerWidget {
-    background-color: @BG_SECONDARY@;
+    background-color: @MASTER_HEADER_BACKGROUND@;
     border: none;
 }
 
 ads--CDockWidgetTab {
-    background-color: @BG_SECONDARY@;
+    background-color: @MASTER_HEADER_BACKGROUND@;
     border: none;
     border-top: @ACCENT_BORDER_WIDTH@px solid transparent;
     border-right: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
@@ -130,7 +131,7 @@ ads--CDockWidgetTab[activeTab="false"]:hover {
 }
 
 ads--CDockWidgetTab[activeTab="true"] {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
     border-top-color: @ACTIVE_TAB_ACCENT@;
     border-bottom-color: transparent;
 }
@@ -215,7 +216,7 @@ ads--CAutoHideTab:hover {
 }
 
 ads--CAutoHideSideBar {
-    background-color: @CHROME_BACKGROUND@;
+    background-color: @MASTER_HEADER_BACKGROUND@;
     border: none;
     qproperty-spacing: @SPACING_MEDIUM@;
 }
@@ -225,11 +226,11 @@ ads--CAutoHideSideBar {
 }
 
 ads--CAutoHideDockContainer {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
 }
 
 ads--CAutoHideDockContainer ads--CDockAreaTitleBar {
-    background-color: @BG_SECONDARY@;
+    background-color: @MASTER_HEADER_BACKGROUND@;
     border-bottom: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
     min-height: @AUTO_HIDE_TAB_ROW_CONTENT_HEIGHT@px;
     padding: @ACCENT_BORDER_WIDTH@px 0 0 0;
@@ -248,8 +249,8 @@ ads--CResizeHandle {
 )");
 
     result.replace(QStringLiteral("@CHROME_BACKGROUND@"), colorValue(style.chromeBackground));
-    result.replace(QStringLiteral("@BG_PRIMARY@"), colorValue(colors.bgPrimary));
-    result.replace(QStringLiteral("@BG_SECONDARY@"), colorValue(colors.bgSecondary));
+    result.replace(QStringLiteral("@PANEL_BACKGROUND@"), colorValue(colors.panelBackground));
+    result.replace(QStringLiteral("@MASTER_HEADER_BACKGROUND@"), colorValue(colors.masterHeaderBackground));
     result.replace(QStringLiteral("@BORDER_PRIMARY@"), colorValue(colors.borderPrimary));
     result.replace(QStringLiteral("@HOVER_OVERLAY@"), colorValue(colors.hoverOverlay));
     result.replace(QStringLiteral("@ACTIVE_TAB_ACCENT@"), colorValue(style.activeTabAccent));

@@ -744,11 +744,14 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString infoKey = QStringLiteral("status.info");
     const QString secondaryAccentKey = QStringLiteral("accent.secondary");
     const QString backgroundKey = QStringLiteral("background.primary");
+    const QString oldHeaderKey = QStringLiteral("header.background");
+    const QString tableHeaderKey = QStringLiteral("header.tertiary");
     const QStringList retiredKeys{QStringLiteral("meter.lufsMomentary"),
         QStringLiteral("meter.lufsShortTerm"), QStringLiteral("meter.lufsIntegrated"),
         QStringLiteral("knob.indicator"), QStringLiteral("bus.background"),
         QStringLiteral("timeline.clipBorder"), QStringLiteral("timeline.clipSelectedBorder"),
-        QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track")};
+        QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track"),
+        QStringLiteral("track.background"), QStringLiteral("track.backgroundAlternate")};
     const QColor packageColor(QStringLiteral("#80123456"));
     const QColor builtinColor(QStringLiteral("#9000ffff"));
     const QColor privateColor(QStringLiteral("#a0ff00ff"));
@@ -770,6 +773,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                                    {QStringLiteral("slider.track"), privateColor.name(QColor::HexArgb)},
                                    {QStringLiteral("text.primary"), QStringLiteral("invalid")}}},
             {builtinId, QVariantMap{{key, builtinColor.name(QColor::HexArgb)},
+                                   {oldHeaderKey, privateColor.name(QColor::HexArgb)},
                                    {infoKey, privateColor.name(QColor::HexArgb)},
                                    {backgroundKey, QStringLiteral("#00ff00")},
                                    {mutedKey, mutedColor.name(QColor::HexArgb)},
@@ -788,6 +792,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         expected[builtinId][dark].insert(secondaryKey, mutedColor);
         expected[builtinId][dark].insert(tickKey, mutedColor);
         expected[builtinId][dark].insert(backgroundKey, QColor(Qt::green));
+        expected[builtinId][dark].insert(tableHeaderKey, privateColor);
         expected[builtinId][dark].insert(secondaryAccentKey, QColor(160, 95, 160));
         expected[missingId][format == QStringLiteral("ThemePaletteColors") ? dark : QString()]
             .insert(infoKey, privateColor);
@@ -823,6 +828,8 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
             expected[packageId][light].insert(key, builtinColor);
             auto builtinPalettes = storedColors.value(builtinId).toMap();
             builtinPalettes.insert(light, QVariantMap{
+                {oldHeaderKey, privateColor.name(QColor::HexArgb)},
+                {tableHeaderKey, secondaryColor.name(QColor::HexArgb)},
                 {infoKey, privateColor.name(QColor::HexArgb)},
                 {secondaryAccentKey, builtinColor.name(QColor::HexArgb)},
                 {backgroundKey, QStringLiteral("#ff0000")},
@@ -833,6 +840,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                 {secondaryKey, secondaryColor.name(QColor::HexArgb)}});
             storedColors.insert(builtinId, builtinPalettes);
             expected[builtinId][light].insert(secondaryKey, secondaryColor);
+            expected[builtinId][light].insert(tableHeaderKey, secondaryColor);
             expected[builtinId][light].insert(tickKey, secondaryColor);
             expected[builtinId][light].insert(backgroundKey, QColor(Qt::red));
             expected[builtinId][light].insert(secondaryAccentKey, QColor(111, 144, 144));
@@ -1237,14 +1245,14 @@ TEST(ThemeManager, PaletteRolesRespectAlphaAcrossColorBindings)
         for (const auto& role : manager.colorRoles())
             preview.colors[preview.themeId][preview.paletteId][role.key] = QColor(48, 112, 160);
         preview.colors[preview.themeId][preview.paletteId][QStringLiteral("background.primary")] = QColor(12, 34, 56);
-        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("background.tertiary")] = QColor(67, 89, 102);
+        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("background.secondary")] = QColor(67, 89, 102);
         ASSERT_TRUE(manager.previewAppearance(preview).ok());
         const auto opaque = manager.snapshot();
         for (int alpha : {0, 64, 128, 255}) {
             for (auto& color : preview.colors[preview.themeId][preview.paletteId])
                 color.setAlpha(alpha);
             ASSERT_TRUE(manager.previewAppearance(preview).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.sliderTrack, manager.snapshot()->ui.colors.bgTertiary);
+            EXPECT_EQ(manager.snapshot()->ui.colors.sliderTrack, manager.snapshot()->ui.colors.bgSecondary);
             for (const auto& role : manager.colorRoles()) {
                 for (const auto& binding : role.bindings) {
                     SCOPED_TRACE(binding.target.toStdString());

@@ -721,7 +721,14 @@ std::optional<SemanticDocuments> loadDocuments(
             return std::nullopt;
         }
         documents.colors = *parsed.value;
+        for (auto& role : documents.colors->roles)
+            role.bindings.removeIf([](const ThemeColorBinding& binding) {
+                return binding.target == QStringLiteral("track.background")
+                    || binding.target == QStringLiteral("track.backgroundAlternate");
+            });
     }
+    documents.tokens.colors.remove(QStringLiteral("track.background"));
+    documents.tokens.colors.remove(QStringLiteral("track.backgroundAlternate"));
 
     for (auto assetIt = documents.assets.assets.begin();
          assetIt != documents.assets.assets.end(); ++assetIt)
@@ -829,11 +836,16 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.all", ui.colors.toolAll);
     COLOR_SLOT("tool.remote", ui.colors.toolRemote);
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
-    COLOR_SLOT("track.background", ui.colors.trackBackground);
-    COLOR_SLOT("track.backgroundAlternate", ui.colors.trackBackgroundAlt);
     COLOR_SLOT("slider.track", ui.colors.sliderTrack);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
-    COLOR_SLOT("header.background", ui.colors.headerBackground);
+    COLOR_SLOT("content.background", ui.colors.contentBackground);
+    COLOR_SLOT("masterHeader.background", ui.colors.masterHeaderBackground);
+    COLOR_SLOT("toolbar.background", ui.colors.toolbarBackground);
+    COLOR_SLOT("masterFooter.background", ui.colors.masterFooterBackground);
+    COLOR_SLOT("header.primary", ui.colors.primaryHeaderBackground);
+    COLOR_SLOT("header.secondary", ui.colors.secondaryHeaderBackground);
+    COLOR_SLOT("header.tertiary", ui.colors.tertiaryHeaderBackground);
+    COLOR_SLOT("header.background", ui.colors.tertiaryHeaderBackground);
     COLOR_SLOT("shell.closeHover", ui.colors.shellCloseHover);
     COLOR_SLOT("shell.closePressed", ui.colors.shellClosePressed);
 #undef COLOR_SLOT
@@ -1051,6 +1063,7 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
     COLOR_SLOT("nodeGraph.node.bodyNormal", domains.nodeGraphNode.bodyNormal);
+    COLOR_SLOT("nodeGraph.node.headerBackground", domains.nodeGraphNode.headerBackground);
     COLOR_SLOT("nodeGraph.node.bodySelected", domains.nodeGraphNode.bodySelected);
     COLOR_SLOT("nodeGraph.node.titleText", domains.nodeGraphNode.titleText);
     COLOR_SLOT("nodeGraph.node.contentLabel", domains.nodeGraphNode.contentLabel);
@@ -1622,7 +1635,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
             sources.insert(target, source);
     };
     inherit(QStringLiteral("accent.secondary"), QStringLiteral("status.info"));
-    inherit(QStringLiteral("slider.track"), QStringLiteral("background.tertiary"));
+    inherit(QStringLiteral("slider.track"), QStringLiteral("background.secondary"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.secondary"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.primary"));
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
@@ -2115,6 +2128,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
     }
     candidate.manifest = packages.value(themeId).manifest;
     candidate.snapshot = std::make_shared<const ThemeSnapshot>(std::move(snapshot));
+    colorRoles.removeIf([](const ThemeColorRole& role) { return role.bindings.isEmpty(); });
     candidate.colorRoles = std::move(colorRoles);
     candidate.palettes = std::move(palettes);
     candidate.defaultPaletteId = defaultPaletteId;

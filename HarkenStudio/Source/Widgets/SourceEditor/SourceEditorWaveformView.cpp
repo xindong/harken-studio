@@ -264,7 +264,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     const ThemeSnapshotPtr theme = ThemeManager::instance().snapshot();
-    painter.fillRect(rect(), theme->ui.colors.bgPrimary);
+    painter.fillRect(rect(), theme->ui.colors.contentBackground);
 
     if (presentation_ == Presentation::TrimEditor) {
         paintTimeline(painter);
@@ -290,7 +290,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
         if (totalFrames() != 0) {
             const int trimStart = handlePosition(static_cast<int>(Handle::TrimStart));
             const int trimEnd = handlePosition(static_cast<int>(Handle::TrimEnd));
-            QColor trimmedColor = theme->ui.colors.bgPrimary;
+            QColor trimmedColor = theme->ui.colors.contentBackground;
             trimmedColor.setAlphaF(trimmedColor.alphaF() * 178 / 255.0);
             if (trimStart > waveformRect.left())
                 painter.fillRect(QRect(waveformRect.left(), waveformRect.top(),

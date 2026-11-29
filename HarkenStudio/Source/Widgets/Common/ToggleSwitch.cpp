@@ -145,7 +145,7 @@ void ToggleSwitch::paintEvent(QPaintEvent*)
     if (isEnabled()) {
         QRadialGradient gradient(thumb.center(), thumbSize / 2);
         gradient.setColorAt(0.0, theme.colors().textPrimary);
-        gradient.setColorAt(0.8, theme.colors().stateColor(theme.colors().bgTertiary, ThemeStateLayer::Emphasis));
+        gradient.setColorAt(0.8, theme.colors().stateColor(theme.colors().bgSecondary, ThemeStateLayer::Highlight));
         gradient.setColorAt(1.0, theme.colors().stateColor(theme.colors().bgSecondary, ThemeStateLayer::Emphasis));
         painter.setBrush(gradient);
     } else {

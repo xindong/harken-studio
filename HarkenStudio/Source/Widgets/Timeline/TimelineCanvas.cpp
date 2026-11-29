@@ -12,6 +12,7 @@
 #include "Core/LanguageContextService.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
+#include "Core/QtControlSkin.h"
 #include "Core/ShortcutManager.h"
 #include "Core/SoundSourceEditing.h"
 #include "Core/ThemeManager.h"
@@ -321,13 +322,12 @@ TimelineStyleView TimelineCanvas::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.bgPrimary;
+    style.canvasBackground = snapshot->ui.colors.contentBackground;
     style.canvasBorder = snapshot->ui.colors.borderPrimary;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.axisTick = snapshot->ui.colors.borderTick;
-    style.trackBackground = snapshot->ui.colors.trackBackground;
-    style.trackBackgroundAlt = snapshot->ui.colors.trackBackgroundAlt;
+    style.alternateLaneBackground = snapshot->ui.colors.panelBackground;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.waveform = snapshot->domains.waveform;
@@ -1407,6 +1407,7 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
     const QUuid target = panel_->clipTargetGuid(laneIndex, index);
     const int64_t initial = panel_->clipStart(laneIndex, index);
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     valueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineClipStartEditor"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);

@@ -88,10 +88,10 @@ static void paintBucketRow(QPainter* p, const QStyleOptionViewItem& opt)
 
     const auto& tc = ThemeManager::instance().colors();
     p->save();
-    p->fillRect(r, tc.headerBackground);
+    p->fillRect(r, tc.secondaryHeaderBackground);
     if (hover && !selected)
         p->fillRect(r, tc.hoverOverlay);
-    p->setPen(tc.bgPrimary);
+    p->setPen(tc.borderPrimary);
     p->drawLine(r.left(), r.bottom(), r.right(), r.bottom());
     if (selected)
         p->fillRect(r, tc.bgSelected);

@@ -242,7 +242,7 @@ QIcon ProjectExplorer::iconWithColorChip(const QIcon& base, uint32_t color) cons
     if (px.isNull()) {
         px = QPixmap(QSize(sz, sz) * devicePixelRatioF());
         px.setDevicePixelRatio(devicePixelRatioF());
-        px.fill(ThemeManager::instance().colors().bgPrimary);
+        px.fill(Qt::transparent);
     }
 
     const qreal dpr = px.devicePixelRatio() > 0 ? px.devicePixelRatio() : 1.0;
@@ -255,7 +255,7 @@ QIcon ProjectExplorer::iconWithColorChip(const QIcon& base, uint32_t color) cons
 
     QPainter p(&px);
     p.setRenderHint(QPainter::Antialiasing, true);
-    QColor outline = ThemeManager::instance().colors().bgPrimary;
+    QColor outline = ThemeManager::instance().colors().contentBackground;
     outline.setAlphaF(outline.alphaF() * 160 / 255.0);
     p.setPen(outline);
     p.setBrush(QColor::fromRgba(color));

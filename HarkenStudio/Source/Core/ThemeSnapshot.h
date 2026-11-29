@@ -55,6 +55,14 @@ struct ThemeColors
     QColor bgPrimary;
     QColor bgSecondary;
     QColor bgTertiary;
+    QColor panelBackground;
+    QColor contentBackground;
+    QColor masterHeaderBackground;
+    QColor toolbarBackground;
+    QColor masterFooterBackground;
+    QColor primaryHeaderBackground;
+    QColor secondaryHeaderBackground;
+    QColor tertiaryHeaderBackground;
     QColor legacyBgHover;
     QColor hoverOverlay;
     QColor bgSelected;
@@ -81,13 +89,7 @@ struct ThemeColors
     QColor toolRemote;
     QColor toolCapture;
 
-    QColor trackBackground;
-    QColor trackBackgroundAlt;
-
     QColor sliderTrack;
-
-    QColor panelBackground;
-    QColor headerBackground;
 
     QColor shellCloseHover;
     QColor shellClosePressed;
@@ -823,6 +825,7 @@ struct DomainColors
 
     struct NodeGraphNode {
         QColor bodyNormal;
+        QColor headerBackground;
         QColor bodySelected;
         QColor borderNormal;
         QColor borderHoverMix;

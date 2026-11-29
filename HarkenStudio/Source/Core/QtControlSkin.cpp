@@ -505,7 +505,13 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@bgSelected@"), color(colors().bgSelected));
     replace(QStringLiteral("@bgDropTarget@"), color(colors().bgDropTarget));
     replace(QStringLiteral("@panelBackground@"), color(colors().panelBackground));
-    replace(QStringLiteral("@headerBackground@"), color(colors().headerBackground));
+    replace(QStringLiteral("@contentBackground@"), color(colors().contentBackground));
+    replace(QStringLiteral("@masterHeaderBackground@"), color(colors().masterHeaderBackground));
+    replace(QStringLiteral("@toolbarBackground@"), color(colors().toolbarBackground));
+    replace(QStringLiteral("@masterFooterBackground@"), color(colors().masterFooterBackground));
+    replace(QStringLiteral("@primaryHeaderBackground@"), color(colors().primaryHeaderBackground));
+    replace(QStringLiteral("@secondaryHeaderBackground@"), color(colors().secondaryHeaderBackground));
+    replace(QStringLiteral("@tertiaryHeaderBackground@"), color(colors().tertiaryHeaderBackground));
     replace(QStringLiteral("@borderPrimary@"), color(colors().borderPrimary));
     replace(QStringLiteral("@borderSecondary@"), color(colors().borderSecondary));
     replace(QStringLiteral("@textPrimary@"), color(colors().textPrimary));
@@ -528,10 +534,7 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@shellClosePressed@"), color(colors().shellClosePressed));
     replace(QStringLiteral("@shellCloseText@"),
             color(contrastTextColor(colors().shellClosePressed)));
-    replace(QStringLiteral("@window@"), color(palette.window));
-    replace(QStringLiteral("@base@"), color(palette.base));
     replace(QStringLiteral("@alternateBase@"), color(palette.alternateBase));
-    replace(QStringLiteral("@button@"), color(palette.button));
     replace(QStringLiteral("@nodeContentLabel@"), color(snapshot_->domains.nodeGraphNode.contentLabel));
     replace(QStringLiteral("@nodeContentValue@"), color(snapshot_->domains.nodeGraphNode.contentValue));
     replace(QStringLiteral("@logDebug@"), color(snapshot_->domains.log.debug));
@@ -610,7 +613,7 @@ QString QtControlSkin::colorSwatchStyle(const QColor& color)
 QColor QtControlSkin::customValueTextColor(const QStyleOptionViewItem& item, const ControlVisual& visual) const
 {
     if (!(item.state & QStyle::State_Enabled)) return colors().textDisabled;
-    QColor background = colors().bgPrimary;
+    QColor background = colors().contentBackground;
     QColor surface = visual.background;
     if (!surface.isValid()) {
         if (item.state & QStyle::State_Selected) surface = item.palette.color(QPalette::Highlight);
@@ -645,17 +648,16 @@ QString QtControlSkin::collapsibleIndicatorStyle(const QColor& color, int alpha,
 }
 
 QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool custom, int level,
-                                             bool topSeparator, const QColor& backgroundTint) const
+                                             bool topSeparator, QColor background, const QColor& backgroundTint) const
 {
     const QString indicatorColor = indicator.isValid() ? indicator.name(QColor::HexArgb) : accent();
 
     const QString titleColor = colors().textTitle.name(QColor::HexArgb);
     const QString font = FontManager::instance().styleSheet(snapshot_, FontRole::Body, FontEmphasis::Strong);
-    QString bg, border;
+    QString border;
     int verticalBorder = 0;
     if (level <= 0)
     {
-        bg       = bgSecondary();
         border   = QString("border: none; border-bottom: %1px solid %2;")
             .arg(metrics().borderWidth).arg(borderPrimary());
         verticalBorder = metrics().borderWidth;
@@ -668,7 +670,6 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
     }
     else if (level == 1)
     {
-        bg       = custom ? rgba(indicator, 20) : QStringLiteral("transparent");
         border   = QString("border: none; border-bottom: %1px solid %2;")
             .arg(metrics().borderWidth).arg(borderPrimary());
         verticalBorder = metrics().borderWidth;
@@ -677,15 +678,17 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
     }
     else
     {
-        bg       = custom ? rgba(indicator, 16) : QStringLiteral("transparent");
         border   = custom ? QString("border: none; border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor)
                           : QStringLiteral("border: none;");
     }
     const QString pad = QString("padding: 0px %1px 0px 0px;").arg(metrics().layout.panelPadding);
     const int contentHeight = std::max(0, metrics().layout.sectionHeaderHeight - verticalBorder);
 
-    if (backgroundTint.isValid()) {
-        bg = rgba(backgroundTint, level >= 2 ? 16 : 20);
+    const QColor tint = backgroundTint.isValid() ? backgroundTint : level > 0 && custom ? indicator : QColor();
+    if (tint.isValid()) {
+        const int alpha = background.alpha();
+        background = blendRgb(background, tint, (level >= 2 ? 16 : 20) / 255.0);
+        background.setAlpha(alpha);
     }
 
     return QString(R"(
@@ -706,7 +709,7 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
             color: %7;
         }
     )")
-        .arg(bg)
+        .arg(background.name(QColor::HexArgb))
         .arg(border)
         .arg(font + pad)
         .arg(titleColor)

@@ -140,7 +140,7 @@ BindingFieldEditor::BindingFieldEditor(QWidget* parent)
 {
     setAttribute(Qt::WA_StyledBackground);
     setFocusPolicy(Qt::StrongFocus);
-    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("secondary"));
+    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("content"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);

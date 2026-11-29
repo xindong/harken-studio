@@ -142,7 +142,7 @@ void ProportionalTreeWidget::paintEvent(QPaintEvent* event)
         for (int column = 0; column < columnCount(); ++column) {
             if (isColumnHidden(column) || !headerItem()->data(column, TableColumnAccentRole).toBool()) continue;
             painter.fillRect(QRect(header()->sectionViewportPosition(column), emptyTop,
-                columnWidth(column), viewport()->height() - emptyTop), themeManager_->colors().bgSecondary);
+                columnWidth(column), viewport()->height() - emptyTop), themeManager_->snapshot()->qtPalette.alternateBase);
         }
     }
     if (drawSeparator) {

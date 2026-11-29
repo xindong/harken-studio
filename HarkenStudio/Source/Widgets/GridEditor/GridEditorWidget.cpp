@@ -78,8 +78,6 @@ GridEditorWidget::GridEditorWidget(QWidget* parent)
 
     crumbBar_ = new QWidget(this);
     crumbBar_->setObjectName(QStringLiteral("gridEditorCrumbBar"));
-    crumbBar_->setAttribute(Qt::WA_StyledBackground);
-    crumbBar_->setProperty("surfaceRole", QStringLiteral("secondary"));
     auto* crumbBarLayout = new QHBoxLayout(crumbBar_);
     crumbBarLayout->setContentsMargins(0, 0, 0, 0);
 

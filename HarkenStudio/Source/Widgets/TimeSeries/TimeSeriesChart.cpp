@@ -219,7 +219,7 @@ void TimeSeriesChart::rebuildBuffer()
     const auto snapshot = ThemeManager::instance().snapshot();
     const auto& ui = snapshot->ui.colors;
     const auto& themeMetrics = snapshot->ui.metrics;
-    painter.fillRect(QRectF(0, 0, width(), height()), ui.bgPrimary);
+    painter.fillRect(QRectF(0, 0, width(), height()), ui.contentBackground);
 
     std::size_t colorIndex = 0;
     for (const auto& rendered : renderSeries_)
@@ -301,7 +301,7 @@ void TimeSeriesChart::rebuildBuffer()
                 boxX = hover_->x() - textWidth - themeMetrics.spacingSmall;
             if (boxY < 0)
                 boxY = hover_->y() + themeMetrics.spacingSmall;
-            painter.fillRect(QRectF(boxX, boxY, textWidth, textHeight), ui.bgSecondary);
+            painter.fillRect(QRectF(boxX, boxY, textWidth, textHeight), ui.bgTertiary);
             painter.setPen(ui.textPrimary);
             painter.drawText(QRectF(boxX, boxY, textWidth, textHeight), Qt::AlignCenter, text);
         }

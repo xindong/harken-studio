@@ -32,8 +32,7 @@ struct TimelineStyleView
     QColor axisText;
     QColor uniformTimeAxisGrid;
     QColor axisTick;
-    QColor trackBackground;
-    QColor trackBackgroundAlt;
+    QColor alternateLaneBackground;
     QColor accent;
     QColor textPrimary;
     DomainColors::Timeline timeline;

@@ -135,13 +135,13 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     if (composite || plain) {
         const auto background = index.data(Qt::BackgroundRole).value<QBrush>();
         painter->fillRect(option.rect, background.style() == Qt::NoBrush
-            ? QBrush(themeManager_->colors().bgPrimary) : background);
+            ? QBrush(themeManager_->colors().contentBackground) : background);
     }
     if (plain) styled.state &= ~(QStyle::State_Selected | QStyle::State_HasFocus);
     const auto* tree = qobject_cast<const ProportionalTreeWidget*>(option.widget);
     const auto& colors = themeManager_->colors();
     if (tree && tree->rowProgressEndColumn() >= 0) {
-        painter->fillRect(option.rect, colors.bgPrimary);
+        painter->fillRect(option.rect, colors.contentBackground);
         if (styled.state.testFlag(QStyle::State_Selected)) {
             painter->fillRect(option.rect, colors.bgSelected);
         } else {
@@ -149,7 +149,7 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
             if (background.style() != Qt::NoBrush)
                 painter->fillRect(option.rect, background);
             else if (index.model()->headerData(index.column(), Qt::Horizontal, TableColumnAccentRole).toBool())
-                painter->fillRect(option.rect, colors.bgSecondary);
+                painter->fillRect(option.rect, themeManager_->snapshot()->qtPalette.alternateBase);
         }
         const auto row = index.siblingAtColumn(0);
         const auto progress = row.data(TableRowProgressRole);

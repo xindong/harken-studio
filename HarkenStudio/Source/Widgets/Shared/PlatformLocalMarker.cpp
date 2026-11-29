@@ -222,7 +222,7 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
     const auto snapshot = ThemeManager::instance().snapshot();
     const auto& colors = snapshot->ui.colors;
     QPainter painter(this);
-    painter.fillRect(rect(), colors.panelBackground);
+    painter.fillRect(rect(), colors.bgSecondary);
     if (state_ != State::None) {
         QColor fill = editable_ ? colors.accent : colors.textDisabled;
         if (editable_ && state_ == State::OtherPlatform)

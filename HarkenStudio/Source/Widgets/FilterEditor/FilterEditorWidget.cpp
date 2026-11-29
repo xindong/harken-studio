@@ -38,7 +38,7 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
     layout->setSpacing(0);
     auto* frame = new QFrame(this);
     frame->setObjectName(QStringLiteral("filterEditorContent"));
-    QtControlSkin::setSemanticProperty(frame, "surfaceRole", QStringLiteral("panel"));
+    QtControlSkin::setSemanticProperty(frame, "surfaceRole", QStringLiteral("framedContent"));
     auto* content = new QVBoxLayout(frame);
     content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(0);

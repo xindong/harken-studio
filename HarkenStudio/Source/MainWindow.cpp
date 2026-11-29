@@ -1539,6 +1539,7 @@ void MainWindow::setupTitleBarToggles()
 void MainWindow::setupStatusBar()
 {
     QStatusBar* status = statusBar();
+    status->setAttribute(Qt::WA_StyledBackground);
     
     statusButton_ = new QPushButton(status);
     statusButton_->setObjectName(QStringLiteral("statusLogButton"));
