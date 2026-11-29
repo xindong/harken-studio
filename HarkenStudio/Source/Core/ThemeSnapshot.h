@@ -52,9 +52,9 @@ struct ThemeColors
 
     std::array<QColor, 7> categoricalPalette;
 
-    QColor bgPrimary;
-    QColor bgSecondary;
-    QColor bgTertiary;
+    QColor workspaceBackground;
+    QColor componentBackground;
+    QColor popupBackground;
     QColor panelBackground;
     QColor contentBackground;
     QColor masterHeaderBackground;
@@ -66,11 +66,11 @@ struct ThemeColors
     QColor tableContentBackground;
     QColor legacyBgHover;
     QColor hoverOverlay;
-    QColor bgSelected;
-    QColor bgDropTarget;
+    QColor selectedBackground;
+    QColor dropTargetOverlay;
 
-    QColor borderPrimary;
-    QColor borderSecondary;
+    QColor borderLayout;
+    QColor componentBorder;
     QColor borderTick;
 
     QColor textPrimary;
@@ -82,6 +82,8 @@ struct ThemeColors
     QColor warning;
     QColor error;
     QColor info;
+    QColor play;
+    QColor stop;
 
     QColor toolPlay;
     QColor toolStop;
@@ -91,6 +93,7 @@ struct ThemeColors
     QColor toolCapture;
 
     QColor sliderTrack;
+    QColor scrollbarThumb;
 
     QColor shellCloseHover;
     QColor shellClosePressed;

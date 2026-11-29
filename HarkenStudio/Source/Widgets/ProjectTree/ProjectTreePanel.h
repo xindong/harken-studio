@@ -61,6 +61,7 @@ public:
 
     bool selectProjectItem(ProjectItem* item);
     void setSelectedProjectItems(const QList<ProjectItem*>& items);
+    void setAuditionTarget(const QUuid& guid);
     bool pingProjectItem(ProjectItem* item);
 
     ProjectTreeWidget* treeWidget() const { return treeWidget_; }
@@ -137,6 +138,7 @@ protected:
     QMap<PhysicalFolder*, QTreeWidgetItem*> reverseFolderMap_;
     QMap<QString, QTreeWidgetItem*> categoryFolders_;
 
+    QUuid auditionTarget_;
     ProjectItem* contextItem_ = nullptr;
     QString contextBucketFolder_;
 

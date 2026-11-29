@@ -92,7 +92,7 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
     const QRectF r = QRectF(inner);
     const uint64_t trimStart = source_.trimStartFrame;
     const uint64_t trimEnd = source_.trimEndFrame.value_or(total);
-    QColor dim = colors.bgSecondary;
+    QColor dim = colors.componentBackground;
     dim.setAlphaF(dim.alphaF() * 160 / 255.0);
     const int trimStartX = frameX(trimStart, total, r);
     const int trimEndX = frameX(trimEnd, total, r);

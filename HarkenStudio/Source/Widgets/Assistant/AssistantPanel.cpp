@@ -126,10 +126,10 @@ AIMessageWidget::AIMessageWidget(const QString& text, int fontSize, QWidget* par
         [this, text, snapshot = ThemeManager::instance().snapshot()](ThemeSnapshotPtr next) mutable {
             if (snapshot->ui.typography == next->ui.typography
                 && snapshot->uiScale == next->uiScale
-                && snapshot->ui.colors.borderSecondary == next->ui.colors.borderSecondary)
+                && snapshot->ui.colors.componentBorder == next->ui.colors.componentBorder)
                 return;
             snapshot = std::move(next);
-            const auto html = messageHtml(text, snapshot->ui.colors.borderSecondary);
+            const auto html = messageHtml(text, snapshot->ui.colors.componentBorder);
             if (contentLabel_->text() == html) return;
             const int selectionStart = contentLabel_->selectionStart();
             const int selectionLength = contentLabel_->selectedText().size();
@@ -148,7 +148,7 @@ void AIMessageWidget::setupUI(const QString& text, int fontSize)
     contentLabel_ = new QLabel();
     contentLabel_->setTextFormat(Qt::RichText);
     contentLabel_->setText(messageHtml(
-        text, ThemeManager::instance().colors().borderSecondary));
+        text, ThemeManager::instance().colors().componentBorder));
     contentLabel_->setWordWrap(true);
     contentLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     contentLabel_->setOpenExternalLinks(false);
@@ -946,7 +946,7 @@ void AssistantPanel::refreshSendIcon()
     sendBtn_->setIcon(ThemeManager::instance().resolveIcon(
         QString::fromLatin1(turnActive_ ? ThemeAssetIds::AssistantStop
                                       : ThemeAssetIds::AssistantSend),
-        ThemeAssetVariant{QSize(), 1.0, 0, turnActive_ ? colors.accentText : colors.textPrimary}).icon);
+        ThemeAssetVariant{QSize(), 1.0, 0, colors.textPrimary}).icon);
 }
 
 void AssistantPanel::applyNewConversationButtonStyle()

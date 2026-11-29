@@ -57,7 +57,7 @@
 | Timeline | 按焦点删除所选标记或本地多选片段；普通单击片段不切换全局对象或试听目标 |
 | Play/Stop：焦点在 File Viewer | 切换源文件试听，始终播放原音频；处理失败也不转向对象试听 |
 | Play/Stop：其他焦点 | 存在非原始文件试听时停止；否则播放当前试听目标 |
-| 试听目标 | 由主动对象选择或 Selection Editor 的 Child 行指定；仅切换焦点不改目标，不从其他树保留高亮推断 |
+| 试听目标 | 由主动对象选择或 Selection Editor 的 Child 行指定，只有可试听对象（可触发且面向用户）才会成为目标；选中 Attenuation、Conversion 等不可试听对象或清空选择时保留原目标。仅切换焦点不改目标，不从其他树保留高亮推断。Explorer 与 Hierarchy 中，试听目标所在行的文字与图标使用主要强调 |
 | 不可播放情况 | 模拟模式、无目标或对象不可播放时拒绝执行 |
 | Reset Container | 当前目标须为可重置的 Random／Sequence Container；Single 清选择记忆，Queue 清当前发声体队列记忆 |
 | Reset 与 Control 固定 | Control 固定不改变 Reset 目标；默认无键，须分配后才可从键盘触发 |

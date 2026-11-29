@@ -115,20 +115,20 @@ public:
     QMetaObject::Connection bindMetrics(QObject* context, std::function<void(const ThemeMetrics&)> apply);
 
     QString accent() const { return colors().accent.name(QColor::HexArgb); }
-    QString bgPrimary() const { return colors().bgPrimary.name(QColor::HexArgb); }
-    QString bgSecondary() const { return colors().bgSecondary.name(QColor::HexArgb); }
-    QString bgTertiary() const { return colors().bgTertiary.name(QColor::HexArgb); }
-    QString bgSelected() const
+    QString workspaceBackground() const { return colors().workspaceBackground.name(QColor::HexArgb); }
+    QString componentBackground() const { return colors().componentBackground.name(QColor::HexArgb); }
+    QString popupBackground() const { return colors().popupBackground.name(QColor::HexArgb); }
+    QString selectedBackground() const
     {
-        const QColor& color = colors().bgSelected;
+        const QColor& color = colors().selectedBackground;
         return QString("rgba(%1, %2, %3, %4)")
             .arg(color.red())
             .arg(color.green())
             .arg(color.blue())
             .arg(color.alpha());
     }
-    QString borderPrimary() const { return colors().borderPrimary.name(QColor::HexArgb); }
-    QString borderSecondary() const { return colors().borderSecondary.name(QColor::HexArgb); }
+    QString borderLayout() const { return colors().borderLayout.name(QColor::HexArgb); }
+    QString componentBorder() const { return colors().componentBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }
     QString textDisabled() const { return colors().textDisabled.name(QColor::HexArgb); }

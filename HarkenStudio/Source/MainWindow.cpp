@@ -714,7 +714,7 @@ void MainWindow::initializeStructure(
             connect(ed, &GridEditorPanel::locateItem, this, &MainWindow::locateProjectItem);
             connect(ed, &GridEditorPanel::auditionTargetRequested, this,
                     [this](const QUuid& target) {
-                setAuditionTarget(ProjectManager::instance().findItemByGuid(target));
+                requestAuditionTarget(ProjectManager::instance().findItemByGuid(target));
             });
             connect(ed, &GridEditorPanel::sourceEditorRequested, this,
                     [this](const QUuid& soundGuid, const QUuid& entryId) {
@@ -880,7 +880,7 @@ void MainWindow::initializeStructure(
         pushSelectionToStandaloneEditors(item, StandaloneEditorPushReason::SelectionChanged);
     });
     connect(selectionRouter_, &SelectionRouter::auditionTargetRequested,
-            this, &MainWindow::setAuditionTarget);
+            this, &MainWindow::requestAuditionTarget);
     {
         LayoutController::Docks d;
         d.dockManager          = dockManager_;
@@ -3749,6 +3749,7 @@ Hierarchy* MainWindow::createHierarchyPanelWithId(int id, bool deferShow, bool d
 {
     auto* panel = new Hierarchy();
     panel->setPanelId(id);
+    panel->setAuditionTarget(auditionTargetGuid_);
 
     auto* dock = WorkspaceDockFactory::createDock(dockManager_, {
         tr("Hierarchy"),
@@ -5014,8 +5015,7 @@ void MainWindow::onPlayRequested()
         }
     }
 
-    if (ItemTypeCatalog::isTriggerable(selectedItem->type)
-        && ItemTypeCatalog::isUserFacingType(selectedItem->type))
+    if (ItemTypeCatalog::isAuditionable(selectedItem->type))
     {
         uint32_t id = auditionManager_->playItem(*selectedItem);
         if (id != 0)
@@ -5108,9 +5108,19 @@ ProjectItem* MainWindow::auditionTarget() const
     return ProjectManager::instance().findItemByGuid(auditionTargetGuid_);
 }
 
+void MainWindow::requestAuditionTarget(ProjectItem* item)
+{
+    if (item && ItemTypeCatalog::isAuditionable(item->type))
+        setAuditionTarget(item);
+}
+
 void MainWindow::setAuditionTarget(ProjectItem* item)
 {
     auditionTargetGuid_ = item ? item->guid : QUuid();
+    if (projectExplorer_)
+        projectExplorer_->setAuditionTarget(auditionTargetGuid_);
+    for (auto* hierarchy : allHierarchyPanels())
+        hierarchy->setAuditionTarget(auditionTargetGuid_);
     if (playbackControls_)
         playbackControls_->setAuditionTarget(item);
     refreshPlaybackResetEnabled();

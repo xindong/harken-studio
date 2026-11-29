@@ -1262,25 +1262,8 @@ void HarkenStyle::drawComplexControl(ComplexControl control,
             label.rect = tool->rect.marginsRemoved(visual.padding + visual.borders);
             label.features &= ~(QStyleOptionToolButton::HasMenu | QStyleOptionToolButton::MenuButtonPopup);
             drawControl(CE_ToolButtonLabel, &label, painter, widget);
-            if ((tool->features & QStyleOptionToolButton::MenuButtonPopup)
-                && (tool->subControls & SC_ToolButtonMenu)) {
-                QStyleOption arrow = *tool;
-                arrow.rect = widget->style()->subControlRect(control, tool, SC_ToolButtonMenu, widget);
-                QStyleOptionToolButton dropdown = *tool;
-                dropdown.rect = arrow.rect;
-                configurePalette(dropdown.palette, visual);
-                if (visual.background.isValid()) {
-                    dropdown.palette.setColor(QPalette::Button, visual.background);
-                    dropdown.palette.setColor(QPalette::Window, visual.background);
-                    dropdown.palette.setColor(QPalette::Light, visual.background.lighter(115));
-                    dropdown.palette.setColor(QPalette::Midlight, visual.background.lighter(107));
-                    dropdown.palette.setColor(QPalette::Dark, visual.background.darker(150));
-                    dropdown.palette.setColor(QPalette::Shadow, visual.background.darker(300));
-                }
-                QProxyStyle::drawPrimitive(PE_PanelButtonCommand, &dropdown, painter, widget);
-                drawPrimitive(PE_IndicatorArrowDown, &arrow, painter, widget);
-            } else if (!(tool->features & QStyleOptionToolButton::MenuButtonPopup)
-                       && (tool->features & QStyleOptionToolButton::HasMenu)) {
+            if (!(tool->features & QStyleOptionToolButton::MenuButtonPopup)
+                && (tool->features & QStyleOptionToolButton::HasMenu)) {
                 const auto indicator = theme().widgetAppearance().visual(widget, option->state, u"menu-indicator");
                 if (indicator.image.isNull() || !indicator.image.isEmpty()) {
                     QStyleOption arrow = *tool;

@@ -93,7 +93,7 @@ public:
         QColor veil = theme->domains.nodeGraphNode.bodyNormal;
         veil.setAlphaF(veil.alphaF() * 230 / 255.0);
         painter->fillRect(rect(), veil);
-        QColor tint = theme->ui.colors.bgDropTarget;
+        QColor tint = theme->ui.colors.dropTargetOverlay;
         if (invalid) {
             tint = accent;
             tint.setAlphaF(tint.alphaF() * 20 / 255.0);
@@ -259,13 +259,13 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
 
     const auto theme = ThemeManager::instance().snapshot();
     const auto&   pd    = theme->domains.pinDomain;
-    const QColor  fill  = playbackActive_ ? theme->ui.colors.success : pinDomainColor(domain_);
+    const QColor  fill  = playbackActive_ ? theme->ui.colors.play : pinDomainColor(domain_);
 
     QColor outline = fill;
     if (connectState_ == ConnectState::Ok) {
-        outline = theme->ui.colors.accent;
+        outline = theme->ui.colors.success;
     } else if (connectState_ == ConnectState::Bad) {
-        outline = pd.targetBad;
+        outline = theme->ui.colors.error;
     }
 
     qreal angle = type_ == Input ? 180.0 : 0.0;
@@ -862,7 +862,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->drawRect(QRectF(0, 0, width_, height_));
         if (playbackActive_) {
             painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(theme->ui.colors.success, lineWidth * 2.0,
+            painter->setPen(QPen(theme->ui.colors.play, lineWidth * 2.0,
                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
             painter->drawRect(QRectF(inset, inset, width_ - inset * 2, height_ - inset * 2));
         }
@@ -917,7 +917,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->drawPath(routeGainShape(0.0));
         if (playbackActive_) {
             painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(theme->ui.colors.success, metrics.accentBorderWidth,
+            painter->setPen(QPen(theme->ui.colors.play, metrics.accentBorderWidth,
                 Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
             painter->drawPath(routeGainShape(inset));
         }
@@ -957,7 +957,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     painter->drawRect(QRectF(metrics.borderWidth, metrics.borderWidth, width_ - metrics.borderWidth * 2, nodeHeaderHeight()));
     if (playbackActive_) {
         painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(theme->ui.colors.success, metrics.accentBorderWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->setPen(QPen(theme->ui.colors.play, metrics.accentBorderWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         painter->drawRect(QRectF(inset, inset, width_ - inset * 2, height_ - inset * 2));
     }
 

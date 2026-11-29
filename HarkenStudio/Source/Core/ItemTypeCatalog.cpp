@@ -285,6 +285,11 @@ bool isTriggerable(ProjectItem::Type type)
     return facts && facts->triggerable;
 }
 
+bool isAuditionable(ProjectItem::Type type)
+{
+    return isTriggerable(type) && isUserFacingType(type);
+}
+
 bool isFolderAddressable(ProjectItem::Type type)
 {
     const TypeFacts* facts = factsOrNull(type);

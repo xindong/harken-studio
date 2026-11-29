@@ -238,11 +238,6 @@ QJsonObject serializeWidget(QWidget* w, int depth, int maxDepth)
         if (!paramSlider->suffix().isEmpty())
             obj["suffix"] = paramSlider->suffix();
     }
-    if (auto* toggle = qobject_cast<ToggleSwitch*>(w)) {
-        obj["checked"] = toggle->isChecked();
-        if (auto* lbl = toggle->findChild<QLabel*>())
-            obj["text"] = lbl->text();
-    }
     if (auto* table = qobject_cast<QTableWidget*>(w)) {
         obj["rowCount"] = table->rowCount();
         obj["columnCount"] = table->columnCount();

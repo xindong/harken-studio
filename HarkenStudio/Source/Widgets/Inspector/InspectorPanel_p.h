@@ -33,7 +33,6 @@
 #include "Core/ProjectTypes.h"
 #include "Widgets/Common/CollapsibleSection.h"
 #include "Widgets/Common/ParameterSlider.h"
-#include "Widgets/Common/ToggleSwitch.h"
 #include "Widgets/Inspector/PropertyEditorEngine.h"
 #include "Widgets/Inspector/InspectorCustomization.h"
 

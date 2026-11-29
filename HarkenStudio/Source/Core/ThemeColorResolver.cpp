@@ -25,7 +25,7 @@ void normalizeOpaqueThemeColors(const QVector<ThemeColorRole>& roles, ThemeColor
         QImage pixel(1, 1, QImage::Format_RGB32);
         pixel.fill(baseBackground.rgb());
         QPainter painter(&pixel);
-        painter.fillRect(pixel.rect(), colors.value(QStringLiteral("background.primary"), baseBackground));
+        painter.fillRect(pixel.rect(), colors.value(QStringLiteral("workspace.background"), baseBackground));
         painter.fillRect(pixel.rect(), *value);
         painter.end();
         *value = pixel.pixelColor(0, 0);

@@ -817,9 +817,9 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
-    COLOR_SLOT("background.primary", ui.colors.bgPrimary);
-    COLOR_SLOT("background.secondary", ui.colors.bgSecondary);
-    COLOR_SLOT("background.tertiary", ui.colors.bgTertiary);
+    COLOR_SLOT("workspace.background", ui.colors.workspaceBackground);
+    COLOR_SLOT("component.background", ui.colors.componentBackground);
+    COLOR_SLOT("popup.background", ui.colors.popupBackground);
     COLOR_SLOT("text.secondary", ui.colors.textSecondary);
     COLOR_SLOT("text.title", ui.colors.textTitle);
     COLOR_SLOT("qtPalette.window", qtPalette.window);
@@ -858,16 +858,18 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("palette.categorical5", ui.colors.categoricalPalette[5]);
     COLOR_SLOT("palette.categorical6", ui.colors.categoricalPalette[6]);
     COLOR_SLOT("background.hover", ui.colors.legacyBgHover);
-    COLOR_SLOT("background.hoverOverlay", ui.colors.hoverOverlay);
-    COLOR_SLOT("background.selected", ui.colors.bgSelected);
-    COLOR_SLOT("background.dropTarget", ui.colors.bgDropTarget);
-    COLOR_SLOT("border.primary", ui.colors.borderPrimary);
-    COLOR_SLOT("border.secondary", ui.colors.borderSecondary);
+    COLOR_SLOT("interaction.hover", ui.colors.hoverOverlay);
+    COLOR_SLOT("interaction.selected", ui.colors.selectedBackground);
+    COLOR_SLOT("interaction.dropTarget", ui.colors.dropTargetOverlay);
+    COLOR_SLOT("border.layout", ui.colors.borderLayout);
+    COLOR_SLOT("component.border", ui.colors.componentBorder);
     COLOR_SLOT("border.tick", ui.colors.borderTick);
     COLOR_SLOT("status.success", ui.colors.success);
     COLOR_SLOT("status.warning", ui.colors.warning);
     COLOR_SLOT("status.error", ui.colors.error);
     COLOR_SLOT("status.info", ui.colors.info);
+    COLOR_SLOT("status.play", ui.colors.play);
+    COLOR_SLOT("status.stop", ui.colors.stop);
     COLOR_SLOT("tool.play", ui.colors.toolPlay);
     COLOR_SLOT("tool.stop", ui.colors.toolStop);
     COLOR_SLOT("tool.reset", ui.colors.toolReset);
@@ -875,6 +877,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.remote", ui.colors.toolRemote);
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
     COLOR_SLOT("slider.track", ui.colors.sliderTrack);
+    COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
     COLOR_SLOT("masterHeader.background", ui.colors.masterHeaderBackground);
@@ -1683,7 +1686,10 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
             sources.insert(target, source);
     };
     inherit(QStringLiteral("accent.secondary"), QStringLiteral("status.info"));
-    inherit(QStringLiteral("slider.track"), QStringLiteral("background.secondary"));
+    inherit(QStringLiteral("slider.track"), QStringLiteral("component.background"));
+    inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
+    inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
+    inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.secondary"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.primary"));
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
@@ -2144,7 +2150,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
                                     paletteSnapshot, result.diagnostics))
                     return result;
                 overlayMap(palette.colors, roleOverrides);
-                normalizeOpaqueThemeColors(colorRoles, palette.colors, palette.snapshot->ui.colors.bgPrimary);
+                normalizeOpaqueThemeColors(colorRoles, palette.colors, palette.snapshot->ui.colors.workspaceBackground);
                 if (!resolveThemeColors(paletteSnapshot, colorRoles, palette.colors))
                 {
                     result.diagnostics.append(diagnostic(ThemePackageErrorCode::InvalidColor,

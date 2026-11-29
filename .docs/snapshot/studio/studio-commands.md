@@ -152,7 +152,7 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | 布局 | `switch_layout`、`get_current_layout`、`reset_layout`；统一使用 `layout` 参数；命名布局使用 `list_named_layouts` 等命令 |
 | 面板几何 | `get_panel_rect` 读取真实可见面板；名称由 `list_panels` 提供，可用 name/typeId/title；多义名称返回 `AMBIGUOUS_PANEL`，隐藏面板返回 `PANEL_NOT_VISIBLE` |
 | 控件发现 | `list_ui_windows` 枚举实际顶层窗口，包括独立窗口与对话框；`find_widget` 支持名称、文字、类型、作用域及数量上限，返回总量与截断标志 |
-| 控件写入 | `set_widget_value` 校验控件类型、数值范围、可见/启用/只读状态，并返回真实 `state`；支持 ToggleSwitch |
+| 控件写入 | `set_widget_value` 校验控件类型、数值范围、可见/启用/只读状态，并返回真实 `state` |
 | 事件投递 | `click_widget`、`key_press`、`open_context_menu`、`trigger_menu_action` 返回作业身份；用 `get_ui_operation` 查询执行状态 |
 | 对话框 | `answer_dialog` 只接受当前对话框支持的响应；非法响应报错并保持对话框，不默认接受或关闭 |
 | 曲线编辑 | `open_curve_editor` 校验真实对象和打开结果，不再无条件报告成功 |

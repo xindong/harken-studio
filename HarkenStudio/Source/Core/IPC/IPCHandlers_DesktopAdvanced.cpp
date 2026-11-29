@@ -425,9 +425,6 @@ QJsonObject IPCServer::handleSetWidgetValue(const QJsonObject& args)
     } else if (auto* slider = qobject_cast<ParameterSlider*>(target)) {
         if (!validNumber(slider->minimum(), slider->maximum())) return invalidValue();
         slider->simulateValueChange(value.toDouble());
-    } else if (auto* toggle = qobject_cast<ToggleSwitch*>(target)) {
-        if (!value.isBool()) return invalidValue();
-        toggle->setChecked(value.toBool());
     } else if (auto* list = qobject_cast<QListWidget*>(target)) {
         if (!validNumber(-1, list->count() - 1, true)) return invalidValue();
         list->setCurrentRow(value.toInt());

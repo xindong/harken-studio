@@ -76,7 +76,7 @@ QTreeWidgetItem* makeBucketRow(const QString& folderKey)
 
 void paintDropHighlight(QPainter* p, const QRect& rowRect)
 {
-    p->fillRect(rowRect, ThemeManager::instance().colors().bgDropTarget);
+    p->fillRect(rowRect, ThemeManager::instance().colors().dropTargetOverlay);
 }
 
 static void paintBucketRow(QPainter* p, const QStyleOptionViewItem& opt)
@@ -91,10 +91,10 @@ static void paintBucketRow(QPainter* p, const QStyleOptionViewItem& opt)
     p->fillRect(r, tc.secondaryHeaderBackground);
     if (hover && !selected)
         p->fillRect(r, tc.hoverOverlay);
-    p->setPen(tc.borderPrimary);
+    p->setPen(tc.borderLayout);
     p->drawLine(r.left(), r.bottom(), r.right(), r.bottom());
     if (selected)
-        p->fillRect(r, tc.bgSelected);
+        p->fillRect(r, tc.selectedBackground);
     p->restore();
 
     const int caretW = ThemeManager::instance().metrics().iconExtent;
@@ -142,10 +142,10 @@ void ItemRowDelegate::paint(QPainter* p, const QStyleOptionViewItem& option,
     bg.features &= ~(QStyleOptionViewItem::HasDecoration | QStyleOptionViewItem::HasDisplay);
     st->drawControl(QStyle::CE_ItemViewItem, &bg, p, opt.widget);
 
-    paintItemContents(p, opt);
+    paintItemContents(p, opt, activeRow_ && !index.data(Qt::ForegroundRole).isValid() && activeRow_(index));
 }
 
-void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt)
+void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt, bool active)
 {
     const QRect r = opt.rect;
     const QSize ds = opt.decorationSize;
@@ -153,6 +153,7 @@ void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt)
     const QRect textCell(iconCell.right() + 1, r.top(),
                          r.right() - iconCell.right(), r.height());
     const QRect textInner = textCell.adjusted(iconTextGap(), 0, -iconTextGap(), 0);
+    const bool enabled = opt.state & QStyle::State_Enabled;
 
     dbgFill(p, textCell, DebugTint::Role::Flex, 90);
     dbgFill(p, iconCell, DebugTint::Role::Label, 130);
@@ -161,24 +162,23 @@ void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt)
         const QRect iconRect(iconCell.left(),
                              iconCell.top() + (iconCell.height() - ds.height()) / 2,
                              ds.width(), ds.height());
-        const QIcon::Mode mode = !(opt.state & QStyle::State_Enabled) ? QIcon::Disabled
-                               : (opt.state & QStyle::State_Selected) ? QIcon::Selected
-                                                                      : QIcon::Normal;
+        const QIcon::Mode mode = !enabled ? QIcon::Disabled : active ? QIcon::Active : QIcon::Normal;
         opt.icon.paint(p, iconRect, Qt::AlignCenter, mode,
                        (opt.state & QStyle::State_Open) ? QIcon::On : QIcon::Off);
     }
 
     p->save();
     p->setFont(opt.font);
-    if (!(opt.state & QStyle::State_Enabled))
-        p->setPen(ThemeManager::instance().colors().textDisabled);
-    else
-        p->setPen(opt.palette.color((opt.state & QStyle::State_Selected)
-                                        ? QPalette::HighlightedText
-                                        : QPalette::Text));
+    const auto& colors = ThemeManager::instance().colors();
+    p->setPen(!enabled ? colors.textDisabled : active ? colors.accent : opt.palette.color(QPalette::Text));
     p->drawText(textInner, Qt::AlignVCenter | Qt::AlignLeft,
                 opt.fontMetrics.elidedText(opt.text, opt.textElideMode, textInner.width()));
     p->restore();
+}
+
+void ItemRowDelegate::setActiveRowPredicate(ActiveRowPredicate predicate)
+{
+    activeRow_ = std::move(predicate);
 }
 
 void ItemRowDelegate::setRenameEditorFactory(RenameEditorFactory factory)
@@ -276,7 +276,7 @@ void paintBranches(QPainter* painter, const QRect& rect, const QModelIndex& inde
         return;
 
     const auto& tc = ThemeManager::instance().colors();
-    const QColor guideColor = tc.borderSecondary;
+    const QColor guideColor = tc.componentBorder;
     const QColor chevronColor = tc.textPrimary;
 
     int depth = rootIsDecorated ? 1 : 0;

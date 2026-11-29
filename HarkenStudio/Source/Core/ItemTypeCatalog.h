@@ -116,6 +116,7 @@ bool isTimelineClipTarget(ProjectItem::Type type);
 bool hasMixingCapability(ProjectItem::Type type);
 bool hasSpatialCapability(ProjectItem::Type type);
 bool isTriggerable(ProjectItem::Type type);
+bool isAuditionable(ProjectItem::Type type);
 bool isFolderAddressable(ProjectItem::Type type);
 bool allowsLoop(ProjectItem::Type type);
 

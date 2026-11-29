@@ -158,7 +158,7 @@ TimelineStyleView TimelineRuler::styleView() const
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
     style.canvasBackground = snapshot->domains.timeline.rulerBackground;
-    style.canvasBorder = snapshot->ui.colors.borderPrimary;
+    style.canvasBorder = snapshot->ui.colors.borderLayout;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.axisTick = snapshot->ui.colors.borderTick;
@@ -199,8 +199,8 @@ void TimelineRuler::paintEvent(QPaintEvent*)
         const QRect gapRect(headerWidth - gap, 0, gap, height());
         painter.fillRect(gapRect, highlighted ? theme->ui.colors.accent : theme->ui.colors.contentBackground);
         if (!highlighted) {
-            painter.fillRect(gapRect.left(), 0, border, height(), theme->ui.colors.borderPrimary);
-            painter.fillRect(gapRect.right() + 1 - border, 0, border, height(), theme->ui.colors.borderPrimary);
+            painter.fillRect(gapRect.left(), 0, border, height(), theme->ui.colors.borderLayout);
+            painter.fillRect(gapRect.right() + 1 - border, 0, border, height(), theme->ui.colors.borderLayout);
         }
     } else
         painter.drawLine(headerWidth - 1, 0, headerWidth - 1, rulerHeight - 1);

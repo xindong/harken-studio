@@ -5,7 +5,7 @@
 
 #include "Core/ContextInfo.h"
 #include "Core/ProjectTypes.h"
-#include "Widgets/Common/DropZoneWidget.h"
+#include "Widgets/Common/AudioDropTarget.h"
 
 class QMouseEvent;
 

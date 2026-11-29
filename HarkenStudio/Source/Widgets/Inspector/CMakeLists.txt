@@ -4,7 +4,7 @@
 #
 # Consumers: harken_editor_lib (MainWindow.cpp + Core/Actions/SystemActions.cpp + Core/IPCHandlers_System.cpp)
 # Depends on: harken_editor_foundation (Core/AppSettings + Qt6::Widgets via transitive)
-#             harken_editor_common      (InspectorPanel_p.h pimpl exposes ParameterSlider/CollapsibleSection/ToggleSwitch)
+#             harken_editor_common      (InspectorPanel_p.h pimpl exposes ParameterSlider/CollapsibleSection)
 #
 # Note: requires add_subdirectory order Common -> Inspector
 #       in the parent CMakeLists.txt, so the sibling targets exist at link time.
@@ -130,7 +130,7 @@ target_include_directories(harken_editor_inspector PUBLIC
 )
 
 # Foundation brings Qt6::Widgets + Core headers (AppSettings).
-# harken_editor_common brings ParameterSlider/CollapsibleSection/ToggleSwitch (exposed via InspectorPanel_p.h pimpl).
+# harken_editor_common brings ParameterSlider/CollapsibleSection (exposed via InspectorPanel_p.h pimpl).
 target_link_libraries(harken_editor_inspector PUBLIC
     harken_editor_foundation
     harken_editor_common

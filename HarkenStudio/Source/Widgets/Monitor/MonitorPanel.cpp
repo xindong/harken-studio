@@ -93,8 +93,8 @@ protected:
         const bool selected = option.state.testFlag(QStyle::State_Selected);
         painter->save();
         painter->setClipRect(option.rect, Qt::IntersectClip);
-        painter->fillRect(rect, selected ? colors.bgSelected : colors.bgSecondary);
-        painter->setPen(colors.borderSecondary);
+        painter->fillRect(rect, selected ? colors.selectedBackground : colors.componentBackground);
+        painter->setPen(colors.componentBorder);
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(rect.adjusted(0, 0, -1, -1));
         rect.adjust(1, 1, -1, -1);

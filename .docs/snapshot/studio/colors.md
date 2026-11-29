@@ -1,6 +1,6 @@
 # Studio 主题配色、排版与尺寸
 
-2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。
+2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
 
 主题拥有自己的颜色职责、职责到绘制位置的绑定和一个或多个色卡。色卡提供该主题各职责的颜色值及明暗模式，用户修改按主题和色卡隔离。不同主题可以使用不同的职责清单；一个主题可以让网格复用边界色，另一个主题可以提供独立网格色。Renderer 继续消费完整、不可变的样式快照。
 
@@ -69,19 +69,19 @@ Studio Default 的比例字体优先采用系统已安装的 Inter，其次是 S
 | `sectionHeaderHeight` | 26 = 行高 + 2 | Explorer 的 Assets / Resources、Inspector 与其他折叠分节（各层级一致）、Inspector 分类 Tab、GroupBox 标题区 |
 | `indent` | 24 = 图标 + 控件间距 | 折叠分节内容的缩进；分节标题左侧不缩进，chevron 贴左，字段名与分节标题文字左对齐，嵌套分节逐层增加一列 |
 
-Explorer 的 Assets / Resources 与 Selection Editor 的 Content / Transition 共用面板分区（`PaneSection` / `PaneSectionStack`）：带首要边界外框，标题居中，分区间 1px 边界可拖动调高，收起后让出空间并记住尺寸；标题只有底边线，首个分区上方由外框、其余由分隔边界提供上边线，切换按钮铺满标题栏，悬停时 `background.hoverOverlay` 覆盖整个标题，鼠标为手形。Inspector 与设置表单按“块”排列：字段行高等于字段高，行与行之间、分节内容的上下边距都是控件间距，因此字段行与表格等块状内容离分节标题的距离一致，行距与树和表格的行高同为 24。蓝图节点行、标题栏窗口按钮宽、Fader 最小高度和 Timeline 标尺高度不随字段高收缩，分别取行高或较大控件高度推导。重命名编辑框高度为字段高并在行内居中，横向起点退回边框与 `QLineEdit` 固有文字边距，编辑时文字位置不变。
+Explorer 的 Assets / Resources 与 Selection Editor 的 Content / Transition 共用面板分区（`PaneSection` / `PaneSectionStack`）：带首要边界外框，标题居中，分区间 1px 边界可拖动调高，收起后让出空间并记住尺寸；标题只有底边线，首个分区上方由外框、其余由分隔边界提供上边线，切换按钮铺满标题栏，悬停时 `interaction.hover` 覆盖整个标题，鼠标为手形。Inspector 与设置表单按“块”排列：字段行高等于字段高，行与行之间、分节内容的上下边距都是控件间距，因此字段行与表格等块状内容离分节标题的距离一致，行距与树和表格的行高同为 24。蓝图节点行、标题栏窗口按钮宽、Fader 最小高度和 Timeline 标尺高度不随字段高收缩，分别取行高或较大控件高度推导。重命名编辑框高度为字段高并在行内居中，横向起点退回边框与 `QLineEdit` 固有文字边距，编辑时文字位置不变。
 
-Dock 标签栏以 `chrome.titleBarHeight` 为行高基准，默认总高 30 个逻辑像素，字体较大时可随内容增高。每个 Dock 组只在当前展示的页签顶部画线，紧贴外框内沿。焦点所在组的顶线和页签文字使用强调色，其他组当前页签的顶线直接使用次级强调的 RGB 实色。失焦页签文字使用主要前景。页签之间的竖线和标签栏底线均使用 `border.primary`，默认宽 1 个逻辑像素。底线贯穿未展示页签、空白区和按钮下方，仅在各组展示页签下方断开，让页签与 Dock 内容区的 `panel.background` 底色连成一片。未展示页签使用标签栏的 `masterHeader.background`，悬停时叠加 `background.hoverOverlay`。标签图标、关闭、固定和标签菜单按钮在整行内垂直居中。标签图标与蓝图工具栏共用 `iconExtent`，同行按钮使用 `controlHeight` 方形背景，默认均为 20 × 20 个逻辑像素，上下各留 5 像素。标签文字统一使用底部紧凑内距校正基线。
+Dock 标签栏以 `chrome.titleBarHeight` 为行高基准，默认总高 30 个逻辑像素，字体较大时可随内容增高。每个 Dock 组只在当前展示的页签顶部画线，紧贴外框内沿。焦点所在组的顶线和页签文字使用强调色，其他组当前页签的顶线直接使用次级强调的 RGB 实色。失焦页签文字使用主要前景。页签之间的竖线和标签栏底线均使用 `border.layout`，默认宽 1 个逻辑像素。底线贯穿未展示页签、空白区和按钮下方，仅在各组展示页签下方断开，让页签与 Dock 内容区的 `panel.background` 底色连成一片。未展示页签使用标签栏的 `masterHeader.background`，悬停时叠加 `interaction.hover`。标签图标、关闭、固定和标签菜单按钮在整行内垂直居中。标签图标与蓝图工具栏共用 `iconExtent`，同行按钮使用 `controlHeight` 方形背景，默认均为 20 × 20 个逻辑像素，上下各留 5 像素。标签文字统一使用底部紧凑内距校正基线。
 
-普通页签的当前项承接 `content.background`，Inspector 当前分类与设置侧栏当前项承接所在面板的底色。未选页签按所在分区层级取 `header.primary` 或 `header.secondary`。横排只在当前页签左右画 `border.primary`，Preferences 和 Project Settings 的侧栏只在当前分类上下画线。当前项朝向内容区的一边开口，贴到外框的一侧共用外框。Inspector 和设置侧栏借用 Dock 外框。Inspector 在页边距内用一圈 `border.primary` 包住可滚动的字段区。Theme Configuration 的外框包住整个分组。
+普通页签的当前项承接 `content.background`，Inspector 当前分类与设置侧栏当前项承接所在面板的底色。未选页签按所在分区层级取 `header.primary` 或 `header.secondary`。横排只在当前页签左右画 `border.layout`，Preferences 和 Project Settings 的侧栏只在当前分类上下画线。当前项朝向内容区的一边开口，贴到外框的一侧共用外框。Inspector 和设置侧栏借用 Dock 外框。Inspector 在页边距内用一圈 `border.layout` 包住可滚动的字段区。Theme Configuration 的外框包住整个分组。
 
 主窗口、浮动窗口与对话框标题栏共用 `TitleBarBase`，由它负责背景绘制、标题栏与窗口按钮尺寸，以及主题、字体、屏幕和最大化状态变化。窗口按钮基于 `QAbstractButton`，尺寸只由标题栏根据主题壳层尺寸和内容高度设置，不继承表单 `QPushButton` 的字段高度限制；QSS 只声明其视觉状态。各类标题栏按菜单、项目名或对话框名称计算所需的内容高度。
 
 `ThemeLayout::Space` 只剩 `None / Tight / Control / Section / Panel`，原 Medium / Large / XLarge 不再对业务开放；QSS 也不再提供 `@spacing*@`，改用 `@panelPadding@`、`@sectionGap@`、`@controlGap@`、`@tightGap@`、`@rowInset@`、`@fieldHeight@`、`@sectionHeaderHeight@` 与控件文字左右留白 `@textPadding@`。工具条类区域统一为左右面板内边距、上下紧凑间距。主窗口菜单栏、浮动面板和对话框的标题栏共用 `chrome.titleBarHeight`，默认 30 个逻辑像素。主窗口工具栏使用 `chrome.mainWindowToolBarHeight`，默认 36 个逻辑像素。内容行在工具栏内垂直居中，容器高度包含该行及上下紧凑间距。字体或菜单项需要更多空间时，标题栏按内容增高。HarkenStyle 将 `QToolBar` 的条目边距和框架宽度设为 0。蓝图画布节点内部行保持世界坐标中的原有密度，不套用面板行高。
 
-主窗口工具栏的底色取 `toolbar.background`，平台、语言、播放源和布局选择器共用 `ToolBarComboBox`。平台、播放源和布局选择器的悬停提示分别为 `Current audition and work platform`、`Current playback source` 和 `Select editor layout`。Data Capture 可启动时，悬停提示和无障碍描述会列出本地预览或远程应用名称以及当前状态。采集期间显示正在采集的目标。选择器与 Remote Connection、Data Capture、Link Platforms 按钮共用工具栏控件高度，基准是 `fieldHeight + controlGap`，默认 24 个逻辑像素，并至少容纳字体和图标。Remote Connection 和 Data Capture 按钮为正方形，图标使用 `iconExtent`，默认 20 个逻辑像素。Link Platforms 按钮显示 ALL，宽度随文字和左右留白确定。选择器使用直角且无描边。选择器与普通按钮共用常态底色 `background.secondary`，文字和箭头取 `text.primary`。悬停时两者都在各自底色上叠加 `background.hoverOverlay`。工具栏选择器展开或获得键盘导航焦点时也显示该叠加色。鼠标操作收起弹窗后，指针移开即恢复常态底色。平台、语言和播放源弹出选项列表，布局弹出操作菜单。
+主窗口工具栏的底色取 `toolbar.background`，平台、语言、播放源和布局选择器共用 `ToolBarComboBox`。平台、播放源和布局选择器的悬停提示分别为 `Current audition and work platform`、`Current playback source` 和 `Select editor layout`。Data Capture 可启动时，悬停提示和无障碍描述会列出本地预览或远程应用名称以及当前状态。采集期间显示正在采集的目标。选择器与 Remote Connection、Data Capture、Link Platforms 按钮共用工具栏控件高度，基准是 `fieldHeight + controlGap`，默认 24 个逻辑像素，并至少容纳字体和图标。Remote Connection 和 Data Capture 按钮为正方形，图标使用 `iconExtent`，默认 20 个逻辑像素。Link Platforms 按钮显示 ALL，宽度随文字和左右留白确定。选择器使用直角且无描边。选择器与普通按钮共用常态底色 `component.background`，文字和箭头取 `text.primary`。悬停时两者都在各自底色上叠加 `interaction.hover`。工具栏选择器展开或获得键盘导航焦点时也显示该叠加色。鼠标操作收起弹窗后，指针移开即恢复常态底色。平台、语言和播放源弹出选项列表，布局弹出操作菜单。
 
-工具栏中央按阅读方向依次排列 Play、Stop、Reset，三者共用普通按钮底色 `background.secondary` 和 24 个逻辑像素的工具栏控件高度。`background.hoverOverlay` 只叠加在指针所在的可用按钮上，播放中的 Play 使用 `tool.play` 提示。Play 和 Reset 的外侧使用 `radius.medium` 圆角，默认 6 个逻辑像素。Stop 为直角，两侧各留 1 个逻辑像素的空隙，露出工具栏背景。
+工具栏中央按阅读方向依次排列 Play、Stop、Reset，三者共用普通按钮底色 `component.background` 和 24 个逻辑像素的工具栏控件高度。`interaction.hover` 只叠加在指针所在的可用按钮上，播放中的 Play 使用 `tool.play` 提示。Play 和 Reset 的外侧使用 `radius.medium` 圆角，默认 6 个逻辑像素。Stop 为直角，两侧各留 1 个逻辑像素的空隙，露出工具栏背景。
 
 组件层字段（如 `timeAxis.labelPadding`、`table.footerHeight`）保留各自语义名称，值由档位推导，不再是主题键。跨组件语义相同的字段已合并：分节标题高度、Inspector 行高和表头高度统一使用 `controlHeight`；表格按钮与 Inspector 槽位高度使用紧凑控件高度；复选框尺寸使用小图标；对象图标与导航 chevron 合并为 `iconExtent`；弹出项文字边距与控件文字边距合并；Inspector 与表单的列比例合并为 `form` 的 3 : 7；参数与通用 Slider 槽厚合并；Timeline 与时间轴的刻度长度（4 / 8）和标记手柄带高合并。Qt-ADS 不再有独立尺寸结构，适配器直接读取档位，Dock 分隔条与通用分隔条同宽。
 
@@ -139,7 +139,7 @@ PR 审查后补充修复：Assistant 在原消息和待确认控件上更新字�
 
 ## Studio Default 颜色职责
 
-Studio Default 在 Colors 中用 Lines 调整布局边界、控件边框和坐标线，用 Foreground 调整文字和单色图标，用 Background 调整窗口、面板和控件的底色。States 包含主要强调、次级强调、成功、警告、错误和禁用，Tools 管理播放及工具栏动作的专用颜色。现有主题自行定义职责目录。
+Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调整文字和单色图标；Globals.Background 调整窗口、面板、浮层的底色和布局边界；Globals.Component 调整组件底色、组件边框、坐标网格与刻度和滚动条滑块；Globals.States 包含主要强调、次级强调、成功、警告、错误、播放、停止和禁用；Globals.Interaction 包含悬停、选中和拖放；Globals.Series 提供区分多个条目的分类色。之后是 Tools 及各面板与功能的局部分类，局部职责今后按需继承全局职责。现有主题自行定义职责目录。
 
 | 职责 | 主题键 | 使用边界 |
 |---|---|---|
@@ -149,31 +149,33 @@ Studio Default 在 Colors 中用 Lines 调整布局边界、控件边框和坐�
 | 禁用 | `text.disabled` | 不可用控件的文字和单色图标，以及所示值有平台覆写时的只读平台标记 |
 | 主要强调 | `accent.primary` | 控件激活、焦点与强调边框、滑条填充、曲线编辑点与手柄激活 |
 | 强调底上的前景 | `accent.text` | 实色强调控件和强调底色选区内的文字与单色图标 |
-| 工作区 | `background.primary` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
+| 工作区 | `workspace.background` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
 | 窗口栏位 | `masterHeader.background`、`toolbar.background`、`masterFooter.background` | 分别对应窗口及 Dock 标题栏、主工具栏和窗口底部的日志状态栏 |
 | 面板与正文 | `panel.background`、`content.background` | Panel 用于面板主体。Content 用于 Explorer 分区、Inspector 字段区、只读输出、轨道下方留白、波形、曲线与仪表绘图区，包括未点亮的电平槽 |
 | 分区标题 | `header.primary`、`header.secondary` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
 | 表格外壳与正文 | `table.shellBackground`、`table.contentBackground` | Background 分类下的 Table shell background 用于列头与表尾操作栏（含分组表尾）。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
 | 固定标尺带 | `timeline.rulerBackground`、`waveform.rulerBackground`、`curve.rulerBackground`、`meter.rulerBackground` | 分别归入 Timeline、Waveform、Curves、Meters。时间线的时间、标记、dB 带使用 Timeline 色，音源裁切的时间与幅度尺使用 Waveform 色。绘图区上直接叠画的坐标文字与网格保留绘图区底色 |
 | 时间线轨道 | `timeline.trackBackground`、`timeline.trackBackgroundAlternate` | 独立 Track 使用基础轨道色。Segment 内从第一条轨道起交替使用两色，每条轨道的名称与画布对应。Dark 取原配色 `#0F1318` / `#131820`，Light 取 `#F8FAFC` / `#EEF3F7` |
-| 控件与浮层 | `background.secondary`、`background.tertiary` | Control 用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised 用于菜单、浮动刻度读数与平台对比弹窗 |
-| 悬停叠色 | `background.hoverOverlay` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
-| 选中背景 | `background.selected` | 展开的菜单标题、弹出菜单中的当前命令、树和列表中的数据行、表格单元格及分段选项使用选中底色，Dark 默认为 `#143C48`，Light 默认为 `#ACD6E0` |
-| 拖放叠色（Drop overlay） | `background.dropTarget` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
-| 布局边界（Layout borders） | `border.primary` | 界面框架排布分割、面板边界和内容分隔线；包括 Dock 面板、画布外框、声道分隔及面板滚动条 |
-| 控件边框（Control borders） | `border.secondary` | 控件与按钮描边、表格完整外框、网格及行列分隔、控件内滚动条；禁用态控件描边仍属此类 |
-| 网格与刻度（Grid and ticks） | `border.tick` | 时间轴、曲线、波形与 Meter 的刻度短线和坐标网格；刻度文字仍使用次要文字 |
+| 组件与浮层 | `component.background`、`popup.background` | Component background（Globals.Component）用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised background（Globals.Background）用于菜单、浮动刻度读数与平台对比弹窗 |
+| 悬停叠色 | `interaction.hover` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
+| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、树和列表中的数据行、表格单元格及分段选项使用选中底色，Dark 默认为 `#1B4F5F`，Light 默认为 `#ACD6E0`。选中只改变底色，不改变文字和图标颜色；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用主要强调，与是否选中无关，并随试听目标实时切换 |
+| 拖放叠色（Drop overlay） | `interaction.dropTarget` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
+| 布局边界（Layout borders） | `border.layout` | Globals.Background。界面框架排布分割、面板边界和内容分隔线；包括 Dock 面板、画布外框和声道分隔 |
+| 组件边框（Component border） | `component.border` | Globals.Component。控件与按钮描边、表格完整外框、网格及行列分隔；禁用态控件描边仍属此类 |
+| 网格与刻度（Grid and ticks） | `border.tick` | Globals.Component。时间轴、曲线、波形与 Meter 的刻度短线和坐标网格；刻度文字仍使用次要文字 |
 | 次级强调 | `accent.secondary` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的可编辑平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
-| 结果与诊断 | `status.success/warning/error` | 发布成功、带警告完成、失败、无效引用等状态，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
+| 结果与诊断 | `status.success/warning/error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
+| 播放与停止 | `status.play`、`status.stop` | Play 用于文件与音源预览的播放头，以及蓝图中正在播放的节点、端口和连线；Stop 用于中止运行过程的按钮，目前为 Assistant 生成回复期间的发送按钮。默认分别取成功色与错误色，`status.success` 只表达成功语义 |
+| 滚动条滑块 | `component.scrollbarThumb` | Globals.Component。面板、画布和控件内的所有滚动条滑块，不再借用边界职责 |
 | 播放工具 | `tool.play/stop/reset` | 播放、停止及复位控件 |
 | 工具栏 | `tool.all/remote/capture` | Link Platforms、Remote Connection、Data Capture 分别配置平台联动、远程连接和数据采集开启时的按钮底色 |
-| 分类色板 | `palette.categorical0` 至 `palette.categorical6` | 区分多个条目，不承担固定对象类型或强度数值语义 |
+| 分类色（Globals.Series） | `palette.categorical0` 至 `palette.categorical6` | 区分多个条目，不承担固定对象类型或强度数值语义 |
 
 次级强调保留原失焦组当前页签顶线的实际显示颜色，Dark 为 `#085F6A`，Light 为 `#CEE2E8`。两张色卡都将该颜色保存为不透明的 RGB，调整 Dock 底色后顶线仍显示配置的颜色。快捷键和外观设置表以次级强调色显示自定义项。绘制文字时会按所在单元格的底色检查对比度，低于 4.5:1 时调整文字颜色。Tools 的六项职责沿用对应控件原有颜色，各项可独立调整。默认目录移除了 Information，旧色卡中为此职责保存的自定义颜色迁入次级强调，已有次级强调设置优先。旧配置中的半透明次级强调按所在色卡的主要背景合成为 RGB，保留原来的顶线颜色。
 
 自带职责目录的旧主题可继续用原配色控制自定义值、日志类别、Dock 顶线和工具按钮。主题作者为其中一项显式指定新绘制位置后，该位置采用新配置。
 
-升级时，使用 Studio Default 职责目录的色卡会清理 `accent.hover` 和 `background.hover` 的旧覆盖，并采用该色卡的 `background.hoverOverlay`。独立主题目录仍可加载这两个旧绑定键。
+升级时，使用 Studio Default 职责目录的色卡会清理 `accent.hover` 和 `background.hover` 的旧覆盖，并采用该色卡的 `interaction.hover`。独立主题目录仍可加载这两个旧绑定键。
 
 字段名统一声明 `textRole=formLabel`，使用首要文字。普通文本标签可声明 `textRole=primary/secondary/title`；节点内容保留 `nodeContentRole=label/value`，两个绘制位置均绑定首要文字，节点辅助副标题使用次要文字。`roValue` 静态展示值使用首要文字；运行时继承的有效只读数值也使用主要前景，混合或缺失的数值以及整表禁用时按原有状态显示。公共禁用文字规则覆盖普通 QLabel、表格序号与列头、单位及上述文字角色，原生 palette 同步设置 Disabled WindowText。仍需支持查看导航的文字可通过 `dimmed=true` 使用同一禁用色；FX Custom 名称采用此方式，保留双击打开 Effect Editor 的能力。
 
@@ -199,9 +201,9 @@ Blueprint 内嵌 Meter 的宽度边界及通用表格的列宽边界在悬停时
 
 顶层 `CollapsibleSection` 分节标题保留首要色下边线，上边线按布局中的实际位置决定。位于布局内容起点的标题不重复画上边线，Inspector 首个可见标题与容器共用外框；后续标题绘制首要色上边线，与前一节内容分隔。筛选隐藏或恢复前面的分节后，标题随布局移动重新判断边界。普通标题与带自定义指示色的标题共用此规则。Dark / Light 的实际组件高对比离屏检查覆盖展开、收起、筛选后首节变化、重新显示、连续预览、取消恢复及预览/确认一致性，并联合检查容器外框与首个标题交接处只有一像素边线，166 项通过；记录位于 `.temp/section-joined-border-review/`。此前 `.temp/section-border-review/` 仅检查标题自身边线，未覆盖其与容器外框的叠加。
 
-Studio Default 的横向参数滑杆、纵向推子和紧凑滑杆使用 `background.secondary` 绘制未填充的底轨。普通参数滑杆禁用时，两段轨道都使用该背景。紧凑滑杆启用时，在底轨上叠加半透明主要强调色绘制已填充段。主题包可以通过 `slider.track` 显式指定滑轨颜色。使用 Studio Default 职责目录的色卡在升级时清理旧滑轨覆盖。
+Studio Default 的横向参数滑杆、纵向推子和紧凑滑杆使用 `component.background` 绘制未填充的底轨。普通参数滑杆禁用时，两段轨道都使用该背景。紧凑滑杆启用时，在底轨上叠加半透明主要强调色绘制已填充段。主题包可以通过 `slider.track` 显式指定滑轨颜色。使用 Studio Default 职责目录的色卡在升级时清理旧滑轨覆盖。
 
-滚动条滑块按所属区域复用边界职责：面板滚动区域、Explorer 项目树、Log 日志区、会话内容区以及 Timeline / 波形 / Blueprint 画布使用首要边界；表格、Notes、普通文本编辑器、下拉选项和弹窗列表内使用次要边界。共享 QSS 按滚动条的直接所属区域及既有 `scrollRole` 匹配，避免外层面板或控件影响嵌套区域。横纵方向、常态、悬停和拖动保持同一职责，移除原纵向悬停从首要切到次要的规则；原有禁用时隐藏滑块的规则保留，不新增颜色职责或默认值。
+滚动条滑块统一使用 Globals.Component 分类的 `component.scrollbarThumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。滚动条的分隔线仍属于控件边框。
 
 滚动条调整后编辑器与测试目标构建通过，15 项现有样式与表格测试通过。Dark / Light 下对 16 类代表性滚动区域完成 360 项离屏核对，覆盖实际绘制缓冲区中的预览颜色、原生绘制入口的常态/悬停/拖动、嵌套 Notes 与面板的归属，以及确认、重复预览和取消恢复。记录及高对比样张位于 `.temp/scrollbar-role-review/`；该核对不代表完整工程和原生输入验收。
 
@@ -211,7 +213,7 @@ Studio Default 的横向参数滑杆、纵向推子和紧凑滑杆使用 `backgr
 
 补正后 `harken_studio` 与 `harken_studio_tests` 构建通过，64 项主题、设置、控件、表格和时间刻度相关测试通过。新增通用回归检查：已有不透明子控件在连续纯颜色预览和取消时收到重绘，保持布局、编辑内容、选区与原生样式不变。Dark / Light 的实际 Preferences 调色器、三种表格和 Dock 离屏核对共 166 项通过；直接读取窗口绘制缓冲区检查点击 OK 前的边界像素，没有调用强制重绘来掩盖刷新遗漏。较早的 112 项静态核对未覆盖这类连续预览问题，也沿用了错误的表格外框分类。此次核对未改写用户配色，不覆盖完整工程和原生输入。QSS 归属检查与 `git diff --check` 通过，记录和样张位于 `.temp/border-preview-fix/`。
 
-Timeline clip 当前无描边，与轨道上下边缘各留 1px；标题使用独立背景的 title tab。主体和普通标题优先使用对象颜色，否则使用 `timeline.clip`；选中或拖动标题无对象颜色时使用 `timeline.clipSelected`，该职责同时保留名义范围背景的用途。标题先填充所在轨道的底色，再按状态叠加颜色，保留源 RGBA 的 Alpha；波形位于标题下方。普通 clip 按开始时间由早到晚绘制，同起点保留存储顺序；鼠标按相反顺序命中，拖动预览保持置顶。重叠标题仅在左端连续可见区域内对名称做右侧省略，左端被遮挡时不绘制名称，不向右侧空白段避让；Blend 保留原有名称避让。画布轨道分界与左侧标题区对齐，使用 `border.primary`，不借用时间刻度的 `border.tick`。
+Timeline clip 当前无描边，与轨道上下边缘各留 1px；标题使用独立背景的 title tab。主体和普通标题优先使用对象颜色，否则使用 `timeline.clip`；选中或拖动标题无对象颜色时使用 `timeline.clipSelected`，该职责同时保留名义范围背景的用途。标题先填充所在轨道的底色，再按状态叠加颜色，保留源 RGBA 的 Alpha；波形位于标题下方。普通 clip 按开始时间由早到晚绘制，同起点保留存储顺序；鼠标按相反顺序命中，拖动预览保持置顶。重叠标题仅在左端连续可见区域内对名称做右侧省略，左端被遮挡时不绘制名称，不向右侧空白段避让；Blend 保留原有名称避让。画布轨道分界与左侧标题区对齐，使用 `border.layout`，不借用时间刻度的 `border.tick`。
 
 Timeline 的 Entry 使用 `timeline.entry` 黄色、Exit 使用 `timeline.exit` 红色，播放与编辑 Cursor 使用 `music.cursor` 绿色；三者均由主题职责控制，画布不再局部覆盖 Cursor 颜色。Marker 位于刻度轴底部的 12px 区域，复用 Source 波形视图 trim 的双握槽手柄，Entry 向右、Exit 向左；悬停与选中按同一职责色加亮。
 
@@ -225,7 +227,7 @@ Track 与 Segment 的拖动、拉伸吸附对齐线统一使用现有 Track 样�
 
 对象引用进入只读或关闭选择入口时，有效对象的名称和图标使用主要前景，可继续导航。可编辑状态下，继承引用保留次要文字，失效引用保留错误色。整个控件禁用时使用禁用文字。分段控件进入数值编辑时使用主要文字，普通分段选项保持原有层次。
 
-菜单栏标题悬停时使用 `background.hoverOverlay`，展开后使用 `background.selected`。在弹出菜单和子菜单中，鼠标或方向键定位到的命令使用 `background.selected`。可用命令的文字、快捷键、勾选标记和子菜单箭头使用主要前景，禁用命令使用禁用前景。
+菜单栏标题悬停时使用 `interaction.hover`，展开后使用 `interaction.selected`。在弹出菜单和子菜单中，鼠标或方向键定位到的命令使用 `interaction.selected`。可用命令的文字、快捷键、勾选标记和子菜单箭头使用主要前景，禁用命令使用禁用前景。
 
 同一颜色可能由 QSS、QPainter 或 QPalette 消费；绘制技术和所在面板都不构成新增颜色角色的理由。透明度、渐变与交互几何可以不同，颜色来源仍可共享。
 
@@ -275,17 +277,17 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 
 ## 用户颜色定制
 
-Studio Default 提供 88 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
+Studio Default 提供 91 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
 
 | 分类 | 数量 | 开放范围 |
 |---|---|---|
-| Foreground | 4 | 主要前景、次要前景、标题前景、强调底上的前景 |
-| States | 6 | 主要强调、次级强调、成功、警告、错误、禁用 |
+| Globals.Foreground | 4 | 主要前景、次要前景、标题前景、强调底上的前景 |
+| Globals.Background | 12 | 工作区、主标题栏、主工具栏、主底栏、面板、正文、一级标题、二级标题、表格外壳、表格正文、浮层、布局边界 |
+| Globals.Component | 4 | 组件底色、组件边框、网格与刻度、滚动条滑块 |
+| Globals.States | 8 | 主要强调、次级强调、成功、警告、错误、播放、停止、禁用 |
+| Globals.Interaction | 3 | 悬停叠色、选中背景、拖放叠色 |
+| Globals.Series | 7 | 区分多个条目的七个分类色，包括转换编辑器的文件大小分段及对应区间的刻度带 |
 | Tools | 6 | 播放、停止、复位、平台联动、远程连接、数据采集 |
-| Background | 12 | 工作区、主标题栏、主工具栏、主底栏、面板、正文、一级标题、二级标题、表格外壳、表格正文、控件、浮层 |
-| Interaction | 3 | 悬停叠色、选中背景、拖放叠色 |
-| Lines | 3 | 布局边界、控件边框、网格与刻度 |
-| Categorical palette | 7 | 区分多个条目的七个分类色，包括转换编辑器的文件大小分段及对应区间的刻度带 |
 | Waveform | 8 | 波形标尺、静态波形低/高幅度、三段频率贡献、裁剪及循环标记 |
 | Curves | 5 | 曲线标尺、音量衰减、音高衰减、参数绑定、Grid 淡变 |
 | Meters | 9 | 仪表标尺、Peak 四段渐变、RMS、峰值保持、频谱主线/峰值线 |
@@ -295,13 +297,13 @@ Studio Default 提供 88 个可编辑源颜色角色，共 13 类。每项包含
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、主要强调、主要前景、次要前景、成功、警告、错误、次级强调十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
 
-Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。分类和搜索共同过滤颜色列表，搜索覆盖职责名称、分类、用途说明及颜色键。列表并列展示当前颜色与 `Palette Default`，两列默认使用 48 个逻辑像素宽的色块，下方等宽的 4 个逻辑像素细条与色块紧贴、共用外边框，中间仅以一条边框线分隔。色块外框与内部横线使用次要边界 `border.secondary`，两列均随实时预览刷新。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看该颜色的用途。双击该行，或将焦点移至该行后按 Enter，可打开 `ColorEditorDialog`。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。次级强调只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
+Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。分类和搜索共同过滤颜色列表，搜索覆盖职责名称、分类、用途说明及颜色键。列表并列展示当前颜色与 `Palette Default`，两列默认使用 48 个逻辑像素宽的色块，下方等宽的 4 个逻辑像素细条与色块紧贴、共用外边框，中间仅以一条边框线分隔。色块外框与内部横线使用次要边界 `component.border`，两列均随实时预览刷新。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看该颜色的用途。双击该行，或将焦点移至该行后按 Enter，可打开 `ColorEditorDialog`。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。次级强调只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
 
 吸管右侧的 HEX 输入框与选色区域、通道数值和屏幕拾色同步。次级强调接受六位 `#RRGGBB`。支持透明度的职责还接受八位 `#AARRGGBB`，前两位为透明度。输入或粘贴时均可省略 `#`。完整色值会实时预览，未写完或无效的输入在结束编辑时恢复为最近的有效色值。
 
 选中颜色行并点击 `Reset Selected` 可恢复该颜色的色卡默认值。表格下方的 `Reset All` 恢复当前主题所选色卡的全部颜色。恢复操作立即保存，其他主题及色卡保留各自的修改。
 
-选色器的 SV 二维颜色区域与 H 色相条都是输入控件，两者外框统一使用次要边界 `border.secondary`，每次绘制读取当前主题颜色，并随主题统一发布实时重绘。
+选色器的 SV 二维颜色区域与 H 色相条都是输入控件，两者外框统一使用次要边界 `component.border`，每次绘制读取当前主题颜色，并随主题统一发布实时重绘。
 
 主题选择、色卡选择、完成颜色编辑、恢复默认及 Information Language 均即时保存。切换主题选择目标主题的默认色卡，重新加载主题和程序重启则保留已保存的主题与所选色卡。颜色对话框实时预览编辑结果。OK 保存当前颜色，Cancel、Esc 或关闭选色器恢复已提交外观。关闭或停靠 Preferences 不撤销已保存设置；AI 连接配置仍使用独立的 Save Connection 事务。
 
@@ -362,22 +364,22 @@ Studio Default 已保存的 `text.muted` 覆盖迁入同一色卡的 `text.secon
 | 已移除的键 | 共同来源 |
 |---|---|
 | `border.accent`、`slider.fill`、`knob.arc` | `accent.primary` |
-| `panel.border` | `border.primary` |
-| `knob.face`、`shell.buttonPressed` | `background.tertiary` |
-| `shell.menuHover` | `background.hoverOverlay` |
-| `shell.buttonHover` | `background.hoverOverlay` |
-| `shell.menuPressed` | `background.selected` |
+| `panel.border` | `border.layout` |
+| `knob.face`、`shell.buttonPressed` | `popup.background` |
+| `shell.menuHover` | `interaction.hover` |
+| `shell.buttonHover` | `interaction.hover` |
+| `shell.menuPressed` | `interaction.selected` |
 | `shell.menuPressedText` | `text.primary` |
 
 以上 10 个 UI 字段连同独立配置键均已删除，保留的消费者直接使用共同来源。表中的旋钮绑定是历史收束记录，旋钮实现与剩余的指示线职责已在 2026-11-01 清理。窗口关闭按钮、标题栏文字等仍保留其视觉职责。
 
 ## 主题参数收束（2026-11-07）
 
-**颜色。** `ThemeColors` 不再保留同义槽位：`textMuted` 并入 `text.secondary`，`viewBorder` 与 `sectionSeparator` 并入 `border.primary`，菜单栏文字并入首要文字，窗口按钮文字使用次要文字、悬停使用首要文字，关闭按钮按下时的文字按背景计算对比色；Control Panel 背景使用 `panel.background`，播放与停止图标使用各自的 Tools 分组颜色，拖放目标在 2026-11-08 改由独立的 `background.dropTarget` 职责承担（见上文职责表）。Qt-ADS 的关闭按钮色复用窗口关闭按钮色，未激活标签文字使用次要文字；Dock 背板 `qtAds.chromeBackground` 绑定 `background.primary`。`bus.background`、`timeline.clipBorder`、`timeline.clipSelectedBorder` 没有绘制消费者，连同可编辑职责一起删除，已保存的覆盖在恢复设置时移除。
+**颜色。** `ThemeColors` 不再保留同义槽位：`textMuted` 并入 `text.secondary`，`viewBorder` 与 `sectionSeparator` 并入 `border.layout`，菜单栏文字并入首要文字，窗口按钮文字使用次要文字、悬停使用首要文字，关闭按钮按下时的文字按背景计算对比色；Control Panel 背景使用 `panel.background`，播放与停止图标使用各自的 Tools 分组颜色，拖放目标在 2026-11-08 改由独立的 `interaction.dropTarget` 职责承担（见上文职责表）。Qt-ADS 的关闭按钮色复用窗口关闭按钮色，未激活标签文字使用次要文字；Dock 背板 `qtAds.chromeBackground` 绑定 `workspace.background`。`bus.background`、`timeline.clipBorder`、`timeline.clipSelectedBorder` 没有绘制消费者，连同可编辑职责一起删除，已保存的覆盖在恢复设置时移除。
 
 无消费者的渲染槽位一并删除：Scene3D、Spatial、Monitor、Feedback 整组，Meter 的基础色、Stereo、Layout、示波器色、clipBackground 与 Spectrogram timeText，Waveform 的 line / fill / cursor / regionMarker / selectionHighlight，Music 的 trackColors / loopRegion，以及若干节点、蓝图与 Timeline 的未用色。时间序列图的多条曲线改用分类色板区分。主题包中这些键，以及同义别名 `curve.line`、`meter.peakMeter.gradientGreen`、`meter.peakMeter.gradientGreenStop`，均按未知键拒绝。
 
-**状态层。** 普通交互表面的悬浮叠加由 `background.hoverOverlay` 单独配置 RGB 和 Alpha。Dark 默认 `#14E0E0E0`，Light 默认 `#14202B38`，格式为 `#AARRGGBB`。带状态含义的颜色通过 `ThemeColors::stateColor` 向首要文字色混合 8%（悬停）、12%（按下）、16%（强调），保留源 Alpha。画布图形标记（Timeline marker、编辑游标、Source 波形视图手柄）的悬停与选中使用 `Highlight`，按首要文字相对底色的明暗方向调亮或调暗 35%。未选中的 Mixing 曲线使用源 Alpha 的 50%。QSS 的柔和底色统一使用 `ThemeSoftTintAlpha`（36 / 255）。
+**状态层。** 普通交互表面的悬浮叠加由 `interaction.hover` 单独配置 RGB 和 Alpha。Dark 默认 `#14E0E0E0`，Light 默认 `#14202B38`，格式为 `#AARRGGBB`。带状态含义的颜色通过 `ThemeColors::stateColor` 向首要文字色混合 8%（悬停）、12%（按下）、16%（强调），保留源 Alpha。画布图形标记（Timeline marker、编辑游标、Source 波形视图手柄）的悬停与选中使用 `Highlight`，按首要文字相对底色的明暗方向调亮或调暗 35%。未选中的 Mixing 曲线使用源 Alpha 的 50%。QSS 的柔和底色统一使用 `ThemeSoftTintAlpha`（36 / 255）。
 
 **QSS 令牌。** 颜色令牌与 QSS 一一对应，删除了没有使用者的令牌，工具栏状态按钮使用各自的 Tools 分组颜色及其悬停状态；尺寸令牌随布局收束合并为 `@iconExtent@`、`@smallIconExtent@` 等档位名称。未匹配任何控件的 `.TrackHeader`、`.ClipBlock`、`.NodeHeader`、`.NodeBody` 规则已删除。
 
@@ -392,12 +394,12 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | 曲线与波形绘制位置 | Studio Default 来源 |
 |---|---|
 | `curve.canvasBackground` | `content.background` |
-| `curve.canvasBorder` | `border.primary` |
+| `curve.canvasBorder` | `border.layout` |
 | `curve.plotBackground` | `content.background` |
-| `curve.handleFill` | `background.secondary` |
+| `curve.handleFill` | `component.background` |
 | `curve.grid`、`waveform.dbScale.grid` | `border.tick`，Alpha 100 |
-| `curve.plotBorder` | `border.primary` |
-| `waveform.splitStereo.divider` | `border.primary` |
+| `curve.plotBorder` | `border.layout` |
+| `waveform.splitStereo.divider` | `border.layout` |
 | `music.beatGridMajor`、`music.beatGridMinor` | `border.tick`，Alpha 分别为 48、18 |
 | `curve.axisText`、`curve.handleBorder`、`waveform.dbScale.label`、`waveform.splitStereo.label` | `text.secondary` |
 | `curve.handleLine` | `text.secondary`，Alpha 110 |
@@ -405,15 +407,15 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `curve.pointSelectedBorder`、`curve.readoutText` | `text.primary` |
 | `curve.crosshair` | 色卡预设值，不绑定边界职责 |
 | `curve.crosshairContrast` | `content.background` |
-| `curve.readoutBackground` | `background.tertiary` |
-| `waveform.previewPlayhead` | `status.success`，与 Timeline 的播放头沿用同一来源；字段与独立配置键均删除 |
+| `curve.readoutBackground` | `popup.background` |
+| `waveform.previewPlayhead` | `status.play`；Timeline 播放游标 `music.cursor` 的默认值取同一颜色，可单独调整；字段与独立配置键均删除 |
 
 `waveform.previewGradientTop`、`waveform.previewGradientMid`、`waveform.previewLoopFill`、`waveform.previewLoopBorder`、`waveform.previewPeakClip`、`waveform.previewPeakSafe` 没有实际绘制消费者，成员、默认值和独立配置键一并删除，不再保留无效色板项。File Viewer 的字段名、值、空状态、警告、表面、边界和坐标均遵循共享职责；裁剪与循环标记继续使用缩略图和 External Editor 共用的波形样式。
 
 | 仪表绘制位置 | Studio Default 来源 |
 |---|---|
 | `meter.interaction.crosshair` | 色卡预设值，不绑定边界职责 |
-| `meter.interaction.readoutBackground` | `background.tertiary` |
+| `meter.interaction.readoutBackground` | `popup.background` |
 | `meter.interaction.readoutText` | `text.primary` |
 | `meter.peakMeter.canvasBackground`、`meter.spectrum.canvasBackground`、`meter.spectrogram.canvasBackground`、`meter.spectrogram.emptyHistory` | `content.background` |
 | `meter.peakMeter.trackBackground` | `content.background` |
@@ -425,7 +427,7 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 
 声谱图历史图像使用保留 Alpha 的 ARGB32 格式，与色表的 RGBA 数据一致。存在历史图像时直接合成到画布，只有图像不存在时才单独填充空历史色，避免半透明 `meter.spectrogram.emptyHistory` 叠加两次。回归覆盖色表 Alpha 0/64/128/255 的连续变化、未采样及已采样像素，以及图像存在与不存在时的单次合成结果；修复前两项新增检查失败，修复后相关 17 项主题与仪表测试通过。编辑器与全部 CI 测试目标构建通过，记录位于 `.temp/pr208-spectrogram-alpha/`。
 
-当前 Meter、曲线和音源编辑器使用共用的 `AxisCrosshair` 绘制交错虚线。前景保留原 Dark `#272E3C` / Light `#B9C5D1` 预设色，对比底线继承 `content.background`，不新增可编辑职责，默认 Alpha 为 255，业务按 100% 绘制；浮动读数的文字继承 `text.primary`，底色继承 `background.tertiary`，同样不额外衰减。旧 `meter.interaction` 渲染位置也保留完整源 RGBA。
+当前 Meter、曲线和音源编辑器使用共用的 `AxisCrosshair` 绘制交错虚线。前景保留原 Dark `#272E3C` / Light `#B9C5D1` 预设色，对比底线继承 `content.background`，不新增可编辑职责，默认 Alpha 为 255，业务按 100% 绘制；浮动读数的文字继承 `text.primary`，底色继承 `popup.background`，同样不额外衰减。旧 `meter.interaction` 渲染位置也保留完整源 RGBA。
 
 当前前端的 Loudness（RMS / LUFS）由 `MeterPanel` 调用 `PeakMeterRenderer`，与 Peak 共用色柱。旧 `LoudnessMeterRenderer` 的蓝、绿、橙三柱没有产品调用入口；已删除该绘制器、专属帧与样式、`meter.lufsMomentary/lufsShortTerm/lufsIntegrated` 三项职责及 `meter.loudness.*` 配置键。恢复 Studio Default 已保存设置时只移除这三项旧职责覆盖，其他配色与其他主题同名职责保留。音频测量能力不受影响。
 
@@ -474,7 +476,7 @@ VU 已退出产品入口。按用户要求删除遗留 `VUMeterRenderer`、专�
 
 此前深色启动动画的验收使用临时 Renderer 副本在交换缓冲前读回实际 OpenGL 首帧，不添加产品调试接口。历史记录位于 `.temp/color-customization-qa/`：`startup-restored-blue.png` 验证原四档蓝色及原 Logo 灰白；`startup-independent-ui.png` 验证修改界面强调色、主次文字色不影响波浪与 Logo；`startup-wave-custom.png` 验证波浪独立覆盖及底板对已有面板背景的复用。像素计数见 `startup-restored-verification.json`，设置入口见 `startup-palette-final-window.png`。这些记录不代表新增 Light 或外部主题 Logo 绑定的验收结果；早期 `startup-dark.png`、`startup-amber.png`、`startup-custom.png` 记录的是已撤销的通用界面颜色联动。
 
-Alpha 验证使用隔离设置加载实际启动 Renderer，读回默认四色、四槽统一 Alpha 0/128/255，以及四槽分别为 0/64/128/255 的五组画面。Logo 外像素的默认 RGB 与原四档一致，透明度合成符合前景与 `background.primary` 的混合值（允许 1 级量化误差），最终窗口表面保持不透明。14 项像素检查通过，临时设置已恢复；截图为 `startup-alpha-*.png`，记录为 `startup-alpha-report.json`。
+Alpha 验证使用隔离设置加载实际启动 Renderer，读回默认四色、四槽统一 Alpha 0/128/255，以及四槽分别为 0/64/128/255 的五组画面。Logo 外像素的默认 RGB 与原四档一致，透明度合成符合前景与 `workspace.background` 的混合值（允许 1 级量化误差），最终窗口表面保持不透明。14 项像素检查通过，临时设置已恢复；截图为 `startup-alpha-*.png`，记录为 `startup-alpha-report.json`。
 
 ## 默认视觉变化边界
 

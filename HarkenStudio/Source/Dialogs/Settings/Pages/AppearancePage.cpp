@@ -132,11 +132,11 @@ QPixmap presetSwatch(const ColorPalette& palette, const QVector<ThemeColorRole>&
         values.insert(value.key(), value.value());
     resolveThemeColors(snapshot, roles, values);
     const auto& colors = snapshot.ui.colors;
-    const QColor samples[]{colors.bgPrimary, colors.bgSecondary, colors.bgSelected,
+    const QColor samples[]{colors.workspaceBackground, colors.componentBackground, colors.selectedBackground,
         colors.accent, colors.textPrimary, colors.textSecondary, colors.success,
         colors.warning, colors.error, colors.accentSecondary};
     QPixmap swatch(metrics.colorPreview.paletteWidth, metrics.colorPreview.paletteHeight);
-    QColor background = colors.bgPrimary;
+    QColor background = colors.workspaceBackground;
     background.setAlpha(255);
     swatch.fill(background);
     QPainter painter(&swatch);
@@ -617,9 +617,9 @@ void AppearancePage::refreshColors()
         const QColor value = effectiveColor(*role);
         const QColor original = basePalette_->colors.value(role->key);
         item->setText(1, ColorEditorDialog::hexText(value));
-        item->setIcon(1, QIcon(new SwatchIcon(value, themeManager_->colors().borderSecondary, themeManager_->metrics())));
+        item->setIcon(1, QIcon(new SwatchIcon(value, themeManager_->colors().componentBorder, themeManager_->metrics())));
         item->setText(2, ColorEditorDialog::hexText(original));
-        item->setIcon(2, QIcon(new SwatchIcon(original, themeManager_->colors().borderSecondary, themeManager_->metrics())));
+        item->setIcon(2, QIcon(new SwatchIcon(original, themeManager_->colors().componentBorder, themeManager_->metrics())));
         item->setData(1, TableTextRole, static_cast<int>(
             value == original ? TableTextState::Normal : TableTextState::Custom));
     }

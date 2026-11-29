@@ -238,31 +238,34 @@ QIcon ProjectExplorer::iconWithColorChip(const QIcon& base, uint32_t color) cons
     if (color == 0) return base;
 
     const int sz = ThemeManager::instance().metrics().iconExtent;
-    QPixmap px = base.pixmap(QSize(sz, sz), devicePixelRatioF());
-    if (px.isNull()) {
-        px = QPixmap(QSize(sz, sz) * devicePixelRatioF());
-        px.setDevicePixelRatio(devicePixelRatioF());
-        px.fill(Qt::transparent);
-    }
-
-    const qreal dpr = px.devicePixelRatio() > 0 ? px.devicePixelRatio() : 1.0;
-    const int w = static_cast<int>(px.width() / dpr);
-    const int h = static_cast<int>(px.height() / dpr);
-    const int chip = qRound(std::min(w, h) * 0.35);
     const auto& metrics = ThemeManager::instance().metrics();
-    const int margin = metrics.borderWidth;
-    QRectF chipRect(w - chip - margin, h - chip - margin, chip, chip);
-
-    QPainter p(&px);
-    p.setRenderHint(QPainter::Antialiasing, true);
     QColor outline = ThemeManager::instance().colors().contentBackground;
     outline.setAlphaF(outline.alphaF() * 160 / 255.0);
-    p.setPen(outline);
-    p.setBrush(QColor::fromRgba(color));
-    p.drawRoundedRect(chipRect, metrics.radiusCompact, metrics.radiusCompact);
-    p.end();
+    QIcon icon;
+    for (const auto mode : {QIcon::Normal, QIcon::Active}) {
+        QPixmap px = base.pixmap(QSize(sz, sz), devicePixelRatioF(), mode);
+        if (px.isNull()) {
+            px = QPixmap(QSize(sz, sz) * devicePixelRatioF());
+            px.setDevicePixelRatio(devicePixelRatioF());
+            px.fill(Qt::transparent);
+        }
 
-    return QIcon(px);
+        const qreal dpr = px.devicePixelRatio() > 0 ? px.devicePixelRatio() : 1.0;
+        const int w = static_cast<int>(px.width() / dpr);
+        const int h = static_cast<int>(px.height() / dpr);
+        const int chip = qRound(std::min(w, h) * 0.35);
+        const int margin = metrics.borderWidth;
+        QRectF chipRect(w - chip - margin, h - chip - margin, chip, chip);
+
+        QPainter p(&px);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(outline);
+        p.setBrush(QColor::fromRgba(color));
+        p.drawRoundedRect(chipRect, metrics.radiusCompact, metrics.radiusCompact);
+        p.end();
+        icon.addPixmap(px, mode);
+    }
+    return icon;
 }
 
 void ProjectExplorer::rebuildResourcesTree()

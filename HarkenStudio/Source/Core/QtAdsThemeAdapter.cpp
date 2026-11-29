@@ -74,14 +74,14 @@ QScrollArea#dockWidgetScrollArea {
 
 ads--CDockAreaWidget {
     background-color: @PANEL_BACKGROUND@;
-    border: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border: @BORDER_WIDTH@px solid @BORDER_LAYOUT@;
 }
 
 /* --- Title Bar ---------------------------------------------------------- */
 
 ads--CDockAreaTitleBar {
     background-color: @MASTER_HEADER_BACKGROUND@;
-    border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border-bottom: @BORDER_WIDTH@px solid @BORDER_LAYOUT@;
     min-height: @TITLE_BAR_HEIGHT@px;
     padding: 0 0 -@BORDER_WIDTH@px 0;
 }
@@ -120,8 +120,8 @@ ads--CDockWidgetTab {
     background-color: @MASTER_HEADER_BACKGROUND@;
     border: none;
     border-top: @ACCENT_BORDER_WIDTH@px solid transparent;
-    border-right: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
-    border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border-right: @BORDER_WIDTH@px solid @BORDER_LAYOUT@;
+    border-bottom: @BORDER_WIDTH@px solid @BORDER_LAYOUT@;
     padding: 0 @SPACING_XSMALL@px @TAB_BOTTOM_PADDING@px @SPACING_XSMALL@px;
     qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
 }
@@ -176,7 +176,7 @@ ads--CDockWidgetTab[activeTab="true"][focused="true"] QLabel {
 
 ads--CFloatingDockContainer {
     background-color: @CHROME_BACKGROUND@;
-    border: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border: @BORDER_WIDTH@px solid @BORDER_LAYOUT@;
 }
 
 /* --- Drop Overlay ------------------------------------------------------- */
@@ -251,7 +251,7 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@CHROME_BACKGROUND@"), colorValue(style.chromeBackground));
     result.replace(QStringLiteral("@PANEL_BACKGROUND@"), colorValue(colors.panelBackground));
     result.replace(QStringLiteral("@MASTER_HEADER_BACKGROUND@"), colorValue(colors.masterHeaderBackground));
-    result.replace(QStringLiteral("@BORDER_PRIMARY@"), colorValue(colors.borderPrimary));
+    result.replace(QStringLiteral("@BORDER_LAYOUT@"), colorValue(colors.borderLayout));
     result.replace(QStringLiteral("@HOVER_OVERLAY@"), colorValue(colors.hoverOverlay));
     result.replace(QStringLiteral("@ACTIVE_TAB_ACCENT@"), colorValue(style.activeTabAccent));
     result.replace(QStringLiteral("@ACCENT@"), colorValue(colors.accent));

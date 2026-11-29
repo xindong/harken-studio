@@ -149,7 +149,7 @@ void InspectorSlotStrip::paintEvent(QPaintEvent* event)
     const int inset = (height() - separatorHeight) / 2;
     QPainter painter(this);
     painter.fillRect(x, inset, metrics.borderWidth, separatorHeight,
-                     ThemeManager::instance().colors().borderPrimary);
+                     ThemeManager::instance().colors().borderLayout);
 }
 
 }

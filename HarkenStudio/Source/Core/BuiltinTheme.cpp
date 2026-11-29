@@ -44,9 +44,9 @@ ThemeSnapshot createBuiltinDarkTheme()
         QColor("#EE8FCB"),
     }};
 
-    colors.bgPrimary = QColor("#06080D");
-    colors.bgSecondary = QColor("#171C28");
-    colors.bgTertiary = QColor("#222836");
+    colors.workspaceBackground = QColor("#06080D");
+    colors.componentBackground = QColor("#171C28");
+    colors.popupBackground = QColor("#222836");
     colors.panelBackground = QColor("#10151F");
     colors.contentBackground = QColor("#0D111A");
     colors.masterHeaderBackground = QColor("#171C28");
@@ -58,12 +58,13 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.tableContentBackground = colors.contentBackground;
     colors.legacyBgHover = QColor("#212838");
     colors.hoverOverlay = QColor("#14E0E0E0");
-    colors.bgSelected = QColor("#143C48");
-    colors.bgDropTarget = QColor("#2400F0FF");
+    colors.selectedBackground = QColor("#1B4F5F");
+    colors.dropTargetOverlay = QColor("#2400F0FF");
 
-    colors.borderPrimary = QColor("#313848");
-    colors.borderSecondary = QColor("#3D4554");
+    colors.borderLayout = QColor("#313848");
+    colors.componentBorder = QColor("#3D4554");
     colors.borderTick = QColor("#272E3C");
+    colors.scrollbarThumb = colors.borderLayout;
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
@@ -74,6 +75,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.warning = QColor("#FF9800");
     colors.error = QColor("#F44336");
     colors.info = QColor("#2196F3");
+    colors.play = colors.success;
+    colors.stop = colors.error;
 
     colors.toolPlay = colors.success;
     colors.toolStop = colors.error;
@@ -82,7 +85,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
 
-    theme.inheritedColorSources.insert(QStringLiteral("slider.track"), QStringLiteral("background.secondary"));
+    theme.inheritedColorSources.insert(QStringLiteral("slider.track"), QStringLiteral("component.background"));
 
     colors.shellCloseHover = QColor("#E81123");
     colors.shellClosePressed = QColor("#F1707A");
@@ -292,7 +295,7 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     domains.music.beatGridMajor = QColor(0xFF, 0xFF, 0xFF, 0x30);
     domains.music.beatGridMinor = QColor(0xFF, 0xFF, 0xFF, 0x12);
-    domains.music.cursor = colors.success;
+    domains.music.cursor = colors.play;
 
     domains.log.debug = QColor(0x80, 0x80, 0x80);
     domains.log.info = QColor(0xBB, 0xBB, 0xBB);
@@ -324,9 +327,9 @@ ThemeSnapshot createBuiltinLightTheme()
         colors.accent, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
         QColor("#C05A48"), QColor("#2B8352"), QColor("#AD4D86"),
     }};
-    colors.bgPrimary = QColor("#BCC7D3");
-    colors.bgSecondary = QColor("#E8EDF3");
-    colors.bgTertiary = QColor("#FAFCFE");
+    colors.workspaceBackground = QColor("#BCC7D3");
+    colors.componentBackground = QColor("#E8EDF3");
+    colors.popupBackground = QColor("#FAFCFE");
     colors.panelBackground = QColor("#EEF2F6");
     colors.contentBackground = QColor("#FFFFFF");
     colors.masterHeaderBackground = QColor("#DCE4EC");
@@ -338,11 +341,12 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.tableContentBackground = colors.contentBackground;
     colors.legacyBgHover = QColor("#DCE5EE");
     colors.hoverOverlay = QColor("#14202B38");
-    colors.bgSelected = QColor("#ACD6E0");
-    colors.bgDropTarget = QColor("#24007B8B");
-    colors.borderPrimary = QColor("#BCC7D3");
-    colors.borderSecondary = QColor("#8D9EAF");
+    colors.selectedBackground = QColor("#ACD6E0");
+    colors.dropTargetOverlay = QColor("#24007B8B");
+    colors.borderLayout = QColor("#BCC7D3");
+    colors.componentBorder = QColor("#8D9EAF");
     colors.borderTick = QColor("#B9C5D1");
+    colors.scrollbarThumb = colors.borderLayout;
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
@@ -351,6 +355,8 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.warning = QColor("#A76400");
     colors.error = QColor("#C53642");
     colors.info = QColor("#176DB0");
+    colors.play = colors.success;
+    colors.stop = colors.error;
 
     colors.toolPlay = colors.success;
     colors.toolStop = colors.error;
@@ -482,7 +488,7 @@ ThemeSnapshot createBuiltinLightTheme()
 
     domains.music.beatGridMajor = QColor("#40506174");
     domains.music.beatGridMinor = QColor("#20506174");
-    domains.music.cursor = colors.success;
+    domains.music.cursor = colors.play;
 
     domains.log.debug = colors.textSecondary;
     domains.log.info = colors.textPrimary;

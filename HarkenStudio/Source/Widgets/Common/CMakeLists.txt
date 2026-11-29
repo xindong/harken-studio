@@ -22,8 +22,8 @@ add_library(harken_editor_common STATIC
     DialogFormLayout.h
     InspectorTabContainer.cpp
     InspectorTabContainer.h
-    DropZoneWidget.cpp
-    DropZoneWidget.h
+    AudioDropTarget.cpp
+    AudioDropTarget.h
     FocusFilter.h
     ComponentRecipeHost.cpp
     ComponentRecipeHost.h
@@ -94,8 +94,6 @@ add_library(harken_editor_common STATIC
     PreviewField.cpp
     PreviewField.h
     SourceRangeThumb.h
-    ToggleSwitch.cpp
-    ToggleSwitch.h
     ToastPresenter.cpp
     ToastPresenter.h
     ValueSegmentedControl.cpp

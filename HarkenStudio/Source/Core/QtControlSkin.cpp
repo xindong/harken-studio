@@ -443,7 +443,7 @@ void QtControlSkin::paintDragHandle(QPainter& painter, const QRect& rect, bool e
 
 void QtControlSkin::paintTableCellSelection(QPainter& painter, const QRect& rect) const
 {
-    painter.fillRect(rect, colors().bgSelected);
+    painter.fillRect(rect, colors().selectedBackground);
 }
 
 void QtControlSkin::paintFieldFrame(QPainter& painter, const QWidget* widget)
@@ -498,12 +498,12 @@ QString QtControlSkin::applicationStyleSheet() const
 
     replace(QStringLiteral("@accent@"), color(colors().accent));
     replace(QStringLiteral("@accentText@"), color(colors().accentText));
-    replace(QStringLiteral("@bgPrimary@"), color(colors().bgPrimary));
-    replace(QStringLiteral("@bgSecondary@"), color(colors().bgSecondary));
-    replace(QStringLiteral("@bgTertiary@"), color(colors().bgTertiary));
+    replace(QStringLiteral("@workspaceBackground@"), color(colors().workspaceBackground));
+    replace(QStringLiteral("@componentBackground@"), color(colors().componentBackground));
+    replace(QStringLiteral("@popupBackground@"), color(colors().popupBackground));
     replace(QStringLiteral("@hoverOverlay@"), color(colors().hoverOverlay));
-    replace(QStringLiteral("@bgSelected@"), color(colors().bgSelected));
-    replace(QStringLiteral("@bgDropTarget@"), color(colors().bgDropTarget));
+    replace(QStringLiteral("@selectedBackground@"), color(colors().selectedBackground));
+    replace(QStringLiteral("@dropTargetOverlay@"), color(colors().dropTargetOverlay));
     replace(QStringLiteral("@panelBackground@"), color(colors().panelBackground));
     replace(QStringLiteral("@contentBackground@"), color(colors().contentBackground));
     replace(QStringLiteral("@masterHeaderBackground@"), color(colors().masterHeaderBackground));
@@ -513,13 +513,14 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@secondaryHeaderBackground@"), color(colors().secondaryHeaderBackground));
     replace(QStringLiteral("@tableShellBackground@"), color(colors().tableShellBackground));
     replace(QStringLiteral("@tableContentBackground@"), color(colors().tableContentBackground));
-    replace(QStringLiteral("@borderPrimary@"), color(colors().borderPrimary));
-    replace(QStringLiteral("@borderSecondary@"), color(colors().borderSecondary));
+    replace(QStringLiteral("@borderLayout@"), color(colors().borderLayout));
+    replace(QStringLiteral("@componentBorder@"), color(colors().componentBorder));
     replace(QStringLiteral("@textPrimary@"), color(colors().textPrimary));
     replace(QStringLiteral("@textSecondary@"), color(colors().textSecondary));
     replace(QStringLiteral("@textTitle@"), color(colors().textTitle));
     replace(QStringLiteral("@textDisabled@"), color(colors().textDisabled));
     replace(QStringLiteral("@sliderTrack@"), color(colors().sliderTrack));
+    replace(QStringLiteral("@scrollbarThumb@"), color(colors().scrollbarThumb));
     replace(QStringLiteral("@success@"), color(colors().success));
     replace(QStringLiteral("@toolAll@"), color(colors().toolAll));
     replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
@@ -527,9 +528,9 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@toolRemote@"), color(colors().toolRemote));
     replace(QStringLiteral("@warningSoft@"), soft(colors().warning));
     replace(QStringLiteral("@error@"), color(colors().error));
+    replace(QStringLiteral("@stop@"), color(colors().stop));
     replace(QStringLiteral("@toolCapture@"), color(colors().toolCapture));
     replace(QStringLiteral("@errorText@"), color(contrastTextColor(colors().error)));
-    replace(QStringLiteral("@info@"), color(colors().info));
     replace(QStringLiteral("@compactSliderFill@"), rgba(colors().accent, 85));
     replace(QStringLiteral("@shellCloseHover@"), color(colors().shellCloseHover));
     replace(QStringLiteral("@shellClosePressed@"), color(colors().shellClosePressed));
@@ -660,19 +661,19 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
     if (level <= 0)
     {
         border   = QString("border: none; border-bottom: %1px solid %2;")
-            .arg(metrics().borderWidth).arg(borderPrimary());
+            .arg(metrics().borderWidth).arg(borderLayout());
         verticalBorder = metrics().borderWidth;
         if (custom)
             border += QString(" border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor);
         if (topSeparator) {
-            border += QStringLiteral(" border-top: %1px solid %2;").arg(metrics().borderWidth).arg(borderPrimary());
+            border += QStringLiteral(" border-top: %1px solid %2;").arg(metrics().borderWidth).arg(borderLayout());
             verticalBorder += metrics().borderWidth;
         }
     }
     else if (level == 1)
     {
         border   = QString("border: none; border-bottom: %1px solid %2;")
-            .arg(metrics().borderWidth).arg(borderPrimary());
+            .arg(metrics().borderWidth).arg(borderLayout());
         verticalBorder = metrics().borderWidth;
         if (custom)
             border += QString(" border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor);

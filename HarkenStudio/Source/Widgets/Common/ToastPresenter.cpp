@@ -137,7 +137,7 @@ void ToastPresenter::paintEvent(QPaintEvent*)
     QPainterPath background;
     background.addRoundedRect(QRectF(rect()),
                               metrics.radiusMedium, metrics.radiusMedium);
-    painter.fillPath(background, colors.bgTertiary);
+    painter.fillPath(background, colors.popupBackground);
     painter.setPen(colors.textPrimary);
     painter.setFont(font());
     painter.drawText(rect().adjusted(metrics.spacingLarge, metrics.spacingSmall, -metrics.spacingLarge, -metrics.spacingSmall),

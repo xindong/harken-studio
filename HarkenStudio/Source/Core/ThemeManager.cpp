@@ -446,7 +446,7 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
                 migrateStoredColorRoles(*overrides, &saved);
                 const auto prior = saved.value(secondary, saved.value(info));
                 if (prior.isValid() && prior.alphaF() != 1.0f && overrides->value(secondary) == prior)
-                    normalizeOpaqueThemeColors(base->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
+                    normalizeOpaqueThemeColors(base->colorRoles, *overrides, palette.snapshot->ui.colors.workspaceBackground);
             }
             normalizeOpaqueThemeColors(base->colorRoles, *overrides);
         }
@@ -762,7 +762,7 @@ ThemeAppearance ThemeManager::persistedAppearance() const
             auto overrides = palettes.find(palette.id);
             if (overrides == palettes.end() || !overrides->contains(secondary))
                 continue;
-            normalizeOpaqueThemeColors(base.candidate->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
+            normalizeOpaqueThemeColors(base.candidate->colorRoles, *overrides, palette.snapshot->ui.colors.workspaceBackground);
             const auto stored = storedThemes.value(owner).toMap().value(palette.id).toMap();
             if (stored.value(secondary).toString() != overrides->value(secondary).name(QColor::HexRgb))
                 normalized = true;
@@ -840,7 +840,7 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     p.drawRoundedRect(back, radius, radius);
 
     p.setPen(Qt::NoPen);
-    p.setBrush(themeColors.bgSecondary);
+    p.setBrush(themeColors.componentBackground);
     p.drawRoundedRect(front, radius, radius);
     if (active) {
         QColor fill = themeColors.accent;

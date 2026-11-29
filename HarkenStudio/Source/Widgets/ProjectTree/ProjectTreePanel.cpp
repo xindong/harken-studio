@@ -384,6 +384,10 @@ void ProjectTreePanel::setupTree()
         return item ? new InlineRenameEdit(item->name,
             InlineRenameEdit::projectItemHandler(item->guid), parent) : nullptr;
     });
+    delegate->setActiveRowPredicate([this](const QModelIndex& index) {
+        const auto* item = itemMap_.value(treeWidget_->itemFromIndex(index), nullptr);
+        return item && !auditionTarget_.isNull() && item->guid == auditionTarget_;
+    });
     treeWidget_->setItemDelegate(delegate);
     treeWidget_->setEditTriggers(QAbstractItemView::EditKeyPressed);
     treeWidget_->setExpandsOnDoubleClick(false);
@@ -1320,6 +1324,13 @@ bool ProjectTreePanel::pingProjectItem(ProjectItem* item)
     prepareItemReveal(treeItem);
     TreeRowPing::ping(treeWidget_, treeItem);
     return true;
+}
+
+void ProjectTreePanel::setAuditionTarget(const QUuid& guid)
+{
+    if (auditionTarget_ == guid) return;
+    auditionTarget_ = guid;
+    treeWidget_->viewport()->update();
 }
 
 void ProjectTreePanel::setSelectedProjectItems(const QList<ProjectItem*>& items)

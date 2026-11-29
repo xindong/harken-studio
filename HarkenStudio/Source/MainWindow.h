@@ -332,6 +332,7 @@ private:
     void connectSignals();
     void enforceDisabledDocks();
     FileViewerPanel* focusedFileViewerPanel() const;
+    void requestAuditionTarget(ProjectItem* item);
     void setAuditionTarget(ProjectItem* item);
     
     void initEmptyProject();

@@ -134,7 +134,7 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const auto& colors = themeManager_->colors();
     if (tree && tree->rowProgressEndColumn() >= 0) {
         if (styled.state.testFlag(QStyle::State_Selected)) {
-            painter->fillRect(option.rect, colors.bgSelected);
+            painter->fillRect(option.rect, colors.selectedBackground);
         } else {
             const auto background = index.data(Qt::BackgroundRole).value<QBrush>();
             if (background.style() != Qt::NoBrush)
@@ -157,7 +157,7 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     }
     paintContents(painter, styled, index);
     painter->save();
-    painter->setPen(colors.borderSecondary);
+    painter->setPen(colors.componentBorder);
     const auto* table = qobject_cast<const QTableView*>(option.widget);
     if (!table || !table->showGrid())
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());

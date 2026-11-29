@@ -78,8 +78,7 @@ void PlaybackControls::paintEvent(QPaintEvent*)
 
 void PlaybackControls::setAuditionTarget(ProjectItem* item)
 {
-    const bool playable = item && ItemTypeCatalog::isTriggerable(item->type)
-        && ItemTypeCatalog::isUserFacingType(item->type);
+    const bool playable = item && ItemTypeCatalog::isAuditionable(item->type);
     playBtn_->setEnabled(playable);
 }
 

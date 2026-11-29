@@ -369,16 +369,18 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     const QColor title(QStringLiteral("#ff73b493"));
     const QColor panelBackground(QStringLiteral("#ff263040"));
     const QColor contentBackground(QStringLiteral("#ff413550"));
-    const QColor controlBackground(QStringLiteral("#ff354152"));
+    const QColor componentBackground(QStringLiteral("#ff354152"));
     const QColor raisedBackground(QStringLiteral("#ff465668"));
+    const QColor componentBorder(QStringLiteral("#ff5a6b7c"));
     auto preview = manager->appearance();
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.primary"), primary);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.secondary"), secondary);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.title"), title);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("panel.background"), panelBackground);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("content.background"), contentBackground);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.secondary"), controlBackground);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.tertiary"), raisedBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("component.background"), componentBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("popup.background"), raisedBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("component.border"), componentBorder);
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     QCoreApplication::processEvents();
     EXPECT_EQ(label->palette().color(QPalette::WindowText), primary);
@@ -388,13 +390,13 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     EXPECT_EQ(qApp->palette().color(QPalette::Base), contentBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::ToolTipBase), raisedBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::AlternateBase), contentBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::Button), controlBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::Button), componentBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::Text), primary);
     EXPECT_EQ(qApp->palette().color(QPalette::PlaceholderText), secondary);
     EXPECT_EQ(editor->palette().color(QPalette::PlaceholderText), secondary);
     EXPECT_EQ(qApp->palette().color(QPalette::ToolTipText), primary);
-    EXPECT_EQ(qApp->palette().color(QPalette::Mid), secondary);
-    EXPECT_EQ(qApp->palette().color(QPalette::Dark), secondary);
+    EXPECT_EQ(qApp->palette().color(QPalette::Mid), componentBorder);
+    EXPECT_EQ(qApp->palette().color(QPalette::Dark), componentBorder);
     EXPECT_EQ(editor->geometry(), geometry);
     EXPECT_EQ(editor->font(), font);
     EXPECT_EQ(editor->selectedText(), QStringLiteral("finish"));
@@ -660,7 +662,7 @@ TEST(ThemeMetricsMigration, BorderPreviewRepaintsOpaqueDescendantsWithoutRepolis
         EXPECT_EQ(editor->text(), QStringLiteral("unfinished input"));
         EXPECT_EQ(manager->appearance(), committed);
     };
-    for (const QString role : {QStringLiteral("border.primary"), QStringLiteral("border.secondary"),
+    for (const QString role : {QStringLiteral("border.layout"), QStringLiteral("component.border"),
                                QStringLiteral("border.tick")}) {
         SCOPED_TRACE(role.toStdString());
         for (const QColor color : {QColor("#e74f31"), QColor("#358bd4")}) {
@@ -819,7 +821,7 @@ TEST(ThemeMetricsMigration, MenuStateColorsCoverPaddingWithoutChangingGeometry)
             const auto image = renderWidget(bar);
             QImage expected = normal;
             QPainter painter(&expected);
-            painter.fillRect(actionRect, pressed ? manager->colors().bgSelected : manager->colors().hoverOverlay);
+            painter.fillRect(actionRect, pressed ? manager->colors().selectedBackground : manager->colors().hoverOverlay);
             painter.end();
             for (const QPoint point : {QPoint(actionRect.left() + 1, actionRect.center().y()),
                                        QPoint(actionRect.center().x(), actionRect.top() + 1),
@@ -831,12 +833,12 @@ TEST(ThemeMetricsMigration, MenuStateColorsCoverPaddingWithoutChangingGeometry)
     auto preview = manager->appearance();
     const QColor hover(QStringLiteral("#806d3a91"));
     const QColor selected(QStringLiteral("#ff217d9b"));
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.hoverOverlay"), hover);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("background.selected"), selected);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("interaction.hover"), hover);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("interaction.selected"), selected);
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     QCoreApplication::processEvents();
     EXPECT_EQ(manager->colors().hoverOverlay, hover);
-    EXPECT_EQ(manager->colors().bgSelected, selected);
+    EXPECT_EQ(manager->colors().selectedBackground, selected);
     EXPECT_EQ(bar.actionGeometry(action), actionRect);
     EXPECT_EQ(bar.sizeHint(), sizeHint);
     checkStates();
@@ -1000,7 +1002,7 @@ TEST(ThemeMetricsMigration, ToolbarSurfaceAndBorderSurviveNativeStyleWrapping)
         const auto image = renderWidget(toolbar);
         const int x = toolbar.width() - toolbar.contentsMargins().right() - 1;
         EXPECT_EQ(image.pixelColor(x, toolbar.height() / 2), manager->snapshot()->qtPalette.window);
-        EXPECT_EQ(image.pixelColor(x, 0), manager->colors().borderPrimary);
+        EXPECT_EQ(image.pixelColor(x, 0), manager->colors().borderLayout);
     }
 }
 
@@ -1028,13 +1030,13 @@ TEST(ThemeMetricsMigration, OwnedPanelSurfaceSurvivesVisibilityAndColorPreview)
         EXPECT_EQ(image.pixelColor(origin + QPoint(1, panel.height() / 2)),
                   manager->colors().panelBackground);
         EXPECT_EQ(image.pixelColor(origin + QPoint(panel.width() / 2, 0)),
-                  manager->colors().borderPrimary);
+                  manager->colors().borderLayout);
         EXPECT_EQ(panel.geometry(), geometry);
     };
     check("initial show");
     panel.hide();
     auto preview = manager->appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("border.primary"),
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("border.layout"),
                                              QColor(QStringLiteral("#945bd1")));
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("panel.background"),
                                              QColor(QStringLiteral("#1a2836")));
@@ -1080,7 +1082,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
                     EXPECT_EQ(image.pixelColor(0, center.y()), border);
                     EXPECT_EQ(image.pixelColor(image.width() - 1, center.y()), border);
                     if (value == 0)
-                        EXPECT_EQ(image.pixelColor(center), manager->colors().bgSecondary);
+                        EXPECT_EQ(image.pixelColor(center), manager->colors().componentBackground);
                     if (value == 100)
                         EXPECT_EQ(image.pixelColor(center), manager->colors().accent);
                     EXPECT_EQ(progress.geometry(), geometry);
@@ -1090,7 +1092,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
     };
     checkBoundary();
     auto preview = manager->appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("border.secondary"), QColor(QStringLiteral("#ffb68442")));
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("component.border"), QColor(QStringLiteral("#ffb68442")));
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("accent.primary"), QColor(QStringLiteral("#ff327f95")));
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     QCoreApplication::processEvents();

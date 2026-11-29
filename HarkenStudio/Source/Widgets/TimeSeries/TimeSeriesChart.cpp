@@ -301,7 +301,7 @@ void TimeSeriesChart::rebuildBuffer()
                 boxX = hover_->x() - textWidth - themeMetrics.spacingSmall;
             if (boxY < 0)
                 boxY = hover_->y() + themeMetrics.spacingSmall;
-            painter.fillRect(QRectF(boxX, boxY, textWidth, textHeight), ui.bgTertiary);
+            painter.fillRect(QRectF(boxX, boxY, textWidth, textHeight), ui.popupBackground);
             painter.setPen(ui.textPrimary);
             painter.drawText(QRectF(boxX, boxY, textWidth, textHeight), Qt::AlignCenter, text);
         }

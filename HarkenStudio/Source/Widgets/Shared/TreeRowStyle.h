@@ -21,7 +21,7 @@ QTreeWidgetItem* makeFolderRow(const QString& text);
 QTreeWidgetItem* makeBucketRow(const QString& folderKey);
 
 void paintDropHighlight(QPainter* p, const QRect& rowRect);
-void paintItemContents(QPainter* p, const QStyleOptionViewItem& option);
+void paintItemContents(QPainter* p, const QStyleOptionViewItem& option, bool active = false);
 
 void paintBranches(QPainter* painter, const QRect& rect, const QModelIndex& index,
                    const QAbstractItemModel* model, int indentation, bool expanded,
@@ -37,6 +37,8 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
     using RenameEditorFactory = std::function<InlineRenameEdit*(QWidget*, const QModelIndex&)>;
     void setRenameEditorFactory(RenameEditorFactory factory);
+    using ActiveRowPredicate = std::function<bool(const QModelIndex&)>;
+    void setActiveRowPredicate(ActiveRowPredicate predicate);
 
     void paint(QPainter* p, const QStyleOptionViewItem& option,
                const QModelIndex& index) const override;
@@ -52,6 +54,7 @@ public:
 
 private:
     RenameEditorFactory renameEditorFactory_;
+    ActiveRowPredicate activeRow_;
 };
 
 }

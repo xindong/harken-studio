@@ -222,19 +222,19 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
     const auto snapshot = ThemeManager::instance().snapshot();
     const auto& colors = snapshot->ui.colors;
     QPainter painter(this);
-    painter.fillRect(rect(), colors.bgSecondary);
+    painter.fillRect(rect(), colors.componentBackground);
     if (state_ != State::None) {
         QColor fill = editable_ ? colors.accent : colors.textDisabled;
         if (editable_ && state_ == State::OtherPlatform)
-            fill = snapshot->thirdParty.qtAds.activeTabAccent;
+            fill = colors.accentSecondary;
         painter.fillRect(rect(), fill);
     }
     if (hovered_ && interactive()) painter.fillRect(rect(), colors.hoverOverlay);
     const int border = snapshot->ui.metrics.borderWidth;
-    if (edges_ & Qt::TopEdge) painter.fillRect(0, 0, width(), border, colors.borderSecondary);
-    if (edges_ & Qt::BottomEdge) painter.fillRect(0, height() - border, width(), border, colors.borderSecondary);
-    if (edges_ & Qt::RightEdge) painter.fillRect(width() - border, 0, border, height(), colors.borderSecondary);
-    if (edges_ & Qt::LeftEdge) painter.fillRect(0, 0, border, height(), colors.borderSecondary);
+    if (edges_ & Qt::TopEdge) painter.fillRect(0, 0, width(), border, colors.componentBorder);
+    if (edges_ & Qt::BottomEdge) painter.fillRect(0, height() - border, width(), border, colors.componentBorder);
+    if (edges_ & Qt::RightEdge) painter.fillRect(width() - border, 0, border, height(), colors.componentBorder);
+    if (edges_ & Qt::LeftEdge) painter.fillRect(0, 0, border, height(), colors.componentBorder);
 }
 
 std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const PropertyDescriptor& descriptor)

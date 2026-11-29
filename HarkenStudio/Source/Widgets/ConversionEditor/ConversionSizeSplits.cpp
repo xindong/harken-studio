@@ -419,7 +419,7 @@ void ConversionSizeSplits::paintEvent(QPaintEvent*)
         auto fill = color;
         fill.setAlphaF(color.alphaF() * ThemeSoftTintAlpha / 255.0);
         painter.fillRect(QRect(block.left(), scaleBand_.top(), edge(index + 1) - block.left(), scaleBand_.height()), fill);
-        painter.fillRect(block, colors.bgSecondary);
+        painter.fillRect(block, colors.componentBackground);
         if (selected)
             fill.setAlphaF(color.alphaF() * 100 / 255.0);
         painter.fillRect(block, fill);

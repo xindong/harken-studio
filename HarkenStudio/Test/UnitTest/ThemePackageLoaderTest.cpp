@@ -130,7 +130,7 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
         ASSERT_EQ(loaded.candidate->palettes.size(), 2);
         for (const auto& palette : loaded.candidate->palettes) {
-            EXPECT_EQ(palette.snapshot->ui.colors.sliderTrack, palette.snapshot->ui.colors.bgSecondary);
+            EXPECT_EQ(palette.snapshot->ui.colors.sliderTrack, palette.snapshot->ui.colors.componentBackground);
             for (const auto& role : loaded.candidate->colorRoles) {
                 SCOPED_TRACE(role.key.toStdString());
                 EXPECT_TRUE(palette.colors.value(role.key).isValid());
@@ -199,12 +199,12 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     ASSERT_TRUE(writeColorPackage(root.path(), parentId, harken::studio::builtinThemeId(), {
         {QStringLiteral("text.primary"), parentText.name()},
         {QStringLiteral("text.secondary"), inheritedLabel.name()},
-        {QStringLiteral("background.secondary"), QStringLiteral("#202530")},
+        {QStringLiteral("component.background"), QStringLiteral("#202530")},
         {QStringLiteral("slider.track"), track.name()},
         {QStringLiteral("accent.primary"), QStringLiteral("#1abc9c")}}));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("text.primary"), childText.name()},
-        {QStringLiteral("background.secondary"), QStringLiteral("#404650")},
+        {QStringLiteral("component.background"), QStringLiteral("#404650")},
         {QStringLiteral("accent.primary"), childAccent.name()}}));
 
     const auto parent = harken::studio::loadThemePackageCandidate(root.path(), parentId);
@@ -213,8 +213,8 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     ASSERT_TRUE(child.ok());
     const auto parentSnapshot = parent.candidate->snapshot;
     const auto childSnapshot = child.candidate->snapshot;
-    EXPECT_EQ(parentSnapshot->ui.colors.bgSecondary, QColor("#202530"));
-    EXPECT_EQ(childSnapshot->ui.colors.bgSecondary, QColor("#404650"));
+    EXPECT_EQ(parentSnapshot->ui.colors.componentBackground, QColor("#202530"));
+    EXPECT_EQ(childSnapshot->ui.colors.componentBackground, QColor("#404650"));
     EXPECT_EQ(parentSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(childSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);

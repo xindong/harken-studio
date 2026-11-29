@@ -18,14 +18,12 @@ inline void draw(QPainter* painter, const QRect& rect, Qt::CheckState state, boo
     const bool partial = state == Qt::PartiallyChecked;
     const QColor activeColor = highlightedText.isValid() ? highlightedText : colors.accent;
     const QColor inactiveColor = highlightedText.isValid() ? highlightedText : colors.textSecondary;
-    QColor fill = highlightedText.isValid() ? QColor(Qt::transparent) : colors.bgSecondary;
+    QColor fill = highlightedText.isValid() ? QColor(Qt::transparent) : colors.componentBackground;
     if (on) {
         fill = activeColor;
         fill.setAlphaF(fill.alphaF() * 26 / 255.0);
     }
-    QColor border = (on || hover) ? activeColor : inactiveColor;
-    if (partial && !hover && !highlightedText.isValid())
-        border = colors.accent.darker(150);
+    const QColor border = (on || hover) ? activeColor : inactiveColor;
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);

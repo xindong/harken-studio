@@ -743,7 +743,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString tickKey = QStringLiteral("border.tick");
     const QString infoKey = QStringLiteral("status.info");
     const QString secondaryAccentKey = QStringLiteral("accent.secondary");
-    const QString backgroundKey = QStringLiteral("background.primary");
+    const QString backgroundKey = QStringLiteral("workspace.background");
     const QString oldHeaderKey = QStringLiteral("header.background");
     const QString tertiaryKey = QStringLiteral("header.tertiary");
     const QString tableHeaderKey = QStringLiteral("tableHeader.background");
@@ -1262,15 +1262,15 @@ TEST(ThemeManager, PaletteRolesRespectAlphaAcrossColorBindings)
         preview.paletteId = palette.id;
         for (const auto& role : manager.colorRoles())
             preview.colors[preview.themeId][preview.paletteId][role.key] = QColor(48, 112, 160);
-        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("background.primary")] = QColor(12, 34, 56);
-        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("background.secondary")] = QColor(67, 89, 102);
+        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("workspace.background")] = QColor(12, 34, 56);
+        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("component.background")] = QColor(67, 89, 102);
         ASSERT_TRUE(manager.previewAppearance(preview).ok());
         const auto opaque = manager.snapshot();
         for (int alpha : {0, 64, 128, 255}) {
             for (auto& color : preview.colors[preview.themeId][preview.paletteId])
                 color.setAlpha(alpha);
             ASSERT_TRUE(manager.previewAppearance(preview).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.sliderTrack, manager.snapshot()->ui.colors.bgSecondary);
+            EXPECT_EQ(manager.snapshot()->ui.colors.sliderTrack, manager.snapshot()->ui.colors.componentBackground);
             for (const auto& role : manager.colorRoles()) {
                 for (const auto& binding : role.bindings) {
                     SCOPED_TRACE(binding.target.toStdString());
