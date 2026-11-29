@@ -45,15 +45,15 @@ ThemeSnapshot createBuiltinDarkTheme()
     }};
 
     colors.bgPrimary = QColor("#06080D");
-    colors.bgSecondary = QColor("#222836");
-    colors.bgTertiary = QColor("#2A2E35");
+    colors.bgSecondary = QColor("#171C28");
+    colors.bgTertiary = QColor("#222836");
     colors.panelBackground = QColor("#10151F");
-    colors.contentBackground = QColor("#171C28");
-    colors.masterHeaderBackground = QColor("#1B2130");
-    colors.toolbarBackground = QColor("#131820");
+    colors.contentBackground = QColor("#0D111A");
+    colors.masterHeaderBackground = QColor("#171C28");
+    colors.toolbarBackground = QColor("#0D111A");
     colors.masterFooterBackground = QColor("#0D111A");
-    colors.primaryHeaderBackground = QColor("#252A35");
-    colors.secondaryHeaderBackground = QColor("#131820");
+    colors.primaryHeaderBackground = QColor("#1B2130");
+    colors.secondaryHeaderBackground = QColor("#171C28");
     colors.tertiaryHeaderBackground = QColor("#1B2130");
     colors.legacyBgHover = QColor("#212838");
     colors.hoverOverlay = QColor("#14E0E0E0");

@@ -152,7 +152,7 @@ Studio Default 在 Colors 中用 Lines 调整布局边界、控件边框和坐�
 | 工作区 | `background.primary` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
 | 窗口栏位 | `masterHeader.background`、`toolbar.background`、`masterFooter.background` | 分别对应窗口及 Dock 标题栏、主工具栏和窗口底部的日志状态栏 |
 | 面板与正文 | `panel.background`、`content.background` | 面板主体取前者。Explorer 分区、Inspector 字段区、表格和绘图区取后者。Timeline 轨道复用两者交替显示 |
-| 分区与表头 | `header.primary`、`header.secondary`、`header.tertiary` | 一级分区标题、嵌套分区标题和表格列头分别配置 |
+| 分区与表格栏位 | `header.primary`、`header.secondary`、`header.tertiary` | 一级分区标题取 Primary，嵌套分区标题取 Secondary。表格列头与表尾操作栏（含分组表尾）共用 Tertiary |
 | 控件与浮层 | `background.secondary`、`background.tertiary` | 前者用于输入框、按钮及滑轨，后者用于菜单、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `background.hoverOverlay` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
 | 选中背景 | `background.selected` | 展开的菜单标题、弹出菜单中的当前命令、树和列表中的数据行、表格单元格及分段选项使用选中底色，Dark 默认为 `#143C48`，Light 默认为 `#ACD6E0` |

@@ -196,7 +196,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("header.tertiary"), QStringLiteral("Background"),
          QStringLiteral("Tertiary header background"),
-         QStringLiteral("Table column headers."),
+         QStringLiteral("Table column headers and footer action bars, including group footers."),
          {
              {QStringLiteral("header.tertiary"), std::nullopt},
          }},

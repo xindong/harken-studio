@@ -1717,7 +1717,7 @@ QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"][selected="tr
     background-color: @bgSelected@;
 }
 QWidget#listFoot {
-    background-color: @contentBackground@;
+    background-color: @tertiaryHeaderBackground@;
     border: none;
     border-top: @borderWidth@px solid @borderSecondary@;
 }
