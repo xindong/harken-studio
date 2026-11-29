@@ -513,6 +513,8 @@ private:
 
 
     };
+    bool ReadersNeedOldEntries(const std::vector<PackEntry>& entries,
+                               const PreparedSetMutation* prepared) const noexcept;
     bool RetiringDrained(const RetiringGeneration& row) const noexcept;
 
 

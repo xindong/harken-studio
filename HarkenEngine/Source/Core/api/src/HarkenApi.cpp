@@ -129934,15 +129934,12 @@ struct CanonicalResidentUpgrades {
         if (!reference.Valid() || reference.View().Valid() || reference.Range() == nullptr ||
             !demand.Defined(soundId, &streamed) || streamed ||
             std::any_of(prepared.begin(), prepared.end(),
-                [&](const auto& upgrade) { return upgrade.SoundId() == soundId; }))
+                [&](const auto& upgrade) { return upgrade.Targets(reference); }))
             return VN_OK;
         const auto facts = reference.Facts();
         charge.Add(detail::DecodeBytes(facts.frames * facts.channelCount, sizeof(float)));
         PCMRegistry::PreparedResidentUpgrade upgrade;
         const auto result = engine.registry.PrepareResidentUpgrade(reference, &upgrade);
-        // A fresh staged registration is not registered yet; it already has
-        // the storage its demand selected.
-        if (result == VN_STALE_HANDLE) return VN_OK;
         if (result != VN_OK) return result;
         prepared.push_back(std::move(upgrade));
         return VN_OK;

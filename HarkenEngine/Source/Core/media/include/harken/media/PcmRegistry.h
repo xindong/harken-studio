@@ -125,7 +125,7 @@ public:
 
     private:
         friend class PCMRegistry;
-        std::shared_ptr<const Entry> entry_;
+        std::shared_ptr<Entry> entry_;
     };
 
     class PackSampleBuilder;
@@ -207,11 +207,12 @@ public:
         PreparedResidentUpgrade(PreparedResidentUpgrade&&) noexcept = default;
         PreparedResidentUpgrade& operator=(PreparedResidentUpgrade&&) noexcept = default;
         bool IsPrepared() const noexcept { return m_target != nullptr; }
-        VnSoundId SoundId() const noexcept { return m_soundId; }
+        bool Targets(const PackReference& reference) const noexcept {
+            return MakeReference(m_target).SharesEntry(reference);
+        }
 
     private:
         friend class PCMRegistry;
-        VnSoundId m_soundId{};
         std::shared_ptr<Entry> m_target;
         detail::PcmSampleBuffer m_samples;
     };
@@ -420,7 +421,7 @@ public:
     std::size_t Count() const { return m_entries.size(); }
 
 private:
-    static PackReference MakeReference(std::shared_ptr<const Entry> entry) noexcept {
+    static PackReference MakeReference(std::shared_ptr<Entry> entry) noexcept {
         PackReference reference;
         reference.entry_ = std::move(entry);
         return reference;

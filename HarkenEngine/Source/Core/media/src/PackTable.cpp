@@ -244,19 +244,28 @@ void PackTable::ResetRetiringRow(RetiringGeneration& row) noexcept {
     row.state = RetiringState::Free;
 }
 
-bool PackTable::RetiringDrained(const RetiringGeneration& row) const noexcept {
-    for (const auto& entry : row.packEntries) {
+bool PackTable::ReadersNeedOldEntries(const std::vector<PackEntry>& entries,
+                                    const PreparedSetMutation* prepared) const noexcept {
+    for (const auto& entry : entries) {
         if (!entry.registration.HasReaders()) continue;
-        bool durableOwner = false;
-        if (entry.registration.OwnsSamples()) {
-            for (const auto& slot : m_slots) {
-                if (!slot.loaded) continue;
-                for (const auto& live : slot.entries)
-                    durableOwner |= live.registration.SharesEntry(entry.registration);
-            }
+        if (!entry.registration.OwnsSamples()) return true;
+        bool survives = false;
+        for (std::size_t i = 0; i < m_slots.size() && !survives; ++i) {
+            const auto& slot = m_slots[i];
+            const auto* change = prepared ? &prepared->m_changes[i] : nullptr;
+            if (!(change && change->touched) && !slot.loaded) continue;
+            const auto& live = change && change->touched ? change->entries : slot.entries;
+            survives = std::any_of(live.begin(), live.end(), [&](const PackEntry& next) {
+                return next.registration.SharesEntry(entry.registration);
+            });
         }
-        if (!durableOwner) return false;
+        if (!survives) return true;
     }
+    return false;
+}
+
+bool PackTable::RetiringDrained(const RetiringGeneration& row) const noexcept {
+    if (ReadersNeedOldEntries(row.packEntries, nullptr)) return false;
     for (const auto& entry : row.entries)
         if (!entry.Drained()) return false;
     return true;
@@ -1494,20 +1503,14 @@ bool PackTable::FitsResidentMediaBudget(const PreparedSetMutation& prepared, std
         }
         if (!entriesFit(change.entries)) return false;
         if (!slot.loaded) continue;
-        // Commit keeps the whole old slot if a closure or any extracted generation
-        // still reads it. Shared owned samples which stay in the registry are
-        // already charged through their surviving registration.
-        bool retained = change.retainAnchor || slot.closureRefCount != 0;
-        for (const PackEntry& entry : slot.entries) {
-            const auto view = entry.registration.View();
-            if (!view.useCount || !view.useCount->load(std::memory_order_acquire)) continue;
-            if (!entry.registration.OwnsSamples() ||
-                std::any_of(prepared.m_retiringMedia.begin(), prepared.m_retiringMedia.end(),
-                    [&](const auto& old) { return old.slotIndex == i && old.cookie == entry.registrationCookie; })) {
-                retained = true;
-                break;
-            }
-        }
+        // A retiring row keeps all its entries until its last reader drains.
+        const bool retained = change.retainAnchor || slot.closureRefCount != 0 ||
+            ReadersNeedOldEntries(slot.entries, &prepared) ||
+            std::any_of(prepared.m_retiringMedia.begin(), prepared.m_retiringMedia.end(),
+                [&](const auto& old) {
+                    return old.slotIndex == i &&
+                        prepared.m_registry->ReferenceOf(old.id, old.cookie).HasReaders();
+                });
         if (retained && !entriesFit(slot.entries)) return false;
     }
     for (const auto& old : m_retiring) {

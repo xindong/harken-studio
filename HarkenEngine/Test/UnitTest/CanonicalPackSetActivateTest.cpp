@@ -4243,31 +4243,46 @@ TEST(CanonicalPackSetActivate, ProviderMediaStreamsForAnotherMembersDefinitionAn
         BuildSoundContent(PathSet::ContentId(), 1, true, samples, providerId)));
     ASSERT_TRUE(harkentest::WriteBytes(next,
         BuildSoundContent(PathSet::ContentId(), 2, false, samples, providerId)));
-    std::array<VnCanonicalPackSetMemberV1, 3> members{set.members[0].source, set.members[1].source, {}};
+    const auto alternateId = PackId("alternate_media_provider");
+    const auto alternate = (set.directory / "Alternate.pack").string();
+    const auto alternateSamples = PlanarSignal(0.25f);
+    ASSERT_TRUE(harkentest::WriteBytes(alternate, BuildMediaProvider(alternateId, alternateSamples)));
+    std::array<VnCanonicalPackSetMemberV1, 4> members{set.members[0].source, set.members[1].source};
     members[2] = members[1];
     members[2].packStableId = providerId;
     members[2].utf8Path = provider.c_str();
-    std::array<VnCanonicalPackSetMemberResultV1, 3> rows{};
+    members[3] = members[2];
+    members[3].packStableId = alternateId;
+    members[3].utf8Path = alternate.c_str();
+    std::array<VnCanonicalPackSetMemberResultV1, 4> rows{};
     for (auto& row : rows) row.structSize = sizeof(row);
     VnCanonicalPackSetActivationReportV1 report{};
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), 3, rows.data(), report));
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), members.size(), rows.data(), report));
     // The provider has no Sound definition of its own; the other member's
     // streaming choice still keeps its media out of resident memory.
-    {
-        const auto streamed = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
-        EXPECT_FALSE(streamed.View().Valid());
-        EXPECT_NE(nullptr, streamed.Range());
+    for (const auto index : {2, 3}) {
+        const auto* entries = engine->packs.Entries(rows[index].handle);
+        ASSERT_NE(nullptr, entries);
+        ASSERT_EQ(1u, entries->size());
+        EXPECT_FALSE(entries->front().registration.View().Valid());
+        EXPECT_NE(nullptr, entries->front().registration.Range());
     }
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
 
     // The next revision defines the provider's unchanged media as resident.
     for (std::size_t i = 0; i < members.size(); ++i) members[i].expectedHandle = rows[i].handle;
     members[1].utf8Path = next.c_str();
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), 3, rows.data(), report,
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), members.size(), rows.data(), report,
                                                           report.initHandle, report.resultSetRevision));
-    const auto upgraded = engine->registry.Lookup(kSound);
-    ASSERT_TRUE(upgraded.Valid());
-    EXPECT_EQ(kFrames, upgraded.frames);
+    for (const auto index : {2, 3}) {
+        const auto* entries = engine->packs.Entries(rows[index].handle);
+        ASSERT_NE(nullptr, entries);
+        ASSERT_EQ(1u, entries->size());
+        const auto view = entries->front().registration.View();
+        ASSERT_TRUE(view.Valid()) << index;
+        EXPECT_EQ(kFrames, view.frames);
+        EXPECT_FLOAT_EQ(index == 2 ? samples[0] : alternateSamples[0], view.ReadSample(0, 0));
+    }
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
 }
 

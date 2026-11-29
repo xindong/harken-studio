@@ -597,15 +597,7 @@ VnResult PCMRegistry::PreparePackRangeSamples(VnSoundId soundId,
 VnResult PCMRegistry::PrepareResidentUpgrade(const PackReference& reference,
                                              PreparedResidentUpgrade* out) {
     if (out == nullptr || out->IsPrepared() || !reference.Valid()) return VN_INVALID_ARG;
-    std::shared_ptr<Entry> target;
-    for (const auto& [id, entry] : m_entries) {
-        if (entry == reference.entry_) {
-            target = entry;
-            out->m_soundId = id;
-            break;
-        }
-    }
-    if (target == nullptr) return VN_STALE_HANDLE;
+    const auto& target = reference.entry_;
     const auto range = target->range;
     if (target->view.Valid() || range == nullptr) return VN_INVALID_ARG;
     const auto count = static_cast<std::size_t>(range->frameCount) * range->channelCount;
@@ -625,7 +617,7 @@ VnResult PCMRegistry::PrepareResidentUpgrade(const PackReference& reference,
                         staging.data() + static_cast<std::size_t>(ch) * range->chunkFrames,
                         valid * sizeof(float));
     }
-    out->m_target = std::move(target);
+    out->m_target = target;
     out->m_samples = std::move(samples);
     return VN_OK;
 }
@@ -946,7 +938,7 @@ VnResult PCMRegistry::PreparePackMutation(
             continue;
         }
         if (registration.identity.Valid()) {
-            if (!append(registration, std::const_pointer_cast<Entry>(registration.identity.entry_))) return VN_IN_USE;
+            if (!append(registration, registration.identity.entry_)) return VN_IN_USE;
             continue;
         }
         if (registration.content.Valid()) {
