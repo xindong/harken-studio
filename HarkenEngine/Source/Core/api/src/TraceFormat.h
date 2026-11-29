@@ -109,6 +109,8 @@ inline constexpr std::uint32_t kTracePreviewPlayPairedTailBytes =
     (4u * 8u) + 8u + 8u + 4u;
 inline constexpr std::uint32_t kTracePostActionPairedTailBytes =
     kTracePreviewPlayPairedTailBytes;
+// Call 99 v3 adds the nonzero owning Pack stable ID after the v2 descriptor.
+inline constexpr std::uint32_t kTracePostActionOwnerVersion = 3;
 static_assert(kTraceCurrentWorldInstallPairedTailBytes == 52u);
 static_assert(kTracePreviewPlayPairedTailBytes == 52u);
 static_assert(kTracePostActionPairedTailBytes == 52u);

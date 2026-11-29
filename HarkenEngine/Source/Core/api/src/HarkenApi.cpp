@@ -121424,7 +121424,7 @@ VnResult harken::detail::PostActionWithValidation(
                 ? TraceStateful(engine, harken::kTraceCallPostAction)
                 : harken::TraceCallScribe(nullptr, harken::kTraceCallPostAction);
         if (journalCall) {
-            trace.U32(2)
+            trace.U32(ownerPackStableId ? harken::kTracePostActionOwnerVersion : 2u)
                 .U32(desc->structSize)
                 .U32(desc->flags)
                 .ObjectId(desc->actionId)
@@ -121433,6 +121433,7 @@ VnResult harken::detail::PostActionWithValidation(
                          : desc->emitter)
                 .U64(desc->callerSeed)
                 .U64(desc->reserved0);
+            if (ownerPackStableId) trace.U64(ownerPackStableId);
         }
 
         VnResult result = VN_DEVICE_ERROR;

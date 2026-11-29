@@ -514,13 +514,15 @@ PCMRegistry::PackReference::ResidentCost PCMRegistry::PackReference::Cost() cons
         const auto shared = settings.Bytes();
         return {media.get(), media->ResidentBytes() - shared, &settings, shared};
     }
-    if (entry_->ownedSamples) {
-        const auto& memory = entry_->ownedSamples.get_deleter();
+    // A new registration cookie can keep the original PCM allocation alive.
+    const Entry* pcm = entry_->ownedSamples ? entry_.get() : entry_->contentOwner.get();
+    if (pcm && pcm->ownedSamples) {
+        const auto& memory = pcm->ownedSamples.get_deleter();
         const std::uint64_t bytes = memory.pages
             ? memory.pages->CommittedBytes() + memory.pages->DirectoryBytes()
-            : entry_->view.frames * entry_->view.channelCount *
+            : pcm->view.frames * pcm->view.channelCount *
                 (memory.format == PcmSampleFormat::ExactInt16 ? sizeof(std::int16_t) : sizeof(float));
-        return {entry_->ownedSamples.get(), bytes, nullptr, 0};
+        return {pcm->ownedSamples.get(), bytes, nullptr, 0};
     }
     return {};
 }

@@ -2361,6 +2361,9 @@ TEST(CanonicalPackSetActivate, NamedPostRejectsSupersededSetAndMismatchedContent
     using namespace v2activation;
     EngineSession session(CanonicalActivationConfig(8, 64, 48000));
     ASSERT_EQ(VN_OK, session.InitResult());
+    const auto trace = std::filesystem::path(HARKEN_TEMP_DIR) / "named-owner-post.vtrc";
+    std::filesystem::create_directories(trace.parent_path());
+    ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
     const auto initId = PackId("Init");
     const auto contentId = PackId("action_" + harken::ObjectIdString(action));
     Provider init{Build(true, initId)}, content{BuildPreview(false)};
@@ -2406,6 +2409,12 @@ TEST(CanonicalPackSetActivate, NamedPostRejectsSupersededSetAndMismatchedContent
     row.packStableId = initId;
     EXPECT_EQ(VN_STALE_HANDLE, Vn_PostNamedResidentActionV1(&post, &firing));
     EXPECT_EQ(0u, firing);
+    // Both owners are live, but the content Action is absent from Init. A
+    // replayer that loses the owner would accept this recorded refusal.
+    row.handle = report.initHandle;
+    EXPECT_EQ(VN_UNKNOWN_ID, Vn_PostNamedResidentActionV1(&post, &firing));
+    EXPECT_EQ(0u, firing);
+    row.handle = members[1].source.expectedHandle;
     row.packStableId = contentId;
     --post.keyCapacity;
     EXPECT_EQ(VN_INVALID_ARG, Vn_PostNamedResidentActionV1(&post, &firing));
@@ -2419,6 +2428,9 @@ TEST(CanonicalPackSetActivate, NamedPostRejectsSupersededSetAndMismatchedContent
         ASSERT_EQ(VN_OK, Vn_Update());
     }
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    ASSERT_EQ(VN_OK, Vn_TraceStop());
+    std::string output;
+    EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
 TEST(CanonicalPackSetActivate, V2ActivationTraceReplaysEmbeddedMediaAfterSourceLoss) {
