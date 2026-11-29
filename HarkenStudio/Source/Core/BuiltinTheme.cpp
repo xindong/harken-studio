@@ -49,10 +49,11 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.popupBackground = QColor("#222836");
     colors.panelBackground = QColor("#10151F");
     colors.contentBackground = QColor("#0D111A");
-    colors.masterHeaderBackground = QColor("#171C28");
+    colors.shellHeaderBackground = QColor("#171C28");
     colors.toolbarBackground = QColor("#0D111A");
-    colors.masterFooterBackground = QColor("#0D111A");
+    colors.shellFooterBackground = QColor("#0D111A");
     colors.primaryHeaderBackground = QColor("#1B2130");
+    colors.dockHeaderBackground = colors.primaryHeaderBackground;
     colors.secondaryHeaderBackground = QColor("#171C28");
     colors.tableShellBackground = QColor("#1B2130");
     colors.tableContentBackground = colors.contentBackground;
@@ -332,10 +333,11 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.popupBackground = QColor("#FAFCFE");
     colors.panelBackground = QColor("#EEF2F6");
     colors.contentBackground = QColor("#FFFFFF");
-    colors.masterHeaderBackground = QColor("#DCE4EC");
+    colors.shellHeaderBackground = QColor("#DCE4EC");
     colors.toolbarBackground = QColor("#F4F6F9");
-    colors.masterFooterBackground = QColor("#E2E8EF");
+    colors.shellFooterBackground = QColor("#E2E8EF");
     colors.primaryHeaderBackground = QColor("#DCE4EC");
+    colors.dockHeaderBackground = colors.primaryHeaderBackground;
     colors.secondaryHeaderBackground = QColor("#EEF3F7");
     colors.tableShellBackground = QColor("#E2E8EF");
     colors.tableContentBackground = colors.contentBackground;

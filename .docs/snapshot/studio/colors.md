@@ -1,6 +1,6 @@
 # Studio 主题配色、排版与尺寸
 
-2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
+2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-30 拆分 Main shell header / Dock header / Main shell footer 三项底色，Colors 改为分类分组表格，色块改为可单击编辑的字段，Spacing & Sizing 增加分类与搜索过滤。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
 
 主题拥有自己的颜色职责、职责到绘制位置的绑定和一个或多个色卡。色卡提供该主题各职责的颜色值及明暗模式，用户修改按主题和色卡隔离。不同主题可以使用不同的职责清单；一个主题可以让网格复用边界色，另一个主题可以提供独立网格色。Renderer 继续消费完整、不可变的样式快照。
 
@@ -45,7 +45,7 @@ Studio Default 的比例字体优先采用系统已安装的 Inter，其次是 S
 
 2026-11-07 起布局采用“全局档位 → 组件推导”两层。主题只拥有 18 个全局档位，`tokens.metrics` 也只接受这些键；其他组件、图表与 Dock 尺寸由 `ThemeMetricsDerivation` 统一推导，Dark / Light 共用。
 
-**Preferences → Appearance → Theme Configuration → Spacing & Sizing** 按 Spacing、Corner Radius、Border Width、Control Height 和 Icon Size 分组列出下表的 18 个基础尺寸。分类标题沿用 Shortcuts 表格的固定分组，组内显示档位名称。悬停在该行任一单元格可查看其用途，直接在 `Value` 列编辑，对照 `Theme Default` 列的原始值。两列都以 Editor Scale 为 100% 时的逻辑像素表示。修改按主题和尺寸键保存在 `Appearance/ThemeMetrics`，同一主题的所有色卡共用。选中尺寸行后，`Reset Selected` 恢复该项，`Reset All` 恢复此主题的全部尺寸。Colors 和 Spacing & Sizing 的三列默认等宽，可拖动表头分隔线调整列宽，双击分隔线恢复均分。
+**Preferences → Appearance → Theme Configuration → Spacing & Sizing** 按 Spacing、Corner Radius、Border Width、Control Height 和 Icon Size 分组列出下表的 18 个基础尺寸。分类标题沿用 Shortcuts 表格的固定分组，组内显示档位名称。表格上方与 Colors 相同，左侧为分类选择（默认 All categories），右侧为搜索框，搜索覆盖尺寸名称、分类、用途说明及尺寸键；某分类下没有匹配项时整组隐藏，全部不匹配时显示 No matching dimensions.。悬停在该行任一单元格可查看其用途，直接在 `Value` 列编辑，对照 `Theme Default` 列的原始值。两列都以 Editor Scale 为 100% 时的逻辑像素表示。修改按主题和尺寸键保存在 `Appearance/ThemeMetrics`，同一主题的所有色卡共用。选中尺寸行后，`Reset Selected` 恢复该项，`Reset All` 恢复此主题的全部尺寸。Colors 和 Spacing & Sizing 的三列默认等宽，可拖动表头分隔线调整列宽，双击分隔线恢复均分。
 
 | 档位 | 主题键 | Studio Default |
 |---|---|---|
@@ -71,9 +71,9 @@ Studio Default 的比例字体优先采用系统已安装的 Inter，其次是 S
 
 Explorer 的 Assets / Resources 与 Selection Editor 的 Content / Transition 共用面板分区（`PaneSection` / `PaneSectionStack`）：带首要边界外框，标题居中，分区间 1px 边界可拖动调高，收起后让出空间并记住尺寸；标题只有底边线，首个分区上方由外框、其余由分隔边界提供上边线，切换按钮铺满标题栏，悬停时 `interaction.hover` 覆盖整个标题，鼠标为手形。Inspector 与设置表单按“块”排列：字段行高等于字段高，行与行之间、分节内容的上下边距都是控件间距，因此字段行与表格等块状内容离分节标题的距离一致，行距与树和表格的行高同为 24。蓝图节点行、标题栏窗口按钮宽、Fader 最小高度和 Timeline 标尺高度不随字段高收缩，分别取行高或较大控件高度推导。重命名编辑框高度为字段高并在行内居中，横向起点退回边框与 `QLineEdit` 固有文字边距，编辑时文字位置不变。
 
-Dock 标签栏以 `chrome.titleBarHeight` 为行高基准，默认总高 30 个逻辑像素，字体较大时可随内容增高。每个 Dock 组只在当前展示的页签顶部画线，紧贴外框内沿。焦点所在组的顶线和页签文字使用强调色，其他组当前页签的顶线直接使用次级强调的 RGB 实色。失焦页签文字使用主要前景。页签之间的竖线和标签栏底线均使用 `border.layout`，默认宽 1 个逻辑像素。底线贯穿未展示页签、空白区和按钮下方，仅在各组展示页签下方断开，让页签与 Dock 内容区的 `panel.background` 底色连成一片。未展示页签使用标签栏的 `masterHeader.background`，悬停时叠加 `interaction.hover`。标签图标、关闭、固定和标签菜单按钮在整行内垂直居中。标签图标与蓝图工具栏共用 `iconExtent`，同行按钮使用 `controlHeight` 方形背景，默认均为 20 × 20 个逻辑像素，上下各留 5 像素。标签文字统一使用底部紧凑内距校正基线。
+Dock 标签栏以 `chrome.titleBarHeight` 为行高基准，默认总高 30 个逻辑像素，字体较大时可随内容增高。每个 Dock 组只在当前展示的页签顶部画线，紧贴外框内沿。焦点所在组的顶线和页签文字使用强调色，其他组当前页签的顶线直接使用次级强调的 RGB 实色。失焦页签文字使用主要前景。页签之间的竖线和标签栏底线均使用 `border.layout`，默认宽 1 个逻辑像素。底线贯穿未展示页签、空白区和按钮下方，仅在各组展示页签下方断开，让页签与 Dock 内容区的 `panel.background` 底色连成一片。未展示页签使用标签栏的 `shell.headerBackground`，悬停时叠加 `interaction.hover`。标签图标、关闭、固定和标签菜单按钮在整行内垂直居中。标签图标与蓝图工具栏共用 `iconExtent`，同行按钮使用 `controlHeight` 方形背景，默认均为 20 × 20 个逻辑像素，上下各留 5 像素。标签文字统一使用底部紧凑内距校正基线。
 
-普通页签的当前项承接 `content.background`，Inspector 当前分类与设置侧栏当前项承接所在面板的底色。未选页签按所在分区层级取 `header.primary` 或 `header.secondary`。横排只在当前页签左右画 `border.layout`，Preferences 和 Project Settings 的侧栏只在当前分类上下画线。当前项朝向内容区的一边开口，贴到外框的一侧共用外框。Inspector 和设置侧栏借用 Dock 外框。Inspector 在页边距内用一圈 `border.layout` 包住可滚动的字段区。Theme Configuration 的外框包住整个分组。
+普通页签的当前项承接 `content.background`，Inspector 当前分类与设置侧栏当前项承接所在面板的底色。未选页签按所在分区层级取 `header.primary` 或 `header.secondary`。横排只在当前页签左右画 `border.layout`，Preferences 和 Project Settings 的侧栏只在当前分类上下画线，整列（含最后一项以下的空白和侧栏滚动条区域）统一取 `header.primary`，不露出面板底色。Explorer Assets 中相邻分组行之间的 1 像素分隔取 `content.background`，与树的底色相同，呈现为缝隙而非边框。当前项朝向内容区的一边开口，贴到外框的一侧共用外框。Inspector 和设置侧栏借用 Dock 外框。Inspector 在页边距内用一圈 `border.layout` 包住可滚动的字段区。Theme Configuration 的外框包住整个分组。
 
 主窗口、浮动窗口与对话框标题栏共用 `TitleBarBase`，由它负责背景绘制、标题栏与窗口按钮尺寸，以及主题、字体、屏幕和最大化状态变化。窗口按钮基于 `QAbstractButton`，尺寸只由标题栏根据主题壳层尺寸和内容高度设置，不继承表单 `QPushButton` 的字段高度限制；QSS 只声明其视觉状态。各类标题栏按菜单、项目名或对话框名称计算所需的内容高度。
 
@@ -150,7 +150,7 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 | 主要强调 | `accent.primary` | 控件激活、焦点与强调边框、滑条填充、曲线编辑点与手柄激活 |
 | 强调底上的前景 | `accent.text` | 实色强调控件和强调底色选区内的文字与单色图标 |
 | 工作区 | `workspace.background` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
-| 窗口栏位 | `masterHeader.background`、`toolbar.background`、`masterFooter.background` | 分别对应窗口及 Dock 标题栏、主工具栏和窗口底部的日志状态栏 |
+| 窗口栏位 | `shell.headerBackground`、`dock.headerBackground`、`toolbar.background`、`shell.footerBackground` | Main shell header 用于主窗口、浮动窗口和对话框的标题栏及主菜单栏；Dock header 用于 Dock 标题栏、Dock 页签行和自动隐藏侧栏，默认与一级标题同色（Dark `#1B2130`，Light `#DCE4EC`）；Toolbar 用于主工具栏；Main shell footer 用于窗口底部的日志状态栏 |
 | 面板与正文 | `panel.background`、`content.background` | Panel 用于面板主体。Content 用于 Explorer 分区、Inspector 字段区、只读输出、轨道下方留白、波形、曲线与仪表绘图区，包括未点亮的电平槽 |
 | 分区标题 | `header.primary`、`header.secondary` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
 | 表格外壳与正文 | `table.shellBackground`、`table.contentBackground` | Background 分类下的 Table shell background 用于列头与表尾操作栏（含分组表尾）。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
@@ -277,12 +277,12 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 
 ## 用户颜色定制
 
-Studio Default 提供 91 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
+Studio Default 提供 92 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
 
 | 分类 | 数量 | 开放范围 |
 |---|---|---|
 | Globals.Foreground | 4 | 主要前景、次要前景、标题前景、强调底上的前景 |
-| Globals.Background | 12 | 工作区、主标题栏、主工具栏、主底栏、面板、正文、一级标题、二级标题、表格外壳、表格正文、浮层、布局边界 |
+| Globals.Background | 13 | 工作区、主外壳标题栏、Dock 标题栏、主工具栏、主外壳底栏、面板、正文、一级标题、二级标题、表格外壳、表格正文、浮层、布局边界 |
 | Globals.Component | 4 | 组件底色、组件边框、网格与刻度、滚动条滑块 |
 | Globals.States | 8 | 主要强调、次级强调、成功、警告、错误、播放、停止、禁用 |
 | Globals.Interaction | 3 | 悬停叠色、选中背景、拖放叠色 |
@@ -297,7 +297,7 @@ Studio Default 提供 91 个可编辑源颜色角色，共 13 类。每项包含
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、主要强调、主要前景、次要前景、成功、警告、错误、次级强调十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
 
-Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。分类和搜索共同过滤颜色列表，搜索覆盖职责名称、分类、用途说明及颜色键。列表并列展示当前颜色与 `Palette Default`，两列默认使用 48 个逻辑像素宽的色块，下方等宽的 4 个逻辑像素细条与色块紧贴、共用外边框，中间仅以一条边框线分隔。色块外框与内部横线使用次要边界 `component.border`，两列均随实时预览刷新。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看该颜色的用途。双击该行，或将焦点移至该行后按 Enter，可打开 `ColorEditorDialog`。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。次级强调只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
+Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。表格与 Spacing & Sizing 相同，以分类标题行分组，组内列出职责；分类选择和搜索共同过滤，搜索覆盖职责名称、分类、用途说明及颜色键，某分类下没有匹配项时整组隐藏。列表并列展示当前颜色与 `Palette Default`，两列使用同一个单元格组件：左侧为色块预览字段，右侧为字段外的十六进制色值。色块宽 48 个逻辑像素，底部 4 个逻辑像素细条显示不透明度，外框沿用预览字段的组件边框，两列均随实时预览刷新。两列都是浮在行上的控件，选中行时呈现一致。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看该颜色的用途。当前颜色列的色块是与 Filter 预览等相同的预览字段：悬停时边框变为主要强调，单击打开 `ColorEditorDialog`；`Palette Default` 列的色块为只读，不响应悬停和点击。双击行或按 Enter 不再打开编辑器，与 Typography、Spacing & Sizing 的行内编辑方式一致。已自定义的职责名称按自定义值样式显示。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。次级强调只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
 
 吸管右侧的 HEX 输入框与选色区域、通道数值和屏幕拾色同步。次级强调接受六位 `#RRGGBB`。支持透明度的职责还接受八位 `#AARRGGBB`，前两位为透明度。输入或粘贴时均可省略 `#`。完整色值会实时预览，未写完或无效的输入在结束编辑时恢复为最近的有效色值。
 

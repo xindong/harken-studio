@@ -5,6 +5,8 @@
 
 #include <QPointer>
 
+#include <functional>
+
 class QComboBox;
 class QDialog;
 class QHideEvent;
@@ -13,6 +15,7 @@ class QPushButton;
 class QShowEvent;
 class QSpinBox;
 class QTimer;
+class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace harken::studio {
@@ -70,6 +73,10 @@ private:
     void buildMetrics(QWidget* section);
     void refreshMetrics();
     void refreshMetricActions();
+    void filterMetrics();
+    void bindGroupedTree(ProportionalTreeWidget* tree);
+    static QTreeWidgetItem* filterGroupedTree(QTreeWidget* tree, const QString& group,
+        const std::function<bool(const QTreeWidgetItem*)>& matches);
 
     ThemeManager* themeManager_ = nullptr;
     QComboBox* themeCombo_ = nullptr;
@@ -94,6 +101,9 @@ private:
     QPushButton* fontRoleReset_ = nullptr;
     QPushButton* typographyReset_ = nullptr;
     ProportionalTreeWidget* metricTree_ = nullptr;
+    QComboBox* metricGroup_ = nullptr;
+    SearchField* metricSearch_ = nullptr;
+    QLabel* metricTableMessage_ = nullptr;
     QPushButton* metricsResetSelected_ = nullptr;
     QPushButton* metricsReset_ = nullptr;
     QPointer<ColorEditorDialog> colorDialog_;

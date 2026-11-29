@@ -9,6 +9,7 @@
 #include "Dialogs/Settings/Pages/AppearancePage.h"
 #include "Widgets/Common/LinearSliderPresenter.h"
 #include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Common/PreviewField.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -30,6 +31,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
 #include <gtest/gtest.h>
 
@@ -67,20 +69,27 @@ bool applyColorPreset(QComboBox& presets, const QString& id)
 
 bool selectColor(QTreeWidget& colors, const QString& key)
 {
-    for (int i = 0; i < colors.topLevelItemCount(); ++i) {
-        auto* item = colors.topLevelItem(i);
-        if (item->data(0, Qt::UserRole).toString() == key) {
-            colors.setCurrentItem(item);
+    for (QTreeWidgetItemIterator it(&colors, QTreeWidgetItemIterator::NoChildren); *it; ++it) {
+        if ((*it)->data(0, Qt::UserRole).toString() == key) {
+            colors.setCurrentItem(*it);
             return true;
         }
     }
     return false;
 }
 
+QColor shownColor(QTreeWidget& colors)
+{
+    auto* field = colors.currentItem() ? colors.itemWidget(colors.currentItem(), 1) : nullptr;
+    return field ? QColor(field->accessibleDescription()) : QColor();
+}
+
 harken::studio::ColorEditorDialog* openColorEditor(QWidget& page, QTreeWidget& colors)
 {
-    if (!colors.currentItem()) return nullptr;
-    colors.itemActivated(colors.currentItem(), 1);
+    auto* cell = colors.currentItem() ? colors.itemWidget(colors.currentItem(), 1) : nullptr;
+    auto* field = cell ? cell->findChild<harken::studio::PreviewField*>() : nullptr;
+    if (!field) return nullptr;
+    emit field->clicked();
     return page.findChild<harken::studio::ColorEditorDialog*>(QStringLiteral("appearanceColorDialog"));
 }
 
@@ -624,7 +633,7 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, externalColor);
     EXPECT_EQ(themes->currentData().toString(), appearance.themeId);
     EXPECT_EQ(presets->currentData().toString(), appearance.paletteId);
-    EXPECT_EQ(QColor(colors->currentItem()->text(1)), externalColor);
+    EXPECT_EQ(shownColor(*colors), externalColor);
 }
 
 TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
@@ -750,16 +759,12 @@ TEST_F(SettingsApplyContractTest, EveryPaletteRoleHasIdenticalPreviewAndCommitte
     ASSERT_NE(presets, nullptr);
     const auto presentation = [&] {
         QMap<QString, QImage> images;
-        for (int row = 0; row < colors->topLevelItemCount(); ++row) {
-            const auto* item = colors->topLevelItem(row);
+        for (QTreeWidgetItemIterator it(colors, QTreeWidgetItemIterator::NoChildren); *it; ++it) {
+            const auto* item = *it;
             const QString key = item->data(0, Qt::UserRole).toString();
-            for (const int column : {1, 2}) {
-                const auto icon = item->icon(column);
-                const auto sizes = icon.availableSizes();
-                for (const auto& size : sizes)
-                    images.insert(key + QStringLiteral("/%1/%2x%3").arg(column).arg(size.width()).arg(size.height()),
-                                  icon.pixmap(size).toImage());
-            }
+            for (const int column : {1, 2})
+                images.insert(key + QStringLiteral("/%1").arg(column),
+                              colors->itemWidget(const_cast<QTreeWidgetItem*>(item), column)->grab().toImage());
         }
         for (int index = 0; index < presets->count(); ++index)
             images.insert(QStringLiteral("preset/") + presets->itemData(index).toString(),
@@ -839,7 +844,7 @@ TEST_F(SettingsApplyContractTest, FailedPickerCommitAndPageDestructionRestoreCom
 
         EXPECT_EQ(manager.appearance(), committed);
         EXPECT_EQ(manager.snapshot()->ui.colors.textPrimary, original->ui.colors.textPrimary);
-        EXPECT_EQ(QColor(colors->currentItem()->text(1)), original->ui.colors.textPrimary);
+        EXPECT_EQ(shownColor(*colors), original->ui.colors.textPrimary);
         EXPECT_EQ(storedValues(*stored), before);
         EXPECT_FALSE(error->text().isEmpty());
         QCoreApplication::sendPostedEvents(picker, QEvent::DeferredDelete);

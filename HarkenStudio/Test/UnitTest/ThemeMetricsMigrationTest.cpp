@@ -1429,7 +1429,7 @@ TEST(ThemeMetricsMigration, WindowChromePreservesControlBoundsAndSurfaceAcrossPr
             }
             const auto image = renderWidget(*bar);
             EXPECT_EQ(image.pixelColor(image.width() / 2, image.height() - 2),
-                      theme.colors().masterHeaderBackground);
+                      theme.colors().shellHeaderBackground);
         }
     };
 

@@ -2,11 +2,15 @@
 
 #include "Core/ThemeLayout.h"
 #include "Core/ThemeStyleTokens.h"
+#include "Widgets/Common/DialogFormLayout.h"
 #include "Widgets/Common/ProportionalTreeWidget.h"
+#include "Widgets/Common/SearchField.h"
 #include "Widgets/Common/TableItemDelegate.h"
 #include "Widgets/Common/TableWidget.h"
 
+#include <QComboBox>
 #include <QHash>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -18,6 +22,18 @@ namespace harken::studio {
 void AppearancePage::buildMetrics(QWidget* section)
 {
     auto* layout = static_cast<QVBoxLayout*>(section->layout());
+    metricGroup_ = new QComboBox(section);
+    metricGroup_->setObjectName(QStringLiteral("appearanceMetricGroup"));
+    metricGroup_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    metricGroup_->addItem(tr("All categories"), QString());
+    metricSearch_ = new SearchField(section);
+    metricSearch_->setObjectName(QStringLiteral("appearanceMetricSearch"));
+    metricSearch_->setPlaceholderText(tr("Search dimensions and uses..."));
+    auto* filters = makeForm();
+    filters->addWidget(metricGroup_, 0, 0, Qt::AlignLeft);
+    filters->addWidget(metricSearch_, 0, 1);
+    layout->addLayout(filters);
+
     auto* table = new TableWidget(TableOptions::display(), section, themeManager_);
     table->setColumnsMovable(false);
     themeManager_->bindMetrics(table, [table](const ThemeMetrics& metrics) {
@@ -29,12 +45,17 @@ void AppearancePage::buildMetrics(QWidget* section)
     metricTree_->setRootIsDecorated(false);
     metricTree_->setAllColumnsShowFocus(true);
     metricTree_->setContextMenuPolicy(Qt::PreventContextMenu);
+    bindGroupedTree(metricTree_);
+    metricTableMessage_ = table->bodyMessage();
     QHash<QString, QTreeWidgetItem*> groups;
     for (const auto& token : themeMetricTokens()) {
         const QString key = QString::fromLatin1(token.key);
         auto*& group = groups[QString::fromLatin1(token.group)];
-        if (!group)
+        if (!group) {
+            metricGroup_->addItem(tr(token.group), QString::fromLatin1(token.group));
             group = metricTree_->createGroup(tr(token.group));
+            group->setData(0, Qt::UserRole, QString::fromLatin1(token.group));
+        }
         auto* row = new QTreeWidgetItem(group, {tr(token.label)});
         row->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         row->setData(0, Qt::UserRole, key);
@@ -78,11 +99,8 @@ void AppearancePage::buildMetrics(QWidget* section)
     layout->addLayout(actions);
 
     connect(metricTree_, &QTreeWidget::itemSelectionChanged, this, &AppearancePage::refreshMetricActions);
-    connect(metricTree_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* group) {
-        const auto selected = metricTree_->selectedItems();
-        if (!selected.isEmpty() && selected.front()->parent() == group)
-            metricTree_->clearSelection();
-    });
+    connect(metricGroup_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AppearancePage::filterMetrics);
+    connect(metricSearch_, &QLineEdit::textChanged, this, &AppearancePage::filterMetrics);
     connect(metricsResetSelected_, &QPushButton::clicked, this, [this] {
         const auto selected = metricTree_->selectedItems();
         if (selected.isEmpty()) return;
@@ -102,6 +120,8 @@ void AppearancePage::refreshMetrics()
     const auto& metrics = themeManager_->unscaledSnapshot()->ui.metrics;
     const auto overrides = appearance_.metrics.value(appearance_.themeId);
     metricTree_->setEnabled(basePalette_.has_value());
+    metricGroup_->setEnabled(basePalette_.has_value());
+    metricSearch_->setEnabled(basePalette_.has_value());
     for (QTreeWidgetItemIterator it(metricTree_, QTreeWidgetItemIterator::NoChildren); *it; ++it) {
         auto* row = *it;
         const QString key = row->data(0, Qt::UserRole).toString();
@@ -113,6 +133,24 @@ void AppearancePage::refreshMetrics()
         row->setData(0, TableTextRole, static_cast<int>(overrides.contains(key)
             ? TableTextState::Custom : TableTextState::Normal));
     }
+    filterMetrics();
+}
+
+void AppearancePage::filterMetrics()
+{
+    const QString query = metricSearch_->text().trimmed();
+    auto* first = filterGroupedTree(metricTree_, metricGroup_->currentData().toString(),
+        [&query](const QTreeWidgetItem* row) {
+            const auto* token = findThemeMetricToken(row->data(0, Qt::UserRole).toString());
+            const QString searchable = tr(token->label) + QLatin1Char(' ') + tr(token->group)
+                + QLatin1Char(' ') + tr(token->description) + QLatin1Char(' ') + QString::fromLatin1(token->key);
+            return searchable.contains(query, Qt::CaseInsensitive);
+        });
+    const auto selected = metricTree_->selectedItems();
+    if (!selected.isEmpty() && (selected.front()->isHidden() || selected.front()->parent()->isHidden()))
+        metricTree_->clearSelection();
+    metricTableMessage_->setText(tr("No matching dimensions."));
+    metricTableMessage_->setVisible(!first);
     refreshMetricActions();
 }
 

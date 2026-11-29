@@ -168,7 +168,7 @@ QMainWindow::separator:hover {
    ========================================================================== */
 
 QMenuBar {
-    background-color: @masterHeaderBackground@;
+    background-color: @shellHeaderBackground@;
     border-bottom: @borderWidth@px solid @borderLayout@;
     padding: @controlGap@px;
 }
@@ -1439,8 +1439,9 @@ QWidget#settingsSearchBar {
     border-bottom: @borderWidth@px solid @borderLayout@;
 }
 
+QWidget#settingsCategorySidebar,
 #settingsCategoryList {
-    background-color: @panelBackground@;
+    background-color: @primaryHeaderBackground@;
     selection-background-color: @panelBackground@;
     border: none;
     outline: none;
@@ -1968,7 +1969,7 @@ QSplitter[splitterRole="border"]::handle:enabled:hover {
    ========================================================================== */
 
 QStatusBar {
-    background-color: @masterFooterBackground@;
+    background-color: @shellFooterBackground@;
     border: none;
     color: @textSecondary@;
 }
@@ -2015,7 +2016,7 @@ QSizeGrip {
 
 /* ── Title Bar ─────────────────────────────────────────────────────── */
 #TitleBarWidget {
-    background-color: @masterHeaderBackground@;
+    background-color: @shellHeaderBackground@;
     border: none;
 }
 

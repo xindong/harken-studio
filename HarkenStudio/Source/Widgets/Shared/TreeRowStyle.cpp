@@ -91,7 +91,7 @@ static void paintBucketRow(QPainter* p, const QStyleOptionViewItem& opt)
     p->fillRect(r, tc.secondaryHeaderBackground);
     if (hover && !selected)
         p->fillRect(r, tc.hoverOverlay);
-    p->setPen(tc.borderLayout);
+    p->setPen(tc.contentBackground);
     p->drawLine(r.left(), r.bottom(), r.right(), r.bottom());
     if (selected)
         p->fillRect(r, tc.selectedBackground);

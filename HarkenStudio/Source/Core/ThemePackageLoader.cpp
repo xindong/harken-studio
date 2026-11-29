@@ -880,9 +880,10 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
-    COLOR_SLOT("masterHeader.background", ui.colors.masterHeaderBackground);
+    COLOR_SLOT("shell.headerBackground", ui.colors.shellHeaderBackground);
+    COLOR_SLOT("dock.headerBackground", ui.colors.dockHeaderBackground);
     COLOR_SLOT("toolbar.background", ui.colors.toolbarBackground);
-    COLOR_SLOT("masterFooter.background", ui.colors.masterFooterBackground);
+    COLOR_SLOT("shell.footerBackground", ui.colors.shellFooterBackground);
     COLOR_SLOT("header.primary", ui.colors.primaryHeaderBackground);
     COLOR_SLOT("header.secondary", ui.colors.secondaryHeaderBackground);
     COLOR_SLOT("table.shellBackground", ui.colors.tableShellBackground);
@@ -1690,6 +1691,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
     inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
+    inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.secondary"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.primary"));
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));

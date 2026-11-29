@@ -57,9 +57,10 @@ struct ThemeColors
     QColor popupBackground;
     QColor panelBackground;
     QColor contentBackground;
-    QColor masterHeaderBackground;
+    QColor shellHeaderBackground;
+    QColor dockHeaderBackground;
     QColor toolbarBackground;
-    QColor masterFooterBackground;
+    QColor shellFooterBackground;
     QColor primaryHeaderBackground;
     QColor secondaryHeaderBackground;
     QColor tableShellBackground;

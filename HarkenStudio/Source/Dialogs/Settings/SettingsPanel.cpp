@@ -108,6 +108,8 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     contentLayout->setSpacing(0);
 
     categorySidebar_ = new QWidget(this);
+    categorySidebar_->setObjectName(QStringLiteral("settingsCategorySidebar"));
+    categorySidebar_->setAttribute(Qt::WA_StyledBackground, true);
     auto* sidebarLayout = new QHBoxLayout(categorySidebar_);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
     sidebarLayout->setSpacing(0);

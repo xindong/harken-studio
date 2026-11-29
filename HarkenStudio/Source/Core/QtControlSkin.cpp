@@ -506,9 +506,9 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@dropTargetOverlay@"), color(colors().dropTargetOverlay));
     replace(QStringLiteral("@panelBackground@"), color(colors().panelBackground));
     replace(QStringLiteral("@contentBackground@"), color(colors().contentBackground));
-    replace(QStringLiteral("@masterHeaderBackground@"), color(colors().masterHeaderBackground));
+    replace(QStringLiteral("@shellHeaderBackground@"), color(colors().shellHeaderBackground));
     replace(QStringLiteral("@toolbarBackground@"), color(colors().toolbarBackground));
-    replace(QStringLiteral("@masterFooterBackground@"), color(colors().masterFooterBackground));
+    replace(QStringLiteral("@shellFooterBackground@"), color(colors().shellFooterBackground));
     replace(QStringLiteral("@primaryHeaderBackground@"), color(colors().primaryHeaderBackground));
     replace(QStringLiteral("@secondaryHeaderBackground@"), color(colors().secondaryHeaderBackground));
     replace(QStringLiteral("@tableShellBackground@"), color(colors().tableShellBackground));
