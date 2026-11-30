@@ -1485,7 +1485,7 @@
         "VN_ABI_VERSION_MINOR": {
           "edition": "core",
           "type": "u32",
-          "value": 5
+          "value": 6
         },
         "VN_ATTENUATION_MAX_CURVE_POINTS": {
           "edition": "core",
@@ -8843,9 +8843,24 @@
                 }
               },
               "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "expectedFileHashes",
+              "offset": 64,
+              "shape": {
+                "ctype": "const uint64_t*",
+                "kind": "pointer",
+                "storage": {
+                  "count": "memberCount",
+                  "kind": "array",
+                  "stride": "uint64_t"
+                }
+              },
+              "size": 8
             }
           ],
-          "size": 64
+          "size": 72
         },
         "VnCanonicalPackSetActivationReportV1": {
           "alignment": 8,
@@ -26351,11 +26366,22 @@
           },
           "VnCanonicalPackSetActivationDescV2": {
             "acceptedSizes": [
-              64
+              64,
+              72
             ],
-            "currentSize": 64,
-            "mode": "exact-current",
-            "source": "default",
+            "boundaries": [
+              {
+                "field": "expectedFileHashes",
+                "size": 64
+              }
+            ],
+            "boundaryFields": [
+              "expectedFileHashes"
+            ],
+            "currentSize": 72,
+            "missingFields": "unchecked-file-content",
+            "mode": "exact-discrete-prefix",
+            "source": "explicit",
             "unknownSize": "reject"
           },
           "VnCanonicalPackSetActivationReportV1": {
@@ -27574,7 +27600,7 @@
       }
     }
   },
-  "contractSha256": "8b86bee12f1a8af34accf31cc8616a8920ebe4a6d32e447a1073da66bd2c4ce6",
+  "contractSha256": "9146c97192518d940d50721014c092986c434ce8384fd7fe77740ecdf8a30994",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

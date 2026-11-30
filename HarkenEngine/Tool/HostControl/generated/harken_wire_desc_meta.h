@@ -171,6 +171,13 @@ struct WireDescMeta<VnCanonicalPackSetActivationDescV2> {
                 return false;
             }
         }
+        if (offsetof(VnCanonicalPackSetActivationDescV2, expectedFileHashes) + sizeof(void*) <= declared) {
+            if (!ReadArraySection(reader, arena, desc->memberCount,
+                                  static_cast<std::uint32_t>(sizeof(uint64_t)), true,
+                                  reinterpret_cast<const void**>(&desc->expectedFileHashes))) {
+                return false;
+            }
+        }
         return true;
     }
 };

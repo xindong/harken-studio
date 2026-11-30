@@ -673,7 +673,7 @@ namespace Harken
             Off(f, "VnCanonicalPackSetMemberV2", "structSize", Marshal.OffsetOf<VnCanonicalPackSetMemberV2>("structSize"), 0);
             Off(f, "VnCanonicalPackSetMemberV2", "operation", Marshal.OffsetOf<VnCanonicalPackSetMemberV2>("operation"), 4);
             Off(f, "VnCanonicalPackSetMemberV2", "source", Marshal.OffsetOf<VnCanonicalPackSetMemberV2>("source"), 8);
-            Size(f, "VnCanonicalPackSetActivationDescV2", Marshal.SizeOf<VnCanonicalPackSetActivationDescV2>(), 64);
+            Size(f, "VnCanonicalPackSetActivationDescV2", Marshal.SizeOf<VnCanonicalPackSetActivationDescV2>(), 72);
             Off(f, "VnCanonicalPackSetActivationDescV2", "structSize", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("structSize"), 0);
             Off(f, "VnCanonicalPackSetActivationDescV2", "flags", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("flags"), 4);
             Off(f, "VnCanonicalPackSetActivationDescV2", "expectedCurrentInitHandle", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("expectedCurrentInitHandle"), 8);
@@ -685,6 +685,7 @@ namespace Harken
             Off(f, "VnCanonicalPackSetActivationDescV2", "outputMemberCapacity", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("outputMemberCapacity"), 48);
             Off(f, "VnCanonicalPackSetActivationDescV2", "outputMemberStructSize", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("outputMemberStructSize"), 52);
             Off(f, "VnCanonicalPackSetActivationDescV2", "outputMembers", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("outputMembers"), 56);
+            Off(f, "VnCanonicalPackSetActivationDescV2", "expectedFileHashes", Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>("expectedFileHashes"), 64);
             Size(f, "VnPackVariableFactV1", Marshal.SizeOf<VnPackVariableFactV1>(), 56);
             Off(f, "VnPackVariableFactV1", "variableId", Marshal.OffsetOf<VnPackVariableFactV1>("variableId"), 0);
             Off(f, "VnPackVariableFactV1", "kind", Marshal.OffsetOf<VnPackVariableFactV1>("kind"), 16);

@@ -131490,7 +131490,8 @@ VnResult ActivateCanonicalPackSetAttempt(
     VnCanonicalPackSetActivationReportV1* outReport,
     const std::vector<std::uint32_t>* operations,
     std::vector<std::uint64_t>* traceResources,
-    bool* traceInputMissing, bool widenPrepared, const detail::PackDecodeBudget& outerBudget) {
+    bool* traceInputMissing, bool widenPrepared, const detail::PackDecodeBudget& outerBudget,
+    const std::uint64_t* expectedFileHashes) {
     VariableOperationScope variableOperation(&engine);
     if (descriptor == nullptr || outReport == nullptr ||
         descriptor->structSize != sizeof(VnCanonicalPackSetActivationDescV1) ||
@@ -131599,6 +131600,9 @@ VnResult ActivateCanonicalPackSetAttempt(
                                 *traceInputMissing = (*traceResources)[i] == 0;
                             return result;
                         }
+                        if (expectedFileHashes != nullptr &&
+                            (desc.members[i].flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0 &&
+                            captured[i].hash != expectedFileHashes[i]) return VN_PACK_STALE_REVISION;
                         semanticKey = Fnv1a64(&captured[i].hash, sizeof(captured[i].hash), semanticKey);
                     }
                 }
@@ -131741,7 +131745,8 @@ VnResult ActivateCanonicalPackSetImpl(
     VnCanonicalPackSetActivationReportV1* outReport,
     const std::vector<std::uint32_t>* operations = nullptr,
     std::vector<std::uint64_t>* traceResources = nullptr,
-    bool* traceInputMissing = nullptr, const detail::PackDecodeBudget& outerBudget = {}) {
+    bool* traceInputMissing = nullptr, const detail::PackDecodeBudget& outerBudget = {},
+    const std::uint64_t* expectedFileHashes = nullptr) {
     bool replayable = descriptor && descriptor->structSize == sizeof(*descriptor) &&
         descriptor->members && descriptor->memberStructSize == sizeof(VnCanonicalPackSetMemberV1) &&
         descriptor->memberCount != 0 && ActivationArrayFits(descriptor->memberCount, descriptor->members);
@@ -131762,7 +131767,7 @@ VnResult ActivateCanonicalPackSetImpl(
         PackStagingFaultForTests() == PackStagingFault::None;
     return WithPackCodebookFallback(engine, replayable, [&] {
         return ActivateCanonicalPackSetAttempt(engine, descriptor, outReport, operations,
-                                              traceResources, traceInputMissing, widenPrepared, outerBudget);
+                                              traceResources, traceInputMissing, widenPrepared, outerBudget, expectedFileHashes);
     });
 }
 
@@ -131781,7 +131786,10 @@ VnResult ActivateCanonicalPackSetV2(
         trace.MarkUnreplayable();
         return result;
     };
-    if (input == nullptr || input->structSize != sizeof(*input) || input->flags != 0 ||
+    const bool checkedFiles = input != nullptr && input->structSize == sizeof(*input);
+    const auto* hashes = checkedFiles ? input->expectedFileHashes : nullptr;
+    if (input == nullptr || (!checkedFiles && input->structSize != offsetof(VnCanonicalPackSetActivationDescV2, expectedFileHashes)) ||
+        input->flags != 0 ||
         input->memberStructSize != sizeof(VnCanonicalPackSetMemberV2) ||
         input->members == nullptr || input->memberCount == 0 ||
         outReport == nullptr || outReport->structSize != sizeof(*outReport) ||
@@ -131821,10 +131829,10 @@ VnResult ActivateCanonicalPackSetV2(
     const auto priorRevision = before != nullptr ? before->ledger.setRevision : 0;
     bool missingInput = false;
     const auto result = ActivateCanonicalPackSetImpl(engine, &desc, outReport, &operations,
-        recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget);
+        recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes);
     if (!recording) return result;
     auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
-    if (result == VN_INVALID_ARG) {
+    if (result == VN_INVALID_ARG || (hashes != nullptr && result == VN_PACK_STALE_REVISION)) {
         trace.MarkUnreplayable();
         return result;
     }

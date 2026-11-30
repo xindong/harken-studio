@@ -1356,7 +1356,7 @@ static_assert(offsetof(VnCanonicalPackSetMemberV2, operation) == 4,
 static_assert(offsetof(VnCanonicalPackSetMemberV2, source) == 8,
               "wire table offset drift: VnCanonicalPackSetMemberV2.source");
 
-static_assert(sizeof(VnCanonicalPackSetActivationDescV2) == 64,
+static_assert(sizeof(VnCanonicalPackSetActivationDescV2) == 72,
               "wire table size drift: VnCanonicalPackSetActivationDescV2");
 static_assert(offsetof(VnCanonicalPackSetActivationDescV2, structSize) == 0,
               "wire table offset drift: VnCanonicalPackSetActivationDescV2.structSize");
@@ -1380,6 +1380,8 @@ static_assert(offsetof(VnCanonicalPackSetActivationDescV2, outputMemberStructSiz
               "wire table offset drift: VnCanonicalPackSetActivationDescV2.outputMemberStructSize");
 static_assert(offsetof(VnCanonicalPackSetActivationDescV2, outputMembers) == 56,
               "wire table offset drift: VnCanonicalPackSetActivationDescV2.outputMembers");
+static_assert(offsetof(VnCanonicalPackSetActivationDescV2, expectedFileHashes) == 64,
+              "wire table offset drift: VnCanonicalPackSetActivationDescV2.expectedFileHashes");
 
 static_assert(sizeof(VnPackVariableFactV1) == 56,
               "wire table size drift: VnPackVariableFactV1");

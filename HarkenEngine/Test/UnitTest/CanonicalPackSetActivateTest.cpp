@@ -426,7 +426,8 @@ VnCanonicalPackSetMemberV2 Member(std::uint64_t id, bool init, Provider* provide
 }
 
 VnResult Activate(std::vector<VnCanonicalPackSetMemberV2>& members,
-    VnCanonicalPackSetActivationReportV1& report, std::uint64_t base = 0) {
+    VnCanonicalPackSetActivationReportV1& report, std::uint64_t base = 0,
+    const std::uint64_t* expectedFileHashes = nullptr) {
     std::vector<VnCanonicalPackSetMemberResultV1> results(members.size());
     for (auto& row : results) row.structSize = sizeof(row);
     VnCanonicalPackSetActivationDescV2 desc{};
@@ -435,6 +436,7 @@ VnResult Activate(std::vector<VnCanonicalPackSetMemberV2>& members,
     desc.baseSetRevision = base;
     desc.setRevision = base + 1;
     desc.memberCount = static_cast<std::uint32_t>(members.size());
+    desc.expectedFileHashes = expectedFileHashes;
     desc.memberStructSize = sizeof(members.front());
     desc.members = members.data();
     desc.outputMemberCapacity = desc.memberCount;
@@ -4091,6 +4093,30 @@ TEST(CanonicalPackSetActivate, ProviderVorbisRejectsWrongTrimWithoutReplacingLiv
     const auto after = PostAndCapture(engine, blocks);
     EXPECT_EQ(reference.left, after.left);
     EXPECT_EQ(reference.right, after.right);
+}
+
+TEST(CanonicalPackSetActivate, CheckedFileRevisionRefusesChangedContentAndRetries) {
+    using namespace packstream;
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("pack-stream-checked-file");
+    const auto init = Build(true, PackId("Init"));
+    const auto first = BuildSoundContent(PathSet::ContentId(), 1, true, PlanarSignal(1.0f));
+    const auto next = BuildSoundContent(PathSet::ContentId(), 2, true, PlanarSignal(0.5f));
+    std::uint64_t hashes[]{harken::Fnv1a64(init.data(), init.size()),
+                           harken::Fnv1a64(first.data(), first.size())};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, first));
+    ASSERT_EQ(VN_OK, Activate(set.members, report, 0, hashes));
+    const auto previous = session.Engine()->packComposition.PublishedHandle();
+    const auto changedPath = (set.directory / "Next.pack").string();
+    ASSERT_TRUE(harkentest::WriteBytes(changedPath, next));
+    set.members[1].source.utf8Path = changedPath.c_str();
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Activate(set.members, report, 1, hashes));
+    EXPECT_EQ(previous, session.Engine()->packComposition.PublishedHandle());
+    hashes[1] = harken::Fnv1a64(next.data(), next.size());
+    EXPECT_EQ(VN_OK, Activate(set.members, report, 1, hashes));
+    EXPECT_EQ(2u, report.resultSetRevision);
 }
 
 TEST(CanonicalPackSetActivate, StreamedPackMediaPlaysResidentSamplesWithoutResidentCopy) {

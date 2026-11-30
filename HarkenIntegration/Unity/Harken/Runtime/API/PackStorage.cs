@@ -21,9 +21,9 @@ namespace Harken
             using (var stream = new MemoryStream(bytes, false)) return Inflate(stream);
         }
 
-        internal static byte[] ReadBinary(Stream file)
+        internal static byte[] ReadBinary(Stream file, out bool compressed)
         {
-            bool compressed = file.ReadByte() == 0x1f && file.ReadByte() == 0x8b;
+            compressed = file.ReadByte() == 0x1f && file.ReadByte() == 0x8b;
             file.Position = 0;
             return compressed ? Inflate(file) : ReadPlain(file);
         }

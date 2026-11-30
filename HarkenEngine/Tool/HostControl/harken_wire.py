@@ -169,6 +169,14 @@ TABLE_JSON = r'''
         ],
         "missingFields": "legacy-proximity-frequency-and-disabled-highpass",
         "unknownSize": "reject"
+      },
+      "VnCanonicalPackSetActivationDescV2": {
+        "mode": "exact-discrete-prefix",
+        "boundaryFields": [
+          "expectedFileHashes"
+        ],
+        "missingFields": "unchecked-file-content",
+        "unknownSize": "reject"
       }
     },
     "nonStandaloneStructSizePolicies": {
@@ -3108,6 +3116,17 @@ TABLE_JSON = r'''
               "stride": "VnCanonicalPackSetMemberResultV1"
             },
             "ctype": "VnCanonicalPackSetMemberResultV1*"
+          }
+        ],
+        [
+          "expectedFileHashes",
+          {
+            "ptr": {
+              "kind": "array",
+              "count": "memberCount",
+              "stride": "uint64_t"
+            },
+            "ctype": "const uint64_t*"
           }
         ]
       ]
@@ -13771,7 +13790,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 5
+        "value": 6
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",

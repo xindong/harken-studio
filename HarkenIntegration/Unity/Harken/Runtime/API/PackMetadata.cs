@@ -134,9 +134,10 @@ namespace Harken
         internal readonly uint Kind, Operation;
         internal readonly Pack Expected;
         internal readonly byte[] Bytes;
+        internal readonly PackMetadataInput Input;
         internal PackMetadataMember(ulong id, uint kind, Pack expected, uint operation = VnConstants.VN_PACK_MEMBER_KEEP,
-            byte[] bytes = null)
-        { Id = id; Kind = kind; Expected = expected; Operation = operation; Bytes = bytes; }
+            byte[] bytes = null, PackMetadataInput input = null)
+        { Id = id; Kind = kind; Expected = expected; Operation = operation; Bytes = bytes; Input = input; }
     }
 
     internal static class PackMetadataNative
@@ -202,6 +203,8 @@ namespace Harken
             report = default;
             results = null;
             int[] providers = null;
+            GCHandle[] paths = null;
+            ulong[] fileHashes = null;
             try
             {
                 var native = new VnCanonicalPackSetMemberV2[members.Length];
@@ -219,32 +222,48 @@ namespace Harken
                     member.source.expectedHandle = source.Expected.Handle;
                     rows[i].structSize = (uint)sizeof(VnCanonicalPackSetMemberResultV1);
                     if (source.Operation == VnConstants.VN_PACK_MEMBER_KEEP) continue;
+                    if (source.Input?.PlainFilePath != null && HarkenEngine.NativeAbiMinor >= 6)
+                    {
+                        paths ??= new GCHandle[checked(members.Length * 2)];
+                        fileHashes ??= new ulong[members.Length];
+                        paths[i * 2] = GCHandle.Alloc(Encoding.UTF8.GetBytes(source.Input.PlainFilePath + "\0"), GCHandleType.Pinned);
+                        paths[i * 2 + 1] = GCHandle.Alloc(Encoding.UTF8.GetBytes(source.Input.ContainmentRoot + "\0"), GCHandleType.Pinned);
+                        member.source.flags = VnConstants.VN_CANONICAL_PACK_SET_MEMBER_ROOT;
+                        member.source.utf8Path = paths[i * 2].AddrOfPinnedObject();
+                        member.source.utf8ContainmentRoot = paths[i * 2 + 1].AddrOfPinnedObject();
+                        fileHashes[i] = source.Input.Facts.contentHash;
+                        continue;
+                    }
                     providers[i] = PackByteProvider.Register(PackByteProvider.PreparedBytes, source.Bytes);
                     if (providers[i] == 0) return VnResult.VN_BACKPRESSURE;
                     PackByteProvider.BindMember(ref member.source, providers[i]);
                 }
-                VnResult result = ActivatePrepared(native, rows, members.Length, init, revision, out report);
+                VnResult result = ActivatePrepared(native, rows, members.Length, init, revision, out report, fileHashes);
                 if (result == VnResult.VN_OK) results = rows;
                 return result;
             }
             catch (OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
             finally
             {
+                if (paths != null) foreach (var path in paths) if (path.IsAllocated) path.Free();
                 if (providers != null) foreach (int key in providers) if (key != 0) PackByteProvider.Unregister(key);
             }
         }
 
         internal static unsafe VnResult ActivatePrepared(VnCanonicalPackSetMemberV2[] members,
             VnCanonicalPackSetMemberResultV1[] rows, int count, Pack init, ulong revision,
-            out VnCanonicalPackSetActivationReportV1 report)
+            out VnCanonicalPackSetActivationReportV1 report, ulong[] fileHashes = null)
         {
             report = default;
+            fixed (ulong* hashes = fileHashes)
             fixed (VnCanonicalPackSetMemberV2* membersPtr = members)
             fixed (VnCanonicalPackSetMemberResultV1* rowsPtr = rows)
             {
                 var desc = new VnCanonicalPackSetActivationDescV2
                 {
-                    structSize = (uint)sizeof(VnCanonicalPackSetActivationDescV2),
+                    structSize = HarkenEngine.NativeAbiMinor >= 6 ? (uint)sizeof(VnCanonicalPackSetActivationDescV2)
+                        : (uint)Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>(nameof(VnCanonicalPackSetActivationDescV2.expectedFileHashes)),
+                    expectedFileHashes = (IntPtr)hashes,
                     expectedCurrentInitHandle = init.Handle, baseSetRevision = revision, setRevision = revision + 1,
                     memberCount = (uint)count, memberStructSize = (uint)sizeof(VnCanonicalPackSetMemberV2),
                     members = (IntPtr)membersPtr, outputMemberCapacity = (uint)count,

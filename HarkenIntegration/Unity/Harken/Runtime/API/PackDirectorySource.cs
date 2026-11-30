@@ -7,6 +7,8 @@ namespace Harken
     {
         internal byte[] Bytes;
         internal byte[] Json;
+        internal string PlainFilePath;
+        internal string ContainmentRoot;
         internal PackMetadata Names;
         internal VnPackInspectReportV1 Facts;
         internal int ByteCount => Bytes.Length;
@@ -51,11 +53,11 @@ namespace Harken
             {
                 if (resident) return CaptureResident(name, project, init, retained, out input);
                 string scope = name == null ? string.Empty : Language;
-                VnResult result = CapturePair(name ?? "Init", scope, out byte[] bytes, out byte[] json);
+                VnResult result = CapturePair(name ?? "Init", scope, out byte[] bytes, out byte[] json, out string plainPath);
                 bool fallback = name != null && scope.Length != 0 && result == VnResult.VN_CONTENT_NOT_LOADED;
                 if (fallback)
                 {
-                    result = CapturePair(name, string.Empty, out bytes, out json);
+                    result = CapturePair(name, string.Empty, out bytes, out json, out plainPath);
                     scope = string.Empty;
                     // The original absence is part of the same source decision.
                     if (!PairStillMissing(name, Language)) return VnResult.VN_PACK_STALE_REVISION;
@@ -66,7 +68,8 @@ namespace Harken
                 result = PackMetadataNative.Inspect(bytes, init, names, out VnPackInspectReportV1 facts);
                 if (result != VnResult.VN_OK) return result;
                 names.ProjectId = facts.projectId;
-                input = new PackMetadataInput { Bytes = bytes, Json = json, Names = names, Facts = facts };
+                input = new PackMetadataInput { Bytes = bytes, Json = json, Names = names, Facts = facts,
+                    PlainFilePath = plainPath, ContainmentRoot = Root };
                 return VnResult.VN_OK;
             }
             catch (OutOfMemoryException) { return resident ? VnResult.VN_PACK_RESIDENT_CAPACITY : VnResult.VN_DEVICE_ERROR; }
@@ -111,16 +114,18 @@ namespace Harken
                 return bytes == null && json == null;
         }
 
-        private VnResult CapturePair(string name, string language, out byte[] bytes, out byte[] json)
+        private VnResult CapturePair(string name, string language, out byte[] bytes, out byte[] json, out string plainPath)
         {
             bytes = json = null;
+            plainPath = null;
             string bytesPath = PathFor(name, language, ".bytes"), jsonPath = PathFor(name, language, ".json");
             using (FileStream binary = Open(bytesPath))
             using (FileStream metadata = Open(jsonPath))
             {
                 if (binary == null && metadata == null) return VnResult.VN_CONTENT_NOT_LOADED;
                 if (binary == null || metadata == null) return VnResult.VN_BAD_PACK;
-                bytes = PackStorage.ReadBinary(binary);
+                bytes = PackStorage.ReadBinary(binary, out bool compressed);
+                if (!compressed) plainPath = bytesPath;
                 json = PackStorage.ReadPlain(metadata);
             }
             return VnResult.VN_OK;

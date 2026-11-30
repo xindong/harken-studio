@@ -774,7 +774,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 5u;
+        public const uint VN_ABI_VERSION_MINOR = 6u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -1675,6 +1675,7 @@ namespace Harken
     public uint outputMemberCapacity;
     public uint outputMemberStructSize;
     public IntPtr outputMembers;
+    public IntPtr expectedFileHashes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
