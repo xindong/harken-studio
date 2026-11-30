@@ -507,6 +507,24 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     DATA_TYPE *iX =out;
     T             =init->trig+n2;
 
+#if defined(HV_MDCT_STAGE_VECTOR)
+    do {
+      __m128 x0 = _mm_loadu_ps(iX), x1 = _mm_loadu_ps(iX + 4);
+      __m128 t0 = _mm_loadu_ps(T), t1 = _mm_loadu_ps(T + 4);
+      __m128 re = _mm_shuffle_ps(x0, x1, _MM_SHUFFLE(2,0,2,0));
+      __m128 im = _mm_shuffle_ps(x0, x1, _MM_SHUFFLE(3,1,3,1));
+      __m128 cosines = _mm_shuffle_ps(t0, t1, _MM_SHUFFLE(2,0,2,0));
+      __m128 sines = _mm_shuffle_ps(t0, t1, _MM_SHUFFLE(3,1,3,1));
+      __m128 left = _mm_sub_ps(_mm_mul_ps(re, sines), _mm_mul_ps(im, cosines));
+      __m128 right = _mm_add_ps(_mm_mul_ps(re, cosines), _mm_mul_ps(im, sines));
+      oX1 -= 4;
+      _mm_storeu_ps(oX1, _mm_shuffle_ps(left, left, _MM_SHUFFLE(0,1,2,3)));
+      _mm_storeu_ps(oX2, _mm_xor_ps(right, _mm_set1_ps(-0.0f)));
+      oX2 += 4;
+      iX += 8;
+      T += 8;
+    } while (iX < oX1);
+#else
     do{
       oX1-=4;
 
@@ -527,6 +545,7 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
       T     +=   8;
     }while(iX<oX1);
 
+#endif
     iX=out+n2+n4;
     oX1=out+n4;
     oX2=oX1;
