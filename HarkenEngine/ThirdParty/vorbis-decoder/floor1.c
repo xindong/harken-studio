@@ -444,6 +444,18 @@ static int floor1_inverse2(vorbis_block *vb,vorbis_look_floor *in,void *memo,
   int j;
 
   if(memo){
+    /* After coupling, floor gains are positive and finite. Multiplication
+       preserves both signs of zero, so leave complete zero tail groups alone. */
+    while(n >= 16){
+      uint32_t bits = 0;
+      for(int k = n - 16; k < n; ++k){
+        uint32_t sample;
+        memcpy(&sample, out + k, sizeof(sample));
+        bits |= sample;
+      }
+      if(bits & UINT32_C(0x7fffffff))break;
+      n -= 16;
+    }
     /* render the lines */
     int *fit_value=(int *)memo;
     int hx=0;
@@ -452,7 +464,7 @@ static int floor1_inverse2(vorbis_block *vb,vorbis_look_floor *in,void *memo,
     /* guard lookup against out-of-range values */
     ly=(ly<0?0:ly>255?255:ly);
 
-    for(j=1;j<look->posts;j++){
+    for(j=1;j<look->posts && lx<n;j++){
       int current=look->forward_index[j];
       int hy=fit_value[current]&0x7fff;
       if(hy==fit_value[current]){
