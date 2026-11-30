@@ -297,7 +297,8 @@ bool FeedResampler(VoiceRenderContext& ctx) {
 // the meantime. Only the producer's generation-bound terminal winner
 // (natural end of file and mid-stream integrity abort look identical)
 // converts a drained ring into MarkInputEnd and the normal look-ahead flush.
-bool FeedResamplerFromStream(VoiceRenderContext& ctx) {
+bool FeedResamplerFromStream(VoiceRenderContext& ctx,
+                             std::uint32_t requested = kResampleChunkFrames) {
     ResamplerView& rs = ctx.resampler;
     StreamRing& ring = *ctx.streamRing;
     // Sample end-of-data BEFORE reading the write index. The producer
@@ -309,7 +310,7 @@ bool FeedResamplerFromStream(VoiceRenderContext& ctx) {
     // truncate the tail.
     const bool ended = ring.SourceEnded();
     if (ring.packetDecoder && ring.ReadAvailable()) {
-        const auto count = std::min(kResampleChunkFrames, rs.FreeFrames());
+        const auto count = std::min(requested, rs.FreeFrames());
         if (!count) return false;
         PCMView view{};
         const auto result = ring.packetDecoder->ReadStream(ring, count, ctx.mediaRenderThread, view);
@@ -324,7 +325,7 @@ bool FeedResamplerFromStream(VoiceRenderContext& ctx) {
     const float* planes[kMaxChannels] = {};
     const std::uint32_t span = ring.packetDecoder ? 0 : ring.ContiguousRead(planes);
     if (span > 0) {
-        const std::uint32_t chunk = std::min(kResampleChunkFrames,
+        const std::uint32_t chunk = std::min(requested,
             std::min(span, rs.FreeFrames()));
         if (chunk == 0) {
             return false; // resampler FIFO full; output emission is due
@@ -689,17 +690,17 @@ bool RunPlainPcm(VoiceRenderContext& ctx, std::uint32_t frames) {
     const auto feedFrames = ctx.cascade.plainPcmFeedFrames;
     if (feedFrames != 0) {
         if (ctx.streamRing != nullptr && !ctx.streamRing->packetDecoder) {
-            // Preparation proved that each complete feed fits both FIFOs.
-            // Only the voice-owned FIFO is borrowed; the stream read lease
-            // ends inside FeedResamplerFromStream, after its PCM copy.
-            for (std::uint32_t fed = 0; fed < feedFrames; fed += kResampleChunkFrames) {
-                const bool supplied = FeedResamplerFromStream(ctx);
-                assert(supplied);
-                (void)supplied;
-            }
+            // The input span is contiguous and the voice FIFO has room for the full feed.
+            const bool supplied = FeedResamplerFromStream(ctx, feedFrames);
+            assert(supplied);
+            (void)supplied;
         } else if (ctx.streamRing != nullptr || ctx.mediaDecoder != nullptr) {
             while (ctx.resampler.writeIndex - ctx.resampler.readIndex <= frames) {
-                const bool supplied = ctx.streamRing ? FeedResamplerFromStream(ctx) : FeedResampler(ctx);
+                // Keep the same look-ahead as successive chunk reads, also after a short packet.
+                const auto needed = frames + 1 - (ctx.resampler.writeIndex - ctx.resampler.readIndex);
+                const auto request = static_cast<std::uint32_t>(
+                    (needed + kResampleChunkFrames - 1) / kResampleChunkFrames * kResampleChunkFrames);
+                const bool supplied = ctx.streamRing ? FeedResamplerFromStream(ctx, request) : FeedResampler(ctx);
                 if (!supplied) {
                     // Match the consumption of the interleaved path before
                     // terminal cleanup discards output from a failed read.
