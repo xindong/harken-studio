@@ -527,6 +527,27 @@ void ServiceBusActivity(Engine& engine) noexcept {
     const auto topology = engine.buses.AcceptedTopology();
     const auto* current = engine.buses.AcceptedActivity();
     if (!topology.valid || current == nullptr) return;
+    const auto hold = engine.config.mixRate.SampleRate() / 2;
+    const auto locallyReady = [hold](const BusTree::WorkObservation& fact) {
+        return fact.rendered && fact.localRecoveryReady && !fact.inputActive &&
+            !fact.detectorActive && !fact.physicalVoice && fact.quietFrames >= hold;
+    };
+    if ((!topology.signals || topology.signals->NodeCount() == 0) &&
+        (!current->signals || current->signals->NodeCount() == 0) &&
+        current->order.size() == topology.orderCount &&
+        std::equal(current->order.begin(), current->order.end(), topology.order)) {
+        // All buses already have work. Only a non-master bus ready to sleep
+        // can change this selection, regardless of other owners or routes.
+        const bool needsSelection = std::any_of(current->working.begin(), current->working.end(),
+            [&](const auto& binding) {
+                if (engine.buses.AcceptedWorkRef(binding.bus) != binding.work) return true;
+                BusTree::WorkObservation fact;
+                return binding.bus.index != 0 &&
+                    engine.buses.CaptureWorkObservation(binding.bus, binding.work, fact) &&
+                    locallyReady(fact);
+            });
+        if (!needsSelection) return;
+    }
     CommandQueue::BatchReservation reservation;
     CommandQueue::PreparedBatchProof proof;
     try {
@@ -543,11 +564,9 @@ void ServiceBusActivity(Engine& engine) noexcept {
         const bool signalFacts = current->signals && current->signals->CaptureActivityObservation(signals);
         if (signalFacts) block = std::max(block, signals.blockSequence);
         if (block == 0) return;
-        const auto hold = engine.config.mixRate.SampleRate() / 2;
         for (std::size_t i = 0; i < facts.size(); ++i) {
             const auto& fact = facts[i];
-            if (fact.blockSequence != block || !fact.rendered || !fact.localRecoveryReady ||
-                fact.inputActive || fact.detectorActive || fact.physicalVoice || fact.quietFrames < hold)
+            if (fact.blockSequence != block || !locallyReady(fact))
                 roots.buses.push_back(current->working[i].bus);
         }
         std::vector<std::uint32_t> formalDefinitions;
