@@ -73,7 +73,7 @@ public:
         // Its event is reusable only because completion is drained below.
         thread_local ReadEvent event;
         if (event.handle == nullptr) event.handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (event.handle == nullptr || !ResetEvent(event.handle)) return {};
+        if (event.handle == nullptr) return {};
         OVERLAPPED operation{};
         operation.Offset = static_cast<DWORD>(offset);
         operation.OffsetHigh = static_cast<DWORD>(offset >> 32u);

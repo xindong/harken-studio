@@ -682,6 +682,64 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     }
 }
 
+TEST(StreamRegister, PlanarPackReadAheadPreservesChannelsAndVerifiedPrefixOnTruncation) {
+    constexpr std::uint32_t chunk = 4096;
+    constexpr std::uint32_t total = 4 * chunk + 13;
+    for (auto channels : {2u, harken::kMaxChannels}) {
+        for (bool truncate : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << channels << " channels, truncated=" << truncate);
+            auto input = std::make_shared<ControlledSource>();
+            const auto samples = ServiceSamples(total * channels, 0);
+            input->bytes.resize(samples.size() * sizeof(float));
+            std::memcpy(input->bytes.data(), samples.data(), input->bytes.size());
+            auto range = std::make_shared<harken::PackMediaRange>();
+            range->source = input;
+            range->frameCount = total;
+            range->channelCount = channels;
+            range->sampleRate = kRate;
+            range->chunkFrames = chunk;
+            std::vector<float> staged(channels * chunk);
+            for (unsigned i = 0; i < harken::PackMediaChunkCount(total, chunk); ++i) {
+                ASSERT_EQ(harken::StreamReadStatus::Ok, harken::ReadPlanarMediaChunk(
+                    *input, 0, total, channels, chunk, i, staged.data(), {}));
+                range->chunkChecksums.push_back(harken::PackPcmChunkFingerprint(staged.data(), staged.size()));
+            }
+            // Only the final channel is shortened. The first three complete chunks remain valid.
+            if (truncate) input->bytes.resize((total * (channels - 1) + 3 * chunk + 7) * sizeof(float));
+            input->reads.store(0);
+            harken::EngineConfig config{};
+            config.maxStreams = 1;
+            config.streamRingFrames = 2 * chunk;
+            harken::StreamManager streams(config);
+            harken::StreamManager::StreamFacts facts{};
+            ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
+            ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, channels));
+            std::uint64_t token = 0;
+            ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, total, 1, &token));
+            auto& ring = *streams.RingOf(0);
+            const unsigned verified = truncate ? 3 * chunk : total;
+            for (unsigned frame = 0; frame < verified;) {
+                streams.SyncServe();
+                const float* planes[harken::kMaxChannels]{};
+                const auto n = ring.ContiguousRead(planes);
+                ASSERT_GT(n, 0u);
+                ASSERT_LE(frame + n, verified);
+                for (unsigned ch = 0; ch < channels; ++ch)
+                    ASSERT_EQ(0, std::memcmp(planes[ch], samples.data() + ch * total + frame, n * sizeof(float)));
+                ring.AdvanceRead(n);
+                frame += n;
+            }
+            streams.SyncServe();
+            EXPECT_EQ(truncate ? harken::StreamTerminalReason::IntegrityAbort :
+                                 harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+            if (!truncate) EXPECT_LT(input->reads.load(), channels * harken::PackMediaChunkCount(total, chunk));
+            ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+            streams.SyncServe();
+            EXPECT_EQ(0u, streams.ReadWindowBytes());
+        }
+    }
+}
+
 TEST(StreamRegister, OptionalReadAheadNeverRequiresFutureBytesOrRetriesCancellation) {
     enum class Behavior { Short, Reject, PartialError, Zero, Cancel, RequiredFailure };
     class OptionalSource final : public ControlledSource {

@@ -438,6 +438,8 @@ private:
         std::vector<std::uint8_t> bytes;
         std::uint64_t offset = 0;
         std::size_t validBytes = 0;
+        std::uint64_t nextPlanarFrame = 0;
+        bool Resize(std::size_t size);
         std::atomic<std::uint64_t> capacityBytes{0};
     };
 
@@ -600,7 +602,7 @@ private:
     static bool ReadChunk(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
                           const StreamByteSource& source);
     static bool TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
-                                  const ReadWindow& window) noexcept;
+                                  ReadWindow& window) noexcept;
     static bool ValidateChunk(const ChunkJob& job, const std::vector<float>& staging);
     static void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);

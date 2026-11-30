@@ -1330,11 +1330,36 @@ std::uint64_t StreamManager::ChunkJob::WindowOffset() const noexcept {
     return hkPackStreamFileChunkOffset(file->toc.payloadOffset, chunkIndex, chunkBytes);
 }
 
+bool StreamManager::ReadWindow::Resize(std::size_t size) {
+    try {
+        bytes.resize(size);
+        capacityBytes.store(bytes.capacity(), std::memory_order_release);
+        return true;
+    } catch (const std::bad_alloc&) { return false; }
+}
+
 bool StreamManager::TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
-                                      const ReadWindow& window) noexcept {
-    if ((job.file->packPrivate && !job.file->vorbis) || job.chunkBytes == 0 ||
+                                      ReadWindow& window) noexcept {
+    if (!window.validBytes || job.chunkBytes == 0 ||
         job.chunkBytes > staging.size() * sizeof(float) ||
         window.validBytes > window.bytes.size()) return false;
+    if (job.file->packPrivate && !job.file->vorbis) {
+        const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
+        const auto total = job.file->toc.frameCount;
+        if (first < window.nextPlanarFrame || first >= total) return false;
+        const auto planeFrames = window.validBytes / sizeof(float) / job.channels;
+        const auto available = std::min<std::uint64_t>(job.chunkFrames, total - first);
+        const auto inWindow = first - window.offset;
+        if (inWindow > planeFrames || available > planeFrames - inWindow) return false;
+        for (std::size_t ch = 0; ch < job.channels; ++ch) {
+            auto* out = staging.data() + ch * job.chunkFrames;
+            const auto at = (ch * planeFrames + inWindow) * sizeof(float);
+            std::memcpy(out, window.bytes.data() + at, available * sizeof(float));
+            if (available < job.chunkFrames) std::fill(out + available, out + job.chunkFrames, 0.f);
+        }
+        window.nextPlanarFrame = first + available;
+        return true;
+    }
     const auto offset = job.WindowOffset();
     if (offset < window.offset || offset - window.offset > window.validBytes ||
         job.chunkBytes > window.validBytes - (offset - window.offset)) return false;
@@ -1347,30 +1372,47 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
                               ReadWindow& window, const StreamByteSource& source) {
     const auto required = static_cast<std::size_t>(job.chunkBytes);
     staging.resize(required / sizeof(float) + (required % sizeof(float) != 0));
+    if (job.cancellation.IsCancelled()) return false;
+    if (TryCopyReadWindow(job, staging, window)) return !job.cancellation.IsCancelled();
+    window.validBytes = 0;
     if (job.file->packPrivate && !job.file->vorbis) {
-        // Pack blobs are whole-media planar; each channel is a separate range.
-        return ReadPlanarMediaChunk(source, job.file->packBlobOffset, job.file->toc.frameCount,
-                   job.channels, job.chunkFrames, job.chunkIndex, staging.data(),
-                   job.cancellation) == StreamReadStatus::Ok &&
-               !job.cancellation.IsCancelled();
+        const auto total = job.file->toc.frameCount;
+        const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
+        const auto direct = [&] {
+            return ReadPlanarMediaChunk(source, job.file->packBlobOffset, total,
+                job.channels, job.chunkFrames, job.chunkIndex, staging.data(), job.cancellation)
+                == StreamReadStatus::Ok && !job.cancellation.IsCancelled();
+        };
+        if (first >= total || total - first <= job.chunkFrames) return direct();
+        // Read up to four chunks per channel, capped at two full-width chunks per slot.
+        constexpr auto maxSamples = 2u * kMaxChannels * kPackMediaRangeChunkFrames;
+        const auto frames = static_cast<std::size_t>(std::min<std::uint64_t>({
+            total - first, 4ULL * job.chunkFrames, maxSamples / job.channels}));
+        const auto planeBytes = frames * sizeof(float);
+        if (frames <= job.chunkFrames || !window.Resize(planeBytes * job.channels)) return direct();
+        for (std::size_t ch = 0; ch < job.channels; ++ch) {
+            const auto offset = job.file->packBlobOffset + (ch * total + first) * sizeof(float);
+            const auto result = source.ReadAt(offset, window.bytes.data() + ch * planeBytes,
+                                              planeBytes, job.cancellation);
+            if (job.cancellation.IsCancelled() || result.status == StreamReadStatus::Cancelled) return false;
+            if (result.status != StreamReadStatus::Ok || result.bytes != planeBytes) return direct();
+        }
+        window.offset = first;
+        window.nextPlanarFrame = first;
+        window.validBytes = planeBytes * job.channels;
+        return TryCopyReadWindow(job, staging, window) && !job.cancellation.IsCancelled();
     }
     const auto offset = job.WindowOffset();
     const auto direct = [&] {
         return ReadStreamBytes(source, offset, staging.data(), required, job.cancellation) == StreamReadStatus::Ok;
     };
-    if (job.cancellation.IsCancelled()) return false;
-    if (TryCopyReadWindow(job, staging, window)) return !job.cancellation.IsCancelled();
-    window.validBytes = 0;
     const auto& encoded = job.file->vorbis;
     const auto length = encoded ? job.file->packBlobOffset + encoded->prefixBytes + encoded->Media().packetBytes
                                 : source.ByteCount();
     if (required >= ReadWindow::kCapacityBytes || offset > length || required > length - offset) return direct();
     const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(ReadWindow::kCapacityBytes, length - offset));
     if (wanted <= required) return direct();
-    try {
-        window.bytes.resize(wanted);
-        window.capacityBytes.store(window.bytes.capacity(), std::memory_order_release);
-    } catch (const std::bad_alloc&) { return direct(); }
+    if (!window.Resize(wanted)) return direct();
     std::size_t received = 0;
     while (received < required) {
         if (job.cancellation.IsCancelled()) return false;
