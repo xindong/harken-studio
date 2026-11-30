@@ -35,7 +35,7 @@ void InspectorSlotButton::paintEvent(QPaintEvent* event)
 {
     QToolButton::paintEvent(event);
     const auto& colors = ThemeManager::instance().colors();
-    const QColor color = isEnabled() ? colors.textPrimary : colors.textDisabled;
+    const QColor color = isEnabled() ? colors.textPrimary : colors.disabled(colors.textPrimary);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const qreal scale = qMin(width() / 14.0, height() / 20.0);

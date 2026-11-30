@@ -131,7 +131,6 @@ public:
     QString componentBorder() const { return colors().componentBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }
-    QString textDisabled() const { return colors().textDisabled.name(QColor::HexArgb); }
     enum class BindGlyph { StateLayers = 1 };
     void paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph glyph,
                              bool active, bool hover, bool enabled) const;

@@ -77,8 +77,10 @@ public:
                 && index.flags().testFlag(Qt::ItemIsUserCheckable);
             SwitchIndicator::draw(painter, switchRect(opt.rect), opt.checkState,
                                   enabled && opt.state.testFlag(QStyle::State_MouseOver),
-                                  !enabled ? colors.textDisabled
-                                      : opt.checkState == Qt::Unchecked ? colors.textPrimary : colors.activated);
+                                  [&] {
+                                      const QColor normal = opt.checkState == Qt::Unchecked ? colors.textPrimary : colors.activated;
+                                      return enabled ? normal : colors.disabled(normal);
+                                  }());
         }
     }
 

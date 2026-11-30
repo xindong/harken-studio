@@ -768,8 +768,6 @@ private:
                 const QVariant v = elem.value(ed.field, ed.def);
                 const auto& rowEditor = rowEditors_[i][ci];
                 QWidget* editor = rowEditor.editor;
-                if (ed.type == PropType::Float)
-                    updateReadableNumber(rowEditor.cell, v);
                 if (ed.type == PropType::Bool && desc_.flags.readOnly
                     && v.isValid() != (qobject_cast<QCheckBox*>(editor) != nullptr)) return false;
                 const QSignalBlocker blocker(editor);
@@ -893,8 +891,6 @@ private:
                 const bool stretch = ci == last;
                 auto* cell = box_->createCell(row);
                 const QVariant value = elem.value(ed.field, ed.def);
-                if (ed.type == PropType::Float)
-                    updateReadableNumber(cell, value);
                 QWidget* editor = buildElementEditor(ed, i, value, cell, stretch);
                 editors.push_back({editor, cell});
                 auto* slider = qobject_cast<ParameterSlider*>(editor);
@@ -1071,14 +1067,6 @@ private:
                 return label;
             }
         }
-    }
-
-    void updateReadableNumber(TableCell* cell, const QVariant& value)
-    {
-        bool numeric = false;
-        const double number = value.toDouble(&numeric);
-        QtControlSkin::setSemanticProperty(cell, "readableNumber",
-            runtimeReadOnly_ && numeric && !value.isNull() && std::isfinite(number));
     }
 
     QWidget* buildFloatEditor(const PropertyDescriptor& ed, int row, const QVariant& v,

@@ -72,6 +72,22 @@ void PlatformLocalMarker::bind(const ProjectItem* item, const std::optional<Plat
     refresh();
 }
 
+void PlatformLocalMarker::setField(QWidget* field)
+{
+    if (field_) field_->removeEventFilter(this);
+    field_ = field;
+    if (field) field->installEventFilter(this);
+    update();
+}
+
+bool PlatformLocalMarker::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == field_
+        && (event->type() == QEvent::EnabledChange || event->type() == QEvent::DynamicPropertyChange))
+        update();
+    return QWidget::eventFilter(watched, event);
+}
+
 void PlatformLocalMarker::setEditable(bool editable)
 {
     editable_ = editable;
@@ -221,20 +237,19 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
 {
     const auto snapshot = ThemeManager::instance().snapshot();
     const auto& colors = snapshot->ui.colors;
+    const bool available = isEnabled() && !(field_ && QtControlSkin::isUnavailable(field_));
+    const auto shown = [&](const QColor& color) { return available ? color : colors.disabled(color); };
     QPainter painter(this);
-    painter.fillRect(rect(), colors.componentBackground);
-    if (state_ != State::None) {
-        QColor fill = editable_ ? colors.activated : colors.textDisabled;
-        if (editable_ && state_ == State::OtherPlatform)
-            fill = colors.marked;
-        painter.fillRect(rect(), fill);
-    }
+    painter.fillRect(rect(), shown(colors.componentBackground));
+    if (state_ != State::None)
+        painter.fillRect(rect(), shown(state_ == State::OtherPlatform ? colors.marked : colors.activated));
     if (hovered_ && interactive()) painter.fillRect(rect(), colors.hoverOverlay);
     const int border = snapshot->ui.metrics.borderWidth;
-    if (edges_ & Qt::TopEdge) painter.fillRect(0, 0, width(), border, colors.componentBorder);
-    if (edges_ & Qt::BottomEdge) painter.fillRect(0, height() - border, width(), border, colors.componentBorder);
-    if (edges_ & Qt::RightEdge) painter.fillRect(width() - border, 0, border, height(), colors.componentBorder);
-    if (edges_ & Qt::LeftEdge) painter.fillRect(0, 0, border, height(), colors.componentBorder);
+    const QColor edge = shown(colors.componentBorder);
+    if (edges_ & Qt::TopEdge) painter.fillRect(0, 0, width(), border, edge);
+    if (edges_ & Qt::BottomEdge) painter.fillRect(0, height() - border, width(), border, edge);
+    if (edges_ & Qt::RightEdge) painter.fillRect(width() - border, 0, border, height(), edge);
+    if (edges_ & Qt::LeftEdge) painter.fillRect(0, 0, border, height(), edge);
 }
 
 std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const PropertyDescriptor& descriptor)
@@ -314,6 +329,7 @@ QWidget* attachPlatformMarker(QWidget* control, PlatformLocalMarker* marker, QWi
     layout->setSpacing(0);
     host->setSizePolicy(control->sizePolicy());
     layout->addWidget(control, control->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding ? 1 : 0);
+    marker->setField(control);
     if (height == PlatformMarkerHeight::Control) {
         layout->addWidget(marker);
     } else {

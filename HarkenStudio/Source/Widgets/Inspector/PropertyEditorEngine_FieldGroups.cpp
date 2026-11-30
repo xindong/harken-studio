@@ -556,8 +556,6 @@ void PropertyEditorEngine::refreshFieldGroupPreview(
             entry.resolved = *effective.value;
         }
         const auto value = groupFieldValue(binding.field, &view);
-        if (binding.type == PropType::Float)
-            updateInheritedNumber(binding, fieldAccess(binding), value);
         if (binding.drawer) binding.drawer->bind(binding.widget, value, currentItem_);
         else if (value.isValid()) setGroupFieldWidgetValue(binding, value);
     }

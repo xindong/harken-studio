@@ -12,7 +12,7 @@ public:
     explicit DirectJumpSlider(Qt::Orientation orientation,
                               QWidget* parent = nullptr);
     QRect handleRect() const;
-    void setFill(int origin, bool modified);
+    void setFillOrigin(int origin);
 
 protected:
     bool event(QEvent* event) override;
@@ -25,7 +25,6 @@ private:
     int positionFromPoint(const QPointF& point) const;
 
     int fillOrigin_ = 0;
-    bool fillModified_ = false;
     bool directDrag_ = false;
     int dragOffset_ = 0;
 };

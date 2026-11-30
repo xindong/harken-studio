@@ -67,12 +67,14 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.borderTick = QColor("#272E3C");
     colors.scrollbarThumb = colors.borderLayout;
     colors.sliderTrack = QColor("#2A3140");
-    colors.componentHighlight = QColor("#4A5568");
+    colors.sliderFill = QColor("#3E7E8C");
+    colors.sliderThumb = QColor("#A9B4C2");
+    colors.switchTargetBackground = QColor("#4A5568");
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
     colors.textTitle = colors.textPrimary;
-    colors.textDisabled = QColor("#555555");
+    colors.disabledOverlay = QColor("#B410151F");
 
     colors.success = QColor("#4CAF50");
     colors.warning = QColor("#FF9800");
@@ -153,7 +155,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     palette.light = QColor(0xE0, 0xE0, 0xE0);
     palette.dark = QColor(0x88, 0x88, 0x88);
     palette.mid = QColor(0x2A, 0x2E, 0x35);
-    palette.disabledHighlight = QColor(0x3C, 0x3C, 0x3C);
 
     auto& qtAds = theme.thirdParty.qtAds;
     qtAds.activeTabAccentOpacity = 0.35;
@@ -350,11 +351,13 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.borderTick = QColor("#B9C5D1");
     colors.scrollbarThumb = colors.borderLayout;
     colors.sliderTrack = QColor("#D3DBE4");
-    colors.componentHighlight = QColor("#94A3B4");
+    colors.sliderFill = QColor("#5E9AA8");
+    colors.sliderThumb = QColor("#5C6B7D");
+    colors.switchTargetBackground = QColor("#94A3B4");
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
-    colors.textDisabled = QColor("#98A4B1");
+    colors.disabledOverlay = QColor("#B4EEF2F6");
     colors.success = QColor("#217A45");
     colors.warning = QColor("#A76400");
     colors.error = QColor("#C53642");
@@ -376,7 +379,6 @@ ThemeSnapshot createBuiltinLightTheme()
     palette.light = QColor("#FFFFFF");
     palette.dark = QColor("#8696A7");
     palette.mid = QColor("#B6C2D0");
-    palette.disabledHighlight = QColor("#CAD5E0");
 
     auto& qtAds = theme.thirdParty.qtAds;
     qtAds.activeTabAccentOpacity = 0.16;

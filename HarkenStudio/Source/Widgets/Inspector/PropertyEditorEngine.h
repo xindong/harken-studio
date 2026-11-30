@@ -172,7 +172,6 @@ private:
                                   bool duckTarget = false) const;
     enum class FieldAccess { Disabled, Inherited, Editable };
     FieldAccess fieldAccess(const FieldBinding& binding) const;
-    void updateInheritedNumber(const FieldBinding& binding, FieldAccess access, const QVariant& value);
     bool canEditField(const FieldBinding& binding) const { return fieldAccess(binding) == FieldAccess::Editable; }
     bool groupContextMatches(const FieldGroupInspectorView& view, quint64 revision) const;
     void commitFieldChange(const QString& field, const QVariant& value,

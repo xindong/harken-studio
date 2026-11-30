@@ -1,6 +1,6 @@
 # Studio 主题配色、排版与尺寸
 
-2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-30 拆分 Main shell header / Dock header / Main shell footer 三项底色，Colors 改为分类分组表格，色块改为可单击编辑的字段，Spacing & Sizing 增加分类与搜索过滤；同日激活色与标记色改名为激活（`state.activated`）与标记（`state.marked`），新增组件高亮 `component.highlight` 与独立的滑杆底轨 `component.sliderTrack`，普通页签与设置侧栏的当前项不再使用强调文字，参数滑块改为从零点填充并以颜色区分是否改动过。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
+2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-30 拆分 Main shell header / Dock header / Main shell footer 三项底色，Colors 改为分类分组表格，色块改为可单击编辑的字段，Spacing & Sizing 增加分类与搜索过滤；同日激活色与标记色改名为激活（`state.activated`）与标记（`state.marked`），新增组件高亮 `component.highlight` 与独立的滑杆底轨 `component.sliderTrack`，普通页签与设置侧栏的当前项不再使用强调文字，参数滑块改为从零点填充并以颜色区分是否改动过；禁用改为叠加半透明的 `state.disabledOverlay`，取代固定的禁用前景 `text.disabled`。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
 
 主题拥有自己的颜色职责、职责到绘制位置的绑定和一个或多个色卡。色卡提供该主题各职责的颜色值及明暗模式，用户修改按主题和色卡隔离。不同主题可以使用不同的职责清单；一个主题可以让网格复用边界色，另一个主题可以提供独立网格色。Renderer 继续消费完整、不可变的样式快照。
 
@@ -139,14 +139,14 @@ PR 审查后补充修复：Assistant 在原消息和待确认控件上更新字�
 
 ## Studio Default 颜色职责
 
-Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调整文字和单色图标；Globals.Background 调整窗口、面板、浮层的底色和布局边界；Globals.Component 调整组件底色、组件边框、坐标网格与刻度、滚动条滑块、滑杆底轨和组件高亮；Globals.States 包含激活、标记、成功、警告、错误、播放、停止和禁用；Globals.Interaction 包含悬停、选中和拖放；Globals.Series 提供区分多个条目的分类色。之后是 Tools 及各面板与功能的局部分类，局部职责今后按需继承全局职责。现有主题自行定义职责目录。
+Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调整文字和单色图标；Globals.Background 调整窗口、面板、浮层的底色和布局边界；Globals.Component 调整组件底色、组件边框、坐标网格与刻度、滚动条滑块、滑杆底轨 / 填充 / 手柄和切换目标底色；Globals.States 包含激活、标记、成功、警告、错误、播放、停止和禁用；Globals.Interaction 包含悬停、选中和拖放；Globals.Series 提供区分多个条目的分类色。之后是 Tools 及各面板与功能的局部分类，局部职责今后按需继承全局职责。现有主题自行定义职责目录。
 
 | 职责 | 主题键 | 使用边界 |
 |---|---|---|
 | 主要前景 | `text.primary` | 字段名与字段值、只读有效值、普通正文、菜单文字、顶部项目名称、蓝图对象名称、AI 空状态气泡与提示文字，以及常态操作图标；节点字段名与值一致 |
 | 次要前景 | `text.secondary` | 注释说明、表格列头、输入占位提示、其他空状态、坐标刻度、单位、状态栏摘要、日志类别、继承引用和面包屑 |
 | 标题前景 | `text.title` | 已加粗的分节与分组标题，包括 Inspector section、Explorer 的 Assets / Resources、设置与偏好标题、GroupBox、模板标题和表格内部的分组条目 |
-| 禁用 | `text.disabled` | 不可用控件的文字和单色图标，以及所示值有平台覆写时的只读平台标记 |
+| 禁用遮罩 | `state.disabledOverlay` | 叠加在不可用控件上的半透明层，Alpha 决定强度。禁用时文字、边框、底色、填充和图标各自保留原有颜色，按“原色叠上遮罩”换算：样式表以 `@disabled:<令牌>@` 引用换算后的颜色，代码绘制与 Qt 调色表 Disabled 组、SVG 图标的 Disabled 模式走同一换算。Dark 默认 `#B410151F`、Light 默认 `#B4EEF2F6`（面板底色、Alpha 180）。原 `text.disabled` 及 `qtPalette.disabledText / disabledButtonText / disabledHighlight` 渲染键已删除，不做迁移 |
 | 激活 | `state.activated` | 控件激活、焦点与强调边框、曲线编辑点与手柄激活、焦点 Dock 组的当前页签，以及偏离默认值的参数滑块填充段（表示该值改动过、可恢复默认） |
 | 激活底上的前景 | `state.activatedText` | 以激活色实心填充的控件内的文字与单色图标 |
 | 工作区 | `workspace.background` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
@@ -158,16 +158,18 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 | 时间线轨道 | `timeline.trackBackground`、`timeline.trackBackgroundAlternate` | 独立 Track 使用基础轨道色。Segment 内从第一条轨道起交替使用两色，每条轨道的名称与画布对应。Dark 取原配色 `#0F1318` / `#131820`，Light 取 `#F8FAFC` / `#EEF3F7` |
 | 组件与浮层 | `component.background`、`popup.background` | Component background（Globals.Component）用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised background（Globals.Background）用于菜单、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `interaction.hover` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
-| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。分段控件（含 Loop）的当前项使用组件高亮 `component.highlight` 底色，Loop 数值段中的数字使用主要前景。选中与激活可同时存在。Dark 默认为 `#1B4F5F`，Light 默认为 `#ACD6E0`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用激活色，与是否选中无关，并随试听目标实时切换 |
+| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。分段控件（含 Loop）的当前项使用切换目标底色 `component.switchTargetBackground`，Loop 数值段中的数字使用主要前景。选中与激活可同时存在。Dark 默认为 `#1B4F5F`，Light 默认为 `#ACD6E0`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用激活色，与是否选中无关，并随试听目标实时切换 |
 | 拖放叠色（Drop overlay） | `interaction.dropTarget` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 布局边界（Layout borders） | `border.layout` | Globals.Background。界面框架排布分割、面板边界和内容分隔线；包括 Dock 面板、画布外框和声道分隔 |
 | 组件边框（Component border） | `component.border` | Globals.Component。控件与按钮描边、表格完整外框、网格及行列分隔；禁用态控件描边仍属此类 |
 | 网格与刻度（Grid and ticks） | `border.tick` | Globals.Component。时间轴、曲线、波形与 Meter 的刻度短线和坐标网格；刻度文字仍使用次要文字 |
-| 标记 | `state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的可编辑平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
+| 标记 | `state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
 | 结果与诊断 | `status.success/warning/error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
 | 播放与停止 | `status.play`、`status.stop` | Play 用于文件与音源预览的播放头，以及蓝图中正在播放的节点、端口和连线；Stop 用于中止运行过程的按钮，目前为 Assistant 生成回复期间的发送按钮。默认分别取成功色与错误色，`status.success` 只表达成功语义 |
 | 滚动条滑块 | `component.scrollbarThumb` | Globals.Component。面板、画布和控件内的所有滚动条滑块，以及所有滑杆的手柄，不再借用边界职责 |
-| 组件高亮 | `component.highlight` | Globals.Component。分段控件的当前项底色，以及参数滑块处于默认值时的填充段。Dark 默认为 `#4A5568`，Light 默认为 `#94A3B4`。外部主题未声明时继承 `interaction.selected` |
+| 切换目标底色 | `component.switchTargetBackground` | Globals.Component，Switch target background。Loop 等分段切换控件当前项的专用底色。Dark 默认为 `#4A5568`，Light 默认为 `#94A3B4`。外部主题未声明时继承 `interaction.selected` |
+| 滑杆填充 | `component.sliderFill` | Globals.Component，Slider fill track。滑杆和推子从 0 到当前值的填充段，不区分是否改动过。Dark 默认 `#3E7E8C`，Light 默认 `#5E9AA8`；外部主题未声明时继承 `state.activated` |
+| 滑杆手柄 | `component.sliderThumb` | Globals.Component，Slider thumb。滑杆和推子的手柄。Dark 默认 `#A9B4C2`，Light 默认 `#5C6B7D`；外部主题未声明时继承 `component.scrollbarThumb` |
 | 播放工具 | `tool.play/stop/reset` | 播放、停止及复位控件 |
 | 工具栏 | `tool.all/remote/capture` | Link Platforms、Remote Connection、Data Capture 分别配置平台联动、远程连接和数据采集开启时的按钮底色 |
 | 分类色（Globals.Series） | `palette.categorical0` 至 `palette.categorical6` | 区分多个条目，不承担固定对象类型或强度数值语义 |
@@ -182,7 +184,7 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 
 Sources 语言分组、Inspector 各级 section 与 Explorer 的 Assets / Resources 标题统一使用主题 Body 字号（默认 10 pt）、600 字重、无额外字距。字号统一以 pt 表达，Inspector 标题不再单独使用 11 px 或按嵌套层级改变字重和字距。
 
-常态操作图标使用首要色，包括树节点、折叠分节、表格分组、下拉框和排序的 chevron，binding / attenuation 入口、添加与缩放、重置、新建会话和表格拖拽手柄。分节自定义指示色继续控制装饰边线，chevron 本身使用首要色。禁用图标保持禁用色，已有激活、选中和强调背景状态保留对应职责。普通 SVG 图标默认从应用级 `ButtonText` 获取首要色，局部文字的次要色不改变其图标归属。
+常态操作图标使用首要色，包括树节点、折叠分节、表格分组、下拉框和排序的 chevron，binding / attenuation 入口、添加与缩放、重置、新建会话和表格拖拽手柄。分节自定义指示色继续控制装饰边线，chevron 本身使用首要色。禁用图标为原色叠上禁用遮罩，已有激活、选中和强调背景状态保留对应职责。普通 SVG 图标默认从应用级 `ButtonText` 获取首要色，局部文字的次要色不改变其图标归属。
 
 AI 空状态的气泡图标与提示文字使用首要色，输入占位提示和步骤状态保持次要色。Orphaned 媒体状态的图标与文字经用户确认继续使用次要色；默认过渡规则的只读标记仍保留次要色。Orphaned 在 Explorer 的 Assets 树中对 Sound 图标与名称共同着色，Blueprint 对应路径只改变标题文字，不是独立状态图标。
 
@@ -202,7 +204,7 @@ Blueprint 内嵌 Meter 的宽度边界及通用表格的列宽边界在悬停时
 
 顶层 `CollapsibleSection` 分节标题保留首要色下边线，上边线按布局中的实际位置决定。位于布局内容起点的标题不重复画上边线，Inspector 首个可见标题与容器共用外框；后续标题绘制首要色上边线，与前一节内容分隔。筛选隐藏或恢复前面的分节后，标题随布局移动重新判断边界。普通标题与带自定义指示色的标题共用此规则。Dark / Light 的实际组件高对比离屏检查覆盖展开、收起、筛选后首节变化、重新显示、连续预览、取消恢复及预览/确认一致性，并联合检查容器外框与首个标题交接处只有一像素边线，166 项通过；记录位于 `.temp/section-joined-border-review/`。此前 `.temp/section-border-review/` 仅检查标题自身边线，未覆盖其与容器外框的叠加。
 
-Studio Default 的所有滑杆和推子使用独立的 `component.sliderTrack`（Slider track，Globals.Component）绘制底轨，Dark 默认 `#2A3140`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `component.background`；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。当前值等于默认值时填充段使用 `component.highlight`，偏离默认值时使用 `state.activated`，与右键菜单 Reset 是否可用的条件一致。当前值恰好为 0 时没有填充段。禁用时不画填充段。手柄使用 `component.scrollbarThumb`，悬停和按住时叠加悬停色。无默认值的普通滑杆仍从最小值填充，填充段使用 `component.highlight`。主题包可以通过 `slider.track` 显式指定滑轨颜色。使用 Studio Default 职责目录的色卡在升级时清理旧滑轨覆盖。
+Studio Default 的所有滑杆和推子使用独立的 `component.sliderTrack`（Slider track，Globals.Component）绘制底轨，Dark 默认 `#2A3140`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `component.background`；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一使用 `component.sliderFill`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `component.sliderThumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
 
 滚动条滑块统一使用 Globals.Component 分类的 `component.scrollbarThumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。滚动条的分隔线仍属于控件边框。
 
@@ -226,9 +228,9 @@ Track 与 Segment 的拖动、拉伸吸附对齐线统一使用现有 Track 样�
 
 表格列头使用次要文字；表格内部加粗的分组条目使用标题文字。蓝图对象名称使用常规字重和首要色，绘制、宽度测量与重命名输入框保持一致。蓝图底部栏目的文字，包括 Reset Layout 和缩放比例，使用首要色。Inspector 分类 Tab 的常态文字使用首要色，选中时保留强调色。面包屑当前项与可点击祖先项均使用次要色。
 
-对象引用进入只读或关闭选择入口时，有效对象的名称和图标使用主要前景，可继续导航。可编辑状态下，继承引用保留次要文字，失效引用保留错误色。整个控件禁用时使用禁用文字。分段控件进入数值编辑时使用主要文字，普通分段选项保持原有层次。
+对象引用进入只读、关闭选择入口或整个控件禁用时，名称、图标、底色和边框都按原有颜色（主要、次要或错误色）叠上禁用遮罩，只读时仍可导航。可编辑状态下，继承引用保留次要文字，失效引用保留错误色。Inspector 中继承来的数值和对象引用不再保留主要前景，与其它禁用字段一致。平台标记是独立控件，只有三种外观：默认（`component.background` 底色、`component.border` 边线）、当前平台有覆写（`state.activated`）、仅其它平台有覆写（`state.marked`），与字段的悬停、焦点无关，也不因不可编辑而改色。标记的上、右、下边线同时是所依附字段外框的收口，因此当该字段不可用（禁用，或 `dimmed` 只读压暗）时，标记整体（底色、标记色、边线）叠上禁用遮罩，与字段外框保持一致；没有依附字段的标记（Effect、Selection、Sources）不受影响。不可编辑（例如继承）时仍可左键打开各平台取值对比窗，只是不提供右键改写覆写的菜单。`dimmed` 属性统一表示“不可用（只读压暗）”，由 `QtControlSkin::isUnavailable` 与启用状态一起判断；Filter 预览字段不再设置该属性，默认滤波仅以次要色曲线表示。分段控件进入数值编辑时使用主要文字，普通分段选项保持原有层次。
 
-菜单栏标题悬停时使用 `interaction.hover`，展开后使用 `interaction.selected`。在弹出菜单和子菜单中，鼠标或方向键定位到的命令使用 `interaction.selected`。可用命令的文字、快捷键、勾选标记和子菜单箭头使用主要前景，禁用命令使用禁用前景。
+菜单栏标题悬停时使用 `interaction.hover`，展开后使用 `interaction.selected`。在弹出菜单和子菜单中，鼠标或方向键定位到的命令使用 `interaction.selected`。可用命令的文字、快捷键、勾选标记和子菜单箭头使用主要前景，禁用命令为主要前景叠上禁用遮罩。
 
 同一颜色可能由 QSS、QPainter 或 QPalette 消费；绘制技术和所在面板都不构成新增颜色角色的理由。透明度、渐变与交互几何可以不同，颜色来源仍可共享。
 

@@ -317,7 +317,7 @@ void refreshPalette(QWidget* widget, ThemeManager& manager, QStyle::State state)
         combo && !combo->isEditable() && combo->currentIndex() < 0) {
         const auto& colors = manager.snapshot()->qtPalette;
         palette.setColor(QPalette::Text, colors.placeholderText);
-        palette.setColor(QPalette::Disabled, QPalette::Text, colors.disabledText);
+        palette.setColor(QPalette::Disabled, QPalette::Text, manager.colors().disabled(colors.placeholderText));
     }
     if (palette != widget->palette()) widget->setPalette(palette);
 }
@@ -551,9 +551,6 @@ bool HarkenStyle::eventFilter(QObject* watched, QEvent* event)
             if (qobject_cast<QAbstractButton*>(widget)) { state &= ~State_Sunken; refresh = true; }
             break;
         case QEvent::EnabledChange:
-            if (widget->property("readOnlyNumbers").toBool())
-                scheduleAppearanceRefresh(widget);
-            [[fallthrough]];
         case QEvent::Show:
             refresh = true;
             break;
@@ -983,10 +980,10 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
         return;
     const int extent = theme().metrics().iconExtent;
     const auto& colors = theme().colors();
-    const QColor tint = !(option->state & State_Enabled) ? colors.textDisabled
-        : (option->state & State_Selected)
+    const QColor normal = (option->state & State_Selected)
             ? option->palette.color(QPalette::HighlightedText)
             : (option->state & State_Sunken) && !iconButton ? colors.activatedText : colors.textPrimary;
+    const QColor tint = option->state & State_Enabled ? normal : colors.disabled(normal);
     const QIcon icon = theme().resolveIcon(
         QString::fromLatin1(asset), ThemeAssetVariant{QSize(), 1.0, 0, tint}).icon;
     const QRect rect = alignedRect(option->direction, Qt::AlignCenter,
