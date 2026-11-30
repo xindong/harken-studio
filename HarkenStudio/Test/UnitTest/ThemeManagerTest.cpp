@@ -443,7 +443,7 @@ TEST(ThemeManager, PreviewCancellationKeepsCommittedStateWithoutReloadingFiles)
     EXPECT_EQ(manager.currentThemeId(), packageId);
     EXPECT_EQ(storedValues(*stored), settings);
     EXPECT_EQ(preview->ui.colors.accent, accent);
-    EXPECT_EQ(preview->qtPalette.highlight, accent);
+    EXPECT_EQ(preview->qtPalette.accent, accent);
     EXPECT_EQ(preview->domains.curve.colors.pointBorder, accent);
     EXPECT_EQ(preview->domains.nodeGraphNode.contentLabel, text);
     EXPECT_EQ(original->ui.colors.accent, QColor(QStringLiteral("#ff112233")));

@@ -380,6 +380,7 @@ QPalette QtControlSkin::applicationPalette() const
     palette.setColor(QPalette::ButtonText, p.buttonText);
     palette.setColor(QPalette::BrightText, p.brightText);
     palette.setColor(QPalette::Link, p.link);
+    palette.setColor(QPalette::Accent, p.accent);
     palette.setColor(QPalette::Highlight, p.highlight);
     palette.setColor(QPalette::HighlightedText, p.highlightedText);
     palette.setColor(QPalette::Light, p.light);

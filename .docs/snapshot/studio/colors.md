@@ -158,7 +158,7 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 | 时间线轨道 | `timeline.trackBackground`、`timeline.trackBackgroundAlternate` | 独立 Track 使用基础轨道色。Segment 内从第一条轨道起交替使用两色，每条轨道的名称与画布对应。Dark 取原配色 `#0F1318` / `#131820`，Light 取 `#F8FAFC` / `#EEF3F7` |
 | 组件与浮层 | `component.background`、`popup.background` | Component background（Globals.Component）用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised background（Globals.Background）用于菜单、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `interaction.hover` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
-| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、树和列表中的数据行、表格单元格及分段选项使用选中底色，Dark 默认为 `#1B4F5F`，Light 默认为 `#ACD6E0`。选中只改变底色，不改变文字和图标颜色；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用主要强调，与是否选中无关，并随试听目标实时切换 |
+| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色，文字使用主要强调；分段控件（含 Loop）的当前项保留选中底色，Loop 数值段中的数字使用主要前景。选中与强调可同时存在。Dark 默认为 `#1B4F5F`，Light 默认为 `#ACD6E0`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用主要强调，与是否选中无关，并随试听目标实时切换 |
 | 拖放叠色（Drop overlay） | `interaction.dropTarget` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 布局边界（Layout borders） | `border.layout` | Globals.Background。界面框架排布分割、面板边界和内容分隔线；包括 Dock 面板、画布外框和声道分隔 |
 | 组件边框（Component border） | `component.border` | Globals.Component。控件与按钮描边、表格完整外框、网格及行列分隔；禁用态控件描边仍属此类 |
