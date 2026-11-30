@@ -10664,11 +10664,13 @@ std::uint32_t ScheduledTransactionPool::Advance() {
         ++advanceBlockedByConsumer_;
         return 0;
     }
+    // No page can hold a group or a reader pin without a backing slot.
+    const auto groupLimit = occupiedGroupSlots_ == 0 ? 0u : config_.maxScheduleGroupHeadersPerPage;
     const std::size_t groupRowBase =
         static_cast<std::size_t>(leaving) *
         config_.maxScheduleGroupHeadersPerPage;
     for (std::uint32_t group = 0;
-         group < config_.maxScheduleGroupHeadersPerPage; ++group) {
+         group < groupLimit; ++group) {
         const std::size_t rowIndex = groupRowBase + group;
         if (!HasPageGroupStorage(rowIndex)) continue;
         if (PageGroupData(rowIndex).readers.pins.load(std::memory_order_acquire) != 0) {
@@ -10758,7 +10760,7 @@ std::uint32_t ScheduledTransactionPool::Advance() {
     pagePreparedEventCount_[leaving] = 0;
     RecycleCurrentSlicePage(leaving);
     for (std::uint32_t group = 0;
-         group < config_.maxScheduleGroupHeadersPerPage; ++group) {
+         group < groupLimit; ++group) {
         const std::size_t rowIndex = groupRowBase + group;
         if (pageScheduleGroupRowStates_[rowIndex] !=
             ScheduleGroupRowState::Live) {
