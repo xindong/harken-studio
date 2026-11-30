@@ -1308,11 +1308,20 @@ std::uint64_t StreamManager::ReadWindowBytes() const noexcept {
     return bytes;
 }
 
+std::uint64_t StreamManager::ChunkJob::WindowOffset() const noexcept {
+    if (const auto& encoded = file->vorbis) {
+        const auto packet = chunkIndex ? encoded->Media().seek[chunkIndex].packetOffset : 0;
+        return file->packBlobOffset + encoded->prefixBytes + packet;
+    }
+    return hkPackStreamFileChunkOffset(file->toc.payloadOffset, chunkIndex, chunkBytes);
+}
+
 bool StreamManager::TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
                                       const ReadWindow& window) noexcept {
-    if (job.file->packPrivate || job.chunkBytes == 0 || job.chunkBytes / sizeof(float) > staging.size() ||
+    if ((job.file->packPrivate && !job.file->vorbis) || job.chunkBytes == 0 ||
+        job.chunkBytes > staging.size() * sizeof(float) ||
         window.validBytes > window.bytes.size()) return false;
-    const auto offset = hkPackStreamFileChunkOffset(job.file->toc.payloadOffset, job.chunkIndex, job.chunkBytes);
+    const auto offset = job.WindowOffset();
     if (offset < window.offset || offset - window.offset > window.validBytes ||
         job.chunkBytes > window.validBytes - (offset - window.offset)) return false;
     std::memcpy(staging.data(), window.bytes.data() + static_cast<std::size_t>(offset - window.offset),
@@ -1322,30 +1331,25 @@ bool StreamManager::TryCopyReadWindow(const ChunkJob& job, std::vector<float>& s
 
 bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
                               ReadWindow& window, const StreamByteSource& source) {
-    if (const auto& encoded = job.file->vorbis) {
-        const auto& media = encoded->Media();
-        staging.resize((static_cast<std::size_t>(job.chunkBytes) + sizeof(float) - 1) / sizeof(float));
-        const auto at = job.file->packBlobOffset + encoded->prefixBytes + (job.chunkIndex ? media.seek[job.chunkIndex].packetOffset : 0);
-        return ReadStreamBytes(source, at, staging.data(), static_cast<std::size_t>(job.chunkBytes),
-            job.cancellation) == StreamReadStatus::Ok;
-    }
-    staging.resize(static_cast<std::size_t>(job.chunkFrames) * job.channels);
-    if (job.file->packPrivate) {
+    const auto required = static_cast<std::size_t>(job.chunkBytes);
+    staging.resize(required / sizeof(float) + (required % sizeof(float) != 0));
+    if (job.file->packPrivate && !job.file->vorbis) {
         // Pack blobs are whole-media planar; each channel is a separate range.
         return ReadPlanarMediaChunk(source, job.file->packBlobOffset, job.file->toc.frameCount,
                    job.channels, job.chunkFrames, job.chunkIndex, staging.data(),
                    job.cancellation) == StreamReadStatus::Ok &&
                !job.cancellation.IsCancelled();
     }
-    const auto offset = hkPackStreamFileChunkOffset(job.file->toc.payloadOffset, job.chunkIndex, job.chunkBytes);
-    const auto required = static_cast<std::size_t>(job.chunkBytes);
+    const auto offset = job.WindowOffset();
     const auto direct = [&] {
         return ReadStreamBytes(source, offset, staging.data(), required, job.cancellation) == StreamReadStatus::Ok;
     };
     if (job.cancellation.IsCancelled()) return false;
     if (TryCopyReadWindow(job, staging, window)) return !job.cancellation.IsCancelled();
     window.validBytes = 0;
-    const auto length = source.ByteCount();
+    const auto& encoded = job.file->vorbis;
+    const auto length = encoded ? job.file->packBlobOffset + encoded->prefixBytes + encoded->Media().packetBytes
+                                : source.ByteCount();
     if (required >= ReadWindow::kCapacityBytes || offset > length || required > length - offset) return direct();
     const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(ReadWindow::kCapacityBytes, length - offset));
     if (wanted <= required) return direct();

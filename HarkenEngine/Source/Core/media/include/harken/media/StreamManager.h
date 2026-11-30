@@ -420,6 +420,8 @@ private:
         std::uint32_t channels = 0;
         std::uint64_t chunkBytes = 0;
         StreamReadCancellation cancellation;
+
+        std::uint64_t WindowOffset() const noexcept;
     };
     struct SlotIoJob {
         ChunkJob input;
