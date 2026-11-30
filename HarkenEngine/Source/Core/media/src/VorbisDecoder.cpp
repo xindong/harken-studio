@@ -501,7 +501,9 @@ VorbisStatePool::~VorbisStatePool() {
 }
 void VorbisStatePool::Collect() noexcept {
     for (auto* state = all_; state; state = state->next) {
-        if (!state->available && state->retired.exchange(false, std::memory_order_acquire)) {
+        // Leave live decoders read-only on the logic thread.
+        if (!state->available && state->retired.load(std::memory_order_relaxed) &&
+            state->retired.exchange(false, std::memory_order_acquire)) {
             activeBytes_.store(ActiveBytes() - (state->backingBytes + sizeof(State)), std::memory_order_relaxed);
             state->settings.reset(); state->decoder = nullptr; state->available = true;
             state->nextFree = free_[state->key]; free_[state->key] = state;
