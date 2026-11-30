@@ -444,8 +444,7 @@ static int floor1_inverse2(vorbis_block *vb,vorbis_look_floor *in,void *memo,
   int j;
 
   if(memo){
-    /* After coupling, floor gains are positive and finite. Multiplication
-       preserves both signs of zero, so leave complete zero tail groups alone. */
+    /* A complete group of positive zeros stays positive zero after floor gain. */
     while(n >= 16){
       uint32_t bits = 0;
       for(int k = n - 16; k < n; ++k){
@@ -453,7 +452,7 @@ static int floor1_inverse2(vorbis_block *vb,vorbis_look_floor *in,void *memo,
         memcpy(&sample, out + k, sizeof(sample));
         bits |= sample;
       }
-      if(bits & UINT32_C(0x7fffffff))break;
+      if(bits)break;
       n -= 16;
     }
     /* render the lines */
@@ -481,7 +480,7 @@ static int floor1_inverse2(vorbis_block *vb,vorbis_look_floor *in,void *memo,
       }
     }
     for(j=hx;j<n;j++)out[j]*=FLOOR1_fromdB_LOOKUP[ly]; /* be certain */
-    return(1);
+    return n;
   }
   memset(out,0,sizeof(*out)*n);
   return(0);

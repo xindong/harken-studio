@@ -461,7 +461,7 @@ STIN void mdct_bitreverse(mdct_lookup *init,
 #endif
 }
 
-void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
+void mdct_backward_bounded(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out, int activeBins){
   int n=init->n;
   int n2=n>>1;
   int n4=n>>2;
@@ -473,6 +473,8 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
   float *low = out+n2+n4, *high = low;
   const float *front = T, *back = T;
   const __m128 sign = _mm_set1_ps(-0.0f);
+  if (activeBins<n2-16 && _MM_GET_ROUNDING_MODE()!=_MM_ROUND_NEAREST)
+    activeBins=n2;
   for (int i = n2-16; i >= 0; i -= 16) {
     __m128 x0 = _mm_loadu_ps(in+i), x1 = _mm_loadu_ps(in+i+4);
     __m128 x2 = _mm_loadu_ps(in+i+8), x3 = _mm_loadu_ps(in+i+12);
@@ -500,8 +502,21 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     _mm_storeu_ps(high,_mm_unpacklo_ps(real,imag));
     _mm_storeu_ps(high+4,_mm_unpackhi_ps(real,imag));
     high += 8;
+    /* Rotate the highest group normally for its quadrant-boundary signed zero.
+       Every later group of positive zeros produces positive zeros on both sides. */
+    if (i==n2-16 && i>activeBins) {
+      int sideBins=(i-activeBins)/2;
+      low-=sideBins;
+      memset(low,0,sideBins*sizeof(*low));
+      memset(high,0,sideBins*sizeof(*high));
+      high+=sideBins;
+      front+=sideBins;
+      back-=sideBins;
+      i=activeBins;
+    }
   }
 #else
+  (void)activeBins;
   DATA_TYPE *iX = in+n2-7;
   DATA_TYPE *oX = out+n2+n4;
   DATA_TYPE *T  = init->trig+n4;
@@ -623,4 +638,6 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
   }
 }
 
-
+void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
+  mdct_backward_bounded(init,in,out,init->n/2);
+}
