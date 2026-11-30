@@ -180,7 +180,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("component.scrollbarThumb"), QStringLiteral("Globals.Component"),
          QStringLiteral("Scrollbar thumb"),
-         QStringLiteral("Draggable thumbs of all scrollbars, in panels, canvases and controls, and slider handles."),
+         QStringLiteral("Draggable thumbs of all scrollbars, in panels, canvases and controls."),
          {
              {QStringLiteral("component.scrollbarThumb"), std::nullopt},
          }},
@@ -190,15 +190,27 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("component.sliderTrack"), std::nullopt},
          }},
-        {QStringLiteral("component.highlight"), QStringLiteral("Globals.Component"),
-         QStringLiteral("Component highlight"),
-         QStringLiteral("Lit parts of components: the current option of segmented controls, and parameter slider fills at their default value."),
+        {QStringLiteral("component.sliderFill"), QStringLiteral("Globals.Component"),
+         QStringLiteral("Slider fill track"),
+         QStringLiteral("Filled part of slider and fader grooves, from zero to the current value."),
          {
-             {QStringLiteral("component.highlight"), std::nullopt},
+             {QStringLiteral("component.sliderFill"), std::nullopt},
+         }},
+        {QStringLiteral("component.sliderThumb"), QStringLiteral("Globals.Component"),
+         QStringLiteral("Slider thumb"),
+         QStringLiteral("Draggable handles of sliders and faders."),
+         {
+             {QStringLiteral("component.sliderThumb"), std::nullopt},
+         }},
+        {QStringLiteral("component.switchTargetBackground"), QStringLiteral("Globals.Component"),
+         QStringLiteral("Switch target background"),
+         QStringLiteral("Background of the current option in switch controls such as Loop and other segmented controls."),
+         {
+             {QStringLiteral("component.switchTargetBackground"), std::nullopt},
          }},
         {QStringLiteral("state.activated"), QStringLiteral("Globals.States"),
          QStringLiteral("Activated"),
-         QStringLiteral("Active, focused and modified states: focus and hover borders, curve editing handles, the current dock tab, and parameter slider fills changed from their default value."),
+         QStringLiteral("Active and focused states: focus and hover borders, curve editing handles, and the current dock tab."),
          {
              {QStringLiteral("state.activated"), std::nullopt},
              {QStringLiteral("qtPalette.link"), std::nullopt},
@@ -210,7 +222,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("state.marked"), QStringLiteral("Globals.States"),
          QStringLiteral("Marked"),
-         QStringLiteral("Customized settings and shortcuts, matching rows in the discrete grid preview, the current tab line in an unfocused dock group, and editable platform marks with overrides only on other platforms."),
+         QStringLiteral("Customized settings and shortcuts, matching rows in the discrete grid preview, the current tab line in an unfocused dock group, and platform marks whose value is overridden only on other platforms."),
          {
              {QStringLiteral("state.marked"), std::nullopt},
              {QStringLiteral("qtAds.activeTabAccent"), std::nullopt},
@@ -245,13 +257,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("status.stop"), std::nullopt},
          }},
-        {QStringLiteral("text.disabled"), QStringLiteral("Globals.States"),
-         QStringLiteral("Disabled"),
-         QStringLiteral("Text and icons in unavailable controls, and read-only platform marks whose value has a platform override."),
+        {QStringLiteral("state.disabledOverlay"), QStringLiteral("Globals.States"),
+         QStringLiteral("Disabled overlay"),
+         QStringLiteral("Overlay over unavailable controls; their text, borders, fills and icons keep their own colors seen through it. Alpha controls the strength."),
          {
-             {QStringLiteral("text.disabled"), std::nullopt},
-             {QStringLiteral("qtPalette.disabledText"), std::nullopt},
-             {QStringLiteral("qtPalette.disabledButtonText"), std::nullopt},
+             {QStringLiteral("state.disabledOverlay"), std::nullopt},
          }},
         {QStringLiteral("interaction.hover"), QStringLiteral("Globals.Interaction"),
          QStringLiteral("Hover overlay"),

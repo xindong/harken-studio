@@ -98,7 +98,7 @@ void TableItemDelegate::initStyleOption(QStyleOptionViewItem* option, const QMod
     QColor text = colors.textPrimary;
     switch (static_cast<TableTextState>(index.data(TableTextRole).toInt())) {
     case TableTextState::Muted: text = colors.textSecondary; break;
-    case TableTextState::Disabled: text = colors.textDisabled; break;
+    case TableTextState::Disabled: text = colors.disabled(colors.textPrimary); break;
     case TableTextState::Error: text = colors.error; break;
     case TableTextState::Modified: text = colors.activated; break;
     case TableTextState::Custom: {

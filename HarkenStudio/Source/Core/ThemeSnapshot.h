@@ -77,7 +77,7 @@ struct ThemeColors
     QColor textPrimary;
     QColor textSecondary;
     QColor textTitle;
-    QColor textDisabled;
+    QColor disabledOverlay;
 
     QColor success;
     QColor warning;
@@ -95,7 +95,9 @@ struct ThemeColors
 
     QColor sliderTrack;
     QColor scrollbarThumb;
-    QColor componentHighlight;
+    QColor sliderFill;
+    QColor sliderThumb;
+    QColor switchTargetBackground;
 
     QColor shellCloseHover;
     QColor shellClosePressed;
@@ -108,6 +110,14 @@ struct ThemeColors
     QColor stateColor(const QColor& base, ThemeStateLayer layer) const
     {
         return themeStateColor(base, textPrimary, layer);
+    }
+    QColor disabled(const QColor& color) const
+    {
+        const float amount = disabledOverlay.alphaF();
+        const auto mix = [amount](float from, float to) { return from + (to - from) * amount; };
+        return QColor::fromRgbF(mix(color.redF(), disabledOverlay.redF()),
+                                mix(color.greenF(), disabledOverlay.greenF()),
+                                mix(color.blueF(), disabledOverlay.blueF()), color.alphaF());
     }
     bool operator==(const ThemeColors&) const = default;
 };
@@ -476,9 +486,6 @@ struct QtPaletteColors
     QColor light;
     QColor dark;
     QColor mid;
-    QColor disabledText;
-    QColor disabledButtonText;
-    QColor disabledHighlight;
     bool operator==(const QtPaletteColors&) const = default;
 };
 

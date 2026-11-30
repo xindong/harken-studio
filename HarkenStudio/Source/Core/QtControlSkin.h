@@ -53,6 +53,7 @@ public:
                         const QWidget* widget) const;
     void paintPopupItem(QPainter& painter, const QStyleOptionMenuItem& item,
                         const QWidget* widget, Qt::Alignment alignment = Qt::AlignLeft) const;
+    static bool isUnavailable(const QWidget* widget);
     static void setSemanticProperty(QWidget* widget, const char* name,
                                     const QVariant& value);
     static void paintFieldFrame(QPainter& painter, const QWidget* widget);
@@ -82,7 +83,6 @@ private:
     QString componentBorder() const { return colors().componentBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }
-    QString textDisabled() const { return colors().textDisabled.name(QColor::HexArgb); }
 
     ThemeSnapshotPtr snapshot_;
     ThemeAssetResolver* assetResolver_ = nullptr;

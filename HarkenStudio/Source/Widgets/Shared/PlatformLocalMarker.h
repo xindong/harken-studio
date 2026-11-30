@@ -2,6 +2,7 @@
 
 #include "Core/PlatformLocalState.h"
 
+#include <QPointer>
 #include <QUuid>
 #include <QWidget>
 
@@ -37,6 +38,7 @@ public:
     void bind(const ProjectItem* item, const std::optional<PlatformLocalAddress>& address);
     void setEditable(bool editable);
     void setEdges(Qt::Edges edges);
+    void setField(QWidget* field);
     void refresh();
     State state() const { return state_; }
 
@@ -46,6 +48,7 @@ signals:
     void localChanged();
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
@@ -66,6 +69,7 @@ private:
     bool editable_ = true;
     bool hovered_ = false;
     Qt::Edges edges_ = Qt::TopEdge | Qt::RightEdge | Qt::BottomEdge;
+    QPointer<QWidget> field_;
 };
 
 enum class PlatformMarkerHeight { Control, Field };

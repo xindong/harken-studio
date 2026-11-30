@@ -73,7 +73,6 @@ LinearSliderPresenter::LinearSliderPresenter(ParameterBinding* binding,
             &LinearSliderPresenter::syncValue);
     connect(binding_, &ParameterBinding::metadataChanged, this,
             &LinearSliderPresenter::syncMetadata);
-    connect(binding_, &ParameterBinding::valueUpdated, this, &LinearSliderPresenter::syncFill);
     connect(binding_, &ParameterBinding::metadataChanged, this, &LinearSliderPresenter::syncFill);
 
     syncMetadata();
@@ -210,7 +209,7 @@ void LinearSliderPresenter::onSliderChanged(int position)
 
 void LinearSliderPresenter::syncFill()
 {
-    slider_->setFill(binding_->positionOf(0.0, slider_->maximum()), !binding_->isDefault());
+    slider_->setFillOrigin(binding_->positionOf(0.0, slider_->maximum()));
 }
 
 }

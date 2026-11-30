@@ -840,9 +840,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("qtPalette.light", qtPalette.light);
     COLOR_SLOT("qtPalette.dark", qtPalette.dark);
     COLOR_SLOT("qtPalette.mid", qtPalette.mid);
-    COLOR_SLOT("qtPalette.disabledText", qtPalette.disabledText);
-    COLOR_SLOT("qtPalette.disabledButtonText", qtPalette.disabledButtonText);
-    COLOR_SLOT("qtPalette.disabledHighlight", qtPalette.disabledHighlight);
     COLOR_SLOT("qtAds.chromeBackground", thirdParty.qtAds.chromeBackground);
     COLOR_SLOT("qtAds.activeTabAccent", thirdParty.qtAds.activeTabAccent);
     COLOR_SLOT("state.activated", ui.colors.activated);
@@ -850,7 +847,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("accent.hover", ui.colors.legacyAccentHover);
     COLOR_SLOT("state.activatedText", ui.colors.activatedText);
     COLOR_SLOT("text.primary", ui.colors.textPrimary);
-    COLOR_SLOT("text.disabled", ui.colors.textDisabled);
+    COLOR_SLOT("state.disabledOverlay", ui.colors.disabledOverlay);
     COLOR_SLOT("palette.categorical0", ui.colors.categoricalPalette[0]);
     COLOR_SLOT("palette.categorical1", ui.colors.categoricalPalette[1]);
     COLOR_SLOT("palette.categorical2", ui.colors.categoricalPalette[2]);
@@ -879,7 +876,9 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
     COLOR_SLOT("component.sliderTrack", ui.colors.sliderTrack);
     COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
-    COLOR_SLOT("component.highlight", ui.colors.componentHighlight);
+    COLOR_SLOT("component.sliderFill", ui.colors.sliderFill);
+    COLOR_SLOT("component.sliderThumb", ui.colors.sliderThumb);
+    COLOR_SLOT("component.switchTargetBackground", ui.colors.switchTargetBackground);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
     COLOR_SLOT("shell.headerBackground", ui.colors.shellHeaderBackground);
@@ -1691,7 +1690,9 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("state.marked"), QStringLiteral("status.info"));
     inherit(QStringLiteral("component.sliderTrack"), QStringLiteral("component.background"));
     inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
-    inherit(QStringLiteral("component.highlight"), QStringLiteral("interaction.selected"));
+    inherit(QStringLiteral("component.sliderFill"), QStringLiteral("state.activated"));
+    inherit(QStringLiteral("component.sliderThumb"), QStringLiteral("component.scrollbarThumb"));
+    inherit(QStringLiteral("component.switchTargetBackground"), QStringLiteral("interaction.selected"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
     inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));

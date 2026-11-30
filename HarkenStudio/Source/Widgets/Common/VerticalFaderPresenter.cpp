@@ -60,7 +60,6 @@ VerticalFaderPresenter::VerticalFaderPresenter(ParameterBinding* binding,
             &VerticalFaderPresenter::syncValue);
     connect(binding_, &ParameterBinding::metadataChanged, this,
             &VerticalFaderPresenter::syncMetadata);
-    connect(binding_, &ParameterBinding::valueUpdated, this, &VerticalFaderPresenter::syncFill);
     connect(binding_, &ParameterBinding::metadataChanged, this, &VerticalFaderPresenter::syncFill);
 
     syncMetadata();
@@ -158,7 +157,7 @@ void VerticalFaderPresenter::applyTheme()
 
 void VerticalFaderPresenter::syncFill()
 {
-    slider_->setFill(binding_->positionOf(0.0, slider_->maximum()), !binding_->isDefault());
+    slider_->setFillOrigin(binding_->positionOf(0.0, slider_->maximum()));
 }
 
 }

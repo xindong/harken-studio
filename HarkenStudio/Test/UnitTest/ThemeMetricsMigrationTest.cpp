@@ -572,26 +572,31 @@ TEST(ThemeMetricsMigration, DisabledAndDimmedLabelsFollowColorPreviewAndRestore)
     panel.show();
     QCoreApplication::processEvents();
     const auto original = manager->snapshot();
-    const auto verify = [&](const QColor& color) {
+    const QList<const QLabel*> secondary{decibels, cents, header};
+    const auto verify = [&] {
         QCoreApplication::processEvents();
+        const auto& colors = manager->snapshot()->ui.colors;
         for (const auto* label : disabled) {
             SCOPED_TRACE(label->text().toStdString());
             EXPECT_FALSE(label->isEnabled());
-            EXPECT_EQ(label->palette().color(QPalette::Disabled, QPalette::WindowText), color);
+            const QColor normal = secondary.contains(label) ? colors.textSecondary : colors.textPrimary;
+            EXPECT_EQ(label->palette().color(QPalette::Disabled, QPalette::WindowText), colors.disabled(normal));
         }
         EXPECT_TRUE(dimmed->isEnabled());
-        EXPECT_EQ(dimmed->palette().color(QPalette::WindowText), color);
-        EXPECT_EQ(qApp->palette().color(QPalette::Disabled, QPalette::WindowText), color);
+        EXPECT_EQ(dimmed->palette().color(QPalette::WindowText), colors.disabled(colors.textPrimary));
+        EXPECT_EQ(qApp->palette().color(QPalette::Disabled, QPalette::WindowText),
+                  colors.disabled(manager->snapshot()->qtPalette.windowText));
     };
-    verify(original->ui.colors.textDisabled);
-    for (const QColor color : {QColor(QStringLiteral("#7c618f")), QColor(QStringLiteral("#52796f"))}) {
+    verify();
+    for (const QColor color : {QColor(QStringLiteral("#807c618f")), QColor(QStringLiteral("#4052796f"))}) {
         auto preview = manager->appearance();
-        preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.disabled"), color);
+        preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("state.disabledOverlay"), color);
         ASSERT_TRUE(manager->previewAppearance(preview).ok());
-        verify(color);
+        EXPECT_EQ(manager->snapshot()->ui.colors.disabledOverlay, color);
+        verify();
     }
     manager->cancelAppearancePreview();
-    verify(original->ui.colors.textDisabled);
+    verify();
     for (auto* label : disabled) label->setEnabled(true);
     harken::studio::QtControlSkin::setSemanticProperty(dimmed, "dimmed", false);
     QCoreApplication::processEvents();

@@ -24,7 +24,6 @@ void FilterPreviewField::setFilter(const FilterState& filter, double sampleRate)
 {
     filter_ = filter;
     sampleRate_ = sampleRate;
-    setDimmed(FilterSemantics::isDefault(filter_));
     update();
 }
 

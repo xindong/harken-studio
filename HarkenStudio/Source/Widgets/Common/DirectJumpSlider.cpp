@@ -23,12 +23,11 @@ QRect DirectJumpSlider::handleRect() const
     return style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
 }
 
-void DirectJumpSlider::setFill(int origin, bool modified)
+void DirectJumpSlider::setFillOrigin(int origin)
 {
-    if (fillOrigin_ == origin && fillModified_ == modified)
+    if (fillOrigin_ == origin)
         return;
     fillOrigin_ = origin;
-    fillModified_ = modified;
     update();
 }
 
@@ -60,7 +59,7 @@ void DirectJumpSlider::paintEvent(QPaintEvent*)
     style()->drawComplexControl(QStyle::CC_Slider, &option, &painter, this);
 
     const int origin = std::clamp(fillOrigin_, minimum(), maximum());
-    if (isEnabled() && option.sliderPosition != origin)
+    if (option.sliderPosition != origin)
     {
         const QRect groove = style()->subControlRect(
             QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
@@ -76,7 +75,7 @@ void DirectJumpSlider::paintEvent(QPaintEvent*)
             ? QRect(QPoint(std::min(from, to), groove.top()), QPoint(std::max(from, to), groove.bottom()))
             : QRect(QPoint(groove.left(), std::min(from, to)), QPoint(groove.right(), std::max(from, to)));
         const auto& colors = ThemeManager::instance().colors();
-        painter.fillRect(fill, fillModified_ ? colors.activated : colors.componentHighlight);
+        painter.fillRect(fill, isEnabled() ? colors.sliderFill : colors.disabled(colors.sliderFill));
     }
 
     option.subControls = QStyle::SC_SliderHandle;

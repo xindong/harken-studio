@@ -814,8 +814,8 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
 
     const auto& themeColors = colors();
     const auto& geometry = metrics();
-    const QColor fg = !enabled ? themeColors.textDisabled
-                               : (active ? themeColors.activated : themeColors.textPrimary);
+    const QColor normal = active ? themeColors.activated : themeColors.textPrimary;
+    const QColor fg = enabled ? normal : themeColors.disabled(normal);
 
     if (hover && enabled) {
         p.setPen(Qt::NoPen);
