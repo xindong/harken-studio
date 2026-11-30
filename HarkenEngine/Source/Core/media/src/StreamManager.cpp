@@ -1238,8 +1238,7 @@ bool StreamManager::RunChunkJob(const ChunkJob& job, std::vector<float>& staging
         else if (facts.readStatus == 0 || facts.readStatus == 1) facts.readStatus = 2;
         return false;
     }
-    const bool valid = ValidateChunk(job, staging,
-        Fnv1a64(staging.data(), static_cast<std::size_t>(job.chunkBytes)));
+    const bool valid = ValidateChunk(job, staging);
     if (!valid) facts.readStatus = 3;
     return valid;
 }
@@ -1298,7 +1297,7 @@ void StreamManager::PublishPlaybackObservations() {
 bool StreamManager::RunChunkJob(const ChunkJob& job, std::vector<float>& staging,
     ReadWindow& window) {
     return ReadChunk(job, staging, window, *job.file->source) &&
-        ValidateChunk(job, staging, Fnv1a64(staging.data(), static_cast<std::size_t>(job.chunkBytes)));
+        ValidateChunk(job, staging);
 }
 #endif
 
@@ -1374,9 +1373,12 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
 }
 
 bool StreamManager::ValidateChunk(const ChunkJob& job,
-                                  const std::vector<float>& staging,
-                                  std::uint64_t checksum) {
+                                  const std::vector<float>& staging) {
     const StreamFile& file = *job.file;
+    const auto bytes = static_cast<std::size_t>(job.chunkBytes);
+    const auto checksum = file.packPrivate && !file.vorbis
+        ? PackPcmChunkFingerprint(staging.data(), bytes / sizeof(float))
+        : Fnv1a64(staging.data(), bytes);
     if (file.vorbis) return checksum == file.vorbis->Media().segmentChecksums[job.chunkIndex];
     if (checksum != file.chunkChecksums[job.chunkIndex]) {
         return false;
@@ -1389,13 +1391,13 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     for (std::uint32_t ch = 0; ch < job.channels; ++ch) {
         const float* samples = staging.data() +
                                static_cast<std::size_t>(ch) * job.chunkFrames;
+        unsigned invalid = 0;
         for (std::uint32_t frame = 0; frame < validFrames; ++frame) {
             std::uint32_t bits = 0;
             std::memcpy(&bits, samples + frame, sizeof(bits));
-            if ((bits & 0x7f800000u) == 0x7f800000u) {
-                return false;
-            }
+            invalid |= (bits & 0x7f800000u) == 0x7f800000u;
         }
+        if (invalid) return false;
     }
     return true;
 }

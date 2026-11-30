@@ -79,13 +79,37 @@ bool PlanarChunkChecksumBuilder::Complete() const noexcept {
     return !m_states.empty() && m_position == m_total;
 }
 
+std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept {
+    // MurmurHash64A. This table lives only as long as the open Pack, so the
+    // native byte order is shared by the validating and playback reads.
+    constexpr std::uint64_t multiplier = UINT64_C(0xc6a4a7935bd1e995);
+    std::uint64_t hash = (static_cast<std::uint64_t>(count) * sizeof(float)) * multiplier;
+    while (count >= 2) {
+        std::uint64_t word;
+        std::memcpy(&word, samples, sizeof(word));
+        word *= multiplier;
+        word ^= word >> 47;
+        hash = (hash ^ (word * multiplier)) * multiplier;
+        samples += 2;
+        count -= 2;
+    }
+    if (count != 0) {
+        std::uint32_t tail;
+        std::memcpy(&tail, samples, sizeof(tail));
+        hash = (hash ^ tail) * multiplier;
+    }
+    hash ^= hash >> 47;
+    hash *= multiplier;
+    return hash ^ (hash >> 47);
+}
+
 bool ReadVerifiedPackMediaChunk(const PackMediaRange& range, std::uint32_t chunk,
                        std::vector<float>& staging) {
     staging.resize(static_cast<std::size_t>(range.chunkFrames) * range.channelCount);
     return ReadPlanarMediaChunk(*range.source, range.blobOffset, range.frameCount,
                range.channelCount, range.chunkFrames, chunk, staging.data(), {}) ==
                StreamReadStatus::Ok &&
-           Fnv1a64(staging.data(), static_cast<std::size_t>(range.ChunkBytes())) ==
+           PackPcmChunkFingerprint(staging.data(), staging.size()) ==
                range.chunkChecksums[chunk];
 }
 

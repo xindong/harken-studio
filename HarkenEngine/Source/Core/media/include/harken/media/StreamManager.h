@@ -598,9 +598,7 @@ private:
                           const StreamByteSource& source);
     static bool TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
                                   const ReadWindow& window) noexcept;
-    static bool ValidateChunk(const ChunkJob& job,
-                              const std::vector<float>& staging,
-                              std::uint64_t checksum);
+    static bool ValidateChunk(const ChunkJob& job, const std::vector<float>& staging);
     static void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 

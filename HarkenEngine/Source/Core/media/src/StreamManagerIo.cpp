@@ -476,8 +476,7 @@ void StreamManager::ServeSlots() {
                 !TryCopyReadWindow(job, slot.staging, slot.window)) break;
             cachedBytesRemaining -= static_cast<std::size_t>(job.chunkBytes);
             slot.stagedChunk = kNoChunk;
-            const bool valid = ValidateChunk(job, slot.staging,
-                Fnv1a64(slot.staging.data(), static_cast<std::size_t>(job.chunkBytes)));
+            const bool valid = ValidateChunk(job, slot.staging);
             if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation) break;
 #if HARKEN_ENGINE_DEV

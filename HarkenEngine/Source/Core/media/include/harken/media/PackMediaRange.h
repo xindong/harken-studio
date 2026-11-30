@@ -68,6 +68,9 @@ private:
     std::uint64_t m_total = 0;
 };
 
+// Process-local integrity check for the verified, padded PCM chunk.
+std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept;
+
 // Reads one chunk of the range into staging (resized to the chunk shape) and
 // proves it against the chunk checksum recorded at validation.
 bool ReadVerifiedPackMediaChunk(const PackMediaRange& range, std::uint32_t chunk,

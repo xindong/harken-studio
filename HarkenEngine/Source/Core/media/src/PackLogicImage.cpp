@@ -1289,6 +1289,8 @@ struct FileCanonicalSource {
                 Fnv1a64(staging.data(), static_cast<std::size_t>(range->ChunkBytes())) !=
                     range->chunkChecksums[chunk])
                 return VN_BAD_PACK;
+            range->chunkChecksums[chunk] = PackPcmChunkFingerprint(staging.data(),
+                static_cast<std::size_t>(range->ChunkBytes() / sizeof(float)));
             if (status != VN_OK) continue;
             const std::uint64_t first = static_cast<std::uint64_t>(chunk) * range->chunkFrames;
             const auto valid = std::min<std::uint64_t>(range->chunkFrames, range->frameCount - first);
