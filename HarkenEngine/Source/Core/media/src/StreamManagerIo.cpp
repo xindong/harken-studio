@@ -72,8 +72,7 @@ VnResult StreamManager::BeginSourceImpl(VnSoundId id,
         pending->candidate->source = std::move(source);
         out->value = pending->generation;
         *position = std::move(pending);
-        m_serviceRequested = true;
-        m_wake.notify_all();
+        m_serviceWake.Signal();
         return VN_OK;
     } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::StreamStorage); return VN_BACKPRESSURE; }
 }
@@ -118,8 +117,7 @@ bool StreamManager::CancelSource(SourceToken token) {
         request->discard = true;
         request->state = PreparationState::Cancelled;
         request->cancelled.store(true, std::memory_order_release);
-        m_serviceRequested = true;
-        m_wake.notify_all();
+        m_serviceWake.Signal();
         return true;
     }
     return false;
@@ -179,8 +177,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
                 }
                 *empty = std::move(request->candidate);
                 request.reset();
-                m_serviceRequested = true;
-                m_wake.notify_all();
+                m_serviceWake.Signal();
                 return VN_OK;
             } catch (const std::bad_alloc&) { refusal = VN_BACKPRESSURE; }
         }
@@ -297,11 +294,7 @@ void StreamManager::IoMain(std::size_t index) {
             if (lane.kind == IoLane::Kind::Source) lane.request->result = VN_BAD_STREAM_FILE;
         }
         lane.state.store(3, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_serviceRequested = true;
-        }
-        m_wake.notify_all();
+        m_serviceWake.Signal();
     }
     if (index == 0) {
         std::unique_lock<std::mutex> lock(m_ioMutex);
@@ -339,11 +332,7 @@ void StreamManager::SteadyIoMain() {
 #endif
         } catch (...) { job.exception = true; }
         job.state.store(3, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_serviceRequested = true;
-        }
-        m_wake.notify_one();
+        m_serviceWake.Signal();
         // The next independent slot needs no manager round trip. This job's
         // buffer remains owned by its slot until the manager consumes it.
     }

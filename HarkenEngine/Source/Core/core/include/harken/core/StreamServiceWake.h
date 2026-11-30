@@ -1,0 +1,55 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#include <new>
+#else
+#include <semaphore>
+#endif
+
+namespace harken {
+
+class StreamServiceWake {
+public:
+#if defined(__APPLE__)
+    StreamServiceWake() : m_token(dispatch_semaphore_create(0)) {
+        if (!m_token) throw std::bad_alloc{};
+    }
+    ~StreamServiceWake() { dispatch_release(m_token); }
+#endif
+
+    void Signal() noexcept {
+        if (m_pending.exchange(true, std::memory_order_release)) return;
+#if defined(__APPLE__)
+        dispatch_semaphore_signal(m_token);
+#else
+        m_token.release();
+#endif
+    }
+
+    void Wait(std::chrono::milliseconds timeout) noexcept {
+#if defined(__APPLE__)
+        const auto until = dispatch_time(DISPATCH_TIME_NOW,
+            std::chrono::duration_cast<std::chrono::nanoseconds>(timeout).count());
+        const bool signaled = dispatch_semaphore_wait(m_token, until) == 0;
+#else
+        const bool signaled = m_token.try_acquire_for(timeout);
+#endif
+        // A timeout never consumes a racing producer's token. After a successful
+        // wait, clearing the latch acquires every publication it coalesced.
+        if (signaled) m_pending.exchange(false, std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<bool> m_pending{false};
+#if defined(__APPLE__)
+    dispatch_semaphore_t m_token;
+#else
+    std::binary_semaphore m_token{0};
+#endif
+};
+
+} // namespace harken
+

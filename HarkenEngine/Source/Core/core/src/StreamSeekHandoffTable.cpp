@@ -166,8 +166,7 @@ bool StreamSeekHandoffTable::MarkApplied(
 
 void StreamSeekHandoffTable::RetireReplacement(Row& row) noexcept {
     if (!ReplacementIsExactActiveGeneration(row)) return;
-    row.replacementRing->state.store(StreamSlotState::Retired,
-                                     std::memory_order_release);
+    row.replacementRing->Retire();
 }
 
 bool StreamSeekHandoffTable::CancelFromAudio(

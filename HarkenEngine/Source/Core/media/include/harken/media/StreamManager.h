@@ -517,6 +517,7 @@ private:
     };
 
     void ThreadMain();
+    std::chrono::milliseconds ServiceWaitInterval() const noexcept;
     VnResult PostAndWait(Request& request);
     void HandleUnregister(Request& request);
     // Caller holds m_mutex and has acquired the source's active reference.
@@ -651,11 +652,10 @@ private:
     // Request transport between the logic and streaming threads. The
     // audio thread never touches any of this.
     mutable std::mutex m_mutex;
-    std::condition_variable m_wake;  // streaming thread waits here
+    StreamServiceWake m_serviceWake;
     std::condition_variable m_done;  // requesters wait here
     std::deque<Request*> m_requests;
     bool m_shutdown = false;
-    bool m_serviceRequested = false; // under m_mutex
 
     // Active finite service barriers. Callers own them until completion;
     // asynchronous I/O jobs never borrow the callers' stack storage.

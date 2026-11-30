@@ -18,6 +18,7 @@
 #ifndef HARKEN_CORE_STREAM_RING_H
 #define HARKEN_CORE_STREAM_RING_H
 
+#include "harken/core/StreamServiceWake.h"
 #include "harken/core/EngineConfig.h"
 
 #include <atomic>
@@ -110,6 +111,7 @@ inline StreamLifecycleWinner LifecycleWinnerForTerminalReason(
 
 class MediaDecoder;
 struct StreamRing {
+    StreamServiceWake* serviceWake = nullptr;
     // Byte cursors describe compressed records. The normal frame cursors count
     // their playable output, including samples still held in the decoder.
     MediaDecoder* packetDecoder = nullptr;
@@ -276,8 +278,18 @@ struct StreamRing {
     }
 
     void AdvanceRead(std::uint32_t frames) {
-        readIndex.store(readIndex.load(std::memory_order_relaxed) + frames,
-                        std::memory_order_release);
+        const auto before = readIndex.load(std::memory_order_relaxed);
+        const auto after = before + frames;
+        readIndex.store(after, std::memory_order_release);
+        if (serviceWake && frames &&
+            ((before ^ after) >= std::max(1u, capacity / 8u) ||
+             writeIndex.load(std::memory_order_acquire) - after <= capacity / 2u))
+            serviceWake->Signal();
+    }
+
+    void Retire() noexcept {
+        state.store(StreamSlotState::Retired, std::memory_order_release);
+        if (serviceWake) serviceWake->Signal();
     }
 
     bool SourceEnded() const {

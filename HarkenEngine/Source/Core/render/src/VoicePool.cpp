@@ -2813,8 +2813,7 @@ bool VoicePool::CancelPreparedVoice(VnVoiceHandle handle) noexcept {
         slot->render.pcm.useCount->fetch_sub(1, std::memory_order_release);
     }
     if (slot->render.streamRing != nullptr) {
-        slot->render.streamRing->state.store(StreamSlotState::Retired,
-                                             std::memory_order_release);
+        slot->render.streamRing->Retire();
         slot->render.streamRing = nullptr;
     }
     slot->streamRingToken.store(0, std::memory_order_release);
@@ -2858,8 +2857,7 @@ bool VoicePool::CancelOriginalPreparedVoice(const OriginalVoiceOwner& owner) noe
         slot->render.pcm.useCount->fetch_sub(1, std::memory_order_release);
     }
     if (slot->render.streamRing != nullptr) {
-        slot->render.streamRing->state.store(StreamSlotState::Retired,
-                                             std::memory_order_release);
+        slot->render.streamRing->Retire();
         slot->render.streamRing = nullptr;
     }
     slot->streamRingToken.store(0, std::memory_order_release);
@@ -3324,7 +3322,7 @@ void VoicePool::SwitchStreamRing(std::uint32_t slotIndex, Slot& slot,
         MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed)), std::memory_order_release);
     slot.streamRingToken.store(stream.replacementRingToken,
                                std::memory_order_release);
-    oldRing->state.store(StreamSlotState::Retired, std::memory_order_release);
+    oldRing->Retire();
 }
 
 bool VoicePool::EnableStreamResync(VnVoiceHandle handle) noexcept {
@@ -5911,8 +5909,7 @@ void VoicePool::ReleaseSlot(Slot& slot, ReleaseThread thread) {
         // The release store publishes this thread's final ring reads (the
         // consumed read index) to the streaming thread, which detaches the
         // slot and returns it to Free.
-        slot.render.streamRing->state.store(StreamSlotState::Retired,
-                                            std::memory_order_release);
+        slot.render.streamRing->Retire();
         slot.render.streamRing = nullptr;
     }
     slot.streamRingToken.store(0, std::memory_order_release);

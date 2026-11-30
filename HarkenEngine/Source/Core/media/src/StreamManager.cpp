@@ -163,6 +163,7 @@ StreamManager::StreamManager(const EngineConfig& config)
     for (auto& column : m_ringStorage) column.AlignSegments(m_ringFrames);
     if (!m_slots.ConstructThrough(config.maxStreams)) throw detail::LogicPreparationFailure{};
     for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+        m_slots[i].ring.serviceWake = &m_serviceWake;
         m_slots[i].index = i;
         m_slots[i].ring.capacity = m_ringFrames;
     }
@@ -205,7 +206,7 @@ StreamManager::~StreamManager() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_shutdown = true;
     }
-    m_wake.notify_all();
+    m_serviceWake.Signal();
     m_thread.join();
     StopIo();
     // The streaming thread is gone for good, so nothing can serve a request
@@ -682,9 +683,8 @@ VnResult StreamManager::BeginReplacement(
         prepared.prebufferTargetFrames = std::min(
             std::max(1u, request.prebufferTargetFrames), prepared.ring.capacity);
         *out = {slot, prepared.preparationGeneration};
-        m_serviceRequested = true;
     }
-    m_wake.notify_all();
+    m_serviceWake.Signal();
     return VN_OK;
 }
 
@@ -879,8 +879,7 @@ VnResult StreamManager::PrepareSeekSlot(
          terminal == StreamTerminalReason::ProducerFailure) ||
         (ring->ReadAvailable() < required &&
          terminal == StreamTerminalReason::None)) {
-        ring->state.store(StreamSlotState::Retired,
-                          std::memory_order_release);
+        ring->Retire();
         return terminal == StreamTerminalReason::None ? VN_BACKPRESSURE
                                                        : VN_DEVICE_ERROR;
     }
@@ -899,7 +898,7 @@ bool StreamManager::RetirePreparedSlot(
             StreamSlotState::Active) {
         return false;
     }
-    ring->state.store(StreamSlotState::Retired, std::memory_order_release);
+    ring->Retire();
     return true;
 }
 
@@ -928,7 +927,7 @@ VnResult StreamManager::PostAndWait(Request& request) {
         request.result = VN_BAD_STREAM_FILE;
         return request.result;
     }
-    m_wake.notify_all();
+    m_serviceWake.Signal();
     // Waiting on `done` alone strands the caller if the streaming thread dies
     // before posting it, so the wait also watches the lifecycle state. The
     // bounded re-check is deliberate: a terminal streaming thread may be unable
@@ -956,6 +955,20 @@ VnResult StreamManager::PostAndWait(Request& request) {
     return request.result;
 }
 
+std::chrono::milliseconds StreamManager::ServiceWaitInterval() const noexcept {
+    for (const auto& slot : m_slots) {
+        if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active)
+            continue;
+        if (!slot.feedStopped && (!slot.ring.startPromoted.load(std::memory_order_acquire) ||
+            slot.ioLane >= 0 ||
+            slot.ring.ReadAvailable() <= slot.ring.capacity / 2u))
+            return kServiceInterval;
+    }
+    // Buffered consumption, retirement, submissions and I/O completion signal
+    // immediately. Keep a bounded watchdog for external lifecycle failures.
+    return std::chrono::milliseconds(32);
+}
+
 void StreamManager::ThreadMain() {
 #ifdef _WIN32
     SetThreadDescription(GetCurrentThread(), L"HarkenStreaming");
@@ -966,9 +979,10 @@ void StreamManager::ThreadMain() {
         PublishWorkerState(StreamWorkerState::Ready);
         for (;;) {
             if (StreamRequestFaultForTests() == StreamRequestFault::WorkerLoop) throw std::bad_alloc{};
-            m_wake.wait_for(lock, kServiceInterval, [&] {
-                return m_shutdown || m_serviceRequested || !m_requests.empty();
-            });
+            const auto interval = ServiceWaitInterval();
+            lock.unlock();
+            m_serviceWake.Wait(interval);
+            lock.lock();
             if (m_shutdown) {
                 PublishWorkerState(StreamWorkerState::Stopping);
                 FailQueuedRequestsLocked();
@@ -977,7 +991,6 @@ void StreamManager::ThreadMain() {
                 m_done.notify_all();
                 break;
             }
-            m_serviceRequested = false;
             if (StreamRequestFaultForTests() == StreamRequestFault::WorkerStall) {
                 lock.unlock();
                 g_streamWorkerStallEntries.fetch_add(1, std::memory_order_acq_rel);
@@ -1027,6 +1040,7 @@ bool StreamManager::PrepareRingStorage(
     const auto previous = m_slots.size();
     if (!m_slots.ConstructThrough(static_cast<std::uint32_t>(needed))) return false;
     for (auto i = previous; i < needed; ++i) {
+        m_slots[i].ring.serviceWake = &m_serviceWake;
         m_slots[i].index = i;
         m_slots[i].ring.capacity = m_ringFrames;
     }
