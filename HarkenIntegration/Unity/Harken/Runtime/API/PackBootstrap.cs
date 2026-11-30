@@ -306,6 +306,8 @@ namespace Harken
                     // An inactive session only retains its public diagnostic state.
                     initBytes = null;
                     packSource = null;
+                    actionSources.Clear();
+                    pendingActionSources.Clear();
                     ownedArchive?.Dispose();
                     ownedArchive = null;
                     packLocators = null;

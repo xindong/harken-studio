@@ -81,6 +81,8 @@ private:
         // at a transaction commit, to an entry backed only by this range.
         std::shared_ptr<const PackMediaRange> range;
         std::shared_ptr<VorbisResident> encoded;
+        // A fresh registration can share immutable content without reviving its cookie.
+        std::shared_ptr<const Entry> contentOwner;
         std::atomic<std::uint32_t> uses{0};
         std::uint64_t cookie = 0;         // provenance stamp of this
                                           // registration (see RegisterPCM)
@@ -105,7 +107,7 @@ public:
         // True when the backing does not borrow a Pack byte buffer.
         bool OwnsSamples() const noexcept {
             return entry_ != nullptr &&
-                   (entry_->ownedSamples != nullptr || entry_->range != nullptr || entry_->encoded != nullptr);
+                   (entry_->ownedSamples != nullptr || entry_->range != nullptr || entry_->encoded != nullptr || entry_->contentOwner != nullptr);
         }
         PCMView View() const noexcept { return entry_ != nullptr ? entry_->view : PCMView{}; }
         PcmMediaFacts Facts() const noexcept {
@@ -115,10 +117,15 @@ public:
             return entry_ != nullptr ? entry_->range : nullptr;
         }
         std::uint64_t Cookie() const noexcept { return entry_ != nullptr ? entry_->cookie : 0; }
+        bool SharesEntry(const PackReference& other) const noexcept { return entry_ == other.entry_; }
+        bool HasReaders() const noexcept {
+            const auto view = View();
+            return view.useCount != nullptr && view.useCount->load(std::memory_order_acquire) != 0;
+        }
 
     private:
         friend class PCMRegistry;
-        std::shared_ptr<const Entry> entry_;
+        std::shared_ptr<Entry> entry_;
     };
 
     class PackSampleBuilder;
@@ -200,11 +207,12 @@ public:
         PreparedResidentUpgrade(PreparedResidentUpgrade&&) noexcept = default;
         PreparedResidentUpgrade& operator=(PreparedResidentUpgrade&&) noexcept = default;
         bool IsPrepared() const noexcept { return m_target != nullptr; }
-        VnSoundId SoundId() const noexcept { return m_soundId; }
+        bool Targets(const PackReference& reference) const noexcept {
+            return MakeReference(m_target).SharesEntry(reference);
+        }
 
     private:
         friend class PCMRegistry;
-        VnSoundId m_soundId{};
         std::shared_ptr<Entry> m_target;
         detail::PcmSampleBuffer m_samples;
     };
@@ -214,6 +222,10 @@ public:
         VnPCMDesc desc{};
         PcmLoopRegion loop{};
         PreparedPackSamples* samples = nullptr;
+        // Reuse semantic identity without conflating per-Pack byte sources.
+        PackReference identity;
+        PackReference content;
+        bool publishCurrent = true;
     };
 
     class PreparedPackMutation {
@@ -229,11 +241,15 @@ public:
         void PreferWideVorbisCodebooks(std::size_t budget) noexcept;
         std::uint64_t CookieOf(VnSoundId soundId) const noexcept;
         PackReference ReferenceOf(VnSoundId soundId) const noexcept;
+        PackReference ReferenceAt(std::size_t index) const noexcept {
+            return index < m_references.size() ? m_references[index] : PackReference{};
+        }
 
     private:
         friend class PCMRegistry;
         PCMRegistry* m_owner = nullptr;
         Map m_staged;
+        std::vector<PackReference> m_references;
         std::uint64_t m_nextCookie = 1;
     };
 
@@ -251,6 +267,7 @@ public:
         std::uint64_t m_contentRevision = 0;
         PcmLoopRegion m_loop;
         const std::atomic<std::uint32_t>* m_generation = nullptr;
+        std::uint64_t m_registrationCookie = 0;
     };
 
     // One registration removed from the id map while logical voices may still
@@ -275,7 +292,8 @@ public:
         // count — incremented by live starts, pending-start pins, and park
         // pins alike — has reached zero.
         bool Drained() const {
-            return m_node.mapped()->uses.load(std::memory_order_acquire) == 0;
+            const auto* uses = m_node.mapped()->view.useCount;
+            return uses == nullptr || uses->load(std::memory_order_acquire) == 0;
         }
 
     private:
@@ -403,7 +421,7 @@ public:
     std::size_t Count() const { return m_entries.size(); }
 
 private:
-    static PackReference MakeReference(std::shared_ptr<const Entry> entry) noexcept {
+    static PackReference MakeReference(std::shared_ptr<Entry> entry) noexcept {
         PackReference reference;
         reference.entry_ = std::move(entry);
         return reference;

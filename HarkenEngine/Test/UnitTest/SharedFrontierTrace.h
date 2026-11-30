@@ -752,7 +752,7 @@ struct SelectionInputTrace {
         return result;
     }
 
-    void ExpectSameInputsAndPlayback(const SelectionInputTrace& common) const {
+    void ExpectSameInputsAndPlayback(const SelectionInputTrace& common, bool distinctWorld = false) const {
         const auto commonInputs = common.SemanticInputs();
         const auto inputs = SemanticInputs();
         ::testing::Message mismatch;
@@ -773,8 +773,12 @@ struct SelectionInputTrace {
         for (std::size_t index = 0; index < inputs.size(); ++index) {
             SCOPED_TRACE(::testing::Message() << "selection=" << index << " program=" << inputs[index]->program);
             ASSERT_EQ(commonInputs[index]->input.size(), inputs[index]->input.size());
-            for (std::size_t field = 0; field < inputs[index]->input.size(); ++field)
-                EXPECT_EQ(commonInputs[index]->input[field], inputs[index]->input[field]) << "input field=" << field;
+            const auto worldField = 9u + 7u * inputs[index]->input[5];
+            for (std::size_t field = 0; field < inputs[index]->input.size(); ++field) {
+                if (distinctWorld && field == worldField)
+                    EXPECT_NE(commonInputs[index]->input[field], inputs[index]->input[field]);
+                else EXPECT_EQ(commonInputs[index]->input[field], inputs[index]->input[field]) << "input field=" << field;
+            }
             EXPECT_EQ(commonInputs[index]->expected, inputs[index]->expected);
         }
         ASSERT_EQ(common.actual.heard.size(), actual.heard.size());

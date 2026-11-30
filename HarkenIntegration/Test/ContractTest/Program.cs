@@ -529,6 +529,7 @@ namespace Harken.Test
                 {
                     return 1;
                 }
+                ActionLanguageContract.CheckNativeAdmission();
                 if (!CheckActionFiringStateContract())
                 {
                     return 1;

@@ -637,7 +637,14 @@ void Spatializer::OnVoiceStarted(VnVoiceHandle handle, bool spatialized,
     mirror.handle = handle;
     mirror.emitterHandle = emitterHandle;
     mirror.spatialized = spatialized;
-    if (NeedsEvaluation(mirror)) ++m_evaluationVoiceCount;
+    if (NeedsEvaluation(mirror)) {
+        mirror.nextEvaluationSlot = m_firstEvaluationSlot;
+        const auto newHead = static_cast<std::uint16_t>(slot);
+        if (m_firstEvaluationSlot != kNoEvaluationSlot)
+            m_mirrors[m_firstEvaluationSlot].previousEvaluationSlot = newHead;
+        m_firstEvaluationSlot = newHead;
+        ++m_evaluationVoiceCount;
+    }
     // The play-descriptor position seeds the mirror; an attached voice's pose
     // is overwritten from its emitter on the first Evaluate.
     mirror.posX = x;
@@ -750,10 +757,15 @@ VnResult Spatializer::BindVoice(VnVoiceHandle handle,
 
 void Spatializer::Evaluate(ParamSystem& params, const EmitterTable& emitters) {
     if (m_evaluationVoiceCount == 0) return;
-    for (VoiceMirror& mirror : m_mirrors) {
-        if (mirror.handle != 0) {
-            (void)EvaluateVoice(mirror.handle, params, emitters);
-        }
+    if (m_evaluationVoiceCount == m_mirrors.size()) {
+        for (const auto& mirror : m_mirrors) EvaluateVoice(mirror.handle, params, emitters);
+        return;
+    }
+    for (auto slot = m_firstEvaluationSlot; slot != kNoEvaluationSlot;) {
+        const auto& mirror = m_mirrors[slot];
+        // A lost emitter can unlink this voice during evaluation.
+        slot = mirror.nextEvaluationSlot;
+        EvaluateVoice(mirror.handle, params, emitters);
     }
 }
 
@@ -776,8 +788,7 @@ VnResult Spatializer::EvaluateVoice(VnVoiceHandle handle, ParamSystem& params,
             RestoreVoiceSource(handle, source);
         } else {
             if (!mirror.spatialized) {
-                assert(m_evaluationVoiceCount != 0);
-                --m_evaluationVoiceCount;
+                RemoveFromEvaluation(mirror);
             }
             mirror.emitterHandle = 0; // detached; last pose stays frozen
         }
@@ -1094,6 +1105,17 @@ void Spatializer::CommitPreparedRetain(PreparedProfileToken* token) noexcept {
     *token = PreparedProfileToken{};
 }
 
+void Spatializer::RemoveFromEvaluation(VoiceMirror& mirror) noexcept {
+    assert(m_evaluationVoiceCount != 0);
+    const auto previous = mirror.previousEvaluationSlot;
+    const auto next = mirror.nextEvaluationSlot;
+    if (previous == kNoEvaluationSlot) m_firstEvaluationSlot = next;
+    else m_mirrors[previous].nextEvaluationSlot = next;
+    if (next != kNoEvaluationSlot) m_mirrors[next].previousEvaluationSlot = previous;
+    mirror.nextEvaluationSlot = mirror.previousEvaluationSlot = kNoEvaluationSlot;
+    --m_evaluationVoiceCount;
+}
+
 void Spatializer::NoteVoiceEnded(VnVoiceHandle handle) noexcept {
     VoiceMirror* mirror = MirrorFor(handle);
     if (mirror == nullptr) {
@@ -1101,8 +1123,7 @@ void Spatializer::NoteVoiceEnded(VnVoiceHandle handle) noexcept {
     }
     ReleaseRetainedMirror(*mirror);
     if (NeedsEvaluation(*mirror)) {
-        assert(m_evaluationVoiceCount != 0);
-        --m_evaluationVoiceCount;
+        RemoveFromEvaluation(*mirror);
     }
     *mirror = VoiceMirror{};
 }

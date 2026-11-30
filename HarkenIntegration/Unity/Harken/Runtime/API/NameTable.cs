@@ -17,6 +17,7 @@ namespace Harken
 
         internal sealed class Table
         {
+            internal PackBootstrapSession Session;
             internal VnObjectId Project;
             internal ulong Generation;
             internal Dictionary<string, Action> Actions;
@@ -30,6 +31,7 @@ namespace Harken
         private static ulong generation;
 
         internal static PackBootstrapSession.DirectoryLease ActiveDirectory => current?.Directory;
+        internal static PackBootstrapSession LanguageSession => current?.Session?.HasActionLanguageOverrides == true ? current.Session : null;
         internal static ulong Generation => current?.Generation ?? 0;
 
         internal static Table PrepareInit(VnObjectId project, PackMetadata init)
@@ -48,6 +50,7 @@ namespace Harken
 
         internal static Table PrepareActions(Table init, int capacity) => new Table
         {
+            Session = init.Session,
             Project = init.Project,
             Variables = init.Variables,
             Labels = init.Labels,

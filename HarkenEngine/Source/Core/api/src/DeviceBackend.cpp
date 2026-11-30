@@ -32,7 +32,7 @@
 #endif
 #endif
 
-#include "miniaudio.h"
+#include "DevicePlaybackChannelMap.h"
 
 #if defined(_WIN32)
 extern "C" ma_uint32
@@ -901,7 +901,8 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
     ma_device_config deviceConfig =
         ma_device_config_init(ma_device_type_playback);
     deviceConfig.playback.format = ma_format_f32;
-    deviceConfig.playback.channels = config.deviceChannelCount;
+    ma_channel playbackMap[kMaxChannels];
+    SetPlaybackChannelLayout(deviceConfig, config.deviceChannelLayout, playbackMap);
     // The resolved engine rate. When the caller left the public sampleRate 0 on
     // a real backend, Vn_Init has already resolved this to the device's queried
     // native rate before the engine was built, so opening at it honors the
