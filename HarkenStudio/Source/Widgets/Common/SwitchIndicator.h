@@ -16,7 +16,7 @@ inline void draw(QPainter* painter, const QRect& rect, Qt::CheckState state, boo
     const auto& metrics = ThemeManager::instance().metrics();
     const bool on = state == Qt::Checked;
     const bool partial = state == Qt::PartiallyChecked;
-    const QColor activeColor = highlightedText.isValid() ? highlightedText : colors.accent;
+    const QColor activeColor = highlightedText.isValid() ? highlightedText : colors.activated;
     const QColor inactiveColor = highlightedText.isValid() ? highlightedText : colors.textSecondary;
     QColor fill = highlightedText.isValid() ? QColor(Qt::transparent) : colors.componentBackground;
     if (on) {

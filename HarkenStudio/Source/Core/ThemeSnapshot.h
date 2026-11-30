@@ -45,10 +45,10 @@ inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeSt
 
 struct ThemeColors
 {
-    QColor accent;
-    QColor accentSecondary;
+    QColor activated;
+    QColor marked;
     QColor legacyAccentHover;
-    QColor accentText;
+    QColor activatedText;
 
     std::array<QColor, 7> categoricalPalette;
 
@@ -95,6 +95,7 @@ struct ThemeColors
 
     QColor sliderTrack;
     QColor scrollbarThumb;
+    QColor componentHighlight;
 
     QColor shellCloseHover;
     QColor shellClosePressed;

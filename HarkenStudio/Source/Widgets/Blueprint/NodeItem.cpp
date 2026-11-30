@@ -89,7 +89,7 @@ public:
     {
         const auto theme = ThemeManager::instance().snapshot();
         const bool invalid = node_->dropFeedback() == NodeItem::DropFeedback::Invalid;
-        const QColor accent = invalid ? theme->ui.colors.error : theme->ui.colors.accent;
+        const QColor accent = invalid ? theme->ui.colors.error : theme->ui.colors.activated;
         QColor veil = theme->domains.nodeGraphNode.bodyNormal;
         veil.setAlphaF(veil.alphaF() * 230 / 255.0);
         painter->fillRect(rect(), veil);
@@ -854,7 +854,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         const qreal scale = QStyleOptionGraphicsItem::levelOfDetailFromTransform(painter->worldTransform());
         const qreal lineWidth = std::clamp(metrics.borderWidth / scale, qreal(metrics.borderWidth), qreal(metrics.borderWidth * 10));
         QColor borderColor = ngn.borderNormal;
-        if (isSelected()) borderColor = theme->ui.colors.accent;
+        if (isSelected()) borderColor = theme->ui.colors.activated;
         else if (hovered_) borderColor = blendColors(ngn.borderNormal, ngn.borderHoverMix, 0.35f);
         painter->setBrush(ngn.bodyNormal);
         painter->setPen(QPen(borderColor, lineWidth * (isSelected() ? 2.0 : 1.0),
@@ -909,7 +909,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 
     if (routeGainMode_) {
         QColor borderColor = ngn.borderNormal;
-        if (isSelected()) borderColor = theme->ui.colors.accent;
+        if (isSelected()) borderColor = theme->ui.colors.activated;
         else if (hovered_) borderColor = blendColors(ngn.borderNormal, ngn.borderHoverMix, 0.35f);
         painter->setBrush(ngn.bodyNormal);
         painter->setPen(QPen(borderColor, isSelected() ? metrics.accentBorderWidth : metrics.borderWidth,
@@ -941,7 +941,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     QColor borderColor = ngn.borderNormal;
     qreal  borderWidth = metrics.borderWidth;
     if (isSelected()) {
-        borderColor = theme->ui.colors.accent;
+        borderColor = theme->ui.colors.activated;
         borderWidth = metrics.accentBorderWidth;
     } else if (hovered_) {
         borderColor = blendColors(ngn.borderNormal, ngn.borderHoverMix, 0.35f);

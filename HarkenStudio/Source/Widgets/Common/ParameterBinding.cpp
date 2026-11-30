@@ -39,6 +39,11 @@ int ParameterBinding::positionOf(double value, int steps) const
     return static_cast<int>(std::lround(positionFromValue(value) * steps));
 }
 
+bool ParameterBinding::isDefault() const
+{
+    return qFuzzyCompare(value_ + 1.0, defaultValue() + 1.0);
+}
+
 void ParameterBinding::setRange(double minimum, double maximum)
 {
     if (!std::isfinite(minimum) || !std::isfinite(maximum)) return;

@@ -156,7 +156,7 @@ TEST(ThemePackageLoader, BuiltinThemeIdentityCannotBeReplacedByExternalPackages)
         const auto original = harken::studio::loadThemePackageCandidate(root.path(), preset.id);
         ASSERT_TRUE(original.ok());
         ASSERT_TRUE(writeColorPackage(packages.path(), preset.id, harken::studio::builtinThemeId(), {
-            {QStringLiteral("accent.primary"), QStringLiteral("#80123456")}}));
+            {QStringLiteral("state.activated"), QStringLiteral("#80123456")}}));
 
         const auto discovered = harken::studio::discoverThemePackages(packages.path());
         EXPECT_TRUE(std::any_of(discovered.diagnostics.cbegin(), discovered.diagnostics.cend(),
@@ -181,7 +181,7 @@ TEST(ThemePackageLoader, ColorPalettesCannotReplaceThemeInheritance)
     const QString childId = QStringLiteral("theme.child");
     EXPECT_FALSE(harken::studio::loadThemePackageCandidate(root.path(), paletteId).ok());
     ASSERT_TRUE(writeColorPackage(root.path(), childId, paletteId, {
-        {QStringLiteral("accent.primary"), QStringLiteral("#80123456")}}));
+        {QStringLiteral("state.activated"), QStringLiteral("#80123456")}}));
     EXPECT_FALSE(harken::studio::loadThemePackageCandidate(root.path(), childId).ok());
 }
 
@@ -201,11 +201,11 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
         {QStringLiteral("text.secondary"), inheritedLabel.name()},
         {QStringLiteral("component.background"), QStringLiteral("#202530")},
         {QStringLiteral("slider.track"), track.name()},
-        {QStringLiteral("accent.primary"), QStringLiteral("#1abc9c")}}));
+        {QStringLiteral("state.activated"), QStringLiteral("#1abc9c")}}));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("text.primary"), childText.name()},
         {QStringLiteral("component.background"), QStringLiteral("#404650")},
-        {QStringLiteral("accent.primary"), childAccent.name()}}));
+        {QStringLiteral("state.activated"), childAccent.name()}}));
 
     const auto parent = harken::studio::loadThemePackageCandidate(root.path(), parentId);
     const auto child = harken::studio::loadThemePackageCandidate(root.path(), childId);
@@ -227,7 +227,7 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     const QColor reloadedAccent(QStringLiteral("#fedcba"));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("text.primary"), reloadedText.name()},
-        {QStringLiteral("accent.primary"), reloadedAccent.name()}}));
+        {QStringLiteral("state.activated"), reloadedAccent.name()}}));
     const auto reloaded = harken::studio::loadThemePackageCandidate(root.path(), childId);
     ASSERT_TRUE(reloaded.ok());
     EXPECT_EQ(reloaded.candidate->snapshot->domains.nodeGraphNode.contentValue,
@@ -309,7 +309,7 @@ TEST(ThemePackageLoader, RejectsSymbolicLinkEscapeWhenSupported)
             "entries":{"tokens":"tokens.json","visuals":{"curve":"visuals/curve.json","meter":"visuals/meter.json","waveform":"visuals/waveform.json"},"assetMap":"assets.json"}
         })json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("tokens.json")),
-        R"json({"colors":{"accent.primary":"#ff00f0ff"},"metrics":{"spacing.medium":12}})json"));
+        R"json({"colors":{"state.activated":"#ff00f0ff"},"metrics":{"spacing.medium":12}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/curve.json")),
         R"json({"colors":{"curve.attenuationVolume":"#ff112233"},"metrics":{"curve.discreteGuideAlpha":90}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/meter.json")),
@@ -321,7 +321,7 @@ TEST(ThemePackageLoader, RejectsSymbolicLinkEscapeWhenSupported)
     const QString outsideTokens = QDir(outside.path()).filePath(
         QStringLiteral("tokens.json"));
     ASSERT_TRUE(writeFile(outsideTokens,
-                          R"json({"colors":{"accent.primary":"#ffffffff"}})json"));
+                          R"json({"colors":{"state.activated":"#ffffffff"}})json"));
     const QString linkedDirectory = QDir(root.path()).filePath(
         QStringLiteral("linked/escape"));
     std::error_code linkError;

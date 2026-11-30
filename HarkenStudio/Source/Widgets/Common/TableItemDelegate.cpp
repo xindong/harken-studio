@@ -100,7 +100,7 @@ void TableItemDelegate::initStyleOption(QStyleOptionViewItem* option, const QMod
     case TableTextState::Muted: text = colors.textSecondary; break;
     case TableTextState::Disabled: text = colors.textDisabled; break;
     case TableTextState::Error: text = colors.error; break;
-    case TableTextState::Modified: text = colors.accent; break;
+    case TableTextState::Modified: text = colors.activated; break;
     case TableTextState::Custom: {
         const auto visual = themeManager_->widgetAppearance().visual(option->widget, option->state, u"item");
         text = QtControlSkin(themeManager_->snapshot()).customValueTextColor(*option, visual);
@@ -145,7 +145,7 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
         if (progress.isValid() && !row.data(TableGroupRole).toBool()) {
             const auto state = static_cast<TableRowProgressState>(row.data(TableRowProgressStateRole).toInt());
             QColor fill = state == TableRowProgressState::Failed ? colors.error
-                : state == TableRowProgressState::Canceled ? colors.textSecondary : colors.accent;
+                : state == TableRowProgressState::Canceled ? colors.textSecondary : colors.activated;
             fill.setAlphaF(fill.alphaF() * (state == TableRowProgressState::Complete ? 28 : 40) / 255.0);
             painter->fillRect(tree->rowProgressRect(option.rect, progress.toInt()).intersected(option.rect), fill);
         }
@@ -162,7 +162,7 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     if (!table || !table->showGrid())
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
     if (index.siblingAtColumn(0).data(TableDropTargetRole).toBool()) {
-        painter->setPen(colors.accent);
+        painter->setPen(colors.activated);
         painter->drawLine(option.rect.topLeft(), option.rect.topRight());
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
     }

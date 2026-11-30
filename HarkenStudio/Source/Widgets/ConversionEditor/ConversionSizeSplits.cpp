@@ -426,7 +426,7 @@ void ConversionSizeSplits::paintEvent(QPaintEvent*)
         if (hover_ && hover_->splitBytes && hover_->index == index) {
             painter.save();
             painter.setClipRect(block);
-            painter.setPen(QPen(colors.accent, metrics.borderWidth, Qt::DashLine, Qt::FlatCap));
+            painter.setPen(QPen(colors.activated, metrics.borderWidth, Qt::DashLine, Qt::FlatCap));
             painter.drawLine(hover_->canvasX, block.top(), hover_->canvasX, block.bottom() + 1);
             painter.restore();
         }
@@ -439,7 +439,7 @@ void ConversionSizeSplits::paintEvent(QPaintEvent*)
         painter.drawText(block, Qt::AlignCenter, QString::number(index + 1));
     }
     const int active = activeBoundary();
-    if (isEnabled() && active >= 0) painter.fillRect(boundaryRect(active), colors.accent);
+    if (isEnabled() && active >= 0) painter.fillRect(boundaryRect(active), colors.activated);
     painter.setPen(colors.textSecondary);
     for (const auto& tick : visibleTicks()) {
         painter.drawText(tick.rect, Qt::AlignCenter, tick.text);

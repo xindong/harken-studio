@@ -49,7 +49,7 @@ void FilterPreviewField::paintPreview(QPainter& painter, const QRectF& bounds)
         else path.lineTo(point);
     }
     painter.setClipRect(bounds);
-    painter.setPen(QPen(FilterSemantics::isDefault(filter_) ? theme.colors().textSecondary : theme.colors().accent,
+    painter.setPen(QPen(FilterSemantics::isDefault(filter_) ? theme.colors().textSecondary : theme.colors().activated,
         theme.snapshot()->domains.curve.metrics.curveLineWidth));
     painter.drawPath(path);
 }

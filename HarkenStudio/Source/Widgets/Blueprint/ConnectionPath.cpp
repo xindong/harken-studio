@@ -47,7 +47,7 @@ QColor ConnectionPath::displayColor() const
 {
     const auto& colors = ThemeManager::instance().colors();
     if (playbackActive_) return colors.play;
-    if (isSelected()) return colors.accent;
+    if (isSelected()) return colors.activated;
     return defaultColor();
 }
 

@@ -122,8 +122,8 @@ QPixmap presetSwatch(const ColorPalette& palette, const QVector<ThemeColorRole>&
     resolveThemeColors(snapshot, roles, values);
     const auto& colors = snapshot.ui.colors;
     const QColor samples[]{colors.workspaceBackground, colors.componentBackground, colors.selectedBackground,
-        colors.accent, colors.textPrimary, colors.textSecondary, colors.success,
-        colors.warning, colors.error, colors.accentSecondary};
+        colors.activated, colors.textPrimary, colors.textSecondary, colors.success,
+        colors.warning, colors.error, colors.marked};
     QPixmap swatch(metrics.colorPreview.paletteWidth, metrics.colorPreview.paletteHeight);
     QColor background = colors.workspaceBackground;
     background.setAlpha(255);

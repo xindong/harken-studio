@@ -1084,7 +1084,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
                     if (value == 0)
                         EXPECT_EQ(image.pixelColor(center), manager->colors().componentBackground);
                     if (value == 100)
-                        EXPECT_EQ(image.pixelColor(center), manager->colors().accent);
+                        EXPECT_EQ(image.pixelColor(center), manager->colors().activated);
                     EXPECT_EQ(progress.geometry(), geometry);
                 }
             }
@@ -1093,7 +1093,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
     checkBoundary();
     auto preview = manager->appearance();
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("component.border"), QColor(QStringLiteral("#ffb68442")));
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("accent.primary"), QColor(QStringLiteral("#ff327f95")));
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("state.activated"), QColor(QStringLiteral("#ff327f95")));
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     QCoreApplication::processEvents();
     checkBoundary();

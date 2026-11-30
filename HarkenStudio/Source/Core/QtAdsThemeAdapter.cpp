@@ -137,7 +137,7 @@ ads--CDockWidgetTab[activeTab="true"] {
 }
 
 ads--CDockWidgetTab[activeTab="true"][focused="true"] {
-    border-top-color: @ACCENT@;
+    border-top-color: @ACTIVATED@;
 }
 
 /* --- Tab Label (CElidingLabel) — explicit color per state --------------- */
@@ -149,7 +149,7 @@ ads--CDockWidgetTab QLabel {
 }
 
 ads--CDockWidgetTab[activeTab="true"][focused="true"] QLabel {
-    color: @ACCENT@;
+    color: @ACTIVATED@;
 }
 
 #dockWidgetTabLabel,
@@ -183,7 +183,7 @@ ads--CFloatingDockContainer {
 
 ads--CDockOverlay {
     background-color: @DROP_OVERLAY@;
-    border: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
+    border: @ACCENT_BORDER_WIDTH@px solid @ACTIVATED@;
 }
 
 /* --- Splitter ----------------------------------------------------------- */
@@ -195,7 +195,7 @@ ads--CDockSplitter::handle {
 }
 
 ads--CDockSplitter::handle:hover {
-    background-color: @ACCENT@;
+    background-color: @ACTIVATED@;
 }
 
 /* --- Auto-Hide Tabs ----------------------------------------------------- */
@@ -212,7 +212,7 @@ ads--CAutoHideTab {
 }
 
 ads--CAutoHideTab:hover {
-    color: @ACCENT@;
+    color: @ACTIVATED@;
 }
 
 ads--CAutoHideSideBar {
@@ -231,14 +231,14 @@ ads--CAutoHideDockContainer {
 
 ads--CAutoHideDockContainer ads--CDockAreaTitleBar {
     background-color: @DOCK_HEADER_BACKGROUND@;
-    border-bottom: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
+    border-bottom: @ACCENT_BORDER_WIDTH@px solid @ACTIVATED@;
     min-height: @AUTO_HIDE_TAB_ROW_CONTENT_HEIGHT@px;
     padding: @ACCENT_BORDER_WIDTH@px 0 0 0;
 }
 
 #autoHideTitleLabel {
     padding-left: @SPACING_XSMALL@px;
-    color: @ACCENT@;
+    color: @ACTIVATED@;
 }
 
 /* --- Resize Handle ------------------------------------------------------ */
@@ -254,12 +254,12 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@BORDER_LAYOUT@"), colorValue(colors.borderLayout));
     result.replace(QStringLiteral("@HOVER_OVERLAY@"), colorValue(colors.hoverOverlay));
     result.replace(QStringLiteral("@ACTIVE_TAB_ACCENT@"), colorValue(style.activeTabAccent));
-    result.replace(QStringLiteral("@ACCENT@"), colorValue(colors.accent));
+    result.replace(QStringLiteral("@ACTIVATED@"), colorValue(colors.activated));
     result.replace(QStringLiteral("@INACTIVE_TAB_TEXT@"), colorValue(colors.textSecondary));
     result.replace(QStringLiteral("@TEXT_PRIMARY@"), colorValue(colors.textPrimary));
     result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.shellCloseHover));
     result.replace(QStringLiteral("@CLOSE_BUTTON_PRESSED@"), colorValue(colors.shellClosePressed));
-    result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.accent, style.dropOverlayOpacity));
+    result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.activated, style.dropOverlayOpacity));
 
     const auto number = [&result](const char* token, int value) {
         result.replace(QLatin1String(token), QString::number(value));

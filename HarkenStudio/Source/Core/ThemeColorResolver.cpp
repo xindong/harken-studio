@@ -57,7 +57,7 @@ bool resolveThemeColors(ThemeSnapshot& theme, const QVector<ThemeColorRole>& rol
     for (const auto& [target, source] : theme.inheritedColorSources.asKeyValueRange())
     {
         QColor color = readThemeColor(theme, source);
-        if (target == QStringLiteral("qtAds.activeTabAccent") && source == QStringLiteral("accent.primary"))
+        if (target == QStringLiteral("qtAds.activeTabAccent") && source == QStringLiteral("state.activated"))
             color.setAlpha(static_cast<int>(color.alpha() * theme.thirdParty.qtAds.activeTabAccentOpacity));
         if (!color.isValid() || !applyThemeColor(theme, target, color))
             return false;

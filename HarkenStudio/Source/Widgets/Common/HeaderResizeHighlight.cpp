@@ -127,7 +127,7 @@ bool HeaderResizeHighlight::eventFilter(QObject* watched, QEvent* event)
 void HeaderResizeHighlight::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), theme_->colors().accent);
+    painter.fillRect(rect(), theme_->colors().activated);
 }
 
 }

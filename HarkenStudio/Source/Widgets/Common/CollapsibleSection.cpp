@@ -24,7 +24,7 @@ CollapsibleSection::CollapsibleSection(const QString& title,
 {
     setObjectName("CollapsibleSection");
     auto& theme = ThemeManager::instance();
-    indicatorColor_ = theme.colors().accent;
+    indicatorColor_ = theme.colors().activated;
 
     toggleButton_ = new QToolButton(this);
     toggleButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -268,7 +268,7 @@ void CollapsibleSection::refreshAppearance()
     applyStyle(toggleButton_, std::move(headerStyle));
     applyStyle(headerLine_, skin.collapsibleIndicatorStyle(indicatorColor_, 180, false));
     if (railFrame_ && lvl >= 1) {
-        const QColor color = hasCustomIndicator_ ? indicatorColor_ : colors.accent;
+        const QColor color = hasCustomIndicator_ ? indicatorColor_ : colors.activated;
         applyStyle(railFrame_, skin.collapsibleIndicatorStyle(color, lvl == 1 ? 150 : 100, true));
     }
     toggleButton_->setIcon(theme.resolveIcon(

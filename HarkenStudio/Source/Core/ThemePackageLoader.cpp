@@ -813,7 +813,7 @@ bool assignNumber(T& destination, double value)
 
 template<typename Snapshot>
 auto tokenColorSlot(const QString& key, Snapshot& theme)
-    -> decltype(&theme.ui.colors.accent)
+    -> decltype(&theme.ui.colors.activated)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
@@ -845,10 +845,10 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("qtPalette.disabledHighlight", qtPalette.disabledHighlight);
     COLOR_SLOT("qtAds.chromeBackground", thirdParty.qtAds.chromeBackground);
     COLOR_SLOT("qtAds.activeTabAccent", thirdParty.qtAds.activeTabAccent);
-    COLOR_SLOT("accent.primary", ui.colors.accent);
-    COLOR_SLOT("accent.secondary", ui.colors.accentSecondary);
+    COLOR_SLOT("state.activated", ui.colors.activated);
+    COLOR_SLOT("state.marked", ui.colors.marked);
     COLOR_SLOT("accent.hover", ui.colors.legacyAccentHover);
-    COLOR_SLOT("accent.text", ui.colors.accentText);
+    COLOR_SLOT("state.activatedText", ui.colors.activatedText);
     COLOR_SLOT("text.primary", ui.colors.textPrimary);
     COLOR_SLOT("text.disabled", ui.colors.textDisabled);
     COLOR_SLOT("palette.categorical0", ui.colors.categoricalPalette[0]);
@@ -877,8 +877,9 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.all", ui.colors.toolAll);
     COLOR_SLOT("tool.remote", ui.colors.toolRemote);
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
-    COLOR_SLOT("slider.track", ui.colors.sliderTrack);
+    COLOR_SLOT("component.sliderTrack", ui.colors.sliderTrack);
     COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
+    COLOR_SLOT("component.highlight", ui.colors.componentHighlight);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
     COLOR_SLOT("shell.headerBackground", ui.colors.shellHeaderBackground);
@@ -912,7 +913,7 @@ bool applyTokenColor(const QString& key, const QColor& value, ThemeSnapshot& the
 
 template<typename Snapshot>
 auto curveColorSlot(const QString& key, Snapshot& theme)
-    -> decltype(&theme.ui.colors.accent)
+    -> decltype(&theme.ui.colors.activated)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
@@ -966,7 +967,7 @@ bool applyCurveMetric(const QString& key, double value, ThemeSnapshot& theme)
 
 template<typename Snapshot>
 auto waveformColorSlot(const QString& key, Snapshot& theme)
-    -> decltype(&theme.ui.colors.accent)
+    -> decltype(&theme.ui.colors.activated)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
@@ -1036,7 +1037,7 @@ bool applyWaveformMetric(const QString& key,
 
 template<typename Snapshot>
 auto meterColorSlot(const QString& key, Snapshot& theme)
-    -> decltype(&theme.ui.colors.accent)
+    -> decltype(&theme.ui.colors.activated)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
@@ -1109,7 +1110,7 @@ bool applyMeterMetric(const QString& key, double value, ThemeSnapshot& theme)
 
 template<typename Snapshot>
 auto domainColorSlot(const QString& key, Snapshot& theme)
-    -> decltype(&theme.ui.colors.accent)
+    -> decltype(&theme.ui.colors.activated)
 {
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
@@ -1189,7 +1190,7 @@ bool applyDomainColor(const QString& key, const QColor& value, ThemeSnapshot& th
 
 template<typename Snapshot>
 auto themeColorSlot(const QString& key, Snapshot& theme)
-    -> decltype(&theme.ui.colors.accent)
+    -> decltype(&theme.ui.colors.activated)
 {
     if (auto* color = tokenColorSlot(key, theme)) return color;
     if (auto* color = curveColorSlot(key, theme)) return color;
@@ -1687,15 +1688,16 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
         if (!declared(target) && !sources.contains(target) && declared(source))
             sources.insert(target, source);
     };
-    inherit(QStringLiteral("accent.secondary"), QStringLiteral("status.info"));
-    inherit(QStringLiteral("slider.track"), QStringLiteral("component.background"));
+    inherit(QStringLiteral("state.marked"), QStringLiteral("status.info"));
+    inherit(QStringLiteral("component.sliderTrack"), QStringLiteral("component.background"));
     inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
+    inherit(QStringLiteral("component.highlight"), QStringLiteral("interaction.selected"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
     inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
-    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.secondary"));
-    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.primary"));
-    inherit(QStringLiteral("qtPalette.accent"), QStringLiteral("accent.primary"));
+    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.marked"));
+    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.activated"));
+    inherit(QStringLiteral("qtPalette.accent"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
     inherit(QStringLiteral("log.category"), QStringLiteral("text.secondary"));
     inherit(QStringLiteral("tool.play"), QStringLiteral("status.success"));
