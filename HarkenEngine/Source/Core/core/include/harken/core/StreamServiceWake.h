@@ -29,7 +29,7 @@ public:
 #endif
     }
 
-    void Wait(std::chrono::milliseconds timeout) noexcept {
+    bool Wait(std::chrono::milliseconds timeout) noexcept {
 #if defined(__APPLE__)
         const auto until = dispatch_time(DISPATCH_TIME_NOW,
             std::chrono::duration_cast<std::chrono::nanoseconds>(timeout).count());
@@ -40,6 +40,7 @@ public:
         // A timeout never consumes a racing producer's token. After a successful
         // wait, clearing the latch acquires every publication it coalesced.
         if (signaled) m_pending.exchange(false, std::memory_order_acquire);
+        return signaled;
     }
 
 private:

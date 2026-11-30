@@ -295,6 +295,16 @@ struct NativeSourceState {
     }
 };
 
+TEST(StreamRegister, TwoFrameRingWakesRefillOnFirstConsumedFrame) {
+    harken::StreamServiceWake wake;
+    harken::StreamRing ring;
+    ring.capacity = 2;
+    ring.serviceWake = &wake;
+    ring.PublishWrite(2);
+    ring.AdvanceRead(1);
+    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+}
+
 TEST(StreamRegister, PublicSourceAdmissionCancelAndNamespaceStayResponsive) {
     NativeSourceState blocked, refused;
     const auto id = harkentest::ObjectId(17330);

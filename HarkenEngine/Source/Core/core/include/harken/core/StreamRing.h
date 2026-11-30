@@ -281,6 +281,7 @@ struct StreamRing {
     // For compressed media the byte ring may be full before the frame ring.
     std::uint32_t RefillWatermark() const noexcept {
         const auto usable = packetDecoder ? PrebufferTarget(capacity) : capacity;
+        if (usable < 4u) return usable == 0u ? 0u : usable - 1u;
         return usable - usable / 4u;
     }
 
