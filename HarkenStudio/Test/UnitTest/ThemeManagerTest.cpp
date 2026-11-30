@@ -65,7 +65,7 @@ bool writePackage(const QString& themesRoot,
           "\"meter\":\"visuals/meter.json\","
           "\"waveform\":\"visuals/waveform.json\"},"
           "\"assetMap\":\"assets.json\"}}";
-    const QByteArray tokens = QByteArray("{\"colors\":{\"accent.primary\":\"")
+    const QByteArray tokens = QByteArray("{\"colors\":{\"state.activated\":\"")
         + accent.toUtf8() + "\"}}";
     const QByteArray curve = QByteArray("{\"colors\":{\"curve.attenuationVolume\":\"")
         + curveLine.toUtf8() + "\"}}";
@@ -243,16 +243,16 @@ TEST(ThemeManager, UserScaleSurvivesThemeReloadAndColorPreviewTransactions)
         EXPECT_EQ(reloaded, *before);
     }
     const auto committed = manager.appearance();
-    const QColor committedAccent = manager.snapshot()->ui.colors.accent;
+    const QColor committedAccent = manager.snapshot()->ui.colors.activated;
     auto preview = committed;
-    preview.colors[preview.themeId][preview.paletteId][QStringLiteral("accent.primary")] = QColor("#ff123456");
+    preview.colors[preview.themeId][preview.paletteId][QStringLiteral("state.activated")] = QColor("#ff123456");
     ASSERT_TRUE(manager.previewAppearance(preview).ok());
     manager.setUIScale(175);
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor("#ff123456"));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor("#ff123456"));
     EXPECT_EQ(manager.appearance(), committed);
     manager.cancelAppearancePreview();
     EXPECT_EQ(manager.snapshot()->uiScale, 1.75);
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, committedAccent);
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, committedAccent);
     EXPECT_EQ(manager.metrics().controlHeight, qRound(manager.unscaledSnapshot()->ui.metrics.controlHeight * 1.75));
 }
 
@@ -279,15 +279,15 @@ TEST(ThemeManager, ReloadDoesNotMutatePreviouslyPublishedSnapshot)
                              QStringLiteral("#ff444444")));
     const int pointSize = oldSnapshot->ui.typography.body.pointSize + 2;
     ASSERT_TRUE(writeFile(QDir(root.path()).filePath(QStringLiteral("mutable/tokens.json")),
-        QStringLiteral("{\"colors\":{\"accent.primary\":\"#ff333333\"},"
+        QStringLiteral("{\"colors\":{\"state.activated\":\"#ff333333\"},"
                        "\"fonts\":{\"body\":{\"pointSize\":%1}}}")
             .arg(pointSize).toUtf8()));
 
     ASSERT_TRUE(manager.reloadTheme().ok());
 
-    EXPECT_EQ(oldSnapshot->ui.colors.accent,
+    EXPECT_EQ(oldSnapshot->ui.colors.activated,
               QColor(QStringLiteral("#ff111111")));
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent,
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated,
               QColor(QStringLiteral("#ff333333")));
     EXPECT_EQ(manager.snapshot()->ui.typography.body.pointSize, pointSize);
     EXPECT_NE(oldSnapshot->ui.typography.body.pointSize, pointSize);
@@ -435,18 +435,18 @@ TEST(ThemeManager, PreviewCancellationKeepsCommittedStateWithoutReloadingFiles)
     draft.paletteId = QStringLiteral("dark");
     const QColor accent(QStringLiteral("#ffbc1234"));
     const QColor text(QStringLiteral("#ffc2d3e4"));
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("accent.primary"), accent);
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("state.activated"), accent);
     draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("text.primary"), text);
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
     const auto preview = manager.snapshot();
     EXPECT_EQ(manager.appearance(), committed);
     EXPECT_EQ(manager.currentThemeId(), packageId);
     EXPECT_EQ(storedValues(*stored), settings);
-    EXPECT_EQ(preview->ui.colors.accent, accent);
+    EXPECT_EQ(preview->ui.colors.activated, accent);
     EXPECT_EQ(preview->qtPalette.accent, accent);
     EXPECT_EQ(preview->domains.curve.colors.pointBorder, accent);
     EXPECT_EQ(preview->domains.nodeGraphNode.contentLabel, text);
-    EXPECT_EQ(original->ui.colors.accent, QColor(QStringLiteral("#ff112233")));
+    EXPECT_EQ(original->ui.colors.activated, QColor(QStringLiteral("#ff112233")));
 
     ASSERT_TRUE(QDir(root.path()).rename(QStringLiteral("preview"),
                                          QStringLiteral("unavailable")));
@@ -456,10 +456,10 @@ TEST(ThemeManager, PreviewCancellationKeepsCommittedStateWithoutReloadingFiles)
 
     EXPECT_EQ(manager.appearance(), committed);
     EXPECT_EQ(manager.currentThemeId(), packageId);
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, original->ui.colors.accent);
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, original->ui.colors.activated);
     EXPECT_EQ(manager.snapshot()->domains.curve.colors.attenuationVolume,
               original->domains.curve.colors.attenuationVolume);
-    EXPECT_EQ(preview->ui.colors.accent, accent);
+    EXPECT_EQ(preview->ui.colors.activated, accent);
     EXPECT_EQ(storedValues(*stored), settings);
 }
 
@@ -468,7 +468,7 @@ TEST(ThemeManager, ContinuousPreviewRetainsBaseWithoutAccumulatingOverrides)
     QTemporaryDir root;
     ASSERT_TRUE(root.isValid());
     const QString packageId = QStringLiteral("theme.preview");
-    const QString accentKey = QStringLiteral("accent.primary");
+    const QString accentKey = QStringLiteral("state.activated");
     const QString textKey = QStringLiteral("text.secondary");
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("preview"), packageId,
                              QStringLiteral("#ff112233"),
@@ -493,11 +493,11 @@ TEST(ThemeManager, ContinuousPreviewRetainsBaseWithoutAccumulatingOverrides)
         QStringLiteral("preview/manifest.json"))));
     draft.colors[draft.themeId].remove(QStringLiteral("dark"));
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, original->ui.colors.accent);
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, original->ui.colors.activated);
     EXPECT_EQ(manager.snapshot()->ui.colors.textSecondary, original->ui.colors.textSecondary);
     EXPECT_EQ(manager.snapshot()->domains.curve.colors.attenuationVolume,
               original->domains.curve.colors.attenuationVolume);
-    EXPECT_EQ(firstPreview->ui.colors.accent, QColor(QStringLiteral("#80abcdef")));
+    EXPECT_EQ(firstPreview->ui.colors.activated, QColor(QStringLiteral("#80abcdef")));
     EXPECT_EQ(manager.appearance(), committed);
     EXPECT_EQ(storedValues(*stored), settings);
 
@@ -507,7 +507,7 @@ TEST(ThemeManager, ContinuousPreviewRetainsBaseWithoutAccumulatingOverrides)
                              QStringLiteral("#ff445566"),
                              QStringLiteral("#ff778899")));
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff445566")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff445566")));
     EXPECT_EQ(manager.snapshot()->domains.curve.colors.attenuationVolume,
               QColor(QStringLiteral("#ff778899")));
 
@@ -520,9 +520,9 @@ TEST(ThemeManager, ContinuousPreviewRetainsBaseWithoutAccumulatingOverrides)
     draft.themeId = packageId;
     draft.paletteId = QStringLiteral("dark");
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff778899")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff778899")));
     manager.cancelAppearancePreview();
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, original->ui.colors.accent);
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, original->ui.colors.activated);
     EXPECT_EQ(storedValues(*stored), settings);
 }
 
@@ -545,29 +545,29 @@ TEST(ThemeManager, CommitAndReloadStartNewPreviewSessions)
                              QStringLiteral("#ff223344"),
                              QStringLiteral("#ff334455")));
     ASSERT_TRUE(manager.applyAppearance(draft).ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff223344")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff223344")));
     EXPECT_EQ(manager.snapshot()->ui.colors.textPrimary, text);
 
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("preview"), packageId,
                              QStringLiteral("#ff334455"),
                              QStringLiteral("#ff334455")));
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff334455")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff334455")));
 
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("preview"), packageId,
                              QStringLiteral("#ff445566"),
                              QStringLiteral("#ff334455")));
     ASSERT_TRUE(manager.reloadTheme().ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff445566")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff445566")));
     EXPECT_EQ(manager.appearance(), draft);
 
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("preview"), packageId,
                              QStringLiteral("#ff556677"),
                              QStringLiteral("#ff334455")));
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff556677")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff556677")));
     manager.cancelAppearancePreview();
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff445566")));
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff445566")));
     EXPECT_EQ(manager.snapshot()->ui.colors.textPrimary, text);
 }
 
@@ -576,7 +576,7 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
     QTemporaryDir root;
     ASSERT_TRUE(root.isValid());
     const QString packageId = QStringLiteral("theme.custom");
-    const QString key = QStringLiteral("accent.primary");
+    const QString key = QStringLiteral("state.activated");
     const QString dark = QStringLiteral("dark");
     const QString oldDefault = QStringLiteral("harken.builtin.dark");
     const QString oldAmber = QStringLiteral("harken.builtin.amber");
@@ -606,17 +606,17 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
             harken::studio::ThemeManager manager(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
             EXPECT_EQ(manager.currentThemeId(), harken::studio::builtinThemeId());
             EXPECT_EQ(manager.currentPaletteId(), dark);
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, builtinOverride);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinOverride);
             EXPECT_EQ(manager.appearance().colors.size(), 2);
             EXPECT_EQ(manager.appearance().colors.value(packageId).value(dark).value(key), packageOverride);
             ASSERT_TRUE(manager.selectTheme(packageId).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, packageOverride);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, packageOverride);
             auto reset = manager.appearance();
             reset.colors[packageId].remove(dark);
             ASSERT_TRUE(manager.applyAppearance(reset).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, QColor(QStringLiteral("#ff112233")));
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor(QStringLiteral("#ff112233")));
             ASSERT_TRUE(manager.selectTheme(harken::studio::builtinThemeId()).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, builtinOverride);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinOverride);
             auto light = manager.appearance();
             light.paletteId = QStringLiteral("light");
             ASSERT_TRUE(manager.applyAppearance(light).ok());
@@ -646,9 +646,9 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
     const QColor packageOverride(QStringLiteral("#ff345678"));
     const QColor builtinOverride(QStringLiteral("#ff876543"));
     QMap<QString, harken::studio::ColorPaletteCustomizations> expected;
-    expected[packageId][QStringLiteral("dark")].insert(QStringLiteral("accent.primary"), packageOverride);
+    expected[packageId][QStringLiteral("dark")].insert(QStringLiteral("state.activated"), packageOverride);
     expected[harken::studio::builtinThemeId()][QStringLiteral("dark")].insert(
-        QStringLiteral("accent.primary"), builtinOverride);
+        QStringLiteral("state.activated"), builtinOverride);
     {
         harken::studio::ThemeManager manager(root.path(),
             std::make_unique<harken::studio::QSettingsStorage>(storagePath));
@@ -662,20 +662,20 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
         harken::studio::ThemeManager manager(root.path(),
             std::make_unique<harken::studio::QSettingsStorage>(storagePath));
         EXPECT_EQ(manager.currentThemeId(), harken::studio::builtinThemeId());
-        EXPECT_EQ(manager.snapshot()->ui.colors.accent, builtinOverride);
+        EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinOverride);
         EXPECT_EQ(manager.appearance().colors, expected);
         ASSERT_TRUE(manager.applyAppearance(manager.appearance()).ok());
     }
     harken::studio::ThemeManager restored(root.path(),
         std::make_unique<harken::studio::QSettingsStorage>(storagePath));
     EXPECT_EQ(restored.appearance().colors, expected);
-    EXPECT_EQ(restored.snapshot()->ui.colors.accent, builtinOverride);
+    EXPECT_EQ(restored.snapshot()->ui.colors.activated, builtinOverride);
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("returning"), packageId,
                              QStringLiteral("#ffabcdef"),
                              QStringLiteral("#ff556677")));
     restored.refreshThemes();
     ASSERT_TRUE(restored.selectTheme(packageId).ok());
-    EXPECT_EQ(restored.snapshot()->ui.colors.accent, packageOverride);
+    EXPECT_EQ(restored.snapshot()->ui.colors.activated, packageOverride);
     EXPECT_EQ(restored.appearance().colors, expected);
 }
 
@@ -687,7 +687,7 @@ TEST(ThemeManager, FailedStoredCustomizationPreservesOtherThemeAndPaletteEdits)
     const QString builtinId = harken::studio::builtinThemeId();
     const QString dark = QStringLiteral("dark");
     const QString light = QStringLiteral("light");
-    const QString key = QStringLiteral("accent.primary");
+    const QString key = QStringLiteral("state.activated");
     const QString removedKey = QStringLiteral("removed.role");
     const QString storagePath = root.filePath(QStringLiteral("settings.ini"));
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("updated"), packageId,
@@ -714,7 +714,7 @@ TEST(ThemeManager, FailedStoredCustomizationPreservesOtherThemeAndPaletteEdits)
     {
         harken::studio::ThemeManager manager(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
         EXPECT_EQ(manager.currentThemeId(), builtinId);
-        EXPECT_EQ(manager.snapshot()->ui.colors.accent, builtinColor);
+        EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinColor);
         EXPECT_EQ(manager.appearance().colors, expected);
         auto edited = manager.appearance();
         const QString textKey = QStringLiteral("text.secondary");
@@ -725,7 +725,7 @@ TEST(ThemeManager, FailedStoredCustomizationPreservesOtherThemeAndPaletteEdits)
     }
     harken::studio::ThemeManager restored(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
     EXPECT_EQ(restored.appearance().colors, expected);
-    EXPECT_EQ(restored.snapshot()->ui.colors.accent, builtinColor);
+    EXPECT_EQ(restored.snapshot()->ui.colors.activated, builtinColor);
 }
 
 TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThemesAndRestarts)
@@ -735,7 +735,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString builtinId = harken::studio::builtinThemeId();
     const QString dark = QStringLiteral("dark");
     const QString light = QStringLiteral("light");
-    const QString key = QStringLiteral("accent.primary");
+    const QString key = QStringLiteral("state.activated");
     const QString privateKey = QStringLiteral("private.color");
     const QString mutedKey = QStringLiteral("text.muted");
     const QString secondaryKey = QStringLiteral("text.secondary");
@@ -869,19 +869,19 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         {
             harken::studio::ThemeManager manager(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
             EXPECT_EQ(manager.currentThemeId(), packageId);
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, packageColor);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, packageColor);
             EXPECT_EQ(manager.appearance().colors, expected);
             auto edited = manager.appearance();
             edited.paletteId = light;
             edited.colors[packageId][light].insert(key, privateColor);
             ASSERT_TRUE(manager.previewAppearance(edited).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, privateColor);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, privateColor);
             manager.cancelAppearancePreview();
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, packageColor);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, packageColor);
             ASSERT_TRUE(manager.applyAppearance(edited).ok());
             expected[packageId][light].insert(key, privateColor);
             ASSERT_TRUE(manager.selectTheme(builtinId).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.accent, builtinColor);
+            EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinColor);
             EXPECT_EQ(manager.snapshot()->ui.colors.textSecondary, mutedColor);
             EXPECT_EQ(manager.snapshot()->ui.colors.borderTick, mutedColor);
             auto reset = manager.appearance();
@@ -892,11 +892,11 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         harken::studio::ThemeManager restored(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
         EXPECT_EQ(restored.appearance().colors, expected);
         EXPECT_EQ(restored.currentThemeId(), builtinId);
-        EXPECT_EQ(restored.snapshot()->ui.colors.accent, builtinColor);
+        EXPECT_EQ(restored.snapshot()->ui.colors.activated, builtinColor);
         EXPECT_EQ(restored.snapshot()->ui.colors.textSecondary, mutedColor);
         EXPECT_EQ(restored.snapshot()->ui.colors.borderTick, mutedColor);
         ASSERT_TRUE(restored.selectTheme(packageId).ok());
-        EXPECT_EQ(restored.snapshot()->ui.colors.accent, packageColor);
+        EXPECT_EQ(restored.snapshot()->ui.colors.activated, packageColor);
     }
 }
 
@@ -927,7 +927,7 @@ TEST(ThemeManager, LegacyColorsFollowOwningThemeDefaultWhenInstalledOrRestoredLa
                 && writeFile(package.filePath(QStringLiteral("colors.json")), R"json({
                     "defaultPalette":"paper",
                     "roles":[{"key":"slider.track","group":"Controls","label":"Track",
-                        "description":"Unfilled slider track.","bindings":[{"target":"slider.track"}]}],
+                        "description":"Unfilled slider track.","bindings":[{"target":"component.sliderTrack"}]}],
                     "palettes":[{"id":"paper","displayName":"Paper","colorScheme":"light",
                         "colors":{"slider.track":"#135b79"}}]
                 })json");
@@ -986,7 +986,7 @@ TEST(ThemeManager, ThemePalettesKeepIndependentEditsAcrossPreviewResetAndRestart
     const QString alternateId = QStringLiteral("light");
     const QColor defaultOverride(QStringLiteral("#80123456"));
     const QColor alternateOverride(QStringLiteral("#90765432"));
-    const QString key = QStringLiteral("accent.primary");
+    const QString key = QStringLiteral("state.activated");
     QMap<QString, harken::studio::ColorPaletteCustomizations> overrides;
     overrides[themeId][defaultId].insert(key, defaultOverride);
     overrides[themeId][alternateId].insert(key, alternateOverride);
@@ -1011,27 +1011,27 @@ TEST(ThemeManager, ThemePalettesKeepIndependentEditsAcrossPreviewResetAndRestart
         ASSERT_TRUE(manager.applyAppearance(committed).ok());
         const auto settings = storedValues(*stored);
         const auto original = manager.snapshot();
-        EXPECT_EQ(original->ui.colors.accent, defaultOverride);
+        EXPECT_EQ(original->ui.colors.activated, defaultOverride);
 
         auto preview = committed;
         preview.paletteId = alternateId;
         ASSERT_TRUE(manager.previewAppearance(preview).ok());
         const auto previewed = manager.snapshot();
-        EXPECT_EQ(previewed->ui.colors.accent, alternateOverride);
+        EXPECT_EQ(previewed->ui.colors.activated, alternateOverride);
         EXPECT_EQ(manager.appearance(), committed);
         EXPECT_EQ(storedValues(*stored), settings);
         manager.cancelAppearancePreview();
         EXPECT_EQ(manager.currentThemeId(), themeId);
         EXPECT_EQ(manager.currentPaletteId(), defaultId);
-        EXPECT_EQ(manager.snapshot()->ui.colors.accent, defaultOverride);
-        EXPECT_EQ(previewed->ui.colors.accent, alternateOverride);
+        EXPECT_EQ(manager.snapshot()->ui.colors.activated, defaultOverride);
+        EXPECT_EQ(previewed->ui.colors.activated, alternateOverride);
         ASSERT_TRUE(manager.applyAppearance(preview).ok());
     }
     {
         harken::studio::ThemeManager manager(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
         EXPECT_EQ(manager.currentThemeId(), themeId);
         EXPECT_EQ(manager.currentPaletteId(), alternateId);
-        EXPECT_EQ(manager.snapshot()->ui.colors.accent, alternateOverride);
+        EXPECT_EQ(manager.snapshot()->ui.colors.activated, alternateOverride);
         EXPECT_EQ(manager.appearance().colors, overrides);
         const auto base = manager.loadPalette(alternateId);
         ASSERT_TRUE(base.ok());
@@ -1050,11 +1050,11 @@ TEST(ThemeManager, ThemePalettesKeepIndependentEditsAcrossPreviewResetAndRestart
     EXPECT_FALSE(restored.appearance().colors.value(themeId).contains(alternateId));
     const auto alternateBase = restored.loadPalette(alternateId);
     ASSERT_TRUE(alternateBase.ok());
-    EXPECT_EQ(restored.snapshot()->ui.colors.accent, alternateBase.palette->colors.value(key));
+    EXPECT_EQ(restored.snapshot()->ui.colors.activated, alternateBase.palette->colors.value(key));
     auto selectDefault = restored.appearance();
     selectDefault.paletteId = defaultId;
     ASSERT_TRUE(restored.applyAppearance(selectDefault).ok());
-    EXPECT_EQ(restored.snapshot()->ui.colors.accent, defaultOverride);
+    EXPECT_EQ(restored.snapshot()->ui.colors.activated, defaultOverride);
 }
 
 TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
@@ -1075,7 +1075,7 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
     invalid.append(unknown);
     auto invalidColor = committed;
     invalidColor.colors[invalidColor.themeId][invalidColor.paletteId].insert(
-        QStringLiteral("accent.primary"), QColor());
+        QStringLiteral("state.activated"), QColor());
     invalid.append(invalidColor);
     auto invalidFont = committed;
     invalidFont.fonts[committed.themeId][QStringLiteral("body")].pointSize = -1;
@@ -1166,7 +1166,7 @@ TEST(ThemeManager, UnwritableCommitPreservesPreviewAndCommittedSettings)
     const auto original = manager.snapshot();
     auto draft = committed;
     draft.colors[draft.themeId][draft.paletteId].insert(
-        QStringLiteral("accent.primary"), QColor(QStringLiteral("#ff123456")));
+        QStringLiteral("state.activated"), QColor(QStringLiteral("#ff123456")));
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
     const auto preview = manager.snapshot();
     const auto settings = storedValues(*stored);
@@ -1181,7 +1181,7 @@ TEST(ThemeManager, UnwritableCommitPreservesPreviewAndCommittedSettings)
     EXPECT_EQ(manager.appearance(), committed);
     EXPECT_EQ(storedValues(*stored), settings);
     manager.cancelAppearancePreview();
-    EXPECT_EQ(manager.snapshot()->ui.colors.accent, original->ui.colors.accent);
+    EXPECT_EQ(manager.snapshot()->ui.colors.activated, original->ui.colors.activated);
 }
 
 TEST(ThemeManager, RejectsAppearanceChangesFromAnotherThread)
@@ -1193,7 +1193,7 @@ TEST(ThemeManager, RejectsAppearanceChangesFromAnotherThread)
     const auto original = manager.snapshot();
     auto draft = committed;
     draft.colors[draft.themeId][draft.paletteId].insert(
-        QStringLiteral("accent.primary"), QColor(QStringLiteral("#ff123456")));
+        QStringLiteral("state.activated"), QColor(QStringLiteral("#ff123456")));
     harken::studio::ThemeManagerOperationResult preview;
     harken::studio::ThemeManagerOperationResult applied;
     std::thread worker([&]() {
@@ -1270,7 +1270,6 @@ TEST(ThemeManager, PaletteRolesRespectAlphaAcrossColorBindings)
             for (auto& color : preview.colors[preview.themeId][preview.paletteId])
                 color.setAlpha(alpha);
             ASSERT_TRUE(manager.previewAppearance(preview).ok());
-            EXPECT_EQ(manager.snapshot()->ui.colors.sliderTrack, manager.snapshot()->ui.colors.componentBackground);
             for (const auto& role : manager.colorRoles()) {
                 for (const auto& binding : role.bindings) {
                     SCOPED_TRACE(binding.target.toStdString());

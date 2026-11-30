@@ -224,9 +224,9 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.fillRect(rect(), colors.componentBackground);
     if (state_ != State::None) {
-        QColor fill = editable_ ? colors.accent : colors.textDisabled;
+        QColor fill = editable_ ? colors.activated : colors.textDisabled;
         if (editable_ && state_ == State::OtherPlatform)
-            fill = colors.accentSecondary;
+            fill = colors.marked;
         painter.fillRect(rect(), fill);
     }
     if (hovered_ && interactive()) painter.fillRect(rect(), colors.hoverOverlay);

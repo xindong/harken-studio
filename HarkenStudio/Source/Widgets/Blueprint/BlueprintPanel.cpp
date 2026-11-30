@@ -254,7 +254,7 @@ void BlueprintPanel::refreshIcons_()
     auto& theme = ThemeManager::instance();
     const auto refresh = [&theme](QToolButton* button, const char* asset) {
         const ThemeAssetVariant variant{button->iconSize(), button->devicePixelRatioF(), 0,
-            button->isChecked() ? theme.colors().accent : QColor()};
+            button->isChecked() ? theme.colors().activated : QColor()};
         button->setIcon(theme.resolveIcon(QString::fromLatin1(asset), variant).icon);
     };
     refresh(selectButton_, ThemeAssetIds::BlueprintSelect);
@@ -339,7 +339,7 @@ bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)
                 const int borderWidth = ThemeManager::instance().metrics().borderWidth;
                 const int x = meter_->geometry().right() - meterResizeHandle_->x() - borderWidth + 1;
                 painter.fillRect(QRect(x, 0, borderWidth, meterResizeHandle_->height()),
-                                 ThemeManager::instance().colors().accent);
+                                 ThemeManager::instance().colors().activated);
             }
             return true;
         } else if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {

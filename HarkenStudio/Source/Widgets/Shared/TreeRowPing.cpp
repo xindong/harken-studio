@@ -61,7 +61,7 @@ protected:
 
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const QColor accent = ThemeManager::instance().colors().accent;
+        const QColor accent = ThemeManager::instance().colors().activated;
         QColor fill = accent;
         fill.setAlphaF(fill.alphaF() * 0.22 * fade * pop);
         QColor edge = accent;

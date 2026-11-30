@@ -78,7 +78,7 @@ public:
             SwitchIndicator::draw(painter, switchRect(opt.rect), opt.checkState,
                                   enabled && opt.state.testFlag(QStyle::State_MouseOver),
                                   !enabled ? colors.textDisabled
-                                      : opt.checkState == Qt::Unchecked ? colors.textPrimary : colors.accent);
+                                      : opt.checkState == Qt::Unchecked ? colors.textPrimary : colors.activated);
         }
     }
 

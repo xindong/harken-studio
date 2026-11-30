@@ -170,7 +170,7 @@ void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt, bool active
     p->save();
     p->setFont(opt.font);
     const auto& colors = ThemeManager::instance().colors();
-    p->setPen(!enabled ? colors.textDisabled : active ? colors.accent : opt.palette.color(QPalette::Text));
+    p->setPen(!enabled ? colors.textDisabled : active ? colors.activated : opt.palette.color(QPalette::Text));
     p->drawText(textInner, Qt::AlignVCenter | Qt::AlignLeft,
                 opt.fontMetrics.elidedText(opt.text, opt.textElideMode, textInner.width()));
     p->restore();

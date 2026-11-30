@@ -60,9 +60,12 @@ VerticalFaderPresenter::VerticalFaderPresenter(ParameterBinding* binding,
             &VerticalFaderPresenter::syncValue);
     connect(binding_, &ParameterBinding::metadataChanged, this,
             &VerticalFaderPresenter::syncMetadata);
+    connect(binding_, &ParameterBinding::valueUpdated, this, &VerticalFaderPresenter::syncFill);
+    connect(binding_, &ParameterBinding::metadataChanged, this, &VerticalFaderPresenter::syncFill);
 
     syncMetadata();
     syncValue(binding_->value());
+    syncFill();
     applyTheme();
     themeManager_->bindMetrics(this, [this, layout](const ThemeMetrics& metrics) {
         layout->setContentsMargins(metrics.layout.controlGap, metrics.layout.controlGap,
@@ -151,6 +154,11 @@ void VerticalFaderPresenter::applyTheme()
                                       QStringLiteral("parameter"));
     QtControlSkin::setSemanticProperty(spinBox_, "fieldRole",
                                       QStringLiteral("compact"));
+}
+
+void VerticalFaderPresenter::syncFill()
+{
+    slider_->setFill(binding_->positionOf(0.0, slider_->maximum()), !binding_->isDefault());
 }
 
 }

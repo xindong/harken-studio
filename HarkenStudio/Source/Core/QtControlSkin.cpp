@@ -352,7 +352,7 @@ QIcon QtControlSkin::toolBarIcon(const QStyleOptionToolButton& option, qreal dev
     if (glyph.isNull())
         return {};
     const QColor color = !(option.state & QStyle::State_Enabled) ? colors().textDisabled
-        : (option.state & QStyle::State_On) ? colors().accentText
+        : (option.state & QStyle::State_On) ? colors().activatedText
         : colors().textPrimary;
     QPainter painter(&glyph);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -497,8 +497,8 @@ QString QtControlSkin::applicationStyleSheet() const
 
     const auto soft = [](const QColor& value) { return rgba(value, ThemeSoftTintAlpha); };
 
-    replace(QStringLiteral("@accent@"), color(colors().accent));
-    replace(QStringLiteral("@accentText@"), color(colors().accentText));
+    replace(QStringLiteral("@activated@"), color(colors().activated));
+    replace(QStringLiteral("@activatedText@"), color(colors().activatedText));
     replace(QStringLiteral("@workspaceBackground@"), color(colors().workspaceBackground));
     replace(QStringLiteral("@componentBackground@"), color(colors().componentBackground));
     replace(QStringLiteral("@popupBackground@"), color(colors().popupBackground));
@@ -522,6 +522,7 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@textDisabled@"), color(colors().textDisabled));
     replace(QStringLiteral("@sliderTrack@"), color(colors().sliderTrack));
     replace(QStringLiteral("@scrollbarThumb@"), color(colors().scrollbarThumb));
+    replace(QStringLiteral("@componentHighlight@"), color(colors().componentHighlight));
     replace(QStringLiteral("@success@"), color(colors().success));
     replace(QStringLiteral("@toolAll@"), color(colors().toolAll));
     replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
@@ -532,7 +533,6 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@stop@"), color(colors().stop));
     replace(QStringLiteral("@toolCapture@"), color(colors().toolCapture));
     replace(QStringLiteral("@errorText@"), color(contrastTextColor(colors().error)));
-    replace(QStringLiteral("@compactSliderFill@"), rgba(colors().accent, 85));
     replace(QStringLiteral("@shellCloseHover@"), color(colors().shellCloseHover));
     replace(QStringLiteral("@shellClosePressed@"), color(colors().shellClosePressed));
     replace(QStringLiteral("@shellCloseText@"),
@@ -631,7 +631,7 @@ QColor QtControlSkin::customValueTextColor(const QStyleOptionViewItem& item, con
         const qreal level = relativeLuminance(color) + 0.05;
         return std::max(level, backgroundLevel) >= 4.5 * std::min(level, backgroundLevel);
     };
-    const QColor preferred = colors().accentSecondary;
+    const QColor preferred = colors().marked;
     const QColor visible = blendRgb(background, preferred, preferred.alphaF());
     if (readable(visible)) return preferred;
     const QColor target = contrastTextColor(background);

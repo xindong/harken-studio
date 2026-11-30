@@ -1478,7 +1478,7 @@ void ProjectTreePanel::setItemColorViaDialog(const QList<ProjectItem*>& items)
     const uint32_t initialColor = items.front()->color;
     QColor initial = initialColor != 0
         ? QColor::fromRgba(initialColor)
-        : ThemeManager::instance().colors().accent;
+        : ThemeManager::instance().colors().activated;
     QColor color = QColorDialog::getColor(initial, this, tr("Select Color"));
     if (!color.isValid())
         return;

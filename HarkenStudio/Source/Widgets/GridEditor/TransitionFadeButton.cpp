@@ -110,7 +110,7 @@ void TransitionFadeButton::paintEvent(QPaintEvent*)
     style()->drawPrimitive(QStyle::PE_PanelButtonTool, &option, &painter, this);
     const auto& colors = ThemeManager::instance().colors();
     const bool inactive = dimmed_ || !isEnabled();
-    const QColor line = inactive ? colors.textDisabled : colors.accent;
+    const QColor line = inactive ? colors.textDisabled : colors.activated;
     const auto& metrics = ThemeManager::instance().metrics();
     const int padding = metrics.spacingXSmall;
     const QRect content = rect().adjusted(padding, padding, -padding, -padding);

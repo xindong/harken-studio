@@ -334,7 +334,7 @@ TimelineStyleView TimelineCanvas::styleView() const
         ? panel_->amplitudeExponent() : 1.0;
     style.curve = snapshot->domains.curve;
     style.metrics = snapshot->ui.metrics;
-    style.accent = snapshot->ui.colors.accent;
+    style.accent = snapshot->ui.colors.activated;
     style.textPrimary = snapshot->ui.colors.textPrimary;
     return style;
 }

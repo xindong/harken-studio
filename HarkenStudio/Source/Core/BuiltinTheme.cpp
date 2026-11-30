@@ -29,13 +29,13 @@ ThemeSnapshot createBuiltinDarkTheme()
     theme.ui.typography = builtinThemeTypography();
     auto& colors = theme.ui.colors;
 
-    colors.accent = QColor("#00F0FF");
-    colors.accentSecondary = QColor("#085F6A");
+    colors.activated = QColor("#00F0FF");
+    colors.marked = QColor("#085F6A");
     colors.legacyAccentHover = QColor("#33F5FF");
-    colors.accentText = QColor("#000000");
+    colors.activatedText = QColor("#000000");
 
     colors.categoricalPalette = {{
-        colors.accent,
+        colors.activated,
         QColor("#B69CFF"),
         QColor("#F4C66A"),
         QColor("#6AAEFF"),
@@ -66,6 +66,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.componentBorder = QColor("#3D4554");
     colors.borderTick = QColor("#272E3C");
     colors.scrollbarThumb = colors.borderLayout;
+    colors.sliderTrack = QColor("#2A3140");
+    colors.componentHighlight = QColor("#4A5568");
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
@@ -85,8 +87,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.toolAll = colors.success;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
-
-    theme.inheritedColorSources.insert(QStringLiteral("slider.track"), QStringLiteral("component.background"));
 
     colors.shellCloseHover = QColor("#E81123");
     colors.shellClosePressed = QColor("#F1707A");
@@ -185,7 +185,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     peakColors.gradientError = colors.error;
     peakColors.gradientWarning = QColor(0xFF, 0xD6, 0x00);
     peakColors.gradientYellow = QColor(0xFF, 0xD6, 0x00);
-    peakColors.gradientAccent = colors.accent;
+    peakColors.gradientAccent = colors.activated;
     peakColors.rmsOverlay = QColor(0xFF, 0xFF, 0xFF, 0x3C);
     peakColors.holdHalo = QColor(0xE0, 0xE0, 0xE0, 0x19);
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
@@ -198,18 +198,18 @@ ThemeSnapshot createBuiltinDarkTheme()
     peakMetrics.gradientAccentStop = 30.0 / 102.0;
 
     auto& spectrumColors = domains.meter.spectrumMeter.colors;
-    spectrumColors.fillTop = colors.accent;
+    spectrumColors.fillTop = colors.activated;
     spectrumColors.fillTop.setAlpha(160);
     spectrumColors.fillUpperMiddle = QColor("#782196F3");
-    spectrumColors.fillLowerMiddle = colors.accent;
+    spectrumColors.fillLowerMiddle = colors.activated;
     spectrumColors.fillLowerMiddle.setAlpha(80);
-    spectrumColors.fillBottom = colors.accent;
+    spectrumColors.fillBottom = colors.activated;
     spectrumColors.fillBottom.setAlpha(24);
-    spectrumColors.lineGlowWide = colors.accent;
+    spectrumColors.lineGlowWide = colors.activated;
     spectrumColors.lineGlowWide.setAlpha(15);
-    spectrumColors.lineGlowMedium = colors.accent;
+    spectrumColors.lineGlowMedium = colors.activated;
     spectrumColors.lineGlowMedium.setAlpha(40);
-    spectrumColors.lineGlowNarrow = colors.accent;
+    spectrumColors.lineGlowNarrow = colors.activated;
     spectrumColors.lineGlowNarrow.setAlpha(120);
     spectrumColors.lineHighlight = QColor("#DC33F5FF");
     spectrumColors.peakLine = QColor(0xFF, 0xFF, 0xFF);
@@ -240,10 +240,10 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.waveform.rawPeaks.centerLine = QColor(60, 60, 60, 100);
 
     auto& curveColors = domains.curve.colors;
-    curveColors.attenuationVolume = colors.accent;
+    curveColors.attenuationVolume = colors.activated;
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
-    curveColors.parameterBinding = colors.accent;
-    curveColors.gridFade = colors.accent;
+    curveColors.parameterBinding = colors.activated;
+    curveColors.gridFade = colors.activated;
     curveColors.crosshair = colors.borderTick;
     domains.meter.interaction.colors.crosshair = colors.borderTick;
     curveColors.ghost = QColor(0xFF, 0xFF, 0xFF, 90);
@@ -320,12 +320,12 @@ ThemeSnapshot createBuiltinLightTheme()
     ThemeSnapshot theme = createBuiltinDarkTheme();
     theme.colorScheme = ThemeColorScheme::Light;
     auto& colors = theme.ui.colors;
-    colors.accent = QColor("#007B8B");
-    colors.accentSecondary = QColor("#CEE2E8");
+    colors.activated = QColor("#007B8B");
+    colors.marked = QColor("#CEE2E8");
     colors.legacyAccentHover = QColor("#006674");
-    colors.accentText = QColor("#FFFFFF");
+    colors.activatedText = QColor("#FFFFFF");
     colors.categoricalPalette = {{
-        colors.accent, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
+        colors.activated, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
         QColor("#C05A48"), QColor("#2B8352"), QColor("#AD4D86"),
     }};
     colors.workspaceBackground = QColor("#BCC7D3");
@@ -349,6 +349,8 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.componentBorder = QColor("#8D9EAF");
     colors.borderTick = QColor("#B9C5D1");
     colors.scrollbarThumb = colors.borderLayout;
+    colors.sliderTrack = QColor("#D3DBE4");
+    colors.componentHighlight = QColor("#94A3B4");
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
@@ -434,10 +436,10 @@ ThemeSnapshot createBuiltinLightTheme()
     waveform.rawPeaks.centerLine = QColor("#60607488");
 
     auto& curve = domains.curve.colors;
-    curve.attenuationVolume = colors.accent;
+    curve.attenuationVolume = colors.activated;
     curve.attenuationPitch = QColor("#326EB4");
     curve.parameterBinding = QColor("#7753B8");
-    curve.gridFade = colors.accent;
+    curve.gridFade = colors.activated;
     curve.crosshair = colors.borderTick;
     meter.interaction.colors.crosshair = colors.borderTick;
     curve.ghost = QColor("#70506174");
@@ -445,7 +447,7 @@ ThemeSnapshot createBuiltinLightTheme()
     curve.lassoFill = QColor("#20326EB4");
     curve.playhead = QColor("#80202B38");
 
-    domains.pinDomain.audio = colors.accent;
+    domains.pinDomain.audio = colors.activated;
     domains.pinDomain.control = QColor("#7753B8");
     domains.pinDomain.value = QColor("#A87312");
     domains.pinDomain.ring = QColor("#F8FAFC");
@@ -471,7 +473,7 @@ ThemeSnapshot createBuiltinLightTheme()
     blueprint.canvasBackground = QColor("#F5F8FB");
     blueprint.gridDot = QColor("#C1CEDA");
     blueprint.edgeLabelBg = QColor("#EBF5F8FB");
-    blueprint.placementChain = colors.accent;
+    blueprint.placementChain = colors.activated;
     blueprint.organizationChain = QColor("#7753B8");
     blueprint.containment = QColor("#74859A");
     blueprint.send = QColor("#B54C80");
@@ -498,7 +500,7 @@ ThemeSnapshot createBuiltinLightTheme()
     domains.log.error = colors.error;
     domains.log.critical = QColor("#A91930");
 
-    domains.ai.brandAccent = colors.accent;
+    domains.ai.brandAccent = colors.activated;
 
     ThemeColorOverrides roleColors;
     for (const auto& role : studioDefaultColorRoles())

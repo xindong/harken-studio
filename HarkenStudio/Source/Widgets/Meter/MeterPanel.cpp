@@ -889,7 +889,7 @@ void MeterPanel::paintCanvas(QPainter& painter)
             painter.setRenderHint(QPainter::Antialiasing);
             painter.setOpacity(painter.opacity() * (compact ? 0.5 : 1.0));
             if (mode_ == Mode::Loudness ? measurementAvailable() : (levelAvailable() && bar.showHold))
-                painter.fillPath(value, snapshot->ui.colors.accentText);
+                painter.fillPath(value, snapshot->ui.colors.activatedText);
             painter.restore();
         }
     } else {

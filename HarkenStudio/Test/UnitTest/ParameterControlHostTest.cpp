@@ -139,12 +139,12 @@ TEST(ParameterControlHost, AppearanceChangesPreserveActiveEditingAndComponentStr
 
     auto appearance = manager.appearance();
     const QColor accent(QStringLiteral("#e45a9d"));
-    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("accent.primary"), accent);
+    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("state.activated"), accent);
     ASSERT_TRUE(manager.previewAppearance(appearance).ok());
     QApplication::processEvents();
     ASSERT_FALSE(presenter.isNull());
     ASSERT_FALSE(layout.isNull());
-    EXPECT_EQ(manager.colors().accent, accent);
+    EXPECT_EQ(manager.colors().activated, accent);
     EXPECT_EQ(parameter.presenter(), presenter.data());
     EXPECT_EQ(recipe.layout(), layout.data());
     EXPECT_EQ(recipe.slotWidget(harken::studio::ComponentRecipeSlotId::Identity), identity);

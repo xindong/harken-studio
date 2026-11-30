@@ -119,8 +119,7 @@ bool ParameterControlHost::eventFilter(QObject* watched, QEvent* event)
             auto* menu = new QMenu(presenter_->primaryEditor());
             connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
             auto* reset = menu->addAction(tr("Reset"));
-            reset->setEnabled(!binding_->isEditing()
-                && !qFuzzyCompare(binding_->value() + 1.0, binding_->defaultValue() + 1.0));
+            reset->setEnabled(!binding_->isEditing() && !binding_->isDefault());
             connect(reset, &QAction::triggered, this, [this] {
                 if (isEnabled())
                     binding_->commitValue(binding_->defaultValue());

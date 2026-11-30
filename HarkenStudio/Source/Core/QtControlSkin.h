@@ -74,7 +74,7 @@ private:
     const ThemeColors& colors() const { return snapshot_->ui.colors; }
     const ThemeMetrics& metrics() const { return snapshot_->ui.metrics; }
 
-    QString accent() const { return colors().accent.name(QColor::HexArgb); }
+    QString accent() const { return colors().activated.name(QColor::HexArgb); }
     QString workspaceBackground() const { return colors().workspaceBackground.name(QColor::HexArgb); }
     QString componentBackground() const { return colors().componentBackground.name(QColor::HexArgb); }
     QString popupBackground() const { return colors().popupBackground.name(QColor::HexArgb); }

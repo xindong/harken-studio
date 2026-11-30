@@ -1,8 +1,13 @@
 #include "DirectJumpSlider.h"
 
+#include "Core/ThemeManager.h"
+
 #include <QMouseEvent>
+#include <QPainter>
 #include <QStyle>
 #include <QStyleOptionSlider>
+
+#include <algorithm>
 
 namespace harken::studio {
 
@@ -16,6 +21,15 @@ QRect DirectJumpSlider::handleRect() const
     QStyleOptionSlider option;
     initStyleOption(&option);
     return style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+}
+
+void DirectJumpSlider::setFill(int origin, bool modified)
+{
+    if (fillOrigin_ == origin && fillModified_ == modified)
+        return;
+    fillOrigin_ = origin;
+    fillModified_ = modified;
+    update();
 }
 
 bool DirectJumpSlider::event(QEvent* event)
@@ -35,6 +49,38 @@ bool DirectJumpSlider::event(QEvent* event)
             break;
     }
     return QSlider::event(event);
+}
+
+void DirectJumpSlider::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    QStyleOptionSlider option;
+    initStyleOption(&option);
+    option.subControls = QStyle::SC_SliderGroove;
+    style()->drawComplexControl(QStyle::CC_Slider, &option, &painter, this);
+
+    const int origin = std::clamp(fillOrigin_, minimum(), maximum());
+    if (isEnabled() && option.sliderPosition != origin)
+    {
+        const QRect groove = style()->subControlRect(
+            QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
+        const QRect handle = style()->subControlRect(
+            QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+        const bool horizontal = orientation() == Qt::Horizontal;
+        const int handleLength = horizontal ? handle.width() : handle.height();
+        const int span = (horizontal ? groove.width() : groove.height()) - handleLength;
+        const int from = (horizontal ? groove.left() : groove.top()) + handleLength / 2
+            + QStyle::sliderPositionFromValue(minimum(), maximum(), origin, span, option.upsideDown);
+        const int to = horizontal ? handle.center().x() : handle.center().y();
+        const QRect fill = horizontal
+            ? QRect(QPoint(std::min(from, to), groove.top()), QPoint(std::max(from, to), groove.bottom()))
+            : QRect(QPoint(groove.left(), std::min(from, to)), QPoint(groove.right(), std::max(from, to)));
+        const auto& colors = ThemeManager::instance().colors();
+        painter.fillRect(fill, fillModified_ ? colors.activated : colors.componentHighlight);
+    }
+
+    option.subControls = QStyle::SC_SliderHandle;
+    style()->drawComplexControl(QStyle::CC_Slider, &option, &painter, this);
 }
 
 void DirectJumpSlider::mousePressEvent(QMouseEvent* event)

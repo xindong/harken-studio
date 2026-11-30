@@ -2973,7 +2973,7 @@ void BlueprintCanvasWidget::paintLocationPing_(QPainter* painter)
     const double progress = locationPing_->currentValue().toDouble();
     const double pop = LocationPingAnimation::popProgress(progress);
     const double fade = LocationPingAnimation::fadeOpacity(progress);
-    const QColor accent = ThemeManager::instance().colors().accent;
+    const QColor accent = ThemeManager::instance().colors().activated;
     QColor edge = accent;
     edge.setAlphaF(edge.alphaF() * fade);
     QColor fill = accent;
@@ -3138,7 +3138,7 @@ void BlueprintCanvasWidget::paintTransitionWatch_(QPainter* painter)
                 painter->setPen(QPen(theme->domains.blueprint.canvasBackground, geometry.accentBorderWidth));
                 painter->setBrush(theme->domains.pinDomain.targetOk);
                 painter->drawRoundedRect(chipRect, geometry.radiusMedium, geometry.radiusMedium);
-                painter->setPen(theme->ui.colors.accentText);
+                painter->setPen(theme->ui.colors.activatedText);
                 painter->setFont(chipFont);
                 painter->drawText(chipRect, Qt::AlignCenter, chipLabel);
             }

@@ -197,7 +197,7 @@ void TimelineRuler::paintEvent(QPaintEvent*)
         const bool highlighted = panel_->laneHeaderResizeHighlighted();
         const int border = theme->ui.metrics.borderWidth;
         const QRect gapRect(headerWidth - gap, 0, gap, height());
-        painter.fillRect(gapRect, highlighted ? theme->ui.colors.accent : theme->ui.colors.contentBackground);
+        painter.fillRect(gapRect, highlighted ? theme->ui.colors.activated : theme->ui.colors.contentBackground);
         if (!highlighted) {
             painter.fillRect(gapRect.left(), 0, border, height(), theme->ui.colors.borderLayout);
             painter.fillRect(gapRect.right() + 1 - border, 0, border, height(), theme->ui.colors.borderLayout);

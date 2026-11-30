@@ -815,7 +815,7 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     const auto& themeColors = colors();
     const auto& geometry = metrics();
     const QColor fg = !enabled ? themeColors.textDisabled
-                               : (active ? themeColors.accent : themeColors.textPrimary);
+                               : (active ? themeColors.activated : themeColors.textPrimary);
 
     if (hover && enabled) {
         p.setPen(Qt::NoPen);
@@ -843,7 +843,7 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     p.setBrush(themeColors.componentBackground);
     p.drawRoundedRect(front, radius, radius);
     if (active) {
-        QColor fill = themeColors.accent;
+        QColor fill = themeColors.activated;
         fill.setAlphaF(fill.alphaF() * 200 / 255.0);
         p.setBrush(fill);
         p.drawRoundedRect(front, radius, radius);
