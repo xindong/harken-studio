@@ -15056,6 +15056,7 @@ public:
         if (!occupied) {
             ForgetScheduleAggregateDue(row);
             SetPlayableServiceSourceExits(row, false);
+            SetRootArmRetirementWatch(row, false);
         }
         SetPlayableServiceNeedsWork(row, occupied);
         const bool recorded = playableServiceWork.SetMembership(identity, RuntimeActivitySet::Active,
@@ -15074,6 +15075,14 @@ public:
         const auto identity = playableServiceWork.Next(RuntimeActivitySet::Active, cursor,
             [&](std::uint32_t slot) noexcept { return CapturePlayableServiceWorkIdentity(slot); });
         return identity.Valid() ? &playableServices[identity.slot] : nullptr;
+    }
+    void SetRootArmRetirementWatch(EnginePlayableServiceRow& row, bool enabled) noexcept {
+        const auto id = CapturePlayableServiceWorkIdentity(row.identity.slot);
+        if (!playableServiceWork.SetMembership(id, RuntimeActivitySet::Retiring, enabled,
+                [&](PlayableServiceWorkIdentity current) noexcept {
+                    return current == CapturePlayableServiceWorkIdentity(current.slot);
+                }))
+            RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
     void SetPlayableServiceNeedsWork(EnginePlayableServiceRow& row, bool pending) noexcept {
         const auto identity = CapturePlayableServiceWorkIdentity(row.identity.slot);

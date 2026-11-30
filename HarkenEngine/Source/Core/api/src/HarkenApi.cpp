@@ -57737,6 +57737,28 @@ void PublishSharedScheduleSources(harken::Engine& engine, std::uint64_t* blockin
     }
 }
 
+// Unmodified ordinary root Sounds keep their original source arm until retirement.
+// Other control work wakes the same dirty index, independent of arm observation.
+void WakeRetiringRootSounds(harken::Engine& engine) noexcept {
+    for (std::uint32_t cursor = 0;;) {
+        const auto id = engine.playableServiceWork.Next(harken::RuntimeActivitySet::Retiring, &cursor,
+            [&](std::uint32_t slot) noexcept { return engine.CapturePlayableServiceWorkIdentity(slot); });
+        if (!id.Valid()) return;
+        auto& row = engine.playableServices[id.slot];
+        harken::TimelineArmObservation source{};
+        if (!row.pendingCancellationIntent && !row.partitionRetiring && !row.pendingImmediateEntry &&
+            !row.pendingDirectStartBinding && row.sourceStartLanes.empty() && !row.HasFeatureArrays() &&
+            row.phase == harken::EnginePlayableStartPhase::Started &&
+            row.controlLifecycle == harken::PlayableControlLifecycle::Active &&
+            row.controlReason == harken::PlayableControlReason::None &&
+            engine.activeImmediateEntryAttemptCount == 0 && engine.playableMemberRecords.size() == 0 &&
+            engine.timelineArms.Observe(row.arm, &source) && source.state == harken::ArmState::Started &&
+            source.startedBlockSequence != 0 && source.logicalCompletionSequence == 0) continue;
+        engine.SetRootArmRetirementWatch(row, false);
+        engine.SetPlayableServiceNeedsWork(row, true);
+    }
+}
+
 void ServicePlayableStarts(harken::Engine& engine,
                            std::uint64_t observedAudioSequence,
                            std::uint64_t* blockingFrame,
@@ -57757,6 +57779,7 @@ void ServicePlayableStarts(harken::Engine& engine,
     ServiceDueMusicSourceExits(engine, observedAudioSequence);
     ServiceOrdinaryRetiringSources(engine);
     ObserveVariableControlMemberCompletion(engine, observedAudioSequence);
+    WakeRetiringRootSounds(engine);
     const std::uint64_t blockFrames = engine.config.blockFrames;
     engine.scheduleSourceSettlementWork.clear();
     engine.scheduleSourcePublicationWork.clear();
@@ -57815,7 +57838,14 @@ void ServicePlayableStarts(harken::Engine& engine,
         // A published root Sound without queue storage or outstanding Source starts
         // cannot own any of the private, ancestor or queue work below.
         if (engine.activeImmediateEntryAttemptCount == 0 && !row.HasFeatureArrays() &&
-            row.sourceStartLanes.empty() && ServiceStartedRootSoundWithoutPendingWork(engine, row)) continue;
+            row.sourceStartLanes.empty() && ServiceStartedRootSoundWithoutPendingWork(engine, row)) {
+            if (row.scheduleLeafCount == 0 && row.activeLeafInstance == 0 &&
+                engine.playableMemberRecords.size() == 0) {
+                engine.SetRootArmRetirementWatch(row, true);
+                engine.SetPlayableServiceNeedsWork(row, false);
+            }
+            continue;
+        }
         if (row.phase == harken::EnginePlayableStartPhase::Free) continue;
         if (auto* native = FindPendingPrivateInitialNativeRoot(engine, row); native != nullptr) {
             if (native->row != &row) continue;
