@@ -89,21 +89,9 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
 
     platformCombo_ = new ToolBarComboBox(leading);
     platformCombo_->setObjectName(QStringLiteral("platformBarSelector"));
+    platformCombo_->setAccessibleName(tr("Edit and Audition Platform"));
     platformCombo_->setToolTip(tr("Current audition and work platform"));
     leadingLayout->addWidget(platformCombo_);
-
-    allButton_ = new QToolButton(leading);
-    allButton_->setObjectName(QStringLiteral("platformBarAll"));
-    allButton_->setProperty("flatIconButton", true);
-    allButton_->setText(QStringLiteral("ALL"));
-    allButton_->setAccessibleName(tr("Link Platforms"));
-    allButton_->setToolTip(allButton_->accessibleName());
-    allButton_->setCheckable(true);
-    allButton_->setAutoRaise(true);
-    allButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    allButton_->setCursor(Qt::PointingHandCursor);
-    allButton_->setFocusPolicy(Qt::NoFocus);
-    leadingLayout->addWidget(allButton_);
 
     languageCombo_ = new ToolBarComboBox(leading);
     languageCombo_->setObjectName(QStringLiteral("platformBarLanguages"));
@@ -140,7 +128,6 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
 
     connect(platformCombo_, &QComboBox::currentIndexChanged, this, &PlatformBar::onPlatformChanged);
     connect(languageCombo_, &QComboBox::currentIndexChanged, this, &PlatformBar::onLanguageChanged);
-    connect(allButton_, &QToolButton::toggled, this, &PlatformBar::onAllToggled);
 
     auto& pm = ProjectManager::instance();
     connect(&pm, &ProjectManager::projectOpened, this,
@@ -239,26 +226,9 @@ void PlatformBar::applyLanguage(const QString& language)
 void PlatformBar::applyContext(const PlatformContext& context)
 {
     updating_ = true;
-    const bool hasTargets = platformCombo_->count() > 0;
-    const bool projectOpen = ProjectManager::instance().isProjectOpen();
-    allButton_->setVisible(projectOpen);
-    allButton_->setEnabled(hasTargets);
-    allButton_->setChecked(context.all);
-    platformCombo_->setVisible(hasTargets);
+    platformCombo_->setVisible(platformCombo_->count() > 0);
     platformCombo_->setCurrentIndex(platformCombo_->findData(context.primary));
-    const QString role = context.all ? tr("Audition Platform") : tr("Edit and Audition Platform");
-    platformCombo_->setAccessibleName(role);
     updating_ = false;
-}
-
-void PlatformBar::onAllToggled(bool on)
-{
-    if (updating_)
-        return;
-    if (platformCombo_->count() == 0)
-        return;
-
-    service_->setAll(on);
 }
 
 void PlatformBar::onPlatformChanged(int index)
@@ -266,8 +236,7 @@ void PlatformBar::onPlatformChanged(int index)
     if (updating_ || index < 0)
         return;
 
-    const ProjectPlatformId platform = platformCombo_->itemData(index).toUuid();
-    service_->setSelected({platform}, platform, service_->context().all);
+    service_->setPrimary(platformCombo_->itemData(index).toUuid());
 }
 
 void PlatformBar::onLanguageChanged(int index)

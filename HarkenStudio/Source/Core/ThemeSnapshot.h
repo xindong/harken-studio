@@ -89,7 +89,6 @@ struct ThemeColors
     QColor toolPlay;
     QColor toolStop;
     QColor toolReset;
-    QColor toolAll;
     QColor toolRemote;
     QColor toolCapture;
 

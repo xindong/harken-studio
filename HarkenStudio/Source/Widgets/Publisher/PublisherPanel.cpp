@@ -808,7 +808,7 @@ void PublisherPanel::populateProjectPackTable()
     const auto viewScope = currentWorldPlatformScope(context);
     const QStringList viewPlatforms = viewScope
         ? QStringList{ProjectPlatformSemantics::idString(*viewScope)} : QStringList{};
-    const auto& editPlatforms = context.selected;
+    const QStringList editPlatforms = ProjectPlatformSemantics::ids(project->platforms);
     QHash<QString, QString> outputDirs;
     for (const QString& platform : viewPlatforms)
         outputDirs.insert(platform, platformOutputDirFor(platform));
@@ -883,7 +883,7 @@ void PublisherPanel::populateProjectPackTable()
             const std::function<bool(const QString&)>& included) {
         int onCount = 0;
         for (const auto& platform : editPlatforms)
-            if (included(ProjectPlatformSemantics::idString(platform)))
+            if (included(platform))
                 ++onCount;
         return onCount == 0 ? Qt::Unchecked
             : onCount == editPlatforms.size() ? Qt::Checked
@@ -893,10 +893,8 @@ void PublisherPanel::populateProjectPackTable()
             const std::function<bool(const QString&)>& included) {
         QStringList inc;
         QStringList exc;
-        for (const auto& platform : editPlatforms) {
-            const QString id = ProjectPlatformSemantics::idString(platform);
-            (included(id) ? inc : exc) << platformName(id);
-        }
+        for (const auto& platform : editPlatforms)
+            (included(platform) ? inc : exc) << platformName(platform);
         return tr("Included: %1\nExcluded: %2")
             .arg(inc.join(QStringLiteral(", ")), exc.join(QStringLiteral(", ")));
     };
@@ -1115,8 +1113,7 @@ void PublisherPanel::updatePackCheckStates()
 void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, bool include)
 {
     const auto project = ProjectManager::instance().currentProjectLease();
-    const auto editPlatforms = PlatformContextService::instance().context().selected;
-    if (!project || editPlatforms.isEmpty())
+    if (!project || project->platforms.isEmpty())
         return;
 
     QSet<QPair<harken::studio::types::ObjectId, QString>> targets;
@@ -1138,7 +1135,7 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
     }
     if (targets.isEmpty()) return;
 
-    QTimer::singleShot(0, this, [this, targets, project, editPlatforms, include] {
+    QTimer::singleShot(0, this, [this, targets, project, include] {
         if (PackGenerationRecordStore::instance().isExporting()) return;
         if (ProjectManager::instance().currentProject() != project.get()) return;
         const QStringList allPlatforms = effectivePlatforms(project.get());
@@ -1147,11 +1144,9 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
         const bool available = std::all_of(targets.cbegin(), targets.cend(), [&](const auto& target) {
             return validActions.contains(target.first)
                 && (target.second.isEmpty() || languages.contains(target.second));
-        }) && std::all_of(editPlatforms.cbegin(), editPlatforms.cend(), [&](const auto& platform) {
-            return allPlatforms.contains(ProjectPlatformSemantics::idString(platform));
         });
         if (!available) {
-            showStatusTip(this, tr("The selected packs or platforms are no longer available."));
+            showStatusTip(this, tr("The selected packs are no longer available."));
             requestPackTableRefresh();
             return;
         }
@@ -1162,12 +1157,8 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
                 QJsonArray platforms;
                 bool changed = false;
                 for (const auto& platform : allPlatforms) {
-                    const bool before = selection.includesActionPack(target.first, platform, target.second);
-                    const bool edited = std::any_of(editPlatforms.cbegin(), editPlatforms.cend(),
-                        [&](const auto& id) { return ProjectPlatformSemantics::idString(id) == platform; });
-                    const bool after = edited ? include : before;
-                    changed |= before != after;
-                    if (after) platforms.append(platform);
+                    changed |= selection.includesActionPack(target.first, platform, target.second) != include;
+                    if (include) platforms.append(platform);
                 }
                 if (!changed) continue;
                 const bool all = platforms.size() == allPlatforms.size();

@@ -5,7 +5,6 @@
 #include "Core/IPC/IPCServer.h"
 #include "Core/LayoutController.h"
 #include "Core/LogService.h"
-#include "Core/PlatformContextService.h"
 #include "Core/PackGenerationRecord.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/SelectionRouter.h"
@@ -397,12 +396,6 @@ TEST_F(EditorDockLayoutTest, BlueprintEditingKeepsTransactionsIsolatedAcrossNode
     using Authoring = harken::studio::PlayablePropertyAuthoringV1;
     auto& manager = harken::studio::ProjectManager::instance();
     auto& undo = harken::studio::UndoRedoManager::instance();
-    auto& platforms = harken::studio::PlatformContextService::instance();
-    const auto originalContext = platforms.context();
-    const auto restore = qScopeGuard([&] {
-        platforms.setSelected(originalContext.selected, originalContext.primary, originalContext.all);
-    });
-    platforms.setAll(true);
     auto* first = manager.createItem(nullptr, QStringLiteral("FirstEditTarget"), harken::studio::ProjectItem::Type::Sound);
     auto* second = manager.createItem(nullptr, QStringLiteral("SecondEditTarget"), harken::studio::ProjectItem::Type::Sound);
     ASSERT_NE(first, nullptr);

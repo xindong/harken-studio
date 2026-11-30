@@ -342,12 +342,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("tool.reset"), std::nullopt},
          }},
-        {QStringLiteral("tool.all"), QStringLiteral("Tools"),
-         QStringLiteral("Link Platforms"),
-         QStringLiteral("Toolbar button background while platform edits are linked."),
-         {
-             {QStringLiteral("tool.all"), std::nullopt},
-         }},
         {QStringLiteral("tool.remote"), QStringLiteral("Tools"),
          QStringLiteral("Remote Connection"),
          QStringLiteral("Toolbar button background while connected to an application."),

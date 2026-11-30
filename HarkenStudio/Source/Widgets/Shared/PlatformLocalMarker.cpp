@@ -153,12 +153,9 @@ void PlatformLocalMarker::changeLocal(bool local)
     auto* item = boundItem();
     const auto* project = ProjectManager::instance().currentProject();
     if (!item || !project || !address_) return;
-    auto& service = PlatformContextService::instance();
-    const auto platform = service.context().primary;
-    const auto result = local
-        ? PlatformLocalState::setLocal(*project, *item, *address_, platform, this)
-        : PlatformLocalState::clearLocal(*item, *address_, platform, this);
-    if (result.success && local && service.context().all) service.setAll(false);
+    const auto platform = PlatformContextService::instance().context().primary;
+    if (local) PlatformLocalState::setLocal(*project, *item, *address_, platform, this);
+    else PlatformLocalState::clearLocal(*item, *address_, platform, this);
     refresh();
     emit localChanged();
 }

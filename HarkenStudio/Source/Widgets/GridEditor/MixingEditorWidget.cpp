@@ -540,10 +540,10 @@ bool MixingEditorWidget::commit(const MixingDef& next, const QString& text)
 {
     if (!boundItem_ || !boundItem_->comp<VSelection>() || updating_) return false;
     preview_.reset();
-    const auto& context = PlatformContextService::instance().context();
     SelectionData candidate = boundItem_->comp<VSelection>()->selections;
-    if (!candidate.canEdit(SelectionMode::Blend, currentWorldPlatformScope(context), platformEditScope(context))
-        || !candidate.setMixing(next, platformEditScope(context)))
+    const auto target = candidate.editTarget(SelectionMode::Blend,
+        currentWorldPlatformScope(PlatformContextService::instance().context()));
+    if (!candidate.setMixing(next, target))
         return false;
     const auto result = ActionManager::instance().execute(QStringLiteral("set_item_property"), QJsonObject{
         {QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},

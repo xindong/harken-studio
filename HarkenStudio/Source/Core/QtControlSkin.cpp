@@ -525,7 +525,6 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("sliderThumb"), colors().sliderThumb);
     colorToken(QStringLiteral("switchTargetBackground"), colors().switchTargetBackground);
     colorToken(QStringLiteral("success"), colors().success);
-    colorToken(QStringLiteral("toolAll"), colors().toolAll);
     replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
     colorToken(QStringLiteral("warning"), colors().warning);
     colorToken(QStringLiteral("toolRemote"), colors().toolRemote);

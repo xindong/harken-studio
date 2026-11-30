@@ -596,10 +596,10 @@ bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& 
     const auto* sel = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
     if (!sel || updating_)
         return false;
-    const auto& context = PlatformContextService::instance().context();
     SelectionData candidate = sel->selections;
-    if (!candidate.canEdit(SelectionMode::Match, currentWorldPlatformScope(context), platformEditScope(context))
-        || !candidate.setMatchGrid(next, platformEditScope(context)))
+    const auto target = candidate.editTarget(SelectionMode::Match,
+        currentWorldPlatformScope(PlatformContextService::instance().context()));
+    if (!candidate.setMatchGrid(next, target))
         return false;
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),

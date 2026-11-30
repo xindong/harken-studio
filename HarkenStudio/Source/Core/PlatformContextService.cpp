@@ -7,18 +7,6 @@
 #include <utility>
 
 namespace harken::studio {
-namespace {
-
-QStringList selectedIds(const QVector<ProjectPlatformId>& selected)
-{
-    QStringList names;
-    names.reserve(selected.size());
-    for (ProjectPlatformId platform : selected)
-        names.append(ProjectPlatformSemantics::idString(platform));
-    return names;
-}
-
-}
 
 PlatformContextService& PlatformContextService::instance()
 {
@@ -49,31 +37,10 @@ PlatformContextService::PlatformContextService(
     recompute();
 }
 
-void PlatformContextService::setAll(bool all)
+void PlatformContextService::setPrimary(ProjectPlatformId primary)
 {
-    if (!ProjectManager::instance().isProjectOpen())
-        return;
-    setSelected(context_.selected, context_.primary, all);
-}
-
-void PlatformContextService::setSelected(const QVector<ProjectPlatformId>& selected, ProjectPlatformId primary)
-{
-    setSelected(selected, primary, context_.all);
-}
-
-void PlatformContextService::setSelected(const QVector<ProjectPlatformId>& selected,
-                                         ProjectPlatformId primary,
-                                         bool all)
-{
-    const QStringList targets = ProjectManager::instance().getTargetPlatforms();
-    PlatformContext next = resolvePlatformContext(
-        selectedIds(selected),
-        ProjectPlatformSemantics::idString(primary),
-        targets,
-        all);
-    if (!next.selected.isEmpty() && next.selected.contains(primary))
-        next.primary = primary;
-    applyContext(next);
+    applyContext(resolvePlatformContext(ProjectPlatformSemantics::idString(primary),
+                                        ProjectManager::instance().getTargetPlatforms()));
 }
 
 QString PlatformContextService::storageGroup() const
@@ -87,22 +54,9 @@ void PlatformContextService::persistContext(const PlatformContext& context)
     if (!storage_ || storageGroup().isEmpty())
         return;
     storage_->beginGroup(storageGroup());
-    storage_->setValue(QStringLiteral("selectedIds"), selectedIds(context.selected));
     storage_->setValue(QStringLiteral("primaryId"), ProjectPlatformSemantics::idString(context.primary));
-    storage_->setValue(QStringLiteral("all"), context.all);
     storage_->endGroup();
     storage_->sync();
-}
-
-QStringList PlatformContextService::persistedSelectedIds() const
-{
-    if (!storage_ || storageGroup().isEmpty())
-        return {};
-    storage_->beginGroup(storageGroup());
-    const QStringList selected =
-        storage_->value(QStringLiteral("selectedIds")).toStringList();
-    storage_->endGroup();
-    return selected;
 }
 
 QString PlatformContextService::persistedPrimaryId() const
@@ -116,26 +70,10 @@ QString PlatformContextService::persistedPrimaryId() const
     return primary;
 }
 
-std::optional<bool> PlatformContextService::persistedAll() const
-{
-    if (!storage_ || storageGroup().isEmpty())
-        return std::nullopt;
-    storage_->beginGroup(storageGroup());
-    std::optional<bool> all;
-    if (storage_->contains(QStringLiteral("all")))
-        all = storage_->value(QStringLiteral("all")).toBool();
-    storage_->endGroup();
-    return all;
-}
-
 void PlatformContextService::recompute()
 {
-    const PlatformContext next = resolvePlatformContext(
-        persistedSelectedIds(),
-        persistedPrimaryId(),
-        ProjectManager::instance().getTargetPlatforms(),
-        persistedAll());
-    applyContext(next);
+    applyContext(resolvePlatformContext(persistedPrimaryId(),
+                                        ProjectManager::instance().getTargetPlatforms()));
 }
 
 void PlatformContextService::applyContext(const PlatformContext& next)
@@ -143,13 +81,11 @@ void PlatformContextService::applyContext(const PlatformContext& next)
     if (next == context_)
         return;
     PropertyEditSession::finishAllActive(true);
-    const bool primaryChanged = next.primary != context_.primary;
-    if (!next.selected.isEmpty())
+    if (next.primary != ProjectPlatformId{})
         persistContext(next);
     context_ = next;
-    if (primaryChanged)
-        ProjectManager::instance().refreshSoundSourceProjections(
-            context_.primary, LanguageContextService::instance().language());
+    ProjectManager::instance().refreshSoundSourceProjections(
+        context_.primary, LanguageContextService::instance().language());
     emit contextChanged(context_);
 }
 

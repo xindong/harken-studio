@@ -690,7 +690,6 @@ TEST_F(AudioPlaybackRegression, EffectEditorExternalPresetEditEndsDragBeforeTaki
 TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetReference)
 {
     harken::studio::registerProjectActions(harken::studio::ActionManager::instance(), &projects, nullptr);
-    harken::studio::PlatformContextService::instance().setAll(true);
     for (const bool overlay : {false, true}) {
     SCOPED_TRACE(overlay);
     auto* preset = projects.createItem(nullptr, QStringLiteral("DeletedPreset"), harken::studio::ProjectItem::Type::Effect);
@@ -709,6 +708,10 @@ TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetRe
     ASSERT_TRUE(mix->effects.replace(overlay ? std::vector<harken::studio::EffectEntry>{custom}
         : std::vector<harken::studio::EffectEntry>{custom, reference}));
     if (overlay) ASSERT_TRUE(mix->effectPlatforms[platform].replace({custom, reference}));
+    harken::studio::PlatformContextService::instance().setPrimary(platform);
+    const auto edited = [&]() -> const harken::studio::EffectChainLedger& {
+        return overlay ? mix->effectPlatforms.at(platform) : mix->effects;
+    };
     harken::studio::EffectEditorPanel panel;
     panel.bindEffect(bus->guid, custom.guid);
     auto* slider = panel.findChild<harken::studio::ParameterSlider*>(QStringLiteral("effectParameter_ceilingDb"));
@@ -717,7 +720,7 @@ TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetRe
     undo->clear();
     slider->binding()->beginEdit();
     slider->binding()->previewEdit(-24);
-    EXPECT_FLOAT_EQ(-24, mix->effects.entries()[0].custom.parameters[0]);
+    EXPECT_FLOAT_EQ(-24, edited().entries()[0].custom.parameters[0]);
     ASSERT_TRUE(projects.deleteItem(preset));
     QCoreApplication::processEvents();
     ASSERT_EQ(1u, mix->effects.entries().size());
@@ -725,10 +728,10 @@ TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetRe
         ASSERT_TRUE(mix->effectPlatforms.contains(platform));
         EXPECT_EQ(1u, mix->effectPlatforms.at(platform).entries().size());
     }
-    EXPECT_FLOAT_EQ(0, mix->effects.entries()[0].custom.parameters[0]);
+    EXPECT_FLOAT_EQ(0, edited().entries()[0].custom.parameters[0]);
     EXPECT_EQ(1, undo->count());
     undo->undo();
-    const auto& restored = overlay ? mix->effectPlatforms.at(platform) : mix->effects;
+    const auto& restored = edited();
     ASSERT_EQ(2u, restored.entries().size());
     EXPECT_FLOAT_EQ(0, restored.entries()[0].custom.parameters[0]);
     EXPECT_EQ(reference.effectGuid, restored.entries()[1].effectGuid);
@@ -794,7 +797,7 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     ASSERT_GE(project->platforms.size(), 2);
     const auto primary = project->platforms.front().id;
     const auto other = project->platforms[1].id;
-    harken::studio::PlatformContextService::instance().setSelected({primary}, primary);
+    harken::studio::PlatformContextService::instance().setPrimary(primary);
     auto* preset = bindRootConversion(projects, sounds[0], primary, QStringLiteral("PrimaryConversion"));
     ASSERT_NE(preset, nullptr);
     auto* otherPreset = bindRootConversion(projects, sounds[0], other, QStringLiteral("OtherConversion"));
@@ -860,7 +863,7 @@ TEST_F(AuditionLifecycleTest, FirstConversionChangeAfterCreatingASoundStopsItsPr
 {
     auto* project = projects.currentProject();
     const auto primary = project->platforms.front().id;
-    harken::studio::PlatformContextService::instance().setSelected({primary}, primary);
+    harken::studio::PlatformContextService::instance().setPrimary(primary);
     auto* preset = bindRootConversion(projects, layer, primary, QStringLiteral("PrimaryConversion"));
     ASSERT_NE(preset, nullptr);
     auto& modes = harken::studio::PreviewMediaModeService::instance();

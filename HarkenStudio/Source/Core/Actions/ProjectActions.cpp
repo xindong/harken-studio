@@ -168,10 +168,8 @@ PlayableLandingPlan parsePlayableLandingPlan(const QJsonObject& args,
         plan.error = QStringLiteral("Use platform_ids for project platform references");
         return plan;
     }
-    if (!args.contains(QStringLiteral("platform_ids"))) {
-        plan.selected = occupiedTargetPlatforms(targetPlatforms);
+    if (!args.contains(QStringLiteral("platform_ids")))
         return plan;
-    }
     const QJsonValue raw = args.value(QStringLiteral("platform_ids"));
     if (!raw.isArray()) {
         plan.error = QStringLiteral("platform_ids must be an array of platform IDs");
@@ -228,25 +226,13 @@ std::optional<PlayablePropertyStateV1> readLandingState(
         owner, locator, propertyId, *scope);
 }
 
-QVector<PlatformScope> playableLandingScopes(const PlayableLandingPlan& plan,
-                                            const QString& operation)
+QVector<PlatformScope> playableLandingScopes(const PlayableLandingPlan& plan)
 {
+    if (plan.kind == PlayableLandingKind::Shared)
+        return {std::nullopt};
     QVector<PlatformScope> scopes;
-    if (operation == QLatin1String("clear_platform_override")) {
-        for (ProjectPlatformId platform : plan.selected)
-            scopes.append(platform);
-        return scopes;
-    }
-    if (plan.kind == PlayableLandingKind::Overlay) {
-        for (ProjectPlatformId platform : plan.selected)
-            scopes.append(platform);
-        return scopes;
-    }
-    scopes.append(std::nullopt);
-    if (plan.kind == PlayableLandingKind::Shared) {
-        for (ProjectPlatformId platform : plan.selected)
-            scopes.append(platform);
-    }
+    for (ProjectPlatformId platform : plan.selected)
+        scopes.append(platform);
     return scopes;
 }
 
@@ -255,19 +241,11 @@ bool applyPlayableLanding(ProjectItem& item,
                           uint8_t propertyId,
                           const QString& operation,
                           const QJsonValue& value,
-                          PlatformScope scope,
-                          PlayableLandingKind kind)
+                          PlatformScope scope)
 {
-    if (operation == QLatin1String("set_override")) {
-        if (!scope)
-            return PlayablePropertyAuthoringV1::setOverride(
-                item, locator, propertyId, value, std::nullopt);
-        if (kind == PlayableLandingKind::Shared)
-            return PlayablePropertyAuthoringV1::clearOverride(
-                item, locator, propertyId, scope);
+    if (operation == QLatin1String("set_override"))
         return PlayablePropertyAuthoringV1::setOverride(
             item, locator, propertyId, value, scope);
-    }
     if (operation == QLatin1String("clear_override"))
         return PlayablePropertyAuthoringV1::clearOverride(
             item, locator, propertyId, scope);
@@ -629,7 +607,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     }
 
     const QVector<PlatformScope> scopes = sharedComponent
-        ? QVector<PlatformScope>{std::nullopt} : playableLandingScopes(plan, operation);
+        ? QVector<PlatformScope>{std::nullopt} : playableLandingScopes(plan);
     if (scopes.isEmpty())
         return {false, {}, "INVALID_ARGS", "Playable property landing is empty"};
 
@@ -657,7 +635,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
 
     for (ScopeSnapshot& snap : snapshots) {
         if (!applyPlayableLanding(*item, *locator, field->id, operation, value,
-                                  snap.scope, plan.kind)) {
+                                  snap.scope)) {
             restoreSnapshots(snapshots);
             return {false, {}, "INVALID_ARGS",
                     "Playable property value has invalid wire type"};
@@ -908,8 +886,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
         && operation != QLatin1String("set_override"))
         return {false, {}, "INVALID_ARGS",
                 "Filter platform overrides cover the whole filter; clear the platform override of 'filter' instead"};
-    const auto scopes = playableLandingScopes(plan, operation);
-    if (scopes.isEmpty()) return {false, {}, "INVALID_ARGS", "Filter property landing is empty"};
+    const auto scopes = playableLandingScopes(plan);
     struct Snapshot {
         PlatformScope scope;
         QString field;
@@ -924,9 +901,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
         snapshots.push_back({scope, field, *before, {}});
     }
     for (auto& snapshot : snapshots) {
-        const bool write = operation == QLatin1String("set_override")
-            && (!snapshot.scope || plan.kind == PlayableLandingKind::Overlay);
-        const bool applied = write
+        const bool applied = operation == QLatin1String("set_override")
             ? FilterAuthoring::setOverride(*item, propertyName, args.value(QStringLiteral("value")), snapshot.scope)
             : FilterAuthoring::clearOverride(*item, snapshot.field, snapshot.scope);
         if (!applied) {
@@ -2051,7 +2026,6 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     auto newPlatforms = oldPlatforms;
     if (plan.kind == PlayableLandingKind::Shared) {
         newChain = checked;
-        newPlatforms.clear();
     } else {
         for (const auto& platform : plan.selected) {
             if (reset) newPlatforms.erase(platform);
