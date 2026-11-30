@@ -123,19 +123,21 @@ bool setObject(ProjectManager& manager, const QUuid& object, bool inherit,
     const std::optional<QUuid>& settings, const PlatformScope& platform,
     const QObject* originator, QString* error)
 {
-    return setObjects(manager, {object}, inherit, settings, platform, {}, originator, error);
+    return setObjects(manager, {object}, inherit, settings, {{object, platform}}, {}, originator, error);
 }
 
 bool setObjects(ProjectManager& manager, const QVector<QUuid>& objects,
-    std::optional<bool> inherit, const std::optional<QUuid>& settings, const PlatformScope& platform,
+    std::optional<bool> inherit, const std::optional<QUuid>& settings,
+    const QHash<QUuid, PlatformScope>& platforms,
     const QVector<FieldGroupDefinitionSnapshot>& expectedBefore,
     const QObject* originator, QString* error)
 {
     PropertyEditSession::finishAllActive(true);
     auto* project = manager.currentProject();
     if (!project || objects.isEmpty()) return fail(error, QStringLiteral("Object is unavailable"));
-    if (platform && !ProjectPlatformSemantics::find(project->platforms, *platform))
-        return fail(error, QStringLiteral("Conversion platform does not belong to the project"));
+    for (const auto& platform : platforms)
+        if (platform && !ProjectPlatformSemantics::find(project->platforms, *platform))
+            return fail(error, QStringLiteral("Conversion platform does not belong to the project"));
     if (inherit.value_or(false) && settings)
         return fail(error, QStringLiteral("Inherited Conversion cannot specify local settings"));
     if (!inherit && !settings) return fail(error, QStringLiteral("No Conversion edit was specified"));
@@ -168,13 +170,13 @@ bool setObjects(ProjectManager& manager, const QVector<QUuid>& objects,
         if (!prepared.ok()) return fail(error, prepared.diagnostics.front().message);
         auto replacement = *prepared.after;
         if (settings) {
+            const auto platform = platforms.value(object);
             auto& state = platform
                 ? replacement.conversion.platforms.try_emplace(toFieldGroupGuid(*platform),
                     GroupState<ConversionFieldGroup>{FieldGroupMode::UseShared, {}}).first->second
                 : replacement.conversion.shared;
             state.localHistory = ConversionFieldGroup{toFieldGroupGuid(*settings)};
             state.localFields = FieldGroupPropertyMask(FieldGroupId::Conversion);
-            if (!platform) replacement.conversion.platforms.clear();
         }
         const auto validated = prepareFieldGroupRestore(*project, object, replacement, prepared.before);
         if (!validated.ok()) return fail(error, validated.diagnostics.front().message);

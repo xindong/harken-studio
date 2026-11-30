@@ -57,10 +57,7 @@ public:
     void bindItem(ProjectItem* item);
     void setConversionSelection(const QList<ProjectItem*>& items);
 
-    QJsonObject buildSetItemPropertyArgs(
-        const QString& field,
-        const QVariant& value,
-        std::optional<QVector<ProjectPlatformId>> platforms = std::nullopt) const;
+    QJsonObject buildSetItemPropertyArgs(const QString& field, const QVariant& value) const;
 
     bool refreshField(const QString& field);
 
@@ -148,6 +145,7 @@ private:
     std::optional<FieldGroupId> fieldGroup(const QString& field) const;
     bool supportsPlatformLocal(const QString& field) const;
     std::optional<PlatformLocalAddress> platformLocalAddress(const QString& field) const;
+    PlatformScope fieldEditScope(const QString& field) const;
     std::optional<PlatformLocalAddress> routeCellAddress(const QString& field, const QUuid& row,
                                                          const QString& cell) const;
     void decorateRouteCells(QWidget* control, const PropertyDescriptor& descriptor);
@@ -164,7 +162,7 @@ private:
     void previewGroupRoutes(FieldBinding& binding, const QVariant& value);
     void previewBusRoutes(FieldBinding& binding, const QVariant& value);
     void finishGroupPreview(FieldBinding& binding);
-    bool applyGroupFieldView(FieldBinding& binding, const FieldGroupInspectorRead* reader);
+    bool applyGroupFieldView(FieldBinding& binding);
     void setGroupFieldWidgetValue(const FieldBinding& binding, const QVariant& value);
     QVariant groupFieldValue(const QString& field, const FieldGroupInspectorView* preview = nullptr) const;
     bool groupReferenceSelectable(const QString& field, uint32_t candidate,

@@ -778,8 +778,8 @@ private:
         auto* sound = boundItem_->comp<VSound>();
         if (!sound)
             return;
-        const PlatformContext& context = PlatformContextService::instance().context();
-        if (context.selected.isEmpty())
+        const auto current = currentWorldPlatformScope(PlatformContextService::instance().context());
+        if (!current)
             return;
         if (distinguishLanguage() && !buildLanguages().contains(sources_[index].language))
             return;
@@ -788,8 +788,8 @@ private:
         const QUuid entryId = sources_[index].entry.entryId;
         auto sources = sound->sources;
         auto& set = distinguishLanguage() ? sources.localized[language] : sources.plain;
-        SoundSourceSemantics::assignActive(set, entryId, context.all ? QString()
-            : ProjectPlatformSemantics::idString(context.primary));
+        const QString platform = ProjectPlatformSemantics::idString(*current);
+        SoundSourceSemantics::assignActive(set, entryId, set.platforms.contains(platform) ? platform : QString());
         commit(sources);
     }
 

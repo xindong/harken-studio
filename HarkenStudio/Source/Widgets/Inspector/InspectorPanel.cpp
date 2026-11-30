@@ -309,13 +309,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
         [this, engine](const QString& field, const QVariant&, const QVariant& newVal) {
             ProjectItem* item = engine->currentItem();
             if (!item) return;
-            const auto& context = PlatformContextService::instance().context();
-            QJsonObject actionArgs = engine->buildSetItemPropertyArgs(
-                field, newVal,
-                context.all || context.selected.isEmpty()
-                    ? std::nullopt
-                    : std::optional<QVector<ProjectPlatformId>>(
-                          PlatformContextService::instance().context().selected));
+            QJsonObject actionArgs = engine->buildSetItemPropertyArgs(field, newVal);
             ActionResult result = ActionManager::instance().execute(
                 "set_item_property", actionArgs, ActionSource::Internal, engine);
             if (!result.success

@@ -204,7 +204,6 @@ protected:
         ASSERT_TRUE(project.createProject(config));
         item_ = project.createItem(project.getMasterBusItem(), QStringLiteral("Bus"), harken::studio::ProjectItem::Type::Bus);
         ASSERT_NE(item_, nullptr);
-        harken::studio::PlatformContextService::instance().setAll(true);
         harken::studio::UndoRedoManager::instance().clearHistory();
     }
 
@@ -252,11 +251,8 @@ TEST_F(AuthoringEditTransactionTest, CancelledPreviewsRestoreValuesAndOverridePr
         const auto before = authoredState();
         for (const harken::studio::PlatformScope scope : {harken::studio::PlatformScope{}, harken::studio::PlatformScope{windows}, harken::studio::PlatformScope{android}}) {
             SCOPED_TRACE(scope ? scope->toString().toStdString() : "shared");
-            const auto platforms = scope
-                ? std::optional<QVector<harken::studio::ProjectPlatformId>>(QVector<harken::studio::ProjectPlatformId>{*scope})
-                : std::nullopt;
             harken::studio::PropertyEditSession edit(item_, field.field,
-                scope == harken::studio::PlatformScope{windows} ? field.overlay : field.base, nullptr, platforms);
+                scope == harken::studio::PlatformScope{windows} ? field.overlay : field.base, nullptr, scope);
             edit.preview(field.preview);
             ASSERT_NE(authoredState(), before);
             EXPECT_FALSE(harken::studio::UndoRedoManager::instance().canUndo());
@@ -286,18 +282,16 @@ TEST_F(AuthoringEditTransactionTest, GraphGesturesCancelExactlyAndCommitMultiple
         QMouseEvent event(type, point, canvas->mapToGlobal(point.toPoint()), button, buttons, Qt::NoModifier);
         QApplication::sendEvent(canvas, &event);
     };
-    for (bool all : {true, false}) {
-        SCOPED_TRACE(all);
-        if (all) harken::studio::PlatformContextService::instance().setAll(true);
-        else {
+    harken::studio::PlatformContextService::instance().setPrimary(windows);
+    for (bool overridden : {false, true}) {
+        SCOPED_TRACE(overridden);
+        if (overridden)
             ASSERT_TRUE(setField(QStringLiteral("filterLowShelfFrequency"), 900.0, windows).success);
-            harken::studio::PlatformContextService::instance().setSelected({windows}, windows, false);
-        }
         QApplication::processEvents();
         ASSERT_TRUE(canvas->isVisible());
         harken::studio::UndoRedoManager::instance().clearHistory();
         const auto before = authoredState();
-        const auto scope = all ? harken::studio::PlatformScope{} : harken::studio::PlatformScope{windows};
+        const harken::studio::PlatformScope scope{windows};
         const auto original = harken::studio::FilterAuthoring::effectiveState(*item_, scope).sections[2];
         ASSERT_FALSE(canvas->renderData().points.isEmpty());
         const auto point = canvas->renderData().points.front().position;

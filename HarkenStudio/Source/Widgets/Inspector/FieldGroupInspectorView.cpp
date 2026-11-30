@@ -1,7 +1,6 @@
 #include "FieldGroupInspectorView.h"
 
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
-#include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/ProjectTypes.h"
 #include "Core/FieldGroupJson.h"
 #include "Core/FieldGroupProjectAdapter.h"
@@ -35,26 +34,10 @@ QVariant payloadField(const FieldGroupPayload& payload, const QString& field)
     return result;
 }
 
-QString scopeName(const ProjectData& project, FieldGroupScope scope)
+QString platformName(const ProjectData& project, const ProjectPlatformId& id)
 {
-    if (!scope) return QStringLiteral("All Platforms");
-    const auto* platform = ProjectPlatformSemantics::find(project.platforms, fromFieldGroupGuid(*scope));
-    return platform ? platform->name : ProjectPlatformSemantics::idString(fromFieldGroupGuid(*scope));
-}
-
-bool resolveEditScopes(const ProjectData& project, const PlatformContext& context,
-                       FieldGroupEditScopes& scopes)
-{
-    if (context.all || context.selected.isEmpty()) {
-        scopes.shared = true;
-        return true;
-    }
-    if (context.selected.size() != 1 || context.selected.front() != context.primary
-        || context.primary.isNull()
-        || !selectedIsSubsetOfTargetPlatforms(context.selected, ProjectPlatformSemantics::ids(project.platforms)))
-        return false;
-    scopes.platforms.push_back(toFieldGroupGuid(context.primary));
-    return true;
+    const auto* platform = ProjectPlatformSemantics::find(project.platforms, id);
+    return platform ? platform->name : ProjectPlatformSemantics::idString(id);
 }
 
 }
@@ -83,7 +66,7 @@ FieldGroupInspectorFieldView FieldGroupInspectorView::field(const QString& field
     return result;
 }
 
-QJsonObject FieldGroupInspectorView::actionArgs(bool sharedScope) const
+QJsonObject FieldGroupInspectorView::actionArgs(PlatformScope platform) const
 {
     if (!valid) return {};
     std::string json;
@@ -93,14 +76,10 @@ QJsonObject FieldGroupInspectorView::actionArgs(bool sharedScope) const
         {QStringLiteral("definition_guid"), definition.toString(QUuid::WithoutBraces)},
         {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(group).data())},
         {QStringLiteral("expected_before"), QJsonDocument::fromJson(QByteArray::fromStdString(json)).object()}};
-    if (sharedScope || editScopes.shared) {
+    if (platform)
+        result.insert(QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(*platform)});
+    else
         result.insert(QStringLiteral("scope"), QStringLiteral("Shared"));
-    } else {
-        QJsonArray platforms;
-        for (const auto platform : editScopes.platforms)
-            platforms.append(ProjectPlatformSemantics::idString(fromFieldGroupGuid(platform)));
-        result.insert(QStringLiteral("platform_ids"), platforms);
-    }
     return result;
 }
 
@@ -110,43 +89,12 @@ std::optional<EffectChainLedger> FieldGroupInspectorView::effectChain() const
     return EffectChainLedger::fromJson(QJsonArray::fromVariantList(field(QStringLiteral("effects")).value.toList()));
 }
 
-static QString formatSourceTooltip(const ProjectData& project, const FieldGroupInspectorView& view,
-                                   const QString& fieldName,
-                                   const bridge::CanonicalRuntimeProjectSourceIndexV1& index)
+FieldGroupEditScopes fieldGroupEditScopes(PlatformScope platform)
 {
-    if (!view.valid) return view.diagnostics.join(QLatin1Char('\n'));
-    const auto* field = PlayablePropertyAuthoringV1::fieldByName(fieldName);
-    QStringList lines;
-    for (const auto& target : view.perScope) {
-        const auto& source = target.resolved.source;
-        QString provider;
-        if (source.isDefault) {
-            provider = QStringLiteral("Default");
-        } else {
-            const auto item = index.byGuid.find(source.definition);
-            const auto name = item == index.byGuid.end()
-                ? fromFieldGroupGuid(source.definition).toString(QUuid::WithoutBraces) : item->second->name;
-            auto scope = source.scope;
-            if (scope && item != index.byGuid.end() && field
-                && !(FieldGroupOverrideMask(item->second->fieldGroups, *scope) & FieldGroupFieldMask(
-                    static_cast<harkenplayableproperties::PlayablePropertyIdV1>(field->id))))
-                scope.reset();
-            provider = QStringLiteral("%1 / %2").arg(name, scopeName(project, scope));
-        }
-        lines.append(QStringLiteral("%1: %2").arg(scopeName(project, target.scope), provider));
-    }
-    return lines.join(QLatin1Char('\n'));
-}
-
-QString FieldGroupInspectorView::sourceTooltip(const ProjectData& project, const QString& fieldName) const
-{
-    if (!valid) return diagnostics.join(QLatin1Char('\n'));
-    return formatSourceTooltip(project, *this, fieldName, *bridge::canonicalRuntimeProjectSourceIndex(project));
-}
-
-QString FieldGroupInspectorRead::sourceTooltip(const FieldGroupInspectorView& view, const QString& fieldName) const
-{
-    return formatSourceTooltip(project_, view, fieldName, *source_);
+    FieldGroupEditScopes scopes;
+    if (platform) scopes.platforms.push_back(toFieldGroupGuid(*platform));
+    else scopes.shared = true;
+    return scopes;
 }
 
 FieldGroupInspectorView buildFieldGroupInspectorView(
@@ -176,7 +124,8 @@ FieldGroupInspectorView FieldGroupInspectorRead::read(
         result.diagnostics.append(QStringLiteral("Select a valid definition and field group"));
         return result;
     }
-    if (!resolveEditScopes(project, context, result.editScopes)) {
+    const auto current = currentWorldPlatformScope(context);
+    if (current && !ProjectPlatformSemantics::find(project.platforms, *current)) {
         result.diagnostics.append(QStringLiteral("Select a valid project target platform"));
         return result;
     }
@@ -201,19 +150,13 @@ FieldGroupInspectorView FieldGroupInspectorRead::read(
         return result;
     }
     std::vector<FieldGroupScope> scopes;
-    if (result.editScopes.shared) {
-        for (const auto& platform : project.platforms)
-            scopes.push_back(toFieldGroupGuid(platform.id));
-    }
-    else
-        for (const auto platform : result.editScopes.platforms)
-            scopes.push_back(platform);
+    if (current) scopes.push_back(toFieldGroupGuid(*current));
     for (const auto scope : scopes) {
         const auto [diagnostics, inserted] = scopeDiagnostics_.try_emplace(scope);
         if (inserted) {
             const auto snapshot = buildFieldGroupEffectiveSnapshot(project, scope, *source_);
             for (const auto& diagnostic : snapshot.diagnostics)
-                diagnostics->second.append(QStringLiteral("%1: %2").arg(scopeName(project, scope), diagnostic.message));
+                diagnostics->second.append(QStringLiteral("%1: %2").arg(platformName(project, *current), diagnostic.message));
         }
         if (!diagnostics->second.empty()) {
             result.diagnostics.append(diagnostics->second);

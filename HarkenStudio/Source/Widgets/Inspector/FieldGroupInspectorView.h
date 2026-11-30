@@ -34,7 +34,6 @@ struct FieldGroupInspectorView {
     FieldGroupId group = FieldGroupId::Output;
     PlatformContext context;
     DefinitionFieldGroups expectedBefore;
-    FieldGroupEditScopes editScopes;
     QVector<QUuid> ancestry;
     std::vector<FieldGroupInspectorScopeView> perScope;
     std::optional<ResolvedFieldGroup> shared;
@@ -48,8 +47,7 @@ struct FieldGroupInspectorView {
     const FieldGroupInspectorScopeView* displayed() const;
     FieldGroupInspectorFieldView field(const QString& fieldName) const;
     std::optional<EffectChainLedger> effectChain() const;
-    QJsonObject actionArgs(bool sharedScope = false) const;
-    QString sourceTooltip(const ProjectData& project, const QString& fieldName = {}) const;
+    QJsonObject actionArgs(PlatformScope platform) const;
 };
 
 class FieldGroupInspectorRead {
@@ -57,7 +55,6 @@ public:
     explicit FieldGroupInspectorRead(const ProjectData& project);
     FieldGroupInspectorView read(const QUuid& definition, FieldGroupId group,
                                  const PlatformContext& context);
-    QString sourceTooltip(const FieldGroupInspectorView& view, const QString& fieldName = {}) const;
 
 private:
     const ProjectData& project_;
@@ -66,6 +63,8 @@ private:
     FieldGroupResolver resolver_;
     std::map<FieldGroupScope, QStringList> scopeDiagnostics_;
 };
+
+FieldGroupEditScopes fieldGroupEditScopes(PlatformScope platform);
 
 FieldGroupInspectorView buildFieldGroupInspectorView(
     const ProjectData& project, const QUuid& definition,

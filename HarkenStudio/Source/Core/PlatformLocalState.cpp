@@ -294,6 +294,13 @@ QSet<ProjectPlatformId> localPlatforms(const ProjectData& project, const Project
     return result;
 }
 
+PlatformScope editScope(const ProjectData& project, const ProjectItem& item,
+                        const PlatformLocalAddress& address, const PlatformContext& context)
+{
+    const auto current = currentWorldPlatformScope(context);
+    return current && localPlatforms(project, item, address).contains(*current) ? current : PlatformScope{};
+}
+
 bool hasScalarValue(const PlatformLocalAddress& address)
 {
     switch (address.kind) {

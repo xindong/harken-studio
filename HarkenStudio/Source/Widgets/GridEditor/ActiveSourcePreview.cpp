@@ -68,7 +68,7 @@ void ActiveSourcePreview::refresh()
     setVisible(true);
     setToolTip({});
     const auto& context = PlatformContextService::instance().context();
-    if (context.selected.isEmpty()) {
+    if (context.primary == ProjectPlatformId{}) {
         clearSource();
         return;
     }

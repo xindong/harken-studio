@@ -86,7 +86,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.toolPlay = colors.success;
     colors.toolStop = colors.error;
     colors.toolReset = colors.warning;
-    colors.toolAll = colors.success;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
 
@@ -368,7 +367,6 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.toolPlay = colors.success;
     colors.toolStop = colors.error;
     colors.toolReset = colors.warning;
-    colors.toolAll = colors.success;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
     colors.shellCloseHover = QColor("#C93042");

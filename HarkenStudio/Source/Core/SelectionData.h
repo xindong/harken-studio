@@ -133,7 +133,7 @@ struct SelectionData
     QList<SelectionTable*> tables();
     DiscreteGridDef matchGrid(PlatformScope scope = std::nullopt) const;
     MixingDef mixing(PlatformScope scope = std::nullopt) const;
-    bool canEdit(SelectionMode mode, PlatformScope displayed, PlatformScope target) const;
+    PlatformScope editTarget(SelectionMode mode, PlatformScope displayed) const;
     bool editTable(SelectionMode mode, PlatformScope target, const std::function<bool(SelectionTable&)>& edit);
     bool setOccurrenceRows(SelectionMode mode, const std::vector<SelectionEntry>& rows,
                            PlatformScope target = std::nullopt);

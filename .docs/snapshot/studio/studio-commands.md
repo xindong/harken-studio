@@ -107,7 +107,7 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 | 引擎与播放 | `init_engine`、`shutdown_engine`、`start_output`、`stop_output`、`post_action`；与 CLI 顶层创建工程的 `init` 区分 |
 | 播放与重置就绪 | AudioEngine 对对象试听、Action 播放和容器重置统一检查当前创作版本；GUI 试听在同步期间排队，完成后校验项目、运行时与目标身份。`post_action/post_action_3d/audition_play/audition_reset` 在共享分发器复用检查，未就绪返回 `RUNTIME_SYNC_PENDING` 且不提交操作；三种 CLI 会话等待，工程改变时拒绝继续原请求。GUI 重置未就绪时明确拒绝；已有实例的停止、定位与原始音频试听不受该等待限制 |
 | 试听定位 | `audition_set_position` 返回同一请求的异步完成协议；`audition_get_seek_status(audition_seek_request_id)` 查询最终 `applied/failed`。CLI 等待终态后才响应 |
-| 试听上下文 | `get_preview_context`、`set_preview_context` 读写工具栏的 All 编辑范围、主试听平台、语言及 Original／Converted 媒体模式。写入可指定 `all_platforms`、`platform_id`、`language`、`media_mode` 中的一项或多项，两条命令均返回完整选择。偏好按工程保存在本机 |
+| 试听上下文 | `get_preview_context`、`set_preview_context` 读写工具栏的当前平台、语言及 Original／Converted 媒体模式。写入可指定 `platform_id`、`language`、`media_mode` 中的一项或多项，两条命令均返回完整选择。偏好按工程保存在本机 |
 | 试听停止 | `audition_stop` 停止指定实例，省略 ID 时停止所有非 RawFile 试听。返回 `state: stopping/stopped/stop_failed`，请求被接受不代表淡出完成；`audition_get_state` 逐实例返回 `stop_state: none/pending/stopping/failed` 和 `stop_result`，真正结束后移除实例。同名 Action 的实例分别列出。背压会有限重试，失败保留实例供再次停止；重复请求不重启淡出 |
 | 音频转换 | Conversion 预设按源文件大小匹配一行采样率、格式和质量。`convert` 同步生成其引用 Source 的转换缓存，`get_conversion_results` 只读现有结果 |
 | 保存与打包 | `save_project`、`export_pack`；与桌面使用相同工程格式、校验和 `ProjectPackBuildService` |

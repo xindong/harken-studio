@@ -5,6 +5,7 @@
 #include "Core/Components/VMixNode.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/PlatformContextService.h"
+#include "Core/PlatformLocalState.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeAssetCatalog.h"
@@ -132,11 +133,7 @@ public:
             FieldGroupId::Effect, PlatformContextService::instance().context()) : FieldGroupInspectorView{};
         const auto& context = PlatformContextService::instance().context();
         auto effects = mix ? mix->effectsForPlatform(currentWorldPlatformScope(context)) : EffectChainLedger{};
-        QString tooltip;
-        if (grouped) {
-            effects = view.effectChain().value_or(EffectChainLedger{});
-            tooltip = project ? view.sourceTooltip(*project) : QString{};
-        }
+        if (grouped) effects = view.effectChain().value_or(EffectChainLedger{});
         if (!inspector_) {
             for (auto* current = parentWidget(); current; current = current->parentWidget()) {
                 inspector_ = qobject_cast<InspectorPanel*>(current);
@@ -150,7 +147,7 @@ public:
             }
         }
         if (boundGuid_ == guid && effects_ == effects && initialized_
-            && grouped_ == grouped && toolTip() == tooltip
+            && grouped_ == grouped && toolTip().isEmpty()
             && groupView_.context == view.context && groupView_.expectedBefore == view.expectedBefore
             && context_ == context
             && groupView_.valid == view.valid && groupView_.fieldsEditable == view.fieldsEditable) return;
@@ -160,7 +157,7 @@ public:
         grouped_ = grouped;
         groupView_ = view;
         context_ = context;
-        setToolTip(tooltip);
+        setToolTip({});
         initialized_ = true;
         rebuild();
     }
@@ -218,6 +215,12 @@ private:
         return item && item->comp<VMixNode>() ? item : nullptr;
     }
 
+    PlatformLocalAddress chainAddress() const
+    {
+        return {PlatformLocalAddress::Kind::EffectChain, QStringLiteral("effects"), FieldGroupId::Effect,
+                grouped_ && groupView_.canInherit};
+    }
+
     bool canEdit() const
     {
         const auto* item = boundItem();
@@ -243,11 +246,13 @@ private:
         EffectChainLedger ledger;
         if (!ledger.replace(std::move(effects))) return false;
         auto* item = boundItem();
-        auto args = grouped_ ? groupView_.actionArgs() : QJsonObject{
+        const auto platform = PlatformLocalState::editScope(
+            *ProjectManager::instance().currentProject(), *item, chainAddress(), context_);
+        auto args = grouped_ ? groupView_.actionArgs(platform) : QJsonObject{
             {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
             {QStringLiteral("property"), QStringLiteral("effects")}};
         args.insert(grouped_ ? QStringLiteral("effects") : QStringLiteral("value"), ledger.toJson());
-        if (const auto platform = platformEditScope(context_); !grouped_ && platform)
+        if (!grouped_ && platform)
             args.insert(QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(*platform)});
         const auto result = ActionManager::instance().execute(grouped_
             ? QStringLiteral("replace_field_group_effects") : QStringLiteral("set_item_property"),
@@ -503,9 +508,7 @@ private:
         table_->bodyMessage()->setText(groupView_.diagnostics.join(QLatin1Char('\n')));
         table_->bodyMessage()->setVisible(grouped_ && !groupView_.valid);
         auto* item = boundItem();
-        mark_->bind(item, PlatformLocalAddress{.kind = PlatformLocalAddress::Kind::EffectChain,
-            .field = QStringLiteral("effects"), .group = FieldGroupId::Effect,
-            .canInherit = grouped_ && groupView_.canInherit});
+        mark_->bind(item, chainAddress());
         mark_->setEditable(editable);
         if (item) {
             const auto& effects = effects_.entries();

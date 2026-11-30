@@ -39,19 +39,18 @@ PlayablePropertyStateV1 overlaySlotState(
 } // namespace
 
 PropertyEditSession::PropertyEditSession(ProjectItem* item, QString propertyName, QVariant startValue,
-                                         const QObject* originator,
-                                         std::optional<QVector<ProjectPlatformId>> platforms)
+                                         const QObject* originator, PlatformScope platform)
     : item_(item)
     , propertyName_(std::move(propertyName))
     , startValue_(std::move(startValue))
     , originator_(originator)
-    , platforms_(std::move(platforms))
+    , platform_(platform)
 {
     currentValue_ = startValue_;
     if (item_ && propertyName_ == QLatin1String("effects")) captureEffectStart();
     if (item_ && FilterAuthoring::isField(propertyName_)) captureFilterStart();
     if (isRouteEdit()) {
-        platforms_.reset();
+        platform_.reset();
         startValue_ = item_->comp<VMixNode>()->getField(propertyName_);
         currentValue_ = startValue_;
     } else if (item_) {
@@ -76,11 +75,11 @@ PropertyEditSession::PropertyEditSession(ProjectItem* owner,
                                          PlayablePropertyLocatorV1 locator,
                                          uint8_t propertyId,
                                          const QObject* originator,
-                                         std::optional<QVector<ProjectPlatformId>> platforms)
+                                         PlatformScope platform)
     : item_(owner)
     , originator_(originator)
     , playableLocator_(std::move(locator))
-    , platforms_(std::move(platforms))
+    , platform_(platform)
     , playablePropertyId_(propertyId)
 {
     if (playableLocator_->kind != PlayablePropertyTargetKindV1::Definition) {
@@ -152,13 +151,10 @@ void PropertyEditSession::captureFilterStart()
     if (!base) return;
     PlayableStartSnapshot snapshot;
     snapshot.base = *base;
-    snapshot.writesSharedBase = !platforms_;
-    const auto targets = platforms_.value_or(occupiedTargetPlatforms(
-        ProjectManager::instance().getTargetPlatforms()));
-    for (const auto& platform : targets) {
-        if (platform == ProjectPlatformId{}) continue;
-        const auto state = FilterAuthoring::readProperty(*item_, QStringLiteral("filter"), platform, true);
-        if (state) snapshot.overlays.append({platform, *state});
+    snapshot.writesSharedBase = !platform_;
+    if (platform_) {
+        const auto state = FilterAuthoring::readProperty(*item_, QStringLiteral("filter"), *platform_, true);
+        if (state) snapshot.overlays.append({*platform_, *state});
     }
     filterStartState_ = std::move(snapshot);
 }
@@ -173,16 +169,7 @@ void PropertyEditSession::restoreFilterStart()
 
 bool PropertyEditSession::previewFilter(const QJsonValue& value)
 {
-    if (filterStartState_->writesSharedBase) {
-        if (!FilterAuthoring::setOverride(*item_, propertyName_, value, std::nullopt)) return false;
-        for (const auto& [platform, state] : filterStartState_->overlays)
-            FilterAuthoring::clearOverride(*item_, QStringLiteral("filter"), platform);
-        return true;
-    }
-    for (const auto& [platform, state] : filterStartState_->overlays) {
-        if (!FilterAuthoring::setOverride(*item_, propertyName_, value, platform)) return false;
-    }
-    return true;
+    return FilterAuthoring::setOverride(*item_, propertyName_, value, platform_);
 }
 
 bool PropertyEditSession::filterStateChanged() const
@@ -199,18 +186,13 @@ void PropertyEditSession::captureEffectStart()
     const auto* mix = item_->comp<VMixNode>();
     if (!mix) return;
     PlayableStartSnapshot snapshot;
-    snapshot.writesSharedBase = !platforms_;
+    snapshot.writesSharedBase = !platform_;
     snapshot.base = {true, mix->effects.toJson()};
-    if (platforms_) {
-        for (const auto& platform : *platforms_) {
-            const auto found = mix->effectPlatforms.find(platform);
-            snapshot.overlays.append({platform, found == mix->effectPlatforms.end()
-                ? PlayablePropertyStateV1{false, {}}
-                : PlayablePropertyStateV1{true, found->second.toJson()}});
-        }
-    } else {
-        for (const auto& [platform, chain] : mix->effectPlatforms)
-            snapshot.overlays.append({platform, {true, chain.toJson()}});
+    if (platform_) {
+        const auto found = mix->effectPlatforms.find(*platform_);
+        snapshot.overlays.append({*platform_, found == mix->effectPlatforms.end()
+            ? PlayablePropertyStateV1{false, {}}
+            : PlayablePropertyStateV1{true, found->second.toJson()}});
     }
     effectStartState_ = std::move(snapshot);
 }
@@ -218,10 +200,8 @@ void PropertyEditSession::captureEffectStart()
 void PropertyEditSession::restoreEffectStart()
 {
     auto* mix = item_->comp<VMixNode>();
-    if (effectStartState_->writesSharedBase) {
+    if (effectStartState_->writesSharedBase)
         mix->effects = EffectChainLedger::fromJson(effectStartState_->base.value.toArray());
-        mix->effectPlatforms.clear();
-    }
     for (const auto& [platform, value] : effectStartState_->overlays) {
         if (value.present) mix->effectPlatforms[platform] = EffectChainLedger::fromJson(value.value.toArray());
         else mix->effectPlatforms.erase(platform);
@@ -234,12 +214,8 @@ bool PropertyEditSession::previewEffects(const QVariant& value)
     if (!json.isArray()) return false;
     const auto chain = EffectChainLedger::fromJson(json.toArray());
     auto* mix = item_->comp<VMixNode>();
-    if (effectStartState_->writesSharedBase) {
-        mix->effects = chain;
-        mix->effectPlatforms.clear();
-    } else {
-        for (const auto& [platform, unused] : effectStartState_->overlays) mix->effectPlatforms[platform] = chain;
-    }
+    if (platform_) mix->effectPlatforms[*platform_] = chain;
+    else mix->effects = chain;
     return true;
 }
 
@@ -278,26 +254,18 @@ void PropertyEditSession::capturePlayableStart()
     if (!item_ || !playableLocator_)
         return;
     const bool sharedComponent = PlayablePropertyAuthoringV1::isComponentStored(playablePropertyId_);
-    if (sharedComponent) platforms_.reset();
+    if (sharedComponent) platform_.reset();
     const auto base = PlayablePropertyAuthoringV1::readProperty(
         *item_, *playableLocator_, playablePropertyId_, std::nullopt);
     if (!base)
         return;
     PlayableStartSnapshot snap;
     snap.base = *base;
-    snap.writesSharedBase = !platforms_;
-    const auto targets = sharedComponent ? QVector<ProjectPlatformId>{}
-        : platforms_.value_or(occupiedTargetPlatforms(
-            ProjectManager::instance().getTargetPlatforms()));
-    {
-        for (ProjectPlatformId platform : targets) {
-            if (platform == ProjectPlatformId{})
-                continue;
-            snap.overlays.append(
-                {platform, overlaySlotState(
-                    *item_, *playableLocator_, playablePropertyId_, platform)});
-        }
-    }
+    snap.writesSharedBase = !platform_;
+    if (platform_)
+        snap.overlays.append(
+            {*platform_, overlaySlotState(
+                *item_, *playableLocator_, playablePropertyId_, *platform_)});
     playableStartState_ = std::move(snap);
     startValue_ = playableStartState_->base.value.toVariant();
     currentValue_ = startValue_;
@@ -326,25 +294,8 @@ bool PropertyEditSession::previewPlayable(const QJsonValue& json)
 {
     if (!item_ || !playableLocator_)
         return false;
-    if (playableStartState_->writesSharedBase) {
-        if (!PlayablePropertyAuthoringV1::setOverride(
-                *item_, *playableLocator_, playablePropertyId_, json, std::nullopt))
-            return false;
-        for (const auto& [platform, state] : playableStartState_->overlays) {
-            if (!PlayablePropertyAuthoringV1::clearOverride(
-                    *item_, *playableLocator_, playablePropertyId_, platform))
-                return false;
-        }
-        return true;
-    }
-    for (ProjectPlatformId platform : *platforms_) {
-        if (platform == ProjectPlatformId{})
-            continue;
-        if (!PlayablePropertyAuthoringV1::setOverride(
-                *item_, *playableLocator_, playablePropertyId_, json, platform))
-            return false;
-    }
-    return true;
+    return PlayablePropertyAuthoringV1::setOverride(
+        *item_, *playableLocator_, playablePropertyId_, json, platform_);
 }
 
 bool PropertyEditSession::playableStateChanged() const
@@ -521,12 +472,9 @@ QJsonObject PropertyEditSession::playableActionArgs(
         {QStringLiteral("property"), propertyName_},
         {QStringLiteral("override_operation"), operation},
         {QStringLiteral("value"), value}};
-    if (platforms_) {
-        QJsonArray names;
-        for (ProjectPlatformId platform : *platforms_)
-            names.append(ProjectPlatformSemantics::idString(platform));
-        args[QStringLiteral("platform_ids")] = names;
-    }
+    if (platform_)
+        args[QStringLiteral("platform_ids")] =
+            QJsonArray{ProjectPlatformSemantics::idString(*platform_)};
     if (!playableLocator_ || playableLocator_->kind
             == PlayablePropertyTargetKindV1::Definition)
         return args;

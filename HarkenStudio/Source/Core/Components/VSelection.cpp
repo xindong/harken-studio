@@ -604,10 +604,9 @@ MixingDef SelectionData::mixing(PlatformScope scope) const
     return blend.table(scope).mixing(blendAxes);
 }
 
-bool SelectionData::canEdit(SelectionMode mode, PlatformScope displayed, PlatformScope target) const
+PlatformScope SelectionData::editTarget(SelectionMode mode, PlatformScope displayed) const
 {
-    if (target) return true;
-    return !displayed || !modeTables(mode).platforms.contains(*displayed);
+    return displayed && modeTables(mode).platforms.contains(*displayed) ? displayed : PlatformScope{};
 }
 
 bool SelectionData::editTable(SelectionMode mode, PlatformScope target,

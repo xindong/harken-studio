@@ -269,7 +269,7 @@ TEST_F(OutputSendExclusionTest, CombinedGraphRouteAndParentEditsReplayCompleteSc
     const auto windows = manager.currentProject()->platforms[0].id;
     ASSERT_TRUE(restoreBusSendState(*source, {source->guid,
         {route(master->objectID, -6.0f), route(other->objectID, -9.0f)}, {}}));
-    PlatformContextService::instance().setSelected({windows}, windows, false);
+    PlatformContextService::instance().setPrimary(windows);
     const auto snapshot = [&] { return *captureBusSendState(*source); };
     const auto before = snapshot();
     for (const auto* removedTarget : {master, other}) {

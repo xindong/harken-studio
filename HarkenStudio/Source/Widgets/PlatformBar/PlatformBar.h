@@ -29,7 +29,6 @@ private:
     void rebuildLanguages();
     void applyContext(const PlatformContext& context);
     void applyLanguage(const QString& language);
-    void onAllToggled(bool on);
     void onPlatformChanged(int index);
     void onLanguageChanged(int index);
 
@@ -38,7 +37,6 @@ private:
     QWidget* leading_ = nullptr;
     QWidget* center_ = nullptr;
     QWidget* trailing_ = nullptr;
-    QToolButton* allButton_ = nullptr;
     QComboBox* platformCombo_ = nullptr;
     QComboBox* languageCombo_ = nullptr;
     QComboBox* previewModeCombo_ = nullptr;

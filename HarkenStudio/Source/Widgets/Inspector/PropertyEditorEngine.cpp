@@ -79,15 +79,6 @@ namespace {
 using harkenplayableproperties::PlayablePropertyReferenceRoleV1;
 using harkenplayableproperties::PlayablePropertyIdV1;
 
-std::optional<QVector<ProjectPlatformId>> currentAuthoringPlatforms()
-{
-    const QVector<ProjectPlatformId> selected =
-        PlatformContextService::instance().context().selected;
-    if (PlatformContextService::instance().context().all || selected.isEmpty())
-        return std::nullopt;
-    return selected;
-}
-
 PlatformScope displayedPlatform()
 {
     return currentWorldPlatformScope(PlatformContextService::instance().context());
@@ -401,10 +392,7 @@ PropertyEditorEngine::editablePlayableLocator(
     return locator;
 }
 
-QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(
-    const QString& field,
-    const QVariant& value,
-    std::optional<QVector<ProjectPlatformId>> platforms) const
+QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(const QString& field, const QVariant& value) const
 {
     ProjectItem* owner = currentItem_;
     const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
@@ -416,12 +404,8 @@ QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(
          owner ? static_cast<qint64>(owner->objectID) : 0},
         {QStringLiteral("property"), field},
         {QStringLiteral("value"), QJsonValue::fromVariant(value)}};
-    if (platforms && !(property && PlayablePropertyAuthoringV1::isComponentStored(property->id))) {
-        QJsonArray names;
-        for (ProjectPlatformId platform : *platforms)
-            names.append(ProjectPlatformSemantics::idString(platform));
-        args[QStringLiteral("platform_ids")] = names;
-    }
+    if (const auto platform = fieldEditScope(field))
+        args[QStringLiteral("platform_ids")] = QJsonArray{ProjectPlatformSemantics::idString(*platform)};
     if (!locator) return args;
     const auto wireValue = property
         ? editorWireValue(*property, value)
@@ -983,7 +967,7 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                     return;
                 }
                 if (const auto group = fieldGroup(field)) {
-                    entry.groupEditArgs = groupBindings_.at(*group).view.actionArgs();
+                    entry.groupEditArgs = groupBindings_.at(*group).view.actionArgs(fieldEditScope(field));
                     entry.groupEditRevision = groupEditRevision_;
                     return;
                 }
@@ -992,12 +976,11 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                 const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
                 if (locator && property) {
                     entry.editSession = std::make_unique<PropertyEditSession>(
-                        owner, *locator, property->id, this,
-                        currentAuthoringPlatforms());
+                        owner, *locator, property->id, this, fieldEditScope(field));
                 } else {
                     entry.editSession = std::make_unique<PropertyEditSession>(
                         currentItem_, field, QVariant(startValue), this,
-                        FilterAuthoring::isField(field) ? currentAuthoringPlatforms() : std::nullopt);
+                        FilterAuthoring::isField(field) ? fieldEditScope(field) : std::nullopt);
                 }
                 return;
             }
@@ -1117,8 +1100,7 @@ void PropertyEditorEngine::connectWidgetSignal(QWidget* widget, const QString& w
                 const auto* property = PlayablePropertyAuthoringV1::fieldByName(field);
                 if (locator && property) {
                     entry.editSession = std::make_unique<PropertyEditSession>(
-                        owner, *locator, property->id, this,
-                        currentAuthoringPlatforms());
+                        owner, *locator, property->id, this, fieldEditScope(field));
                 } else {
                     entry.editSession = std::make_unique<PropertyEditSession>(
                         currentItem_, field, readField(field), this);

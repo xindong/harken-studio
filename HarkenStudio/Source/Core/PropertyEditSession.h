@@ -26,11 +26,10 @@ class PropertyEditSession
 {
 public:
     PropertyEditSession(ProjectItem* item, QString propertyName, QVariant startValue,
-                        const QObject* originator = nullptr,
-                        std::optional<QVector<ProjectPlatformId>> platforms = std::nullopt);
+                        const QObject* originator = nullptr, PlatformScope platform = std::nullopt);
     PropertyEditSession(ProjectItem* owner, PlayablePropertyLocatorV1 locator,
                         uint8_t propertyId, const QObject* originator = nullptr,
-                        std::optional<QVector<ProjectPlatformId>> platforms = std::nullopt);
+                        PlatformScope platform = std::nullopt);
     ~PropertyEditSession();
 
     PropertyEditSession(const PropertyEditSession&) = delete;
@@ -77,7 +76,7 @@ private:
     std::optional<PlayableStartSnapshot> playableStartState_;
     std::optional<PlayableStartSnapshot> filterStartState_;
     std::optional<PlayableStartSnapshot> effectStartState_;
-    std::optional<QVector<ProjectPlatformId>> platforms_;
+    PlatformScope platform_;
     uint8_t playablePropertyId_ = 0;
     enum class State { Active, Committed, Cancelled } state_ = State::Active;
 };

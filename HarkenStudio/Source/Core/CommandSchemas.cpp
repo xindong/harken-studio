@@ -187,9 +187,8 @@ const QMap<QString, Contract>& contracts()
         put({"get_preview_context"}, object(), true);
         put({"set_preview_context"}, requireAny(object({
             {"platform_id", projectPlatformIdSchema()},
-            {"all_platforms", described(boolean(), "Select the Studio toolbar's All edit scope while keeping the primary audition platform.")},
             {"language", described(text(), "Project language returned by list_project_languages.")},
-            {"media_mode", choice({"Original", "Converted"})}}), {"platform_id", "all_platforms", "language", "media_mode"}));
+            {"media_mode", choice({"Original", "Converted"})}}), {"platform_id", "language", "media_mode"}));
         put({"remote_disconnect", "stop_remote_capture"}, object());
         put({"start_remote_capture"}, object({{"output_path", text()}}));
         put({"get_remote_status", "get_remote_catalog"}, object(), true);
