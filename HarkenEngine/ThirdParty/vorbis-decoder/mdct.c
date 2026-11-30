@@ -589,10 +589,17 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
       oX1-=4;
       iX-=4;
 
+#if defined(HV_MDCT_STAGE_VECTOR)
+      __m128 group = _mm_loadu_ps(iX);
+      _mm_storeu_ps(oX1, group);
+      _mm_storeu_ps(oX2, _mm_xor_ps(_mm_shuffle_ps(group, group, _MM_SHUFFLE(0,1,2,3)),
+                                    _mm_set1_ps(-0.0f)));
+#else
       oX2[0] = -(oX1[3] = iX[3]);
       oX2[1] = -(oX1[2] = iX[2]);
       oX2[2] = -(oX1[1] = iX[1]);
       oX2[3] = -(oX1[0] = iX[0]);
+#endif
 
       oX2+=4;
     }while(oX2<iX);
@@ -602,10 +609,15 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     oX2=out+n2;
     do{
       oX1-=4;
+#if defined(HV_MDCT_STAGE_VECTOR)
+      __m128 group = _mm_loadu_ps(iX);
+      _mm_storeu_ps(oX1, _mm_shuffle_ps(group, group, _MM_SHUFFLE(0,1,2,3)));
+#else
       oX1[0]= iX[3];
       oX1[1]= iX[2];
       oX1[2]= iX[1];
       oX1[3]= iX[0];
+#endif
       iX+=4;
     }while(oX1>oX2);
   }
