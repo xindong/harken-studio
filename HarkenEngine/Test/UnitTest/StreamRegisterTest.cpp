@@ -324,6 +324,21 @@ TEST(StreamRegister, BufferedRingsPublishReadsBeforeTheirSharedBlockWake) {
     EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
 }
 
+TEST(StreamRegister, RepeatedReadsWakeBeforeAnAlreadyBufferedRingRunsDry) {
+    harken::StreamServiceWake wake;
+    harken::StreamRing ring;
+    ring.capacity = 64;
+    ring.serviceWake = &wake;
+    ring.PublishWrite(64);
+    harken::StreamRefillWakeBatch block;
+    ring.AdvanceRead(16);
+    ring.AdvanceRead(16);
+    EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
+    ring.AdvanceRead(16);
+    EXPECT_EQ(16u, ring.ReadAvailable());
+    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+}
+
 TEST(StreamRegister, PublicSourceAdmissionCancelAndNamespaceStayResponsive) {
     NativeSourceState blocked, refused;
     const auto id = harkentest::ObjectId(17330);
