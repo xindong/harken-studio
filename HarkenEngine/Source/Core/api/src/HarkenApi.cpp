@@ -18514,7 +18514,7 @@ void ServiceDueMusicSourceExits(harken::Engine& engine, std::uint64_t observed) 
 bool MusicSourceExitRetryPending(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     std::uint64_t observed) noexcept {
     std::uint32_t cursor = 0;
-    if (engine.NextPlayableServiceSourceExit(&cursor) == nullptr) return false;
+    if (!row.parentService.Valid() || engine.NextPlayableServiceSourceExit(&cursor) == nullptr) return false;
     const auto* current = &row;
     for (std::size_t depth = 0; current != nullptr && depth < engine.playableServices.size(); ++depth) {
         harken::EngineScheduleAggregateChild* child = nullptr;
