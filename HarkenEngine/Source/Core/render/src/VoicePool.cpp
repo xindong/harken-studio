@@ -4660,13 +4660,17 @@ bool VoicePool::UsesRemovedSignalNodes(const SignalRenderPlan& previous,
 }
 
 void VoicePool::MarkPhysicalBusUsers(BusTree& buses) const noexcept {
+    const bool singleBus = buses.AudioBusCount() == 1;
     for (const auto& slot : m_slots) {
         const auto state = slot.state.load(std::memory_order_relaxed);
         if (!IsAudioRenderingState(state) && state != SlotState::VariableStartWaiting) continue;
         const auto& render = slot.render;
-        buses.NoteAudioBusUser({render.busIndex, render.busGeneration});
-        for (const auto& send : render.voiceSends)
-            if (send.active) buses.NoteAudioBusUser({send.targetBusIndex, send.targetBusGeneration});
+        // Once the sole installed bus is marked, no other voice or send can add an observation.
+        if (buses.NoteAudioBusUser({render.busIndex, render.busGeneration}) && singleBus) return;
+        for (const auto& send : render.voiceSends) {
+            if (send.active && buses.NoteAudioBusUser({send.targetBusIndex, send.targetBusGeneration}) &&
+                singleBus) return;
+        }
     }
 }
 
