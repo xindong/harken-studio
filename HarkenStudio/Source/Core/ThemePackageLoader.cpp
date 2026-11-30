@@ -834,6 +834,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("qtPalette.buttonText", qtPalette.buttonText);
     COLOR_SLOT("qtPalette.brightText", qtPalette.brightText);
     COLOR_SLOT("qtPalette.link", qtPalette.link);
+    COLOR_SLOT("qtPalette.accent", qtPalette.accent);
     COLOR_SLOT("qtPalette.highlight", qtPalette.highlight);
     COLOR_SLOT("qtPalette.highlightedText", qtPalette.highlightedText);
     COLOR_SLOT("qtPalette.light", qtPalette.light);
@@ -1694,6 +1695,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.secondary"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.primary"));
+    inherit(QStringLiteral("qtPalette.accent"), QStringLiteral("accent.primary"));
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
     inherit(QStringLiteral("log.category"), QStringLiteral("text.secondary"));
     inherit(QStringLiteral("tool.play"), QStringLiteral("status.success"));

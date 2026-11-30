@@ -58,7 +58,7 @@ QColor SvgIconEngine::resolveColor(QIcon::Mode mode) const
         return palette.color(QPalette::Disabled, QPalette::ButtonText);
     case QIcon::Active:
     case QIcon::Selected:
-        return palette.color(QPalette::Active, QPalette::Highlight);
+        return palette.color(QPalette::Active, QPalette::Accent);
     case QIcon::Normal:
     default:
         return palette.color(QPalette::Active, QPalette::ButtonText);

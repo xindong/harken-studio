@@ -113,7 +113,7 @@ void ValueSegmentedControl::setSegments(const std::vector<SegmentSpec>& segments
         decrementButton_ = stepButton(Qt::LeftArrow, -1, tr("Decrease value"));
         incrementButton_ = stepButton(Qt::RightArrow, 1, tr("Increase value"));
         countLabel_ = new QLabel(host);
-        countLabel_->setProperty("textRole", QStringLiteral("secondary"));
+        countLabel_->setProperty("textRole", QStringLiteral("primary"));
         countLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
         hostLayout->addWidget(decrementButton_, 0, 1);
         hostLayout->addWidget(countLabel_, 0, 2, Qt::AlignCenter);

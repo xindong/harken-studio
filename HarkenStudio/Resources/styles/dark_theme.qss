@@ -10,8 +10,8 @@
 QWidget {
     background-color: @panelBackground@;
     color: @textPrimary@;
-    selection-background-color: @accent@;
-    selection-color: @accentText@;
+    selection-background-color: @selectedBackground@;
+    selection-color: @textPrimary@;
 }
 
 /* Bare QWidget instances (and Q_OBJECT-less subclasses, whose className stays

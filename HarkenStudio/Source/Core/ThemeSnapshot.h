@@ -469,6 +469,7 @@ struct QtPaletteColors
     QColor buttonText;
     QColor brightText;
     QColor link;
+    QColor accent;
     QColor highlight;
     QColor highlightedText;
     QColor light;

@@ -10,6 +10,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Field labels and values, valid read-only values, body text, menu items, project names, Blueprint object names and normal interactive icons."),
          {
              {QStringLiteral("text.primary"), std::nullopt},
+             {QStringLiteral("qtPalette.highlightedText"), std::nullopt},
              {QStringLiteral("qtPalette.windowText"), std::nullopt},
              {QStringLiteral("qtPalette.toolTipText"), std::nullopt},
              {QStringLiteral("qtPalette.text"), std::nullopt},
@@ -50,7 +51,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Text and icons on accent-filled controls and selections."),
          {
              {QStringLiteral("accent.text"), std::nullopt},
-             {QStringLiteral("qtPalette.highlightedText"), std::nullopt},
          }},
         {QStringLiteral("workspace.background"), QStringLiteral("Globals.Background"),
          QStringLiteral("Workspace background"),
@@ -186,11 +186,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("accent.primary"), QStringLiteral("Globals.States"),
          QStringLiteral("Primary accent"),
-         QStringLiteral("Active controls, focus borders, slider fill and curve editing handles."),
+         QStringLiteral("Active and focused states: focus and hover borders, slider fill, curve editing handles, and the current option of switches such as page tabs."),
          {
              {QStringLiteral("accent.primary"), std::nullopt},
              {QStringLiteral("qtPalette.link"), std::nullopt},
-             {QStringLiteral("qtPalette.highlight"), std::nullopt},
+             {QStringLiteral("qtPalette.accent"), std::nullopt},
              {QStringLiteral("curve.handleActiveBorder"), std::nullopt},
              {QStringLiteral("curve.handleActiveFill"), std::nullopt},
              {QStringLiteral("curve.pointBorder"), std::nullopt},
@@ -249,9 +249,10 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          }},
         {QStringLiteral("interaction.selected"), QStringLiteral("Globals.Interaction"),
          QStringLiteral("Selected background"),
-         QStringLiteral("Selected data rows, cells and segmented options, open menu bar items and the current command in popup menus."),
+         QStringLiteral("Selected items among several: data rows, cells, text selections, segmented options, open menu bar items and the current command in popup menus and dropdown lists."),
          {
              {QStringLiteral("interaction.selected"), std::nullopt},
+             {QStringLiteral("qtPalette.highlight"), std::nullopt},
          }},
         {QStringLiteral("interaction.dropTarget"), QStringLiteral("Globals.Interaction"),
          QStringLiteral("Drop overlay"),
