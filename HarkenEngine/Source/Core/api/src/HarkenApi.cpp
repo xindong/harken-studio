@@ -53367,7 +53367,6 @@ void ServiceOriginalPlainEntry(harken::Engine& engine,
         }
 }
 
-#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
 bool IsIndependentRelativeSound(const harken::EnginePlayableServiceRow& row) noexcept {
     return row.root.kind == harken::PlayableKindV1::Sound &&
         row.pendingImmediateTimeDomain == harken::ImmediateLaneTimeDomain::RelativeToAnchor &&
@@ -53375,6 +53374,7 @@ bool IsIndependentRelativeSound(const harken::EnginePlayableServiceRow& row) noe
         !row.pendingCancellationIntent;
 }
 
+#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
 bool OnlyWaitingRelativeSounds(harken::Engine& engine) noexcept {
     std::uint32_t cursor = 0;
     while (auto* row = engine.NextOccupiedPlayableService(&cursor)) {
@@ -54064,6 +54064,7 @@ void ServicePendingImmediateEntries(
             continue;
         }
         bool awaitingApply = false;
+        bool awaitingMedia = false;
         bool invalidArm = false;
 #if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
         bool onlyRelativeSounds = engine.gameOutputStartup.Opening() || engine.device.UsesGameOutput();
@@ -54077,6 +54078,15 @@ void ServicePendingImmediateEntries(
 #if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
             onlyRelativeSounds &= IsIndependentRelativeSound(member);
 #endif
+            // An untimed root Sound chooses its start frame only after the first read.
+            if (IsIndependentRelativeSound(member)) {
+                harken::EngineTimelineVoiceInstallIdentity installed{};
+                if (engine.CaptureTimelineVoiceInstallIdentity(member.renderHandle, &installed) && installed.streamed) {
+                    const auto media = engine.CapturedTimelineStreamStartStatus(installed);
+                    awaitingMedia |= media == harken::VariableReadCutStatus::Waiting;
+                    invalidArm |= media == harken::VariableReadCutStatus::Failed;
+                }
+            }
             for (std::uint32_t leaf = 0; leaf < leafCount(member); ++leaf) {
                 const auto* program = leafProgram(member, leaf);
                 harken::TimelineArmObservation arm{};
@@ -54090,7 +54100,7 @@ void ServicePendingImmediateEntries(
                 }
             }
         }
-        if (awaitingApply && preparedSound == nullptr) continue;
+        if (!invalidArm && (awaitingMedia || (awaitingApply && preparedSound == nullptr))) continue;
         if (invalidArm) {
             for (harken::Engine::PlayableCohortCursor occupiedCursor{};
                  auto* occupiedService = engine.NextOccupiedPlayableCohortService(root, &occupiedCursor);) {

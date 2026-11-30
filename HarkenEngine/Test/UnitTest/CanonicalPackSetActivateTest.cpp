@@ -4165,6 +4165,39 @@ TEST(CanonicalPackSetActivate, StreamedPackMediaPlaysResidentSamplesWithoutResid
     EXPECT_EQ(0u, engine->registry.CookieOf(kSound));
 }
 
+TEST(CanonicalPackSetActivate, ImmediateStreamedSoundWaitsForFirstReadBeforeStarting) {
+    using namespace packstream;
+    const auto samples = PlanarSignal(1.0f);
+    const auto reference = ResidentReference("pack-stream-late-ref", samples);
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    PathSet set("pack-stream-late-read");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true, samples)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    engine->streams.SetThrottled(true);
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    harkentest::Capture muted;
+    PumpFiring(engine, 16, muted);
+    EXPECT_EQ(muted.left.size(), Audible(muted));
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_FIRING_ACTIVE, info.state);
+    engine->streams.SetThrottled(false);
+    harkentest::Capture resumed;
+    PumpFiring(engine, kBlocks + 16, resumed);
+    ExpectSameAudible(reference, resumed, kFrames);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(CanonicalPackSetActivate, StreamedPackVoiceKeepsOriginalSourceAcrossNewRevision) {
     using namespace packstream;
     const auto first = PlanarSignal(1.0f), second = PlanarSignal(0.5f);
