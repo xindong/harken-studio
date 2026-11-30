@@ -640,7 +640,14 @@ bool PreparePlainPcm(const VoiceRenderContext& ctx, std::uint32_t blockFrames,
             extra > UINT64_MAX - rs.writeIndex || ctx.streamRing->SourceEnded())
             return false;
         const float* planes[kMaxChannels] = {};
-        if (ctx.streamRing->packetDecoder || ctx.streamRing->ContiguousRead(planes) < extra) return false;
+        if (ctx.streamRing->packetDecoder) {
+            const auto upper = needed == 0 ? 0 : needed + kResampleChunkFrames - 1;
+            if (upper > rs.FreeFrames() || upper > UINT64_MAX - rs.writeIndex ||
+                upper > ctx.streamRing->ReadAvailable()) return false;
+            feedFrames = static_cast<std::uint32_t>(needed);
+            return true;
+        }
+        if (ctx.streamRing->ContiguousRead(planes) < extra) return false;
         feedFrames = static_cast<std::uint32_t>(extra);
         return true;
     }
@@ -681,7 +688,7 @@ void CopyPlainPcm(const VoiceRenderContext& ctx, float* const* planes,
 bool RunPlainPcm(VoiceRenderContext& ctx, std::uint32_t frames) {
     const auto feedFrames = ctx.cascade.plainPcmFeedFrames;
     if (feedFrames != 0) {
-        if (ctx.streamRing != nullptr) {
+        if (ctx.streamRing != nullptr && !ctx.streamRing->packetDecoder) {
             // Preparation proved that each complete feed fits both FIFOs.
             // Only the voice-owned FIFO is borrowed; the stream read lease
             // ends inside FeedResamplerFromStream, after its PCM copy.
@@ -690,9 +697,10 @@ bool RunPlainPcm(VoiceRenderContext& ctx, std::uint32_t frames) {
                 assert(supplied);
                 (void)supplied;
             }
-        } else if (ctx.mediaDecoder != nullptr) {
+        } else if (ctx.streamRing != nullptr || ctx.mediaDecoder != nullptr) {
             while (ctx.resampler.writeIndex - ctx.resampler.readIndex <= frames) {
-                if (!FeedResampler(ctx)) {
+                const bool supplied = ctx.streamRing ? FeedResamplerFromStream(ctx) : FeedResampler(ctx);
+                if (!supplied) {
                     // Match the consumption of the interleaved path before
                     // terminal cleanup discards output from a failed read.
                     ctx.resampler.Produce(ctx.cascade.scratch, 0, frames);

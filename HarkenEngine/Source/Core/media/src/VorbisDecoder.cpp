@@ -369,9 +369,14 @@ StreamDecodeResult VorbisStatePool::State::ReadStream(StreamRing& ring,
             return StreamDecodeResult::Invalid;
         if (header.frames > coverage) return StreamDecodeResult::Dry;
         if (header.restart) Restart();
-        ring.CopyOut(at + sizeof(header), ring.packetScratch.data(), header.packetBytes);
+        const auto offset = static_cast<std::size_t>((at + sizeof(header)) % ring.packetStorage.size());
+        const auto* packet = ring.packetStorage.data() + offset;
+        if (header.packetBytes > ring.packetStorage.size() - offset) {
+            ring.CopyOut(at + sizeof(header), ring.packetScratch.data(), header.packetBytes);
+            packet = ring.packetScratch.data();
+        }
         unsigned decoded = 0;
-        if (!Decode(workspace, ring.packetScratch.data(), header.packetBytes, planes, decoded) ||
+        if (!Decode(workspace, packet, header.packetBytes, planes, decoded) ||
             header.discardFrames > decoded || header.frames > decoded - header.discardFrames)
             return StreamDecodeResult::Invalid;
         decodedOffset = header.discardFrames;
