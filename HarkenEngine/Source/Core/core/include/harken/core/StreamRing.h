@@ -292,8 +292,11 @@ struct StreamRing {
         if (!serviceWake || !frames) return;
         const auto left = writeIndex.load(std::memory_order_acquire) - after;
         const auto watermark = RefillWatermark();
-        if (left <= watermark && (left + frames > watermark || left == 0))
-            serviceWake->Signal();
+        if (left <= watermark && (left + frames > watermark || left == 0)) {
+            // Small rings and low headroom need the producer immediately.
+            if (left <= frames) serviceWake->Signal();
+            else StreamRefillWakeBatch::Request(*serviceWake);
+        }
     }
 
     void Retire() noexcept {

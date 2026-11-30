@@ -52,5 +52,35 @@ private:
 #endif
 };
 
+// Several voices can cross their refill watermark in the same render block.
+// Publish every read immediately, then wake their shared manager once.
+class StreamRefillWakeBatch {
+public:
+    StreamRefillWakeBatch() noexcept : m_previous(s_current) { s_current = this; }
+    ~StreamRefillWakeBatch() {
+        s_current = m_previous;
+        if (m_pending) m_pending->Signal();
+    }
+
+    StreamRefillWakeBatch(const StreamRefillWakeBatch&) = delete;
+    StreamRefillWakeBatch& operator=(const StreamRefillWakeBatch&) = delete;
+
+    static void Request(StreamServiceWake& wake) noexcept {
+        auto* batch = s_current;
+        if (!batch) {
+            wake.Signal();
+            return;
+        }
+        if (batch->m_pending && batch->m_pending != &wake)
+            batch->m_pending->Signal();
+        batch->m_pending = &wake;
+    }
+
+private:
+    inline static thread_local StreamRefillWakeBatch* s_current = nullptr;
+    StreamRefillWakeBatch* m_previous;
+    StreamServiceWake* m_pending = nullptr;
+};
+
 } // namespace harken
 

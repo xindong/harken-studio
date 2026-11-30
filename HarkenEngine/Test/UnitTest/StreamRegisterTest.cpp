@@ -301,8 +301,27 @@ TEST(StreamRegister, TwoFrameRingWakesRefillOnFirstConsumedFrame) {
     ring.capacity = 2;
     ring.serviceWake = &wake;
     ring.PublishWrite(2);
+    harken::StreamRefillWakeBatch block;
     ring.AdvanceRead(1);
     EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+}
+
+TEST(StreamRegister, BufferedRingsPublishReadsBeforeTheirSharedBlockWake) {
+    harken::StreamServiceWake wake;
+    harken::StreamRing rings[2];
+    {
+        harken::StreamRefillWakeBatch block;
+        for (auto& ring : rings) {
+            ring.capacity = 64;
+            ring.serviceWake = &wake;
+            ring.PublishWrite(64);
+            ring.AdvanceRead(16);
+            EXPECT_EQ(48u, ring.ReadAvailable());
+        }
+        EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
+    }
+    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+    EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
 }
 
 TEST(StreamRegister, PublicSourceAdmissionCancelAndNamespaceStayResponsive) {
