@@ -57812,6 +57812,10 @@ void ServicePlayableStarts(harken::Engine& engine,
             previousService = currentService;
             queueSettlementPasses = 0;
         }
+        // A published root Sound without queue storage or outstanding Source starts
+        // cannot own any of the private, ancestor or queue work below.
+        if (engine.activeImmediateEntryAttemptCount == 0 && !row.HasFeatureArrays() &&
+            row.sourceStartLanes.empty() && ServiceStartedRootSoundWithoutPendingWork(engine, row)) continue;
         if (row.phase == harken::EnginePlayableStartPhase::Free) continue;
         if (auto* native = FindPendingPrivateInitialNativeRoot(engine, row); native != nullptr) {
             if (native->row != &row) continue;
