@@ -468,6 +468,40 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
 
   /* rotate */
 
+#if defined(HV_MDCT_STAGE_VECTOR)
+  DATA_TYPE *T = init->trig+n4;
+  float *low = out+n2+n4, *high = low;
+  const float *front = T, *back = T;
+  const __m128 sign = _mm_set1_ps(-0.0f);
+  for (int i = n2-16; i >= 0; i -= 16) {
+    __m128 x0 = _mm_loadu_ps(in+i), x1 = _mm_loadu_ps(in+i+4);
+    __m128 x2 = _mm_loadu_ps(in+i+8), x3 = _mm_loadu_ps(in+i+12);
+    __m128 a0 = _mm_unpacklo_ps(x0,x1), a1 = _mm_unpacklo_ps(x2,x3);
+    __m128 b0 = _mm_unpackhi_ps(x0,x1), b1 = _mm_unpackhi_ps(x2,x3);
+    __m128 evenRe = _mm_movelh_ps(a0,a1), oddRe = _mm_movehl_ps(a1,a0);
+    __m128 evenIm = _mm_movelh_ps(b0,b1), oddIm = _mm_movehl_ps(b1,b0);
+    __m128 t0 = _mm_loadu_ps(front), t1 = _mm_loadu_ps(front+4);
+    __m128 c = _mm_shuffle_ps(t1,t0,_MM_SHUFFLE(0,2,0,2));
+    __m128 s = _mm_shuffle_ps(t1,t0,_MM_SHUFFLE(1,3,1,3));
+    __m128 real = _mm_sub_ps(_mm_mul_ps(_mm_xor_ps(oddIm,sign),s),_mm_mul_ps(oddRe,c));
+    __m128 imag = _mm_sub_ps(_mm_mul_ps(oddRe,s),_mm_mul_ps(oddIm,c));
+    low -= 8;
+    _mm_storeu_ps(low,_mm_unpacklo_ps(real,imag));
+    _mm_storeu_ps(low+4,_mm_unpackhi_ps(real,imag));
+    front += 8;
+    back -= 8;
+    t0 = _mm_loadu_ps(back); t1 = _mm_loadu_ps(back+4);
+    c = _mm_shuffle_ps(t0,t1,_MM_SHUFFLE(2,0,2,0));
+    s = _mm_shuffle_ps(t0,t1,_MM_SHUFFLE(3,1,3,1));
+    real = _mm_add_ps(_mm_mul_ps(evenRe,s),_mm_mul_ps(evenIm,c));
+    imag = _mm_sub_ps(_mm_mul_ps(evenRe,c),_mm_mul_ps(evenIm,s));
+    real = _mm_shuffle_ps(real,real,_MM_SHUFFLE(0,1,2,3));
+    imag = _mm_shuffle_ps(imag,imag,_MM_SHUFFLE(0,1,2,3));
+    _mm_storeu_ps(high,_mm_unpacklo_ps(real,imag));
+    _mm_storeu_ps(high+4,_mm_unpackhi_ps(real,imag));
+    high += 8;
+  }
+#else
   DATA_TYPE *iX = in+n2-7;
   DATA_TYPE *oX = out+n2+n4;
   DATA_TYPE *T  = init->trig+n4;
@@ -496,6 +530,7 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     oX         += 4;
   }while(iX>=in);
 
+#endif
   mdct_butterflies(init,out+n2,n2);
   mdct_bitreverse(init,out);
 
