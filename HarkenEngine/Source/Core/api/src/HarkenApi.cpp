@@ -54100,7 +54100,7 @@ void ServicePendingImmediateEntries(
                 }
             }
         }
-        if (!invalidArm && (awaitingMedia || (awaitingApply && preparedSound == nullptr))) continue;
+        if (awaitingApply && preparedSound == nullptr) continue;
         if (invalidArm) {
             for (harken::Engine::PlayableCohortCursor occupiedCursor{};
                  auto* occupiedService = engine.NextOccupiedPlayableCohortService(root, &occupiedCursor);) {
@@ -54186,7 +54186,10 @@ void ServicePendingImmediateEntries(
             }
             return !fixedDeadlineExpired && !invalidTiming;
         };
+        // A dry relative Sound can wait only while every fixed member still has a legal start.
+        if (awaitingMedia && !fixedSoundCohort) continue;
         bool filingFailed = !validateCohortTiming(startFrame);
+        if (awaitingMedia && !filingFailed) continue;
         if (filingFailed && !fixedSoundCohort) continue;
         bool privatePinGroupsFailed = false;
         bool privateInitialCleanupOwned = false;

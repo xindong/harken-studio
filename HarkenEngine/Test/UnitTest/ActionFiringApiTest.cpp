@@ -36076,6 +36076,57 @@ TEST(ActionFiringApi, SeventeenStreamSeeksRemainConcurrentUntilAudioAppliesThem)
         engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
 }
 
+TEST(ActionFiringApi, MixedImmediateFixedSoundCohortStalledStreamCannotOutliveFixedDeadline) {
+    (void)Vn_Term();
+    constexpr std::uint32_t frames = 64;
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, frames, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    engine->streams.SetThrottled(true);
+    const std::vector<float> samples(1024, 0.25f);
+    const auto path = WriteActionStream("action_mixed_deadline.stream", CanonicalActionWorld::kFirstSound, samples);
+    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(CanonicalActionWorld::kFirstSound, path.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound, &facts));
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &pcm));
+    CanonicalActionWorld image(facts.contentRevision, engine->registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+    image.properties[0].payload.presentMask |= UINT64_C(0x10);
+    image.properties[0].payload.values[4].bits = 1;
+    image.RelinkFirstSound();
+    image.MakeImmediateSoundPlayAction();
+    image.steps[12] = image.steps[11];
+    image.steps[12].authoredEventIndex = 1;
+    image.steps[12].target.stableId = image.properties[1].stableId;
+    image.steps[12].target.expectedProgramSemanticFingerprint = image.properties[1].programSemanticFingerprint;
+    const auto base = std::max(engine->timelinePool.PublishCutoffFrame(),
+        (engine->mixer.BlocksRendered() + engine->config.publishLeadQuanta) * frames);
+    const auto fixedFrame = ((base + frames - 1u) / frames + 8u) * frames;
+    SetAbsoluteTime(&image.steps[12].delay, DelayNanosecondsForTargetFrame(*engine, fixedFrame));
+    image.actions[9].stepCount = 2;
+    image.actions[9].expandedStepOccurrenceCount = 2;
+    image.actions[9].directFeatureMask = image.actions[9].transitiveFeatureMask = 1;
+    image.actions[9].programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(image.actions[9]);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, image.world).status);
+    auto desc = ValidPostDesc();
+    desc.actionId = image.actions[9].actionStableId;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+    for (std::uint64_t q = 0; q < fixedFrame / frames + 16u; ++q) {
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(0.0f, harkentest::Peak(engine->nullBackend.LastBlock(), frames * engine->nullBackend.Channels()));
+    }
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+    EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+    EXPECT_EQ(0u, info.livePlayableCount);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(ActionFiringApi, StreamSeekTargetsOnlyTheSelectedConcurrentFiring) {
     (void)Vn_Term();
     VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);
