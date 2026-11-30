@@ -277,13 +277,21 @@ struct StreamRing {
         return span;
     }
 
+    // Leave three quarters of the usable frame coverage for refill latency.
+    // For compressed media the byte ring may be full before the frame ring.
+    std::uint32_t RefillWatermark() const noexcept {
+        const auto usable = packetDecoder ? PrebufferTarget(capacity) : capacity;
+        return usable - usable / 4u;
+    }
+
     void AdvanceRead(std::uint32_t frames) {
         const auto before = readIndex.load(std::memory_order_relaxed);
         const auto after = before + frames;
         readIndex.store(after, std::memory_order_release);
-        if (serviceWake && frames &&
-            ((before ^ after) >= std::max(1u, capacity / 8u) ||
-             writeIndex.load(std::memory_order_acquire) - after <= capacity / 2u))
+        if (!serviceWake || !frames) return;
+        const auto left = writeIndex.load(std::memory_order_acquire) - after;
+        const auto watermark = RefillWatermark();
+        if (left <= watermark && (left + frames > watermark || left == 0))
             serviceWake->Signal();
     }
 

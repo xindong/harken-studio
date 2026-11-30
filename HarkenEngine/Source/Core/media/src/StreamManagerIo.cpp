@@ -305,10 +305,17 @@ void StreamManager::IoMain(std::size_t index) {
 }
 
 void StreamManager::SteadyIoMain() {
+    unsigned completed = 0;
     for (;;) {
         StreamSlot* slot = nullptr;
         {
             std::unique_lock<std::mutex> lock(m_ioMutex);
+            // Always publish the tail before sleeping. Other jobs may block;
+            // the manager also polls every 2 ms while a slot has I/O in flight.
+            if (completed && m_readySteady.empty()) {
+                m_serviceWake.Signal();
+                completed = 0;
+            }
             m_steadyWake.wait(lock, [&] {
                 return m_ioStop.load(std::memory_order_acquire) || !m_readySteady.empty();
             });
@@ -331,8 +338,13 @@ void StreamManager::SteadyIoMain() {
                 job.valid = RunChunkJob(job.input, slot->staging, slot->window);
 #endif
         } catch (...) { job.exception = true; }
+        const bool urgent = !job.valid || job.exception || slot->ring.ReadAvailable() <=
+            slot->ring.RefillWatermark() / 2u;
         job.state.store(3, std::memory_order_release);
-        m_serviceWake.Signal();
+        if (++completed == 4 || urgent) {
+            m_serviceWake.Signal();
+            completed = 0;
+        }
         // The next independent slot needs no manager round trip. This job's
         // buffer remains owned by its slot until the manager consumes it.
     }
@@ -434,12 +446,21 @@ void StreamManager::ServiceRequests() {
 }
 
 void StreamManager::ServeSlots() {
-    std::size_t cachedBytesRemaining = ReadWindow::kCapacityBytes;
+    // Admit several short cache hits per pass. Bound both bytes and elapsed
+    // time under the control mutex, with at most one 16 KiB check in flight.
+    std::size_t cachedBytesRemaining = 8 * ReadWindow::kCapacityBytes;
+    const auto cacheDeadline = std::chrono::steady_clock::now() + std::chrono::microseconds(40);
     for (auto& slot : m_slots) {
         if (slot.ioLane >= 0 || slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) continue;
         const auto generation = slot.ring.generation.load(std::memory_order_relaxed);
         auto cursor = BeginSlotService(slot);
         const auto written = slot.ring.writeIndex.load(std::memory_order_relaxed);
+        // Complete an outstanding pass first. A packet-limited pass already
+        // filled the physical byte ring and can await consumption.
+        if (m_batch.empty() && slot.ring.startPromoted.load(std::memory_order_acquire) &&
+            (slot.passGoal <= written || slot.packetCapacityLimited) &&
+            slot.ring.ReadAvailable() > slot.ring.RefillWatermark())
+            continue;
         if (slot.passGoal <= written) {
             std::uint64_t target = written;
             if (!m_throttled.load(std::memory_order_relaxed)) target += cursor.maxServeFrames;
@@ -459,7 +480,8 @@ void StreamManager::ServeSlots() {
         // misses and exhausted byte budget retain the normal dispatch path.
         while (cursor.maxServeFrames != 0 && AdvanceSlot(cursor, &job)) {
             if (!slot.ring.startPromoted.load(std::memory_order_acquire) ||
-                job.chunkBytes > cachedBytesRemaining ||
+                job.chunkBytes > ReadWindow::kCapacityBytes || job.chunkBytes > cachedBytesRemaining ||
+                std::chrono::steady_clock::now() >= cacheDeadline ||
                 slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation ||
                 !TryCopyReadWindow(job, slot.staging, slot.window)) break;

@@ -956,9 +956,11 @@ VnResult StreamManager::PostAndWait(Request& request) {
 }
 
 std::chrono::milliseconds StreamManager::ServiceWaitInterval() const noexcept {
+    bool buffered = false;
     for (const auto& slot : m_slots) {
         if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active)
             continue;
+        buffered = buffered || !slot.feedStopped;
         if (!slot.feedStopped && (!slot.ring.startPromoted.load(std::memory_order_acquire) ||
             slot.ioLane >= 0 ||
             slot.ring.ReadAvailable() <= slot.ring.capacity / 2u))
@@ -966,7 +968,7 @@ std::chrono::milliseconds StreamManager::ServiceWaitInterval() const noexcept {
     }
     // Buffered consumption, retirement, submissions and I/O completion signal
     // immediately. Keep a bounded watchdog for external lifecycle failures.
-    return std::chrono::milliseconds(32);
+    return std::chrono::milliseconds(buffered ? 128 : 32);
 }
 
 void StreamManager::ThreadMain() {
@@ -1384,10 +1386,10 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
                 == StreamReadStatus::Ok && !job.cancellation.IsCancelled();
         };
         if (first >= total || total - first <= job.chunkFrames) return direct();
-        // Read up to four chunks per channel, capped at two full-width chunks per slot.
+        // Amortize sequential reads within the existing per-slot byte ceiling.
         constexpr auto maxSamples = 2u * kMaxChannels * kPackMediaRangeChunkFrames;
         const auto frames = static_cast<std::size_t>(std::min<std::uint64_t>({
-            total - first, 4ULL * job.chunkFrames, maxSamples / job.channels}));
+            total - first, 16ULL * job.chunkFrames, maxSamples / job.channels}));
         const auto planeBytes = frames * sizeof(float);
         if (frames <= job.chunkFrames || !window.Resize(planeBytes * job.channels)) return direct();
         for (std::size_t ch = 0; ch < job.channels; ++ch) {
