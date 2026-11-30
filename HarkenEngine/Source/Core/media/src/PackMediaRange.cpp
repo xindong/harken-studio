@@ -5,8 +5,10 @@
 #include "harken/core/MediaCodec.h"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 
 namespace harken {
@@ -80,27 +82,61 @@ bool PlanarChunkChecksumBuilder::Complete() const noexcept {
 }
 
 std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept {
-    // MurmurHash64A. This table lives only as long as the open Pack, so the
-    // native byte order is shared by the validating and playback reads.
-    constexpr std::uint64_t multiplier = UINT64_C(0xc6a4a7935bd1e995);
-    std::uint64_t hash = (static_cast<std::uint64_t>(count) * sizeof(float)) * multiplier;
+    // XXH64 over native sample bits. The fingerprints live only in the open
+    // Pack, so validation and playback always use the same byte order.
+    static_assert(sizeof(float) == sizeof(std::uint32_t));
+    constexpr std::uint64_t prime1 = 11400714785074694791ULL;
+    constexpr std::uint64_t prime2 = 14029467366897019727ULL;
+    constexpr std::uint64_t prime3 = 1609587929392839161ULL;
+    constexpr std::uint64_t prime4 = 9650029242287828579ULL;
+    constexpr std::uint64_t prime5 = 2870177450012600261ULL;
+    const auto readPair = [](const float* pair) {
+        std::uint64_t bits;
+        std::memcpy(&bits, pair, sizeof(bits));
+        return bits;
+    };
+    const auto mix = [](std::uint64_t lane, std::uint64_t bits) {
+        return std::rotl(lane + bits * prime2, 31) * prime1;
+    };
+    const auto merge = [&](std::uint64_t hash, std::uint64_t lane) {
+        return (hash ^ mix(0, lane)) * prime1 + prime4;
+    };
+
+    const auto byteCount = static_cast<std::uint64_t>(count) * sizeof(float);
+    std::uint64_t hash = prime5;
+    if (count >= 8) {
+        std::uint64_t lane1 = prime1 + prime2;
+        std::uint64_t lane2 = prime2;
+        std::uint64_t lane3 = 0;
+        std::uint64_t lane4 = std::uint64_t{0} - prime1;
+        do {
+            lane1 = mix(lane1, readPair(samples));
+            lane2 = mix(lane2, readPair(samples + 2));
+            lane3 = mix(lane3, readPair(samples + 4));
+            lane4 = mix(lane4, readPair(samples + 6));
+            samples += 8;
+            count -= 8;
+        } while (count >= 8);
+        hash = std::rotl(lane1, 1) + std::rotl(lane2, 7) +
+               std::rotl(lane3, 12) + std::rotl(lane4, 18);
+        for (const auto lane : {lane1, lane2, lane3, lane4})
+            hash = merge(hash, lane);
+    }
+    hash += byteCount;
     while (count >= 2) {
-        std::uint64_t word;
-        std::memcpy(&word, samples, sizeof(word));
-        word *= multiplier;
-        word ^= word >> 47;
-        hash = (hash ^ (word * multiplier)) * multiplier;
+        hash = std::rotl(hash ^ mix(0, readPair(samples)), 27) * prime1 + prime4;
         samples += 2;
         count -= 2;
     }
     if (count != 0) {
-        std::uint32_t tail;
-        std::memcpy(&tail, samples, sizeof(tail));
-        hash = (hash ^ tail) * multiplier;
+        const auto bits = std::bit_cast<std::uint32_t>(*samples);
+        hash = std::rotl(hash ^ (std::uint64_t{bits} * prime1), 23) * prime2 + prime3;
     }
-    hash ^= hash >> 47;
-    hash *= multiplier;
-    return hash ^ (hash >> 47);
+    hash ^= hash >> 33;
+    hash *= prime2;
+    hash ^= hash >> 29;
+    hash *= prime3;
+    return hash ^ (hash >> 32);
 }
 
 bool ReadVerifiedPackMediaChunk(const PackMediaRange& range, std::uint32_t chunk,
