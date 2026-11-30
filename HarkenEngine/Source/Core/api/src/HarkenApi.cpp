@@ -7926,7 +7926,10 @@ bool MakeEffectParamCommand(
     }
     const harken::EffectParamMeta* meta =
         harken::FindEffectParamMeta(effectType, paramIndex);
-    if (meta != nullptr && meta->supportsTransition) {
+    // Delay time uses an internal tap fade even for ordinary setter commands.
+    const bool movesDelayTap = effectType == VN_EFFECT_FEEDBACK_DELAY &&
+                               paramIndex == harken::kDelayParamTimeMs;
+    if ((meta != nullptr && meta->supportsTransition) || movesDelayTap) {
         transitionFrames =
             harken::CompressorTransitionFrames(
                 engine.config.mixRate.SampleRate());
@@ -77749,8 +77752,9 @@ struct CapturedGroupStop {
 
     VnResult Prepare(harken::Engine& engine, VnEmitterHandle emitter,
                      std::uint32_t direct, std::uint32_t& commands, std::uint32_t fadeMs) {
-        if (!engine.config.automaticStopTransport || commands < 2 ||
-            AtomicBatchFitsCapacities(engine, commands)) return VN_OK;
+        // StopAll must reach every captured target in the same render quantum.
+        if (commands < 2 || (emitter != 0 && (!engine.config.automaticStopTransport ||
+            AtomicBatchFitsCapacities(engine, commands)))) return VN_OK;
         slot = engine.commands.PrepareGroupStop();
         if (slot == UINT32_MAX) return VN_BACKPRESSURE;
         directTargets = direct;
@@ -78668,12 +78672,10 @@ bool PackCurrentMediaTouchesGuardedVoice(harken::Engine& engine,
         return false;
     }
     for (const harken::PackEntry& entry : *entries) {
-        if (engine.registry.CookieOf(entry.soundId) !=
-            entry.registrationCookie) {
+        if (!entry.registration.Valid() && engine.registry.CookieOf(entry.soundId) != entry.registrationCookie)
             continue;
-        }
-        const harken::PCMView current = engine.registry.Lookup(entry.soundId);
-        if (current.Valid() && CurrentPcmGenerationTouchesGuardedVoice(
+        const auto current = entry.registration.Valid() ? entry.registration.View() : engine.registry.Lookup(entry.soundId);
+        if (current.useCount != nullptr && CurrentPcmGenerationTouchesGuardedVoice(
                                    engine, current.useCount)) {
             return true;
         }
@@ -84766,9 +84768,13 @@ VnResult ResolveStopLeafSilence(
     } else {
         harken::EngineTimelineVoiceInstallIdentity installation{};
         const bool installed = engine.CaptureTimelineVoiceInstallIdentity(row.renderHandle, &installation);
-        const harken::PCMView media =
-            engine.registry.Lookup(row.leaf.stableId != VnObjectId{} ? row.leaf.stableId
-                                                          : row.root.stableId);
+        const auto sound = row.leaf.stableId != VnObjectId{} ? row.leaf.stableId : row.root.stableId;
+        harken::PCMView media;
+        const auto& lease = row.Invocation().packLease;
+        if (lease.leaseToken != 0) {
+            if (engine.packs.LookupExactClosure(lease.resourceClosureToken, sound, engine.registry, &media) != VN_OK)
+                return VN_CAPABILITY_UNAVAILABLE;
+        } else media = engine.registry.Lookup(sound);
         if ((!installed && (media.frames == 0 || media.sampleRate == 0)) ||
             engine.config.mixRate.SampleRate() == 0) {
             *outMissing = true;
@@ -85921,7 +85927,7 @@ bool ExpandImmediateAction(ImmediateActionPlan* plan,
             const VnResult acquired =
                 plan->engine->AcquirePackIdentityLease(
                     step.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred,
-                    &found, &plan->engine->originalActionFiringPreparation);
+                    &found, &plan->engine->originalActionFiringPreparation, 0, &owner.pack);
             if (acquired != VN_OK) {
                 plan->result = acquired;
                 return false;
@@ -86338,7 +86344,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                 planned.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred, &target,
                 planned.step->opcode == harken::ActionOpcodeV1::Play
                     ? &engine.actionDeferredScratch[recordStart].originalPackLease
-                    : nativeTarget ? &engine.originalDeferredTargetPreparation : nullptr);
+                    : nativeTarget ? &engine.originalDeferredTargetPreparation : nullptr, 0, &firing.owner.pack);
             if (acquired != VN_OK ||
                 target.readiness != harken::PackIdentityReadiness::Active) {
                 plan->result = acquired == VN_OK ? VN_UNKNOWN_ID : acquired;
@@ -86429,7 +86435,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                     harken::PackIdentityLookup extra{};
                     const VnResult extraAcquired = engine.AcquirePackIdentityLease(
                         planned.step->target.stableId, harken::PackLeaseSlice::SharedActionAndDeferred,
-                        &extra, nativeTarget ? &scratch.originalPackLease : nullptr);
+                        &extra, nativeTarget ? &scratch.originalPackLease : nullptr, 0, &firing.owner.pack);
                     if (extraAcquired != VN_OK ||
                         extra.readiness != harken::PackIdentityReadiness::Active) {
                         plan->result =
@@ -86809,7 +86815,7 @@ bool ReleaseImmediateActionPlayableLease(
 bool AcquireImmediateActionPlayableAnchor(
     ImmediateActionPlan& plan,
     harken::EngineActionPlayScratch* scratch,
-    const harken::ActionObjectRefV1& target) noexcept {
+    const harken::ActionObjectRefV1& target, std::uint32_t plannedStepIndex) noexcept {
     if (scratch == nullptr || plan.engine == nullptr) {
         return false;
     }
@@ -86873,7 +86879,8 @@ bool AcquireImmediateActionPlayableAnchor(
     harken::PackIdentityLookup found;
     const VnResult acquired = plan.engine->AcquirePackIdentityLease(
         target.stableId, harken::PackLeaseSlice::Playable, &found,
-        &scratch->storage.originalPackLease);
+        &scratch->storage.originalPackLease, 0,
+        &plan.engine->actionFiringPlanScratch[plan.engine->actionStepPlanScratch[plannedStepIndex].firingIndex].owner.pack);
     if (acquired != VN_OK) {
         plan.result = acquired;
         return false;
@@ -89022,7 +89029,7 @@ bool PrepareImmediateActionSoundPlay(
         plan.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
-    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target)) {
+    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) {
         return false;
     }
     if (scratch->packLeaseOwned) {
@@ -100028,7 +100035,7 @@ bool PrepareImmediateActionContainerPlay(
         plan.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
-    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target)) {
+    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) {
         return false;
     }
     const auto world = scratch->packLeaseOwned
@@ -104174,7 +104181,7 @@ bool PrepareImmediateActionCompositePlay(
         plan.result = VN_CAPABILITY_UNAVAILABLE;
         return false;
     }
-    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target)) {
+    if (!AcquireImmediateActionPlayableAnchor(plan, scratch, authored.target, plannedStepIndex)) {
         return false;
     }
     const harken::PlayableKindV1 rootKind =
@@ -114273,6 +114280,10 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
     if (engine->callbackFatalSticky) {
         return VN_NOT_INITIALIZED;
     }
+    if (outHandle == nullptr) {
+        TraceStateful(engine, harken::kTraceCallLoadPack).MarkUnreplayable();
+        return VN_INVALID_ARG;
+    }
     harken::VariableOperationScope variableOperation(engine);
     if (desc != nullptr && desc->structSize == sizeof(VnPackLoadDesc)) {
         // Provider acquire/release may reenter the API while engine state is borrowed.
@@ -114288,9 +114299,7 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
         VnPackHandle handle = 0;
         const VnResult result =
             harken::LoadCanonicalPack(*engine, load, &handle);
-        if (outHandle != nullptr) {
-            *outHandle = handle;
-        }
+        *outHandle = handle;
         if (engine->trace == nullptr || !harken::tracing::Active(engine->trace.get())) return result;
         std::uint64_t packStableId = load->packStableId;
         std::uint64_t contentRevision = 0;
@@ -114316,7 +114325,7 @@ static VnResult LoadPackObserved(const VnPackDesc* desc,
     TraceStateful(engine, harken::kTraceCallLoadPack).PackDesc(desc);
     try {
         if (desc == nullptr || desc->structSize != sizeof(VnPackDesc) ||
-            desc->utf8Path == nullptr || outHandle == nullptr) {
+            desc->utf8Path == nullptr) {
             return VN_INVALID_ARG;
         }
         std::uint32_t packFormatVersion = 0;
@@ -121379,10 +121388,10 @@ static VnResult PostActionObserved(const VnPostActionDesc* desc,
                        VnActionFiringHandle* outFiring,
                        const harken::MonitorRequestContext& request,
                        harken::monitor::RequestObservation* observation,
-                       harken::detail::ActionAdmissionValidator validator, const void* context) {
+                       harken::detail::ActionAdmissionValidator validator, const void* context, std::uint64_t ownerPackStableId) {
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
     return harken::detail::PostActionWithValidation(
-        desc, outFiring, validator, context, true, request, observation);
+        desc, outFiring, validator, context, true, request, observation, ownerPackStableId);
 }
 
 } // extern "C"
@@ -121399,7 +121408,8 @@ bool harken::detail::DirectWorldHasActionProgram(VnActionId actionId) noexcept {
 VnResult harken::detail::PostActionWithValidation(
     const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     ActionAdmissionValidator validator, const void* context,
-    bool journalCall, const MonitorRequestContext& request, monitor::RequestObservation* observation) {
+    bool journalCall, const MonitorRequestContext& request, monitor::RequestObservation* observation,
+    std::uint64_t ownerPackStableId) {
     try {
         if (outFiring == nullptr) {
             return VN_INVALID_ARG;
@@ -121427,7 +121437,7 @@ VnResult harken::detail::PostActionWithValidation(
                 ? TraceStateful(engine, harken::kTraceCallPostAction)
                 : harken::TraceCallScribe(nullptr, harken::kTraceCallPostAction);
         if (journalCall) {
-            trace.U32(2)
+            trace.U32(ownerPackStableId ? harken::kTracePostActionOwnerVersion : 2u)
                 .U32(desc->structSize)
                 .U32(desc->flags)
                 .ObjectId(desc->actionId)
@@ -121436,6 +121446,7 @@ VnResult harken::detail::PostActionWithValidation(
                          : desc->emitter)
                 .U64(desc->callerSeed)
                 .U64(desc->reserved0);
+            if (ownerPackStableId) trace.U64(ownerPackStableId);
         }
 
         VnResult result = VN_DEVICE_ERROR;
@@ -121490,7 +121501,7 @@ VnResult harken::detail::PostActionWithValidation(
                     const VnResult acquired =
                         engine->AcquirePackIdentityLease(desc->actionId,
                             harken::PackLeaseSlice::SharedActionAndDeferred, &found,
-                            &engine->originalActionFiringPreparation);
+                            &engine->originalActionFiringPreparation, ownerPackStableId);
                     if (acquired != VN_OK) {
                         return acquired;
                     }
@@ -129936,13 +129947,10 @@ struct CanonicalResidentUpgrades {
         if (!reference.Valid() || reference.View().Valid() || reference.Range() == nullptr ||
             !demand.Defined(soundId, &streamed) || streamed ||
             std::any_of(prepared.begin(), prepared.end(),
-                [&](const auto& upgrade) { return upgrade.SoundId() == soundId; }))
+                [&](const auto& upgrade) { return upgrade.Targets(reference); }))
             return VN_OK;
         PCMRegistry::PreparedResidentUpgrade upgrade;
-        const auto result = engine.registry.PrepareResidentUpgrade(reference, &upgrade, charge);
-        // A fresh staged registration is not registered yet; it already has
-        // the storage its demand selected.
-        if (result == VN_STALE_HANDLE) return VN_OK;
+        const auto result = engine.registry.PrepareResidentUpgrade(soundId, reference, &upgrade, charge);
         if (result != VN_OK) return result;
         prepared.push_back(std::move(upgrade));
         return VN_OK;
@@ -132333,7 +132341,7 @@ VnResult UnloadCanonicalPack(Engine& engine, VnPackHandle handle,
 
 
 static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
-                              const VnPackLoadDesc* desc) try {
+                              const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* supplied = nullptr) try {
     if (desc == nullptr) {
         return VN_INVALID_ARG;
     }
@@ -132363,7 +132371,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         if (existing.handle != handle && existing.readiness == PackOwnerReadiness::Active)
             demand.Retain(existing);
     const auto resolver = demand.Resolver();
-    if ((desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
+    if (!supplied && (desc->flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
         std::string path;
         const auto rooted = ResolveCanonicalFilePath(*desc, &path);
         if (rooted != VN_OK) return rooted;
@@ -132408,6 +132416,12 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
     if (!boundedFile) {
         const VnResult adopted = AdoptOwnedPackBytes(span, &owned);
         if (adopted != VN_OK) return adopted;
+    }
+    if (supplied) {
+        samples = std::move(*supplied);
+        owned.reset();
+        staging.Reset();
+        boundedFile = true;
     }
     if (!boundedFile) {
         const auto prepared = PrepareCompressedMember(engine, image, owned.get(), samples, sampleStaging);
@@ -132528,6 +132542,12 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
     return VN_PACK_RESIDENT_CAPACITY;
 }
 
+
+VnResult ReplaceProvisionalCanonicalContentForTests(Engine& engine, VnPackHandle handle,
+    const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* samples) {
+    if (samples == nullptr) return VN_INVALID_ARG;
+    return ReplaceCanonicalPackAttempt(engine, handle, desc, samples);
+}
 
 VnResult ReplaceCanonicalPack(Engine& engine, VnPackHandle handle, const VnPackLoadDesc* desc) {
     const bool file = desc && desc->structSize == sizeof(*desc) && !(desc->flags & VN_PACK_LOAD_FLAG_PROVIDER);
@@ -132866,18 +132886,21 @@ VnResult Vn_SetEmitterValues(VnEmitterHandle emitter, const VnVariableBatchDescV
 
 static VnResult PostWithMonitor(const VnPostActionDesc* desc, VnActionFiringHandle* outFiring,
     harken::detail::ActionAdmissionValidator validator, const void* context,
-    uint64_t expectedInit = 0, uint64_t expectedRevision = 0) {
+    uint64_t expectedInit = 0, uint64_t expectedRevision = 0, uint64_t ownerPackStableId = 0,
+    VnPackHandle expectedOwnerHandle = 0) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     const auto request = harken::detail::BeginMonitorRequest(
         harken::MonitorRequestOrigin::NativeAPI, harken::monitor::kOperationPostAction);
     harken::monitor::RequestObservation observation(request);
     auto* engine = harken::detail::ActiveEngine();
     const auto* current = expectedInit && engine ? engine->packComposition.Published() : nullptr;
+    const auto* owner = current ? FindPublishedOwner(*current, ownerPackStableId) : nullptr;
     const bool superseded = expectedInit && engine && !engine->callbackFatalSticky &&
         !engine->runtimeRecreateRequired && !harken::detail::CanonicalSetMutationBlocked() &&
-        (!current || current->initHandle != expectedInit || current->ledger.setRevision != expectedRevision);
+        (!current || current->initHandle != expectedInit || current->ledger.setRevision != expectedRevision ||
+         !owner || owner->handle != expectedOwnerHandle);
     const auto result = harken::detail::NormalizeApiResult(superseded ? VN_STALE_HANDLE :
-        PostActionObserved(desc, outFiring, request, &observation, validator, context));
+        PostActionObserved(desc, outFiring, request, &observation, validator, context, ownerPackStableId));
     const bool readable = desc && desc->structSize == sizeof(*desc);
     harken::monitor::ObserveOperation(harken::monitor::kOperationPostAction, result,
         harken::monitor::kEntityAction, readable ? desc->actionId : VnObjectId{},
@@ -132931,7 +132954,8 @@ VnResult Vn_PostNamedResidentActionV1(const VnNamedResidentPostV1* desc, uint64_
         post.actionId = row.rootActionId;
         post.emitter = desc->emitter;
         post.callerSeed = desc->callerSeed;
-        return PostWithMonitor(&post, outFiring, validate, &expected, expected.init, expected.revision);
+        return PostWithMonitor(&post, outFiring, validate, &expected, expected.init, expected.revision,
+                               expected.pack, expected.handle);
     }
     return VN_UNKNOWN_ID;
 }

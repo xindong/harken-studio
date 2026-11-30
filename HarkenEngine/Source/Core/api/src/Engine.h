@@ -7767,13 +7767,14 @@ private:
         return packComposition.DischargeOriginalLease(original);
     }
     VnResult AcquireOriginalPackIdentityLease(VnObjectId stableId, PackLeaseSlice slice,
-        PackIdentityLookup* out, OriginalPackIdentityLease& original) noexcept {
+        PackIdentityLookup* out, OriginalPackIdentityLease& original,
+        std::uint64_t ownerPackStableId, const PackPartitionLease* caller) noexcept {
         if (out == nullptr) return VN_INVALID_ARG;
         if (original.receiver_ != nullptr || original.native_.owner_ != nullptr) return VN_IN_USE;
         *out = {};
         PackIdentityLookup prepared;
         PackComposition::OriginalLeaseEpisode native;
-        auto result = packComposition.PrepareLookup(stableId, slice, &prepared, &native);
+        auto result = packComposition.PrepareLookup(stableId, slice, &prepared, &native, ownerPackStableId, caller);
         if (result != VN_OK) { *out = prepared; return result; }
         const auto abortBeforeResource = [&](VnResult failure) noexcept {
             const auto returned = packComposition.AbortOriginalPreparedLease(native);
@@ -7830,15 +7831,16 @@ public:
 
     VnResult AcquirePackIdentityLease(
         VnObjectId stableId, PackLeaseSlice slice,
-        PackIdentityLookup* out, OriginalPackIdentityLease* original = nullptr) noexcept {
-        if (original != nullptr) return AcquireOriginalPackIdentityLease(stableId, slice, out, *original);
+        PackIdentityLookup* out, OriginalPackIdentityLease* original = nullptr,
+        std::uint64_t ownerPackStableId = 0, const PackPartitionLease* caller = nullptr) noexcept {
+        if (original != nullptr) return AcquireOriginalPackIdentityLease(stableId, slice, out, *original, ownerPackStableId, caller);
         if (out == nullptr) {
             return VN_INVALID_ARG;
         }
         *out = {};
         PackIdentityLookup prepared;
         VnResult result =
-            packComposition.PrepareLookup(stableId, slice, &prepared);
+            packComposition.PrepareLookup(stableId, slice, &prepared, nullptr, ownerPackStableId, caller);
         if (result != VN_OK) {
             *out = prepared;
             return result;

@@ -2361,6 +2361,9 @@ TEST(CanonicalPackSetActivate, NamedPostRejectsSupersededSetAndMismatchedContent
     using namespace v2activation;
     EngineSession session(CanonicalActivationConfig(8, 64, 48000));
     ASSERT_EQ(VN_OK, session.InitResult());
+    const auto trace = std::filesystem::path(HARKEN_TEMP_DIR) / "named-owner-post.vtrc";
+    std::filesystem::create_directories(trace.parent_path());
+    ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
     const auto initId = PackId("Init");
     const auto contentId = PackId("action_" + harken::ObjectIdString(action));
     Provider init{Build(true, initId)}, content{BuildPreview(false)};
@@ -2406,6 +2409,12 @@ TEST(CanonicalPackSetActivate, NamedPostRejectsSupersededSetAndMismatchedContent
     row.packStableId = initId;
     EXPECT_EQ(VN_STALE_HANDLE, Vn_PostNamedResidentActionV1(&post, &firing));
     EXPECT_EQ(0u, firing);
+    // Both owners are live, but the content Action is absent from Init. A
+    // replayer that loses the owner would accept this recorded refusal.
+    row.handle = report.initHandle;
+    EXPECT_EQ(VN_UNKNOWN_ID, Vn_PostNamedResidentActionV1(&post, &firing));
+    EXPECT_EQ(0u, firing);
+    row.handle = members[1].source.expectedHandle;
     row.packStableId = contentId;
     --post.keyCapacity;
     EXPECT_EQ(VN_INVALID_ARG, Vn_PostNamedResidentActionV1(&post, &firing));
@@ -2419,6 +2428,9 @@ TEST(CanonicalPackSetActivate, NamedPostRejectsSupersededSetAndMismatchedContent
         ASSERT_EQ(VN_OK, Vn_Update());
     }
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    ASSERT_EQ(VN_OK, Vn_TraceStop());
+    std::string output;
+    EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
 TEST(CanonicalPackSetActivate, V2ActivationTraceReplaysEmbeddedMediaAfterSourceLoss) {
@@ -2623,6 +2635,9 @@ TEST(CanonicalPackSetActivate, JournalsFailedCanonicalLoadWithoutPublish) {
     VnPackHandle vintageHandle = 0;
     EXPECT_EQ(VN_PACK_INIT_LIFECYCLE, Vn_LoadPack(&vintage, &vintageHandle));
     EXPECT_EQ(0u, vintageHandle);
+    EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(&vintage, nullptr));
+    EXPECT_EQ(VN_INVALID_ARG,
+              Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&contentLoad), nullptr));
     ASSERT_EQ(VN_OK, Vn_TraceStop());
 
     EXPECT_EQ(nullptr, PackMasterHolder(session.Engine()));
@@ -2642,6 +2657,8 @@ TEST(CanonicalPackSetActivate, JournalsFailedCanonicalLoadWithoutPublish) {
         std::uint16_t type = 0;
         std::memcpy(&payloadBytes, bytes.data() + offset, sizeof(payloadBytes));
         std::memcpy(&type, bytes.data() + offset + 4, sizeof(type));
+        std::uint16_t flags = 0;
+        std::memcpy(&flags, bytes.data() + offset + 6, sizeof(flags));
         offset += harken::kTraceRecordHeaderBytes;
         ASSERT_LE(payloadBytes, bytes.size() - offset);
         if (type == harken::kTraceRecordApiCall && payloadBytes >= 2) {
@@ -2649,11 +2666,14 @@ TEST(CanonicalPackSetActivate, JournalsFailedCanonicalLoadWithoutPublish) {
             std::memcpy(&callId, bytes.data() + offset, sizeof(callId));
             if (callId == harken::kTraceCallLoadPack) {
                 ++loadCalls;
+                if (loadCalls > 3) {
+                    EXPECT_NE(0u, flags & harken::kTraceFlagArgsUnreplayable);
+                }
             }
         }
         offset += payloadBytes;
     }
-    EXPECT_EQ(3u, loadCalls);
+    EXPECT_EQ(5u, loadCalls);
 
     std::string command = std::string("\"") + HARKEN_HOST_PATH +
         "\" trace-replay \"" + journalPath + "\" 2>&1";
@@ -4278,31 +4298,46 @@ TEST(CanonicalPackSetActivate, ProviderMediaStreamsForAnotherMembersDefinitionAn
         BuildSoundContent(PathSet::ContentId(), 1, true, samples, providerId)));
     ASSERT_TRUE(harkentest::WriteBytes(next,
         BuildSoundContent(PathSet::ContentId(), 2, false, samples, providerId)));
-    std::array<VnCanonicalPackSetMemberV1, 3> members{set.members[0].source, set.members[1].source, {}};
+    const auto alternateId = PackId("alternate_media_provider");
+    const auto alternate = (set.directory / "Alternate.pack").string();
+    const auto alternateSamples = PlanarSignal(0.25f);
+    ASSERT_TRUE(harkentest::WriteBytes(alternate, BuildMediaProvider(alternateId, alternateSamples)));
+    std::array<VnCanonicalPackSetMemberV1, 4> members{set.members[0].source, set.members[1].source};
     members[2] = members[1];
     members[2].packStableId = providerId;
     members[2].utf8Path = provider.c_str();
-    std::array<VnCanonicalPackSetMemberResultV1, 3> rows{};
+    members[3] = members[2];
+    members[3].packStableId = alternateId;
+    members[3].utf8Path = alternate.c_str();
+    std::array<VnCanonicalPackSetMemberResultV1, 4> rows{};
     for (auto& row : rows) row.structSize = sizeof(row);
     VnCanonicalPackSetActivationReportV1 report{};
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), 3, rows.data(), report));
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), members.size(), rows.data(), report));
     // The provider has no Sound definition of its own; the other member's
     // streaming choice still keeps its media out of resident memory.
-    {
-        const auto streamed = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
-        EXPECT_FALSE(streamed.View().Valid());
-        EXPECT_NE(nullptr, streamed.Range());
+    for (const auto index : {2, 3}) {
+        const auto* entries = engine->packs.Entries(rows[index].handle);
+        ASSERT_NE(nullptr, entries);
+        ASSERT_EQ(1u, entries->size());
+        EXPECT_FALSE(entries->front().registration.View().Valid());
+        EXPECT_NE(nullptr, entries->front().registration.Range());
     }
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
 
     // The next revision defines the provider's unchanged media as resident.
     for (std::size_t i = 0; i < members.size(); ++i) members[i].expectedHandle = rows[i].handle;
     members[1].utf8Path = next.c_str();
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), 3, rows.data(), report,
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members.data(), members.size(), rows.data(), report,
                                                           report.initHandle, report.resultSetRevision));
-    const auto upgraded = engine->registry.Lookup(kSound);
-    ASSERT_TRUE(upgraded.Valid());
-    EXPECT_EQ(kFrames, upgraded.frames);
+    for (const auto index : {2, 3}) {
+        const auto* entries = engine->packs.Entries(rows[index].handle);
+        ASSERT_NE(nullptr, entries);
+        ASSERT_EQ(1u, entries->size());
+        const auto view = entries->front().registration.View();
+        ASSERT_TRUE(view.Valid()) << index;
+        EXPECT_EQ(kFrames, view.frames);
+        EXPECT_FLOAT_EQ(index == 2 ? samples[0] : alternateSamples[0], view.ReadSample(0, 0));
+    }
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks), kFrames);
 }
 

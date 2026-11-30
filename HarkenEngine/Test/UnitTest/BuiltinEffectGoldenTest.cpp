@@ -409,6 +409,53 @@ TEST(BuiltinEffectGolden, ThreeBandToneMagnitudeMatchesIndependentRbj) {
     }
 }
 
+TEST(BuiltinEffectGolden, VoiceAndBusDelayTimeChangesCrossfadeIncludingFeedback) {
+    constexpr unsigned warm = 4 * kBlock, fade = kRate / 100;
+    constexpr float feedback = 0.35f;
+    for (bool bus : {false, true}) {
+        SCOPED_TRACE(bus ? "Bus" : "Voice");
+        auto config = EffectConfig(1, 1, 1);
+        config.fxSlotsPerBus = 1;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        std::vector<float> input(12 * kBlock);
+        for (unsigned i = 0; i < input.size(); ++i)
+            input[i] = 0.2f * static_cast<float>(std::cos(2 * kPi * 500 * (double(i) - warm) / kRate));
+        const auto voice = PlayMono(session, harkentest::ObjectId(1), input);
+        auto desc = DelayDesc(1.0f, feedback, 1.0f, 0.0f);
+        ASSERT_EQ(VN_OK, bus ? Vn_SetBusEffect(VN_BUS_MASTER, 0, VN_EFFECT_FEEDBACK_DELAY, AsBase(&desc))
+                             : Vn_SetVoiceEffect(voice, 0, VN_EFFECT_FEEDBACK_DELAY, AsBase(&desc)));
+        const auto setTime = [&](float ms) {
+            return bus ? Vn_SetBusEffectParam(VN_BUS_MASTER, 0, harken::kDelayParamTimeMs, ms)
+                       : Vn_SetVoiceEffectParam(voice, 0, harken::kDelayParamTimeMs, ms);
+        };
+        Capture capture;
+        harkentest::PumpAndCapture(session.Engine(), 4, capture);
+        ASSERT_EQ(VN_OK, setTime(2));
+        harkentest::PumpAndCapture(session.Engine(), 1, capture);
+        ASSERT_EQ(VN_OK, setTime(4));
+        ASSERT_EQ(VN_OK, setTime(3));
+        harkentest::PumpAndCapture(session.Engine(), 5, capture);
+        // A complete independent reference, including both fades and feedback history.
+        std::vector<float> history(capture.left.size());
+        for (unsigned i = 0; i < history.size(); ++i) {
+            const auto read = [&](unsigned tap) { return i < tap ? 0.0f : history[i - tap]; };
+            float wet;
+            if (i < warm) wet = read(48);
+            else if (i < warm + fade) {
+                const float t = float(i - warm + 1) / fade;
+                wet = (1 - t) * read(48) + t * read(96);
+            } else if (i < warm + 2 * fade) {
+                const float t = float(i - warm - fade + 1) / fade;
+                wet = (1 - t) * read(96) + t * read(144);
+            } else wet = read(144);
+            history[i] = input[i] + feedback * std::tanh(wet);
+            ASSERT_NEAR(wet, capture.left[i], 2e-5f) << i;
+            ASSERT_NEAR(wet, capture.right[i], 2e-5f) << i;
+        }
+    }
+}
+
 TEST(BuiltinEffectGolden, RealDelayBypassIsClickFree) {
     // Bypassing a live feedback delay (wet tail present) crossfades wet->dry
     // over one block, so no adjacent-sample step exceeds the crossfade bound.

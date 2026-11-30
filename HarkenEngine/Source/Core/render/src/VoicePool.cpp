@@ -4528,9 +4528,7 @@ void VoicePool::ApplySetVoiceEffectParam(VnVoiceHandle handle,
         QueueVoiceTailSuffixRearm(render, slot);
         ToneApplyPreparedParam(fx.state, paramIndex, value, coeffs,
                                tailFrames);
-    } else if (effectType == VN_EFFECT_FEEDBACK_DELAY &&
-               (paramIndex == kDelayParamWet ||
-                paramIndex == kDelayParamDry)) {
+    } else if (effectType == VN_EFFECT_FEEDBACK_DELAY) {
         QueueVoiceTailSuffixRearm(render, slot);
         DelayApplyPreparedParam(fx.state, paramIndex, value,
                                 transitionFrames);

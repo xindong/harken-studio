@@ -16,6 +16,7 @@
 
 #include <harken/Harken.h>
 
+#include "ActionAdmission.h"
 #include "Engine.h"       // internal: the null-backend pump (test-clock precedent)
 #include "ProjectGenerationTransaction.h"
 #include "TraceCodec.h"
@@ -2493,7 +2494,8 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         return 1;
     case harken::kTraceCallPostAction: {
         const auto version = r.U32();
-        if (version != 2) {
+        const bool ownerBound = version == harken::kTracePostActionOwnerVersion;
+        if (version != 2 && !ownerBound) {
             return 1;
         }
         VnPostActionDesc desc{};
@@ -2503,21 +2505,25 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         desc.emitter = RemapEmitterHandle(emitterHandles, r.U64());
         desc.callerSeed = r.U64();
         desc.reserved0 = r.U64();
+        const auto ownerPackStableId = ownerBound ? r.U64() : 0;
         const VnResult expected = static_cast<VnResult>(
             static_cast<std::int32_t>(r.U32()));
         const VnActionFiringHandle recordedFiring = r.U64();
         if (r.failed || desc.structSize != sizeof(VnPostActionDesc) ||
             desc.flags != 0 || harken::IsNull(desc.actionId) ||
-            desc.reserved0 != 0) {
+            desc.reserved0 != 0 || (ownerBound && !ownerPackStableId)) {
             return 1;
         }
         VnActionFiringHandle replayedFiring = 0;
-        result = Vn_PostAction(&desc, &replayedFiring);
+        result = ownerBound
+            ? harken::detail::PostActionWithValidation(&desc, &replayedFiring, nullptr, nullptr,
+                  false, {}, nullptr, ownerPackStableId)
+            : Vn_PostAction(&desc, &replayedFiring);
         if (result != expected) {
             return 1;
         }
         if (result == VN_OK) {
-            if (version == 2 && !RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
+            if (!RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
                 return 1;
             if (!RememberActionFiringHandle(actionFiringHandles,
                                             recordedFiring,
