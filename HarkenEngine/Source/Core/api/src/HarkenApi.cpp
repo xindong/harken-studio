@@ -9253,6 +9253,19 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     std::uint64_t streamRingToken = 0;
     harken::VoicePool::PreparedCommitInput voicePreparation{};
     VnResult play = VN_OK;
+    const bool ordinarySound = directSoundPreparationOwner != nullptr &&
+        engine.MatchesOriginalPlayableServiceStorage(*directSoundPreparationOwner) &&
+        directSoundPreparationOwner->InvocationValid() &&
+        directSoundPreparationOwner->root.kind == harken::PlayableKindV1::Sound &&
+        directSoundPreparationOwner->leaf.kind == harken::PlayableKindV1::Sound &&
+        directSoundPreparationOwner->ownerInstance == parentInstance &&
+        directSoundPreparationOwner->rootInstance == parentInstance &&
+        playableRoot == parentInstance && parentInstance != 0 &&
+        !directSoundPreparationOwner->parentService.Valid() &&
+        !directSoundPreparationOwner->variableControlInstance.Valid() &&
+        directSoundPreparationOwner->Invocation().variableControlOuterRootInstance == 0;
+    const bool prepareOwnedWeights = !ordinarySound && variableWeightService == nullptr;
+    const bool prepareTimelineCurves = !ordinarySound || resourceService != nullptr;
     if (install.streamed) {
         const auto requestedPrebuffer = std::max<std::uint64_t>(2u,
             (static_cast<std::uint64_t>(engine.config.prebufferMs) * streamFacts.sampleRate + 999u) / 1000u);
@@ -9288,7 +9301,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                 install.loopCount, harken::SelectResampleProfile(streamFacts.sampleRate,
                     engine.config.mixRate.SampleRate()), &render, bus.generation,
                 ~std::uint32_t{0}, 0, nullptr, install.outputBusVolumeDb, true,
-                install.spatializationMix, install.sourcePhase);
+                install.spatializationMix, install.sourcePhase, prepareOwnedWeights, prepareTimelineCurves);
             if (play != VN_OK) {
                 (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
             } else if (!engine.voices.BindStreamRingToken(render, owned.ring, owned.ringToken)) {
@@ -9299,17 +9312,6 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             }
         }
     } else {
-        const bool ordinarySound = directSoundPreparationOwner != nullptr &&
-            engine.MatchesOriginalPlayableServiceStorage(*directSoundPreparationOwner) &&
-            directSoundPreparationOwner->InvocationValid() &&
-            directSoundPreparationOwner->root.kind == harken::PlayableKindV1::Sound &&
-            directSoundPreparationOwner->leaf.kind == harken::PlayableKindV1::Sound &&
-            directSoundPreparationOwner->ownerInstance == parentInstance &&
-            directSoundPreparationOwner->rootInstance == parentInstance &&
-            playableRoot == parentInstance && parentInstance != 0 &&
-            !directSoundPreparationOwner->parentService.Valid() &&
-            !directSoundPreparationOwner->variableControlInstance.Valid() &&
-            directSoundPreparationOwner->Invocation().variableControlOuterRootInstance == 0;
         play = engine.voices.Play(
             view, install.volumeDb, install.pitchRatio, bus.index,
             install.spatialized, 0.0f, 0.0f, 0.0f,
@@ -9321,8 +9323,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             install.outputBusVolumeDb, install.spatializationMix,
             // An explicit ancestor owner prepares its actual weight bindings
             // below, before publication, using the existing demand-backed path.
-            !ordinarySound && variableWeightService == nullptr,
-            !ordinarySound || resourceService != nullptr, install.sourcePhase);
+            prepareOwnedWeights, prepareTimelineCurves, install.sourcePhase);
     }
     if (play != VN_OK) {
         if (render != 0) {

@@ -497,7 +497,8 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
                                float outputBusVolumeDb,
                                bool prepared,
                                float spatializationMix,
-                               ExactSourcePhase sourcePhase) {
+                               ExactSourcePhase sourcePhase,
+                               bool prepareOwnedWeights, bool prepareTimelineCurves) {
     if ((sourcePhase.high != 0 || sourcePhase.low != 0) &&
         (resumeToken != nullptr || resampleProfile != ResampleProfile::LegacyCompatibility))
         return VN_INVALID_ARG;
@@ -542,8 +543,9 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
     }
     if (slotIndex >= m_slots.Capacity() ||
         (slotIndex >= m_slots.ConstructedCount() && expectedGeneration > 1u) ||
-        !PrepareSlotWorkingSet(slotIndex, channelCount, resampleProfile, true,
-            saved != nullptr ? ResamplerView::RequiredHighRatioChannels(saved->resampler) : channelCount) ||
+        !PrepareSlotWorkingSet(slotIndex, channelCount, resampleProfile, prepareOwnedWeights,
+            saved != nullptr ? ResamplerView::RequiredHighRatioChannels(saved->resampler) : channelCount,
+            prepareTimelineCurves) ||
         !CanClaimSlot(m_slots[slotIndex]) ||
         (expectedGeneration != 0 &&
          m_slots[slotIndex].generation.load(std::memory_order_relaxed) !=

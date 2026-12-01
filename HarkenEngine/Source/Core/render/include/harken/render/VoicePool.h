@@ -193,7 +193,8 @@ public:
                         float outputBusVolumeDb = 0.0f,
                         bool prepared = false,
                         float spatializationMix = 1.0f,
-                        ExactSourcePhase sourcePhase = {});
+                        ExactSourcePhase sourcePhase = {},
+                        bool prepareOwnedWeights = true, bool prepareTimelineCurves = true);
 
     bool BindStreamRingToken(VnVoiceHandle handle, StreamRing* ring,
                              std::uint64_t ringToken) noexcept;
