@@ -187,8 +187,14 @@ VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
 
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
     std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
+    return MakeVorbisFixture("signal-" + std::to_string(channels) + ".ogg", streaming, loopStart,
+                             loopEnd, granularity, packFormat, leadingTrim);
+}
+
+VorbisFixture MakeVorbisFixture(const std::string& filename, bool streaming,
+    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
     const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
-        "Fixtures" / "Vorbis" / ("signal-" + std::to_string(channels) + ".ogg");
+        "Fixtures" / "Vorbis" / filename;
     std::ifstream file(path, std::ios::binary);
     std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
     return BuildFixture(ogg, streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);

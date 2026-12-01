@@ -36055,6 +36055,18 @@ TEST(ActionFiringApi, SeventeenStreamSeeksRemainConcurrentUntilAudioAppliesThem)
         ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &tickets[index]));
     }
     EXPECT_GE(engine->streamSeekHandoffs.Capacity(), 17u);
+    VnActionSeekDescV1 remaining{};
+    remaining.structSize = sizeof(remaining);
+    remaining.firing = firings.back();
+    remaining.positionMs = 1024.0 * 1000.0 / 48000.0;
+    remaining.mode = VN_ACTION_SEEK_ABSOLUTE;
+    const auto published = engine->commands.PublishedHead();
+    VnActionSeekTicket lastTicket = 0;
+    engine->streams.SetThrottled(true);
+    EXPECT_EQ(VN_BACKPRESSURE, Vn_SeekActionFiring(&remaining, &lastTicket));
+    engine->streams.SetThrottled(false);
+    EXPECT_EQ(0u, lastTicket);
+    EXPECT_EQ(published, engine->commands.PublishedHead());
     const auto before = engine->mixer.BlocksRendered();
     engine->nullBackend.Pump(1);
     ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
@@ -36074,6 +36086,18 @@ TEST(ActionFiringApi, SeventeenStreamSeeksRemainConcurrentUntilAudioAppliesThem)
     }
     EXPECT_NEAR(17 * 0.02f - 0.01f,
         engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
+    ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&remaining, &lastTicket));
+    ASSERT_NE(0u, lastTicket);
+    const auto retryBlock = engine->mixer.BlocksRendered();
+    engine->nullBackend.Pump(1);
+    ASSERT_EQ(retryBlock + 1, engine->mixer.BlocksRendered());
+    VnActionSeekInfoV1 info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionSeek(lastTicket, &info));
+    EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+    EXPECT_NEAR(18 * 0.02f,
+        engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(lastTicket));
 }
 
 TEST(ActionFiringApi, MixedImmediateFixedSoundCohortStalledStreamCannotOutliveFixedDeadline) {
