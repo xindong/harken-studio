@@ -182,6 +182,14 @@ bool VoicePool::PrepareSlotWorkingSet(std::uint32_t renderSlot, std::uint32_t ch
         highRatioChannels > kMaxChannels) return false;
     if (profile != ResampleProfile::LegacyCompatibility &&
         profile != ResampleProfile::Professional44148) return false;
+    if (profile == ResampleProfile::Professional44148 && m_multirateTables == nullptr) {
+        if (memguard::IsAudioTagged()) return false;
+        auto tables = std::unique_ptr<MultirateResampleTables>(new (std::nothrow) MultirateResampleTables);
+        if (!tables) return false;
+        tables->Init();
+        m_ownedMultirateTables = std::move(tables);
+        m_multirateTables = m_ownedMultirateTables.get();
+    }
     highRatioChannels = std::max(channelCount, highRatioChannels);
     if (!m_slots.ConstructThrough(renderSlot + 1u, [this, channelCount, highRatioChannels](std::uint32_t required) noexcept {
         const bool held = m_slots.HasPreparedBacking();
@@ -3270,7 +3278,8 @@ void VoicePool::CommitSeek(
     }
     render.resampler.Reset(rings, render.pcm.channelCount,
                            quality, currentRatio, m_tables,
-                           render.resampler.Profile(), m_multirateTables,
+                           render.resampler.Profile(),
+                           render.resampler.professional ? render.resampler.professional->tables : nullptr,
                            render.resampler.professional);
     if (rampRemaining != 0 && targetRatio != currentRatio) {
         render.resampler.UpdateRatio(targetRatio, rampRemaining);
@@ -3299,7 +3308,8 @@ void VoicePool::SwitchStreamRing(std::uint32_t slotIndex, Slot& slot,
     }
     render.resampler.Reset(rings, render.pcm.channelCount,
                            render.resampler.quality, currentRatio, m_tables,
-                           render.resampler.Profile(), m_multirateTables,
+                           render.resampler.Profile(),
+                           render.resampler.professional ? render.resampler.professional->tables : nullptr,
                            render.resampler.professional);
     if (rampRemaining != 0 && targetRatio != currentRatio) {
         render.resampler.UpdateRatio(targetRatio, rampRemaining);

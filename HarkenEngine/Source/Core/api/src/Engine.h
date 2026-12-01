@@ -7165,7 +7165,7 @@ public:
 #endif
           influenceVisited(resolved.maxBuses, 0),
           influenceStack(resolved.maxBuses, 0),
-          voices(resolved, &tables, &multirateTables, &biquadTrig, effectBank,
+          voices(resolved, &tables, nullptr, &biquadTrig, effectBank,
                  dynamicRoutes, &timelineArms),
           buses(resolved, topologyPlans, effectBank, dynamicRoutes,
                 &biquadTrig),
@@ -7396,7 +7396,6 @@ public:
         // Polyphase tables are shared read-only across voices; building them
         // here keeps every transcendental off the audio thread.
         tables.Init();
-        multirateTables.Init();
         ScheduledTransactionPool::Config timelinePoolConfig{};
         timelinePoolConfig.quantumFrames = resolved.blockFrames;
         timelinePoolConfig.scheduleHorizonFrames =
@@ -14082,7 +14081,6 @@ public:
         return playableStorage.EndpointBase(playablePartitions.Capacity());
     }
     ResampleTables tables;
-    MultirateResampleTables multirateTables;
     BiquadTrigTable biquadTrig;
     VorbisCodec vorbis;
     PCMRegistry registry;
