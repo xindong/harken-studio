@@ -2,7 +2,10 @@
 
 #include <atomic>
 #include <chrono>
-#if defined(__APPLE__)
+#if defined(_WIN32)
+#include "harken/core/WindowsEvent.h"
+#include <algorithm>
+#elif defined(__APPLE__)
 #include <dispatch/dispatch.h>
 #include <new>
 #else
@@ -22,7 +25,9 @@ public:
 
     void Signal() noexcept {
         if (m_pending.exchange(true, std::memory_order_release)) return;
-#if defined(__APPLE__)
+#if defined(_WIN32)
+        m_token.Signal();
+#elif defined(__APPLE__)
         dispatch_semaphore_signal(m_token);
 #else
         m_token.release();
@@ -30,7 +35,10 @@ public:
     }
 
     bool Wait(std::chrono::milliseconds timeout) noexcept {
-#if defined(__APPLE__)
+#if defined(_WIN32)
+        const auto ms = std::clamp<std::int64_t>(timeout.count(), 0, UINT32_MAX - 1);
+        const bool signaled = m_token.Wait(static_cast<std::uint32_t>(ms));
+#elif defined(__APPLE__)
         const auto until = dispatch_time(DISPATCH_TIME_NOW,
             std::chrono::duration_cast<std::chrono::nanoseconds>(timeout).count());
         const bool signaled = dispatch_semaphore_wait(m_token, until) == 0;
@@ -45,7 +53,9 @@ public:
 
 private:
     std::atomic<bool> m_pending{false};
-#if defined(__APPLE__)
+#if defined(_WIN32)
+    detail::WindowsEvent m_token{false};
+#elif defined(__APPLE__)
     dispatch_semaphore_t m_token;
 #else
     std::binary_semaphore m_token{0};

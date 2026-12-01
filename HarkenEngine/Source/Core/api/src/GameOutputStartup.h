@@ -3,6 +3,7 @@
 #include "DeviceBackend.h"
 #include "RealDeviceInitStage.h"
 #include "harken/core/EngineConfig.h"
+#include "harken/core/WindowsEvent.h"
 #include <atomic>
 #include <thread>
 
@@ -25,7 +26,7 @@ public:
                 const auto* endpoint = observed ? &format : nullptr;
                 result = device.Prepare(config, endpoint);
                 if (result == VN_OK) {
-                    attached_.wait(false);
+                    attached_.Wait();
                     if (!close_.load()) {
                         device.BindPreparedMixer(*mixer_);
                         result = device.StartPrepared(&generation_);
@@ -42,22 +43,21 @@ public:
                 opened_ = RealDeviceInitOpenedEnumeratedIndex();
             }
             result_.store(result, std::memory_order_release);
-            result_.notify_one();
-            close_.wait(false);
+            finished_.Signal();
+            closed_.Wait();
             stopResult_ = device.Stop();
         });
     }
 
     void Attach(MixerLoop& mixer) noexcept {
         mixer_ = &mixer;
-        attached_.store(true);
-        attached_.notify_one();
+        attached_.Signal();
     }
 
     bool Opening() const noexcept { return opening_; }
     bool OwnsDevice() const noexcept { return thread_.joinable(); }
     VnResult Finish(DeviceBackend& device, bool wait = false) noexcept {
-        if (wait) result_.wait(VN_IN_USE);
+        if (wait) finished_.Wait();
         const auto result = result_.load(std::memory_order_acquire);
         if (result != VN_OK) {
             if (result != VN_IN_USE) {
@@ -74,9 +74,8 @@ public:
     VnResult Stop() noexcept {
         if (thread_.joinable()) {
             close_.store(true);
-            attached_.store(true);
-            attached_.notify_one();
-            close_.notify_one();
+            attached_.Signal();
+            closed_.Signal();
             thread_.join();
         }
         opening_ = false;
@@ -84,7 +83,9 @@ public:
     }
 private:
     std::thread thread_;
-    std::atomic<bool> attached_{false};
+    detail::WindowsEvent attached_{true};
+    detail::WindowsEvent finished_{true};
+    detail::WindowsEvent closed_{true};
     MixerLoop* mixer_ = nullptr;
     const char* stage_ = nullptr;
     bool hasCode_ = false, hasPlan_ = false, enumerateFailed_ = false;

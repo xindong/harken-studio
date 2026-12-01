@@ -145,6 +145,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
+    ${HARKEN_CORE_DIR}/core/src/WindowsEvent.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManagerIo.cpp
     ${HARKEN_CORE_DIR}/param/src/BindingTable.cpp
     ${HARKEN_CORE_DIR}/param/src/BusTargetStore.cpp
