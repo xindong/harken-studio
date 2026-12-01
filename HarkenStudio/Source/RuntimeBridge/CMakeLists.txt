@@ -49,6 +49,11 @@ target_include_directories(harken_runtime_bridge PUBLIC
 target_link_libraries(harken_runtime_bridge PRIVATE Harken::EngineDev harkenizer_resource_compiler)
 target_include_directories(harken_runtime_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Core)
 
+if(WIN32)
+    target_sources(harken_runtime_bridge PRIVATE WindowsOutputWatcher.cpp)
+    target_link_libraries(harken_runtime_bridge PRIVATE ole32)
+endif()
+
 if(MSVC)
     target_compile_options(harken_runtime_bridge PRIVATE /W4 /wd4100 /wd4189 /utf-8)
     target_compile_definitions(harken_runtime_bridge PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
