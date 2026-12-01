@@ -594,6 +594,7 @@ std::uint64_t StreamManager::InitializeSlot(
     // writes are private until Active publishes them. The source reference
     // was acquired under m_mutex, so retirement cannot close it in between.
     s.window.validBytes = 0;
+    s.window.slowPacketSource = false;
     if (s.promotionPending) {
         assert(m_pendingPromotionCount != 0);
         --m_pendingPromotionCount;
@@ -1493,10 +1494,17 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
     const auto length = encoded ? job.file->packBlobOffset + encoded->prefixBytes + encoded->Media().packetBytes
                                 : source.ByteCount();
     if (required >= ReadWindow::kCapacityBytes || offset > length || required > length - offset) return direct();
-    const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(ReadWindow::kCapacityBytes, length - offset));
+    // Small compressed segments on a fast source need little read-ahead.
+    // When one read takes a service interval, amortize subsequent waits with
+    // the full window. The frame target and the integrity unit stay the same.
+    const bool measure = encoded && !window.slowPacketSource;
+    const auto cap = measure ? std::clamp<std::size_t>(2 * required, 4096, ReadWindow::kCapacityBytes)
+                             : ReadWindow::kCapacityBytes;
+    const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(cap, length - offset));
     if (wanted <= required) return direct();
     if (!window.Resize(wanted)) return direct();
     std::size_t received = 0;
+    const auto started = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     while (received < required) {
         if (job.cancellation.IsCancelled()) return false;
         const auto result = source.ReadAt(offset + received, window.Bytes() + received,
@@ -1511,6 +1519,8 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
     }
     window.offset = offset;
     window.validBytes = received;
+    if (measure && std::chrono::steady_clock::now() - started >= kServiceInterval)
+        window.slowPacketSource = true;
     return !job.cancellation.IsCancelled();
 }
 

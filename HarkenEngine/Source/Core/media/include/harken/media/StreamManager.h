@@ -455,6 +455,7 @@ private:
         std::uint64_t offset = 0;
         std::size_t validBytes = 0;
         std::uint64_t nextPlanarFrame = 0;
+        bool slowPacketSource = false;
         bool Resize(std::size_t size);
         void Release() noexcept;
         std::atomic<std::uint64_t> capacityBytes{0};
