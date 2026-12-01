@@ -23812,8 +23812,12 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
         const auto index = preferHighSlots
             ? static_cast<std::uint32_t>(engine.actionPlayScratch.size() - 1u - offset)
             : offset;
+        bool resetRequired = true;
         if (!engine.actionPlayScratch.IsConstructed(index)) {
             if (engine.actionPlayScratch.PreparedUseActive()) continue;
+            // A newly constructed scratch and storage have no previous ownership to return.
+            resetRequired = engine.actionPlayStorage.IsConstructed(index) ||
+                engine.actionPlayScratch.HasPreparedBacking();
             if (!engine.EnsureActionPlaySlot(index, needsContainerState)) return nullptr;
         }
         auto& scratch = engine.actionPlayScratch[index];
@@ -23828,7 +23832,7 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
         if (width != 0 && !engine.FitsDeferredTree(storage, width)) continue;
         if (!engine.EnsureActionPlaySlot(index, needsContainerState)) return nullptr;
         if (!engine.ProtectActionPlayBackingForAcquire(index)) return nullptr;
-        if (!ResetImmediateActionPlayScratch(engine, &scratch)) {
+        if (resetRequired && !ResetImmediateActionPlayScratch(engine, &scratch)) {
             storage.phase = harken::EngineFrontierAttemptPhase::CancelPending;
             continue;
         }
