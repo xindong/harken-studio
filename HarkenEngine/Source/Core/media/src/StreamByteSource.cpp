@@ -16,6 +16,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <winioctl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -106,9 +107,47 @@ public:
 #endif
     }
 };
+#ifdef _WIN32
+class FileReadLease final : public StreamFileReadLease {
+public:
+    explicit FileReadLease(std::shared_ptr<FileSource> file) : file_(std::move(file)) {}
+    bool Begin() noexcept {
+        event_.handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!event_.handle) return false;
+        operation_.hEvent = event_.handle;
+        DWORD ignored = 0;
+        // Level 2 grants read caching only. A writer can break it without
+        // waiting for acknowledgment, including a writer in this process.
+        pending_ = !DeviceIoControl(file_->handle, FSCTL_REQUEST_OPLOCK_LEVEL_2,
+            nullptr, 0, nullptr, 0, &ignored, &operation_) && GetLastError() == ERROR_IO_PENDING;
+        return pending_;
+    }
+    bool Intact() const noexcept override {
+        return pending_ && WaitForSingleObject(event_.handle, 0) == WAIT_TIMEOUT;
+    }
+    ~FileReadLease() override {
+        if (!pending_) return;
+        CancelIoEx(file_->handle, &operation_);
+        DWORD ignored = 0;
+        GetOverlappedResult(file_->handle, &operation_, &ignored, TRUE);
+    }
+private:
+    std::shared_ptr<FileSource> file_;
+    ReadEvent event_;
+    OVERLAPPED operation_{};
+    bool pending_ = false;
+};
+#endif
 }
 
 std::shared_ptr<const StreamByteSource> OpenStreamByteSource(const char* utf8Path) {
+    return OpenStreamByteSource(utf8Path, nullptr);
+}
+
+std::shared_ptr<const StreamByteSource> OpenStreamByteSource(
+    const char* utf8Path, std::unique_ptr<StreamFileReadLease>* lease) {
+    if (lease) lease->reset();
+
     std::filesystem::path path;
     if (!TryMakeUtf8Path(utf8Path, &path)) return {};
     auto source = std::make_shared<FileSource>();
@@ -120,6 +159,10 @@ std::shared_ptr<const StreamByteSource> OpenStreamByteSource(const char* utf8Pat
     if (source->handle == INVALID_HANDLE_VALUE || !GetFileSizeEx(source->handle, &length) ||
         length.QuadPart < 0) return {};
     source->length = static_cast<std::uint64_t>(length.QuadPart);
+    if (lease) {
+        auto guard = std::make_unique<FileReadLease>(source);
+        if (guard->Begin()) *lease = std::move(guard);
+    }
 #else
     source->handle = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat facts{};

@@ -38,6 +38,16 @@ StreamReadStatus ReadStreamBytes(const StreamByteSource& source,
 
 // Opens once and obtains length from that same handle. Called on an I/O lane.
 std::shared_ptr<const StreamByteSource> OpenStreamByteSource(const char* utf8Path);
+// A read-cache lease breaks when an external writer changes this opened file.
+// An unavailable or broken lease requires comparing the prepared bytes again.
+class StreamFileReadLease {
+public:
+    virtual ~StreamFileReadLease() = default;
+    virtual bool Intact() const noexcept = 0;
+};
+std::shared_ptr<const StreamByteSource> OpenStreamByteSource(
+    const char* utf8Path, std::unique_ptr<StreamFileReadLease>* lease);
+
 
 } // namespace harken
 #endif
