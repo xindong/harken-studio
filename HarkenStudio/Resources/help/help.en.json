@@ -223,7 +223,7 @@
     },
     "settings.appearance.theme": {
       "title": "Theme",
-      "body": "Choose the complete theme, including its fonts, icons, control sizes, and color roles. Switching themes selects that theme's default palette. Harken includes Dark and Light palettes, plus the experimental Harken, Harken 2 and Harken 3 palettes. Install additional themes in %1."
+      "body": "Choose the complete theme, including its fonts, icons, control sizes, and color roles. Switching themes selects that theme's default palette. Harken includes Dark and Light palettes. Install additional themes in %1."
     },
     "settings.appearance.colors": {
       "title": "Colors",
