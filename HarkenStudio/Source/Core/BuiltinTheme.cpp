@@ -59,7 +59,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.tableContentBackground = colors.contentBackground;
     colors.legacyBgHover = QColor("#212838");
     colors.hoverOverlay = QColor("#14E0E0E0");
-    colors.selectedBackground = QColor("#1B4F5F");
+    colors.selectedBackground = QColor("#233C5F");
     colors.dropTargetOverlay = QColor("#2400F0FF");
 
     colors.borderLayout = QColor("#313848");
@@ -67,9 +67,9 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.borderTick = QColor("#272E3C");
     colors.scrollbarThumb = colors.borderLayout;
     colors.sliderTrack = QColor("#2A3140");
-    colors.sliderFill = QColor("#3E7E8C");
+    colors.sliderFill = QColor("#378191");
     colors.sliderThumb = QColor("#A9B4C2");
-    colors.switchTargetBackground = QColor("#4A5568");
+    colors.switchTargetBackground = QColor("#4DAED6");
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
@@ -343,16 +343,16 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.tableContentBackground = colors.contentBackground;
     colors.legacyBgHover = QColor("#DCE5EE");
     colors.hoverOverlay = QColor("#14202B38");
-    colors.selectedBackground = QColor("#ACD6E0");
+    colors.selectedBackground = QColor("#C2D4EC");
     colors.dropTargetOverlay = QColor("#24007B8B");
     colors.borderLayout = QColor("#BCC7D3");
     colors.componentBorder = QColor("#8D9EAF");
     colors.borderTick = QColor("#B9C5D1");
     colors.scrollbarThumb = colors.borderLayout;
     colors.sliderTrack = QColor("#D3DBE4");
-    colors.sliderFill = QColor("#5E9AA8");
+    colors.sliderFill = QColor("#4A95A6");
     colors.sliderThumb = QColor("#5C6B7D");
-    colors.switchTargetBackground = QColor("#94A3B4");
+    colors.switchTargetBackground = QColor("#2A7A99");
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
@@ -501,6 +501,348 @@ ThemeSnapshot createBuiltinLightTheme()
     domains.log.critical = QColor("#A91930");
 
     domains.ai.brandAccent = colors.activated;
+
+    ThemeColorOverrides roleColors;
+    for (const auto& role : studioDefaultColorRoles())
+        roleColors.insert(role.key, readThemeColor(theme, role.key));
+    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    return theme;
+}
+
+ThemeSnapshot createBuiltinHarkenTheme()
+{
+    ThemeSnapshot theme = createBuiltinDarkTheme();
+    auto& colors = theme.ui.colors;
+    const QColor brandGreen("#3DBA4E");
+    const QColor brandTeal("#22B497");
+    const QColor brandCyan("#33B6E5");
+    const QColor brandBlue("#2A7FD4");
+
+    colors.activated = brandCyan;
+    colors.marked = QColor("#124A5C");
+    colors.legacyAccentHover = QColor("#5CC8EE");
+    colors.activatedText = QColor("#02080B");
+    colors.categoricalPalette = {{
+        colors.activated, brandGreen, brandBlue, brandTeal,
+        QColor("#B69CFF"), QColor("#F4C66A"), QColor("#FF8A78"),
+    }};
+    colors.workspaceBackground = QColor("#030405");
+    colors.componentBackground = QColor("#15171B");
+    colors.popupBackground = QColor("#1B1E23");
+    colors.panelBackground = QColor("#0C0D10");
+    colors.contentBackground = QColor("#08090B");
+    colors.shellHeaderBackground = QColor("#0F1114");
+    colors.toolbarBackground = QColor("#08090B");
+    colors.shellFooterBackground = QColor("#08090B");
+    colors.primaryHeaderBackground = QColor("#14161A");
+    colors.dockHeaderBackground = colors.primaryHeaderBackground;
+    colors.secondaryHeaderBackground = QColor("#101215");
+    colors.tableShellBackground = QColor("#14161A");
+    colors.tableContentBackground = colors.contentBackground;
+    colors.legacyBgHover = QColor("#1A1D22");
+    colors.hoverOverlay = QColor("#14FFFFFF");
+    colors.selectedBackground = QColor("#13314F");
+    colors.dropTargetOverlay = QColor("#2433B6E5");
+    colors.borderLayout = QColor("#23262C");
+    colors.componentBorder = QColor("#30343B");
+    colors.borderTick = QColor("#1C1F24");
+    colors.scrollbarThumb = QColor("#2B2F36");
+    colors.sliderTrack = QColor("#22252B");
+    colors.sliderFill = QColor("#1F8C9E");
+    colors.sliderThumb = QColor("#C9CED4");
+    colors.switchTargetBackground = brandTeal;
+    colors.textPrimary = QColor("#F2F4F5");
+    colors.textSecondary = QColor("#8E949C");
+    colors.textTitle = colors.textPrimary;
+    colors.disabledOverlay = QColor("#B40C0D10");
+    colors.success = brandGreen;
+    colors.warning = QColor("#F0A030");
+    colors.error = QColor("#F0524F");
+    colors.info = brandBlue;
+    colors.play = colors.success;
+    colors.stop = colors.error;
+
+    colors.toolPlay = colors.success;
+    colors.toolStop = colors.error;
+    colors.toolReset = colors.warning;
+    colors.toolRemote = colors.warning;
+    colors.toolCapture = colors.error;
+
+    theme.qtPalette.mid = QColor("#202328");
+
+    auto& domains = theme.domains;
+    const QColor rulerBackground("#111317");
+    domains.timeline.trackBackground = QColor("#0A0B0D");
+    domains.timeline.trackBackgroundAlternate = QColor("#0E1013");
+    domains.waveform.rulerBackground = rulerBackground;
+    domains.curve.colors.rulerBackground = rulerBackground;
+    domains.meter.rulerBackground = rulerBackground;
+    domains.timeline.rulerBackground = rulerBackground;
+    domains.startup.wavePalette = {{
+        QColor("#020A0C"), QColor("#0C4B5A"), brandTeal, QColor("#E6FBFF"),
+    }};
+
+    auto& peak = domains.meter.peakMeter.colors;
+    peak.gradientError = colors.error;
+    peak.gradientAccent = brandTeal;
+
+    const auto withAlpha = [](QColor color, int alpha) {
+        color.setAlpha(alpha);
+        return color;
+    };
+    auto& spectrum = domains.meter.spectrumMeter.colors;
+    spectrum.fillTop = withAlpha(brandTeal, 160);
+    spectrum.fillUpperMiddle = withAlpha(brandCyan, 120);
+    spectrum.fillLowerMiddle = withAlpha(brandBlue, 80);
+    spectrum.fillBottom = withAlpha(brandBlue, 24);
+    spectrum.lineGlowWide = withAlpha(colors.activated, 15);
+    spectrum.lineGlowMedium = withAlpha(colors.activated, 40);
+    spectrum.lineGlowNarrow = withAlpha(colors.activated, 120);
+    spectrum.lineHighlight = QColor("#DC7FD6F5");
+
+    domains.waveform.trimHandle = brandBlue;
+    domains.waveform.loopHandle = brandGreen;
+    domains.waveform.staticMode.quiet = withAlpha(brandBlue, 180);
+    domains.waveform.staticMode.peak = withAlpha(brandTeal, 180);
+
+    auto& curve = domains.curve.colors;
+    curve.attenuationVolume = colors.activated;
+    curve.attenuationPitch = brandGreen;
+    curve.parameterBinding = brandTeal;
+    curve.gridFade = colors.activated;
+    curve.crosshair = colors.borderTick;
+    domains.meter.interaction.colors.crosshair = colors.borderTick;
+
+    domains.pinDomain.audio = colors.activated;
+    domains.pinDomain.ring = QColor("#050608");
+    domains.pinDomain.targetOk = colors.success;
+    domains.pinDomain.targetBad = colors.error;
+
+    auto& node = domains.nodeGraphNode;
+    node.bodyNormal = colors.popupBackground;
+    node.headerBackground = colors.primaryHeaderBackground;
+    node.bodySelected = colors.legacyBgHover;
+    node.borderNormal = QColor("#050607");
+    node.waveformBg = QColor("#0E1013");
+    node.blueprintWaveform = withAlpha(brandTeal, 204);
+
+    auto& blueprint = domains.blueprint;
+    blueprint.canvasBackground = QColor("#050608");
+    blueprint.gridDot = QColor("#262A31");
+    blueprint.edgeLabelBg = QColor("#E6050608");
+    blueprint.placementChain = colors.activated;
+
+    auto& timeline = domains.timeline;
+    timeline.exit = colors.error;
+    timeline.clip = QColor("#1B4F7A");
+    timeline.clipSelected = brandBlue;
+    timeline.outOfSpanVeil = QColor("#66050608");
+
+    domains.music.cursor = colors.play;
+    domains.ai.brandAccent = colors.activated;
+
+    ThemeColorOverrides roleColors;
+    for (const auto& role : studioDefaultColorRoles())
+        roleColors.insert(role.key, readThemeColor(theme, role.key));
+    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    return theme;
+}
+
+ThemeSnapshot createBuiltinHarken2Theme()
+{
+    ThemeSnapshot theme = createBuiltinHarkenTheme();
+    auto& colors = theme.ui.colors;
+    const QColor brandGreen("#46C25A");
+    const QColor brandTeal("#22B497");
+    const QColor brandCyan("#38BDEB");
+    const QColor brandBlue("#2F86DB");
+
+    colors.activated = brandCyan;
+    colors.marked = QColor("#1F6B4F");
+    colors.legacyAccentHover = QColor("#62CDF0");
+    colors.activatedText = QColor("#031014");
+    colors.categoricalPalette = {{
+        colors.activated, brandGreen, brandBlue, brandTeal,
+        QColor("#B69CFF"), QColor("#F4C66A"), QColor("#FF8A78"),
+    }};
+    colors.workspaceBackground = QColor("#06181B");
+    colors.shellHeaderBackground = QColor("#0B2126");
+    colors.toolbarBackground = QColor("#0E252A");
+    colors.shellFooterBackground = QColor("#0B2126");
+    colors.dockHeaderBackground = QColor("#1D2125");
+    colors.panelBackground = QColor("#262A2F");
+    colors.contentBackground = QColor("#22262A");
+    colors.primaryHeaderBackground = QColor("#31363C");
+    colors.secondaryHeaderBackground = QColor("#2B3035");
+    colors.tableShellBackground = QColor("#2E3237");
+    colors.tableContentBackground = colors.contentBackground;
+    colors.componentBackground = QColor("#181B1F");
+    colors.popupBackground = QColor("#2F3439");
+    colors.legacyBgHover = QColor("#30353B");
+    colors.hoverOverlay = QColor("#12FFFFFF");
+    colors.selectedBackground = QColor("#1E5468");
+    colors.dropTargetOverlay = QColor("#2838BDEB");
+    colors.borderLayout = QColor("#1B1E22");
+    colors.componentBorder = QColor("#363B42");
+    colors.borderTick = QColor("#33383E");
+    colors.scrollbarThumb = QColor("#464C54");
+    colors.sliderTrack = QColor("#101215");
+    colors.sliderFill = QColor("#26A6A8");
+    colors.sliderThumb = QColor("#D5DADF");
+    colors.switchTargetBackground = brandTeal;
+    colors.textPrimary = QColor("#E6E8EA");
+    colors.textSecondary = QColor("#9BA1A8");
+    colors.textTitle = QColor("#F2F4F5");
+    colors.disabledOverlay = QColor("#B4262A2F");
+    colors.success = brandGreen;
+    colors.warning = QColor("#F2A93B");
+    colors.error = QColor("#F05A55");
+    colors.info = brandBlue;
+    colors.play = colors.success;
+    colors.stop = colors.error;
+
+    colors.toolPlay = colors.success;
+    colors.toolStop = colors.error;
+    colors.toolReset = colors.warning;
+    colors.toolRemote = colors.warning;
+    colors.toolCapture = colors.error;
+
+    theme.qtPalette.mid = QColor("#3A4047");
+
+    auto& domains = theme.domains;
+    const QColor rulerBackground("#1E2226");
+    domains.timeline.trackBackground = QColor("#202428");
+    domains.timeline.trackBackgroundAlternate = QColor("#24282D");
+    domains.waveform.rulerBackground = rulerBackground;
+    domains.curve.colors.rulerBackground = rulerBackground;
+    domains.meter.rulerBackground = rulerBackground;
+    domains.timeline.rulerBackground = rulerBackground;
+    domains.startup.wavePalette = {{
+        QColor("#041A16"), QColor("#0F5A55"), QColor("#2FB0C8"), QColor("#E6FBFF"),
+    }};
+
+    auto& peak = domains.meter.peakMeter.colors;
+    peak.gradientError = colors.error;
+    peak.gradientAccent = brandGreen;
+
+    const auto withAlpha = [](QColor color, int alpha) {
+        color.setAlpha(alpha);
+        return color;
+    };
+    auto& spectrum = domains.meter.spectrumMeter.colors;
+    spectrum.fillTop = withAlpha(brandTeal, 160);
+    spectrum.fillUpperMiddle = withAlpha(brandCyan, 120);
+    spectrum.fillLowerMiddle = withAlpha(brandBlue, 80);
+    spectrum.fillBottom = withAlpha(brandBlue, 24);
+    spectrum.lineGlowWide = withAlpha(colors.activated, 15);
+    spectrum.lineGlowMedium = withAlpha(colors.activated, 40);
+    spectrum.lineGlowNarrow = withAlpha(colors.activated, 120);
+
+    domains.waveform.trimHandle = brandBlue;
+    domains.waveform.loopHandle = brandGreen;
+    domains.waveform.staticMode.quiet = withAlpha(brandBlue, 180);
+    domains.waveform.staticMode.peak = withAlpha(brandTeal, 180);
+
+    auto& curve = domains.curve.colors;
+    curve.attenuationVolume = colors.activated;
+    curve.attenuationPitch = brandGreen;
+    curve.parameterBinding = brandTeal;
+    curve.gridFade = colors.activated;
+    curve.crosshair = colors.borderTick;
+    domains.meter.interaction.colors.crosshair = colors.borderTick;
+
+    domains.pinDomain.audio = colors.activated;
+    domains.pinDomain.ring = QColor("#15181B");
+    domains.pinDomain.targetOk = colors.success;
+    domains.pinDomain.targetBad = colors.error;
+
+    auto& node = domains.nodeGraphNode;
+    node.bodyNormal = colors.popupBackground;
+    node.headerBackground = QColor("#363B42");
+    node.bodySelected = colors.legacyBgHover;
+    node.borderNormal = QColor("#15181B");
+    node.waveformBg = QColor("#1B1E22");
+    node.blueprintWaveform = withAlpha(brandTeal, 204);
+
+    auto& blueprint = domains.blueprint;
+    blueprint.canvasBackground = QColor("#1C1F23");
+    blueprint.gridDot = QColor("#30353B");
+    blueprint.edgeLabelBg = QColor("#E61C1F23");
+    blueprint.placementChain = colors.activated;
+
+    auto& timeline = domains.timeline;
+    timeline.exit = colors.error;
+    timeline.clip = QColor("#1F5A80");
+    timeline.clipSelected = brandBlue;
+    timeline.outOfSpanVeil = QColor("#661C1F23");
+
+    domains.music.cursor = colors.play;
+    domains.ai.brandAccent = colors.activated;
+
+    ThemeColorOverrides roleColors;
+    for (const auto& role : studioDefaultColorRoles())
+        roleColors.insert(role.key, readThemeColor(theme, role.key));
+    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    return theme;
+}
+
+ThemeSnapshot createBuiltinHarken3Theme()
+{
+    ThemeSnapshot theme = createBuiltinDarkTheme();
+    auto& colors = theme.ui.colors;
+    colors.marked = QColor("#0A626E");
+    colors.workspaceBackground = QColor("#07090E");
+    colors.shellHeaderBackground = QColor("#10141D");
+    colors.toolbarBackground = QColor("#131823");
+    colors.shellFooterBackground = QColor("#10141D");
+    colors.dockHeaderBackground = QColor("#10141D");
+    colors.panelBackground = QColor("#171D29");
+    colors.contentBackground = QColor("#141924");
+    colors.primaryHeaderBackground = QColor("#212836");
+    colors.secondaryHeaderBackground = QColor("#1C2230");
+    colors.tableShellBackground = QColor("#1F2634");
+    colors.tableContentBackground = colors.contentBackground;
+    colors.componentBackground = QColor("#0D1119");
+    colors.popupBackground = QColor("#222A38");
+    colors.legacyBgHover = QColor("#232B3A");
+    colors.selectedBackground = QColor("#253F64");
+    colors.borderLayout = QColor("#0E121A");
+    colors.componentBorder = QColor("#2A3242");
+    colors.borderTick = QColor("#252D3B");
+    colors.scrollbarThumb = QColor("#364052");
+    colors.sliderTrack = QColor("#080B11");
+    colors.sliderFill = QColor("#26A6A8");
+    colors.sliderThumb = QColor("#A9B4C2");
+    colors.disabledOverlay = QColor("#B4171D29");
+
+    theme.qtPalette.mid = QColor("#2A3242");
+
+    auto& domains = theme.domains;
+    const QColor rulerBackground("#121722");
+    domains.timeline.trackBackground = QColor("#131823");
+    domains.timeline.trackBackgroundAlternate = QColor("#161C27");
+    domains.waveform.rulerBackground = rulerBackground;
+    domains.curve.colors.rulerBackground = rulerBackground;
+    domains.meter.rulerBackground = rulerBackground;
+    domains.timeline.rulerBackground = rulerBackground;
+    domains.curve.colors.crosshair = colors.borderTick;
+    domains.meter.interaction.colors.crosshair = colors.borderTick;
+
+    domains.pinDomain.ring = QColor("#0A0D13");
+
+    auto& node = domains.nodeGraphNode;
+    node.bodyNormal = colors.popupBackground;
+    node.headerBackground = QColor("#283041");
+    node.bodySelected = colors.legacyBgHover;
+    node.borderNormal = QColor("#0A0D13");
+    node.waveformBg = QColor("#10141C");
+
+    auto& blueprint = domains.blueprint;
+    blueprint.canvasBackground = QColor("#0F131B");
+    blueprint.gridDot = QColor("#273041");
+    blueprint.edgeLabelBg = QColor("#E60F131B");
+
+    domains.timeline.outOfSpanVeil = QColor("#660F131B");
 
     ThemeColorOverrides roleColors;
     for (const auto& role : studioDefaultColorRoles())

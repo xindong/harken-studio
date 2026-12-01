@@ -128,9 +128,8 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->manifest.id, preset.id);
         EXPECT_EQ(loaded.candidate->manifest.displayName, preset.displayName);
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
-        ASSERT_EQ(loaded.candidate->palettes.size(), 2);
+        ASSERT_EQ(loaded.candidate->palettes.size(), 5);
         for (const auto& palette : loaded.candidate->palettes) {
-            EXPECT_EQ(palette.snapshot->ui.colors.sliderTrack, palette.snapshot->ui.colors.componentBackground);
             for (const auto& role : loaded.candidate->colorRoles) {
                 SCOPED_TRACE(role.key.toStdString());
                 EXPECT_TRUE(palette.colors.value(role.key).isValid());
@@ -376,11 +375,11 @@ TEST(ThemePackageLoader, ColorDefinitionsAreScopedToThemesAndReplaceInheritedRol
     ASSERT_EQ(parent.candidate->colorRoles.size(), 1);
     ASSERT_EQ(child.candidate->colorRoles.size(), 1);
     EXPECT_NE(parent.candidate->colorRoles.front().key, child.candidate->colorRoles.front().key);
-    ASSERT_EQ(child.candidate->palettes.size(), 2);
+    ASSERT_EQ(child.candidate->palettes.size(), 5);
     EXPECT_EQ(parent.candidate->defaultPaletteId, child.candidate->defaultPaletteId);
     EXPECT_FALSE(child.candidate->palettes.front().colors.contains(QStringLiteral("surface")));
     EXPECT_EQ(child.candidate->snapshot->domains.curve.colors.grid.alpha(), 96);
-    EXPECT_EQ(child.candidate->palettes.back().snapshot->colorScheme, harken::studio::ThemeColorScheme::Light);
+    EXPECT_EQ(child.candidate->palettes.at(1).snapshot->colorScheme, harken::studio::ThemeColorScheme::Light);
     EXPECT_EQ(parent.candidate->snapshot->domains.curve.colors.canvasBackground, QColor("#182432"));
 }
 

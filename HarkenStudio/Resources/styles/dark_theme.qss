@@ -277,6 +277,7 @@ QToolButton[segmentedControl="true"] {
 }
 QToolButton[segmentedControl="true"]:checked {
     background: @switchTargetBackground@;
+    color: @activatedText@;
 }
 QToolButton[segmentedControl="true"][auditionOnly="true"]:checked {
     background: transparent;
@@ -292,7 +293,10 @@ QToolButton[segmentedControl="true"]:disabled {
     color: @disabled:textSecondary@;
     border-color: @disabled:componentBorder@;
 }
-QToolButton[segmentedControl="true"]:checked:disabled { background: @disabled:switchTargetBackground@; }
+QToolButton[segmentedControl="true"]:checked:disabled {
+    background: @disabled:switchTargetBackground@;
+    color: @disabled:activatedText@;
+}
 QToolButton[segmentedControl="true"][segmentPosition="joined"],
 QToolButton[segmentedControl="true"][segmentPosition="last"] {
     border-left-color: transparent;
@@ -1699,6 +1703,8 @@ QLabel[textRole="warning"]:disabled { color: @disabled:warning@; }
 QLabel[textRole="error"]:disabled { color: @disabled:error@; }
 QLabel[nodeContentRole="label"]:disabled { color: @disabled:nodeContentLabel@; }
 QLabel[nodeContentRole="value"]:disabled { color: @disabled:nodeContentValue@; }
+QLabel[onSwitchTarget="true"] { color: @activatedText@; }
+QLabel[onSwitchTarget="true"]:disabled { color: @disabled:activatedText@; }
 QWidget[fieldRole="preview"],
 harken--studio--ObjectRefWidget {
     background-color: @componentBackground@;
