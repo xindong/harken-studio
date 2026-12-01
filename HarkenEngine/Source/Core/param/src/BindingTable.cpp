@@ -621,8 +621,7 @@ BindingTable::BindingTable(std::uint32_t maxDefinitions,
                            std::uint32_t targetCapacity)
     : m_projectionAttachments(maxAttachments) {
     if (!m_definitions.ConstructThrough(maxDefinitions) ||
-        !m_attachments.ConstructThrough(maxAttachments) ||
-        !m_voiceEffectInstances.ConstructThrough(maxAttachments))
+        !m_attachments.ConstructThrough(maxAttachments))
         throw harken::detail::LogicPreparationFailure{};
     m_voiceAttachmentIndex.reserve(maxAttachments);
     m_definitionIndex.reserve(maxDefinitions);

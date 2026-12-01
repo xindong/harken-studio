@@ -248,7 +248,7 @@ struct FrontierTimelineFinalizer::Impl {
     StableRowStorage<StagedLaneStart> stagedLaneStarts;
     ImmediateActionLane::EventStorageRegistration laneEventRegistration;
     std::uint32_t stagedLaneStartCount = 0;
-    std::unique_ptr<Group[]> groups;
+    StableRowStorage<Group> groups;
     StableRowStorage<OrderRef> order;
     std::unique_ptr<ImmediateLaneFrontierClaim[]> laneClaims;
     GrowingRowStorage<PendingEvent> pendingEvents;
@@ -302,9 +302,11 @@ struct FrontierTimelineFinalizer::Impl {
                 demand.nativeEvents, demand.retiredEvents);
         };
         const auto eventCount = requiredEvents(self.events.Capacity());
-        return self.pendingEvents.ConstructThrough(requiredEvents(UINT32_MAX)) &&
-            self.pendingGroups.ConstructThrough(required(UINT32_MAX,
-                captured.groups, captured.retiredGroups, demand.nativeGroups, demand.retiredGroups)) &&
+        const auto pendingGroupCount = required(UINT32_MAX, captured.groups, captured.retiredGroups,
+            demand.nativeGroups, demand.retiredGroups);
+        return self.groups.ConstructThrough(std::min(self.groupCapacity, pendingGroupCount)) &&
+            self.pendingEvents.ConstructThrough(requiredEvents(UINT32_MAX)) &&
+            self.pendingGroups.ConstructThrough(pendingGroupCount) &&
             self.order.ConstructThrough(std::max(eventCount, self.events.ConstructedCount()) +
                 self.groupCapacity) && self.events.ConstructThrough(eventCount);
     }
@@ -1151,6 +1153,7 @@ struct FrontierTimelineFinalizer::Impl {
             if (!valid) { RemovePending(work); continue; }
             if (eventTotal > events.ConstructedCount() - eventCount ||
                 eventTotal > pool->MaxEventsPerQuantum() - eventCount ||
+                groupTotal > groups.ConstructedCount() - groupCount ||
                 groupTotal > pool->MaxScheduleGroupHeadersPerPage() - groupCount) break;
             const auto originalGroupCount = groupCount;
             for (std::uint32_t i = 0; i < pendingGroupCount; ++i) {
@@ -1877,7 +1880,7 @@ struct FrontierTimelineFinalizer::Impl {
 
     void ApplyLaneIndependentGroup(Group& group) noexcept {
         ApplyMode(group);
-        const auto groupIndex = static_cast<std::uint32_t>(&group - groups.get());
+        const auto groupIndex = group.index;
         if (group.initialQueueCompletion || group.conditionalQueueCompletion) {
             for (std::uint32_t phase = 0; phase < 2u; ++phase)
                 for (std::uint32_t index = 0; index < eventCount; ++index) {
@@ -3560,7 +3563,11 @@ bool FrontierTimelineFinalizer::Attach(DecisionTable& decisions,
         !order.Reserve(static_cast<std::uint32_t>((laneOnly ? 0u : eventCapacity) + groupCapacity)) ||
         !order.ConstructThrough((laneOnly ? 0u : preparedEvents) + static_cast<std::uint32_t>(groupCapacity)))
         return false;
-    auto groups = std::make_unique<Impl::Group[]>(groupCapacity);
+    StableRowStorage<Impl::Group> groups;
+    const auto preparedGroups = static_cast<std::uint32_t>(laneOnly ? groupCapacity :
+        std::min(groupCapacity, demand.nativeGroups));
+    if (!groups.Reserve(static_cast<std::uint32_t>(groupCapacity)) ||
+        !groups.ConstructThrough(preparedGroups)) return false;
     auto laneClaims = laneOnly ? std::make_unique<ImmediateLaneFrontierClaim[]>(groupCapacity) : nullptr;
     const auto participantCapacity = decisions.MaxParticipantsPerDecision();
     auto participants = std::make_unique<DecisionParticipantRef[]>(participantCapacity);
@@ -3572,7 +3579,7 @@ bool FrontierTimelineFinalizer::Attach(DecisionTable& decisions,
     self.pendingEvents.Swap(pendingEvents);
     self.events.Swap(events);
     self.stagedLaneStarts.Swap(stagedLaneStarts);
-    self.groups = std::move(groups);
+    self.groups.Swap(groups);
     self.order.Swap(order);
     self.laneClaims = std::move(laneClaims);
     self.pendingGroups.Swap(pendingGroups);
@@ -3801,7 +3808,7 @@ bool FrontierTimelineFinalizer::CollectGroup(const SchedulePageGroupView& group)
     if (self.pool == nullptr || group.frontier == nullptr || !group.frontier->Valid() ||
         !(group.frontier->operation.group == group.identity) || group.lease == nullptr) return false;
     if (self.FindGroup(group.identity) != UINT32_MAX) return true;
-    if (self.groupCount == self.groupCapacity) return false;
+    if (self.groupCount >= self.groups.ConstructedCount()) return false;
     if (!self.pool->NoteScheduleGroupReadRt(group.identity, self.quantum + 1u)) return false;
     auto& target = self.groups[self.groupCount];
     target.view = group;
@@ -4957,7 +4964,7 @@ std::uint64_t FrontierTimelineFinalizer::StorageBytes() const noexcept {
         self.stagedLaneStarts.RequestedBytes() +
         static_cast<std::uint64_t>(self.participantCapacity) * sizeof(DecisionParticipantRef) +
         static_cast<std::uint64_t>(self.completionCapacity) * sizeof(TimelineArmTable::BoundAudioProof) +
-        static_cast<std::uint64_t>(self.groupCapacity) * sizeof(Impl::Group) +
+        self.groups.RequestedBytes() +
         (self.laneOnly ? static_cast<std::uint64_t>(self.groupCapacity) * sizeof(ImmediateLaneFrontierClaim) : 0u) +
         self.pendingEvents.RequestedBytes() + self.pendingGroups.RequestedBytes();
 }
