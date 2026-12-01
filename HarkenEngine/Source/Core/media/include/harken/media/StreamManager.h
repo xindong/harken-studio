@@ -307,7 +307,7 @@ public:
     bool CancelSource(SourceToken token);
     VnResult TakeSource(SourceToken token, StreamFacts* out = nullptr, VnResult authority = VN_OK);
     std::uint64_t SourcePreparationBytes() const;
-    // Actual private read-window capacity, separate from staging and metadata.
+    // Actual private storage for prefetch and the selected verified chunk.
     std::uint64_t ReadWindowBytes() const noexcept;
     bool HasPendingSource(VnSoundId soundId) const;
 
@@ -436,7 +436,17 @@ private:
 
     struct ReadWindow {
         static constexpr std::size_t kCapacityBytes = 16 * 1024;
-        std::vector<std::uint8_t> bytes;
+        // PCM storage is aligned. Compressed packet segments may begin at any byte.
+        std::vector<float> storage;
+        std::size_t selectedOffset = 0;
+        std::size_t planeStride = 0;
+        std::uint8_t* Bytes() noexcept { return reinterpret_cast<std::uint8_t*>(storage.data()); }
+        const std::uint8_t* Selected() const noexcept {
+            return reinterpret_cast<const std::uint8_t*>(storage.data()) + selectedOffset;
+        }
+        const float* Plane(std::uint32_t ch) const noexcept {
+            return storage.data() + selectedOffset / sizeof(float) + ch * planeStride;
+        }
         std::uint64_t offset = 0;
         std::size_t validBytes = 0;
         std::uint64_t nextPlanarFrame = 0;
@@ -483,7 +493,6 @@ private:
         std::uint32_t loopPassesRemaining = 1;
         std::uint32_t stagedChunk = kNoChunk;
         bool feedStopped = false;        // end reached or integrity abort
-        std::vector<float> staging;      // one verified chunk, planar
     };
 
     struct SourceRequest {
@@ -590,21 +599,20 @@ private:
 #endif
         std::thread thread;
     };
-    // Stages one whole verified chunk into `staging`. False on a short read or a
+    // Selects and verifies one whole chunk in the slot-owned window. False on a short read or a
     // checksum mismatch; the caller decides what that means for the slot, since
     // only the caller knows the slot. Static: the job depends on nothing but its
     // arguments, which is what makes it relocatable.
 #if HARKEN_ENGINE_DEV
-    static bool RunChunkJob(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
+    static bool RunChunkJob(const ChunkJob& job, ReadWindow& window,
                             VnMonitorStreamFactV1& readFacts);
 #else
-    static bool RunChunkJob(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window);
+    static bool RunChunkJob(const ChunkJob& job, ReadWindow& window);
 #endif
-    static bool ReadChunk(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
+    static bool ReadChunk(const ChunkJob& job, ReadWindow& window,
                           const StreamByteSource& source);
-    static bool TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
-                                  ReadWindow& window) noexcept;
-    static bool ValidateChunk(const ChunkJob& job, const std::vector<float>& staging);
+    static bool SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept;
+    static bool ValidateChunk(const ChunkJob& job, const ReadWindow& window);
     static void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 

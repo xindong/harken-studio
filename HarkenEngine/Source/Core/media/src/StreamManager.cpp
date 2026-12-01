@@ -1190,7 +1190,7 @@ void StreamManager::DetachRetiredSlots() {
         m_files[slot.fileIndex]->activeStreams.fetch_sub(
             1, std::memory_order_relaxed);
         slot.window.validBytes = 0;
-        std::vector<std::uint8_t>().swap(slot.window.bytes);
+        std::vector<float>().swap(slot.window.storage);
         slot.window.capacityBytes.store(0, std::memory_order_release);
         slot.stagedChunk = kNoChunk;
         slot.feedStopped = false;
@@ -1244,16 +1244,15 @@ private:
 };
 } // namespace
 
-bool StreamManager::RunChunkJob(const ChunkJob& job, std::vector<float>& staging,
-    ReadWindow& window, VnMonitorStreamFactV1& facts) {
+bool StreamManager::RunChunkJob(const ChunkJob& job, ReadWindow& window, VnMonitorStreamFactV1& facts) {
     facts = {};
     ObservedStreamRead source(*job.file->source, facts);
-    if (!ReadChunk(job, staging, window, source)) {
+    if (!ReadChunk(job, window, source)) {
         if (job.cancellation.IsCancelled()) facts.readStatus = 5;
         else if (facts.readStatus == 0 || facts.readStatus == 1) facts.readStatus = 2;
         return false;
     }
-    const bool valid = ValidateChunk(job, staging);
+    const bool valid = ValidateChunk(job, window);
     if (!valid) facts.readStatus = 3;
     return valid;
 }
@@ -1309,10 +1308,9 @@ void StreamManager::PublishPlaybackObservations() {
     for (auto& slot : m_slots) PublishPlaybackObservation(slot);
 }
 #else
-bool StreamManager::RunChunkJob(const ChunkJob& job, std::vector<float>& staging,
-    ReadWindow& window) {
-    return ReadChunk(job, staging, window, *job.file->source) &&
-        ValidateChunk(job, staging);
+bool StreamManager::RunChunkJob(const ChunkJob& job, ReadWindow& window) {
+    return ReadChunk(job, window, *job.file->source) &&
+        ValidateChunk(job, window);
 }
 #endif
 
@@ -1333,17 +1331,15 @@ std::uint64_t StreamManager::ChunkJob::WindowOffset() const noexcept {
 
 bool StreamManager::ReadWindow::Resize(std::size_t size) {
     try {
-        bytes.resize(size);
-        capacityBytes.store(bytes.capacity(), std::memory_order_release);
+        storage.resize(size / sizeof(float) + (size % sizeof(float) != 0));
+        capacityBytes.store(storage.capacity() * sizeof(float), std::memory_order_release);
         return true;
     } catch (const std::bad_alloc&) { return false; }
 }
 
-bool StreamManager::TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
-                                      ReadWindow& window) noexcept {
+bool StreamManager::SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept {
     if (!window.validBytes || job.chunkBytes == 0 ||
-        job.chunkBytes > staging.size() * sizeof(float) ||
-        window.validBytes > window.bytes.size()) return false;
+        window.validBytes > window.storage.size() * sizeof(float)) return false;
     if (job.file->packPrivate && !job.file->vorbis) {
         const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
         const auto total = job.file->toc.frameCount;
@@ -1352,39 +1348,38 @@ bool StreamManager::TryCopyReadWindow(const ChunkJob& job, std::vector<float>& s
         const auto available = std::min<std::uint64_t>(job.chunkFrames, total - first);
         const auto inWindow = first - window.offset;
         if (inWindow > planeFrames || available > planeFrames - inWindow) return false;
-        for (std::size_t ch = 0; ch < job.channels; ++ch) {
-            auto* out = staging.data() + ch * job.chunkFrames;
-            const auto at = (ch * planeFrames + inWindow) * sizeof(float);
-            std::memcpy(out, window.bytes.data() + at, available * sizeof(float));
-            if (available < job.chunkFrames) std::fill(out + available, out + job.chunkFrames, 0.f);
-        }
+        // The final padded chunk is read directly so its fingerprint includes zeros.
+        if (available != job.chunkFrames) return false;
+        window.selectedOffset = static_cast<std::size_t>(inWindow) * sizeof(float);
+        window.planeStride = planeFrames;
         window.nextPlanarFrame = first + available;
         return true;
     }
     const auto offset = job.WindowOffset();
     if (offset < window.offset || offset - window.offset > window.validBytes ||
         job.chunkBytes > window.validBytes - (offset - window.offset)) return false;
-    std::memcpy(staging.data(), window.bytes.data() + static_cast<std::size_t>(offset - window.offset),
-                static_cast<std::size_t>(job.chunkBytes));
+    window.selectedOffset = static_cast<std::size_t>(offset - window.offset);
+    window.planeStride = job.chunkFrames;
     return true;
 }
 
-bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
-                              ReadWindow& window, const StreamByteSource& source) {
+bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const StreamByteSource& source) {
     const auto required = static_cast<std::size_t>(job.chunkBytes);
-    staging.resize(required / sizeof(float) + (required % sizeof(float) != 0));
     if (job.cancellation.IsCancelled()) return false;
-    if (TryCopyReadWindow(job, staging, window)) return !job.cancellation.IsCancelled();
+    if (SelectWindowChunk(job, window)) return !job.cancellation.IsCancelled();
     window.validBytes = 0;
+    window.selectedOffset = 0;
+    window.planeStride = job.chunkFrames;
     if (job.file->packPrivate && !job.file->vorbis) {
         const auto total = job.file->toc.frameCount;
         const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
         const auto direct = [&] {
-            return ReadPlanarMediaChunk(source, job.file->packBlobOffset, total,
-                job.channels, job.chunkFrames, job.chunkIndex, staging.data(), job.cancellation)
+            return window.Resize(required) && ReadPlanarMediaChunk(source, job.file->packBlobOffset, total,
+                job.channels, job.chunkFrames, job.chunkIndex, window.storage.data(), job.cancellation)
                 == StreamReadStatus::Ok && !job.cancellation.IsCancelled();
         };
-        if (first >= total || total - first <= job.chunkFrames) return direct();
+        if (first >= total || total - first <= job.chunkFrames ||
+            (job.channels > 1 && job.chunkFrames % 8 != 0)) return direct();
         // Read adjacent planar chunks in one request per channel. Limit the
         // window retained by each voice while keeping the shared byte ceiling.
         constexpr std::size_t perChannelFrames = 64u * 1024u / sizeof(float);
@@ -1395,7 +1390,7 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
         if (frames <= job.chunkFrames || !window.Resize(planeBytes * job.channels)) return direct();
         for (std::size_t ch = 0; ch < job.channels; ++ch) {
             const auto offset = job.file->packBlobOffset + (ch * total + first) * sizeof(float);
-            const auto result = source.ReadAt(offset, window.bytes.data() + ch * planeBytes,
+            const auto result = source.ReadAt(offset, window.Bytes() + ch * planeBytes,
                                               planeBytes, job.cancellation);
             if (job.cancellation.IsCancelled() || result.status == StreamReadStatus::Cancelled) return false;
             if (result.status != StreamReadStatus::Ok || result.bytes != planeBytes) return direct();
@@ -1403,11 +1398,11 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
         window.offset = first;
         window.nextPlanarFrame = first;
         window.validBytes = planeBytes * job.channels;
-        return TryCopyReadWindow(job, staging, window) && !job.cancellation.IsCancelled();
+        return SelectWindowChunk(job, window) && !job.cancellation.IsCancelled();
     }
     const auto offset = job.WindowOffset();
     const auto direct = [&] {
-        return ReadStreamBytes(source, offset, staging.data(), required, job.cancellation) == StreamReadStatus::Ok;
+        return window.Resize(required) && ReadStreamBytes(source, offset, window.Bytes(), required, job.cancellation) == StreamReadStatus::Ok;
     };
     const auto& encoded = job.file->vorbis;
     const auto length = encoded ? job.file->packBlobOffset + encoded->prefixBytes + encoded->Media().packetBytes
@@ -1419,7 +1414,7 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
     std::size_t received = 0;
     while (received < required) {
         if (job.cancellation.IsCancelled()) return false;
-        const auto result = source.ReadAt(offset + received, window.bytes.data() + received,
+        const auto result = source.ReadAt(offset + received, window.Bytes() + received,
                                           wanted - received, job.cancellation);
         if (job.cancellation.IsCancelled() || result.status == StreamReadStatus::Cancelled) return false;
         if (result.status != StreamReadStatus::Ok || result.bytes == 0 || result.bytes > wanted - received) {
@@ -1431,19 +1426,20 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
     }
     window.offset = offset;
     window.validBytes = received;
-    std::memcpy(staging.data(), window.bytes.data(), required);
     return !job.cancellation.IsCancelled();
 }
 
 bool StreamManager::ValidateChunk(const ChunkJob& job,
-                                  const std::vector<float>& staging) {
+                                  const ReadWindow& window) {
     const StreamFile& file = *job.file;
     const auto bytes = static_cast<std::size_t>(job.chunkBytes);
-    const auto checksum = file.packPrivate && !file.vorbis
-        ? PackPcmChunkFingerprint(staging.data(), bytes / sizeof(float))
-        : Fnv1a64(staging.data(), bytes);
-    if (file.vorbis) return checksum == file.vorbis->Media().segmentChecksums[job.chunkIndex];
-    if (checksum != file.chunkChecksums[job.chunkIndex]) {
+    if (file.vorbis)
+        return Fnv1a64(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
+    const auto expected = file.chunkChecksums[job.chunkIndex];
+    if (file.packPrivate) {
+        const auto data = std::span<const float>(window.storage).subspan(window.selectedOffset / sizeof(float));
+        if (!MatchesPackPcmWindow(data, job.chunkFrames, job.channels, window.planeStride, expected)) return false;
+    } else if (Fnv1a64(window.Selected(), bytes) != expected) {
         return false;
     }
     // A valid checksum does not make NaN/Infinity safe for persistent DSP.
@@ -1452,8 +1448,7 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     const std::uint32_t validFrames = hkPackStreamFileChunkValidFrames(
         job.chunkIndex, job.chunkFrames, file.toc.frameCount);
     for (std::uint32_t ch = 0; ch < job.channels; ++ch) {
-        const float* samples = staging.data() +
-                               static_cast<std::size_t>(ch) * job.chunkFrames;
+        const float* samples = window.Plane(ch);
         unsigned invalid = 0;
         for (std::uint32_t frame = 0; frame < validFrames; ++frame) {
             std::uint32_t bits = 0;
@@ -1535,7 +1530,7 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
             return true;
         }
         const auto offset = slot.packetOffset - begin;
-        const auto* data = reinterpret_cast<const std::uint8_t*>(slot.staging.data());
+        const auto* data = slot.window.Selected();
         const auto available = end - slot.packetOffset;
         if (available < 4) return fail();
         const auto bytes = LoadLE32(data + offset);
@@ -1636,9 +1631,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             std::min({serveBudget, remainInChunk, remainToLimit});
         for (std::uint32_t ch = 0; ch < channels; ++ch) {
             std::memcpy(dst[ch],
-                        slot.staging.data() +
-                            static_cast<std::size_t>(ch) * chunkFrames +
-                            seek.frameInChunk,
+                        slot.window.Plane(ch) + seek.frameInChunk,
                         static_cast<std::size_t>(n) * sizeof(float));
         }
         ring.PublishWrite(n);

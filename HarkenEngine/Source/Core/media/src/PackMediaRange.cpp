@@ -81,7 +81,8 @@ bool PlanarChunkChecksumBuilder::Complete() const noexcept {
     return !m_states.empty() && m_position == m_total;
 }
 
-std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept {
+static std::uint64_t FingerprintPlanes(const float* samples, std::size_t count,
+    std::size_t planeFrames, std::size_t planeStride) noexcept {
     // XXH64 over native sample bits. The fingerprints live only in the open
     // Pack, so validation and playback always use the same byte order.
     static_assert(sizeof(float) == sizeof(std::uint32_t));
@@ -109,13 +110,19 @@ std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) n
         std::uint64_t lane2 = prime2;
         std::uint64_t lane3 = 0;
         std::uint64_t lane4 = std::uint64_t{0} - prime1;
+        // A strided view only occurs for complete, eight-sample-aligned Pack
+        // chunks. Iterate whole planes without adding a branch per hash lane.
+        const auto strideGap = planeStride - planeFrames;
         do {
-            lane1 = mix(lane1, readPair(samples));
-            lane2 = mix(lane2, readPair(samples + 2));
-            lane3 = mix(lane3, readPair(samples + 4));
-            lane4 = mix(lane4, readPair(samples + 6));
-            samples += 8;
-            count -= 8;
+            const auto runs = (strideGap ? std::min(count, planeFrames) : count) / 8;
+            count -= runs * 8;
+            for (std::size_t i = 0; i < runs; ++i, samples += 8) {
+                lane1 = mix(lane1, readPair(samples));
+                lane2 = mix(lane2, readPair(samples + 2));
+                lane3 = mix(lane3, readPair(samples + 4));
+                lane4 = mix(lane4, readPair(samples + 6));
+            }
+            if (count >= 8) samples += strideGap;
         } while (count >= 8);
         hash = std::rotl(lane1, 1) + std::rotl(lane2, 7) +
                std::rotl(lane3, 12) + std::rotl(lane4, 18);
@@ -137,6 +144,22 @@ std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) n
     hash ^= hash >> 29;
     hash *= prime3;
     return hash ^ (hash >> 32);
+}
+
+std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept {
+    return FingerprintPlanes(samples, count, count, count);
+}
+
+bool MatchesPackPcmWindow(std::span<const float> data, std::size_t frames,
+                          std::uint32_t channels, std::size_t stride,
+                          std::uint64_t expected) noexcept {
+    if (!frames || !channels || stride < frames || frames > data.size() ||
+        channels - 1u > (data.size() - frames) / stride) return false;
+    const auto count = frames * channels;
+    if (channels == 1 || stride == frames)
+        return PackPcmChunkFingerprint(data.data(), count) == expected;
+    if (frames % 8 != 0) return false;
+    return FingerprintPlanes(data.data(), count, frames, stride) == expected;
 }
 
 bool ReadVerifiedPackMediaChunk(const PackMediaRange& range, std::uint32_t chunk,

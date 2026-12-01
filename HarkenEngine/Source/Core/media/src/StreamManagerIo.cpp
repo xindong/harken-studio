@@ -277,9 +277,9 @@ void StreamManager::IoMain(std::size_t index) {
             switch (lane.kind) {
             case IoLane::Kind::Chunk:
 #if HARKEN_ENGINE_DEV
-                lane.valid = RunChunkJob(lane.chunk, lane.slot->staging, lane.slot->window, lane.readFacts);
+                lane.valid = RunChunkJob(lane.chunk, lane.slot->window, lane.readFacts);
 #else
-                lane.valid = RunChunkJob(lane.chunk, lane.slot->staging, lane.slot->window);
+                lane.valid = RunChunkJob(lane.chunk, lane.slot->window);
 #endif
                 break;
             case IoLane::Kind::Source:
@@ -336,9 +336,9 @@ void StreamManager::SteadyIoMain() {
         try {
             if (!job.cancelled.load(std::memory_order_acquire))
 #if HARKEN_ENGINE_DEV
-                job.valid = RunChunkJob(job.input, slot->staging, slot->window, job.readFacts);
+                job.valid = RunChunkJob(job.input, slot->window, job.readFacts);
 #else
-                job.valid = RunChunkJob(job.input, slot->staging, slot->window);
+                job.valid = RunChunkJob(job.input, slot->window);
 #endif
         } catch (...) { job.exception = true; }
         const bool urgent = !job.valid || job.exception || slot->ring.ReadAvailable() <=
@@ -495,10 +495,10 @@ void StreamManager::ServeSlots() {
                 std::chrono::steady_clock::now() >= cacheDeadline ||
                 slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation ||
-                !TryCopyReadWindow(job, slot.staging, slot.window)) break;
+                !SelectWindowChunk(job, slot.window)) break;
             cachedBytesRemaining -= static_cast<std::size_t>(job.chunkBytes);
             slot.stagedChunk = kNoChunk;
-            const bool valid = ValidateChunk(job, slot.staging);
+            const bool valid = ValidateChunk(job, slot.window);
             if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation) break;
 #if HARKEN_ENGINE_DEV

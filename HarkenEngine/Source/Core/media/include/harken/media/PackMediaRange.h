@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace harken {
@@ -70,6 +71,11 @@ private:
 
 // Process-local integrity check for the verified, padded PCM chunk.
 std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept;
+// Unaligned plane lengths use the contiguous reader. The strided window path
+// accepts whole eight-sample stripes and rejects invalid or truncated geometry.
+bool MatchesPackPcmWindow(std::span<const float> data, std::size_t frames,
+                          std::uint32_t channels, std::size_t stride,
+                          std::uint64_t expected) noexcept;
 
 // Reads one chunk of the range into staging (resized to the chunk shape) and
 // proves it against the chunk checksum recorded at validation.

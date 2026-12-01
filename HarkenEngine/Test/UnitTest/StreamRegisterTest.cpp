@@ -76,8 +76,8 @@ struct StreamManagerTestAccess {
         const auto& file = *manager.m_files[source.fileIndex];
         const auto bytes = hkPackStreamFileChunkBytes(file.chunkFrames, file.toc.channelCount);
         return source.stagedChunk < file.chunkChecksums.size() &&
-            source.staging.size() * sizeof(float) == bytes &&
-            Fnv1a64(source.staging.data(), static_cast<std::size_t>(bytes)) ==
+            source.window.selectedOffset + bytes <= source.window.storage.size() * sizeof(float) &&
+            Fnv1a64(source.window.Selected(), static_cast<std::size_t>(bytes)) ==
                 file.chunkChecksums[source.stagedChunk];
     }
 };
@@ -725,6 +725,20 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     streams.SyncServe();
     EXPECT_TRUE(WaitUntil([&] { return streams.ReadWindowBytes() == 0; }));
     }
+}
+
+TEST(StreamRegister, StridedVerificationMatchesContiguousBitsAndRejectsInvalidGeometry) {
+    const auto data = ServiceSamples(40, 0);
+    const auto window = std::span<const float>(data).subspan(1);
+    std::vector<float> packed(window.begin(), window.begin() + 8);
+    packed.insert(packed.end(), window.begin() + 13, window.begin() + 21);
+    const auto expected = harken::PackPcmChunkFingerprint(packed.data(), packed.size());
+    EXPECT_TRUE(harken::MatchesPackPcmWindow(window, 8, 2, 13, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window.subspan(1), 8, 2, 13, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window.first(20), 8, 2, 13, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window, 3, 3, 5, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window, 8, 2, 7, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window, 0, 2, 0, expected));
 }
 
 TEST(StreamRegister, PlanarPackReadAheadPreservesChannelsAndVerifiedPrefixOnTruncation) {
