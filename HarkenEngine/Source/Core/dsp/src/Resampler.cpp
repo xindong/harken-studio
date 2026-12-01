@@ -25,6 +25,8 @@
 #endif
 
 namespace harken {
+
+#include "LegacySincTables.inc"
 std::uint32_t ProduceFixedMonoAvx2(const ResamplerView&, float*, std::uint32_t,
     std::uint64_t&, std::uint64_t&, std::uint64_t) noexcept;
 void ExpandExactInt16Avx2(float*, const std::int16_t*, std::uint32_t) noexcept;
