@@ -16,14 +16,15 @@ internal static class Program
         {
             Require(typeof(HarkenEngine).Assembly != typeof(Program).Assembly, "Integration must be a separate assembly.");
             if (args.Length == 2 && args[0] == "--surface") CheckSurface(args[1]);
-            else if (args.Length == 4 && args[0] == "--media-files") CheckMediaFiles(args[1], args[2], args[3]);
-            else throw new ArgumentException("Expected --surface policy.json or --media-files native-library pcm-file vorbis-file.");
+            else if (args.Length == 6 && args[0] == "--media-files")
+                CheckMediaFiles(args[1], args[2], VnObjectId.Parse(args[3]), args[4], VnObjectId.Parse(args[5]));
+            else throw new ArgumentException("Expected --surface policy.json or --media-files native-library pcm-file pcm-id vorbis-file vorbis-id.");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    private static void CheckMediaFiles(string nativePath, string pcmPath, string vorbisPath)
+    private static void CheckMediaFiles(string nativePath, string pcmPath, VnObjectId pcmId, string vorbisPath, VnObjectId vorbisId)
     {
         IntPtr library = NativeLibrary.Load(Path.GetFullPath(nativePath));
         NativeLibrary.SetDllImportResolver(typeof(HarkenEngine).Assembly, (name, _, _) =>
@@ -33,8 +34,7 @@ internal static class Program
         Expect(HarkenEngine.Init(config), VnResult.VN_OK, "Initialize");
         try
         {
-            var id = new VnObjectId(1, 2);
-            foreach (string path in new[] { pcmPath, vorbisPath })
+            foreach (var (path, id) in new[] { (pcmPath, pcmId), (vorbisPath, vorbisId) })
             foreach (MediaLoadMode mode in new[] { MediaLoadMode.Resident, MediaLoadMode.Stream })
             {
                 Expect(MediaFiles.Register(id, path, mode), VnResult.VN_OK, "Register " + path + " " + mode);

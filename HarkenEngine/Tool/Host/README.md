@@ -23,3 +23,17 @@ single-selection diagnostic. Recovery reuses the captured Pack bytes.
 
 Add `--null` for an offline smoke run. It checks rendered PCM and playback
 records; it does not validate a physical device or replace listening acceptance.
+
+## Extract a standalone media file
+
+Build the `harken_extract_media` target with `HARKEN_BUILD_TOOLS=ON`. Run it on a
+Studio Content pack using the sound UUID and a new output path.
+
+```text
+harken_extract_media <content.pack> <sound-uuid> <output.vcm>
+```
+
+The tool validates the pack and copies the selected PCM or Vorbis payload.
+Register the resulting file under the same UUID with
+`Vn_RegisterMediaFile`, choosing `VN_MEDIA_LOAD_RESIDENT` or
+`VN_MEDIA_LOAD_STREAM`. An existing output file is preserved.
