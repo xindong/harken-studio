@@ -15965,6 +15965,13 @@ public:
     // A user callback exception poisons the session; the host must call
     // Vn_Term explicitly before any further stateful operation.
     bool callbackFatalSticky = false;
+    // Logic thread only. The fatal state refuses every entry except Vn_Term,
+    // so host render admission ends here too; Revoke waits for a pull that is
+    // already inside the mixer.
+    void MarkCallbackFatal() noexcept {
+        callbackFatalSticky = true;
+        hostBackend.Revoke();
+    }
     std::uint32_t callbackDispatchDepth = 0;
     TraceSessionOrigin traceOrigin{};
 

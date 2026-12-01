@@ -253,6 +253,7 @@ TEST(HostRender, RenderingRestoresTheCallerFloatMode) {
 }
 #endif
 
+#if HARKEN_ENGINE_DEV
 TEST(HostRender, PreviewPumpLeavesTheSampleClockToTheHost) {
     EngineSession session(HostConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -263,6 +264,7 @@ TEST(HostRender, PreviewPumpLeavesTheSampleClockToTheHost) {
     EXPECT_EQ(VN_OK, Vn_RenderHostOutput(buffer.data(), kBlock, kChannels));
     EXPECT_EQ(1u, session.Engine()->mixer.BlocksRendered());
 }
+#endif
 
 struct TermInCallback {
     int calls = 0;
@@ -304,6 +306,36 @@ TEST(HostRender, TermInsideACallbackRevokesRenderingBeforeItReturns) {
     EXPECT_EQ(VN_NOT_INITIALIZED, state.renderAfterTerm);
     EXPECT_TRUE(state.silentAfterTerm);
     EXPECT_EQ(VN_NOT_INITIALIZED, Vn_Term());
+}
+
+void ThrowFromNotification(const VnNotification*, void* userData) {
+    ++*static_cast<int*>(userData);
+    throw 1;
+}
+
+TEST(HostRender, ACallbackFailureEndsRenderingUntilTerm) {
+    int calls = 0;
+    VnConfig config = HostConfig();
+    config.onNotification = &ThrowFromNotification;
+    config.notificationUserData = &calls;
+    ASSERT_EQ(VN_OK, Vn_Init(&config));
+    const std::vector<float> click = harkentest::MakeDC(64, 0.5f);
+    const VnPCMDesc pcm = MonoDesc(click, kRate);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &pcm));
+    const VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(1));
+    VnVoiceHandle handle = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &handle));
+    std::vector<float> buffer(kBlock * kChannels);
+    ASSERT_EQ(VN_OK, Vn_RenderHostOutput(buffer.data(), kBlock, kChannels));
+
+    (void)Vn_Update();
+    ASSERT_EQ(1, calls);
+    EXPECT_EQ(VN_NOT_INITIALIZED, Vn_Update());
+    std::fill(buffer.begin(), buffer.end(), 9.0f);
+    EXPECT_EQ(VN_NOT_INITIALIZED,
+              Vn_RenderHostOutput(buffer.data(), kBlock, kChannels));
+    EXPECT_TRUE(AllSilent(buffer));
+    EXPECT_EQ(VN_OK, Vn_Term());
 }
 
 TEST(HostRender, LifecycleChangesWaitForTheRenderThread) {

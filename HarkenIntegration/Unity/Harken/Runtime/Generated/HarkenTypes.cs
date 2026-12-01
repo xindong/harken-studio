@@ -2350,17 +2350,6 @@ namespace Harken
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct VnHostOutputFormatV1
-    {
-    public uint structSize;
-    public uint sampleRate;
-    public uint channelCount;
-    public uint channelLayout;
-    public uint blockFrames;
-    public uint reserved0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     public struct VnPackFormatVersionInfo
     {
     public uint structSize;

@@ -751,24 +751,6 @@ namespace Harken
             return result;
         }
 
-        [DllImport(LibraryName, EntryPoint = "Vn_QueryHostOutputFormat", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_QueryHostOutputFormatNative(ref VnHostOutputFormatV1 outFormat);
-        public static VnResult Vn_QueryHostOutputFormat(ref VnHostOutputFormatV1 outFormat)
-        {
-            VnResult result = Vn_QueryHostOutputFormatNative(ref outFormat);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_RenderHostOutput", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_RenderHostOutputNative(out ulong interleavedOut, uint frameCount, uint channelCount);
-        public static VnResult Vn_RenderHostOutput(out ulong interleavedOut, uint frameCount, uint channelCount)
-        {
-            VnResult result = Vn_RenderHostOutputNative(out interleavedOut, frameCount, channelCount);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
         [DllImport(LibraryName, EntryPoint = "Vn_SetHostOutputMute", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_SetHostOutputMuteNative(uint mute01, uint fadeMs);
         public static VnResult Vn_SetHostOutputMute(uint mute01, uint fadeMs)

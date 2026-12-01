@@ -310,7 +310,7 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         (!hasTopologySnapshotFields || config->maxControlCommandsPerQuantum == 0);
     std::uint32_t renderVoiceCapacity = VoiceCapacityModel::kMaxRenderVoices;
     std::uint32_t virtualVoiceCapacity = resolved.voiceCapacity.Virtual();
-    resolved.nullDevice = (config->deviceMode != VN_DEVICE_REAL);
+    resolved.nullDevice = (config->deviceMode == VN_DEVICE_NULL || hostDevice);
     resolved.hostDevice = hostDevice;
     if (config->sampleRate != 0) {
         resolved.mixRate = ResolvedMixRateConfig(

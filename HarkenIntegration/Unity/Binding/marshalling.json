@@ -1714,7 +1714,7 @@
     ],
     "Vn_RenderHostOutput": [
       {
-        "wire": "out"
+        "wire": "f32outbuf"
       },
       {
         "wire": "u32"

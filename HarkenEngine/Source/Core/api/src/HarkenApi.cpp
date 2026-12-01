@@ -6987,7 +6987,7 @@ bool DispatchRuntimeFault(Engine& engine) {
             try {
                 engine.config.onNotification(&notification, engine.config.notificationUserData);
             } catch (...) {
-                engine.callbackFatalSticky = true;
+                engine.MarkCallbackFatal();
                 g_callbackExceptionPending = true;
             }
         }
@@ -7007,7 +7007,7 @@ bool DispatchRuntimeFault(Engine& engine) {
                 engine.config.logCallback(engine.config.logUserData, VN_LOG_ERROR,
                     VN_LOG_RUNTIME_RECREATE_REQUIRED, text);
             } catch (...) {
-                engine.callbackFatalSticky = true;
+                engine.MarkCallbackFatal();
                 g_callbackExceptionPending = true;
             }
         }
@@ -113359,7 +113359,7 @@ VnResult Vn_Update(void) {
                 engine->config.onNotification(
                     &notification, engine->config.notificationUserData);
             } catch (...) {
-                engine->callbackFatalSticky = true;
+                engine->MarkCallbackFatal();
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
@@ -113444,7 +113444,7 @@ VnResult Vn_Update(void) {
                 engine->config.onNotification(
                     &logicNotification, engine->config.notificationUserData);
             } catch (...) {
-                engine->callbackFatalSticky = true;
+                engine->MarkCallbackFatal();
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
@@ -113772,7 +113772,7 @@ VnResult Vn_Update(void) {
                 engine->config.onNotification(
                     &logicNotification, engine->config.notificationUserData);
             } catch (...) {
-                engine->callbackFatalSticky = true;
+                engine->MarkCallbackFatal();
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
@@ -113809,7 +113809,7 @@ VnResult Vn_Update(void) {
                 engine->config.logCallback(engine->config.logUserData,
                                            record.level, record.code, text);
             } catch (...) {
-                engine->callbackFatalSticky = true;
+                engine->MarkCallbackFatal();
                 harken::detail::g_callbackExceptionPending = true;
             }
         }
@@ -113856,7 +113856,7 @@ VnResult Vn_Update(void) {
                 engine->config.logCallback(engine->config.logUserData,
                                            record.level, record.code, text);
             } catch (...) {
-                engine->callbackFatalSticky = true;
+                engine->MarkCallbackFatal();
                 harken::detail::g_callbackExceptionPending = true;
             }
         }

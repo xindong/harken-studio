@@ -1155,13 +1155,6 @@ namespace Harken
             Off(f, "VnAbiVersionInfo", "structSize", Marshal.OffsetOf<VnAbiVersionInfo>("structSize"), 0);
             Off(f, "VnAbiVersionInfo", "major", Marshal.OffsetOf<VnAbiVersionInfo>("major"), 4);
             Off(f, "VnAbiVersionInfo", "minor", Marshal.OffsetOf<VnAbiVersionInfo>("minor"), 8);
-            Size(f, "VnHostOutputFormatV1", Marshal.SizeOf<VnHostOutputFormatV1>(), 24);
-            Off(f, "VnHostOutputFormatV1", "structSize", Marshal.OffsetOf<VnHostOutputFormatV1>("structSize"), 0);
-            Off(f, "VnHostOutputFormatV1", "sampleRate", Marshal.OffsetOf<VnHostOutputFormatV1>("sampleRate"), 4);
-            Off(f, "VnHostOutputFormatV1", "channelCount", Marshal.OffsetOf<VnHostOutputFormatV1>("channelCount"), 8);
-            Off(f, "VnHostOutputFormatV1", "channelLayout", Marshal.OffsetOf<VnHostOutputFormatV1>("channelLayout"), 12);
-            Off(f, "VnHostOutputFormatV1", "blockFrames", Marshal.OffsetOf<VnHostOutputFormatV1>("blockFrames"), 16);
-            Off(f, "VnHostOutputFormatV1", "reserved0", Marshal.OffsetOf<VnHostOutputFormatV1>("reserved0"), 20);
             Size(f, "VnPackFormatVersionInfo", Marshal.SizeOf<VnPackFormatVersionInfo>(), 12);
             Off(f, "VnPackFormatVersionInfo", "structSize", Marshal.OffsetOf<VnPackFormatVersionInfo>("structSize"), 0);
             Off(f, "VnPackFormatVersionInfo", "oldestReadable", Marshal.OffsetOf<VnPackFormatVersionInfo>("oldestReadable"), 4);

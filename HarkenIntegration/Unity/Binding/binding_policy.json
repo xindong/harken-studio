@@ -179,7 +179,6 @@
       "VnMonitorPermissionMask": "native-binding",
       "VnReadCancellationViewV1": "required-types",
       "VnByteSourceDescV1": "required-types",
-      "VnHostOutputFormatV1": "tool-types",
       "VnStreamSourceInfoV1": "required-types",
       "VnReadIsCancelledFn": "required-types",
       "VnByteSourceReadAtFn": "required-types",
@@ -268,7 +267,8 @@
         "VnMonitor",
         "VnPlaybackReadiness",
         "VnActionPlaybackReadiness",
-        "VnPreview"
+        "VnPreview",
+        "VnHostOutputFormat"
       ],
       "constants": [
         "VN_MONITOR_",
@@ -277,7 +277,9 @@
       "functions": [
         "Vn_Monitor",
         "Vn_QueryActionPlaybackReadiness",
-        "VnPreview_"
+        "VnPreview_",
+        "Vn_QueryHostOutputFormat",
+        "Vn_RenderHostOutput"
       ],
       "results": [
         "VN_MONITOR_"
