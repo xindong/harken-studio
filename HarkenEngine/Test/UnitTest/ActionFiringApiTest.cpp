@@ -45375,7 +45375,8 @@ void CaptureCanonicalResetProjection(harken::Engine& engine,
     ASSERT_TRUE(engine.queueInstances.ResolveResetSelection(row.queueInstance, &current, &first));
     EXPECT_EQ(image.queueChildren[0].stableChildOrdinal, first.currentChildOrdinal);
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-        harken::ResolveSequenceQueueStep(image.containers[2], first, final));
+        harken::ResolveSequenceQueueStep(image.containers[2],
+            harken::BuildSequenceQueueOrder(image.containers[2], engine.queuePermutationScratch), first, final));
     EXPECT_EQ(image.queueChildren[1].stableChildOrdinal, final->currentChildOrdinal);
 }
 
@@ -45657,12 +45658,13 @@ void CheckImmediateSameProgramQueue(bool restartCycle, bool requireTerminalC1 = 
     EXPECT_EQ(restartCycle ? info.acceptedLogicSequence : 0u, row->QueuePayload().queueSuccessorTicket);
     harken::QueueInstanceSnapshot queue{};
     ASSERT_TRUE(engine->queueInstances.Capture(savedQueue, &queue));
+    const auto order = harken::BuildSequenceQueueOrder(image.containers[2], engine->queuePermutationScratch);
     harken::EffectiveQueueState sameWithinCycle{};
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-        harken::ResolveSequenceQueueStep(image.containers[2], queue.logicMirror, &sameWithinCycle));
+        harken::ResolveSequenceQueueStep(image.containers[2], order, queue.logicMirror, &sameWithinCycle));
     harken::EffectiveQueueState following{};
     EXPECT_EQ(restartCycle ? harken::QueueSequenceStepStatus::Successor : harken::QueueSequenceStepStatus::NaturalEnd,
-        harken::ResolveSequenceQueueStep(image.containers[2], sameWithinCycle, &following));
+        harken::ResolveSequenceQueueStep(image.containers[2], order, sameWithinCycle, &following));
     ExpectEffectiveQueueState(restartCycle ? following : sameWithinCycle, row->QueueNextState());
 
     const auto found = std::find_if(

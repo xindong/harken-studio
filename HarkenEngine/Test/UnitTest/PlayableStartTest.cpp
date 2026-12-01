@@ -34948,6 +34948,49 @@ TEST(PlayableStart, SequenceQueueSingleChildSpecifiedTwoHasTwoOnsets) {
     EXPECT_EQ(VN_OK, Vn_DestroyEmitter(emitter));
 }
 
+TEST(PlayableStart, SequenceQueuePlaysReorderedChildrenAcrossWrap) {
+    VnConfig config = harkentest::MakeNullConfig(4, 64, 48000);
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    harken::Engine* engine = session.Engine();
+    ASSERT_NE(nullptr, engine);
+    std::vector<float> first = MakeOnsetPcm(0.25f);
+    std::vector<float> second = MakeOnsetPcm(-0.5f);
+    std::vector<float> third = MakeOnsetPcm(0.75f);
+    const VnPCMDesc firstPcm = harkentest::MonoDesc(first, 48000);
+    const VnPCMDesc secondPcm = harkentest::MonoDesc(second, 48000);
+    const VnPCMDesc thirdPcm = harkentest::MonoDesc(third, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &firstPcm));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSecondSound, &secondPcm));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(kThirdSound, &thirdPcm));
+    const std::array<std::uint64_t, 3> revisions = {
+        engine->registry.Lookup(kSound).contentRevision,
+        engine->registry.Lookup(kSecondSound).contentRevision,
+        engine->registry.Lookup(kThirdSound).contentRevision};
+    RandomQueueWorldImage image(revisions, harken::QueueCycleV1::Loop);
+    image.container.mode = harken::ContainerModeV1::SequenceQueue;
+    image.container.queueCycleCount = 2;
+    image.container.avoidLastN = 0;
+    image.world.identity.capabilityMask = harken::kWorldCapabilityPlayableProperties |
+        harken::kWorldCapabilitySequenceQueue;
+    for (auto& child : image.children) child.orderWeight = 0;
+    image.children[0].authoredStableOrder = 20;
+    image.children[1].authoredStableOrder = 30;
+    image.children[2].authoredStableOrder = 10;
+    const auto install = PlayableWorldInstall(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, install).status);
+    VnEmitterHandle emitter = 0;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter));
+    harken::PlayableStartRequest request{};
+    request.root = image.Root();
+    request.emitter = emitter;
+    const auto started = harken::StartPlayable(*engine, request);
+    ASSERT_EQ(harken::PlayableStartStatus::Accepted, started.status);
+    const auto played = PlayQueueUntilStale(*engine, started.instance, nullptr, 6, false);
+    EXPECT_EQ((std::vector<int>{2, 1, -1, 2, 1, -1}), played.heard);
+    EXPECT_EQ(VN_OK, Vn_DestroyEmitter(emitter));
+}
+
 TEST(PlayableStart, RandomQueueThreeChildrenSpecifiedTwoHasSixOnsets) {
     VnConfig config = harkentest::MakeNullConfig(4, 64, 48000);
     harkentest::EngineSession session(config);

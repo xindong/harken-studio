@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <utility>
 #include <cassert>
 
@@ -4880,15 +4881,35 @@ QueueFailureDisposition QueueInstanceTable::FailContainerBeforeConditional(
     return QueueFailureDisposition::NewlyFailed;
 }
 
+std::span<const std::uint32_t> BuildSequenceQueueOrder(
+    const ContainerProgramViewV3& program, std::span<std::uint32_t> scratch) noexcept {
+    if (!program.children || program.childCount > scratch.size()) return {};
+    auto order = scratch.first(program.childCount);
+    const auto* children = program.children;
+    if (std::all_of(children, children + program.childCount, [&](const auto& child) {
+            return child.authoredStableOrder < program.childCount;
+        })) {
+        for (std::uint32_t i = 0; i < program.childCount; ++i)
+            order[children[i].authoredStableOrder] = children[i].stableChildOrdinal;
+    } else {
+        std::iota(order.begin(), order.end(), 0u);
+        std::sort(order.begin(), order.end(), [&](auto a, auto b) {
+            return children[a].authoredStableOrder < children[b].authoredStableOrder;
+        });
+        for (auto& index : order) index = children[index].stableChildOrdinal;
+    }
+    return order;
+}
+
 QueueSequenceStepStatus ResolveSequenceQueueStep(
-    const ContainerProgramViewV3& program,
+    const ContainerProgramViewV3& program, std::span<const std::uint32_t> order,
     const EffectiveQueueState& current,
     EffectiveQueueState* outNext) noexcept {
     if (outNext == nullptr ||
         program.mode != ContainerModeV1::SequenceQueue ||
         program.childCount == 0 || program.children == nullptr ||
-        current.version == 0 || current.cursor >= program.childCount ||
-        program.children[current.cursor].stableChildOrdinal !=
+        order.size() != program.childCount || current.version == 0 || current.cursor >= order.size() ||
+        order[current.cursor] !=
             current.currentChildOrdinal ||
         current.version == UINT64_MAX ||
         current.selectionOrdinal == UINT64_MAX) {
@@ -4906,8 +4927,7 @@ QueueSequenceStepStatus ResolveSequenceQueueStep(
         next.cursor = 0;
         ++next.cycleOrdinal;
     }
-    next.currentChildOrdinal =
-        program.children[next.cursor].stableChildOrdinal;
+    next.currentChildOrdinal = order[next.cursor];
     *outNext = next;
     return QueueSequenceStepStatus::Successor;
 }
