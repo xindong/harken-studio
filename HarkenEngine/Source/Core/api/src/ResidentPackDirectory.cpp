@@ -151,16 +151,18 @@ void Release(void *, uint64_t, VnPackByteSpan) {}
 // Each visit owns the modules until its workers and decoders have finished.
 class SystemModule {
 public:
-  explicit SystemModule(const wchar_t* name)
-      : module_(LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
-    if (module_ || GetLastError() != ERROR_INVALID_PARAMETER) return;
-    wchar_t systemDirectory[MAX_PATH];
-    const auto size = GetSystemDirectoryW(systemDirectory, MAX_PATH);
-    if (!size || size >= MAX_PATH) return;
-    std::wstring path(systemDirectory, size);
+  explicit SystemModule(const wchar_t* name) {
+    const auto capacity = GetSystemDirectoryW(nullptr, 0);
+    if (!capacity) return;
+    std::wstring path(capacity, wchar_t{});
+    const auto length = GetSystemDirectoryW(path.data(), capacity);
+    if (!length || length >= capacity) return;
+    path.resize(length);
     path += L"\\";
     path += name;
-    module_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    module_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module_ && GetLastError() == ERROR_INVALID_PARAMETER)
+      module_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
   }
   ~SystemModule() { if (module_) FreeLibrary(module_); }
   SystemModule(const SystemModule&) = delete;
@@ -170,7 +172,7 @@ public:
     return module_ ? reinterpret_cast<T>(GetProcAddress(module_, name)) : nullptr;
   }
 private:
-  HMODULE module_;
+  HMODULE module_{};
 };
 
 struct ResidentPackFunctions {
