@@ -144,6 +144,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
+    ${HARKEN_CORE_DIR}/media/src/ExternalMediaFile.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
     ${HARKEN_CORE_DIR}/core/src/WindowsEvent.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManagerIo.cpp
