@@ -1385,10 +1385,12 @@ bool StreamManager::ReadChunk(const ChunkJob& job, std::vector<float>& staging,
                 == StreamReadStatus::Ok && !job.cancellation.IsCancelled();
         };
         if (first >= total || total - first <= job.chunkFrames) return direct();
-        // Amortize sequential reads within the existing per-slot byte ceiling.
+        // Read adjacent planar chunks in one request per channel. Limit the
+        // window retained by each voice while keeping the shared byte ceiling.
+        constexpr std::size_t perChannelFrames = 32u * 1024u / sizeof(float);
         constexpr auto maxSamples = 2u * kMaxChannels * kPackMediaRangeChunkFrames;
         const auto frames = static_cast<std::size_t>(std::min<std::uint64_t>({
-            total - first, 16ULL * job.chunkFrames, maxSamples / job.channels}));
+            total - first, 16ULL * job.chunkFrames, maxSamples / job.channels, perChannelFrames}));
         const auto planeBytes = frames * sizeof(float);
         if (frames <= job.chunkFrames || !window.Resize(planeBytes * job.channels)) return direct();
         for (std::size_t ch = 0; ch < job.channels; ++ch) {
