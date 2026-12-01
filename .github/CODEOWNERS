@@ -5,12 +5,12 @@
 /.docs/quality/ @liuxin2-sys
 /.docs/snapshot/engine/ @zqm-web
 /.docs/snapshot/hub/ @liuxin2-sys
-/.docs/snapshot/integration/ @Probus-XD
+/.docs/snapshot/integration/ @Probus-XD @zqm-web
 /.docs/snapshot/studio/ @Probus-XD
 /.scripts/ @liuxin2-sys @Probus-XD
 /HarkenEngine/ @zqm-web
 /HarkenHub/ @liuxin2-sys
-/HarkenIntegration/ @Probus-XD
+/HarkenIntegration/ @Probus-XD @zqm-web
 /HarkenStudio/ @Probus-XD
 /HarkenStudio/Schema/ @Probus-XD @liuxin2-sys
 /HarkenEngine/Schema/ @Probus-XD @liuxin2-sys
