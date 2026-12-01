@@ -161,7 +161,8 @@ public:
 class VorbisStreamMedia {
 public:
     static std::shared_ptr<VorbisStreamMedia> Prepare(VorbisCodec& codec, const StreamByteSource& source,
-        std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result);
+        std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
+        std::uint64_t* artifactHash = nullptr);
     const VorbisMedia& Media() const noexcept { return media_; }
     const VorbisSettings& Settings() const noexcept { return *settings_; }
     MediaDecoder* Acquire() const noexcept;

@@ -359,7 +359,8 @@ public:
         std::vector<std::uint8_t> bytes, std::size_t budget, PreparedPackSamples* out, bool packFormat = false,
         const std::uint64_t* verifiedChecksum = nullptr);
     VnResult PrepareStreamVorbis(VnSoundId id, std::shared_ptr<PackMediaRange> range,
-        std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out);
+        std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out,
+        std::uint64_t* artifactHash = nullptr);
     VnResult PrepareResidentVorbis(VnSoundId soundId, std::vector<std::uint8_t> bytes,
         std::size_t budget, PreparedPackSamples* out, const std::uint64_t* verifiedChecksum = nullptr);
 

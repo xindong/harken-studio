@@ -378,12 +378,10 @@ private:
         // drain and every bound slot has settled its last I/O job.
         bool retiring = false;
         VnSoundId retiredFromId{};
-        // Pack media read through an exact closure. The weak range is identity
-        // only; source, blob location and checksums are owned copies so
-        // in-flight reads outlive the Pack entry.
-        bool packPrivate = false;
+        // A Pack record shares its sealed checksums through the range. The
+        // final owner is released off the manager after all reads drain.
+        std::shared_ptr<const PackMediaRange> packRange;
         std::shared_ptr<const VorbisStreamMedia> vorbis;
-        std::weak_ptr<const PackMediaRange> packRange;
         std::uint64_t packBlobOffset = 0;
         std::shared_ptr<const StreamByteSource> source;
         std::unique_ptr<StreamFile> nextCleanup;
@@ -391,6 +389,9 @@ private:
         std::uint32_t PcmPlaneCount() const noexcept { return vorbis ? 0u : toc.channelCount; }
         std::uint32_t chunkFrames = 0;
         std::vector<std::uint64_t> chunkChecksums;
+        const std::vector<std::uint64_t>& Checksums() const noexcept {
+            return packRange ? packRange->chunkChecksums : chunkChecksums;
+        }
         std::uint64_t contentRevision = 0;
         std::uint64_t sourceGeneration = 0;
         // Slots currently bound to this file: incremented by the logic

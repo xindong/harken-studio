@@ -306,7 +306,7 @@ bool StreamManager::FindFile(VnSoundId soundId, StreamFacts* out) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (std::size_t i = 0; i < m_files.size(); ++i) {
         const StreamFile* file = m_files[i].get();
-        if (file == nullptr || file->retiring || file->packPrivate ||
+        if (file == nullptr || file->retiring || file->packRange ||
             file->soundId != soundId) {
             continue;
         }
@@ -346,8 +346,7 @@ VnResult StreamManager::ResolvePackSource(
     };
     for (std::size_t i = 0; i < m_files.size(); ++i) {
         const StreamFile* file = m_files[i].get();
-        if (file != nullptr && file->packPrivate && !file->packRange.expired() &&
-            !file->packRange.owner_before(range) && !range.owner_before(file->packRange)) {
+        if (file != nullptr && file->packRange == range) {
             fill(i, *file);
             return VN_OK;
         }
@@ -355,7 +354,6 @@ VnResult StreamManager::ResolvePackSource(
     if (m_lastSourceGeneration == UINT64_MAX) return VN_BACKPRESSURE;
     try {
         auto record = std::make_unique<StreamFile>();
-        record->packPrivate = true;
         record->packRange = range;
         record->packBlobOffset = range->blobOffset;
         record->vorbis = range->vorbis;
@@ -369,7 +367,6 @@ VnResult StreamManager::ResolvePackSource(
         record->toc.loopStartFrame = range->loop.startFrame;
         record->toc.loopEndFrame = range->loop.endFrame;
         record->chunkFrames = range->chunkFrames;
-        record->chunkChecksums = range->chunkChecksums;
         record->contentRevision = range->contentRevision;
         auto empty = std::find_if(m_files.begin(), m_files.end(), [](const auto& file) { return !file; });
         if (empty == m_files.end()) {
@@ -540,7 +537,7 @@ void StreamManager::SetPcmRefillInterval(StreamSlot& slot, const StreamFile& fil
     const auto chunk = file.chunkFrames;
     const auto written = ring.writeIndex.load(std::memory_order_relaxed);
     std::uint64_t until = 0;
-    if (file.packPrivate && !file.vorbis && file.toc.channelCount == 1 &&
+    if (file.packRange && !file.vorbis && file.toc.channelCount == 1 &&
         file.toc.sampleRate <= 48000u && ring.capacity == 16384u && chunk != 0 &&
         chunk <= ring.capacity / 4u && ring.capacity % (2 * chunk) == 0 &&
         written % chunk == slot.nextFrame % chunk) {
@@ -1166,7 +1163,7 @@ void StreamManager::ValidateSourceSlice(SourceRequest& request) {
 
 void StreamManager::CloseDrainedRetiringFiles() {
     for (std::unique_ptr<StreamFile>& file : m_files) {
-        if (file != nullptr && (file->retiring || (file->packPrivate && file->packRange.expired())) &&
+        if (file != nullptr && (file->retiring || file->packRange.use_count() == 1) &&
             file->activeStreams.load(std::memory_order_relaxed) == 0 &&
             file->pendingRefs.load(std::memory_order_relaxed) == 0) {
             QueueCleanup(std::move(file));
@@ -1176,7 +1173,7 @@ void StreamManager::CloseDrainedRetiringFiles() {
 
 void StreamManager::HandleUnregister(Request& request) {
     for (std::unique_ptr<StreamFile>& file : m_files) {
-        if (file == nullptr || file->retiring || file->packPrivate ||
+        if (file == nullptr || file->retiring || file->packRange ||
             file->soundId != request.soundId) {
             continue;
         }
@@ -1382,7 +1379,7 @@ bool StreamManager::ReadWindow::Resize(std::size_t size) {
 bool StreamManager::SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept {
     if (!window.validBytes || job.chunkBytes == 0 ||
         window.validBytes > window.storage.size() * sizeof(float)) return false;
-    if (job.file->packPrivate && !job.file->vorbis) {
+    if (job.file->packRange && !job.file->vorbis) {
         const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
         const auto total = job.file->toc.frameCount;
         if (first < window.nextPlanarFrame || first >= total) return false;
@@ -1439,7 +1436,7 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
         if (job.cancellation.IsCancelled()) return false;
         const auto* samples = job.directMono + at;
         if (PackPcmChunkFingerprint(samples, job.chunkFrames) !=
-            file.chunkChecksums[job.chunkIndex + at / job.chunkFrames]) return false;
+            file.Checksums()[job.chunkIndex + at / job.chunkFrames]) return false;
         if (!AllSamplesFinite(samples, job.chunkFrames)) return false;
         job.verifiedFrames += job.chunkFrames;
     }
@@ -1453,7 +1450,7 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
     window.validBytes = 0;
     window.selectedOffset = 0;
     window.planeStride = job.chunkFrames;
-    if (job.file->packPrivate && !job.file->vorbis) {
+    if (job.file->packRange && !job.file->vorbis) {
         const auto total = job.file->toc.frameCount;
         const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
         const auto direct = [&] {
@@ -1518,8 +1515,8 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     const auto bytes = static_cast<std::size_t>(job.chunkBytes);
     if (file.vorbis)
         return Fnv1a64(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
-    const auto expected = file.chunkChecksums[job.chunkIndex];
-    if (file.packPrivate) {
+    const auto expected = file.Checksums()[job.chunkIndex];
+    if (file.packRange) {
         const auto data = std::span<const float>(window.storage).subspan(window.selectedOffset / sizeof(float));
         if (!MatchesPackPcmWindow(data, job.chunkFrames, job.channels, window.planeStride, expected)) return false;
     } else if (Fnv1a64(window.Selected(), bytes) != expected) {

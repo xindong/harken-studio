@@ -539,10 +539,11 @@ PCMRegistry::PackReference::ResidentCost PCMRegistry::PackReference::Cost() cons
 }
 
 VnResult PCMRegistry::PrepareStreamVorbis(VnSoundId id, std::shared_ptr<PackMediaRange> range,
-    std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out) {
+    std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out,
+    std::uint64_t* artifactHash) {
     if (!codec_) return VN_CAPABILITY_UNAVAILABLE;
     VorbisPrepareResult result;
-    auto stream = VorbisStreamMedia::Prepare(*codec_, *range->source, range->blobOffset, bytes, checksum, budget, result);
+    auto stream = VorbisStreamMedia::Prepare(*codec_, *range->source, range->blobOffset, bytes, checksum, budget, result, artifactHash);
     if (!stream) return result == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
     const auto& media = stream->Media();
     if (media.frames != range->frameCount || media.channels != range->channelCount ||

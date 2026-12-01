@@ -1429,10 +1429,37 @@ struct FileCanonicalSource {
         constexpr auto chunk = kPackMediaRangeChunkFrames;
         constexpr auto chunkBytes = chunk * sizeof(float);
         static_assert(kCanonicalReadWindowBytes >= chunkBytes);
+        // The seek-table validator consumes prefix and packets in physical order.
+        // Its blob checksum and the file hash can share this read on a leased file.
+        const bool orderedVorbis = stableFile && !hooks && !image.media.empty() &&
+            std::is_sorted(physicalOrder.begin(), physicalOrder.end()) &&
+            std::all_of(physicalOrder.begin(), physicalOrder.end(), [&](auto index) {
+                return streamed[index] && image.media[index].sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
+            });
+        std::size_t nextVorbis = 0;
         std::size_t currentMedia = 0;
         for (std::uint64_t offset = 0; offset < fileBytes;) {
             auto count = static_cast<std::size_t>(
                 std::min<std::uint64_t>(kCanonicalReadWindowBytes, fileBytes - offset));
+            if (orderedVorbis && nextVorbis < physicalOrder.size()) {
+                const auto index = physicalOrder[nextVorbis];
+                const auto& media = image.media[index];
+                if (offset == media.blobOffset) {
+                    const auto budget = scratch.Budget();
+                    const auto available = budget ? budget->limit - budget->live : SIZE_MAX - media.blobBytes;
+                    auto range = StreamRange(media);
+                    const auto prepared = registry.PrepareStreamVorbis(media.soundId, range,
+                        media.blobBytes, media.blobChecksum, static_cast<std::size_t>(available),
+                        &completed[index], &hash);
+                    if (prepared != VN_OK) return prepared;
+                    completedStaging.Add(sizeof(PackMediaRange) + range->vorbis->MetadataBytes());
+                    checksums[index] = media.blobChecksum;
+                    offset += media.blobBytes;
+                    ++nextVorbis;
+                    continue;
+                }
+                count = static_cast<std::size_t>(std::min<std::uint64_t>(count, media.blobOffset - offset));
+            }
             while (nextMono < physicalOrder.size()) {
                 const auto index = physicalOrder[nextMono];
                 const auto& media = image.media[index];
@@ -1583,12 +1610,26 @@ struct FileCanonicalSource {
             }
             offset = end;
         }
+        if (orderedVorbis && !readLease->Intact()) {
+            // A writer interrupted the read lease. Confirm the whole artifact
+            // again before handing any prepared registrations to the caller.
+            auto verified = kFnv1a64OffsetBasis;
+            for (std::uint64_t offset = 0; offset < fileBytes;) {
+                const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(kCanonicalReadWindowBytes, fileBytes - offset));
+                if (ReadStreamBytes(*file, offset, window.data(), count, {}) != StreamReadStatus::Ok)
+                    return VN_BAD_PACK;
+                verified = Fnv1a64(window.data(), count, verified);
+                offset += count;
+            }
+            if (verified != hash) return VN_BAD_PACK;
+        }
         // The artifact is exactly fileBytes; growth during validation refuses.
         std::error_code sizeError;
         if (std::filesystem::file_size(path, sizeError) != fileBytes || sizeError) return VN_BAD_PACK;
         for (std::size_t i = 0; i < image.media.size(); ++i) {
             if (checksums[i] != image.media[i].blobChecksum) return VN_BAD_PACK;
             if (image.media[i].sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
+                if (completed[i].IsPrepared()) continue;
                 const auto& media = image.media[i];
                 const auto budget = scratch.Budget();
                 const auto available = budget ? budget->limit - budget->live : SIZE_MAX - media.blobBytes;

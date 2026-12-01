@@ -410,7 +410,8 @@ std::size_t VorbisStreamMedia::MetadataBytes() const noexcept {
         media_.segmentChecksums.capacity() * sizeof(std::uint64_t) + settings_->Bytes();
 }
 std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec, const StreamByteSource& source,
-    std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result) {
+    std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
+    std::uint64_t* artifactHash) {
     result = VorbisPrepareResult::Invalid;
     std::array<std::uint8_t, sizeof(HkPackVorbisHeader)> header{};
     if (offset > source.ByteCount() || bytes > source.ByteCount() - offset || bytes < header.size() ||
@@ -443,6 +444,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     media.segmentChecksums.resize(rows);
     std::vector<std::uint8_t> segment;
     std::uint64_t hash = Fnv1a64(prefix.data(), prefix.size());
+    if (artifactHash) *artifactHash = Fnv1a64(prefix.data(), prefix.size(), *artifactHash);
     std::uint64_t begin = 0, end = 0;
     std::size_t next = 0;
     const bool valid = ValidatePositions(media, stream->settings_->setup_,
@@ -461,6 +463,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
                     return false;
                 const auto hashes = Fnv1a64Pair(segment.data(), segment.size(), segment.data(), segment.size(),
                     hash, kFnv1a64OffsetBasis);
+                if (artifactHash) *artifactHash = Fnv1a64(segment.data(), segment.size(), *artifactHash);
                 hash = hashes[0];
                 media.segmentChecksums[next++] = hashes[1];
                 stream->maxSegmentBytes = std::max(stream->maxSegmentBytes, segment.size());

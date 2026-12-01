@@ -75,10 +75,10 @@ struct StreamManagerTestAccess {
         if (source.stagedChunk == StreamManager::kNoChunk) return true;
         const auto& file = *manager.m_files[source.fileIndex];
         const auto bytes = hkPackStreamFileChunkBytes(file.chunkFrames, file.toc.channelCount);
-        return source.stagedChunk < file.chunkChecksums.size() &&
+        return source.stagedChunk < file.Checksums().size() &&
             source.window.selectedOffset + bytes <= source.window.storage.size() * sizeof(float) &&
             Fnv1a64(source.window.Selected(), static_cast<std::size_t>(bytes)) ==
-                file.chunkChecksums[source.stagedChunk];
+                file.Checksums()[source.stagedChunk];
     }
 };
 } // namespace harken::detail
