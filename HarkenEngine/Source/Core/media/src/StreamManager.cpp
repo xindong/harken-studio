@@ -569,8 +569,13 @@ std::uint64_t StreamManager::InitializeSlot(
         const auto segments = std::uint64_t(frameLimit) / media.seekGranularity + 3;
         const auto headers = (std::uint64_t(frameLimit) / (media.blockShort / 2) + 5) * sizeof(StreamPacketHeader);
         if (file.vorbis->maxSegmentBytes > (SIZE_MAX - headers) / segments) return 0;
+        auto recordCapacity = static_cast<std::size_t>(segments * file.vorbis->maxSegmentBytes + headers);
+        // A one-shot consumes consecutive segments even after an arbitrary initial seek.
+        // A loop can repeat its preroll before draining the window.
+        if (loopCount == 1 && segments <= VorbisStreamMedia::kMeasuredSegments)
+            recordCapacity = std::min(recordCapacity, file.vorbis->MaxWindowRecordBytes());
         try {
-            std::vector<std::uint8_t> storage(static_cast<std::size_t>(segments * file.vorbis->maxSegmentBytes + headers));
+            std::vector<std::uint8_t> storage(recordCapacity);
             std::vector<std::uint8_t> scratch(file.vorbis->maxPacketBytes);
             s.ring.packetDecoder = file.vorbis->Acquire();
             if (!s.ring.packetDecoder) return 0;

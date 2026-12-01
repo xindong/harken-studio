@@ -168,12 +168,15 @@ public:
     MediaDecoder* Acquire() const noexcept;
     std::size_t MetadataBytes() const noexcept;
     std::uint64_t prefixBytes = 0;
+    static constexpr std::size_t kMeasuredSegments = 7;
     std::size_t maxSegmentBytes = 0;
     std::uint32_t maxPacketBytes = 0;
+    std::size_t MaxWindowRecordBytes() const noexcept { return maxWindowRecordBytes_; }
 private:
     VorbisCodec* codec_ = nullptr;
     VorbisMedia media_;
     std::shared_ptr<const VorbisSettings> settings_;
+    std::size_t maxWindowRecordBytes_ = 0;
 };
 
 class VorbisResident final : public EncodedMedia {

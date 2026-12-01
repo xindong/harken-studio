@@ -447,10 +447,32 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     if (artifactHash) *artifactHash = Fnv1a64(prefix.data(), prefix.size(), *artifactHash);
     std::uint64_t begin = 0, end = 0;
     std::size_t next = 0;
+    // The seek table already divides the validated stream into contiguous segments.
+    // Count each packet with its in-ring header instead of its on-disk length prefix.
+    std::array<std::size_t, VorbisStreamMedia::kMeasuredSegments> recent{};
+    std::size_t windowBytes = 0, packetsInSegment = 0;
+    const auto finishSegment = [&] {
+        if (stream->maxWindowRecordBytes_ == SIZE_MAX) return;
+        constexpr auto extra = sizeof(StreamPacketHeader) - sizeof(std::uint32_t);
+        const auto slot = (next - 1) % recent.size();
+        // A disk record has a four-byte length prefix. Expansion is at most
+        // fourfold including the ring header, even with one-byte packets.
+        constexpr auto expansion = sizeof(StreamPacketHeader) / sizeof(std::uint32_t);
+        if (segment.size() > SIZE_MAX / expansion / recent.size()) {
+            stream->maxWindowRecordBytes_ = SIZE_MAX;
+            return;
+        }
+        windowBytes -= recent[slot];
+        recent[slot] = segment.size() + packetsInSegment * extra;
+        windowBytes += recent[slot];
+        stream->maxWindowRecordBytes_ = std::max(stream->maxWindowRecordBytes_, windowBytes);
+        packetsInSegment = 0;
+    };
     const bool valid = ValidatePositions(media, stream->settings_->setup_,
         [&](std::uint64_t at, const std::uint8_t*& packet, std::uint32_t& size) {
             if (at == end) {
                 if (next >= rows || (next && media.seek[next].packetOffset != at)) return false;
+                if (next != 0) finishSegment();
                 begin = at;
                 end = next + 1 == rows ? media.packetBytes : media.seek[next + 1].packetOffset;
                 if (end <= begin) return false;
@@ -471,10 +493,12 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
             if (at > end || end - at < 4) return false;
             packet = segment.data() + (at - begin);
             size = LoadLE32(packet); packet += 4;
+            ++packetsInSegment;
             stream->maxPacketBytes = std::max(stream->maxPacketBytes, size);
             return size > 0 && size <= end - at - 4;
         });
     if (!valid || hash != checksum || next != rows) return {};
+    finishSegment();
     media.ident = media.setup = nullptr;
     result = VorbisPrepareResult::Ok;
     return stream;
