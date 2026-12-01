@@ -18475,6 +18475,7 @@ bool MusicSourceExitDue(harken::Engine& engine, const harken::EngineSourceExit& 
 }
 
 void ServiceDueMusicSourceExits(harken::Engine& engine, std::uint64_t observed) noexcept {
+    if (!engine.playableServiceWork.Any(harken::RuntimeActivitySet::NextBlock)) return;
     // Stop only the exact outgoing occurrence. Keep descriptors and child
     // records stable here; their ordinary retirement pass owns reclamation.
     bool hasExits = false;
@@ -57753,11 +57754,9 @@ void PublishSharedScheduleSources(harken::Engine& engine, std::uint64_t* blockin
 // Unmodified ordinary root Sounds keep their original source arm until retirement.
 // Other control work wakes the same dirty index, independent of arm observation.
 void WakeRetiringRootSounds(harken::Engine& engine) noexcept {
-    for (std::uint32_t cursor = 0;;) {
-        const auto id = engine.playableServiceWork.Next(harken::RuntimeActivitySet::Retiring, &cursor,
-            [&](std::uint32_t slot) noexcept { return engine.CapturePlayableServiceWorkIdentity(slot); });
-        if (!id.Valid()) return;
-        auto& row = engine.playableServices[id.slot];
+    engine.playableServiceWork.VisitCurrent(harken::RuntimeActivitySet::Retiring, [&](std::uint32_t slot) {
+        if (!engine.CapturePlayableServiceWorkIdentity(slot).Valid()) return;
+        auto& row = engine.playableServices[slot];
         harken::TimelineArmObservation source{};
         if (!row.pendingCancellationIntent && !row.partitionRetiring && !row.pendingImmediateEntry &&
             !row.pendingDirectStartBinding && row.sourceStartLanes.empty() && !row.HasFeatureArrays() &&
@@ -57766,33 +57765,16 @@ void WakeRetiringRootSounds(harken::Engine& engine) noexcept {
             row.controlReason == harken::PlayableControlReason::None &&
             engine.activeImmediateEntryAttemptCount == 0 && engine.playableMemberRecords.size() == 0 &&
             engine.timelineArms.Observe(row.arm, &source) && source.state == harken::ArmState::Started &&
-            source.startedBlockSequence != 0 && source.logicalCompletionSequence == 0) continue;
+            source.startedBlockSequence != 0 && source.logicalCompletionSequence == 0) return;
         engine.SetRootArmRetirementWatch(row, false);
         engine.SetPlayableServiceNeedsWork(row, true);
-    }
+    });
 }
 
-void ServicePlayableStarts(harken::Engine& engine,
+void ServiceDirtyPlayableStarts(harken::Engine& engine,
                            std::uint64_t observedAudioSequence,
                            std::uint64_t* blockingFrame,
                            std::uint64_t* requiredPublicationFrame) noexcept {
-    if (engine.scheduleAggregateDue.PreparedCount() != 0) {
-        const auto earliest = QueueEarliestContinuationFrame(engine);
-        const auto block = static_cast<std::uint64_t>(engine.config.blockFrames);
-        const auto through = earliest > UINT64_MAX - block ? UINT64_MAX : earliest + block;
-        engine.scheduleAggregateDue.VisitDue({through}, [&](auto identity) noexcept {
-            if (identity == engine.CapturePlayableServiceWorkIdentity(identity.slot))
-                engine.SetPlayableServiceNeedsWork(engine.playableServices[identity.slot], true);
-            else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        }, true);
-        if (requiredPublicationFrame != nullptr)
-            *requiredPublicationFrame = std::max(*requiredPublicationFrame,
-                RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
-    }
-    ServiceDueMusicSourceExits(engine, observedAudioSequence);
-    ServiceOrdinaryRetiringSources(engine);
-    ObserveVariableControlMemberCompletion(engine, observedAudioSequence);
-    WakeRetiringRootSounds(engine);
     const std::uint64_t blockFrames = engine.config.blockFrames;
     engine.scheduleSourceSettlementWork.clear();
     engine.scheduleSourcePublicationWork.clear();
@@ -63501,6 +63483,35 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     engine.scheduleSourceServicePhase = harken::EngineScheduleSourceServicePhase::Idle;
     engine.scheduleSourceSettlementWork.clear();
     engine.scheduleSourcePublicationWork.clear();
+}
+
+void ServicePlayableStarts(harken::Engine& engine,
+                           std::uint64_t observedAudioSequence,
+                           std::uint64_t* blockingFrame,
+                           std::uint64_t* requiredPublicationFrame) noexcept {
+    if (engine.scheduleAggregateDue.PreparedCount() != 0) {
+        const auto earliest = QueueEarliestContinuationFrame(engine);
+        const auto block = static_cast<std::uint64_t>(engine.config.blockFrames);
+        const auto through = earliest > UINT64_MAX - block ? UINT64_MAX : earliest + block;
+        engine.scheduleAggregateDue.VisitDue({through}, [&](auto identity) noexcept {
+            if (identity == engine.CapturePlayableServiceWorkIdentity(identity.slot))
+                engine.SetPlayableServiceNeedsWork(engine.playableServices[identity.slot], true);
+            else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        }, true);
+        if (requiredPublicationFrame != nullptr)
+            *requiredPublicationFrame = std::max(*requiredPublicationFrame,
+                RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
+    }
+    ServiceDueMusicSourceExits(engine, observedAudioSequence);
+    if (engine.ordinaryRetiringSourceCount != 0) ServiceOrdinaryRetiringSources(engine);
+    if (engine.sourceTerminals.OccupiedCount() != 0)
+        ObserveVariableControlMemberCompletion(engine, observedAudioSequence);
+    WakeRetiringRootSounds(engine);
+    if (!engine.playableServiceWork.Any(harken::RuntimeActivitySet::Dirty)) {
+        engine.scheduleSourceObservedAudioSequence = observedAudioSequence;
+        return;
+    }
+    ServiceDirtyPlayableStarts(engine, observedAudioSequence, blockingFrame, requiredPublicationFrame);
 }
 
 harken::PlayableStartStatus BuildTimelineVoiceInstallFromCutForExport(
@@ -74294,9 +74305,9 @@ void TimelineServiceCoordinator::Service() {
 
     std::uint64_t blockingFrame = UINT64_MAX;
     std::uint64_t requiredPublicationFrame = 0;
-    ServiceAuthoredStops(engine_, observedAudioSequence, &blockingFrame,
-                        &requiredPublicationFrame);
-    ServiceDecisionRetirements(engine_, observedAudioSequence);
+    if (engine_.authoredStopRootPrefixCount != 0)
+        ServiceAuthoredStops(engine_, observedAudioSequence, &blockingFrame, &requiredPublicationFrame);
+    if (engine_.decisions.ConstructedRowCount() != 0) ServiceDecisionRetirements(engine_, observedAudioSequence);
     ServiceQueueProgramBanks(engine_);
     engine_.ServiceRetiredMemberPrograms();
     engine_.ServiceOriginalPlayableLifetimes();
@@ -74318,8 +74329,10 @@ void TimelineServiceCoordinator::Service() {
     if (!engine_.deferPendingImmediateEntriesForTest)
         ServicePendingImmediateEntries(engine_, &requiredPublicationFrame);
     if (engine_.timelineStartScratch.retryCleanup.active) return;
-    ServicePendingImmediateStopIntents(engine_);
-    ServiceNativeQueueReplacements(engine_, observedAudioSequence);
+    if (engine_.actionDeferredRecords.LiveCount() != 0) ServicePendingImmediateStopIntents(engine_);
+    if (engine_.authoredStopRootPrefixCount != 0 || engine_.originalQueueReplacementBatch != nullptr ||
+        engine_.originalQueueReplacementAbandonCount != 0 || engine_.originalQueueReplacementCount != 0)
+        ServiceNativeQueueReplacements(engine_, observedAudioSequence);
     ServicePlayableStarts(engine_, observedAudioSequence, &blockingFrame,
                           &requiredPublicationFrame);
     engine_.ServiceOriginalQueueSourcePreparations();
@@ -74725,7 +74738,7 @@ void TimelineServiceCoordinator::Service() {
         fixedPlayBeforeDeadlineUsed_ = false;
         fixedPlayExpiredUsed_ = false;
     }
-    if (!engine_.runtimeTransportResetActive) {
+    if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
         for (const harken::FixedPlayClaimMode mode :
              {harken::FixedPlayClaimMode::BeforeDeadline,
               harken::FixedPlayClaimMode::Expired}) {
@@ -74762,7 +74775,7 @@ void TimelineServiceCoordinator::Service() {
         }
     }
     std::uint32_t dueMaterializations = 0;
-    if (!engine_.runtimeTransportResetActive) {
+    if (!engine_.runtimeTransportResetActive && engine_.timelineDeferred.Count() != 0) {
         engine_.timelinePlanner.DropStaleDeferred();
         while (materializationsUsed_ < ordinaryBudget) {
             harken::DeferredIntentClaim claim{};
@@ -113519,11 +113532,12 @@ VnResult Vn_Update(void) {
     engine->effectBank.DrainRetire();
     engine->voices.DrainEffectChainUpdates();
     engine->voices.DrainVoiceSendSets();
-    for (std::uint32_t slot = 0; slot < engine->voiceSendConfig.size(); ++slot) {
-        ResetFreeVoiceSendMirror(*engine, slot);
+    if (engine->voiceSendActive != 0) {
+        for (std::uint32_t slot = 0; slot < engine->voiceSendConfig.size(); ++slot)
+            ResetFreeVoiceSendMirror(*engine, slot);
     }
     engine->buses.DrainPreviewEffectChains();
-    {
+    if (engine->buses.PendingSleep() != nullptr) {
         harken::detail::LogicAllocCallScope sleepAllocation;
         (void)harken::AcknowledgeBusSleep(*engine);
     }

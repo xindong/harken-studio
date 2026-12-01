@@ -98,11 +98,12 @@ public:
         void Restart() noexcept;
         bool Decode(VorbisWorkspace& workspace, const std::uint8_t* packet, std::size_t bytes,
                     const float* (&pcm)[8], unsigned& frames, std::uint64_t generation = 0) noexcept;
-        void Retire() noexcept override { retired.store(true, std::memory_order_release); }
+        void Retire() noexcept override;
     private:
         friend class VorbisStatePool;
         friend class VorbisResident;
         friend class VorbisStreamMedia;
+        VorbisStatePool* pool = nullptr;
         VorbisCodec* codec = nullptr;
         const VorbisResident* resident = nullptr;
         std::uint64_t packetOffset = 0;
@@ -140,6 +141,7 @@ private:
     std::size_t bytes_ = 0;
     std::atomic<std::size_t> activeBytes_{0};
     std::size_t highWater_ = 0;
+    std::atomic<bool> retirementsPending_{false};
 };
 
 // Engine lifetime owns tables, reusable state and one workspace for

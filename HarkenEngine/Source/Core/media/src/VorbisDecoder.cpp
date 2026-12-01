@@ -499,7 +499,18 @@ std::size_t VorbisStatePool::RequiredBytes(const VorbisSettings& settings) noexc
 VorbisStatePool::~VorbisStatePool() {
     while (all_) { auto* next = all_->next; delete all_; all_ = next; }
 }
+void VorbisStatePool::State::Retire() noexcept {
+    // Collection may destroy this state as soon as it sees the release.
+    // The pool outlives its render threads.
+    auto* owner = pool;
+    retired.store(true, std::memory_order_release);
+    // RMWs from independent render workers form one release sequence. A
+    // collector clearing the flag observes every retirement in that sequence.
+    owner->retirementsPending_.exchange(true, std::memory_order_release);
+}
 void VorbisStatePool::Collect() noexcept {
+    if (!retirementsPending_.load(std::memory_order_acquire)) return;
+    retirementsPending_.exchange(false, std::memory_order_acquire);
     for (auto* state = all_; state; state = state->next) {
         // Leave live decoders read-only on the logic thread.
         if (!state->available && state->retired.load(std::memory_order_relaxed) &&
@@ -536,6 +547,7 @@ VorbisStatePool::State* VorbisStatePool::Acquire(std::shared_ptr<const VorbisSet
         const auto count = AlignCount(settings->StateBytes());
         created->storage.reset(new (std::nothrow) std::max_align_t[count]);
         if (!created->storage) return nullptr;
+        created->pool = this;
         created->backingBytes = count * sizeof(std::max_align_t); created->key = key;
         state = created.release(); state->next = all_; all_ = state;
         bytes_ += required; highWater_ = std::max(highWater_, bytes_);
