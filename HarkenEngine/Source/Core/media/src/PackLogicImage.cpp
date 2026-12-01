@@ -2,6 +2,7 @@
 #include <harken/core/BindingTransition.h>
 #include <harken_pack/PackBus.h>
 #include "harken/media/PackLogicImage.h"
+#include "harken/core/StableRowStorage.h"
 #include "harken/media/VorbisDecoder.h"
 
 #include "harken/core/CurrentWorldCodec.h"
@@ -1401,7 +1402,15 @@ struct FileCanonicalSource {
         });
         // Physical input and the builder's 1 KiB prefix workspace share the
         // same 64 KiB budget, independent of media size.
-        std::array<float, kCanonicalReadWindowBytes / sizeof(float)> window;
+        // Release the scan pages immediately instead of growing the caller's stack.
+        detail::StablePageReservation scanPages;
+        if (!scanPages.Reserve(kCanonicalReadWindowBytes, alignof(float)) ||
+            !scanPages.CommitThrough(kCanonicalReadWindowBytes)) {
+            retryWithBytes = maxStreamChannels == 0;
+            return retryWithBytes ? VN_BACKPRESSURE : VN_PACK_RESIDENT_CAPACITY;
+        }
+        const std::span<float, kCanonicalReadWindowBytes / sizeof(float)> window(
+            static_cast<float*>(scanPages.Address()), kCanonicalReadWindowBytes / sizeof(float));
         auto cached = metadata.begin();
         // For mono PCM the physical sample order is the revision order. Keep
         // media chunk boundaries inside each read so even the final zero padding
@@ -1423,7 +1432,7 @@ struct FileCanonicalSource {
         std::size_t currentMedia = 0;
         for (std::uint64_t offset = 0; offset < fileBytes;) {
             auto count = static_cast<std::size_t>(
-                std::min<std::uint64_t>(sizeof(window), fileBytes - offset));
+                std::min<std::uint64_t>(kCanonicalReadWindowBytes, fileBytes - offset));
             while (nextMono < physicalOrder.size()) {
                 const auto index = physicalOrder[nextMono];
                 const auto& media = image.media[index];
@@ -1434,7 +1443,7 @@ struct FileCanonicalSource {
                 }
                 count = static_cast<std::size_t>(offset < media.blobOffset
                     ? std::min<std::uint64_t>(count, media.blobOffset - offset)
-                    : std::min<std::uint64_t>(sizeof(window) / chunkBytes * chunkBytes, mediaEnd - offset));
+                    : std::min<std::uint64_t>(kCanonicalReadWindowBytes / chunkBytes * chunkBytes, mediaEnd - offset));
                 break;
             }
             if (hooks != nullptr && hooks->beforeSequentialRead != nullptr)
