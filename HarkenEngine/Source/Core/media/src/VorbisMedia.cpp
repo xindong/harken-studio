@@ -43,8 +43,8 @@ const VorbisSeekPoint* VorbisMedia::Seek(std::uint64_t frame) const noexcept {
 
 bool VorbisMedia::VerifySegment(std::size_t index) const noexcept {
     if (!packets || index >= segmentChecksums.size()) return false;
-    const auto begin = seek[index].packetOffset;
-    const auto end = index + 1 < seek.size() ? seek[index + 1].packetOffset : packetBytes;
+    const auto begin = seek[index].PacketOffset();
+    const auto end = index + 1 < seek.size() ? seek[index + 1].PacketOffset() : packetBytes;
     return Fnv1a64(packets + begin, static_cast<std::size_t>(end - begin), segmentChecksumSeed) == segmentChecksums[index];
 }
 
@@ -109,7 +109,7 @@ bool ParsePackVorbisPrefix(const void* data, std::size_t prefixBytes, std::uint6
         }
         if (frame % m.seekGranularity == 0) {
             if (frame / m.seekGranularity != m.seek.size()) return false;
-            m.seek.push_back({frame, relative, discard});
+            m.seek.emplace_back(relative, static_cast<std::uint16_t>(discard));
         } else if (!m.loopEnd || frame != m.loopStart) return false;
         lastFrame = frame;
     }
@@ -126,7 +126,7 @@ bool ParseResidentVorbis(const void* data, std::size_t bytes, VorbisMedia& outpu
     std::size_t seek = 0;
     bool loop = !m.loopEnd;
     for (std::uint64_t at = 0; at < m.packetBytes;) {
-        while (seek < m.seek.size() && m.seek[seek].packetOffset == at) ++seek;
+        while (seek < m.seek.size() && m.seek[seek].PacketOffset() == at) ++seek;
         if (m.loopStartPacket == at) loop = true;
         const std::uint8_t* payload = nullptr;
         std::uint32_t size = 0;
@@ -188,14 +188,13 @@ bool ParseVorbisTestMedia(const void* data, std::size_t bytes, VorbisMedia& outp
         m.packetBytes != bytes - metadataBytes) return false;
     m.seek.reserve(static_cast<std::size_t>(seekCount));
     for (std::uint64_t i = 0; i < seekCount; ++i) {
-        VorbisSeekPoint s;
-        s.frame = r.Read(8); s.packetOffset = r.Read(8);
-        s.discardFrames = static_cast<std::uint32_t>(r.Read(4));
-        if (s.frame != i * m.seekGranularity || s.packetOffset >= m.packetBytes ||
-            (i && s.packetOffset < m.seek.back().packetOffset) ||
-            s.discardFrames > m.blockLong / 2 || (i == 0 && (s.packetOffset || s.discardFrames)))
-            return false;
-        m.seek.push_back(s);
+        const auto frame = r.Read(8);
+        const auto offset = r.Read(8);
+        const auto discard = r.Read(4);
+        if (frame != i * m.seekGranularity || offset >= m.packetBytes ||
+            (i && offset < m.seek.back().PacketOffset()) ||
+            discard > m.blockLong / 2 || (i == 0 && (offset || discard))) return false;
+        m.seek.emplace_back(offset, static_cast<std::uint16_t>(discard));
     }
     // Exclude the checksum table itself to avoid a circular digest. Every
     // independently read segment must vouch for its positioning metadata.
@@ -210,7 +209,7 @@ bool ParseVorbisTestMedia(const void* data, std::size_t bytes, VorbisMedia& outp
     for (std::uint64_t at = 0; at < m.packetBytes;) {
         const std::uint8_t* packet = nullptr; std::uint32_t count = 0;
         if (!m.Packet(at, packet, count) || (packet[0] & 1)) return false;
-        while (seekIndex < m.seek.size() && m.seek[seekIndex].packetOffset == at) ++seekIndex;
+        while (seekIndex < m.seek.size() && m.seek[seekIndex].PacketOffset() == at) ++seekIndex;
         if (at == m.loopStartPacket) loopStartFound = true;
         if (at == m.loopEndPacket) loopEndFound = true;
         at += 2 + count;

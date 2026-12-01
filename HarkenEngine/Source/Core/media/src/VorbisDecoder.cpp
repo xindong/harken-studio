@@ -110,8 +110,8 @@ bool VorbisStatePool::State::Read(std::uint64_t frame, std::uint32_t requested,
         const auto* point = media.Seek(frame);
         if (!point) return false;
         Restart(); decodedFrames = decodedOffset = 0;
-        packetOffset = point->packetOffset;
-        const auto skip = frame - point->frame + point->discardFrames;
+        packetOffset = point->PacketOffset();
+        const auto skip = frame % media.seekGranularity + point->discardFrames;
         if (skip > UINT32_MAX) return false;
         discard = static_cast<std::uint32_t>(skip);
         if (media.loopEnd && frame == media.loopStart) {
@@ -199,10 +199,10 @@ bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup, PacketRea
             const auto frames = static_cast<std::uint64_t>(previousBlock / 4 + block / 4);
             if (frames > UINT64_MAX - produced) return false;
             produced += frames;
-            while (seek < media.seek.size() && media.seek[seek].frame + media.prerollFrames < produced) {
+            while (seek < media.seek.size() && static_cast<std::uint64_t>(seek) * media.seekGranularity + media.prerollFrames < produced) {
+                const auto rawFrame = static_cast<std::uint64_t>(seek) * media.seekGranularity + media.prerollFrames;
                 const auto& point = media.seek[seek++];
-                const auto rawFrame = point.frame + media.prerollFrames;
-                if (rawFrame < lastStart || point.packetOffset != previousOffset ||
+                if (rawFrame < lastStart || point.PacketOffset() != previousOffset ||
                     point.discardFrames != rawFrame - lastStart) return false;
             }
             const auto rawLoopStart = media.loopStart + media.prerollFrames;
@@ -471,10 +471,10 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     const bool valid = ValidatePositions(media, stream->settings_->setup_,
         [&](std::uint64_t at, const std::uint8_t*& packet, std::uint32_t& size) {
             if (at == end) {
-                if (next >= rows || (next && media.seek[next].packetOffset != at)) return false;
+                if (next >= rows || (next && media.seek[next].PacketOffset() != at)) return false;
                 if (next != 0) finishSegment();
                 begin = at;
-                end = next + 1 == rows ? media.packetBytes : media.seek[next + 1].packetOffset;
+                end = next + 1 == rows ? media.packetBytes : media.seek[next + 1].PacketOffset();
                 if (end <= begin) return false;
                 if (end - begin > remaining - stream->settings_->Bytes()) {
                     result = VorbisPrepareResult::OutOfMemory;

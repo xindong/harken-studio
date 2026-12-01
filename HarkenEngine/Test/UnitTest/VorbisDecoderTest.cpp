@@ -242,8 +242,8 @@ TEST(VorbisDecoder, ExactAcrossLayoutsSeeksRestartsAndSharedSettings) {
                 SCOPED_TRACE(target);
                 hv_state_restart(state);
                 const auto* point = media.Seek(target);
-                auto skip = point->discardFrames + target - point->frame;
-                auto offset = point->packetOffset;
+                auto skip = point->discardFrames + target % media.seekGranularity;
+                auto offset = point->PacketOffset();
                 std::uint64_t frame = target;
                 while (frame < media.frames) {
                     const std::uint8_t* packet; std::uint32_t bytes;

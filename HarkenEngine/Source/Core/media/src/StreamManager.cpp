@@ -1362,7 +1362,7 @@ std::uint64_t StreamManager::ReadWindowBytes() const noexcept {
 
 std::uint64_t StreamManager::ChunkJob::WindowOffset() const noexcept {
     if (const auto& encoded = file->vorbis) {
-        const auto packet = chunkIndex ? encoded->Media().seek[chunkIndex].packetOffset : 0;
+        const auto packet = chunkIndex ? encoded->Media().seek[chunkIndex].PacketOffset() : 0;
         return file->packBlobOffset + encoded->prefixBytes + packet;
     }
     return hkPackStreamFileChunkOffset(file->toc.payloadOffset, chunkIndex, chunkBytes);
@@ -1592,8 +1592,8 @@ void StreamManager::ResetPacketCursor(StreamSlot& slot, const StreamFile& file) 
     slot.packetOffset = media.packetBytes;
     slot.packetDiscard = 0;
     if (const auto* seek = media.Seek(slot.nextFrame)) {
-        slot.packetOffset = seek->packetOffset;
-        slot.packetDiscard = slot.nextFrame - seek->frame + seek->discardFrames;
+        slot.packetOffset = seek->PacketOffset();
+        slot.packetDiscard = slot.nextFrame % media.seekGranularity + seek->discardFrames;
         if (slot.nextFrame == media.loopStart && media.loopEnd) {
             slot.packetOffset = media.loopStartPacket;
             slot.packetDiscard = media.loopDiscard;
@@ -1629,11 +1629,11 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
         if (cursor.framesServed >= cursor.maxServeFrames) return false;
         if (slot.packetOffset >= media.packetBytes) return fail();
         const auto point = std::upper_bound(media.seek.begin(), media.seek.end(), slot.packetOffset,
-            [](std::uint64_t offset, const VorbisSeekPoint& entry) { return offset < entry.packetOffset; });
+            [](std::uint64_t offset, const VorbisSeekPoint& entry) { return offset < entry.PacketOffset(); });
         if (point == media.seek.begin()) return fail();
         const auto index = static_cast<std::uint32_t>(point - media.seek.begin() - 1);
-        const auto begin = index ? media.seek[index].packetOffset : 0;
-        const auto end = point == media.seek.end() ? media.packetBytes : point->packetOffset;
+        const auto begin = index ? media.seek[index].PacketOffset() : 0;
+        const auto end = point == media.seek.end() ? media.packetBytes : point->PacketOffset();
         if (slot.stagedChunk != index) {
             *job = {&file, index, media.seekGranularity, media.channels, end - begin};
             return true;

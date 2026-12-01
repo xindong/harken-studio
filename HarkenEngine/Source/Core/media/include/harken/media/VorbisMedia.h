@@ -2,6 +2,7 @@
 #define HARKEN_MEDIA_VORBIS_MEDIA_H
 
 #include <cstddef>
+#include <cstring>
 #include <cstdint>
 #include <vector>
 
@@ -15,11 +16,22 @@ inline constexpr std::size_t kHeaderBytes = 112;
 inline constexpr std::size_t kSeekBytes = 20;
 }
 
+// The frame of a seek row is its index times the seek grain. Store the byte
+// offset without alignment padding so long files keep their full 64-bit range.
 struct VorbisSeekPoint {
-    std::uint64_t frame = 0;
-    std::uint64_t packetOffset = 0;
-    std::uint32_t discardFrames = 0;
+    VorbisSeekPoint(std::uint64_t offset, std::uint16_t discard) noexcept : discardFrames(discard) {
+        std::memcpy(offsetBytes, &offset, sizeof(offset));
+    }
+    std::uint64_t PacketOffset() const noexcept {
+        std::uint64_t offset;
+        std::memcpy(&offset, offsetBytes, sizeof(offset));
+        return offset;
+    }
+    std::uint16_t discardFrames;
+private:
+    std::uint8_t offsetBytes[sizeof(std::uint64_t)];
 };
+static_assert(sizeof(VorbisSeekPoint) == 10);
 
 // Parsed metadata borrows immutable bytes from its resource owner. Parsing
 // and index allocation happen during preparation, never during rendering.
