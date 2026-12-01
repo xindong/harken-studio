@@ -1441,9 +1441,8 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
     for (std::uint32_t at = 0; at < frames; at += job.chunkFrames) {
         if (job.cancellation.IsCancelled()) return false;
         const auto* samples = job.directMono + at;
-        if (PackPcmChunkFingerprint(samples, job.chunkFrames) !=
-            file.Checksums()[job.chunkIndex + at / job.chunkFrames]) return false;
-        if (!AllSamplesFinite(samples, job.chunkFrames)) return false;
+        if (!MatchesFinitePackPcmChunk(samples, job.chunkFrames,
+                file.Checksums()[job.chunkIndex + at / job.chunkFrames])) return false;
         job.verifiedFrames += job.chunkFrames;
     }
     return true;

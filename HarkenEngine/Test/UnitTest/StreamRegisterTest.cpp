@@ -727,6 +727,26 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     }
 }
 
+TEST(StreamRegister, FiniteChunkChecksEveryBitAndRejectsNonFinitePayloads) {
+    // Exercise the vector boundary, scalar tail and unaligned input.
+    auto samples = ServiceSamples(66, 0);
+    auto* data = samples.data() + 1;
+    for (const auto frames : {1u, 15u, 16u, 17u, 63u, 64u, 65u}) {
+        const auto good = harken::PackPcmChunkFingerprint(data, frames);
+        ASSERT_TRUE(harken::MatchesFinitePackPcmChunk(data, frames, good));
+        const auto saved = data[frames - 1];
+        data[frames - 1] = saved == 0.25f ? 0.5f : 0.25f;
+        EXPECT_FALSE(harken::MatchesFinitePackPcmChunk(data, frames, good));
+        for (const auto bits : {0x7f800000u, 0xff800000u, 0x7fc00001u}) {
+            std::memcpy(data + frames - 1, &bits, sizeof(bits));
+            EXPECT_FALSE(harken::MatchesFinitePackPcmChunk(data, frames, good));
+            const auto bad = harken::PackPcmChunkFingerprint(data, frames);
+            EXPECT_FALSE(harken::MatchesFinitePackPcmChunk(data, frames, bad));
+        }
+        data[frames - 1] = saved;
+    }
+}
+
 TEST(StreamRegister, StridedVerificationMatchesContiguousBitsAndRejectsInvalidGeometry) {
     const auto data = ServiceSamples(40, 0);
     const auto window = std::span<const float>(data).subspan(1);

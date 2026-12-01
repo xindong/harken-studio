@@ -5,6 +5,16 @@
 #include "harken/core/MediaCodec.h"
 
 #include <algorithm>
+#include <array>
+#if defined(_M_X64) || defined(__x86_64__)
+#define HK_PCM_CRC_X86 1
+#include <immintrin.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+#else
+#define HK_PCM_CRC_X86 0
+#endif
 #include <bit>
 #include <cassert>
 #include <cstring>
@@ -81,8 +91,122 @@ bool PlanarChunkChecksumBuilder::Complete() const noexcept {
     return !m_states.empty() && m_position == m_total;
 }
 
+namespace {
+#if HK_PCM_CRC_X86
+constexpr std::uint64_t kCrc64Polynomial = 0x42f0e1eba9ea3693ULL; // CRC-64/ECMA-182
+constexpr std::uint64_t AdvanceCrcBit(std::uint64_t state) noexcept {
+    return (state << 1) ^ ((state >> 63) ? kCrc64Polynomial : 0);
+}
+constexpr auto kCrc64Bytes = [] {
+    std::array<std::uint64_t, 256> table{};
+    for (unsigned i = 0; i < 256; ++i) {
+        auto value = std::uint64_t{i} << 56;
+        for (int bit = 0; bit < 8; ++bit) value = AdvanceCrcBit(value);
+        table[i] = value;
+    }
+    return table;
+}();
+constexpr std::uint64_t CrcPower(unsigned exponent) noexcept {
+    std::uint64_t value = 1;
+    while (exponent--) value = AdvanceCrcBit(value);
+    return value;
+}
+std::uint64_t CrcBytes(std::uint64_t crc, const unsigned char* bytes, std::size_t count) noexcept {
+    for (std::size_t i = 0; i < count; ++i)
+        crc = (crc << 8) ^ kCrc64Bytes[(crc >> 56) ^ bytes[i]];
+    return crc;
+}
+#if defined(__clang__) || defined(__GNUC__)
+#define HK_CRC_TARGET __attribute__((target("sse2,ssse3,pclmul")))
+#else
+#define HK_CRC_TARGET
+#endif
+bool HasCrcFold() noexcept {
+    static const bool supported = [] {
+#if defined(_MSC_VER)
+        int features[4]; __cpuid(features, 1);
+        return (features[2] & ((1 << 1) | (1 << 9))) == ((1 << 1) | (1 << 9));
+#else
+        return __builtin_cpu_supports("pclmul") && __builtin_cpu_supports("ssse3");
+#endif
+    }();
+    return supported;
+}
+HK_CRC_TARGET inline __m128i FoldCrc(__m128i previous, __m128i powers, __m128i next) noexcept {
+    return _mm_xor_si128(next, _mm_xor_si128(_mm_clmulepi64_si128(previous, powers, 0x00),
+                                               _mm_clmulepi64_si128(previous, powers, 0x11)));
+}
+template<bool checkFinite>
+HK_CRC_TARGET inline __m128i LoadCrc(const unsigned char* source, __m128i reverse, __m128i& invalid) noexcept {
+    const auto bits = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source));
+    if constexpr (checkFinite) {
+        const auto exponent = _mm_set1_epi32(0x7f800000);
+        invalid = _mm_or_si128(invalid, _mm_cmpeq_epi32(_mm_and_si128(bits, exponent), exponent));
+    }
+    return _mm_shuffle_epi8(bits, reverse);
+}
+template<bool checkFinite>
+HK_CRC_TARGET static std::uint64_t CrcSamples(std::uint64_t crc, const float* input,
+        std::size_t count, bool& finite) noexcept {
+    auto* bytes = reinterpret_cast<const unsigned char*>(input);
+    const auto reverse = _mm_setr_epi8(15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0);
+    constexpr auto p192 = CrcPower(192), p128 = CrcPower(128), p576 = CrcPower(576), p512 = CrcPower(512);
+    const auto single = _mm_set_epi64x(p192, p128);
+    const auto four = _mm_set_epi64x(p576, p512);
+    __m128i invalid = _mm_setzero_si128();
+    if (count >= 16) {
+        __m128i first = _mm_xor_si128(_mm_set_epi64x(crc, 0), LoadCrc<checkFinite>(bytes, reverse, invalid));
+        __m128i second = LoadCrc<checkFinite>(bytes + 16, reverse, invalid);
+        __m128i third = LoadCrc<checkFinite>(bytes + 32, reverse, invalid);
+        __m128i fourth = LoadCrc<checkFinite>(bytes + 48, reverse, invalid);
+        bytes += 64; count -= 16;
+        while (count >= 16) {
+            first = FoldCrc(first, four, LoadCrc<checkFinite>(bytes, reverse, invalid));
+            second = FoldCrc(second, four, LoadCrc<checkFinite>(bytes + 16, reverse, invalid));
+            third = FoldCrc(third, four, LoadCrc<checkFinite>(bytes + 32, reverse, invalid));
+            fourth = FoldCrc(fourth, four, LoadCrc<checkFinite>(bytes + 48, reverse, invalid));
+            bytes += 64; count -= 16;
+        }
+        auto tail = FoldCrc(FoldCrc(FoldCrc(first, single, second), single, third), single, fourth);
+        while (count >= 4) {
+            tail = FoldCrc(tail, single, LoadCrc<checkFinite>(bytes, reverse, invalid));
+            bytes += 16; count -= 4;
+        }
+        alignas(16) unsigned char folded[16];
+        _mm_store_si128(reinterpret_cast<__m128i*>(folded), _mm_shuffle_epi8(tail, reverse));
+        crc = CrcBytes(0, folded, sizeof(folded));
+    }
+    if constexpr (checkFinite) {
+        finite &= _mm_movemask_epi8(invalid) == 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            std::uint32_t bits;
+            std::memcpy(&bits, bytes + i * sizeof(float), sizeof(bits));
+            finite &= (bits & 0x7f800000u) != 0x7f800000u;
+        }
+    }
+    return CrcBytes(crc, bytes, count * sizeof(float));
+}
+#undef HK_CRC_TARGET
+#endif
+} // namespace
+
+
 static std::uint64_t FingerprintPlanes(const float* samples, std::size_t count,
     std::size_t planeFrames, std::size_t planeStride) noexcept {
+#if HK_PCM_CRC_X86
+    if (HasCrcFold()) {
+        bool finite = true;
+        if (planeFrames == planeStride) return CrcSamples<false>(0, samples, count, finite);
+        std::uint64_t crc = 0;
+        while (count != 0) {
+            const auto frames = std::min(count, planeFrames);
+            crc = CrcSamples<false>(crc, samples, frames, finite);
+            count -= frames;
+            if (count) samples += planeStride;
+        }
+        return crc;
+    }
+#endif
     // XXH64 over native sample bits. The fingerprints live only in the open
     // Pack, so validation and playback always use the same byte order.
     static_assert(sizeof(float) == sizeof(std::uint32_t));
@@ -148,6 +272,23 @@ static std::uint64_t FingerprintPlanes(const float* samples, std::size_t count,
 
 std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept {
     return FingerprintPlanes(samples, count, count, count);
+}
+
+bool MatchesFinitePackPcmChunk(const float* samples, std::size_t count, std::uint64_t expected) noexcept {
+#if HK_PCM_CRC_X86
+    if (HasCrcFold()) {
+        bool finite = true;
+        const auto fingerprint = CrcSamples<true>(0, samples, count, finite);
+        return finite && fingerprint == expected;
+    }
+#endif
+    if (PackPcmChunkFingerprint(samples, count) != expected) return false;
+    unsigned invalid = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto bits = std::bit_cast<std::uint32_t>(samples[i]);
+        invalid |= (bits & 0x7f800000u) == 0x7f800000u;
+    }
+    return invalid == 0;
 }
 
 bool MatchesPackPcmWindow(std::span<const float> data, std::size_t frames,

@@ -71,6 +71,8 @@ private:
 
 // Process-local integrity check for the verified, padded PCM chunk.
 std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept;
+// Checks the bytes freshly read for this chunk before publishing any samples.
+bool MatchesFinitePackPcmChunk(const float* samples, std::size_t count, std::uint64_t expected) noexcept;
 // Unaligned plane lengths use the contiguous reader. The strided window path
 // accepts whole eight-sample stripes and rejects invalid or truncated geometry.
 bool MatchesPackPcmWindow(std::span<const float> data, std::size_t frames,
