@@ -43,8 +43,12 @@ void Render(const harken::PackTocEntry& media, std::uint32_t mode, harkentest::C
     }
     constexpr auto action = VN_OBJECT_ID(1, 237);
     harken::PlayablePropertyPayloadViewV1 properties{};
-    properties.presentMask = UINT64_C(0x10);
+    properties.presentMask = harken::kResolvedSectionGroupPropertyMaskV1 | UINT64_C(0x10);
+    properties.values[3].bits = 1;
     properties.values[4].bits = streamed ? 1u : 0u;
+    properties.values[6].objectId = VN_BUS_MASTER;
+    properties.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
+    properties.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
     harkentest::DirectSoundActionWorld image(revision, kSound, action,
         harkentest::MakeVariableDefinition(VN_OBJECT_ID(1, 238), harken::VariableKindV1::Smooth,
             0.0f, 1.0f, 0.0f), properties);
