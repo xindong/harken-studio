@@ -13329,6 +13329,24 @@ bool PrepareFrontierQueueOwner(harken::Engine& engine, harken::EngineFrontierQue
         seed, hasSuccessor, checkpointOwner, action);
 }
 
+void SetPendingImmediateEntryWork(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row, bool pending) noexcept {
+    const auto identity = engine.CapturePlayableServiceWorkIdentity(row.identity.slot);
+    const bool recorded = engine.playableServiceWork.SetMembership(identity,
+        harken::RuntimeActivitySet::Ready, pending,
+        [&](harken::Engine::PlayableServiceWorkIdentity current) noexcept {
+            return current == engine.CapturePlayableServiceWorkIdentity(current.slot);
+        });
+    assert(recorded);
+    if (!recorded) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+}
+
+// Ready covers both initial admission and the later discharge of its Queue clock.
+void SetQueueTimingPending(harken::Engine& engine, harken::EnginePlayableServiceRow& row, bool pending) noexcept {
+    row.queueTimingPending = pending;
+    if (pending) SetPendingImmediateEntryWork(engine, row, true);
+}
+
 bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlayScratch& scratch,
     harken::EnginePlayableServiceRow& service, const harken::ContainerProgramViewV3& program,
     const harken::EffectiveQueueState& initial, const harken::EffectiveQueueState& resetInitial,
@@ -13351,7 +13369,7 @@ bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlaySc
         initialService->invocation == service.invocation &&
         initialService->invocationGeneration == service.invocationGeneration &&
         initialService->Invocation().actionFiring != 0) {
-        service.queueTimingPending = true;
+        SetQueueTimingPending(engine, service, true);
         service.queueInitialCohortEntryFrame =
             initialService->queueInitialCohortEntryFrame;
         engine.SetPlayableServiceCohortRoot(service,
@@ -13363,18 +13381,6 @@ bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlaySc
         return false;
     }
     return ReserveInitialSourceAdmission(engine, scratch, service, service.startFrame);
-}
-
-void SetPendingImmediateEntryWork(harken::Engine& engine,
-    const harken::EnginePlayableServiceRow& row, bool pending) noexcept {
-    const auto identity = engine.CapturePlayableServiceWorkIdentity(row.identity.slot);
-    const bool recorded = engine.playableServiceWork.SetMembership(identity,
-        harken::RuntimeActivitySet::Ready, pending,
-        [&](harken::Engine::PlayableServiceWorkIdentity current) noexcept {
-            return current == engine.CapturePlayableServiceWorkIdentity(current.slot);
-        });
-    assert(recorded);
-    if (!recorded) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 }
 
 harken::EnginePlayableServiceRow* NextPendingImmediateEntryService(
@@ -13416,7 +13422,7 @@ void TransferFrontierLeafResource(harken::Engine& engine,
     // The real leaf keeps its parent's initial cohort even when its local
     // container is an ordinary Random/Sequence rather than another Queue.
     child.pendingImmediateEntry = parent.pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, child, child.pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, child, child.pendingImmediateEntry || child.queueTimingPending);
     if (child.pendingImmediateEntry) {
         engine.SetPlayableServiceCohortRoot(child, parent.PendingImmediateCohortRoot());
         child.queueInitialCohortEntryFrame = parent.queueInitialCohortEntryFrame;
@@ -27210,7 +27216,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
     row.rootInstance = instance;
     row.startFrame = startFrame;
     row.pendingImmediateEntry = laneEntry;
-    SetPendingImmediateEntryWork(engine, row, laneEntry);
+    SetPendingImmediateEntryWork(engine, row, laneEntry || row.queueTimingPending);
     row.hasZeroWorkCompletion = logicalCompletion.hasZeroWorkCompletion;
     row.zeroWorkCompletionFrame = zeroWorkCompletionFrame;
     row.variableControlDiscreteHasZeroWorkCompletion =
@@ -52609,7 +52615,8 @@ bool MatchesPrivateCommittedInitialQueueTimingMember(harken::Engine& engine,
 }
 
 void DischargeInitialQueueTimingGates(harken::Engine& engine) noexcept {
-    for (auto& member : engine.playableServices) {
+    for (std::uint32_t cursor = 0; auto* row = NextPendingImmediateEntryService(engine, &cursor);) {
+        auto& member = *row;
         if (!member.queueTimingPending ||
             member.phase == harken::EnginePlayableStartPhase::Free ||
             member.PendingImmediateCohortRoot() == 0) continue;
@@ -53445,7 +53452,7 @@ void ServicePendingImmediateEntries(
         auto& row = *service;
         // A completed entry can leave this conservative work set until the next service.
         if (!row.pendingImmediateEntry) {
-            SetPendingImmediateEntryWork(engine, row, false);
+            if (!row.queueTimingPending) SetPendingImmediateEntryWork(engine, row, false);
             continue;
         }
         if (row.phase != harken::EnginePlayableStartPhase::PendingImmediateEntry) continue;
@@ -74325,8 +74332,10 @@ void TimelineServiceCoordinator::Service() {
                 container.stoppingBlockerHeld
                     ? container.stoppingBlockerFrame : container.earliestFrame);
     }
-    ServiceImmediateLaneReceipts(engine_, observedAudioSequence);
-    if (!engine_.deferPendingImmediateEntriesForTest)
+    if (engine_.activeImmediateEntryAttemptCount != 0 || engine_.timelinePool.HasImmediateLaneGroups())
+        ServiceImmediateLaneReceipts(engine_, observedAudioSequence);
+    if (!engine_.deferPendingImmediateEntriesForTest &&
+        engine_.playableServiceWork.Any(harken::RuntimeActivitySet::Ready))
         ServicePendingImmediateEntries(engine_, &requiredPublicationFrame);
     if (engine_.timelineStartScratch.retryCleanup.active) return;
     if (engine_.actionDeferredRecords.LiveCount() != 0) ServicePendingImmediateStopIntents(engine_);
@@ -74341,6 +74350,76 @@ void TimelineServiceCoordinator::Service() {
     harken::ReclaimRetiredSelectionMemory(engine_);
     if (ObserveActiveArrivalsBeforeArmReclaim(engine_))
         (void)engine_.timelineArms.ReclaimTombstoned(observedAudioSequence);
+    const auto publicationCutoff = [&]() noexcept {
+        std::uint64_t desiredCutoff =
+            engine_.timelinePool.WindowStartFrame() +
+            static_cast<std::uint64_t>(
+                engine_.timelinePool.PublishLeadQuanta()) *
+                engine_.timelinePool.QuantumFrames();
+#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
+        // A pending relative Sound has no fixed start until the audio thread
+        // acknowledges its arm. Keep empty pages writable through that wait.
+        if ((engine_.gameOutputStartup.Opening() || engine_.device.UsesGameOutput()) && requiredPublicationFrame == 0 &&
+            blockingFrame == UINT64_MAX && !engine_.runtimeTransportResetActive &&
+            engine_.timelinePool.LiveTransactionCount() == 0 &&
+            engine_.timelineDeferred.Count() == 0 && engine_.timelineDeferred.PreparedCount() == 0 &&
+            OnlyWaitingRelativeSounds(engine_)) {
+            desiredCutoff = std::min(desiredCutoff, engine_.timelinePool.WindowStartFrame() + std::uint64_t{2} * engine_.timelinePool.QuantumFrames());
+        }
+#endif
+        if (requiredPublicationFrame != 0) {
+            const std::uint64_t quantumFrames =
+                engine_.timelinePool.QuantumFrames();
+            const std::uint64_t requiredCutoff =
+                requiredPublicationFrame > UINT64_MAX - quantumFrames
+                    ? UINT64_MAX
+                    : requiredPublicationFrame + quantumFrames;
+            desiredCutoff = std::max(desiredCutoff, requiredCutoff);
+        }
+        const std::uint64_t windowEnd = engine_.timelinePool.WindowEndFrame();
+        if (desiredCutoff > windowEnd) {
+            desiredCutoff = windowEnd;
+        }
+        return desiredCutoff;
+    };
+    const auto publish = [&](std::uint64_t desiredCutoff) {
+        harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};
+        harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
+        if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
+            blockingFrame = std::min(blockingFrame, pendingPass.value);
+        const std::uint64_t safeCutoff =
+            blockingFrame == UINT64_MAX
+                ? desiredCutoff
+                : std::min(desiredCutoff,
+                           blockingFrame -
+                               blockingFrame % engine_.timelinePool.QuantumFrames());
+        engine_.timelinePlanner.PublishThrough(safeCutoff);
+        if (engine_.immediateEntryAfterPublishHookForTest != nullptr)
+            engine_.immediateEntryAfterPublishHookForTest(
+                engine_, engine_.immediateEntryAfterPublishContextForTest);
+    };
+    const std::uint64_t budgetQuantumStamp =
+        engine_.timelinePool.WindowStartQuantum();
+    if (budgetQuantumStamp_ != budgetQuantumStamp) {
+        budgetQuantumStamp_ = budgetQuantumStamp;
+        materializationsUsed_ = 0;
+        budgetPacedForStamp_ = false;
+    }
+    if (fixedPlayQuotaQuantum_ != observedAudioSequence) {
+        fixedPlayQuotaQuantum_ = observedAudioSequence;
+        fixedPlayBeforeDeadlineUsed_ = false;
+        fixedPlayExpiredUsed_ = false;
+    }
+
+    // With no retained programs or deferred claims, the current owners already
+    // supplied all blockers. Publish on the same clock as the general route.
+    if (engine_.timelineProgramSets[0] == nullptr && engine_.timelineProgramSets[1] == nullptr &&
+        !engine_.timelinePlanner.HasDeferredMaintenance() && engine_.actionDeferredRecords.LiveCount() == 0 &&
+        !engine_.runtimeTransportResetActive && !engine_.forceRetainedPagePublicationPressureForTest) {
+        publish(std::min(engine_.timelinePool.WindowEndFrame(),
+                         std::max(publicationCutoff(), observedAudioFrame)));
+        return;
+    }
     const harken::EngineTimelineProgramSet* currentSet = nullptr;
     for (const std::unique_ptr<harken::EngineTimelineProgramSet>& set :
          engine_.timelineProgramSets) {
@@ -74633,35 +74712,8 @@ void TimelineServiceCoordinator::Service() {
         }
     }
 
-    std::uint64_t desiredCutoff =
-        engine_.timelinePool.WindowStartFrame() +
-        static_cast<std::uint64_t>(
-            engine_.timelinePool.PublishLeadQuanta()) *
-            engine_.timelinePool.QuantumFrames();
-#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
-    // A pending relative Sound has no fixed start until the audio thread
-    // acknowledges its arm. Keep empty pages writable through that wait.
-    if ((engine_.gameOutputStartup.Opening() || engine_.device.UsesGameOutput()) && requiredPublicationFrame == 0 &&
-        blockingFrame == UINT64_MAX && !engine_.runtimeTransportResetActive &&
-        engine_.timelinePool.LiveTransactionCount() == 0 &&
-        engine_.timelineDeferred.Count() == 0 && engine_.timelineDeferred.PreparedCount() == 0 &&
-        OnlyWaitingRelativeSounds(engine_)) {
-        desiredCutoff = std::min(desiredCutoff, engine_.timelinePool.WindowStartFrame() + std::uint64_t{2} * engine_.timelinePool.QuantumFrames());
-    }
-#endif
-    if (requiredPublicationFrame != 0) {
-        const std::uint64_t quantumFrames =
-            engine_.timelinePool.QuantumFrames();
-        const std::uint64_t requiredCutoff =
-            requiredPublicationFrame > UINT64_MAX - quantumFrames
-                ? UINT64_MAX
-                : requiredPublicationFrame + quantumFrames;
-        desiredCutoff = std::max(desiredCutoff, requiredCutoff);
-    }
-    const std::uint64_t windowEnd = engine_.timelinePool.WindowEndFrame();
-    if (desiredCutoff > windowEnd) {
-        desiredCutoff = windowEnd;
-    }
+    const auto windowEnd = engine_.timelinePool.WindowEndFrame();
+    auto desiredCutoff = publicationCutoff();
     const std::uint64_t deferredPublicationBlocker =
         engine_.runtimeTransportResetActive
             ? UINT64_MAX
@@ -74695,13 +74747,6 @@ void TimelineServiceCoordinator::Service() {
             }
         }
     }
-    const std::uint64_t budgetQuantumStamp =
-        engine_.timelinePool.WindowStartQuantum();
-    if (budgetQuantumStamp_ != budgetQuantumStamp) {
-        budgetQuantumStamp_ = budgetQuantumStamp;
-        materializationsUsed_ = 0;
-        budgetPacedForStamp_ = false;
-    }
     const std::uint32_t ordinaryBudget =
         deferredMaterializationBudgetForTests_ != 0
             ? deferredMaterializationBudgetForTests_
@@ -74733,11 +74778,6 @@ void TimelineServiceCoordinator::Service() {
         engine_.hasDeferredPairFault = true;
         engine_.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
-    if (fixedPlayQuotaQuantum_ != observedAudioSequence) {
-        fixedPlayQuotaQuantum_ = observedAudioSequence;
-        fixedPlayBeforeDeadlineUsed_ = false;
-        fixedPlayExpiredUsed_ = false;
-    }
     if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
         for (const harken::FixedPlayClaimMode mode :
              {harken::FixedPlayClaimMode::BeforeDeadline,
@@ -74865,20 +74905,7 @@ void TimelineServiceCoordinator::Service() {
             (void)TryQueueTimelineDeclickStop(engine_, occurrence);
         }
     }
-    harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};
-    harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
-    if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
-        blockingFrame = std::min(blockingFrame, pendingPass.value);
-    const std::uint64_t safeCutoff =
-        blockingFrame == UINT64_MAX
-            ? desiredCutoff
-            : std::min(desiredCutoff,
-                       blockingFrame -
-                           blockingFrame % engine_.timelinePool.QuantumFrames());
-    engine_.timelinePlanner.PublishThrough(safeCutoff);
-    if (engine_.immediateEntryAfterPublishHookForTest != nullptr)
-        engine_.immediateEntryAfterPublishHookForTest(
-            engine_, engine_.immediateEntryAfterPublishContextForTest);
+    publish(desiredCutoff);
 
     std::array<bool, 2> reclaimableSets{};
     bool hasSupersededSet = false;
@@ -83140,6 +83167,7 @@ bool HasEffectChainPublicationConsumers(const Engine& engine) noexcept {
 }
 
 void ReclaimRetiredSelectionMemory(Engine& engine) noexcept {
+    if (engine.selectionMemory.RowCount() == 0) return;
     const bool packAuthority =
         engine.packComposition.Authority() == PackAuthorityMode::Pack;
     const WorldGeneration currentGeneration = packAuthority
@@ -89282,8 +89310,8 @@ bool PrepareContainerQueueRoot(
         engine.SetPlayableServiceCohortRoot(row, context.rootHandle);
     // A terminal direct child has no successor timing cohort. A retained
     // frontier child still owns its independently prepared timing resources.
-    row.queueTimingPending = row.pendingImmediateEntry &&
-        (hasContinuation || scratch->frontierInitialChild.Valid());
+    SetQueueTimingPending(engine, row, row.pendingImmediateEntry &&
+        (hasContinuation || scratch->frontierInitialChild.Valid()));
     if (row.queueTimingPending)
         row.queueInitialCohortEntryFrame = context.admittedImmediateFrame;
     if (ownerInstance == 0) {
@@ -91796,8 +91824,7 @@ bool PrepareQueueContinuation(
             row.invocation == scratch->row->invocation &&
             row.invocationGeneration == scratch->row->invocationGeneration &&
             row.Invocation().actionFiring == row.PendingImmediateCohortRoot();
-        row.queueTimingPending = sameInitialCohort ||
-            scratch->row->pendingImmediateEntry;
+        SetQueueTimingPending(engine, row, sameInitialCohort || scratch->row->pendingImmediateEntry);
         if (row.queueTimingPending && !sameInitialCohort)
             row.queueInitialCohortEntryFrame =
                 scratch->row->queueInitialCohortEntryFrame;
@@ -93714,7 +93741,7 @@ bool PromoteInitialVariableControlQueuesToLane(
             queue->invocation != root->invocation ||
             queue->invocationGeneration != root->invocationGeneration)
             return false;
-        queue->queueTimingPending = true;
+        SetQueueTimingPending(*plan.engine, *queue, true);
         queue->queueInitialCohortEntryFrame = plan.admittedImmediateFrame;
         plan.engine->SetPlayableServiceCohortRoot(*queue, firing);
     }
@@ -96044,7 +96071,7 @@ bool PrepareContainerSingleLeaf(
         (instanceKind != harken::PlayableKind::Container || directOrdinaryStream);
     row->pendingDirectEntryFrame = row->pendingDirectStartBinding ? startFrame : 0;
     row->pendingImmediateEntry = pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     if (pendingImmediateEntry) {
         row->pendingImmediateTimeDomain = planned.deferredFrame == 0
             ? harken::ImmediateLaneTimeDomain::RelativeToAnchor
@@ -96354,7 +96381,7 @@ bool PrepareContainerSingleLeaf(
         row->pendingDirectStartBinding = false;
         row->pendingDirectEntryFrame = 0;
         row->pendingImmediateEntry = false;
-        SetPendingImmediateEntryWork(engine, *row, false);
+        SetPendingImmediateEntryWork(engine, *row, row->queueTimingPending);
         row->zeroWorkMarker = true;
         row->pendingFutureCount = 1;
         row->hasZeroWorkCompletion = false;
@@ -96774,10 +96801,10 @@ bool PrepareContainerCompositeQueueChild(
         static_cast<std::uint32_t>(memberBase);
     row->QueuePayload().queueCurrentScheduleLeafCount = materialized.leafCount;
     row->pendingImmediateEntry = pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     engine.SetPlayableServiceCohortRoot(*row, pendingImmediateEntry
         ? context.rootHandle : 0);
-    row->queueTimingPending = pendingImmediateEntry && initialQueue;
+    SetQueueTimingPending(engine, *row, pendingImmediateEntry && initialQueue);
     if (row->queueTimingPending)
         row->queueInitialCohortEntryFrame = context.admittedImmediateFrame;
     row->pendingFutureCount = markerOnly ? 1u : materialized.leafCount;
@@ -103805,7 +103832,7 @@ bool PrepareStaticScheduleExecution(
     row->pendingDirectStartBinding = (context.directRoot || context.pendingScheduleAnchor) && !markerOnly;
     row->pendingDirectEntryFrame = row->pendingDirectStartBinding ? baseStartFrame : 0;
     row->pendingImmediateEntry = pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     row->pendingFutureCount = markerOnly ? 1u : materialized.leafCount;
     row->startFrame = markerOnly
         ? zeroWorkCompletionFrame

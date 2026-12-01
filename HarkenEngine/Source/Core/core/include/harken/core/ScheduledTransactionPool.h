@@ -1257,6 +1257,7 @@ public:
         immediateLaneRowStorageContext_ = nullptr;
         prepareImmediateLaneRowStorage_ = nullptr;
     }
+    bool HasImmediateLaneGroups() const noexcept { return immediateLaneGroups_.ConstructedCount() != 0; }
     std::size_t ImmediateLaneRowStorageBytes() const noexcept { return immediateLaneGroups_.RequestedBytes(); }
     std::size_t ImmediateLaneRowCommittedBytes() const noexcept { return immediateLaneGroups_.CommittedBytes(); }
     std::size_t ImmediateLaneRowReservedBytes() const noexcept { return immediateLaneGroups_.ReservedBytes(); }
