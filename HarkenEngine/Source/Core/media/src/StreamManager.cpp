@@ -1497,11 +1497,25 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
     // When one read takes a service interval, amortize subsequent waits with
     // the full window. The frame target and the integrity unit stay the same.
     const bool measure = encoded && !window.slowPacketSource;
-    const auto cap = measure ? std::clamp<std::size_t>(2 * required, 4096, ReadWindow::kCapacityBytes)
+    const auto cap = measure ? std::clamp<std::size_t>(2 * required, 8192, ReadWindow::kCapacityBytes)
                              : ReadWindow::kCapacityBytes;
-    const auto wanted = static_cast<std::size_t>(std::min<std::uint64_t>(cap, length - offset));
-    if (wanted <= required) return direct();
-    if (!window.Resize(wanted)) return direct();
+    const auto capacity = static_cast<std::size_t>(std::min<std::uint64_t>(cap, length - offset));
+    auto wanted = capacity;
+    if (encoded && wanted > required && wanted < length - offset) {
+        // A partial following segment cannot be validated or served. Stop at
+        // the last complete segment while retaining the fixed window backing.
+        const auto& seek = encoded->Media().seek;
+        const auto begin = job.chunkIndex ? seek[job.chunkIndex].PacketOffset() : 0;
+        const auto first = seek.begin() + job.chunkIndex + 1u;
+        const auto next = std::upper_bound(first, seek.end(),
+            begin + wanted, [](std::uint64_t limit, const VorbisSeekPoint& point) {
+                return limit < point.PacketOffset();
+            });
+        if (next != first)
+            wanted = static_cast<std::size_t>((next - 1)->PacketOffset() - begin);
+    }
+    if (capacity <= required) return direct();
+    if (!window.Resize(capacity)) return direct();
     std::size_t received = 0;
     const auto started = measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     while (received < required) {
