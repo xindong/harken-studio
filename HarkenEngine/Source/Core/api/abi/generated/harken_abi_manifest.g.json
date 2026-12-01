@@ -219,6 +219,7 @@
           "VN_PACK_UNLOAD_REFUSE_IF_USED",
           "VN_CANONICAL_PACK_SET_MEMBER_PROVIDER",
           "VN_CANONICAL_PACK_SET_MEMBER_ROOT",
+          "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE",
           "VN_PACK_MEMBER_KEEP",
           "VN_PACK_MEMBER_CONTENT",
           "VN_PACK_PREVIEW_UNSUPPORTED",
@@ -439,7 +440,8 @@
           "VnDeviceMode": [
             "VN_DEVICE_REAL",
             "VN_DEVICE_NULL",
-            "VN_DEVICE_REAL_BACKGROUND"
+            "VN_DEVICE_REAL_BACKGROUND",
+            "VN_DEVICE_HOST"
           ],
           "VnDynamicCapabilityFlags": [
             "VN_DYNAMIC_CAP_CONTROL_USES_BINDING",
@@ -1430,6 +1432,7 @@
           "VnVariableTicketQueryResultV1",
           "VnVariableQueryDescV1",
           "VnAbiVersionInfo",
+          "VnHostOutputFormatV1",
           "VnPackFormatVersionInfo",
           "VnVariableCatalogInfoV1",
           "VnVariableQueryResultV1",
@@ -1485,7 +1488,7 @@
         "VN_ABI_VERSION_MINOR": {
           "edition": "core",
           "type": "u32",
-          "value": 5
+          "value": 6
         },
         "VN_ATTENUATION_MAX_CURVE_POINTS": {
           "edition": "core",
@@ -1514,6 +1517,11 @@
           "edition": "core",
           "type": "i32",
           "value": 0
+        },
+        "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE": {
+          "edition": "core",
+          "type": "u32",
+          "value": 4
         },
         "VN_CANONICAL_PACK_SET_MEMBER_CONTENT": {
           "edition": "core",
@@ -2271,6 +2279,7 @@
           "backing": "u32",
           "edition": "core",
           "values": {
+            "VN_DEVICE_HOST": 3,
             "VN_DEVICE_NULL": 1,
             "VN_DEVICE_REAL": 0,
             "VN_DEVICE_REAL_BACKGROUND": 2
@@ -4549,6 +4558,38 @@
           "edition": "core",
           "name": "Vn_Resume",
           "parameters": [],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_QueryHostOutputFormat",
+          "parameters": [
+            {
+              "ctype": "VnHostOutputFormatV1*",
+              "name": "outFormat"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_RenderHostOutput",
+          "parameters": [
+            {
+              "ctype": "float*",
+              "name": "interleavedOut"
+            },
+            {
+              "ctype": "uint32_t",
+              "name": "frameCount"
+            },
+            {
+              "ctype": "uint32_t",
+              "name": "channelCount"
+            }
+          ],
           "returnType": "VnResult"
         },
         {
@@ -6864,6 +6905,7 @@
         "Vn_QueryActionPlaybackReadiness",
         "Vn_QueryActionSeek",
         "Vn_QueryActionStep",
+        "Vn_QueryHostOutputFormat",
         "Vn_QueryPackFormatVersion",
         "Vn_QueryStreamSource",
         "Vn_QueryVariable",
@@ -6885,6 +6927,7 @@
         "Vn_RemoteGetStatus",
         "Vn_RemoteStart",
         "Vn_RemoteStop",
+        "Vn_RenderHostOutput",
         "Vn_ReparentBus",
         "Vn_ReplaceAttenuation",
         "Vn_ReplaceBinding",
@@ -10298,9 +10341,49 @@
                 "type": "u32"
               },
               "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "scheduleLeadBlocks",
+              "offset": 352,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved13",
+              "offset": 356,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "scheduleHorizonFrames",
+              "offset": 360,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "maxTransactionSpanFrames",
+              "offset": 368,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
             }
           ],
-          "size": 352
+          "size": 376
         },
         "VnCurrentWorldLoadDesc": {
           "alignment": 8,
@@ -11724,6 +11807,73 @@
             }
           ],
           "size": 32
+        },
+        "VnHostOutputFormatV1": {
+          "alignment": 4,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "sampleRate",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "channelCount",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "channelLayout",
+              "offset": 12,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "blockFrames",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 20,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 24
         },
         "VnInitPackInspectReport": {
           "alignment": 8,
@@ -26438,7 +26588,8 @@
               280,
               288,
               344,
-              352
+              352,
+              376
             ],
             "boundaries": [
               {
@@ -26500,6 +26651,10 @@
               {
                 "field": "maxActionCooldownRows",
                 "size": 344
+              },
+              {
+                "field": "scheduleLeadBlocks",
+                "size": 352
               }
             ],
             "boundaryFields": [
@@ -26517,9 +26672,10 @@
               "maxBusTopologyOwners",
               "maxActionFirings",
               "maxCatalogEntries",
-              "maxActionCooldownRows"
+              "maxActionCooldownRows",
+              "scheduleLeadBlocks"
             ],
-            "currentSize": 352,
+            "currentSize": 376,
             "missingFields": "engine-defaults",
             "mode": "exact-discrete-prefix",
             "source": "explicit",
@@ -26650,6 +26806,15 @@
               32
             ],
             "currentSize": 32,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
+          "VnHostOutputFormatV1": {
+            "acceptedSizes": [
+              24
+            ],
+            "currentSize": 24,
             "mode": "exact-current",
             "source": "default",
             "unknownSize": "reject"
@@ -27574,7 +27739,7 @@
       }
     }
   },
-  "contractSha256": "8b86bee12f1a8af34accf31cc8616a8920ebe4a6d32e447a1073da66bd2c4ce6",
+  "contractSha256": "71314246820906014503af5b5b4fef92d9ea6d145d2fbcf23d4b3106770691dd",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

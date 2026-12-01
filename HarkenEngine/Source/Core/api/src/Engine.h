@@ -12,6 +12,7 @@
 #include <harken/ObjectId.h>
 #include "DeviceBackend.h"
 #include "GameOutputStartup.h"
+#include "HostBackend.h"
 #include "EngineFrontierOwnerLedger.h"
 #include "EnginePendingSelectionBatch.h"
 #include "EngineNativeVoiceSide.h"
@@ -7254,6 +7255,7 @@ public:
                     projectGenerationInstallAckSideTable.size()),
                 &projectGenerationInstallAckRing, &originalSourceSubmissions),
            nullBackend(mixer, resolved),
+           hostBackend(mixer, resolved),
            device((openingOutput ? *openingOutput : localOutput).device),
            gameOutputStartup((openingOutput ? *openingOutput : localOutput).startup) {
         playableInstances.SetStoragePreparation(this, [](void* context, std::uint32_t count) noexcept {
@@ -15714,6 +15716,7 @@ public:
     TimelineExecutor timelineExecutor;
     MixerLoop mixer;
     NullBackend nullBackend;
+    HostBackend hostBackend;
     std::unique_ptr<TimelineServiceCoordinator> timelineService;
     // Logic-thread lifecycle state. The Engine and all render/content state
     // remain intact while the real device is absent and can be rebuilt.

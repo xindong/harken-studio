@@ -173,7 +173,7 @@ namespace Harken
             Off(f, "VnRemoteClientBus", "id", Marshal.OffsetOf<VnRemoteClientBus>("id"), 0);
             Off(f, "VnRemoteClientBus", "generation", Marshal.OffsetOf<VnRemoteClientBus>("generation"), 16);
             Off(f, "VnRemoteClientBus", "peak", Marshal.OffsetOf<VnRemoteClientBus>("peak"), 20);
-            Size(f, "VnConfig", Marshal.SizeOf<VnConfig>(), 352);
+            Size(f, "VnConfig", Marshal.SizeOf<VnConfig>(), 376);
             Off(f, "VnConfig", "structSize", Marshal.OffsetOf<VnConfig>("structSize"), 0);
             Off(f, "VnConfig", "sampleRate", Marshal.OffsetOf<VnConfig>("sampleRate"), 4);
             Off(f, "VnConfig", "blockFrames", Marshal.OffsetOf<VnConfig>("blockFrames"), 8);
@@ -251,6 +251,10 @@ namespace Harken
             Off(f, "VnConfig", "maxPackReplacementPeakBytes", Marshal.OffsetOf<VnConfig>("maxPackReplacementPeakBytes"), 336);
             Off(f, "VnConfig", "maxActionCooldownRows", Marshal.OffsetOf<VnConfig>("maxActionCooldownRows"), 344);
             Off(f, "VnConfig", "reserved12", Marshal.OffsetOf<VnConfig>("reserved12"), 348);
+            Off(f, "VnConfig", "scheduleLeadBlocks", Marshal.OffsetOf<VnConfig>("scheduleLeadBlocks"), 352);
+            Off(f, "VnConfig", "reserved13", Marshal.OffsetOf<VnConfig>("reserved13"), 356);
+            Off(f, "VnConfig", "scheduleHorizonFrames", Marshal.OffsetOf<VnConfig>("scheduleHorizonFrames"), 360);
+            Off(f, "VnConfig", "maxTransactionSpanFrames", Marshal.OffsetOf<VnConfig>("maxTransactionSpanFrames"), 368);
             Size(f, "VnPCMDesc", Marshal.SizeOf<VnPCMDesc>(), 48);
             Off(f, "VnPCMDesc", "structSize", Marshal.OffsetOf<VnPCMDesc>("structSize"), 0);
             Off(f, "VnPCMDesc", "sampleRate", Marshal.OffsetOf<VnPCMDesc>("sampleRate"), 4);
@@ -1151,6 +1155,13 @@ namespace Harken
             Off(f, "VnAbiVersionInfo", "structSize", Marshal.OffsetOf<VnAbiVersionInfo>("structSize"), 0);
             Off(f, "VnAbiVersionInfo", "major", Marshal.OffsetOf<VnAbiVersionInfo>("major"), 4);
             Off(f, "VnAbiVersionInfo", "minor", Marshal.OffsetOf<VnAbiVersionInfo>("minor"), 8);
+            Size(f, "VnHostOutputFormatV1", Marshal.SizeOf<VnHostOutputFormatV1>(), 24);
+            Off(f, "VnHostOutputFormatV1", "structSize", Marshal.OffsetOf<VnHostOutputFormatV1>("structSize"), 0);
+            Off(f, "VnHostOutputFormatV1", "sampleRate", Marshal.OffsetOf<VnHostOutputFormatV1>("sampleRate"), 4);
+            Off(f, "VnHostOutputFormatV1", "channelCount", Marshal.OffsetOf<VnHostOutputFormatV1>("channelCount"), 8);
+            Off(f, "VnHostOutputFormatV1", "channelLayout", Marshal.OffsetOf<VnHostOutputFormatV1>("channelLayout"), 12);
+            Off(f, "VnHostOutputFormatV1", "blockFrames", Marshal.OffsetOf<VnHostOutputFormatV1>("blockFrames"), 16);
+            Off(f, "VnHostOutputFormatV1", "reserved0", Marshal.OffsetOf<VnHostOutputFormatV1>("reserved0"), 20);
             Size(f, "VnPackFormatVersionInfo", Marshal.SizeOf<VnPackFormatVersionInfo>(), 12);
             Off(f, "VnPackFormatVersionInfo", "structSize", Marshal.OffsetOf<VnPackFormatVersionInfo>("structSize"), 0);
             Off(f, "VnPackFormatVersionInfo", "oldestReadable", Marshal.OffsetOf<VnPackFormatVersionInfo>("oldestReadable"), 4);
