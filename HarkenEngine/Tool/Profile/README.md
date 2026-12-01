@@ -14,3 +14,12 @@ LLVM profile and rebuilds the shipping DLL at
 shipping binaries use separate build directories. Use a separate output
 directory for each concurrent build. For an offline dependency cache,
 pass the usual CMake cache overrides with repeated `--cmake-arg=-D...`.
+
+To also lay out shipping code in first-use order, append
+`--layout-pack INIT INIT_ID CONTENT CONTENT_ID ACTION_HI ACTION_LO`. Pass paths
+to a matching Init and Content Pack, their decimal stable IDs, and the two
+decimal halves of a looping or long audible Action ID. Repeat the option to
+include more workloads, such as PCM and Vorbis. Each workload runs in a new
+process, activates the files through the public API, plays 96 null-device
+blocks, stops the Action, and unloads the Pack. The builder orders only
+symbols present in the shipping linker map and relinks the release DLL.
