@@ -7136,7 +7136,7 @@ public:
           registry(vorbis),
           packComposition(packGenerationFloor),
           packs(handleFloors.pack),
-          streams(resolved),
+          streams(resolved, &vorbis),
           effectBank(resolved),
           decisions(UINT32_MAX,
                     resolved.maxParticipantsPerDecision),
