@@ -2,6 +2,7 @@
 #include "harken/core/StreamRing.h"
 #include "harken/media/VorbisSetupBatch.h"
 #include "harken/media/PackFormat.h"
+#include "harken/media/PackMediaRange.h"
 #include "harken/core/CpuClock.h"
 #include "../../../../ThirdParty/vorbis-decoder/decoder.h"
 #include <algorithm>
@@ -483,11 +484,15 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
                 segment.resize(static_cast<std::size_t>(end - begin));
                 if (ReadStreamBytes(source, offset + prefixSize + begin, segment.data(), segment.size(), {}) != StreamReadStatus::Ok)
                     return false;
-                const auto hashes = Fnv1a64Pair(segment.data(), segment.size(), segment.data(), segment.size(),
-                    hash, kFnv1a64OffsetBasis);
-                if (artifactHash) *artifactHash = Fnv1a64(segment.data(), segment.size(), *artifactHash);
-                hash = hashes[0];
-                media.segmentChecksums[next++] = hashes[1];
+                if (artifactHash) {
+                    const auto hashes = Fnv1a64Pair(segment.data(), segment.size(), segment.data(), segment.size(),
+                        hash, *artifactHash);
+                    hash = hashes[0];
+                    *artifactHash = hashes[1];
+                } else {
+                    hash = Fnv1a64(segment.data(), segment.size(), hash);
+                }
+                media.segmentChecksums[next++] = PackStreamSegmentFingerprint(segment.data(), segment.size());
                 stream->maxSegmentBytes = std::max(stream->maxSegmentBytes, segment.size());
             }
             if (at > end || end - at < 4) return false;

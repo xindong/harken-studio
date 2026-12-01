@@ -146,31 +146,30 @@ HK_CRC_TARGET inline __m128i LoadCrc(const unsigned char* source, __m128i revers
     return _mm_shuffle_epi8(bits, reverse);
 }
 template<bool checkFinite>
-HK_CRC_TARGET static std::uint64_t CrcSamples(std::uint64_t crc, const float* input,
-        std::size_t count, bool& finite) noexcept {
-    auto* bytes = reinterpret_cast<const unsigned char*>(input);
+HK_CRC_TARGET static std::uint64_t CrcBuffer(std::uint64_t crc, const unsigned char* bytes,
+        std::size_t size, bool& finite) noexcept {
     const auto reverse = _mm_setr_epi8(15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0);
     constexpr auto p192 = CrcPower(192), p128 = CrcPower(128), p576 = CrcPower(576), p512 = CrcPower(512);
     const auto single = _mm_set_epi64x(p192, p128);
     const auto four = _mm_set_epi64x(p576, p512);
     __m128i invalid = _mm_setzero_si128();
-    if (count >= 16) {
+    if (size >= 64) {
         __m128i first = _mm_xor_si128(_mm_set_epi64x(crc, 0), LoadCrc<checkFinite>(bytes, reverse, invalid));
         __m128i second = LoadCrc<checkFinite>(bytes + 16, reverse, invalid);
         __m128i third = LoadCrc<checkFinite>(bytes + 32, reverse, invalid);
         __m128i fourth = LoadCrc<checkFinite>(bytes + 48, reverse, invalid);
-        bytes += 64; count -= 16;
-        while (count >= 16) {
+        bytes += 64; size -= 64;
+        while (size >= 64) {
             first = FoldCrc(first, four, LoadCrc<checkFinite>(bytes, reverse, invalid));
             second = FoldCrc(second, four, LoadCrc<checkFinite>(bytes + 16, reverse, invalid));
             third = FoldCrc(third, four, LoadCrc<checkFinite>(bytes + 32, reverse, invalid));
             fourth = FoldCrc(fourth, four, LoadCrc<checkFinite>(bytes + 48, reverse, invalid));
-            bytes += 64; count -= 16;
+            bytes += 64; size -= 64;
         }
         auto tail = FoldCrc(FoldCrc(FoldCrc(first, single, second), single, third), single, fourth);
-        while (count >= 4) {
+        while (size >= 16) {
             tail = FoldCrc(tail, single, LoadCrc<checkFinite>(bytes, reverse, invalid));
-            bytes += 16; count -= 4;
+            bytes += 16; size -= 16;
         }
         alignas(16) unsigned char folded[16];
         _mm_store_si128(reinterpret_cast<__m128i*>(folded), _mm_shuffle_epi8(tail, reverse));
@@ -178,13 +177,19 @@ HK_CRC_TARGET static std::uint64_t CrcSamples(std::uint64_t crc, const float* in
     }
     if constexpr (checkFinite) {
         finite &= _mm_movemask_epi8(invalid) == 0;
-        for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t i = 0; i < size / sizeof(float); ++i) {
             std::uint32_t bits;
             std::memcpy(&bits, bytes + i * sizeof(float), sizeof(bits));
             finite &= (bits & 0x7f800000u) != 0x7f800000u;
         }
     }
-    return CrcBytes(crc, bytes, count * sizeof(float));
+    return CrcBytes(crc, bytes, size);
+}
+template<bool checkFinite>
+static std::uint64_t CrcSamples(std::uint64_t crc, const float* samples, std::size_t count,
+                                bool& finite) noexcept {
+    return CrcBuffer<checkFinite>(crc, reinterpret_cast<const unsigned char*>(samples),
+                                  count * sizeof(float), finite);
 }
 #undef HK_CRC_TARGET
 #endif
@@ -272,6 +277,16 @@ static std::uint64_t FingerprintPlanes(const float* samples, std::size_t count,
 
 std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept {
     return FingerprintPlanes(samples, count, count, count);
+}
+
+std::uint64_t PackStreamSegmentFingerprint(const std::uint8_t* bytes, std::size_t size) noexcept {
+#if HK_PCM_CRC_X86
+    if (HasCrcFold()) {
+        bool finite = true;
+        return CrcBuffer<false>(0, bytes, size, finite);
+    }
+#endif
+    return Fnv1a64(bytes, size);
 }
 
 bool MatchesFinitePackPcmChunk(const float* samples, std::size_t count, std::uint64_t expected) noexcept {

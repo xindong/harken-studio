@@ -727,6 +727,24 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     }
 }
 
+TEST(StreamRegister, CompressedSegmentIntegrityIncludesUnalignedTailBytes) {
+    std::array<std::uint8_t, 131> storage{};
+    auto* bytes = storage.data() + 1;
+    for (std::size_t i = 0; i < storage.size() - 1; ++i)
+        bytes[i] = static_cast<std::uint8_t>(i + 1);
+    for (const auto size : {1u, 15u, 16u, 17u, 62u, 63u, 64u, 65u, 129u}) {
+        const auto expected = harken::PackStreamSegmentFingerprint(bytes, size);
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes[i] ^= 0x80;
+            EXPECT_NE(harken::PackStreamSegmentFingerprint(bytes, size), expected);
+            bytes[i] ^= 0x80;
+        }
+        bytes[size] ^= 0x80;
+        EXPECT_EQ(harken::PackStreamSegmentFingerprint(bytes, size), expected);
+        bytes[size] ^= 0x80;
+    }
+}
+
 TEST(StreamRegister, FiniteChunkChecksEveryBitAndRejectsNonFinitePayloads) {
     // Exercise the vector boundary, scalar tail and unaligned input.
     auto samples = ServiceSamples(66, 0);

@@ -1542,7 +1542,7 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     const StreamFile& file = *job.file;
     const auto bytes = static_cast<std::size_t>(job.chunkBytes);
     if (file.vorbis)
-        return Fnv1a64(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
+        return PackStreamSegmentFingerprint(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
     const auto expected = file.Checksums()[job.chunkIndex];
     if (file.packRange) {
         const auto data = std::span<const float>(window.storage).subspan(window.selectedOffset / sizeof(float));
