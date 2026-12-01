@@ -45369,14 +45369,15 @@ void ExpectEffectiveQueueState(const harken::EffectiveQueueState& expected,
 
 void CaptureCanonicalResetProjection(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& row, const CanonicalActionWorld& image,
-    harken::EffectiveQueueState* final) {
+    harken::EffectiveQueueState* final, std::uint32_t firstIndex = 0) {
     harken::EffectiveQueueState current{};
     harken::EffectiveQueueState first{};
     ASSERT_TRUE(engine.queueInstances.ResolveResetSelection(row.queueInstance, &current, &first));
-    EXPECT_EQ(image.queueChildren[0].stableChildOrdinal, first.currentChildOrdinal);
+    EXPECT_EQ(image.queueChildren[firstIndex].stableChildOrdinal, first.currentChildOrdinal);
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-        harken::ResolveSequenceQueueStep(image.containers[2], first, final));
-    EXPECT_EQ(image.queueChildren[1].stableChildOrdinal, final->currentChildOrdinal);
+        harken::ResolveSequenceQueueStep(image.containers[2],
+            harken::BuildSequenceQueueOrder(image.containers[2], engine.queuePermutationScratch), first, final));
+    EXPECT_EQ(image.queueChildren[1u - firstIndex].stableChildOrdinal, final->currentChildOrdinal);
 }
 
 void ExpectActualSameKeyC1CoreNegativeControls(
@@ -45657,12 +45658,13 @@ void CheckImmediateSameProgramQueue(bool restartCycle, bool requireTerminalC1 = 
     EXPECT_EQ(restartCycle ? info.acceptedLogicSequence : 0u, row->QueuePayload().queueSuccessorTicket);
     harken::QueueInstanceSnapshot queue{};
     ASSERT_TRUE(engine->queueInstances.Capture(savedQueue, &queue));
+    const auto order = harken::BuildSequenceQueueOrder(image.containers[2], engine->queuePermutationScratch);
     harken::EffectiveQueueState sameWithinCycle{};
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-        harken::ResolveSequenceQueueStep(image.containers[2], queue.logicMirror, &sameWithinCycle));
+        harken::ResolveSequenceQueueStep(image.containers[2], order, queue.logicMirror, &sameWithinCycle));
     harken::EffectiveQueueState following{};
     EXPECT_EQ(restartCycle ? harken::QueueSequenceStepStatus::Successor : harken::QueueSequenceStepStatus::NaturalEnd,
-        harken::ResolveSequenceQueueStep(image.containers[2], sameWithinCycle, &following));
+        harken::ResolveSequenceQueueStep(image.containers[2], order, sameWithinCycle, &following));
     ExpectEffectiveQueueState(restartCycle ? following : sameWithinCycle, row->QueueNextState());
 
     const auto found = std::find_if(
@@ -61932,6 +61934,8 @@ TEST(ActionFiringApi,
             .contentRevision,
         engine->registry.Lookup(CanonicalActionWorld::kSecondSound)
             .contentRevision);
+    std::swap(image.queueChildren[0].authoredStableOrder, image.queueChildren[1].authoredStableOrder);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
     const auto installed =
         harken::InstallContainerWorldV1(*engine, image.world);
     ASSERT_EQ(harken::WorldInstallStatus::Ok, installed.status);
@@ -61969,7 +61973,7 @@ TEST(ActionFiringApi,
     desc.actionId = harkentest::ObjectId(49);
     desc.emitter = emitter;
     harken::EffectiveQueueState expectedReset{};
-    ASSERT_NO_FATAL_FAILURE(CaptureCanonicalResetProjection(*engine, *row, image, &expectedReset));
+    ASSERT_NO_FATAL_FAILURE(CaptureCanonicalResetProjection(*engine, *row, image, &expectedReset, 1));
     const auto originalBoundary = row->QueuePayload().queueCompletionFrame;
     VnActionFiringHandle firing = 0;
     ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
@@ -61986,7 +61990,7 @@ TEST(ActionFiringApi,
     ASSERT_NE(nullptr, successorMember);
     const auto& successorVoice = successorMember->voice;
     ASSERT_TRUE(successorVoice.Valid());
-    EXPECT_EQ(CanonicalActionWorld::kSecondSound, successorVoice.Facts().soundId);
+    EXPECT_EQ(CanonicalActionWorld::kFirstSound, successorVoice.Facts().soundId);
     harken::DecisionCommittedSnapshot oldSnapshot{};
     if (engine->decisions.CaptureCommitted(oldDecision, &oldSnapshot))
         EXPECT_EQ(harken::AudioGroupState::Invalidated, oldSnapshot.audioState);

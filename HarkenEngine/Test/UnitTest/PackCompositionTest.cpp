@@ -28737,10 +28737,12 @@ TEST(PackComposition, InitialCapabilityUsesActualReachableDefinitionsAndQueueEnt
     std::array<ContainerChildProgramViewV2, 2> children{};
     children[0].stableChildOrdinal = 1;
     children[0].frequencyWeight = 1;
+    children[0].authoredStableOrder = 20;
     children[0].playable = {PlayableKindV1::Container, 0, legacyProperties[1].stableId,
                            legacyProperties[1].programSemanticFingerprint};
     children[1].stableChildOrdinal = 2;
     children[1].frequencyWeight = 1;
+    children[1].authoredStableOrder = 10;
     children[1].playable = {PlayableKindV1::Sound, 0, modernProperty.stableId,
                            modernProperty.programSemanticFingerprint};
     ContainerProgramViewV3 root{};
@@ -28764,12 +28766,12 @@ TEST(PackComposition, InitialCapabilityUsesActualReachableDefinitionsAndQueueEnt
         return found != summaries.end() ? found->initialClosureCapabilities : UINT32_MAX;
     };
     ASSERT_TRUE(BuildProgramCapabilitySummariesV1(worlds, 2, summaries));
-    EXPECT_EQ(0u, capability(legacyProperties[0].stableId));
+    EXPECT_EQ(kProgramCapabilityEntrySchedulingV1, capability(legacyProperties[0].stableId));
     EXPECT_EQ(0u, capability(legacyProperties[2].stableId));
     EXPECT_EQ(kProgramCapabilityEntrySchedulingV1, capability(modernProperty.stableId));
     root.initialSequenceCursor = 1;
     ASSERT_TRUE(BuildProgramCapabilitySummariesV1(worlds, 2, summaries));
-    EXPECT_EQ(kProgramCapabilityEntrySchedulingV1, capability(legacyProperties[0].stableId));
+    EXPECT_EQ(0u, capability(legacyProperties[0].stableId));
     root.initialSequenceCursor = 0;
     root.resumePosition = 1;
     ASSERT_TRUE(BuildProgramCapabilitySummariesV1(worlds, 2, summaries));
