@@ -19,9 +19,6 @@ QList<ColorPalette> createStudioDefaultPalettes()
     };
     add(QStringLiteral("dark"), QStringLiteral("Dark"), createBuiltinDarkTheme());
     add(QStringLiteral("light"), QStringLiteral("Light"), createBuiltinLightTheme());
-    add(QStringLiteral("harken"), QStringLiteral("Harken"), createBuiltinHarkenTheme());
-    add(QStringLiteral("harken2"), QStringLiteral("Harken 2"), createBuiltinHarken2Theme());
-    add(QStringLiteral("harken3"), QStringLiteral("Harken 3"), createBuiltinHarken3Theme());
     return palettes;
 }
 
