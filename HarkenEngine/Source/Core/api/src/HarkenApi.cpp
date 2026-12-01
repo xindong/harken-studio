@@ -128368,7 +128368,7 @@ struct PackByteSourceCall {
     ~PackByteSourceCall();
     PackByteSourceCall(const PackByteSourceCall&) = delete;
     PackByteSourceCall& operator=(const PackByteSourceCall&) = delete;
-    void Arm() noexcept;
+    void Arm(StreamManager& streams) noexcept;
 
     PackByteSourceCall* previous;
     std::vector<std::pair<const VnByteSourceDescV1*,
@@ -128462,8 +128462,12 @@ PackByteSourceCall::~PackByteSourceCall() {
     g_packByteSourceCall = previous;
 }
 
-void PackByteSourceCall::Arm() noexcept {
+void PackByteSourceCall::Arm(StreamManager& streams) noexcept {
     for (const auto& entry : sources) {
+        // Exactly-once Release outranks where it runs: if the manager cannot
+        // grow its list, the source is still armed and released by its last
+        // owner.
+        (void)streams.AdoptByteSource(entry.second);
         entry.second->armed.store(true, std::memory_order_release);
     }
 }
@@ -131834,7 +131838,9 @@ VnResult ActivateCanonicalPackSetImpl(
         for (std::uint32_t i = 0; i < descriptor->memberCount; ++i) {
             (void)ResolvePackByteSource(MemberToLoadDesc(descriptor->members[i]));
         }
-        byteSources.Arm();
+        // The stream manager keeps the last reference and drops it on an I/O
+        // lane, so Release does not run on this call's stack.
+        byteSources.Arm(engine.streams);
     }
     return result;
 }

@@ -1491,12 +1491,14 @@ typedef struct VnPackLoadDesc {
  * source while the pack is loaded, from engine I/O threads, under the
  * VnByteSourceReadAtFn rules. When the activation returns VN_OK the engine owns
  * every byte source of the call and invokes its release exactly once after the
- * last reader is gone, possibly before returning; on any other result release
- * is not invoked and the caller keeps the source. A call that repeats an
- * already active set also returns VN_OK and releases the sources it was given
- * before returning, so every call needs sources the engine does not already
- * own. While a trace is recording,
- * the whole artifact is read into memory as with PROVIDER. */
+ * last reader is gone. As with Vn_BeginStreamSource, release runs outside locks
+ * off the control and render stacks: on an engine I/O thread, possibly before
+ * the activation returns, or during Vn_Term. On any other result release is not
+ * invoked and the caller keeps the source. A call that repeats an already
+ * active set also returns VN_OK and releases the sources it was given the same
+ * way, so every call needs sources the engine does not already own. While a
+ * trace is recording, the whole artifact is read into memory as with
+ * PROVIDER. */
 #define VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE ((uint32_t)0x00000004u)
 #define VN_CANONICAL_PACK_SET_MEMBER_INIT ((uint32_t)2u)
 #define VN_CANONICAL_PACK_SET_MEMBER_CONTENT ((uint32_t)3u)

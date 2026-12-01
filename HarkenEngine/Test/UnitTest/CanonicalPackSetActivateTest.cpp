@@ -4091,7 +4091,16 @@ struct MemoryByteSource {
     std::vector<std::uint8_t> bytes;
     std::atomic<std::uint32_t> releases{0};
     std::atomic<std::uint64_t> largestRead{0};
+    std::atomic<bool> releasedOnOwnerThread{false};
+    std::thread::id owner = std::this_thread::get_id();
     bool fail = false;
+
+    // Release runs on an engine I/O thread, so a test waits for it.
+    bool ReleasedOffTheCallingThread() const {
+        for (int pass = 0; pass < 2000 && releases.load() == 0; ++pass)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return releases.load() == 1 && !releasedOnOwnerThread.load();
+    }
 
     static std::int32_t ReadAt(void* userData, std::uint64_t offset, void* destination,
         std::uint32_t count, std::uint32_t* outRead, const VnReadCancellationViewV1*) {
@@ -4105,7 +4114,9 @@ struct MemoryByteSource {
         return VN_BYTE_READ_OK;
     }
     static void Release(void* userData) {
-        static_cast<MemoryByteSource*>(userData)->releases.fetch_add(1);
+        auto* self = static_cast<MemoryByteSource*>(userData);
+        if (std::this_thread::get_id() == self->owner) self->releasedOnOwnerThread.store(true);
+        self->releases.fetch_add(1);
     }
     VnByteSourceDescV1 Desc() {
         VnByteSourceDescV1 desc{};
@@ -4147,7 +4158,7 @@ TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {
         ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
     VnCanonicalPackSetActivationReportV1 report{};
     ASSERT_EQ(VN_OK, Activate(members, report));
-    EXPECT_EQ(1u, init.releases.load());
+    EXPECT_TRUE(init.ReleasedOffTheCallingThread());
     EXPECT_EQ(0u, content.releases.load());
     EXPECT_LT(content.largestRead.load(), content.bytes.size());
     {
@@ -4172,6 +4183,7 @@ TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     EXPECT_EQ(1u, content.releases.load());
+    EXPECT_FALSE(content.releasedOnOwnerThread.load());
     EXPECT_EQ(1u, init.releases.load());
 }
 
@@ -4218,7 +4230,7 @@ TEST(CanonicalPackSetActivate, ByteSourceMemberRefusalsLeaveOwnershipWithTheCall
     content.fail = false;
     auto good = members();
     ASSERT_EQ(VN_OK, Activate(good, report));
-    EXPECT_EQ(1u, init.releases.load());
+    EXPECT_TRUE(init.ReleasedOffTheCallingThread());
     EXPECT_EQ(0u, content.releases.load());
 
     MemoryByteSource retryInit, retryContent;
@@ -4232,8 +4244,8 @@ TEST(CanonicalPackSetActivate, ByteSourceMemberRefusalsLeaveOwnershipWithTheCall
     VnCanonicalPackSetActivationReportV1 retryReport{};
     ASSERT_EQ(VN_OK, Activate(retry, retryReport));
     EXPECT_EQ(report.resultSetRevision, retryReport.resultSetRevision);
-    EXPECT_EQ(1u, retryInit.releases.load());
-    EXPECT_EQ(1u, retryContent.releases.load());
+    EXPECT_TRUE(retryInit.ReleasedOffTheCallingThread());
+    EXPECT_TRUE(retryContent.ReleasedOffTheCallingThread());
     EXPECT_EQ(1u, init.releases.load());
     EXPECT_EQ(0u, content.releases.load());
 }
