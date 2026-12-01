@@ -130,8 +130,13 @@ static bool BuildProgramCapabilitySummariesWithBudget(
             if (container.childCount != 0 && container.children == nullptr) return false;
             const bool fixedQueueEntry = container.mode == ContainerModeV1::SequenceQueue &&
                                          container.resumePosition == 0;
-            if (fixedQueueEntry && container.initialSequenceCursor >= container.childCount)
-                return false;
+            std::uint32_t entryIndex = 0;
+            if (fixedQueueEntry) {
+                std::array<std::uint32_t, kHardContainerChildCapacity> scratchIndices;
+                const auto order = detail::SequenceQueueChildIndices(container, scratchIndices);
+                if (container.initialSequenceCursor >= order.size()) return false;
+                entryIndex = order[container.initialSequenceCursor];
+            }
             detail::PackDecodeCharge gridScratch(budget);
             std::unordered_set<std::uint32_t> gridChildren;
             const auto addGridChild = [&](std::uint32_t ordinal) {
@@ -150,7 +155,7 @@ static bool BuildProgramCapabilitySummariesWithBudget(
             for (std::uint32_t child = 0; child < container.childCount; ++child) {
                 const auto& row = container.children[child];
                 const bool initial = fixedQueueEntry
-                    ? child == container.initialSequenceCursor
+                    ? child == entryIndex
                     : container.mode == ContainerModeV1::VariableControl
                         ? gridChildren.contains(row.stableChildOrdinal)
                         : container.mode != ContainerModeV1::Random ||
@@ -995,21 +1000,19 @@ VnResult ValidateTransitions(
                 if (container->discreteRows[index].childStableOrdinal == child.stableChildOrdinal) return true;
             return false;
         };
-        for (std::uint32_t sourceIndex = 0; classification == TransitionProgramClassV1::Advanced &&
-                sourceIndex < container->childCount; ++sourceIndex)
-        for (std::uint32_t targetIndex = 0; targetIndex < container->childCount; ++targetIndex) {
+        if (classification == TransitionProgramClassV1::Advanced &&
+            !detail::AllReachableTransitionPairs(*container, [&](auto sourceIndex, auto targetIndex) {
             if ((sourceIndex == targetIndex && container->mode == ContainerModeV1::VariableControl) ||
-                !isDiscrete(container->children[sourceIndex]) || !isDiscrete(container->children[targetIndex])) continue;
-            if (!detail::SequenceQueueTransitionPairReachableV1(*container, sourceIndex, targetIndex)) continue;
+                !isDiscrete(container->children[sourceIndex]) || !isDiscrete(container->children[targetIndex])) return true;
             const auto* source = &container->children[sourceIndex].playable;
             const auto* target = &container->children[targetIndex].playable;
             const auto* rule = ResolveValidatedTransitionRuleV1(transition, *source, *target);
-            if (rule == nullptr || rule->sourceExit <= TransitionSourceExitV1::NaturalEnd) continue;
-            if (!detail::TransparentMusicSourceCompatibleV1(*source, *rule, [&](const auto& ref) noexcept {
+            if (rule == nullptr || rule->sourceExit <= TransitionSourceExitV1::NaturalEnd) return true;
+            return detail::TransparentMusicSourceCompatibleV1(*source, *rule, [&](const auto& ref) noexcept {
                     const auto* owner = ResolvePlayableOwner(published, member, ref);
                     return detail::MusicSourceValidationOwnerV1{owner != nullptr ? &owner->view : nullptr, {}};
-                })) return VN_CAPABILITY_UNAVAILABLE;
-        }
+                });
+        })) return VN_CAPABILITY_UNAVAILABLE;
         if (!PointerCountOk(transition.ruleCount, transition.rules)) {
             return VN_BAD_PACK;
         }

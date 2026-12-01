@@ -1835,8 +1835,11 @@ TEST(QueueRuntime, ConditionalProjectionMatchesSerialFrontierAndOwnsAllStates) {
     harken::ContainerProgramViewV3 program{};
     program.mode = harken::ContainerModeV1::SequenceQueue;
     program.children = children;
+    std::array<std::uint32_t, 4> scratch{};
     program.childCount = 4;
     program.queueCycle = harken::QueueCycleV1::Once;
+    for (std::uint32_t i = 0; i < program.childCount; ++i) children[i].authoredStableOrder = i;
+    const auto order = harken::BuildSequenceQueueOrder(program, scratch);
     harken::QueueInstanceCreateRequest create{};
     create.world = 7;
     create.rootInstance = 11;
@@ -1853,7 +1856,7 @@ TEST(QueueRuntime, ConditionalProjectionMatchesSerialFrontierAndOwnsAllStates) {
     auto serial = create.initial;
     for (auto& step : chain) {
         ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-                  harken::ResolveSequenceQueueStep(program, serial, &step));
+                  harken::ResolveSequenceQueueStep(program, order, serial, &step));
         serial = step;
     }
     harken::ConditionalQueuePrepareRequest request{};
@@ -2926,7 +2929,7 @@ TEST(QueueRuntime, RetiredEmitterDropsItsCheckpointWithoutReusingAPendingReset) 
     EXPECT_EQ(1u, table.LiveCount());
 }
 
-TEST(QueueRuntime, SequenceOnceAdvancesInCompiledOrderAndStopsAtEnd) {
+TEST(QueueRuntime, SequenceOnceAdvancesInAuthoredOrderAndStopsAtEnd) {
     harken::ContainerChildProgramViewV2 children[2]{};
     children[0].stableChildOrdinal = 3;
     children[1].stableChildOrdinal = 5;
@@ -2937,33 +2940,37 @@ TEST(QueueRuntime, SequenceOnceAdvancesInCompiledOrderAndStopsAtEnd) {
     program.queueCycle = harken::QueueCycleV1::Once;
     program.childCount = 2;
     program.children = children;
+    std::array<std::uint32_t, 2> scratch{};
 
+    children[0].authoredStableOrder = 1;
+    children[1].authoredStableOrder = 0;
+    const auto order = harken::BuildSequenceQueueOrder(program, scratch);
     harken::EffectiveQueueState current{};
     current.version = 1;
     current.cursor = 0;
-    current.currentChildOrdinal = 3;
+    current.currentChildOrdinal = 5;
     current.selectionOrdinal = 9;
     harken::EffectiveQueueState next{};
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-              harken::ResolveSequenceQueueStep(program, current, &next));
+              harken::ResolveSequenceQueueStep(program, order, current, &next));
     EXPECT_EQ(2u, next.version);
     EXPECT_EQ(1u, next.cursor);
-    EXPECT_EQ(5u, next.currentChildOrdinal);
+    EXPECT_EQ(3u, next.currentChildOrdinal);
     EXPECT_EQ(0u, next.cycleOrdinal);
     EXPECT_EQ(10u, next.selectionOrdinal);
 
     current = next;
     next.version = 99;
     EXPECT_EQ(harken::QueueSequenceStepStatus::NaturalEnd,
-              harken::ResolveSequenceQueueStep(program, current, &next));
+              harken::ResolveSequenceQueueStep(program, order, current, &next));
     EXPECT_EQ(99u, next.version);
 
     current.version = 7;
     current.cursor = 0;
-    current.currentChildOrdinal = 3;
+    current.currentChildOrdinal = 5;
     current.selectionOrdinal = UINT64_MAX;
     EXPECT_EQ(harken::QueueSequenceStepStatus::Invalid,
-              harken::ResolveSequenceQueueStep(program, current, &next));
+              harken::ResolveSequenceQueueStep(program, order, current, &next));
 }
 
 TEST(QueueRuntime, SequenceFiniteLoopCountWrapsThenStops) {
@@ -2978,7 +2985,10 @@ TEST(QueueRuntime, SequenceFiniteLoopCountWrapsThenStops) {
     program.queueCycleCount = 2;
     program.childCount = 2;
     program.children = children;
+    std::array<std::uint32_t, 2> scratch{};
 
+    for (std::uint32_t i = 0; i < program.childCount; ++i) children[i].authoredStableOrder = i;
+    const auto order = harken::BuildSequenceQueueOrder(program, scratch);
     harken::EffectiveQueueState current{};
     current.version = 1;
     current.cursor = 1;
@@ -2987,7 +2997,7 @@ TEST(QueueRuntime, SequenceFiniteLoopCountWrapsThenStops) {
     current.cycleOrdinal = 0;
     harken::EffectiveQueueState next{};
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-              harken::ResolveSequenceQueueStep(program, current, &next));
+              harken::ResolveSequenceQueueStep(program, order, current, &next));
     EXPECT_EQ(0u, next.cursor);
     EXPECT_EQ(3u, next.currentChildOrdinal);
     EXPECT_EQ(1u, next.cycleOrdinal);
@@ -2996,7 +3006,7 @@ TEST(QueueRuntime, SequenceFiniteLoopCountWrapsThenStops) {
     current.cursor = 1;
     current.currentChildOrdinal = 5;
     EXPECT_EQ(harken::QueueSequenceStepStatus::NaturalEnd,
-              harken::ResolveSequenceQueueStep(program, current, &next));
+              harken::ResolveSequenceQueueStep(program, order, current, &next));
 }
 
 TEST(QueueRuntime, RandomPermutationCarriesOneSeedAcrossWeightedCycle) {

@@ -2478,6 +2478,31 @@ TEST(CurrentWorldInstall,
               harken::ValidateCurrentWorldV1(image.world));
 }
 
+TEST(CurrentWorldInstall, SequenceQueueTransitionsFollowAuthoredOrderForAdvanceWrapAndReset) {
+    std::array<harken::ContainerChildProgramViewV2, 3> children{};
+    children[0].authoredStableOrder = 30;
+    children[1].authoredStableOrder = 20;
+    children[2].authoredStableOrder = 10;
+    harken::ContainerProgramViewV3 queue{};
+    queue.mode = harken::ContainerModeV1::SequenceQueue;
+    queue.initialSequenceCursor = 1;
+    queue.children = children.data();
+    queue.childCount = 3;
+    for (const auto cycle : {harken::QueueCycleV1::Once, harken::QueueCycleV1::Loop}) {
+        queue.queueCycle = cycle;
+        bool reachable[3][3]{};
+        ASSERT_TRUE(harken::detail::AllReachableTransitionPairs(queue, [&](auto from, auto to) {
+            reachable[from][to] = true;
+            return true;
+        }));
+        for (unsigned from = 0; from < 3; ++from)
+            for (unsigned to = 0; to < 3; ++to)
+                EXPECT_EQ(to == 1 || from == to + 1 ||
+                    (cycle == harken::QueueCycleV1::Loop && from == 0 && to == 2),
+                    reachable[from][to]) << from << " -> " << to;
+    }
+}
+
 TEST(CurrentWorldInstall, TransitionProgramsMustBeReferencedByTheirOwner) {
     RunnableWorld image;
     harken::TransitionRuleViewV1 rule{};
