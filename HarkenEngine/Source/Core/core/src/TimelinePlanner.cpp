@@ -32,7 +32,7 @@ bool TimelinePlanner::Reset(const Config& config, ScheduledTransactionPool* pool
             : std::min<std::size_t>(config.maxRollingOccurrences,
                                     deferredCapacity);
     rolling_.reserve(rollingCapacity);
-    scratchEvents_.assign(pool->MaxTransactionEvents(), ScheduledEventInput{});
+    scratchEvents_.reserve(pool->MaxTransactionEvents());
 
     materializationsRetried_ = 0;
     materializationReserveFailures_ = 0;
@@ -51,14 +51,13 @@ bool TimelinePlanner::ResetForTransport() noexcept {
         deferredPool_ == nullptr || deferredPool_->Count() != 0 ||
         deferredPool_->PreparedCount() != 0 ||
         instances_ == nullptr ||
-        scratchEvents_.size() != pool_->MaxTransactionEvents()) {
+        scratchEvents_.capacity() < pool_->MaxTransactionEvents()) {
         return false;
     }
     deferredPrograms_.clear();
     committedDeferredProgramCount_ = 0;
     rolling_.clear();
-    std::fill(scratchEvents_.begin(), scratchEvents_.end(),
-              ScheduledEventInput{});
+    scratchEvents_.clear();
     rollingEventScratch_ = {};
     materializationsRetried_ = 0;
     materializationReserveFailures_ = 0;
@@ -80,7 +79,7 @@ ReserveResult TimelinePlanner::ReserveAt(const ProgramView& program,
     if (publicationFrontier == UINT64_MAX) {
         publicationFrontier = pool_->PublishCutoffFrame();
     }
-    std::size_t eventCount = 0;
+    scratchEvents_.clear();
     for (std::size_t i = 0; i < program.eventCount; ++i) {
         const EventTemplate& t = program.events[i];
         const std::uint64_t frame =
@@ -88,7 +87,7 @@ ReserveResult TimelinePlanner::ReserveAt(const ProgramView& program,
         if (trimBeforeFrontier && frame < publicationFrontier && !t.frontier.Present()) {
             continue;
         }
-        ScheduledEventInput& e = scratchEvents_[eventCount++];
+        ScheduledEventInput& e = scratchEvents_.emplace_back();
         e.executeFrame = frame;
         e.logicCommitSequence = t.logicCommitSequence;
         e.executionOrdinal = t.executionOrdinal;
@@ -100,7 +99,7 @@ ReserveResult TimelinePlanner::ReserveAt(const ProgramView& program,
         e.armToken = t.armToken;
         e.frontier = t.frontier;
     }
-    if (eventCount == 0) {
+    if (scratchEvents_.empty()) {
         ReserveResult empty{};
         empty.status = ReserveStatus::DroppedLate;
         empty.transactionId = program.transactionId;
@@ -118,7 +117,7 @@ ReserveResult TimelinePlanner::ReserveAt(const ProgramView& program,
     req.armToken = program.armToken;
     req.immediateEntry = program.immediateEntry;
     req.events = scratchEvents_.data();
-    req.eventCount = eventCount;
+    req.eventCount = scratchEvents_.size();
     const ReserveResult r = pool_->Reserve(req, policy, publicationFrontier);
     *outFirst = r.firstFrame;
     *outLast = r.lastFrame;
@@ -246,7 +245,7 @@ PostResult TimelinePlanner::PostPlay(const ProgramView& program,
         res.lateDecision = lateDecision;
         return res;
     }
-    if (program.eventCount > scratchEvents_.size()) {
+    if (program.eventCount > pool_->MaxTransactionEvents()) {
         res.status = PostStatus::Refused;
         res.refusal = ReserveRefusal::TransactionEventsExceeded;
         res.lateDecision = lateDecision;
@@ -300,7 +299,7 @@ PostResult TimelinePlanner::PrepareDeferredPlay(
     res.transactionId = program.transactionId;
     if (out == nullptr || out->Valid() || !valid_ || program.rollingGroups ||
         program.events == nullptr || program.eventCount == 0 ||
-        program.eventCount > scratchEvents_.size()) {
+        program.eventCount > pool_->MaxTransactionEvents()) {
         res.refusal = ReserveRefusal::EmptyTransaction;
         return res;
     }

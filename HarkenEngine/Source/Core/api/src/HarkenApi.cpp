@@ -30561,8 +30561,11 @@ public:
                  const harken::RandomQueueSeedContext& seed,
                  const harken::EffectiveQueueState& current,
                  harken::EffectiveQueueState* next, bool allowElision = true) noexcept {
-        if (!owned_ || next == nullptr || program.childCount == 0 ||
-            program.childCount >= engine_.queueProjectionScratch.size()) return false;
+        const auto configuredRows = static_cast<std::size_t>(engine_.config.maxQueueChildren) + 1u;
+        const auto slotLimit = std::max(configuredRows, engine_.queueProjectionScratch.size());
+        if (!owned_ || next == nullptr || program.childCount == 0 || program.childCount >= slotLimit) return false;
+        if (engine_.queueProjectionScratch.size() < slotLimit)
+            engine_.queueProjectionScratch.resize(slotLimit);
         previous_ = current;
         resolved_.states_ = nullptr;
         resolved_.queue_ = row.queueInstance;
@@ -122379,10 +122382,11 @@ VnResult Vn_SeekActionFiring(const VnActionSeekDescV1* desc,
             if (!engine->voices.IsAlive(row.renderHandle)) {
                 return VN_STALE_HANDLE;
             }
-            if (targetCount >= engine->actionSeekCommandScratch.size() ||
-                targetCount >= engine->actionSeekPreparationScratch.size()) {
+            if (targetCount >= engine->actionSeekCommandScratch.size()) {
                 return VN_DEVICE_ERROR;
             }
+            if (engine->actionSeekPreparationScratch.size() == targetCount)
+                engine->actionSeekPreparationScratch.emplace_back();
             harken::EngineActionSeekPreparation& preparation =
                 engine->actionSeekPreparationScratch[targetCount];
             preparation = {};

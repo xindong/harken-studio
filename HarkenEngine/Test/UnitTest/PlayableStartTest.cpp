@@ -39406,11 +39406,11 @@ TEST(PlayableStart, QueueMusicTransitionStartsAtTargetEntryAndReclaims) {
                     if ((scenario >= 46 && scenario <= 49)) expectedActionMusicStart = std::max(
                         engine->timelinePool.PublishCutoffFrame(),
                         frame + std::max(1u, engine->config.publishLeadQuanta) * 64u) + ((scenario == 48 || scenario == 49 || scenario == 53) ? 19200u : 192u);
-                    const auto commandCapacity = engine->playLedBatchScratch.size();
-                    if (scenario == 50) engine->playLedBatchScratch.resize(3);
+                    const auto commandScratch = engine->playLedBatchScratch;
+                    if (scenario == 50) engine->playLedBatchScratch = commandScratch.first(3);
                     const auto result = Vn_PostAction(&post, &firing);
                     if (scenario >= 52) directResetFiring = firing;
-                    if (scenario == 50) engine->playLedBatchScratch.resize(commandCapacity);
+                    if (scenario == 50) engine->playLedBatchScratch = commandScratch;
                     engine->forceActionFinalOwnerCommitFailureForTest = false;
                     if (scenario == 39 || (scenario >= 42 && scenario != 50)) {
                         ASSERT_EQ(VN_OK, result) << "frame=" << frame << " audible=" << transition.audibleFrame << OccupancyDump(*engine);

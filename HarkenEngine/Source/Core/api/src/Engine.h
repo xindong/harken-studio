@@ -7211,7 +7211,6 @@ public:
           queueSelectionChildScratch(resolved.maxQueueChildren),
           queueRemainingScratch(resolved.maxQueueChildren),
           queuePermutationScratch(resolved.maxQueueChildren),
-          queueProjectionScratch(static_cast<std::size_t>(resolved.maxQueueChildren) + 1u),
           bindings(resolved.maxBindings, resolved.maxBindingAttachments,
                    resolved.maxBuses, params.BindingCapacity()),
           busTargets(resolved.maxBuses,
@@ -7234,10 +7233,11 @@ public:
                                        : resolved.randomSeed),
           commands(resolved.commandQueueDepth, &timelineArms),
           originalSourceSubmissions(timelineArms, voices, commands, effectBank),
-          actionPlayCommandScratch(commands.Capacity()),
-          actionSeekCommandScratch(commands.Capacity()),
-          actionSeekPreparationScratch(commands.Capacity()),
-          playLedBatchScratch(commands.Capacity()),
+          commandScratchStorage(std::make_unique_for_overwrite<CommandRecord[]>(
+              static_cast<std::size_t>(commands.Capacity()) * 3u)),
+          actionPlayCommandScratch(commandScratchStorage.get(), commands.Capacity()),
+          actionSeekCommandScratch(actionPlayCommandScratch.data() + commands.Capacity(), commands.Capacity()),
+          playLedBatchScratch(actionSeekCommandScratch.data() + commands.Capacity(), commands.Capacity()),
           propertyPublisher(commands.Capacity()),
           notifications(resolved.notificationQueueDepth),
           voiceManager(resolved.voiceCapacity.Render(), resolved.voiceCapacity.Logical(),
@@ -7258,6 +7258,8 @@ public:
            nullBackend(mixer, resolved),
            device((openingOutput ? *openingOutput : localOutput).device),
            gameOutputStartup((openingOutput ? *openingOutput : localOutput).startup) {
+        actionSeekPreparationScratch.reserve(commands.Capacity());
+        queueProjectionScratch.reserve(static_cast<std::size_t>(resolved.maxQueueChildren) + 1u);
         playableInstances.SetStoragePreparation(this, [](void* context, std::uint32_t count) noexcept {
             auto& engine = *static_cast<Engine*>(context);
 #if HARKEN_ENGINE_DEV
@@ -15658,10 +15660,12 @@ public:
     // Must outlive the proof, whose cancellation releases all prepared seeds.
     std::vector<EffectParamTargetStore::PreparedSeedToken> preparedVoiceEffectSeeds;
     CommandQueue::PreparedBatchProof preparedVoiceCommandBatchProof;
-    std::vector<CommandRecord> actionPlayCommandScratch;
-    std::vector<CommandRecord> actionSeekCommandScratch;
+    // Each producer fills its own records before publication. These ranges can be live together.
+    std::unique_ptr<CommandRecord[]> commandScratchStorage;
+    std::span<CommandRecord> actionPlayCommandScratch;
+    std::span<CommandRecord> actionSeekCommandScratch;
     std::vector<EngineActionSeekPreparation> actionSeekPreparationScratch;
-    std::vector<CommandRecord> playLedBatchScratch;
+    std::span<CommandRecord> playLedBatchScratch;
     // Transactional property publication: one tick's resolved property
     // changes cross to the audio thread
     // whole or not at all, and a deferred batch reserves its admission

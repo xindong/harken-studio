@@ -1484,6 +1484,7 @@ private:
         std::uint32_t replayVintage);
 
     std::uint32_t overridesPerEmitter_ = 0;
+    std::uint32_t censusLimit_ = 0;
     std::vector<GatheredTarget> censusScratch_;
     bool hasWorld_ = false;
     WorldIdentityV1 identity_{};

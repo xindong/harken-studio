@@ -242,12 +242,11 @@ VariableServiceV1::VariableServiceV1(
     std::uint64_t readCutCapacity, std::uint32_t timelineReadUseCapacity,
     std::uint32_t withdrawalSliceCapacity)
     : overridesPerEmitter_(overridesPerEmitter),
-      censusScratch_(maxPropertiesPerCurrentSlice <=
-                             kVariableSliceTargetHardLimit
-                         ? maxPropertiesPerCurrentSlice
-                         : 0),
+      censusLimit_(maxPropertiesPerCurrentSlice <= kVariableSliceTargetHardLimit
+                      ? maxPropertiesPerCurrentSlice : 0),
       commits_(commits),
       transport_(transport), slices_(slices), timeline_(timeline) {
+    censusScratch_.reserve(censusLimit_);
     definitions_.reserve(kVariableTransactionBaseline);
     queryHistoryCapacity_ = kVariableHistoryCapacity;
     completionCapacity_ = applyPayloadCapacity_ = std::max(1u, withdrawalSliceCapacity);
@@ -2452,10 +2451,11 @@ bool VariableServiceV1::GatherTargets(Engine& engine, WriteRow& batchRow,
         for (std::uint32_t i = 0; i < *outCount; ++i) {
             if (SameTarget(censusScratch_[i].locator, locator)) return;
         }
-        if (*outCount >= censusScratch_.size()) {
+        if (*outCount >= censusLimit_) {
             overflow = true;
             return;
         }
+        if (*outCount == censusScratch_.size()) censusScratch_.emplace_back();
         censusScratch_[*outCount] = {locator, revision};
         ++*outCount;
     });
