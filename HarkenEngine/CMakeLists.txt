@@ -607,3 +607,7 @@ endif()
 if(TARGET harken_runtime_ci_tests AND TARGET harken_host_selection_copy_test)
     add_dependencies(harken_runtime_ci_tests harken_host_selection_copy_test)
 endif()
+
+if(HARKEN_PGO_TRAIN OR HARKEN_PGO_PROFILE)
+    include(Tool/Profile/Profile.cmake)
+endif()
