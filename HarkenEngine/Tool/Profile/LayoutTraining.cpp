@@ -1,24 +1,13 @@
 #include "Engine.h"
-#include <array>
+#include "TrainingPack.h"
 #include <chrono>
 #include <thread>
-#include <charconv>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 
 namespace {
-void Require(bool ok, const char* operation) {
-    if (!ok) throw std::runtime_error(operation);
-}
-
-uint64_t Number(std::string_view value) {
-    uint64_t result{};
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-    Require(parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size(), "invalid numeric ID");
-    return result;
-}
+using namespace harken::training;
 
 void Train(char** args) {
     VnConfig config{};
@@ -35,29 +24,7 @@ void Train(char** args) {
     Require(Vn_Init(&config) == VN_OK, "init");
     struct Session { ~Session() { Vn_Term(); } } session;
 
-    std::array<VnCanonicalPackSetMemberV2, 2> members{};
-    std::array<VnCanonicalPackSetMemberResultV1, 2> results{};
-    for (unsigned i = 0; i < members.size(); ++i) {
-        auto& member = members[i];
-        member.structSize = sizeof(member);
-        member.operation = VN_PACK_MEMBER_CONTENT;
-        member.source.structSize = sizeof(member.source);
-        member.source.utf8Path = args[i * 2];
-        member.source.packStableId = Number(args[i * 2 + 1]);
-        member.source.packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
-        results[i].structSize = sizeof(results[i]);
-    }
-    VnCanonicalPackSetActivationDescV2 desc{};
-    desc.structSize = sizeof(desc);
-    desc.setRevision = 1;
-    desc.memberCount = desc.outputMemberCapacity = static_cast<uint32_t>(members.size());
-    desc.members = members.data();
-    desc.memberStructSize = sizeof(members[0]);
-    desc.outputMembers = results.data();
-    desc.outputMemberStructSize = sizeof(results[0]);
-    VnCanonicalPackSetActivationReportV1 report{};
-    report.structSize = sizeof(report);
-    Require(Vn_ActivateCanonicalPackSetV2(&desc, &report) == VN_OK, "activate pack");
+    const auto report = Activate(args);
     VnPostActionDesc post{};
     post.structSize = sizeof(post);
     post.actionId = VN_OBJECT_ID(Number(args[4]), Number(args[5]));
@@ -89,12 +56,7 @@ void Train(char** args) {
         std::fprintf(stderr, "stop state=%u live=%u reason=%u\n", info.state, info.livePlayableCount, info.terminalReason);
     Require(info.state == VN_ACTION_FIRING_TERMINAL_RETAINED, "action did not stop");
     Require(Vn_ReleaseActionFiring(firing) == VN_OK, "release");
-    VnCanonicalPackSetUnloadDescV1 unload{};
-    unload.structSize = sizeof(unload);
-    unload.expectedInitHandle = report.initHandle;
-    unload.baseSetRevision = 1;
-    unload.unloadRevision = 2;
-    Require(Vn_UnloadCanonicalPackSetV1(&unload) == VN_OK, "unload pack");
+    Unload(report);
 }
 }
 

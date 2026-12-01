@@ -5190,6 +5190,8 @@ struct EngineActionPlayScratch {
         EnginePlayableServiceRow* row = nullptr;
     } variableControlExposureOwnerContext{};
     struct PreparedTimelineVoiceOwnerContext {
+        PreparedTimelineVoiceOwnerContext() noexcept = default;
+        PreparedTimelineVoiceOwnerContext(Engine* e, EnginePreparedTimelineVoiceStart* t, bool c) noexcept : engine(e), token(t), committed(c) {}
         Engine* engine = nullptr;
         EnginePreparedTimelineVoiceStart* token = nullptr;
         bool committed = false;

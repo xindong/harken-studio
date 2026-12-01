@@ -1482,6 +1482,7 @@ private:
     };
     enum class OriginalConditionalClockState : std::uint8_t { Absent, Unbound, Bound, Retired };
     struct OriginalConditionalRow {
+        OriginalConditionalRow() noexcept = default;
         OriginalConditionalState state = OriginalConditionalState::Free;
         std::uint32_t generation = 1;
         std::uint64_t marker = 0;

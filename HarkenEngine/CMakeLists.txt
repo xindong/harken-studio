@@ -611,3 +611,7 @@ endif()
 if(HARKEN_PGO_TRAIN OR HARKEN_PGO_PROFILE)
     include(Tool/Profile/Profile.cmake)
 endif()
+
+if(HARKEN_MSVC_PGO_PHASE)
+    include(Tool/Profile/NativeProfile.cmake)
+endif()
