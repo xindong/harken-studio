@@ -3075,6 +3075,75 @@ std::uint64_t ComputeCurrentWorldFingerprintV7(
     return hash.Finish();
 }
 
+// These checks apply to the unique object set even when each owner has a
+// different media version. All row shapes and references are checked by callers.
+template <class WorldView>
+WorldInstallStatus ValidateWorldAggregate(const WorldView& world, bool typedTransitions, bool partition,
+                                         const detail::PackDecodeBudget& budget) {
+    detail::PackDecodeCharge scratch(budget);
+    std::uint64_t sends = 0, layers = 0, nodes = 0, params = 0, edges = 0;
+    std::uint64_t placements = 0, trackRefs = 0, markers = 0, rules = 0, steps = 0;
+    std::vector<std::uint32_t> propertyOrders, containerOrders;
+    std::vector<VnObjectId> ownedTracks, clipIds, markerIds;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> clipGuids;
+    std::size_t ownedSlots = 0, clipSlots = 0, guidSlots = 0, markerSlots = 0;
+    detail::DecodeReserve(propertyOrders, world.playablePropertyCount, scratch);
+    detail::DecodeReserve(containerOrders, world.containerCount, scratch);
+    const auto payload = [&](const PlayablePropertyPayloadViewV1& value) {
+        sends += value.sendCount; nodes += value.effectNodeCount; edges += value.effectEdgeCount;
+        for (std::uint32_t n = 0; n < value.effectNodeCount; ++n) params += value.effectNodes[n].paramCount;
+    };
+    for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
+        const auto& row = world.playableProperties[i];
+        propertyOrders.push_back(row.authoredStableOrder);
+        layers += row.organizationLayerAncestorCount;
+        payload(row.payload);
+        for (std::uint32_t n = 0; n < row.structuralAncestorCount; ++n) payload(row.structuralAncestors[n].payload);
+    }
+    for (std::uint32_t i = 0; i < world.playableOccurrenceCount; ++i) payload(world.playableOccurrences[i].payload);
+    for (std::uint32_t i = 0; i < world.containerCount; ++i) containerOrders.push_back(world.containers[i].authoredStableOrder);
+    for (std::uint32_t i = 0; i < world.trackScheduleCount; ++i) {
+        const auto& row = world.trackSchedules[i];
+        placements += row.placementCount;
+        for (std::uint32_t p = 0; p < row.placementCount; ++p) {
+            const auto& placement = row.placements[p];
+            detail::DecodeAppend(clipIds, placement.clipId, scratch, clipSlots);
+            detail::DecodeAppend(clipGuids, std::make_pair(placement.clipGuidHigh, placement.clipGuidLow), scratch, guidSlots);
+        }
+    }
+    for (std::uint32_t i = 0; i < world.segmentScheduleCount; ++i) {
+        const auto& row = world.segmentSchedules[i];
+        trackRefs += row.trackRefCount; markers += row.markerCount;
+        for (std::uint32_t t = 0; t < row.trackRefCount; ++t)
+            detail::DecodeAppend(ownedTracks, row.trackRefs[t].trackDefinition.stableId, scratch, ownedSlots);
+        if (row.entryMarker.stableMarkerId != VnObjectId{})
+            detail::DecodeAppend(markerIds, row.entryMarker.stableMarkerId, scratch, markerSlots);
+        for (std::uint32_t m = 0; m < row.markerCount; ++m)
+            detail::DecodeAppend(markerIds, row.markers[m].stableMarkerId, scratch, markerSlots);
+    }
+    if (typedTransitions)
+        for (std::uint32_t i = 0; i < world.transitionCount; ++i) rules += world.transitions[i].ruleCount;
+    if (partition)
+        for (std::uint32_t i = 0; i < world.actionCount; ++i) steps += world.actions[i].stepCount;
+    const auto& c = world.capacity;
+    if (world.variableCount > c.maxVariableDefinitions || world.playablePropertyCount > c.maxPlayablePropertyPrograms ||
+        world.playableOccurrenceCount > c.maxPlayableOccurrencePropertyRows || world.trackScheduleCount > c.maxTrackSchedulePrograms ||
+        world.segmentScheduleCount > c.maxSegmentSchedulePrograms || world.containerCount > c.maxContainerPrograms ||
+        (partition && world.actionCount > c.maxActionDefinitions) || sends > c.maxPlayablePropertySendsTotal ||
+        layers > c.maxPlayablePropertyLayerAncestorRefsTotal || nodes > c.maxPlayablePropertyEffectNodesTotal ||
+        params > c.maxPlayablePropertyEffectParamsTotal || edges > c.maxPlayablePropertyEffectEdgesTotal ||
+        placements > c.maxSchedulePlacementsTotal || trackRefs > c.maxScheduleTrackRefsTotal ||
+        markers > c.maxScheduleMarkersTotal || rules > c.maxTransitionRules) return WorldInstallStatus::Capacity;
+    if (steps > c.maxActionStepsTotal) return WorldInstallStatus::InvalidWorld;
+    const auto unique = [](auto& rows) {
+        std::sort(rows.begin(), rows.end());
+        return std::adjacent_find(rows.begin(), rows.end()) == rows.end();
+    };
+    return unique(propertyOrders) && unique(containerOrders) && unique(ownedTracks) &&
+        unique(clipIds) && unique(clipGuids) && unique(markerIds)
+        ? WorldInstallStatus::Ok : WorldInstallStatus::InvalidWorld;
+}
+
 template <class WorldView>
 WorldInstallStatus ValidateCurrentWorldImpl(
     const WorldView& world,
@@ -3205,13 +3274,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     const std::uint64_t requiredMask =
         detail::ComputeCurrentWorldLocalCapabilityMaskV1(world) |
         (composite != nullptr && composite->hasEntryScheduling ? kWorldCapabilityEntryScheduling : 0);
-    std::uint64_t sendTotal = 0;
-    std::uint64_t layerTotal = 0;
-    std::uint64_t nodeTotal = 0;
-    std::uint64_t paramTotal = 0;
-    std::uint64_t edgeTotal = 0;
-    std::vector<std::uint32_t> propertyAuthoredOrders;
-    detail::DecodeReserve(propertyAuthoredOrders, world.playablePropertyCount, scratch);
     for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
         const auto& row = world.playableProperties[i];
         if (!ValidKind(row.contentPropertyKind) || row.stableId == VnObjectId{} ||
@@ -3242,7 +3304,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             row.contentRevision == 0) {
             return WorldInstallStatus::InvalidWorld;
         }
-        propertyAuthoredOrders.push_back(row.authoredStableOrder);
         for (std::uint32_t a = 0; a < row.organizationLayerAncestorCount; ++a) {
             const auto& ancestor = row.organizationLayerAncestors[a];
             if (ancestor.layerStableId == VnObjectId{} ||
@@ -3265,27 +3326,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                      ancestor.contentPropertyKind)) {
                 return WorldInstallStatus::InvalidWorld;
             }
-            sendTotal += ancestor.payload.sendCount;
-            nodeTotal += ancestor.payload.effectNodeCount;
-            edgeTotal += ancestor.payload.effectEdgeCount;
-            for (std::uint32_t n = 0;
-                 n < ancestor.payload.effectNodeCount; ++n) {
-                paramTotal += ancestor.payload.effectNodes[n].paramCount;
-            }
         }
-        sendTotal += row.payload.sendCount;
-        layerTotal += row.organizationLayerAncestorCount;
-        nodeTotal += row.payload.effectNodeCount;
-        edgeTotal += row.payload.effectEdgeCount;
-        for (std::uint32_t n = 0; n < row.payload.effectNodeCount; ++n) {
-            paramTotal += row.payload.effectNodes[n].paramCount;
-        }
-    }
-    std::sort(propertyAuthoredOrders.begin(), propertyAuthoredOrders.end());
-    if (std::adjacent_find(propertyAuthoredOrders.begin(),
-                           propertyAuthoredOrders.end()) !=
-        propertyAuthoredOrders.end()) {
-        return WorldInstallStatus::InvalidWorld;
     }
     for (std::uint32_t i = 0; i < world.playablePropertyCount; ++i) {
         const auto& row = world.playableProperties[i];
@@ -3361,29 +3402,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                        row.childPlayable.compatibilityFingerprint) {
             return WorldInstallStatus::InvalidWorld;
         }
-        sendTotal += row.payload.sendCount;
-        nodeTotal += row.payload.effectNodeCount;
-        edgeTotal += row.payload.effectEdgeCount;
-        for (std::uint32_t n = 0; n < row.payload.effectNodeCount; ++n) {
-            paramTotal += row.payload.effectNodes[n].paramCount;
-        }
-    }
-    if (sendTotal > world.capacity.maxPlayablePropertySendsTotal ||
-        layerTotal > world.capacity.maxPlayablePropertyLayerAncestorRefsTotal ||
-        nodeTotal > world.capacity.maxPlayablePropertyEffectNodesTotal ||
-        paramTotal > world.capacity.maxPlayablePropertyEffectParamsTotal ||
-        edgeTotal > world.capacity.maxPlayablePropertyEffectEdgesTotal) {
-        return WorldInstallStatus::Capacity;
     }
 
-    std::uint64_t schedulePlacementTotal = 0;
-    std::uint64_t scheduleTrackRefTotal = 0;
-    std::uint64_t scheduleMarkerTotal = 0;
-    std::vector<VnObjectId> segmentOwnedTrackIds;
-    std::vector<VnObjectId> scheduleClipIds;
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> scheduleClipGuids;
-    std::vector<VnObjectId> scheduleMarkerStableIds;
-    std::size_t segmentOwnedTrackSlots = 0, clipIdSlots = 0, clipGuidSlots = 0, markerSlots = 0;
     for (std::uint32_t i = 0; i < world.trackScheduleCount; ++i) {
         const auto& row = world.trackSchedules[i];
         if (row.reserved != 0 ||
@@ -3460,9 +3480,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             }
             placementOccurrenceOrdinals.push_back(
                 placement.stableOccurrenceOrdinal);
-            detail::DecodeAppend(scheduleClipIds, placement.clipId, scratch, clipIdSlots);
-            detail::DecodeAppend(scheduleClipGuids, std::make_pair(placement.clipGuidHigh,
-                                           placement.clipGuidLow), scratch, clipGuidSlots);
         }
         std::sort(placementOccurrenceOrdinals.begin(),
                   placementOccurrenceOrdinals.end());
@@ -3512,11 +3529,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                     return WorldInstallStatus::InvalidWorld;
                 }
             }
-        }
-        schedulePlacementTotal += row.placementCount;
-        if (schedulePlacementTotal >
-            world.capacity.maxSchedulePlacementsTotal) {
-            return WorldInstallStatus::Capacity;
         }
     }
     for (std::uint32_t i = 0; i < world.segmentScheduleCount; ++i) {
@@ -3591,8 +3603,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                     ref.trackDefinition.stableId) {
                 if (IsPartitionLocal(scope)) {
                     completeContent = false;
-                    detail::DecodeAppend(segmentOwnedTrackIds,
-                        ref.trackDefinition.stableId, scratch, segmentOwnedTrackSlots);
                     continue;
                 }
                 return WorldInstallStatus::InvalidWorld;
@@ -3602,7 +3612,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                     ref.trackScheduleSemanticFingerprint) {
                 return WorldInstallStatus::InvalidWorld;
             }
-            detail::DecodeAppend(segmentOwnedTrackIds, ref.trackDefinition.stableId, scratch, segmentOwnedTrackSlots);
             if (segmentEntry) {
                 for (std::uint32_t p = 0; p < track->placementCount; ++p) {
                     const auto& placement = track->placements[p];
@@ -3620,8 +3629,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
         if (segmentEntry && completeContent &&
             (row.bounds.contentStart != contentStart || row.bounds.contentEnd != contentEnd))
             return WorldInstallStatus::InvalidWorld;
-        if (row.entryMarker.stableMarkerId != VnObjectId{})
-            detail::DecodeAppend(scheduleMarkerStableIds, row.entryMarker.stableMarkerId, scratch, markerSlots);
         for (std::uint32_t c = 0; c < row.markerCount; ++c) {
             const auto& marker = row.markers[c];
             if (marker.stableMarkerId == VnObjectId{} || marker.markerId == 0 ||
@@ -3633,7 +3640,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                      std::pair(marker.markerId, marker.stableMarkerId))) {
                 return WorldInstallStatus::InvalidWorld;
             }
-            detail::DecodeAppend(scheduleMarkerStableIds, marker.stableMarkerId, scratch, markerSlots);
         }
         if (row.startPointKind == 1) {
             const auto* marker = std::lower_bound(
@@ -3646,32 +3652,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                 return WorldInstallStatus::InvalidWorld;
             }
         }
-        scheduleTrackRefTotal += row.trackRefCount;
-        scheduleMarkerTotal += row.markerCount;
-        if (scheduleTrackRefTotal >
-                world.capacity.maxScheduleTrackRefsTotal ||
-            scheduleMarkerTotal > world.capacity.maxScheduleMarkersTotal) {
-            return WorldInstallStatus::Capacity;
-        }
-    }
-    std::sort(segmentOwnedTrackIds.begin(), segmentOwnedTrackIds.end());
-    if (std::adjacent_find(segmentOwnedTrackIds.begin(),
-                           segmentOwnedTrackIds.end()) !=
-        segmentOwnedTrackIds.end()) {
-        return WorldInstallStatus::InvalidWorld;
-    }
-    std::sort(scheduleClipIds.begin(), scheduleClipIds.end());
-    std::sort(scheduleClipGuids.begin(), scheduleClipGuids.end());
-    std::sort(scheduleMarkerStableIds.begin(), scheduleMarkerStableIds.end());
-    if (std::adjacent_find(scheduleClipIds.begin(), scheduleClipIds.end()) !=
-            scheduleClipIds.end() ||
-        std::adjacent_find(scheduleClipGuids.begin(),
-                           scheduleClipGuids.end()) !=
-            scheduleClipGuids.end() ||
-        std::adjacent_find(scheduleMarkerStableIds.begin(),
-                           scheduleMarkerStableIds.end()) !=
-            scheduleMarkerStableIds.end()) {
-        return WorldInstallStatus::InvalidWorld;
     }
     const std::size_t trackNodeCount = world.trackScheduleCount;
     const std::size_t scheduleNodeCount =
@@ -3795,7 +3775,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
     bool advancedTransitionRequested = false;
     bool transitionConsumerUnavailable = false;
     if (includeTypedTransitions) {
-        std::uint64_t transitionRuleCount = 0;
         for (std::uint32_t i = 0; i < world.transitionCount; ++i) {
             const auto& transition = world.transitions[i];
             const TransitionProgramClassV1 classification =
@@ -3820,15 +3799,9 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                 }
                 advancedTransitionRequested = advancedTransitionRequested || !supported;
             }
-            transitionRuleCount += transition.ruleCount;
-            if (transitionRuleCount > world.capacity.maxTransitionRules) {
-                return WorldInstallStatus::Capacity;
-            }
         }
     }
 
-    std::vector<std::uint32_t> containerAuthoredOrders;
-    detail::DecodeReserve(containerAuthoredOrders, world.containerCount, scratch);
     for (std::uint32_t i = 0; i < world.containerCount; ++i) {
         const auto& row = world.containers[i];
         bool containerValid = false;
@@ -4025,7 +3998,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                 }
             }
         }
-        containerAuthoredOrders.push_back(row.authoredStableOrder);
         detail::PackDecodeCharge childScratch(budget);
         std::vector<std::uint32_t> childAuthoredOrders;
         detail::DecodeReserve(childAuthoredOrders, row.childCount, childScratch);
@@ -4109,12 +4081,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             }
         }
     }
-    std::sort(containerAuthoredOrders.begin(), containerAuthoredOrders.end());
-    if (std::adjacent_find(containerAuthoredOrders.begin(),
-                           containerAuthoredOrders.end()) !=
-        containerAuthoredOrders.end()) {
-        return WorldInstallStatus::InvalidWorld;
-    }
     std::vector<std::uint8_t> containerState;
     detail::DecodeResize(containerState, world.containerCount, scratch);
     bool containerDepthExceeded = false;
@@ -4160,7 +4126,6 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                                           : WorldInstallStatus::InvalidWorld;
         }
     }
-    std::uint64_t actionStepTotal = 0;
     for (std::uint32_t i = 0; i < world.actionCount; ++i) {
         const auto& action = world.actions[i];
         const auto actionVintage = composite != nullptr ? composite->actions[i] : timingVintage;
@@ -4172,9 +4137,7 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                            action.actionStableId)) {
             return WorldInstallStatus::InvalidWorld;
         }
-        actionStepTotal += action.stepCount;
-        if ((composite == nullptr && actionStepTotal > world.capacity.maxActionStepsTotal) ||
-            (action.directFeatureMask & ~15u) != 0 ||
+        if ((action.directFeatureMask & ~15u) != 0 ||
             (action.transitiveFeatureMask & ~15u) != 0 ||
             action.expandedStepOccurrenceCount == 0 ||
             action.expandedFiringCount == 0) {
@@ -4444,6 +4407,8 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             return WorldInstallStatus::InvalidWorld;
         }
     }
+    const auto aggregate = ValidateWorldAggregate(world, includeTypedTransitions, composite == nullptr, budget);
+    if (aggregate != WorldInstallStatus::Ok) return aggregate;
     std::vector<std::uint8_t> actionState;
     detail::DecodeResize(actionState, world.actionCount, scratch);
     std::vector<std::uint8_t> actionComplete;
@@ -4622,6 +4587,12 @@ std::uint64_t detail::ComputeCurrentWorldLocalCapabilityMaskV1(
 WorldInstallStatus ValidateCurrentWorldV1(
     const ContainerWorldInstallViewV1& world) noexcept {
     return detail::ValidateCurrentWorldWithBudget(world, {});
+}
+
+WorldInstallStatus detail::ValidateCurrentWorldAggregateV1(
+    const ContainerWorldInstallViewV1& world, const PackDecodeBudget& budget) noexcept {
+    try { return ValidateWorldAggregate(world, true, false, budget); }
+    catch (...) { return WorldInstallStatus::Capacity; }
 }
 
 WorldInstallStatus detail::ValidateCurrentWorldWithBudget(

@@ -36564,7 +36564,7 @@ TEST(ActionFiringApi, StopAllCancelsMixedPlaybackAfterAtomicCapacityPreflight) {
     harken::CommandRecord filler{};
     filler.opcode = harken::kOpcodeStop;
     filler.payload.stop.handle = UINT64_MAX;
-    while (engine.commands.FreeSlots() > 2)
+    while (engine.commands.HasRoom(1))
         ASSERT_TRUE(engine.commands.TryPush(filler));
     const auto published = engine.commands.PublishedHead();
     EXPECT_EQ(VN_BACKPRESSURE, Vn_StopAll(0));
