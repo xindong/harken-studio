@@ -53,3 +53,27 @@ To compile the Vorbis C decoder with clang-cl, pass
 from this checkout's Clang streaming training build, and use
 `--clang-cl path/to/clang-cl.exe` if needed. The decoder emits AMD64 COFF
 objects. The Runtime C++ sources still use MSVC device training and LTCG.
+
+The input can be moved between machines. Keep the four Pack files, the JSON
+with paths relative to itself, and the optional LLVM decoder profile together.
+The PCM/Vorbis Pack hashes, Action IDs, decoder profile hash, compiler hashes,
+source revision and shipping DLL hash are recorded in `identity.json`.
+Training on a different machine may produce different counters and a different
+DLL. Compare the delivered DLL to the identity from the build that produced it.
+
+The ordinary Windows Release preset builds the source changes using its
+configured compiler. To distribute the MSVC profile-guided result, use the
+`build/bin/HarkenEngine.dll` in the native training output for the Windows x64
+Release payload. A Windows C/C++ client uses the corresponding import library
+at link time and loads the DLL at runtime. In an assembled Unity package, the
+Windows Release destination is `Runtime/Plugins/x86_64/HarkenEngine.dll`.
+Verify the copied file against the build receipt in PowerShell:
+
+    $expected = (Get-Content build/native-pgo/identity.json -Raw | ConvertFrom-Json).dll_sha256
+    $actual = (Get-FileHash path/to/Runtime/Plugins/x86_64/HarkenEngine.dll -Algorithm SHA256).Hash
+    if ($actual -ne $expected) { throw "The packaged DLL differs from the trained Release DLL." }
+
+Unity's Automatic selection uses Release in a normal Windows player and
+Development in the Editor and development players. Select Release in the
+Harken project settings and restart Unity to exercise the shipping edition
+in the Editor. Development uses the separately named HarkenEngineDev DLL.
