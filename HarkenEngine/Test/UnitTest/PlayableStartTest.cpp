@@ -3466,6 +3466,14 @@ struct NestedQueueLogicalTrackWorldImage {
     }
 };
 
+void SetSecondQueueChildFirst(std::array<harken::ContainerChildProgramViewV2, 2>& children) {
+    std::swap(children[0], children[1]);
+    children[0].stableChildOrdinal = 7;
+    children[1].stableChildOrdinal = 8;
+    children[0].authoredStableOrder = 0;
+    children[1].authoredStableOrder = 1;
+}
+
 struct SequenceQueueCompositeTrackWorldImage {
     DirectCompositeTrackWorldImage schedule;
     std::array<harken::PlayablePropertyProgramViewV1, 4> properties{};
@@ -12362,9 +12370,7 @@ TEST(PlayableStart,
         harken::PlayableKindV1::Track,
         image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     image.children[0].timingHint.payload.inlineSound.startOffset = {
         harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
     image.children[0].timingHint.payload.inlineSound.duration = {
@@ -17226,9 +17232,7 @@ TEST(PlayableStart,
         harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
     image.children[1].timingHint.payload.inlineSound.duration = {
         harken::AuthoredTimeDomainV1::NaturalMediaEnd, 0, 1};
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     image.children[0].timingHint.payload.inlineSound.startOffset = {
         harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
     image.children[0].timingHint.payload.inlineSound.duration = {
@@ -17333,9 +17337,7 @@ TEST(PlayableStart,
         harken::PlayableKindV1::Track,
         image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     image.children[0].timingHint.payload.inlineSound.startOffset = {
         harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
     image.children[0].timingHint.payload.inlineSound.duration = {
@@ -26900,9 +26902,7 @@ TEST(PlayableStart,
         harken::PlayableKindV1::Track,
         image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     image.children[0].timingHint.payload.inlineSound.startOffset = {
         harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
     image.children[0].timingHint.payload.inlineSound.duration = {
@@ -27614,9 +27614,7 @@ TEST(PlayableStart, QueueCompositeTrackSuccessorStartsEveryLeafAtomically) {
     image.children[0].timingHint = harken::MakeScheduleReferenceTimingHint(
         harken::PlayableKindV1::Track, image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     for (std::uint32_t index = 0; index < image.children.size(); ++index) {
         image.occurrences[index].stableOccurrenceOrdinal =
             image.children[index].stableChildOrdinal;
@@ -27696,9 +27694,7 @@ TEST(PlayableStart, QueueStaggeredCompositeSuccessorWaitsUntilAllStartsEnterWind
     image.children[0].timingHint = harken::MakeScheduleReferenceTimingHint(
         harken::PlayableKindV1::Track, image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     image.children[0].timingHint.payload.inlineSound.startOffset = {
         harken::AuthoredTimeDomainV1::SourceFrames, 0, 1};
     image.children[0].timingHint.payload.inlineSound.duration = {
@@ -27796,9 +27792,7 @@ TEST(PlayableStart, QueueCompositeSegmentSuccessorStartsEveryLeafAtomically) {
     SequenceQueueCompositeSegmentWorldImage image(
         engine->registry.Lookup(kSound).contentRevision,
         engine->registry.Lookup(kSecondSound).contentRevision);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     for (std::uint32_t index = 0; index < image.children.size(); ++index) {
         image.occurrences[index].stableOccurrenceOrdinal =
             image.children[index].stableChildOrdinal;
@@ -27916,9 +27910,7 @@ TEST(PlayableStart,
     image.children[0].timingHint = harken::MakeScheduleReferenceTimingHint(
         harken::PlayableKindV1::Track, image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     for (std::uint32_t index = 0; index < image.children.size(); ++index) {
         image.occurrences[index].stableOccurrenceOrdinal =
             image.children[index].stableChildOrdinal;
@@ -28012,9 +28004,7 @@ TEST(PlayableStart,
     image.children[0].timingHint = harken::MakeScheduleReferenceTimingHint(
         harken::PlayableKindV1::Track, image.schedule.track.rootDefinition.stableId,
         image.schedule.track.scheduleSemanticFingerprint);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     for (std::uint32_t index = 0; index < image.children.size(); ++index) {
         image.occurrences[index].stableOccurrenceOrdinal =
             image.children[index].stableChildOrdinal;
@@ -28081,9 +28071,7 @@ TEST(PlayableStart,
     SequenceQueueCompositeSegmentWorldImage image(
         engine->registry.Lookup(kSound).contentRevision,
         engine->registry.Lookup(kSecondSound).contentRevision);
-    std::swap(image.children[0], image.children[1]);
-    image.children[0].stableChildOrdinal = 7;
-    image.children[1].stableChildOrdinal = 8;
+    SetSecondQueueChildFirst(image.children);
     for (std::uint32_t index = 0; index < image.children.size(); ++index) {
         image.occurrences[index].stableOccurrenceOrdinal =
             image.children[index].stableChildOrdinal;
