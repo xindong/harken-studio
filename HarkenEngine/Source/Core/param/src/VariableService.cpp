@@ -3324,6 +3324,10 @@ void VariableServiceV1::BeginService(Engine& engine,
             ? (blockFrames == 0 ? blocksRendered : UINT64_MAX)
             : blocksRendered * blockFrames;
     slices_.DispatchSourceChanges();
+    if (scheduledGroupCount_ == 0) {
+        ordinaryDebt_ = {};
+        return;
+    }
     ReleaseOrdinaryReservations(engine);
     ReserveOrdinaryWork(engine);
 }
@@ -3553,6 +3557,11 @@ void VariableServiceV1::PublishPreparedPlaybackPages(std::uint64_t requestedPubl
 void VariableServiceV1::EndService(Engine& engine) {
     slices_.DispatchSourceChanges();
     const std::uint64_t blocksRendered = engine.mixer.BlocksRendered();
+    if (scheduledGroupCount_ == 0) {
+        observedBlock_ = blocksRendered;
+        ReclaimHistoryRows();
+        return;
+    }
     auto& rows = settledRows_;
     std::size_t rowCount = 0;
     for (std::uint32_t index = 0; index < scheduledGroupCount_; ++index) {
@@ -3623,7 +3632,6 @@ void VariableServiceV1::EndService(Engine& engine) {
     }
     observedBlock_ = blocksRendered;
     ReclaimHistoryRows();
-    slices_.ReclaimSettled(blocksRendered);
 }
 
 VariableServiceV1::PreparedPackDefinitions::PreparedPackDefinitions(
@@ -4396,7 +4404,8 @@ bool VariableServiceV1::RecycleHistoryRow(std::uint32_t slot) noexcept {
 }
 
 void VariableServiceV1::ReclaimHistoryRows() noexcept {
-    slices_.ReclaimSettled(observedBlock_);
+    if (slices_.UsedRowCount() != 0) slices_.ReclaimSettled(observedBlock_);
+    if (occupiedRevisions_ == 0) return;
     for (std::uint32_t slot = 0;
          occupiedRevisions_ != 0 && slot < history_.size(); ++slot) {
         auto& row = history_[slot];
@@ -4420,7 +4429,7 @@ void VariableServiceV1::ReclaimHistoryRows() noexcept {
         }
         if (row.outcomeDelivered) (void)RecycleHistoryRow(slot);
     }
-    slices_.ReclaimSettled(observedBlock_);
+    if (slices_.UsedRowCount() != 0) slices_.ReclaimSettled(observedBlock_);
 }
 
 std::size_t VariableServiceV1::ReadCutStorageBytes() const noexcept {
