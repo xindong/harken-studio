@@ -982,7 +982,8 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
     const auto& colors = theme().colors();
     const QColor normal = (option->state & State_Selected)
             ? option->palette.color(QPalette::HighlightedText)
-            : (option->state & State_Sunken) && !iconButton ? colors.activatedText : colors.textPrimary;
+            : ((option->state & State_Sunken) && !iconButton)
+                || (widget && widget->property("onSwitchTarget").toBool()) ? colors.activatedText : colors.textPrimary;
     const QColor tint = option->state & State_Enabled ? normal : colors.disabled(normal);
     const QIcon icon = theme().resolveIcon(
         QString::fromLatin1(asset), ThemeAssetVariant{QSize(), 1.0, 0, tint}).icon;

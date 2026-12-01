@@ -1,5 +1,7 @@
 #include "ValueSegmentedControl.h"
 
+#include "Core/QtControlSkin.h"
+
 #include <QEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -248,6 +250,9 @@ void ValueSegmentedControl::refreshSegments()
     const int index = numericIndex();
     if (index < 0)
         return;
+    for (QWidget* content : {static_cast<QWidget*>(countLabel_), static_cast<QWidget*>(decrementButton_),
+                             static_cast<QWidget*>(incrementButton_)})
+        QtControlSkin::setSemanticProperty(content, "onSwitchTarget", onNumeric);
     countLabel_->setVisible(!editing_);
     decrementButton_->setVisible(!editing_);
     incrementButton_->setVisible(!editing_);

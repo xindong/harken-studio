@@ -35,7 +35,7 @@ struct BuiltinThemeDefinition
 };
 
 constexpr BuiltinThemeDefinition kBuiltinThemes[]{
-    {kBuiltinThemeId, "Studio Default"},
+    {kBuiltinThemeId, "Harken"},
 };
 
 const BuiltinThemeDefinition* findBuiltinTheme(const QString& id)

@@ -1,12 +1,18 @@
 # Studio 主题配色、排版与尺寸
 
-2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-30 拆分 Main shell header / Dock header / Main shell footer 三项底色，Colors 改为分类分组表格，色块改为可单击编辑的字段，Spacing & Sizing 增加分类与搜索过滤；同日激活色与标记色改名为激活（`state.activated`）与标记（`state.marked`），新增组件高亮 `component.highlight` 与独立的滑杆底轨 `component.sliderTrack`，普通页签与设置侧栏的当前项不再使用强调文字，参数滑块改为从零点填充并以颜色区分是否改动过；禁用改为叠加半透明的 `state.disabledOverlay`，取代固定的禁用前景 `text.disabled`。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
+2026-12-01 内置主题改名为 Harken，新增试验性的 Harken、Harken 2 与 Harken 3 色卡。2026-11-26 核对了 Preferences 中的配色、排版与尺寸设置。主题参数与界面缩放的核对日期为 2026-11-07，默认字体与尺寸为 2026-11-06。2026-11-28 更新了默认主题的悬停和选中职责。2026-11-30 拆分 Main shell header / Dock header / Main shell footer 三项底色，Colors 改为分类分组表格，色块改为可单击编辑的字段，Spacing & Sizing 增加分类与搜索过滤；同日激活色与标记色改名为激活（`state.activated`）与标记（`state.marked`），新增组件高亮 `component.highlight` 与独立的滑杆底轨 `component.sliderTrack`，普通页签与设置侧栏的当前项不再使用强调文字，参数滑块改为从零点填充并以颜色区分是否改动过；禁用改为叠加半透明的 `state.disabledOverlay`，取代固定的禁用前景 `text.disabled`。2026-11-29 新增播放与滚动条滑块职责，全局职责统一归入 Globals 前缀的六个分类并改用语义键名，新增停止职责，选中底色加深，下拉选项与普通列表的选中样式统一，对象树只为当前试听对象使用强调色，Tools 分类移至全局分类之后。
 
 主题拥有自己的颜色职责、职责到绘制位置的绑定和一个或多个色卡。色卡提供该主题各职责的颜色值及明暗模式，用户修改按主题和色卡隔离。不同主题可以使用不同的职责清单；一个主题可以让网格复用边界色，另一个主题可以提供独立网格色。Renderer 继续消费完整、不可变的样式快照。
 
-内置主题正式命名为 **Studio Default**（`harken.studio.default`），提供 **Dark**（`dark`，默认）和 **Light**（`light`）两张色卡。Dark 保留原有深色视觉；Light 提供适合浅色表面的文字、交互、边界和领域绘图配色。之前用于测试的 Amber 已移除。项目对象标记色仍属于项目数据。
+内置主题命名为 **Harken**（`harken.studio.default`，2026-12-01 前名为 Studio Default，主题 ID 不变），提供 **Dark**（`dark`，默认）、**Light**（`light`）以及试验性的 **Harken**（`harken`）、**Harken 2**（`harken2`）和 **Harken 3**（`harken3`），共五张色卡。Dark 保留原有深色视觉；Light 提供适合浅色表面的文字、交互、边界和领域绘图配色。之前用于测试的 Amber 已移除。项目对象标记色仍属于项目数据。
 
-## Studio Default 字体职责
+Harken 色卡取自品牌 Banner：近乎无色相的黑底、清晰的白字，以及由绿、青、蓝光带组成的渐变。它用于试验新的暗色方案，效果确认后再替换 Dark 并另行设计亮色。背景、边界与文字使用不带色相倾向的黑灰（工作区 `#030405`、正文 `#08090B`、面板 `#0C0D10`、组件 `#15171B`、浮层 `#1B1E23`、布局边界 `#23262C`、组件边框 `#30343B`、主要前景 `#F2F4F5`、次要前景 `#8E949C`）。品牌色只出现在强调位置，渐变的四段分别承担不同职责：青 `#33B6E5` 为激活，青绿 `#22B497` 为切换目标底色、Peak 电平底段、参数绑定曲线与蓝图波形，绿 `#3DBA4E` 为成功与播放，蓝 `#2A7FD4` 为信息、时间线片段选中与裁切手柄。其余取值：标记 `#124A5C`、选中 `#13314F`、滑杆填充 `#1F8C9E`、滑杆手柄 `#C9CED4`、警告 `#F0A030`、错误 `#F0524F`。频谱填充由上至下依次为青绿、青、蓝。外部主题如果继承内置主题，也会获得这张色卡。
+
+Harken 2 色卡在 Harken 的基础上改用主流编辑器的明暗层次：控件比面板暗，输入框、按钮底和滑轨像凹进面板里。中性色提亮到中灰，面板 `#262A2F`、正文 `#22262A`、一级与二级标题 `#31363C` / `#2B3035`、表格外壳 `#2E3237`、浮层 `#2F3439`；控件底 `#181B1F`、滑杆底轨 `#101215`、Dock 标题栏 `#1D2125`；布局边界 `#1B1E22` 是比面板暗的分隔线，组件边框 `#363B42`。品牌色的使用比 Harken 更多：主窗口标题栏与日志栏 `#0B2126`、工具栏 `#0E252A`、工作区缝隙 `#06181B`，都取自 Banner 中段的深青色，让窗口外框带上品牌底色。选中用青蓝 `#1E5468`，标记用深绿 `#1F6B4F`，滑杆填充用青绿 `#26A6A8`，切换目标用青绿 `#22B497`，激活用青 `#38BDEB`，成功和 Peak 电平底段用绿 `#46C25A`，信息用蓝 `#2F86DB`。文字为 `#E6E8EA` / `#9BA1A8`，标题 `#F2F4F5`；禁用遮罩取面板色，Alpha 180。
+
+Harken 3 色卡以 Dark 为基础，沿用 Harken 2 的明暗结构：控件比面板暗，分隔线比面板暗，滑杆填充为 `#26A6A8`。中性色压暗，并带上 Dark 的深蓝色调：面板 `#171D29`、正文 `#141924`、一级与二级标题 `#212836` / `#1C2230`、表格外壳 `#1F2634`、浮层 `#222A38`；控件底 `#0D1119`、滑杆底轨 `#080B11`；布局边界 `#0E121A`、组件边框 `#2A3242`、刻度 `#252D3B`、滚动条滑块 `#364052`。窗口外框也是深蓝暗色：主窗口标题栏、Dock 标题栏与日志栏 `#10141D`，工具栏 `#131823`，工作区缝隙 `#07090E`。其余职责回到原 Studio 的青蓝色系：激活 `#00F0FF`，激活底上的前景 `#000000`，切换目标底色 `#4DAED6`，滑杆手柄 `#A9B4C2`；文字 `#E0E0E0` / `#AAAAAA`；成功、警告、错误、信息、悬停与拖放沿用 Dark；分类色和各领域的绘图色也沿用 Dark。选中为 `#253F64`，标记为 `#0A626E`。标尺、轨道、节点、蓝图画布等领域底色使用同一组深蓝中性色。
+
+## Harken 字体职责
 
 默认排版只区分四种职责，不为面板、控件类型或绘图领域另设字号层级。Dark 与 Light 共用这套规范。
 
@@ -19,7 +25,7 @@
 | `Title` 页面或内容标题 | 12pt | 页面标题与 Assistant 内容标题；不用于普通分组条目 |
 | `Mono` 等宽技术文本 | 跟随正文，默认 10pt | 代码、命令和需要字符对齐的原始日志；音量、时间、频率等界面数值使用正文体 |
 
-Studio Default 的比例字体优先采用系统已安装的 Inter，其次是 Segoe UI，两者都不可用时使用 Qt 的默认无衬线字体。等宽字体在 Windows 上优先使用 Consolas，在其他平台使用 Qt 的系统等宽字体（`FixedFont`）。缺少中文字形时由 Qt 补齐。默认字宽为 100%，不追加字距或词距。字重只使用常规 400 与强调 600。分节、分组和蓝图对象标题采用正文尺寸加强调；字段名、字段值和普通列头采用常规字重。已有的修改态斜体等状态语义继续保留。
+Harken 的比例字体优先采用系统已安装的 Inter，其次是 Segoe UI，两者都不可用时使用 Qt 的默认无衬线字体。等宽字体在 Windows 上优先使用 Consolas，在其他平台使用 Qt 的系统等宽字体（`FixedFont`）。缺少中文字形时由 Qt 补齐。默认字宽为 100%，不追加字距或词距。字重只使用常规 400 与强调 600。分节、分组和蓝图对象标题采用正文尺寸加强调；字段名、字段值和普通列头采用常规字重。已有的修改态斜体等状态语义继续保留。
 
 `ThemeTypography` 是默认值的唯一来源，`FontManager` 统一解析字体并生成供 QSS 使用的字体声明。控件和 Painter 选择相同的职责，禁止另写像素字号、任意字重或独立字体候选列表。空的比例字体族继承正文；辅助与等宽文字的默认字重继承正文，等宽字号也继承正文。强调字重共用标题字重，不再增加一个强调字号层级。工具提示和 Assistant 富文本也使用此入口。蓝图副标题的占用高度由实际字体指标计算。
 
@@ -47,7 +53,7 @@ Studio Default 的比例字体优先采用系统已安装的 Inter，其次是 S
 
 **Preferences → Appearance → Theme Configuration → Spacing & Sizing** 按 Spacing、Corner Radius、Border Width、Control Height 和 Icon Size 分组列出下表的 18 个基础尺寸。分类标题沿用 Shortcuts 表格的固定分组，组内显示档位名称。表格上方与 Colors 相同，左侧为分类选择（默认 All categories），右侧为搜索框，搜索覆盖尺寸名称、分类、用途说明及尺寸键；某分类下没有匹配项时整组隐藏，全部不匹配时显示 No matching dimensions.。悬停在该行任一单元格可查看其用途，直接在 `Value` 列编辑，对照 `Theme Default` 列的原始值。两列都以 Editor Scale 为 100% 时的逻辑像素表示。修改按主题和尺寸键保存在 `Appearance/ThemeMetrics`，同一主题的所有色卡共用。选中尺寸行后，`Reset Selected` 恢复该项，`Reset All` 恢复此主题的全部尺寸。Colors 和 Spacing & Sizing 的三列默认等宽，可拖动表头分隔线调整列宽，双击分隔线恢复均分。
 
-| 档位 | 主题键 | Studio Default |
+| 档位 | 主题键 | Harken |
 |---|---|---|
 | 间距 | `spacing.compact/xSmall/small/medium/large/xLarge` | 2 / 4 / 8 / 12 / 16 / 24 |
 | 圆角 | `radius.compact/small/medium/large` | 2 / 4 / 6 / 8 |
@@ -57,7 +63,7 @@ Studio Default 的比例字体优先采用系统已安装的 Inter，其次是 S
 
 2026-11-08 在档位之上增加布局职责层 `ThemeMetrics::layout`，业务和 QSS 只能按职责取值，不能直接挑选间距档位：
 
-| 职责 | 取值（Studio Default） | 使用边界 |
+| 职责 | 取值（Harken） | 使用边界 |
 |---|---|---|
 | `panelPadding` | 8 | 所有 Dock 面板、设置页与内容页的内边距；搜索栏与内容块同样四边一致 |
 | `sectionGap` | 8 | 同一面板内区块之间 |
@@ -113,7 +119,7 @@ Dock 标签栏以 `chrome.titleBarHeight` 为行高基准，默认总高 30 个�
 
 历史验收：调整为最初 10 档预设之前，2026-11-07 在 Windows、Qt 6.11.1、RelWithDebInfo 下，编辑器与测试目标构建通过，155 项相关回归通过，覆盖设置持久化、预览事务、字体与尺寸同步、输入选择、编辑手势、蓝图世界坐标，以及主窗口、浮动面板和模态弹窗的快捷键分发。默认快捷键别名随修改、清除和恢复同步，冲突检测包含别名；主键盘 Shift 加号另外通过向隔离窗口发送原生 Windows 按键消息验证。结果明细见 `.temp/scale-vscode-validation-summary.json`，原生键盘探针为 `.temp/zoom-native-keys.cpp`。
 
-历史几何验收：此前使用隔离设置与工程，在原生 Windows 平台检查 Studio Default 的 Dark / Light 在约 23%–430% 的旧范围内的实际窗口，并检查已有控件连续放大至最高档后恢复默认，生成 191 张截图及几何采样，位于 `.temp/scale-review/vscode-native/`。About、新建项目、颜色编辑器和设置另有原生及 offscreen 的 56 张截图，每个平台检查 20 个窗口状态和 44 项控件可达性，确认窗口受屏幕范围约束、内容可滚动，输入选择和控件实例保留；记录位于 `.temp/scale-geometry-review/vscode-native/` 与 `vscode-offscreen/`。当时的 QSS 归属检查与 `git diff --check` 通过；未覆盖多屏 DPI 切换或 macOS。
+历史几何验收：此前使用隔离设置与工程，在原生 Windows 平台检查 Harken 的 Dark / Light 在约 23%–430% 的旧范围内的实际窗口，并检查已有控件连续放大至最高档后恢复默认，生成 191 张截图及几何采样，位于 `.temp/scale-review/vscode-native/`。About、新建项目、颜色编辑器和设置另有原生及 offscreen 的 56 张截图，每个平台检查 20 个窗口状态和 44 项控件可达性，确认窗口受屏幕范围约束、内容可滚动，输入选择和控件实例保留；记录位于 `.temp/scale-geometry-review/vscode-native/` 与 `vscode-offscreen/`。当时的 QSS 归属检查与 `git diff --check` 通过；未覆盖多屏 DPI 切换或 macOS。
 
 2026-11-07 调整为最初 10 档预设后，编辑器与测试目标重新构建通过，57 项相关回归通过，覆盖主题尺寸、设置持久化与预览事务、快捷键分发和蓝图坐标。测试结果位于 `.temp/scale-presets-tests.xml`。
 
@@ -137,9 +143,9 @@ PR 审查后补充修复：Assistant 在原消息和待确认控件上更新字�
 
 另外记录一项与缩放无关的既有布局问题：Transition 状态栏徽标和计数在 100% 下也会因 `QSizePolicy::Ignored` 与零 stretch 收缩为零宽。本次保持该部分原状；它不属于上述缩放修复的通过项。
 
-## Studio Default 颜色职责
+## Harken 颜色职责
 
-Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调整文字和单色图标；Globals.Background 调整窗口、面板、浮层的底色和布局边界；Globals.Component 调整组件底色、组件边框、坐标网格与刻度、滚动条滑块、滑杆底轨 / 填充 / 手柄和切换目标底色；Globals.States 包含激活、标记、成功、警告、错误、播放、停止和禁用；Globals.Interaction 包含悬停、选中和拖放；Globals.Series 提供区分多个条目的分类色。之后是 Tools 及各面板与功能的局部分类，局部职责今后按需继承全局职责。现有主题自行定义职责目录。
+Harken 的 Colors 先列出六个全局分类：Globals.Foreground 调整文字和单色图标；Globals.Background 调整窗口、面板、浮层的底色和布局边界；Globals.Component 调整组件底色、组件边框、坐标网格与刻度、滚动条滑块、滑杆底轨 / 填充 / 手柄和切换目标底色；Globals.States 包含激活、标记、成功、警告、错误、播放、停止和禁用；Globals.Interaction 包含悬停、选中和拖放；Globals.Series 提供区分多个条目的分类色。之后是 Tools 及各面板与功能的局部分类，局部职责今后按需继承全局职责。现有主题自行定义职责目录。
 
 | 职责 | 主题键 | 使用边界 |
 |---|---|---|
@@ -158,7 +164,7 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 | 时间线轨道 | `timeline.trackBackground`、`timeline.trackBackgroundAlternate` | 独立 Track 使用基础轨道色。Segment 内从第一条轨道起交替使用两色，每条轨道的名称与画布对应。Dark 取原配色 `#0F1318` / `#131820`，Light 取 `#F8FAFC` / `#EEF3F7` |
 | 组件与浮层 | `component.background`、`popup.background` | Component background（Globals.Component）用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised background（Globals.Background）用于菜单、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `interaction.hover` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
-| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。分段控件（含 Loop）的当前项使用切换目标底色 `component.switchTargetBackground`，Loop 数值段中的数字使用主要前景。选中与激活可同时存在。Dark 默认为 `#1B4F5F`，Light 默认为 `#ACD6E0`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用激活色，与是否选中无关，并随试听目标实时切换 |
+| 选中背景 | `interaction.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。分段控件（含 Loop）的当前项使用切换目标底色 `component.switchTargetBackground`，Loop 数值段中的数字与箭头在该段为当前项时使用 `state.activatedText`，否则使用主要前景。选中与激活可同时存在。Dark 默认为 `#233C5F`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用激活色，与是否选中无关，并随试听目标实时切换 |
 | 拖放叠色（Drop overlay） | `interaction.dropTarget` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 布局边界（Layout borders） | `border.layout` | Globals.Background。界面框架排布分割、面板边界和内容分隔线；包括 Dock 面板、画布外框和声道分隔 |
 | 组件边框（Component border） | `component.border` | Globals.Component。控件与按钮描边、表格完整外框、网格及行列分隔；禁用态控件描边仍属此类 |
@@ -167,8 +173,8 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 | 结果与诊断 | `status.success/warning/error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
 | 播放与停止 | `status.play`、`status.stop` | Play 用于文件与音源预览的播放头，以及蓝图中正在播放的节点、端口和连线；Stop 用于中止运行过程的按钮，目前为 Assistant 生成回复期间的发送按钮。默认分别取成功色与错误色，`status.success` 只表达成功语义 |
 | 滚动条滑块 | `component.scrollbarThumb` | Globals.Component。面板、画布和控件内的所有滚动条滑块，以及所有滑杆的手柄，不再借用边界职责 |
-| 切换目标底色 | `component.switchTargetBackground` | Globals.Component，Switch target background。Loop 等分段切换控件当前项的专用底色。Dark 默认为 `#4A5568`，Light 默认为 `#94A3B4`。外部主题未声明时继承 `interaction.selected` |
-| 滑杆填充 | `component.sliderFill` | Globals.Component，Slider fill track。滑杆和推子从 0 到当前值的填充段，不区分是否改动过。Dark 默认 `#3E7E8C`，Light 默认 `#5E9AA8`；外部主题未声明时继承 `state.activated` |
+| 切换目标底色 | `component.switchTargetBackground` | Globals.Component，Switch target background。Loop 等分段切换控件当前项的专用底色，其上的文字、Loop 数值段的数字和左右箭头统一使用 `state.activatedText`（Foreground on activated）。Dark 默认为 `#4DAED6`，Light 默认为 `#2A7A99`。外部主题未声明时继承 `interaction.selected` |
+| 滑杆填充 | `component.sliderFill` | Globals.Component，Slider fill track。滑杆和推子从 0 到当前值的填充段，不区分是否改动过。Dark 默认 `#378191`，Light 默认 `#4A95A6`；外部主题未声明时继承 `state.activated` |
 | 滑杆手柄 | `component.sliderThumb` | Globals.Component，Slider thumb。滑杆和推子的手柄。Dark 默认 `#A9B4C2`，Light 默认 `#5C6B7D`；外部主题未声明时继承 `component.scrollbarThumb` |
 | 播放工具 | `tool.play/stop/reset` | 播放、停止及复位控件 |
 | 工具栏 | `tool.remote/capture` | Remote Connection、Data Capture 分别配置远程连接和数据采集开启时的按钮底色 |
@@ -178,7 +184,7 @@ Studio Default 的 Colors 先列出六个全局分类：Globals.Foreground 调�
 
 自带职责目录的旧主题可继续用原配色控制自定义值、日志类别、Dock 顶线和工具按钮。主题作者为其中一项显式指定新绘制位置后，该位置采用新配置。
 
-升级时，使用 Studio Default 职责目录的色卡会清理 `accent.hover` 和 `background.hover` 的旧覆盖，并采用该色卡的 `interaction.hover`。独立主题目录仍可加载这两个旧绑定键。
+升级时，使用 Harken 职责目录的色卡会清理 `accent.hover` 和 `background.hover` 的旧覆盖，并采用该色卡的 `interaction.hover`。独立主题目录仍可加载这两个旧绑定键。
 
 字段名统一声明 `textRole=formLabel`，使用首要文字。普通文本标签可声明 `textRole=primary/secondary/title`；节点内容保留 `nodeContentRole=label/value`，两个绘制位置均绑定首要文字，节点辅助副标题使用次要文字。`roValue` 静态展示值使用首要文字；运行时继承的有效只读数值也使用主要前景，混合或缺失的数值以及整表禁用时按原有状态显示。公共禁用文字规则覆盖普通 QLabel、表格序号与列头、单位及上述文字角色，原生 palette 同步设置 Disabled WindowText。仍需支持查看导航的文字可通过 `dimmed=true` 使用同一禁用色；FX Custom 名称采用此方式，保留双击打开 Effect Editor 的能力。
 
@@ -192,9 +198,9 @@ AI 空状态的气泡图标与提示文字使用首要色，输入占位提示�
 
 AI 空状态归入首要色后，追加 3 项现有预览与样式测试通过；实际 AssistantPanel 在 Dark / Light 连续预览及取消恢复中的图标和文字共 14 项检查通过，记录与更新图例位于 `.temp/ai-empty-role-review/`。
 
-Studio Default 不再开放 `text.muted` 作为独立编辑职责。`textRole=muted` 消费者保留，直接使用 `text.secondary`；2026-11-07 起 `text.muted` 渲染位置已删除。Dark / Light 的标题默认色分别沿用各自首要文字的默认色，标题职责可独立编辑，没有另行指定新的 RGB 值。
+Harken 不再开放 `text.muted` 作为独立编辑职责。`textRole=muted` 消费者保留，直接使用 `text.secondary`；2026-11-07 起 `text.muted` 渲染位置已删除。Dark / Light 的标题默认色分别沿用各自首要文字的默认色，标题职责可独立编辑，没有另行指定新的 RGB 值。
 
-2026-11-01 将边界职责收束为首要、次要和刻度线。首要与次要默认值保持，刻度线沿用原 `border.view` 的 Dark `#272E3C` / Light `#B9C5D1`，保留已有网格与主次刻度的透明度层次。`border.view` 和 `section.separator` 的绘制位置直接使用首要边界（2026-11-07 起不再作为独立渲染位置）；Studio Default 的旧 `border.view` 覆盖值迁移到 `border.tick`，已有 `border.tick` 覆盖优先，其他主题的同名职责不迁移。表格属于控件，外框与内部表头、分组、行列分隔统一使用次要边界，覆盖原生表格、组合表格和矩阵表格。Dock、主窗口与 Inspector 内嵌分割器的缝隙使用原有背景色。
+2026-11-01 将边界职责收束为首要、次要和刻度线。首要与次要默认值保持，刻度线沿用原 `border.view` 的 Dark `#272E3C` / Light `#B9C5D1`，保留已有网格与主次刻度的透明度层次。`border.view` 和 `section.separator` 的绘制位置直接使用首要边界（2026-11-07 起不再作为独立渲染位置）；Harken 的旧 `border.view` 覆盖值迁移到 `border.tick`，已有 `border.tick` 覆盖优先，其他主题的同名职责不迁移。表格属于控件，外框与内部表头、分组、行列分隔统一使用次要边界，覆盖原生表格、组合表格和矩阵表格。Dock、主窗口与 Inspector 内嵌分割器的缝隙使用原有背景色。
 
 Filter 图表与字段共用首要边界外框；两者之间及面板分区之间保留 1px 分隔边界，常态使用首要边界色，启用时悬停使用强调色。拖动命中范围向两侧扩展，不增加可见线宽或布局间距。面板分区任一相邻分节收起后边界不可拖动，也不显示悬停强调色。
 
@@ -204,13 +210,13 @@ Blueprint 内嵌 Meter 的宽度边界及通用表格的列宽边界在悬停时
 
 顶层 `CollapsibleSection` 分节标题保留首要色下边线，上边线按布局中的实际位置决定。位于布局内容起点的标题不重复画上边线，Inspector 首个可见标题与容器共用外框；后续标题绘制首要色上边线，与前一节内容分隔。筛选隐藏或恢复前面的分节后，标题随布局移动重新判断边界。普通标题与带自定义指示色的标题共用此规则。Dark / Light 的实际组件高对比离屏检查覆盖展开、收起、筛选后首节变化、重新显示、连续预览、取消恢复及预览/确认一致性，并联合检查容器外框与首个标题交接处只有一像素边线，166 项通过；记录位于 `.temp/section-joined-border-review/`。此前 `.temp/section-border-review/` 仅检查标题自身边线，未覆盖其与容器外框的叠加。
 
-Studio Default 的所有滑杆和推子使用独立的 `component.sliderTrack`（Slider track，Globals.Component）绘制底轨，Dark 默认 `#2A3140`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `component.background`；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一使用 `component.sliderFill`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `component.sliderThumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
+Harken 的所有滑杆和推子使用独立的 `component.sliderTrack`（Slider track，Globals.Component）绘制底轨，Dark 默认 `#2A3140`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `component.background`；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一使用 `component.sliderFill`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `component.sliderThumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
 
 滚动条滑块统一使用 Globals.Component 分类的 `component.scrollbarThumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。滚动条的分隔线仍属于控件边框。
 
 滚动条调整后编辑器与测试目标构建通过，15 项现有样式与表格测试通过。Dark / Light 下对 16 类代表性滚动区域完成 360 项离屏核对，覆盖实际绘制缓冲区中的预览颜色、原生绘制入口的常态/悬停/拖动、嵌套 Notes 与面板的归属，以及确认、重复预览和取消恢复。记录及高对比样张位于 `.temp/scrollbar-role-review/`；该核对不代表完整工程和原生输入验收。
 
-旋钮没有实际业务页面入口，已删除 `RotaryKnobPresenter`、`RotaryKnobRenderer`、注册与构建项、`knob.indicator` 颜色职责和 `parameter.knobExtent` 尺寸配置。原 EffectParameter 默认展示器改用已有 `SliderWithValue`；恢复 Studio Default 已保存设置时移除旧旋钮职责覆盖，其他主题的同名职责保留。
+旋钮没有实际业务页面入口，已删除 `RotaryKnobPresenter`、`RotaryKnobRenderer`、注册与构建项、`knob.indicator` 颜色职责和 `parameter.knobExtent` 尺寸配置。原 EffectParameter 默认展示器改用已有 `SliderWithValue`；恢复 Harken 已保存设置时移除旧旋钮职责覆盖，其他主题的同名职责保留。
 
 本轮范围为分割线、border 与刻度线，不将控制柄、十字参考线、播放头、连接线、定位网点和其他辅助图形重新收纳到三类边界职责。十字参考线退出原先共用的 `border.view` 绑定，保留其 Dark / Light 预设色及独立渲染位置，不新增编辑职责。2026-11-01 曾按用户决定保留 clip 完整描边；2026-11-03 按新的 Timeline 绘制要求取消。`timeline.clipBorder` 与 `timeline.clipSelectedBorder` 因不参与绘制，已于 2026-11-07 连同可编辑职责删除。
 
@@ -236,13 +242,13 @@ Track 与 Segment 的拖动、拉伸吸附对齐线统一使用现有 Track 样�
 
 ## 解析与发布
 
-`ThemeColorResolver` 接受当前主题的职责绑定与当前色卡值，将它们写入固定的渲染颜色位置。绑定的 `alpha` 表示 0 至 255 的透明度乘数，实际 Alpha 为职责颜色 Alpha × `alpha / 255`；省略时完整保留 RGBA。原有共享文字、网格、节点背景等派生关系已成为 Studio Default 的绑定声明，解析器不再为所有主题强制建立相同关系。
+`ThemeColorResolver` 接受当前主题的职责绑定与当前色卡值，将它们写入固定的渲染颜色位置。绑定的 `alpha` 表示 0 至 255 的透明度乘数，实际 Alpha 为职责颜色 Alpha × `alpha / 255`；省略时完整保留 RGBA。原有共享文字、网格、节点背景等派生关系已成为 Harken 的绑定声明，解析器不再为所有主题强制建立相同关系。
 
 业务绘制与样式层同样保留源 RGBA，再乘透明度系数；最终 Alpha 为职责 Alpha × 绑定系数 × 业务系数。2026-10-31 的叠乘修正保留了既有系数，后续视觉取舍以各领域记录为准。颜色插值保留 Alpha，多频段波形按频段权重混合源 Alpha 后再乘波形系数。Dock 和样式颜色字符串传递完整 RGBA；SVG 的着色 Alpha 与图形自身透明度相乘，并保持栅格图像与导出的 SVG 一致。
 
-2026-10-31 Alpha 修正后，`harken_studio` 与 `harken_studio_tests` 构建通过，56 项主题、资产、样式及相关测试通过，QSS 归属检查与 `git diff --check` 通过。本地对照图 `.temp/palette-alpha-review/palette-alpha-comparison.png` 使用当前保存的 Studio Default / Dark 配色，17 组实际组件及生产 Renderer 配合静态示例数据绘制，列出源职责 RGBA、现有业务系数与实际效果；未强制修改职责 Alpha，也未改写用户设置。图中包含收起与展开的 Meter、曲线、Timeline、Inspector、Dock、SVG、蓝图及音源范围等样本，不代表完整工程或所有动态状态的截图。渲染记录与测试结果同存于 `.temp/palette-alpha-review/`。
+2026-10-31 Alpha 修正后，`harken_studio` 与 `harken_studio_tests` 构建通过，56 项主题、资产、样式及相关测试通过，QSS 归属检查与 `git diff --check` 通过。本地对照图 `.temp/palette-alpha-review/palette-alpha-comparison.png` 使用当前保存的 Harken / Dark 配色，17 组实际组件及生产 Renderer 配合静态示例数据绘制，列出源职责 RGBA、现有业务系数与实际效果；未强制修改职责 Alpha，也未改写用户设置。图中包含收起与展开的 Meter、曲线、Timeline、Inspector、Dock、SVG、蓝图及音源范围等样本，不代表完整工程或所有动态状态的截图。渲染记录与测试结果同存于 `.temp/palette-alpha-review/`。
 
-Studio Default 将 Qt 原生窗口、输入框、提示框和按钮背景绑定到对应表面职责，并同步原生文字与辅助颜色；色卡默认值、用户预览和取消恢复共用这些绑定。其他主题可以定义自己的对应关系。
+Harken 将 Qt 原生窗口、输入框、提示框和按钮背景绑定到对应表面职责，并同步原生文字与辅助颜色；色卡默认值、用户预览和取消恢复共用这些绑定。其他主题可以定义自己的对应关系。
 
 主题发布与取消预览均向所有控件安排重绘。只更新顶层窗口会被 Qt 的不透明子控件优化截断；即使纯描边颜色变化没有改变 QPalette 或原生 QSS，已有子控件也必须重绘。调色仍复用原生样式与匹配缓存，无需重新安装样式或重建控件。
 
@@ -280,7 +286,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 
 ## 用户颜色定制
 
-Studio Default 提供 92 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Studio Default 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
+Harken 提供 92 个可编辑源颜色角色，共 13 类。每项包含职责名称、用途说明、主题职责键和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、Logo 扫光和声谱图固定热力色阶未加入 Harken 的用户定制目录；启动波浪的四档色阶单独表达动画配色，Logo 底板复用 `panel.background`。
 
 | 分类 | 数量 | 开放范围 |
 |---|---|---|
@@ -310,11 +316,11 @@ Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色�
 
 主题选择、色卡选择、完成颜色编辑、恢复默认及 Information Language 均即时保存。切换主题选择目标主题的默认色卡，重新加载主题和程序重启则保留已保存的主题与所选色卡。颜色对话框实时预览编辑结果。OK 保存当前颜色，Cancel、Esc 或关闭选色器恢复已提交外观。关闭或停靠 Preferences 不撤销已保存设置；AI 连接配置仍使用独立的 Save Connection 事务。
 
-升级使用 Studio Default 职责目录的色卡时，表头旧色按 `tableHeader.background`、`header.tertiary`、`header.background` 的顺序迁入 `table.shellBackground`。旧版统一的 `ruler.background` 值分别迁入四个领域；已有的 `track.background` 与 `track.backgroundAlternate` 值迁入 Timeline 对应轨道色。各项显式新值优先。
+升级使用 Harken 职责目录的色卡时，表头旧色按 `tableHeader.background`、`header.tertiary`、`header.background` 的顺序迁入 `table.shellBackground`。旧版统一的 `ruler.background` 值分别迁入四个领域；已有的 `track.background` 与 `track.backgroundAlternate` 值迁入 Timeline 对应轨道色。各项显式新值优先。
 
 主题选择保存在 `Appearance/ThemeId`，色卡选择保存在 `Appearance/PaletteId`。颜色覆盖以主题 ID、色卡 ID、职责键分层保存在 `Appearance/ThemePaletteColors`，不修改主题包或项目。旧设置在读取时迁移到所属主题的默认色卡；测试 Amber 不再作为可选配色保留。暂不可用主题的旧默认覆盖以空色卡键暂存，主题恢复后再迁入其声明的默认色卡；已有明确色卡覆盖优先。活动职责失效导致恢复失败时，仍保留其他主题与色卡的覆盖，避免随后保存时丢失。
 
-Studio Default 已保存的 `text.muted` 覆盖迁入同一色卡的 `text.secondary`；已有 `text.secondary` 覆盖优先，并移除旧职责键。该迁移仅作用于内置主题，不改写其他主题的同名职责。
+Harken 已保存的 `text.muted` 覆盖迁入同一色卡的 `text.secondary`；已有 `text.secondary` 覆盖优先，并移除旧职责键。该迁移仅作用于内置主题，不改写其他主题的同名职责。
 
 读取当前及旧版存储格式时跳过无法解析的色值，保留所有有效覆盖，包括未安装主题的私有职责。损坏的存储值不阻断后续切换、预览或保存；新提交的非法颜色仍被拒绝。
 
@@ -390,11 +396,11 @@ Studio Default 已保存的 `text.muted` 覆盖迁入同一色卡的 `text.secon
 
 Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：主刻度使用 `border.tick` 完整 Alpha、长度 12，次刻度源 Alpha 乘 50%、长度 4；Timeline 标尺不再借用画布网格色。Clip 取消顶部 1px 留白，只保留底部给轨道分隔线的 1px（`clipBottomInset`）。Segment 视图的轨道头列与时间轴之间留出与面板内分割条相同宽度（`control.splitterExtent`，4）的缝隙，底色 `@contentBackground@`，两侧各一条首要边界线；整条缝隙都可拖动调节：轨道区由调节条绘制并接收鼠标；标尺段由标尺在 cursor 手柄之前绘制缝隙，上方覆盖透明命中层，落在 cursor 手柄上的按下与拖动原样交给标尺，其余位置进入宽度调节；悬停与拖动时整条缝隙显示强调色。蓝图节点紧凑 Slider 恢复 `cb8e8359` 之前的槽高 6、滑块宽 5。
 
-## Studio Default 的领域绑定
+## Harken 的领域绑定
 
-下表记录 Studio Default 的领域绘制位置与角色绑定。其他主题可以为这些位置声明不同的来源。未写透明度时保留源颜色；表中的 Alpha 数值均表示乘数的分子，实际系数为该值 / 255，不覆盖源颜色的 Alpha。
+下表记录 Harken 的领域绘制位置与角色绑定。其他主题可以为这些位置声明不同的来源。未写透明度时保留源颜色；表中的 Alpha 数值均表示乘数的分子，实际系数为该值 / 255，不覆盖源颜色的 Alpha。
 
-| 曲线与波形绘制位置 | Studio Default 来源 |
+| 曲线与波形绘制位置 | Harken 来源 |
 |---|---|
 | `curve.canvasBackground` | `content.background` |
 | `curve.canvasBorder` | `border.layout` |
@@ -415,7 +421,7 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 
 `waveform.previewGradientTop`、`waveform.previewGradientMid`、`waveform.previewLoopFill`、`waveform.previewLoopBorder`、`waveform.previewPeakClip`、`waveform.previewPeakSafe` 没有实际绘制消费者，成员、默认值和独立配置键一并删除，不再保留无效色板项。File Viewer 的字段名、值、空状态、警告、表面、边界和坐标均遵循共享职责；裁剪与循环标记继续使用缩略图和 External Editor 共用的波形样式。
 
-| 仪表绘制位置 | Studio Default 来源 |
+| 仪表绘制位置 | Harken 来源 |
 |---|---|
 | `meter.interaction.crosshair` | 色卡预设值，不绑定边界职责 |
 | `meter.interaction.readoutBackground` | `popup.background` |
@@ -432,13 +438,13 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 
 当前 Meter、曲线和音源编辑器使用共用的 `AxisCrosshair` 绘制交错虚线。前景保留原 Dark `#272E3C` / Light `#B9C5D1` 预设色，对比底线继承 `content.background`，不新增可编辑职责，默认 Alpha 为 255，业务按 100% 绘制；浮动读数的文字继承 `text.primary`，底色继承 `popup.background`，同样不额外衰减。旧 `meter.interaction` 渲染位置也保留完整源 RGBA。
 
-当前前端的 Loudness（RMS / LUFS）由 `MeterPanel` 调用 `PeakMeterRenderer`，与 Peak 共用色柱。旧 `LoudnessMeterRenderer` 的蓝、绿、橙三柱没有产品调用入口；已删除该绘制器、专属帧与样式、`meter.lufsMomentary/lufsShortTerm/lufsIntegrated` 三项职责及 `meter.loudness.*` 配置键。恢复 Studio Default 已保存设置时只移除这三项旧职责覆盖，其他配色与其他主题同名职责保留。音频测量能力不受影响。
+当前前端的 Loudness（RMS / LUFS）由 `MeterPanel` 调用 `PeakMeterRenderer`，与 Peak 共用色柱。旧 `LoudnessMeterRenderer` 的蓝、绿、橙三柱没有产品调用入口；已删除该绘制器、专属帧与样式、`meter.lufsMomentary/lufsShortTerm/lufsIntegrated` 三项职责及 `meter.loudness.*` 配置键。恢复 Harken 已保存设置时只移除这三项旧职责覆盖，其他配色与其他主题同名职责保留。音频测量能力不受影响。
 
 VU 已退出产品入口。按用户要求删除遗留 `VUMeterRenderer`、专属渲染帧、`MeterStyle::VU`、默认值、色卡复制、职责绑定和全部 `meter.vu.*` 颜色及指标配置入口，并移除构建清单中的对应文件。
 
 此前 `.temp/palette-alpha-review/palette-alpha-comparison.png` 的 03 使用了该旧绘制器，02 的浮动读数使用了旧渲染帧入口，不能代表当前前端的对应画面。本轮改用当前 `MeterPanel` 和 `CurveCanvas` 的实际渲染入口与示例数据核对，更新图为 `.temp/meter-color-review/meter-color-comparison.png`，沿用当前保存的 Dark 配色。`harken_studio` 与 `harken_studio_tests` 构建通过，58 项主题、资产、样式、仪表数据及历史图像测试通过；Dark / Light Alpha、交错虚线像素及当前组件样本共 44 项临时检查通过。QSS 归属检查与 `git diff --check` 通过，未改写用户设置。
 
-| 节点绘制位置 | Studio Default 来源 |
+| 节点绘制位置 | Harken 来源 |
 |---|---|
 | `nodeGraph.node.bodyNormal` | Blueprint 的 Node body background |
 | `nodeGraph.node.headerBackground` | Blueprint 的 Node header background |
@@ -473,7 +479,7 @@ VU 已退出产品入口。按用户要求删除遗留 `VUMeterRenderer`、专�
 | 项目对象标记 | 用户手动指定的轨道、对象颜色属于项目数据，主题切换不改写它们 |
 | 固定数据视觉 | 声谱图固定插值色阶仍作为连续数据映射处理，不替换成 UI 强调色或分类色板 |
 
-启动波浪的四档抖动色阶使用 `startup.wave.shadow/low/high/highlight`。Dark 保留原蓝色色系 `#06121F`、`#173D5C`、`#5F9EC7`、`#E4F3FF`，Light 使用适合浅色启动表面的色阶；两张色卡各自保存覆盖，Reset 恢复当前色卡的默认值。波浪的 Alpha 在着色器中与启动窗口的 `panel.background` 合成：Alpha 为 0 时显示背景，为 255 时显示原色，中间值按比例混合；原生窗口仍为不透明表面。Logo 使用 `startup.logo.base/mid/highlight` 三个渲染颜色位置，Dark 保留原灰白扫光（`#B5B5B5`、`#D3D3D5`、`#FFFFFF`），Light 提供深蓝与青色扫光；Studio Default 不将这三项开放为用户编辑职责。Logo 底板使用 `panel.background`。`StartupLoadingWindow` 在创建 Renderer 时传入已恢复用户设置的只读主题快照；渲染线程读取该快照，不访问 ThemeManager。启动颜色修改在下次启动时生效。
+启动波浪的四档抖动色阶使用 `startup.wave.shadow/low/high/highlight`。Dark 保留原蓝色色系 `#06121F`、`#173D5C`、`#5F9EC7`、`#E4F3FF`，Light 使用适合浅色启动表面的色阶；两张色卡各自保存覆盖，Reset 恢复当前色卡的默认值。波浪的 Alpha 在着色器中与启动窗口的 `panel.background` 合成：Alpha 为 0 时显示背景，为 255 时显示原色，中间值按比例混合；原生窗口仍为不透明表面。Logo 使用 `startup.logo.base/mid/highlight` 三个渲染颜色位置，Dark 保留原灰白扫光（`#B5B5B5`、`#D3D3D5`、`#FFFFFF`），Light 提供深蓝与青色扫光；Harken 不将这三项开放为用户编辑职责。Logo 底板使用 `panel.background`。`StartupLoadingWindow` 在创建 Renderer 时传入已恢复用户设置的只读主题快照；渲染线程读取该快照，不访问 ThemeManager。启动颜色修改在下次启动时生效。
 
 外部主题可在颜色定义中为波浪或 Logo 渲染位置声明自己的职责绑定，并在各色卡中提供独立颜色。未绑定的启动颜色也可通过 `entries.tokens` 对应 JSON 的 `colors` 指定字面值。
 
@@ -483,7 +489,7 @@ Alpha 验证使用隔离设置加载实际启动 Renderer，读回默认四色�
 
 ## 默认视觉变化边界
 
-以下记录颜色收束阶段的历史变化。2026-10-31 的文字职责调整以本文前述 Studio Default 职责与领域绑定表为准。
+以下记录颜色收束阶段的历史变化。2026-10-31 的文字职责调整以本文前述 Harken 职责与领域绑定表为准。
 
 共同来源保持现有四级文字、青色强调和深色工作区的值。Settings、File Viewer、Publisher 等字段名统一至次要文字；多行输入与只读有效值统一至主要文字。普通滑条、旋钮及被收束的曲线、仪表背景和边框保持原默认色。
 
