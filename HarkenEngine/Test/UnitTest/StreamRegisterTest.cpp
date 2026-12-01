@@ -781,6 +781,7 @@ TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPrep
         if (corrupt) input.range->chunkChecksums[5] ^= 1;
         std::uint64_t token = 0;
         ASSERT_NO_FATAL_FAILURE(input.Activate(streams, token));
+        input.range.reset();
         auto& ring = *streams.RingOf(0);
         ASSERT_EQ(kDirectRing, ring.ReadAvailable());
         ASSERT_GT(streams.ReadWindowBytes(), 0u);
@@ -804,6 +805,34 @@ TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPrep
         EXPECT_EQ(corrupt ? harken::StreamTerminalReason::IntegrityAbort : harken::StreamTerminalReason::NaturalEnd,
             ring.TerminalReason());
     }
+}
+
+TEST(StreamRegister, UnloadedPackRemainsReadableFromPendingStartUntilVoiceRetires) {
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = kDirectRing;
+    harken::StreamManager streams(config);
+    MonoRingFixture input(2 * kDirectRing);
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(input.range, &facts));
+    ASSERT_TRUE(streams.AcquirePendingRef(facts.fileIndex));
+    input.range.reset();
+    streams.SyncServe();
+
+    std::uint64_t token = 0;
+    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, input.samples.size(), 1, &token));
+    streams.ReleasePendingRef(facts.fileIndex);
+    auto& ring = *streams.RingOf(0);
+    const float* planes[harken::kMaxChannels]{};
+    ASSERT_EQ(kDirectRing, ring.ContiguousRead(planes));
+    EXPECT_EQ(0, std::memcmp(planes[0], input.samples.data(), kDirectRing * sizeof(float)));
+    ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+    EXPECT_TRUE(WaitUntil([&] {
+        streams.SyncServe();
+        harken::StreamManager::StreamFacts remaining{};
+        return !streams.FactsForFileIndex(facts.fileIndex, &remaining);
+    }));
 }
 
 TEST(StreamRegister, RetiredDirectMonoReadKeepsTheOldRingUntilProviderReturns) {
