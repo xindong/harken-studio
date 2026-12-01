@@ -11,7 +11,7 @@
 
 #include <algorithm>
 #include <limits>
-#include <numeric>
+#include "harken/core/detail/SequenceQueueOrder.h"
 #include <utility>
 #include <cassert>
 
@@ -4883,21 +4883,8 @@ QueueFailureDisposition QueueInstanceTable::FailContainerBeforeConditional(
 
 std::span<const std::uint32_t> BuildSequenceQueueOrder(
     const ContainerProgramViewV3& program, std::span<std::uint32_t> scratch) noexcept {
-    if (!program.children || program.childCount > scratch.size()) return {};
-    auto order = scratch.first(program.childCount);
-    const auto* children = program.children;
-    if (std::all_of(children, children + program.childCount, [&](const auto& child) {
-            return child.authoredStableOrder < program.childCount;
-        })) {
-        for (std::uint32_t i = 0; i < program.childCount; ++i)
-            order[children[i].authoredStableOrder] = children[i].stableChildOrdinal;
-    } else {
-        std::iota(order.begin(), order.end(), 0u);
-        std::sort(order.begin(), order.end(), [&](auto a, auto b) {
-            return children[a].authoredStableOrder < children[b].authoredStableOrder;
-        });
-        for (auto& index : order) index = children[index].stableChildOrdinal;
-    }
+    auto order = detail::SequenceQueueChildIndices(program, scratch);
+    for (auto& index : order) index = program.children[index].stableChildOrdinal;
     return order;
 }
 
