@@ -31043,6 +31043,7 @@ TEST(PlayableStart, SequenceQueueResumeReplaysExactCheckpointCurrentAndClearsAtE
         engine->registry.Lookup(kSound).contentRevision,
         engine->registry.Lookup(kSecondSound).contentRevision,
         harken::QueueCycleV1::Once, true);
+    std::swap(image.children[0].authoredStableOrder, image.children[1].authoredStableOrder);
     VnEmitterHandle emitter = 0;
     ASSERT_EQ(VN_OK, Vn_CreateEmitter(&emitter));
 
@@ -31058,7 +31059,7 @@ TEST(PlayableStart, SequenceQueueResumeReplaysExactCheckpointCurrentAndClearsAtE
     checkpoint.effective.version = 7;
     checkpoint.effective.cursor = 1;
     checkpoint.effective.currentChildOrdinal =
-        image.children[1].stableChildOrdinal;
+        image.children[0].stableChildOrdinal;
     checkpoint.effective.selectionOrdinal = 3;
     checkpoint.replayCurrent = true;
     ASSERT_TRUE(engine->queueCheckpoints.Store(key, checkpoint));
@@ -31082,8 +31083,8 @@ TEST(PlayableStart, SequenceQueueResumeReplaysExactCheckpointCurrentAndClearsAtE
             heardPositive = heardPositive || output[sample] > 0.0f;
         }
     }
-    EXPECT_TRUE(heardNegative);
-    EXPECT_FALSE(heardPositive);
+    EXPECT_TRUE(heardPositive);
+    EXPECT_FALSE(heardNegative);
     EXPECT_EQ(0u, engine->queueCheckpoints.LiveCount());
     EXPECT_EQ(VN_OK, Vn_DestroyEmitter(emitter));
 }

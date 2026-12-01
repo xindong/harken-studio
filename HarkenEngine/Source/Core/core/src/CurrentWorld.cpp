@@ -1438,14 +1438,12 @@ bool QueueTransitionEndpointSupported(const WorldView& world,
             container.transitionProgramIndex >= world.transitionCount ||
             !TransitionEndpointHasBoundedResolvedVoices(world, child.playable, true, true)) return false;
         const auto& transition = world.transitions[container.transitionProgramIndex];
-        for (std::uint32_t source = 0; source < container.childCount; ++source)
-        for (std::uint32_t target = 0; target < container.childCount; ++target) {
-            if (!detail::SequenceQueueTransitionPairReachableV1(container, source, target)) continue;
+        return detail::AllReachableTransitionPairs(container, [&](auto source, auto target) {
             const auto& from = container.children[source].playable;
             const auto& to = container.children[target].playable;
             const auto* rule = ResolveValidatedTransitionRuleV1(transition, from, to);
             if (rule == nullptr || rule->sourceFade.active == 0 ||
-                (!SameRef(from, child.playable) && !SameRef(to, child.playable))) continue;
+                (!SameRef(from, child.playable) && !SameRef(to, child.playable))) return true;
             const auto resolve = [&](const auto&) noexcept {
                 return detail::MusicSourceValidationOwnerV1{&world, composite != nullptr
                     ? composite->segments : std::span<const std::uint32_t>{}};
@@ -1456,8 +1454,8 @@ bool QueueTransitionEndpointSupported(const WorldView& world,
                 rule->sourceExit == TransitionSourceExitV1::NaturalEnd;
             if (rule->sourceExit < TransitionSourceExitV1::NaturalEnd ||
                 (!singleSoundEnd && !detail::TransparentMusicSourceCompatibleV1(from, *rule, resolve))) return false;
-        }
-        return true;
+            return true;
+        });
     }
 }
 
@@ -3854,22 +3852,19 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                         return false;
                     };
                     const bool advanced = ClassifyTransitionProgramV1(transition) == TransitionProgramClassV1::Advanced;
-                    for (std::uint32_t sourceIndex = 0; advanced && sourceIndex < row.childCount; ++sourceIndex)
-                    for (std::uint32_t targetIndex = 0; targetIndex < row.childCount; ++targetIndex) {
+                    if (advanced && !detail::AllReachableTransitionPairs(row, [&](auto sourceIndex, auto targetIndex) {
                         if ((sourceIndex == targetIndex && row.mode == ContainerModeV1::VariableControl) ||
-                            !isDiscrete(row.children[sourceIndex]) || !isDiscrete(row.children[targetIndex])) continue;
-                        if (!detail::SequenceQueueTransitionPairReachableV1(row, sourceIndex, targetIndex)) continue;
+                            !isDiscrete(row.children[sourceIndex]) || !isDiscrete(row.children[targetIndex])) return true;
                         const auto* source = &row.children[sourceIndex].playable;
                         const auto* target = &row.children[targetIndex].playable;
                         const auto* rule = ResolveValidatedTransitionRuleV1(transition, *source, *target);
-                        if (rule == nullptr || rule->sourceExit <= TransitionSourceExitV1::NaturalEnd) continue;
-                        const bool matched = detail::TransparentMusicSourceCompatibleV1(*source, *rule,
+                        if (rule == nullptr || rule->sourceExit <= TransitionSourceExitV1::NaturalEnd) return true;
+                        return detail::TransparentMusicSourceCompatibleV1(*source, *rule,
                             [&](const auto&) noexcept {
                                 return detail::MusicSourceValidationOwnerV1{&world, composite != nullptr
                                     ? composite->segments : std::span<const std::uint32_t>{}};
                             });
-                        transitionConsumerUnavailable = transitionConsumerUnavailable || !matched;
-                    }
+                    })) transitionConsumerUnavailable = true;
                 }
                 for (std::uint32_t c = 0; c < row.childCount; ++c) {
                     const auto& child = row.children[c];
