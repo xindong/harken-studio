@@ -3,6 +3,7 @@
 #include <harken/Harken.h>
 #include <windows.h>
 #include <mmdeviceapi.h>
+#include <audiopolicy.h>
 #include <wrl.h>
 
 #include <atomic>
@@ -37,6 +38,20 @@ bool watching = false;
 bool ownsComInit = false;
 bool reopenPending = false;
 Clock::time_point retryAt{};
+
+// The runtime opens its playback stream in the process-specific default WASAPI session.
+bool previewActiveOnDefaultOutput()
+{
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioSessionManager> manager;
+    ComPtr<IAudioSessionControl> session;
+    AudioSessionState state{};
+    return SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) &&
+           SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager), CLSCTX_INPROC_SERVER,
+                                      nullptr, reinterpret_cast<void**>(manager.GetAddressOf()))) &&
+           SUCCEEDED(manager->GetAudioSessionControl(nullptr, 0, &session)) &&
+           SUCCEEDED(session->GetState(&state)) && state == AudioSessionStateActive;
+}
 
 bool subscribe()
 {
@@ -94,7 +109,7 @@ void serviceWindowsOutputChange(bool outputRequested)
     if (!outputRequested || !reopenPending || Clock::now() < retryAt)
         return;
 
-    if (Vn_Suspend() == VN_OK && Vn_Resume() == VN_OK)
+    if (Vn_Suspend() == VN_OK && Vn_Resume() == VN_OK && previewActiveOnDefaultOutput())
         reopenPending = false;
     else
         retryAt = Clock::now() + std::chrono::seconds(1);
