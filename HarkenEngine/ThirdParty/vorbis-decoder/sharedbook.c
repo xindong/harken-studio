@@ -452,6 +452,32 @@ int vorbis_book_init_decode(HvAllocator *allocator, codebook *c,const static_cod
                In order to overflow gracefully (nothing breaks, efficiency
                just drops), encode as the difference from the extremes. */
             {
+              /* For a complete subtree of height at most three, successive
+                 codeword starts are a subset of the seven boundaries
+                 between eight three-bit suffixes. Store its shape and
+                 first sorted leaf in this slot, without growing the table. */
+              if(hi-lo<=8 && lo<0x1000000){
+                static const unsigned char treeMask[26]={
+                  0,8,40,104,56,120,10,42,106,58,122,14,46,
+                  110,62,126,11,43,107,59,123,15,47,111,63,127
+                };
+                unsigned breaks=0;
+                int k;
+                for(k=lo;k<hi;++k){
+                  if(c->dec_codelengths[k]>c->dec_firsttablen+3)break;
+                  if(k>lo){
+                    unsigned bucket=(c->codelist[k]>>(29-c->dec_firsttablen))&7u;
+                    breaks|=1u<<(bucket-1);
+                  }
+                }
+                if(k==hi){
+                  for(unsigned shape=1;shape<26;++shape)if(treeMask[shape]==breaks){
+                    c->dec_firsttable[bitreverse(word)]=0xc0000000u|(shape<<24)|(unsigned)lo;
+                    break;
+                  }
+                  if(c->dec_firsttable[bitreverse(word)])continue;
+                }
+              }
               unsigned long loval=lo;
               unsigned long hival=n-hi;
 

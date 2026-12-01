@@ -177,6 +177,39 @@ static ogg_uint32_t bitreverse(ogg_uint32_t x){
   return((x>> 1)&0x55555555) | ((x<< 1)&0xaaaaaaaa);
 }
 
+/* Every binary subtree of height three is either a leaf or a pair of
+   height-two subtrees, giving 1 + 5 * 5 shapes. A row indexes the next
+   three LSB-first wire bits. Each cell holds (sorted leaf offset << 2)
+   plus the number of extra bits consumed. The row order matches the
+   setup-time boundary masks in sharedbook.c. */
+static const unsigned char hvSmallTree[26][8]={
+  {0,0,0,0,0,0,0,0},
+  {1,5,1,5,1,5,1,5},
+  {1,6,1,10,1,6,1,10},
+  {1,6,1,11,1,6,1,15},
+  {1,7,1,14,1,11,1,14},
+  {1,7,1,15,1,11,1,19},
+  {2,9,6,9,2,9,6,9},
+  {2,10,6,14,2,10,6,14},
+  {2,10,6,15,2,10,6,19},
+  {2,11,6,18,2,15,6,18},
+  {2,11,6,19,2,15,6,23},
+  {2,13,7,13,2,13,11,13},
+  {2,14,7,18,2,14,11,18},
+  {2,14,7,19,2,14,11,23},
+  {2,15,7,22,2,19,11,22},
+  {2,15,7,23,2,19,11,27},
+  {3,13,10,13,7,13,10,13},
+  {3,14,10,18,7,14,10,18},
+  {3,14,10,19,7,14,10,23},
+  {3,15,10,22,7,19,10,22},
+  {3,15,10,23,7,19,10,27},
+  {3,17,11,17,7,17,15,17},
+  {3,18,11,22,7,18,15,22},
+  {3,18,11,23,7,18,15,27},
+  {3,19,11,26,7,23,15,26},
+  {3,19,11,27,7,23,15,31},
+};
 STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b){
   int  read=book->dec_maxlength;
   long lo,hi;
@@ -203,8 +236,25 @@ STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b){
       b->endbit=cursor&7u;
       return entry>>4;
     }
-    lo=(entry>>15)&0x7fff;
-    hi=book->used_entries-(entry&0x7fff);
+    if((entry & 0xc0000000u)==0xc0000000u){
+      /* A packet tail may contain a complete code without a three-bit
+         lookahead. The original bounded search handles that case. */
+      unsigned length=book->dec_firsttablen;
+      long ext=have_window?(long)(window&0x7fffffffu):oggpack_look(b,length+3);
+      if(ext>=0){
+        unsigned node=hvSmallTree[(entry>>24)&31u][((unsigned)ext>>length)&7u];
+        unsigned cursor=b->endbit+length+(node&3);
+        b->ptr+=cursor>>3;
+        b->endbyte+=cursor>>3;
+        b->endbit=cursor&7u;
+        return (entry&0xffffffu)+(node>>2);
+      }
+      lo=0;
+      hi=book->used_entries;
+    }else{
+      lo=(entry>>15)&0x7fff;
+      hi=book->used_entries-(entry&0x7fff);
+    }
   }else{
     lo=0;
     hi=book->used_entries;
