@@ -114738,6 +114738,36 @@ VnResult Vn_CommitStreamSource(VnStreamSourceRequest request) {
     });
 }
 
+VnResult Vn_RegisterMediaFile(VnSoundId soundId, const char* utf8Path, uint32_t loadMode) {
+    if (loadMode == VN_MEDIA_LOAD_STREAM) return Vn_RegisterStreamFile(soundId, utf8Path);
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        auto* engine = harken::detail::g_engine;
+        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        if (loadMode != VN_MEDIA_LOAD_RESIDENT || !utf8Path || !*utf8Path) return VN_INVALID_ARG;
+        TraceStateful(engine, harken::kTraceCallRegisterResidentMediaFile).ObjectId(soundId).FileRef(utf8Path);
+        harken::StreamManager::StreamFacts streamFacts;
+        if (engine->registry.CookieOf(soundId) || engine->streams.FindFile(soundId, &streamFacts) ||
+            engine->streams.HasPendingSource(soundId)) return VN_IN_USE;
+        try {
+            auto source = harken::OpenStreamByteSource(utf8Path);
+            if (!source) return VN_BAD_STREAM_FILE;
+            return engine->registry.RegisterResidentFile(soundId, *source, engine->config.maxPackDecodeStagingBytes);
+        } catch (const harken::detail::PackDecodeCapacity&) {
+            return VN_PACK_RESIDENT_CAPACITY;
+        } catch (const std::bad_alloc&) {
+            harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+            return VN_OUT_OF_MEMORY;
+        }
+    });
+}
+
+VnResult Vn_UnregisterMediaFile(VnSoundId soundId, uint32_t loadMode) {
+    if (loadMode == VN_MEDIA_LOAD_RESIDENT) return Vn_UnregisterPCM(soundId);
+    if (loadMode == VN_MEDIA_LOAD_STREAM) return Vn_UnregisterStreamFile(soundId);
+    return VN_INVALID_ARG;
+}
+
 VnResult Vn_RegisterStreamFile(VnSoundId soundId, const char* utf8Path) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }

@@ -341,6 +341,7 @@ enum : std::uint16_t {
     kTraceCallSetEmitterDistanceScale = 199, // u64 emitter ordinal, f32 scale
     kTraceCallSetListenerDistanceReference = 200, // u64 emitter ordinal (0 clears)
     kTraceCallRegisterResidentVorbis = 201,
+    kTraceCallRegisterResidentMediaFile = 202, // sound id, file reference
 };
 
 enum class TraceCurrentWorldImageTagV1 : std::uint32_t {

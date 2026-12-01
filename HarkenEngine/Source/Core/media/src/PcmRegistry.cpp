@@ -2,6 +2,9 @@
 #include "harken/media/PcmRegistry.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/PackFormat.h"
+#include "harken/media/ExternalMediaFile.h"
+#include <array>
+#include <bit>
 
 #include "harken/core/MediaContentRevision.h"
 #include "harken/core/detail/PackDecodeBudget.h"
@@ -275,6 +278,68 @@ PCMRegistry::PackReference PCMRegistry::PreparedPackMutation::ReferenceOf(
     if (it != m_staged.end()) {
         result.entry_ = it->second;
     }
+    return result;
+}
+
+VnResult PCMRegistry::RegisterResidentFile(VnSoundId soundId, const StreamByteSource& source, std::uint64_t budget) {
+    if (CookieOf(soundId)) return VN_IN_USE;
+    PackTocEntry media;
+    const auto parsed = ReadExternalMediaHeader(source, soundId, media);
+    if (parsed != VN_OK) return parsed;
+    const PcmLoopRegion loop{media.loopStartFrame, (media.flags & HK_PACK_MEDIA_FLAG_LOOPABLE)
+        ? (media.loopEndFrame ? media.loopEndFrame : media.frameCount) : 0};
+    PreparedPackSamples samples;
+    if (media.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
+        std::vector<std::uint8_t> bytes;
+        if (media.blobBytes > budget || media.blobBytes > bytes.max_size()) return VN_PACK_RESIDENT_CAPACITY;
+        bytes.resize(static_cast<std::size_t>(media.blobBytes));
+        if (ReadStreamBytes(source, media.blobOffset, bytes.data(), bytes.size(), {}) != StreamReadStatus::Ok ||
+            Fnv1a64(bytes.data(), bytes.size()) != media.blobChecksum) return VN_BAD_STREAM_FILE;
+        const auto result = PrepareResidentVorbis(soundId, std::move(bytes),
+            static_cast<std::size_t>(std::min<std::uint64_t>(budget, SIZE_MAX)), &samples, &media.blobChecksum);
+        if (result != VN_OK) return result == VN_BAD_PACK ? VN_BAD_STREAM_FILE : result;
+        const auto view = samples.View();
+        if (view.channelCount != media.channelCount || view.sampleRate != media.sampleRate ||
+            view.frames != media.frameCount || view.loop.startFrame != loop.startFrame ||
+            view.loop.endFrame != loop.endFrame) return VN_BAD_STREAM_FILE;
+    } else {
+        VnPCMDesc shape{};
+        shape.structSize = sizeof(shape);
+        shape.policy = VN_PCM_POLICY_COPY; shape.layout = VN_PCM_LAYOUT_PLANAR;
+        shape.channels = media.channelCount; shape.frames = media.frameCount; shape.sampleRate = media.sampleRate;
+        const auto count = media.blobBytes / sizeof(float);
+        if (count > SIZE_MAX / sizeof(float)) return VN_PACK_RESIDENT_CAPACITY;
+        detail::PackDecodeCharge charge(detail::MakePackDecodeBudget(budget));
+        if (!CanStoreCompactSamples(static_cast<std::size_t>(count), detail::StablePageReservation::SystemPageBytes()))
+            charge.Add(media.blobBytes);
+        PackSampleBuilder builder;
+        auto result = BeginPackSamples(soundId, &shape, &builder, loop);
+        if (result != VN_OK) return result == VN_INVALID_ARG ? VN_BAD_STREAM_FILE : result;
+        std::array<float, 4096> scratch;
+        auto hash = kFnv1a64OffsetBasis;
+        for (std::uint64_t offset = 0; offset < media.blobBytes;) {
+            const auto bytes = static_cast<std::size_t>(std::min<std::uint64_t>(sizeof(scratch), media.blobBytes - offset));
+            if (ReadStreamBytes(source, media.blobOffset + offset, scratch.data(), bytes, {}) != StreamReadStatus::Ok)
+                return VN_BAD_STREAM_FILE;
+            hash = Fnv1a64(scratch.data(), bytes, hash);
+            if constexpr (std::endian::native != std::endian::little) {
+                for (std::size_t i = 0; i < bytes / sizeof(float); ++i)
+                    scratch[i] = std::bit_cast<float>(LoadLE32(reinterpret_cast<const std::uint8_t*>(&scratch[i])));
+            }
+            result = builder.Append(scratch.data(), bytes / sizeof(float), &charge);
+            if (result != VN_OK) return result == VN_INVALID_ARG ? VN_BAD_STREAM_FILE : result;
+            offset += bytes;
+        }
+        if (hash != media.blobChecksum) return VN_BAD_STREAM_FILE;
+        result = builder.Complete(&samples);
+        if (result != VN_OK) return result;
+    }
+    PackReferenceRegistration registration{};
+    registration.soundId = soundId;
+    registration.samples = &samples;
+    PreparedPackMutation mutation;
+    const auto result = PreparePackMutation(&registration, 1, 0, &mutation);
+    if (result == VN_OK) CommitPreparedPackMutation(&mutation);
     return result;
 }
 

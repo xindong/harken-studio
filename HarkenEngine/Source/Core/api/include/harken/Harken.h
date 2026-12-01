@@ -1379,7 +1379,7 @@ typedef void (*VnPackByteReleaseFn)(
     VnPackByteSpan span);
 
 #define VN_ABI_VERSION_MAJOR 1u
-#define VN_ABI_VERSION_MINOR 6u
+#define VN_ABI_VERSION_MINOR 7u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;
@@ -2200,6 +2200,18 @@ VnResult Vn_BeginStreamFile(VnSoundId soundId, uint32_t mode,
 VnResult Vn_QueryStreamSource(VnStreamSourceRequest request, VnStreamSourceInfoV1* outInfo);
 VnResult Vn_CancelStreamSource(VnStreamSourceRequest request);
 VnResult Vn_CommitStreamSource(VnStreamSourceRequest request);
+
+#define VN_MEDIA_LOAD_RESIDENT 0u
+#define VN_MEDIA_LOAD_STREAM   1u
+
+/* Registers an external media file under a playable sound id. The path is UTF-8.
+ * Resident mode validates the file and retains its PCM samples or compressed
+ * Vorbis data. Stream mode uses the registered stream file for playback.
+ * Registration refuses an occupied id with VN_IN_USE and leaves it unchanged. */
+VnResult Vn_RegisterMediaFile(VnSoundId soundId, const char* utf8Path, uint32_t loadMode);
+/* Removes the sound from the selected resident or streaming registry.
+ * A playing voice keeps its registration in use until it drains. */
+VnResult Vn_UnregisterMediaFile(VnSoundId soundId, uint32_t loadMode);
 
 /* Registers a .stream file for streamed playback under a sound id. The
  * path is UTF-8 regardless of the process codepage. The file is opened and
