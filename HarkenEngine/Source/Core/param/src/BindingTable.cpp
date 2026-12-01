@@ -619,9 +619,10 @@ BindingTable::BindingTable(std::uint32_t maxDefinitions,
                            std::uint32_t maxAttachments,
                            std::uint32_t maxBuses, std::uint32_t renderBindingCapacity,
                            std::uint32_t targetCapacity)
-    : m_projectionAttachments(maxAttachments) {
-    if (!m_definitions.ConstructThrough(maxDefinitions) ||
-        !m_attachments.ConstructThrough(maxAttachments))
+    : m_definitionCapacity(maxDefinitions), m_attachmentCapacity(maxAttachments),
+      m_projectionAttachments(maxAttachments) {
+    if (!m_definitions.PrechargeControlPrefix(maxDefinitions) ||
+        !m_attachments.PrechargeControlPrefix(maxAttachments))
         throw harken::detail::LogicPreparationFailure{};
     m_voiceAttachmentIndex.reserve(maxAttachments);
     m_definitionIndex.reserve(maxDefinitions);
@@ -636,20 +637,23 @@ BindingTable::BindingTable(std::uint32_t maxDefinitions,
 BindingTable::BindingTable(const BindingTable& other)
     : m_voiceCatalogContext(nullptr), m_prepareVoiceCatalog(nullptr),
       m_dependencies(other.m_dependencies),
+      m_definitionCapacity(other.m_definitionCapacity), m_attachmentCapacity(other.m_attachmentCapacity),
       m_projectionAttachments(other.m_projectionAttachments), m_projectionActive(other.m_projectionActive),
       m_definitionCount(other.m_definitionCount), m_hasPendingDefinitions(other.m_hasPendingDefinitions),
       m_attachmentCount(other.m_attachmentCount),
       m_voiceEffectInstanceCount(other.m_voiceEffectInstanceCount),
       m_definitionHighWater(other.m_definitionHighWater), m_definitionRefusedCount(other.m_definitionRefusedCount),
       m_attachmentHighWater(other.m_attachmentHighWater), m_attachmentRefusedCount(other.m_attachmentRefusedCount) {
-    if (!m_definitions.ConstructThrough(other.m_definitions.size()) ||
+    if (!m_definitions.PrechargeControlPrefix(m_definitionCapacity) ||
+        !m_attachments.PrechargeControlPrefix(m_attachmentCapacity) ||
+        !m_definitions.ConstructThrough(other.m_definitions.size()) ||
         !m_attachments.ConstructThrough(other.m_attachments.size()) ||
         !m_voiceEffectInstances.ConstructThrough(other.m_voiceEffectInstances.size()))
         throw harken::detail::LogicPreparationFailure{};
     m_definitionIndex = other.m_definitionIndex;
-    m_definitionIndex.reserve(other.m_definitions.size());
+    m_definitionIndex.reserve(m_definitionCapacity);
     m_voiceAttachmentIndex = other.m_voiceAttachmentIndex;
-    m_voiceAttachmentIndex.reserve(other.m_attachments.size());
+    m_voiceAttachmentIndex.reserve(m_attachmentCapacity);
     std::copy(other.m_definitions.begin(), other.m_definitions.end(), m_definitions.begin());
     std::copy(other.m_attachments.begin(), other.m_attachments.end(), m_attachments.begin());
     std::copy(other.m_voiceEffectInstances.begin(), other.m_voiceEffectInstances.end(), m_voiceEffectInstances.begin());
@@ -672,28 +676,30 @@ bool BindingTable::PrepareCapacity(std::uint64_t definitions, std::uint64_t atta
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(UINT32_MAX,
             std::max(required, std::uint64_t{current} * 2u)));
     };
-    if (definitions > m_definitions.size() &&
-        !m_definitions.ConstructThrough(grow(m_definitions.size(), definitions),
-            [this](std::uint32_t count) noexcept {
-                try { m_definitionIndex.reserve(count); return true; }
-                catch (...) {
-                    detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::BindingStorage);
-                    return false;
-                }
-            })) return false;
-    if (attachments > m_attachments.size() &&
-        !m_attachments.ConstructThrough(grow(m_attachments.size(), attachments),
-            [this](std::uint32_t count) noexcept {
-                try {
-                    m_projectionAttachments.resize(count);
-                    m_voiceAttachmentIndex.reserve(count);
-                    return true;
-                } catch (...) {
-                    detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::BindingStorage);
-                    return false;
-                }
-            })) return false;
-    return true;
+    if (definitions > m_definitionCapacity) {
+        const auto capacity = grow(m_definitionCapacity, definitions);
+        try { m_definitionIndex.reserve(capacity); }
+        catch (...) {
+            detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::BindingStorage);
+            return false;
+        }
+        if (!m_definitions.PrechargeControlPrefix(capacity)) return false;
+        m_definitionCapacity = capacity;
+    }
+    if (attachments > m_attachmentCapacity) {
+        const auto capacity = grow(m_attachmentCapacity, attachments);
+        try {
+            m_projectionAttachments.resize(capacity);
+            m_voiceAttachmentIndex.reserve(capacity);
+        } catch (...) {
+            detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::BindingStorage);
+            return false;
+        }
+        if (!m_attachments.PrechargeControlPrefix(capacity)) return false;
+        m_attachmentCapacity = capacity;
+    }
+    return m_definitions.ConstructThrough(static_cast<std::uint32_t>(definitions)) &&
+        m_attachments.ConstructThrough(static_cast<std::uint32_t>(attachments));
 }
 
 bool BindingTable::PrepareEffectInstanceCapacity(std::uint64_t count) noexcept {
@@ -946,7 +952,7 @@ VnResult BindingTable::RegisterBinding(BindingId id, VnVariableId variableId,
         if (admitted == kResultNoBinding) {
             ++m_definitionRefusedCount;
             LogPoolExhausted(log, kBindingPoolDefinitions,
-                             m_definitions.size());
+                             DefinitionCapacity());
         }
         return admitted;
     }
@@ -1048,7 +1054,7 @@ VnResult BindingTable::PrepareRegisterDefinition(
     std::uint32_t transitionMs, std::uint32_t slotIndex,
     std::uint64_t ownerCookie, PreparedDefinitionToken* out,
     bool slotWillBeVacant, bool idWillBeRemoved) {
-    if (out == nullptr || slotIndex >= m_definitions.size()) {
+    if (out == nullptr || slotIndex >= DefinitionCapacity()) {
         return VN_INVALID_ARG;
     }
     *out = PreparedDefinitionToken{};
@@ -1062,6 +1068,7 @@ VnResult BindingTable::PrepareRegisterDefinition(
     if (Find(id) != nullptr && !idWillBeRemoved) {
         return VN_IN_USE;
     }
+    if (!m_definitions.ConstructThrough(slotIndex + 1u)) return VN_OUT_OF_MEMORY;
     if (m_definitions[slotIndex].used && !slotWillBeVacant) {
         return kResultNoBinding;
     }
@@ -1205,7 +1212,7 @@ VnResult BindingTable::Attach(BindingId id, std::uint32_t scopeKind,
         if (admitted == kResultNoBinding) {
             ++m_attachmentRefusedCount;
             LogPoolExhausted(log, kBindingPoolAttachments,
-                             m_attachments.size());
+                             AttachmentCapacity());
         }
         return admitted;
     }
@@ -1256,7 +1263,7 @@ VnResult BindingTable::PrepareAttach(
     std::uint32_t preparedDefinitionIndex,
     bool definitionWillBeAdded, bool slotWillBeVacant,
     bool duplicateWillBeDetached, std::uint32_t targetGeneration) {
-    if (out == nullptr || slotIndex >= m_attachments.size()) {
+    if (out == nullptr || slotIndex >= AttachmentCapacity()) {
         return VN_INVALID_ARG;
     }
     *out = PreparedAttachmentToken{};
@@ -1272,6 +1279,7 @@ VnResult BindingTable::PrepareAttach(
         !duplicateWillBeDetached) {
         return VN_IN_USE;
     }
+    if (!m_attachments.ConstructThrough(slotIndex + 1u)) return VN_OUT_OF_MEMORY;
     if (m_attachments[slotIndex].used && !slotWillBeVacant) {
         return kResultNoBinding;
     }
