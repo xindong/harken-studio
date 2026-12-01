@@ -306,6 +306,25 @@
         "wire": "f32"
       }
     ],
+    "Vn_RegisterMediaFile": [
+      {
+        "wire": "objectid"
+      },
+      {
+        "wire": "string"
+      },
+      {
+        "wire": "u32"
+      }
+    ],
+    "Vn_UnregisterMediaFile": [
+      {
+        "wire": "objectid"
+      },
+      {
+        "wire": "u32"
+      }
+    ],
     "Vn_RegisterStreamFile": [
       {
         "wire": "objectid"

@@ -774,7 +774,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 6u;
+        public const uint VN_ABI_VERSION_MINOR = 7u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -805,6 +805,8 @@ namespace Harken
         public const uint VN_CANONICAL_PACK_SET_MEMBER_RESULT_INIT = 4u;
         internal const uint VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES = 316u;
         internal const uint VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN = 1u;
+        internal const uint VN_MEDIA_LOAD_RESIDENT = 0u;
+        internal const uint VN_MEDIA_LOAD_STREAM = 1u;
         public const uint VN_STREAM_SOURCE_REGISTER = 0u;
         public const uint VN_STREAM_SOURCE_REPLACE = 1u;
         public const uint VN_STREAM_SOURCE_PREPARING = 1u;

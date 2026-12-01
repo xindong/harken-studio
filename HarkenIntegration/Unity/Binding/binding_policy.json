@@ -243,6 +243,8 @@
       "VN_EMITTER_CREATE_STATE_ONLY": "tool-types",
       "VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES": "native-binding",
       "VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN": "native-binding",
+      "VN_MEDIA_LOAD_RESIDENT": "native-binding",
+      "VN_MEDIA_LOAD_STREAM": "native-binding",
       "VN_STREAM_SOURCE_REGISTER": "required-types",
       "VN_STREAM_SOURCE_REPLACE": "required-types",
       "VN_STREAM_SOURCE_PREPARING": "required-types",

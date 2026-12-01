@@ -11618,6 +11618,43 @@ TABLE_JSON = r'''
       "note": "Optional atomic host identity and description; local C ABI only, no remote mutation opcode."
     },
     {
+      "name": "Vn_RegisterMediaFile",
+      "params": [
+        {
+          "name": "soundId",
+          "ctype": "VnSoundId",
+          "wire": "objectid"
+        },
+        {
+          "name": "utf8Path",
+          "ctype": "const char*",
+          "wire": "string"
+        },
+        {
+          "name": "loadMode",
+          "ctype": "uint32_t",
+          "wire": "u32"
+        }
+      ],
+      "note": "Local host API for external media registration."
+    },
+    {
+      "name": "Vn_UnregisterMediaFile",
+      "params": [
+        {
+          "name": "soundId",
+          "ctype": "VnSoundId",
+          "wire": "objectid"
+        },
+        {
+          "name": "loadMode",
+          "ctype": "uint32_t",
+          "wire": "u32"
+        }
+      ],
+      "note": "Local host API for external media registration."
+    },
+    {
       "name": "Vn_BeginStreamSource",
       "params": [
         {
@@ -13790,7 +13827,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 6
+        "value": 7
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",
@@ -14080,6 +14117,14 @@ TABLE_JSON = r'''
         "value": 16
       },
       "VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN": {
+        "type": "u32",
+        "value": 1
+      },
+      "VN_MEDIA_LOAD_RESIDENT": {
+        "type": "u32",
+        "value": 0
+      },
+      "VN_MEDIA_LOAD_STREAM": {
         "type": "u32",
         "value": 1
       },

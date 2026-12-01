@@ -1281,6 +1281,24 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_RegisterMediaFile", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_RegisterMediaFileNative(VnObjectId soundId, byte* utf8Path, uint loadMode);
+        public static VnResult Vn_RegisterMediaFile(VnObjectId soundId, byte* utf8Path, uint loadMode)
+        {
+            VnResult result = Vn_RegisterMediaFileNative(soundId, utf8Path, loadMode);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
+        [DllImport(LibraryName, EntryPoint = "Vn_UnregisterMediaFile", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_UnregisterMediaFileNative(VnObjectId soundId, uint loadMode);
+        public static VnResult Vn_UnregisterMediaFile(VnObjectId soundId, uint loadMode)
+        {
+            VnResult result = Vn_UnregisterMediaFileNative(soundId, loadMode);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
         [DllImport(LibraryName, EntryPoint = "Vn_BeginStreamSource", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_BeginStreamSourceNative(VnObjectId soundId, uint mode, in VnByteSourceDescV1 source, out ulong outRequest);
         public static VnResult Vn_BeginStreamSource(VnObjectId soundId, uint mode, in VnByteSourceDescV1 source, out ulong outRequest)
