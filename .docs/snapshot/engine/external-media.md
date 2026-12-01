@@ -4,6 +4,8 @@
 
 C 接口为 `Vn_RegisterMediaFile`、`Vn_UnregisterMediaFile`。Unity 使用 `MediaFiles.Register`、`MediaFiles.Unregister`，方式为 `MediaLoadMode.Resident` 或 `MediaLoadMode.Stream`。这组接口从 ABI 1.7 提供。旧 PCM `.stream` 继续使用原有入口。需要从导出的 Content Pack 取得游戏文件时，使用 [harken_extract_media](../../../HarkenEngine/Tool/Host/README.md#extract-a-standalone-media-file)。
 
+提取工具会保留原 Pack 中的媒体。游戏使用包外文件时，Action 定义要引用相同的声音 ID 和内容修订，并选择对应的加载方式。已经从 Pack 加载的声音占用该 ID，再注册同一 ID 会返回 `VN_IN_USE`。
+
 ## VCM 第 1 版
 
 | 偏移 | 文件内容 |

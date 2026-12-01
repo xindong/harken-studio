@@ -158,10 +158,8 @@ std::size_t StreamManager::PendingRequestCountForTest() const {
 
 StreamManager::StreamManager(const EngineConfig& config, VorbisCodec* codec)
     : m_codec(codec),
-      m_externalDecodeBudget(static_cast<std::size_t>(std::min<std::uint64_t>(
-          config.maxPackDecodeStagingBytes == UINT64_MAX
-              ? EngineConfig::kDefaultPackDecodeStagingBytes : config.maxPackDecodeStagingBytes,
-          SIZE_MAX))),
+      m_externalDecodeBudget(static_cast<std::size_t>(
+          std::min<std::uint64_t>(config.maxPackDecodeStagingBytes, SIZE_MAX))),
       m_ringFrames(static_cast<std::uint32_t>(
           RoundUpPow2(config.streamRingFrames))),
       m_prebufferMs(config.prebufferMs),
