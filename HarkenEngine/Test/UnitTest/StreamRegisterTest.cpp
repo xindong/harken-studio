@@ -832,6 +832,38 @@ TEST(StreamRegister, RetiredDirectMonoReadKeepsTheOldRingUntilProviderReturns) {
     EXPECT_EQ(0, std::memcmp(planes[0], next.samples.data(), kDirectRing * sizeof(float)));
 }
 
+TEST(StreamRegister, DirectMonoRefillReturnsToWindowForUnalignedLoop) {
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = kDirectRing;
+    harken::StreamManager streams(config);
+    MonoRingFixture input(5 * kDirectRing);
+    const unsigned end = 4 * kDirectRing + 37;
+    const unsigned start = 13;
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(input.range, &facts));
+    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
+    std::uint64_t token = 0;
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, start, end, 2, &token));
+    auto& ring = *streams.RingOf(0);
+    ring.AdvanceRead(kDirectRing / 2);
+    ASSERT_TRUE(WaitUntil([&] { return ring.ReadAvailable() == kDirectRing; }));
+    EXPECT_EQ(0u, streams.ReadWindowBytes());
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const auto limit = pass == 0 ? end : static_cast<unsigned>(input.samples.size());
+        for (unsigned pos = pass == 0 ? kDirectRing / 2 : start; pos < limit;) {
+            streams.SyncServe();
+            const float* planes[harken::kMaxChannels]{};
+            const auto n = std::min(ring.ContiguousRead(planes), limit - pos);
+            ASSERT_GT(n, 0u);
+            ASSERT_EQ(0, std::memcmp(planes[0], input.samples.data() + pos, n * sizeof(float)));
+            ring.AdvanceRead(n);
+            pos += n;
+        }
+    }
+    EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+}
+
 TEST(StreamRegister, PlanarPackReadAheadPreservesChannelsAndVerifiedPrefixOnTruncation) {
     constexpr std::uint32_t chunk = 4096;
     constexpr std::uint32_t total = 4 * chunk + 13;

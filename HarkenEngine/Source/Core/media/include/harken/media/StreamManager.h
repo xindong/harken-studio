@@ -537,6 +537,7 @@ private:
     std::chrono::milliseconds ServiceWaitInterval() const noexcept;
     VnResult PostAndWait(Request& request);
     void HandleUnregister(Request& request);
+    static void SetPcmRefillInterval(StreamSlot& slot, const StreamFile& file) noexcept;
     // Caller holds m_mutex and has acquired the source's active reference.
     // The slot is private and its storage is already prepared; cannot fail.
     std::uint64_t InitializeSlot(std::uint32_t slot, std::uint32_t fileIndex,

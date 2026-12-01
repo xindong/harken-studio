@@ -479,7 +479,7 @@ void StreamManager::ServeSlots() {
                 const auto& file = *m_files[slot.fileIndex];
                 // A normal refill stops at the last complete PCM chunk.
                 // Explicit serve requests below keep their exact frame goal.
-                if (m_batch.empty() && slot.ring.pcmHalfRefill &&
+                if (m_batch.empty() && slot.ring.UsesPcmHalfRefill() &&
                     slot.ring.startPromoted.load(std::memory_order_acquire) &&
                     written % file.chunkFrames == 0 && slot.nextFrame % file.chunkFrames == 0 &&
                     frames >= file.chunkFrames)

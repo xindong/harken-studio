@@ -535,6 +535,27 @@ VnResult StreamManager::ActivateSlot(std::uint32_t slot,
     return result;
 }
 
+void StreamManager::SetPcmRefillInterval(StreamSlot& slot, const StreamFile& file) noexcept {
+    auto& ring = slot.ring;
+    const auto chunk = file.chunkFrames;
+    const auto written = ring.writeIndex.load(std::memory_order_relaxed);
+    std::uint64_t until = 0;
+    if (file.packPrivate && !file.vorbis && file.toc.channelCount == 1 &&
+        file.toc.sampleRate <= 48000u && ring.capacity == 16384u && chunk != 0 &&
+        chunk <= ring.capacity / 4u && ring.capacity % (2 * chunk) == 0 &&
+        written % chunk == slot.nextFrame % chunk) {
+        until = UINT64_MAX;
+        if ((slot.loopInfinite || slot.loopPassesRemaining > 1) &&
+            (slot.loopStartFrame % chunk != 0 || slot.loopEndFrame % chunk != 0)) {
+            // Switch a full ring before the wrap. The ordinary window can then
+            // supply the short tail and the next pass with its normal latency margin.
+            const auto remaining = slot.loopEndFrame > slot.nextFrame ? slot.loopEndFrame - slot.nextFrame : 0;
+            until = remaining > ring.capacity ? written + remaining - ring.capacity : 0;
+        }
+    }
+    ring.pcmHalfRefillUntil.store(until, std::memory_order_relaxed);
+}
+
 std::uint64_t StreamManager::InitializeSlot(
     std::uint32_t slot, std::uint32_t fileIndex, StreamFile& file,
     std::uint64_t startFrame, std::uint64_t loopStartFrame,
@@ -604,13 +625,7 @@ std::uint64_t StreamManager::InitializeSlot(
     s.stagedChunk = kNoChunk;
     s.feedStopped = false;
     s.ring.ResetForUse(file.toc.channelCount);
-    // Only aligned, full-sized mono rings can serve an entire half directly.
-    s.ring.pcmHalfRefill = file.packPrivate && !file.vorbis && file.toc.channelCount == 1 &&
-        file.chunkFrames != 0 && file.chunkFrames <= s.ring.capacity / 4u &&
-        s.ring.capacity % (2 * file.chunkFrames) == 0 &&
-        effectiveStart % file.chunkFrames == 0 && s.ring.capacity == 16384u &&
-        file.toc.sampleRate <= 48000u && (loopCount == 1u ||
-            (loopStartFrame % file.chunkFrames == 0 && loopEndFrame % file.chunkFrames == 0));
+    SetPcmRefillInterval(s, file);
 
     s.ring.sourceGeneration = file.sourceGeneration;
     s.ring.contentRevision = file.contentRevision;
@@ -1676,6 +1691,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
                 if (!slot.loopInfinite) {
                     --slot.loopPassesRemaining;
                 }
+                SetPcmRefillInterval(slot, file);
                 continue;
             }
             // Every real frame is in the ring; the consumer drains the
@@ -1696,7 +1712,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             // Transfer to direct reads only when its last prefetched chunk was consumed.
             const bool exhausted = slot.window.storage.empty() || (slot.window.validBytes &&
                 slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float));
-            if (ring.pcmHalfRefill && ring.startPromoted.load(std::memory_order_acquire) &&
+            if (ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
                 exhausted && seek.frameInChunk == 0 && chunkFrames <= 16384u &&
                 limit - slot.nextFrame >= chunkFrames) {
                 float* planes[kMaxChannels];
