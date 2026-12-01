@@ -604,6 +604,14 @@ std::uint64_t StreamManager::InitializeSlot(
     s.stagedChunk = kNoChunk;
     s.feedStopped = false;
     s.ring.ResetForUse(file.toc.channelCount);
+    // Only aligned, full-sized mono rings can serve an entire half directly.
+    s.ring.pcmHalfRefill = file.packPrivate && !file.vorbis && file.toc.channelCount == 1 &&
+        file.chunkFrames != 0 && file.chunkFrames <= s.ring.capacity / 4u &&
+        s.ring.capacity % (2 * file.chunkFrames) == 0 &&
+        effectiveStart % file.chunkFrames == 0 && s.ring.capacity == 16384u &&
+        file.toc.sampleRate <= 48000u && (loopCount == 1u ||
+            (loopStartFrame % file.chunkFrames == 0 && loopEndFrame % file.chunkFrames == 0));
+
     s.ring.sourceGeneration = file.sourceGeneration;
     s.ring.contentRevision = file.contentRevision;
     s.prebufferTargetFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(s.ring.capacity,
@@ -1189,9 +1197,7 @@ void StreamManager::DetachRetiredSlots() {
         }
         m_files[slot.fileIndex]->activeStreams.fetch_sub(
             1, std::memory_order_relaxed);
-        slot.window.validBytes = 0;
-        std::vector<float>().swap(slot.window.storage);
-        slot.window.capacityBytes.store(0, std::memory_order_release);
+        slot.window.Release();
         slot.stagedChunk = kNoChunk;
         slot.feedStopped = false;
         slot.nextFrame = 0;
@@ -1244,9 +1250,18 @@ private:
 };
 } // namespace
 
-bool StreamManager::RunChunkJob(const ChunkJob& job, ReadWindow& window, VnMonitorStreamFactV1& facts) {
+bool StreamManager::RunChunkJob(ChunkJob& job, ReadWindow& window, VnMonitorStreamFactV1& facts) {
     facts = {};
     ObservedStreamRead source(*job.file->source, facts);
+    if (job.directMono) {
+        StreamReadStatus readStatus = StreamReadStatus::Ok;
+        const auto ok = ReadDirectMono(job, source, readStatus);
+        if (!ok) {
+            if (job.cancellation.IsCancelled() || readStatus == StreamReadStatus::Cancelled) facts.readStatus = 5;
+            else facts.readStatus = readStatus == StreamReadStatus::Ok ? 3u : 2u;
+        }
+        return ok;
+    }
     if (!ReadChunk(job, window, source)) {
         if (job.cancellation.IsCancelled()) facts.readStatus = 5;
         else if (facts.readStatus == 0 || facts.readStatus == 1) facts.readStatus = 2;
@@ -1262,7 +1277,9 @@ void StreamManager::CompleteReadObservation(StreamSlot& slot, const ChunkJob& jo
     auto& value = slot.observation;
     ++value.readSequence;
     value.sourceFrameBegin = static_cast<std::uint64_t>(job.chunkIndex) * job.chunkFrames;
-    value.sourceFrameEnd = std::min(value.sourceFrameBegin + job.chunkFrames, job.file->toc.frameCount);
+    const auto checked = job.directMono ? std::min(job.directFrames,
+        job.verifiedFrames + (valid ? 0u : job.chunkFrames)) : job.chunkFrames;
+    value.sourceFrameEnd = std::min(value.sourceFrameBegin + checked, job.file->toc.frameCount);
     value.readOffset = facts.readOffset;
     value.readRequestedBytes = facts.readRequestedBytes;
     value.lastReadBytes = facts.lastReadBytes;
@@ -1308,7 +1325,11 @@ void StreamManager::PublishPlaybackObservations() {
     for (auto& slot : m_slots) PublishPlaybackObservation(slot);
 }
 #else
-bool StreamManager::RunChunkJob(const ChunkJob& job, ReadWindow& window) {
+bool StreamManager::RunChunkJob(ChunkJob& job, ReadWindow& window) {
+    if (job.directMono) {
+        StreamReadStatus readStatus = StreamReadStatus::Ok;
+        return ReadDirectMono(job, *job.file->source, readStatus);
+    }
     return ReadChunk(job, window, *job.file->source) &&
         ValidateChunk(job, window);
 }
@@ -1327,6 +1348,12 @@ std::uint64_t StreamManager::ChunkJob::WindowOffset() const noexcept {
         return file->packBlobOffset + encoded->prefixBytes + packet;
     }
     return hkPackStreamFileChunkOffset(file->toc.payloadOffset, chunkIndex, chunkBytes);
+}
+
+void StreamManager::ReadWindow::Release() noexcept {
+    validBytes = 0;
+    std::vector<float>().swap(storage);
+    capacityBytes.store(0, std::memory_order_release);
 }
 
 bool StreamManager::ReadWindow::Resize(std::size_t size) {
@@ -1360,6 +1387,47 @@ bool StreamManager::SelectWindowChunk(const ChunkJob& job, ReadWindow& window) n
         job.chunkBytes > window.validBytes - (offset - window.offset)) return false;
     window.selectedOffset = static_cast<std::size_t>(offset - window.offset);
     window.planeStride = job.chunkFrames;
+    return true;
+}
+
+namespace {
+bool AllSamplesFinite(const float* samples, std::uint32_t frames) noexcept {
+    unsigned invalid = 0;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        std::uint32_t bits;
+        std::memcpy(&bits, samples + i, sizeof(bits));
+        invalid |= (bits & 0x7f800000u) == 0x7f800000u;
+    }
+    return !invalid;
+}
+}
+
+bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source, StreamReadStatus& readStatus) {
+    const auto& file = *job.file;
+    const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
+    const auto offset = file.packBlobOffset + first * sizeof(float);
+    if (offset < file.packBlobOffset) {
+        readStatus = StreamReadStatus::IoError;
+        return false;
+    }
+    auto frames = job.directFrames;
+    readStatus = ReadStreamBytes(source, offset, job.directMono, std::size_t(frames) * sizeof(float), job.cancellation);
+    if (readStatus != StreamReadStatus::Ok) {
+        // Future chunks are optional. Retry exactly the required first chunk.
+        if (readStatus == StreamReadStatus::Cancelled || job.cancellation.IsCancelled() || frames == job.chunkFrames)
+            return false;
+        frames = job.chunkFrames;
+        readStatus = ReadStreamBytes(source, offset, job.directMono, std::size_t(frames) * sizeof(float), job.cancellation);
+        if (readStatus != StreamReadStatus::Ok) return false;
+    }
+    for (std::uint32_t at = 0; at < frames; at += job.chunkFrames) {
+        if (job.cancellation.IsCancelled()) return false;
+        const auto* samples = job.directMono + at;
+        if (PackPcmChunkFingerprint(samples, job.chunkFrames) !=
+            file.chunkChecksums[job.chunkIndex + at / job.chunkFrames]) return false;
+        if (!AllSamplesFinite(samples, job.chunkFrames)) return false;
+        job.verifiedFrames += job.chunkFrames;
+    }
     return true;
 }
 
@@ -1448,14 +1516,7 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     const std::uint32_t validFrames = hkPackStreamFileChunkValidFrames(
         job.chunkIndex, job.chunkFrames, file.toc.frameCount);
     for (std::uint32_t ch = 0; ch < job.channels; ++ch) {
-        const float* samples = window.Plane(ch);
-        unsigned invalid = 0;
-        for (std::uint32_t frame = 0; frame < validFrames; ++frame) {
-            std::uint32_t bits = 0;
-            std::memcpy(&bits, samples + frame, sizeof(bits));
-            invalid |= (bits & 0x7f800000u) == 0x7f800000u;
-        }
-        if (invalid) return false;
+        if (!AllSamplesFinite(window.Plane(ch), validFrames)) return false;
     }
     return true;
 }
@@ -1466,8 +1527,29 @@ StreamManager::ServiceCursor StreamManager::BeginSlotService(StreamSlot& slot) c
     return {&slot, limit == 0 ? available : std::min(available, limit), 0, false};
 }
 
+void StreamManager::RecordRingHighWater(const StreamRing& ring) noexcept {
+    const auto occupancy = ring.ReadAvailable();
+    auto seen = m_ringHighWaterFrames.load(std::memory_order_relaxed);
+    while (occupancy > seen && !m_ringHighWaterFrames.compare_exchange_weak(
+        seen, occupancy, std::memory_order_relaxed)) {}
+}
+
 void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                                    bool valid) {
+    if (job.directMono) {
+        if (job.verifiedFrames) {
+            slot.ring.PublishWrite(job.verifiedFrames);
+            slot.nextFrame += job.verifiedFrames;
+            RecordRingHighWater(slot.ring);
+        }
+        if (valid) {
+            if (!slot.loopInfinite && slot.loopPassesRemaining <= 1 && slot.nextFrame == job.file->toc.frameCount) {
+                slot.ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
+                slot.feedStopped = true;
+            }
+            return;
+        }
+    }
     if (valid) {
         slot.stagedChunk = job.chunkIndex;
     } else {
@@ -1560,10 +1642,7 @@ bool StreamManager::AdvancePacketSlot(ServiceCursor& cursor, ChunkJob* job) {
         slot.packetOffset += std::uint64_t(bytes) + 4;
         slot.nextFrame += frames;
         cursor.framesServed += frames;
-        const auto occupancy = ring.ReadAvailable();
-        auto seen = m_ringHighWaterFrames.load(std::memory_order_relaxed);
-        while (occupancy > seen && !m_ringHighWaterFrames.compare_exchange_weak(
-            seen, occupancy, std::memory_order_relaxed)) {}
+        RecordRingHighWater(ring);
     }
     return false;
 }
@@ -1613,6 +1692,24 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             // eligible for the ring: frames the audio thread can see have
             // always passed their checksum and finite-sample validation.
             *job = {&file, seek.chunkIndex, chunkFrames, channels, chunkBytes};
+            // Preparation follows the existing chunk-by-chunk publication order.
+            // Transfer to direct reads only when its last prefetched chunk was consumed.
+            const bool exhausted = slot.window.storage.empty() || (slot.window.validBytes &&
+                slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float));
+            if (ring.pcmHalfRefill && ring.startPromoted.load(std::memory_order_acquire) &&
+                exhausted && seek.frameInChunk == 0 && chunkFrames <= 16384u &&
+                limit - slot.nextFrame >= chunkFrames) {
+                float* planes[kMaxChannels];
+                const auto contiguous = ring.ContiguousWrite(planes);
+                const auto available = std::min<std::uint64_t>({contiguous,
+                    cursor.maxServeFrames - cursor.framesServed, limit - slot.nextFrame, 16384u});
+                const auto frames = static_cast<std::uint32_t>(available) / chunkFrames * chunkFrames;
+                if (frames) {
+                    if (!slot.window.storage.empty()) slot.window.Release();
+                    job->directMono = planes[0];
+                    job->directFrames = frames;
+                }
+            }
             return true;
         }
         const std::uint32_t valid = hkPackStreamFileChunkValidFrames(
@@ -1638,15 +1735,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
         slot.nextFrame += n;
         cursor.framesServed += n;
 
-        const std::uint64_t occupancy =
-            ring.writeIndex.load(std::memory_order_relaxed) -
-            ring.readIndex.load(std::memory_order_relaxed);
-        std::uint64_t seen =
-            m_ringHighWaterFrames.load(std::memory_order_relaxed);
-        while (occupancy > seen &&
-               !m_ringHighWaterFrames.compare_exchange_weak(
-                   seen, occupancy, std::memory_order_relaxed)) {
-        }
+        RecordRingHighWater(ring);
     }
 }
 

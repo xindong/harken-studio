@@ -141,6 +141,7 @@ struct StreamRing {
     std::uint32_t capacity = 0; // power of two
     std::uint32_t mask = 0;
     std::uint32_t channelCount = 0;
+    bool pcmHalfRefill = false;
 
     // Absolute frame counts; at 48 kHz a uint64 cannot wrap in practice.
     // writeIndex is producer-owned (consumer acquires), readIndex is
@@ -197,6 +198,7 @@ struct StreamRing {
         appliedReplacementSerial.store(0, std::memory_order_relaxed);
         observationRender.store(0, std::memory_order_relaxed);
         channelCount = channels;
+        pcmHalfRefill = false;
         writeIndex.store(0, std::memory_order_relaxed);
         readIndex.store(0, std::memory_order_relaxed);
         winnerGeneration.store(next, std::memory_order_relaxed);
@@ -280,6 +282,7 @@ struct StreamRing {
     // Leave three quarters of the usable frame coverage for refill latency.
     // For compressed media the byte ring may be full before the frame ring.
     std::uint32_t RefillWatermark() const noexcept {
+        if (pcmHalfRefill) return capacity / 2u;
         const auto usable = packetDecoder ? PrebufferTarget(capacity) : capacity;
         if (usable < 4u) return usable == 0u ? 0u : usable - 1u;
         return usable - usable / 4u;

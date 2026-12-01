@@ -474,7 +474,18 @@ void StreamManager::ServeSlots() {
         }
         if (slot.passGoal <= written) {
             std::uint64_t target = written;
-            if (!m_throttled.load(std::memory_order_relaxed)) target += cursor.maxServeFrames;
+            if (!m_throttled.load(std::memory_order_relaxed)) {
+                auto frames = cursor.maxServeFrames;
+                const auto& file = *m_files[slot.fileIndex];
+                // A normal refill stops at the last complete PCM chunk.
+                // Explicit serve requests below keep their exact frame goal.
+                if (m_batch.empty() && slot.ring.pcmHalfRefill &&
+                    slot.ring.startPromoted.load(std::memory_order_acquire) &&
+                    written % file.chunkFrames == 0 && slot.nextFrame % file.chunkFrames == 0 &&
+                    frames >= file.chunkFrames)
+                    frames -= frames % file.chunkFrames;
+                target += frames;
+            }
             const auto index = slot.index;
             for (const auto* request : m_batch)
                 if (request->kind == Request::Kind::Serve)

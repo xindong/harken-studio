@@ -421,6 +421,10 @@ private:
         std::uint32_t channels = 0;
         std::uint64_t chunkBytes = 0;
         StreamReadCancellation cancellation;
+        // The manager reserves unpublished space until this job settles.
+        float* directMono = nullptr;
+        std::uint32_t directFrames = 0;
+        std::uint32_t verifiedFrames = 0;
 
         std::uint64_t WindowOffset() const noexcept;
     };
@@ -451,6 +455,7 @@ private:
         std::size_t validBytes = 0;
         std::uint64_t nextPlanarFrame = 0;
         bool Resize(std::size_t size);
+        void Release() noexcept;
         std::atomic<std::uint64_t> capacityBytes{0};
     };
 
@@ -604,16 +609,18 @@ private:
     // only the caller knows the slot. Static: the job depends on nothing but its
     // arguments, which is what makes it relocatable.
 #if HARKEN_ENGINE_DEV
-    static bool RunChunkJob(const ChunkJob& job, ReadWindow& window,
+    static bool RunChunkJob(ChunkJob& job, ReadWindow& window,
                             VnMonitorStreamFactV1& readFacts);
 #else
-    static bool RunChunkJob(const ChunkJob& job, ReadWindow& window);
+    static bool RunChunkJob(ChunkJob& job, ReadWindow& window);
 #endif
+    static bool ReadDirectMono(ChunkJob& job, const StreamByteSource& source, StreamReadStatus& readStatus);
     static bool ReadChunk(const ChunkJob& job, ReadWindow& window,
                           const StreamByteSource& source);
     static bool SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept;
     static bool ValidateChunk(const ChunkJob& job, const ReadWindow& window);
-    static void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
+    void RecordRingHighWater(const StreamRing& ring) noexcept;
+    void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 
     struct ServiceCursor {
