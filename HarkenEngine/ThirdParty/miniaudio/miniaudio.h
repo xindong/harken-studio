@@ -4317,6 +4317,7 @@ typedef enum
     ma_channel_mix_mode_rectangular = 0,   /* Simple averaging based on the plane(s) the channel is sitting on. */
     ma_channel_mix_mode_simple,            /* Drop excess channels; zeroed out extra channels. */
     ma_channel_mix_mode_custom_weights,    /* Use custom weights specified in ma_channel_converter_config. */
+    ma_channel_mix_mode_fold_only,         /* Harken: fold missing inputs but leave unused output speakers silent. */
     ma_channel_mix_mode_default = ma_channel_mix_mode_rectangular
 } ma_channel_mix_mode;
 
@@ -53917,6 +53918,7 @@ MA_API ma_result ma_channel_converter_init_preallocated(const ma_channel_convert
                 */
             } break;
 
+            case ma_channel_mix_mode_fold_only:
             case ma_channel_mix_mode_rectangular:
             default:
             {
@@ -53931,7 +53933,7 @@ MA_API ma_result ma_channel_converter_init_preallocated(const ma_channel_convert
 
                                 if (ma_is_spatial_channel_position(channelPosOut)) {
                                     float weight = 0;
-                                    if (pConverter->mixingMode == ma_channel_mix_mode_rectangular) {
+                                    if (pConverter->mixingMode == ma_channel_mix_mode_rectangular || pConverter->mixingMode == ma_channel_mix_mode_fold_only) {
                                         weight = ma_calculate_channel_position_rectangular_weight(channelPosIn, channelPosOut);
                                     }
 
@@ -53950,6 +53952,8 @@ MA_API ma_result ma_channel_converter_init_preallocated(const ma_channel_convert
                         }
                     }
                 }
+
+                if (pConverter->mixingMode == ma_channel_mix_mode_fold_only) break;
 
                 /* Unmapped output channels. */
                 for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {

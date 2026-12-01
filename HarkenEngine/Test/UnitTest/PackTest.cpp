@@ -737,6 +737,26 @@ TEST(Pack, LoadArgumentValidation) {
     desc.utf8Path = "irrelevant";
     EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(&desc, nullptr));
 
+    VnPackLoadDesc load{};
+    load.structSize = sizeof(load);
+    load.utf8Path = "missing-canonical-file";
+    EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load), nullptr));
+    unsigned callbacks = 0;
+    load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+    load.utf8Path = nullptr;
+    load.packStableId = 11;
+    load.providerUserData = &callbacks;
+    load.provide = [](void* context, uint64_t, const char*, uint32_t, uint64_t, VnPackByteSpan*) -> VnResult {
+        ++*static_cast<unsigned*>(context);
+        return VN_PACK_PROVIDER_FAILED;
+    };
+    load.release = [](void* context, uint64_t, VnPackByteSpan) { ++*static_cast<unsigned*>(context); };
+    EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load), nullptr));
+    EXPECT_EQ(0u, callbacks);
+    EXPECT_EQ(0u, session.Engine()->packs.LoadedCount());
+    EXPECT_EQ(VN_PACK_PROVIDER_FAILED, Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load), &pack));
+    EXPECT_EQ(1u, callbacks);
+
     desc.structSize = 0;
     EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(&desc, &pack));
 

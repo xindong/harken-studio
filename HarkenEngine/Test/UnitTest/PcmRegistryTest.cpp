@@ -467,6 +467,33 @@ TEST(PCMRegistry, NonFiniteSamplesRefuseBeforeAllocationAndMutation) {
     EXPECT_EQ(kCookieSentinel, outCookie);
 }
 
+TEST(PCMRegistry, SharedPackContentRetainsAllocationCostAfterUnregister) {
+    harken::PCMRegistry registry;
+    const auto id = harkentest::ObjectId(100);
+    std::vector<float> samples(1024, 0.37f);
+    const auto desc = MonoDesc(samples, 48000, VN_PCM_POLICY_COPY);
+    std::uint64_t cookie = 0;
+    ASSERT_EQ(VN_OK, registry.RegisterPCM(id, &desc, &cookie));
+    harken::PCMRegistry::PackReference alias;
+    harken::PCMRegistry::PackReference::ResidentCost original;
+    {
+        harken::PCMRegistry::PackReferenceRegistration registration{};
+        registration.soundId = id;
+        registration.publishCurrent = false;
+        registration.content = registry.ReferenceOf(id, cookie);
+        original = registration.content.Cost();
+        ASSERT_GT(original.privateBytes, 0u);
+        harken::PCMRegistry::PreparedPackMutation prepared;
+        ASSERT_EQ(VN_OK, registry.PreparePackMutation(&registration, 1, 0, &prepared));
+        alias = prepared.ReferenceAt(0);
+        ASSERT_TRUE(alias.Valid());
+        EXPECT_NE(cookie, alias.Cookie());
+    }
+    ASSERT_EQ(VN_OK, registry.UnregisterPCM(id));
+    EXPECT_EQ(original.resource, alias.Cost().resource);
+    EXPECT_EQ(original.privateBytes, alias.Cost().privateBytes);
+}
+
 TEST(PCMRegistry, PackMutationPreservesFailureOrderAndCookieFloor) {
     using Registration = harken::PCMRegistry::PackReferenceRegistration;
     using Fault = harken::PcmRegisterFault;

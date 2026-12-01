@@ -511,26 +511,12 @@ private:
         std::vector<PCMRegistry::RetiredGeneration> entries;
         std::vector<PCMRegistry::RetiredGeneration> successorEntries;
 
-        bool Drained() const {
-            for (const PackEntry& entry : packEntries) {
-                // Shared COPY readers do not depend on this Pack's old bytes.
-                if (entry.registration.OwnsSamples()) {
-                    continue;
-                }
-                const PCMView view = entry.registration.View();
-                if (view.useCount != nullptr &&
-                    view.useCount->load(std::memory_order_acquire) != 0) {
-                    return false;
-                }
-            }
-            for (const PCMRegistry::RetiredGeneration& g : entries) {
-                if (!g.Drained()) {
-                    return false;
-                }
-            }
-            return true;
-        }
+
     };
+    bool ReadersNeedOldEntries(const std::vector<PackEntry>& entries,
+                               const PreparedSetMutation* prepared) const noexcept;
+    bool RetiringDrained(const RetiringGeneration& row) const noexcept;
+
 
     enum class ResourceClosureState : std::uint8_t {
         Free,

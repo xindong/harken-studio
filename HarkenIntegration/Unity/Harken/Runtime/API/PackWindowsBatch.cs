@@ -233,7 +233,7 @@ namespace Harken
         private bool CanAcquireNamedDirectory(int count)
         {
             return HarkenEngine.NativeAbiMinor >= 3 && !namedEntryMissing && !directEntryMissing &&
-                initSelection != null && Language.Length == 0 && count > 0 && count <= SmallBatchLimit &&
+                initSelection != null && Language.Length == 0 && !HasActionLanguageOverrides && count > 0 && count <= SmallBatchLimit &&
                 (directoryLease == null ? KnownOwnerCount == 0 :
                     directoryLease.Scope == null && directoryLease.Names.Length == count);
         }
@@ -244,7 +244,7 @@ namespace Harken
             if (lease == null) return;
             var owners = new SharedPack[lease.Names.Length];
             var ordered = new SharedPack[owners.Length];
-            var table = new NameTable.Table { Project = initNames.Project, Variables = initNames.Variables,
+            var table = new NameTable.Table { Session = this, Project = initNames.Project, Variables = initNames.Variables,
                 Labels = initNames.Labels, SmallActions = ordered };
             for (int i = 0; i < owners.Length; ++i)
             {
@@ -306,7 +306,7 @@ namespace Harken
                 int count = names.Length;
                 var rows = new VnResidentDirectoryMemberV1[count];
                 var next = new DirectoryLease { Names = names, Rows = rows, Scope = acquired, Revision = nameRevision };
-                var table = new NameTable.Table { Project = initNames.Project, Variables = initNames.Variables,
+                var table = new NameTable.Table { Session = this, Project = initNames.Project, Variables = initNames.Variables,
                     Labels = initNames.Labels, Directory = next };
                 int length = 0;
                 for (int i = 0; i < count; ++i)

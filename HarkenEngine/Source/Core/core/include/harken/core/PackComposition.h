@@ -303,7 +303,9 @@ public:
                            PackIdentityLookup* out) const noexcept;
     VnResult PrepareLookup(VnObjectId stableId, PackLeaseSlice slice,
                            PackIdentityLookup* out,
-                           OriginalLeaseEpisode* original = nullptr) const noexcept;
+                           OriginalLeaseEpisode* original = nullptr,
+                           std::uint64_t ownerPackStableId = 0,
+                           const PackPartitionLease* caller = nullptr) const noexcept;
     VnResult PreparedResourceClosureBacking(const PackPartitionLease& lease,
         std::shared_ptr<const std::vector<PackResourceRevisionToken>>* out) const noexcept;
     VnResult CommitPreparedLease(
@@ -395,7 +397,8 @@ private:
                         PackOwnerLocalFacts* facts) const;
     VnResult PrepareLease(const PublishedOwner& owner, PackLeaseSlice slice,
                           PackPartitionLease* out,
-                          OriginalLeaseEpisode* original) const noexcept;
+                          OriginalLeaseEpisode* original,
+                          const PackFrozenClosure* captured = nullptr) const noexcept;
     bool PrepareLeaseStorage(std::uint32_t count) const noexcept;
     std::size_t LeaseIndex(const LeaseRow& row) const noexcept;
     PackFrozenClosure& FrozenClosure(LeaseRow& row) const noexcept;
