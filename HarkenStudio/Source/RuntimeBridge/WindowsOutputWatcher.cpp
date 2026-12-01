@@ -3,6 +3,7 @@
 #include <harken/Harken.h>
 #include <windows.h>
 #include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <audiopolicy.h>
 #include <wrl.h>
 
@@ -36,21 +37,35 @@ ComPtr<IMMDeviceEnumerator> enumerator;
 ComPtr<EndpointNotifications> notifications;
 bool watching = false;
 bool ownsComInit = false;
-bool reopenPending = false;
+enum class Recovery { Settled, Reopen, CheckDefault };
+Recovery recovery = Recovery::Settled;
 Clock::time_point retryAt{};
 
 // The runtime opens its playback stream in the process-specific default WASAPI session.
-bool previewActiveOnDefaultOutput()
+bool previewActiveOn(IMMDevice* device)
 {
-    ComPtr<IMMDevice> device;
     ComPtr<IAudioSessionManager> manager;
     ComPtr<IAudioSessionControl> session;
     AudioSessionState state{};
-    return SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) &&
-           SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager), CLSCTX_INPROC_SERVER,
+    return SUCCEEDED(device->Activate(__uuidof(IAudioSessionManager), CLSCTX_INPROC_SERVER,
                                       nullptr, reinterpret_cast<void**>(manager.GetAddressOf()))) &&
            SUCCEEDED(manager->GetAudioSessionControl(nullptr, 0, &session)) &&
            SUCCEEDED(session->GetState(&state)) && state == AudioSessionStateActive;
+}
+
+bool acceptsSharedPlayback(IMMDevice* device)
+{
+    ComPtr<IAudioClient> client;
+    if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER,
+                                nullptr, reinterpret_cast<void**>(client.GetAddressOf()))))
+        return false;
+    WAVEFORMATEX* format = nullptr;
+    if (FAILED(client->GetMixFormat(&format)))
+        return false;
+    const HRESULT opened = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                              0, 0, format, nullptr);
+    CoTaskMemFree(format);
+    return SUCCEEDED(opened);
 }
 
 bool subscribe()
@@ -73,6 +88,7 @@ void startWindowsOutputWatcher()
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     ownsComInit = SUCCEEDED(init);
     watching = ownsComInit || init == RPC_E_CHANGED_MODE;
+    recovery = Recovery::CheckDefault;
     if (watching && !subscribe())
         retryAt = Clock::now() + std::chrono::seconds(1);
 }
@@ -85,7 +101,8 @@ void stopWindowsOutputWatcher()
     enumerator.Reset();
     if (ownsComInit)
         CoUninitialize();
-    ownsComInit = watching = reopenPending = false;
+    ownsComInit = watching = false;
+    recovery = Recovery::Settled;
     retryAt = {};
 }
 
@@ -100,19 +117,29 @@ void serviceWindowsOutputChange(bool outputRequested)
             retryAt = Clock::now() + std::chrono::seconds(1);
             return;
         }
-        reopenPending = outputRequested;
+        recovery = Recovery::CheckDefault;
     }
     if (notifications->changed.exchange(false, std::memory_order_relaxed)) {
-        reopenPending = outputRequested;
+        recovery = outputRequested ? Recovery::Reopen : Recovery::CheckDefault;
         retryAt = {};
     }
-    if (!outputRequested || !reopenPending || Clock::now() < retryAt)
+    if (!outputRequested || recovery == Recovery::Settled || Clock::now() < retryAt)
         return;
 
-    if (Vn_Suspend() == VN_OK && Vn_Resume() == VN_OK && previewActiveOnDefaultOutput())
-        reopenPending = false;
+    ComPtr<IMMDevice> device;
+    enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    if (device && previewActiveOn(device.Get())) {
+        recovery = Recovery::Settled;
+        return;
+    }
+
+    retryAt = Clock::now() + std::chrono::seconds(1);
+    if (recovery == Recovery::CheckDefault && (!device || !acceptsSharedPlayback(device.Get())))
+        return;
+    if (Vn_Suspend() == VN_OK && Vn_Resume() == VN_OK)
+        recovery = Recovery::CheckDefault;
     else
-        retryAt = Clock::now() + std::chrono::seconds(1);
+        recovery = Recovery::Reopen;
 }
 
 }
