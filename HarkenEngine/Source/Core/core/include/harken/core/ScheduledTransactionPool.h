@@ -1467,9 +1467,9 @@ public:
             privateCohortRequests_.ReservedBytes() + privateCohortGroups_.ReservedBytes();
     }
     std::size_t GroupDirectoryStorageBytes() const noexcept {
-        return pageGroupSlots_.capacity() * sizeof(std::size_t) +
+        return nativeGroupRows_.Capacity() * sizeof(std::size_t) +
             pageScheduleGroupRowStates_.capacity() * sizeof(ScheduleGroupRowState) +
-            pageScheduleGroupClaimGenerations_.capacity() * sizeof(std::uint32_t);
+            nativeGroupRows_.Capacity() * sizeof(std::uint32_t);
     }
     std::size_t PageEventDirectoryStorageBytes() const noexcept {
         return pageEventSlots_.RequestedBytes() + pageEventOrder_.RequestedBytes() +
@@ -2559,7 +2559,8 @@ private:
     };
 
     bool HasPageGroupStorage(std::size_t index) const noexcept {
-        return index < pageGroupSlots_.size() && pageGroupSlots_[index] != SIZE_MAX;
+        return nativeGroupRows_.ConstructedCount() != 0 && index < nativeGroupRows_.Capacity() &&
+            pageGroupSlots_[index] != SIZE_MAX;
     }
     NativeGroupRow& PageGroupData(std::size_t index) noexcept {
         assert(HasPageGroupStorage(index));
@@ -2649,14 +2650,14 @@ private:
     TimelineArmTable::GroupMemberReceiver groupMemberReceiver_{};
     std::size_t pageMemberBytes_ = 0;
     StableRowStorage<NativeGroupRow, std::size_t> nativeGroupRows_;
-    std::vector<std::size_t> pageGroupSlots_;
+    std::unique_ptr<std::size_t[]> pageGroupSlots_;
     std::size_t issuedGroupSlots_ = 0;
     std::size_t occupiedGroupSlots_ = 0;
     std::size_t freeGroupSlot_ = SIZE_MAX;
     std::unique_ptr<TimelineArmTable::OriginalGroupMember[]> replacementGroupMemberOriginals_;
     TimelineArmTable::OriginalGroupIdentity replacementGroupIdentity_{};
     std::vector<ScheduleGroupRowState> pageScheduleGroupRowStates_;
-    std::vector<std::uint32_t> pageScheduleGroupClaimGenerations_;
+    std::unique_ptr<std::uint32_t[]> pageScheduleGroupClaimGenerations_;
     std::uint64_t nextOriginalLaneGroupFactoryMarker_ = 0;
     std::size_t immediateMemberBytes_ = 0;
     std::uint32_t immediateBackingHolds_ = 0;
