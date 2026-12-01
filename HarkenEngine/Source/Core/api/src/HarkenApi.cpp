@@ -131633,7 +131633,15 @@ VnResult ActivateCanonicalPackSetAttempt(
                 std::vector<std::vector<PackSoundStreamingRow>> demandRows;
                 std::vector<std::uint8_t> demandCollected;
                 CanonicalMediaDemand demand;
-                if (hasMemberOperations)
+                // Init has no media. With one incoming file-backed Content pack,
+                // its own definitions and the already acquired Init cover every Sound.
+                const bool sequentialDemand = hasMemberOperations && desc.memberCount <= 2 &&
+                    !engine.trace && std::all_of(members.begin(), members.end(), [](const auto& member) {
+                        return (member.flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0;
+                    }) && std::all_of(operations->begin(), operations->end(), [](auto operation) {
+                        return operation == VN_PACK_MEMBER_CONTENT;
+                    });
+                if (hasMemberOperations && !sequentialDemand)
                     CollectCanonicalSetDemand(engine, desc, operations, previous, prepared.budget,
                                               &demandRows, &demandCollected, &demand);
                 const auto resolver = demand.Resolver();
@@ -131648,7 +131656,7 @@ VnResult ActivateCanonicalPackSetAttempt(
                             MemberToLoadDesc(desc.members[i]), prepared.budget, &captured[i],
                             traceResources != nullptr ? &(*traceResources)[i] : nullptr,
                             std::span<const AcquiredCanonicalSetMember>(captured.data(), i),
-                            &resolver, demandCollected[i] != 0 ? &demandRows[i] : nullptr);
+                            &resolver, !sequentialDemand && demandCollected[i] != 0 ? &demandRows[i] : nullptr);
                         if (result != VN_OK) {
                             if (traceInputMissing != nullptr && traceResources != nullptr)
                                 *traceInputMissing = (*traceResources)[i] == 0;
@@ -131657,6 +131665,8 @@ VnResult ActivateCanonicalPackSetAttempt(
                         if (expectedFileHashes != nullptr &&
                             (desc.members[i].flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0 &&
                             captured[i].hash != expectedFileHashes[i]) return VN_PACK_STALE_REVISION;
+                        if (sequentialDemand && i == 0 && captured[i].boundedFile)
+                            demand.incoming.push_back(&captured[i].image.soundStreaming);
                         semanticKey = Fnv1a64(&captured[i].hash, sizeof(captured[i].hash), semanticKey);
                     }
                 }
