@@ -19,8 +19,10 @@ VorbisCodec::VorbisCodec(unsigned workers, bool compactCodebooks) : settings(com
 // Both registration paths finish decoder preparation on the logic thread
 // before publishing any media that can be used by a render worker.
 static bool PrepareCodec(VorbisCodec& codec) {
-    if (!codec.settings.Initialize(256 * 1024)) return false;
-    for (auto& workspace : codec.workspaces)
+    return codec.settings.Initialize(256 * 1024) && codec.PrepareWorkspaces();
+}
+bool VorbisCodec::PrepareWorkspaces() {
+    for (auto& workspace : workspaces)
         if (!workspace->Initialize()) return false;
     return true;
 }
@@ -413,10 +415,17 @@ std::size_t VorbisStreamMedia::MetadataBytes() const noexcept {
 std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec, const StreamByteSource& source,
     std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
     std::uint64_t* artifactHash) {
+    auto stream = PrepareWithSettings(codec, codec.settings, source, offset, bytes, checksum, budget, result, {}, artifactHash);
+    if (stream && !codec.PrepareWorkspaces()) { result = VorbisPrepareResult::OutOfMemory; return {}; }
+    return stream;
+}
+std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(VorbisCodec& owner, VorbisSettingsCache& cache,
+    const StreamByteSource& source, std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum,
+    std::size_t budget, VorbisPrepareResult& result, StreamReadCancellation cancellation, std::uint64_t* artifactHash) {
     result = VorbisPrepareResult::Invalid;
     std::array<std::uint8_t, sizeof(HkPackVorbisHeader)> header{};
     if (offset > source.ByteCount() || bytes > source.ByteCount() - offset || bytes < header.size() ||
-        ReadStreamBytes(source, offset, header.data(), header.size(), {}) != StreamReadStatus::Ok) return {};
+        ReadStreamBytes(source, offset, header.data(), header.size(), cancellation) != StreamReadStatus::Ok) return {};
     const std::uint64_t prefixSize = header.size() +
         std::uint64_t(LoadLE32(header.data() + offsetof(HkPackVorbisHeader, identificationBytes))) +
         LoadLE32(header.data() + offsetof(HkPackVorbisHeader, setupBytes)) +
@@ -426,10 +435,10 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     auto stream = std::make_shared<VorbisStreamMedia>();
     std::vector<std::uint8_t> prefix(static_cast<std::size_t>(prefixSize));
     auto& media = stream->media_;
-    if (ReadStreamBytes(source, offset, prefix.data(), prefix.size(), {}) != StreamReadStatus::Ok ||
+    if (ReadStreamBytes(source, offset, prefix.data(), prefix.size(), cancellation) != StreamReadStatus::Ok ||
         !ParsePackVorbisPrefix(prefix.data(), prefix.size(), bytes, media, budget - prefix.size()) ||
         media.seek.empty()) return {};
-    stream->codec_ = &codec;
+    stream->codec_ = &owner;
     stream->prefixBytes = prefix.size();
     media.revision = checksum ? checksum : 1;
     const auto rows = media.seek.size();
@@ -438,8 +447,8 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     }
     const auto remaining = budget - prefix.size() - rows * (sizeof(VorbisSeekPoint) + sizeof(std::uint64_t));
     result = VorbisPrepareResult::OutOfMemory;
-    if (!PrepareCodec(codec)) return {};
-    stream->settings_ = codec.settings.Prepare(media, remaining, result);
+    if (!cache.Initialize(256 * 1024)) return {};
+    stream->settings_ = cache.Prepare(media, remaining, result);
     if (!stream->settings_) return {};
     result = VorbisPrepareResult::Invalid;
     media.segmentChecksums.resize(rows);
@@ -471,6 +480,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     };
     const bool valid = ValidatePositions(media, stream->settings_->setup_,
         [&](std::uint64_t at, const std::uint8_t*& packet, std::uint32_t& size) {
+            if (cancellation.IsCancelled()) return false;
             if (at == end) {
                 if (next >= rows || (next && media.seek[next].PacketOffset() != at)) return false;
                 if (next != 0) finishSegment();
@@ -482,7 +492,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
                     return false;
                 }
                 segment.resize(static_cast<std::size_t>(end - begin));
-                if (ReadStreamBytes(source, offset + prefixSize + begin, segment.data(), segment.size(), {}) != StreamReadStatus::Ok)
+                if (ReadStreamBytes(source, offset + prefixSize + begin, segment.data(), segment.size(), cancellation) != StreamReadStatus::Ok)
                     return false;
                 if (artifactHash) {
                     const auto hashes = Fnv1a64Pair(segment.data(), segment.size(), segment.data(), segment.size(),

@@ -1,5 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
+#include "harken/media/VorbisDecoder.h"
 
 #include <algorithm>
 #include <chrono>
@@ -151,6 +152,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
         if (authority != VN_OK) { refusal = authority; retryable = false; }
         if (refusal == VN_OK) {
             try {
+                if (request->candidate->vorbis && !m_codec->PrepareWorkspaces()) return VN_BACKPRESSURE;
                 auto empty = std::find_if(m_files.begin(), m_files.end(), [](const auto& file) { return !file; });
                 if (empty == m_files.end()) {
                     if (m_files.size() == UINT32_MAX) throw std::bad_alloc{};

@@ -39,6 +39,8 @@
 namespace harken {
 
 namespace detail { struct StreamManagerTestAccess; }
+class VorbisCodec;
+class VorbisSettingsCache;
 
 // Deterministic streaming-thread failures for internal boundary tests.
 // Enqueue fails the request handoff itself; WorkerStartup makes the streaming
@@ -87,7 +89,7 @@ enum class StreamWorkerState : std::uint32_t {
 class VorbisStreamMedia;
 class StreamManager {
 public:
-    explicit StreamManager(const EngineConfig& config);
+    explicit StreamManager(const EngineConfig& config, VorbisCodec* codec = nullptr);
     ~StreamManager();
 
     StreamManager(const StreamManager&) = delete;
@@ -382,6 +384,7 @@ private:
         // final owner is released off the manager after all reads drain.
         std::shared_ptr<const PackMediaRange> packRange;
         std::shared_ptr<const VorbisStreamMedia> vorbis;
+        bool planar = false;
         std::uint64_t packBlobOffset = 0;
         std::shared_ptr<const StreamByteSource> source;
         std::unique_ptr<StreamFile> nextCleanup;
@@ -516,6 +519,13 @@ private:
         std::atomic<bool> cancelled{false};
         std::atomic<std::uint64_t> metadataBytes{sizeof(StreamFile)};
         unsigned phase = 0;
+        struct ExternalPcmValidation {
+            PlanarChunkChecksumBuilder chunks;
+            std::uint64_t position = 0;
+            std::uint64_t expectedChecksum = 0;
+            std::vector<float> staging;
+        };
+        std::unique_ptr<ExternalPcmValidation> pcm;
         StreamHeader header{};
         std::uint64_t checksum = 0;
         std::uint32_t checksumsRead = 0;
@@ -552,7 +562,9 @@ private:
     VnResult BeginSourceImpl(VnSoundId soundId, std::shared_ptr<const StreamByteSource> source,
         const char* path, bool replace, std::uint64_t expected, SourceToken* out);
     VnResult RegisterSourceAndWait(VnSoundId soundId, const char* path, bool replace);
-    static void ValidateSourceSlice(SourceRequest& request);
+    void ValidateSourceSlice(SourceRequest& request);
+    VnResult BeginExternalSource(SourceRequest& request, StreamReadCancellation cancel);
+    static VnResult ValidateExternalPcmSlice(SourceRequest& request, StreamReadCancellation cancel);
     void SettleIo();
 #if HARKEN_ENGINE_DEV
     void CompleteReadObservation(StreamSlot& slot, const ChunkJob& job,
@@ -637,6 +649,10 @@ private:
     bool AdvancePacketSlot(ServiceCursor&, ChunkJob*);
     bool AdvanceSlot(ServiceCursor& cursor, ChunkJob* job);
 
+    VorbisCodec* const m_codec;
+    const std::size_t m_externalDecodeBudget;
+    // Only the source I/O lane accesses this cache.
+    std::unique_ptr<VorbisSettingsCache> m_externalSettings;
     std::uint32_t m_ringFrames = 0; // per-slot capacity, power of two
     const std::uint32_t m_prebufferMs;
 

@@ -152,6 +152,7 @@ public:
 #if HARKEN_ENGINE_DEV
     std::uint64_t TakeDecodeTicks() noexcept;
 #endif
+    bool PrepareWorkspaces();
     std::uint64_t nextGeneration = 1;
     VorbisSettingsCache settings;
     VorbisStatePool states;
@@ -162,6 +163,11 @@ class VorbisStreamMedia {
 public:
     static std::shared_ptr<VorbisStreamMedia> Prepare(VorbisCodec& codec, const StreamByteSource& source,
         std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
+        std::uint64_t* artifactHash = nullptr);
+    // Source I/O uses its own cache; only the logic thread prepares the render owner's workspaces.
+    static std::shared_ptr<VorbisStreamMedia> PrepareWithSettings(VorbisCodec& owner, VorbisSettingsCache& cache,
+        const StreamByteSource& source, std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum,
+        std::size_t budget, VorbisPrepareResult& result, StreamReadCancellation cancellation,
         std::uint64_t* artifactHash = nullptr);
     const VorbisMedia& Media() const noexcept { return media_; }
     const VorbisSettings& Settings() const noexcept { return *settings_; }

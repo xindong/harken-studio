@@ -11,6 +11,7 @@
 #include "Common/TestUtil.h"
 #include "Common/MonitorExecutionTestSupport.h"
 
+#include "harken/media/ExternalMediaFile.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/StreamManager.h"
 
@@ -929,6 +930,64 @@ TEST(StreamRegister, DirectMonoRefillReturnsToWindowForUnalignedLoop) {
         }
     }
     EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+}
+
+TEST(StreamRegister, ExternalStereoRoundtripKeepsPlanesAndRejectsDamagedReplacement) {
+    constexpr unsigned chunk = harken::kPackMediaRangeChunkFrames;
+    constexpr unsigned frames = 3 * chunk + 13;
+    const auto id = harkentest::ObjectId(17347);
+    const auto samples = ServiceSamples(2 * frames, 17);
+    constexpr auto offset = harken::kExternalMediaHeaderBytes;
+    const auto size = samples.size() * sizeof(float);
+    std::vector<std::uint8_t> bytes(offset + size);
+    std::memcpy(bytes.data(), harken::kExternalMediaMagic, 8);
+    std::memcpy(bytes.data() + offset, samples.data(), size);
+    harken::PackTocEntry entry{id, kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR,
+        frames, offset, size, harken::Fnv1a64(bytes.data() + offset, size)};
+    harken::SerializePackRow<HkPackMedia>(entry, bytes.data() + 8);
+    harken::StoreLE64(bytes.data() + 88, harken::Fnv1a64(bytes.data(), 88));
+    const auto valid = TempPath("stream_stereo_planes.vcm");
+    WriteFileBytes(valid, bytes);
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = 2 * chunk;
+    harken::StreamManager streams(config);
+    ASSERT_EQ(VN_OK, streams.RegisterFile(id, valid.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(streams.FindFile(id, &facts));
+    const float* channels[] = {samples.data(), samples.data() + frames};
+    std::uint64_t revision = 0;
+    ASSERT_TRUE(harken::ComputeMediaPcmContentRevisionV1(kRate, 2, frames, channels, 1, &revision));
+    EXPECT_EQ(revision, facts.contentRevision);
+
+    const auto damaged = TempPath("stream_stereo_damaged.vcm");
+    bytes.back() ^= 1;
+    WriteFileBytes(damaged, bytes);
+    EXPECT_EQ(VN_BAD_STREAM_FILE, streams.ReplaceFile(id, damaged.c_str()));
+    harken::StreamManager::StreamFacts current{};
+    ASSERT_TRUE(streams.FindFile(id, &current));
+    EXPECT_EQ(facts.sourceGeneration, current.sourceGeneration);
+    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 2));
+    std::uint64_t token = 0;
+    constexpr unsigned start = chunk - 7;
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, current.fileIndex, start, 0, frames, 1, &token));
+    auto& ring = *streams.RingOf(0);
+    for (unsigned frame = start; frame < frames;) {
+        streams.SyncServe();
+        const float* planes[harken::kMaxChannels]{};
+        const auto n = ring.ContiguousRead(planes);
+        ASSERT_GT(n, 0u);
+        ASSERT_LE(frame + n, frames);
+        for (unsigned ch = 0; ch < 2; ++ch)
+            ASSERT_EQ(0, std::memcmp(planes[ch], channels[ch] + frame, n * sizeof(float)));
+        ring.AdvanceRead(n);
+        frame += n;
+    }
+    streams.SyncServe();
+    EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+    ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+    streams.SyncServe();
+    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
 }
 
 TEST(StreamRegister, PlanarPackReadAheadPreservesChannelsAndVerifiedPrefixOnTruncation) {
