@@ -25,13 +25,13 @@ bool TimelinePlanner::Reset(const Config& config, ScheduledTransactionPool* pool
     armTable_ = armTable;
 
     const std::size_t deferredCapacity = deferredPool->Capacity();
-    deferredPrograms_.resize(deferredCapacity);
+    deferredPrograms_.reserve(deferredCapacity);
     const std::size_t rollingCapacity =
         config.maxRollingOccurrences == 0
             ? deferredCapacity
             : std::min<std::size_t>(config.maxRollingOccurrences,
                                     deferredCapacity);
-    rolling_.assign(rollingCapacity, RollingCursor{});
+    rolling_.reserve(rollingCapacity);
     scratchEvents_.assign(pool->MaxTransactionEvents(), ScheduledEventInput{});
 
     materializationsRetried_ = 0;
@@ -54,9 +54,9 @@ bool TimelinePlanner::ResetForTransport() noexcept {
         scratchEvents_.size() != pool_->MaxTransactionEvents()) {
         return false;
     }
-    std::fill(deferredPrograms_.begin(), deferredPrograms_.end(), DeferredProgramSlot{});
+    deferredPrograms_.clear();
     committedDeferredProgramCount_ = 0;
-    std::fill(rolling_.begin(), rolling_.end(), RollingCursor{});
+    rolling_.clear();
     std::fill(scratchEvents_.begin(), scratchEvents_.end(),
               ScheduledEventInput{});
     rollingEventScratch_ = {};
