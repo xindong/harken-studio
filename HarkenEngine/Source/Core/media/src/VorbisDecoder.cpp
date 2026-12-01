@@ -11,12 +11,17 @@
 
 namespace harken {
 VorbisCodec::VorbisCodec(unsigned workers, bool compactCodebooks) : settings(compactCodebooks) {
-    if (!settings.Initialize(256 * 1024)) throw std::bad_alloc{};
-    for (unsigned i = 0; i <= workers; ++i) {
-        auto workspace = std::make_unique<VorbisWorkspace>();
-        if (!workspace->Initialize()) throw std::bad_alloc{};
-        workspaces.push_back(std::move(workspace));
-    }
+    for (unsigned i = 0; i <= workers; ++i)
+        workspaces.push_back(std::make_unique<VorbisWorkspace>());
+}
+
+// Both registration paths finish decoder preparation on the logic thread
+// before publishing any media that can be used by a render worker.
+static bool PrepareCodec(VorbisCodec& codec) {
+    if (!codec.settings.Initialize(256 * 1024)) return false;
+    for (auto& workspace : codec.workspaces)
+        if (!workspace->Initialize()) return false;
+    return true;
 }
 
 #if HARKEN_ENGINE_DEV
@@ -57,6 +62,7 @@ std::shared_ptr<VorbisResident> VorbisResident::Prepare(VorbisCodec& codec,
     const auto overhead = source->ResidentBytes();
     result = VorbisPrepareResult::OutOfMemory;
     if (overhead > budget) return {};
+    if (!PrepareCodec(codec)) return {};
     source->settings_ = codec.settings.Prepare(source->media_, budget - overhead, result);
     if (!source->settings_) return {};
     result = VorbisPrepareResult::Invalid;
@@ -429,6 +435,8 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
         result = VorbisPrepareResult::OutOfMemory; return {};
     }
     const auto remaining = budget - prefix.size() - rows * (sizeof(VorbisSeekPoint) + sizeof(std::uint64_t));
+    result = VorbisPrepareResult::OutOfMemory;
+    if (!PrepareCodec(codec)) return {};
     stream->settings_ = codec.settings.Prepare(media, remaining, result);
     if (!stream->settings_) return {};
     result = VorbisPrepareResult::Invalid;
