@@ -30,24 +30,32 @@ struct BiquadTrigPoint {
     double cosine = 1.0;
 };
 
-// Immutable control-rate trigonometric table. Construction happens with the
-// rest of engine initialization on the logic thread. Render workers only read
-// it, so parameter-domain tone glides never call sin/cos/tan on an audio path.
+// The immutable control-rate table is shared by all filters and render workers.
 struct BiquadTrigTable {
     static constexpr std::size_t kPointCount = 4097;
-    std::array<float, kPointCount> sine{};
-    std::array<float, kPointCount> cosine{};
 
-    BiquadTrigTable() {
+private:
+    inline static constexpr auto samples = [] {
+        struct Samples { float sine[kPointCount]; float cosine[kPointCount]; };
+        Samples result{};
+        // Rotate by pi/4096 in double precision before rounding each point to float.
+        constexpr double stepSin = 0x1.921fb2aecb360p-11;
+        constexpr double stepCos = 0x1.fffff62161a34p-1;
+        double sine = 0.0, cosine = 1.0;
         for (std::size_t i = 0; i < kPointCount; ++i) {
-            const double w = 3.14159265358979323846 *
-                             static_cast<double>(i) /
-                             static_cast<double>(kPointCount - 1);
-            sine[i] = static_cast<float>(std::sin(w));
-            cosine[i] = static_cast<float>(std::cos(w));
+            result.sine[i] = static_cast<float>(sine);
+            result.cosine[i] = static_cast<float>(cosine);
+            const double next = sine * stepCos + cosine * stepSin;
+            cosine = cosine * stepCos - sine * stepSin;
+            sine = next;
         }
-    }
+        // Match sin(double(pi)) and cos(double(pi)/2) at the two zero crossings.
+        result.sine[kPointCount - 1] = 1.2246467991473532e-16f;
+        result.cosine[(kPointCount - 1) / 2] = 6.123233995736766e-17f;
+        return result;
+    }();
 
+public:
     BiquadTrigPoint Lookup(float sampleRate, float frequencyHz) const {
         const double normalized =
             std::clamp(static_cast<double>(frequencyHz) /
@@ -60,13 +68,13 @@ struct BiquadTrigTable {
             std::min(index + 1, static_cast<std::size_t>(kPointCount - 1));
         const double fraction = position - static_cast<double>(index);
         BiquadTrigPoint point;
-        point.sine = static_cast<double>(sine[index]) +
-                     (static_cast<double>(sine[next]) -
-                      static_cast<double>(sine[index])) *
+        point.sine = static_cast<double>(samples.sine[index]) +
+                     (static_cast<double>(samples.sine[next]) -
+                      static_cast<double>(samples.sine[index])) *
                          fraction;
-        point.cosine = static_cast<double>(cosine[index]) +
-                       (static_cast<double>(cosine[next]) -
-                        static_cast<double>(cosine[index])) *
+        point.cosine = static_cast<double>(samples.cosine[index]) +
+                       (static_cast<double>(samples.cosine[next]) -
+                        static_cast<double>(samples.cosine[index])) *
                            fraction;
         return point;
     }
