@@ -47,3 +47,9 @@ Actions, and runs 320 updates at 60 Hz. It checks that its process has an
 active Windows render session and that each Play step remains active, then
 stops and releases each firing, unloads the Pack, and checks for starvation.
 Each codec runs in a fresh directory and contributes one counter file.
+
+To compile the Vorbis C decoder with clang-cl, pass
+`--clang-vorbis-profile path/to/runtime.profdata`. Supply the LLVM profile
+from this checkout's Clang streaming training build, and use
+`--clang-cl path/to/clang-cl.exe` if needed. The decoder emits AMD64 COFF
+objects. The Runtime C++ sources still use MSVC device training and LTCG.

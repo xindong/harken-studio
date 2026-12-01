@@ -37,6 +37,9 @@ def main():
     parser.add_argument("workloads", type=Path, help="JSON describing PCM and Vorbis packs and actions")
     parser.add_argument("--parallel", type=int)
     parser.add_argument("--cmake-arg", action="append", default=[])
+    parser.add_argument("--clang-vorbis-profile", type=Path,
+                        help="use this matching LLVM profile to compile the Vorbis C objects with clang-cl")
+    parser.add_argument("--clang-cl", default="clang-cl", help="path to the optional decoder compiler")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[3]
     output = args.output.resolve()
@@ -49,10 +52,19 @@ def main():
     if not all(tools.values()) or not runtime or not runtime.is_file():
         parser.error("Use an x64 MSVC Developer Command Prompt with CMake and Ninja")
     tools["pgort140.dll"] = str(runtime)
+    c_compiler = "cl"
+    codec_flags = []
+    if args.clang_vorbis_profile:
+        c_compiler = shutil.which(args.clang_cl)
+        if not c_compiler:
+            parser.error("--clang-vorbis-profile requires clang-cl")
+        profile = args.clang_vorbis_profile.resolve(strict=True)
+        codec_flags.extend(["-DHARKEN_CLANG_VORBIS_PROFILE=" + str(profile), "-DHARKEN_CLANG_CL=" + c_compiler])
+        tools["clang-cl.exe"] = c_compiler
     output.mkdir(parents=True, exist_ok=False)
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     # A reconfigure must not change the build timestamp between the two links.
-    env = dict(os.environ)
+    env = dict(os.environ, VSLANG="1033")
     env.setdefault("SOURCE_DATE_EPOCH", subprocess.check_output(
         ["git", "show", "-s", "--format=%ct", head], cwd=source, text=True).strip())
     diff = subprocess.check_output(["git", "diff", "--binary", "HEAD"], cwd=source)
@@ -63,6 +75,8 @@ def main():
                 "untracked_sources": {os.fsdecode(p): digest(source / os.fsdecode(p)) for p in untracked if p},
                 "tools": {str(path): digest(Path(path)) for path in tools.values()},
                 "cmake_args": args.cmake_arg, "workloads_sha256": digest(args.workloads), "training": {}}
+    if args.clang_vorbis_profile:
+        manifest["clang_vorbis_profile_sha256"] = digest(profile)
     build = output / "build"
     pgd = output / "shipping.pgd"
     dll = build / "bin/HarkenEngine.dll"
@@ -70,7 +84,8 @@ def main():
 
     def compile_phase(phase, target):
         subprocess.run([tools["cmake.exe"], "-S", source, "-B", build, "-G", "Ninja", *args.cmake_arg,
-                        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=cl", "-DCMAKE_CXX_COMPILER=cl",
+                        *codec_flags, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=cl",
+                        "-DCMAKE_CXX_COMPILER=cl",
                         "-DHARKEN_BUILD_ENGINE=ON", "-DHARKEN_MSVC_PGO_PHASE=" + phase,
                         "-DHARKEN_MSVC_PGO_DATABASE=" + str(pgd)], env=env, check=True)
         parallel = ["--parallel", str(args.parallel)] if args.parallel else []
