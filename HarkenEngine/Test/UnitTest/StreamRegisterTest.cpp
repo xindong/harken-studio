@@ -7,6 +7,7 @@
 #include <harken/HarkenDevelopment.h>
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/StreamBuilder.h"
+#include "Common/VorbisFixture.h"
 #include "Common/TestUtil.h"
 #include "Common/MonitorExecutionTestSupport.h"
 
@@ -1695,6 +1696,42 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
     for (unsigned slot = 0; slot < 2; ++slot)
         EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(17120 + slot)));
 
+}
+
+TEST(StreamRegister, VorbisSeekUsesPacketRingWithoutCommittingPcmPlanes) {
+    EngineSession session(MakeNullConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    using Access = harken::detail::StreamManagerTestAccess;
+    Access::SetCommitPageLimit(engine.streams, 0);
+    const auto fixture = harken::test::MakeVorbisFixture(1, false, 0, 0, 4096, true, 173);
+    const auto path = TempPath("vorbis-seek-packet-ring.media");
+    WriteFileBytes(path, fixture.media);
+    auto range = std::make_shared<harken::PackMediaRange>();
+    range->source = harken::OpenStreamByteSource(path.c_str());
+    range->sampleRate = 48000;
+    range->channelCount = 1;
+    range->frameCount = fixture.reference.size();
+    harken::PCMRegistry::PreparedPackSamples samples;
+    ASSERT_EQ(VN_OK, engine.registry.PrepareStreamVorbis(harkentest::ObjectId(7031), range, fixture.media.size(),
+        harken::Fnv1a64(fixture.media.data(), fixture.media.size()), SIZE_MAX, &samples));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(range, &facts));
+
+    constexpr std::uint64_t target = 117;
+    std::uint32_t slot = UINT32_MAX;
+    std::uint64_t token = 0;
+    harken::StreamRing* ring = nullptr;
+    ASSERT_EQ(VN_OK, engine.streams.PrepareSeekSlot(facts.fileIndex, facts.contentRevision,
+        target, 1, &slot, &ring, &token));
+    ASSERT_NE(nullptr, ring->packetDecoder);
+    harken::PCMView view;
+    ASSERT_EQ(harken::StreamDecodeResult::Ready, ring->packetDecoder->ReadStream(*ring, 16, 0, view));
+    ASSERT_EQ(16u, view.frames);
+    for (unsigned n = 0; n < view.frames; ++n)
+        EXPECT_NEAR(fixture.reference[target + n], view.ReadSample(0, n), 0.0002f);
+    EXPECT_EQ(0u, Access::CommittedBytes(engine.streams));
+    EXPECT_TRUE(engine.streams.RetirePreparedSlot(ring, token));
 }
 
 TEST(StreamRegister, RegisterExposesTocFactsThroughFindFile) {

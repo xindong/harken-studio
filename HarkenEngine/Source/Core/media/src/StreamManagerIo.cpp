@@ -161,6 +161,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
                 record.sourceGeneration = ++m_lastSourceGeneration;
                 if (previous) {
                     previous->retiring = true;
+                    m_retiringFileCount.fetch_add(1, std::memory_order_relaxed);
                     previous->retiredFromId = previous->soundId;
                     previous->soundId = {};
                 }
@@ -214,6 +215,7 @@ VnResult StreamManager::RegisterSourceAndWait(VnSoundId id, const char* path, bo
 
 void StreamManager::QueueCleanup(std::unique_ptr<StreamFile> file) noexcept {
     if (!file) return;
+    if (file->retiring) m_retiringFileCount.fetch_sub(1, std::memory_order_relaxed);
     file->nextCleanup = std::move(m_cleanup);
     m_cleanup = std::move(file);
 }
@@ -226,6 +228,7 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         files.swap(m_files);
+        m_retiringFileCount.store(0, std::memory_order_relaxed);
         requests.swap(m_sourceRequests);
         cleanup = std::move(m_cleanup);
     }

@@ -407,14 +407,7 @@ bool StreamManager::FactsForFileIndex(std::uint32_t fileIndex,
 }
 
 std::uint32_t StreamManager::RetiringFileCount() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    std::uint32_t count = 0;
-    for (const std::unique_ptr<StreamFile>& file : m_files) {
-        if (file != nullptr && file->retiring) {
-            ++count;
-        }
-    }
-    return count;
+    return m_retiringFileCount.load(std::memory_order_relaxed);
 }
 
 bool StreamManager::HasRetiringFor(VnSoundId soundId) const {
@@ -486,13 +479,13 @@ StreamRing* StreamManager::RingOf(std::uint32_t slot) {
 
 bool StreamManager::PrepareSlotWorkingSet(
     std::uint32_t slot, std::uint32_t channels) noexcept {
-    return slot < m_slotLimit &&
+    return slot < m_slotLimit && channels != 0 &&
         PrepareRingStorage(std::max(slot + 1u, OccupiedSlotPrefix()), channels);
 }
 
 bool StreamManager::PeekPreparedFreeSlot(
     std::uint32_t channels, std::uint32_t* outSlot) {
-    if (!PeekFreeSlot(outSlot)) return false;
+    if (channels == 0 || !PeekFreeSlot(outSlot)) return false;
     if (RingStorageReady(*outSlot, channels)) return true;
     // A failed private installation may still occupy a retired ring. Finish
     // that detach before reusing the pending reference's protected prefix.
@@ -520,7 +513,7 @@ VnResult StreamManager::ActivateSlot(std::uint32_t slot,
         std::lock_guard<std::mutex> lock(m_mutex);
         if (slot >= m_slots.size() || fileIndex >= m_files.size() ||
             m_files[fileIndex] == nullptr ||
-            !RingStorageReady(slot, m_files[fileIndex]->toc.channelCount) ||
+            !RingStorageReady(slot, m_files[fileIndex]->PcmPlaneCount()) ||
             ((loopCount != 1u) && loopStartFrame >= loopEndFrame) ||
             m_slots[slot].ring.state.load(std::memory_order_acquire) !=
                 StreamSlotState::Free) {
@@ -548,7 +541,7 @@ std::uint64_t StreamManager::InitializeSlot(
     std::uint64_t loopEndFrame, std::uint32_t loopCount) {
     StreamSlot& s = m_slots[slot];
     float* planes[kMaxChannels]{};
-    for (std::uint32_t ch = 0; ch < file.toc.channelCount; ++ch)
+    for (std::uint32_t ch = 0; ch < file.PcmPlaneCount(); ++ch)
         planes[ch] = m_ringStorage[ch].TryAt(slot * m_ringFrames);
     s.ring.Wire(planes, m_ringFrames);
     if (file.vorbis) {
@@ -665,7 +658,10 @@ VnResult StreamManager::BeginReplacement(
         // Pin before private storage preparation. Both failure and publication
         // happen under the same lock that protects retiring file destruction.
         file.activeStreams.fetch_add(1, std::memory_order_relaxed);
-        if (!PrepareSlotWorkingSet(slot, file.toc.channelCount)) {
+        // Packet streams need a slot descriptor but consume their packet ring
+        // directly. Only PCM streams require float planes here.
+        const auto planeChannels = file.PcmPlaneCount();
+        if (!PrepareRingStorage(std::max(slot + 1u, OccupiedSlotPrefix()), planeChannels)) {
             file.activeStreams.fetch_sub(1, std::memory_order_relaxed);
             return VN_BACKPRESSURE;
         }
@@ -849,18 +845,21 @@ VnResult StreamManager::PrepareSeekSlot(
     *outSlot = UINT32_MAX;
     *outRing = nullptr;
     *outRingToken = 0;
-    StreamFacts facts{};
-    if (!FactsForFileIndex(fileIndex, &facts) ||
-        facts.contentRevision != contentRevision ||
-        targetFrame > facts.frameCount) {
-        return VN_STALE_HANDLE;
-    }
     std::uint32_t slot = 0;
-    if (!PeekFreeSlot(&slot)) return VN_BACKPRESSURE;
-    if (!PrepareSlotWorkingSet(slot, facts.channelCount)) return VN_BACKPRESSURE;
+    std::uint64_t frameCount = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (fileIndex >= m_files.size() || !m_files[fileIndex]) return VN_STALE_HANDLE;
+        const auto& file = *m_files[fileIndex];
+        frameCount = file.toc.frameCount;
+        if (file.contentRevision != contentRevision || targetFrame > frameCount) return VN_STALE_HANDLE;
+        if (!PeekFreeSlot(&slot) ||
+            !PrepareRingStorage(std::max(slot + 1u, OccupiedSlotPrefix()), file.PcmPlaneCount()))
+            return VN_BACKPRESSURE;
+    }
     std::uint64_t token = 0;
     const VnResult activated = ActivateSlot(
-        slot, fileIndex, targetFrame, 0, facts.frameCount, 1, &token);
+        slot, fileIndex, targetFrame, 0, frameCount, 1, &token);
     if (activated != VN_OK) {
         StreamRing* ring = RingOf(slot);
         (void)RetirePreparedSlot(ring, token);
@@ -1034,7 +1033,7 @@ std::uint32_t StreamManager::OccupiedSlotPrefix() const noexcept {
 bool StreamManager::PrepareRingStorage(
     std::uint32_t slotPrefix, std::uint32_t channels, bool pending) noexcept {
     if (memguard::IsAudioTagged() || slotPrefix > m_slotLimit ||
-        channels == 0 || channels > kMaxChannels) return false;
+        channels > kMaxChannels) return false;
     // One control owner constructs stable descriptors before the IO thread can see
     // an active generation. Accepted pending starts also own this backing.
     const auto needed = std::min<std::uint64_t>(m_slotLimit,
@@ -1059,7 +1058,7 @@ bool StreamManager::PrepareRingStorage(
 
 bool StreamManager::RingStorageReady(
     std::uint32_t slot, std::uint32_t channels) const noexcept {
-    if (slot >= m_slots.size() || channels == 0 || channels > kMaxChannels) return false;
+    if (slot >= m_slots.size() || channels > kMaxChannels) return false;
     const auto samples = (static_cast<std::uint64_t>(slot) + 1u) * m_ringFrames;
     for (std::uint32_t ch = 0; ch < channels; ++ch) {
         if (m_ringStorage[ch].ConstructedCount() < samples) return false;

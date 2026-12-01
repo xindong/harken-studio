@@ -388,6 +388,7 @@ private:
         std::shared_ptr<const StreamByteSource> source;
         std::unique_ptr<StreamFile> nextCleanup;
         StreamTocEntry toc;
+        std::uint32_t PcmPlaneCount() const noexcept { return vorbis ? 0u : toc.channelCount; }
         std::uint32_t chunkFrames = 0;
         std::vector<std::uint64_t> chunkChecksums;
         std::uint64_t contentRevision = 0;
@@ -629,6 +630,9 @@ private:
     std::uint64_t m_lastPreparationGeneration = 0; // logic thread only
 
     const std::uint32_t m_slotLimit;
+    // Count published replacements still awaiting retirement. Logic polls this
+    // each update without taking the streaming worker's mutex.
+    std::atomic<std::uint32_t> m_retiringFileCount{0};
     GrowingRowStorage<StreamSlot> m_slots;
     std::uint32_t m_pendingPromotionCount = 0;
     std::vector<std::unique_ptr<SourceRequest>> m_sourceRequests;
