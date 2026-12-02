@@ -130202,6 +130202,7 @@ struct PreparedCanonicalPackSetV1 {
     const PackComposition::PublishedView* basePublication = nullptr;
     std::uint64_t baseGeneration = 0;
     bool preserveInit = false;
+    bool externalMediaUsed = false;
     std::vector<AcquiredCanonicalSetMember> members;
     PackTable::PreparedSetMutation storage;
     CanonicalResidentUpgrades residentUpgrades;
@@ -130507,6 +130508,14 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
         if (byteSource == nullptr) {
             const auto rooted = ResolveCanonicalFilePath(load, &path);
             if (rooted != VN_OK) return rooted;
+            if (engine.trace && tracing::Active(engine.trace.get())) {
+                std::filesystem::path nativePath;
+                if (!TryMakeUtf8Path(path.c_str(), &nativePath)) return VN_BAD_PACK;
+                std::error_code error;
+                const auto bytes = std::filesystem::file_size(nativePath, error);
+                if (error) return VN_BAD_PACK;
+                if (bytes > budget->limit - budget->live) return VN_PACK_RESIDENT_CAPACITY;
+            }
         }
         detail::PackDecodeCharge candidateScratch(budget);
         std::size_t candidateCount = 0;
@@ -131460,6 +131469,7 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
             const bool hasExternal = std::any_of(references.begin(), references.end(), [](const auto& ref) {
                 return ref.location == HK_PACK_MEDIA_LOCATION_EXTERNAL;
             });
+            out->externalMediaUsed |= hasExternal;
             if (operations != nullptr && old != nullptr && captured.hash == old->contentHash && !hasExternal)
                 captured.keptOwner = old;
         }
@@ -132007,8 +132017,12 @@ VnResult ActivateCanonicalPackSetAttempt(
             try {
                 // Commit already published. Scribe write failure is FailTrace
                 // and must not change this VN_OK. Path allocation must not roll back.
-                if (operations == nullptr)
+                if (operations == nullptr && prepared.externalMediaUsed) {
+                    // V1 journals paths and hashes for Pack members only.
+                    ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSet).MarkUnreplayable();
+                } else if (operations == nullptr) {
                     JournalSuccessfulCanonicalPackSetActivation(engine, desc, *outReport);
+                }
             } catch (...) {
             }
         }
