@@ -57,12 +57,17 @@ public:
             auto* buffer = aligned ? out + done : scratch.data();
             const auto status = ReadStreamBytes(*file, start + begin, buffer, count, cancel);
             if (status != StreamReadStatus::Ok) return {status, 0};
-            for (std::size_t i = 0; i < count;) {
-                const auto n = std::min<std::size_t>(blockBytes, count - i);
-                const auto expected = LoadLE64(directory.data() + (first + i / blockBytes) * 8);
-                if (Fnv1a64(buffer + i, n) != expected) return {};
-                i += n;
+            const auto* expected = directory.data() + first * 8;
+            std::size_t checked = 0;
+            while (count - checked > blockBytes) {
+                const auto second = std::min<std::size_t>(blockBytes, count - checked - blockBytes);
+                const auto* pair = buffer + checked;
+                const auto hashes = Fnv1a64Pair(pair, blockBytes, pair + blockBytes, second);
+                if (hashes[0] != LoadLE64(expected) || hashes[1] != LoadLE64(expected + 8)) return {};
+                checked += blockBytes + second;
+                expected += 16;
             }
+            if (checked < count && Fnv1a64(buffer + checked, count - checked) != LoadLE64(expected)) return {};
             if (!aligned) std::memcpy(out + done, buffer + inside, take);
             done += aligned ? count : take;
         }

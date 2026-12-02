@@ -1972,8 +1972,8 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             *job = {&file, seek.chunkIndex, chunkFrames, channels, chunkBytes};
             // Preparation follows the existing chunk-by-chunk publication order.
             // Transfer to direct reads only when its last prefetched chunk was consumed.
-            const bool exhausted = slot.window.storage.empty() || (slot.window.validBytes &&
-                slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float));
+            const bool exhausted = !slot.window.validBytes ||
+                slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float);
             if (ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
                 exhausted && seek.frameInChunk == 0 && chunkFrames <= 16384u &&
                 limit - slot.nextFrame >= chunkFrames) {
