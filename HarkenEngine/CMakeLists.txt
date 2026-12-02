@@ -137,6 +137,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp
     ${HARKEN_CORE_DIR}/dsp/src/ResamplerAvx2.cpp
     ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
     ${HARKEN_CORE_DIR}/media/src/PcmRegistry.cpp
