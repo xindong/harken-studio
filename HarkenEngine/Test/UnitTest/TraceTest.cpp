@@ -1839,6 +1839,9 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     config.maxTopologyPlanBytes = 17u * 1024u * 1024u;
     config.maxActionFirings = 777;
     config.maxActionCooldownRows = 333;
+    config.scheduleLeadBlocks = 12;
+    config.scheduleHorizonFrames = 32768;
+    config.maxTransactionSpanFrames = 24000;
     config.onNotification = reinterpret_cast<VnNotificationCallback>(
         static_cast<std::uintptr_t>(0x1234u));
     config.notificationUserData = reinterpret_cast<void*>(
@@ -1866,6 +1869,10 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     EXPECT_EQ(config.maxActionFirings, decoded.maxActionFirings);
     EXPECT_EQ(config.maxActionCooldownRows,
               decoded.maxActionCooldownRows);
+    EXPECT_EQ(config.scheduleLeadBlocks, decoded.scheduleLeadBlocks);
+    EXPECT_EQ(config.scheduleHorizonFrames, decoded.scheduleHorizonFrames);
+    EXPECT_EQ(config.maxTransactionSpanFrames,
+              decoded.maxTransactionSpanFrames);
     EXPECT_EQ(nullptr, decoded.onNotification);
     EXPECT_EQ(nullptr, decoded.notificationUserData);
     EXPECT_EQ(nullptr, decoded.logCallback);

@@ -27,6 +27,10 @@ struct StreamReadResult {
 class StreamByteSource {
 public:
     virtual ~StreamByteSource() = default;
+    // Gives back a lease the host handed over, at most once, ahead of the
+    // destructor. The owner calls it only when no reader can still use the
+    // source. Plain sources hold no lease.
+    virtual void ReleaseLease() const noexcept {}
     virtual std::uint64_t ByteCount() const noexcept = 0;
     virtual StreamReadResult ReadAt(std::uint64_t offset, void* destination,
         std::size_t bytes, StreamReadCancellation cancellation) const = 0;

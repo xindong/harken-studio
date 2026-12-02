@@ -221,13 +221,42 @@ void StreamManager::QueueCleanup(std::unique_ptr<StreamFile> file) noexcept {
     m_cleanup = std::move(file);
 }
 
+bool StreamManager::AdoptByteSource(std::shared_ptr<const StreamByteSource> source) noexcept {
+    if (!source) return true;
+    try {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto& held : m_adoptedSources)
+            if (held == source) return true;
+        m_adoptedSources.push_back(std::move(source));
+        return true;
+    } catch (...) { return false; }
+}
+
+void StreamManager::QueueDrainedAdoptedSources() noexcept {
+    // Only this list can hand out new references to a source it alone holds,
+    // and it never does, so a count of one is final.
+    bool queued = false;
+    for (auto& source : m_adoptedSources) {
+        if (source.use_count() != 1) continue;
+        try {
+            auto file = std::make_unique<StreamFile>();
+            file->source = std::move(source);
+            QueueCleanup(std::move(file));
+            queued = true;
+        } catch (...) { break; }
+    }
+    if (queued) std::erase(m_adoptedSources, nullptr);
+}
+
 void StreamManager::DrainCleanupAfterStop() noexcept {
     // All other lanes and the manager have joined before this final owner runs.
+    decltype(m_adoptedSources) adopted;
     decltype(m_files) files;
     decltype(m_sourceRequests) requests;
     std::unique_ptr<StreamFile> cleanup;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        adopted.swap(m_adoptedSources);
         files.swap(m_files);
         requests.swap(m_sourceRequests);
         cleanup = std::move(m_cleanup);
@@ -236,6 +265,10 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
         auto file = std::move(cleanup);
         cleanup = std::move(file->nextCleanup);
     }
+    // Pack media ranges in the registry still reference these sources and are
+    // destroyed later on the control thread. Every reader has joined, so the
+    // lease goes back here, on this I/O thread, exactly once.
+    for (const auto& source : adopted) source->ReleaseLease();
 }
 
 void StreamManager::StopIo() noexcept {
@@ -501,6 +534,7 @@ void StreamManager::DispatchIo() {
         // predicates. Wake both so the owner of this job always observes it.
         m_ioWake.notify_all();
     };
+    QueueDrainedAdoptedSources();
     auto& sourceLane = *m_ioLanes[kSourceIoLane];
     if (sourceLane.state.load(std::memory_order_acquire) == 0 && m_cleanup) {
         sourceLane.kind = IoLane::Kind::Cleanup;

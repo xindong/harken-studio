@@ -229,6 +229,7 @@
       "VN_ABI_VERSION_MAJOR": "required-types",
       "VN_ABI_VERSION_MINOR": "required-types",
       "VN_CANONICAL_PACK_SET_MEMBER_ROOT": "required-types",
+      "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE": "tool-types",
       "VN_CURVE_MAX_POINTS": "tool-types",
       "VN_MAX_CHANNELS": "tool-types",
       "VN_MAX_EFFECT_TYPE_STATS": "tool-types",
@@ -266,7 +267,8 @@
         "VnMonitor",
         "VnPlaybackReadiness",
         "VnActionPlaybackReadiness",
-        "VnPreview"
+        "VnPreview",
+        "VnHostOutputFormat"
       ],
       "constants": [
         "VN_MONITOR_",
@@ -275,7 +277,9 @@
       "functions": [
         "Vn_Monitor",
         "Vn_QueryActionPlaybackReadiness",
-        "VnPreview_"
+        "VnPreview_",
+        "Vn_QueryHostOutputFormat",
+        "Vn_RenderHostOutput"
       ],
       "results": [
         "VN_MONITOR_"
