@@ -3,6 +3,7 @@
 #include "harken/media/SmfMedia.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/ExternalMediaFile.h"
+#include "harken/media/SmfMediaRoot.h"
 
 #include "harken/core/MediaContentRevision.h"
 #include "harken/core/MonitorLifecycleSink.h"
@@ -330,7 +331,17 @@ bool StreamManager::FindFile(VnSoundId soundId, StreamFacts* out) const {
 }
 
 VnResult StreamManager::ResolvePackSource(
-    const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out) {
+    const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
+    std::shared_ptr<const PackMediaRange>* preparationLease) {
+    if (range && range->external) {
+        if (!out || !preparationLease) return VN_INVALID_ARG;
+        std::shared_ptr<const PackMediaRange> opened;
+        const auto result = range->external->Acquire(m_codec, m_externalDecodeBudget, opened);
+        if (result != VN_OK) return result;
+        const auto resolved = ResolvePackSource(opened, out);
+        if (resolved == VN_OK) *preparationLease = std::move(opened);
+        return resolved;
+    }
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
         range->chunkFrames == 0 || range->chunkFrames > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES ||

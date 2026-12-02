@@ -151,7 +151,7 @@ public:
     // is reclaimed once the range has expired and both counts drained.
     // Logic thread only.
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
-                               StreamFacts* out);
+                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr);
 
     // Facts by file index rather than id — the generation-pinned lookup a
     // deferred stream start uses so it begins on the file it was admitted

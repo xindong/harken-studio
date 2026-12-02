@@ -1,6 +1,7 @@
 #include "harken/media/SmfMediaRoot.h"
 #include "harken/core/Utf8Path.h"
 #include "harken/media/PackMediaRange.h"
+#include "harken/media/SmfPlayback.h"
 #include "harken/ObjectId.h"
 #include <algorithm>
 
@@ -69,5 +70,22 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
     weak = locator;
     out = std::move(locator);
     return VN_OK;
+}
+VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
+                                     std::shared_ptr<const PackMediaRange>& out) const {
+    std::lock_guard lock(mutex_);
+    if (auto current = opened_.lock()) {
+        out = std::move(current);
+        return VN_OK;
+    }
+    std::shared_ptr<const StreamByteSource> source;
+    auto result = root_->Open(id_, language_, source);
+    if (result != VN_OK) return result;
+    SmfMedia media;
+    result = OpenSmfMedia(source, 0, source->ByteCount(), budget, media);
+    if (result != VN_OK) return result;
+    result = PrepareSmfRange(codec, media, budget, out);
+    if (result == VN_OK) opened_ = out;
+    return result;
 }
 }

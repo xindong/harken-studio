@@ -146,6 +146,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfPlayback.cpp
     ${HARKEN_CORE_DIR}/media/src/SmfMediaRoot.cpp
     ${HARKEN_CORE_DIR}/media/src/ExternalMediaFile.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp

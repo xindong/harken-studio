@@ -1,5 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/PcmRegistry.h"
+#include "harken/media/SmfMedia.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/ExternalMediaFile.h"
@@ -666,10 +667,10 @@ VnResult PCMRegistry::PublishResidentVorbis(PreparedPackSamples& samples) {
 VnResult PCMRegistry::PreparePackRangeSamples(VnSoundId soundId,
     std::shared_ptr<const PackMediaRange> range, PreparedPackSamples* out,
     const PreparedPackSamples* provenEqual) {
-    if (out == nullptr || out->IsPrepared() || range == nullptr || range->source == nullptr ||
-        range->channelCount == 0 || range->channelCount > kMaxChannels || range->frameCount == 0 ||
-        range->sampleRate == 0 ||
-        (!range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
+    if (!out || out->IsPrepared() || !range) return VN_INVALID_ARG;
+    if (!range->external && (!range->source || !range->channelCount || range->channelCount > kMaxChannels ||
+        !range->frameCount || !range->sampleRate || (!range->vorbis && !range->smf &&
+        range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames))))
         return VN_INVALID_ARG;
     if (provenEqual != nullptr) {
         if (!provenEqual->IsPrepared() || provenEqual->m_soundId != soundId ||
@@ -692,18 +693,19 @@ VnResult PCMRegistry::PrepareResidentUpgrade(VnSoundId soundId, const PackRefere
     if (out == nullptr || out->IsPrepared() || !reference.Valid()) return VN_INVALID_ARG;
     const auto& target = reference.entry_;
     const auto range = target->range;
-    if (target->view.Valid() || range == nullptr) return VN_INVALID_ARG;
+    if (target->view.Valid() || range == nullptr || range->external) return VN_INVALID_ARG;
     if (range->vorbis) {
         const auto length = range->vorbis->prefixBytes + range->vorbis->Media().packetBytes;
         const auto& budget = charge.Budget();
         const auto available = budget ? std::min<std::uint64_t>(SIZE_MAX, budget->limit - budget->live) : SIZE_MAX;
         if (length > available) return VN_PACK_RESIDENT_CAPACITY;
         std::vector<std::uint8_t> blob(static_cast<std::size_t>(length));
+        const auto checksum = range->smf ? range->smf->payloadChecksum : range->contentRevision;
         if (ReadStreamBytes(*range->source, range->blobOffset, blob.data(), blob.size(), {}) != StreamReadStatus::Ok ||
-            Fnv1a64(blob.data(), blob.size()) != range->contentRevision) return VN_BAD_PACK;
+            Fnv1a64(blob.data(), blob.size()) != checksum) return VN_BAD_PACK;
         PreparedPackSamples prepared;
         const auto result = PrepareResidentVorbis(soundId, std::move(blob), static_cast<std::size_t>(available),
-                                                  &prepared, &range->contentRevision);
+                                                  &prepared, &checksum);
         if (result != VN_OK) return result;
         const auto& encoded = prepared.m_entry->encoded;
         const auto shared = &encoded->Settings() == &range->vorbis->Settings() ? encoded->Settings().Bytes() : 0;
@@ -720,7 +722,8 @@ VnResult PCMRegistry::PrepareResidentUpgrade(VnSoundId soundId, const PackRefere
     samples.reset(new float[count]);
     std::vector<float> staging;
     auto* destination = static_cast<float*>(samples.get());
-    for (std::uint32_t chunk = 0; chunk < range->chunkChecksums.size(); ++chunk) {
+    const auto chunks = PackMediaChunkCount(range->frameCount, range->chunkFrames);
+    for (std::uint32_t chunk = 0; chunk < chunks; ++chunk) {
         if (!ReadVerifiedPackMediaChunk(*range, chunk, staging)) return VN_BAD_PACK;
         const std::uint64_t first = static_cast<std::uint64_t>(chunk) * range->chunkFrames;
         const auto valid = static_cast<std::size_t>(
