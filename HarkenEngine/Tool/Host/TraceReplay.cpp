@@ -1926,12 +1926,16 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 std::string language;
                 if (!r.Str(&language)) return 1;
                 const auto resource = r.U64();
-                if (r.failed || (!resource && vintage == 3) || resource > blobs.packs.size()) return 1;
+                const bool empty = vintage == 4 && resource == UINT64_MAX;
+                if (r.failed || (!resource && vintage == 3) || (!empty && resource > blobs.packs.size())) return 1;
                 const auto key = std::make_pair(id, std::move(language));
                 if (resource) {
-                    const auto& file = blobs.packs[resource - 1];
-                    if (!files.emplace(key, harken::MakePackSpanSource(
-                        {file.bytes, static_cast<std::size_t>(file.byteCount)})).second) return 1;
+                    std::span<const std::uint8_t> bytes;
+                    if (!empty) {
+                        const auto& file = blobs.packs[resource - 1];
+                        bytes = {file.bytes, static_cast<std::size_t>(file.byteCount)};
+                    }
+                    if (!files.emplace(key, harken::MakePackSpanSource(bytes)).second) return 1;
                 }
                 if (vintage == 4) {
                     const auto token = r.U64();

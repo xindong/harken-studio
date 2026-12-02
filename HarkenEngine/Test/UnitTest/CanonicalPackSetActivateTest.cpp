@@ -4467,6 +4467,13 @@ void CheckCapturedSmfPlayback(bool external) {
             }
             ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
             VnCanonicalPackSetActivationReportV1 report{};
+            if (external && !callback) {
+                ASSERT_TRUE(std::filesystem::remove(externalFile));
+                ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(set.members, report));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, {}));
+                ASSERT_EQ(VN_BAD_STREAM_FILE, Activate(set.members, report));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
+            }
             ASSERT_EQ(VN_OK, Activate(set.members, report));
             if (reopen) ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
             ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);

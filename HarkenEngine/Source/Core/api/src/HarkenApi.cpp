@@ -130472,12 +130472,20 @@ struct TraceExternalSmf {
                 continue;
             }
             std::shared_ptr<const StreamByteSource> file;
-            if (!disk || disk->Open(ref.mediaId, ref.language, file) != VN_OK) {
-                (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
-                return VN_OK;
-            }
+            auto& resource = resources[key];
+            if (!disk) return VN_CONTENT_NOT_LOADED;
+            const auto opened = disk->Open(ref.mediaId, ref.language, file);
+            if (opened != VN_OK) return opened;
             const auto size = file->ByteCount();
-            if (size == 0 || size > UINT32_MAX - 24u) {
+            if (size == 0) {
+                // An empty file still opens and must run the normal SMF header check.
+                resource.resident = UINT64_MAX;
+                auto empty = MakePackSpanSource({});
+                files.emplace(key, empty);
+                memberFiles.emplace(std::move(key), std::move(empty));
+                continue;
+            }
+            if (size > UINT32_MAX - 24u) {
                 (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
                 return VN_OK;
             }
@@ -130488,7 +130496,7 @@ struct TraceExternalSmf {
             }
             const auto id = tracing::RecordPackBytes(engine.trace.get(), bytes.get(), size);
             if (!id) return VN_OK;
-            resources[key].resident = id;
+            resource.resident = id;
             auto captured = MakePackSpanSource({bytes.get(), static_cast<std::size_t>(size)}, bytes);
             files.emplace(key, captured);
             memberFiles.emplace(std::move(key), std::move(captured));
