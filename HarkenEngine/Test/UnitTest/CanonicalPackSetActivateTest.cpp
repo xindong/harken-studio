@@ -3738,6 +3738,7 @@ std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revi
     const bool twoSounds = smf && smf->secondSound != VnObjectId{};
     if (twoSounds) {
         properties[1].stableId = smf->secondSound;
+        properties[1].authoredStableOrder = properties[0].authoredStableOrder + 1;
         properties[1].programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(properties[1]);
         secondStep.target.stableId = smf->secondSound;
         secondStep.target.expectedProgramSemanticFingerprint = properties[1].programSemanticFingerprint;
@@ -4558,7 +4559,7 @@ TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlaybac
         VnCanonicalPackSetActivationReportV1 report{};
         ASSERT_EQ(VN_OK, Activate(members, report));
         ASSERT_EQ(0u, content.payloadBytesRead.load());
-        auto capture = PostAndCapture(session.Engine(), 16);
+        auto capture = PostAndCapture(session.Engine(), static_cast<std::uint32_t>((frames + 255) / 256 + 8));
         EXPECT_GT(content.payloadBytesRead.load(), 0u);
         EXPECT_LT(Audible(capture), capture.left.size());
     }
