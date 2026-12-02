@@ -14,6 +14,7 @@
 
 #include "harken/media/ExternalMediaFile.h"
 #include "harken/media/PackFormatV2.h"
+#include "harken/media/SmfPlayback.h"
 #include "harken/media/StreamManager.h"
 
 #include <algorithm>
@@ -919,16 +920,17 @@ struct MonoRingFixture {
         for (unsigned i = 0; i < frames; i += kDirectChunk)
             range->chunkChecksums.push_back(harken::PackPcmChunkFingerprint(samples.data() + i, kDirectChunk));
     }
-    void Activate(harken::StreamManager& streams, std::uint64_t& token) const {
+    void Activate(harken::StreamManager& streams, std::uint64_t& token,
+                  std::shared_ptr<const harken::PackMediaRange> playbackRange = {}) const {
+        if (!playbackRange) playbackRange = range;
         harken::StreamManager::StreamFacts facts{};
-        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(playbackRange, &facts));
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
-        ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, range->frameCount, 1, &token));
+        ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, facts.frameCount, 1, &token));
     }
 };
-}
 
-TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
+void CheckDirectMonoRefill(bool smf) {
     for (bool corrupt : {false, true}) {
         SCOPED_TRACE(corrupt);
         harken::EngineConfig config{};
@@ -937,13 +939,31 @@ TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPrep
         harken::StreamManager streams(config);
         MonoRingFixture input(2 * kDirectRing);
         // The second chunk of the direct half is bad; its preceding chunk is playable.
-        if (corrupt) input.range->chunkChecksums[5] ^= 1;
+        std::shared_ptr<const harken::PackMediaRange> playbackRange;
+        if (smf) {
+            const auto bytes = input.samples.size() * sizeof(float);
+            const harken::SmfInfo info{kRate, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, input.samples.size()};
+            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+                {reinterpret_cast<const std::uint8_t*>(input.samples.data()), bytes}, input.source->bytes));
+            harken::SmfMedia media;
+            ASSERT_EQ(VN_OK, harken::OpenSmfMedia(input.source, 0, input.source->ByteCount(), SIZE_MAX, media));
+            ASSERT_EQ(VN_OK, harken::PrepareSmfRange(nullptr, media, SIZE_MAX, playbackRange));
+            if (corrupt) {
+                const auto payloadOffset = input.source->ByteCount() - media.payload->ByteCount();
+                input.source->bytes[payloadOffset + 5 * kDirectChunk * sizeof(float)] ^= 1;
+            }
+        } else if (corrupt) {
+            input.range->chunkChecksums[5] ^= 1;
+        }
         std::uint64_t token = 0;
-        ASSERT_NO_FATAL_FAILURE(input.Activate(streams, token));
+        ASSERT_NO_FATAL_FAILURE(input.Activate(streams, token, std::move(playbackRange)));
         input.range.reset();
         auto& ring = *streams.RingOf(0);
         ASSERT_EQ(kDirectRing, ring.ReadAvailable());
         ASSERT_GT(streams.ReadWindowBytes(), 0u);
+        const float* initial[harken::kMaxChannels]{};
+        ASSERT_GE(ring.ContiguousRead(initial), kDirectRing / 2);
+        ASSERT_EQ(0, std::memcmp(initial[0], input.samples.data(), kDirectRing / 2 * sizeof(float)));
         ring.AdvanceRead(kDirectRing / 2);
         ASSERT_TRUE(WaitUntil([&] {
             return corrupt ? ring.SourceEnded() : ring.ReadAvailable() == kDirectRing;
@@ -961,9 +981,19 @@ TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPrep
             frame += count;
         }
         streams.SyncServe();
+        EXPECT_EQ(0u, ring.ReadAvailable());
         EXPECT_EQ(corrupt ? harken::StreamTerminalReason::IntegrityAbort : harken::StreamTerminalReason::NaturalEnd,
             ring.TerminalReason());
     }
+}
+}
+
+TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
+    CheckDirectMonoRefill(false);
+}
+
+TEST(StreamRegister, SmfMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
+    CheckDirectMonoRefill(true);
 }
 
 TEST(StreamRegister, MonoPrebufferStopsAtFirstDamagedChunkAndRetainsVerifiedPrefix) {
