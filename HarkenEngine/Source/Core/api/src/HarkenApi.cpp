@@ -130455,14 +130455,16 @@ struct TraceExternalSmf {
                      std::shared_ptr<SmfMediaRoot>& snapshot) try {
         SmfMediaRoot::Snapshot memberFiles;
         SmfMediaRoot::StreamLocators locators;
+        bool hasExternal = false;
         for (const auto& ref : image.soundMediaReferences) {
             if (ref.location != HK_PACK_MEDIA_LOCATION_EXTERNAL) continue;
+            hasExternal = true;
             Key key{ref.mediaId, ref.language};
             if (ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM) {
                 auto& locator = locators[key];
                 auto& resource = resources[key];
-                if (!disk) return VN_CONTENT_NOT_LOADED;
-                const auto result = disk->Locate(ref.mediaId, ref.language, locator);
+                const auto result = disk ? disk->Locate(ref.mediaId, ref.language, locator) : VN_CONTENT_NOT_LOADED;
+                if (result == VN_CONTENT_NOT_LOADED) continue;
                 if (result != VN_OK) return result;
                 resource.stream = tracing::ObserveSmfOpens(engine.trace.get(), *locator->external);
                 continue;
@@ -130473,8 +130475,8 @@ struct TraceExternalSmf {
             }
             std::shared_ptr<const StreamByteSource> file;
             auto& resource = resources[key];
-            if (!disk) return VN_CONTENT_NOT_LOADED;
-            const auto opened = disk->Open(ref.mediaId, ref.language, file);
+            const auto opened = disk ? disk->Open(ref.mediaId, ref.language, file) : VN_CONTENT_NOT_LOADED;
+            if (opened == VN_CONTENT_NOT_LOADED) continue;
             if (opened != VN_OK) return opened;
             const auto size = file->ByteCount();
             if (size == 0) {
@@ -130501,7 +130503,7 @@ struct TraceExternalSmf {
             files.emplace(key, captured);
             memberFiles.emplace(std::move(key), std::move(captured));
         }
-        if (!memberFiles.empty() || !locators.empty())
+        if (hasExternal)
             snapshot = SmfMediaRoot::FromSnapshot(std::move(memberFiles), std::move(locators));
         return VN_OK;
     } catch (const std::bad_alloc&) {
