@@ -30,10 +30,11 @@ Build the `harken_extract_media` target with `HARKEN_BUILD_TOOLS=ON`. Run it on 
 Studio Content pack using the sound UUID and a new output path.
 
 ```text
-harken_extract_media <content.pack> <sound-uuid> <output.vcm>
+harken_extract_media <content.pack> <sound-uuid> <output.smf>
 ```
 
-The tool validates the pack and copies the selected PCM or Vorbis payload.
-Register the resulting file under the same UUID with
-`Vn_RegisterMediaFile`, choosing `VN_MEDIA_LOAD_RESIDENT` or
-`VN_MEDIA_LOAD_STREAM`. An existing output file is preserved.
+For an embedded SMF reference the tool copies its exact bytes. For older Pack
+media it converts the PCM or Vorbis payload to SMF. In a Pack with an external
+reference, publish the file under its media UUID in the platform Media directory.
+The Sound reference selects resident or streamed playback. The output path must
+be new.

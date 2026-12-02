@@ -25,7 +25,7 @@
 
 同一个声音只需一份 `.vcm`。游戏向 Runtime 注册声音 ID、文件路径和加载方式。PCM 和 Vorbis 都支持常驻和流式。常驻注册读完并关闭文件，Vorbis 保持压缩。流式注册预先校验文件，保留文件来源、索引和校验信息，播放时再分段读取。外部文件必须能打开，注册成功后按工程中匹配的 Sound 和加载方式触发 Action。
 
-C 接口为 `Vn_RegisterMediaFile`、`Vn_UnregisterMediaFile`。Unity 使用 `MediaFiles.Register`、`MediaFiles.Unregister`，方式为 `MediaLoadMode.Resident` 或 `MediaLoadMode.Stream`。这组接口从 ABI 1.7 提供。旧 PCM `.stream` 继续使用原有入口。需要从导出的 Content Pack 取得游戏文件时，使用 [harken_extract_media](../../../HarkenEngine/Tool/Host/README.md#extract-a-standalone-media-file)。
+C 接口为 `Vn_RegisterMediaFile`、`Vn_UnregisterMediaFile`。Unity 使用 `MediaFiles.Register`、`MediaFiles.Unregister`，方式为 `MediaLoadMode.Resident` 或 `MediaLoadMode.Stream`。这组接口从 ABI 1.7 提供。旧 PCM `.stream` 继续使用原有入口。现行提取工具输出 .smf，供新 Pack 的媒体引用使用。
 
 提取工具会保留原 Pack 中的媒体。游戏使用包外文件时，Action 定义要引用相同的声音 ID 和内容修订，并选择对应的加载方式。已经从 Pack 加载的声音占用该 ID，再注册同一 ID 会返回 `VN_IN_USE`。
 

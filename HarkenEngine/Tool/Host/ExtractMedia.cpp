@@ -1,4 +1,4 @@
-#include "harken/media/ExternalMediaFile.h"
+#include "harken/media/SmfMedia.h"
 #include "harken/media/PackLogicImage.h"
 
 #include <algorithm>
@@ -28,16 +28,22 @@ void Extract(const fs::path& input, VnSoundId id, const fs::path& output) {
     const auto it = std::find_if(image.media.begin(), image.media.end(),
         [&](const auto& row) { return row.soundId == id; });
     if (it == image.media.end()) throw std::runtime_error("Sound id has no media in this pack");
-    auto row = *it;
-    const auto* payload = bytes.data() + row.blobOffset;
-    row.blobOffset = harken::kExternalMediaHeaderBytes;
-    if (row.sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR &&
-        (row.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) && row.loopEndFrame == 0)
-        row.loopEndFrame = row.frameCount;
-    std::array<std::uint8_t, harken::kExternalMediaHeaderBytes> header{};
-    std::memcpy(header.data(), harken::kExternalMediaMagic, sizeof(harken::kExternalMediaMagic) - 1);
-    harken::SerializePackRow<HkPackMedia>(row, header.data() + 8);
-    harken::StoreLE64(header.data() + 88, harken::Fnv1a64(header.data(), 88));
+    if (output.extension() != ".smf") throw std::runtime_error("Expected a new .smf output path");
+    const auto& row = *it;
+    if (row.explicitMediaReference && !row.blobBytes)
+        throw std::runtime_error("This Sound already refers to an external media file");
+    const auto payload = std::span<const std::uint8_t>(bytes).subspan(
+        static_cast<std::size_t>(row.blobOffset), static_cast<std::size_t>(row.blobBytes));
+    std::vector<std::uint8_t> converted;
+    auto smf = payload;
+    if (!row.explicitMediaReference) {
+        const auto loop = harken::CanonicalPcmLoop(row);
+        const harken::SmfInfo info{row.sampleRate, row.channelCount, row.sampleFormat,
+            row.frameCount, loop.startFrame, loop.endFrame};
+        if (harken::BuildSmfMedia(info, payload, converted) != VN_OK)
+            throw std::runtime_error("Cannot convert the media payload to SMF");
+        smf = converted;
+    }
 
 #ifdef _WIN32
     std::FILE* dest = nullptr;
@@ -46,15 +52,12 @@ void Extract(const fs::path& input, VnSoundId id, const fs::path& output) {
     auto* dest = std::fopen(output.c_str(), "wbx");
 #endif
     if (!dest) throw std::runtime_error("Cannot create output file (target must not exist)");
-    const bool wrote = std::fwrite(header.data(), 1, header.size(), dest) == header.size() &&
-        std::fwrite(payload, 1, static_cast<std::size_t>(row.blobBytes), dest) == row.blobBytes;
+    const bool wrote = std::fwrite(smf.data(), 1, smf.size(), dest) == smf.size();
     if (std::fclose(dest) != 0 || !wrote) {
         fs::remove(output);
         throw std::runtime_error("Cannot write external media file");
     }
-    std::cout << harken::ObjectIdString(id) << ' '
-              << (row.sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR ? "PCM" : "Vorbis")
-              << ' ' << row.frameCount << " frames, " << row.blobBytes << " payload bytes\n";
+    std::cout << harken::ObjectIdString(id) << " " << smf.size() << " SMF bytes\n";
 }
 }
 
@@ -64,7 +67,7 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
     if (argc != 4) {
-        std::cerr << "Usage: harken_extract_media <content.pack> <sound-uuid> <new-output.vcm>\n";
+        std::cerr << "Usage: harken_extract_media <content.pack> <sound-uuid> <new-output.smf>\n";
         return 2;
     }
     try {
