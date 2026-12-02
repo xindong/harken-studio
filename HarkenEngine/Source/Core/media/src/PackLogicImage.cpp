@@ -2428,13 +2428,14 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
                 return static_cast<std::size_t>(budget ? std::min<std::uint64_t>(budget->limit - budget->live, SIZE_MAX) : SIZE_MAX);
             };
             SmfMedia smf;
-            result = OpenSmfMedia(bytes, offset, count, remaining(), smf);
+            const auto mediaBudget = remaining();
+            result = OpenSmfMedia(bytes, offset, count, mediaBudget, smf);
             if (result != VN_OK) return result;
             if (!external && row.blobChecksum != smf.metadataHash) return VN_BAD_PACK;
             formats[i] = static_cast<std::uint16_t>(smf.info.sampleFormat);
             detail::PackDecodeCharge metadata(staging.Budget());
             metadata.Add(smf.metadataBytes);
-            if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, remaining(), range);
+            if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, mediaBudget, range);
             else result = PrepareSmfResident(registry, ref.soundId, smf, completed[i], ownership);
             if (stream && result == VN_OK) ownership.Merge(std::move(metadata));
         }
