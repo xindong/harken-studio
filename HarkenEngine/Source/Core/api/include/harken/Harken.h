@@ -1697,6 +1697,10 @@ typedef struct VnPackInspectDescV1 {
     VnPackLabelFactV1* labels;
     VnPackOccurrenceFactV1* occurrences;
     VnPackMediaFactV1* media;
+    /* Optional for file inspection. The path must identify a regular file directly
+     * under this absolute root or one of its language directories. */
+    const char* utf8ContainmentRoot;
+    uint64_t expectedFileBytes; /* With a root, require the opened file to match this length. */
 } VnPackInspectDescV1;
 
 typedef struct VnPackInspectReportV1 {

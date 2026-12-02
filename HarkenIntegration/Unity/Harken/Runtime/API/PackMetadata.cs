@@ -142,28 +142,37 @@ namespace Harken
 
     internal static class PackMetadataNative
     {
+        private static readonly uint OriginalInspectSize =
+            (uint)Marshal.OffsetOf<VnPackInspectDescV1>(nameof(VnPackInspectDescV1.utf8ContainmentRoot));
         internal static unsafe VnResult Inspect(byte[] bytes, byte[] init, PackMetadata names,
             out VnPackInspectReportV1 report)
             => Inspect(bytes, init, names, out report, out _, out _, false);
 
         internal static unsafe VnResult Inspect(byte[] bytes, byte[] init, PackMetadata names,
             out VnPackInspectReportV1 report, out VnPackOccurrenceFactV1[] occurrences,
-            out VnPackMediaFactV1[] media, bool details = true, string filePath = null, long fileLength = 0)
+            out VnPackMediaFactV1[] media, bool details = true, string filePath = null, long fileLength = 0,
+            string containmentRoot = null)
         {
             report = default;
             occurrences = Array.Empty<VnPackOccurrenceFactV1>();
             media = Array.Empty<VnPackMediaFactV1>();
-            if ((bytes == null && filePath == null) || names == null) return VnResult.VN_INVALID_ARG;
+            if ((bytes == null && filePath == null) || names == null ||
+                (filePath != null && (string.IsNullOrEmpty(containmentRoot) || fileLength <= 0)))
+                return VnResult.VN_INVALID_ARG;
             try
             {
                 byte[] path = filePath == null ? null : Encoding.UTF8.GetBytes(filePath + "\0");
+                byte[] root = path == null ? null : Encoding.UTF8.GetBytes(containmentRoot + "\0");
                 fixed (byte* pathPtr = path)
+                fixed (byte* rootPtr = root)
                 fixed (byte* packPtr = bytes)
                 fixed (byte* initPtr = init)
                 {
                     var desc = new VnPackInspectDescV1
                     {
-                        structSize = (uint)sizeof(VnPackInspectDescV1), rootActionId = names.RootId,
+                        structSize = pathPtr == null ? OriginalInspectSize : (uint)sizeof(VnPackInspectDescV1),
+                        rootActionId = names.RootId,
+                        utf8ContainmentRoot = (IntPtr)rootPtr, expectedFileBytes = pathPtr == null ? 0 : (ulong)fileLength,
                         pack = filePath != null ? default : new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)packPtr, byteCount = (ulong)bytes.LongLength },
                         init = new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),

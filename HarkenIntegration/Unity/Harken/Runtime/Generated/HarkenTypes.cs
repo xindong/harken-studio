@@ -1757,6 +1757,8 @@ namespace Harken
     public IntPtr labels;
     public IntPtr occurrences;
     public IntPtr media;
+    public IntPtr utf8ContainmentRoot;
+    public ulong expectedFileBytes;
     }
 
     [StructLayout(LayoutKind.Sequential)]

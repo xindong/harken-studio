@@ -728,7 +728,7 @@ namespace Harken
             Off(f, "VnPackOccurrenceFactV1", "fixedGainDb", Marshal.OffsetOf<VnPackOccurrenceFactV1>("fixedGainDb"), 96);
             Off(f, "VnPackOccurrenceFactV1", "fixedGainLinear", Marshal.OffsetOf<VnPackOccurrenceFactV1>("fixedGainLinear"), 100);
             Off(f, "VnPackOccurrenceFactV1", "durationSeconds", Marshal.OffsetOf<VnPackOccurrenceFactV1>("durationSeconds"), 104);
-            Size(f, "VnPackInspectDescV1", Marshal.SizeOf<VnPackInspectDescV1>(), 128);
+            Size(f, "VnPackInspectDescV1", Marshal.SizeOf<VnPackInspectDescV1>(), 144);
             Off(f, "VnPackInspectDescV1", "structSize", Marshal.OffsetOf<VnPackInspectDescV1>("structSize"), 0);
             Off(f, "VnPackInspectDescV1", "flags", Marshal.OffsetOf<VnPackInspectDescV1>("flags"), 4);
             Off(f, "VnPackInspectDescV1", "pack", Marshal.OffsetOf<VnPackInspectDescV1>("pack"), 8);
@@ -743,6 +743,8 @@ namespace Harken
             Off(f, "VnPackInspectDescV1", "labels", Marshal.OffsetOf<VnPackInspectDescV1>("labels"), 104);
             Off(f, "VnPackInspectDescV1", "occurrences", Marshal.OffsetOf<VnPackInspectDescV1>("occurrences"), 112);
             Off(f, "VnPackInspectDescV1", "media", Marshal.OffsetOf<VnPackInspectDescV1>("media"), 120);
+            Off(f, "VnPackInspectDescV1", "utf8ContainmentRoot", Marshal.OffsetOf<VnPackInspectDescV1>("utf8ContainmentRoot"), 128);
+            Off(f, "VnPackInspectDescV1", "expectedFileBytes", Marshal.OffsetOf<VnPackInspectDescV1>("expectedFileBytes"), 136);
             Size(f, "VnPackInspectReportV1", Marshal.SizeOf<VnPackInspectReportV1>(), 112);
             Off(f, "VnPackInspectReportV1", "structSize", Marshal.OffsetOf<VnPackInspectReportV1>("structSize"), 0);
             Off(f, "VnPackInspectReportV1", "packKind", Marshal.OffsetOf<VnPackInspectReportV1>("packKind"), 4);

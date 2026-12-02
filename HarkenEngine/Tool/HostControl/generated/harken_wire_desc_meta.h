@@ -183,6 +183,19 @@ struct WireDescMeta<VnCanonicalPackSetActivationDescV2> {
 };
 
 template <>
+struct WireDescMeta<VnPackInspectDescV1> {
+    static bool DecodeSections(WireReader& reader, WireArena& arena,
+                               VnPackInspectDescV1* desc, std::uint32_t declared) {
+        if (offsetof(VnPackInspectDescV1, utf8ContainmentRoot) + sizeof(void*) <= declared) {
+            if (!ReadStringSection(reader, arena, &desc->utf8ContainmentRoot)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+template <>
 struct WireDescMeta<VnCurrentWorldLoadDesc> {
     static bool DecodeSections(WireReader& reader, WireArena& arena,
                                VnCurrentWorldLoadDesc* desc, std::uint32_t declared) {

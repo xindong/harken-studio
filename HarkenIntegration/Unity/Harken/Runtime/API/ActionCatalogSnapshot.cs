@@ -47,7 +47,7 @@ namespace Harken
                     if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }
                     result = PackMetadataNative.Inspect(input.Bytes, next.Init.Bytes, input.Names,
                         out var detail, out var occurrences, out var media, true,
-                        input.Bytes == null ? input.PlainFilePath : null, input.ByteCount);
+                        input.Bytes == null ? input.PlainFilePath : null, input.ByteCount, input.ContainmentRoot);
                     if (result == VnResult.VN_OK && detail.contentHash != input.Facts.contentHash)
                         result = VnResult.VN_PACK_STALE_REVISION;
                     if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }

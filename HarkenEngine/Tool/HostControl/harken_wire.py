@@ -3403,6 +3403,17 @@ TABLE_JSON = r'''
             },
             "ctype": "VnPackMediaFactV1*"
           }
+        ],
+        [
+          "utf8ContainmentRoot",
+          {
+            "ptr": "string",
+            "ctype": "const char*"
+          }
+        ],
+        [
+          "expectedFileBytes",
+          "u64"
         ]
       ]
     },

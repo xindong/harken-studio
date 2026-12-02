@@ -19893,9 +19893,30 @@
                 }
               },
               "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "utf8ContainmentRoot",
+              "offset": 128,
+              "shape": {
+                "ctype": "const char*",
+                "kind": "pointer",
+                "storage": "string"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "expectedFileBytes",
+              "offset": 136,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
             }
           ],
-          "size": 128
+          "size": 144
         },
         "VnPackInspectReportV1": {
           "alignment": 8,
@@ -27643,9 +27664,9 @@
           },
           "VnPackInspectDescV1": {
             "acceptedSizes": [
-              128
+              144
             ],
-            "currentSize": 128,
+            "currentSize": 144,
             "mode": "exact-current",
             "source": "default",
             "unknownSize": "reject"
@@ -28075,7 +28096,7 @@
       }
     }
   },
-  "contractSha256": "56867f2324cb38369a00325d0f493d25b065707ed212e2cd3ee2f7dc68fe1ee7",
+  "contractSha256": "3f9c8595d27ff16edcb535db8d2d2d87383e683fd6a94a3564773c04b3cb0562",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

@@ -70,7 +70,7 @@ namespace Harken
                 if (result != VnResult.VN_OK) return result;
                 bool inspectPath = metadataOnly && plainPath != null;
                 result = PackMetadataNative.Inspect(inspectPath ? null : bytes, init, names,
-                    out VnPackInspectReportV1 facts, out _, out _, false, inspectPath ? plainPath : null, length);
+                    out VnPackInspectReportV1 facts, out _, out _, false, inspectPath ? plainPath : null, length, Root);
                 if (result != VnResult.VN_OK) return result;
                 names.ProjectId = facts.projectId;
                 input = new PackMetadataInput { Bytes = inspectPath ? null : bytes, FileLength = length, Json = json, Names = names, Facts = facts,

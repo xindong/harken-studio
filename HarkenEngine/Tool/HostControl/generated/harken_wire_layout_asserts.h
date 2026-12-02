@@ -1471,7 +1471,7 @@ static_assert(offsetof(VnPackOccurrenceFactV1, fixedGainLinear) == 100,
 static_assert(offsetof(VnPackOccurrenceFactV1, durationSeconds) == 104,
               "wire table offset drift: VnPackOccurrenceFactV1.durationSeconds");
 
-static_assert(sizeof(VnPackInspectDescV1) == 128,
+static_assert(sizeof(VnPackInspectDescV1) == 144,
               "wire table size drift: VnPackInspectDescV1");
 static_assert(offsetof(VnPackInspectDescV1, structSize) == 0,
               "wire table offset drift: VnPackInspectDescV1.structSize");
@@ -1501,6 +1501,10 @@ static_assert(offsetof(VnPackInspectDescV1, occurrences) == 112,
               "wire table offset drift: VnPackInspectDescV1.occurrences");
 static_assert(offsetof(VnPackInspectDescV1, media) == 120,
               "wire table offset drift: VnPackInspectDescV1.media");
+static_assert(offsetof(VnPackInspectDescV1, utf8ContainmentRoot) == 128,
+              "wire table offset drift: VnPackInspectDescV1.utf8ContainmentRoot");
+static_assert(offsetof(VnPackInspectDescV1, expectedFileBytes) == 136,
+              "wire table offset drift: VnPackInspectDescV1.expectedFileBytes");
 
 static_assert(sizeof(VnPackInspectReportV1) == 112,
               "wire table size drift: VnPackInspectReportV1");

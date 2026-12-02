@@ -3994,6 +3994,7 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         d.pack = {sizeof(d.pack), 0, bytes.data(), bytes.size()};
         d.rootActionId = action;
         d.maxInputBytes = bytes.size() + init.size();
+        const auto root = set.directory.string();
         VnPackInspectReportV1 memory{sizeof(memory)}, file{sizeof(file)};
         for (bool fromFile : {false, true}) {
             std::array<VnPackMediaFactV1, 2> media{};
@@ -4002,7 +4003,13 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
             d.media = media.data();
             d.occurrenceCapacity = 1;
             d.occurrences = &occurrence;
-            if (fromFile) d.pack = {};
+            d.structSize = offsetof(VnPackInspectDescV1, utf8ContainmentRoot);
+            if (fromFile) {
+                d.structSize = sizeof(d);
+                d.pack = {};
+                d.utf8ContainmentRoot = root.c_str();
+                d.expectedFileBytes = bytes.size();
+            }
             auto& report = fromFile ? file : memory;
             const auto result = fromFile ? Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &report)
                                          : Vn_InspectCanonicalPackV1(&d, &report);
@@ -4020,6 +4027,14 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         d.mediaCapacity = d.occurrenceCapacity = 0;
         d.media = nullptr;
         d.occurrences = nullptr;
+        ++d.expectedFileBytes;
+        EXPECT_EQ(VN_PACK_STALE_REVISION, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        --d.expectedFileBytes;
+        const auto otherRoot = (set.directory / "Other").string();
+        d.utf8ContainmentRoot = otherRoot.c_str();
+        EXPECT_EQ(VN_PACK_PATH_ESCAPE, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        d.utf8ContainmentRoot = nullptr;
+        d.expectedFileBytes = 0;
         EXPECT_EQ(memory.contentHash, file.contentHash);
         EXPECT_EQ(memory.initContentHash, file.initContentHash);
         EXPECT_EQ(memory.executionFingerprint, file.executionFingerprint);

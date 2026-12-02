@@ -4,6 +4,7 @@
 #include "HarkenApiInternal.h"
 
 #include "harken/core/CurrentWorldCodec.h"
+#include "harken/core/Utf8Path.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/SmfMedia.h"
 #include "harken/core/PlayablePropertyCut.h"
@@ -14,9 +15,54 @@
 #include <cstring>
 #include <map>
 #include <tuple>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 using namespace harken;
+
+#ifdef _WIN32
+bool DiskSpelling(const std::filesystem::path& directory, std::filesystem::path& name) {
+    if (name.empty()) return true;
+    WIN32_FIND_DATAW data{};
+    const auto found = FindFirstFileW((directory / name).c_str(), &data);
+    if (found == INVALID_HANDLE_VALUE) return false;
+    FindClose(found);
+    if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        CompareStringOrdinal(name.c_str(), -1, data.cFileName, -1, TRUE) != CSTR_EQUAL) return false;
+    name = data.cFileName;
+    return true;
+}
+#endif
+
+VnResult OpenDirectoryPack(const char* root, const char* path, std::shared_ptr<const StreamByteSource>& file) {
+    std::filesystem::path directory, absolute;
+    if (!TryMakeUtf8Path(root, &directory) || !directory.is_absolute() ||
+        !TryMakeUtf8Path(path, &absolute) || !absolute.is_absolute()) return VN_INVALID_ARG;
+    const auto relative = absolute.lexically_relative(directory);
+    auto language = relative.parent_path();
+    auto name = relative.filename();
+    if (relative.empty() || name.empty() || name == "." || name == ".." || language == "." ||
+        language == ".." || language != language.filename()) return VN_PACK_PATH_ESCAPE;
+#ifdef _WIN32
+    // The containment check compares the final handle path using the filesystem's spelling.
+    directory = directory.lexically_normal();
+    if (directory.has_relative_path() && !directory.has_filename()) directory = directory.parent_path();
+    auto rootName = directory.filename();
+    std::error_code error;
+    directory = std::filesystem::canonical(directory.parent_path(), error);
+    if (error || !DiskSpelling(directory, rootName)) return VN_PACK_PROVIDER_FAILED;
+    directory /= rootName;
+    if (!DiskSpelling(directory, language) || !DiskSpelling(directory / language, name))
+        return VN_PACK_PROVIDER_FAILED;
+#endif
+    file = OpenContainedMediaSource(directory, language, name);
+    return file ? VN_OK : VN_PACK_PROVIDER_FAILED;
+}
 
 VnResult ReadEmbeddedMediaFacts(const std::shared_ptr<const StreamByteSource>& source, PackCanonicalImage& image) {
     std::map<std::uint64_t, SmfInfo> facts;
@@ -267,7 +313,8 @@ VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* d
 static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1* desc,
                                     VnPackInspectReportV1* report) {
     return harken::detail::InvokeApi([&]() -> VnResult {
-    if (desc == nullptr || report == nullptr || desc->structSize != sizeof(*desc) ||
+    if (desc == nullptr || report == nullptr ||
+        (desc->structSize != sizeof(*desc) && desc->structSize != offsetof(VnPackInspectDescV1, utf8ContainmentRoot)) ||
         report->structSize != sizeof(*report) || desc->flags != 0 ||
         desc->maxInputBytes == 0 ||
         (desc->variableCapacity != 0 && desc->variables == nullptr) ||
@@ -281,10 +328,19 @@ static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1
         };
         std::shared_ptr<const StreamByteSource> file;
         auto packBytes = desc->pack.byteCount;
+        const auto* root = desc->structSize == sizeof(*desc) ? desc->utf8ContainmentRoot : nullptr;
+        const auto expectedSize = desc->structSize == sizeof(*desc) ? desc->expectedFileBytes : 0;
+        if ((root == nullptr) != (expectedSize == 0) || (root && !path)) return VN_INVALID_ARG;
         if (path) {
             if (!*path || desc->pack.bytes || packBytes || desc->pack.reserved0 ||
                 (desc->pack.structSize && desc->pack.structSize != sizeof(desc->pack))) return VN_INVALID_ARG;
-            file = OpenStreamByteSource(path);
+            if (root) {
+                const auto opened = OpenDirectoryPack(root, path, file);
+                if (opened != VN_OK) return opened;
+                if (file->ByteCount() != expectedSize) return VN_PACK_STALE_REVISION;
+            } else {
+                file = OpenStreamByteSource(path);
+            }
             if (!file) return VN_BAD_PACK;
             packBytes = file->ByteCount();
             if (!packBytes || packBytes > SIZE_MAX) return VN_BAD_PACK;
