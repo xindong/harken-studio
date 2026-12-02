@@ -432,7 +432,8 @@ VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8
     const detail::PackDecodeBudget& budget, PackCanonicalImage& image);
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes);
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
+    std::shared_ptr<const std::uint8_t[]> snapshot = {});
 VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     PackCanonicalImage* out, std::vector<PCMRegistry::PreparedPackSamples>* samples,
     std::uint64_t* byteCount, std::uint64_t* artifactHash, std::uint64_t maxBytes,

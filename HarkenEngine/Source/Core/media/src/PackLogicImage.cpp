@@ -2476,9 +2476,11 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 
 namespace {
-class BorrowedSpan final : public StreamByteSource {
+class PackSpanSource final : public StreamByteSource {
 public:
-    explicit BorrowedSpan(std::span<const std::uint8_t> data) : data_(data) {}
+    explicit PackSpanSource(std::span<const std::uint8_t> data,
+                            std::shared_ptr<const std::uint8_t[]> snapshot = {})
+        : data_(data), snapshot_(std::move(snapshot)) {}
     std::uint64_t ByteCount() const noexcept override { return data_.size(); }
     StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
                             StreamReadCancellation cancel) const override {
@@ -2489,12 +2491,13 @@ public:
     }
 private:
     std::span<const std::uint8_t> data_;
+    std::shared_ptr<const std::uint8_t[]> snapshot_;
 };
 }
 
 VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
     const detail::PackDecodeBudget& budget, PackCanonicalImage& image) {
-    auto source = path ? OpenStreamByteSource(path) : std::make_shared<BorrowedSpan>(bytes);
+    auto source = path ? OpenStreamByteSource(path) : std::make_shared<PackSpanSource>(bytes);
     if (!source) return VN_BAD_PACK;
     PCMRegistry registry;
     std::vector<PCMRegistry::PreparedPackSamples> unused;
@@ -2506,12 +2509,13 @@ VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8
 
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
-    for (const auto& ref : image.soundMediaReferences) {
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
+    std::shared_ptr<const std::uint8_t[]> snapshot) try {
+    if (!snapshot) for (const auto& ref : image.soundMediaReferences) {
         if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
             return VN_CAPABILITY_UNAVAILABLE;
     }
-    return PreparePackSmfMedia(image, std::make_shared<BorrowedSpan>(bytes), registry,
+    return PreparePackSmfMedia(image, std::make_shared<PackSpanSource>(bytes, std::move(snapshot)), registry,
         root, samples, staging, maxResidentBytes);
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 

@@ -305,7 +305,7 @@ struct BlobStore {
     std::deque<std::vector<float>> pcm;
     std::deque<std::vector<const float*>> planes;
     // Pack spans point into the immutable journal, which outlives replay.
-    std::vector<VnPackByteSpan> packs;
+    std::deque<VnPackByteSpan> packs;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> packGenerations;
 };
 
@@ -359,6 +359,15 @@ VnResult ReplayPackBytes(void* context, std::uint64_t, const char*, std::uint32_
 }
 
 void ReleaseReplayPackBytes(void*, std::uint64_t, VnPackByteSpan) {}
+
+std::int32_t ReadReplayPack(void* context, std::uint64_t offset, void* destination,
+                            std::uint32_t count, std::uint32_t* read, const VnReadCancellationViewV1*) {
+    const auto& span = *static_cast<const VnPackByteSpan*>(context);
+    if (offset > span.byteCount || count > span.byteCount - offset) return VN_BYTE_READ_IO_ERROR;
+    std::memcpy(destination, span.bytes + offset, count);
+    *read = count;
+    return VN_BYTE_READ_OK;
+}
 
 using ActionFiringHandleMap = std::vector<
     std::pair<VnActionFiringHandle, VnActionFiringHandle>>;
@@ -1807,10 +1816,11 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const auto baseRevision = r.U64();
         const auto setRevision = r.U64();
         const auto count = r.U32();
-        if (r.failed || vintage != 1 || count == 0 || r.Remaining() < 40 ||
+        if (r.failed || (vintage != 1 && vintage != 2) || count == 0 || r.Remaining() < 40 ||
             count > (r.Remaining() - 40) / 32) return 1;
         std::vector<VnCanonicalPackSetMemberV2> members(count);
         std::vector<VnPackByteSpan> spans(count);
+        std::vector<VnByteSourceDescV1> sources(count);
         std::vector<VnCanonicalPackSetMemberResultV1> outputs(count), expected(count);
         for (std::uint32_t i = 0; i < count; ++i) {
             auto& member = members[i];
@@ -1820,10 +1830,23 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             member.source.packStableId = r.U64();
             member.source.expectedHandle = RemapPackHandle(packHandles, r.U64());
             member.source.packKind = r.U32();
-            const auto resource = r.U64();
-            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size()) return 1;
+            const auto tag = r.U64();
+            const bool randomAccess = vintage == 2 && (tag & harken::kTracePackRandomAccess);
+            const auto resource = randomAccess ? tag & ~harken::kTracePackRandomAccess : tag;
+            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size() ||
+                (randomAccess && !resource)) return 1;
             if (member.operation == VN_PACK_MEMBER_KEEP) {
                 if (resource != 0) return 1;
+            } else if (randomAccess) {
+                auto& span = blobs.packs[resource - 1];
+                auto& source = sources[i];
+                source.structSize = sizeof(source);
+                source.byteLength = span.byteCount;
+                source.userData = &span;
+                source.readAt = ReadReplayPack;
+                source.release = [](void*) {};
+                member.source.flags = VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE;
+                member.source.providerUserData = &source;
             } else {
                 if (resource != 0) spans[i] = blobs.packs[resource - 1];
                 member.source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;

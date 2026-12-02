@@ -4446,6 +4446,44 @@ VnCanonicalPackSetMemberV2 ByteSourceMember(std::uint64_t id, bool init,
 
 } // namespace packstream
 
+TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackIsGone) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.5f);
+    const auto reference = ResidentReference("smf-stream-trace-reference", pcm);
+    harken::SmfInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 2;
+    info.frameCount = kFrames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    std::vector<std::uint8_t> smf;
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                 pcm.size() * sizeof(float)}, smf));
+    const SmfReferenceFixture ref{harkentest::ObjectId(8311), false, true, smf};
+    for (bool callback : {false, true}) {
+        SCOPED_TRACE(callback);
+        PathSet set(callback ? "smf-trace-read-at" : "smf-trace-path");
+        const auto trace = set.directory / "stream.vtrc";
+        {
+            MemoryByteSource source;
+            source.bytes = BuildSoundContent(PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref);
+            const auto desc = source.Desc();
+            if (callback) set.members[1] = ByteSourceMember(PathSet::ContentId(), false, &desc);
+            else ASSERT_TRUE(harkentest::WriteBytes(set.content, source.bytes));
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+            VnCanonicalPackSetActivationReportV1 report{};
+            ASSERT_EQ(VN_OK, Activate(set.members, report));
+            ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+            ASSERT_EQ(VN_OK, Vn_TraceStop());
+        }
+        ASSERT_TRUE(std::filesystem::remove(set.init));
+        if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
+        std::string output;
+        EXPECT_EQ(0, v2activation::ReplayV2ActivationTrace(trace, output)) << output;
+    }
+}
+
 TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {
     using namespace packstream;
     const auto samples = PlanarSignal(1.0f);

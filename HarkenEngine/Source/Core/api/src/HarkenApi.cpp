@@ -130401,10 +130401,11 @@ void CollectCanonicalSetDemand(Engine& engine, const VnCanonicalPackSetActivatio
 // consumes either raw PCM bytes or a complete array of unpublished owners.
 VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
     std::span<const std::uint8_t> bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, SmfMediaRoot* mediaRoot) {
+    detail::PackDecodeCharge& staging, SmfMediaRoot* mediaRoot,
+    std::shared_ptr<const std::uint8_t[]> snapshot = {}) {
     if (!image.soundMediaReferences.empty())
         return PreparePackSmfSpan(image, bytes, engine.registry, mediaRoot, samples, staging,
-            engine.config.maxPackResourceBytes ? engine.config.maxPackResourceBytes : UINT64_MAX);
+            engine.config.maxPackResourceBytes ? engine.config.maxPackResourceBytes : UINT64_MAX, std::move(snapshot));
     if (std::none_of(image.media.begin(), image.media.end(), [](const auto& row) {
             return row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
         })) return VN_OK;
@@ -130455,7 +130456,7 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     VnResult parsed = VN_OK;
     CanonicalByteSpanGuard guard{load};
     const std::uint8_t* preparedBytes = nullptr;
-    if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
+    if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && traceResource == nullptr) {
         std::string path;
         const auto byteSource = ResolvePackByteSource(load);
         if (byteSource == nullptr) {
@@ -130518,9 +130519,8 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
             preparedBytes = out->bytes.get();
         }
         if (recording) {
-            out->hash = Fnv1a64(out->bytes.get(), static_cast<std::size_t>(out->byteCount));
             *traceResource = harken::tracing::RecordPackBytes(engine.trace.get(), out->bytes.get(), out->byteCount);
-            parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount, &out->image, nullptr, budget);
+            parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount, &out->image, &out->hash, budget);
         } else if (!haveImage) {
             parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount,
                                              &out->image, &out->hash, budget);
@@ -130528,8 +130528,16 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     }
     if (parsed != VN_OK) { return parsed; }
     if (!out->boundedFile) {
+        std::shared_ptr<const std::uint8_t[]> snapshot;
+        if (traceResource && (load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 &&
+            std::any_of(out->image.soundMediaReferences.begin(), out->image.soundMediaReferences.end(), [](const auto& ref) {
+                return ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM;
+            })) {
+            snapshot = std::move(out->bytes);
+            if (*traceResource) *traceResource |= kTracePackRandomAccess;
+        }
         const auto prepared = PrepareMemoryMember(engine, out->image, {preparedBytes, static_cast<std::size_t>(out->byteCount)},
-            out->samples, out->sampleStaging, mediaRoot);
+            out->samples, out->sampleStaging, mediaRoot, std::move(snapshot));
         if (prepared != VN_OK) return prepared;
         if (!out->samples.empty()) {
             out->bytes.reset();
@@ -132094,7 +132102,10 @@ VnResult ActivateCanonicalPackSetV2(
         trace.MarkUnreplayable();
         return result;
     }
-    trace.U32(1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
+    const bool hasRandomAccess = std::any_of(resources.begin(), resources.end(), [](std::uint64_t id) {
+        return (id & kTracePackRandomAccess) != 0;
+    });
+    trace.U32(hasRandomAccess ? 2 : 1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
         .U64(desc.setRevision).U32(desc.memberCount);
     for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
         const auto& member = members[i];

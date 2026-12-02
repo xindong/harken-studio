@@ -29,6 +29,8 @@
 
 namespace harken {
 
+// A V2 activation call of vintage 2 tags snapshots that require random access.
+inline constexpr std::uint64_t kTracePackRandomAccess = UINT64_C(1) << 63;
 inline constexpr char kTraceMagic[4] = {'V', 'T', 'R', 'C'};
 // The replayer also accepts v7 and converts its dense Send rows.
 inline constexpr std::uint32_t kTraceFormatVersionV2 = 2;
