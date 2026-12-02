@@ -22,8 +22,10 @@ namespace harken {
 // well below HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES.
 inline constexpr std::uint32_t kPackMediaRangeChunkFrames = 4096;
 
+class SmfExternalLocator;
 class VorbisStreamMedia;
 struct PackMediaRange {
+    std::shared_ptr<const SmfExternalLocator> external;
     std::shared_ptr<const VorbisStreamMedia> vorbis;
     std::shared_ptr<const StreamByteSource> source;
     std::uint64_t blobOffset = 0;

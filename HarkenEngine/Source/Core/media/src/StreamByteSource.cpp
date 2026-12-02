@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -168,6 +169,55 @@ std::shared_ptr<const StreamByteSource> OpenStreamByteSource(
     struct stat facts{};
     if (source->handle == -1 || fstat(source->handle, &facts) != 0 || facts.st_size < 0) return {};
     source->length = static_cast<std::uint64_t>(facts.st_size);
+#endif
+    return source;
+}
+
+std::shared_ptr<const StreamByteSource> OpenContainedMediaSource(const std::filesystem::path& root,
+    const std::filesystem::path& language, const std::filesystem::path& filename) {
+    if (!root.is_absolute() || filename.empty() || filename != filename.filename() ||
+        language != language.filename() || language == "." || language == ".." ||
+        filename == "." || filename == "..") return {};
+    auto source = std::make_shared<FileSource>();
+#ifdef _WIN32
+    const auto expected = (root / language / filename).lexically_normal();
+    source->handle = CreateFileW(expected.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED, nullptr);
+    if (source->handle == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(source->handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        GetFileType(source->handle) != FILE_TYPE_DISK) return {};
+    const auto needed = GetFinalPathNameByHandleW(source->handle, nullptr, 0, FILE_NAME_NORMALIZED);
+    if (!needed) return {};
+    std::wstring actual(needed, L'\0');
+    const auto written = GetFinalPathNameByHandleW(source->handle, actual.data(), needed, FILE_NAME_NORMALIZED);
+    if (!written || written >= needed) return {};
+    actual.resize(written);
+    if (actual.starts_with(LR"(\\?\UNC\)")) actual = LR"(\\)" + actual.substr(8);
+    else if (actual.starts_with(LR"(\\?\)")) actual.erase(0, 4);
+    auto wanted = expected.native();
+    std::replace(wanted.begin(), wanted.end(), L'/', L'\\');
+    if (wanted.starts_with(LR"(\\?\UNC\)")) wanted = LR"(\\)" + wanted.substr(8);
+    else if (wanted.starts_with(LR"(\\?\)")) wanted.erase(0, 4);
+    if (actual != wanted) return {};
+    source->length = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+#else
+    struct Directory {
+        int fd;
+        ~Directory() { if (fd != -1) close(fd); }
+    };
+    Directory parent{open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
+    if (parent.fd == -1) return {};
+    Directory sub{language.empty() ? -1 : openat(parent.fd, language.c_str(),
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
+    if (!language.empty() && sub.fd == -1) return {};
+    source->handle = openat(sub.fd != -1 ? sub.fd : parent.fd, filename.c_str(),
+        O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat info{};
+    if (source->handle == -1 || fstat(source->handle, &info) || !S_ISREG(info.st_mode) || info.st_size < 0) return {};
+    source->length = static_cast<std::uint64_t>(info.st_size);
 #endif
     return source;
 }

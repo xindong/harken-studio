@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <filesystem>
 
 namespace harken {
 
@@ -42,6 +43,10 @@ StreamReadStatus ReadStreamBytes(const StreamByteSource& source,
 
 // Opens once and obtains length from that same handle. Called on an I/O lane.
 std::shared_ptr<const StreamByteSource> OpenStreamByteSource(const char* utf8Path);
+// Opens a regular file beneath a configured canonical root. The two remaining
+// components have already been validated as single, unqualified names.
+std::shared_ptr<const StreamByteSource> OpenContainedMediaSource(const std::filesystem::path& root,
+    const std::filesystem::path& language, const std::filesystem::path& filename);
 // A read-cache lease breaks when an external writer changes this opened file.
 // An unavailable or broken lease requires comparing the prepared bytes again.
 class StreamFileReadLease {

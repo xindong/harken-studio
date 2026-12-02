@@ -1,0 +1,42 @@
+#pragma once
+
+#include "harken/Harken.h"
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string_view>
+
+namespace harken {
+class StreamByteSource;
+struct PackMediaRange;
+class VorbisCodec;
+
+class SmfMediaRoot final : public std::enable_shared_from_this<SmfMediaRoot> {
+public:
+    static VnResult Create(const char* mediaDirectory, std::shared_ptr<SmfMediaRoot>& out);
+    VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
+    VnResult Locate(VnObjectId id, std::string_view language, std::shared_ptr<const PackMediaRange>& out);
+private:
+    explicit SmfMediaRoot(std::filesystem::path root) : root_(std::move(root)) {}
+    std::filesystem::path root_;
+    std::mutex mutex_;
+    std::map<std::filesystem::path, std::weak_ptr<const PackMediaRange>> locators_;
+    unsigned sweep_ = 0;
+};
+
+// Pack activation owns this locator. Only playback preparations and active
+// voices keep the resolved file and its checked metadata alive.
+class SmfExternalLocator {
+public:
+    SmfExternalLocator(std::shared_ptr<const SmfMediaRoot> root, VnObjectId id, std::string_view language)
+        : root_(std::move(root)), id_(id), language_(language) {}
+    VnResult Acquire(VorbisCodec* codec, std::size_t budget, std::shared_ptr<const PackMediaRange>& out) const;
+private:
+    std::shared_ptr<const SmfMediaRoot> root_;
+    VnObjectId id_;
+    std::string language_;
+    mutable std::mutex mutex_;
+    mutable std::weak_ptr<const PackMediaRange> opened_;
+};
+}

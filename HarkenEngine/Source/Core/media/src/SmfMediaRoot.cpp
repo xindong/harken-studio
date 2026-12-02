@@ -1,0 +1,73 @@
+#include "harken/media/SmfMediaRoot.h"
+#include "harken/core/Utf8Path.h"
+#include "harken/media/PackMediaRange.h"
+#include "harken/ObjectId.h"
+#include <algorithm>
+
+namespace harken {
+namespace {
+VnResult Components(VnObjectId id, std::string_view language, std::filesystem::path& directory,
+                    std::filesystem::path& file) {
+    if (IsNull(id)) return VN_INVALID_ARG;
+    if (!language.empty()) {
+        if (language.back() == '.' || language.back() == ' ' ||
+            language.find_first_of("<>:\"/\\|?*") != language.npos ||
+            std::any_of(language.begin(), language.end(), [](unsigned char c) { return c < 32 || c == 127; }) ||
+            !TryMakeUtf8Path(std::string(language).c_str(), &directory) ||
+            directory != directory.filename()) return VN_BAD_PACK;
+        std::string stem(language.substr(0, language.find('.')));
+        for (char& c : stem) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
+            (stem.size() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) &&
+             stem[3] >= '1' && stem[3] <= '9')) return VN_BAD_PACK;
+    }
+    file = ObjectIdString(id) + ".smf";
+    return VN_OK;
+}
+}
+
+VnResult SmfMediaRoot::Create(const char* directory, std::shared_ptr<SmfMediaRoot>& out) {
+    std::filesystem::path path;
+    if (!TryMakeUtf8Path(directory, &path) || !path.is_absolute()) return VN_INVALID_ARG;
+    std::error_code ec;
+    path = std::filesystem::weakly_canonical(path, ec);
+    if (ec) return VN_INVALID_ARG;
+    out = std::shared_ptr<SmfMediaRoot>(new SmfMediaRoot(std::move(path)));
+    return VN_OK;
+}
+
+VnResult SmfMediaRoot::Open(VnObjectId id, std::string_view language,
+                            std::shared_ptr<const StreamByteSource>& out) const {
+    std::filesystem::path dir, file;
+    const auto result = Components(id, language, dir, file);
+    if (result != VN_OK) return result;
+    auto opened = OpenContainedMediaSource(root_, dir, file);
+    if (!opened) return VN_CONTENT_NOT_LOADED;
+    out = std::move(opened);
+    return VN_OK;
+}
+
+VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
+                              std::shared_ptr<const PackMediaRange>& out) {
+    std::filesystem::path dir, file;
+    const auto result = Components(id, language, dir, file);
+    if (result != VN_OK) return result;
+    const auto relative = dir / file;
+    std::error_code ec;
+    if ((!dir.empty() && !std::filesystem::is_directory(std::filesystem::symlink_status(root_ / dir, ec))) ||
+        !std::filesystem::is_regular_file(std::filesystem::symlink_status(root_ / relative, ec)) || ec)
+        return VN_CONTENT_NOT_LOADED;
+    std::lock_guard lock(mutex_);
+    if (++sweep_ == 256) {
+        std::erase_if(locators_, [](const auto& row) { return row.second.expired(); });
+        sweep_ = 0;
+    }
+    auto& weak = locators_[relative];
+    if (auto existing = weak.lock()) { out = std::move(existing); return VN_OK; }
+    auto locator = std::make_shared<PackMediaRange>();
+    locator->external = std::make_shared<SmfExternalLocator>(shared_from_this(), id, language);
+    weak = locator;
+    out = std::move(locator);
+    return VN_OK;
+}
+}
