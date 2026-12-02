@@ -39,6 +39,7 @@ EXPORTS
     Vn_InitWithOutputPreparation
     Vn_InspectCanonicalPackV1
     Vn_InspectInitPack
+    Vn_InspectPackExternalMediaV1
     Vn_LoadCurrentWorld
     Vn_LoadPack
     Vn_PostAction
@@ -96,6 +97,7 @@ EXPORTS
     Vn_SetHostOutputMute
     Vn_SetListener
     Vn_SetListenerDistanceReference
+    Vn_SetMediaRoot
     Vn_SetValue
     Vn_SetValueByLabelId
     Vn_SetValues

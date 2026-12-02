@@ -246,6 +246,19 @@ struct WireDescMeta<VnRuntimeFaultInfoV1> {
     }
 };
 
+template <>
+struct WireDescMeta<VnPackExternalMediaInspectDescV1> {
+    static bool DecodeSections(WireReader& reader, WireArena& arena,
+                               VnPackExternalMediaInspectDescV1* desc, std::uint32_t declared) {
+        if (offsetof(VnPackExternalMediaInspectDescV1, utf8Path) + sizeof(void*) <= declared) {
+            if (!ReadStringSection(reader, arena, &desc->utf8Path)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
 } // namespace harkenremote
 
 #endif // HARKEN_REMOTE_WIRE_DESC_META_H

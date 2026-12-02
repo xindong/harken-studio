@@ -41,6 +41,24 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_SetMediaRoot", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_SetMediaRootNative(byte* utf8MediaDirectory);
+        public static VnResult Vn_SetMediaRoot(byte* utf8MediaDirectory)
+        {
+            VnResult result = Vn_SetMediaRootNative(utf8MediaDirectory);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
+        [DllImport(LibraryName, EntryPoint = "Vn_InspectPackExternalMediaV1", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_InspectPackExternalMediaV1Native(in VnPackExternalMediaInspectDescV1 desc, ref VnPackExternalMediaInspectReportV1 outReport);
+        public static VnResult Vn_InspectPackExternalMediaV1(in VnPackExternalMediaInspectDescV1 desc, ref VnPackExternalMediaInspectReportV1 outReport)
+        {
+            VnResult result = Vn_InspectPackExternalMediaV1Native(in desc, ref outReport);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
         [DllImport(LibraryName, EntryPoint = "Vn_InspectCanonicalPackV1", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_InspectCanonicalPackV1Native(in VnPackInspectDescV1 desc, ref VnPackInspectReportV1 outReport);
         public static VnResult Vn_InspectCanonicalPackV1(in VnPackInspectDescV1 desc, ref VnPackInspectReportV1 outReport)

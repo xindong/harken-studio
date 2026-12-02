@@ -8731,6 +8731,99 @@ TABLE_JSON = r'''
           }
         ]
       ]
+    },
+    "VnPackExternalMediaRowV1": {
+      "fields": [
+        [
+          "mediaId",
+          {
+            "struct": "VnObjectId"
+          }
+        ],
+        [
+          "languageOffset",
+          "u32"
+        ],
+        [
+          "languageBytes",
+          "u32"
+        ]
+      ]
+    },
+    "VnPackExternalMediaInspectDescV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "utf8Path",
+          {
+            "ptr": "string",
+            "ctype": "const char*"
+          }
+        ],
+        [
+          "pack",
+          {
+            "struct": "VnPackByteSpan"
+          }
+        ],
+        [
+          "maxMetadataBytes",
+          "u64"
+        ],
+        [
+          "rowCapacity",
+          "u32"
+        ],
+        [
+          "languageCapacity",
+          "u32"
+        ],
+        [
+          "rows",
+          {
+            "ptr": {
+              "kind": "array",
+              "count": "rowCapacity",
+              "stride": "VnPackExternalMediaRowV1"
+            },
+            "ctype": "VnPackExternalMediaRowV1*"
+          }
+        ],
+        [
+          "languages",
+          {
+            "ptr": "opaque",
+            "ctype": "char*"
+          }
+        ]
+      ]
+    },
+    "VnPackExternalMediaInspectReportV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "rowCount",
+          "u32"
+        ],
+        [
+          "languageBytes",
+          "u32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
     }
   },
   "functions": [
@@ -8749,6 +8842,35 @@ TABLE_JSON = r'''
           "ctype": "VnCanonicalPackSetActivationReportV1*",
           "wire": "outstruct",
           "type": "VnCanonicalPackSetActivationReportV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_SetMediaRoot",
+      "note": "Local session media directory.",
+      "params": [
+        {
+          "name": "utf8MediaDirectory",
+          "ctype": "const char*",
+          "wire": "string"
+        }
+      ]
+    },
+    {
+      "name": "Vn_InspectPackExternalMediaV1",
+      "note": "Local inspection of external media IDs and language strings.",
+      "params": [
+        {
+          "name": "desc",
+          "ctype": "const VnPackExternalMediaInspectDescV1*",
+          "wire": "desc",
+          "type": "VnPackExternalMediaInspectDescV1"
+        },
+        {
+          "name": "outReport",
+          "ctype": "VnPackExternalMediaInspectReportV1*",
+          "wire": "outstruct",
+          "type": "VnPackExternalMediaInspectReportV1"
         }
       ]
     },
@@ -13906,7 +14028,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 8
+        "value": 9
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",

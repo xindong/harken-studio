@@ -1285,6 +1285,25 @@ namespace Harken
             Off(f, "VnRuntimeFaultInfoV1", "repeatCount", Marshal.OffsetOf<VnRuntimeFaultInfoV1>("repeatCount"), 16);
             Off(f, "VnRuntimeFaultInfoV1", "file", Marshal.OffsetOf<VnRuntimeFaultInfoV1>("file"), 24);
             Off(f, "VnRuntimeFaultInfoV1", "function", Marshal.OffsetOf<VnRuntimeFaultInfoV1>("function"), 32);
+            Size(f, "VnPackExternalMediaRowV1", Marshal.SizeOf<VnPackExternalMediaRowV1>(), 24);
+            Off(f, "VnPackExternalMediaRowV1", "mediaId", Marshal.OffsetOf<VnPackExternalMediaRowV1>("mediaId"), 0);
+            Off(f, "VnPackExternalMediaRowV1", "languageOffset", Marshal.OffsetOf<VnPackExternalMediaRowV1>("languageOffset"), 16);
+            Off(f, "VnPackExternalMediaRowV1", "languageBytes", Marshal.OffsetOf<VnPackExternalMediaRowV1>("languageBytes"), 20);
+            Size(f, "VnPackExternalMediaInspectDescV1", Marshal.SizeOf<VnPackExternalMediaInspectDescV1>(), 72);
+            Off(f, "VnPackExternalMediaInspectDescV1", "structSize", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("structSize"), 0);
+            Off(f, "VnPackExternalMediaInspectDescV1", "flags", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("flags"), 4);
+            Off(f, "VnPackExternalMediaInspectDescV1", "utf8Path", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("utf8Path"), 8);
+            Off(f, "VnPackExternalMediaInspectDescV1", "pack", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("pack"), 16);
+            Off(f, "VnPackExternalMediaInspectDescV1", "maxMetadataBytes", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("maxMetadataBytes"), 40);
+            Off(f, "VnPackExternalMediaInspectDescV1", "rowCapacity", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("rowCapacity"), 48);
+            Off(f, "VnPackExternalMediaInspectDescV1", "languageCapacity", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("languageCapacity"), 52);
+            Off(f, "VnPackExternalMediaInspectDescV1", "rows", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("rows"), 56);
+            Off(f, "VnPackExternalMediaInspectDescV1", "languages", Marshal.OffsetOf<VnPackExternalMediaInspectDescV1>("languages"), 64);
+            Size(f, "VnPackExternalMediaInspectReportV1", Marshal.SizeOf<VnPackExternalMediaInspectReportV1>(), 16);
+            Off(f, "VnPackExternalMediaInspectReportV1", "structSize", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("structSize"), 0);
+            Off(f, "VnPackExternalMediaInspectReportV1", "rowCount", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("rowCount"), 4);
+            Off(f, "VnPackExternalMediaInspectReportV1", "languageBytes", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("languageBytes"), 8);
+            Off(f, "VnPackExternalMediaInspectReportV1", "reserved0", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("reserved0"), 12);
             return f;
         }
 

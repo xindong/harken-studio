@@ -1439,7 +1439,7 @@ typedef void (*VnPackByteReleaseFn)(
     VnPackByteSpan span);
 
 #define VN_ABI_VERSION_MAJOR 1u
-#define VN_ABI_VERSION_MINOR 8u
+#define VN_ABI_VERSION_MINOR 9u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;

@@ -1854,6 +1854,21 @@
       {
         "wire": "out"
       }
+    ],
+    "Vn_SetMediaRoot": [
+      {
+        "wire": "string"
+      }
+    ],
+    "Vn_InspectPackExternalMediaV1": [
+      {
+        "wire": "desc",
+        "type": "VnPackExternalMediaInspectDescV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnPackExternalMediaInspectReportV1"
+      }
     ]
   },
   "bindingOverloads": [

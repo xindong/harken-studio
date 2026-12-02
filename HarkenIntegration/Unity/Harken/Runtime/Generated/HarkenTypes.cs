@@ -775,7 +775,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 8u;
+        public const uint VN_ABI_VERSION_MINOR = 9u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -2547,6 +2547,37 @@ namespace Harken
     public ulong repeatCount;
     public IntPtr file;
     public IntPtr function;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaRowV1
+    {
+    public VnObjectId mediaId;
+    public uint languageOffset;
+    public uint languageBytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaInspectDescV1
+    {
+    public uint structSize;
+    public uint flags;
+    public IntPtr utf8Path;
+    public VnPackByteSpan pack;
+    public ulong maxMetadataBytes;
+    public uint rowCapacity;
+    public uint languageCapacity;
+    public IntPtr rows;
+    public IntPtr languages;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaInspectReportV1
+    {
+    public uint structSize;
+    public uint rowCount;
+    public uint languageBytes;
+    public uint reserved0;
     }
 
 }

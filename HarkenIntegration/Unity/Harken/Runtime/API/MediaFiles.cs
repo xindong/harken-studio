@@ -11,6 +11,18 @@ namespace Harken
     /// <summary>Registers standalone media on the control thread under its playable sound id.</summary>
     public static class MediaFiles
     {
+        /// <summary>Sets the absolute Media directory for subsequent Pack activations.</summary>
+        public static unsafe VnResult SetRoot(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || directory.IndexOf('\0') >= 0)
+                return VnResult.VN_INVALID_ARG;
+            if (!HarkenEngine.TryGetAbi(out var abi) || abi.minor < 9)
+                return VnResult.VN_CAPABILITY_UNAVAILABLE;
+            byte[] utf8 = Encoding.UTF8.GetBytes(directory + "\0");
+            fixed (byte* pointer = utf8)
+                return HarkenNative.Vn_SetMediaRoot(pointer);
+        }
+
         private static bool IsSupported()
             => HarkenEngine.TryGetAbi(out var abi) && abi.minor >= 7;
 

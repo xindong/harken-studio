@@ -4095,6 +4095,47 @@ static_assert(offsetof(VnPreviewPlaybackPathV2, outputBusId) == 48,
 static_assert(offsetof(VnPreviewPlaybackPathV2, rows) == 64,
               "wire table offset drift: VnPreviewPlaybackPathV2.rows");
 
+static_assert(sizeof(VnPackExternalMediaRowV1) == 24,
+              "wire table size drift: VnPackExternalMediaRowV1");
+static_assert(offsetof(VnPackExternalMediaRowV1, mediaId) == 0,
+              "wire table offset drift: VnPackExternalMediaRowV1.mediaId");
+static_assert(offsetof(VnPackExternalMediaRowV1, languageOffset) == 16,
+              "wire table offset drift: VnPackExternalMediaRowV1.languageOffset");
+static_assert(offsetof(VnPackExternalMediaRowV1, languageBytes) == 20,
+              "wire table offset drift: VnPackExternalMediaRowV1.languageBytes");
+
+static_assert(sizeof(VnPackExternalMediaInspectDescV1) == 72,
+              "wire table size drift: VnPackExternalMediaInspectDescV1");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, structSize) == 0,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.structSize");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, flags) == 4,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.flags");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, utf8Path) == 8,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.utf8Path");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, pack) == 16,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.pack");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, maxMetadataBytes) == 40,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.maxMetadataBytes");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, rowCapacity) == 48,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.rowCapacity");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, languageCapacity) == 52,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.languageCapacity");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, rows) == 56,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.rows");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, languages) == 64,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.languages");
+
+static_assert(sizeof(VnPackExternalMediaInspectReportV1) == 16,
+              "wire table size drift: VnPackExternalMediaInspectReportV1");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, structSize) == 0,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.structSize");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, rowCount) == 4,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.rowCount");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, languageBytes) == 8,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.languageBytes");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, reserved0) == 12,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.reserved0");
+
 } // namespace harkenremote
 
 #endif // HARKEN_REMOTE_WIRE_LAYOUT_ASSERTS_H
