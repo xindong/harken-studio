@@ -26,6 +26,17 @@ namespace harken {
 
 namespace {
 
+MediaContentMatch MatchPackMedia(bool leftExplicit, const PCMView& left, const PackMediaRange* leftRange,
+                                bool rightExplicit, const PCMView& right, const PackMediaRange* rightRange) {
+    if (leftExplicit || rightExplicit) {
+        // An SMF stream belongs to its specific file range or external locator.
+        // Byte comparison would open and read a stream during activation.
+        return (leftExplicit && rightExplicit && leftRange && leftRange == rightRange &&
+                left.Valid() == right.Valid()) ? MediaContentMatch::Equal : MediaContentMatch::Different;
+    }
+    return MatchMediaContent(left, leftRange, right, rightRange);
+}
+
 bool EqualPlanarSamples(const PCMView& view, const float* samples) noexcept {
     PCMView source = view;
     source.encoded = nullptr;
@@ -1290,7 +1301,8 @@ VnResult PackTable::PrepareCanonicalSet(
             if (left.prepared != nullptr && right.prepared != nullptr &&
                 left.prepared->SharesEntry(*right.prepared))
                 return MediaContentMatch::Equal;
-            return MatchMediaContent(left.View(), left.Range(), right.View(), right.Range());
+            return MatchPackMedia(a.explicitMediaReference, left.View(), left.Range(),
+                                  b.explicitMediaReference, right.View(), right.Range());
         };
         std::vector<std::size_t> memberOrder(members.size());
         for (std::size_t i = 0; i < members.size(); ++i) memberOrder[i] = i;
@@ -1359,7 +1371,8 @@ VnResult PackTable::PrepareCanonicalSet(
                 old.loopStartFrame != media.loopStartFrame || old.loopEndFrame != media.loopEndFrame)
                 return MediaContentMatch::Different;
             const auto range = old.registration.Range();
-            return MatchMediaContent(old.registration.View(), range.get(), source.View(), source.Range());
+            return MatchPackMedia(old.explicitMediaReference, old.registration.View(), range.get(),
+                                  media.explicitMediaReference, source.View(), source.Range());
         };
         for (auto& [id, groups] : mediaUnion) {
             const auto cookie = registry.CookieOf(id);
@@ -1678,7 +1691,8 @@ VnResult PackTable::PrepareCanonicalMedia(
                 old.loopStartFrame != media.loopStartFrame || old.loopEndFrame != media.loopEndFrame)
                 return MediaContentMatch::Different;
             const auto oldRange = old.registration.Range();
-            const auto match = MatchMediaContent(old.registration.View(), oldRange.get(), candidate, range);
+            const auto match = MatchPackMedia(old.explicitMediaReference, old.registration.View(), oldRange.get(),
+                                             media.explicitMediaReference, candidate, range);
             if (match == MediaContentMatch::Equal) matching = old.registration;
             return match;
         };

@@ -6,6 +6,7 @@
 #include "harken/media/PackFormatV2.h"
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <new>
 #include <limits>
@@ -69,13 +70,54 @@ TEST(CanonicalPackSetStorage, StreamReferenceReadsOnlyMetadataAndRejectsCorrupti
     ASSERT_FALSE(block.empty());
     EXPECT_EQ(0.125f, block.front());
     ASSERT_GT(file->payloadReads, 0u);
+    image.soundMediaReferences.front().loadMode = HK_PACK_MEDIA_LOAD_RESIDENT;
+    std::vector<harken::PCMRegistry::PreparedPackSamples> resident;
+    ASSERT_GT(file->bytes.size(), pcm.size() * sizeof(float));
+    ASSERT_EQ(VN_OK, harken::PreparePackSmfSpan(image, file->bytes, registry, nullptr, resident, charge,
+                                                pcm.size() * sizeof(float)));
+    ASSERT_EQ(1u, resident.size());
+    EXPECT_EQ(pcm.back(), resident.front().View().ReadSample(0, pcm.size() - 1));
     file->bytes[file->payload] ^= 1;
     EXPECT_FALSE(harken::ReadVerifiedPackMediaChunk(*range, 0, block));
-    image.soundMediaReferences.front().loadMode = HK_PACK_MEDIA_LOAD_RESIDENT;
     const auto originalOwner = range;
     EXPECT_NE(VN_OK, harken::PreparePackSmfSpan(image, file->bytes, registry, nullptr, owners, charge, SIZE_MAX));
     ASSERT_EQ(1u, owners.size());
     EXPECT_EQ(originalOwner, owners.front().Range());
+}
+
+TEST(CanonicalPackSetStorage, TwoSoundsSharingSmfKeepIndependentRegistrationAndOneAllocation) {
+    constexpr auto first = VN_OBJECT_ID(10, 1);
+    constexpr auto second = VN_OBJECT_ID(10, 2);
+    std::vector<float> pcm(256, 0.375f);
+    const float* plane = pcm.data();
+    VnPCMDesc shape{};
+    shape.structSize = sizeof(shape);
+    shape.channels = 1;
+    shape.frames = pcm.size();
+    shape.sampleRate = 48000;
+    shape.layout = VN_PCM_LAYOUT_PLANAR;
+    shape.samplesPlanar = &plane;
+    shape.policy = VN_PCM_POLICY_COPY;
+    harken::PCMRegistry registry;
+    harken::PCMRegistry::PreparedPackSamples source;
+    ASSERT_EQ(VN_OK, registry.PreparePackSamples(first, &shape, &source));
+    auto alias = source.ShareForSound(second);
+    std::array<harken::PCMRegistry::PackReferenceRegistration, 2> rows{};
+    rows[0].soundId = first;
+    rows[0].samples = &source;
+    rows[1].soundId = second;
+    rows[1].samples = &alias;
+    harken::PCMRegistry::PreparedPackMutation txn;
+    ASSERT_EQ(VN_OK, registry.PreparePackMutation(rows.data(), rows.size(), 0, &txn));
+    registry.CommitPreparedPackMutation(&txn);
+    const auto a = registry.ReferenceOf(first, registry.CookieOf(first));
+    const auto b = registry.ReferenceOf(second, registry.CookieOf(second));
+    ASSERT_TRUE(a.Valid() && b.Valid());
+    EXPECT_NE(a.Cookie(), b.Cookie());
+    EXPECT_NE(a.View().useCount, b.View().useCount);
+    ASSERT_NE(nullptr, a.Cost().resource);
+    EXPECT_EQ(a.Cost().resource, b.Cost().resource);
+    EXPECT_EQ(pcm.back(), b.View().ReadSample(0, pcm.size() - 1));
 }
 
 struct SetStorageMember {

@@ -2391,6 +2391,7 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
     std::vector<std::uint16_t> formats;
     detail::DecodeResize(formats, image.media.size(), scratch);
     std::uint64_t residentBytes = 0;
+    std::set<const void*> sharedSettings;
     for (std::size_t i = 0; i < completed.size(); ++i) {
         const auto& ref = image.soundMediaReferences[i];
         const auto& row = image.media[i];
@@ -2419,10 +2420,6 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
                 count = bytes->ByteCount();
             }
             if (!bytes) return VN_BAD_PACK;
-            if (!stream) {
-                if (count > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
-                residentBytes += count;
-            }
             const auto budget = staging.Budget();
             const auto remaining = [&] {
                 return static_cast<std::size_t>(budget ? std::min<std::uint64_t>(budget->limit - budget->live, SIZE_MAX) : SIZE_MAX);
@@ -2436,7 +2433,19 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
             detail::PackDecodeCharge metadata(staging.Budget());
             metadata.Add(smf.metadataBytes);
             if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, mediaBudget, range);
-            else result = PrepareSmfResident(registry, ref.soundId, smf, completed[i], ownership);
+            else {
+                result = PrepareSmfResident(registry, ref.soundId, smf, completed[i], ownership);
+                if (result == VN_OK) {
+                    const auto cost = completed[i].Cost();
+                    if (cost.privateBytes > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
+                    residentBytes += cost.privateBytes;
+                    if (cost.settings && sharedSettings.insert(cost.settings).second) {
+                        scratch.AddRows<decltype(sharedSettings)::value_type>(1);
+                        if (cost.settingsBytes > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
+                        residentBytes += cost.settingsBytes;
+                    }
+                }
+            }
             if (stream && result == VN_OK) ownership.Merge(std::move(metadata));
         }
         if (result != VN_OK) return result;

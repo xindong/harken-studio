@@ -150,10 +150,17 @@ public:
         const PackMediaRange* Range() const noexcept {
             return m_entry != nullptr ? m_entry->range.get() : nullptr;
         }
-        PreparedPackSamples ShareForSound(VnSoundId soundId) const noexcept {
+        PackReference::ResidentCost Cost() const noexcept { return MakeReference(m_entry).Cost(); }
+        PreparedPackSamples ShareForSound(VnSoundId soundId) const {
             PreparedPackSamples alias;
             alias.m_soundId = soundId;
-            alias.m_entry = m_entry;
+            alias.m_entry = std::make_shared<Entry>();
+            auto& entry = *alias.m_entry;
+            entry.view = m_entry->view;
+            entry.view.useCount = &entry.uses;
+            entry.range = m_entry->range;
+            entry.encoded = m_entry->encoded;
+            entry.contentOwner = m_entry->contentOwner ? m_entry->contentOwner : m_entry;
             return alias;
         }
         void SetSmfRevision(std::uint64_t revision) noexcept {
