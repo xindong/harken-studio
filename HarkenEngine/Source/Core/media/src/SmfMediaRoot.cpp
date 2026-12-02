@@ -27,8 +27,9 @@ VnResult Components(VnObjectId id, std::string_view language, std::filesystem::p
 }
 }
 
-std::shared_ptr<SmfMediaRoot> SmfMediaRoot::FromSnapshot(Snapshot files) {
+std::shared_ptr<SmfMediaRoot> SmfMediaRoot::FromSnapshot(Snapshot files, StreamLocators locators) {
     auto root = std::shared_ptr<SmfMediaRoot>(new SmfMediaRoot({}));
+    root->streamLocators_ = std::move(locators);
     root->snapshot_ = std::make_unique<const Snapshot>(std::move(files));
     return root;
 }
@@ -68,6 +69,11 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
     const auto relative = dir / file;
     std::error_code ec;
     if (snapshot_) {
+        const auto stream = streamLocators_.find({id, std::string(language)});
+        if (stream != streamLocators_.end()) {
+            out = stream->second;
+            return out ? VN_OK : VN_CONTENT_NOT_LOADED;
+        }
         if (!snapshot_->contains({id, std::string(language)})) return VN_CONTENT_NOT_LOADED;
     } else if ((!dir.empty() && !std::filesystem::is_directory(std::filesystem::symlink_status(root_ / dir, ec))) ||
                !std::filesystem::is_regular_file(std::filesystem::symlink_status(root_ / relative, ec)) || ec) {
@@ -86,6 +92,15 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
     out = std::move(locator);
     return VN_OK;
 }
+std::uint64_t SmfExternalLocator::Observe(const std::shared_ptr<Observer>& observer, std::uint64_t candidate) const {
+    std::lock_guard lock(mutex_);
+    if (observer_.lock() != observer) {
+        observer_ = observer;
+        traceToken_ = candidate;
+    }
+    return traceToken_;
+}
+
 VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
                                      std::shared_ptr<const PackMediaRange>& out) const try {
     std::lock_guard lock(mutex_);
@@ -94,7 +109,8 @@ VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
         return VN_OK;
     }
     std::shared_ptr<const StreamByteSource> source;
-    auto result = root_->Open(id_, language_, source);
+    auto result = root_ ? root_->Open(id_, language_, source) : replayOpen_(source);
+    if (auto observer = observer_.lock()) (*observer)(traceToken_, result, source.get());
     if (result != VN_OK) return result;
     SmfMedia media;
     result = OpenSmfMedia(source, 0, source->ByteCount(), budget, media);

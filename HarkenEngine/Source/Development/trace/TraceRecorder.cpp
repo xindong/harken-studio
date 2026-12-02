@@ -7,6 +7,7 @@
 #include "harken/core/Utf8Path.h"
 #include "harken/media/CurrentWorldBodyVintage.h"
 #include "harken/media/PackFormat.h"
+#include "harken/media/StreamByteSource.h"
 
 #include <algorithm>
 #include <cassert>
@@ -847,6 +848,49 @@ void TraceRecorder::EmitBarrier(std::uint16_t type,
     CommitRecord(start);
 }
 
+std::uint64_t TraceRecorder::ObserveSmfOpens(const SmfExternalLocator& locator) noexcept {
+    if (!m_active) return 0;
+    try {
+        if (!m_smfObserver) {
+            m_smfObserver = std::make_shared<SmfExternalLocator::Observer>(
+                [this](std::uint64_t token, VnResult result, const StreamByteSource* source) {
+                    RecordSmfOpen(token, result, source);
+                });
+        }
+        return locator.Observe(m_smfObserver, m_nextSmfLocator++);
+    } catch (...) {
+        FailTrace();
+        return 0;
+    }
+}
+
+void TraceRecorder::RecordSmfOpen(std::uint64_t locator, VnResult result, const StreamByteSource* file) noexcept {
+    if (!m_active) return;
+    detail::LogicAllocCallScope recordingAllocation;
+    try {
+        const auto size = file ? file->ByteCount() : 0;
+        if (size > UINT32_MAX - 20u || (result == VN_OK) != (file != nullptr)) {
+            FailTrace();
+            return;
+        }
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+        if (size && ReadStreamBytes(*file, 0, bytes.data(), bytes.size(), {}) != StreamReadStatus::Ok) {
+            FailTrace();
+            return;
+        }
+        SyncBlocks();
+        if (!m_active) return;
+        const auto start = BeginRecord(kTraceRecordSmfOpen);
+        AppendU64(locator);
+        AppendU32(static_cast<std::uint32_t>(result));
+        AppendU64(Fnv1a64(bytes.data(), bytes.size()));
+        if (!bytes.empty()) Append(bytes.data(), bytes.size());
+        CommitRecord(start);
+    } catch (...) {
+        FailTrace();
+    }
+}
+
 std::uint64_t TraceRecorder::RecordPackBytes(const void* bytes, std::uint64_t count) noexcept {
     detail::LogicAllocCallScope recordingAllocation;
     if (!m_active) return 0;
@@ -1523,6 +1567,10 @@ bool Active(const TraceRecorder* recorder) noexcept {
 void Stop(TraceRecorder* recorder) noexcept { recorder->Stop(); }
 void UpdateBegin(TraceRecorder* recorder) noexcept { recorder->UpdateBegin(); }
 void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
+
+std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const SmfExternalLocator& locator) noexcept {
+    return recorder->ObserveSmfOpens(locator);
+}
 
 std::uint64_t RecordPackBytes(TraceRecorder* recorder, const void* bytes,
                               std::uint64_t count) noexcept {

@@ -105,6 +105,7 @@ inline constexpr std::uint16_t kTraceRecordSessionTerminate = 16; // empty paylo
 // u64 resource ID, u64 FNV64 checksum, u64 byte count, immutable Pack bytes.
 // Media is embedded in the Pack. Subsequent operations reference the ID.
 inline constexpr std::uint16_t kTraceRecordPackBytes = 17;
+inline constexpr std::uint16_t kTraceRecordSmfOpen = 18; // locator, open result, content hash, bytes
 inline constexpr std::uint32_t kTracePreparedTopologyPlanVintage = 2;
 // Token U64×4 + publishedBusFingerprint + compileTargetProfileFingerprint +
 // U32 (publicationVintage or admission). The arithmetic is 52, not 60.

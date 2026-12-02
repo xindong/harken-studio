@@ -130447,15 +130447,26 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
 
 struct TraceExternalSmf {
     using Key = std::pair<VnObjectId, std::string>;
-    std::map<Key, std::uint64_t> resources;
+    struct Resource { std::uint64_t resident = 0, stream = 0; };
+    std::map<Key, Resource> resources;
     SmfMediaRoot::Snapshot files;
 
     VnResult Capture(Engine& engine, SmfMediaRoot* disk, const PackCanonicalImage& image,
                      std::shared_ptr<SmfMediaRoot>& snapshot) try {
         SmfMediaRoot::Snapshot memberFiles;
+        SmfMediaRoot::StreamLocators locators;
         for (const auto& ref : image.soundMediaReferences) {
             if (ref.location != HK_PACK_MEDIA_LOCATION_EXTERNAL) continue;
             Key key{ref.mediaId, ref.language};
+            if (ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM) {
+                auto& locator = locators[key];
+                auto& resource = resources[key];
+                if (!disk) return VN_CONTENT_NOT_LOADED;
+                const auto result = disk->Locate(ref.mediaId, ref.language, locator);
+                if (result != VN_OK) return result;
+                resource.stream = tracing::ObserveSmfOpens(engine.trace.get(), *locator->external);
+                continue;
+            }
             if (const auto saved = files.find(key); saved != files.end()) {
                 memberFiles.emplace(key, saved->second);
                 continue;
@@ -130477,12 +130488,13 @@ struct TraceExternalSmf {
             }
             const auto id = tracing::RecordPackBytes(engine.trace.get(), bytes.get(), size);
             if (!id) return VN_OK;
-            resources.emplace(key, id);
+            resources[key].resident = id;
             auto captured = MakePackSpanSource({bytes.get(), static_cast<std::size_t>(size)}, bytes);
             files.emplace(key, captured);
             memberFiles.emplace(std::move(key), std::move(captured));
         }
-        if (!memberFiles.empty()) snapshot = SmfMediaRoot::FromSnapshot(std::move(memberFiles));
+        if (!memberFiles.empty() || !locators.empty())
+            snapshot = SmfMediaRoot::FromSnapshot(std::move(memberFiles), std::move(locators));
         return VN_OK;
     } catch (const std::bad_alloc&) {
         (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
@@ -132170,7 +132182,7 @@ VnResult ActivateCanonicalPackSetV2(
     const bool hasRandomAccess = std::any_of(resources.begin(), resources.end(), [](std::uint64_t id) {
         return (id & kTracePackRandomAccess) != 0;
     });
-    trace.U32(!external.resources.empty() ? 3 : hasRandomAccess ? 2 : 1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
+    trace.U32(!external.resources.empty() ? 4 : hasRandomAccess ? 2 : 1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
         .U64(desc.setRevision).U32(desc.memberCount);
     for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
         const auto& member = members[i];
@@ -132180,7 +132192,7 @@ VnResult ActivateCanonicalPackSetV2(
     if (!external.resources.empty()) {
         trace.U32(static_cast<std::uint32_t>(external.resources.size()));
         for (const auto& [key, resource] : external.resources)
-            trace.ObjectId(key.first).Str(key.second.c_str()).U64(resource);
+            trace.ObjectId(key.first).Str(key.second.c_str()).U64(resource.resident).U64(resource.stream);
     }
     const auto policy = IsTransientPackTraceRefusal(result) ? 1u :
         (missingInput && (result == VN_PACK_PROVIDER_FAILED || result == VN_BAD_PACK) ? 2u : 0u);

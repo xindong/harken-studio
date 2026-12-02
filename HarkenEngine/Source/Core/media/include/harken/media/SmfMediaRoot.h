@@ -3,6 +3,7 @@
 #include "harken/Harken.h"
 #include "harken/ObjectId.h"
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -16,7 +17,8 @@ class VorbisCodec;
 class SmfMediaRoot final : public std::enable_shared_from_this<SmfMediaRoot> {
 public:
     using Snapshot = std::map<std::pair<VnObjectId, std::string>, std::shared_ptr<const StreamByteSource>>;
-    static std::shared_ptr<SmfMediaRoot> FromSnapshot(Snapshot files);
+    using StreamLocators = std::map<Snapshot::key_type, std::shared_ptr<const PackMediaRange>>;
+    static std::shared_ptr<SmfMediaRoot> FromSnapshot(Snapshot files, StreamLocators locators = {});
     static VnResult Create(const char* mediaDirectory, std::shared_ptr<SmfMediaRoot>& out);
     const std::filesystem::path& Directory() const noexcept { return root_; }
     VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
@@ -25,6 +27,7 @@ private:
     explicit SmfMediaRoot(std::filesystem::path root) : root_(std::move(root)) {}
     std::filesystem::path root_;
     std::unique_ptr<const Snapshot> snapshot_;
+    StreamLocators streamLocators_;
     std::mutex mutex_;
     std::map<std::filesystem::path, std::weak_ptr<const PackMediaRange>> locators_;
     unsigned sweep_ = 0;
@@ -36,10 +39,17 @@ class SmfExternalLocator {
 public:
     SmfExternalLocator(std::shared_ptr<const SmfMediaRoot> root, VnObjectId id, std::string_view language)
         : root_(std::move(root)), id_(id), language_(language) {}
+    using Observer = std::function<void(std::uint64_t, VnResult, const StreamByteSource*)>;
+    using ReplayOpen = std::function<VnResult(std::shared_ptr<const StreamByteSource>&)>;
+    explicit SmfExternalLocator(ReplayOpen replayOpen) : replayOpen_(std::move(replayOpen)) {}
+    std::uint64_t Observe(const std::shared_ptr<Observer>& observer, std::uint64_t candidate) const;
     VnResult Acquire(VorbisCodec* codec, std::size_t budget, std::shared_ptr<const PackMediaRange>& out) const;
 private:
     std::shared_ptr<const SmfMediaRoot> root_;
-    VnObjectId id_;
+    VnObjectId id_{};
+    ReplayOpen replayOpen_;
+    mutable std::weak_ptr<Observer> observer_;
+    mutable std::uint64_t traceToken_ = 0;
     std::string language_;
     mutable std::mutex mutex_;
     mutable std::weak_ptr<const PackMediaRange> opened_;

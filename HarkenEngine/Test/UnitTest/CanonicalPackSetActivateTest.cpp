@@ -4424,8 +4424,14 @@ void CheckCapturedSmfPlayback(bool external) {
     std::vector<std::uint8_t> smf;
     ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
                                                  pcm.size() * sizeof(float)}, smf));
+    const auto changed = PlanarSignal(-0.25f);
+    const auto changedReference = ResidentReference("smf-stream-trace-changed", changed);
+    std::vector<std::uint8_t> different;
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(changed.data()),
+                                                 changed.size() * sizeof(float)}, different));
     for (bool callback : {false, true}) {
         SCOPED_TRACE(callback);
+        const bool reopen = external && callback;
         const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, !external || callback, smf};
         PathSet set(external ? (callback ? "smf-trace-external-stream" : "smf-trace-external-resident") :
                                (callback ? "smf-trace-read-at" : "smf-trace-path"));
@@ -4440,24 +4446,23 @@ void CheckCapturedSmfPlayback(bool external) {
             EngineSession session(StreamConfig());
             ASSERT_EQ(VN_OK, session.InitResult());
             if (external) {
-                ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, reopen ? different : smf));
                 ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
             }
             ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
             VnCanonicalPackSetActivationReportV1 report{};
             ASSERT_EQ(VN_OK, Activate(set.members, report));
+            if (reopen) ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
             ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+            if (reopen) {
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, different));
+                ExpectSameAudible(changedReference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+            }
             ASSERT_EQ(VN_OK, Vn_TraceStop());
         }
         ASSERT_TRUE(std::filesystem::remove(set.init));
         if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
-        if (external) {
-            const auto changed = PlanarSignal(-0.25f);
-            std::vector<std::uint8_t> different;
-            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(changed.data()),
-                                                         changed.size() * sizeof(float)}, different));
-            ASSERT_TRUE(harkentest::WriteBytes(externalFile, different));
-        }
+        if (external) ASSERT_TRUE(std::filesystem::remove(externalFile));
         std::string output;
         const auto raw = set.directory / "replay.f32";
         ASSERT_EQ(0, ReplayV2ActivationTrace(trace, output, raw)) << output;
@@ -4471,6 +4476,13 @@ void CheckCapturedSmfPlayback(bool external) {
         }
         ASSERT_TRUE(capture.eof());
         ExpectSameAudible(reference, replay, kFrames);
+        if (reopen) {
+            const auto firstPlayback = kBlocks * 256u;
+            ASSERT_GE(replay.left.size(), firstPlayback + kFrames);
+            replay.left.erase(replay.left.begin(), replay.left.begin() + firstPlayback);
+            replay.right.erase(replay.right.begin(), replay.right.begin() + firstPlayback);
+            ExpectSameAudible(changedReference, replay, kFrames);
+        }
     }
 }
 
