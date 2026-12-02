@@ -6,7 +6,6 @@
 #include "Common/VorbisFixture.h"
 #include "Common/PackSoundContent.h"
 #include "harken/media/SmfMedia.h"
-#include "harken/media/SmfMediaRoot.h"
 
 #include "Engine.h"
 #include "ProjectGenerationTransaction.h"
@@ -4548,7 +4547,9 @@ TEST(CanonicalPackSetActivate, TraceRefusesReplayIfAnOpenedExternalStreamReadsCh
         const auto locator = registry.ReferenceOf(kSound, registry.CookieOf(kSound)).Range();
         ASSERT_TRUE(locator && locator->external);
         std::shared_ptr<const harken::PackMediaRange> opened;
-        ASSERT_EQ(VN_OK, locator->external->Acquire(nullptr, SIZE_MAX, opened));
+        harken::StreamManager::StreamFacts facts{};
+        ASSERT_EQ(VN_OK, session.Engine()->streams.ResolvePackSource(locator, &facts, &opened));
+        ASSERT_TRUE(opened && opened->source);
         smf.back() ^= 1;
         ASSERT_TRUE(harkentest::WriteBytes(file, smf));
         std::uint8_t last{};
