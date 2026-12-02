@@ -15,6 +15,7 @@ class VorbisCodec;
 class SmfMediaRoot final : public std::enable_shared_from_this<SmfMediaRoot> {
 public:
     static VnResult Create(const char* mediaDirectory, std::shared_ptr<SmfMediaRoot>& out);
+    const std::filesystem::path& Directory() const noexcept { return root_; }
     VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
     VnResult Locate(VnObjectId id, std::string_view language, std::shared_ptr<const PackMediaRange>& out);
 private:

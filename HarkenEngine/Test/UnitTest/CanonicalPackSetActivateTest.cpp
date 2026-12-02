@@ -4044,8 +4044,10 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
                 PathSet set(external ? "smf-action-external" : "smf-action-embedded");
                 const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, streamed, smf};
                 if (external) {
-                    ASSERT_TRUE(harkentest::WriteBytes(set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
-                    ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+                    const auto root = streamed ? set.directory / "Media" : set.directory;
+                    if (streamed) ASSERT_TRUE(std::filesystem::create_directory(root));
+                    else ASSERT_EQ(VN_OK, Vn_SetMediaRoot(root.string().c_str()));
+                    ASSERT_TRUE(harkentest::WriteBytes(root / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
                 }
                 // The Sound's old revision and load preference both disagree with the SMF reference.
                 ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,

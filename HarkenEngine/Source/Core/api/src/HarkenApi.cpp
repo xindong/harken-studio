@@ -130196,6 +130196,7 @@ void CommitCanonicalResidentUpgrades(Engine& engine, CanonicalResidentUpgrades& 
 }
 
 struct PreparedCanonicalPackSetV1 {
+    std::shared_ptr<SmfMediaRoot> mediaRoot;
     detail::PackDecodeBudget budget;
     detail::PackDecodeCharge staging;
     const PackComposition::PublishedView* basePublication = nullptr;
@@ -130443,7 +130444,7 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
 }
 
 VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
-    const detail::PackDecodeBudget& budget,
+    const detail::PackDecodeBudget& budget, SmfMediaRoot* mediaRoot,
     AcquiredCanonicalSetMember* out, std::uint64_t* traceResource = nullptr,
     std::span<const AcquiredCanonicalSetMember> previous = {},
     const PackMediaDemandResolver* demand = nullptr,
@@ -130463,19 +130464,22 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
         }
         detail::PackDecodeCharge candidateScratch(budget);
         std::size_t candidateCount = 0;
-        for (const auto& member : previous) candidateCount += member.samples.size();
+        for (const auto& member : previous)
+            if (member.image.soundMediaReferences.empty()) candidateCount += member.samples.size();
         std::vector<const PCMRegistry::PreparedPackSamples*> candidates;
         detail::DecodeReserve(candidates, candidateCount, candidateScratch);
-        for (const auto& member : previous)
+        for (const auto& member : previous) {
+            if (!member.image.soundMediaReferences.empty()) continue;
             for (const auto& samples : member.samples) candidates.push_back(&samples);
+        }
         bool retry = false;
         parsed = byteSource != nullptr
             ? ReadPackCanonicalSource(byteSource, engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, budget, &out->sampleStaging, demand, false, engine.mediaRoot.get())
+                  candidates, &retry, budget, &out->sampleStaging, demand, false, mediaRoot)
             : ReadPackCanonicalFile(path.c_str(), engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, engine.mediaRoot.get());
+                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, mediaRoot);
         if (parsed == VN_OK) {
             // Storage was chosen from definitions collected earlier; a changed
             // artifact could have changed them.
@@ -130525,7 +130529,7 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     if (parsed != VN_OK) { return parsed; }
     if (!out->boundedFile) {
         const auto prepared = PrepareMemoryMember(engine, out->image, {preparedBytes, static_cast<std::size_t>(out->byteCount)},
-            out->samples, out->sampleStaging, engine.mediaRoot.get());
+            out->samples, out->sampleStaging, mediaRoot);
         if (prepared != VN_OK) return prepared;
         if (!out->samples.empty()) {
             out->bytes.reset();
@@ -131389,7 +131393,7 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
         } else {
             if (capturedMembers == nullptr) {
                 const auto loaded = AcquireCanonicalSetMember(engine, MemberToLoadDesc(desc.members[i]),
-                    budget, &captured,
+                    budget, out->mediaRoot.get(), &captured,
                     nullptr, std::span<const AcquiredCanonicalSetMember>(out->members.data(), i),
                     &resolver, demandCollected[i] != 0 ? &demandRows[i] : nullptr);
                 if (loaded != VN_OK) return loaded;
@@ -131779,6 +131783,19 @@ VnResult ActivateCanonicalPackSetAttempt(
         }
         auto desc = input;
         desc.members = members.data();
+        prepared.mediaRoot = engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot;
+        if (!engine.mediaRoot && members.front().utf8Path != nullptr) {
+            std::string initPath;
+            std::filesystem::path path;
+            const auto resolved = ResolveCanonicalFilePath(MemberToLoadDesc(members.front()), &initPath);
+            if (resolved != VN_OK) return resolved;
+            if (!TryMakeUtf8Path(initPath.c_str(), &path)) return VN_INVALID_ARG;
+            const auto mediaPath = path.parent_path() / "Media";
+            if (!prepared.mediaRoot || prepared.mediaRoot->Directory() != mediaPath) {
+                const auto made = SmfMediaRoot::Create(Utf8PathString(mediaPath).c_str(), prepared.mediaRoot);
+                if (made != VN_OK) return made;
+            }
+        }
         const auto previousHandle = engine.packComposition.PublishedHandle();
         const PackComposition::PublishedView* success = nullptr;
         bool commit = false;
@@ -131817,7 +131834,7 @@ VnResult ActivateCanonicalPackSetAttempt(
                         semanticKey = Fnv1a64(identity, sizeof(identity), semanticKey);
                         if (operation == VN_PACK_MEMBER_KEEP) continue;
                         const auto result = AcquireCanonicalSetMember(engine,
-                            MemberToLoadDesc(desc.members[i]), prepared.budget, &captured[i],
+                            MemberToLoadDesc(desc.members[i]), prepared.budget, prepared.mediaRoot.get(), &captured[i],
                             traceResources != nullptr ? &(*traceResources)[i] : nullptr,
                             std::span<const AcquiredCanonicalSetMember>(captured.data(), i),
                             &resolver, !sequentialDemand && demandCollected[i] != 0 ? &demandRows[i] : nullptr);
@@ -131923,6 +131940,7 @@ VnResult ActivateCanonicalPackSetAttempt(
                     std::min<std::uint64_t>(available, SIZE_MAX)));
             }
             CommitCanonicalPackSet(engine, prepared);
+            engine.activeMediaRoot = std::move(prepared.mediaRoot);
         }
         engine.statefulCallSeen = true;
         engine.traceOriginWorldProbeOnly = false;
@@ -132383,7 +132401,7 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
         MakeCanonicalRevisionKey(token.Handle(), image);
     std::vector<PCMRegistry::PreparedPackSamples> decoded;
     if (samples == nullptr) {
-        const auto result = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, decoded, staging, engine.mediaRoot.get());
+        const auto result = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, decoded, staging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (result != VN_OK) return result;
         if (!decoded.empty()) samples = &decoded;
     }
@@ -132660,7 +132678,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         bool retry = false;
         const auto read = ReadPackCanonicalFile(path.c_str(), engine.registry, &image, &samples,
             &byteCount, &artifactHash, engine.config.maxPackDecodeStagingBytes, {}, &retry, nullptr, budget, &sampleStaging,
-            &resolver, false, engine.mediaRoot.get());
+            &resolver, false, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (read == VN_OK) boundedFile = true;
         else if (!retry) return read;
     }
@@ -132706,7 +132724,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         boundedFile = true;
     }
     if (!boundedFile) {
-        const auto prepared = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, samples, sampleStaging, engine.mediaRoot.get());
+        const auto prepared = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, samples, sampleStaging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (prepared != VN_OK) return prepared;
         if (!samples.empty()) {
             owned.reset();

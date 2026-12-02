@@ -1885,6 +1885,7 @@ VnResult Vn_LoadCurrentWorld(const VnCurrentWorldLoadDesc* desc,
  * bodyVintage is not the current write table refuses with VN_PACK_INCOMPATIBLE;
  * payload damage is VN_BAD_PACK. */
 /* Set the absolute UTF-8 Media directory for subsequent Pack activations.
+ * A file-based activation defaults to Media beside the Init Pack.
  * Already active Packs keep their original external media location. */
 VnResult Vn_SetMediaRoot(const char* utf8MediaDirectory);
 
