@@ -4401,6 +4401,8 @@ struct MemoryByteSource {
     std::vector<std::uint8_t> bytes;
     std::atomic<std::uint32_t> releases{0};
     std::atomic<std::uint64_t> largestRead{0};
+    std::uint64_t payloadStart = UINT64_MAX;
+    std::atomic<std::uint64_t> payloadBytesRead{0};
     std::atomic<bool> releasedOnOwnerThread{false};
     std::thread::id owner = std::this_thread::get_id();
     bool fail = false;
@@ -4419,6 +4421,8 @@ struct MemoryByteSource {
             return VN_BYTE_READ_IO_ERROR;
         std::memcpy(destination, self->bytes.data() + offset, count);
         *outRead = count;
+        if (offset + count > self->payloadStart)
+            self->payloadBytesRead.fetch_add(offset + count - std::max(offset, self->payloadStart));
         std::uint64_t seen = self->largestRead.load();
         while (seen < count && !self->largestRead.compare_exchange_weak(seen, count)) {}
         return VN_BYTE_READ_OK;
@@ -4517,6 +4521,47 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
 
 TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedSmfAfterReplacement) {
     CheckCapturedSmfPlayback(true);
+}
+
+TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlayback) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true);
+    const auto frames = fixture.reference.size() / 2;
+    std::vector<float> pcm(2 * frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i] = fixture.reference[2*i];
+        pcm[i + frames] = fixture.reference[2*i + 1];
+    }
+    const auto pcmBytes = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(pcm.data()),
+        pcm.size() * sizeof(float));
+    for (bool vorbis : {false, true}) {
+        SCOPED_TRACE(vorbis);
+        MemoryByteSource init, content;
+        init.bytes = Build(true, PackId("Init"));
+        harken::SmfInfo info{48000, 2, vorbis ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+            HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        std::vector<std::uint8_t> smf;
+        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, vorbis ? std::span<const std::uint8_t>(fixture.media) : pcmBytes, smf));
+        SmfReferenceFixture ref{harkentest::ObjectId(8391), false, true, smf};
+        content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, pcm, 0, false, 0, nullptr, 0, 0.0f, &ref);
+        ASSERT_GE(content.bytes.size(), smf.size());
+        ASSERT_TRUE(std::equal(smf.rbegin(), smf.rend(), content.bytes.rbegin()));
+        content.payloadStart = content.bytes.size() - smf.size() +
+            harken::LoadLE64(smf.data() + offsetof(HkSmfHeader, payloadOffset));
+        const auto initDesc = init.Desc();
+        const auto contentDesc = content.Desc();
+        std::vector<VnCanonicalPackSetMemberV2> members = {
+            ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(members, report));
+        ASSERT_EQ(0u, content.payloadBytesRead.load());
+        auto capture = PostAndCapture(session.Engine(), 16);
+        EXPECT_GT(content.payloadBytesRead.load(), 0u);
+        EXPECT_LT(Audible(capture), capture.left.size());
+    }
 }
 
 TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {

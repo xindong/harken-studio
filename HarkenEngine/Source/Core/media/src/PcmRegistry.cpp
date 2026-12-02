@@ -694,8 +694,9 @@ VnResult PCMRegistry::PrepareResidentUpgrade(VnSoundId soundId, const PackRefere
     const auto& target = reference.entry_;
     const auto range = target->range;
     if (target->view.Valid() || range == nullptr || range->external) return VN_INVALID_ARG;
-    if (range->vorbis) {
-        const auto length = range->vorbis->prefixBytes + range->vorbis->Media().packetBytes;
+    if (range->vorbis || (range->smf && range->smf->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT)) {
+        const auto length = range->smf ? range->smf->payload->ByteCount()
+                                       : range->vorbis->prefixBytes + range->vorbis->Media().packetBytes;
         const auto& budget = charge.Budget();
         const auto available = budget ? std::min<std::uint64_t>(SIZE_MAX, budget->limit - budget->live) : SIZE_MAX;
         if (length > available) return VN_PACK_RESIDENT_CAPACITY;
@@ -708,7 +709,7 @@ VnResult PCMRegistry::PrepareResidentUpgrade(VnSoundId soundId, const PackRefere
                                                   &prepared, &checksum);
         if (result != VN_OK) return result;
         const auto& encoded = prepared.m_entry->encoded;
-        const auto shared = &encoded->Settings() == &range->vorbis->Settings() ? encoded->Settings().Bytes() : 0;
+        const auto shared = range->vorbis && &encoded->Settings() == &range->vorbis->Settings() ? encoded->Settings().Bytes() : 0;
         charge.Add(encoded->ResidentBytes() - shared);
         out->m_encoded = std::move(prepared.m_entry->encoded);
         out->m_target = target;

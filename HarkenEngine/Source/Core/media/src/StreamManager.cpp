@@ -353,11 +353,13 @@ VnResult StreamManager::ResolvePackSource(
             range->sampleRate != smf.info.sampleRate || range->channelCount != smf.info.channelCount ||
             range->frameCount != smf.info.frameCount || range->loop.startFrame != smf.info.loopStartFrame ||
             range->loop.endFrame != smf.info.loopEndFrame ||
-            (range->vorbis ? smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
-                (smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR || range->chunkFrames != smf.pcmChunkFrames)))
+            (smf.info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT
+                ? range->chunkFrames != HK_PACK_VORBIS_SEEK_GRAIN
+                : (smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR || range->vorbis ||
+                    range->chunkFrames != smf.pcmChunkFrames)))
             return VN_INVALID_ARG;
     }
-    std::lock_guard<std::mutex> lock(m_mutex);
+    std::unique_lock lock(m_mutex);
     if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
     const auto fill = [&](std::size_t index, const StreamFile& file) {
         out->fileIndex = static_cast<std::uint32_t>(index);
@@ -370,20 +372,39 @@ VnResult StreamManager::ResolvePackSource(
         out->loopStartFrame = file.toc.loopStartFrame;
         out->loopEndFrame = file.toc.loopEndFrame;
     };
-    for (std::size_t i = 0; i < m_files.size(); ++i) {
-        const StreamFile* file = m_files[i].get();
-        if (file != nullptr && file->packRange == range) {
-            fill(i, *file);
-            return VN_OK;
+    const auto reuse = [&] {
+        for (std::size_t i = 0; i < m_files.size(); ++i) {
+            const StreamFile* file = m_files[i].get();
+            if (file && file->packRange == range) {
+                fill(i, *file);
+                return true;
+            }
         }
-    }
-    if (m_lastSourceGeneration == UINT64_MAX) return VN_BACKPRESSURE;
+        return false;
+    };
+    if (reuse()) return VN_OK;
     try {
+        auto vorbis = range->vorbis;
+        if (!vorbis && range->smf && range->smf->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
+            if (!m_codec) return VN_CAPABILITY_UNAVAILABLE;
+            if (range->smf->metadataBytes > m_externalDecodeBudget) return VN_PACK_RESIDENT_CAPACITY;
+            // The logic thread may read from a user provider while preparing the first voice.
+            // Leave the worker free to service other streams during this read.
+            lock.unlock();
+            VorbisPrepareResult status;
+            vorbis = VorbisStreamMedia::PrepareSmf(*m_codec, *range->smf,
+                m_externalDecodeBudget - static_cast<std::size_t>(range->smf->metadataBytes), status);
+            if (!vorbis) return status == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
+            lock.lock();
+            if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
+            if (reuse()) return VN_OK;
+        }
+        if (m_lastSourceGeneration == UINT64_MAX) return VN_BACKPRESSURE;
         auto record = std::make_unique<StreamFile>();
         record->packRange = range;
         record->planar = !range->vorbis && !range->smf;
         record->packBlobOffset = range->blobOffset;
-        record->vorbis = range->vorbis;
+        record->vorbis = std::move(vorbis);
         record->source = range->source;
         record->toc.sampleRate = range->sampleRate;
         record->toc.channelCount = static_cast<std::uint16_t>(range->channelCount);

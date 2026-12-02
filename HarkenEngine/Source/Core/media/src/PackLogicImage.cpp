@@ -2432,7 +2432,7 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
             formats[i] = static_cast<std::uint16_t>(smf.info.sampleFormat);
             detail::PackDecodeCharge metadata(staging.Budget());
             metadata.Add(smf.metadataBytes);
-            if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, mediaBudget, range);
+            if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, mediaBudget, range, true);
             else {
                 result = PrepareSmfResident(registry, ref.soundId, smf, completed[i], ownership);
                 if (result == VN_OK) {

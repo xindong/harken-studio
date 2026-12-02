@@ -6,7 +6,7 @@
 
 namespace harken {
 VnResult PrepareSmfRange(VorbisCodec* codec, const SmfMedia& media, std::size_t budget,
-                         std::shared_ptr<const PackMediaRange>& out) {
+                         std::shared_ptr<const PackMediaRange>& out, bool metadataOnly) {
     if (!media.payload) return VN_BAD_PACK;
     if (media.metadataBytes > budget) return VN_PACK_RESIDENT_CAPACITY;
     auto range = std::make_shared<PackMediaRange>();
@@ -21,10 +21,12 @@ VnResult PrepareSmfRange(VorbisCodec* codec, const SmfMedia& media, std::size_t 
     range->chunkFrames = media.pcmChunkFrames;
     if (media.info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
         if (!codec) return VN_CAPABILITY_UNAVAILABLE;
-        VorbisPrepareResult result;
-        range->vorbis = VorbisStreamMedia::PrepareSmf(*codec, media, budget - media.metadataBytes, result);
-        if (!range->vorbis) return result == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
-        range->chunkFrames = range->vorbis->Media().seekGranularity;
+        range->chunkFrames = HK_PACK_VORBIS_SEEK_GRAIN;
+        if (!metadataOnly) {
+            VorbisPrepareResult result;
+            range->vorbis = VorbisStreamMedia::PrepareSmf(*codec, media, budget - media.metadataBytes, result);
+            if (!range->vorbis) return result == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
+        }
     }
     out = std::move(range);
     return VN_OK;
