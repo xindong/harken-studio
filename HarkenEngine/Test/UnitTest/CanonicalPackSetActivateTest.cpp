@@ -4099,6 +4099,40 @@ TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedSmfAndKeepIndependentSo
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, ref.secondAction), kFrames);
 }
 
+TEST(CanonicalPackSetActivate, ReloadingUnchangedPackPicksUpReplacedExternalResidentSmf) {
+    using namespace packstream;
+    const auto first = PlanarSignal(0.25f);
+    const auto second = PlanarSignal(-0.75f);
+    const auto expectedFirst = ResidentReference("smf-reload-old-reference", first);
+    const auto expectedSecond = ResidentReference("smf-reload-new-reference", second);
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("smf-reload-external");
+    harken::SmfInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 2;
+    info.frameCount = kFrames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    std::vector<std::uint8_t> smf;
+    const SmfReferenceFixture ref{harkentest::ObjectId(8311), true, false, smf};
+    const auto file = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
+    const auto writeMedia = [&](const std::vector<float>& samples) {
+        return harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                                            samples.size() * sizeof(float)}, smf) == VN_OK &&
+               harkentest::WriteBytes(file, smf);
+    };
+    ASSERT_TRUE(writeMedia(first));
+    ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true,
+        second, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    ExpectSameAudible(expectedFirst, PostAndCapture(session.Engine(), kBlocks), kFrames);
+    ASSERT_TRUE(writeMedia(second));
+    ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
+    ExpectSameAudible(expectedSecond, PostAndCapture(session.Engine(), kBlocks), kFrames);
+}
+
 TEST(CanonicalPackSetActivate, ExplicitResidentMediaBudgetRejectsProviderSetAtomically) {
     using namespace packstream;
     auto config = StreamConfig();
