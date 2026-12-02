@@ -149,6 +149,12 @@ public:
         const PackMediaRange* Range() const noexcept {
             return m_entry != nullptr ? m_entry->range.get() : nullptr;
         }
+        PreparedPackSamples ShareForSound(VnSoundId soundId) const noexcept {
+            PreparedPackSamples alias;
+            alias.m_soundId = soundId;
+            alias.m_entry = m_entry;
+            return alias;
+        }
         bool SharesEntry(const PreparedPackSamples& other) const noexcept {
             return m_entry != nullptr && m_entry == other.m_entry;
         }

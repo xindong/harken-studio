@@ -15,6 +15,9 @@
 #include "harken/core/PlayablePropertyRuntime.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/media/StreamByteSource.h"
+#include "harken/media/SmfMediaRoot.h"
+#include "harken/media/SmfPlayback.h"
+#include "harken/media/SmfMedia.h"
 
 #include <algorithm>
 #include <exception>
@@ -27,6 +30,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <tuple>
 #include "harken/core/VariableExecutionFingerprint.h"
 #include <utility>
 
@@ -1233,6 +1237,7 @@ struct FileCanonicalSource {
     const PackCanonicalReadHooksForTests* hooks;
     const PackMediaDemandResolver* demand = nullptr;
     bool metadataOnly = false;
+    SmfMediaRoot* mediaRoot = nullptr;
     const StreamFileReadLease* readLease = nullptr;
     std::filesystem::path path;
     std::uint64_t hash = kFnv1a64OffsetBasis;
@@ -1363,7 +1368,11 @@ struct FileCanonicalSource {
             previousEnd = range.first + range.second;
         }
         if (metadataOnly) return VN_OK;
-        if (!image.soundMediaReferences.empty()) return VN_CAPABILITY_UNAVAILABLE;
+        if (!image.soundMediaReferences.empty()) {
+            detail::PackDecodeCharge local(scratch.Budget());
+            return PreparePackSmfMedia(image, file, registry, mediaRoot, *output,
+                outputStaging ? *outputStaging : local, maxResidentBytes);
+        }
         detail::PackDecodeCharge scanScratch(scratch.Budget());
         std::vector<std::uint8_t> streamed;
         detail::DecodeResize(streamed, image.media.size(), scanScratch);
@@ -2293,7 +2302,7 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    const PackMediaDemandResolver* demand, bool metadataOnly);
+    const PackMediaDemandResolver* demand, bool metadataOnly, SmfMediaRoot* mediaRoot);
 
 } // namespace
 
@@ -2303,7 +2312,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    const PackMediaDemandResolver* demand, bool metadataOnly) try {
+    const PackMediaDemandResolver* demand, bool metadataOnly, SmfMediaRoot* mediaRoot) try {
     if (budget != nullptr && sampleStaging == nullptr) return VN_INVALID_ARG;
     if (retryWithBytes != nullptr) *retryWithBytes = false;
     if (out == nullptr || samples == nullptr || byteCount == nullptr || artifactHash == nullptr)
@@ -2315,7 +2324,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     if (file == nullptr) return VN_BAD_PACK;
     return ReadPackCanonicalOpened(std::move(file), std::move(path), lease.get(), registry, out, samples,
         byteCount, artifactHash, maxBytes, equalCandidates, retryWithBytes, hooks, budget,
-        sampleStaging, demand, metadataOnly);
+        sampleStaging, demand, metadataOnly, mediaRoot);
 } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::PackStorage);
     return VN_PACK_RESIDENT_CAPACITY;
 }
@@ -2327,7 +2336,7 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const detail::PackDecodeBudget& budget,
     detail::PackDecodeCharge* sampleStaging, const PackMediaDemandResolver* demand,
-    bool metadataOnly) try {
+    bool metadataOnly, SmfMediaRoot* mediaRoot) try {
     if (budget != nullptr && sampleStaging == nullptr) return VN_INVALID_ARG;
     if (retryWithBytes != nullptr) *retryWithBytes = false;
     if (source == nullptr || out == nullptr || samples == nullptr || byteCount == nullptr ||
@@ -2335,7 +2344,7 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
         return VN_INVALID_ARG;
     return ReadPackCanonicalOpened(std::move(source), {}, nullptr, registry, out, samples, byteCount,
         artifactHash, maxBytes, equalCandidates, retryWithBytes, nullptr, budget, sampleStaging,
-        demand, metadataOnly);
+        demand, metadataOnly, mediaRoot);
 } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::PackStorage);
     return VN_PACK_RESIDENT_CAPACITY;
 }
@@ -2349,11 +2358,11 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    const PackMediaDemandResolver* demand, bool metadataOnly) {
+    const PackMediaDemandResolver* demand, bool metadataOnly, SmfMediaRoot* mediaRoot) {
     const auto size = file->ByteCount();
     if (size == 0 || size > SIZE_MAX) return VN_BAD_PACK;
     FileCanonicalSource source{std::move(file), size, maxBytes, registry, equalCandidates,
-                               samples, hooks, demand, metadataOnly};
+                               samples, hooks, demand, metadataOnly, mediaRoot};
     source.readLease = lease;
     source.path = std::move(path);
     source.outputStaging = sampleStaging;
@@ -2369,6 +2378,99 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
 }
 
 } // namespace
+
+VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+    PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
+    if (image.soundMediaReferences.size() != image.media.size()) return VN_BAD_PACK;
+    detail::PackDecodeCharge ownership(staging.Budget()), scratch(staging.Budget());
+    std::vector<PCMRegistry::PreparedPackSamples> completed;
+    detail::DecodeResize(completed, image.media.size(), ownership);
+    using Identity = std::tuple<VnObjectId, std::uint32_t, std::uint32_t, std::string_view>;
+    std::map<Identity, std::size_t> prepared;
+    std::uint64_t residentBytes = 0;
+    for (std::size_t i = 0; i < completed.size(); ++i) {
+        const auto& ref = image.soundMediaReferences[i];
+        const auto& row = image.media[i];
+        const bool external = ref.location == HK_PACK_MEDIA_LOCATION_EXTERNAL;
+        const bool stream = ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM;
+        Identity identity{ref.mediaId, ref.location, ref.loadMode,
+            external ? std::string_view(ref.language) : std::string_view{}};
+        if (const auto prior = prepared.find(identity); prior != prepared.end()) {
+            completed[i] = completed[prior->second].ShareForSound(ref.soundId);
+            continue;
+        }
+        if (external && !root) return VN_CONTENT_NOT_LOADED;
+        std::shared_ptr<const PackMediaRange> range;
+        VnResult result;
+        if (external && stream) {
+            result = root->Locate(ref.mediaId, ref.language, range);
+        } else {
+            auto bytes = source;
+            auto offset = row.blobOffset;
+            auto count = row.blobBytes;
+            if (external) {
+                result = root->Open(ref.mediaId, ref.language, bytes);
+                if (result != VN_OK) return result;
+                offset = 0;
+                count = bytes->ByteCount();
+            }
+            if (!bytes) return VN_BAD_PACK;
+            if (!stream) {
+                if (count > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
+                residentBytes += count;
+            }
+            const auto budget = staging.Budget();
+            const auto remaining = [&] {
+                return static_cast<std::size_t>(budget ? std::min<std::uint64_t>(budget->limit - budget->live, SIZE_MAX) : SIZE_MAX);
+            };
+            SmfMedia smf;
+            result = OpenSmfMedia(bytes, offset, count, remaining(), smf);
+            if (result != VN_OK) return result;
+            if (!external && row.blobChecksum != smf.metadataHash) return VN_BAD_PACK;
+            detail::PackDecodeCharge metadata(staging.Budget());
+            metadata.Add(smf.metadataBytes);
+            if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, remaining(), range);
+            else result = PrepareSmfResident(registry, ref.soundId, smf, completed[i], ownership);
+            if (stream && result == VN_OK) ownership.Merge(std::move(metadata));
+        }
+        if (result != VN_OK) return result;
+        if (stream) {
+            result = registry.PreparePackRangeSamples(ref.soundId, std::move(range), &completed[i]);
+            if (result != VN_OK) return result;
+        }
+        scratch.AddRows<decltype(prepared)::value_type>(1);
+        prepared.emplace(identity, i);
+    }
+    samples = std::move(completed);
+    staging.Merge(std::move(ownership));
+    return VN_OK;
+} catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
+
+VnResult PreparePackSmfSpan(const PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+    PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
+    for (const auto& ref : image.soundMediaReferences) {
+        if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
+            return VN_CAPABILITY_UNAVAILABLE;
+    }
+    class BorrowedSpan final : public StreamByteSource {
+    public:
+        explicit BorrowedSpan(std::span<const std::uint8_t> data) : data_(data) {}
+        std::uint64_t ByteCount() const noexcept override { return data_.size(); }
+        StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
+                                StreamReadCancellation cancel) const override {
+            if (cancel.IsCancelled()) return {StreamReadStatus::Cancelled, 0};
+            if (offset > data_.size() || count > data_.size() - offset) return {StreamReadStatus::IoError, 0};
+            if (count) std::memcpy(out, data_.data() + offset, count);
+            return {StreamReadStatus::Ok, count};
+        }
+    private:
+        std::span<const std::uint8_t> data_;
+    };
+    return PreparePackSmfMedia(image, std::make_shared<BorrowedSpan>(bytes), registry,
+        root, samples, staging, maxResidentBytes);
+} catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 
 void CollectSoundStreaming(const ContainerWorldInstallViewV1& view,
                            std::vector<PackSoundStreamingRow>* out) {
