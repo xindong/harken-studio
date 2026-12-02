@@ -14096,6 +14096,7 @@ public:
     // only.
     PackLogicStore logicPacks;
     PackComposition packComposition;
+    std::shared_ptr<class SmfMediaRoot> mediaRoot;
     PackTable packs; // registry entries of loaded packs reference the
                           // pack buffers; both live for the engine's life,
                           // and teardown never dereferences sample data

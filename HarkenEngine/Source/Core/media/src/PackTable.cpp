@@ -558,6 +558,7 @@ VnResult PackTable::Load(const char* utf8Path, PCMRegistry& registry,
         entry.soundId = e.soundId;
         entry.mediaChecksum = e.blobChecksum;
         entry.mediaChecksumKnown = true;
+        entry.explicitMediaReference = e.explicitMediaReference;
         entry.flags = e.flags;
         entry.frameCount = e.frameCount;
         entry.loopStartFrame = e.loopStartFrame;
@@ -745,6 +746,7 @@ VnResult PackTable::PrepareReplace(VnPackHandle handle, const char* utf8Path,
         entry.soundId = e.soundId;
         entry.mediaChecksum = e.blobChecksum;
         entry.mediaChecksumKnown = true;
+        entry.explicitMediaReference = e.explicitMediaReference;
         entry.flags = e.flags;
         entry.frameCount = e.frameCount;
         entry.loopStartFrame = e.loopStartFrame;
@@ -1229,6 +1231,7 @@ VnResult PackTable::PrepareCanonicalSet(
                 next.soundId = media.soundId;
                 next.mediaChecksum = media.blobChecksum;
                 next.mediaChecksumKnown = true;
+                next.explicitMediaReference = media.explicitMediaReference;
                 next.flags = media.flags;
                 next.frameCount = media.frameCount;
                 next.loopStartFrame = media.loopStartFrame;
@@ -2411,7 +2414,8 @@ VnResult PackTable::LookupExact(
 VnResult PackTable::LookupExactReference(
     PackResourceRevisionToken resourceToken, VnSoundId soundId,
     const PCMRegistry& registry, PCMRegistry::PackReference* out,
-    std::uint64_t* mediaChecksum, bool* checksumKnown) const noexcept {
+    std::uint64_t* mediaChecksum, bool* checksumKnown, bool* explicitMediaReference) const noexcept {
+    if (explicitMediaReference) *explicitMediaReference = false;
     if (checksumKnown != nullptr) *checksumKnown = false;
     if (mediaChecksum != nullptr) *mediaChecksum = 0;
     if (resourceToken == 0 || out == nullptr) {
@@ -2430,6 +2434,7 @@ VnResult PackTable::LookupExactReference(
                     if (metadata.soundId == soundId) {
                         if (mediaChecksum != nullptr) *mediaChecksum = metadata.mediaChecksum;
                         if (checksumKnown != nullptr) *checksumKnown = metadata.mediaChecksumKnown;
+                        if (explicitMediaReference) *explicitMediaReference = metadata.explicitMediaReference;
                         break;
                     }
                 return VN_OK;
@@ -2440,6 +2445,7 @@ VnResult PackTable::LookupExactReference(
                 *out = entry.registration;
                 if (mediaChecksum != nullptr) *mediaChecksum = entry.mediaChecksum;
                 if (checksumKnown != nullptr) *checksumKnown = entry.mediaChecksumKnown;
+                if (explicitMediaReference) *explicitMediaReference = entry.explicitMediaReference;
                 return VN_OK;
             }
         }
@@ -2454,6 +2460,7 @@ VnResult PackTable::LookupExactReference(
                 *out = entry.registration;
                 if (mediaChecksum != nullptr) *mediaChecksum = entry.mediaChecksum;
                 if (checksumKnown != nullptr) *checksumKnown = entry.mediaChecksumKnown;
+                if (explicitMediaReference) *explicitMediaReference = entry.explicitMediaReference;
                 return VN_OK;
             }
             if (entry.soundId != soundId ||
@@ -2465,6 +2472,7 @@ VnResult PackTable::LookupExactReference(
                 *out = reference;
                 if (mediaChecksum != nullptr) *mediaChecksum = entry.mediaChecksum;
                 if (checksumKnown != nullptr) *checksumKnown = entry.mediaChecksumKnown;
+                if (explicitMediaReference) *explicitMediaReference = entry.explicitMediaReference;
                 return VN_OK;
             }
         }
@@ -2488,7 +2496,8 @@ VnResult PackTable::LookupExactClosure(
 VnResult PackTable::LookupExactClosureReference(
     PackResourceClosureToken closureToken, VnSoundId soundId,
     const PCMRegistry& registry, PCMRegistry::PackReference* out,
-    std::uint64_t* mediaChecksum, bool* checksumKnown) const noexcept {
+    std::uint64_t* mediaChecksum, bool* checksumKnown, bool* explicitMediaReference) const noexcept {
+    if (explicitMediaReference) *explicitMediaReference = false;
     if (checksumKnown != nullptr) *checksumKnown = false;
     if (mediaChecksum != nullptr) *mediaChecksum = 0;
     if (out == nullptr || closureToken == 0) {
@@ -2505,7 +2514,7 @@ VnResult PackTable::LookupExactClosureReference(
         ResourceClosureTokens(rowIndex);
     for (std::size_t i = 0; i < row->resourceCount; ++i) {
         const VnResult result = LookupExactReference(stored[i], soundId, registry, out,
-                                                     mediaChecksum, checksumKnown);
+                                                     mediaChecksum, checksumKnown, explicitMediaReference);
         if (result == VN_OK) {
             return VN_OK;
         }

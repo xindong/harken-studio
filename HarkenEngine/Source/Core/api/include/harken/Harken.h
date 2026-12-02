@@ -1884,6 +1884,10 @@ VnResult Vn_LoadCurrentWorld(const VnCurrentWorldLoadDesc* desc,
  * A canonical pack whose playback-program
  * bodyVintage is not the current write table refuses with VN_PACK_INCOMPATIBLE;
  * payload damage is VN_BAD_PACK. */
+/* Set the absolute UTF-8 Media directory for subsequent Pack activations.
+ * Already active Packs keep their original external media location. */
+VnResult Vn_SetMediaRoot(const char* utf8MediaDirectory);
+
 VnResult Vn_LoadPack(const VnPackDesc* desc,
                           VnPackHandle* outHandle);
 

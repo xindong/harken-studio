@@ -37,6 +37,7 @@
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackLogicImage.h"
+#include "harken/media/SmfMediaRoot.h"
 #include "ResidentPackDirectory.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
 #include "harken/core/PackComposition.h"
@@ -8507,6 +8508,7 @@ Destination CopyTimelineVoiceInstallFacts(const Source& source) noexcept {
     facts.streamFrameCount = source.streamFrameCount;
     facts.streamContentRevision = source.streamContentRevision;
     facts.streamSourceGeneration = source.streamSourceGeneration;
+    facts.streamPreparation = source.streamPreparation;
     facts.streamLoopStartFrame = source.streamLoopStartFrame;
     facts.streamLoopEndFrame = source.streamLoopEndFrame;
     facts.timelineResync = source.timelineResync;
@@ -23015,6 +23017,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         (cut.effectEdgeCount != 0 && cut.effectEdges == nullptr))
         return harken::PlayableStartStatus::InvalidInput;
     bool streamed = cut.streamingMode != 0;
+    bool explicitMediaReference = false;
     const bool leased = leaseOrNull != nullptr && leaseOrNull->leaseToken != 0;
     harken::PCMView media{};
     harken::StreamManager::StreamFacts streamFacts{};
@@ -23024,14 +23027,15 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         harken::PCMRegistry::PackReference reference;
         if (engine.packs.LookupExactClosureReference(
                 leaseOrNull->resourceClosureToken, cut.leaf.stableId,
-                engine.registry, &reference) != VN_OK) {
+                engine.registry, &reference, nullptr, nullptr, &explicitMediaReference) != VN_OK) {
             return harken::PlayableStartStatus::MediaMismatch;
         }
-        const auto range = streamed ? reference.Range() : nullptr;
+        const auto range = (streamed || explicitMediaReference) ? reference.Range() : nullptr;
         if (range != nullptr) {
             if (!allowDirectActionStream) return harken::PlayableStartStatus::CapabilityUnavailable;
-            if (engine.streams.ResolvePackSource(range, &streamFacts) != VN_OK ||
-                streamFacts.contentRevision != cut.leaf.contentRevision)
+            streamed = true;
+            if (engine.streams.ResolvePackSource(range, &streamFacts, &source.facts.streamPreparation) != VN_OK ||
+                (!explicitMediaReference && streamFacts.contentRevision != cut.leaf.contentRevision))
                 return harken::PlayableStartStatus::MediaMismatch;
         } else {
             streamed = false;
@@ -23047,7 +23051,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         media = engine.registry.Lookup(cut.leaf.stableId);
     }
     if ((!streamed &&
-         (!media.Valid() || media.contentRevision != cut.leaf.contentRevision)) ||
+         (!media.Valid() || (!explicitMediaReference && media.contentRevision != cut.leaf.contentRevision))) ||
         (streamed && engine.streams.WorkerState() !=
                          harken::StreamWorkerState::Ready)) {
         return harken::PlayableStartStatus::MediaMismatch;
@@ -122472,7 +122476,8 @@ VnResult Vn_SeekActionFiring(const VnActionSeekDescV1* desc,
                     media = engine->registry.Lookup(row.leaf.stableId);
                 }
                 if (!media.Valid() ||
-                    media.contentRevision != row.leaf.contentRevision) {
+                    media.contentRevision != (voice.capturedMedia.Valid() ?
+                        voice.capturedMedia.contentRevision : row.leaf.contentRevision)) {
                     return VN_STALE_HANDLE;
                 }
                 sourceSampleRate = media.sampleRate;
@@ -128932,6 +128937,7 @@ std::vector<PackEntry> MakeCanonicalMediaEntries(
         PackEntry entry;
         entry.soundId = item.soundId;
         entry.flags = item.flags;
+        entry.explicitMediaReference = item.explicitMediaReference;
         entry.frameCount = item.frameCount;
         entry.loopStartFrame = item.loopStartFrame;
         entry.loopEndFrame = item.loopEndFrame;
@@ -130169,7 +130175,8 @@ struct CanonicalResidentUpgrades {
     VnResult Add(Engine& engine, const CanonicalMediaDemand& demand, VnSoundId soundId,
                  const PCMRegistry::PackReference& reference) {
         bool streamed = true;
-        if (!reference.Valid() || reference.View().Valid() || reference.Range() == nullptr ||
+        const auto range = reference.Range();
+        if (!range || range->external || range->smf || reference.View().Valid() ||
             !demand.Defined(soundId, &streamed) || streamed ||
             std::any_of(prepared.begin(), prepared.end(),
                 [&](const auto& upgrade) { return upgrade.Targets(reference); }))
@@ -130391,16 +130398,19 @@ void CollectCanonicalSetDemand(Engine& engine, const VnCanonicalPackSetActivatio
 
 // Prepare all rows of a mixed memory-backed member together. Pack publication
 // consumes either raw PCM bytes or a complete array of unpublished owners.
-VnResult PrepareCompressedMember(Engine& engine, const PackCanonicalImage& image,
-    const std::uint8_t* bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging) {
+VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
+    std::span<const std::uint8_t> bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, SmfMediaRoot* mediaRoot) {
+    if (!image.soundMediaReferences.empty())
+        return PreparePackSmfSpan(image, bytes, engine.registry, mediaRoot, samples, staging,
+            engine.config.maxPackResourceBytes ? engine.config.maxPackResourceBytes : UINT64_MAX);
     if (std::none_of(image.media.begin(), image.media.end(), [](const auto& row) {
             return row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
         })) return VN_OK;
     detail::DecodeResize(samples, image.media.size(), staging);
     for (std::size_t i = 0; i < image.media.size(); ++i) {
         const auto& row = image.media[i];
-        const auto* blob = bytes + row.blobOffset;
+        const auto* blob = bytes.data() + row.blobOffset;
         VnResult result;
         if (row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
             const auto available = staging.Budget()->limit - staging.Budget()->live;
@@ -130462,10 +130472,10 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
         parsed = byteSource != nullptr
             ? ReadPackCanonicalSource(byteSource, engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, budget, &out->sampleStaging, demand)
+                  candidates, &retry, budget, &out->sampleStaging, demand, false, engine.mediaRoot.get())
             : ReadPackCanonicalFile(path.c_str(), engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand);
+                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, engine.mediaRoot.get());
         if (parsed == VN_OK) {
             // Storage was chosen from definitions collected earlier; a changed
             // artifact could have changed them.
@@ -130514,8 +130524,8 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     }
     if (parsed != VN_OK) { return parsed; }
     if (!out->boundedFile) {
-        const auto prepared = PrepareCompressedMember(engine, out->image, preparedBytes,
-            out->samples, out->sampleStaging);
+        const auto prepared = PrepareMemoryMember(engine, out->image, {preparedBytes, static_cast<std::size_t>(out->byteCount)},
+            out->samples, out->sampleStaging, engine.mediaRoot.get());
         if (prepared != VN_OK) return prepared;
         if (!out->samples.empty()) {
             out->bytes.reset();
@@ -131384,7 +131394,11 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
                     &resolver, demandCollected[i] != 0 ? &demandRows[i] : nullptr);
                 if (loaded != VN_OK) return loaded;
             }
-            if (operations != nullptr && old != nullptr && captured.hash == old->contentHash)
+            const auto& references = captured.image.soundMediaReferences;
+            const bool hasExternal = std::any_of(references.begin(), references.end(), [](const auto& ref) {
+                return ref.location == HK_PACK_MEDIA_LOCATION_EXTERNAL;
+            });
+            if (operations != nullptr && old != nullptr && captured.hash == old->contentHash && !hasExternal)
                 captured.keptOwner = old;
         }
         const auto& image = captured.image;
@@ -132365,15 +132379,15 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
     if (static_cast<std::uint32_t>(token.Handle() >> 32) == UINT32_MAX) {
         return VN_RUNTIME_RECREATE_REQUIRED;
     }
-    std::vector<PackEntry> mediaEntries = MakeCanonicalMediaEntries(image.media);
     const PackRevisionKey revisionKey =
         MakeCanonicalRevisionKey(token.Handle(), image);
     std::vector<PCMRegistry::PreparedPackSamples> decoded;
     if (samples == nullptr) {
-        const auto result = PrepareCompressedMember(engine, image, owned.get(), decoded, staging);
+        const auto result = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, decoded, staging, engine.mediaRoot.get());
         if (result != VN_OK) return result;
         if (!decoded.empty()) samples = &decoded;
     }
+    std::vector<PackEntry> mediaEntries = MakeCanonicalMediaEntries(image.media);
     PackTable::AlignedBuffer noMediaBytes;
     const VnResult loaded = engine.packs.LoadPrepared(
         &token, samples ? noMediaBytes : owned, std::move(mediaEntries), image.media, engine.registry,
@@ -132646,7 +132660,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         bool retry = false;
         const auto read = ReadPackCanonicalFile(path.c_str(), engine.registry, &image, &samples,
             &byteCount, &artifactHash, engine.config.maxPackDecodeStagingBytes, {}, &retry, nullptr, budget, &sampleStaging,
-            &resolver);
+            &resolver, false, engine.mediaRoot.get());
         if (read == VN_OK) boundedFile = true;
         else if (!retry) return read;
     }
@@ -132692,7 +132706,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         boundedFile = true;
     }
     if (!boundedFile) {
-        const auto prepared = PrepareCompressedMember(engine, image, owned.get(), samples, sampleStaging);
+        const auto prepared = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, samples, sampleStaging, engine.mediaRoot.get());
         if (prepared != VN_OK) return prepared;
         if (!samples.empty()) {
             owned.reset();
@@ -132980,6 +132994,15 @@ VnResult Vn_ClearVoiceBinding(VnVoiceHandle handle, VnBindingId bindingId) {
 
 
 
+
+VnResult Vn_SetMediaRoot(const char* utf8MediaDirectory) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        auto* engine = harken::detail::g_engine;
+        if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        return harken::SmfMediaRoot::Create(utf8MediaDirectory, engine->mediaRoot);
+    });
+}
 
 VnResult Vn_LoadPack(const VnPackDesc* desc, VnPackHandle* outHandle) {
     return harken::detail::InvokeApi([&]() -> VnResult {
