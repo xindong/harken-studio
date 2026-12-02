@@ -2089,9 +2089,12 @@ TEST(CanonicalPackSetActivate, TraceStartActivateWritesCall135) {
     EXPECT_NE(0u, outputHandle);
 }
 
-int ReplayV2ActivationTrace(const std::filesystem::path& tracePath, std::string& output) {
+int ReplayV2ActivationTrace(const std::filesystem::path& tracePath, std::string& output,
+                            const std::filesystem::path& capture = {}) {
     std::string command = std::string("\"") + HARKEN_HOST_PATH +
-        "\" trace-replay \"" + tracePath.string() + "\" 2>&1";
+        "\" trace-replay \"" + tracePath.string() + "\"";
+    if (!capture.empty()) command += " --capture \"" + capture.string() + "\"";
+    command += " 2>&1";
 #ifdef _WIN32
     command = "\"" + command + "\"";
     FILE* pipe = _popen(command.c_str(), "rt");
@@ -4480,7 +4483,18 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
         ASSERT_TRUE(std::filesystem::remove(set.init));
         if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
         std::string output;
-        EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
+        const auto raw = set.directory / "replay.f32";
+        ASSERT_EQ(0, ReplayV2ActivationTrace(trace, output, raw)) << output;
+        std::ifstream capture(raw, std::ios::binary);
+        ASSERT_TRUE(capture);
+        harkentest::Capture replay;
+        std::array<float, 2> frame{};
+        while (capture.read(reinterpret_cast<char*>(frame.data()), sizeof(frame))) {
+            replay.left.push_back(frame[0]);
+            replay.right.push_back(frame[1]);
+        }
+        ASSERT_TRUE(capture.eof());
+        ExpectSameAudible(reference, replay, kFrames);
     }
 }
 

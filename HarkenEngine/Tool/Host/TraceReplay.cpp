@@ -306,6 +306,7 @@ struct BlobStore {
     std::deque<std::vector<const float*>> planes;
     // Pack spans point into the immutable journal, which outlives replay.
     std::deque<VnPackByteSpan> packs;
+    bool usesRecordedStreams = false;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> packGenerations;
 };
 
@@ -1838,6 +1839,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             if (member.operation == VN_PACK_MEMBER_KEEP) {
                 if (resource != 0) return 1;
             } else if (randomAccess) {
+                blobs.usesRecordedStreams = true;
                 auto& span = blobs.packs[resource - 1];
                 auto& source = sources[i];
                 source.structSize = sizeof(source);
@@ -3661,6 +3663,7 @@ int RunTraceReplay(int argc, char** argv) {
                 exitCode = 1;
                 break;
             }
+            if (blobs.usesRecordedStreams) engine->streams.SyncServe();
             PumpOneBlock(engine, capture);
             ++stats.blocks;
             ++nextBlockIndex;
