@@ -561,7 +561,8 @@ bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8
     const auto begin = index ? point.PacketOffset() : 0;
     const bool last = index + 1u == m.seek.size();
     const auto end = last ? m.packetBytes : m.seek[index + 1u].PacketOffset();
-    if (!bytes || count != end - begin) return false;
+    const auto segmentBytes = static_cast<std::size_t>(end - begin);
+    if (!bytes || count < segmentBytes) return false;
     const auto raw = std::uint64_t(index) * m.seekGranularity + m.prerollFrames;
     const auto loop = m.loopStart + m.prerollFrames;
     auto produced = index ? raw - point.discardFrames : 0;
@@ -586,18 +587,23 @@ bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8
         previousOffset = offset;
         return true;
     };
-    for (std::size_t at = 0; at < count;) {
-        if (count - at <= 4) return false;
+    for (std::size_t at = 0; at < segmentBytes;) {
+        if (segmentBytes - at <= 4) return false;
         const auto n = LoadLE32(bytes + at);
-        if (!n || n > count - at - 4 || !consume(begin + at, settings_->PacketBlock(bytes + at + 4, n))) return false;
+        if (!n || n > segmentBytes - at - 4 || !consume(begin + at, settings_->PacketBlock(bytes + at + 4, n))) return false;
         at += 4u + n;
     }
     if (last) return sawSeek && produced == m.prerollFrames + m.frames + m.tailFrames;
     // The next warmup packet completes the last overlap of this segment.
     // Its first byte contains the packet type and all six possible mode bits.
-    std::uint8_t next[5];
-    if (ReadStreamBytes(source, prefixBytes + end, next, sizeof(next), cancellation) != StreamReadStatus::Ok ||
-        !LoadLE32(next) || !consume(end, settings_->PacketBlock(next + 4, 1))) return false;
+    std::uint8_t lookahead[5];
+    const auto* next = bytes + segmentBytes;
+    if (count - segmentBytes < sizeof(lookahead)) {
+        if (ReadStreamBytes(source, prefixBytes + end, lookahead, sizeof(lookahead), cancellation) != StreamReadStatus::Ok)
+            return false;
+        next = lookahead;
+    }
+    if (!LoadLE32(next) || !consume(end, settings_->PacketBlock(next + 4, 1))) return false;
     const auto nextRaw = raw + m.seekGranularity;
     return sawSeek && produced == nextRaw - m.seek[index + 1u].discardFrames;
 }

@@ -564,7 +564,8 @@ void StreamManager::SetPcmRefillInterval(StreamSlot& slot, const StreamFile& fil
     const auto chunk = file.chunkFrames;
     const auto written = ring.writeIndex.load(std::memory_order_relaxed);
     std::uint64_t until = 0;
-    if (file.planar && file.toc.channelCount == 1 &&
+    if ((file.planar || (file.packRange && file.packRange->smf && !file.vorbis &&
+            std::endian::native == std::endian::little)) && file.toc.channelCount == 1 &&
         file.toc.sampleRate <= 48000u && ring.capacity == 16384u && chunk != 0 &&
         chunk <= ring.capacity / 4u && ring.capacity % (2 * chunk) == 0 &&
         written % chunk == slot.nextFrame % chunk) {
@@ -1583,8 +1584,11 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
     for (std::uint32_t at = 0; at < frames; at += job.chunkFrames) {
         if (job.cancellation.IsCancelled()) return false;
         const auto* samples = job.directMono + at;
-        if (!MatchesFinitePackPcmChunk(samples, job.chunkFrames,
-                file.Checksums()[job.chunkIndex + at / job.chunkFrames])) return false;
+        // The SMF source already verified all bytes read directly into the unpublished ring reservation.
+        if (file.packRange && file.packRange->smf) {
+            if (!AllSamplesFinite(samples, job.chunkFrames)) return false;
+        } else if (!MatchesFinitePackPcmChunk(samples, job.chunkFrames,
+                       file.Checksums()[job.chunkIndex + at / job.chunkFrames])) return false;
         job.verifiedFrames += job.chunkFrames;
     }
     return true;
@@ -1690,8 +1694,9 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     const StreamFile& file = *job.file;
     const auto bytes = static_cast<std::size_t>(job.chunkBytes);
     if (file.packRange && file.packRange->smf) {
-        return !file.vorbis || file.vorbis->ValidateSmfSegment(job.chunkIndex, window.Selected(), bytes,
-            *file.source, job.cancellation);
+        if (!file.vorbis) return true;
+        const auto available = window.validBytes ? window.validBytes - window.selectedOffset : bytes;
+        return file.vorbis->ValidateSmfSegment(job.chunkIndex, window.Selected(), available, *file.source, job.cancellation);
     }
     if (file.vorbis)
         return PackStreamSegmentFingerprint(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
@@ -1889,7 +1894,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             // Transfer to direct reads only when its last prefetched chunk was consumed.
             const bool exhausted = slot.window.storage.empty() || (slot.window.validBytes &&
                 slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float));
-            if ((!file.packRange || !file.packRange->smf) && ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
+            if (ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
                 exhausted && seek.frameInChunk == 0 && chunkFrames <= 16384u &&
                 limit - slot.nextFrame >= chunkFrames) {
                 float* planes[kMaxChannels];

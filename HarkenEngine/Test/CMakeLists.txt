@@ -178,6 +178,7 @@ add_executable(harken_runtime_tests
     UnitTest/EffectParamBindingTableTest.cpp
     UnitTest/EffectParamBindingE2ETest.cpp
     UnitTest/StreamFormatTest.cpp
+    UnitTest/SmfMediaTest.cpp
     UnitTest/StreamRegisterTest.cpp
     UnitTest/StreamPlaybackTest.cpp
     UnitTest/StreamWorkerLifecycleTest.cpp
