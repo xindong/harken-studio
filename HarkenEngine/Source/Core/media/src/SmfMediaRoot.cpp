@@ -72,7 +72,7 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
     return VN_OK;
 }
 VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
-                                     std::shared_ptr<const PackMediaRange>& out) const {
+                                     std::shared_ptr<const PackMediaRange>& out) const try {
     std::lock_guard lock(mutex_);
     if (auto current = opened_.lock()) {
         out = std::move(current);
@@ -87,5 +87,9 @@ VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
     result = PrepareSmfRange(codec, media, budget, out);
     if (result == VN_OK) opened_ = out;
     return result;
+} catch (const std::bad_alloc&) {
+    return VN_PACK_RESIDENT_CAPACITY;
+} catch (const std::filesystem::filesystem_error&) {
+    return VN_CONTENT_NOT_LOADED;
 }
 }
