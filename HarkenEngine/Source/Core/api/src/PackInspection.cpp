@@ -16,16 +16,34 @@
 namespace {
 using namespace harken;
 
-VnResult Decode(const VnPackByteSpan& span, PackCanonicalImage& image,
-                CurrentWorldBodyImage& body, std::uint64_t& hash) {
-    const auto parsed = ParsePackCanonicalImage(span.bytes, span.byteCount, &image, &hash);
-    if (parsed != VN_OK) return parsed;
+VnResult DecodeBody(const PackCanonicalImage& image, CurrentWorldBodyImage& body) {
     if (!image.hasPartition || image.requirement.storageModelVersion != 2) return VN_PACK_INCOMPATIBLE;
     const auto decoded = body.DecodeWithResult(image.partitionBody.data(), image.partitionBody.size(),
         image.partitionHeader.bodyVintage, CurrentWorldDecodeMode::StrictArtifact);
     if (decoded == CurrentWorldBodyDecodeResult::Capacity) return VN_PACK_RESIDENT_CAPACITY;
     return decoded == CurrentWorldBodyDecodeResult::Ok && body.ProductionView() != nullptr
         ? VN_OK : VN_BAD_PACK;
+}
+
+VnResult Decode(const VnPackByteSpan& span, PackCanonicalImage& image,
+                CurrentWorldBodyImage& body, std::uint64_t& hash) {
+    const auto parsed = ParsePackCanonicalImage(span.bytes, span.byteCount, &image, &hash);
+    return parsed == VN_OK ? DecodeBody(image, body) : parsed;
+}
+
+VnResult DecodeFile(const std::shared_ptr<const StreamByteSource>& file, PackCanonicalImage& image, CurrentWorldBodyImage& body, std::uint64_t& hash) {
+    PCMRegistry registry;
+    std::vector<PCMRegistry::PreparedPackSamples> unused;
+    std::uint64_t size = 0;
+    bool retryWithBytes = false;
+    auto result = ReadPackCanonicalSource(file, registry, &image, &unused, &size,
+        &hash, 0, {}, &retryWithBytes, {}, nullptr, nullptr, true);
+    if (result == VN_OK && !image.soundMediaReferences.empty()) return DecodeBody(image, body);
+    if (result != VN_OK && !retryWithBytes) return result;
+    // Legacy identity and integrity cover the whole artifact, including sample bytes.
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file->ByteCount()));
+    if (ReadStreamBytes(*file, 0, bytes.data(), bytes.size(), {}) != StreamReadStatus::Ok) return VN_BAD_PACK;
+    return Decode({sizeof(VnPackByteSpan), 0, bytes.data(), bytes.size()}, image, body, hash);
 }
 
 bool MainBusGain(const PackCanonicalImage& init, VnObjectId id, float& db) {
@@ -221,8 +239,8 @@ VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* d
     });
 }
 
-VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
-                                  VnPackInspectReportV1* report) {
+static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1* desc,
+                                    VnPackInspectReportV1* report) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     if (desc == nullptr || report == nullptr || desc->structSize != sizeof(*desc) ||
         report->structSize != sizeof(*report) || desc->flags != 0 ||
@@ -236,14 +254,23 @@ VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
             return span.structSize == sizeof(span) && span.reserved0 == 0 &&
                 span.bytes != nullptr && span.byteCount != 0 && span.byteCount <= SIZE_MAX;
         };
-        if (!valid(desc->pack)) return VN_INVALID_ARG;
+        std::shared_ptr<const StreamByteSource> file;
+        auto packBytes = desc->pack.byteCount;
+        if (path) {
+            if (!*path || desc->pack.bytes || packBytes || desc->pack.reserved0 ||
+                (desc->pack.structSize && desc->pack.structSize != sizeof(desc->pack))) return VN_INVALID_ARG;
+            file = OpenStreamByteSource(path);
+            if (!file) return VN_BAD_PACK;
+            packBytes = file->ByteCount();
+            if (!packBytes || packBytes > SIZE_MAX) return VN_BAD_PACK;
+        } else if (!valid(desc->pack)) return VN_INVALID_ARG;
         auto budget = desc->maxInputBytes;
-        if (desc->pack.byteCount > budget) return VN_PACK_RESIDENT_CAPACITY;
-        budget -= desc->pack.byteCount;
+        if (packBytes > budget) return VN_PACK_RESIDENT_CAPACITY;
+        budget -= packBytes;
         PackCanonicalImage pack, initImage;
         CurrentWorldBodyImage body, initBody;
         std::uint64_t packHash = 0, initHash = 0;
-        auto result = Decode(desc->pack, pack, body, packHash);
+        auto result = file ? DecodeFile(file, pack, body, packHash) : Decode(desc->pack, pack, body, packHash);
         if (result != VN_OK) return result;
         const bool isInit = pack.packKind == HK_PACK_KIND_INIT;
         if (!isInit && pack.packKind != HK_PACK_KIND_CANONICAL_CONTENT) return VN_BAD_PACK;
@@ -340,6 +367,16 @@ VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
         harken::detail::RecordLogicAllocFailure(failure, harken::detail::LogicAllocSite::ApiEntry); return VN_PACK_RESIDENT_CAPACITY; }
     catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::PackStorage); return VN_BAD_PACK; }
     });
+}
+
+VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc, VnPackInspectReportV1* report) {
+    return InspectCanonicalPack(nullptr, desc, report);
+}
+
+extern "C" VnResult Vn_InspectCanonicalPackFileV1(const char* utf8PackPath, const VnPackInspectDescV1* desc,
+                                                  VnPackInspectReportV1* report) {
+    if (!utf8PackPath) return VN_INVALID_ARG;
+    return InspectCanonicalPack(utf8PackPath, desc, report);
 }
 
 extern "C" VnResult Vn_InspectInitPack(const VnPackLoadDesc* desc,

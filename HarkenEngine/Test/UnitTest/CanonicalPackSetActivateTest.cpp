@@ -42,6 +42,8 @@
 #include <thread>
 #include <vector>
 
+extern "C" VnResult Vn_InspectCanonicalPackFileV1(const char*, const VnPackInspectDescV1*, VnPackInspectReportV1*);
+
 #ifndef HARKEN_TEMP_DIR
 #error "HARKEN_TEMP_DIR must point at the repository's .temp directory"
 #endif
@@ -3968,6 +3970,45 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
                 }
             }
         }
+    }
+}
+
+TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums) {
+    using namespace packstream;
+    PathSet set("smf-file-inspection");
+    auto init = Build(true, PackId("Init"));
+    const auto pcm = PlanarSignal(0.25f);
+    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> smf;
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
+    SmfReferenceFixture ref{harkentest::ObjectId(8311), false, true, smf};
+    for (bool native : {false, true}) {
+        auto bytes = BuildSoundContent(PathSet::ContentId(), 1, true, pcm, 0, false, 0, nullptr, 0, 0.0f,
+                                       native ? &ref : nullptr);
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
+        VnPackInspectDescV1 d{sizeof(d)};
+        d.init = {sizeof(d.init), 0, init.data(), init.size()};
+        d.pack = {sizeof(d.pack), 0, bytes.data(), bytes.size()};
+        d.rootActionId = action;
+        d.maxInputBytes = bytes.size() + init.size();
+        VnPackInspectReportV1 memory{sizeof(memory)}, file{sizeof(file)};
+        ASSERT_EQ(VN_OK, Vn_InspectCanonicalPackV1(&d, &memory));
+        d.pack = {};
+        ASSERT_EQ(VN_OK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        EXPECT_EQ(memory.contentHash, file.contentHash);
+        EXPECT_EQ(memory.initContentHash, file.initContentHash);
+        EXPECT_EQ(memory.executionFingerprint, file.executionFingerprint);
+        EXPECT_EQ(memory.mediaCount, file.mediaCount);
+        EXPECT_EQ(memory.occurrenceCount, file.occurrenceCount);
+        EXPECT_EQ(memory.previewKind, file.previewKind);
+        --d.maxInputBytes;
+        EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        ++d.maxInputBytes;
+        bytes.back() ^= 1;
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
+        EXPECT_EQ(native ? VN_OK : VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        if (native) EXPECT_EQ(memory.contentHash, file.contentHash);
     }
 }
 
