@@ -2,6 +2,7 @@
 #include "harken/media/PackLogicImage.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -36,7 +37,23 @@ void Extract(const fs::path& input, VnSoundId id, const fs::path& output) {
         static_cast<std::size_t>(row.blobOffset), static_cast<std::size_t>(row.blobBytes));
     std::vector<std::uint8_t> converted;
     auto smf = payload;
-    if (!row.explicitMediaReference) {
+    if (row.explicitMediaReference) {
+        harken::SmfMedia media;
+        if (harken::OpenSmfMedia(harken::MakePackSpanSource(payload), 0, payload.size(), SIZE_MAX, media) != VN_OK ||
+            media.metadataHash != row.blobChecksum)
+            throw std::runtime_error("Invalid embedded SMF metadata");
+        std::array<std::uint8_t, HK_SMF_CHECK_BLOCK_BYTES> block;
+        auto hash = harken::kFnv1a64OffsetBasis;
+        const auto length = media.payload->ByteCount();
+        for (std::uint64_t offset = 0; offset < length;) {
+            const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(block.size(), length - offset));
+            if (harken::ReadStreamBytes(*media.payload, offset, block.data(), count, {}) != harken::StreamReadStatus::Ok)
+                throw std::runtime_error("Invalid embedded SMF block");
+            hash = harken::Fnv1a64(block.data(), count, hash);
+            offset += count;
+        }
+        if (hash != media.payloadChecksum) throw std::runtime_error("Invalid embedded SMF checksum");
+    } else {
         const auto loop = harken::CanonicalPcmLoop(row);
         const harken::SmfInfo info{row.sampleRate, row.channelCount, row.sampleFormat,
             row.frameCount, loop.startFrame, loop.endFrame};
