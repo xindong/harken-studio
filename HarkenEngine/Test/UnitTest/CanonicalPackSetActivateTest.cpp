@@ -4449,7 +4449,7 @@ VnCanonicalPackSetMemberV2 ByteSourceMember(std::uint64_t id, bool init,
 
 } // namespace packstream
 
-TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackIsGone) {
+void CheckCapturedSmfPlayback(bool external) {
     using namespace packstream;
     const auto pcm = PlanarSignal(0.5f);
     const auto reference = ResidentReference("smf-stream-trace-reference", pcm);
@@ -4461,10 +4461,12 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
     std::vector<std::uint8_t> smf;
     ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
                                                  pcm.size() * sizeof(float)}, smf));
-    const SmfReferenceFixture ref{harkentest::ObjectId(8311), false, true, smf};
     for (bool callback : {false, true}) {
         SCOPED_TRACE(callback);
-        PathSet set(callback ? "smf-trace-read-at" : "smf-trace-path");
+        const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, !external || callback, smf};
+        PathSet set(external ? (callback ? "smf-trace-external-stream" : "smf-trace-external-resident") :
+                               (callback ? "smf-trace-read-at" : "smf-trace-path"));
+        const auto externalFile = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
         const auto trace = set.directory / "stream.vtrc";
         {
             MemoryByteSource source;
@@ -4474,6 +4476,10 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
             else ASSERT_TRUE(harkentest::WriteBytes(set.content, source.bytes));
             EngineSession session(StreamConfig());
             ASSERT_EQ(VN_OK, session.InitResult());
+            if (external) {
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
+                ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+            }
             ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
             VnCanonicalPackSetActivationReportV1 report{};
             ASSERT_EQ(VN_OK, Activate(set.members, report));
@@ -4482,6 +4488,13 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
         }
         ASSERT_TRUE(std::filesystem::remove(set.init));
         if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
+        if (external) {
+            const auto changed = PlanarSignal(-0.25f);
+            std::vector<std::uint8_t> different;
+            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(changed.data()),
+                                                         changed.size() * sizeof(float)}, different));
+            ASSERT_TRUE(harkentest::WriteBytes(externalFile, different));
+        }
         std::string output;
         const auto raw = set.directory / "replay.f32";
         ASSERT_EQ(0, ReplayV2ActivationTrace(trace, output, raw)) << output;
@@ -4496,6 +4509,14 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
         ASSERT_TRUE(capture.eof());
         ExpectSameAudible(reference, replay, kFrames);
     }
+}
+
+TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackIsGone) {
+    CheckCapturedSmfPlayback(false);
+}
+
+TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedSmfAfterReplacement) {
+    CheckCapturedSmfPlayback(true);
 }
 
 TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {

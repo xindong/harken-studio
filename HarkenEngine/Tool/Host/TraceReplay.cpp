@@ -22,6 +22,8 @@
 #include "TraceCodec.h"
 #include "TraceFormat.h"
 #include "harken/core/CurrentWorldArtifact.h"
+#include "harken/media/PackLogicImage.h"
+#include "harken/media/SmfMediaRoot.h"
 #include "TraceRecorder.h" // HashFileContents
 #include "harken/core/Utf8Path.h" // non-throwing UTF-8 path construction
 #include "harken/media/PackFormat.h" // Fnv1a64 for the render capture hash
@@ -1817,7 +1819,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const auto baseRevision = r.U64();
         const auto setRevision = r.U64();
         const auto count = r.U32();
-        if (r.failed || (vintage != 1 && vintage != 2) || count == 0 || r.Remaining() < 40 ||
+        if (r.failed || (vintage < 1 || vintage > 3) || count == 0 || r.Remaining() < 40 ||
             count > (r.Remaining() - 40) / 32) return 1;
         std::vector<VnCanonicalPackSetMemberV2> members(count);
         std::vector<VnPackByteSpan> spans(count);
@@ -1832,7 +1834,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             member.source.expectedHandle = RemapPackHandle(packHandles, r.U64());
             member.source.packKind = r.U32();
             const auto tag = r.U64();
-            const bool randomAccess = vintage == 2 && (tag & harken::kTracePackRandomAccess);
+            const bool randomAccess = vintage >= 2 && (tag & harken::kTracePackRandomAccess);
             const auto resource = randomAccess ? tag & ~harken::kTracePackRandomAccess : tag;
             if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size() ||
                 (randomAccess && !resource)) return 1;
@@ -1857,6 +1859,24 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 member.source.release = ReleaseReplayPackBytes;
             }
             outputs[i].structSize = sizeof(outputs[i]);
+        }
+        std::shared_ptr<harken::SmfMediaRoot> external;
+        if (vintage == 3) {
+            harken::SmfMediaRoot::Snapshot files;
+            const auto fileCount = r.U32();
+            if (!fileCount || r.Remaining() < 40 || fileCount > (r.Remaining() - 40) / 28) return 1;
+            for (std::uint32_t i = 0; i < fileCount; ++i) {
+                const auto id = r.ObjectId();
+                std::string language;
+                if (!r.Str(&language)) return 1;
+                const auto resource = r.U64();
+                if (r.failed || resource == 0 || resource > blobs.packs.size()) return 1;
+                const auto& file = blobs.packs[resource - 1];
+                if (!files.emplace(std::make_pair(id, std::move(language)),
+                    harken::MakePackSpanSource({file.bytes, static_cast<std::size_t>(file.byteCount)})).second) return 1;
+            }
+            external = harken::SmfMediaRoot::FromSnapshot(std::move(files));
+            blobs.usesRecordedStreams = true;
         }
         const auto recordedResult = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
         const auto policy = r.U32();
@@ -1899,7 +1919,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             desc.outputMembers = outputs.data();
             VnCanonicalPackSetActivationReportV1 report{};
             report.structSize = sizeof(report);
+            auto previousRoot = engine.mediaRoot;
+            if (external) engine.mediaRoot = std::move(external);
             result = Vn_ActivateCanonicalPackSetV2(&desc, &report);
+            engine.mediaRoot = std::move(previousRoot);
             if (result != recordedResult) return 1;
             if (result == VN_OK) {
                 if (report.resultSetRevision != afterRevision || report.activationGeneration != afterActivation ||

@@ -2495,9 +2495,14 @@ private:
 };
 }
 
+std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
+    std::shared_ptr<const std::uint8_t[]> lifetime) {
+    return std::make_shared<PackSpanSource>(bytes, std::move(lifetime));
+}
+
 VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
     const detail::PackDecodeBudget& budget, PackCanonicalImage& image) {
-    auto source = path ? OpenStreamByteSource(path) : std::make_shared<PackSpanSource>(bytes);
+    auto source = path ? OpenStreamByteSource(path) : MakePackSpanSource(bytes);
     if (!source) return VN_BAD_PACK;
     PCMRegistry registry;
     std::vector<PCMRegistry::PreparedPackSamples> unused;
@@ -2515,7 +2520,7 @@ VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint
         if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
             return VN_CAPABILITY_UNAVAILABLE;
     }
-    return PreparePackSmfMedia(image, std::make_shared<PackSpanSource>(bytes, std::move(snapshot)), registry,
+    return PreparePackSmfMedia(image, MakePackSpanSource(bytes, std::move(snapshot)), registry,
         root, samples, staging, maxResidentBytes);
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 

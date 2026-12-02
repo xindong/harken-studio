@@ -428,6 +428,8 @@ class SmfMediaRoot;
 VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes);
+std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
+    std::shared_ptr<const std::uint8_t[]> lifetime = {});
 VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
     const detail::PackDecodeBudget& budget, PackCanonicalImage& image);
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,

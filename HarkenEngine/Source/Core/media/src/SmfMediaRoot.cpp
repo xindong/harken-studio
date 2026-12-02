@@ -27,6 +27,12 @@ VnResult Components(VnObjectId id, std::string_view language, std::filesystem::p
 }
 }
 
+std::shared_ptr<SmfMediaRoot> SmfMediaRoot::FromSnapshot(Snapshot files) {
+    auto root = std::shared_ptr<SmfMediaRoot>(new SmfMediaRoot({}));
+    root->snapshot_ = std::make_unique<const Snapshot>(std::move(files));
+    return root;
+}
+
 VnResult SmfMediaRoot::Create(const char* directory, std::shared_ptr<SmfMediaRoot>& out) {
     std::filesystem::path path;
     if (!TryMakeUtf8Path(directory, &path) || !path.is_absolute()) return VN_INVALID_ARG;
@@ -42,6 +48,12 @@ VnResult SmfMediaRoot::Open(VnObjectId id, std::string_view language,
     std::filesystem::path dir, file;
     const auto result = Components(id, language, dir, file);
     if (result != VN_OK) return result;
+    if (snapshot_) {
+        const auto found = snapshot_->find({id, std::string(language)});
+        if (found == snapshot_->end()) return VN_CONTENT_NOT_LOADED;
+        out = found->second;
+        return VN_OK;
+    }
     auto opened = OpenContainedMediaSource(root_, dir, file);
     if (!opened) return VN_CONTENT_NOT_LOADED;
     out = std::move(opened);
@@ -55,9 +67,12 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
     if (result != VN_OK) return result;
     const auto relative = dir / file;
     std::error_code ec;
-    if ((!dir.empty() && !std::filesystem::is_directory(std::filesystem::symlink_status(root_ / dir, ec))) ||
-        !std::filesystem::is_regular_file(std::filesystem::symlink_status(root_ / relative, ec)) || ec)
+    if (snapshot_) {
+        if (!snapshot_->contains({id, std::string(language)})) return VN_CONTENT_NOT_LOADED;
+    } else if ((!dir.empty() && !std::filesystem::is_directory(std::filesystem::symlink_status(root_ / dir, ec))) ||
+               !std::filesystem::is_regular_file(std::filesystem::symlink_status(root_ / relative, ec)) || ec) {
         return VN_CONTENT_NOT_LOADED;
+    }
     std::lock_guard lock(mutex_);
     if (++sweep_ == 256) {
         std::erase_if(locators_, [](const auto& row) { return row.second.expired(); });
