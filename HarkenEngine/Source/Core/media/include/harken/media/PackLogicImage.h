@@ -425,10 +425,10 @@ struct PackCanonicalReadHooksForTests {
     void* userData = nullptr;
 };
 class SmfMediaRoot;
-VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes);
-VnResult PreparePackSmfSpan(const PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes);
 VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,

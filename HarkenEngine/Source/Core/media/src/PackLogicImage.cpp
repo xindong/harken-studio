@@ -2379,7 +2379,7 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
 
 } // namespace
 
-VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
     if (image.soundMediaReferences.size() != image.media.size()) return VN_BAD_PACK;
@@ -2388,6 +2388,8 @@ VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<co
     detail::DecodeResize(completed, image.media.size(), ownership);
     using Identity = std::tuple<VnObjectId, std::uint32_t, std::uint32_t, std::string_view>;
     std::map<Identity, std::size_t> prepared;
+    std::vector<std::uint16_t> formats;
+    detail::DecodeResize(formats, image.media.size(), scratch);
     std::uint64_t residentBytes = 0;
     for (std::size_t i = 0; i < completed.size(); ++i) {
         const auto& ref = image.soundMediaReferences[i];
@@ -2398,6 +2400,7 @@ VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<co
             external ? std::string_view(ref.language) : std::string_view{}};
         if (const auto prior = prepared.find(identity); prior != prepared.end()) {
             completed[i] = completed[prior->second].ShareForSound(ref.soundId);
+            formats[i] = formats[prior->second];
             continue;
         }
         if (external && !root) return VN_CONTENT_NOT_LOADED;
@@ -2428,6 +2431,7 @@ VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<co
             result = OpenSmfMedia(bytes, offset, count, remaining(), smf);
             if (result != VN_OK) return result;
             if (!external && row.blobChecksum != smf.metadataHash) return VN_BAD_PACK;
+            formats[i] = static_cast<std::uint16_t>(smf.info.sampleFormat);
             detail::PackDecodeCharge metadata(staging.Budget());
             metadata.Add(smf.metadataBytes);
             if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, remaining(), range);
@@ -2442,12 +2446,26 @@ VnResult PreparePackSmfMedia(const PackCanonicalImage& image, std::shared_ptr<co
         scratch.AddRows<decltype(prepared)::value_type>(1);
         prepared.emplace(identity, i);
     }
+    for (std::size_t i = 0; i < completed.size(); ++i) {
+        const auto facts = completed[i].Facts();
+        if (!facts.Valid()) continue; // External stream metadata is resolved on first preparation.
+        auto& row = image.media[i];
+        row.sampleFormat = formats[i];
+        row.sampleRate = facts.sampleRate;
+        row.channelCount = static_cast<std::uint16_t>(facts.channelCount);
+        row.frameCount = facts.frames;
+        row.flags = facts.loop.endFrame ? HK_PACK_MEDIA_FLAG_LOOPABLE : 0u;
+        row.loopStartFrame = facts.loop.startFrame;
+        row.loopEndFrame = facts.loop.endFrame;
+        if (image.soundMediaReferences[i].location == HK_PACK_MEDIA_LOCATION_EXTERNAL)
+            row.blobChecksum = facts.contentRevision;
+    }
     samples = std::move(completed);
     staging.Merge(std::move(ownership));
     return VN_OK;
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 
-VnResult PreparePackSmfSpan(const PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
     for (const auto& ref : image.soundMediaReferences) {
