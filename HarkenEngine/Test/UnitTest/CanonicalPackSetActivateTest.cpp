@@ -4480,7 +4480,7 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
         ASSERT_TRUE(std::filesystem::remove(set.init));
         if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
         std::string output;
-        EXPECT_EQ(0, v2activation::ReplayV2ActivationTrace(trace, output)) << output;
+        EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
     }
 }
 
