@@ -1,5 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
+#include "harken/media/SmfMedia.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/ExternalMediaFile.h"
 
@@ -333,8 +334,18 @@ VnResult StreamManager::ResolvePackSource(
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
         range->chunkFrames == 0 || range->chunkFrames > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES ||
-        (!range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
+        (!range->smf && !range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
         return VN_INVALID_ARG;
+    if (range->smf) {
+        const auto& smf = *range->smf;
+        if (range->source != smf.payload || range->blobOffset ||
+            range->sampleRate != smf.info.sampleRate || range->channelCount != smf.info.channelCount ||
+            range->frameCount != smf.info.frameCount || range->loop.startFrame != smf.info.loopStartFrame ||
+            range->loop.endFrame != smf.info.loopEndFrame ||
+            (range->vorbis ? smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+                (smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR || range->chunkFrames != smf.pcmChunkFrames)))
+            return VN_INVALID_ARG;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
     const auto fill = [&](std::size_t index, const StreamFile& file) {
@@ -359,7 +370,7 @@ VnResult StreamManager::ResolvePackSource(
     try {
         auto record = std::make_unique<StreamFile>();
         record->packRange = range;
-        record->planar = !range->vorbis;
+        record->planar = !range->vorbis && !range->smf;
         record->packBlobOffset = range->blobOffset;
         record->vorbis = range->vorbis;
         record->source = range->source;
@@ -367,7 +378,7 @@ VnResult StreamManager::ResolvePackSource(
         record->toc.channelCount = static_cast<std::uint16_t>(range->channelCount);
         record->toc.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
         record->toc.frameCount = range->frameCount;
-        record->toc.chunkCount = static_cast<std::uint32_t>(range->chunkChecksums.size());
+        record->toc.chunkCount = PackMediaChunkCount(range->frameCount, range->chunkFrames);
         record->toc.flags = range->packFlags & HK_PACK_STREAM_FILE_KNOWN_FLAGS;
         record->toc.loopStartFrame = range->loop.startFrame;
         record->toc.loopEndFrame = range->loop.endFrame;
@@ -1571,6 +1582,12 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
 bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const StreamByteSource& source) {
     const auto required = static_cast<std::size_t>(job.chunkBytes);
     if (job.cancellation.IsCancelled()) return false;
+    if (job.file->packRange && job.file->packRange->smf && !job.file->vorbis) {
+        window.validBytes = window.selectedOffset = 0;
+        window.planeStride = job.chunkFrames;
+        return window.Resize(required) &&
+            ReadSmfPcmChunk(*job.file->packRange->smf, job.chunkIndex, window.storage, job.cancellation) == VN_OK;
+    }
     if (SelectWindowChunk(job, window)) return !job.cancellation.IsCancelled();
     window.validBytes = 0;
     window.selectedOffset = 0;
@@ -1661,6 +1678,10 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
                                   const ReadWindow& window) {
     const StreamFile& file = *job.file;
     const auto bytes = static_cast<std::size_t>(job.chunkBytes);
+    if (file.packRange && file.packRange->smf) {
+        return !file.vorbis || file.vorbis->ValidateSmfSegment(job.chunkIndex, window.Selected(), bytes,
+            *file.source, job.cancellation);
+    }
     if (file.vorbis)
         return PackStreamSegmentFingerprint(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
     const auto expected = file.Checksums()[job.chunkIndex];
@@ -1857,7 +1878,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             // Transfer to direct reads only when its last prefetched chunk was consumed.
             const bool exhausted = slot.window.storage.empty() || (slot.window.validBytes &&
                 slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float));
-            if (ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
+            if ((!file.packRange || !file.packRange->smf) && ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
                 exhausted && seek.frameInChunk == 0 && chunkFrames <= 16384u &&
                 limit - slot.nextFrame >= chunkFrames) {
                 float* planes[kMaxChannels];
