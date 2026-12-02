@@ -765,6 +765,15 @@ void PCMRegistry::CommitResidentUpgrade(PreparedResidentUpgrade* prepared) noexc
     *prepared = PreparedResidentUpgrade{};
 }
 
+VnResult PCMRegistry::BeginChargedPackSamples(VnSoundId id, const VnPCMDesc& shape,
+    PackSampleBuilder& builder, PcmLoopRegion loop, detail::PackDecodeCharge& storage) {
+    const auto bytes = detail::DecodeBytes(shape.frames, shape.channels * sizeof(float));
+    if (bytes > SIZE_MAX) return VN_PACK_RESIDENT_CAPACITY;
+    if (!CanStoreCompactSamples(static_cast<std::size_t>(bytes) / sizeof(float),
+                                detail::StablePageReservation::SystemPageBytes())) storage.Add(bytes);
+    return BeginPackSamples(id, &shape, &builder, loop);
+}
+
 VnResult PCMRegistry::BeginPackSamples(
     VnSoundId soundId, const VnPCMDesc* shape, PackSampleBuilder* out,
     PcmLoopRegion loop, const PreparedPackSamples* equalCandidate) {

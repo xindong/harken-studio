@@ -102,6 +102,12 @@ TEST_F(ExternalSmf, ResidentSnapshotPreservesBothChannelsAndTailAfterFileRemoval
     ASSERT_EQ(VN_OK, harken::OpenSmfMedia(opened, 0, opened->ByteCount(), 1u << 20, media));
     harken::PCMRegistry registry;
     harken::PCMRegistry::PreparedPackSamples prepared;
+    for (const auto limit : {1u, 65537u}) {
+        harken::detail::PackDecodeCharge small(harken::detail::MakePackDecodeBudget(limit));
+        ASSERT_EQ(VN_PACK_RESIDENT_CAPACITY, harken::PrepareSmfResident(registry, soundId, media, prepared, small));
+        EXPECT_FALSE(prepared.IsPrepared());
+        EXPECT_EQ(0u, small.Budget()->live);
+    }
     harken::detail::PackDecodeCharge staging(harken::detail::MakePackDecodeBudget(1u << 20));
     ASSERT_EQ(VN_OK, harken::PrepareSmfResident(registry, soundId, media, prepared, staging));
     EXPECT_EQ(media.metadataHash, prepared.View().contentRevision);

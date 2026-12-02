@@ -31,11 +31,12 @@ VnResult PrepareSmfRange(VorbisCodec* codec, const SmfMedia& media, std::size_t 
 }
 
 VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia& media,
-                            PCMRegistry::PreparedPackSamples& out, detail::PackDecodeCharge& staging) {
+                            PCMRegistry::PreparedPackSamples& out, detail::PackDecodeCharge& staging) try {
     if (!media.payload || out.IsPrepared()) return VN_INVALID_ARG;
     const auto& info = media.info;
     const auto& budget = staging.Budget();
     const auto available = budget ? budget->limit - budget->live : UINT64_MAX;
+    detail::PackDecodeCharge storage(budget);
     PCMRegistry::PreparedPackSamples prepared;
     if (info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
         const auto size = media.payload->ByteCount();
@@ -50,14 +51,13 @@ VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia&
         if (view.frames != info.frameCount || view.sampleRate != info.sampleRate ||
             view.channelCount != info.channelCount || view.loop.startFrame != info.loopStartFrame ||
             view.loop.endFrame != info.loopEndFrame) return VN_BAD_PACK;
-        staging.Add(view.encoded->ResidentBytes());
+        storage.Add(view.encoded->ResidentBytes());
     } else {
         const auto bytes = detail::DecodeBytes(info.frameCount, info.channelCount * sizeof(float));
         const auto chunkSamples = std::size_t(media.pcmChunkFrames) * info.channelCount;
         if (bytes > SIZE_MAX || chunkSamples == 0) return VN_BAD_PACK;
         detail::PackDecodeCharge scratch(budget);
         scratch.Add(2 * chunkSamples * sizeof(float));
-        staging.Add(bytes);
         VnPCMDesc shape{};
         shape.structSize = sizeof(shape);
         shape.policy = VN_PCM_POLICY_COPY;
@@ -66,7 +66,7 @@ VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia&
         shape.sampleRate = info.sampleRate;
         shape.frames = info.frameCount;
         PCMRegistry::PackSampleBuilder builder;
-        auto result = registry.BeginPackSamples(id, &shape, &builder, {info.loopStartFrame, info.loopEndFrame});
+        auto result = registry.BeginChargedPackSamples(id, shape, builder, {info.loopStartFrame, info.loopEndFrame}, storage);
         if (result != VN_OK) return result;
         std::vector<float> planes(chunkSamples), interleaved(chunkSamples);
         std::uint64_t hash = kFnv1a64OffsetBasis;
@@ -75,20 +75,31 @@ VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia&
             if (result != VN_OK) return result;
             if constexpr (std::endian::native == std::endian::little)
                 hash = Fnv1a64(planes.data(), chunkSamples * sizeof(float), hash);
+            else {
+                std::uint8_t word[4];
+                for (const float sample : planes) {
+                    StoreLE32(word, std::bit_cast<std::uint32_t>(sample));
+                    hash = Fnv1a64(word, sizeof(word), hash);
+                }
+            }
             const auto valid = std::min<std::uint64_t>(info.frameCount - frame, media.pcmChunkFrames);
             for (unsigned f = 0; f < valid; ++f)
                 for (unsigned ch = 0; ch < info.channelCount; ++ch)
                     interleaved[f * info.channelCount + ch] = planes[ch * media.pcmChunkFrames + f];
-            result = builder.Append(interleaved.data(), static_cast<std::size_t>(valid) * info.channelCount);
+            result = builder.Append(interleaved.data(), static_cast<std::size_t>(valid) * info.channelCount, &storage);
             if (result != VN_OK) return result;
         }
-        if constexpr (std::endian::native == std::endian::little)
-            if (hash != media.payloadChecksum) return VN_BAD_PACK;
+        if (hash != media.payloadChecksum) return VN_BAD_PACK;
         result = builder.Complete(&prepared);
         if (result != VN_OK) return result;
     }
     prepared.SetSmfRevision(media.metadataHash ? media.metadataHash : 1);
+    staging.Merge(std::move(storage));
     out = std::move(prepared);
     return VN_OK;
+} catch (const detail::PackDecodeCapacity&) {
+    return VN_PACK_RESIDENT_CAPACITY;
+} catch (const std::bad_alloc&) {
+    return VN_OUT_OF_MEMORY;
 }
 }

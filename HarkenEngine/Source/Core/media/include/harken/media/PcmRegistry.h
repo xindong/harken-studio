@@ -187,6 +187,7 @@ public:
         PackSampleBuilder(PackSampleBuilder&&) noexcept = default;
         PackSampleBuilder& operator=(PackSampleBuilder&&) noexcept = default;
         VnResult Append(const float* samples, std::size_t count);
+        VnResult Append(const float* samples, std::size_t count, detail::PackDecodeCharge* staging);
         VnResult Complete(PreparedPackSamples* out);
         // False preserves both builders and outputs for their single-record path.
         bool TryCompletePair(PackSampleBuilder& following,
@@ -201,7 +202,6 @@ public:
     private:
         friend class PCMRegistry;
         VnResult PrepareStorage();
-        VnResult Append(const float* samples, std::size_t count, detail::PackDecodeCharge* staging);
         VnResult Store(const float* samples, std::size_t count, detail::PackDecodeCharge* staging);
         void PrepareSampleView() noexcept;
         void MoveCompleted(PreparedPackSamples* out) noexcept;
@@ -374,6 +374,8 @@ public:
                              PackSampleBuilder* out, PcmLoopRegion loop = {},
                              const PreparedPackSamples* equalCandidate = nullptr);
 
+    VnResult BeginChargedPackSamples(VnSoundId id, const VnPCMDesc& shape, PackSampleBuilder& builder,
+        PcmLoopRegion loop, detail::PackDecodeCharge& storage);
     VnResult PrepareVorbisSamples(VnSoundId soundId, VorbisCodec& codec,
         std::vector<std::uint8_t> bytes, std::size_t budget, PreparedPackSamples* out, bool packFormat = false,
         const std::uint64_t* verifiedChecksum = nullptr);
