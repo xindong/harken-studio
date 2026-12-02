@@ -1304,6 +1304,46 @@ TEST(CapacityContract, LegacyActionFiringFieldDoesNotLimitStartup) {
     }
 }
 
+TEST(CapacityContract, SchedulingWindowIsVintageAwareAndKeepsLeadAndSpanInsideTheHorizon) {
+    VnConfig config = MakeNullConfig();
+    config.blockFrames = 256;
+    harken::EngineConfig resolved;
+
+    ASSERT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    EXPECT_EQ(4u, resolved.publishLeadQuanta);
+    EXPECT_EQ(16384u, resolved.scheduleHorizonFrames);
+    EXPECT_EQ(8192u, resolved.maxTransactionSpanFrames);
+
+    config.scheduleLeadBlocks = 12;
+    config.scheduleHorizonFrames = 131000;
+    config.maxTransactionSpanFrames = 65536;
+    ASSERT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    EXPECT_EQ(12u, resolved.publishLeadQuanta);
+    EXPECT_EQ(131072u, resolved.scheduleHorizonFrames);
+    EXPECT_EQ(65536u, resolved.maxTransactionSpanFrames);
+
+    config.structSize =
+        static_cast<std::uint32_t>(offsetof(VnConfig, scheduleLeadBlocks));
+    ASSERT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    EXPECT_EQ(4u, resolved.publishLeadQuanta);
+    EXPECT_EQ(16384u, resolved.scheduleHorizonFrames);
+    EXPECT_EQ(8192u, resolved.maxTransactionSpanFrames);
+
+    config.structSize = sizeof(VnConfig);
+    config.scheduleHorizonFrames = 0;
+    config.maxTransactionSpanFrames = 0;
+    config.scheduleLeadBlocks = 63;
+    EXPECT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    config.scheduleLeadBlocks = 64;
+    EXPECT_EQ(VN_INVALID_CONFIG, harken::ResolveConfig(&config, &resolved));
+
+    config.scheduleLeadBlocks = 0;
+    config.maxTransactionSpanFrames = 16384;
+    EXPECT_EQ(VN_OK, harken::ResolveConfig(&config, &resolved));
+    config.maxTransactionSpanFrames = 16385;
+    EXPECT_EQ(VN_INVALID_CONFIG, harken::ResolveConfig(&config, &resolved));
+}
+
 TEST(CapacityContract, ActionCooldownIgnoresLegacyQuotaAndGrowsBeyond4096) {
     VnConfig config = MakeNullConfig();
     config.maxActionCooldownRows = 4097;
@@ -1878,6 +1918,10 @@ TEST(CapacityContract, CurrentActionCapacityTombstonesMustBeZero) {
 
     config.reserved11 = 0;
     config.reserved12 = 1;
+    EXPECT_EQ(VN_INVALID_ARG, harken::ResolveConfig(&config, &resolved));
+
+    config.reserved12 = 0;
+    config.reserved13 = 1;
     EXPECT_EQ(VN_INVALID_ARG, harken::ResolveConfig(&config, &resolved));
 }
 

@@ -176,7 +176,12 @@ enum {
     /* Windows game startup. Prepare content after Init, then call Resume before
      * publishing readiness. Resume returns VN_IN_USE while the endpoint opens.
      * Other platforms and parallel render configurations open synchronously. */
-    VN_DEVICE_REAL_BACKGROUND = 2
+    VN_DEVICE_REAL_BACKGROUND = 2,
+    /* Host-owned output: no audio device is opened and no render clock runs.
+     * The host pulls mixed PCM through Vn_RenderHostOutput. Requires an
+     * explicit sampleRate and deviceChannelLayout and zero render workers;
+     * anything else is VN_INVALID_CONFIG. */
+    VN_DEVICE_HOST = 3
 };
 
 /* Notification record; the full definition appears after VnVoiceHandle
@@ -437,6 +442,22 @@ typedef struct VnConfig {
                                             * 0 = 96 MiB */
     uint32_t maxActionCooldownRows;         /* legacy field, ignored; cooldown rows grow on demand */
     uint32_t reserved12;                    /* must be 0 */
+    /* Scheduling window (one struct-size vintage). A shorter struct omitting
+     * these reads every field as its default. The lead is how far ahead of the
+     * rendered frontier the logic thread publishes scheduled events; it must
+     * cover both the longest interval between Vn_Update calls and the largest
+     * single render request, or scheduled steps miss their deadline. Latency
+     * from a control call to its first sample grows with the lead. The horizon
+     * is rounded up to whole blocks. When any of the three is nonzero, a lead
+     * that does not fit inside the horizon or a span above the horizon is
+     * VN_INVALID_CONFIG. */
+    uint32_t scheduleLeadBlocks;            /* publication lead in blocks;
+                                             * 0 = 4 */
+    uint32_t reserved13;                    /* must be 0 */
+    uint64_t scheduleHorizonFrames;         /* scheduling window; 0 = 16384 */
+    uint64_t maxTransactionSpanFrames;      /* longest scheduled transaction,
+                                             * including transition fades;
+                                             * 0 = 8192 */
 } VnConfig;
 
 /* Create the engine and initialize configured resources. Effect pool capacities
@@ -497,6 +518,45 @@ VnResult Vn_Resume(void);
  * with no audible effect. mute01 above 1 is VN_INVALID_ARG; an absent or
  * failed engine returns VN_NOT_INITIALIZED. Logic thread only. */
 VnResult Vn_SetHostOutputMute(uint32_t mute01, uint32_t fadeMs);
+
+/* Output format of a VN_DEVICE_HOST session. PCM is interleaved float32 in
+ * the channelLayout's channel order. blockFrames is the internal render block;
+ * Vn_RenderHostOutput accepts any frame count. */
+typedef struct VnHostOutputFormatV1 {
+    uint32_t structSize; /* set to sizeof(VnHostOutputFormatV1) */
+    uint32_t sampleRate;
+    uint32_t channelCount;
+    uint32_t channelLayout; /* VN_CHANNEL_LAYOUT_* */
+    uint32_t blockFrames;
+    uint32_t reserved0;
+} VnHostOutputFormatV1;
+
+#ifdef __cplusplus
+static_assert(sizeof(VnHostOutputFormatV1) == 24, "VnHostOutputFormatV1");
+#endif
+
+/* Reports the format Vn_RenderHostOutput produces. outFormat->structSize must
+ * be set by the caller; a null pointer or a smaller struct is VN_INVALID_ARG.
+ * A session that is not VN_DEVICE_HOST returns VN_INVALID_CONFIG; an absent or
+ * failed engine returns VN_NOT_INITIALIZED. Logic thread only. */
+VnResult Vn_QueryHostOutputFormat(VnHostOutputFormatV1* outFormat);
+
+/* Writes frameCount frames of the final mix to interleavedOut, which must hold
+ * frameCount * channelCount floats. The engine renders whole internal blocks
+ * and carries unread frames to the next call, so every frame is delivered
+ * exactly once and the sample clock advances only through this call.
+ *
+ * This is the one entry exempt from the single-caller threading contract: it
+ * may run on a host audio thread concurrently with the logic thread. Only one
+ * render call may be in flight; an overlapping call returns VN_IN_USE.
+ * Rendering is admitted from a successful Vn_Init or Vn_Resume until
+ * Vn_Suspend or Vn_Term, both of which return only after an in-flight call
+ * has left; that includes a Vn_Term issued from inside a callback. Outside that window, and in any other device mode, the call
+ * returns VN_NOT_INITIALIZED. A channelCount that differs from the session's
+ * is VN_INVALID_ARG. Every non-VN_OK result has filled the buffer with
+ * silence, except a null buffer or zero channelCount, which write nothing. */
+VnResult Vn_RenderHostOutput(float* interleavedOut, uint32_t frameCount,
+                             uint32_t channelCount);
 
 /* Stop the device (if any) and free everything. Valid while running,
  * suspended, or waiting to retry a failed resume. */
@@ -1379,7 +1439,7 @@ typedef void (*VnPackByteReleaseFn)(
     VnPackByteSpan span);
 
 #define VN_ABI_VERSION_MAJOR 1u
-#define VN_ABI_VERSION_MINOR 7u
+#define VN_ABI_VERSION_MINOR 8u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;
@@ -1424,6 +1484,22 @@ typedef struct VnPackLoadDesc {
 
 #define VN_CANONICAL_PACK_SET_MEMBER_PROVIDER ((uint32_t)0x00000001u)
 #define VN_CANONICAL_PACK_SET_MEMBER_ROOT ((uint32_t)0x00000002u)
+/* The member is read by offset instead of delivered whole. providerUserData
+ * points to a VnByteSourceDescV1 that the engine copies during the call;
+ * utf8Path, utf8ContainmentRoot, provide and release must be null, and the flag
+ * excludes PROVIDER and ROOT. Sounds marked streamed keep reading from the
+ * source while the pack is loaded, from engine I/O threads, under the
+ * VnByteSourceReadAtFn rules. When the activation returns VN_OK the engine owns
+ * every byte source of the call and invokes its release exactly once after the
+ * last reader is gone. As with Vn_BeginStreamSource, release runs outside locks
+ * off the control and render stacks: on an engine I/O thread, possibly before
+ * the activation returns, or during Vn_Term. On any other result release is not
+ * invoked and the caller keeps the source. A call that repeats an already
+ * active set also returns VN_OK and releases the sources it was given the same
+ * way, so every call needs sources the engine does not already own. While a
+ * trace is recording, the whole artifact is read into memory as with
+ * PROVIDER. */
+#define VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE ((uint32_t)0x00000004u)
 #define VN_CANONICAL_PACK_SET_MEMBER_INIT ((uint32_t)2u)
 #define VN_CANONICAL_PACK_SET_MEMBER_CONTENT ((uint32_t)3u)
 #define VN_CANONICAL_PACK_SET_MEMBER_RESULT_RETAINED ((uint32_t)0x00000001u)

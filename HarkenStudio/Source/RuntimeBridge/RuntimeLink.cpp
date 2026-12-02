@@ -2,6 +2,9 @@
 #include "PreviewBridge.h"
 #include "NativeValues.h"
 #include "RuntimeLinkInternal.h"
+#ifdef _WIN32
+#include "WindowsOutputWatcher.h"
+#endif
 
 #include "DiagnosticsBridge.h"
 #include "MediaRegistry.h"
@@ -577,6 +580,10 @@ bool ensureRuntimeStarted()
         return false;
     }
 
+#ifdef _WIN32
+    if (g_runtime.requestedConfig.deviceMode == EngineDeviceMode::Real)
+        startWindowsOutputWatcher();
+#endif
     g_runtime.initialized = true;
     g_runtime.outputRunning = false;
     g_runtime.listenerPosition = {};
@@ -833,6 +840,9 @@ bool runtimeInit(const EngineSessionConfig& config)
 
 void runtimeTerm()
 {
+#ifdef _WIN32
+    stopWindowsOutputWatcher();
+#endif
     const auto cancelled = discardPendingCurrentWorld();
     if (cancelled)
         qDebug() << "[CurrentWorldSync] cancelled pending world during teardown";
@@ -980,6 +990,9 @@ void runtimeUpdate()
 {
     if (!g_runtime.initialized)
         return;
+#ifdef _WIN32
+    serviceWindowsOutputChange(g_runtime.outputRunning);
+#endif
     pumpNullRealtime();
     if (g_runtime.requestedConfig.deviceMode == EngineDeviceMode::Null
         && hasAcceptedActionSeek()) {

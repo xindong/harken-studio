@@ -327,7 +327,7 @@ static_assert(offsetof(VnRemoteClientBus, generation) == 16,
 static_assert(offsetof(VnRemoteClientBus, peak) == 20,
               "wire table offset drift: VnRemoteClientBus.peak");
 
-static_assert(sizeof(VnConfig) == 352,
+static_assert(sizeof(VnConfig) == 376,
               "wire table size drift: VnConfig");
 static_assert(offsetof(VnConfig, structSize) == 0,
               "wire table offset drift: VnConfig.structSize");
@@ -483,6 +483,14 @@ static_assert(offsetof(VnConfig, maxActionCooldownRows) == 344,
               "wire table offset drift: VnConfig.maxActionCooldownRows");
 static_assert(offsetof(VnConfig, reserved12) == 348,
               "wire table offset drift: VnConfig.reserved12");
+static_assert(offsetof(VnConfig, scheduleLeadBlocks) == 352,
+              "wire table offset drift: VnConfig.scheduleLeadBlocks");
+static_assert(offsetof(VnConfig, reserved13) == 356,
+              "wire table offset drift: VnConfig.reserved13");
+static_assert(offsetof(VnConfig, scheduleHorizonFrames) == 360,
+              "wire table offset drift: VnConfig.scheduleHorizonFrames");
+static_assert(offsetof(VnConfig, maxTransactionSpanFrames) == 368,
+              "wire table offset drift: VnConfig.maxTransactionSpanFrames");
 
 static_assert(sizeof(VnPCMDesc) == 48,
               "wire table size drift: VnPCMDesc");
@@ -3235,6 +3243,21 @@ static_assert(offsetof(VnAbiVersionInfo, major) == 4,
               "wire table offset drift: VnAbiVersionInfo.major");
 static_assert(offsetof(VnAbiVersionInfo, minor) == 8,
               "wire table offset drift: VnAbiVersionInfo.minor");
+
+static_assert(sizeof(VnHostOutputFormatV1) == 24,
+              "wire table size drift: VnHostOutputFormatV1");
+static_assert(offsetof(VnHostOutputFormatV1, structSize) == 0,
+              "wire table offset drift: VnHostOutputFormatV1.structSize");
+static_assert(offsetof(VnHostOutputFormatV1, sampleRate) == 4,
+              "wire table offset drift: VnHostOutputFormatV1.sampleRate");
+static_assert(offsetof(VnHostOutputFormatV1, channelCount) == 8,
+              "wire table offset drift: VnHostOutputFormatV1.channelCount");
+static_assert(offsetof(VnHostOutputFormatV1, channelLayout) == 12,
+              "wire table offset drift: VnHostOutputFormatV1.channelLayout");
+static_assert(offsetof(VnHostOutputFormatV1, blockFrames) == 16,
+              "wire table offset drift: VnHostOutputFormatV1.blockFrames");
+static_assert(offsetof(VnHostOutputFormatV1, reserved0) == 20,
+              "wire table offset drift: VnHostOutputFormatV1.reserved0");
 
 static_assert(sizeof(VnPackFormatVersionInfo) == 12,
               "wire table size drift: VnPackFormatVersionInfo");

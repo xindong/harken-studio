@@ -298,6 +298,13 @@ public:
     void ServiceTransferredPreparations() noexcept;
 
     struct SourceToken { std::uint64_t value = 0; };
+    // Logic thread. Keeps an engine-owned host byte source until the manager
+    // holds the only reference, then destroys it on the source I/O lane, so the
+    // host's Release never runs on a control or render stack. Sources still
+    // held at shutdown are destroyed with the other cleanup after the lanes
+    // join. False only when the list cannot grow.
+    bool AdoptByteSource(std::shared_ptr<const StreamByteSource> source) noexcept;
+
     // Ready sources are validated but unpublished. Take installs exactly once.
     // A lease is retained only when Begin succeeds. Callbacks run on I/O lanes.
     VnResult BeginSource(VnSoundId soundId, std::shared_ptr<const StreamByteSource> source,
@@ -577,6 +584,7 @@ private:
     void SteadyIoMain();
     void StopIo() noexcept;
     void QueueCleanup(std::unique_ptr<StreamFile> file) noexcept;
+    void QueueDrainedAdoptedSources() noexcept;
     void DrainCleanupAfterStop() noexcept;
     std::uint32_t OccupiedSlotPrefix() const noexcept;
     bool PrepareRingStorage(std::uint32_t slotPrefix, std::uint32_t channels,
@@ -683,6 +691,7 @@ private:
         double remainingSeconds;
     };
     std::vector<RefillCandidate> m_refillCandidates;
+    std::vector<std::shared_ptr<const StreamByteSource>> m_adoptedSources;
     std::size_t m_sourceCursor = 0, m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;
     std::array<GrowingRowStorage<float>, kMaxChannels> m_ringStorage;

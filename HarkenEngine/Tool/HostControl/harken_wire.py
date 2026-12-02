@@ -123,7 +123,8 @@ TABLE_JSON = r'''
           "maxBusTopologyOwners",
           "maxActionFirings",
           "maxCatalogEntries",
-          "maxActionCooldownRows"
+          "maxActionCooldownRows",
+          "scheduleLeadBlocks"
         ],
         "missingFields": "engine-defaults",
         "unknownSize": "reject"
@@ -1213,6 +1214,22 @@ TABLE_JSON = r'''
         [
           "reserved12",
           "u32"
+        ],
+        [
+          "scheduleLeadBlocks",
+          "u32"
+        ],
+        [
+          "reserved13",
+          "u32"
+        ],
+        [
+          "scheduleHorizonFrames",
+          "u64"
+        ],
+        [
+          "maxTransactionSpanFrames",
+          "u64"
         ]
       ]
     },
@@ -6912,6 +6929,34 @@ TABLE_JSON = r'''
         ]
       ]
     },
+    "VnHostOutputFormatV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "sampleRate",
+          "u32"
+        ],
+        [
+          "channelCount",
+          "u32"
+        ],
+        [
+          "channelLayout",
+          "u32"
+        ],
+        [
+          "blockFrames",
+          "u32"
+        ],
+        [
+          "reserved0",
+          "u32"
+        ]
+      ]
+    },
     "VnPackFormatVersionInfo": {
       "fields": [
         [
@@ -10162,6 +10207,39 @@ TABLE_JSON = r'''
       "params": []
     },
     {
+      "name": "Vn_QueryHostOutputFormat",
+      "note": "public Runtime API; host-owned output format. Not part of the remote wire protocol (no opcode).",
+      "params": [
+        {
+          "name": "outFormat",
+          "ctype": "VnHostOutputFormatV1*",
+          "wire": "outstruct",
+          "type": "VnHostOutputFormatV1"
+        }
+      ]
+    },
+    {
+      "name": "Vn_RenderHostOutput",
+      "note": "public Runtime API; host audio thread pulls mixed PCM into process-local memory. Not part of the remote wire protocol (no opcode).",
+      "params": [
+        {
+          "name": "interleavedOut",
+          "ctype": "float*",
+          "wire": "out"
+        },
+        {
+          "name": "frameCount",
+          "ctype": "uint32_t",
+          "wire": "u32"
+        },
+        {
+          "name": "channelCount",
+          "ctype": "uint32_t",
+          "wire": "u32"
+        }
+      ]
+    },
+    {
       "name": "Vn_SetHostOutputMute",
       "note": "public Runtime API; the serving host owns its device output. Not part of the remote wire protocol (no opcode).",
       "params": [
@@ -13012,7 +13090,8 @@ TABLE_JSON = r'''
         "values": {
           "VN_DEVICE_REAL": 0,
           "VN_DEVICE_NULL": 1,
-          "VN_DEVICE_REAL_BACKGROUND": 2
+          "VN_DEVICE_REAL_BACKGROUND": 2,
+          "VN_DEVICE_HOST": 3
         }
       },
       "VnPcmLayout": {
@@ -13827,7 +13906,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 7
+        "value": 8
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",
@@ -13895,6 +13974,10 @@ TABLE_JSON = r'''
       "VN_CANONICAL_PACK_SET_MEMBER_ROOT": {
         "type": "u32",
         "value": 2
+      },
+      "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE": {
+        "type": "u32",
+        "value": 4
       },
       "VN_PACK_MEMBER_KEEP": {
         "type": "u32",

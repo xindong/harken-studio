@@ -12,6 +12,7 @@
 #include <harken/ObjectId.h>
 #include "DeviceBackend.h"
 #include "GameOutputStartup.h"
+#include "HostBackend.h"
 #include "EngineFrontierOwnerLedger.h"
 #include "EnginePendingSelectionBatch.h"
 #include "EngineNativeVoiceSide.h"
@@ -7256,6 +7257,7 @@ public:
                     projectGenerationInstallAckSideTable.size()),
                 &projectGenerationInstallAckRing, &originalSourceSubmissions),
            nullBackend(mixer, resolved),
+           hostBackend(mixer, resolved),
            device((openingOutput ? *openingOutput : localOutput).device),
            gameOutputStartup((openingOutput ? *openingOutput : localOutput).startup) {
         actionSeekPreparationScratch.reserve(commands.Capacity());
@@ -15727,6 +15729,7 @@ public:
     TimelineExecutor timelineExecutor;
     MixerLoop mixer;
     NullBackend nullBackend;
+    HostBackend hostBackend;
     std::unique_ptr<TimelineServiceCoordinator> timelineService;
     // Logic-thread lifecycle state. The Engine and all render/content state
     // remain intact while the real device is absent and can be rebuilt.
@@ -15975,6 +15978,13 @@ public:
     // A user callback exception poisons the session; the host must call
     // Vn_Term explicitly before any further stateful operation.
     bool callbackFatalSticky = false;
+    // Logic thread only. The fatal state refuses every entry except Vn_Term,
+    // so host render admission ends here too; Revoke waits for a pull that is
+    // already inside the mixer.
+    void MarkCallbackFatal() noexcept {
+        callbackFatalSticky = true;
+        hostBackend.Revoke();
+    }
     std::uint32_t callbackDispatchDepth = 0;
     TraceSessionOrigin traceOrigin{};
 

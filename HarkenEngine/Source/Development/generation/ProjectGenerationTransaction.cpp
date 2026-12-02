@@ -1608,7 +1608,7 @@ void PumpNullMixerForProjectGenerationV1(Engine& engine,
         return;
     }
     if (!engine.suspended) {
-        if (engine.config.nullDevice) {
+        if (engine.config.nullDevice && !engine.config.hostDevice) {
             engine.nullBackend.Pump(blockCount);
         }
         return;

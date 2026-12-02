@@ -1725,6 +1725,23 @@
         "wire": "u32"
       }
     ],
+    "Vn_QueryHostOutputFormat": [
+      {
+        "wire": "outstruct",
+        "type": "VnHostOutputFormatV1"
+      }
+    ],
+    "Vn_RenderHostOutput": [
+      {
+        "wire": "f32outbuf"
+      },
+      {
+        "wire": "u32"
+      },
+      {
+        "wire": "u32"
+      }
+    ],
     "Vn_SetHostOutputMute": [
       {
         "wire": "u32"

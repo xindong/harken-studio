@@ -3,6 +3,8 @@
 
 #include "harken/core/CurrentWorld.h"
 #include "harken/core/detail/PackDecodeBudget.h"
+#include "harken/core/detail/SequenceQueueOrder.h"
+#include <array>
 #include <span>
 
 namespace harken::detail {
@@ -13,15 +15,28 @@ namespace harken::detail {
 #define HARKEN_CORE_DETAIL_HIDDEN
 #endif
 
-// Sequence selection follows the next cursor or wraps; Reset returns to the
-// authored initial cursor. Other directed pairs cannot select a transition.
-inline bool SequenceQueueTransitionPairReachableV1(const ContainerProgramViewV3& owner,
-    std::uint32_t sourceIndex, std::uint32_t targetIndex) noexcept {
-    if (owner.mode != ContainerModeV1::SequenceQueue) return true;
-    if (sourceIndex >= owner.childCount || targetIndex >= owner.childCount) return false;
-    return targetIndex == owner.initialSequenceCursor || targetIndex == sourceIndex + 1u ||
-        (sourceIndex + 1u == owner.childCount && targetIndex == 0 &&
-         owner.queueCycle == QueueCycleV1::Loop && owner.queueCycleCount != 1);
+template<class CheckPair>
+bool AllReachableTransitionPairs(const ContainerProgramViewV3& owner, CheckPair check) noexcept {
+    if (owner.mode != ContainerModeV1::SequenceQueue) {
+        for (std::uint32_t from = 0; from < owner.childCount; ++from)
+            for (std::uint32_t to = 0; to < owner.childCount; ++to)
+                if (!check(from, to)) return false;
+        return true;
+    }
+    std::array<std::uint32_t, kHardContainerChildCapacity> scratch;
+    const auto order = SequenceQueueChildIndices(owner, scratch);
+    if (owner.initialSequenceCursor >= order.size()) return false;
+    const auto reset = order[owner.initialSequenceCursor];
+    for (std::size_t cursor = 0; cursor < order.size(); ++cursor) {
+        if (!check(order[cursor], reset)) return false;
+        auto next = cursor + 1;
+        if (next == order.size()) {
+            if (owner.queueCycle != QueueCycleV1::Loop || owner.queueCycleCount == 1) continue;
+            next = 0;
+        }
+        if (order[next] != reset && !check(order[cursor], order[next])) return false;
+    }
+    return true;
 }
 
 // Composite rows retain the contract of their owning partition. This context

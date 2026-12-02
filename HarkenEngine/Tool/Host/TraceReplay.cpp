@@ -1952,7 +1952,8 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 return 1;
             }
             const bool provider =
-                (member.flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) != 0;
+                (member.flags & (VN_CANONICAL_PACK_SET_MEMBER_PROVIDER |
+                                 VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE)) != 0;
             const bool root =
                 (member.flags & VN_CANONICAL_PACK_SET_MEMBER_ROOT) != 0;
             const std::uint32_t expectedTag = provider ? 2u : (root ? 1u : 0u);

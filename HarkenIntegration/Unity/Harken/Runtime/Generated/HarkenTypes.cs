@@ -251,6 +251,7 @@ namespace Harken
         VN_DEVICE_REAL = 0,
         VN_DEVICE_NULL = 1,
         VN_DEVICE_REAL_BACKGROUND = 2,
+        VN_DEVICE_HOST = 3,
     }
 
     internal enum VnPcmLayout : uint
@@ -774,7 +775,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 7u;
+        public const uint VN_ABI_VERSION_MINOR = 8u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -791,6 +792,7 @@ namespace Harken
         public const uint VN_PACK_UNLOAD_REFUSE_IF_USED = 1u;
         public const uint VN_CANONICAL_PACK_SET_MEMBER_PROVIDER = 1u;
         public const uint VN_CANONICAL_PACK_SET_MEMBER_ROOT = 2u;
+        internal const uint VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE = 4u;
         internal const uint VN_PACK_MEMBER_KEEP = 0u;
         internal const uint VN_PACK_MEMBER_CONTENT = 1u;
         internal const uint VN_PACK_PREVIEW_UNSUPPORTED = 0u;
@@ -1121,6 +1123,10 @@ namespace Harken
     public ulong maxPackReplacementPeakBytes;
     public uint maxActionCooldownRows;
     public uint reserved12;
+    public uint scheduleLeadBlocks;
+    public uint reserved13;
+    public ulong scheduleHorizonFrames;
+    public ulong maxTransactionSpanFrames;
     }
 
     [StructLayout(LayoutKind.Sequential)]
