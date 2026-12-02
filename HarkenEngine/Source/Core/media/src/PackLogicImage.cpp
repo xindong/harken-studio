@@ -2475,6 +2475,35 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
     return VN_OK;
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 
+namespace {
+class BorrowedSpan final : public StreamByteSource {
+public:
+    explicit BorrowedSpan(std::span<const std::uint8_t> data) : data_(data) {}
+    std::uint64_t ByteCount() const noexcept override { return data_.size(); }
+    StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
+                            StreamReadCancellation cancel) const override {
+        if (cancel.IsCancelled()) return {StreamReadStatus::Cancelled, 0};
+        if (offset > data_.size() || count > data_.size() - offset) return {StreamReadStatus::IoError, 0};
+        if (count) std::memcpy(out, data_.data() + offset, count);
+        return {StreamReadStatus::Ok, count};
+    }
+private:
+    std::span<const std::uint8_t> data_;
+};
+}
+
+VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
+    const detail::PackDecodeBudget& budget, PackCanonicalImage& image) {
+    auto source = path ? OpenStreamByteSource(path) : std::make_shared<BorrowedSpan>(bytes);
+    if (!source) return VN_BAD_PACK;
+    PCMRegistry registry;
+    std::vector<PCMRegistry::PreparedPackSamples> unused;
+    detail::PackDecodeCharge staging(budget);
+    std::uint64_t fileBytes = 0, hash = 0;
+    return ReadPackCanonicalSource(std::move(source), registry, &image, &unused, &fileBytes,
+        &hash, 0, {}, nullptr, budget, &staging, nullptr, true);
+}
+
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
@@ -2482,20 +2511,6 @@ VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint
         if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
             return VN_CAPABILITY_UNAVAILABLE;
     }
-    class BorrowedSpan final : public StreamByteSource {
-    public:
-        explicit BorrowedSpan(std::span<const std::uint8_t> data) : data_(data) {}
-        std::uint64_t ByteCount() const noexcept override { return data_.size(); }
-        StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
-                                StreamReadCancellation cancel) const override {
-            if (cancel.IsCancelled()) return {StreamReadStatus::Cancelled, 0};
-            if (offset > data_.size() || count > data_.size() - offset) return {StreamReadStatus::IoError, 0};
-            if (count) std::memcpy(out, data_.data() + offset, count);
-            return {StreamReadStatus::Ok, count};
-        }
-    private:
-        std::span<const std::uint8_t> data_;
-    };
     return PreparePackSmfMedia(image, std::make_shared<BorrowedSpan>(bytes), registry,
         root, samples, staging, maxResidentBytes);
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }

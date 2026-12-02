@@ -10,13 +10,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <tuple>
 
 namespace {
 using namespace harken;
 
 VnResult Decode(const VnPackByteSpan& span, PackCanonicalImage& image,
-                CurrentWorldBodyImage& body) {
-    const auto parsed = ParsePackCanonicalImage(span.bytes, span.byteCount, &image);
+                CurrentWorldBodyImage& body, std::uint64_t& hash) {
+    const auto parsed = ParsePackCanonicalImage(span.bytes, span.byteCount, &image, &hash);
     if (parsed != VN_OK) return parsed;
     if (!image.hasPartition || image.requirement.storageModelVersion != 2) return VN_PACK_INCOMPATIBLE;
     const auto decoded = body.DecodeWithResult(image.partitionBody.data(), image.partitionBody.size(),
@@ -171,6 +173,54 @@ void PreviewFacts(const ContainerWorldInstallViewV1& view, const PackCanonicalIm
 }
 } // namespace
 
+VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* desc,
+                                      VnPackExternalMediaInspectReportV1* report) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (!desc || !report || desc->structSize != sizeof(*desc) || report->structSize != sizeof(*report) ||
+            desc->flags || !desc->maxMetadataBytes || (desc->rowCapacity && !desc->rows) ||
+            (desc->languageCapacity && !desc->languages)) return VN_INVALID_ARG;
+        const auto& pack = desc->pack;
+        if (desc->utf8Path) {
+            if (!*desc->utf8Path || pack.bytes || pack.byteCount || pack.reserved0 ||
+                (pack.structSize && pack.structSize != sizeof(pack))) return VN_INVALID_ARG;
+        } else if (pack.structSize != sizeof(pack) || pack.reserved0 || !pack.bytes ||
+                   !pack.byteCount || pack.byteCount > SIZE_MAX) return VN_INVALID_ARG;
+        try {
+            const auto budget = detail::MakePackDecodeBudget(desc->maxMetadataBytes);
+            PackCanonicalImage image;
+            const auto status = ReadPackInspectionMetadata(desc->utf8Path,
+                {pack.bytes, static_cast<std::size_t>(pack.byteCount)}, budget, image);
+            if (status != VN_OK) return status;
+            auto& refs = image.soundMediaReferences;
+            std::erase_if(refs, [](const auto& row) { return row.location != HK_PACK_MEDIA_LOCATION_EXTERNAL; });
+            const auto key = [](const auto& row) { return std::tie(row.mediaId, row.language); };
+            std::sort(refs.begin(), refs.end(), [&](const auto& a, const auto& b) { return key(a) < key(b); });
+            refs.erase(std::unique(refs.begin(), refs.end(), [&](const auto& a, const auto& b) {
+                return key(a) == key(b);
+            }), refs.end());
+            if (refs.size() > UINT32_MAX) return VN_PACK_RESIDENT_CAPACITY;
+            VnPackExternalMediaInspectReportV1 counts{sizeof(*report), static_cast<std::uint32_t>(refs.size())};
+            for (const auto& row : refs) {
+                if (row.language.size() >= UINT32_MAX - counts.languageBytes) return VN_PACK_RESIDENT_CAPACITY;
+                counts.languageBytes += static_cast<std::uint32_t>(row.language.size()) + 1;
+            }
+            *report = counts;
+            if (!desc->rowCapacity && !desc->languageCapacity && !desc->rows && !desc->languages) return VN_OK;
+            if (desc->rowCapacity < counts.rowCount || desc->languageCapacity < counts.languageBytes)
+                return VN_PACK_RESIDENT_CAPACITY;
+            std::uint32_t offset = 0;
+            for (std::size_t i = 0; i < refs.size(); ++i) {
+                const auto& row = refs[i];
+                const auto length = static_cast<std::uint32_t>(row.language.size());
+                desc->rows[i] = {row.mediaId, offset, length};
+                std::memcpy(desc->languages + offset, row.language.c_str(), length + 1);
+                offset += length + 1;
+            }
+            return VN_OK;
+        } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
+    });
+}
+
 VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
                                   VnPackInspectReportV1* report) {
     return harken::detail::InvokeApi([&]() -> VnResult {
@@ -192,7 +242,8 @@ VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
         budget -= desc->pack.byteCount;
         PackCanonicalImage pack, initImage;
         CurrentWorldBodyImage body, initBody;
-        auto result = Decode(desc->pack, pack, body);
+        std::uint64_t packHash = 0, initHash = 0;
+        auto result = Decode(desc->pack, pack, body, packHash);
         if (result != VN_OK) return result;
         const bool isInit = pack.packKind == HK_PACK_KIND_INIT;
         if (!isInit && pack.packKind != HK_PACK_KIND_CANONICAL_CONTENT) return VN_BAD_PACK;
@@ -200,7 +251,7 @@ VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
             if (!valid(desc->init)) return VN_INVALID_ARG;
             if (desc->init.byteCount > budget) return VN_PACK_RESIDENT_CAPACITY;
             budget -= desc->init.byteCount;
-            result = Decode(desc->init, initImage, initBody);
+            result = Decode(desc->init, initImage, initBody, initHash);
             if (result != VN_OK) return result;
             if (initImage.packKind != HK_PACK_KIND_INIT ||
                 initBody.ProductionView()->identity.projectId != body.ProductionView()->identity.projectId)
@@ -265,9 +316,8 @@ VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
         output.packStableId = pack.packStableId;
         output.initPackStableId = init.packStableId;
         output.contentRevision = pack.requirement.packContentRevision;
-        output.contentHash = Fnv1a64(desc->pack.bytes, static_cast<std::size_t>(desc->pack.byteCount));
-        output.initContentHash = isInit ? output.contentHash :
-            Fnv1a64(desc->init.bytes, static_cast<std::size_t>(desc->init.byteCount));
+        output.contentHash = packHash;
+        output.initContentHash = isInit ? packHash : initHash;
         output.executionFingerprint = view.identity.runtimeSemanticFingerprint;
         if (!isInit) PreviewFacts(view, pack, init, desc->rootActionId, output.previewKind, occurrences);
         output.variableCount = static_cast<std::uint32_t>(variables.size());

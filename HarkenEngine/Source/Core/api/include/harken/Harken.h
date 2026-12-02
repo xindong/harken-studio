@@ -1728,6 +1728,39 @@ typedef struct VnPackInspectReportV1 {
 VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
                                   VnPackInspectReportV1* outReport);
 
+typedef struct VnPackExternalMediaRowV1 {
+    VnObjectId mediaId;
+    uint32_t languageOffset;
+    uint32_t languageBytes; /* UTF-8 byte length excluding the terminating zero. */
+} VnPackExternalMediaRowV1;
+
+typedef struct VnPackExternalMediaInspectDescV1 {
+    uint32_t structSize;
+    uint32_t flags;
+    const char* utf8Path;
+    VnPackByteSpan pack;
+    uint64_t maxMetadataBytes;
+    uint32_t rowCapacity;
+    uint32_t languageCapacity;
+    VnPackExternalMediaRowV1* rows;
+    char* languages;
+} VnPackExternalMediaInspectDescV1;
+
+typedef struct VnPackExternalMediaInspectReportV1 {
+    uint32_t structSize;
+    uint32_t rowCount;
+    uint32_t languageBytes;
+    uint32_t reserved0;
+} VnPackExternalMediaInspectReportV1;
+
+/* Legal before Init. Supply exactly one source: a path or a borrowed Pack span.
+ * Reads Pack metadata only. Rows are sorted and unique by mediaId and language.
+ * Each language is a terminated UTF-8 string; an empty string denotes the default.
+ * Zero capacities and null buffers query the counts. Insufficient capacities write
+ * only the report and return VN_PACK_RESIDENT_CAPACITY. */
+VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* desc,
+                                      VnPackExternalMediaInspectReportV1* outReport);
+
 /* The directory visitor pins independently published Windows resident Packs
  * during one synchronous game-thread callback. Only activation of CONTENT
  * members performs the complete media and world validation. The visitor must
