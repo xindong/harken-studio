@@ -110,7 +110,7 @@ VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
     }
     std::shared_ptr<const StreamByteSource> source;
     auto result = root_ ? root_->Open(id_, language_, source) : replayOpen_(source);
-    if (auto observer = observer_.lock()) (*observer)(traceToken_, result, source.get());
+    if (auto observer = observer_.lock()) (*observer)(traceToken_, result, source);
     if (result != VN_OK) return result;
     SmfMedia media;
     result = OpenSmfMedia(source, 0, source->ByteCount(), budget, media);

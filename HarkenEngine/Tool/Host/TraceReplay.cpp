@@ -343,9 +343,14 @@ struct BlobStore {
         while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
             const auto size = records.U32();
             const auto type = records.U16();
-            (void)records.Bytes(harken::kTraceRecordHeaderBytes - 6);
+            const auto flags = records.U16();
+            (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
             const auto* payload = records.Bytes(size);
             if (!payload) break;
+            if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
+                std::fprintf(stderr, "error: external SMF changed during a recorded stream read\n");
+                return false;
+            }
             if (type != harken::kTraceRecordSmfOpen) continue;
             ByteReader record{payload, size};
             const auto token = record.U64();

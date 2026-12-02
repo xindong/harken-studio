@@ -201,7 +201,14 @@ private:
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
     std::shared_ptr<SmfExternalLocator::Observer> m_smfObserver;
     std::uint64_t m_nextSmfLocator = 1;
-    void RecordSmfOpen(std::uint64_t locator, VnResult result, const StreamByteSource* file) noexcept;
+    using SmfReadImage = std::vector<std::uint8_t>;
+    std::vector<std::pair<std::weak_ptr<const StreamByteSource>, std::shared_ptr<const SmfReadImage>>> m_smfReadImages;
+    std::shared_ptr<std::atomic<bool>> m_smfReadMismatch;
+    struct PendingSmfOpen { std::uint64_t token; VnResult result; std::shared_ptr<const SmfReadImage> image; };
+    std::vector<PendingSmfOpen> m_pendingSmfOpens;
+    unsigned m_openScribes = 0;
+    void FlushSmfOpens() noexcept;
+    void RecordSmfOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;
     bool m_injectWriteFailure = false;

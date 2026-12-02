@@ -39,7 +39,7 @@ class SmfExternalLocator {
 public:
     SmfExternalLocator(std::shared_ptr<const SmfMediaRoot> root, VnObjectId id, std::string_view language)
         : root_(std::move(root)), id_(id), language_(language) {}
-    using Observer = std::function<void(std::uint64_t, VnResult, const StreamByteSource*)>;
+    using Observer = std::function<void(std::uint64_t, VnResult, std::shared_ptr<const StreamByteSource>&)>;
     using ReplayOpen = std::function<VnResult(std::shared_ptr<const StreamByteSource>&)>;
     explicit SmfExternalLocator(ReplayOpen replayOpen) : replayOpen_(std::move(replayOpen)) {}
     std::uint64_t Observe(const std::shared_ptr<Observer>& observer, std::uint64_t candidate) const;

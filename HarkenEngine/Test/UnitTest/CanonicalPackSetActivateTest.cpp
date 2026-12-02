@@ -6,6 +6,7 @@
 #include "Common/VorbisFixture.h"
 #include "Common/PackSoundContent.h"
 #include "harken/media/SmfMedia.h"
+#include "harken/media/SmfMediaRoot.h"
 
 #include "Engine.h"
 #include "ProjectGenerationTransaction.h"
@@ -4492,6 +4493,50 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
 
 TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedSmfAfterReplacement) {
     CheckCapturedSmfPlayback(true);
+}
+
+TEST(CanonicalPackSetActivate, TraceRefusesReplayIfAnOpenedExternalStreamReadsChangedBytes) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.5f);
+    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> smf;
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
+    const SmfReferenceFixture ref{harkentest::ObjectId(8311), true, true, smf};
+    PathSet set("smf-trace-changed-open-stream");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+        PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
+    const auto file = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
+    const auto trace = set.directory / "changed.vtrc";
+    ASSERT_TRUE(harkentest::WriteBytes(file, smf));
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+        ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        auto& registry = session.Engine()->registry;
+        const auto locator = registry.ReferenceOf(kSound, registry.CookieOf(kSound)).Range();
+        ASSERT_TRUE(locator && locator->external);
+        std::shared_ptr<const harken::PackMediaRange> opened;
+        ASSERT_EQ(VN_OK, locator->external->Acquire(nullptr, SIZE_MAX, opened));
+        smf.back() ^= 1;
+        ASSERT_TRUE(harkentest::WriteBytes(file, smf));
+        std::uint8_t last{};
+        EXPECT_EQ(harken::StreamReadStatus::IoError, harken::ReadStreamBytes(
+            *opened->source, opened->source->ByteCount() - 1, &last, 1, {}));
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    std::string output;
+    EXPECT_NE(0, ReplayV2ActivationTrace(trace, output));
+    EXPECT_NE(std::string::npos, output.find("external SMF changed during a recorded stream read")) << output;
 }
 
 TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlayback) {
