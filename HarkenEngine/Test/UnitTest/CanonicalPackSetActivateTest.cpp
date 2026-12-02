@@ -4,6 +4,7 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 #include "Common/VorbisFixture.h"
+#include "harken/media/SmfMedia.h"
 
 #include "Engine.h"
 #include "ProjectGenerationTransaction.h"
@@ -3672,13 +3673,21 @@ std::vector<float> PlanarSignal(float scale) {
     return samples;
 }
 
+struct SmfReferenceFixture {
+    VnObjectId mediaId;
+    bool external;
+    bool streamed;
+    const std::vector<std::uint8_t>& bytes;
+};
+
 // Content pack whose action plays one Sound backed by its own stereo media.
 std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revision,
                                             bool streamed, const std::vector<float>& samples,
                                             std::uint64_t providerId = 0, bool leadingMedia = false,
                                             std::uint64_t encodedRevision = 0,
                                             const std::vector<std::uint8_t>* encoded = nullptr,
-                                            std::size_t leadingFrames = 4096, float leadingSample = 0.125f) {
+                                            std::size_t leadingFrames = 4096, float leadingSample = 0.125f,
+                                            const SmfReferenceFixture* smf = nullptr) {
     using namespace harken;
     using namespace harkentest::packfoundation;
     const auto bus = DefaultRuntimeBusFixture();
@@ -3748,6 +3757,20 @@ std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revi
     image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, id, std::move(partition));
     image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(PackId("Init"), 1, bus.triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+    if (smf) {
+        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference));
+        StoreObjectId(ref.data(), smf->mediaId);
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location),
+                  smf->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
+                  smf->streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+        image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, kSound, std::move(ref));
+        if (!smf->external) {
+            image.AddEmbeddedSmf(smf->mediaId, smf->bytes,
+                LoadLE64(smf->bytes.data() + offsetof(HkSmfHeader, metadataHash)));
+        }
+        return image.Build();
+    }
     // An unrelated media blob ahead of the Sound's moves its file offset.
     if (leadingMedia) image.AddMedia(harkentest::ObjectId(8399), std::vector<float>(leadingFrames, leadingSample));
     if (providerId == 0) {
@@ -3955,6 +3978,76 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
             VnCanonicalPackSetActivationReportV1 report{};
             ASSERT_EQ(VN_OK, Activate(set.members, report));
             reference = PostAndCapture(&engine, blocks);
+        }
+    }
+}
+
+TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalResidentOrStreamedMedia) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+    harken::VorbisMedia vorbis;
+    ASSERT_TRUE(harken::ParseResidentVorbis(fixture.media.data(), fixture.media.size(), vorbis));
+    const auto frames = vorbis.frames;
+    ASSERT_EQ(2 * frames, fixture.reference.size());
+    std::vector<float> pcm(2 * frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i] = fixture.reference[2 * i];
+        pcm[frames + i] = fixture.reference[2 * i + 1];
+    }
+    const auto blocks = static_cast<std::uint32_t>((frames + 255) / 256 + 8);
+    harkentest::Capture reference;
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        PathSet set("smf-action-reference");
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, false, pcm)));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        reference = PostAndCapture(session.Engine(), blocks);
+    }
+    const auto start = Audible(reference);
+    ASSERT_LE(start + frames, reference.left.size());
+    const std::vector<float> oldSoundSamples(2 * frames, 0.03125f);
+    for (bool compressed : {false, true}) {
+        harken::SmfInfo info{};
+        info.sampleRate = 48000;
+        info.channelCount = 2;
+        info.frameCount = frames;
+        info.sampleFormat = compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+        std::vector<std::uint8_t> smf;
+        const std::span<const std::uint8_t> pcmBytes{reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                     pcm.size() * sizeof(float)};
+        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media)
+                                                                 : pcmBytes, smf));
+        for (bool external : {false, true}) {
+            for (bool streamed : {false, true}) {
+                SCOPED_TRACE(::testing::Message() << "Vorbis=" << compressed << " external=" << external
+                                                 << " streamed=" << streamed);
+                EngineSession session(StreamConfig());
+                ASSERT_EQ(VN_OK, session.InitResult());
+                PathSet set(external ? "smf-action-external" : "smf-action-embedded");
+                const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, streamed, smf};
+                if (external) {
+                    ASSERT_TRUE(harkentest::WriteBytes(set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
+                    ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
+                }
+                // The Sound's old revision and load preference both disagree with the SMF reference.
+                ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
+                    !streamed, oldSoundSamples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+                VnCanonicalPackSetActivationReportV1 report{};
+                ASSERT_EQ(VN_OK, Activate(set.members, report));
+                auto* engine = session.Engine();
+                auto media = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
+                ASSERT_EQ(streamed, media.Range() != nullptr);
+                ASSERT_EQ(!streamed, media.View().Valid());
+                const auto actual = PostAndCapture(engine, blocks);
+                const auto audible = Audible(actual);
+                ASSERT_LE(audible + frames, actual.left.size());
+                for (std::size_t frame = 0; frame < frames; ++frame) {
+                    ASSERT_NEAR(reference.left[start + frame], actual.left[audible + frame], 2e-5f) << frame;
+                    ASSERT_NEAR(reference.right[start + frame], actual.right[audible + frame], 2e-5f) << frame;
+                }
+            }
         }
     }
 }
