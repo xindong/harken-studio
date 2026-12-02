@@ -4284,6 +4284,7 @@ struct MemoryByteSource {
     std::atomic<std::uint64_t> largestRead{0};
     std::uint64_t payloadStart = UINT64_MAX;
     std::atomic<std::uint64_t> payloadBytesRead{0};
+    std::atomic<bool> corruptPayload{false};
     std::atomic<bool> releasedOnOwnerThread{false};
     std::thread::id owner = std::this_thread::get_id();
     bool fail = false;
@@ -4302,8 +4303,12 @@ struct MemoryByteSource {
             return VN_BYTE_READ_IO_ERROR;
         std::memcpy(destination, self->bytes.data() + offset, count);
         *outRead = count;
-        if (offset + count > self->payloadStart)
-            self->payloadBytesRead.fetch_add(offset + count - std::max(offset, self->payloadStart));
+        if (offset + count > self->payloadStart) {
+            const auto begin = std::max(offset, self->payloadStart);
+            self->payloadBytesRead.fetch_add(offset + count - begin);
+            if (self->corruptPayload.load())
+                static_cast<std::uint8_t*>(destination)[begin - offset] ^= 1;
+        }
         std::uint64_t seen = self->largestRead.load();
         while (seen < count && !self->largestRead.compare_exchange_weak(seen, count)) {}
         return VN_BYTE_READ_OK;
@@ -4448,6 +4453,18 @@ TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlaybac
                 2 * HK_SMF_CHECK_BLOCK_BYTES);
         }
         EXPECT_LT(Audible(capture), capture.left.size());
+        auto& engine = *session.Engine();
+        const auto media = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
+        harken::StreamManager::StreamFacts facts;
+        ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(media.Range(), &facts));
+        const auto beforeSeek = content.payloadBytesRead.load();
+        content.corruptPayload.store(true);
+        std::uint32_t slot = UINT32_MAX;
+        harken::StreamRing* ring = nullptr;
+        std::uint64_t token = 0;
+        EXPECT_NE(VN_OK, engine.streams.PrepareSeekSlot(facts.fileIndex, facts.contentRevision, 117, 1, &slot, &ring, &token));
+        EXPECT_GT(content.payloadBytesRead.load(), beforeSeek);
+        EXPECT_EQ(nullptr, ring);
     }
 }
 
