@@ -4187,6 +4187,32 @@ TEST(CanonicalPackSetActivate, ByteSourceMemberStreamsByOffsetAndReleasesOnce) {
     EXPECT_EQ(1u, init.releases.load());
 }
 
+TEST(CanonicalPackSetActivate, ByteSourceLoadedAtTermIsReleasedOnceOffTheCallingThread) {
+    using namespace packstream;
+    MemoryByteSource init, content;
+    init.bytes = Build(true, PackId("Init"));
+    content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, PlanarSignal(1.0f));
+    auto config = StreamConfig();
+    config.maxPackDecodeStagingBytes = content.bytes.size() - 1024;
+    {
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        const auto initDesc = init.Desc();
+        const auto contentDesc = content.Desc();
+        std::vector<VnCanonicalPackSetMemberV2> members = {
+            ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(members, report));
+        EXPECT_EQ(0u, content.releases.load());
+        // The session ends here with the pack still loaded.
+    }
+    EXPECT_EQ(1u, content.releases.load());
+    EXPECT_EQ(1u, init.releases.load());
+    EXPECT_FALSE(content.releasedOnOwnerThread.load());
+    EXPECT_FALSE(init.releasedOnOwnerThread.load());
+}
+
 TEST(CanonicalPackSetActivate, ByteSourceMemberRefusalsLeaveOwnershipWithTheCaller) {
     using namespace packstream;
     MemoryByteSource init, content;

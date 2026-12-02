@@ -17,10 +17,14 @@ class CallbackByteSource final : public StreamByteSource {
 public:
     VnByteSourceDescV1 desc;
     std::atomic<bool> armed{false};
+    mutable std::atomic<bool> released{false};
 
     explicit CallbackByteSource(const VnByteSourceDescV1& input) : desc(input) {}
-    ~CallbackByteSource() override {
-        if (armed.load(std::memory_order_acquire)) {
+    ~CallbackByteSource() override { ReleaseLease(); }
+
+    void ReleaseLease() const noexcept override {
+        if (armed.load(std::memory_order_acquire) &&
+            !released.exchange(true, std::memory_order_acq_rel)) {
             try { desc.release(desc.userData); } catch (...) {}
         }
     }

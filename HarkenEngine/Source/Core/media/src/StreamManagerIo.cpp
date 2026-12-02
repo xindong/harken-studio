@@ -265,6 +265,10 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
         auto file = std::move(cleanup);
         cleanup = std::move(file->nextCleanup);
     }
+    // Pack media ranges in the registry still reference these sources and are
+    // destroyed later on the control thread. Every reader has joined, so the
+    // lease goes back here, on this I/O thread, exactly once.
+    for (const auto& source : adopted) source->ReleaseLease();
 }
 
 void StreamManager::StopIo() noexcept {
