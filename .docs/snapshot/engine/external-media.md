@@ -1,4 +1,27 @@
-# 游戏使用的独立媒体文件
+# Pack 引用的 SMF 媒体
+
+游戏激活 Init 和 Content Pack，再触发 Action。每个 Sound 在 Content Pack 里指定媒体 ID、包内或包外、常驻或流式。PCM 与 Vorbis 使用相同的四种组合。两个 Sound 可以引用同一个媒体 ID，分别选择读取方式。
+
+| Sound 的设置 | 音频存放位置 | 引擎何时读取 |
+|---|---|---|
+| 包内常驻 | Content Pack 中的完整 SMF | 激活时载入 |
+| 包内流式 | 同样的 SMF | 登记包内范围，按播放位置读块 |
+| 包外常驻 | 平台的 Media 目录 | 激活时读完并关文件，下次重新加载 Content Pack 时更新 |
+| 包外流式 | 同一个目录 | 激活时查文件是否存在，准备播放时打开。多个声部共享文件，各自推进播放位置 |
+
+**集成接法。** 使用 `Vn_ActivateCanonicalPackSetV2` 激活整组 Pack，使用 `Vn_PostAction` 播放。给 Init 的是文件路径时，默认媒体目录是该文件旁的 `Media/`。也可以在引擎初始化后先调用 `Vn_SetMediaRoot`，传入媒体目录的绝对 UTF-8 路径。Unity 绑定可用 `MediaFiles.SetRoot`。默认语言的文件名是 `<媒体ID>.smf`，本地化文件是 `<语言>/<媒体ID>.smf`。文件名使用 `ObjectIdString` 的 36 字符形式。外置媒体按 ID 查找，更新媒体内容可以保持原 ID。
+
+引擎的 ABI 1.9 提供 `Vn_InspectPackExternalMediaV1`。第一次用空缓冲取条目数与语言字符串总字节数，第二次填充结果。ID 和语言一起区分文件。检查包内目录时无需打开外置文件。
+
+**写包合同。** kind 30 的目录 ID 是 Sound ID，记录媒体 ID、位置、读取方式与 UTF-8 语言。kind 31 的目录 ID 是媒体 ID，记录内嵌 SMF 在 Pack 中的绝对偏移、长度和 SMF 元数据校验值。多个 Sound 可以只写一份 kind 31。嵌入字节和外置文件来自同一份转换输出。[Pack 结构定义](../../../HarkenEngine/Schema/Pack/current/PackMedia.h)
+
+**SMF 文件头。** 固定头为 104 字节，采用小端。头内记录标识 `HARKSMF1`、版本、编码、采样率、声道数、总帧数、循环起止帧，以及校验表和音频数据的偏移、长度与校验值。各偏移相对当前 SMF 的首字节。头后是每 16 KiB 音频数据的 64 位校验值。PCM 每 4,096 帧组成一块，块内各声道依次存放，末块缺的采样补零。Vorbis 保存编码设置、定位表和压缩音频包。这里的文件头描述媒体，声音起播沿用引擎已有的预读缓冲。[文件头定义](../../../HarkenEngine/Schema/Pack/current/PackSmf.h) · [生成与读取样例](../../../HarkenEngine/Test/UnitTest/SmfMediaTest.cpp)
+
+**加载失败。** 包内流式需要文件路径或可按偏移读取的 Pack 来源。把含包内流式引用的 Pack 当作整块内存提供会返回 `VN_CAPABILITY_UNAVAILABLE`。包外文件缺失、常驻文件损坏或常驻预算不足时，激活失败，上一批声音仍可使用。包外流式在准备时读取文件头，播放时校验实际读取的块。
+
+## 旧版逐声注册
+
+ 游戏使用的独立媒体文件
 
 同一个声音只需一份 `.vcm`。游戏向 Runtime 注册声音 ID、文件路径和加载方式。PCM 和 Vorbis 都支持常驻和流式。常驻注册读完并关闭文件，Vorbis 保持压缩。流式注册预先校验文件，保留文件来源、索引和校验信息，播放时再分段读取。外部文件必须能打开，注册成功后按工程中匹配的 Sound 和加载方式触发 Action。
 

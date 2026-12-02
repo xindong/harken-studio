@@ -40,7 +40,7 @@ namespace Harken.Test
             }
             Assert(PackStorage.CaptureBinary(encoded).SequenceEqual(expected), "compressed reader ownership");
             using (var file = new MemoryStream(encoded))
-                Assert(PackStorage.ReadBinary(file).SequenceEqual(expected), "compressed file");
+                Assert(PackStorage.ReadBinary(file, out bool compressed).SequenceEqual(expected) && compressed, "compressed file");
             var raw = PackStorage.CaptureBinary(expected);
             expected[0] = 35;
             Assert(raw[0] == 72, "raw reader ownership");
