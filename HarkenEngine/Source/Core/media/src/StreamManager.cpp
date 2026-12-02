@@ -1593,6 +1593,9 @@ bool StreamManager::SelectWindowChunk(const ChunkJob& job, ReadWindow& window) n
     const auto offset = job.WindowOffset();
     if (offset < window.offset || offset - window.offset > window.validBytes ||
         job.chunkBytes > window.validBytes - (offset - window.offset)) return false;
+    if (job.file->vorbis && job.file->packRange && job.file->packRange->smf &&
+        window.validBytes - (offset - window.offset) - job.chunkBytes < job.file->vorbis->SmfLookaheadBytes(job.chunkIndex))
+        return false;
     window.selectedOffset = static_cast<std::size_t>(offset - window.offset);
     window.planeStride = job.chunkFrames;
     return true;
@@ -1657,9 +1660,10 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
         const auto length = source.ByteCount();
         if (offset > length || required > length - offset) return false;
         const auto end = offset + required;
-        const auto needed = end + std::min<std::uint64_t>(5, length - end);
-        if (offset >= window.offset && needed - window.offset <= window.validBytes)
-            return SelectWindowChunk(job, window);
+        if (SelectWindowChunk(job, window)) return true;
+        const auto lookahead = job.file->vorbis->SmfLookaheadBytes(job.chunkIndex);
+        if (lookahead > length - end) return false;
+        const auto needed = end + lookahead;
         constexpr auto block = HK_SMF_CHECK_BLOCK_BYTES;
         const auto begin = offset - offset % block;
         const auto padding = (block - needed % block) % block;
@@ -1772,7 +1776,7 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     if (file.packRange && file.packRange->smf) {
         if (!file.vorbis) return true;
         const auto available = window.validBytes ? window.validBytes - window.selectedOffset : bytes;
-        return file.vorbis->ValidateSmfSegment(job.chunkIndex, window.Selected(), available, *file.source, job.cancellation);
+        return file.vorbis->ValidateSmfSegment(job.chunkIndex, window.Selected(), available);
     }
     if (file.vorbis)
         return PackStreamSegmentFingerprint(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];

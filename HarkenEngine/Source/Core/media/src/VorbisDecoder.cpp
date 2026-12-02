@@ -553,8 +553,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(Vorbis
     result = VorbisPrepareResult::Ok;
     return stream;
 }
-bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes,
-    std::size_t count, const StreamByteSource& source, StreamReadCancellation cancellation) const {
+bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const {
     const auto& m = media_;
     if (index >= m.seek.size()) return false;
     const auto& point = m.seek[index];
@@ -562,7 +561,7 @@ bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8
     const bool last = index + 1u == m.seek.size();
     const auto end = last ? m.packetBytes : m.seek[index + 1u].PacketOffset();
     const auto segmentBytes = static_cast<std::size_t>(end - begin);
-    if (!bytes || count < segmentBytes) return false;
+    if (!bytes || count < segmentBytes || count - segmentBytes < SmfLookaheadBytes(index)) return false;
     const auto raw = std::uint64_t(index) * m.seekGranularity + m.prerollFrames;
     const auto loop = m.loopStart + m.prerollFrames;
     auto produced = index ? raw - point.discardFrames : 0;
@@ -596,13 +595,7 @@ bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8
     if (last) return sawSeek && produced == m.prerollFrames + m.frames + m.tailFrames;
     // The next warmup packet completes the last overlap of this segment.
     // Its first byte contains the packet type and all six possible mode bits.
-    std::uint8_t lookahead[5];
     const auto* next = bytes + segmentBytes;
-    if (count - segmentBytes < sizeof(lookahead)) {
-        if (ReadStreamBytes(source, prefixBytes + end, lookahead, sizeof(lookahead), cancellation) != StreamReadStatus::Ok)
-            return false;
-        next = lookahead;
-    }
     if (!LoadLE32(next) || !consume(end, settings_->PacketBlock(next + 4, 1))) return false;
     const auto nextRaw = raw + m.seekGranularity;
     return sawSeek && produced == nextRaw - m.seek[index + 1u].discardFrames;

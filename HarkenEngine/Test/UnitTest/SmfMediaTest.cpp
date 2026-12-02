@@ -132,12 +132,15 @@ TEST(SmfMedia, VorbisPreparesFromIndexAndChecksSeekLoopAndTrimOnRead) {
     for (std::size_t i = 0; i < media.seek.size(); ++i) {
         const auto begin = i ? media.seek[i].PacketOffset() : 0;
         const auto end = i + 1 == media.seek.size() ? media.packetBytes : media.seek[i + 1].PacketOffset();
-        std::vector<std::uint8_t> bytes(end - begin);
+        const auto segmentBytes = static_cast<std::size_t>(end - begin);
+        const std::size_t lookahead = i + 1 == media.seek.size() ? 0 : 5;
+        std::vector<std::uint8_t> bytes(segmentBytes + lookahead);
         ASSERT_EQ(StreamReadStatus::Ok, smf.payload->ReadAt(stream->prefixBytes + begin, bytes.data(), bytes.size(), {}).status);
-        EXPECT_TRUE(stream->ValidateSmfSegment(static_cast<std::uint32_t>(i), bytes.data(), bytes.size(),
-            *smf.payload, {})) << i;
+        for (std::size_t available = 0; available < lookahead; ++available)
+            EXPECT_FALSE(stream->ValidateSmfSegment(static_cast<std::uint32_t>(i), bytes.data(), segmentBytes + available));
+        EXPECT_TRUE(stream->ValidateSmfSegment(static_cast<std::uint32_t>(i), bytes.data(), bytes.size())) << i;
         std::fill_n(bytes.begin(), 4, 255);
-        EXPECT_FALSE(stream->ValidateSmfSegment(static_cast<std::uint32_t>(i), bytes.data(), bytes.size(), *smf.payload, {}));
+        EXPECT_FALSE(stream->ValidateSmfSegment(static_cast<std::uint32_t>(i), bytes.data(), bytes.size()));
     }
     file->bytes.back() ^= 1;
     std::uint8_t last = 0;

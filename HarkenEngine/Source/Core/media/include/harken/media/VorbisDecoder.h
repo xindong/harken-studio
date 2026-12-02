@@ -180,8 +180,11 @@ public:
     static constexpr std::size_t kMeasuredSegments = 7;
     std::size_t maxSegmentBytes = 0;
     std::uint32_t maxPacketBytes = 0;
-    bool ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count,
-        const StreamByteSource& source, StreamReadCancellation cancellation) const;
+    // A non-final segment needs the next packet's length and mode byte for its last overlap.
+    std::size_t SmfLookaheadBytes(std::uint32_t index) const noexcept {
+        return std::size_t(index) + 1 < media_.seek.size() ? sizeof(std::uint32_t) + 1 : 0;
+    }
+    bool ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const;
     std::size_t MaxWindowRecordBytes() const noexcept { return maxWindowRecordBytes_; }
 private:
     VorbisCodec* codec_ = nullptr;
