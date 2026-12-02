@@ -347,7 +347,9 @@ namespace Harken
                 Pack expected = ids[i] == owner.StableId ? owner.Handle : default;
                 if (changes.TryGetValue(owner, out PackMetadataInput input))
                 {
-                    uint operation = expected.IsValid && owner.ContentHash == input.Facts.contentHash &&
+                    // SMF media can change independently of an unchanged Pack.
+                    uint operation = HarkenEngine.NativeAbiMinor < 9 && expected.IsValid &&
+                        owner.ContentHash == input.Facts.contentHash &&
                         owner.ByteCount == input.ByteCount
                         ? VnConstants.VN_PACK_MEMBER_KEEP : VnConstants.VN_PACK_MEMBER_CONTENT;
                     members[i + 1] = new PackMetadataMember(ids[i], VnConstants.VN_CANONICAL_PACK_SET_MEMBER_CONTENT,
