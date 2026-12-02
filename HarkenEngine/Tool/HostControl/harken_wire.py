@@ -8875,6 +8875,29 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "name": "Vn_InspectCanonicalPackFileV1",
+      "note": "Inspect a local Pack file and borrow Init bytes. No remote opcode.",
+      "params": [
+        {
+          "name": "utf8PackPath",
+          "ctype": "const char*",
+          "wire": "string"
+        },
+        {
+          "name": "desc",
+          "ctype": "const VnPackInspectDescV1*",
+          "wire": "desc",
+          "type": "VnPackInspectDescV1"
+        },
+        {
+          "name": "outReport",
+          "ctype": "VnPackInspectReportV1*",
+          "wire": "outstruct",
+          "type": "VnPackInspectReportV1"
+        }
+      ]
+    },
+    {
       "name": "Vn_InspectCanonicalPackV1",
       "note": "Inspect immutable Pack spans without an engine. No remote opcode.",
       "params": [

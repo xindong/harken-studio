@@ -3345,6 +3345,26 @@
         {
           "callingConvention": "cdecl",
           "edition": "core",
+          "name": "Vn_InspectCanonicalPackFileV1",
+          "parameters": [
+            {
+              "ctype": "const char*",
+              "name": "utf8PackPath"
+            },
+            {
+              "ctype": "const VnPackInspectDescV1*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnPackInspectReportV1*",
+              "name": "outReport"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
           "name": "Vn_InspectCanonicalPackV1",
           "parameters": [
             {
@@ -6950,6 +6970,7 @@
         "Vn_GetRuntimeFaultInfo",
         "Vn_Init",
         "Vn_InitWithOutputPreparation",
+        "Vn_InspectCanonicalPackFileV1",
         "Vn_InspectCanonicalPackV1",
         "Vn_InspectInitPack",
         "Vn_InspectPackExternalMediaV1",
@@ -28054,7 +28075,7 @@
       }
     }
   },
-  "contractSha256": "debb4fccd9efdf2ed8bcc16cfb828701b0418cada69ef4f156370cf878c34643",
+  "contractSha256": "56867f2324cb38369a00325d0f493d25b065707ed212e2cd3ee2f7dc68fe1ee7",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

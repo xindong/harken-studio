@@ -1728,6 +1728,11 @@ typedef struct VnPackInspectReportV1 {
 VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
                                   VnPackInspectReportV1* outReport);
 
+/* Same inspection contract as Vn_InspectCanonicalPackV1. Supply the Pack path
+ * instead of desc.pack. SMF media payloads are not read during inspection. */
+VnResult Vn_InspectCanonicalPackFileV1(const char* utf8PackPath, const VnPackInspectDescV1* desc,
+                                      VnPackInspectReportV1* outReport);
+
 typedef struct VnPackExternalMediaRowV1 {
     VnObjectId mediaId;
     uint32_t languageOffset;
