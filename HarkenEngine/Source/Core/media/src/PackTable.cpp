@@ -1325,7 +1325,8 @@ VnResult PackTable::PrepareCanonicalSet(
                     const auto loop = CanonicalPcmLoop(media);
                     if (!source.prepared->IsPrepared() || source.prepared->SoundId() != media.soundId ||
                         facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
-                        facts.frames != media.frameCount || (view.Valid() && view.stride != 1) ||
+                        facts.frames != media.frameCount || (view.Valid() && view.stride != 1 &&
+                        !(media.explicitMediaReference && view.stride == media.channelCount)) ||
                         facts.loop.startFrame != loop.startFrame || facts.loop.endFrame != loop.endFrame)
                         return VN_INVALID_ARG;
                 } else {
@@ -1664,7 +1665,8 @@ VnResult PackTable::PrepareCanonicalMedia(
             const auto facts = prepared->Facts();
             if (!prepared->IsPrepared() || prepared->SoundId() != media.soundId ||
                 facts.sampleRate != media.sampleRate || facts.channelCount != media.channelCount ||
-                facts.frames != media.frameCount || (candidate.Valid() && candidate.stride != 1) ||
+                facts.frames != media.frameCount || (candidate.Valid() && candidate.stride != 1 &&
+                        !(media.explicitMediaReference && candidate.stride == media.channelCount)) ||
                 facts.loop.startFrame != loop.startFrame || facts.loop.endFrame != loop.endFrame)
                 return VN_INVALID_ARG;
         } else {
