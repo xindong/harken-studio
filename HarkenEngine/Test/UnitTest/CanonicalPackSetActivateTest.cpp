@@ -4048,7 +4048,7 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
                 const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, streamed, smf};
                 if (external) {
                     const auto root = streamed ? set.directory / "Media" : set.directory;
-                    if (streamed) ASSERT_TRUE(std::filesystem::create_directory(root));
+                    if (streamed) std::filesystem::create_directories(root);
                     else ASSERT_EQ(VN_OK, Vn_SetMediaRoot(root.string().c_str()));
                     ASSERT_TRUE(harkentest::WriteBytes(root / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
                 }
