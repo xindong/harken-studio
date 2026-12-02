@@ -37,6 +37,7 @@
 #include "harken/core/detail/PackDecodeBudget.h"
 #include <span>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace harken {
@@ -144,7 +145,24 @@ struct PackLogicImage {
     }
 };
 
+struct PackSoundMediaReference {
+    VnObjectId soundId{};
+    VnObjectId mediaId{};
+    std::uint32_t location = 0;
+    std::uint32_t loadMode = 0;
+    std::string language;
+};
+
+struct PackEmbeddedSmf {
+    VnObjectId mediaId{};
+    std::uint64_t offset = 0;
+    std::uint64_t byteCount = 0;
+    std::uint64_t metadataHash = 0;
+};
+
 struct PackCanonicalImage {
+    std::vector<PackSoundMediaReference> soundMediaReferences;
+    std::vector<PackEmbeddedSmf> embeddedSmf;
     PackCanonicalImage() = default;
     PackCanonicalImage(const PackCanonicalImage&) = default;
     PackCanonicalImage(PackCanonicalImage&&) noexcept = default;

@@ -1041,6 +1041,8 @@ bool CanonicalKindLegal(std::uint32_t entryKind, std::uint32_t packKind,
                         bool sharedResidentOwner) {
     switch (entryKind) {
     case HK_PACK_ENTRY_KIND_MEDIA:
+    case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE:
+    case HK_PACK_ENTRY_KIND_EMBEDDED_SMF:
         return packKind == HK_PACK_KIND_CANONICAL_CONTENT;
     case HK_PACK_ENTRY_KIND_BUS:
     case HK_PACK_ENTRY_KIND_BUS_SEND:
@@ -1120,6 +1122,10 @@ struct SpanCanonicalSource {
     bool prepareVorbisAfterParse = false;
     std::uint32_t pairedMediaEntry = UINT32_MAX;
     std::uint64_t pairedMediaChecksum = 0;
+    void SetSmfIdentity(std::uint64_t identity) noexcept {
+        artifact.hash = identity;
+        artifact.cursor = artifact.byteCount;
+    }
     std::uint64_t ByteCount() const noexcept { return artifact.byteCount; }
     const std::uint8_t* Data(std::uint64_t offset, std::uint64_t size) const noexcept {
         if (artifact.bytes == nullptr || offset > artifact.byteCount ||
@@ -1237,6 +1243,7 @@ struct FileCanonicalSource {
     detail::PackDecodeCharge* outputStaging = nullptr;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::vector<std::uint8_t>> metadata;
 
+    void SetSmfIdentity(std::uint64_t identity) noexcept { hash = identity; }
     std::uint64_t ByteCount() const noexcept { return fileBytes; }
     const std::uint8_t* Data(std::uint64_t offset, std::uint64_t size) {
         if (offset > fileBytes || size > fileBytes - offset || size > SIZE_MAX)
@@ -1356,6 +1363,7 @@ struct FileCanonicalSource {
             previousEnd = range.first + range.second;
         }
         if (metadataOnly) return VN_OK;
+        if (!image.soundMediaReferences.empty()) return VN_CAPABILITY_UNAVAILABLE;
         detail::PackDecodeCharge scanScratch(scratch.Budget());
         std::vector<std::uint8_t> streamed;
         detail::DecodeResize(streamed, image.media.size(), scanScratch);
@@ -1761,7 +1769,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
 
     PackCanonicalImage image;
     image.staging = detail::PackDecodeCharge(budget);
-    std::array<std::size_t, 10> requestedSlots{};
+    std::array<std::size_t, 12> requestedSlots{};
     image.packKind = header.packKind;
 
     std::uint64_t attachmentOrdinal = 0;
@@ -1941,6 +1949,37 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return parsed;
             }
             image.hasVariableRequirements = true;
+            break;
+        }
+        case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE: {
+            if (entry.id == VnObjectId{} || entry.relationOrdinal ||
+                entry.size < sizeof(HkPackSoundMediaReference)) return VN_BAD_PACK;
+            PackSoundMediaReference ref{entry.id, LoadObjectId(payload), LoadLE32(payload + 16), LoadLE32(payload + 20)};
+            const auto length = LoadLE32(payload + 24);
+            if (ref.mediaId == VnObjectId{} || LoadLE32(payload + 28) ||
+                ref.location > HK_PACK_MEDIA_LOCATION_EXTERNAL || ref.loadMode > HK_PACK_MEDIA_LOAD_STREAM ||
+                entry.size - sizeof(HkPackSoundMediaReference) != length) return VN_BAD_PACK;
+            if (length) {
+                image.staging.Add(length);
+                ref.language.assign(reinterpret_cast<const char*>(payload + sizeof(HkPackSoundMediaReference)), length);
+                std::filesystem::path component;
+                if (!TryMakeUtf8Path(ref.language.c_str(), &component) || ref.language.back() == '.' ||
+                    ref.language.back() == ' ' || std::any_of(ref.language.begin(), ref.language.end(), [](unsigned char ch) {
+                        return ch < 32 || ch == 127 || ch == '/' || ch == '\\' || ch == ':' ||
+                               ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
+                    })) return VN_BAD_PACK;
+            }
+            detail::DecodeAppend(image.soundMediaReferences, std::move(ref), image.staging, requestedSlots[10]);
+            break;
+        }
+        case HK_PACK_ENTRY_KIND_EMBEDDED_SMF: {
+            if (entry.id == VnObjectId{} || entry.relationOrdinal || entry.size != sizeof(HkPackEmbeddedSmf))
+                return VN_BAD_PACK;
+            PackEmbeddedSmf blob{entry.id, LoadLE64(payload), LoadLE64(payload + 8), LoadLE64(payload + 16)};
+            if (blob.offset < dirEnd || blob.offset % HK_PACK_BLOB_ALIGN || blob.offset > fileBytes ||
+                !blob.byteCount || blob.byteCount > fileBytes - blob.offset) return VN_BAD_PACK;
+            ranges.emplace_back(blob.offset, blob.byteCount);
+            detail::DecodeAppend(image.embeddedSmf, blob, image.staging, requestedSlots[11]);
             break;
         }
         case HK_PACK_ENTRY_KIND_MEDIA: {
@@ -2166,6 +2205,43 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
             !CanonicalBusTripleEqual(DependencyBusTriple(edge), requirementT)) {
             return VN_BAD_PACK;
         }
+    }
+    if (!image.embeddedSmf.empty() || !image.soundMediaReferences.empty()) {
+        if (!image.media.empty() || image.soundMediaReferences.empty()) return VN_BAD_PACK;
+        auto& refs = image.soundMediaReferences;
+        auto& embedded = image.embeddedSmf;
+        std::sort(refs.begin(), refs.end(), [](const auto& a, const auto& b) { return a.soundId < b.soundId; });
+        std::sort(embedded.begin(), embedded.end(), [](const auto& a, const auto& b) { return a.mediaId < b.mediaId; });
+        if (std::adjacent_find(refs.begin(), refs.end(), [](const auto& a, const auto& b) {
+                return a.soundId == b.soundId; }) != refs.end() ||
+            std::adjacent_find(embedded.begin(), embedded.end(), [](const auto& a, const auto& b) {
+                return a.mediaId == b.mediaId; }) != embedded.end()) return VN_BAD_PACK;
+        std::sort(ranges.begin(), ranges.end());
+        auto previousEnd = dirEnd;
+        for (const auto& [offset, count] : ranges) {
+            if (offset < previousEnd) return VN_BAD_PACK;
+            previousEnd = offset + count;
+        }
+        std::vector<std::uint8_t> used;
+        detail::DecodeResize(used, embedded.size(), scratch);
+        detail::DecodeReserve(image.media, refs.size(), image.staging);
+        for (const auto& ref : refs) {
+            PackTocEntry row{};
+            row.soundId = ref.soundId;
+            row.explicitMediaReference = true;
+            if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED) {
+                auto found = std::lower_bound(embedded.begin(), embedded.end(), ref.mediaId,
+                    [](const auto& item, VnObjectId id) { return item.mediaId < id; });
+                if (found == embedded.end() || found->mediaId != ref.mediaId) return VN_BAD_PACK;
+                used[static_cast<std::size_t>(found - embedded.begin())] = 1;
+                row.blobOffset = found->offset;
+                row.blobBytes = found->byteCount;
+                row.blobChecksum = found->metadataHash;
+            }
+            image.media.push_back(row);
+        }
+        if (std::find(used.begin(), used.end(), 0) != used.end()) return VN_BAD_PACK;
+        source.SetSmfIdentity(Fnv1a64(bytes, kPackBytes<HkPackFileHeader>));
     }
     const auto finished = source.Finish(image, ranges);
     if (finished != VN_OK) return finished;

@@ -3,6 +3,31 @@
 
 #include "PackFile.h"
 
+#define HK_PACK_MEDIA_LOCATION_EMBEDDED 0u
+#define HK_PACK_MEDIA_LOCATION_EXTERNAL 1u
+#define HK_PACK_MEDIA_LOAD_RESIDENT 0u
+#define HK_PACK_MEDIA_LOAD_STREAM 1u
+
+/* The directory ID is the Sound. UTF-8 language bytes follow without a terminator. */
+typedef struct HkPackSoundMediaReference {
+    HkPackObjectId mediaId;
+    uint32_t location;
+    uint32_t loadMode;
+    uint32_t languageBytes;
+    uint32_t reserved;
+} HkPackSoundMediaReference;
+HK_PACK_SIZE(HkPackSoundMediaReference, 32);
+HK_PACK_OFFSET(HkPackSoundMediaReference, location, 16);
+HK_PACK_OFFSET(HkPackSoundMediaReference, languageBytes, 24);
+
+/* The directory ID is the media. The offset is absolute in the containing Pack. */
+typedef struct HkPackEmbeddedSmf {
+    uint64_t offset;
+    uint64_t byteCount;
+    uint64_t metadataHash;
+} HkPackEmbeddedSmf;
+HK_PACK_SIZE(HkPackEmbeddedSmf, 24);
+
 #define HK_PACK_SAMPLE_FORMAT_F32_PLANAR 0u
 #define HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT 1u
 #define HK_PACK_VORBIS_VERSION 1u
