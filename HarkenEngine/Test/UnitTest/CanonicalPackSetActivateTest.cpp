@@ -3678,6 +3678,8 @@ struct SmfReferenceFixture {
     bool external;
     bool streamed;
     const std::vector<std::uint8_t>& bytes;
+    VnObjectId secondSound{};
+    VnObjectId secondAction{};
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -3727,13 +3729,26 @@ std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revi
     program.expandedStepOccurrenceCount = 1;
     program.expandedFiringCount = 1;
     program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
+    std::array properties{property, property};
+    std::array programs{program, program};
+    auto secondStep = step;
+    const bool twoSounds = smf && smf->secondSound != VnObjectId{};
+    if (twoSounds) {
+        properties[1].stableId = smf->secondSound;
+        properties[1].programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(properties[1]);
+        secondStep.target.stableId = smf->secondSound;
+        secondStep.target.expectedProgramSemanticFingerprint = properties[1].programSemanticFingerprint;
+        programs[1].actionStableId = smf->secondAction;
+        programs[1].steps = &secondStep;
+        programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
+    }
     ContainerWorldInstallViewV1 world{};
     world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
-    world.actions = &program;
-    world.actionCount = 1;
-    world.playableProperties = &property;
-    world.playablePropertyCount = 1;
+    world.actions = programs.data();
+    world.actionCount = twoSounds ? 2 : 1;
+    world.playableProperties = properties.data();
+    world.playablePropertyCount = world.actionCount;
     world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
     std::vector<std::uint8_t> body;
     EXPECT_TRUE(EncodeCurrentWorldShippingBody(world, body));
@@ -3744,7 +3759,7 @@ std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revi
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
     header.packStableId = id;
     header.partitionRevision = revision;
-    header.ownedDefinitionCount = 2;
+    header.ownedDefinitionCount = world.actionCount + world.playablePropertyCount;
     ApplyCanonicalBusTriple(&header, bus.triple);
     std::vector<std::uint8_t> partition(header.headerBytes + body.size());
     SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
@@ -3764,6 +3779,7 @@ std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revi
                   smf->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
                   smf->streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+        if (twoSounds) image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, smf->secondSound, ref);
         image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, kSound, std::move(ref));
         if (!smf->external) {
             image.AddEmbeddedSmf(smf->mediaId, smf->bytes,
@@ -3842,11 +3858,11 @@ void PumpFiring(harken::Engine* engine, std::uint32_t blocks, harkentest::Captur
     }
 }
 
-harkentest::Capture PostAndCapture(harken::Engine* engine, std::uint32_t blocks) {
+harkentest::Capture PostAndCapture(harken::Engine* engine, std::uint32_t blocks, VnObjectId actionId = action) {
     harkentest::Capture capture;
     VnPostActionDesc desc{};
     desc.structSize = sizeof(desc);
-    desc.actionId = action;
+    desc.actionId = actionId;
     VnActionFiringHandle firing = 0;
     EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
     PumpFiring(engine, blocks, capture);
@@ -4050,6 +4066,37 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
             }
         }
     }
+}
+
+TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedSmfAndKeepIndependentSoundRegistrations) {
+    using namespace packstream;
+    const auto samples = PlanarSignal(0.75f);
+    const auto reference = ResidentReference("smf-shared-actions-reference", samples);
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("smf-shared-actions");
+    harken::SmfInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 2;
+    info.frameCount = kFrames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    std::vector<std::uint8_t> smf;
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                                                 samples.size() * sizeof(float)}, smf));
+    const SmfReferenceFixture ref{harkentest::ObjectId(8311), false, false, smf,
+                                  harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true,
+        samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    auto* engine = session.Engine();
+    const auto a = engine->registry.ReferenceOf(kSound, engine->registry.CookieOf(kSound));
+    const auto b = engine->registry.ReferenceOf(ref.secondSound, engine->registry.CookieOf(ref.secondSound));
+    ASSERT_NE(nullptr, a.Cost().resource);
+    EXPECT_EQ(a.Cost().resource, b.Cost().resource);
+    EXPECT_NE(a.Cookie(), b.Cookie());
+    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, action), kFrames);
+    ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, ref.secondAction), kFrames);
 }
 
 TEST(CanonicalPackSetActivate, ExplicitResidentMediaBudgetRejectsProviderSetAtomically) {
