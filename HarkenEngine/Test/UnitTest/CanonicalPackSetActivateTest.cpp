@@ -4050,8 +4050,25 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
                     ASSERT_TRUE(harkentest::WriteBytes(root / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
                 }
                 // The Sound's old revision and load preference both disagree with the SMF reference.
-                ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
-                    !streamed, oldSoundSamples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
+                const auto content = BuildSoundContent(PathSet::ContentId(), 1, !streamed, oldSoundSamples,
+                    0, false, 0, nullptr, 0, 0.0f, &ref);
+                ASSERT_TRUE(harkentest::WriteBytes(set.content, content));
+                const auto init = Build(true, PackId("Init"));
+                VnPackInspectDescV1 inspection{sizeof(inspection)};
+                inspection.pack = {sizeof(inspection.pack), 0, content.data(), content.size()};
+                inspection.init = {sizeof(inspection.init), 0, init.data(), init.size()};
+                inspection.rootActionId = action;
+                inspection.maxInputBytes = init.size() + content.size();
+                VnPackInspectReportV1 facts{sizeof(facts)};
+                ASSERT_EQ(VN_OK, Vn_InspectCanonicalPackV1(&inspection, &facts));
+                EXPECT_EQ(harken::Fnv1a64(content.data(), sizeof(HkPackFileHeader)), facts.contentHash);
+                EXPECT_EQ(harken::Fnv1a64(init.data(), init.size()), facts.initContentHash);
+                VnPackExternalMediaInspectDescV1 fileInspection{sizeof(fileInspection)};
+                fileInspection.utf8Path = set.content.c_str();
+                fileInspection.maxMetadataBytes = 1 << 20;
+                VnPackExternalMediaInspectReportV1 externalRows{sizeof(externalRows)};
+                ASSERT_EQ(VN_OK, Vn_InspectPackExternalMediaV1(&fileInspection, &externalRows));
+                EXPECT_EQ(external ? 1u : 0u, externalRows.rowCount);
                 VnCanonicalPackSetActivationReportV1 report{};
                 ASSERT_EQ(VN_OK, Activate(set.members, report));
                 auto* engine = session.Engine();

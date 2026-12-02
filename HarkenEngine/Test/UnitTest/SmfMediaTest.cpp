@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "Common/VorbisFixture.h"
+#include "Common/PackFoundationFixture.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/SmfMedia.h"
 #include "harken/media/VorbisDecoder.h"
@@ -62,6 +63,50 @@ TEST(SmfMedia, EmbeddedStereoReadsOnlyDirectoryAtOpenAndChecksBothPaddedPlanes) 
     EXPECT_NE(VN_OK, BuildSmfMedia(info, planar, image));
     info.frameCount = UINT64_MAX;
     EXPECT_NE(VN_OK, BuildSmfMedia(info, planar, image));
+}
+
+TEST(SmfMedia, InspectionListsEachExternalIdAndLanguageWithoutOpeningFiles) {
+    using namespace harkentest::packfoundation;
+    std::uint64_t bodyBytes = 0;
+    auto partition = PartitionPayload(kResidentPackStableId, 1, 0, 0, &bodyBytes, 64);
+    ImageBuilder image(HK_PACK_KIND_CANONICAL_CONTENT);
+    image.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kResidentPackStableId,
+        RequirementPayload(kResidentPackStableId, 1, 1, 0, bodyBytes));
+    image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kResidentPackStableId, std::move(partition));
+    const VnObjectId media{73, 99};
+    unsigned sound = 0;
+    for (std::string_view language : {"en", "", "en", "fr"}) {
+        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference) + language.size());
+        StoreObjectId(ref.data(), media);
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EXTERNAL);
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, languageBytes), static_cast<std::uint32_t>(language.size()));
+        std::memcpy(ref.data() + sizeof(HkPackSoundMediaReference), language.data(), language.size());
+        image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, VnObjectId{77, ++sound}, std::move(ref));
+    }
+    const auto bytes = image.Build();
+    VnPackExternalMediaInspectDescV1 desc{sizeof(desc)};
+    desc.pack = {sizeof(desc.pack), 0, bytes.data(), bytes.size()};
+    desc.maxMetadataBytes = 1;
+    VnPackExternalMediaInspectReportV1 report{sizeof(report)};
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, Vn_InspectPackExternalMediaV1(&desc, &report));
+    desc.maxMetadataBytes = 1 << 20;
+    ASSERT_EQ(VN_OK, Vn_InspectPackExternalMediaV1(&desc, &report));
+    ASSERT_EQ(3u, report.rowCount);
+    ASSERT_EQ(7u, report.languageBytes);
+    std::array<VnPackExternalMediaRowV1, 3> rows{};
+    std::array<char, 7> languages{};
+    desc.rows = rows.data(); desc.rowCapacity = 3;
+    desc.languages = languages.data(); desc.languageCapacity = 6;
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, Vn_InspectPackExternalMediaV1(&desc, &report));
+    EXPECT_EQ(VnObjectId{}, rows[0].mediaId);
+    desc.languageCapacity = 7;
+    ASSERT_EQ(VN_OK, Vn_InspectPackExternalMediaV1(&desc, &report));
+    const std::string_view expected[] = {"", "en", "fr"};
+    for (unsigned i = 0; i < 3; ++i) {
+        EXPECT_EQ(media, rows[i].mediaId);
+        EXPECT_EQ(expected[i].size(), rows[i].languageBytes);
+        EXPECT_EQ(expected[i], languages.data() + rows[i].languageOffset);
+    }
 }
 
 TEST(SmfMedia, VorbisPreparesFromIndexAndChecksSeekLoopAndTrimOnRead) {
