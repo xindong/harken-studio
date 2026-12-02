@@ -52,6 +52,5 @@ private:
     mutable std::uint64_t traceToken_ = 0;
     std::string language_;
     mutable std::mutex mutex_;
-    mutable std::weak_ptr<const PackMediaRange> opened_;
 };
 }

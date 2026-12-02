@@ -390,6 +390,7 @@ private:
         // A Pack record shares its sealed checksums through the range. The
         // final owner is released off the manager after all reads drain.
         std::shared_ptr<const PackMediaRange> packRange;
+        std::shared_ptr<const SmfExternalLocator> externalLocator;
         std::shared_ptr<const VorbisStreamMedia> vorbis;
         bool planar = false;
         std::uint64_t packBlobOffset = 0;
@@ -610,6 +611,8 @@ private:
     void DetachRetiredSlots();
     // Closes retiring files whose active and pending counts both drained.
     // Streaming thread, under the mutex (m_files mutation).
+    VnResult ResolveOpenedPackSource(const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
+                                   const std::shared_ptr<const SmfExternalLocator>& locator);
     void CloseDrainedRetiringFiles();
     void ServeSlots();
 

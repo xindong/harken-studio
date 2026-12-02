@@ -79,14 +79,14 @@ TEST_F(ExternalSmf, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlo
     streams.SyncServe();
     EXPECT_FALSE(live.expired());
     streams.RingOf(1)->Retire();
+    ASSERT_NO_FATAL_FAILURE(Write(0.5f));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(locator, &b, &second));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     while (!live.expired() && std::chrono::steady_clock::now() < deadline) {
         streams.SyncServe();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     ASSERT_TRUE(live.expired());
-    ASSERT_NO_FATAL_FAILURE(Write(0.5f));
-    ASSERT_EQ(VN_OK, streams.ResolvePackSource(locator, &b, &second));
     EXPECT_NE(a.sourceGeneration, b.sourceGeneration);
     EXPECT_NE(a.contentRevision, b.contentRevision);
     std::vector<float> chunk(second->chunkFrames * second->channelCount);

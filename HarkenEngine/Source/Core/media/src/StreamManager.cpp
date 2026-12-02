@@ -333,15 +333,40 @@ bool StreamManager::FindFile(VnSoundId soundId, StreamFacts* out) const {
 VnResult StreamManager::ResolvePackSource(
     const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
     std::shared_ptr<const PackMediaRange>* preparationLease) {
-    if (range && range->external) {
-        if (!out || !preparationLease) return VN_INVALID_ARG;
-        std::shared_ptr<const PackMediaRange> opened;
+    if (!range || !range->external) return ResolveOpenedPackSource(range, out, {});
+    if (!out || !preparationLease) return VN_INVALID_ARG;
+
+    std::shared_ptr<const PackMediaRange> opened;
+    {
+        std::lock_guard lock(m_mutex);
+        for (std::size_t i = 0; i < m_files.size(); ++i) {
+            const auto& file = m_files[i];
+            if (!file || file->externalLocator != range->external) continue;
+            // A retired slot may still have I/O to drain. Only a preparation,
+            // pending start or active slot is entitled to reuse its generation.
+            const bool pinned = file->packRange.use_count() > 1 ||
+                file->pendingRefs.load(std::memory_order_relaxed) != 0;
+            if (pinned || std::any_of(m_slots.begin(), m_slots.end(), [i](const StreamSlot& slot) {
+                    return slot.fileIndex == i &&
+                        slot.ring.state.load(std::memory_order_acquire) == StreamSlotState::Active;
+                })) {
+                opened = file->packRange;
+                break;
+            }
+        }
+    }
+    if (!opened) {
         const auto result = range->external->Acquire(m_codec, m_externalDecodeBudget, opened);
         if (result != VN_OK) return result;
-        const auto resolved = ResolvePackSource(opened, out);
-        if (resolved == VN_OK) *preparationLease = std::move(opened);
-        return resolved;
     }
+    const auto result = ResolveOpenedPackSource(opened, out, range->external);
+    if (result == VN_OK) *preparationLease = std::move(opened);
+    return result;
+}
+
+VnResult StreamManager::ResolveOpenedPackSource(
+    const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
+    const std::shared_ptr<const SmfExternalLocator>& locator) {
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
         range->chunkFrames == 0 || range->chunkFrames > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES ||
@@ -402,6 +427,7 @@ VnResult StreamManager::ResolvePackSource(
         if (m_lastSourceGeneration == UINT64_MAX) return VN_BACKPRESSURE;
         auto record = std::make_unique<StreamFile>();
         record->packRange = range;
+        record->externalLocator = locator;
         record->planar = !range->vorbis && !range->smf;
         record->packBlobOffset = range->blobOffset;
         record->vorbis = std::move(vorbis);
