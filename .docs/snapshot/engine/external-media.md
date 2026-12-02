@@ -11,6 +11,8 @@
 
 **集成接法。** 使用 `Vn_ActivateCanonicalPackSetV2` 激活整组 Pack，使用 `Vn_PostAction` 播放。给 Init 的是文件路径时，默认媒体目录是该文件旁的 `Media/`。也可以在引擎初始化后先调用 `Vn_SetMediaRoot`，传入媒体目录的绝对 UTF-8 路径。Unity 绑定可用 `MediaFiles.SetRoot`。默认语言的文件名是 `<媒体ID>.smf`，本地化文件是 `<语言>/<媒体ID>.smf`。文件名使用 `ObjectIdString` 的 36 字符形式。外置媒体按 ID 查找，更新媒体内容可以保持原 ID。
 
+Unity 通过 `PackBootstrap.StartDirectory` 加载平台目录时，会自动使用同目录下的 `Media/`。Init 可以是普通文件或 gzip 压缩文件。普通 Action 的 `.bytes` 文件按路径检查和加载，包内流式媒体从该文件按需读取。gzip Action 会解压为内存来源，适用于常驻媒体或包外流式媒体。
+
 引擎的 ABI 1.9 提供 `Vn_InspectPackExternalMediaV1`。第一次用空缓冲取条目数与语言字符串总字节数，第二次填充结果。ID 和语言一起区分文件。检查包内目录时无需打开外置文件。
 
 **写包合同。** kind 30 的目录 ID 是 Sound ID，记录媒体 ID、位置、读取方式与 UTF-8 语言。kind 31 的目录 ID 是媒体 ID，记录内嵌 SMF 在 Pack 中的绝对偏移、长度和 SMF 元数据校验值。多个 Sound 可以只写一份 kind 31。嵌入字节和外置文件来自同一份转换输出。[Pack 结构定义](../../../HarkenEngine/Schema/Pack/current/PackMedia.h)

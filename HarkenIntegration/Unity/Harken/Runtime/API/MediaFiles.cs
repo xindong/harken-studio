@@ -18,9 +18,13 @@ namespace Harken
                 return VnResult.VN_INVALID_ARG;
             if (!HarkenEngine.TryGetAbi(out var abi) || abi.minor < 9)
                 return VnResult.VN_CAPABILITY_UNAVAILABLE;
-            byte[] utf8 = Encoding.UTF8.GetBytes(directory + "\0");
-            fixed (byte* pointer = utf8)
-                return HarkenNative.Vn_SetMediaRoot(pointer);
+            try
+            {
+                byte[] utf8 = Encoding.UTF8.GetBytes(directory + "\0");
+                fixed (byte* pointer = utf8)
+                    return HarkenNative.Vn_SetMediaRoot(pointer);
+            }
+            catch (System.OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
         }
 
         private static bool IsSupported()

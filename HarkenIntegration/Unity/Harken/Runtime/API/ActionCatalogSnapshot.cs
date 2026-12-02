@@ -46,13 +46,16 @@ namespace Harken
                     result = source.Capture(name, next.Init.Facts.projectId, next.Init.Bytes, out PackMetadataInput input);
                     if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }
                     result = PackMetadataNative.Inspect(input.Bytes, next.Init.Bytes, input.Names,
-                        out input.Facts, out var occurrences, out var media);
+                        out var detail, out var occurrences, out var media, true,
+                        input.Bytes == null ? input.PlainFilePath : null, input.ByteCount);
+                    if (result == VnResult.VN_OK && detail.contentHash != input.Facts.contentHash)
+                        result = VnResult.VN_PACK_STALE_REVISION;
                     if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }
                     if (input.Facts.packStableId == next.Init.Facts.packStableId ||
                         next.Names.ContainsKey(input.Facts.packStableId) || !roots.Add(input.Names.RootId))
                     { diagnostic = "Duplicate Pack or Action identity: " + name; return VnResult.VN_BAD_PACK; }
-                    var entry = new Entry { Input = input, ByteCount = input.Bytes.LongLength,
-                        Digest = Hash(input.Bytes), Occurrences = occurrences, Media = media };
+                    var entry = new Entry { Input = input, ByteCount = input.ByteCount,
+                        Digest = input.Bytes == null ? null : Hash(input.Bytes), Occurrences = occurrences, Media = media };
                     input.Bytes = null;
                     next.Actions.Add(name, entry);
                     next.Names.Add(input.Facts.packStableId, name);
@@ -82,7 +85,8 @@ namespace Harken
             if (!Actions.TryGetValue(name, out Entry expected)) return new PackMetadataCapture(VnResult.VN_UNKNOWN_ID);
             VnResult result = origin.Capture(name, project, init, out PackMetadataInput input);
             if (result != VnResult.VN_OK) return new PackMetadataCapture(result);
-            if (!Equal(expected.Digest, Hash(input.Bytes)) || !SameNames(expected.Input.Names, input.Names))
+            if (!SameContent(expected, input.ByteCount, input.Facts.contentHash,
+                    input.Bytes == null ? null : Hash(input.Bytes)) || !SameNames(expected.Input.Names, input.Names))
                 return new PackMetadataCapture(VnResult.VN_PACK_STALE_REVISION);
             return new PackMetadataCapture(VnResult.VN_OK, input);
         }
@@ -95,7 +99,8 @@ namespace Harken
             if (other == null || Source.Language != other.Source.Language || !Equal(initDigest, other.initDigest) ||
                 !SameNames(Init.Names, other.Init.Names) || Actions.Count != other.Actions.Count) return false;
             foreach (var row in Actions)
-                if (!other.Actions.TryGetValue(row.Key, out Entry entry) || !Equal(row.Value.Digest, entry.Digest) ||
+                if (!other.Actions.TryGetValue(row.Key, out Entry entry) ||
+                    !SameContent(row.Value, entry.ByteCount, entry.Input.Facts.contentHash, entry.Digest) ||
                     !SameNames(row.Value.Input.Names, entry.Input.Names)) return false;
             return true;
         }
@@ -111,6 +116,11 @@ namespace Harken
                     a.Labels[i].Name != b.Labels[i].Name) return false;
             return true;
         }
+
+        private static bool SameContent(Entry entry, long length, ulong contentHash, byte[] digest) =>
+            entry.ByteCount == length && entry.Input.Facts.contentHash == contentHash &&
+            (entry.Digest == null || digest == null || Equal(entry.Digest, digest));
+
         private static byte[] Hash(byte[] bytes) { using (var hash = SHA256.Create()) return hash.ComputeHash(bytes); }
         private static bool Equal(byte[] a, byte[] b) => a.SequenceEqual(b);
     }

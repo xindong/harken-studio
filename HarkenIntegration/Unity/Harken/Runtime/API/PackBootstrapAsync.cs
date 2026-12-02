@@ -308,7 +308,7 @@ namespace Harken
                             ReferenceEquals(old.Names, owner.Names)) break;
                         // Another waiter may have installed this exact captured input already.
                         if (!refresh && owner.Handle.IsValid && owner.StableId == input.Facts.packStableId &&
-                            owner.ContentHash == input.Facts.contentHash && owner.ByteCount == input.Bytes.Length &&
+                            owner.ContentHash == input.Facts.contentHash && owner.ByteCount == input.ByteCount &&
                             owner.Names.Name == input.Names.Name && owner.Names.Language == input.Names.Language) break;
                         return VnResult.VN_PACK_STALE_REVISION;
                     }

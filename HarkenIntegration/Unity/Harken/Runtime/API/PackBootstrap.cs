@@ -151,7 +151,7 @@ namespace Harken
             internal ulong NameRevision;
             internal ulong StableId { get => Binding.packStableId; set => Binding.packStableId = value; }
             internal ulong ContentHash { get => Binding.contentHash; set => Binding.contentHash = value; }
-            internal int ByteCount { get => (int)Binding.byteCount; set => Binding.byteCount = (ulong)value; }
+            internal long ByteCount { get => (long)Binding.byteCount; set => Binding.byteCount = (ulong)value; }
             internal ulong CallableFingerprint { get => Binding.executionFingerprint; set => Binding.executionFingerprint = value; }
             internal Pack Handle { get => new Pack(Binding.handle); set => Binding.handle = value.Handle; }
             public int Requests;

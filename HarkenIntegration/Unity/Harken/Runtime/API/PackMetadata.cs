@@ -148,29 +148,33 @@ namespace Harken
 
         internal static unsafe VnResult Inspect(byte[] bytes, byte[] init, PackMetadata names,
             out VnPackInspectReportV1 report, out VnPackOccurrenceFactV1[] occurrences,
-            out VnPackMediaFactV1[] media, bool details = true)
+            out VnPackMediaFactV1[] media, bool details = true, string filePath = null, long fileLength = 0)
         {
             report = default;
             occurrences = Array.Empty<VnPackOccurrenceFactV1>();
             media = Array.Empty<VnPackMediaFactV1>();
-            if (bytes == null || names == null) return VnResult.VN_INVALID_ARG;
+            if ((bytes == null && filePath == null) || names == null) return VnResult.VN_INVALID_ARG;
             try
             {
+                byte[] path = filePath == null ? null : Encoding.UTF8.GetBytes(filePath + "\0");
+                fixed (byte* pathPtr = path)
                 fixed (byte* packPtr = bytes)
                 fixed (byte* initPtr = init)
                 {
                     var desc = new VnPackInspectDescV1
                     {
                         structSize = (uint)sizeof(VnPackInspectDescV1), rootActionId = names.RootId,
-                        pack = new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
+                        pack = filePath != null ? default : new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)packPtr, byteCount = (ulong)bytes.LongLength },
                         init = new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)initPtr, byteCount = (ulong)(init?.LongLength ?? 0) },
-                        maxInputBytes = (ulong)bytes.LongLength + (ulong)(init?.LongLength ?? 0) + 1024u
+                        maxInputBytes = (ulong)(bytes?.LongLength ?? fileLength) + (ulong)(init?.LongLength ?? 0) + 1024u
                     };
                     report.structSize = (uint)sizeof(VnPackInspectReportV1);
-                    VnResult result = HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
+                    VnResult result = pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
+                            : HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
                     if (result != VnResult.VN_OK || !details) return result;
+                    ulong inspectedHash = report.contentHash;
                     var occurrenceRows = new VnPackOccurrenceFactV1[checked((int)report.occurrenceCount)];
                     var mediaRows = new VnPackMediaFactV1[checked((int)report.mediaCount)];
                     var variables = new VnPackVariableFactV1[checked((int)report.variableCount)];
@@ -188,8 +192,11 @@ namespace Harken
                         desc.media = (IntPtr)mediaPtr;
                         desc.variables = (IntPtr)variablePtr;
                         desc.labels = (IntPtr)labelPtr;
-                        result = HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
+                        result = pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
+                            : HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
                     }
+                    if (result == VnResult.VN_OK && report.contentHash != inspectedHash)
+                        return VnResult.VN_PACK_STALE_REVISION;
                     if (result == VnResult.VN_OK) { occurrences = occurrenceRows; media = mediaRows; }
                     return result;
                 }

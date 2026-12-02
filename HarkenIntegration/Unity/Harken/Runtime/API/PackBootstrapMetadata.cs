@@ -758,6 +758,7 @@ namespace Harken
                 candidate.BindPackSource(source, names);
                 var members = new[] { new PackMetadataMember(init.Facts.packStableId,
                     VnConstants.VN_CANONICAL_PACK_SET_MEMBER_INIT, default, VnConstants.VN_PACK_MEMBER_CONTENT, init.Bytes) };
+                string mediaDirectory = init.ContainmentRoot == null ? null : Path.Combine(init.ContainmentRoot, "Media");
                 result = source.Validate(init);
                 if (result != VnResult.VN_OK) return result;
                 cancellation.ThrowIfCancellationRequested();
@@ -766,7 +767,11 @@ namespace Harken
                 using var initGuard = guards;
                 result = HarkenEngine.Init(config, outputTicket);
                 if (result != VnResult.VN_OK) return result;
-                result = PackMetadataNative.Activate(members, default, 0, out var report, out _);
+                VnCanonicalPackSetActivationReportV1 report = default;
+                if (mediaDirectory != null && HarkenEngine.NativeAbiMinor >= 9)
+                    result = MediaFiles.SetRoot(mediaDirectory);
+                if (result == VnResult.VN_OK)
+                    result = PackMetadataNative.Activate(members, default, 0, out report, out _);
                 if (result != VnResult.VN_OK)
                 {
                     VnResult terminated = HarkenEngine.Term();
