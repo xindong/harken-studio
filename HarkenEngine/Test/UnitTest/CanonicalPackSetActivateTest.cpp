@@ -3982,7 +3982,8 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
     std::vector<std::uint8_t> smf;
     ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
         {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
-    SmfReferenceFixture ref{harkentest::ObjectId(8311), false, true, smf};
+    SmfReferenceFixture ref{harkentest::ObjectId(8311), false, true, smf,
+        harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
     for (bool native : {false, true}) {
         auto bytes = BuildSoundContent(PathSet::ContentId(), 1, true, pcm, 0, false, 0, nullptr, 0, 0.0f,
                                        native ? &ref : nullptr);
@@ -3993,9 +3994,31 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         d.rootActionId = action;
         d.maxInputBytes = bytes.size() + init.size();
         VnPackInspectReportV1 memory{sizeof(memory)}, file{sizeof(file)};
-        ASSERT_EQ(VN_OK, Vn_InspectCanonicalPackV1(&d, &memory));
-        d.pack = {};
-        ASSERT_EQ(VN_OK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+        for (bool fromFile : {false, true}) {
+            std::array<VnPackMediaFactV1, 2> media{};
+            VnPackOccurrenceFactV1 occurrence{};
+            d.mediaCapacity = static_cast<std::uint32_t>(media.size());
+            d.media = media.data();
+            d.occurrenceCapacity = 1;
+            d.occurrences = &occurrence;
+            if (fromFile) d.pack = {};
+            auto& report = fromFile ? file : memory;
+            const auto result = fromFile ? Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &report)
+                                         : Vn_InspectCanonicalPackV1(&d, &report);
+            ASSERT_EQ(VN_OK, result);
+            ASSERT_EQ(native ? 2u : 1u, report.mediaCount);
+            for (std::uint32_t i = 0; i < report.mediaCount; ++i) {
+                EXPECT_EQ(kFrames, media[i].frameCount);
+                EXPECT_EQ(48000u, media[i].sampleRate);
+                EXPECT_EQ(2u, media[i].channelCount);
+            }
+            ASSERT_EQ(1u, report.occurrenceCount);
+            EXPECT_NE(0u, occurrence.flags & VN_PACK_OCCURRENCE_DURATION);
+            EXPECT_DOUBLE_EQ(static_cast<double>(kFrames) / 48000, occurrence.durationSeconds);
+        }
+        d.mediaCapacity = d.occurrenceCapacity = 0;
+        d.media = nullptr;
+        d.occurrences = nullptr;
         EXPECT_EQ(memory.contentHash, file.contentHash);
         EXPECT_EQ(memory.initContentHash, file.initContentHash);
         EXPECT_EQ(memory.executionFingerprint, file.executionFingerprint);
@@ -4008,7 +4031,16 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         bytes.back() ^= 1;
         ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
         EXPECT_EQ(native ? VN_OK : VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
-        if (native) EXPECT_EQ(memory.contentHash, file.contentHash);
+        if (native) {
+            EXPECT_EQ(memory.contentHash, file.contentHash);
+            auto header = std::search(bytes.begin(), bytes.end(), smf.begin(), smf.begin() + sizeof(HkSmfHeader));
+            ASSERT_NE(bytes.end(), header);
+            header[offsetof(HkSmfHeader, sampleRate)] ^= 1;
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
+            EXPECT_EQ(VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+            d.pack = {sizeof(d.pack), 0, bytes.data(), bytes.size()};
+            EXPECT_EQ(VN_BAD_PACK, Vn_InspectCanonicalPackV1(&d, &memory));
+        }
     }
 }
 

@@ -5,16 +5,41 @@
 
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/media/PackLogicImage.h"
+#include "harken/media/SmfMedia.h"
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/param/VariableService.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <tuple>
 
 namespace {
 using namespace harken;
+
+VnResult ReadEmbeddedMediaFacts(const std::shared_ptr<const StreamByteSource>& source, PackCanonicalImage& image) {
+    std::map<std::uint64_t, SmfInfo> facts;
+    for (auto& row : image.media) {
+        if (row.blobBytes == 0) continue;
+        auto [entry, first] = facts.try_emplace(row.blobOffset);
+        if (first) {
+            SmfMedia media;
+            const auto result = OpenSmfMedia(source, row.blobOffset, row.blobBytes,
+                static_cast<std::size_t>(source->ByteCount()), media);
+            if (result != VN_OK) return result == VN_BAD_STREAM_FILE ? VN_BAD_PACK : result;
+            if (media.metadataHash != row.blobChecksum) return VN_BAD_PACK;
+            entry->second = media.info;
+        }
+        const auto& info = entry->second;
+        row.frameCount = info.frameCount;
+        row.sampleRate = info.sampleRate;
+        row.channelCount = static_cast<std::uint16_t>(info.channelCount);
+        row.loopStartFrame = info.loopStartFrame;
+        row.loopEndFrame = info.loopEndFrame;
+    }
+    return VN_OK;
+}
 
 VnResult DecodeBody(const PackCanonicalImage& image, CurrentWorldBodyImage& body) {
     if (!image.hasPartition || image.requirement.storageModelVersion != 2) return VN_PACK_INCOMPATIBLE;
@@ -310,6 +335,11 @@ static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1
             for (std::uint32_t i = 0; i < view.actionCount; ++i)
                 rooted |= view.actions[i].actionStableId == desc->rootActionId;
             if (!rooted) return VN_BAD_PACK;
+        }
+        if (!pack.embeddedSmf.empty()) {
+            if (!file) file = MakePackSpanSource({desc->pack.bytes, static_cast<std::size_t>(packBytes)});
+            result = ReadEmbeddedMediaFacts(file, pack);
+            if (result != VN_OK) return result;
         }
         std::vector<VnPackVariableFactV1> variables;
         std::vector<VnPackLabelFactV1> labels;
