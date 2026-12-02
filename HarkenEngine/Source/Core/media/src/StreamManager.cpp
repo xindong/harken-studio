@@ -1624,6 +1624,35 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
         return window.Resize(required) &&
             ReadSmfPcmChunk(*job.file->packRange->smf, job.chunkIndex, window.storage, job.cancellation) == VN_OK;
     }
+    if (job.file->packRange && job.file->packRange->smf && job.file->vorbis) {
+        // The verified source reads whole SMF blocks. Keep those bytes for all
+        // segments within this playback window, including the next warmup header.
+        const auto offset = job.WindowOffset();
+        const auto length = source.ByteCount();
+        if (offset > length || required > length - offset) return false;
+        const auto end = offset + required;
+        const auto needed = end + std::min<std::uint64_t>(5, length - end);
+        if (offset >= window.offset && needed - window.offset <= window.validBytes)
+            return SelectWindowChunk(job, window);
+        constexpr auto block = HK_SMF_CHECK_BLOCK_BYTES;
+        const auto begin = offset - offset % block;
+        const auto padding = (block - needed % block) % block;
+        const auto limit = needed + std::min<std::uint64_t>(padding, length - needed);
+        if (limit - begin > SIZE_MAX) return false;
+        const auto count = static_cast<std::size_t>(limit - begin);
+        std::size_t retained = 0;
+        if (begin >= window.offset && begin - window.offset < window.validBytes) {
+            const auto consumed = static_cast<std::size_t>(begin - window.offset);
+            retained = std::min(count, window.validBytes - consumed);
+            std::memmove(window.Bytes(), window.Bytes() + consumed, retained);
+        }
+        window.validBytes = 0;
+        if (!window.Resize(count) || ReadStreamBytes(source, begin + retained, window.Bytes() + retained,
+            count - retained, job.cancellation) != StreamReadStatus::Ok) return false;
+        window.offset = begin;
+        window.validBytes = count;
+        return SelectWindowChunk(job, window) && !job.cancellation.IsCancelled();
+    }
     if (SelectWindowChunk(job, window)) return !job.cancellation.IsCancelled();
     window.validBytes = 0;
     window.selectedOffset = 0;
@@ -1779,6 +1808,10 @@ void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
 
 void StreamManager::ResetPacketCursor(StreamSlot& slot, const StreamFile& file) {
     const auto& media = file.vorbis->Media();
+    if (file.packRange && file.packRange->smf) {
+        slot.window.validBytes = 0;
+        slot.stagedChunk = UINT32_MAX;
+    }
     slot.packetPreviousBlock = 0;
     slot.packetOffset = media.packetBytes;
     slot.packetDiscard = 0;

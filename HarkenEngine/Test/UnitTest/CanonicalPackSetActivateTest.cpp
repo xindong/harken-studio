@@ -4441,6 +4441,12 @@ TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlaybac
         ASSERT_EQ(0u, content.payloadBytesRead.load());
         auto capture = PostAndCapture(session.Engine(), static_cast<std::uint32_t>((frames + 255) / 256 + 8));
         EXPECT_GT(content.payloadBytesRead.load(), 0u);
+        if (vorbis) {
+            // Opening the codec reads the first block for its header and setup.
+            // Sequential playback should read each payload block just once more.
+            EXPECT_LE(content.payloadBytesRead.load(), content.bytes.size() - content.payloadStart +
+                2 * HK_SMF_CHECK_BLOCK_BYTES);
+        }
         EXPECT_LT(Audible(capture), capture.left.size());
     }
 }
