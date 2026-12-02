@@ -120,6 +120,7 @@ add_executable(harken_runtime_tests
     UnitTest/VorbisMediaTest.cpp
     UnitTest/VorbisPlaybackTest.cpp
     UnitTest/ExternalMediaPlaybackTest.cpp
+    UnitTest/SmfLifecycleTest.cpp
     UnitTest/VorbisDecoderTest.cpp
     UnitTest/AllocationProbe.cpp
     UnitTest/AbiExceptionFirewallSweepTest.cpp

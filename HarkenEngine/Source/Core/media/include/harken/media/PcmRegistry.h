@@ -118,9 +118,6 @@ public:
             return entry_ != nullptr ? entry_->range : nullptr;
         }
         std::uint64_t Cookie() const noexcept { return entry_ != nullptr ? entry_->cookie : 0; }
-        void SetSmfRevision(std::uint64_t revision) noexcept {
-            if (m_entry && !m_entry->cookie) m_entry->view.contentRevision = revision;
-        }
         bool SharesEntry(const PackReference& other) const noexcept { return entry_ == other.entry_; }
         bool HasReaders() const noexcept {
             const auto view = View();
