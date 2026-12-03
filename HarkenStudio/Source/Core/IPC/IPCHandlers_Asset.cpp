@@ -459,6 +459,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 {"media_cache_hits", result.mediaCacheHits},
                 {"media_conversions", result.mediaConversions},
                 {"media", result.media},
+                {"publicationPlan", result.publicationPlan},
                 {"warnings", QJsonArray::fromStringList(result.warnings)},
                 {"global_warnings", QJsonArray::fromStringList(result.globalWarnings)}
             };

@@ -330,27 +330,33 @@ bool TemplateApplyService::seedTemplateInto(
     QString* error)
 {
     auto templateData = sourceTemplateData;
-    const auto initializeConversion = [](auto&& self, QJsonObject item) -> QJsonObject {
+    const auto initializeFieldGroups = [](auto&& self, QJsonObject item, bool root) -> QJsonObject {
         if (item.value(QStringLiteral("fieldGroups")).isObject()) {
             auto groups = item.value(QStringLiteral("fieldGroups")).toObject();
             auto shared = groups.value(QStringLiteral("shared")).toObject();
-            if (!shared.contains(QStringLiteral("conversion"))) {
+            if (!shared.contains(QStringLiteral("conversion")))
                 shared.insert(QStringLiteral("conversion"), QJsonObject{{QStringLiteral("inherit"), true}});
-                groups.insert(QStringLiteral("shared"), shared);
-                item.insert(QStringLiteral("fieldGroups"), groups);
+            if (!shared.contains(QStringLiteral("mediaLoading"))) {
+                QJsonObject state{{QStringLiteral("inherit"), !root}};
+                if (root)
+                    state.insert(QStringLiteral("values"), QJsonObject{
+                        {QStringLiteral("separateMediaFile"), false}, {QStringLiteral("stream"), false}});
+                shared.insert(QStringLiteral("mediaLoading"), state);
             }
+            groups.insert(QStringLiteral("shared"), shared);
+            item.insert(QStringLiteral("fieldGroups"), groups);
         }
         if (item.value(QStringLiteral("children")).isArray()) {
             QJsonArray children;
             for (const auto& child : item.value(QStringLiteral("children")).toArray())
-                children.append(child.isObject() ? QJsonValue(self(self, child.toObject())) : child);
+                children.append(child.isObject() ? QJsonValue(self(self, child.toObject(), false)) : child);
             item.insert(QStringLiteral("children"), children);
         }
         return item;
     };
     for (qsizetype index = 0; index < templateData.content.size(); ++index)
         if (templateData.content[index].isObject())
-            templateData.content[index] = initializeConversion(initializeConversion, templateData.content[index].toObject());
+            templateData.content[index] = initializeFieldGroups(initializeFieldGroups, templateData.content[index].toObject(), true);
     auto setErr = [error](const QString& msg) -> bool {
         if (error) *error = msg;
         return false;

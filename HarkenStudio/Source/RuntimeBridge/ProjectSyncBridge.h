@@ -73,7 +73,6 @@ struct SoundDesc {
     uint32_t sourceId = 0;
     uint32_t loopCount = 1;
     bool spatialized3D = false;
-    uint8_t streamingMode = 0;
     harken::studio::types::ObjectId attenuationId = {};
 };
 

@@ -793,11 +793,6 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         undoOldValue = mix->pitch; undoNewValue = static_cast<float>(value);
         applied = projectManager->writeAudioPropertySilent(item, propertyName, static_cast<float>(value));
         undoTracked = true;
-    } else if (propertyName == "streamingMode" || propertyName == "streaming_mode") {
-        int mode = qBound(0, args["value"].toInt(static_cast<int>(value)), 1);
-        undoOldValue = audio->streamingMode; undoNewValue = mode;
-        applied = projectManager->writeAudioPropertySilent(item, propertyName, mode);
-        undoTracked = true;
     } else if (propertyName == "spatializationMix") {
         undoOldValue = spatial->spatializationMix; undoNewValue = static_cast<float>(value);
         applied = projectManager->writeAudioPropertySilent(item, propertyName, static_cast<float>(value));

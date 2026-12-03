@@ -29,7 +29,7 @@ public:
 
     void showItemInspector(ProjectItem* item);
     void showItemInspector(ProjectItem* item, const PlacementContext& placement);
-    void setConversionSelection(const QList<ProjectItem*>& items);
+    void setFieldGroupSelection(const QList<ProjectItem*>& items);
     void selectCurveDimension(AttenuationDimension dimension);
     void requestEditorLaunch(const QString& slot);
     void showEmpty();
@@ -106,7 +106,7 @@ private:
     int panelId_ = 0;
     bool pinned_ = false;
     std::optional<PlacementContext> placementContext_;
-    QList<QUuid> conversionSelection_;
+    QList<QUuid> fieldGroupSelection_;
 };
 
 }

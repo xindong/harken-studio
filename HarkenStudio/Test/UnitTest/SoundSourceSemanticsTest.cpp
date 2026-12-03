@@ -186,6 +186,46 @@ TEST(SoundSourceSemanticsTest, FrameLedgerSurvivesTheSerializedDocument)
     EXPECT_EQ(*reloaded, sources);
 }
 
+TEST(SoundSourceSemanticsTest, PublicationIdentityAndConversionRecipeTrackIndependentChanges)
+{
+    auto row = source(17);
+    AudioMetadata metadata;
+    metadata.sampleRate = 48000;
+    metadata.totalSamples = 48000;
+    ResolvedConversion first;
+    first.presetGuid = QUuid::createUuid();
+    auto second = first;
+    second.presetGuid = QUuid::createUuid();
+    const auto identity = [&](const QUuid& preset) {
+        return SoundSourceDerivative::mediaId(row, {}, 0.0, preset);
+    };
+    const auto recipe = [&](const ResolvedConversion& preset) {
+        return SoundSourceDerivative::cacheKey(QStringLiteral("asset-content"), row, 0.0, preset, metadata);
+    };
+    const auto originalId = identity(first.presetGuid);
+    const auto originalKey = recipe(first);
+    EXPECT_FALSE(QUuid(originalId).isNull());
+    EXPECT_FALSE(QUuid(originalKey).isNull());
+    EXPECT_NE(identity(second.presetGuid), originalId);
+    EXPECT_EQ(recipe(second), originalKey);
+    const auto defaultFade = row.fadeIn;
+    row.fadeIn.handles = {{0.1f, 0.8f, 0.6f, 1.0f}};
+    EXPECT_NE(identity(first.presetGuid), originalId);
+    EXPECT_EQ(recipe(first), originalKey);
+    row.fadeIn = defaultFade;
+    first.sampleRate = 24000;
+    row.entryId = QUuid::createUuid();
+    row.name = QStringLiteral("renamed");
+    EXPECT_EQ(identity(first.presetGuid), originalId);
+    EXPECT_NE(recipe(first), originalKey);
+    row.loopProvenance = SoundLoopProvenance::File;
+    row.loopRegion = SoundLoopRegion{100, 200};
+    EXPECT_EQ(identity(first.presetGuid), originalId);
+    row.loopProvenance = SoundLoopProvenance::Authored;
+    EXPECT_NE(identity(first.presetGuid), originalId);
+    EXPECT_NE(SoundSourceDerivative::mediaId(row, QStringLiteral("fr"), 0.0, first.presetGuid), identity(first.presetGuid));
+}
+
 TEST(SoundSourceSemanticsTest, DerivativeCachePreservesMediaAcrossInputChanges)
 {
     QTemporaryDir directory;
@@ -979,6 +1019,10 @@ TEST(SoundSourceSemanticsTest, EncodedDerivativeCacheRoundTripsAndRepairsCorrupt
         platform, outputDir, conversion, &error, &cache);
     ASSERT_TRUE(initial) << error.toStdString();
     ASSERT_TRUE(initial->encodedMedia);
+    const auto withNewOffset = SoundSourceDerivative::materialize(inputPath, definition, 0.01,
+        platform, outputDir, conversion, &error, &cache);
+    ASSERT_TRUE(withNewOffset) << error.toStdString();
+    EXPECT_NE(withNewOffset->revision, initial->revision);
     EXPECT_FALSE(initial->samples);
     const auto prepared = SoundSourceDerivative::prepare(inputPath, definition, 0.001, conversion, &error);
     ASSERT_TRUE(prepared) << error.toStdString();

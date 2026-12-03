@@ -414,6 +414,8 @@ std::shared_ptr<const PackBuildPlan> ProjectPackExporter::createBuildPlan(
         [&](const auto& unit) {
             return !selectedVariants.count({unit.actionStableIds.front(), unit.variant.language});
         }), buildPlan.units.end());
+    if (options.snapshot && options.buildContext)
+        PackBuildPlanning::resolveMediaReferences(buildPlan, options.snapshot->media, *options.buildContext->closures);
     auto prepared = std::make_shared<const PackBuildPlan>(std::move(buildPlan));
     if (options.buildContext)
         options.buildContext->plans.emplace_back(key, prepared);
@@ -1204,8 +1206,18 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
     const auto& mediaSnapshot = options.snapshot->media;
 
     std::set<harken::studio::types::ObjectId> processedSounds;
-    const auto collectPrepared = [&](harken::studio::types::ObjectId soundId,
-                                     const PackMediaPreparation::Result& result, bool publish) {
+    struct PlannedSound
+    {
+        harken::studio::types::ObjectId soundId;
+        QUuid entryId;
+        QString language;
+        double scheduleOffsetSec;
+        bool publish;
+    };
+    const auto collectPrepared = [&](const PlannedSound& planned,
+                                     const PackMediaPreparation::Result& result) {
+        const auto soundId = planned.soundId;
+        const bool publish = planned.publish;
         if (!result.error.isEmpty()) {
             if (errorOut) *errorOut = result.error;
             return false;
@@ -1214,15 +1226,16 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
         if (stats) {
             if (artifact->cacheHit) ++stats->cacheHits;
             else ++stats->conversions;
-            stats->media.append(QJsonObject{
-                {QStringLiteral("soundId"), harken::studio::objectIdString(soundId)},
-                {QStringLiteral("sourceId"), static_cast<qint64>(result.source.sourceId)},
-                {QStringLiteral("sourceEntryId"), result.source.entryId.toString(QUuid::WithoutBraces)},
-                {QStringLiteral("language"), options.language},
-                {QStringLiteral("format"), artifact->format == ConversionFormat::Vorbis
-                    ? QStringLiteral("Vorbis") : QStringLiteral("PCM")},
-                {QStringLiteral("originalBytes"), static_cast<qint64>(result.conversion->asset.metadata.fileSize)},
-                {QStringLiteral("outputBytes"), static_cast<qint64>(artifact->outputBytes)}});
+            auto row = PackBuildPlanning::mediaReference(result.source, planned.language,
+                planned.scheduleOffsetSec, *result.conversion, artifact->cacheKey).toJson();
+            row.insert(QStringLiteral("soundId"), objectIdString(soundId));
+            row.insert(QStringLiteral("sourceId"), static_cast<qint64>(result.source.sourceId));
+            row.insert(QStringLiteral("sourceEntryId"), result.source.entryId.toString(QUuid::WithoutBraces));
+            row.insert(QStringLiteral("format"), artifact->format == ConversionFormat::Vorbis
+                ? QStringLiteral("Vorbis") : QStringLiteral("PCM"));
+            row.insert(QStringLiteral("originalBytes"), static_cast<qint64>(result.conversion->asset.metadata.fileSize));
+            row.insert(QStringLiteral("outputBytes"), static_cast<qint64>(artifact->outputBytes));
+            stats->media.append(row);
         }
         bridge::PackMediaDesc desc;
         desc.sourceId = soundId;
@@ -1269,12 +1282,6 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
         }
         auto inputs = closure->media;
         inputs.insert(inputs.end(), closure->controlMedia.begin(), closure->controlMedia.end());
-        struct PlannedSound
-        {
-            harken::studio::types::ObjectId soundId;
-            QUuid entryId;
-            bool publish = false;
-        };
         std::vector<PlannedSound> planned;
         std::optional<QString> planningError;
         std::set<harken::studio::types::ObjectId> plannedSounds;
@@ -1306,14 +1313,14 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
             }
             if (localPreparation)
                 preparation->add(media.soundStableId, *source, sound->scheduleOffsetSec);
-            planned.push_back({media.soundStableId, media.sourceEntryId, publish});
+            planned.push_back({media.soundStableId, media.sourceEntryId, media.language, sound->scheduleOffsetSec, publish});
             plannedSounds.insert(media.soundStableId);
         }
         if (localPreparation) preparation->start();
         for (const auto& input : planned) {
             if (canceled()) return false;
             auto result = preparation->take(input.soundId, input.entryId, options.cancelCheck);
-            if (!collectPrepared(input.soundId, result, input.publish)) return false;
+            if (!collectPrepared(input, result)) return false;
         }
         if (planningError) {
             if (errorOut) *errorOut = *planningError;
@@ -1351,7 +1358,7 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
     };
 
     PackMediaPreparation preparation(mediaSnapshot, options.snapshot->derivativeCache, platform, derivativeDir);
-    std::vector<std::pair<harken::studio::types::ObjectId, QUuid>> planned;
+    std::vector<PlannedSound> planned;
     for (uint32_t sourceID : requiredMedia) {
         if (canceled()) return false;
         const auto sounds = stableSoundsForSource(sourceID);
@@ -1360,14 +1367,15 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
             const auto* source = SoundSourceEditing::activeSource(*item, platform,
                 SoundSourceEditing::exportLanguage(*item, exportLanguageOf(options)));
             preparation.add(soundId, *source, sound->scheduleOffsetSec);
-            planned.emplace_back(soundId, source->entryId);
+            planned.push_back({soundId, source->entryId, sound->distinguishLanguage ? options.language : QString(),
+                               sound->scheduleOffsetSec, true});
         }
     }
     preparation.start();
-    for (const auto& [soundId, entryId] : planned) {
+    for (const auto& input : planned) {
         if (canceled()) return false;
-        const auto result = preparation.take(soundId, entryId, options.cancelCheck);
-        if (!collectPrepared(soundId, result, true)) return false;
+        const auto result = preparation.take(input.soundId, input.entryId, options.cancelCheck);
+        if (!collectPrepared(input, result)) return false;
     }
     return true;
 }

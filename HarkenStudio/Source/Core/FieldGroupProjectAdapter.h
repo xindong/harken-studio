@@ -70,6 +70,8 @@ struct EffectiveDefinitionFieldGroups {
     FieldGroupSource conversionSource;
     SidechainFieldGroup sidechain;
     FieldGroupSource sidechainSource;
+    MediaLoadingValues mediaLoading;
+    FieldGroupSource mediaLoadingSource;
 };
 
 struct FieldGroupEffectiveSnapshot {

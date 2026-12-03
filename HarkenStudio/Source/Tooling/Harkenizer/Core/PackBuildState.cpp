@@ -52,6 +52,43 @@ bool matches(const QString& path, const QJsonValue& state)
     return !state.toString().isEmpty() && fileState(path) == state.toString();
 }
 
+QJsonObject withoutMediaGroups(QJsonObject fields)
+{
+    fields.remove(QStringLiteral("conversion"));
+    fields.remove(QStringLiteral("mediaLoading"));
+    return fields;
+}
+
+QJsonObject externalMediaState(const QJsonObject& previous, const QJsonObject& packs,
+                               const QMap<QString, QJsonObject>& current)
+{
+    QJsonObject media;
+    for (auto pack = packs.begin(); pack != packs.end(); ++pack) {
+        const auto planned = current.value(pack.key());
+        for (const auto& id : pack.value().toObject().value(QStringLiteral("externalMedia")).toArray()) {
+            const auto mediaId = id.toString();
+            auto row = media.value(mediaId).toObject();
+            if (row.isEmpty()) {
+                row = previous.value(mediaId).toObject();
+                row.remove(QStringLiteral("packs"));
+            }
+            if (planned.contains(mediaId)) {
+                const auto input = planned.value(mediaId).toObject();
+                if (row.value(QStringLiteral("conversionKey")) != input.value(QStringLiteral("conversionKey"))
+                    || row.value(QStringLiteral("path")) != input.value(QStringLiteral("path")))
+                    row.remove(QStringLiteral("state"));
+                row.insert(QStringLiteral("conversionKey"), input.value(QStringLiteral("conversionKey")));
+                row.insert(QStringLiteral("path"), input.value(QStringLiteral("path")));
+            }
+            auto owners = row.value(QStringLiteral("packs")).toArray();
+            owners.append(pack.key());
+            row.insert(QStringLiteral("packs"), owners);
+            media.insert(mediaId, row);
+        }
+    }
+    return media;
+}
+
 }
 
 PackBuildState::PackBuildState(std::shared_ptr<const ProjectBuildSnapshot> snapshot, const QByteArray& compiler)
@@ -83,6 +120,10 @@ void PackBuildState::select(const ProjectPackExporter::ExportOptions& options, c
     outputDirectory_ = QDir(outputDirectory).absolutePath();
     packs_ = targets_.value(outputDirectory_).toObject().value(QStringLiteral("packs")).toObject();
     inputs_.clear();
+    publicationInputs_.clear();
+    metadataInputs_.clear();
+    embeddedByPack_.clear();
+    externalByPack_.clear();
     packMatches_.clear();
     packMetadataMatches_.clear();
     current_.clear();
@@ -91,7 +132,12 @@ void PackBuildState::select(const ProjectPackExporter::ExportOptions& options, c
     objectCount_ = mediaCount_ = actionCount_ = 0;
     inputsReady_ = false;
     reusable_ = false;
-    if (!options.forceReexport && !packs_.isEmpty()) deriveInputs();
+    retainedInitUpdated_ = false;
+    deriveInputs();
+    for (auto pack = publicationInputs_.cbegin(); pack != publicationInputs_.cend(); ++pack) {
+        savedPackMatches(pack.key());
+        savedPackMetadataMatches(pack.key());
+    }
 }
 
 void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
@@ -104,7 +150,6 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
     const auto& project = snapshot_->project;
     const auto* platform = ProjectPlatformSemantics::find(project.platforms, QUuid(options.platform));
     if (!platform) { reusable_ = false; return; }
-    const auto& sourceIndex = *options.buildContext->capabilities->sourceIndex();
     ProjectSerializer serializer;
     if (!serializer.prepareReferenceWrite(project)) { reusable_ = false; return; }
     const auto itemDigest = [&](const ProjectItem* item) {
@@ -114,10 +159,23 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         if (json.isEmpty()) return QString();
         if (json.value(QStringLiteral("fieldGroups")).isObject()) {
             auto groups = json.value(QStringLiteral("fieldGroups")).toObject();
-            auto shared = groups.value(QStringLiteral("shared")).toObject();
-            shared.remove(QStringLiteral("conversion"));
-            groups.insert(QStringLiteral("shared"), shared);
+            groups.insert(QStringLiteral("shared"), withoutMediaGroups(groups.value(QStringLiteral("shared")).toObject()));
+            auto overrides = groups.value(QStringLiteral("platforms")).toObject();
+            for (const auto& id : overrides.keys()) {
+                const auto fields = withoutMediaGroups(overrides.value(id).toObject());
+                if (fields.isEmpty()) overrides.remove(id);
+                else overrides.insert(id, fields);
+            }
+            if (overrides.isEmpty()) groups.remove(QStringLiteral("platforms"));
+            else groups.insert(QStringLiteral("platforms"), overrides);
             json.insert(QStringLiteral("fieldGroups"), groups);
+        }
+        if (item->type == ProjectItem::Type::Sound) {
+            auto components = json.value(QStringLiteral("components")).toObject();
+            auto sound = components.value(QStringLiteral("sound")).toObject();
+            sound.remove(QStringLiteral("sources"));
+            components.insert(QStringLiteral("sound"), sound);
+            json.insert(QStringLiteral("components"), components);
         }
         if (const auto* mix = item->comp<VMixNode>()) {
             QJsonObject effects;
@@ -178,14 +236,15 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         {QStringLiteral("project"), project.projectId},
         {QStringLiteral("platform"), platform->toJson()},
         {QStringLiteral("sampleRate"), project.sampleRate},
-        {QStringLiteral("channels"), static_cast<int>(project.channelConfig)},
-        {QStringLiteral("packMetadata"), project.buildExportPackMetadata},
-        {QStringLiteral("waveforms"), project.buildExportWaveforms}};
+        {QStringLiteral("channels"), static_cast<int>(project.channelConfig)}};
+    const auto publicationCommon = digest(common);
+    common.insert(QStringLiteral("packMetadata"), project.buildExportPackMetadata);
+    common.insert(QStringLiteral("waveforms"), project.buildExportWaveforms);
     if (project.buildExportWaveforms)
         common.insert(QStringLiteral("waveformDirectory"), options.waveformOutputDir.isEmpty()
             ? project.buildWaveformOutputDir : options.waveformOutputDir);
     const auto commonDigest = digest(common);
-    QJsonObject unitInputs;
+    QJsonObject unitInputs, publicationUnits;
     BuildRecord init;
     init.packName = QStringLiteral("Init");
     init.unitKey = QStringLiteral("Init");
@@ -196,7 +255,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         const auto path = PackBuildPlanning::packFileName(unit.variant.language, unit.name, QStringLiteral(".bytes"));
         if (successfulPaths && !successfulPaths->contains(path)) continue;
         if (!successfulPaths && options.cancelCheck && options.cancelCheck()) { reusable_ = false; return; }
-        QJsonObject definitions, sources;
+        QJsonObject definitions, sources, references, embedded, external;
         bool valid = true;
         bool hasSteps = false;
         uint32_t objectId = 0;
@@ -227,36 +286,45 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
                 for (const auto& member : *members) addMember(member);
             for (const auto* entries : {&variant.closure.media, &variant.closure.controlMedia}) {
                 for (const auto& entry : *entries) {
-                    const auto soundGuid = QUuid(objectIdString(entry.soundStableId));
-                    const auto id = soundGuid.toString(QUuid::WithoutBraces)
-                        + QLatin1Char('/') + entry.sourceEntryId.toString(QUuid::WithoutBraces);
+                    const auto sound = objectIdString(entry.soundStableId);
                     media.insert(entry.artifactId);
-                    if (sources.contains(id)) continue;
-                    const auto owner = sourceIndex.byQtGuid.find(soundGuid);
-                    const auto* sound = owner == sourceIndex.byQtGuid.end()
-                        ? nullptr : owner->second->comp<VSound>();
-                    const auto* source = sound
-                        ? SoundSourceSemantics::findEntry(*sound, entry.sourceEntryId) : nullptr;
-                    const auto input = snapshot_->media.inspectRequest(
-                        soundGuid, entry.authoringSourceId, platform->id);
-                    if (!source || !input) { valid = false; continue; }
-                    const auto authored = SoundSourceSemantics::authoredView(*source, &input->asset);
-                    const auto key = SoundSourceDerivative::cacheKey(input->asset.contentHash,
-                        authored, sound->scheduleOffsetSec, input->conversion, input->asset.metadata);
-                    valid = valid && !key.isEmpty();
-                    sources.insert(id, key);
+                    const auto ref = variant.mediaReferences.constFind(entry.soundStableId);
+                    if (ref == variant.mediaReferences.cend()) { valid = false; continue; }
+                    const auto reference = ref->toJson();
+                    sources.insert(sound + QLatin1Char('/') + entry.sourceEntryId.toString(QUuid::WithoutBraces), reference);
+                    if (entries != &variant.closure.media) continue;
+                    auto packageReference = reference;
+                    packageReference.remove(QStringLiteral("conversionKey"));
+                    packageReference.remove(QStringLiteral("externalPath"));
+                    references.insert(sound, packageReference);
+                    if (ref->location == PackMediaLocation::SeparateMediaFile)
+                        external.insert(ref->mediaId, QJsonObject{
+                            {QStringLiteral("conversionKey"), ref->conversionKey},
+                            {QStringLiteral("path"), ref->externalPath()}});
+                    else
+                        embedded.insert(ref->mediaId, ref->conversionKey);
                 }
             }
         }
         const auto key = unit.grouped ? QStringLiteral("g:") + unit.artifactKey
             : QStringLiteral("a:") + objectIdString(unit.actionStableIds.front());
-        const QJsonObject identity{
+        QJsonObject identity{
             {QStringLiteral("common"), commonDigest}, {QStringLiteral("key"), key},
             {QStringLiteral("language"), unit.variant.language},
             {QStringLiteral("definitions"), definitions}, {QStringLiteral("sources"), sources}};
         const auto input = valid ? digest(identity) : QString();
         unitInputs.insert(path, input);
-        if (hasSteps) inputs_.insert(path, input);
+        identity.insert(QStringLiteral("common"), publicationCommon);
+        identity.insert(QStringLiteral("sources"), references);
+        identity.insert(QStringLiteral("embeddedMedia"), embedded);
+        const auto publicationInput = valid ? digest(identity) : QString();
+        publicationUnits.insert(path, publicationInput);
+        if (hasSteps) {
+            inputs_.insert(path, input);
+            publicationInputs_.insert(path, publicationInput);
+            embeddedByPack_.insert(path, embedded);
+            externalByPack_.insert(path, external);
+        }
         BuildRecord record;
         record.packName = unit.name;
         record.objectID = objectId;
@@ -272,12 +340,17 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         records_.push_back(std::move(record));
         reusable_ = reusable_ && valid;
     }
-    if (!successfulPaths)
-        inputs_.insert(QStringLiteral("Init.bytes"), digest(QJsonObject{
+    if (!successfulPaths) {
+        QJsonObject initIdentity{
             {QStringLiteral("common"), commonDigest}, {QStringLiteral("globals"), globals},
             {QStringLiteral("units"), unitInputs}, {QStringLiteral("partial"), options.updateSelectedOnly},
             {QStringLiteral("language"), options.language},
-            {QStringLiteral("defaultLanguage"), project.defaultLanguage}}));
+            {QStringLiteral("defaultLanguage"), project.defaultLanguage}};
+        inputs_.insert(QStringLiteral("Init.bytes"), digest(initIdentity));
+        initIdentity.insert(QStringLiteral("common"), publicationCommon);
+        initIdentity.insert(QStringLiteral("units"), publicationUnits);
+        publicationInputs_.insert(QStringLiteral("Init.bytes"), digest(initIdentity));
+    }
     for (auto& record : records_) {
         record.platform = options.platform;
         record.platformName = platform->name;
@@ -319,6 +392,7 @@ bool PackBuildState::isCurrent(const QString& path) const
         const auto input = inputs_.value(path);
         const auto row = packs_.value(path).toObject();
         if (input.isEmpty() || row.value(QStringLiteral("input")).toString() != input) return false;
+        if (row.value(QStringLiteral("publicationMetadataInput")).toString().isEmpty()) return false;
         if (!row.value(QStringLiteral("media")).isArray()) return false;
         if (!savedPackMatches(path)
             || !savedPackMetadataMatches(path)) return false;
@@ -359,6 +433,75 @@ void PackBuildState::applyCounts(ExportResult& result) const
     result.objectCount = objectCount_;
     result.mediaCount = mediaCount_;
     result.actionCount = actionCount_;
+}
+
+void PackBuildState::planPackMetadata(const QString& path, QJsonObject metadata)
+{
+    if (snapshot_->project.buildExportPackMetadata) {
+        QJsonArray files;
+        const auto external = externalByPack_.value(path);
+        for (const auto& row : external)
+            files.append(row.toObject().value(QStringLiteral("path")));
+        if (!files.isEmpty()) metadata.insert(QStringLiteral("media"), files);
+    }
+    metadataInputs_.insert(path, digest(metadata));
+}
+
+void PackBuildState::planRetainedInitUpdate(const QString& path, quint64 revision, const QJsonObject& metadata)
+{
+    retainedInitUpdated_ = true;
+    publicationInputs_.insert(path, digest({{QStringLiteral("retainedInitRevision"), QString::number(revision)}}));
+    metadataInputs_.insert(path, digest(metadata));
+}
+
+QJsonObject PackBuildState::publicationPlan() const
+{
+    QJsonObject packages, media;
+    const auto savedMedia = targets_.value(outputDirectory_).toObject().value(QStringLiteral("externalMedia")).toObject();
+    for (auto it = publicationInputs_.cbegin(); it != publicationInputs_.cend(); ++it) {
+        const auto& packPath = it.key();
+        const auto& fingerprint = it.value();
+        if (fingerprint.isEmpty()) continue;
+        const bool selectedInit = options_.updateSelectedOnly && packPath == QStringLiteral("Init.bytes");
+        if (selectedInit && !metadataInputs_.contains(packPath)) continue;
+        const bool retainedInit = selectedInit && retainedInitUpdated_;
+        const auto previousPack = packs_.value(packPath).toObject();
+        const bool inputChanged = previousPack.value(QStringLiteral("publicationInput")).toString() != fingerprint;
+        const auto previousMetadata = previousPack.value(QStringLiteral("publicationMetadataInput")).toString();
+        const auto metadataInput = metadataInputs_.value(packPath, previousMetadata);
+        const auto external = externalByPack_.value(packPath);
+        QJsonObject pack{
+            {QStringLiteral("input"), fingerprint},
+            {QStringLiteral("needsWrite"), retainedInit || options_.forceReexport || inputChanged || !savedPackMatches(packPath)},
+            {QStringLiteral("companion"), QJsonObject{
+                {QStringLiteral("path"), packMetadataPath(packPath)},
+                {QStringLiteral("input"), metadataInput},
+                {QStringLiteral("needsWrite"), !retainedInit && (options_.forceReexport || metadataInput.isEmpty()
+                    || metadataInput != previousMetadata || !savedPackMetadataMatches(packPath))}}},
+            {QStringLiteral("embeddedMedia"), embeddedByPack_.value(packPath)},
+            {QStringLiteral("externalMedia"), QJsonArray::fromStringList(external.keys())}};
+        QJsonArray paths;
+        for (auto entry = external.begin(); entry != external.end(); ++entry) {
+            auto row = media.value(entry.key()).toObject();
+            if (row.isEmpty()) {
+                row = entry.value().toObject();
+                const auto previous = savedMedia.value(entry.key()).toObject();
+                const auto absolute = QDir(outputDirectory_).filePath(row.value(QStringLiteral("path")).toString());
+                row.insert(QStringLiteral("needsWrite"),
+                    previous.value(QStringLiteral("conversionKey")) != row.value(QStringLiteral("conversionKey"))
+                    || !matches(absolute, previous.value(QStringLiteral("state"))));
+            }
+            auto owners = row.value(QStringLiteral("packs")).toArray();
+            owners.append(packPath);
+            row.insert(QStringLiteral("packs"), owners);
+            media.insert(entry.key(), row);
+            if (snapshot_->project.buildExportPackMetadata)
+                paths.append(row.value(QStringLiteral("path")));
+        }
+        if (!paths.isEmpty()) pack.insert(QStringLiteral("media"), paths);
+        packages.insert(packPath, pack);
+    }
+    return {{QStringLiteral("packs"), packages}, {QStringLiteral("externalMedia"), media}};
 }
 
 bool PackBuildState::restore(ExportResult* result, std::vector<BuildRecord>* records) const
@@ -447,11 +590,27 @@ void PackBuildState::save(const ExportResult& result, const std::vector<BuildRec
         deriveInputs(result.success ? nullptr : &successfulPaths);
     }
     const QDir directory(outputDirectory_);
+    QMap<QString, QJsonObject> committedMedia;
     for (const auto& value : result.outputs) {
         const auto output = value.toObject();
         const auto path = output.value(QStringLiteral("path")).toString();
         const auto previous = packs_.value(path).toObject();
         QJsonObject row;
+        const bool hasNewPlan = publicationInputs_.contains(path) && !publicationInputs_.value(path).isEmpty()
+            && !(path == QStringLiteral("Init.bytes") && (!result.success
+                || (options_.updateSelectedOnly && !metadataInputs_.contains(path))));
+        if (hasNewPlan) {
+            row.insert(QStringLiteral("publicationInput"), publicationInputs_.value(path));
+            row.insert(QStringLiteral("publicationMetadataInput"), metadataInputs_.value(path,
+                previous.value(QStringLiteral("publicationMetadataInput")).toString()));
+            const auto media = externalByPack_.value(path);
+            if (!media.isEmpty())
+                row.insert(QStringLiteral("externalMedia"), QJsonArray::fromStringList(media.keys()));
+            committedMedia.insert(path, media);
+        } else {
+            for (const auto& name : {QStringLiteral("publicationInput"), QStringLiteral("publicationMetadataInput"), QStringLiteral("externalMedia")})
+                if (previous.contains(name)) row.insert(name, previous.value(name));
+        }
         row.insert(QStringLiteral("key"), output.value(QStringLiteral("key")));
         row.insert(QStringLiteral("media"), output.value(QStringLiteral("media")));
         row.insert(QStringLiteral("state"), fileState(directory.filePath(path)));
@@ -472,10 +631,22 @@ void PackBuildState::save(const ExportResult& result, const std::vector<BuildRec
         if (!waveforms.isEmpty()) row.insert(QStringLiteral("waveforms"), waveforms);
         packs_.insert(path, row);
     }
-    for (const auto& record : records)
-        if (!record.success || record.omitted) packs_.remove(directory.relativeFilePath(record.outputPath));
-    targets_.insert(outputDirectory_, QJsonObject{
-        {QStringLiteral("platform"), options_.platform}, {QStringLiteral("packs"), packs_}});
+    for (const auto& record : records) {
+        const auto path = directory.relativeFilePath(record.outputPath);
+        if (record.omitted) packs_.remove(path);
+        else if (!record.success) {
+            const auto external = packs_.value(path).toObject().value(QStringLiteral("externalMedia")).toArray();
+            if (external.isEmpty()) packs_.remove(path);
+            else packs_.insert(path, QJsonObject{{QStringLiteral("externalMedia"), external}});
+        }
+    }
+    auto target = targets_.value(outputDirectory_).toObject();
+    target.insert(QStringLiteral("platform"), options_.platform);
+    target.insert(QStringLiteral("packs"), packs_);
+    const auto media = externalMediaState(target.value(QStringLiteral("externalMedia")).toObject(), packs_, committedMedia);
+    if (media.isEmpty()) target.remove(QStringLiteral("externalMedia"));
+    else target.insert(QStringLiteral("externalMedia"), media);
+    targets_.insert(outputDirectory_, target);
 }
 
 void PackBuildState::retainOutputs(const QString& outputRoot, const QMap<QString, QJsonArray>& outputs)
@@ -494,6 +665,11 @@ void PackBuildState::retainOutputs(const QString& outputRoot, const QMap<QString
         for (const auto& path : packs.keys())
             if (!paths.contains(path)) packs.remove(path);
         state.insert(QStringLiteral("packs"), packs);
+        if (state.contains(QStringLiteral("externalMedia"))) {
+            const auto media = externalMediaState(state.value(QStringLiteral("externalMedia")).toObject(), packs, {});
+            if (media.isEmpty()) state.remove(QStringLiteral("externalMedia"));
+            else state.insert(QStringLiteral("externalMedia"), media);
+        }
         targets_.insert(target.key(), state);
     }
 }

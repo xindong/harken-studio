@@ -3,6 +3,7 @@
 #include "ItemTypeCatalog.h"
 #include "../FieldGroupJson.h"
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
+#include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 #include "../PackGenerationRecord.h"
 #include "../ProjectLanguageSemantics.h"
 #include "../ProjectUpgradeManager.h"
@@ -130,9 +131,14 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
             QStringLiteral("Pack plan query exceeds the maximum of %1 variants")
                 .arg(kMaximumPackPlanVariants));
 
-    const auto plan = PackBuildPlanning::buildForAction(
+    QString snapshotError;
+    const auto snapshot = ProjectBuildSnapshot::capture(*project, &snapshotError);
+    if (!snapshot) return errorResponse(QStringLiteral("PACK_PLAN_FAILED"), snapshotError);
+    const ActionClosureBuildContext closures(*project);
+    auto plan = PackBuildPlanning::buildForAction(
         *project, stableId, platforms, languages, {}, false,
-        projectManager_->packExportSelection());
+        projectManager_->packExportSelection(), {}, &closures);
+    PackBuildPlanning::resolveMediaReferences(plan, snapshot->media, closures);
     QJsonArray variants;
     for (const auto& variant : plan.variants) {
         if (variant.actionStableId != stableId)
@@ -145,6 +151,7 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
         value.insert(QStringLiteral("artifactName"), variant.artifactName);
         value.insert(QStringLiteral("relativePackPath"), variant.relativePackPath);
         value.insert(QStringLiteral("capability"), variant.capability.toJson());
+        value.insert(QStringLiteral("mediaReferences"), variant.mediaReferencesJson());
         QJsonArray order;
         for (const auto id : variant.dependencyOrder)
             order.append(objectIdString(id));

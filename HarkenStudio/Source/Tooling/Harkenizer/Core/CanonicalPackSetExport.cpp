@@ -2257,6 +2257,7 @@ bool inspectPackPublication(const QString& directory, const QString& projectId,
                 if ((selected && initId != 0) || path != QStringLiteral("Init.bytes")
                     || (!platformId.isEmpty() && image.packStableId != fnvName(platformId + QStringLiteral("/Init")))
                     || packMetadata.size() != 2 + packMetadata.contains(QStringLiteral("waveforms"))
+                        + packMetadata.contains(QStringLiteral("media"))
                         + packMetadata.contains(QStringLiteral("metadata"))
                     || !packMetadata.value(QStringLiteral("variables")).isArray())
                     return rejectPair(QStringLiteral("Invalid Init publication in '%1'").arg(directory));
@@ -2307,6 +2308,7 @@ bool inspectPackPublication(const QString& directory, const QString& projectId,
                 const QString scope = info.path() == QStringLiteral(".") ? QString() : info.path();
                 if (image.packKind != HK_PACK_KIND_CANONICAL_CONTENT
                     || packMetadata.size() != 3 + packMetadata.contains(QStringLiteral("waveforms"))
+                        + packMetadata.contains(QStringLiteral("media"))
                         + packMetadata.contains(QStringLiteral("metadata"))
                     || !NameValidator::validateItemName(name, ProjectItem::Type::Action)
                     || harken::studio::types::IsNull(id) || objectIdString(id) != guid || world.actionCount == 0
@@ -3874,6 +3876,9 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             unit.error = QStringLiteral("Pack '%1' cannot be built because dependency %2 failed")
                 .arg(pack.name).arg(*failedDependency);
         } else {
+            if (pack.retained && pack.packKind == HK_PACK_KIND_INIT && pack.metadataUpdated
+                && request.options.packBuildState)
+                request.options.packBuildState->planRetainedInitUpdate(pack.fileName, pack.contentRevision, pack.packMetadata);
             reportProgress(pack, 60, PackGenerationStage::Writing);
             observeUnit(pack, PackBuildObservationStage::Writing);
             QElapsedTimer timer;
@@ -3957,6 +3962,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             }
             if (unit.success) {
                 const QFileInfo binary(pack.fileName);
+                if (request.options.packBuildState)
+                    request.options.packBuildState->planPackMetadata(pack.fileName, pack.packMetadata);
                 const auto relative = QDir::cleanPath(QDir(binary.path()).filePath(binary.completeBaseName() + QStringLiteral(".json")));
                 const auto path = liveDir.filePath(relative);
                 const auto bytes = QJsonDocument(pack.packMetadata).toJson(QJsonDocument::Indented);

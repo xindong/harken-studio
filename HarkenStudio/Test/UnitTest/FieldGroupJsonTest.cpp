@@ -37,7 +37,8 @@ std::string Block(std::string_view output = kInherit,
     std::string result = "{\"shared\":{\"output\":" + std::string(output)
         + ",\"send\":" + std::string(send) + ",\"sidechain\":" + kInherit
         + ",\"spatialRating\":" + std::string(rating)
-        + ",\"effect\":" + std::string(effects) + ",\"conversion\":" + kInherit + "}";
+        + ",\"effect\":" + std::string(effects) + ",\"conversion\":" + kInherit
+        + ",\"mediaLoading\":" + kInherit + "}";
     if (!platforms.empty()) result += ",\"platforms\":" + std::string(platforms);
     return result + "}";
 }
@@ -92,8 +93,11 @@ TEST(FieldGroupJson, DormantReferencesPreserveAll128BitsWithoutTargetLookup)
     EffectFieldGroup effects;
     ASSERT_TRUE(effects.effects.replace({effect}));
     groups.effects.shared.localHistory = effects;
+    groups.mediaLoading.platforms[kBus] = {FieldGroupMode::UseShared, MediaLoadingValues{true, false}};
     std::string text;
     ASSERT_TRUE(WriteFieldGroupsJson(groups, text, error)) << error;
+    ExpectRejected(Block(kInherit, kInherit, kInherit,
+        R"({"12345678-9abc-def0-0123-456789abcdef":{"mediaLoading":{"values":{"stream":true}}}})"));
     DefinitionFieldGroups roundTrip;
     ASSERT_TRUE(ReadFieldGroupsJson(text, roundTrip, error)) << error;
     EXPECT_EQ(roundTrip, groups);

@@ -53,50 +53,6 @@ private:
     const QObject* originator_;
 };
 
-class ObjectEdit final : public TransactionalUndoCommand
-{
-public:
-    ObjectEdit(ProjectManager& manager, QVector<FieldGroupDefinitionSnapshot> before,
-        QVector<FieldGroupDefinitionSnapshot> after, const QObject* originator)
-        : TransactionalUndoCommand(QStringLiteral("Set Object Conversion"), nullptr, false),
-          manager_(manager), project_(manager.currentProjectLease()),
-          before_(std::move(before)), after_(std::move(after)), originator_(originator) {}
-
-private:
-    bool apply(bool redo) override
-    {
-        const auto project = project_.lock();
-        if (!project || manager_.currentProject() != project.get()) return false;
-        const auto& expected = redo ? before_ : after_;
-        const auto& replacement = redo ? after_ : before_;
-        for (qsizetype index = 0; index < expected.size(); ++index) {
-            auto* item = manager_.findItemByGuid(expected[index].definition);
-            if (!item || item->fieldGroups != expected[index].groups) return false;
-        }
-        if (!validateFieldGroupProject(*project,
-            std::span<const FieldGroupDefinitionSnapshot>(replacement.data(), static_cast<size_t>(replacement.size()))).ok()) return false;
-        for (qsizetype index = 0; index < replacement.size(); ++index) {
-            auto* item = manager_.findItemByGuid(replacement[index].definition);
-            if (item && manager_.restoreFieldGroupsInternal(item, replacement[index].groups,
-                expected[index].groups, originator_)) continue;
-            while (index > 0) {
-                --index;
-                manager_.restoreFieldGroupsInternal(manager_.findItemByGuid(expected[index].definition),
-                    expected[index].groups, replacement[index].groups, originator_);
-            }
-            return false;
-        }
-        originator_ = nullptr;
-        return true;
-    }
-
-    ProjectManager& manager_;
-    std::weak_ptr<ProjectData> project_;
-    QVector<FieldGroupDefinitionSnapshot> before_;
-    QVector<FieldGroupDefinitionSnapshot> after_;
-    const QObject* originator_;
-};
-
 }
 
 bool setConfig(ProjectManager& manager, const QUuid& conversion,
@@ -182,11 +138,9 @@ bool setObjects(ProjectManager& manager, const QVector<QUuid>& objects,
         before.push_back({object, *validated.before});
         after.push_back({object, *validated.after});
     }
-    if (after.empty()) return true;
-    auto command = std::make_unique<ObjectEdit>(manager, std::move(before), std::move(after), originator);
-    if (!command->tryReplay(true))
+    if (!commitFieldGroupSnapshots(manager, QStringLiteral("Set Object Conversion"),
+            std::move(before), std::move(after), originator))
         return fail(error, QStringLiteral("Object Conversion changed before commit"));
-    UndoRedoManager::instance().push(command.release());
     return true;
 }
 

@@ -6,6 +6,7 @@
 #include "AssetPipeline/CacheArtifactWriter.h"
 #include "Core/Build/PackagingBridge.h"
 #include "Core/SoundSourceSemantics.h"
+#include "Utils/ObjectId.h"
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -57,6 +58,22 @@ std::optional<uint64_t> scheduleFrames(double seconds, uint32_t sampleRate)
     return static_cast<uint64_t>(std::llround(offset));
 }
 
+QByteArray longId(const QByteArray& recipe)
+{
+    const auto hash = QCryptographicHash::hash(recipe, QCryptographicHash::Sha256);
+    return QUuid::fromRfc4122(hash.first(16)).toByteArray(QUuid::WithoutBraces);
+}
+
+void writeFadeCurve(QDataStream& stream, const SoundSourceFadeDef& fade)
+{
+    stream << static_cast<quint32>(fade.curve.size());
+    for (const auto& point : fade.curve)
+        stream << point.x << point.value;
+    stream << static_cast<quint32>(fade.handles.size());
+    for (const auto& handles : fade.handles)
+        stream << handles.h1x << handles.h1y << handles.h2x << handles.h2y;
+}
+
 QByteArray requestKey(const QString& inputFingerprint, const SoundSourceDef& source,
                       double scheduleOffsetSec, const std::optional<ResolvedConversion>& conversion,
                       const AudioMetadata& metadata)
@@ -88,13 +105,9 @@ QByteArray requestKey(const QString& inputFingerprint, const SoundSourceDef& sou
     const auto canonicalSource = SoundSourceSemantics::canonicalized(source, metadata.totalSamples);
     for (const auto* fade : {&canonicalSource.fadeIn, &canonicalSource.fadeOut}) {
         stream << static_cast<quint64>(fade->durationFrames);
-        if (fade->durationFrames == 0) continue;
-        for (const auto& point : fade->curve)
-            stream << point.x << point.value;
-        for (const auto& handles : fade->handles)
-            stream << handles.h1x << handles.h1y << handles.h2x << handles.h2y;
+        if (fade->durationFrames != 0) writeFadeCurve(stream, *fade);
     }
-    return QCryptographicHash::hash(request, QCryptographicHash::Sha256).toHex();
+    return longId(request);
 }
 
 QByteArray artifactHeader(const MaterializedArtifact& artifact)
@@ -244,6 +257,27 @@ std::optional<CachedMediaProperties> inspectCachedArtifact(const QString& key,
         return std::nullopt;
     return CachedMediaProperties{path, metadata.sampleRate, metadata.channels,
         metadata.outputBytes / sizeof(float) / metadata.channels, metadata.outputBytes};
+}
+
+QString mediaId(const SoundSourceDef& source, const QString& language, double scheduleOffsetSec,
+                const QUuid& conversionPreset)
+{
+    QByteArray identity;
+    QDataStream stream(&identity, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream << static_cast<quint32>(source.sourceId) << (language.isEmpty() ? QByteArray("") : language.toUtf8())
+           << static_cast<quint64>(source.trimStartFrame) << source.trimEndFrame.has_value();
+    if (source.trimEndFrame) stream << static_cast<quint64>(*source.trimEndFrame);
+    const bool authoredLoop = source.loopRegion && source.loopProvenance == SoundLoopProvenance::Authored;
+    stream << authoredLoop;
+    if (authoredLoop)
+        stream << static_cast<quint64>(source.loopRegion->startFrame) << static_cast<quint64>(source.loopRegion->endFrame);
+    for (const auto* fade : {&source.fadeIn, &source.fadeOut}) {
+        stream << static_cast<quint64>(fade->durationFrames);
+        writeFadeCurve(stream, *fade);
+    }
+    stream << (scheduleOffsetSec == 0.0 ? 0.0 : scheduleOffsetSec) << conversionPreset;
+    return QString::fromLatin1(longId(identity));
 }
 
 QString cacheKey(const QString& inputFingerprint, const SoundSourceDef& source,
@@ -503,7 +537,7 @@ std::optional<MaterializedArtifact> materialize(const QString& inputPath,
             auto encoded = VorbisEncoder::encode(media->samples, media->sampleRate, media->channels,
                 encoderQuality(*conversion->vorbisQuality), media->loopStartFrame, media->loopEndFrame, creationError);
             if (!encoded) return std::nullopt;
-            artifact.revision = key.left(16).toULongLong(nullptr, 16);
+            artifact.revision = runtimeObjectId(QUuid(artifact.cacheKey)).high;
             artifact.cacheImage = encodeVorbisCacheArtifact(*encoded, artifact.revision,
                 &artifact.contentHash, creationError, &artifact.outputBytes);
             if (artifact.cacheImage.isEmpty()) return std::nullopt;

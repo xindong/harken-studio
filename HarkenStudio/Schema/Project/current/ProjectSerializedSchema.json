@@ -170,11 +170,6 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
-        },
-        "streamingMode": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         }
       },
       "type": "object"
@@ -250,15 +245,6 @@
         "spatial.panning": {
           "type": "number"
         },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
         "volume": {
           "type": "number"
         }
@@ -328,15 +314,6 @@
         },
         "spatial.panning": {
           "type": "number"
-        },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -506,11 +483,6 @@
           "type": "integer"
         },
         "loopCount": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "streamingMode": {
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
@@ -941,15 +913,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
         "volume": {
           "type": "number"
         }
@@ -991,15 +954,6 @@
             0,
             1,
             2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
           ],
           "maximum": 4294967295,
           "minimum": 0,
@@ -1181,6 +1135,9 @@
         },
         "conversion": {
           "$ref": "#/$defs/fieldGroupPlatformConversion"
+        },
+        "mediaLoading": {
+          "$ref": "#/$defs/fieldGroupPlatformMediaLoading"
         }
       },
       "required": [],
@@ -1340,6 +1297,9 @@
         },
         "conversion": {
           "$ref": "#/$defs/fieldGroupSharedConversion"
+        },
+        "mediaLoading": {
+          "$ref": "#/$defs/fieldGroupSharedMediaLoading"
         }
       },
       "required": [
@@ -1348,7 +1308,8 @@
         "sidechain",
         "spatialRating",
         "effect",
-        "conversion"
+        "conversion",
+        "mediaLoading"
       ],
       "type": "object"
     },
@@ -2786,6 +2747,64 @@
       },
       "required": [
         "settingsRef"
+      ],
+      "type": "object"
+    },
+    "fieldGroupPlatformMediaLoading": {
+      "additionalProperties": false,
+      "properties": {
+        "values": {
+          "$ref": "#/$defs/fieldGroupMediaLoadingPayload"
+        }
+      },
+      "type": "object",
+      "required": [
+        "values"
+      ]
+    },
+    "fieldGroupSharedMediaLoading": {
+      "additionalProperties": false,
+      "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
+        "values": {
+          "$ref": "#/$defs/fieldGroupMediaLoadingPayload"
+        }
+      },
+      "type": "object",
+      "required": [
+        "inherit"
+      ],
+      "if": {
+        "properties": {
+          "inherit": {
+            "const": false
+          }
+        },
+        "required": [
+          "inherit"
+        ]
+      },
+      "then": {
+        "required": [
+          "values"
+        ]
+      }
+    },
+    "fieldGroupMediaLoadingPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "separateMediaFile": {
+          "type": "boolean"
+        },
+        "stream": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "separateMediaFile",
+        "stream"
       ],
       "type": "object"
     },

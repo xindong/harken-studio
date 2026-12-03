@@ -14,6 +14,9 @@ public:
     void select(const ProjectPackExporter::ExportOptions& options, const QString& outputDirectory);
     bool restore(ProjectPackExporter::ExportResult* result,
                  std::vector<ProjectPackExporter::PackBuildRecord>* records) const;
+    QJsonObject publicationPlan() const;
+    void planPackMetadata(const QString& relativePackPath, QJsonObject metadata);
+    void planRetainedInitUpdate(const QString& relativePackPath, quint64 revision, const QJsonObject& metadata);
     void applyCounts(ProjectPackExporter::ExportResult& result) const;
     bool isCurrent(const QString& relativePackPath) const;
     bool isWaveformCurrent(const QString& relativePackPath, const QString& relativeWaveformPath) const;
@@ -43,6 +46,10 @@ private:
     QJsonObject persistedWaveforms_;
     QJsonObject packs_;
     QMap<QString, QString> inputs_;
+    QMap<QString, QString> publicationInputs_;
+    QMap<QString, QString> metadataInputs_;
+    QMap<QString, QJsonObject> embeddedByPack_;
+    QMap<QString, QJsonObject> externalByPack_;
     QMap<QString, QString> resources_;
     mutable QHash<QString, bool> packMatches_;
     mutable QHash<QString, bool> packMetadataMatches_;
@@ -54,6 +61,7 @@ private:
     int mediaCount_ = 0;
     int actionCount_ = 0;
     bool reusable_ = false;
+    bool retainedInitUpdated_ = false;
     bool inputsReady_ = false;
     bool legacyCleanup_ = true;
 };

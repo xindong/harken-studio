@@ -6,6 +6,9 @@
 #include "ProjectLanguageSemantics.h"
 #include "RuntimeCapabilityMatrix.h"
 #include "BindingRuntimeLowering.h"
+#include "AssetPipeline/MediaBuildSnapshot.h"
+#include "SoundSourceSemantics.h"
+#include "SoundSourceDerivative.h"
 
 #include <QJsonArray>
 #include <algorithm>
@@ -14,6 +17,37 @@
 #include <set>
 
 namespace harken::studio {
+
+QString PackMediaReference::externalPath() const
+{
+    if (location != PackMediaLocation::SeparateMediaFile) return {};
+    return QStringLiteral("Media/") + PackBuildPlanning::packFileName(language, mediaId, QStringLiteral(".smf"));
+}
+
+QJsonObject PackMediaReference::toJson() const
+{
+    QJsonObject result{{QStringLiteral("mediaId"), mediaId},
+                       {QStringLiteral("conversionKey"), conversionKey},
+                       {QStringLiteral("language"), language},
+                       {QStringLiteral("location"), location == PackMediaLocation::Embedded ? QStringLiteral("embedded") : QStringLiteral("separateMediaFile")},
+                       {QStringLiteral("readMode"), readMode == PackMediaReadMode::Stream ? QStringLiteral("stream") : QStringLiteral("resident")}};
+    if (location == PackMediaLocation::SeparateMediaFile) result.insert(QStringLiteral("externalPath"), externalPath());
+    return result;
+}
+
+QJsonArray PackBuildVariant::mediaReferencesJson() const
+{
+    QJsonArray result;
+    for (const auto& entry : closure.media) {
+        const auto found = mediaReferences.constFind(entry.soundStableId);
+        if (found == mediaReferences.cend()) continue;
+        auto row = found->toJson();
+        row.insert(QStringLiteral("soundId"), objectIdString(entry.soundStableId));
+        row.insert(QStringLiteral("sourceEntryId"), entry.sourceEntryId.toString(QUuid::WithoutBraces));
+        result.append(row);
+    }
+    return result;
+}
 
 const BindingRuntimeLowering& PackBuildContext::bindingLowering()
 {
@@ -34,6 +68,59 @@ bool PackBuildContext::validatePlayback(QString* error, PlaybackReferenceError* 
 }
 
 namespace PackBuildPlanning {
+
+PackMediaReference mediaReference(const SoundSourceDef& source, const QString& language,
+                                  double scheduleOffsetSec, const MediaConversionRequest& input,
+                                  const QString& conversionKey)
+{
+    const auto preset = input.conversion ? input.conversion->presetGuid : QUuid{};
+    return {SoundSourceDerivative::mediaId(source, language, scheduleOffsetSec, preset),
+            conversionKey, language,
+            input.mediaLoading.separateMediaFile ? PackMediaLocation::SeparateMediaFile : PackMediaLocation::Embedded,
+            input.mediaLoading.stream ? PackMediaReadMode::Stream : PackMediaReadMode::Resident};
+}
+
+void resolveMediaReferences(PackBuildPlan& plan, const MediaBuildSnapshot& snapshot,
+                            const ActionClosureBuildContext& closures)
+{
+    std::map<std::tuple<QString, QString, harken::studio::types::ObjectId, QUuid>, PackMediaReference> resolved;
+    for (auto& variant : plan.variants) {
+        QHash<harken::studio::types::ObjectId, const ProjectItem*> sounds;
+        for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
+            for (const auto& member : *members)
+                if (member.type == ProjectItem::Type::Sound)
+                    sounds.insert(member.stableId, closures.findObject(member.objectId));
+        for (const auto* entries : {&variant.closure.media, &variant.closure.controlMedia}) {
+            for (const auto& entry : *entries) {
+                const auto key = std::make_tuple(entry.platform, entry.language, entry.soundStableId, entry.sourceEntryId);
+                auto found = resolved.find(key);
+                if (found == resolved.end()) {
+                    const auto* item = sounds.value(entry.soundStableId);
+                    const auto* sound = item ? item->comp<VSound>() : nullptr;
+                    const auto* source = sound ? SoundSourceSemantics::findEntry(*sound, entry.sourceEntryId) : nullptr;
+                    QString error;
+                    const auto input = source ? snapshot.inspectRequest(
+                        item->guid, source->sourceId, variant.platformDefinition.id, &error) : std::nullopt;
+                    QString conversionKey;
+                    if (input)
+                        conversionKey = SoundSourceDerivative::cacheKey(input->asset.contentHash,
+                            SoundSourceSemantics::authoredView(*source, &input->asset),
+                            sound->scheduleOffsetSec, input->conversion, input->asset.metadata);
+                    if (conversionKey.isEmpty()) {
+                        variant.closure.diagnostics.push_back({ActionClosureDiagnosticCode::SchemaMismatch,
+                            error.isEmpty() ? QStringLiteral("Cannot resolve media for Sound %1").arg(objectIdString(entry.soundStableId)) : error,
+                            variant.actionStableId, -1, entry.soundStableId, QStringLiteral("sources"), {}});
+                        continue;
+                    }
+                    found = resolved.emplace(key, mediaReference(*source, entry.language,
+                        sound->scheduleOffsetSec, *input, conversionKey)).first;
+                }
+                variant.mediaReferences.insert(entry.soundStableId, found->second);
+            }
+        }
+    }
+}
+
 namespace {
 
 std::vector<const ProjectItem*> actions(const ProjectData& project,
@@ -388,6 +475,7 @@ QJsonObject PackBuildPlan::toJson(const ProjectData& project) const
                 return values;
             }()},
             {QStringLiteral("capability"), variant.capability.toJson()},
+            {QStringLiteral("mediaReferences"), variant.mediaReferencesJson()},
             {QStringLiteral("closure"), variant.closure.toJson(project)}});
     QJsonArray objects;
     for (const auto id : sharedObjectIds) objects.append(objectIdString(id));

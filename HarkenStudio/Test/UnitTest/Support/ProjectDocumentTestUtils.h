@@ -44,6 +44,7 @@ inline QJsonObject projectDocument(const QString& type,
                     {QStringLiteral("spatialRating"), inherit},
                     {QStringLiteral("effect"), inherit},
                     {QStringLiteral("conversion"), inherit},
+                    {QStringLiteral("mediaLoading"), inherit},
                 }},
             });
         }

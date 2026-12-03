@@ -259,7 +259,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.clear();
     InspectorPanel panel;
     panel.showItemInspector(first);
-    panel.setConversionSelection({first, second});
+    panel.setFieldGroupSelection({first, second});
     auto* inherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_conversion"));
     auto* settings = panel.findChild<ObjectRefWidget*>(QStringLiteral("prop_settingsRef"));
     ASSERT_NE(inherit, nullptr);
@@ -324,4 +324,37 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.undo();
     EXPECT_EQ(first->fieldGroups, firstStable);
     EXPECT_EQ(second->fieldGroups, secondStable);
+
+    auto* loadingInherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_mediaLoading"));
+    auto* separate = panel.findChild<QCheckBox*>(QStringLiteral("prop_separateMediaFile"));
+    ASSERT_NE(loadingInherit, nullptr);
+    ASSERT_NE(separate, nullptr);
+    loadingInherit->click();
+    separate->click();
+    panel.showItemInspector(second);
+    loadingInherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_mediaLoading"));
+    ASSERT_NE(loadingInherit, nullptr);
+    loadingInherit->click();
+    panel.setFieldGroupSelection({first, second});
+    const auto platform = manager.currentProject()->platforms.front().id;
+    PlatformContextService::instance().setSelected({platform}, platform);
+    const auto firstShared = first->fieldGroups;
+    const auto secondShared = second->fieldGroups;
+    separate = panel.findChild<QCheckBox*>(QStringLiteral("prop_separateMediaFile"));
+    auto* stream = panel.findChild<QCheckBox*>(QStringLiteral("prop_stream"));
+    ASSERT_NE(separate, nullptr);
+    ASSERT_NE(stream, nullptr);
+    EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
+    EXPECT_EQ(stream->checkState(), Qt::Unchecked);
+    const int beforeStreamEdit = history.undoStack()->index();
+    stream->click();
+    EXPECT_EQ(history.undoStack()->index(), beforeStreamEdit + 1);
+    EXPECT_EQ(stream->checkState(), Qt::Checked);
+    EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
+    history.undo();
+    EXPECT_EQ(first->fieldGroups, firstShared);
+    EXPECT_EQ(second->fieldGroups, secondShared);
+    history.redo();
+    EXPECT_EQ(stream->checkState(), Qt::Checked);
+    EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
 }

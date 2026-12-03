@@ -4186,6 +4186,24 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
                                 static_cast<qsizetype>(remainingMedia.blobBytes)),
               secondBytes.mid(static_cast<qsizetype>(previousMedia.blobOffset),
                               static_cast<qsizetype>(previousMedia.blobBytes)));
+
+    firstSound->fieldGroups.mediaLoading.shared = {FieldGroupMode::Local, MediaLoadingValues{true, false}};
+    const auto external = build();
+    ASSERT_TRUE(external.allPlatformsSucceeded);
+    const auto reference = mediaReport(external).value(QStringLiteral("One.bytes"));
+    firstConfig->rules.front().setFormat(ConversionFormat::PCM);
+    const auto newRecipe = build();
+    ASSERT_TRUE(newRecipe.allPlatformsSucceeded);
+    const auto updated = mediaReport(newRecipe).value(QStringLiteral("One.bytes"));
+    EXPECT_EQ(updated.value(QStringLiteral("mediaId")), reference.value(QStringLiteral("mediaId")));
+    EXPECT_NE(updated.value(QStringLiteral("conversionKey")), reference.value(QStringLiteral("conversionKey")));
+    const auto publication = newRecipe.platforms.front().result.publicationPlan;
+    const auto packs = publication.value(QStringLiteral("packs")).toObject();
+    for (const auto* path : {"Init.bytes", "One.bytes", "Two.bytes"})
+        EXPECT_FALSE(packs.value(path).toObject().value(QStringLiteral("needsWrite")).toBool(true)) << path;
+    const auto media = publication.value(QStringLiteral("externalMedia")).toObject();
+    EXPECT_TRUE(media.value(updated.value(QStringLiteral("mediaId")).toString()).toObject()
+                    .value(QStringLiteral("needsWrite")).toBool());
 }
 
 TEST(ProjectPackExport, BuildCapturesSourceChangesOnTheFollowingRequest)

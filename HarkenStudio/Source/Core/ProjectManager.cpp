@@ -4777,6 +4777,8 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
             if (original != before.platforms.end() && original->second.localHistory)
                 fields |= original->second.localFields;
             if (fields != 0) {
+                if constexpr (std::is_same_v<Payload, MediaLoadingValues>)
+                    fields = FieldGroupPropertyMask(group);
                 Payload payload;
                 CopyFieldGroupFields(payload, values[i], fields);
                 after.platforms.emplace(platform, GroupState<Payload>{FieldGroupMode::UseShared, std::move(payload), fields});
@@ -4789,7 +4791,8 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
         || !capture(authored.sidechain, result.sidechain, FieldGroupId::Sidechain)
         || !capture(authored.spatialRating, result.spatialRating, FieldGroupId::SpatialRating)
         || !capture(authored.effects, result.effects, FieldGroupId::Effect)
-        || !capture(authored.conversion, result.conversion, FieldGroupId::Conversion))
+        || !capture(authored.conversion, result.conversion, FieldGroupId::Conversion)
+        || !capture(authored.mediaLoading, result.mediaLoading, FieldGroupId::MediaLoading))
         return fail(QStringLiteral("Cannot preserve the current field group values"));
     return result;
 }
@@ -5835,7 +5838,6 @@ QString canonicalAudioProperty(const QString& propertyName)
 {
     static const QHash<QString, QString> kAliases = {
         {QStringLiteral("loop_count"),        QStringLiteral("loopCount")},
-        {QStringLiteral("streaming_mode"),    QStringLiteral("streamingMode")},
         {QStringLiteral("outputBus"),         QStringLiteral("outputBusId")},
         {QStringLiteral("output_bus"),        QStringLiteral("outputBusId")},
     };
@@ -5857,13 +5859,18 @@ bool ProjectManager::restoreFieldGroupsInternal(
                                                      replacement, expectedBefore);
     if (!prepared.ok()) return false;
     if (!prepared.changed) return true;
-    item->fieldGroups = *prepared.after;
-    if (!refreshFieldGroupDerivedViews(*m_currentProject)) {
-        item->fieldGroups = *prepared.before;
-        return false;
+    item->fieldGroups.mediaLoading = replacement.mediaLoading;
+    const bool mediaLoadingOnly = item->fieldGroups == replacement;
+    if (!mediaLoadingOnly) {
+        item->fieldGroups = replacement;
+        if (!refreshFieldGroupDerivedViews(*m_currentProject)) {
+            item->fieldGroups = *prepared.before;
+            return false;
+        }
     }
     item->markDirty();
-    emit itemPropertyChanged(item, QStringLiteral("fieldGroups"), originator);
+    emit itemPropertyChanged(item, mediaLoadingOnly ? QStringLiteral("mediaLoading") : QStringLiteral("fieldGroups"),
+                            originator);
     return true;
 }
 

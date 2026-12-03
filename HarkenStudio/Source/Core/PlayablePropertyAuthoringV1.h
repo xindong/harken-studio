@@ -206,10 +206,6 @@ public:
     static bool isSlotApplicable(ProjectItemType type, uint8_t propertyId) noexcept;
     static PlayablePropertyValueRuleV1 valueRule(
         ProjectItemType type, uint8_t propertyId) noexcept;
-    // Authored slots the shipping editor deliberately does not expose: no row,
-    // no command surface, no edit path. The slot, its storage, and its
-    // serialization stay intact so existing projects keep whatever they
-    // authored; only the editor surfaces are withdrawn.
     static bool isEditorExposed(uint8_t propertyId) noexcept;
     static bool isInspectorVisible(uint8_t propertyId) noexcept;
     static const Field* fieldById(uint8_t id) noexcept;

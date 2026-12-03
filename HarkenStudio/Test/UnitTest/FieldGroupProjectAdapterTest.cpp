@@ -131,6 +131,40 @@ TEST(FieldGroupProjectAdapter, NumericPreviewMatchesPreparedEditsAcrossScopesAnd
     }
 }
 
+TEST(FieldGroupProjectAdapter, PlatformEditsPreserveTheOtherValueOfAnAtomicGroup)
+{
+    auto project = HarkenTest::projectWithPlatforms({"Windows", "Android"});
+    const auto master = item(1, ProjectItem::Type::Bus);
+    const auto layer = item(2, ProjectItem::Type::Layer);
+    const auto sound = item(3, ProjectItem::Type::Sound);
+    own(layer, sound);
+    project.busses.push_back({master, {}});
+    project.layers.push_back({layer, {}});
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
+    const auto windows = toFieldGroupGuid(project.platforms[0].id);
+    const auto android = toFieldGroupGuid(project.platforms[1].id);
+    layer->fieldGroups.mediaLoading.shared.localHistory = MediaLoadingValues{true, false};
+    layer->fieldGroups.mediaLoading.platforms[windows] = {FieldGroupMode::UseShared, MediaLoadingValues{}};
+    const FieldGroupEditScopes platforms{false, {windows, android}};
+    const FieldGroupEditRequest edit{layer->guid, FieldGroupId::MediaLoading, platforms,
+                                    SetMediaLoadingField{MediaLoadingField::Stream, true}, layer->fieldGroups};
+    const auto result = prepareFieldGroupEdit(project, edit);
+    ASSERT_TRUE(result.ok());
+    layer->fieldGroups = *result.after;
+    const auto effective = [&](AuthoringGuid platform) {
+        const auto snapshot = buildFieldGroupEffectiveSnapshot(project, platform);
+        return snapshot.definitions.at(toFieldGroupGuid(sound->guid)).mediaLoading;
+    };
+    EXPECT_EQ(effective(windows), (MediaLoadingValues{false, true}));
+    EXPECT_EQ(effective(android), (MediaLoadingValues{true, true}));
+    const auto cleared = prepareFieldGroupEdit(project, {layer->guid, FieldGroupId::MediaLoading,
+        {false, {windows}}, ClearMediaLoadingOverride{}, layer->fieldGroups});
+    ASSERT_TRUE(cleared.ok());
+    layer->fieldGroups = *cleared.after;
+    EXPECT_EQ(effective(windows), (MediaLoadingValues{true, false}));
+    EXPECT_EQ(effective(android), (MediaLoadingValues{true, true}));
+}
+
 TEST(FieldGroupProjectAdapter, RefusesMultipleOwnersAndDuplicateEdges)
 {
     for (bool duplicateEdge : {false, true}) {

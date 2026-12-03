@@ -25,11 +25,9 @@ bool isCurrentMediaCacheFile(const QFileInfo& info, const QString& packMediaDir)
 {
     if (info.absolutePath() == packMediaDir) {
         const auto key = info.completeBaseName();
+        const auto id = QUuid::fromString(key);
         return (info.suffix() == QStringLiteral("pcm") || info.suffix() == QStringLiteral("vcm"))
-            && key.size() == 64 && std::all_of(key.cbegin(), key.cend(), [](QChar c) {
-                return (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
-                    || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
-            });
+            && !id.isNull() && id.toString(QUuid::WithoutBraces) == key;
     }
     if (info.suffix().compare(QStringLiteral("wav"), Qt::CaseInsensitive) != 0)
         return false;

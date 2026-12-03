@@ -116,6 +116,7 @@ public:
         int     mediaCacheHits = 0;
         int     mediaConversions = 0;
         QJsonArray media;
+        QJsonObject publicationPlan;
         uint64_t currentWorldSemanticFingerprint = 0;
         std::map<harken::studio::types::ObjectId, uint64_t> soundContentRevisions;
         QString resourceFingerprint;

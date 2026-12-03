@@ -188,8 +188,6 @@ void ProjectManager::initializeRuntimeSync()
         if (item == nullptr)
             return;
         static const QSet<QString> objectRegistryProperties = {
-            QStringLiteral("streamingMode"),
-            QStringLiteral("streaming_mode"),
             QStringLiteral("outputBus"),
             QStringLiteral("output_bus"),
             QStringLiteral("outputBusId"),
@@ -259,7 +257,6 @@ static std::optional<bridge::SoundDesc> soundDescriptor(
     desc.sourceId = sourceID;
     desc.loopCount = ac->loopCount;
     desc.spatialized3D = rating.spatialIs3DEnabled;
-    desc.streamingMode = static_cast<uint8_t>(ac->streamingMode);
     if (!harken::studio::project_schema::IsNull(rating.spatialAttenuationRef))
         desc.attenuationId = snapshot.objects.at(rating.spatialAttenuationRef)->runtimeId();
     return desc;

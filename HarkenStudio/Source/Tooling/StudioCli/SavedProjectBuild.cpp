@@ -216,6 +216,7 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
             {QStringLiteral("media_cache_hits"), result.mediaCacheHits},
             {QStringLiteral("media_conversions"), result.mediaConversions},
             {QStringLiteral("media"), result.media},
+            {QStringLiteral("publicationPlan"), result.publicationPlan},
             {QStringLiteral("outputs"), result.outputs},
             {QStringLiteral("records"), records}});
         if (!result.success && firstError.isEmpty()) firstError = result.error;
