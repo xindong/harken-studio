@@ -7,14 +7,21 @@
 
 namespace harken::studio {
 
+ThemeColorOverrides studioDefaultRoleColors(const ThemeSnapshot& theme)
+{
+    ThemeColorOverrides colors;
+    for (const auto& role : studioDefaultColorRoles())
+        colors.insert(role.key, readThemeColor(theme, role.bindings.first().target));
+    return colors;
+}
+
 QList<ColorPalette> createStudioDefaultPalettes()
 {
     QList<ColorPalette> palettes;
     const auto add = [&](const QString& id, const QString& name, ThemeSnapshot theme) {
         ColorPalette palette{id, name, {},
                              std::make_shared<const ThemeSnapshot>(std::move(theme))};
-        for (const auto& role : studioDefaultColorRoles())
-            palette.colors.insert(role.key, readThemeColor(*palette.snapshot, role.key));
+        palette.colors = studioDefaultRoleColors(*palette.snapshot);
         palettes.append(std::move(palette));
     };
     add(QStringLiteral("dark"), QStringLiteral("Dark"), createBuiltinDarkTheme());

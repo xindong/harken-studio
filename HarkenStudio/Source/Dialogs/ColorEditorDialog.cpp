@@ -204,6 +204,7 @@ ColorEditorDialog::ColorEditorDialog(const QColor& color, QWidget* parent, bool 
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto* content = new QWidget(scroll);
+    content->setProperty("surfaceRole", QStringLiteral("fields"));
     scroll->setWidget(content);
     outer->addWidget(scroll);
     auto* layout = new QVBoxLayout(content);

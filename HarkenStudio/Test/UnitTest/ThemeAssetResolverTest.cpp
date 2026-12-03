@@ -94,7 +94,7 @@ TEST(ThemeAssetResolver, ReloadSeparatesCacheAndKeepsOldHandleAlive)
     ASSERT_TRUE(writeImage(imagePath, Qt::blue));
 
     auto preview = manager.appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("state.activated"), Qt::green);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.state.activated"), Qt::green);
     ASSERT_TRUE(manager.previewAppearance(preview).ok());
     EXPECT_EQ(manager.assetResolver().resolveImage(
                   manager.snapshot(), QStringLiteral("meter.peak.cap")).resource,

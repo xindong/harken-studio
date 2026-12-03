@@ -111,7 +111,7 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
     auto* languageEditor = new QWidget(languagesGroup);
     languageEditor->setObjectName(QStringLiteral("targetLanguageEditor"));
     languageEditor->setAttribute(Qt::WA_StyledBackground, true);
-    QtControlSkin::setSemanticProperty(languageEditor, "surfaceRole", QStringLiteral("framedContent"));
+    QtControlSkin::setSemanticProperty(languageEditor, "surfaceRole", QStringLiteral("framedFields"));
     QtControlSkin::setSemanticProperty(languageEditor, "joinedEdge", QStringLiteral("left"));
     auto* languageEditorLayout = new QVBoxLayout(languageEditor);
     ThemeLayout::margins(languageEditorLayout, ThemeLayout::Space::Panel);

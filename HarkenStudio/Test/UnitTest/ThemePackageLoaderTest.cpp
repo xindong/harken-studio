@@ -199,10 +199,17 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
         {QStringLiteral("text.primary"), parentText.name()},
         {QStringLiteral("text.secondary"), inheritedLabel.name()},
         {QStringLiteral("component.background"), QStringLiteral("#202530")},
-        {QStringLiteral("slider.track"), track.name()},
+        {QStringLiteral("component.sliderTrack"), track.name()},
+        {QStringLiteral("content.background"), QStringLiteral("#303942")},
+        {QStringLiteral("status.stop"), QStringLiteral("#b73325")},
+        {QStringLiteral("tool.stop"), QStringLiteral("#d84932")},
+        {QStringLiteral("global.background.border.container"), QStringLiteral("#697987")},
         {QStringLiteral("state.activated"), QStringLiteral("#1abc9c")}}));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
-        {QStringLiteral("text.primary"), childText.name()},
+        {QStringLiteral("global.foreground.primary"), childText.name()},
+        {QStringLiteral("local.timeline.ruler.background"), QStringLiteral("#6789ab")},
+        {QStringLiteral("status.stop"), QStringLiteral("#e74943")},
+        {QStringLiteral("border.layout"), QStringLiteral("#685a48")},
         {QStringLiteral("component.background"), QStringLiteral("#404650")},
         {QStringLiteral("state.activated"), childAccent.name()}}));
 
@@ -216,6 +223,11 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     EXPECT_EQ(childSnapshot->ui.colors.componentBackground, QColor("#404650"));
     EXPECT_EQ(parentSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(childSnapshot->ui.colors.sliderTrack, track);
+    EXPECT_EQ(parentSnapshot->ui.colors.stop, QColor("#d84932"));
+    EXPECT_EQ(childSnapshot->ui.colors.toolStop, QColor("#e74943"));
+    EXPECT_EQ(childSnapshot->ui.colors.fieldsBackground, QColor("#303942"));
+    EXPECT_EQ(childSnapshot->ui.colors.borderContainer, QColor("#697987"));
+    EXPECT_EQ(childSnapshot->domains.timeline.rulerBackground, QColor("#6789ab"));
     EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
     EXPECT_EQ(childSnapshot->domains.nodeGraphNode.contentValue, childText);
     EXPECT_EQ(childSnapshot->qtPalette.text, childText);

@@ -44,7 +44,7 @@ InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement fra
 {
     if (frame_ == FramePlacement::Group) {
         setFrameShape(QFrame::StyledPanel);
-        setProperty("surfaceRole", QStringLiteral("framedContent"));
+        setProperty("surfaceRole", QStringLiteral("framedFields"));
     }
     bar_ = new QWidget(this);
     bar_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -95,7 +95,7 @@ void InspectorTabContainer::addTab(QWidget* contentWidget,
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setProperty("inspectorTabPage", frame_ == FramePlacement::Page);
-    contentWidget->setProperty("surfaceRole", QStringLiteral("content"));
+    contentWidget->setProperty("surfaceRole", QStringLiteral("fields"));
     contentWidget->setAttribute(Qt::WA_StyledBackground);
     scroll->setWidget(contentWidget);
 

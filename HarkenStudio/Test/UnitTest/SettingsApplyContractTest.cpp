@@ -330,7 +330,7 @@ TEST_F(SettingsApplyContractTest, ScaleChangesPreservePalettePreviewAndFollowExt
     const auto committed = theme_->appearance();
     const QColor originalColor = theme_->snapshot()->ui.colors.textPrimary;
     const auto storedTheme = storedValues(*themeStorage_);
-    ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+    ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     auto* selected = colors->currentItem();
     auto* picker = openColorEditor(page, *colors);
     ASSERT_NE(picker, nullptr);
@@ -557,7 +557,7 @@ TEST_F(SettingsApplyContractTest, ThemePalettesAndRolesKeepEditsIsolatedAcrossSw
     EXPECT_EQ(theme_->currentPaletteId(), darkId);
     EXPECT_LT(presets->findData(lightId), 0);
     EXPECT_GE(presets->findData(paperId), 0);
-    EXPECT_FALSE(selectColor(*colors, QStringLiteral("text.primary")));
+    EXPECT_FALSE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     const auto defaults = theme_->snapshot();
     ASSERT_TRUE(selectColor(*colors, ink));
     ASSERT_TRUE(finishColorEdit(panel, *colors, editedInk));
@@ -579,7 +579,7 @@ TEST_F(SettingsApplyContractTest, ThemePalettesAndRolesKeepEditsIsolatedAcrossSw
     EXPECT_EQ(theme_->currentPaletteId(), darkId);
     EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, builtin->ui.colors.textPrimary);
     EXPECT_FALSE(selectColor(*colors, ink));
-    ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+    ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     const QColor builtinEdit(61, 83, 109);
     ASSERT_TRUE(finishColorEdit(panel, *colors, builtinEdit));
     ASSERT_TRUE(selectTheme(*themes, customId));
@@ -596,7 +596,7 @@ TEST_F(SettingsApplyContractTest, ThemePalettesAndRolesKeepEditsIsolatedAcrossSw
     EXPECT_EQ(theme_->snapshot()->domains.curve.colors.grid, defaults->domains.curve.colors.grid);
     EXPECT_FALSE(theme_->appearance().colors.contains(customId));
     EXPECT_EQ(theme_->appearance().colors.value(builtinId).value(darkId)
-                  .value(QStringLiteral("text.primary")), builtinEdit);
+                  .value(QStringLiteral("global.foreground.primary")), builtinEdit);
     ASSERT_TRUE(applyColorPreset(*presets, paperId));
     ThemeManager restored(root_.path(), std::make_unique<MemorySettingsStorage>(*themeStorage_));
     EXPECT_EQ(restored.appearance(), theme_->appearance());
@@ -617,7 +617,7 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     ASSERT_NE(themes, nullptr);
     ASSERT_NE(presets, nullptr);
     ASSERT_NE(colors, nullptr);
-    ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+    ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     auto* picker = openColorEditor(panel, *colors);
     ASSERT_NE(picker, nullptr);
     picker->setCurrentColor(QColor(11, 47, 101, 192));
@@ -625,7 +625,7 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     auto appearance = theme_->appearance();
     appearance.paletteId = QStringLiteral("light");
     const QColor externalColor(63, 95, 127, 160);
-    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("text.primary"), externalColor);
+    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("global.foreground.primary"), externalColor);
     ASSERT_TRUE(theme_->applyAppearance(appearance).ok());
     settlePreviewEvents();
 
@@ -647,7 +647,7 @@ TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
         page.load();
         auto* colors = page.findChild<QTreeWidget*>(QStringLiteral("appearanceColorTree"));
         ASSERT_NE(colors, nullptr);
-        ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+        ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
         auto* picker = openColorEditor(page, *colors);
         ASSERT_NE(picker, nullptr);
         picker->setCurrentColor(QColor(17, 43, 89, 128));
@@ -736,7 +736,7 @@ TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
         settlePreviewEvents();
         EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, previewColor);
         EXPECT_EQ(theme_->appearance().colors.value(committed.themeId).value(committed.paletteId)
-                      .value(QStringLiteral("text.primary")), previewColor);
+                      .value(QStringLiteral("global.foreground.primary")), previewColor);
         EXPECT_NE(storedValues(*themeStorage_), before);
     }
     EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, previewColor);
@@ -834,7 +834,7 @@ TEST_F(SettingsApplyContractTest, FailedPickerCommitAndPageDestructionRestoreCom
         auto* error = page.findChild<QLabel*>(QStringLiteral("appearanceColorError"));
         ASSERT_NE(colors, nullptr);
         ASSERT_NE(error, nullptr);
-        ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+        ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
         auto* picker = openColorEditor(page, *colors);
         ASSERT_NE(picker, nullptr);
         picker->setCurrentColor(previewColor);

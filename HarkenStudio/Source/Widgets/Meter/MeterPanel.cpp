@@ -898,7 +898,7 @@ void MeterPanel::paintCanvas(QPainter& painter)
             QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())), crosshair());
     }
     painter.restore();
-    painter.setPen(snapshot->ui.colors.borderLayout);
+    painter.setPen(snapshot->ui.colors.borderContainer);
     painter.setBrush(Qt::NoBrush);
     if (presentation_ == Presentation::Standalone)
         painter.drawRect(canvas_->rect().adjusted(0, 0, -1, -1));
