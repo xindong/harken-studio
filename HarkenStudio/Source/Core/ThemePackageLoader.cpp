@@ -860,6 +860,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("interaction.selected", ui.colors.selectedBackground);
     COLOR_SLOT("interaction.dropTarget", ui.colors.dropTargetOverlay);
     COLOR_SLOT("border.layout", ui.colors.borderLayout);
+    COLOR_SLOT("border.container", ui.colors.borderContainer);
     COLOR_SLOT("component.border", ui.colors.componentBorder);
     COLOR_SLOT("border.tick", ui.colors.borderTick);
     COLOR_SLOT("status.success", ui.colors.success);
@@ -875,11 +876,13 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
     COLOR_SLOT("component.sliderTrack", ui.colors.sliderTrack);
     COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
+    COLOR_SLOT("component.scrollbarTrack", ui.colors.scrollbarTrack);
     COLOR_SLOT("component.sliderFill", ui.colors.sliderFill);
     COLOR_SLOT("component.sliderThumb", ui.colors.sliderThumb);
     COLOR_SLOT("component.switchTargetBackground", ui.colors.switchTargetBackground);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
+    COLOR_SLOT("container.fieldsBackground", ui.colors.fieldsBackground);
     COLOR_SLOT("shell.headerBackground", ui.colors.shellHeaderBackground);
     COLOR_SLOT("dock.headerBackground", ui.colors.dockHeaderBackground);
     COLOR_SLOT("toolbar.background", ui.colors.toolbarBackground);
@@ -1689,9 +1692,10 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("state.marked"), QStringLiteral("status.info"));
     inherit(QStringLiteral("component.sliderTrack"), QStringLiteral("component.background"));
     inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
+    inherit(QStringLiteral("border.container"), QStringLiteral("border.layout"));
+    inherit(QStringLiteral("container.fieldsBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("component.sliderFill"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("component.sliderThumb"), QStringLiteral("component.scrollbarThumb"));
-    inherit(QStringLiteral("component.switchTargetBackground"), QStringLiteral("interaction.selected"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
     inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
@@ -1708,7 +1712,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     return sources;
 }
 
-bool collectRoleOverrides(const SemanticDocuments& documents,
+bool collectRoleOverrides(SemanticDocuments& documents,
                           const DiscoveredPackage& package,
                           const QVector<ThemeColorRole>& roles,
                           const ThemeSnapshot& snapshot,
@@ -1719,11 +1723,29 @@ bool collectRoleOverrides(const SemanticDocuments& documents,
         const ThemeColorRole* role;
         bool scaledAlpha;
     };
+    const QString prefix = package.displayRoot + QLatin1Char('/');
     QHash<const QColor*, BoundColor> bindings;
     for (const auto& role : roles)
+    {
         for (const auto& binding : role.bindings)
             bindings.insert(themeColorSlot(binding.target, snapshot), {&role, binding.alpha.has_value()});
-    const QString prefix = package.displayRoot + QLatin1Char('/');
+        if (!role.key.startsWith(QStringLiteral("global.")) && !role.key.startsWith(QStringLiteral("local.")))
+            continue;
+        const auto direct = documents.tokens.colors.find(role.key);
+        if (direct == documents.tokens.colors.end())
+            continue;
+        const QColor value(*direct);
+        if (documents.colors || !value.isValid())
+        {
+            diagnostics.append(diagnostic(documents.colors ? ThemePackageErrorCode::InvalidValue : ThemePackageErrorCode::InvalidColor,
+                prefix + package.manifest.entries.tokens, QStringLiteral("$.colors.") + role.key,
+                documents.colors ? QStringLiteral("This role is already defined by this package's palettes.")
+                                 : QStringLiteral("Invalid color value.")));
+            return false;
+        }
+        overrides.insert(role.key, value);
+        documents.tokens.colors.erase(direct);
+    }
     const auto collect = [&](const QMap<QString, QString>& colors, const QString& relative) {
         for (auto color = colors.constBegin(); color != colors.constEnd(); ++color)
         {
@@ -2098,7 +2120,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
     {
         if (!compatible(*package, options, result.diagnostics))
             return result;
-        const auto documents = loadDocuments(*package, options, totalBytes,
+        auto documents = loadDocuments(*package, options, totalBytes,
                                              result.diagnostics);
         if (!documents)
             return result;
@@ -2114,13 +2136,25 @@ ThemePackageLoadResult loadThemePackageCandidate(
                 return result;
         }
         ThemeColorOverrides roleOverrides;
+        if (candidate.usesStudioDefaultColorRoles
+            && (documents->tokens.colors.contains(QStringLiteral("tool.stop"))
+                || documents->tokens.colors.contains(QStringLiteral("local.tools.stop"))))
+            documents->tokens.colors.remove(QStringLiteral("status.stop"));
         if (!collectRoleOverrides(*documents, *package, colorRoles, snapshot,
                                   roleOverrides, result.diagnostics))
             return result;
-        const auto legacyInfo = documents->tokens.colors.constFind(QStringLiteral("status.info"));
-        if (candidate.usesStudioDefaultColorRoles && legacyInfo != documents->tokens.colors.cend()
-            && !roleOverrides.contains(QStringLiteral("accent.secondary")))
-            roleOverrides.insert(QStringLiteral("accent.secondary"), QColor(*legacyInfo));
+        if (candidate.usesStudioDefaultColorRoles)
+        {
+            const auto copyLegacy = [&](const QString& oldTarget, const QString& target, const QString& role) {
+                const auto value = documents->tokens.colors.constFind(oldTarget);
+                if (value != documents->tokens.colors.cend() && !effective.tokens.colors.contains(target)
+                    && !effective.tokens.colors.contains(role) && !roleOverrides.contains(role))
+                    roleOverrides.insert(role, QColor(*value));
+            };
+            copyLegacy(QStringLiteral("status.info"), QStringLiteral("state.marked"), QStringLiteral("global.state.marked"));
+            copyLegacy(QStringLiteral("content.background"), QStringLiteral("container.fieldsBackground"), QStringLiteral("global.background.container.fields"));
+            copyLegacy(QStringLiteral("border.layout"), QStringLiteral("border.container"), QStringLiteral("global.background.border.container"));
+        }
         const auto sources = inheritedColorSources(effective, colorRoles);
         if (documents->colors)
         {

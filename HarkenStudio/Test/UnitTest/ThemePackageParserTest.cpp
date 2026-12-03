@@ -26,8 +26,6 @@ QJsonObject validColorDefinition()
     return QJsonDocument::fromJson(R"json({
         "roles": [{
             "key": "custom.surface",
-            "group": "Surfaces",
-            "label": "Canvas",
             "description": "The theme's canvas color.",
             "bindings": [{"target": "panel.background"}]
         }],

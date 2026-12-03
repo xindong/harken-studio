@@ -16,7 +16,7 @@ ProjectPlatformEditor::ProjectPlatformEditor(QWidget* parent)
 {
     setObjectName("projectPlatformEditor");
     setAttribute(Qt::WA_StyledBackground, true);
-    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("framedContent"));
+    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("framedFields"));
     auto* layout = new QVBoxLayout(this);
     ThemeLayout::margins(layout, ThemeLayout::Space::Panel);
     form_ = new DialogFormLayout();

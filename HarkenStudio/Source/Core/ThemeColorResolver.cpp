@@ -10,6 +10,16 @@ namespace harken::studio {
 void normalizeOpaqueThemeColors(const QVector<ThemeColorRole>& roles, ThemeColorOverrides& colors,
                                const QColor& baseBackground)
 {
+    QColor workspace = baseBackground;
+    if (baseBackground.isValid())
+        for (const auto& role : roles)
+            for (const auto& binding : role.bindings)
+                if (binding.target == QStringLiteral("workspace.background") && colors.contains(role.key))
+                {
+                    workspace = colors.value(role.key);
+                    if (binding.alpha)
+                        workspace.setAlphaF(workspace.alphaF() * *binding.alpha / 255.0);
+                }
     for (const auto& role : roles)
     {
         if (!role.opaque)
@@ -25,7 +35,7 @@ void normalizeOpaqueThemeColors(const QVector<ThemeColorRole>& roles, ThemeColor
         QImage pixel(1, 1, QImage::Format_RGB32);
         pixel.fill(baseBackground.rgb());
         QPainter painter(&pixel);
-        painter.fillRect(pixel.rect(), colors.value(QStringLiteral("workspace.background"), baseBackground));
+        painter.fillRect(pixel.rect(), workspace);
         painter.fillRect(pixel.rect(), *value);
         painter.end();
         *value = pixel.pixelColor(0, 0);

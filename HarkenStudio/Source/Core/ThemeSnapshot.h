@@ -57,6 +57,7 @@ struct ThemeColors
     QColor popupBackground;
     QColor panelBackground;
     QColor contentBackground;
+    QColor fieldsBackground;
     QColor shellHeaderBackground;
     QColor dockHeaderBackground;
     QColor toolbarBackground;
@@ -71,6 +72,7 @@ struct ThemeColors
     QColor dropTargetOverlay;
 
     QColor borderLayout;
+    QColor borderContainer;
     QColor componentBorder;
     QColor borderTick;
 
@@ -94,6 +96,7 @@ struct ThemeColors
 
     QColor sliderTrack;
     QColor scrollbarThumb;
+    QColor scrollbarTrack;
     QColor sliderFill;
     QColor sliderThumb;
     QColor switchTargetBackground;

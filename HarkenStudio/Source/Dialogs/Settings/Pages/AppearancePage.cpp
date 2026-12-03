@@ -482,16 +482,26 @@ void AppearancePage::rebuildColorRoles()
     colorGroup_->addItem(tr("All categories"), QString());
     QHash<QString, QTreeWidgetItem*> groups;
     for (const auto& role : colorRoles_) {
-        auto*& group = groups[role.group];
-        if (!group) {
-            colorGroup_->addItem(roleText(role.group), role.group);
-            group = colorTree_->createGroup(roleText(role.group));
-            group->setData(0, Qt::UserRole, role.group);
+        auto* parent = colorTree_->invisibleRootItem();
+        auto parts = role.key.split(QLatin1Char('.'));
+        for (QString& part : parts)
+            if (!part.isEmpty()) part[0] = part.front().toUpper();
+        const qsizetype groupLength = qMin<qsizetype>(2, parts.size() - 1);
+        if (groupLength > 0) {
+            const QString path = role.key.section(QLatin1Char('.'), 0, groupLength - 1);
+            auto*& groupItem = groups[path];
+            if (!groupItem) {
+                const QString name = parts.sliced(0, groupLength).join(QLatin1Char('.'));
+                colorGroup_->addItem(name, path);
+                groupItem = colorTree_->createGroup(name);
+                groupItem->setData(0, Qt::UserRole, path);
+            }
+            parent = groupItem;
         }
-        auto* item = new QTreeWidgetItem(group, {roleText(role.label)});
+        auto* item = new QTreeWidgetItem(parent, {parts.sliced(groupLength).join(QLatin1Char('.'))});
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         item->setData(0, Qt::UserRole, role.key);
-        const QString description = roleText(role.description);
+        const QString description = role.key + QLatin1Char('\n') + roleText(role.description);
         for (int column = 0; column < colorTree_->columnCount(); ++column)
             item->setToolTip(column, description);
         auto* value = new ColorValueCell(colorTree_, true);
@@ -656,18 +666,23 @@ QTreeWidgetItem* AppearancePage::filterGroupedTree(QTreeWidget* tree, const QStr
     const std::function<bool(const QTreeWidgetItem*)>& matches)
 {
     QTreeWidgetItem* first = nullptr;
+    const auto filterRow = [&](QTreeWidgetItem* row, bool groupMatches) {
+        const bool visible = groupMatches && matches(row);
+        row->setHidden(!visible);
+        if (visible && !first) first = row;
+        return visible;
+    };
     for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-        auto* groupItem = tree->topLevelItem(i);
-        const bool groupMatches = group.isEmpty() || groupItem->data(0, Qt::UserRole).toString() == group;
-        bool anyVisible = false;
-        for (int child = 0; child < groupItem->childCount(); ++child) {
-            auto* row = groupItem->child(child);
-            const bool visible = groupMatches && matches(row);
-            row->setHidden(!visible);
-            if (visible && !first) first = row;
-            anyVisible = anyVisible || visible;
+        auto* item = tree->topLevelItem(i);
+        if (!item->childCount()) {
+            filterRow(item, group.isEmpty());
+            continue;
         }
-        groupItem->setHidden(!anyVisible);
+        const bool groupMatches = group.isEmpty() || item->data(0, Qt::UserRole).toString() == group;
+        bool anyVisible = false;
+        for (int child = 0; child < item->childCount(); ++child)
+            if (filterRow(item->child(child), groupMatches)) anyVisible = true;
+        item->setHidden(!anyVisible);
     }
     return first;
 }
@@ -675,16 +690,12 @@ QTreeWidgetItem* AppearancePage::filterGroupedTree(QTreeWidget* tree, const QStr
 void AppearancePage::filterColors()
 {
     const QString query = colorSearch_->text().trimmed();
-    auto* first = filterGroupedTree(colorTree_, colorGroup_->currentData().toString(),
-        [this, &query](const QTreeWidgetItem* item) {
-            const auto* role = findThemeColorRole(colorRoles_, item->data(0, Qt::UserRole).toString());
-            const QString searchable = roleText(role->label) + QLatin1Char(' ')
-                + roleText(role->group) + QLatin1Char(' ') + roleText(role->description)
-                + QLatin1Char(' ') + role->key;
-            return searchable.contains(query, Qt::CaseInsensitive);
-        });
+    const QString group = colorGroup_->currentData().toString();
+    auto* first = filterGroupedTree(colorTree_, group, [&query](const QTreeWidgetItem* item) {
+        return item->toolTip(0).contains(query, Qt::CaseInsensitive);
+    });
     const auto* current = colorTree_->currentItem();
-    if (!current || !current->parent() || current->isHidden() || current->parent()->isHidden())
+    if (!current || current->childCount() || current->isHidden())
         colorTree_->setCurrentItem(first);
     colorTableMessage_->setText(basePalette_ ? tr("No matching colors.") : tr("Palette colors are unavailable."));
     colorTableMessage_->setVisible(!first || !basePalette_);
@@ -727,7 +738,7 @@ void AppearancePage::editColor(QTreeWidgetItem* item)
     colorDialog_ = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName(QStringLiteral("appearanceColorDialog"));
-    dialog->setWindowTitle(tr("Color: %1").arg(roleText(role->label)));
+    dialog->setWindowTitle(tr("Color: %1").arg(item->text(0)));
     connect(dialog, &ColorEditorDialog::currentColorChanged, this,
             [this](const QColor& color) {
         if (!color.isValid()) return;

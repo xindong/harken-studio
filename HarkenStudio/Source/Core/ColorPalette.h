@@ -21,6 +21,7 @@ struct ColorPalette
 };
 
 void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source);
+ThemeColorOverrides studioDefaultRoleColors(const ThemeSnapshot& theme);
 QList<ColorPalette> createStudioDefaultPalettes();
 
 }

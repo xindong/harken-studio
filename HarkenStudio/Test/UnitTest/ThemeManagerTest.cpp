@@ -245,7 +245,7 @@ TEST(ThemeManager, UserScaleSurvivesThemeReloadAndColorPreviewTransactions)
     const auto committed = manager.appearance();
     const QColor committedAccent = manager.snapshot()->ui.colors.activated;
     auto preview = committed;
-    preview.colors[preview.themeId][preview.paletteId][QStringLiteral("state.activated")] = QColor("#ff123456");
+    preview.colors[preview.themeId][preview.paletteId][QStringLiteral("global.state.activated")] = QColor("#ff123456");
     ASSERT_TRUE(manager.previewAppearance(preview).ok());
     manager.setUIScale(175);
     EXPECT_EQ(manager.snapshot()->ui.colors.activated, QColor("#ff123456"));
@@ -435,8 +435,8 @@ TEST(ThemeManager, PreviewCancellationKeepsCommittedStateWithoutReloadingFiles)
     draft.paletteId = QStringLiteral("dark");
     const QColor accent(QStringLiteral("#ffbc1234"));
     const QColor text(QStringLiteral("#ffc2d3e4"));
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("state.activated"), accent);
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("text.primary"), text);
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("global.state.activated"), accent);
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("global.foreground.primary"), text);
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
     const auto preview = manager.snapshot();
     EXPECT_EQ(manager.appearance(), committed);
@@ -468,8 +468,8 @@ TEST(ThemeManager, ContinuousPreviewRetainsBaseWithoutAccumulatingOverrides)
     QTemporaryDir root;
     ASSERT_TRUE(root.isValid());
     const QString packageId = QStringLiteral("theme.preview");
-    const QString accentKey = QStringLiteral("state.activated");
-    const QString textKey = QStringLiteral("text.secondary");
+    const QString accentKey = QStringLiteral("global.state.activated");
+    const QString textKey = QStringLiteral("global.foreground.secondary");
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("preview"), packageId,
                              QStringLiteral("#ff112233"),
                              QStringLiteral("#ff334455")));
@@ -538,7 +538,7 @@ TEST(ThemeManager, CommitAndReloadStartNewPreviewSessions)
     ASSERT_TRUE(manager.selectTheme(packageId).ok());
     auto draft = manager.appearance();
     const QColor text(QStringLiteral("#ffabcdef"));
-    draft.colors[draft.themeId][QStringLiteral("dark")].insert(QStringLiteral("text.primary"), text);
+    draft.colors[draft.themeId][QStringLiteral("dark")].insert(QStringLiteral("global.foreground.primary"), text);
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
 
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("preview"), packageId,
@@ -576,7 +576,7 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
     QTemporaryDir root;
     ASSERT_TRUE(root.isValid());
     const QString packageId = QStringLiteral("theme.custom");
-    const QString key = QStringLiteral("state.activated");
+    const QString key = QStringLiteral("global.state.activated");
     const QString dark = QStringLiteral("dark");
     const QString oldDefault = QStringLiteral("harken.builtin.dark");
     const QString oldAmber = QStringLiteral("harken.builtin.amber");
@@ -595,8 +595,8 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
             storage.setValue(QStringLiteral("Appearance/ThemeId"), oldAmber);
             storage.setValue(QStringLiteral("Appearance/PaletteId"), QStringLiteral("harken.palette.amber"));
             storage.setValue(QStringLiteral("Appearance/") + oldKey, QVariantMap{
-                {prefix + packageId, QVariantMap{{key, packageOverride.name(QColor::HexArgb)}}},
-                {prefix + oldDefault, QVariantMap{{key, builtinOverride.name(QColor::HexArgb)}}},
+                {prefix + packageId, QVariantMap{{QStringLiteral("state.activated"), packageOverride.name(QColor::HexArgb)}}},
+                {prefix + oldDefault, QVariantMap{{QStringLiteral("state.activated"), builtinOverride.name(QColor::HexArgb)}}},
                 {global ? QStringLiteral("harken.palette.amber") : oldAmber,
                     QVariantMap{{key, QStringLiteral("#ff987654")}}}
             });
@@ -646,9 +646,9 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
     const QColor packageOverride(QStringLiteral("#ff345678"));
     const QColor builtinOverride(QStringLiteral("#ff876543"));
     QMap<QString, harken::studio::ColorPaletteCustomizations> expected;
-    expected[packageId][QStringLiteral("dark")].insert(QStringLiteral("state.activated"), packageOverride);
+    expected[packageId][QStringLiteral("dark")].insert(QStringLiteral("global.state.activated"), packageOverride);
     expected[harken::studio::builtinThemeId()][QStringLiteral("dark")].insert(
-        QStringLiteral("state.activated"), builtinOverride);
+        QStringLiteral("global.state.activated"), builtinOverride);
     {
         harken::studio::ThemeManager manager(root.path(),
             std::make_unique<harken::studio::QSettingsStorage>(storagePath));
@@ -687,7 +687,7 @@ TEST(ThemeManager, FailedStoredCustomizationPreservesOtherThemeAndPaletteEdits)
     const QString builtinId = harken::studio::builtinThemeId();
     const QString dark = QStringLiteral("dark");
     const QString light = QStringLiteral("light");
-    const QString key = QStringLiteral("state.activated");
+    const QString key = QStringLiteral("global.state.activated");
     const QString removedKey = QStringLiteral("removed.role");
     const QString storagePath = root.filePath(QStringLiteral("settings.ini"));
     ASSERT_TRUE(writePackage(root.path(), QStringLiteral("updated"), packageId,
@@ -717,7 +717,7 @@ TEST(ThemeManager, FailedStoredCustomizationPreservesOtherThemeAndPaletteEdits)
         EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinColor);
         EXPECT_EQ(manager.appearance().colors, expected);
         auto edited = manager.appearance();
-        const QString textKey = QStringLiteral("text.secondary");
+        const QString textKey = QStringLiteral("global.foreground.secondary");
         const QColor textColor("#6789ab");
         edited.colors[builtinId][dark].insert(textKey, textColor);
         expected[builtinId][dark].insert(textKey, textColor);
@@ -735,21 +735,24 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString builtinId = harken::studio::builtinThemeId();
     const QString dark = QStringLiteral("dark");
     const QString light = QStringLiteral("light");
-    const QString key = QStringLiteral("state.activated");
+    const QString key = QStringLiteral("global.state.activated");
     const QString privateKey = QStringLiteral("private.color");
     const QString mutedKey = QStringLiteral("text.muted");
-    const QString secondaryKey = QStringLiteral("text.secondary");
+    const QString secondaryKey = QStringLiteral("global.foreground.secondary");
     const QString viewKey = QStringLiteral("border.view");
-    const QString tickKey = QStringLiteral("border.tick");
+    const QString tickKey = QStringLiteral("global.component.grid");
     const QString infoKey = QStringLiteral("status.info");
-    const QString secondaryAccentKey = QStringLiteral("accent.secondary");
-    const QString backgroundKey = QStringLiteral("workspace.background");
+    const QString secondaryAccentKey = QStringLiteral("global.state.marked");
+    const QString backgroundKey = QStringLiteral("global.background.workspace");
+    const QString contentKey = QStringLiteral("global.background.container.content");
+    const QString fieldsKey = QStringLiteral("global.background.container.fields");
+    const QString stopKey = QStringLiteral("local.tools.stop");
     const QString oldHeaderKey = QStringLiteral("header.background");
     const QString tertiaryKey = QStringLiteral("header.tertiary");
     const QString tableHeaderKey = QStringLiteral("tableHeader.background");
-    const QString shellKey = QStringLiteral("table.shellBackground");
+    const QString shellKey = QStringLiteral("global.component.table.background.shell");
     const QString rulerKey = QStringLiteral("ruler.background");
-    const QString meterRulerKey = QStringLiteral("meter.rulerBackground");
+    const QString meterRulerKey = QStringLiteral("local.meter.ruler.background");
     const QStringList retiredKeys{QStringLiteral("meter.lufsMomentary"),
         QStringLiteral("meter.lufsShortTerm"), QStringLiteral("meter.lufsIntegrated"),
         QStringLiteral("knob.indicator"), QStringLiteral("bus.background"),
@@ -774,8 +777,13 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                                    {QStringLiteral("accent.hover"), privateColor.name(QColor::HexArgb)},
                                    {QStringLiteral("background.hover"), privateColor.name(QColor::HexArgb)},
                                    {QStringLiteral("slider.track"), privateColor.name(QColor::HexArgb)},
-                                   {QStringLiteral("text.primary"), QStringLiteral("invalid")}}},
+                                   {QStringLiteral("global.foreground.primary"), QStringLiteral("invalid")}}},
             {builtinId, QVariantMap{{key, builtinColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("content.background"), mutedColor.name(QColor::HexArgb)},
+                                   {fieldsKey, privateColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("status.stop"), mutedColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("tool.stop"), secondaryColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("component.switchTargetBackground"), privateColor.name(QColor::HexArgb)},
                                    {oldHeaderKey, mutedColor.name(QColor::HexArgb)},
                                    {tertiaryKey, privateColor.name(QColor::HexArgb)},
                                    {rulerKey, mutedColor.name(QColor::HexArgb)},
@@ -786,7 +794,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                                    {backgroundKey, QStringLiteral("#00ff00")},
                                    {mutedKey, mutedColor.name(QColor::HexArgb)},
                                    {viewKey, mutedColor.name(QColor::HexArgb)},
-                                   {QStringLiteral("text.primary"), QStringLiteral("#xyz")}}},
+                                   {QStringLiteral("global.foreground.primary"), QStringLiteral("#xyz")}}},
             {missingId, QVariantMap{{privateKey, privateColor.name(QColor::HexArgb)},
                                    {infoKey, privateColor.name(QColor::HexArgb)},
                                    {mutedKey, privateColor.name(QColor::HexArgb)},
@@ -797,15 +805,18 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         QMap<QString, harken::studio::ColorPaletteCustomizations> expected;
         expected[packageId][dark].insert(key, packageColor);
         expected[builtinId][dark].insert(key, builtinColor);
+        expected[builtinId][dark].insert(contentKey, mutedColor);
+        expected[builtinId][dark].insert(fieldsKey, privateColor);
+        expected[builtinId][dark].insert(stopKey, secondaryColor);
         expected[builtinId][dark].insert(secondaryKey, mutedColor);
         expected[builtinId][dark].insert(tickKey, mutedColor);
         expected[builtinId][dark].insert(backgroundKey, QColor(Qt::green));
         expected[builtinId][dark].insert(shellKey, privateColor);
         for (const auto& domain : {"curve", "timeline", "waveform"})
-            expected[builtinId][dark].insert(QLatin1StringView(domain) + QStringLiteral(".rulerBackground"), mutedColor);
+            expected[builtinId][dark].insert(QStringLiteral("local.") + QLatin1StringView(domain) + QStringLiteral(".ruler.background"), mutedColor);
         expected[builtinId][dark].insert(meterRulerKey, secondaryColor);
-        expected[builtinId][dark].insert(QStringLiteral("timeline.trackBackground"), mutedColor);
-        expected[builtinId][dark].insert(QStringLiteral("timeline.trackBackgroundAlternate"), privateColor);
+        expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background"), mutedColor);
+        expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background.alternate"), privateColor);
         expected[builtinId][dark].insert(secondaryAccentKey, QColor(160, 95, 160));
         expected[missingId][format == QStringLiteral("ThemePaletteColors") ? dark : QString()]
             .insert(infoKey, privateColor);
@@ -836,7 +847,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         {
             auto palettes = storedColors.value(packageId).toMap();
             palettes.insert(light, QVariantMap{{key, builtinColor.name(QColor::HexArgb)},
-                {QStringLiteral("text.primary"), QStringLiteral("invalid")}});
+                {QStringLiteral("global.foreground.primary"), QStringLiteral("invalid")}});
             storedColors.insert(packageId, palettes);
             expected[packageId][light].insert(key, builtinColor);
             auto builtinPalettes = storedColors.value(builtinId).toMap();
@@ -986,7 +997,7 @@ TEST(ThemeManager, ThemePalettesKeepIndependentEditsAcrossPreviewResetAndRestart
     const QString alternateId = QStringLiteral("light");
     const QColor defaultOverride(QStringLiteral("#80123456"));
     const QColor alternateOverride(QStringLiteral("#90765432"));
-    const QString key = QStringLiteral("state.activated");
+    const QString key = QStringLiteral("global.state.activated");
     QMap<QString, harken::studio::ColorPaletteCustomizations> overrides;
     overrides[themeId][defaultId].insert(key, defaultOverride);
     overrides[themeId][alternateId].insert(key, alternateOverride);
@@ -1075,7 +1086,7 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
     invalid.append(unknown);
     auto invalidColor = committed;
     invalidColor.colors[invalidColor.themeId][invalidColor.paletteId].insert(
-        QStringLiteral("state.activated"), QColor());
+        QStringLiteral("global.state.activated"), QColor());
     invalid.append(invalidColor);
     auto invalidFont = committed;
     invalidFont.fonts[committed.themeId][QStringLiteral("body")].pointSize = -1;
@@ -1166,7 +1177,7 @@ TEST(ThemeManager, UnwritableCommitPreservesPreviewAndCommittedSettings)
     const auto original = manager.snapshot();
     auto draft = committed;
     draft.colors[draft.themeId][draft.paletteId].insert(
-        QStringLiteral("state.activated"), QColor(QStringLiteral("#ff123456")));
+        QStringLiteral("global.state.activated"), QColor(QStringLiteral("#ff123456")));
     ASSERT_TRUE(manager.previewAppearance(draft).ok());
     const auto preview = manager.snapshot();
     const auto settings = storedValues(*stored);
@@ -1193,7 +1204,7 @@ TEST(ThemeManager, RejectsAppearanceChangesFromAnotherThread)
     const auto original = manager.snapshot();
     auto draft = committed;
     draft.colors[draft.themeId][draft.paletteId].insert(
-        QStringLiteral("state.activated"), QColor(QStringLiteral("#ff123456")));
+        QStringLiteral("global.state.activated"), QColor(QStringLiteral("#ff123456")));
     harken::studio::ThemeManagerOperationResult preview;
     harken::studio::ThemeManagerOperationResult applied;
     std::thread worker([&]() {
@@ -1262,8 +1273,8 @@ TEST(ThemeManager, PaletteRolesRespectAlphaAcrossColorBindings)
         preview.paletteId = palette.id;
         for (const auto& role : manager.colorRoles())
             preview.colors[preview.themeId][preview.paletteId][role.key] = QColor(48, 112, 160);
-        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("workspace.background")] = QColor(12, 34, 56);
-        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("component.background")] = QColor(67, 89, 102);
+        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("global.background.workspace")] = QColor(12, 34, 56);
+        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("global.component.control.background")] = QColor(67, 89, 102);
         ASSERT_TRUE(manager.previewAppearance(preview).ok());
         const auto opaque = manager.snapshot();
         for (int alpha : {0, 64, 128, 255}) {

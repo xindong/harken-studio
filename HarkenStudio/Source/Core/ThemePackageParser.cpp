@@ -738,16 +738,17 @@ ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
                         QStringLiteral("Expected a role object."));
         const QJsonObject object = roles.at(index).toObject();
         ThemeColorRole role;
+        std::optional<QString> legacyField;
         if (!rejectUnknownFields(object,
                 {QStringLiteral("key"), QStringLiteral("group"),
                  QStringLiteral("label"), QStringLiteral("description"),
                  QStringLiteral("bindings")}, file, path, result.diagnostics)
             || !readRequiredString(object, QStringLiteral("key"), file, path,
                                    role.key, result.diagnostics)
-            || !readRequiredString(object, QStringLiteral("group"), file, path,
-                                   role.group, result.diagnostics)
-            || !readRequiredString(object, QStringLiteral("label"), file, path,
-                                   role.label, result.diagnostics)
+            || !readOptionalString(object, QStringLiteral("group"), file, path,
+                                   legacyField, result.diagnostics)
+            || !readOptionalString(object, QStringLiteral("label"), file, path,
+                                   legacyField, result.diagnostics)
             || !readRequiredString(object, QStringLiteral("description"), file, path,
                                    role.description, result.diagnostics))
             return result;

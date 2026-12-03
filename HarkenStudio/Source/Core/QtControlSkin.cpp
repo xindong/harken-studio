@@ -157,6 +157,21 @@ QColor blendRgb(const QColor& base, const QColor& tint, qreal amount)
                   qRound(std::lerp(base.blue(), tint.blue(), amount)));
 }
 
+QColor switchBackground(const harken::studio::ThemeColors& colors)
+{
+    if (colors.switchTargetBackground.isValid())
+        return colors.switchTargetBackground;
+    const auto& base = colors.componentBackground;
+    const auto& tint = colors.activated;
+    const qreal tintAlpha = tint.alphaF() * harken::studio::ThemeSoftTintAlpha / 255.0;
+    const qreal alpha = tintAlpha + base.alphaF() * (1.0 - tintAlpha);
+    if (alpha == 0.0)
+        return Qt::transparent;
+    auto background = blendRgb(base, tint, tintAlpha / alpha);
+    background.setAlphaF(alpha);
+    return background;
+}
+
 QString styleSheetImagePath(const harken::studio::ThemeImageResource& resource)
 {
     static QTemporaryDir directory(
@@ -507,6 +522,7 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("dropTargetOverlay"), colors().dropTargetOverlay);
     colorToken(QStringLiteral("panelBackground"), colors().panelBackground);
     colorToken(QStringLiteral("contentBackground"), colors().contentBackground);
+    colorToken(QStringLiteral("fieldsBackground"), colors().fieldsBackground);
     colorToken(QStringLiteral("shellHeaderBackground"), colors().shellHeaderBackground);
     colorToken(QStringLiteral("toolbarBackground"), colors().toolbarBackground);
     colorToken(QStringLiteral("shellFooterBackground"), colors().shellFooterBackground);
@@ -515,15 +531,19 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("tableShellBackground"), colors().tableShellBackground);
     colorToken(QStringLiteral("tableContentBackground"), colors().tableContentBackground);
     colorToken(QStringLiteral("borderLayout"), colors().borderLayout);
+    colorToken(QStringLiteral("borderContainer"), colors().borderContainer);
     colorToken(QStringLiteral("componentBorder"), colors().componentBorder);
     colorToken(QStringLiteral("textPrimary"), colors().textPrimary);
     colorToken(QStringLiteral("textSecondary"), colors().textSecondary);
     colorToken(QStringLiteral("textTitle"), colors().textTitle);
     colorToken(QStringLiteral("sliderTrack"), colors().sliderTrack);
     colorToken(QStringLiteral("scrollbarThumb"), colors().scrollbarThumb);
+    colorToken(QStringLiteral("scrollbarTrack"), colors().scrollbarTrack);
     colorToken(QStringLiteral("sliderFill"), colors().sliderFill);
     colorToken(QStringLiteral("sliderThumb"), colors().sliderThumb);
-    colorToken(QStringLiteral("switchTargetBackground"), colors().switchTargetBackground);
+    colorToken(QStringLiteral("switchTargetBackground"), switchBackground(colors()));
+    colorToken(QStringLiteral("switchTargetText"), colors().switchTargetBackground.isValid()
+                   ? colors().activatedText : colors().textPrimary);
     colorToken(QStringLiteral("success"), colors().success);
     replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
     colorToken(QStringLiteral("warning"), colors().warning);

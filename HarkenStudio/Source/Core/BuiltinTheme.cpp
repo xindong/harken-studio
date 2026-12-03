@@ -1,7 +1,7 @@
 #include "BuiltinTheme.h"
+#include "ColorPalette.h"
 #include "ThemeColorResolver.h"
 #include "ThemeMetricsDerivation.h"
-#include "ThemePackageLoader.h"
 
 #include <QFont>
 
@@ -49,6 +49,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.popupBackground = QColor("#222836");
     colors.panelBackground = QColor("#10151F");
     colors.contentBackground = QColor("#0D111A");
+    colors.fieldsBackground = colors.contentBackground;
     colors.shellHeaderBackground = QColor("#171C28");
     colors.toolbarBackground = QColor("#0D111A");
     colors.shellFooterBackground = QColor("#0D111A");
@@ -63,13 +64,14 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.dropTargetOverlay = QColor("#2400F0FF");
 
     colors.borderLayout = QColor("#313848");
+    colors.borderContainer = colors.borderLayout;
     colors.componentBorder = QColor("#3D4554");
     colors.borderTick = QColor("#272E3C");
     colors.scrollbarThumb = colors.borderLayout;
+    colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#2A3140");
     colors.sliderFill = QColor("#378191");
     colors.sliderThumb = QColor("#A9B4C2");
-    colors.switchTargetBackground = QColor("#4DAED6");
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
@@ -308,10 +310,7 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     deriveThemeMetrics(theme);
 
-    ThemeColorOverrides roleColors;
-    for (const auto& role : studioDefaultColorRoles())
-        roleColors.insert(role.key, readThemeColor(theme, role.key));
-    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    resolveThemeColors(theme, studioDefaultColorRoles(), studioDefaultRoleColors(theme));
     return theme;
 }
 
@@ -333,6 +332,7 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.popupBackground = QColor("#FAFCFE");
     colors.panelBackground = QColor("#EEF2F6");
     colors.contentBackground = QColor("#FFFFFF");
+    colors.fieldsBackground = colors.contentBackground;
     colors.shellHeaderBackground = QColor("#DCE4EC");
     colors.toolbarBackground = QColor("#F4F6F9");
     colors.shellFooterBackground = QColor("#E2E8EF");
@@ -346,13 +346,14 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.selectedBackground = QColor("#C2D4EC");
     colors.dropTargetOverlay = QColor("#24007B8B");
     colors.borderLayout = QColor("#BCC7D3");
+    colors.borderContainer = colors.borderLayout;
     colors.componentBorder = QColor("#8D9EAF");
     colors.borderTick = QColor("#B9C5D1");
     colors.scrollbarThumb = colors.borderLayout;
+    colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#D3DBE4");
     colors.sliderFill = QColor("#4A95A6");
     colors.sliderThumb = QColor("#5C6B7D");
-    colors.switchTargetBackground = QColor("#2A7A99");
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
@@ -502,10 +503,7 @@ ThemeSnapshot createBuiltinLightTheme()
 
     domains.ai.brandAccent = colors.activated;
 
-    ThemeColorOverrides roleColors;
-    for (const auto& role : studioDefaultColorRoles())
-        roleColors.insert(role.key, readThemeColor(theme, role.key));
-    resolveThemeColors(theme, studioDefaultColorRoles(), roleColors);
+    resolveThemeColors(theme, studioDefaultColorRoles(), studioDefaultRoleColors(theme));
     return theme;
 }
 

@@ -24,8 +24,6 @@ struct ThemeColorBinding
 struct ThemeColorRole
 {
     QString key;
-    QString group;
-    QString label;
     QString description;
     QVector<ThemeColorBinding> bindings;
     bool opaque = false;

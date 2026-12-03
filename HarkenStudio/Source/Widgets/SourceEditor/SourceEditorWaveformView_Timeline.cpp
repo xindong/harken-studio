@@ -341,7 +341,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         metrics, theme->domains.curve.metrics.amplitudeGridTargetRowSpacing,
         WaveformRenderer::amplitudeScale(waveStyle, amplitudeExponent_));
     for (const auto& tick : ticks) {
-        painter.setPen(tick.major ? colors.borderLayout : theme->domains.curve.colors.grid);
+        painter.setPen(tick.major ? colors.borderTick : theme->domains.curve.colors.grid);
         painter.drawLine(plot.left(), tick.y, plot.right(), tick.y);
         QRect bounds = labelRect(tick.y);
         if (tick.major)
@@ -369,7 +369,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     }
     painter.restore();
 
-    painter.setPen(colors.borderLayout);
+    painter.setPen(colors.borderContainer);
     painter.drawLine(plot.left(), 0, plot.left(), plot.bottom());
     painter.drawLine(plot.right() + 1, 0, plot.right() + 1, height());
     painter.drawLine(0, rulerHeight - 1, width(), rulerHeight - 1);
