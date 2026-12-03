@@ -16,6 +16,7 @@ struct SmfReferenceFixture {
     const std::vector<std::uint8_t>& bytes;
     VnObjectId secondSound{};
     VnObjectId secondAction{};
+    std::string_view language{};
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -111,7 +112,9 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(initPackId, 1, bus.triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
     if (smf) {
-        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference));
+        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference) + smf->language.size());
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, languageBytes), static_cast<std::uint32_t>(smf->language.size()));
+        std::copy(smf->language.begin(), smf->language.end(), ref.begin() + sizeof(HkPackSoundMediaReference));
         StoreObjectId(ref.data(), smf->mediaId);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location),
                   smf->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);

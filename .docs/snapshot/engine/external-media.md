@@ -21,6 +21,15 @@ Unity 通过 `PackBootstrap.StartDirectory` 加载平台目录时，会自动使
 
 **加载失败。** 包内流式需要文件路径或可按偏移读取的 Pack 来源。把含包内流式引用的 Pack 当作整块内存提供会返回 `VN_CAPABILITY_UNAVAILABLE`。包外文件缺失、常驻文件损坏或常驻预算不足时，激活失败，上一批声音仍可使用。包外流式在准备时读取文件头，播放时校验实际读取的块。
 
+## 按媒体 ID 提供外置 SMF
+
+ABI 1.10 起，在 `Vn_Init` 成功后用 `Vn_SetMediaSourceResolverV1` 注册媒体来源，再用 `Vn_ActivateCanonicalPackSetV2` 加载 Pack。Init 和内容 Pack 可以用 `VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE` 提供。Pack 和包外 SMF 都使用同一个 `VnByteSourceDescV1` 描述长度、按偏移读取和释放方式。平台适配可把偏移映射到容器中的资源条目。长度和偏移均相对于该条目的首字节。
+
+- `resolve(userData, mediaId, utf8Language, outSource)` 使用 Pack 里的媒体 ID 与语言。默认语言是空字符串。查不到返回 `VN_CONTENT_NOT_LOADED`。引擎检查流式资源是否存在时传空的 `outSource`，此时只查目录，不打开资源。
+- 常驻资源在激活时打开并读全。流式资源在准备播放时打开，已有准备或在播声音共享同一份来源，各自维护播放位置。一次成功打开交给引擎一份独立租约，写入来源描述的 `structSize`、零标志、`byteLength`、`userData`、`readAt` 和 `release`。即使后续校验失败，引擎也会释放成功交付的来源。失败的打开由提供方自行清理。
+- 同一来源的读取可能并发。每次读取都按给定偏移执行，可以返回正数短读。借用的目标缓冲和取消视图只在该次调用内有效。等待期间轮询 `isCancelled`，取消后返回 `VN_BYTE_READ_CANCELLED`。读取全部结束后引擎调用一次来源的 `release`。回调不得重入引擎或跨 C ABI 抛异常。
+- 注册成功交付一份解析器租约，注册失败仍归调用方。更换解析器或调用 `Vn_SetMediaRoot` 选择目录后，已激活的 Pack 继续使用原有来源。平台保留解析器上下文及回调函数，直到引擎调用解析器自身的 `release`。引擎关闭也会排空在途读取并释放租约。
+
 ## 旧版逐声注册
 
  游戏使用的独立媒体文件

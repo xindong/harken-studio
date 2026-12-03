@@ -3785,7 +3785,7 @@ harkentest::Capture ResidentReference(const char* name, const std::vector<float>
     VnCanonicalPackSetActivationReportV1 report{};
     EXPECT_EQ(VN_OK, Activate(set.members, report));
     EXPECT_TRUE(session.Engine()->registry.Lookup(kSound).Valid());
-    return PostAndCapture(session.Engine(), kBlocks);
+    return PostAndCapture(session.Engine(), static_cast<std::uint32_t>((samples.size() / 2 + 255) / 256 + 8));
 }
 
 } // namespace packstream
@@ -4425,7 +4425,231 @@ VnCanonicalPackSetMemberV2 ByteSourceMember(std::uint64_t id, bool init,
     return row;
 }
 
+struct LogicalMedia : MemoryByteSource {
+    VnObjectId id = harkentest::ObjectId(8391);
+    std::string language;
+    bool missing = false;
+    unsigned probes = 0, opens = 0;
+    std::atomic<unsigned> rootReleases{0};
+    std::atomic<bool> blockReads{false}, enteredRead{false}, sawCancellation{false};
+
+    static std::int32_t Read(void* context, std::uint64_t offset, void* destination, std::uint32_t count,
+                             std::uint32_t* read, const VnReadCancellationViewV1* cancel) {
+        auto& media = *static_cast<LogicalMedia*>(context);
+        if (media.blockReads.load()) {
+            media.enteredRead.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!cancel->isCancelled(cancel->context) && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            media.sawCancellation.store(cancel->isCancelled(cancel->context) != 0);
+            *read = 0;
+            return media.sawCancellation.load() ? VN_BYTE_READ_CANCELLED : VN_BYTE_READ_IO_ERROR;
+        }
+        return MemoryByteSource::ReadAt(&media, offset, destination, std::min(count, 4093u), read, cancel);
+    }
+
+    static VnResult Resolve(void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
+        auto& media = *static_cast<LogicalMedia*>(context);
+        if (id != media.id || !language || language != media.language || media.missing) return VN_CONTENT_NOT_LOADED;
+        if (!out) { ++media.probes; return VN_OK; }
+        ++media.opens;
+        *out = media.Desc();
+        out->userData = &media;
+        out->readAt = &Read;
+        return VN_OK;
+    }
+
+    VnMediaSourceResolverV1 Resolver() {
+        return {sizeof(VnMediaSourceResolverV1), 0, this, &Resolve,
+            +[](void* context) { ++static_cast<LogicalMedia*>(context)->rootReleases; }};
+    }
+};
+
+void CheckLogicalSeekAndCancel(harken::Engine& engine, LogicalMedia& media, std::size_t frames,
+                               const harkentest::Capture& reference) {
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle first{}, second{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &first));
+    const auto opens = media.opens;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &second));
+    EXPECT_EQ(opens, media.opens);
+    harkentest::Capture audio;
+    for (int block = 0; block < 32 && Audible(audio) == audio.left.size(); ++block)
+        PumpFiring(&engine, 1, audio);
+    ASSERT_LT(Audible(audio), audio.left.size());
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(second, 0));
+    PumpFiring(&engine, 8, audio);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(second));
+    constexpr std::uint32_t target = 48000;
+    ASSERT_GT(frames, target + 1024u);
+    VnActionSeekDescV1 seek{sizeof(seek), 0, first, 1000.0, VN_ACTION_SEEK_ABSOLUTE};
+    VnActionSeekTicket ticket{};
+    ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &ticket));
+    VnActionSeekInfoV1 status{sizeof(status)};
+    for (int i = 0; i < 32; ++i) {
+        PumpFiring(&engine, 1, audio);
+        ASSERT_EQ(VN_OK, Vn_QueryActionSeek(ticket, &status));
+        if (status.state != VN_ACTION_SEEK_ACCEPTED) break;
+    }
+    EXPECT_EQ(VN_ACTION_SEEK_APPLIED, status.state);
+    EXPECT_EQ(target, status.minimumAppliedSourceFrame);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionSeek(ticket));
+    harkentest::Capture resumed;
+    PumpFiring(&engine, 3, resumed);
+    const auto referenceStart = Audible(reference) + target + 256;
+    ASSERT_GE(reference.left.size(), referenceStart + resumed.left.size());
+    for (std::size_t i = 0; i < resumed.left.size(); ++i) {
+        ASSERT_NEAR(reference.left[referenceStart+i], resumed.left[i], 2e-5f) << i;
+        ASSERT_NEAR(reference.right[referenceStart+i], resumed.right[i], 2e-5f) << i;
+    }
+    ASSERT_EQ(VN_OK, Vn_StopActionFiring(first, 0));
+    PumpFiring(&engine, 8, audio);
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(first));
+
+    auto bound = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
+    harken::StreamManager::StreamFacts facts{};
+    std::shared_ptr<const harken::PackMediaRange> lease;
+    ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(bound.Range(), &facts, &lease));
+    harken::StreamManager::ReplacementRequest request{};
+    request.fileIndex = facts.fileIndex;
+    request.sourceGeneration = facts.sourceGeneration;
+    request.contentRevision = facts.contentRevision;
+    request.targetFrame = target;
+    request.loopEndFrame = frames;
+    request.prebufferTargetFrames = 4096;
+    media.blockReads.store(true);
+    harken::StreamManager::PreparedToken token{};
+    ASSERT_EQ(VN_OK, engine.streams.BeginReplacement(request, &token));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!media.enteredRead.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_TRUE(media.enteredRead.load());
+    ASSERT_TRUE(engine.streams.CancelReplacement(token));
+    const auto cancelledBy = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!media.sawCancellation.load() && std::chrono::steady_clock::now() < cancelledBy)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_TRUE(media.sawCancellation.load());
+}
+
 } // namespace packstream
+
+TEST(CanonicalPackSetActivate, CallbackPacksAndLogicalMediaPlayBothCodecsInEveryStorageMode) {
+    using namespace packstream;
+    const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+    const auto frames = fixture.reference.size() / 2;
+    std::vector<float> pcm(2 * frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        pcm[i] = fixture.reference[2*i];
+        pcm[frames+i] = fixture.reference[2*i+1];
+    }
+    const auto reference = ResidentReference("smf-logical-reference", pcm);
+    const auto start = Audible(reference);
+    ASSERT_LE(start + frames, reference.left.size());
+    for (bool compressed : {false, true}) for (bool external : {false, true}) for (bool streamed : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << compressed << "/" << external << "/" << streamed);
+        LogicalMedia media;
+        media.language = streamed ? "en-US" : "";
+        const harken::SmfInfo info{48000, 2, compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+            HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const auto samples = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                            pcm.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media) :
+                                               samples, media.bytes));
+        MemoryByteSource init, content;
+        init.bytes = Build(true, PackId("Init"));
+        SmfReferenceFixture ref{media.id, external, streamed, media.bytes};
+        if (external) ref.language = media.language;
+        content.bytes = BuildSoundContent(PathSet::ContentId(), 1, streamed, pcm, 0, false, 0, nullptr, 0, 0.0f, &ref);
+        auto initDesc = init.Desc(), contentDesc = content.Desc();
+        std::vector<VnCanonicalPackSetMemberV2> members{ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        {
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto resolver = media.Resolver();
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            VnCanonicalPackSetActivationReportV1 report{};
+            if (external) {
+                media.missing = true;
+                EXPECT_EQ(VN_CONTENT_NOT_LOADED, Activate(members, report));
+                EXPECT_EQ(0u, init.releases.load());
+                media.missing = false;
+            }
+            ASSERT_EQ(VN_OK, Activate(members, report));
+            EXPECT_EQ(external && !streamed ? 1u : 0u, media.opens);
+            if (external && streamed) {
+                EXPECT_GT(media.probes, 0u);
+                EXPECT_EQ(0u, media.largestRead.load());
+            }
+            const auto rendered = PostAndCapture(session.Engine(), static_cast<std::uint32_t>((frames + 255) / 256 + 8));
+            const auto begin = Audible(rendered);
+            ASSERT_LE(begin + frames, rendered.left.size());
+            for (std::size_t i = 0; i < frames; ++i) {
+                ASSERT_NEAR(reference.left[start+i], rendered.left[begin+i], 2e-5f) << i;
+                ASSERT_NEAR(reference.right[start+i], rendered.right[begin+i], 2e-5f) << i;
+            }
+            EXPECT_EQ(external ? 1u : 0u, media.opens);
+            if (external && streamed)
+                ASSERT_NO_FATAL_FAILURE(CheckLogicalSeekAndCancel(*session.Engine(), media, frames, reference));
+        }
+        EXPECT_EQ(media.opens, media.releases.load());
+        EXPECT_FALSE(media.releasedOnOwnerThread.load());
+        EXPECT_EQ(1u, media.rootReleases.load());
+        EXPECT_EQ(1u, init.releases.load());
+        EXPECT_EQ(1u, content.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResidentOpen) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.25f);
+    const auto reference = ResidentReference("smf-resolver-swap-reference", pcm);
+    LogicalMedia oldRoot, newRoot;
+    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+        pcm.size() * sizeof(float)}, oldRoot.bytes));
+    newRoot.bytes = oldRoot.bytes;
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto oldDesc = oldRoot.Resolver(), newDesc = newRoot.Resolver();
+        newDesc.flags = 1;
+        EXPECT_EQ(VN_INVALID_ARG, Vn_SetMediaSourceResolverV1(&newDesc));
+        EXPECT_EQ(0u, newRoot.rootReleases.load());
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&oldDesc));
+        PathSet set("smf-resolver-swap");
+        SmfReferenceFixture ref{oldRoot.id, true, true, oldRoot.bytes};
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true, pcm,
+            0, false, 0, nullptr, 0, 0.0f, &ref)));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        newDesc.flags = 0;
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&newDesc));
+        EXPECT_EQ(0u, oldRoot.rootReleases.load());
+        ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+        EXPECT_EQ(1u, oldRoot.opens);
+        EXPECT_EQ(0u, newRoot.opens);
+
+        ref.streamed = false;
+        ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 2, false, pcm,
+            0, false, 0, nullptr, 0, 0.0f, &ref)));
+        newRoot.bytes.back() ^= 1;
+        auto failed = report;
+        EXPECT_EQ(VN_BAD_STREAM_FILE, Activate(set.members, failed, 1));
+        EXPECT_TRUE(newRoot.ReleasedOffTheCallingThread());
+        ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+        newRoot.bytes.back() ^= 1;
+        ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
+        ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+    }
+    EXPECT_EQ(1u, oldRoot.rootReleases.load());
+    EXPECT_EQ(1u, newRoot.rootReleases.load());
+    EXPECT_EQ(oldRoot.opens, oldRoot.releases.load());
+    EXPECT_EQ(2u, newRoot.opens);
+    EXPECT_EQ(newRoot.opens, newRoot.releases.load());
+}
 
 void CheckCapturedSmfPlayback(bool external) {
     using namespace packstream;

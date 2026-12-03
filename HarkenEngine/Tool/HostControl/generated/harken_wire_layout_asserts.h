@@ -4140,6 +4140,19 @@ static_assert(offsetof(VnPackExternalMediaInspectReportV1, languageBytes) == 8,
 static_assert(offsetof(VnPackExternalMediaInspectReportV1, reserved0) == 12,
               "wire table offset drift: VnPackExternalMediaInspectReportV1.reserved0");
 
+static_assert(sizeof(VnMediaSourceResolverV1) == 32,
+              "wire table size drift: VnMediaSourceResolverV1");
+static_assert(offsetof(VnMediaSourceResolverV1, structSize) == 0,
+              "wire table offset drift: VnMediaSourceResolverV1.structSize");
+static_assert(offsetof(VnMediaSourceResolverV1, flags) == 4,
+              "wire table offset drift: VnMediaSourceResolverV1.flags");
+static_assert(offsetof(VnMediaSourceResolverV1, userData) == 8,
+              "wire table offset drift: VnMediaSourceResolverV1.userData");
+static_assert(offsetof(VnMediaSourceResolverV1, resolve) == 16,
+              "wire table offset drift: VnMediaSourceResolverV1.resolve");
+static_assert(offsetof(VnMediaSourceResolverV1, release) == 24,
+              "wire table offset drift: VnMediaSourceResolverV1.release");
+
 } // namespace harkenremote
 
 #endif // HARKEN_REMOTE_WIRE_LAYOUT_ASSERTS_H

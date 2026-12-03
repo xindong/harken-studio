@@ -775,7 +775,7 @@ namespace Harken
     public static class VnConstants
     {
         public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 9u;
+        public const uint VN_ABI_VERSION_MINOR = 10u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -844,6 +844,9 @@ namespace Harken
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate VnResult VnResidentPackVisitorFn(IntPtr userData, IntPtr rows, uint memberCount);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate VnResult VnResolveMediaSourceFn(IntPtr userData, VnObjectId mediaId, IntPtr utf8Language, IntPtr outSource);
 
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
@@ -2580,6 +2583,16 @@ namespace Harken
     public uint rowCount;
     public uint languageBytes;
     public uint reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMediaSourceResolverV1
+    {
+    public uint structSize;
+    public uint flags;
+    public IntPtr userData;
+    public IntPtr resolve;
+    public IntPtr release;
     }
 
 }

@@ -8835,6 +8835,39 @@ TABLE_JSON = r'''
           "u32"
         ]
       ]
+    },
+    "VnMediaSourceResolverV1": {
+      "fields": [
+        [
+          "structSize",
+          "u32"
+        ],
+        [
+          "flags",
+          "u32"
+        ],
+        [
+          "userData",
+          {
+            "ptr": "opaque",
+            "ctype": "void*"
+          }
+        ],
+        [
+          "resolve",
+          {
+            "ptr": "opaque",
+            "ctype": "VnResolveMediaSourceFn"
+          }
+        ],
+        [
+          "release",
+          {
+            "ptr": "opaque",
+            "ctype": "VnByteSourceReleaseFn"
+          }
+        ]
+      ]
     }
   },
   "functions": [
@@ -12712,6 +12745,18 @@ TABLE_JSON = r'''
           "wire": "out"
         }
       ]
+    },
+    {
+      "name": "Vn_SetMediaSourceResolverV1",
+      "note": "Process-local media resolver callbacks. No remote opcode.",
+      "params": [
+        {
+          "name": "resolver",
+          "ctype": "const VnMediaSourceResolverV1*",
+          "wire": "desc",
+          "type": "VnMediaSourceResolverV1"
+        }
+      ]
     }
   ],
   "binding_overloads": [
@@ -14062,7 +14107,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 9
+        "value": 10
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",
@@ -14749,6 +14794,32 @@ TABLE_JSON = r'''
             "name": "memberCount",
             "kind": "u32",
             "ctype": "uint32_t"
+          }
+        ]
+      },
+      "VnResolveMediaSourceFn": {
+        "returnType": "VnResult",
+        "callingConvention": "cdecl",
+        "params": [
+          {
+            "name": "userData",
+            "kind": "ptr",
+            "ctype": "void*"
+          },
+          {
+            "name": "mediaId",
+            "kind": "struct",
+            "ctype": "VnObjectId"
+          },
+          {
+            "name": "utf8Language",
+            "kind": "ptr",
+            "ctype": "const char*"
+          },
+          {
+            "name": "outSource",
+            "kind": "ptr",
+            "ctype": "VnByteSourceDescV1*"
           }
         ]
       }

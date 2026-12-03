@@ -133116,6 +133116,45 @@ VnResult Vn_ClearVoiceBinding(VnVoiceHandle handle, VnBindingId bindingId) {
 
 
 
+VnResult Vn_SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        using namespace harken;
+        if (detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        auto* engine = detail::g_engine;
+        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        if (!resolver || resolver->structSize != sizeof(*resolver) || resolver->flags ||
+            !resolver->resolve || !resolver->release) return VN_INVALID_ARG;
+
+        struct Registration {
+            VnMediaSourceResolverV1 callbacks{};
+            bool owned = false;
+            ~Registration() { if (owned) callbacks.release(callbacks.userData); }
+        };
+        auto registration = std::make_shared<Registration>();
+        registration->callbacks = *resolver;
+        auto root = SmfMediaRoot::FromResolver([registration, engine](VnObjectId id, const char* language,
+            std::shared_ptr<const StreamByteSource>* out) -> VnResult {
+            const auto& callbacks = registration->callbacks;
+            if (!out) return callbacks.resolve(callbacks.userData, id, language, nullptr);
+            auto source = std::make_shared<detail::CallbackByteSource>(VnByteSourceDescV1{});
+            source->owner = registration;
+            source->desc.structSize = sizeof(source->desc);
+            if (!engine->streams.AdoptByteSource(source)) return VN_BACKPRESSURE;
+            const auto result = callbacks.resolve(callbacks.userData, id, language, &source->desc);
+            if (result != VN_OK) return result;
+            if (!source->desc.release) return VN_INVALID_ARG;
+            source->armed.store(true, std::memory_order_release);
+            if (source->desc.structSize != sizeof(source->desc) || source->desc.flags ||
+                !source->desc.readAt) return VN_INVALID_ARG;
+            *out = std::move(source);
+            return VN_OK;
+        });
+        registration->owned = true;
+        engine->mediaRoot = std::move(root);
+        return VN_OK;
+    });
+}
+
 VnResult Vn_SetMediaRoot(const char* utf8MediaDirectory) {
     return harken::detail::InvokeApi([&]() -> VnResult {
         if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;

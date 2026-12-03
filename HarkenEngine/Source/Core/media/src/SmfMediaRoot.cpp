@@ -34,6 +34,12 @@ std::shared_ptr<SmfMediaRoot> SmfMediaRoot::FromSnapshot(Snapshot files, StreamL
     return root;
 }
 
+std::shared_ptr<SmfMediaRoot> SmfMediaRoot::FromResolver(Resolve resolve) {
+    auto root = std::shared_ptr<SmfMediaRoot>(new SmfMediaRoot({}));
+    root->resolve_ = std::move(resolve);
+    return root;
+}
+
 VnResult SmfMediaRoot::Create(const char* directory, std::shared_ptr<SmfMediaRoot>& out) {
     std::filesystem::path path;
     if (!TryMakeUtf8Path(directory, &path) || !path.is_absolute()) return VN_INVALID_ARG;
@@ -49,6 +55,7 @@ VnResult SmfMediaRoot::Open(VnObjectId id, std::string_view language,
     std::filesystem::path dir, file;
     const auto result = Components(id, language, dir, file);
     if (result != VN_OK) return result;
+    if (resolve_) return resolve_(id, std::string(language).c_str(), &out);
     if (snapshot_) {
         const auto found = snapshot_->find({id, std::string(language)});
         if (found == snapshot_->end()) return VN_CONTENT_NOT_LOADED;
@@ -75,6 +82,9 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
             return out ? VN_OK : VN_CONTENT_NOT_LOADED;
         }
         if (!snapshot_->contains({id, std::string(language)})) return VN_CONTENT_NOT_LOADED;
+    } else if (resolve_) {
+        const auto status = resolve_(id, std::string(language).c_str(), nullptr);
+        if (status != VN_OK) return status;
     } else if ((!dir.empty() && !std::filesystem::is_directory(std::filesystem::symlink_status(root_ / dir, ec))) ||
                !std::filesystem::is_regular_file(std::filesystem::symlink_status(root_ / relative, ec)) || ec) {
         return VN_CONTENT_NOT_LOADED;

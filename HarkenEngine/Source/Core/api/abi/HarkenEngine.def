@@ -99,6 +99,7 @@ EXPORTS
     Vn_SetListener
     Vn_SetListenerDistanceReference
     Vn_SetMediaRoot
+    Vn_SetMediaSourceResolverV1
     Vn_SetValue
     Vn_SetValueByLabelId
     Vn_SetValues

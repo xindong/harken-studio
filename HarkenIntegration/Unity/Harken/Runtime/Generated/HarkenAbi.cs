@@ -1306,6 +1306,12 @@ namespace Harken
             Off(f, "VnPackExternalMediaInspectReportV1", "rowCount", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("rowCount"), 4);
             Off(f, "VnPackExternalMediaInspectReportV1", "languageBytes", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("languageBytes"), 8);
             Off(f, "VnPackExternalMediaInspectReportV1", "reserved0", Marshal.OffsetOf<VnPackExternalMediaInspectReportV1>("reserved0"), 12);
+            Size(f, "VnMediaSourceResolverV1", Marshal.SizeOf<VnMediaSourceResolverV1>(), 32);
+            Off(f, "VnMediaSourceResolverV1", "structSize", Marshal.OffsetOf<VnMediaSourceResolverV1>("structSize"), 0);
+            Off(f, "VnMediaSourceResolverV1", "flags", Marshal.OffsetOf<VnMediaSourceResolverV1>("flags"), 4);
+            Off(f, "VnMediaSourceResolverV1", "userData", Marshal.OffsetOf<VnMediaSourceResolverV1>("userData"), 8);
+            Off(f, "VnMediaSourceResolverV1", "resolve", Marshal.OffsetOf<VnMediaSourceResolverV1>("resolve"), 16);
+            Off(f, "VnMediaSourceResolverV1", "release", Marshal.OffsetOf<VnMediaSourceResolverV1>("release"), 24);
             return f;
         }
 

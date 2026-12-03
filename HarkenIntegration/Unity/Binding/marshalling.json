@@ -1882,6 +1882,12 @@
         "wire": "outstruct",
         "type": "VnPackExternalMediaInspectReportV1"
       }
+    ],
+    "Vn_SetMediaSourceResolverV1": [
+      {
+        "wire": "desc",
+        "type": "VnMediaSourceResolverV1"
+      }
     ]
   },
   "bindingOverloads": [

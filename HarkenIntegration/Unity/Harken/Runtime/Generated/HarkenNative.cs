@@ -1426,6 +1426,15 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_SetMediaSourceResolverV1", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_SetMediaSourceResolverV1Native(in VnMediaSourceResolverV1 resolver);
+        public static VnResult Vn_SetMediaSourceResolverV1(in VnMediaSourceResolverV1 resolver)
+        {
+            VnResult result = Vn_SetMediaSourceResolverV1Native(in resolver);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
 #if HARKEN_ENGINE_DEV
         [DllImport(LibraryName, EntryPoint = "Vn_MonitorGetEventSessionStatus", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_MonitorGetEventSessionStatusV2Native(ulong handle, ref VnMonitorEventSessionStatusV2 outStatus);

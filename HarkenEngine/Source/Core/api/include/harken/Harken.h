@@ -1439,7 +1439,7 @@ typedef void (*VnPackByteReleaseFn)(
     VnPackByteSpan span);
 
 #define VN_ABI_VERSION_MAJOR 1u
-#define VN_ABI_VERSION_MINOR 9u
+#define VN_ABI_VERSION_MINOR 10u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;
@@ -2295,6 +2295,33 @@ typedef struct VnByteSourceDescV1 {
     VnByteSourceReadAtFn readAt;
     VnByteSourceReleaseFn release;
 } VnByteSourceDescV1;
+
+/* Resolve the exact media ID and UTF-8 language (empty for the default).
+ * A null outSource probes existence only; do not acquire a lease for a probe.
+ * Return VN_CONTENT_NOT_LOADED for a missing entry. For an open, return
+ * VN_OK with a fresh immutable byte source, its length, readAt and release.
+ * The engine transfers no ownership on callback failure. On callback success
+ * it releases the returned source once, even if the SMF or Pack is rejected.
+ * The language and output descriptor are borrowed for this call only.
+ * Resolve runs during control-side activation or preparation, never rendering.
+ * Do not reenter the engine or throw from these callbacks. */
+typedef VnResult (*VnResolveMediaSourceFn)(void* userData, VnObjectId mediaId,
+    const char* utf8Language, VnByteSourceDescV1* outSource);
+typedef struct VnMediaSourceResolverV1 {
+    uint32_t structSize;
+    uint32_t flags;
+    void* userData;
+    VnResolveMediaSourceFn resolve;
+    VnByteSourceReleaseFn release;
+} VnMediaSourceResolverV1;
+
+/* ABI 1.10. Selects the resolver for subsequent Pack activations. On VN_OK
+ * the engine owns one resolver lease and calls release after the last root
+ * and opened source let go, including at Term. Active Packs keep their root.
+ * A refused registration leaves the caller in charge of its resolver.
+ * SetMediaRoot selects a directory again. Flags must be zero. */
+VnResult Vn_SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver);
+
 typedef struct VnStreamSourceInfoV1 {
     uint32_t structSize;
     uint32_t state;

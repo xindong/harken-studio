@@ -19,6 +19,8 @@ public:
     using Snapshot = std::map<std::pair<VnObjectId, std::string>, std::shared_ptr<const StreamByteSource>>;
     using StreamLocators = std::map<Snapshot::key_type, std::shared_ptr<const PackMediaRange>>;
     static std::shared_ptr<SmfMediaRoot> FromSnapshot(Snapshot files, StreamLocators locators = {});
+    using Resolve = std::function<VnResult(VnObjectId, const char*, std::shared_ptr<const StreamByteSource>*)>;
+    static std::shared_ptr<SmfMediaRoot> FromResolver(Resolve resolve);
     static VnResult Create(const char* mediaDirectory, std::shared_ptr<SmfMediaRoot>& out);
     const std::filesystem::path& Directory() const noexcept { return root_; }
     VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
@@ -28,6 +30,7 @@ private:
     std::filesystem::path root_;
     std::unique_ptr<const Snapshot> snapshot_;
     StreamLocators streamLocators_;
+    Resolve resolve_;
     std::mutex mutex_;
     std::map<std::filesystem::path, std::weak_ptr<const PackMediaRange>> locators_;
     unsigned sweep_ = 0;
