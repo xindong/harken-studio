@@ -11,6 +11,7 @@
 #include "Drawers/ListFieldDrawer.h"
 #include "Core/PlatformContextService.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
+#include "Widgets/Common/BottomResizeEdge.h"
 #include "Widgets/Common/CollapsibleSection.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ParameterBinding.h"
@@ -59,9 +60,6 @@
 #include <QPlainTextEdit>
 #include <QEvent>
 #include <QEnterEvent>
-#include <QCursor>
-#include <QMouseEvent>
-#include <QResizeEvent>
 #include <QScrollBar>
 #include <QFont>
 #include <QHash>
@@ -111,127 +109,24 @@ public:
     explicit ResizablePlainTextEdit(QWidget* parent = nullptr)
         : QPlainTextEdit(parent)
     {
-        fieldHeight_ = QtControlSkin::current().fieldHeight();
-        setFixedHeight(fieldHeight_);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
-        setViewportMargins(QtControlSkin::current().fieldTextMargins());
         QtControlSkin::setSemanticProperty(this, "fieldRole",
                                           QStringLiteral("inspectorText"));
-        edge_ = new ResizeEdge(this);
-        edge_->setObjectName(QStringLiteral("plainTextResizeEdge"));
+        auto& theme = ThemeManager::instance();
+        auto* edge = new BottomResizeEdge(this, theme);
+        edge->setObjectName(QStringLiteral("plainTextResizeEdge"));
+        theme.bindMetrics(edge, [this, edge](const ThemeMetrics&) {
+            const auto skin = QtControlSkin::current();
+            setViewportMargins(skin.fieldTextMargins());
+            edge->setHeights(skin.fieldHeight(), skin.fieldHeight());
+        });
         auto* scrollBar = verticalScrollBar();
         connect(scrollBar, &QScrollBar::rangeChanged, this,
                 [scrollBar](int minimum, int maximum) { scrollBar->setEnabled(minimum < maximum); });
         scrollBar->setEnabled(scrollBar->minimum() < scrollBar->maximum());
-        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
-                [this] {
-                    setViewportMargins(QtControlSkin::current().fieldTextMargins());
-                    const int nextHeight = QtControlSkin::current().fieldHeight();
-                    setFixedHeight(requestedBaseHeight_ > 0
-                        ? std::max(qRound(requestedBaseHeight_
-                            * ThemeManager::instance().snapshot()->uiScale), nextHeight)
-                        : nextHeight);
-                    fieldHeight_ = nextHeight;
-                    edge_->rebaseDrag();
-                });
     }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override
-    {
-        QPlainTextEdit::resizeEvent(event);
-        positionEdge();
-    }
-
-private:
-    class ResizeEdge final : public QWidget
-    {
-    public:
-        explicit ResizeEdge(ResizablePlainTextEdit* edit)
-            : QWidget(edit), edit_(edit)
-        {
-            ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
-                setFixedHeight(std::max(2, metrics.table.resizeHandleRadius) * 2);
-                edit_->positionEdge();
-            });
-            setCursor(Qt::SizeVerCursor);
-        }
-
-        void rebaseDrag()
-        {
-            if (!dragging_) return;
-            startGlobalY_ = QCursor::pos().y();
-            startHeight_ = edit_->height();
-        }
-
-    protected:
-        void mousePressEvent(QMouseEvent* event) override
-        {
-            if (event->button() != Qt::LeftButton) return;
-            dragging_ = true;
-            startGlobalY_ = event->globalPosition().y();
-            startHeight_ = edit_->height();
-            grabMouse();
-            event->accept();
-        }
-
-        void mouseMoveEvent(QMouseEvent* event) override
-        {
-            if (!dragging_) return;
-            if (!(event->buttons() & Qt::LeftButton)) {
-                finishDragging();
-                return;
-            }
-            const int delta = qRound(event->globalPosition().y() - startGlobalY_);
-            const int height = std::max(edit_->fieldHeight_, startHeight_ + delta);
-            edit_->requestedBaseHeight_ = height / ThemeManager::instance().snapshot()->uiScale;
-            edit_->setFixedHeight(height);
-            event->accept();
-        }
-
-        void mouseReleaseEvent(QMouseEvent* event) override
-        {
-            if (!dragging_ || event->button() != Qt::LeftButton) return;
-            finishDragging();
-            event->accept();
-        }
-
-        bool event(QEvent* event) override
-        {
-            if (event->type() == QEvent::UngrabMouse
-                || event->type() == QEvent::Hide
-                || event->type() == QEvent::WindowDeactivate)
-                dragging_ = false;
-            return QWidget::event(event);
-        }
-
-    private:
-        void finishDragging()
-        {
-            if (!dragging_) return;
-            dragging_ = false;
-            if (QWidget::mouseGrabber() == this)
-                releaseMouse();
-        }
-
-        ResizablePlainTextEdit* edit_ = nullptr;
-        bool dragging_ = false;
-        qreal startGlobalY_ = 0.0;
-        int startHeight_ = 0;
-    };
-
-    void positionEdge()
-    {
-        if (!edge_) return;
-        edge_->setGeometry(0, height() - edge_->height(), width(), edge_->height());
-        edge_->raise();
-    }
-
-    ResizeEdge* edge_ = nullptr;
-    int fieldHeight_ = 0;
-    qreal requestedBaseHeight_ = 0;
 };
 
 bool objectReferenceRole(PlayablePropertyReferenceRoleV1 role)
