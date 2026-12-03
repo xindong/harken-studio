@@ -7,6 +7,7 @@
 #include "Core/ThemeColorCatalog.h"
 #include "Core/ThemeColorResolver.h"
 #include "Dialogs/ColorEditorDialog.h"
+#include "Widgets/Common/BottomResizeEdge.h"
 #include "Widgets/Common/InspectorTabContainer.h"
 #include "Widgets/Common/PreviewField.h"
 #include "Widgets/Common/ProportionalTreeWidget.h"
@@ -18,6 +19,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QHash>
+#include <QHeaderView>
 #include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -271,7 +273,8 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     body->addWidget(appearance, 0, Qt::AlignTop);
 
     auto* tabs = new InspectorTabContainer(this, InspectorTabContainer::FramePlacement::Group);
-    body->addWidget(makeSection(tr("Theme Configuration"), tabs));
+    auto* configuration = makeSection(tr("Theme Configuration"), tabs);
+    body->addWidget(configuration);
     auto* colors = makeTab(tabs, tr("Colors"));
     const auto colorsTopic = ContextTopic::forPanel(QStringLiteral("settings.appearance.colors"));
     ContextInfo::tag(colors, colorsTopic);
@@ -300,9 +303,6 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
 
     auto* table = new TableWidget(TableOptions::display(), colors, themeManager_);
     table->setColumnsMovable(false);
-    themeManager_->bindMetrics(table, [table](const ThemeMetrics& metrics) {
-        table->setFixedHeight(metrics.panel.previewHeight);
-    });
     colorTree_ = table->createItemView(QStringLiteral("appearanceColorTree"),
         {tr("Role"), tr("Color"), tr("Palette Default")}, {1, 1, 1});
     colorTree_->setAccessibleName(tr("Theme colors"));
@@ -312,6 +312,18 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     colorTree_->setContextMenuPolicy(Qt::PreventContextMenu);
     bindGroupedTree(colorTree_);
     colorTableMessage_ = table->bodyMessage();
+    auto* resizeEdge = new BottomResizeEdge(table, *themeManager_, true);
+    resizeEdge->setObjectName(QStringLiteral("appearanceColorResizeEdge"));
+    themeManager_->bindMetrics(resizeEdge, [this, resizeEdge](const ThemeMetrics& metrics) {
+        const int rowHeight = TableGroupHeader::preferredHeight(themeManager_);
+        const int minimumHeight = colorTree_->header()->height() + 2 * rowHeight + 2 * metrics.borderWidth;
+        resizeEdge->setHeights(metrics.panel.previewHeight, minimumHeight);
+    });
+    connect(resizeEdge, &BottomResizeEdge::targetHeightChanged, this, [tabs, configuration, body] {
+        tabs->updateGeometry();
+        configuration->updateGeometry();
+        body->activate();
+    });
     colorsLayout->addWidget(table);
 
     auto* actions = new QHBoxLayout();

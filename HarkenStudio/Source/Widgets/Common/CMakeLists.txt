@@ -9,6 +9,8 @@ add_library(harken_editor_common STATIC
     AmplitudeCurvePopup.h
     AxisCrosshair.cpp
     AxisCrosshair.h
+    BottomResizeEdge.cpp
+    BottomResizeEdge.h
     ChartBackground.h
     TimeAxis.cpp
     TimeAxis.h
