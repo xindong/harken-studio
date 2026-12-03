@@ -4,7 +4,7 @@
 
 `com.harken.core` integrates the Harken game-audio engine into Unity.
 
-Documentation: https://harkenstudio.xd.com/document/0.10.0/en/unity-integration.html
+Documentation: https://harkenstudio.xd.com/document/0.10.1/en/unity-integration.html
 
 ## What It Is
 
