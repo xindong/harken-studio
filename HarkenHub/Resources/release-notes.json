@@ -1,6 +1,27 @@
 {
   "schemaVersion": 1,
-  "unreleased": [],
+  "unreleased": [
+    {
+      "category": "improved",
+      "text": "Install and repair local Studio ZIP packages directly after verifying package contents and file SHA-256 hashes, without requiring a server release manifest."
+    },
+    {
+      "category": "improved",
+      "text": "Distinguish multiple installed or standalone Studio builds that share the same version number across project version menus and Integration Package selectors."
+    },
+    {
+      "category": "improved",
+      "text": "Mark registered projects whose local files were removed, allow removing them directly from each row, and provide a header button to clean up all missing projects at once."
+    },
+    {
+      "category": "improved",
+      "text": "Open projects without blocking the Hub window, using fast asynchronous launch checks and showing an immediate Opening... state on the clicked row."
+    },
+    {
+      "category": "added",
+      "text": "Add HarkenHubCLI.exe on Windows for synchronous terminal execution with direct exit codes, and support offline Studio ZIP installation, automatic version reset, and deleted project or Unity target cleanup in the CLI."
+    }
+  ],
   "excludedPullRequests": {
     "versionOnly": [],
     "noHubUserChange": [74, 85, 140, 276, 321, 333, 351],

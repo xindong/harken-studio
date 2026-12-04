@@ -27,8 +27,10 @@ html{color-scheme:light dark}body{font:16px/1.7 system-ui,sans-serif;max-width:9
 <tr><td>See available templates</td><td><code>projects templates --build BUILD_ID</code></td></tr>
 <tr><td>Find releases on the server</td><td><code>versions server</code></td></tr>
 <tr><td>Download a release</td><td><code>versions download --build BUILD_ID</code></td></tr>
+<tr><td>Install a local Studio ZIP</td><td><code>versions install --package "D:/Downloads/Studio.zip"</code></td></tr>
 <tr><td>Register a local Studio build</td><td><code>versions add-local --path "D:/Build/HarkenStudio.exe"</code></td></tr>
 <tr><td>See integration projects</td><td><code>integrations list</code></td></tr>
+<tr><td>Remove an unlinked Unity registration</td><td><code>integrations remove-target --path "D:/UnityGame"</code></td></tr>
 <tr><td>Find installed Unity integration</td><td><code>integrations locate --path "D:/UnityGame"</code></td></tr>
 <tr><td>Follow the system theme</td><td><code>settings set --key theme --value system</code> (use <code>light</code> or <code>dark</code> for a fixed theme)</td></tr>
 <tr><td>Check updates</td><td><code>updates check --product hub</code> (or <code>studio</code>)</td></tr>
@@ -43,7 +45,7 @@ html{color-scheme:light dark}body{font:16px/1.7 system-ui,sans-serif;max-width:9
 <p>When a sibling <code>.manifest</code> file or <code>--manifest</code> path is supplied, Hub verifies the signed release manifest as well; otherwise it verifies the Studio ZIP archive's internal manifest and per-file SHA-256 checksums directly. <code>TOKEN</code> is a placeholder for the token you just received. If the files or options change, the old token stops working. Read the new plan before confirming again. Windows may ask for administrator permission to install, repair or uninstall Studio.</p>
 <p>Removing a project from the Hub list (<code>projects remove</code>) or removing a local build registration (<code>versions remove-local</code>) keeps its files. <code>versions uninstall</code> removes an installed Studio version. Repairing a damaged version replaces its installation directory: check the plan's <code>changes</code> list, including any personal files marked <code>remove</code>, before confirming.</p>
 <h2>4. Install or update a Unity integration</h2>
-<pre>./HarkenHub.exe --cli integrations install --path "D:/UnityGame" --source "D:/Integration/Harken"</pre>
+<pre>./HarkenHubCLI.exe integrations install --path "D:/UnityGame" --source "D:/Integration/Harken"</pre>
 <p>Keep Unity closed during changes. Read the returned plan, then repeat the command with its confirmation token to install or update the selected integration package.</p>
 <p>Use a complete package from a trusted release. Hub identifies it using <code>package.json</code> and checks the file operation. A successful installation does not mean the package has passed Unity compilation, playback or target-platform tests; run those checks in Unity.</p>
 <p>Installing or updating replaces the whole installation directory with the selected package. Changes or files you added inside it are not kept; keep needed edits in version control. Integration settings are stored outside the installation directory and are kept.</p>

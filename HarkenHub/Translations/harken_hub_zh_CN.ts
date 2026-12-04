@@ -160,6 +160,26 @@
 <context>
     <name>HubReleaseNotes</name>
     <message>
+        <source>Install and repair local Studio ZIP packages directly after verifying package contents and file SHA-256 hashes, without requiring a server release manifest.</source>
+        <translation>添加本地 Studio ZIP 包时，校验包内清单与全部文件的 SHA-256 完整性后即可直接安装与修复，不再要求服务器存在配套发布清单。</translation>
+    </message>
+    <message>
+        <source>Distinguish multiple installed or standalone Studio builds that share the same version number across project version menus and Integration Package selectors.</source>
+        <translation>当多个已安装版或独立构建的 Studio 版本号相同时，在工程版本菜单和集成包来源下拉框中自动附带构建目录标识加以区分。</translation>
+    </message>
+    <message>
+        <source>Mark registered projects whose local files were removed, allow removing them directly from each row, and provide a header button to clean up all missing projects at once.</source>
+        <translation>本地文件已被删除的工程会在列表中置灰标注失效，支持在行末直接移除，或点击顶部按钮一键清理全部失效工程。</translation>
+    </message>
+    <message>
+        <source>Open projects without blocking the Hub window, using fast asynchronous launch checks and showing an immediate Opening... state on the clicked row.</source>
+        <translation>打开工程时采用异步快速启动预检，消除窗口卡顿，并在对应工程行立即显示“正在启动...”状态反馈。</translation>
+    </message>
+    <message>
+        <source>Add HarkenHubCLI.exe on Windows for synchronous terminal execution with direct exit codes, and support offline Studio ZIP installation, automatic version reset, and deleted project or Unity target cleanup in the CLI.</source>
+        <translation>在 Windows 上新增同步控制台入口 HarkenHubCLI.exe 以直接等待执行完成并返回退出码；同时支持 CLI 离线安装 Studio ZIP 包、恢复工程自动选版，以及清理本地已删除的工程或 Unity 工程登记。</translation>
+    </message>
+    <message>
         <source>On Windows, Hub updates taskbar shortcuts after an upgrade or a change of installation folder. They show the current icon and launch Hub from its current location.</source>
         <translation>在 Windows 上升级 Hub 或更换安装目录后，任务栏快捷方式会显示新版图标。点击图标即可启动当前安装目录中的 Hub。</translation>
     </message>

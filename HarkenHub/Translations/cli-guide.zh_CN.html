@@ -24,8 +24,10 @@
 <tr><td>查看工程模板</td><td><code>projects templates --build BUILD_ID</code></td></tr>
 <tr><td>查看服务器版本</td><td><code>versions server</code></td></tr>
 <tr><td>下载指定版本</td><td><code>versions download --build BUILD_ID</code></td></tr>
+<tr><td>安装本地 Studio ZIP 包</td><td><code>versions install --package "D:\Downloads\Studio.zip"</code></td></tr>
 <tr><td>登记本地 Studio 构建</td><td><code>versions add-local --path "D:\Build\HarkenStudio.exe"</code></td></tr>
 <tr><td>查看工程集成关系</td><td><code>integrations list</code></td></tr>
+<tr><td>移除未关联的 Unity 工程登记</td><td><code>integrations remove-target --path "D:\UnityGame"</code></td></tr>
 <tr><td>查找已安装的 Unity 集成包</td><td><code>integrations locate --path "D:\UnityGame"</code></td></tr>
 <tr><td>让主题跟随系统</td><td><code>settings set --key theme --value system</code>。固定浅色用 <code>light</code>，固定深色用 <code>dark</code>。</td></tr>
 <tr><td>检查更新</td><td><code>updates check --product hub</code>；检查 Studio 时改用 <code>studio</code></td></tr>
@@ -40,7 +42,7 @@
 <p>若同目录存在配套 <code>.manifest</code> 或显式传入 <code>--manifest</code>，Hub 会同时校验签名发布清单；否则会直接校验离线 ZIP 包内清单与全部文件的 SHA-256 完整性。<code>TOKEN</code> 要换成刚收到的确认标识。文件或选项变化后，旧标识会失效；请重新阅读新计划。安装、修复、卸载 Studio 时，Windows 可能弹出系统管理员授权提示。</p>
 <p><code>projects remove</code> 只把工程移出 Hub 列表，<code>versions remove-local</code> 只移除本地构建登记，都不删除对应文件。<code>versions uninstall</code> 则会卸载已安装的 Studio 版本。修复损坏版本会替换安装目录，请先查看计划中的 <code>changes</code> 清单，特别注意标为 <code>remove</code>、将被删除的个人文件。</p>
 <h2>第四步：安装或更新 Unity 集成包</h2>
-<pre>.\HarkenHub.exe --cli integrations install --path "D:\UnityGame" --source "D:\Integration\Harken"</pre>
+<pre>.\HarkenHubCLI.exe integrations install --path "D:\UnityGame" --source "D:\Integration\Harken"</pre>
 <p>修改前请关闭 Unity。阅读返回的文件变更清单，再使用相同参数加上确认标识执行，安装或更新所选集成包。</p>
 <p>请使用可信发布来源的完整集成包。Hub 通过 <code>package.json</code> 识别包并检查文件操作；安装成功不代表 Unity 编译、播放和目标平台测试已通过，这些仍需在 Unity 中验证。</p>
 <p>安装或升级会用所选集成包整体替换安装目录，你在目录内做的修改或新增的文件不会保留，请用版本控制保存需要的修改。集成的设置保存在安装目录之外，不受影响。</p>
