@@ -242,11 +242,7 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
         QString clean = QDir::cleanPath(QDir::fromNativeSeparators(base));
         if (version.isLocalBuild() &&
             clean.endsWith(QStringLiteral(".app/Contents/MacOS"), Qt::CaseInsensitive)) {
-            QDir bundleDir(clean);
-            bundleDir.cdUp();
-            bundleDir.cdUp();
-            bundleDir.cdUp();
-            clean = QDir::cleanPath(QDir::fromNativeSeparators(bundleDir.absolutePath()));
+            clean.chop(QStringLiteral("/Contents/MacOS").size());
         }
         QStringList parts = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
         if (parts.isEmpty() && !clean.isEmpty())
@@ -335,9 +331,11 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
         }
 
         QHash<QString, int> tagCounts;
+        QHash<QString, int> launchIdCounts;
         QVector<QString> tags;
         tags.reserve(static_cast<qsizetype>(indices.size()));
-        for (const auto& parts : partsList) {
+        for (size_t pos = 0; pos < indices.size(); ++pos) {
+            const auto& parts = partsList[pos];
             const QString tag = parts.mid(std::max<qsizetype>(0, parts.size() - chosenDepth))
                                     .join(QLatin1Char('/'));
             tags.push_back(tag);
@@ -346,6 +344,7 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
 #else
             ++tagCounts[tag];
 #endif
+            ++launchIdCounts[versions[indices[pos]].launchBuildId()];
         }
 
         for (size_t pos = 0; pos < indices.size(); ++pos) {
@@ -356,8 +355,12 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
 #else
             const bool duplicateTag = tagCounts.value(tag) > 1;
 #endif
-            if (tag.isEmpty() || duplicateTag)
-                tag = version.launchBuildId();
+            if (tag.isEmpty() || duplicateTag) {
+                const QString launchId = version.launchBuildId();
+                tag = (!launchId.isEmpty() && launchIdCounts.value(launchId) == 1)
+                    ? launchId
+                    : version.buildId;
+            }
             suffixes.insert(
                 version.buildId,
                 version.isLocalBuild()

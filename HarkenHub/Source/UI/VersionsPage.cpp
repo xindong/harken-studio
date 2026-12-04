@@ -704,7 +704,8 @@ void VersionsPage::updateSelectedIssue()
             ? QCoreApplication::translate("HarkenHub", "Installation was interrupted. Choose Repair to verify and finish recovery. Administrator permission may be required.")
             : QCoreApplication::translate("HarkenHub", "The previous operation requires an integrity check.");
     const bool sourceAvailable = QFileInfo(InstallPackageCache::packagePath(buildId)).isFile()
-        && QFileInfo(InstallPackageCache::manifestPath(buildId)).isFile();
+        && (QFileInfo(InstallPackageCache::manifestPath(buildId)).isFile()
+            || !record->packageHash.isEmpty());
     const bool repairable = issue != InstallationIssue::IdentityMismatch
         && issue != InstallationIssue::Unreadable;
     if (repairable && issue != InstallationIssue::None && !sourceAvailable)
@@ -1174,7 +1175,9 @@ void VersionsPage::onPrepared(const InstallPreparation& preparation)
         QCoreApplication::translate("HarkenHub", "Installing HarkenStudio %1...").arg(preparation.version));
 
     const ElevationLaunchResult launch = launchElevatedInstall(
-        preparation.transactionId, activeExplicitInstall_);
+        preparation.transactionId, activeExplicitInstall_, {}, {},
+        preparation.manifestSha256, preparation.packageSha256,
+        preparation.standalonePackage);
     if (!launch.ok) {
         HandoffArea::discard(preparation.transactionId);
         TransactionJournal::append(preparation.transactionId,

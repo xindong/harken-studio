@@ -207,13 +207,20 @@ UpdateCheckResult checkUpdate(const QString& product)
 }
 
 QJsonObject installPackage(const QString& package, const QString& manifest, bool allowExpired, const QJsonObject& review,
-                           const QString& manifestHash, bool standalone = false)
+                           const QString& manifestHash, const QString& packageHash, bool standalone = false)
 {
     const auto preparation = standalone
         ? InstallRequest::prepareStandalone(package)
         : InstallRequest::prepare(package, manifest, TrustAnchors::manifestPublicKey(), QDateTime::currentDateTimeUtc(), allowExpired);
     require(preparation.ok, preparation.error);
-    const auto launch = launchElevatedInstall(preparation.transactionId, true, review["destination"].toString(), review["index"].toString(), standalone ? QString() : manifestHash);
+    if (preparation.packageSha256.compare(packageHash, Qt::CaseInsensitive) != 0) {
+        HandoffArea::discard(preparation.transactionId);
+        require(false, "The installation package changed; review the installation again", "ReviewChanged");
+    }
+    const auto launch = launchElevatedInstall(
+        preparation.transactionId, true, review["destination"].toString(),
+        review["index"].toString(), standalone ? QString() : manifestHash,
+        packageHash, standalone);
     if (!launch.ok) HandoffArea::discard(preparation.transactionId);
     waitForElevated(launch, preparation.transactionId);
     return {{"buildId", preparation.buildId}, {"version", preparation.version}, {"transactionId", preparation.transactionId}};
@@ -308,7 +315,7 @@ Reply versions(const Arguments& args)
             confirm(args, {{"release", manifestJson(verified.manifest)}, {"package", package}, {"sha256", hash},
                 {"manifestSha256", manifestHash}, {"installation", installation}});
             requireConsent("studio");
-            return success(installPackage(package, manifest, allowExpired, installation, manifestHash, false));
+            return success(installPackage(package, manifest, allowExpired, installation, manifestHash, hash, false));
         }
         require(!allowExpired, "--allow-expired requires a signed manifest", "InvalidArguments");
         const auto verified = PackageVerifier::verifyStandalone(package);
@@ -329,7 +336,7 @@ Reply versions(const Arguments& args)
             {"size", standaloneManifest.packageSize}, {"standalonePackage", true}}},
             {"package", package}, {"sha256", verified.sha256Hex}, {"installation", installation}});
         requireConsent("studio");
-        return success(installPackage(package, {}, false, installation, {}, true));
+        return success(installPackage(package, {}, false, installation, {}, verified.sha256Hex, true));
     }
     const QString build = args.required("build");
     const auto available = VersionScanner::scanAvailable();
@@ -454,7 +461,7 @@ Reply updates(const Arguments& args)
             }
             try {
                 const auto installation = plan["installation"].toObject();
-                const auto launch = launchElevatedInstall(prepared.transactionId, false, installation["destination"].toString(), installation["index"].toString(), manifestHash);
+                const auto launch = launchElevatedInstall(prepared.transactionId, false, installation["destination"].toString(), installation["index"].toString(), manifestHash, hash, false);
                 if (!launch.ok) HandoffArea::discard(prepared.transactionId);
                 waitForElevated(launch, prepared.transactionId);
             } catch (const Reply& failure) {

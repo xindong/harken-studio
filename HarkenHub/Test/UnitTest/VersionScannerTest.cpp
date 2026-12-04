@@ -359,4 +359,33 @@ TEST(VersionScanner, DisambiguationSuffixesKeepIdenticalSemanticVersionsDistinct
     EXPECT_NE(suffixes.value(managedDev1.buildId), suffixes.value(managedDev2.buildId));
     EXPECT_FALSE(suffixes.value(managedDev1.buildId).isEmpty());
     EXPECT_FALSE(suffixes.value(managedDev2.buildId).isEmpty());
+
+    harken::hub::InstalledVersion macBundleA;
+    macBundleA.buildId = "local-user-mac1";
+    macBundleA.runtimeBuildId = "shared-mac-build";
+    macBundleA.semanticVersion = "0.10.1";
+    macBundleA.installPath = "/Applications/StudioA.app/Contents/MacOS";
+    macBundleA.executablePath = macBundleA.installPath + "/HarkenStudio";
+    macBundleA.source = harken::hub::VersionSource::LocalBuild;
+
+    harken::hub::InstalledVersion macBundleB = macBundleA;
+    macBundleB.buildId = "local-user-mac2";
+    macBundleB.installPath = "/Applications/StudioB.app/Contents/MacOS";
+    macBundleB.executablePath = macBundleB.installPath + "/HarkenStudio";
+
+    const auto macSuffixes = VersionScanner::disambiguationSuffixes({macBundleA, macBundleB});
+    EXPECT_EQ(macSuffixes.value(macBundleA.buildId), QStringLiteral(" (Standalone, StudioA.app)"));
+    EXPECT_EQ(macSuffixes.value(macBundleB.buildId), QStringLiteral(" (Standalone, StudioB.app)"));
+
+    harken::hub::InstalledVersion emptyPathA = macBundleA;
+    emptyPathA.buildId = "local-user-fallback1";
+    emptyPathA.installPath.clear();
+    emptyPathA.executablePath.clear();
+
+    harken::hub::InstalledVersion emptyPathB = emptyPathA;
+    emptyPathB.buildId = "local-user-fallback2";
+
+    const auto fallbackSuffixes = VersionScanner::disambiguationSuffixes({emptyPathA, emptyPathB});
+    EXPECT_EQ(fallbackSuffixes.value(emptyPathA.buildId), QStringLiteral(" (Standalone, local-user-fallback1)"));
+    EXPECT_EQ(fallbackSuffixes.value(emptyPathB.buildId), QStringLiteral(" (Standalone, local-user-fallback2)"));
 }

@@ -13,6 +13,9 @@ struct InstallPreparation
     QString transactionId;
     QString version;
     QString buildId;
+    QString packageSha256;
+    QString manifestSha256;
+    bool standalonePackage = false;
 };
 
 class InstallRequest

@@ -726,19 +726,56 @@ TEST_F(InstallExecutorTest, StandalonePackageInstallsAndRepairsWithoutManifestOr
         dir.filePath(QStringLiteral("standalone-studio.zip")),
         QStringLiteral("standalone.build99"));
     ASSERT_FALSE(standaloneZip.isEmpty());
+    const QString replacementZip = buildPackage(
+        dir.filePath(QStringLiteral("replacement-studio.zip")),
+        QStringLiteral("standalone.swapped"));
+    ASSERT_FALSE(replacementZip.isEmpty());
+
+    const QString deletedManifestTx = placeHandoff(
+        payloadForArchive(QStringLiteral("signed.missing.manifest")));
+    ASSERT_TRUE(QFile::remove(harken::hub::HandoffArea::manifestPath(deletedManifestTx)));
+    const auto downgradeAttempt =
+        InstallExecutor::run(deletedManifestTx, keys.publicKey, kNow, true);
+    EXPECT_FALSE(downgradeAttempt.ok);
+    EXPECT_EQ(downgradeAttempt.failureCode, QStringLiteral("HandoffRejected"));
+    harken::hub::HandoffArea::discard(deletedManifestTx);
 
     const auto nonExplicitPrep = harken::hub::InstallRequest::prepareStandalone(standaloneZip);
     ASSERT_TRUE(nonExplicitPrep.ok) << nonExplicitPrep.error.toStdString();
-    const auto nonExplicitOutcome =
-        InstallExecutor::run(nonExplicitPrep.transactionId, keys.publicKey, kNow, false);
+    const auto nonExplicitOutcome = InstallExecutor::run(
+        nonExplicitPrep.transactionId, keys.publicKey, kNow, false, {}, {}, {},
+        nonExplicitPrep.packageSha256, true);
     EXPECT_FALSE(nonExplicitOutcome.ok);
     EXPECT_EQ(nonExplicitOutcome.failureCode, QStringLiteral("HandoffRejected"));
     harken::hub::HandoffArea::discard(nonExplicitPrep.transactionId);
 
+    const auto missingHashPrep = harken::hub::InstallRequest::prepareStandalone(standaloneZip);
+    ASSERT_TRUE(missingHashPrep.ok) << missingHashPrep.error.toStdString();
+    const auto missingHashOutcome = InstallExecutor::run(
+        missingHashPrep.transactionId, keys.publicKey, kNow, true, {}, {}, {},
+        {}, true);
+    EXPECT_FALSE(missingHashOutcome.ok);
+    EXPECT_EQ(missingHashOutcome.failureCode, QStringLiteral("HandoffRejected"));
+    harken::hub::HandoffArea::discard(missingHashPrep.transactionId);
+
+    const auto swappedPrep = harken::hub::InstallRequest::prepareStandalone(standaloneZip);
+    ASSERT_TRUE(swappedPrep.ok) << swappedPrep.error.toStdString();
+    const QString swappedHandoffPath =
+        harken::hub::HandoffArea::packagePath(swappedPrep.transactionId);
+    ASSERT_TRUE(QFile::remove(swappedHandoffPath));
+    ASSERT_TRUE(QFile::copy(replacementZip, swappedHandoffPath));
+    const auto swappedOutcome = InstallExecutor::run(
+        swappedPrep.transactionId, keys.publicKey, kNow, true, {}, {}, {},
+        swappedPrep.packageSha256, true);
+    EXPECT_FALSE(swappedOutcome.ok);
+    EXPECT_EQ(swappedOutcome.failureCode, QStringLiteral("ReviewChanged"));
+    EXPECT_EQ(InstallIndex::snapshot().records.size(), 1u);
+
     const auto prep = harken::hub::InstallRequest::prepareStandalone(standaloneZip);
     ASSERT_TRUE(prep.ok) << prep.error.toStdString();
-    const auto installOutcome =
-        InstallExecutor::run(prep.transactionId, keys.publicKey, kNow, true);
+    const auto installOutcome = InstallExecutor::run(
+        prep.transactionId, keys.publicKey, kNow, true, {}, {}, {},
+        prep.packageSha256, true);
     ASSERT_TRUE(installOutcome.ok) << installOutcome.error.toStdString();
 
     const auto snapshot = InstallIndex::snapshot();

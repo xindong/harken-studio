@@ -185,7 +185,8 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
                                     const QByteArray& manifestPublicKey,
                                     const QDateTime& now,
                                     bool explicitInstall, const QString& reviewedDestination,
-                                    const QString& reviewedIndexHash, const QString& reviewedManifestHash)
+                                    const QString& reviewedIndexHash, const QString& reviewedManifestHash,
+                                    const QString& reviewedPackageHash, bool standalonePackage)
 {
     InstallOutcome outcome;
 
@@ -215,8 +216,15 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
 
     const QString handoffPackage = HandoffArea::packagePath(transactionId);
     const QString handoffManifest = HandoffArea::manifestPath(transactionId);
-    const bool standalonePackage =
-        explicitInstall && reviewedManifestHash.isEmpty() && !QFileInfo::exists(handoffManifest);
+    if (standalonePackage &&
+        (!explicitInstall || !reviewedManifestHash.isEmpty() || reviewedPackageHash.isEmpty())) {
+        return fail(transactionId, {}, QStringLiteral("HandoffRejected"),
+                    QStringLiteral("Standalone package installation requires explicit package hash approval"));
+    }
+    if (standalonePackage && QFileInfo::exists(handoffManifest)) {
+        return fail(transactionId, {}, QStringLiteral("HandoffRejected"),
+                    QStringLiteral("Unexpected release manifest in standalone handoff"));
+    }
 
     QString checkError;
     if ((!standalonePackage && !isPlainFile(handoffManifest, kManifestMaxBytes, &checkError)) ||
@@ -255,6 +263,12 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
     }
 
     HandoffArea::discard(transactionId);
+    if (!reviewedPackageHash.isEmpty() &&
+        PackageReader::fileSha256Hex(stagedPackage).compare(
+            reviewedPackageHash, Qt::CaseInsensitive) != 0) {
+        return fail(transactionId, {}, QStringLiteral("ReviewChanged"),
+                    QStringLiteral("The installation package changed; review the installation again"));
+    }
     TransactionJournal::append(transactionId, kProduct, QString(),
                                QStringLiteral("Verifying"), QString(),
                                QDateTime::currentDateTimeUtc());
