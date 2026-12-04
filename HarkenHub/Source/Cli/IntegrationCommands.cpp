@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QSet>
 #include <QUuid>
 #include <algorithm>
 
@@ -94,14 +95,17 @@ Reply integrations(const Arguments& input)
     if (args.operation == "list") {
         QJsonArray entries;
         QJsonArray links;
+        QSet<QString> unityTargets;
         for (const auto& target : registered) {
             if (target.engineKind != EngineKind::Unity) continue;
+            unityTargets.insert(target.targetId);
             const auto status = EngineTargetProbe::observe(target);
             entries.append(QJsonObject{{"id", target.targetId}, {"engine", "unity"},
                 {"path", target.canonicalRoot}, {"name", target.displayName}, {"location", status.integrationInstallPath},
                 {"version", status.integrationVersion}, {"status", status.status}, {"error", status.error}});
         }
-        for (const auto& record : relationships) links.append(relationship(record));
+        for (const auto& record : relationships)
+            if (unityTargets.contains(record.engineTargetId)) links.append(relationship(record));
         return success({{"targets", entries}, {"associations", links}});
     }
     if (args.operation == "unlink") {
@@ -114,6 +118,29 @@ Reply integrations(const Arguments& input)
     }
     const auto engine = args.value("engine", "unity");
     require(engine == "unity", "--engine must be unity", "InvalidArguments");
+    if (args.operation == "remove-target") {
+        const QString rawPath = args.required("path");
+        EngineTargetRecord resolvedTarget;
+        QString probeError;
+        const QString matchRoot = EngineTargetProbe::resolve(EngineKind::Unity, rawPath, &resolvedTarget, &probeError)
+            ? resolvedTarget.canonicalRoot
+            : QDir::cleanPath(QFileInfo(rawPath).absoluteFilePath());
+        const auto found = std::find_if(registered.begin(), registered.end(), [&](const auto& current) {
+            if (current.engineKind != EngineKind::Unity) return false;
+#ifdef Q_OS_WIN
+            return QDir::cleanPath(current.canonicalRoot).compare(matchRoot, Qt::CaseInsensitive) == 0;
+#else
+            return QDir::cleanPath(current.canonicalRoot) == matchRoot;
+#endif
+        });
+        require(found != registered.end(), "The Unity project is not registered");
+        const bool linked = std::any_of(relationships.begin(), relationships.end(),
+            [&](const auto& record) { return record.engineTargetId == found->targetId; });
+        require(!linked, "Unlink existing associations before removing this Unity project registration");
+        confirm(args, {{"id", found->targetId}, {"engine", "unity"}, {"path", found->canonicalRoot}, {"deleteProjectFiles", false}});
+        requireStore(targets, targets.remove(found->targetId));
+        return success({{"id", found->targetId}, {"path", found->canonicalRoot}});
+    }
     EngineTargetRecord target;
     QString error;
     require(EngineTargetProbe::resolve(EngineKind::Unity, args.required("path"), &target, &error), error);
@@ -140,10 +167,18 @@ Reply integrations(const Arguments& input)
         const auto project = ProjectProbe::probe(args.required("project"));
         require(project.ok, project.error);
         QJsonArray existing;
-        for (const auto& record : relationships)
-            if (record.engineTargetId == target.targetId || record.harkenProjectPath == project.canonicalPath) existing.append(relationship(record));
-        confirm(args, {{"project", project.canonicalPath}, {"engine", engine}, {"target", target.canonicalRoot}, {"existing", existing}});
+        for (const auto& record : relationships) {
+            const bool sameProject =
+#ifdef Q_OS_WIN
+                QDir::cleanPath(record.harkenProjectPath).compare(QDir::cleanPath(project.canonicalPath), Qt::CaseInsensitive) == 0;
+#else
+                QDir::cleanPath(record.harkenProjectPath) == QDir::cleanPath(project.canonicalPath);
+#endif
+            if (record.engineTargetId == target.targetId || sameProject)
+                existing.append(relationship(record));
+        }
         require(existing.isEmpty(), "Unlink the existing association before linking these projects");
+        confirm(args, {{"project", project.canonicalPath}, {"engine", engine}, {"target", target.canonicalRoot}, {"existing", existing}});
         if (!known) requireStore(targets, targets.add(target));
         ProjectStore projects;
         requireStore(projects, projects.open(userDataDir() + "/projects.db"));

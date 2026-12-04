@@ -24,6 +24,7 @@ public:
                                       const QByteArray& manifestPublicKey,
                                       const QDateTime& now,
                                       bool allowExpired = false);
+    static InstallPreparation prepareStandalone(const QString& packagePath);
 };
 
 }

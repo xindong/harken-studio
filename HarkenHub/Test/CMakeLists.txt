@@ -95,6 +95,16 @@ add_dependencies(harken_hub_tests harken_hub_lrelease)
 add_dependencies(harken_hub_tests harken_hub_studio_fixture)
 add_dependencies(harken_hub_tests harken_hub_cli_fixture)
 if(WIN32)
+    add_executable(harken_hub_cli_launcher_fixture ../Source/App/CliLauncherMain.cpp)
+    set_target_properties(harken_hub_cli_launcher_fixture PROPERTIES
+        AUTOMOC OFF
+        AUTORCC OFF
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_compile_definitions(harken_hub_cli_launcher_fixture PRIVATE
+        HARKEN_HUB_TEST_OVERRIDES)
+    add_dependencies(harken_hub_tests harken_hub_cli_launcher_fixture)
+    target_compile_definitions(harken_hub_tests PRIVATE
+        HARKEN_HUB_CLI_LAUNCHER_FIXTURE="$<TARGET_FILE:harken_hub_cli_launcher_fixture>")
     add_custom_command(TARGET harken_hub_tests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:Qt6::Test>" "$<TARGET_FILE_DIR:harken_hub_tests>")

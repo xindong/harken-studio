@@ -5,7 +5,6 @@
 
 #include "Transactions/InstallIndex.h"
 #include "Transactions/InstallRequest.h"
-#include "Update/ServerVersionCatalog.h"
 #include "Versions/VersionScanner.h"
 
 class QFileSystemWatcher;
@@ -69,8 +68,6 @@ private:
     void beginAddLocalBuild();
     void removeLocalBuild(const InstalledVersion& version);
     void setManagementButtonsEnabled(bool enabled);
-    void fetchManifestForPackage(const QString& packagePath);
-    void onCatalogFinished(const ServerVersionList& result);
     void beginInstallFromFiles(const QString& packagePath,
                                const QString& manifestPath,
                                bool explicitInstall,
@@ -122,7 +119,6 @@ private:
     QTimer* watchDebounceTimer_ = nullptr;
     QTimer* versionHighlightTimer_ = nullptr;
     ButtonPulseAnimator* serverUpdatePulse_ = nullptr;
-    ServerVersionCatalog* catalog_ = nullptr;
     VersionReleaseNotes* releaseNotes_ = nullptr;
     void* elevatedProcessHandle_ = nullptr;
     ElevatedMode elevatedMode_ = ElevatedMode::None;
@@ -131,8 +127,6 @@ private:
     bool autoDownloadStudio_ = true;
     QString activeTransactionId_;
     QString activeBuildId_;
-    QString pendingManifestPackagePath_;
-    QString pendingManifestBuildId_;
     QString highlightedExecutablePath_;
     QString highlightedRuntimeBuildId_;
     qint64 versionHighlightDeadlineMs_ = 0;

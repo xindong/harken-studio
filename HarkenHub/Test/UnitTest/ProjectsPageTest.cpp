@@ -331,3 +331,52 @@ TEST_F(ProjectsPageSelectionTest, ExplicitCreateVersionSurvivesGuidanceAndRefres
     create->click();
     EXPECT_EQ(versions->currentData().toString(), latest.buildId);
 }
+
+TEST_F(ProjectsPageSelectionTest, MissingProjectsExposeDirectRemovalAndBatchCleanupWithoutTouchingRemainingFiles)
+{
+    auto* cleanup = page->findChild<QPushButton*>(QStringLiteral("cleanupMissingProjectsButton"));
+    ASSERT_NE(cleanup, nullptr);
+    EXPECT_FALSE(cleanup->isVisible());
+
+    ASSERT_TRUE(QFile::remove(dir.filePath("Bravo.hsp")));
+    ASSERT_TRUE(QFile::remove(dir.filePath("Alpha.hsp")));
+    page->refresh();
+
+    ASSERT_TRUE(QTest::qWaitFor([&]() {
+        return cleanup->isVisible() && cleanup->text().contains(QStringLiteral("2"));
+    }, 5000));
+    ASSERT_EQ(table->rowCount(), 3);
+
+    int alphaRow = -1;
+    int charlieRow = -1;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const QString path = table->item(row, 0)->data(Qt::UserRole + 1).toString();
+        auto* cell = table->cellWidget(row, 3);
+        ASSERT_NE(cell, nullptr);
+        auto* action = cell->findChild<QPushButton*>();
+        ASSERT_NE(action, nullptr);
+        if (path.endsWith(QStringLiteral("Alpha.hsp"))) {
+            alphaRow = row;
+            EXPECT_EQ(action->text(), QStringLiteral("Remove"));
+            EXPECT_TRUE(table->item(row, 0)->text().contains(QStringLiteral("File not found")));
+        } else if (path.endsWith(QStringLiteral("Bravo.hsp"))) {
+            EXPECT_EQ(action->text(), QStringLiteral("Remove"));
+        } else if (path.endsWith(QStringLiteral("Charlie.hsp"))) {
+            charlieRow = row;
+            EXPECT_EQ(action->text(), QStringLiteral("Open Project"));
+        }
+    }
+    ASSERT_GE(alphaRow, 0);
+    ASSERT_GE(charlieRow, 0);
+
+    table->cellWidget(alphaRow, 3)->findChild<QPushButton*>()->click();
+    ASSERT_EQ(table->rowCount(), 2);
+    EXPECT_TRUE(cleanup->isVisible());
+    EXPECT_TRUE(cleanup->text().contains(QStringLiteral("1")));
+
+    cleanup->click();
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_FALSE(cleanup->isVisible());
+    EXPECT_TRUE(table->item(0, 0)->data(Qt::UserRole + 1).toString().endsWith(QStringLiteral("Charlie.hsp")));
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath("Charlie.hsp")));
+}

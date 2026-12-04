@@ -5,6 +5,7 @@
 #include "Support/ManifestTestUtils.h"
 #include "Transactions/HandoffArea.h"
 #include "Transactions/InstallIndex.h"
+#include "Transactions/InstallRequest.h"
 #include "Transactions/RepairExecutor.h"
 #include "Transactions/UninstallExecutor.h"
 #include "Transactions/TransactionJournal.h"
@@ -692,4 +693,81 @@ TEST_F(InstallExecutorTest, ConcurrentInstallIsRejected)
     EXPECT_EQ(outcome.failureCode, QStringLiteral("InstallBusy"));
     EXPECT_TRUE(
         QFile::exists(harken::hub::HandoffArea::packagePath(transactionId)));
+}
+
+TEST_F(InstallExecutorTest, StandalonePackageInstallsAndRepairsWithoutManifestOrSequencePollution)
+{
+    auto officialPayload = payloadForArchive();
+    officialPayload[QStringLiteral("releaseSequence")] = 42;
+    const QString officialTx = placeHandoff(officialPayload);
+    ASSERT_TRUE(InstallExecutor::run(officialTx, keys.publicKey, kNow).ok);
+    ASSERT_EQ(InstallIndex::snapshot().lastReleaseSequence, 42);
+
+    const QString tamperedZip = dir.filePath(QStringLiteral("tampered-standalone.zip"));
+    {
+        QJsonObject badManifest;
+        badManifest[QStringLiteral("product")] = QStringLiteral("HarkenStudio");
+        badManifest[QStringLiteral("version")] = QStringLiteral("1.5.0");
+        badManifest[QStringLiteral("buildId")] = QStringLiteral("local-zip-bad");
+        badManifest[QStringLiteral("channel")] = QStringLiteral("dev");
+        badManifest[QStringLiteral("files")] = QJsonArray{
+            QJsonObject{{QStringLiteral("path"), harken::hub::studioBinaryRelativePath()},
+                        {QStringLiteral("size"), 11},
+                        {QStringLiteral("sha256"), QString(64, QLatin1Char('0'))}}};
+        ASSERT_TRUE(writeArchive(tamperedZip, {
+            {harken::hub::studioBinaryRelativePath().toUtf8(), QByteArrayLiteral("stub-binary")},
+            {QByteArrayLiteral("package-manifest.json"),
+             QJsonDocument(badManifest).toJson(QJsonDocument::Compact)}}));
+    }
+    const auto rejectedPrep = harken::hub::InstallRequest::prepareStandalone(tamperedZip);
+    EXPECT_FALSE(rejectedPrep.ok);
+
+    const QString standaloneZip = buildPackage(
+        dir.filePath(QStringLiteral("standalone-studio.zip")),
+        QStringLiteral("standalone.build99"));
+    ASSERT_FALSE(standaloneZip.isEmpty());
+
+    const auto nonExplicitPrep = harken::hub::InstallRequest::prepareStandalone(standaloneZip);
+    ASSERT_TRUE(nonExplicitPrep.ok) << nonExplicitPrep.error.toStdString();
+    const auto nonExplicitOutcome =
+        InstallExecutor::run(nonExplicitPrep.transactionId, keys.publicKey, kNow, false);
+    EXPECT_FALSE(nonExplicitOutcome.ok);
+    EXPECT_EQ(nonExplicitOutcome.failureCode, QStringLiteral("HandoffRejected"));
+    harken::hub::HandoffArea::discard(nonExplicitPrep.transactionId);
+
+    const auto prep = harken::hub::InstallRequest::prepareStandalone(standaloneZip);
+    ASSERT_TRUE(prep.ok) << prep.error.toStdString();
+    const auto installOutcome =
+        InstallExecutor::run(prep.transactionId, keys.publicKey, kNow, true);
+    ASSERT_TRUE(installOutcome.ok) << installOutcome.error.toStdString();
+
+    const auto snapshot = InstallIndex::snapshot();
+    ASSERT_TRUE(snapshot.ok);
+    EXPECT_EQ(snapshot.lastReleaseSequence, 42);
+    const auto recordIt = std::find_if(
+        snapshot.records.begin(), snapshot.records.end(),
+        [](const auto& item) { return item.buildId == QStringLiteral("standalone.build99"); });
+    ASSERT_NE(recordIt, snapshot.records.end());
+    EXPECT_TRUE(harken::hub::IntegrityChecker::quickCheck(
+                    recordIt->installPath, recordIt->packageManifestHash)
+                    .ok);
+
+    ASSERT_TRUE(QFile::remove(recordIt->installPath + QStringLiteral("/data/asset.bin")));
+    EXPECT_FALSE(harken::hub::IntegrityChecker::quickCheck(
+                     recordIt->installPath, recordIt->packageManifestHash)
+                     .ok);
+
+    const auto source =
+        harken::hub::RepairExecutor::verifySource(QStringLiteral("standalone.build99"), kNow);
+    ASSERT_TRUE(source.ok) << source.error.toStdString();
+    const auto snapshotBeforeRepair =
+        harken::hub::IntegrityChecker::snapshot(recordIt->installPath);
+    const auto repairOutcome = harken::hub::RepairExecutor::run(
+        QStringLiteral("standalone.build99"), kNow,
+        harken::hub::HandoffArea::newTransactionId(),
+        snapshotBeforeRepair.hash, source.manifestHash);
+    ASSERT_TRUE(repairOutcome.ok) << repairOutcome.error.toStdString();
+    EXPECT_TRUE(harken::hub::IntegrityChecker::check(
+                    recordIt->installPath, recordIt->packageManifestHash)
+                    .ok);
 }

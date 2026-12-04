@@ -14,6 +14,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -35,14 +36,14 @@ const Command commands[] = {
     {"projects list", "", "List registered projects and current on-disk names."},
     {"projects add", "path!", "Register an existing project."},
     {"projects remove", "path! confirm", "Remove a project registration; keep project files."},
-    {"projects select-version", "path! build!", "Set the Studio version for a project."},
+    {"projects select-version", "path! build!", "Set or clear (auto) the Studio version for a project."},
     {"projects open", "path! build", "Run launch preflight and open the project in Studio."},
     {"projects create", "build! name! location! template", "Create a project through the selected Studio."},
     {"projects templates", "build!", "List the project templates of the selected Studio."},
     {"versions list", "", "List installed packages and local builds."},
     {"versions server", "", "List available server releases."},
     {"versions download", "build!", "Download and verify a signed server package."},
-    {"versions install", "package! manifest allow-expired confirm", "Review and install a signed local package."},
+    {"versions install", "package! manifest allow-expired confirm", "Review and install a local Studio package."},
     {"versions add-local", "path!", "Probe and register a local Studio build."},
     {"versions refresh-local", "path!", "Recheck metadata for a registered local build."},
     {"versions remove-local", "path! confirm", "Remove a local build registration without deleting it."},
@@ -52,6 +53,7 @@ const Command commands[] = {
     {"versions notes", "build!", "Return Studio and integration release-note URLs."},
     {"integrations list", "", "List engine projects and Harken project associations."},
     {"integrations add-target", "engine path!", "Register a Unity project."},
+    {"integrations remove-target", "engine path! confirm", "Remove a Unity project registration when it has no active associations."},
     {"integrations link", "engine path! project! source confirm", "Associate an engine project with a Harken project."},
     {"integrations unlink", "id! confirm", "Remove an association without removing integration files."},
     {"integrations locate", "engine path! location", "Rediscover and save the installed integration location and version."},
@@ -78,12 +80,12 @@ QJsonObject parameters(const Command& command)
 {
     static const QMap<QString, QString> descriptions{
         {"path", "Filesystem path to the project, executable, template or output archive named by the command."},
-        {"build", "Exact buildId returned by versions list or versions server."},
+        {"build", "Exact buildId returned by versions list or versions server (or auto for projects select-version)."},
         {"name", "New project folder name, without path separators."},
         {"location", "Project parent directory for projects create; integration path relative to the Unity project for integrations commands."},
         {"template", "Template id returned by projects templates."},
-        {"package", "Downloaded Studio ZIP path."},
-        {"manifest", "Signed release manifest path returned by versions download; defaults to a sibling .manifest file."},
+        {"package", "Studio ZIP package path."},
+        {"manifest", "Optional signed release manifest path returned by versions download; defaults to a sibling .manifest file when present."},
         {"allow-expired", "Explicitly allow an expired signed manifest when installing a local Studio package."},
         {"engine", "Engine type supported by the public integration workflow."},
         {"project", "Harken .hsp project file to associate with the Unity project."},
@@ -127,10 +129,12 @@ QJsonObject legalDocument(const QString& product)
 
 QJsonObject settings()
 {
+    const QString location = HubSettings::projectLocation();
     return {{"theme", HubSettings::themePreference()}, {"language", HubSettings::languagePreference()},
-        {"project-location", HubSettings::projectLocation()}, {"auto-hub-update", HubSettings::autoSilentlyUpdateHub()},
+        {"project-location", location.isEmpty() ? QString() : QDir::fromNativeSeparators(location)},
+        {"auto-hub-update", HubSettings::autoSilentlyUpdateHub()},
         {"auto-studio-download", HubSettings::autoDownloadStudio()},
-        {"file", HubSettings::filePath()}};
+        {"file", QDir::fromNativeSeparators(HubSettings::filePath())}};
 }
 
 Reply execute(const Arguments& args)
@@ -152,7 +156,11 @@ Reply execute(const Arguments& args)
         } else if (key == "language") {
             require(QStringList{"system", "en", "zh_CN"}.contains(value), "Language must be system, en or zh_CN", "InvalidArguments");
             saved = HubSettings::setLanguagePreference(value);
-        } else if (key == "project-location") saved = HubSettings::setProjectLocation(value);
+        } else if (key == "project-location") {
+            const QString location = QDir::cleanPath(QFileInfo(value).absoluteFilePath());
+            require(QFileInfo(location).isDir(), "The project location must be an existing directory", "InvalidArguments");
+            saved = HubSettings::setProjectLocation(location);
+        }
         else {
             require(value == "true" || value == "false", "Boolean settings require true or false", "InvalidArguments");
             const bool enabled = value == "true";
@@ -207,7 +215,8 @@ Reply execute(const Arguments& args)
             }
             return success({{"logs", logs}});
         }
-        const QString path = QFileInfo(args.required("path")).absoluteFilePath();
+        const QString path = QDir::cleanPath(QFileInfo(args.required("path")).absoluteFilePath());
+        require(!QFileInfo(path).isDir(), "Export path must be a file, not a directory", "InvalidArguments");
         confirm(args, {{"path", path}, {"existingSha256", fileHash(path)}});
         QString error;
         require(LogExporter::exportDiagnostics(path, &error), error);
@@ -228,7 +237,7 @@ QJsonObject commandReference()
         catalog.append(QJsonObject{{"command", QLatin1String(command.name)}, {"parameters", options},
             {"reviewBeforeApply", options.contains("confirm")}, {"description", QLatin1String(command.description)}});
     }
-    return {{"usage", "HarkenHub --cli <group> <operation> [--option value]"}, {"commands", catalog},
+    return {{"usage", "HarkenHubCLI <group> <operation> [--option value] (or HarkenHub --cli <group> <operation> [--option value])"}, {"commands", catalog},
         {"schemaVersion", 1}, {"output", "One UTF-8 JSON object on stdout. Progress and diagnostics use stderr. No Hub window is created."},
         {"confirmation", "Exit 4 returns the current plan and an opaque confirmation token. Review it and repeat the identical command with --confirm TOKEN. Any changed arguments or plan require a new review."},
         {"consent", "Exit 5 requires explicit consent. Read legal show, preview legal accept and submit its token only after the user accepts the documents."},

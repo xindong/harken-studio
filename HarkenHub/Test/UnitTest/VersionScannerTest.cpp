@@ -310,3 +310,53 @@ TEST(VersionScanner, DeduplicatesTheSameExecutableButKeepsSeparateCopies)
     EXPECT_EQ(copies[0].expectedBuildId(), copies[1].expectedBuildId());
     EXPECT_NE(copies[0].executablePath, copies[1].executablePath);
 }
+
+TEST(VersionScanner, DisambiguationSuffixesKeepIdenticalSemanticVersionsDistinct)
+{
+    harken::hub::InstalledVersion official;
+    official.buildId = "official-0101";
+    official.semanticVersion = "0.10.1";
+    official.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.10.1-stable-windows-x64";
+    official.executablePath = official.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion localA;
+    localA.buildId = "local-user-aaaa";
+    localA.runtimeBuildId = "local-build-a";
+    localA.semanticVersion = "0.10.1";
+    localA.installPath = "D:/Work/build-nc/bin/Release";
+    localA.executablePath = localA.installPath + "/HarkenStudio.exe";
+    localA.source = harken::hub::VersionSource::LocalBuild;
+
+    harken::hub::InstalledVersion localB = localA;
+    localB.buildId = "local-user-bbbb";
+    localB.runtimeBuildId = "local-build-b";
+    localB.installPath = "D:/Work/build-dev/bin/Release";
+    localB.executablePath = localB.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion singleLocal = localA;
+    singleLocal.buildId = "local-user-cccc";
+    singleLocal.semanticVersion = "0.9.5";
+    singleLocal.installPath = "D:/Work/solo/bin/Release";
+    singleLocal.executablePath = singleLocal.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion managedDev1 = official;
+    managedDev1.buildId = "dev-1";
+    managedDev1.semanticVersion = "0.9.0";
+    managedDev1.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-dev-windows-x64";
+    managedDev1.executablePath = managedDev1.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion managedDev2 = managedDev1;
+    managedDev2.buildId = "dev-2";
+    managedDev2.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-dev-windows-x64-2";
+    managedDev2.executablePath = managedDev2.installPath + "/HarkenStudio.exe";
+
+    const auto suffixes = VersionScanner::disambiguationSuffixes(
+        {official, localA, localB, singleLocal, managedDev1, managedDev2});
+    EXPECT_TRUE(suffixes.value(official.buildId).isEmpty());
+    EXPECT_EQ(suffixes.value(singleLocal.buildId), QStringLiteral(" (Standalone)"));
+    EXPECT_EQ(suffixes.value(localA.buildId), QStringLiteral(" (Standalone, build-nc)"));
+    EXPECT_EQ(suffixes.value(localB.buildId), QStringLiteral(" (Standalone, build-dev)"));
+    EXPECT_NE(suffixes.value(managedDev1.buildId), suffixes.value(managedDev2.buildId));
+    EXPECT_FALSE(suffixes.value(managedDev1.buildId).isEmpty());
+    EXPECT_FALSE(suffixes.value(managedDev2.buildId).isEmpty());
+}

@@ -87,30 +87,76 @@ RepairSource RepairExecutor::verifySource(const QString& buildId, const QDateTim
         return source;
     }
     source.packagePath = InstallPackageCache::packagePath(buildId);
-    if (!QFileInfo(source.packagePath).isFile() || !QFileInfo(InstallPackageCache::manifestPath(buildId)).isFile()) {
+    const QString manifestPath = InstallPackageCache::manifestPath(buildId);
+    if (!QFileInfo(source.packagePath).isFile()) {
         source.error = QStringLiteral("Verified repair package is unavailable");
         source.failureCode = QStringLiteral("RepairSourceMissing");
         return source;
     }
-    const auto envelope = readAll(InstallPackageCache::manifestPath(buildId));
-    const auto manifest = ManifestVerifier::verify(envelope, TrustAnchors::manifestPublicKey(), now, true);
-    if (!manifest.ok || manifest.manifest.product != kProduct || manifest.manifest.buildId != buildId) {
-        source.error = manifest.ok ? QStringLiteral("Repair manifest identity mismatch") : manifest.error;
+    if (QFileInfo(manifestPath).isFile()) {
+        const auto envelope = readAll(manifestPath);
+        const auto manifest = ManifestVerifier::verify(envelope, TrustAnchors::manifestPublicKey(), now, true);
+        if (!manifest.ok || manifest.manifest.product != kProduct || manifest.manifest.buildId != buildId) {
+            source.error = manifest.ok ? QStringLiteral("Repair manifest identity mismatch") : manifest.error;
+            return source;
+        }
+        source.manifestHash = QString::fromLatin1(QCryptographicHash::hash(envelope, QCryptographicHash::Sha256).toHex());
+        const auto& release = manifest.manifest;
+        const auto package = PackageVerifier::verify(source.packagePath,
+            {buildId, release.version, release.sha256Hex, release.packageSize});
+        if (!package.ok || package.channel != release.channel) {
+            source.error = package.ok ? QStringLiteral("Repair package channel mismatch") : package.error;
+            return source;
+        }
+        source.ok = expectedHashesFor(source.packagePath, package, &source.files, &source.error);
+        if (source.ok && PackageReader::fileSha256Hex(source.packagePath).compare(release.sha256Hex, Qt::CaseInsensitive) != 0) {
+            source.ok = false;
+            source.error = QStringLiteral("The repair package changed during verification");
+        }
         return source;
     }
-    source.manifestHash = QString::fromLatin1(QCryptographicHash::hash(envelope, QCryptographicHash::Sha256).toHex());
-    const auto& release = manifest.manifest;
-    const auto package = PackageVerifier::verify(source.packagePath,
-        {buildId, release.version, release.sha256Hex, release.packageSize});
-    if (!package.ok || package.channel != release.channel) {
-        source.error = package.ok ? QStringLiteral("Repair package channel mismatch") : package.error;
+
+    const InstallIndexSnapshot index = InstallIndex::snapshot();
+    if (!index.ok) {
+        source.error = index.error;
         return source;
     }
-    source.ok = expectedHashesFor(source.packagePath, package, &source.files, &source.error);
-    if (source.ok && PackageReader::fileSha256Hex(source.packagePath).compare(release.sha256Hex, Qt::CaseInsensitive) != 0) {
-        source.ok = false;
+    const InstalledVersionRecord* record = nullptr;
+    for (const auto& candidate : index.records) {
+        if (candidate.buildId == buildId) {
+            record = &candidate;
+            break;
+        }
+    }
+    if (!record || record->packageHash.isEmpty() || record->packageManifestHash.isEmpty()) {
+        source.error = QStringLiteral("Verified repair package is unavailable");
+        source.failureCode = QStringLiteral("RepairSourceMissing");
+        return source;
+    }
+    const auto package = PackageVerifier::verifyStandalone(source.packagePath);
+    if (!package.ok) {
+        source.error = package.error;
+        return source;
+    }
+    if (package.buildId != buildId || package.semanticVersion != record->semanticVersion ||
+        package.channel != record->channel ||
+        package.sha256Hex.compare(record->packageHash, Qt::CaseInsensitive) != 0) {
+        source.error = QStringLiteral("Repair package identity mismatch");
+        return source;
+    }
+    if (!expectedHashesFor(source.packagePath, package, &source.files, &source.error))
+        return source;
+    const QString embeddedManifestHash = source.files.value(QStringLiteral("package-manifest.json"));
+    if (embeddedManifestHash.compare(record->packageManifestHash, Qt::CaseInsensitive) != 0) {
+        source.error = QStringLiteral("Repair package manifest mismatch");
+        return source;
+    }
+    if (PackageReader::fileSha256Hex(source.packagePath).compare(record->packageHash, Qt::CaseInsensitive) != 0) {
         source.error = QStringLiteral("The repair package changed during verification");
+        return source;
     }
+    source.manifestHash = embeddedManifestHash;
+    source.ok = true;
     return source;
 }
 

@@ -101,4 +101,28 @@ InstallPreparation InstallRequest::prepare(const QString& packagePath,
     return preparation;
 }
 
+InstallPreparation InstallRequest::prepareStandalone(const QString& packagePath)
+{
+    InstallPreparation preparation;
+
+    const PackageVerifyResult packageResult =
+        PackageVerifier::verifyStandalone(packagePath);
+    if (!packageResult.ok) {
+        preparation.error = packageResult.error;
+        return preparation;
+    }
+
+    const HandoffPlacement placement = HandoffArea::place(packagePath, {});
+    if (!placement.ok) {
+        preparation.error = placement.error;
+        return preparation;
+    }
+
+    preparation.ok = true;
+    preparation.transactionId = placement.transactionId;
+    preparation.version = packageResult.semanticVersion;
+    preparation.buildId = packageResult.buildId;
+    return preparation;
+}
+
 }

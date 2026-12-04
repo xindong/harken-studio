@@ -215,9 +215,11 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
 
     const QString handoffPackage = HandoffArea::packagePath(transactionId);
     const QString handoffManifest = HandoffArea::manifestPath(transactionId);
+    const bool standalonePackage =
+        explicitInstall && reviewedManifestHash.isEmpty() && !QFileInfo::exists(handoffManifest);
 
     QString checkError;
-    if (!isPlainFile(handoffManifest, kManifestMaxBytes, &checkError) ||
+    if ((!standalonePackage && !isPlainFile(handoffManifest, kManifestMaxBytes, &checkError)) ||
         !isPlainFile(handoffPackage, kPackageMaxBytes, &checkError)) {
         return fail(transactionId, {}, QStringLiteral("HandoffRejected"), checkError);
     }
@@ -243,11 +245,12 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
 
     const QString stagedPackage =
         cleanup.stagingDir + QStringLiteral("/package.pkg");
-    const QString stagedManifest =
-        cleanup.stagingDir + QStringLiteral("/release.manifest");
+    const QString stagedManifest = standalonePackage
+        ? QString()
+        : cleanup.stagingDir + QStringLiteral("/release.manifest");
     QString copyError;
     if (!copyPlainFile(handoffPackage, stagedPackage, &copyError) ||
-        !copyPlainFile(handoffManifest, stagedManifest, &copyError)) {
+        (!standalonePackage && !copyPlainFile(handoffManifest, stagedManifest, &copyError))) {
         return fail(transactionId, {}, QStringLiteral("StagingFailed"), copyError);
     }
 
@@ -256,54 +259,72 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
                                QStringLiteral("Verifying"), QString(),
                                QDateTime::currentDateTimeUtc());
 
-    if (!reviewedManifestHash.isEmpty() && PackageReader::fileSha256Hex(stagedManifest) != reviewedManifestHash)
-        return fail(transactionId, {}, QStringLiteral("ReviewChanged"),
-                    QStringLiteral("The signed release changed; review the installation again"));
-
-    const ManifestVerifyResult manifestResult =
-        ManifestVerifier::verify(readAll(stagedManifest), manifestPublicKey,
-                                 now, explicitInstall);
-    if (!manifestResult.ok)
-        return fail(transactionId, QString(), QStringLiteral("ManifestRejected"),
-                    manifestResult.error);
-    const ReleaseManifest manifest = manifestResult.manifest;
-
-    if (manifest.product != kProduct)
-        return fail(transactionId, manifest.buildId,
-                    QStringLiteral("ManifestRejected"),
-                    QStringLiteral("Manifest is for product: %1")
-                        .arg(manifest.product));
-
+    ReleaseManifest manifest;
+    PackageVerifyResult packageResult;
     const InstallIndexSnapshot index = InstallIndex::snapshot();
     if (!index.ok)
-        return fail(transactionId, manifest.buildId,
+        return fail(transactionId, QString(),
                     QStringLiteral("IndexCorrupted"), index.error);
-    if (!explicitInstall &&
-        manifest.releaseSequence < index.lastReleaseSequence)
-        return fail(transactionId, manifest.buildId,
-                    QStringLiteral("SequenceReplayed"),
-                    QStringLiteral(
-                        "Manifest releaseSequence %1 is older than the last "
-                        "accepted sequence %2")
-                        .arg(manifest.releaseSequence)
-                        .arg(index.lastReleaseSequence));
 
-    ExpectedPackage expected;
-    expected.buildId = manifest.buildId;
-    expected.semanticVersion = manifest.version;
-    expected.sha256Hex = manifest.sha256Hex;
-    expected.sizeBytes = manifest.packageSize;
-    const PackageVerifyResult packageResult =
-        PackageVerifier::verify(stagedPackage, expected);
-    if (!packageResult.ok)
-        return fail(transactionId, manifest.buildId,
-                    QStringLiteral("PackageRejected"), packageResult.error);
-    if (packageResult.channel != manifest.channel)
-        return fail(transactionId, manifest.buildId,
-                    QStringLiteral("PackageRejected"),
-                    QStringLiteral("Package channel %1 disagrees with the "
-                                   "manifest channel %2")
-                        .arg(packageResult.channel, manifest.channel));
+    if (standalonePackage) {
+        packageResult = PackageVerifier::verifyStandalone(stagedPackage);
+        if (!packageResult.ok)
+            return fail(transactionId, packageResult.buildId,
+                        QStringLiteral("PackageRejected"), packageResult.error);
+        manifest.product = kProduct;
+        manifest.buildId = packageResult.buildId;
+        manifest.version = packageResult.semanticVersion;
+        manifest.channel = packageResult.channel;
+        manifest.platform = ManifestVerifier::hostPlatform();
+        manifest.architecture = ManifestVerifier::hostArchitecture();
+        manifest.sha256Hex = packageResult.sha256Hex;
+        manifest.packageSize = packageResult.sizeBytes;
+        manifest.releaseSequence = 0;
+    } else {
+        if (!reviewedManifestHash.isEmpty() && PackageReader::fileSha256Hex(stagedManifest) != reviewedManifestHash)
+            return fail(transactionId, {}, QStringLiteral("ReviewChanged"),
+                        QStringLiteral("The signed release changed; review the installation again"));
+
+        const ManifestVerifyResult manifestResult =
+            ManifestVerifier::verify(readAll(stagedManifest), manifestPublicKey,
+                                     now, explicitInstall);
+        if (!manifestResult.ok)
+            return fail(transactionId, QString(), QStringLiteral("ManifestRejected"),
+                        manifestResult.error);
+        manifest = manifestResult.manifest;
+
+        if (manifest.product != kProduct)
+            return fail(transactionId, manifest.buildId,
+                        QStringLiteral("ManifestRejected"),
+                        QStringLiteral("Manifest is for product: %1")
+                            .arg(manifest.product));
+
+        if (!explicitInstall &&
+            manifest.releaseSequence < index.lastReleaseSequence)
+            return fail(transactionId, manifest.buildId,
+                        QStringLiteral("SequenceReplayed"),
+                        QStringLiteral(
+                            "Manifest releaseSequence %1 is older than the last "
+                            "accepted sequence %2")
+                            .arg(manifest.releaseSequence)
+                            .arg(index.lastReleaseSequence));
+
+        ExpectedPackage expected;
+        expected.buildId = manifest.buildId;
+        expected.semanticVersion = manifest.version;
+        expected.sha256Hex = manifest.sha256Hex;
+        expected.sizeBytes = manifest.packageSize;
+        packageResult = PackageVerifier::verify(stagedPackage, expected);
+        if (!packageResult.ok)
+            return fail(transactionId, manifest.buildId,
+                        QStringLiteral("PackageRejected"), packageResult.error);
+        if (packageResult.channel != manifest.channel)
+            return fail(transactionId, manifest.buildId,
+                        QStringLiteral("PackageRejected"),
+                        QStringLiteral("Package channel %1 disagrees with the "
+                                       "manifest channel %2")
+                            .arg(packageResult.channel, manifest.channel));
+    }
 
     for (const auto& record : index.records) {
         if (record.buildId == manifest.buildId)

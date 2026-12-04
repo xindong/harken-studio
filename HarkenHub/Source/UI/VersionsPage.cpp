@@ -165,10 +165,7 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
         updateGetFromServerButton();
     });
 
-    catalog_ = new ServerVersionCatalog(this);
     releaseNotes_ = new VersionReleaseNotes(this);
-    connect(catalog_, &ServerVersionCatalog::finished, this,
-            &VersionsPage::onCatalogFinished);
 
     versionsWatcher_ = new QFileSystemWatcher(this);
     watchDebounceTimer_ = new QTimer(this);
@@ -925,11 +922,7 @@ void VersionsPage::beginAddVersion()
 
     const QString manifestPath =
         InstallRequest::manifestPathForPackage(packagePath);
-    if (!manifestPath.isEmpty()) {
-        beginInstallFromFiles(packagePath, manifestPath, true);
-        return;
-    }
-    fetchManifestForPackage(packagePath);
+    beginInstallFromFiles(packagePath, manifestPath, true);
 }
 
 void VersionsPage::beginAddLocalBuild()
@@ -1074,111 +1067,6 @@ void VersionsPage::showAddVersionMenu()
     menu.exec(addButton_->mapToGlobal(QPoint(0, addButton_->height() + 4)));
 }
 
-void VersionsPage::fetchManifestForPackage(const QString& packagePath)
-{
-    QByteArray metadataBytes;
-    QString readError;
-    if (!PackageReader::readEntry(packagePath,
-                                  QStringLiteral("package-manifest.json"),
-                                  &metadataBytes, &readError)) {
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the package metadata cannot be read.\n%1")
-                .arg(readError));
-        return;
-    }
-    const QString buildId = QJsonDocument::fromJson(metadataBytes)
-                                .object()[QStringLiteral("buildId")]
-                                .toString();
-    if (!isSafeFileToken(buildId)) {
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the package metadata has no usable build "
-                           "id."));
-        return;
-    }
-    if (catalog_->isFetching())
-        return;
-
-    pendingManifestPackagePath_ = packagePath;
-    pendingManifestBuildId_ = buildId;
-    preparing_ = true;
-    setManagementButtonsEnabled(false);
-    busyBar_->show();
-    installStatusLabel_->setText(
-        QCoreApplication::translate("HarkenHub", "Fetching the release manifest from the server..."));
-    if (!catalog_->fetch(ServerEndpoints::manifestUrls(
-            ServerEndpoints::resolvedBaseUrl(), QStringLiteral("harken")), QStringLiteral("harken"),
-            ServerEndpoints::hostChannel())) {
-        pendingManifestPackagePath_.clear();
-        pendingManifestBuildId_.clear();
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the update server is not configured."));
-    }
-}
-
-void VersionsPage::onCatalogFinished(const ServerVersionList& result)
-{
-    if (pendingManifestPackagePath_.isEmpty())
-        return;
-    const QString packagePath = pendingManifestPackagePath_;
-    const QString buildId = pendingManifestBuildId_;
-    pendingManifestPackagePath_.clear();
-    pendingManifestBuildId_.clear();
-    preparing_ = false;
-
-    if (!result.ok) {
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the server lookup failed.\n%1")
-                .arg(result.error));
-        return;
-    }
-
-    const QByteArray envelope = ServerVersionCatalog::matchEnvelopeForBuild(
-        result.entries, TrustAnchors::manifestPublicKey(), buildId,
-        QDateTime::currentDateTimeUtc());
-    if (envelope.isEmpty()) {
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "The server has no release manifest for this "
-                           "package (build %1).")
-                .arg(buildId));
-        return;
-    }
-
-    const QString downloadDir = userDataDir() + QStringLiteral("/downloads/manual");
-    const QString envelopePath =
-        downloadDir + QStringLiteral("/") + buildId +
-        QStringLiteral(".manifest");
-    QString leaseError;
-    const auto manifestLease = DownloadLease::acquire(envelopePath, &leaseError);
-    if (!manifestLease) {
-        finishElevatedFlow(leaseError);
-        return;
-    }
-    QSaveFile envelopeFile(envelopePath);
-    if (!envelopeFile.open(QIODevice::WriteOnly) ||
-        envelopeFile.write(envelope) != envelope.size() ||
-        !envelopeFile.commit()) {
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "The release manifest could not be stored."));
-        return;
-    }
-
-    beginInstallFromFiles(packagePath, envelopePath, true, manifestLease);
-}
-
 void VersionsPage::beginGetFromServer()
 {
     if (operationBusy())
@@ -1229,10 +1117,10 @@ void VersionsPage::beginInstallFromFiles(const QString& packagePath,
             return;
         }
     }
-    auto manifestLease = lease && lease->covers(manifestPath) ? lease
-                         : packageLease && packageLease->covers(manifestPath)
+    auto manifestLease = !manifestPath.isEmpty() && lease && lease->covers(manifestPath) ? lease
+                         : !manifestPath.isEmpty() && packageLease && packageLease->covers(manifestPath)
                              ? packageLease : std::shared_ptr<DownloadLease>();
-    if (!manifestLease && DownloadLease::isCachePath(manifestPath)) {
+    if (!manifestLease && !manifestPath.isEmpty() && DownloadLease::isCachePath(manifestPath)) {
         QString error;
         manifestLease = DownloadLease::acquire(manifestPath, &error);
         if (!manifestLease) {
@@ -1254,8 +1142,10 @@ void VersionsPage::beginInstallFromFiles(const QString& packagePath,
          packageLease = std::move(packageLease),
          manifestLease = std::move(manifestLease)]() {
             const InstallPreparation preparation =
-                InstallRequest::prepare(packagePath, manifestPath, publicKey,
-                                        now, explicitInstall);
+                (explicitInstall && manifestPath.isEmpty())
+                    ? InstallRequest::prepareStandalone(packagePath)
+                    : InstallRequest::prepare(packagePath, manifestPath, publicKey,
+                                              now, explicitInstall);
             QMetaObject::invokeMethod(
                 QCoreApplication::instance(),
                 [self, preparation]() {

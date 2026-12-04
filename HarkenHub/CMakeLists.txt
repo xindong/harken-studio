@@ -363,6 +363,22 @@ if(WIN32)
         VERSION "${HARKEN_HUB_VERSION}")
     add_dependencies(harken_hub harken_hub_legacy_launcher)
 
+    add_executable(harken_hub_cli
+        Source/App/CliLauncherMain.cpp "HarkenHub.rc")
+    set_target_properties(harken_hub_cli PROPERTIES
+        OUTPUT_NAME "HarkenHubCLI"
+        AUTOMOC OFF
+        AUTORCC OFF
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_link_options(harken_hub_cli PRIVATE
+        "/MANIFESTUAC:level='asInvoker'")
+    harken_attach_version_resource(
+        harken_hub_cli
+        "Harken Hub CLI"
+        "HarkenHubCLI.exe"
+        VERSION "${HARKEN_HUB_VERSION}")
+    add_dependencies(harken_hub harken_hub_cli)
+
     file(GENERATE
         OUTPUT "$<TARGET_FILE_DIR:harken_hub>/qt.conf"
         CONTENT "[Paths]\nPlugins = .\n"

@@ -5087,5 +5087,16 @@ Integration settings outside this directory and the project relationship are kep
     <message><source>HarkenStudio: %1</source><translation>HarkenStudio：%1</translation></message>
     <message><source>Projects open in this Studio version. Creating projects from Hub is unavailable.</source><translation>可以用此 Studio 版本打开工程，但无法从 Hub 新建工程。</translation></message>
     <message><source>Studio did not list its project templates.</source><translation>Studio 未能列出其工程模板。</translation></message>
+    <message><source> (Standalone, %1)</source><translation>（独立，%1）</translation></message>
+    <message><source> (%1)</source><translation>（%1）</translation></message>
+    <message><source>%1 — %2</source><translation>%1 — %2</translation></message>
+    <message><source>%1 (File not found)</source><translation>%1（文件不存在）</translation></message>
+    <message><source>%1
+%2</source><translation>%1
+%2</translation></message>
+    <message><source>Remove</source><translation>移除</translation></message>
+    <message><source>Opening...</source><translation>正在启动...</translation></message>
+    <message><source>Clean Up Missing Projects</source><translation>清理失效工程</translation></message>
+    <message><source>Clean Up Missing Projects (%1)</source><translation>清理失效工程 (%1)</translation></message>
 </context>
 </TS>

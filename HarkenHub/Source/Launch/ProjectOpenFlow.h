@@ -33,6 +33,11 @@ class ProjectOpenFlow
 public:
     static bool ensureRegistered(ProjectStore* store, const QString& path,
                                  QString* canonicalPath, QString* error);
+    static ProjectOpenOutcome resolveTargetBuild(
+        ProjectStore* store, const QString& canonicalPath,
+        const std::vector<InstalledVersion>& versions, QWidget* dialogParent,
+        ProjectRecord* recordOut, QString* buildIdOut,
+        const QString& selectedBuildId = {});
     static ProjectOpenOutcome open(ProjectStore* store,
                                    const QString& canonicalPath,
                                    const std::vector<InstalledVersion>& versions,

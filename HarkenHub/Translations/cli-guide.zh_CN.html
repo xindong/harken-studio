@@ -7,19 +7,19 @@
 <h1>用命令行操作 Harken Hub</h1>
 <p>CLI 让你不用打开 Hub 窗口，就能管理工程、Studio 版本和 Unity 集成包。它和 Hub 共用工程列表与设置。打开或创建工程时，仍会启动 Studio。</p>
 <h2>第一步：运行一条命令</h2>
-<p>在包含 <code>HarkenHub.exe</code> 的文件夹中打开 PowerShell，输入：</p>
-<pre>.\HarkenHub.exe --cli projects list | Out-String</pre>
+<p>在 Hub 安装目录打开 PowerShell 或命令提示符，输入：</p>
+<pre>.\HarkenHubCLI.exe projects list</pre>
 <p>返回内容是 JSON，一种便于人和程序读取的结构化文字。<code>ok: true</code> 表示命令成功，具体结果在 <code>data</code> 中。如果不在安装文件夹，请写出程序的完整路径；路径有空格时要加引号。</p>
-<pre>&amp; "C:\你的安装路径\HarkenHub.exe" --cli help</pre>
-<p>macOS 用户可在终端中运行 Hub 应用包内部的可执行文件，后面的命令和参数相同。<code>help</code> 会列出当前版本真正支持的命令。</p>
-<p>在交互式 PowerShell 窗口中，命令末尾加上 <code>| Out-String</code>，可以等待这个 Windows 桌面程序执行完并显示完整结果。脚本也应先等待进程退出，再读取退出码；PowerShell 中请在管道执行完后读取 <code>$LASTEXITCODE</code>。</p>
+<pre>&amp; "C:\你的安装路径\HarkenHubCLI.exe" help</pre>
+<p>macOS 用户可在终端中运行 <code>HarkenHub.app/Contents/MacOS/HarkenHub --cli ...</code>，后面的命令和参数相同。<code>help</code> 会列出当前版本真正支持的命令。</p>
+<p>在 Windows 上推荐使用 <code>HarkenHubCLI.exe</code>：它是标准控制台程序，终端会自动等待命令结束并直接设置 <code>$LASTEXITCODE</code>（或 <code>%ERRORLEVEL%</code>）。如果直接调用桌面程序 <code>HarkenHub.exe --cli ...</code>，在交互式 PowerShell 窗口末尾加上 <code>| Out-String</code> 可等待完整输出。</p>
 <h2>第二步：找到你要做的事</h2>
 <table><tr><th>想做什么</th><th>命令</th></tr>
 <tr><td>查看工程列表</td><td><code>projects list</code></td></tr>
 <tr><td>添加已有工程</td><td><code>projects add --path "D:\Audio\Game.hsp"</code></td></tr>
 <tr><td>打开已登记的工程</td><td><code>projects open --path "D:\Audio\Game.hsp"</code></td></tr>
 <tr><td>查看 Studio 版本与构建编号</td><td><code>versions list</code></td></tr>
-<tr><td>为工程选择 Studio 版本</td><td><code>projects select-version --path "D:\Audio\Game.hsp" --build BUILD_ID</code></td></tr>
+<tr><td>为工程选择 Studio 版本</td><td><code>projects select-version --path "D:\Audio\Game.hsp" --build BUILD_ID</code>（传 <code>auto</code> 可恢复自动选择）</td></tr>
 <tr><td>新建工程</td><td><code>projects create --build BUILD_ID --name GameAudio --location "D:\Audio"</code></td></tr>
 <tr><td>查看工程模板</td><td><code>projects templates --build BUILD_ID</code></td></tr>
 <tr><td>查看服务器版本</td><td><code>versions server</code></td></tr>
@@ -32,12 +32,12 @@
 <tr><td>读取最近活动日志</td><td><code>diagnostics logs --lines 100</code></td></tr>
 </table>
 <p>在 Windows 上，如果还没选过主题，Hub 默认使用深色。升级后会沿用你保存的选择。运行 <code>settings get</code>，可在 <code>data.theme</code> 中查看当前主题偏好。</p>
-<p>表中每条命令前都要加上 <code>.\HarkenHub.exe --cli</code>。<code>BUILD_ID</code> 要替换为版本列表返回的构建编号。CLI 修改设置后会保存；已经打开的 Hub 窗口需要重新打开才能读取界面与语言改动。自动更新选项会立即通知后台服务；开启时若服务未运行，会启动后台服务，不打开 Hub 窗口。</p>
+<p>表中每条命令前都要加上 <code>.\HarkenHubCLI.exe</code>（macOS 上为 <code>HarkenHub --cli</code>）。<code>BUILD_ID</code> 要替换为版本列表返回的构建编号。CLI 修改设置后会保存；已经打开的 Hub 窗口需要重新打开才能读取界面与语言改动。自动更新选项会立即通知后台服务；开启时若服务未运行，会启动后台服务，不打开 Hub 窗口。</p>
 <h2>第三步：先看清单，再确认改动</h2>
 <p>安装、修复、移除文件分两步。第一次运行命令，Hub 返回变更计划和 <code>confirmation</code> 确认标识。读完计划，确认无误后，在原命令后补上 <code>--confirm TOKEN</code> 再执行。</p>
-<pre>.\HarkenHub.exe --cli versions install --package "D:\Downloads\Studio.zip" --manifest "D:\Downloads\release.manifest"
-.\HarkenHub.exe --cli versions install --package "D:\Downloads\Studio.zip" --manifest "D:\Downloads\release.manifest" --confirm TOKEN</pre>
-<p>安装包和清单路径请使用下载命令实际返回的路径。<code>TOKEN</code> 要换成刚收到的确认标识。文件或选项变化后，旧标识会失效；请重新阅读新计划。安装、修复、卸载 Studio 时，Windows 可能弹出系统管理员授权提示。</p>
+<pre>.\HarkenHubCLI.exe versions install --package "D:\Downloads\Studio.zip"
+.\HarkenHubCLI.exe versions install --package "D:\Downloads\Studio.zip" --confirm TOKEN</pre>
+<p>若同目录存在配套 <code>.manifest</code> 或显式传入 <code>--manifest</code>，Hub 会同时校验签名发布清单；否则会直接校验离线 ZIP 包内清单与全部文件的 SHA-256 完整性。<code>TOKEN</code> 要换成刚收到的确认标识。文件或选项变化后，旧标识会失效；请重新阅读新计划。安装、修复、卸载 Studio 时，Windows 可能弹出系统管理员授权提示。</p>
 <p><code>projects remove</code> 只把工程移出 Hub 列表，<code>versions remove-local</code> 只移除本地构建登记，都不删除对应文件。<code>versions uninstall</code> 则会卸载已安装的 Studio 版本。修复损坏版本会替换安装目录，请先查看计划中的 <code>changes</code> 清单，特别注意标为 <code>remove</code>、将被删除的个人文件。</p>
 <h2>第四步：安装或更新 Unity 集成包</h2>
 <pre>.\HarkenHub.exe --cli integrations install --path "D:\UnityGame" --source "D:\Integration\Harken"</pre>

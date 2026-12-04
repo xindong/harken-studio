@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <vector>
 
@@ -59,6 +60,8 @@ public:
     static std::vector<InstalledVersion> scanLocalBuilds();
     static std::vector<InstalledVersion> scanManaged();
     static std::vector<InstalledVersion> scanAvailable();
+    static QHash<QString, QString> disambiguationSuffixes(
+        const std::vector<InstalledVersion>& versions);
 };
 
 }

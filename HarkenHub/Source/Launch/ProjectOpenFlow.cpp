@@ -46,9 +46,10 @@ bool ProjectOpenFlow::ensureRegistered(ProjectStore* store, const QString& path,
     return true;
 }
 
-ProjectOpenOutcome ProjectOpenFlow::open(
+ProjectOpenOutcome ProjectOpenFlow::resolveTargetBuild(
     ProjectStore* store, const QString& canonicalPath,
     const std::vector<InstalledVersion>& versions, QWidget* dialogParent,
+    ProjectRecord* recordOut, QString* buildIdOut,
     const QString& selectedBuildId)
 {
     const auto records = store->listProjects();
@@ -63,11 +64,12 @@ ProjectOpenOutcome ProjectOpenFlow::open(
             return {ProjectOpenOutcome::Result::Blocked, selection.errorCode,
                     hubText("Install a Studio version from Versions before opening this project.")};
         }
+        const auto suffixes = VersionScanner::disambiguationSuffixes(versions);
         QStringList choices;
         for (const auto& version : versions)
-            choices.append(QStringLiteral("%1 [%2] — %3")
-                .arg(version.semanticVersion, version.buildId,
-                     QDir::toNativeSeparators(version.executablePath)));
+            choices.append(QStringLiteral("%1%2 [%3] — %4")
+                .arg(version.semanticVersion, suffixes.value(version.buildId),
+                     version.buildId, QDir::toNativeSeparators(version.executablePath)));
         QDialog dialog(dialogParent);
         dialog.setWindowTitle(hubText("Select Version"));
         configureDialog(&dialog, QSize(640, 360));
@@ -88,8 +90,27 @@ ProjectOpenOutcome ProjectOpenFlow::open(
         selection.buildId = versions[static_cast<size_t>(list->currentRow())].buildId;
         store->setPreferredBuild(canonicalPath, selection.buildId);
     }
-    const auto decision = LaunchPreflight::evaluate(*record, versions, InstallIndex::snapshot(),
-        selection.buildId);
+    if (recordOut)
+        *recordOut = *record;
+    if (buildIdOut)
+        *buildIdOut = selection.buildId;
+    return {ProjectOpenOutcome::Result::Started, {}, {}};
+}
+
+ProjectOpenOutcome ProjectOpenFlow::open(
+    ProjectStore* store, const QString& canonicalPath,
+    const std::vector<InstalledVersion>& versions, QWidget* dialogParent,
+    const QString& selectedBuildId)
+{
+    ProjectRecord record;
+    QString buildId;
+    const auto targetOutcome = resolveTargetBuild(
+        store, canonicalPath, versions, dialogParent, &record, &buildId,
+        selectedBuildId);
+    if (targetOutcome.result != ProjectOpenOutcome::Result::Started)
+        return targetOutcome;
+    const auto decision = LaunchPreflight::evaluate(record, versions, InstallIndex::snapshot(),
+        buildId);
     store->setLastPreflight(canonicalPath, QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
     if (decision.verdict != LaunchVerdict::Ready)
         return {ProjectOpenOutcome::Result::Blocked, decision.blockCode, decision.reason};

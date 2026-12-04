@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 
 #include <algorithm>
 
@@ -205,6 +206,166 @@ std::vector<InstalledVersion> VersionScanner::scanAvailable()
                        }),
         versions.end());
     return versions;
+}
+
+QHash<QString, QString> VersionScanner::disambiguationSuffixes(
+    const std::vector<InstalledVersion>& versions)
+{
+    QHash<QString, QString> suffixes;
+    QHash<QString, std::vector<size_t>> groups;
+    for (size_t index = 0; index < versions.size(); ++index) {
+        const auto& version = versions[index];
+        const QString key = version.semanticVersion + QLatin1Char('\0') +
+                            QLatin1Char(version.isLocalBuild() ? '1' : '0');
+        groups[key].push_back(index);
+    }
+
+    const auto sameSegment = [](const QString& left, const QString& right) {
+#ifdef Q_OS_WIN
+        return left.compare(right, Qt::CaseInsensitive) == 0;
+#else
+        return left == right;
+#endif
+    };
+    const auto isGenericOutputSegment = [](const QString& segment) {
+        const QString lower = segment.toLower();
+        return lower == QStringLiteral("bin") ||
+               lower == QStringLiteral("release") ||
+               lower == QStringLiteral("debug") ||
+               lower == QStringLiteral("relwithdebinfo") ||
+               lower == QStringLiteral("minsizerel");
+    };
+    const auto directorySegments = [](const InstalledVersion& version) {
+        QString base = version.isLocalBuild()
+            ? QFileInfo(version.executablePath).absolutePath()
+            : version.installPath;
+        QString clean = QDir::cleanPath(QDir::fromNativeSeparators(base));
+        if (version.isLocalBuild() &&
+            clean.endsWith(QStringLiteral(".app/Contents/MacOS"), Qt::CaseInsensitive)) {
+            QDir bundleDir(clean);
+            bundleDir.cdUp();
+            bundleDir.cdUp();
+            bundleDir.cdUp();
+            clean = QDir::cleanPath(QDir::fromNativeSeparators(bundleDir.absolutePath()));
+        }
+        QStringList parts = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (parts.isEmpty() && !clean.isEmpty())
+            parts.append(clean);
+        return parts;
+    };
+
+    for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+        const auto& indices = it.value();
+        if (indices.size() == 1) {
+            const auto& single = versions[indices.front()];
+            suffixes.insert(single.buildId,
+                            single.isLocalBuild() ? text(" (Standalone)") : QString());
+            continue;
+        }
+
+        std::vector<QStringList> partsList;
+        partsList.reserve(indices.size());
+        for (size_t index : indices)
+            partsList.push_back(directorySegments(versions[index]));
+
+        while (true) {
+            bool canTrimCommonTail = !partsList.empty() && partsList.front().size() > 1;
+            if (canTrimCommonTail) {
+                const QString candidate = partsList.front().back();
+                for (size_t i = 1; i < partsList.size(); ++i) {
+                    if (partsList[i].size() <= 1 || !sameSegment(partsList[i].back(), candidate)) {
+                        canTrimCommonTail = false;
+                        break;
+                    }
+                }
+            }
+            if (!canTrimCommonTail)
+                break;
+            for (auto& parts : partsList)
+                parts.removeLast();
+        }
+
+        std::vector<QStringList> trimmedGeneric = partsList;
+        for (auto& parts : trimmedGeneric) {
+            while (parts.size() > 1 && isGenericOutputSegment(parts.back()))
+                parts.removeLast();
+        }
+        auto distinctCount = [&sameSegment](const std::vector<QStringList>& lists) {
+            int count = 0;
+            for (size_t i = 0; i < lists.size(); ++i) {
+                bool seen = false;
+                for (size_t j = 0; j < i; ++j) {
+                    if (lists[i].size() == lists[j].size()) {
+                        bool equal = true;
+                        for (qsizetype k = 0; k < lists[i].size(); ++k) {
+                            if (!sameSegment(lists[i][k], lists[j][k])) {
+                                equal = false;
+                                break;
+                            }
+                        }
+                        if (equal) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                }
+                if (!seen)
+                    ++count;
+            }
+            return count;
+        };
+        if (distinctCount(trimmedGeneric) == distinctCount(partsList))
+            partsList = std::move(trimmedGeneric);
+
+        qsizetype maxDepth = 1;
+        for (const auto& parts : partsList)
+            maxDepth = std::max(maxDepth, parts.size());
+
+        const int targetDistinct = distinctCount(partsList);
+        qsizetype chosenDepth = maxDepth;
+        for (qsizetype depth = 1; depth <= maxDepth; ++depth) {
+            std::vector<QStringList> tails;
+            tails.reserve(partsList.size());
+            for (const auto& parts : partsList)
+                tails.push_back(parts.mid(std::max<qsizetype>(0, parts.size() - depth)));
+            if (distinctCount(tails) == targetDistinct) {
+                chosenDepth = depth;
+                break;
+            }
+        }
+
+        QHash<QString, int> tagCounts;
+        QVector<QString> tags;
+        tags.reserve(static_cast<qsizetype>(indices.size()));
+        for (const auto& parts : partsList) {
+            const QString tag = parts.mid(std::max<qsizetype>(0, parts.size() - chosenDepth))
+                                    .join(QLatin1Char('/'));
+            tags.push_back(tag);
+#ifdef Q_OS_WIN
+            ++tagCounts[tag.toLower()];
+#else
+            ++tagCounts[tag];
+#endif
+        }
+
+        for (size_t pos = 0; pos < indices.size(); ++pos) {
+            const auto& version = versions[indices[pos]];
+            QString tag = tags[static_cast<qsizetype>(pos)];
+#ifdef Q_OS_WIN
+            const bool duplicateTag = tagCounts.value(tag.toLower()) > 1;
+#else
+            const bool duplicateTag = tagCounts.value(tag) > 1;
+#endif
+            if (tag.isEmpty() || duplicateTag)
+                tag = version.launchBuildId();
+            suffixes.insert(
+                version.buildId,
+                version.isLocalBuild()
+                    ? text(" (Standalone, %1)").arg(tag)
+                    : text(" (%1)").arg(tag));
+        }
+    }
+    return suffixes;
 }
 
 }

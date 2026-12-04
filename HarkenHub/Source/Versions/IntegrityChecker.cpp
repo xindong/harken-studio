@@ -1,6 +1,7 @@
 #include "Versions/IntegrityChecker.h"
 
 #include "Packaging/PackageReader.h"
+#include "Platform/PlatformPaths.h"
 
 #include <QFile>
 #include <QDir>
@@ -40,8 +41,9 @@ InstallationSnapshot IntegrityChecker::snapshot(const QString& installPath)
     return result;
 }
 
-IntegrityReport IntegrityChecker::check(
-    const QString& installPath, const QString& expectedPackageManifestHash)
+IntegrityReport verifyInstallation(
+    const QString& installPath, const QString& expectedPackageManifestHash,
+    bool fullContentHashes)
 {
     IntegrityReport report;
 
@@ -80,6 +82,7 @@ IntegrityReport IntegrityChecker::check(
         return report;
     }
 
+    const QString primaryBinary = studioBinaryRelativePath();
     for (const auto& value : files) {
         const QJsonObject entry = value.toObject();
         const QString relativePath = entry[QStringLiteral("path")].toString();
@@ -103,8 +106,10 @@ IntegrityReport IntegrityChecker::check(
             report.missingFiles.append(relativePath);
             continue;
         }
+        const bool hashThisFile = fullContentHashes || (relativePath == primaryBinary);
         if (info.size() != size ||
-            PackageReader::fileSha256Hex(absolutePath).toLower() != sha256)
+            (hashThisFile &&
+             PackageReader::fileSha256Hex(absolutePath).toLower() != sha256))
             report.mismatchedFiles.append(relativePath);
     }
 
@@ -117,6 +122,18 @@ IntegrityReport IntegrityChecker::check(
 
     report.ok = true;
     return report;
+}
+
+IntegrityReport IntegrityChecker::quickCheck(
+    const QString& installPath, const QString& expectedPackageManifestHash)
+{
+    return verifyInstallation(installPath, expectedPackageManifestHash, false);
+}
+
+IntegrityReport IntegrityChecker::check(
+    const QString& installPath, const QString& expectedPackageManifestHash)
+{
+    return verifyInstallation(installPath, expectedPackageManifestHash, true);
 }
 
 }

@@ -567,4 +567,78 @@ TEST_F(HubCliTest, IntegrationLifecycleReplacesTheInstallationDirectory)
     EXPECT_FALSE(QFileInfo::exists(installed));
 }
 
+TEST_F(HubCliTest, ConsoleLauncherAndLifecycleCommandsHandleDeletedPathsAndOfflinePackages)
+{
+#ifdef Q_OS_WIN
+    auto launcherEnv = environment;
+    launcherEnv.insert("HARKEN_HUB_CLI_TARGET", QStringLiteral(HARKEN_HUB_CLI_FIXTURE));
+    const auto runLauncher = [&](const QStringList& arguments, int expectedExit) {
+        QProcess launcher;
+        launcher.setProcessEnvironment(launcherEnv);
+        launcher.setWorkingDirectory(directory.path());
+        launcher.start(QStringLiteral(HARKEN_HUB_CLI_LAUNCHER_FIXTURE), arguments);
+        EXPECT_TRUE(launcher.waitForFinished(15000));
+        EXPECT_EQ(launcher.exitStatus(), QProcess::NormalExit);
+        EXPECT_EQ(launcher.exitCode(), expectedExit);
+        QJsonParseError parseError;
+        const auto doc = QJsonDocument::fromJson(launcher.readAllStandardOutput(), &parseError);
+        EXPECT_EQ(parseError.error, QJsonParseError::NoError);
+        return doc.object();
+    };
+    EXPECT_TRUE(runLauncher({"projects", "list"}, 0)["ok"].toBool());
+    EXPECT_FALSE(runLauncher({"unknown", "command"}, 2)["ok"].toBool());
+#endif
+
+    const auto localBuild = run({"versions", "add-local", "--path", QString::fromUtf8(HARKEN_HUB_STUDIO_FIXTURE)})
+        ["data"].toObject()["buildId"].toString();
+    ASSERT_FALSE(localBuild.isEmpty());
+    run({"versions", "remove-local", "--path", directory.filePath("unregistered/HarkenStudio.exe")}, 3);
+
+    const auto projectDir = directory.filePath("DeletedProject");
+    const auto projectFile = projectDir + "/DeletedProject.hsp";
+    write(projectFile, R"({"harkenDocument":{"type":"project.root"}})");
+    run({"projects", "add", "--path", projectFile});
+    run({"projects", "select-version", "--path", projectFile, "--build", localBuild});
+    EXPECT_EQ(run({"projects", "list"})["data"].toObject()["projects"].toArray()[0].toObject()["preferredBuild"].toString(), localBuild);
+    run({"projects", "select-version", "--path", projectFile, "--build", "auto"});
+    EXPECT_TRUE(run({"projects", "list"})["data"].toObject()["projects"].toArray()[0].toObject()["preferredBuild"].toString().isEmpty());
+
+    ASSERT_TRUE(QDir(projectDir).removeRecursively());
+    approve({"projects", "remove", "--path", projectDir});
+    EXPECT_TRUE(run({"projects", "list"})["data"].toObject()["projects"].toArray().isEmpty());
+
+    const auto game = directory.filePath("TempUnity");
+    for (const auto* folder : {"Assets", "Packages", "ProjectSettings"})
+        ASSERT_TRUE(QDir().mkpath(game + '/' + folder));
+    const auto audio = directory.filePath("LinkAudio.hsp");
+    write(audio, R"({"harkenDocument":{"type":"project.root"}})");
+    run({"integrations", "add-target", "--path", game});
+    const auto linked = approve({"integrations", "link", "--path", game, "--project", audio})["data"].toObject();
+    run({"integrations", "link", "--path", game, "--project", audio}, 3);
+    run({"integrations", "remove-target", "--path", game}, 3);
+    approve({"integrations", "unlink", "--id", linked["id"].toString()});
+    ASSERT_TRUE(QDir(game).removeRecursively());
+    approve({"integrations", "remove-target", "--path", game});
+    EXPECT_TRUE(run({"integrations", "list"})["data"].toObject()["targets"].toArray().isEmpty());
+
+    run({"diagnostics", "export", "--path", directory.path()}, 2);
+    run({"settings", "set", "--key", "project-location", "--value", directory.filePath("missing-dir")}, 2);
+    run({"settings", "set", "--key", "project-location", "--value", directory.path()});
+
+    const auto hash = [](const QByteArray& bytes) {
+        return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    };
+    const QByteArray binary("offline-studio");
+    const auto binaryRel = harken::hub::studioBinaryRelativePath().toUtf8();
+    const QJsonObject pkgManifest{
+        {"product", "HarkenStudio"}, {"version", "1.6.0"}, {"buildId", "offline.zip1"}, {"channel", "dev"},
+        {"files", QJsonArray{QJsonObject{{"path", QString::fromUtf8(binaryRel)}, {"size", binary.size()}, {"sha256", hash(binary)}}}}};
+    const auto offlineZip = directory.filePath("offline-studio.zip");
+    ASSERT_TRUE(HarkenHubTest::writeArchive(offlineZip, {
+        {binaryRel, binary}, {"package-manifest.json", QJsonDocument(pkgManifest).toJson(QJsonDocument::Compact)}}));
+    const auto offlineReview = run({"versions", "install", "--package", offlineZip}, 4);
+    EXPECT_TRUE(offlineReview["plan"].toObject()["release"].toObject()["standalonePackage"].toBool());
+    run({"versions", "install", "--package", offlineZip, "--allow-expired", "true"}, 2);
+}
+
 }
