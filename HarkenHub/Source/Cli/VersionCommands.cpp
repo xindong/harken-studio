@@ -490,7 +490,7 @@ Reply updates(const Arguments& args)
         bool dispatched = false;
         const auto resumeOnFailure = qScopeGuard([&] {
             if (!dispatched && stoppingBackground > 0
-                && !QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                && !startDetachedUninherited(QCoreApplication::applicationFilePath(),
                     {"--background", "--resume-after-pid", QString::number(stoppingBackground)}))
                 qWarning() << "Could not restart the Hub background service after the update failed";
         });

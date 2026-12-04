@@ -365,6 +365,7 @@ if(WIN32)
 
     add_executable(harken_hub_cli
         Source/App/CliLauncherMain.cpp "HarkenHub.rc")
+    target_link_libraries(harken_hub_cli PRIVATE advapi32)
     set_target_properties(harken_hub_cli PROPERTIES
         OUTPUT_NAME "HarkenHubCLI"
         AUTOMOC OFF

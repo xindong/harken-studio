@@ -173,7 +173,7 @@ Reply execute(const Arguments& args)
         if (automatic || key == "language") {
             const bool notified = SingleInstanceGuard::sendTo(SingleInstanceGuard::backgroundServerName(), {"--settings-changed"});
             if (automatic && value == "true" && !notified)
-                require(QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--background"}),
+                require(startDetachedUninherited(QCoreApplication::applicationFilePath(), {"--background"}),
                     "The setting was saved, but the background service could not be started");
             result["backgroundNotified"] = notified;
         }
@@ -294,6 +294,23 @@ void confirm(const Arguments& args, QJsonObject plan)
 void requireConsent(const QString& product)
 {
     require(legalDocument(product)["accepted"].toBool(), "Read and accept the current documents with legal show and legal accept --product " + product, "ConsentRequired");
+}
+
+bool startDetachedUninherited(const QString& program, const QStringList& arguments)
+{
+    QProcess process;
+    process.setProgram(program);
+    process.setArguments(arguments);
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+#ifdef Q_OS_WIN
+    process.setCreateProcessArgumentsModifier(
+        [](QProcess::CreateProcessArguments* createArgs) {
+            createArgs->inheritHandles = false;
+        });
+#endif
+    return process.startDetached();
 }
 
 int run(const QStringList& arguments)

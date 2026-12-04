@@ -3,6 +3,7 @@
 #endif
 
 #include <windows.h>
+#include <sddl.h>
 
 #include <cwchar>
 #include <string>
@@ -94,17 +95,68 @@ void writeOutputBytes(HANDLE destination, bool isConsole, const char* data, size
     }
 }
 
-void pumpPipe(HANDLE source, HANDLE destination)
+std::wstring currentUserPipeSddl()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return {};
+    DWORD length = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &length);
+    if (length == 0) {
+        CloseHandle(token);
+        return {};
+    }
+    std::vector<unsigned char> buffer(length);
+    auto* user = reinterpret_cast<TOKEN_USER*>(buffer.data());
+    LPWSTR sidText = nullptr;
+    std::wstring sddl;
+    if (GetTokenInformation(token, TokenUser, user, length, &length) &&
+        ConvertSidToStringSidW(user->User.Sid, &sidText)) {
+        sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" +
+               std::wstring(sidText) + L")";
+        LocalFree(sidText);
+    }
+    CloseHandle(token);
+    return sddl;
+}
+
+void pumpPipe(HANDLE source, HANDLE destination, HANDLE childProcess)
 {
     DWORD consoleMode = 0;
     const bool isConsole = destination && destination != INVALID_HANDLE_VALUE &&
                            GetConsoleMode(destination, &consoleMode) != 0;
 
+    HANDLE readEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!readEvent)
+        return;
+
     std::string pending;
     char buffer[4096];
-    DWORD bytesRead = 0;
-    while (ReadFile(source, buffer, sizeof(buffer), &bytesRead, nullptr) &&
-           bytesRead > 0) {
+    for (;;) {
+        OVERLAPPED overlapped{};
+        overlapped.hEvent = readEvent;
+        ResetEvent(readEvent);
+        DWORD bytesRead = 0;
+        const BOOL immediate =
+            ReadFile(source, buffer, sizeof(buffer), &bytesRead, &overlapped);
+        if (!immediate) {
+            const DWORD readError = GetLastError();
+            if (readError != ERROR_IO_PENDING)
+                break;
+            HANDLE waits[2] = {readEvent, childProcess};
+            const DWORD signaled =
+                WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+            if (signaled == WAIT_OBJECT_0) {
+                if (!GetOverlappedResult(source, &overlapped, &bytesRead, FALSE))
+                    break;
+            } else {
+                CancelIoEx(source, &overlapped);
+                if (!GetOverlappedResult(source, &overlapped, &bytesRead, TRUE))
+                    break;
+            }
+        }
+        if (bytesRead == 0)
+            break;
         if (!isConsole) {
             writeOutputBytes(destination, false, buffer, bytesRead);
             continue;
@@ -118,6 +170,7 @@ void pumpPipe(HANDLE source, HANDLE destination)
     }
     if (!pending.empty())
         writeOutputBytes(destination, isConsole, pending.data(), pending.size());
+    CloseHandle(readEvent);
 }
 
 }
@@ -159,19 +212,75 @@ int wmain(int argc, wchar_t* argv[])
     inheritAttributes.nLength = sizeof(inheritAttributes);
     inheritAttributes.bInheritHandle = TRUE;
 
-    HANDLE stdoutRead = nullptr;
-    HANDLE stdoutWrite = nullptr;
-    HANDLE stderrRead = nullptr;
-    HANDLE stderrWrite = nullptr;
-    if (!CreatePipe(&stdoutRead, &stdoutWrite, &inheritAttributes, 0))
+    const std::wstring pipeSddl = currentUserPipeSddl();
+    if (pipeSddl.empty())
+        return ERROR_ACCESS_DENIED;
+    PSECURITY_DESCRIPTOR pipeDescriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            pipeSddl.c_str(), SDDL_REVISION_1, &pipeDescriptor, nullptr))
         return static_cast<int>(GetLastError());
-    if (!CreatePipe(&stderrRead, &stderrWrite, &inheritAttributes, 0)) {
-        CloseHandle(stdoutRead);
-        CloseHandle(stdoutWrite);
-        return static_cast<int>(GetLastError());
+
+    SECURITY_ATTRIBUTES pipeServerAttributes{};
+    pipeServerAttributes.nLength = sizeof(pipeServerAttributes);
+    pipeServerAttributes.lpSecurityDescriptor = pipeDescriptor;
+    pipeServerAttributes.bInheritHandle = FALSE;
+
+    LARGE_INTEGER uniqueCounter{};
+    QueryPerformanceCounter(&uniqueCounter);
+    std::wstring pipeBase =
+        L"\\\\.\\pipe\\HarkenHubCLI-" +
+        std::to_wstring(GetCurrentProcessId()) + L"-" +
+        std::to_wstring(uniqueCounter.QuadPart);
+    std::wstring stdoutPipeName = pipeBase + L"-out";
+    std::wstring stderrPipeName = pipeBase + L"-err";
+
+    HANDLE stdoutRead = CreateNamedPipeW(
+        stdoutPipeName.c_str(),
+        PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED |
+            FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+            PIPE_REJECT_REMOTE_CLIENTS,
+        1, 65536, 65536, 0, &pipeServerAttributes);
+    if (stdoutRead == INVALID_HANDLE_VALUE) {
+        const DWORD createError = GetLastError();
+        LocalFree(pipeDescriptor);
+        return static_cast<int>(createError);
     }
-    SetHandleInformation(stdoutRead, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(stderrRead, HANDLE_FLAG_INHERIT, 0);
+
+    HANDLE stderrRead = CreateNamedPipeW(
+        stderrPipeName.c_str(),
+        PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED |
+            FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+            PIPE_REJECT_REMOTE_CLIENTS,
+        1, 65536, 65536, 0, &pipeServerAttributes);
+    LocalFree(pipeDescriptor);
+    if (stderrRead == INVALID_HANDLE_VALUE) {
+        const DWORD createError = GetLastError();
+        CloseHandle(stdoutRead);
+        return static_cast<int>(createError);
+    }
+
+    HANDLE stdoutWrite = CreateFileW(
+        stdoutPipeName.c_str(), GENERIC_WRITE, 0, &inheritAttributes,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stdoutWrite == INVALID_HANDLE_VALUE) {
+        const DWORD openError = GetLastError();
+        CloseHandle(stdoutRead);
+        CloseHandle(stderrRead);
+        return static_cast<int>(openError);
+    }
+
+    HANDLE stderrWrite = CreateFileW(
+        stderrPipeName.c_str(), GENERIC_WRITE, 0, &inheritAttributes,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stderrWrite == INVALID_HANDLE_VALUE) {
+        const DWORD openError = GetLastError();
+        CloseHandle(stdoutWrite);
+        CloseHandle(stdoutRead);
+        CloseHandle(stderrRead);
+        return static_cast<int>(openError);
+    }
 
     SIZE_T attributeListSize = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeListSize);
@@ -235,8 +344,9 @@ int wmain(int argc, wchar_t* argv[])
         return 3;
     }
 
-    std::thread stderrThread(pumpPipe, stderrRead, GetStdHandle(STD_ERROR_HANDLE));
-    pumpPipe(stdoutRead, GetStdHandle(STD_OUTPUT_HANDLE));
+    std::thread stderrThread(pumpPipe, stderrRead,
+                             GetStdHandle(STD_ERROR_HANDLE), process.hProcess);
+    pumpPipe(stdoutRead, GetStdHandle(STD_OUTPUT_HANDLE), process.hProcess);
     stderrThread.join();
 
     CloseHandle(stdoutRead);

@@ -587,6 +587,27 @@ TEST_F(HubCliTest, ConsoleLauncherAndLifecycleCommandsHandleDeletedPathsAndOffli
     };
     EXPECT_TRUE(runLauncher({"projects", "list"}, 0)["ok"].toBool());
     EXPECT_FALSE(runLauncher({"unknown", "command"}, 2)["ok"].toBool());
+
+    const auto openLegal = runLauncher({"legal", "accept", "--product", "studio"}, 4);
+    EXPECT_TRUE(runLauncher({"legal", "accept", "--product", "studio", "--confirm",
+                             openLegal["confirmation"].toString()}, 0)["ok"].toBool());
+    const auto openBuildId = runLauncher({"versions", "add-local", "--path",
+                                          QString::fromUtf8(HARKEN_HUB_STUDIO_FIXTURE)}, 0)
+                                 ["data"].toObject()["buildId"].toString();
+    ASSERT_FALSE(openBuildId.isEmpty());
+    const auto openProjectPath = directory.filePath("DetachedOpen.hsp");
+    write(openProjectPath, R"({"harkenDocument":{"type":"project.root"}})");
+    write(openProjectPath + ".scenario.json", "{}");
+    EXPECT_TRUE(runLauncher({"projects", "add", "--path", openProjectPath}, 0)["ok"].toBool());
+    QElapsedTimer openTimer;
+    openTimer.start();
+    const auto opened = runLauncher({"projects", "open", "--path", openProjectPath,
+                                     "--build", openBuildId}, 0);
+    EXPECT_TRUE(opened["ok"].toBool());
+    EXPECT_LT(openTimer.elapsed(), 5000);
+    const auto removeOpenReview = runLauncher({"projects", "remove", "--path", openProjectPath}, 4);
+    EXPECT_TRUE(runLauncher({"projects", "remove", "--path", openProjectPath, "--confirm",
+                             removeOpenReview["confirmation"].toString()}, 0)["ok"].toBool());
 #endif
 
     const auto localBuild = run({"versions", "add-local", "--path", QString::fromUtf8(HARKEN_HUB_STUDIO_FIXTURE)})

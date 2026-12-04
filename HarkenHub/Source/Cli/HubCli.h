@@ -37,5 +37,6 @@ void confirm(const Arguments& args, QJsonObject plan);
 QByteArray readFile(const QString& path);
 QString fileHash(const QString& path);
 void requireConsent(const QString& product);
+bool startDetachedUninherited(const QString& program, const QStringList& arguments);
 
 }

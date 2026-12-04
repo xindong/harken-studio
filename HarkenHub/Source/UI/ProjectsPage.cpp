@@ -1062,12 +1062,24 @@ void ProjectsPage::removeProjectFromList(const QString& canonicalPath)
 void ProjectsPage::onCleanupMissingClicked()
 {
     QStringList missingPaths;
-    for (auto it = projectMetadata_.cbegin(); it != projectMetadata_.cend(); ++it) {
-        if (!it.value().probe.ok && it.value().probe.errorCode == QStringLiteral("PROJECT_NOT_FOUND"))
+    bool restoredAny = false;
+    for (auto it = projectMetadata_.begin(); it != projectMetadata_.end();) {
+        if (!it.value().probe.ok
+            && it.value().probe.errorCode == QStringLiteral("PROJECT_NOT_FOUND")) {
+            if (QFileInfo(it.key()).isFile()) {
+                it = projectMetadata_.erase(it);
+                restoredAny = true;
+                continue;
+            }
             missingPaths.append(it.key());
+        }
+        ++it;
     }
-    if (missingPaths.isEmpty())
+    if (missingPaths.isEmpty()) {
+        if (restoredAny)
+            refresh();
         return;
+    }
     QStringList failures;
     for (const QString& path : missingPaths) {
         if (!store_->removeProject(path) && !store_->lastError().isEmpty()) {

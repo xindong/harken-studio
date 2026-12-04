@@ -96,6 +96,7 @@ add_dependencies(harken_hub_tests harken_hub_studio_fixture)
 add_dependencies(harken_hub_tests harken_hub_cli_fixture)
 if(WIN32)
     add_executable(harken_hub_cli_launcher_fixture ../Source/App/CliLauncherMain.cpp)
+    target_link_libraries(harken_hub_cli_launcher_fixture PRIVATE advapi32)
     set_target_properties(harken_hub_cli_launcher_fixture PROPERTIES
         AUTOMOC OFF
         AUTORCC OFF
