@@ -527,7 +527,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert any(value["id"] == platform for value in targets["platforms"]), targets
         assert authored_contents() == saved
         build_flags = ["build", "--project", str(project), "--all", "--platform-id", platform,
-                       "--self-clean", "off"]
+                       "--clean-redundant", "off"]
         for flags in (["--save"], ["--args", "{}"], ["--input", "-"], ["--timeout", "1"]):
             call(*build_flags, *flags, exit_code=2)
         call("list-targets", "--project", str(project), "--save", exit_code=2)
@@ -622,7 +622,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
             {"cmd": "set_item_property", "args": {"path": "TransientTone", "property": "steps",
                 "value": [{"type": "Play", "targetName": "tone"}]}},
             {"cmd": "export_pack", "args": {"output_path": str(transient),
-                "platform_ids": [platform], "all": True, "force": True, "self_clean": False}}
+                "platform_ids": [platform], "all": True, "force": True, "clean_redundant": False}}
         ])
         assert any(path.stem == "TransientTone" for path in transient.rglob("*.bytes"))
         assert authored_contents() == saved
@@ -633,11 +633,11 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert authored_contents() == saved
 
         rejected = root / "rejected-export"
-        for invalid in ({"all": "true"}, {"force": 1}, {"self_clean": "off"},
+        for invalid in ({"all": "true"}, {"force": 1}, {"clean_redundant": "off"},
                         {"platform_ids": []}, {"platform_ids": [platform, platform]},
                         {"platform_id": platform, "platform_ids": [platform]},
                         {"all": True, "action_name": "PlayTone"},
-                        {"self_clean": True, "action_name": "PlayTone"}):
+                        {"clean_redundant": True, "action_name": "PlayTone"}):
             execute("export_pack", {"output_path": str(rejected), **invalid}, exit_code=2)
         assert not rejected.exists()
 
@@ -651,21 +651,61 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         (saved_all / "obsolete.txt").write_text("obsolete", encoding="utf-8")
         saved = authored_contents()
         multiple = execute("export_pack", {"output_path": str(session_all), "platform_ids": platform_ids,
-                           "all": True, "force": True, "self_clean": True})
+                           "all": True, "force": True, "clean_redundant": True})
         assert multiple["result"]["success"], multiple
-        multiple_flags = ["build", "--project", str(project), "--all", "--self-clean", "on",
+        multiple_flags = ["build", "--project", str(project), "--all", "--clean-redundant", "on",
                           "--force", "--output", str(saved_all)]
         for platform_id in platform_ids:
             multiple_flags.extend(["--platform-id", platform_id])
         assert call(*multiple_flags)["result"]["success"]
-        assert not (session_all / "obsolete.txt").exists()
-        assert not (saved_all / "obsolete.txt").exists()
+        assert (session_all / "obsolete.txt").read_text(encoding="utf-8") == "obsolete"
+        assert (saved_all / "obsolete.txt").read_text(encoding="utf-8") == "obsolete"
         session_artifacts = {path.relative_to(session_all): path.read_bytes()
                              for path in session_all.rglob("*") if path.is_file()}
         saved_artifacts = {path.relative_to(saved_all): path.read_bytes()
                            for path in saved_all.rglob("*") if path.is_file()}
         assert session_artifacts == saved_artifacts
         assert authored_contents() == saved
+
+        default_flags = ["build", "--project", str(project), "--all", "--platform-id", platform,
+                         "--output", str(saved_all)]
+        for flags in (["--self-clean", "on"], ["--clean-redundant", "yes"],
+                      ["--clean-redundant", "on", "--clean-redundant", "off"]):
+            assert call(*default_flags, *flags, exit_code=2)["code"] == "USAGE"
+
+        def redundant_pack(directory):
+            init = directory / init_pack.relative_to(destination)
+            path = init.with_name("Retired.bytes")
+            path.write_bytes(init.read_bytes())
+            return path
+
+        for enabled in (True, False):
+            execute("set_build_auto_clean_redundant_exports", {"enabled": enabled}, save=True)
+            content = json.loads(project.read_text(encoding="utf-8"))["content"]
+            if enabled:
+                assert "buildAutoCleanRedundantExports" not in content
+            else:
+                assert content["buildAutoCleanRedundantExports"] is False
+            for override in (None, True, False):
+                clean = enabled if override is None else override
+                cli_options = [] if override is None else ["--clean-redundant", "on" if override else "off"]
+                stale = redundant_pack(saved_all)
+                assert call(*default_flags, *cli_options)["result"]["success"]
+                assert stale.exists() != clean
+                stale = redundant_pack(session_all)
+                ipc_options = {} if override is None else {"clean_redundant": override}
+                args = {"output_path": str(session_all), "platform_id": platform, **ipc_options}
+                assert execute("export_pack", args)["result"]["success"]
+                assert stale.exists() != clean
+
+        execute("set_build_auto_clean_redundant_exports", {"enabled": True}, save=True)
+        single_output = root / "single-export-cleanup"
+        single_args = {"output_path": str(single_output), "platform_id": platform}
+        assert execute("export_pack", single_args)["result"]["success"]
+        stale = redundant_pack(single_output)
+        assert execute("export_pack", {**single_args, "action_name": "PlayTone"})["result"]["success"]
+        assert stale.exists()
+        saved = authored_contents()
 
         journal = project_dir.with_name(project_dir.name + ".harken-project-transaction.json")
         journal.write_text("{}", encoding="utf-8")
@@ -727,7 +767,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert copied_source.is_relative_to(alternate.parent) and copied_source.name == "alternate-tone.wav"
         assert copied_source.read_bytes() == original
         alternate_output = root / "alternate-build"
-        call("build", "--project", str(alternate), "--all", "--platform-id", platform, "--self-clean", "off",
+        call("build", "--project", str(alternate), "--all", "--platform-id", platform, "--clean-redundant", "off",
              "--output", str(alternate_output))
         assert any(artifact.stem == "PlayAlternate" for artifact in alternate_output.rglob("*.bytes"))
     print("CLI protocol, desktop isolation, persistence, conversion, read-only builds and pack equivalence passed.")

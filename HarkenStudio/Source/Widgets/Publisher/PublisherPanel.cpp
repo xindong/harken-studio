@@ -561,12 +561,6 @@ QWidget* PublisherPanel::createToolbar()
     forceReexportBox_->setToolTip(tr("Rebuild selected packs even when their content is unchanged."));
     row->addWidget(forceReexportBox_);
 
-    selfCleaningBox_ = new QCheckBox(tr("Self-cleaning"));
-    selfCleaningBox_->setObjectName("packSelfCleaningCheck");
-    selfCleaningBox_->setChecked(true);
-    selfCleaningBox_->setToolTip(tr("Remove everything in the export directory that is not part of this export."));
-    row->addWidget(selfCleaningBox_);
-
     exportBtn_ = new SplitButton();
     auto* primaryButton = exportBtn_->primaryButton();
     primaryButton->setObjectName("projectPackGenerateAllBtn");
@@ -576,7 +570,7 @@ QWidget* PublisherPanel::createToolbar()
     exportBtn_->dropdownButton()->setToolTip(tr("More export actions"));
     exportAllAction_ = exportBtn_->addAction(
         tr("Export All"), this, [this] {
-            requestExport({}, true, forceReexportBox_->isChecked(), selfCleaningBox_->isChecked());
+            requestExport({}, true, forceReexportBox_->isChecked());
         });
     connect(primaryButton, &QPushButton::clicked,
             this, &PublisherPanel::onExportClicked);
@@ -1001,11 +995,11 @@ void PublisherPanel::addGenerationResult(const PackGenerationResult& result)
 
 void PublisherPanel::onExportClicked()
 {
-    requestExport({}, false, forceReexportBox_->isChecked(), selfCleaningBox_->isChecked());
+    requestExport({}, false, forceReexportBox_->isChecked());
 }
 
 void PublisherPanel::requestExport(const QStringList& packPaths, bool includeUnchecked,
-                                     bool forceReexport, bool selfCleaning)
+                                     bool forceReexport)
 {
     const auto* project = ProjectManager::instance().currentProject();
     if (!project || ProjectPlatformActivity::instance().isBusy()
@@ -1016,7 +1010,7 @@ void PublisherPanel::requestExport(const QStringList& packPaths, bool includeUnc
     if (platforms.isEmpty())
         return;
     emit exportRequested(platforms, packPaths, includeUnchecked,
-                         forceReexport, selfCleaning);
+                         forceReexport);
 }
 
 void PublisherPanel::updateExportButton()
@@ -1034,7 +1028,6 @@ void PublisherPanel::updateExportButton()
         exportAllAction_->setVisible(false);
         exportBtn_->dropdownButton()->setEnabled(false);
         forceReexportBox_->setEnabled(false);
-        selfCleaningBox_->setEnabled(false);
         return;
     }
     const auto* project = ProjectManager::instance().currentProject();
@@ -1065,7 +1058,6 @@ void PublisherPanel::updateExportButton()
     exportBtn_->dropdownButton()->setEnabled(enabled && partial);
 
     forceReexportBox_->setEnabled(enabled);
-    selfCleaningBox_->setEnabled(enabled);
 }
 
 void PublisherPanel::onPackItemChanged(QTreeWidgetItem* item, int column)

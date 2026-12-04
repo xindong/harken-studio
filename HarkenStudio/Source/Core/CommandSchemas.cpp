@@ -357,7 +357,8 @@ const QMap<QString, Contract>& contracts()
         put({"set_pack_export_selected_platforms"}, object({{"platform_ids", array(projectPlatformIdSchema(), 0, true)}}, {"platform_ids"}));
         put({"set_project_languages"}, object({{"languages", array(text(), 0, true)}}, {"languages"}));
         put({"set_pack_build_output_dir"}, object({{"path", text(false)}}, {"path"}));
-        put({"set_build_project_data_export", "set_build_pack_metadata_export"}, object({{"enabled", boolean()}}, {"enabled"}));
+        put({"set_build_auto_clean_redundant_exports", "set_build_project_data_export", "set_build_pack_metadata_export"},
+            object({{"enabled", boolean()}}, {"enabled"}));
         put({"set_build_waveform_settings"}, object({{"enabled", boolean()}, {"path", text(false)}}, {"enabled", "path"}));
         put({"set_action_pack_targeting"}, object({{"stableId", uuid()}, {"allPlatforms", boolean()},
             {"platform_ids", array(projectPlatformIdSchema(), 0, true)}, {"language", text(false)}}, {"stableId"}));

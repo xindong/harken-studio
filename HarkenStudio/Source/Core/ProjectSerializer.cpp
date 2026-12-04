@@ -1283,6 +1283,8 @@ QJsonObject ProjectSerializer::projectDocument(const QString& filePath,
     if (!project.packBuildOutputDir.isEmpty()) {
         root["packBuildOutputDir"] = PathUtils::normalizePackBuildOutputDir(project.packBuildOutputDir, filePath);
     }
+    if (!project.buildAutoCleanRedundantExports)
+        root["buildAutoCleanRedundantExports"] = false;
     if (project.buildExportProjectData)
         root["buildExportProjectData"] = true;
     if (project.buildExportPackMetadata)
@@ -1642,6 +1644,7 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
     if (!PathUtils::isValidPackBuildOutputDir(project.packBuildOutputDir, project.projectPath))
         warnings_.append(PathUtils::packBuildOutputLocationError());
 
+    project.buildAutoCleanRedundantExports = root["buildAutoCleanRedundantExports"].toBool(true);
     project.buildExportProjectData = root["buildExportProjectData"].toBool(false);
     project.buildExportPackMetadata = root["buildExportPackMetadata"].toBool(false);
     project.buildExportWaveforms = root["buildExportWaveforms"].toBool(false);

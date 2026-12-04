@@ -1232,6 +1232,13 @@ void ProjectManager::setPackBuildOutputDirInternal(const QString& value)
     emit projectPublishSettingsChanged();
 }
 
+void ProjectManager::setBuildAutoCleanRedundantExportsInternal(bool enabled)
+{
+    if (!m_currentProject || m_currentProject->buildAutoCleanRedundantExports == enabled) return;
+    m_currentProject->buildAutoCleanRedundantExports = enabled;
+    emit projectPublishSettingsChanged();
+}
+
 void ProjectManager::setBuildProjectDataExportInternal(bool enabled)
 {
     if (!m_currentProject || m_currentProject->buildExportProjectData == enabled) return;

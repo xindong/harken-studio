@@ -343,7 +343,7 @@ private:
     void generateProjectPacks(const QStringList& platforms = {},
                               const QStringList& packPaths = {},
                                bool includeUnchecked = false,
-                               bool forceReexport = false, bool selfCleaning = false);
+                               bool forceReexport = false);
     void recordPackGenerationResult(const QString& packName, uint32_t objectID,
                                     bool success, const QString& outputPath,
                                     const QString& error, qint64 bytes,

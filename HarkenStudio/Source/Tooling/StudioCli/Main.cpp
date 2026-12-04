@@ -160,11 +160,11 @@ QString commandHelp(const QString& command)
             "The project must be closed in other Studio and CLI sessions.\n"
             "Use the returned platform UUIDs with build --platform-id.\n")},
         {QStringLiteral("build"), QStringLiteral(
-            "Usage: HarkenStudioCLI build --project <project.hsp> --all --platform-id <UUID> --self-clean <on|off>\n"
+            "Usage: HarkenStudioCLI build --project <project.hsp> --all --platform-id <UUID> [--clean-redundant <on|off>]\n"
             "                             [--output <directory>] [--force] [--json] [--verbose]\n\n"
             "Build all Actions from a saved project without changing authored project files.\n"
             "  --platform-id <UUID>  Required; repeat for multiple project platforms.\n"
-            "  --self-clean on|off   Required; remove obsolete outputs only after successful builds.\n"
+            "  --clean-redundant on|off   Remove redundant Harken exports after all requested platforms succeed. Omit to use the project setting.\n"
             "  --output <directory> Output directory; relative paths use the project directory.\n"
             "  --force              Rebuild instead of reusing valid outputs.\n"
             "  --json               Write one compact JSON response.\n"
@@ -247,7 +247,7 @@ int main(int argc, char* argv[])
         "Creation and external operations such as export write their own outputs.\n"
         "A batch stops on its first error and is not an atomic transaction.\n"
         "build and list-targets require --project and read the saved project without upgrading or recovering it.\n"
-        "build requires --all, one or more --platform-id values, and --self-clean on|off.\n\n"
+        "build requires --all and one or more --platform-id values.\n\n"
         "Examples:\n"
         "  HarkenStudioCLI instances --json\n"
         "  HarkenStudioCLI --instance <id> exec get_project_info --json\n"
@@ -260,7 +260,7 @@ int main(int argc, char* argv[])
         "  HarkenStudioCLI shell --project ./GameAudio/GameAudio.hsp\n"
         "  HarkenStudioCLI exec export_pack --project ./GameAudio/GameAudio.hsp --input export.json --json\n"
         "  HarkenStudioCLI list-targets --project ./GameAudio/GameAudio.hsp --json\n"
-        "  HarkenStudioCLI build --project ./GameAudio/GameAudio.hsp --all --platform-id <UUID> --self-clean on --json\n\n"
+        "  HarkenStudioCLI build --project ./GameAudio/GameAudio.hsp --all --platform-id <UUID> --clean-redundant on --json\n\n"
         "Exit codes: 0 success, 1 execution failure, 2 invalid usage/input, 124 timeout, 130 interruption."));
     parser.addHelpOption();
     parser.addVersionOption();
@@ -276,7 +276,7 @@ int main(int argc, char* argv[])
     parser.addOption({QStringLiteral("verbose"), QStringLiteral("Include debug diagnostics on stderr.")});
     parser.addOption({QStringLiteral("all"), QStringLiteral("Build every Action for the requested platforms.")});
     parser.addOption({QStringLiteral("platform-id"), QStringLiteral("Build project platform UUID; may be repeated."), QStringLiteral("UUID")});
-    parser.addOption({QStringLiteral("self-clean"), QStringLiteral("Remove outputs outside this build: on or off."), QStringLiteral("on|off")});
+    parser.addOption({QStringLiteral("clean-redundant"), QStringLiteral("Remove redundant Harken exports: on or off. Omit to use the project setting."), QStringLiteral("on|off")});
     parser.addOption({QStringLiteral("output"), QStringLiteral("Build output directory; relative paths use the project directory."), QStringLiteral("directory")});
     parser.addOption({QStringLiteral("force"), QStringLiteral("Force rebuilding packs.")});
     parser.addOption({QStringLiteral("search"), QStringLiteral("Filter commands by name, description or category."), QStringLiteral("text")});
@@ -341,7 +341,7 @@ int main(int argc, char* argv[])
         return usage(QStringLiteral("A command is required. Run HarkenStudioCLI --help."));
     const QString command = positional.front();
     for (const auto& option : {QStringLiteral("project"), QStringLiteral("args"), QStringLiteral("input"),
-                              QStringLiteral("timeout"), QStringLiteral("self-clean"), QStringLiteral("output"),
+                              QStringLiteral("timeout"), QStringLiteral("clean-redundant"), QStringLiteral("output"),
                               QStringLiteral("search"), QStringLiteral("category")}) {
         if (parser.values(option).size() > 1)
             return usage(QStringLiteral("--%1 may only be specified once.").arg(option));

@@ -13,6 +13,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QFile>
+#include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QTemporaryDir>
@@ -139,6 +141,45 @@ TEST_F(ProjectSettingsPanelTest, ConcurrentChangesCannotBeOverwrittenByUnfinishe
     EXPECT_EQ(ProjectManager::instance().currentProject()->platforms.first().name, QStringLiteral("External"));
     EXPECT_EQ(ProjectManager::instance().packBuildOutputDir(), QStringLiteral("ExternalPacks"));
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 2);
+}
+
+TEST_F(ProjectSettingsPanelTest, RedundantExportSettingUsesProjectHistoryAndPersists)
+{
+    auto& manager = ProjectManager::instance();
+    const auto path = manager.currentProject()->projectPath;
+    const auto savedContent = [&] {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject{};
+        return QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("content")).toObject();
+    };
+    ProjectSettingsPanel panel;
+    auto* cleanup = panel.findChild<QCheckBox*>("buildAutoCleanRedundantExportsCheckBox");
+    ASSERT_NE(cleanup, nullptr);
+    EXPECT_TRUE(cleanup->isChecked());
+    const auto key = QStringLiteral("buildAutoCleanRedundantExports");
+    const auto initialContent = savedContent();
+    ASSERT_FALSE(initialContent.isEmpty());
+    EXPECT_FALSE(initialContent.contains(key));
+
+    cleanup->click();
+    EXPECT_FALSE(manager.currentProject()->buildAutoCleanRedundantExports);
+    ASSERT_EQ(UndoRedoManager::instance().undoStack()->count(), 1);
+    UndoRedoManager::instance().undo();
+    EXPECT_TRUE(cleanup->isChecked());
+    UndoRedoManager::instance().redo();
+    EXPECT_FALSE(cleanup->isChecked());
+
+    ASSERT_TRUE(ActionManager::instance().execute("set_build_auto_clean_redundant_exports",
+        {{"enabled", true}}, ActionSource::IPC).success);
+    EXPECT_TRUE(cleanup->isChecked());
+    UndoRedoManager::instance().undo();
+    EXPECT_FALSE(cleanup->isChecked());
+    ASSERT_TRUE(manager.saveProject());
+    EXPECT_EQ(savedContent().value(key), QJsonValue(false));
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(path));
+    EXPECT_FALSE(manager.currentProject()->buildAutoCleanRedundantExports);
+    EXPECT_FALSE(cleanup->isChecked());
 }
 
 TEST_F(ProjectSettingsPanelTest, InvalidInputIsMarkedAndRestoredWithoutCreatingHistory)

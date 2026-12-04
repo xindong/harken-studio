@@ -10,7 +10,8 @@ v7/v8 工程升级时同步转换历史输出路由字段及效果条目结构�
 
 | 配置／产物 | 默认值或位置 | 当前内容与边界 |
 |---|---|---|
-| Publish Directory | 工程目录下 BuildPacks | 以工程目录为相对路径基准，无法相对化时保留绝对路径 |
+| Export Directory | 工程目录下 BuildPacks | 以工程目录为相对路径基准，无法相对化时保留绝对路径 |
+| Auto-clean Redundant Exports | 开启 | 全量导出的所有选中平台成功后，清理本轮不再需要的 Harken 产物 |
 | Waveform File Directory | BuildPacks/Waveforms | 与发布目录采用相同路径保存方式 |
 | Pack 包体 | 平台目录下的 Init.bytes、Action 包等 | Init 始终包含，未变化时可复用 |
 | 包伴随 JSON | 每个 .bytes 同目录、同名 .json | 必含 packMetadataVersion 和名称映射；可附加 metadata、waveforms |
@@ -37,11 +38,10 @@ CLI 构建结果的每个媒体包含 `format`、`originalBytes`、`outputBytes`
 | Export Checked | 按各目标平台及语言的包勾选导出；未选平台时按钮禁用 |
 | Export All | 导出全部包，不改变已有勾选状态 |
 | Force Re-export | 默认关闭；开启时强制重新生成本次范围内的包，仅作用于常规 Export／Export All |
-| Self-cleaning | 默认开启；所选平台全部成功后清理整个目标目录，仅保留本次有效产物；关闭时保留退出清单的文件 |
-| 右键 Export／Force Re-export | 以点击的 Action 包及对应清单为内容更新目标，忽略底部两开关，不清理，保留其他 Action 包内容。复用既有 Init，按需更新 Ducking 接收器，缺少 Init 时创建 |
+| 右键 Export／Force Re-export | 以点击的 Action 包及对应清单为内容更新目标，保留其他 Action 包内容。复用既有 Init，按需更新 Ducking 接收器，缺少 Init 时创建 |
 | 分语言导出 | 各语言按独立选择出包；同语言 PostAction 依赖被取消勾选时报错 |
 
-表注：Self-cleaning 包含取消、删除或改名的平台目录，以及任意后缀文件和 Unity .meta。右键单包导出不自动导出依赖包，也不检查混合新旧包的共享内容兼容性。
+表注：冗余产物清理由工程发布设置控制。未选中平台、Unity .meta 和用户文件保留。右键单包导出不执行清理，不自动导出依赖包，也不检查混合新旧包的共享内容兼容性。
 
 ## 独立构建入口
 
@@ -66,24 +66,24 @@ Studio 的 Publisher 窗口及操作命令与 CLI 命令目录分别注册；共
 
 ```text
 HarkenStudioCLI list-targets --project <project.hsp> --json
-HarkenStudioCLI build --project <project.hsp> --all --platform-id <UUID> [--platform-id <UUID> ...] --self-clean <on|off> [--output <directory>] [--force] [--json]
+HarkenStudioCLI build --project <project.hsp> --all --platform-id <UUID> [--platform-id <UUID> ...] [--clean-redundant <on|off>] [--output <directory>] [--force] [--json]
 ```
 
 | 合同 | 当前规则 |
 |---|---|
 | 工程读取 | `build`、`list-targets` 只读完整已保存工程；无需启动 Studio；不保存、升级或恢复工程事务，遇恢复或升级需求时失败 |
 | 工程占用 | Studio 已打开同一工程时拒绝执行，不激活 Studio 窗口 |
-| 构建范围 | 显式指定全部包、平台 UUID 及自清理开关；沿用工程语言、元数据与波形设置 |
+| 构建范围 | 显式指定全部包和平台 UUID。省略 `--clean-redundant` 时沿用工程设置，传入 `on` 或 `off` 时覆盖本次导出。沿用工程语言、元数据与波形设置 |
 | 参数边界 | 已保存工程入口不接受编辑输入、`--save` 或 `--timeout`；多次 `--platform-id` 必须合法、无重复且属于当前工程 |
 | 输出目录 | 默认使用工程配置；覆盖参数中的相对路径以工程目录为基准 |
 | 只读范围 | 不改写创作文件；打包仍写出包体、伴随文件、`.cache/pack`、资产源状态及临时锁，不保证整个工程目录无写入 |
 | 目标发现 | JSON 提供 projectId、平台 id/name/basePlatform、语言、Action stableId/name |
 | JSON 输出 | `--json` 使用 CLI 的 `protocolVersion: 1` 与 `status` 外层结果；目标信息或构建结果位于 `result` |
 | 返回值 | 成功 0；失败 1；用法错误 2；取消 130 |
-| 取消边界 | Ctrl+C 请求取消；已完成包保留，不执行根目录项目信息与自清理 |
+| 取消边界 | Ctrl+C 请求取消。已完成的包保留，已完成的清理不回滚 |
 | 部署 | 发布 Studio 与 CLI 两个入口及运行库、schema；Windows CLI 为 HarkenStudioCLI.exe，macOS 位于应用包 Contents/MacOS/HarkenStudioCLI；CLI 也可单独构建部署 |
 
-会话导出继续通过 `exec export_pack` 或 `run` 中的 `export_pack` 请求调用。JSON 参数 `all`、`force`、`self_clean` 均为布尔值，默认 `false`，分别控制包含未勾选包、强制重打及成功后的自清理。`platform_id` 与新增 `platform_ids` 互斥；列表须非空、无重复且全部为当前工程的平台 UUID，均省略时沿用导出选择。非空 `action_name` 不能搭配 `all=true` 或 `self_clean=true`；单 Action 导出保持不清理其他包。完整入口与参数对照见 [HarkenStudioCLI 命令总览](studioCLI-commands.md)。
+会话导出继续通过 `exec export_pack` 或 `run` 中的 `export_pack` 请求调用。布尔参数 `all` 和 `force` 分别控制包含未勾选包和强制重打，默认 `false`。可选布尔参数 `clean_redundant` 覆盖工程清理设置。`platform_id` 与 `platform_ids` 互斥，列表须非空、无重复且全部为当前工程的平台 UUID，均省略时沿用导出选择。非空 `action_name` 不能搭配 `all=true` 或 `clean_redundant=true`，单 Action 导出不执行清理。完整入口与参数对照见 [HarkenStudioCLI 命令总览](studioCLI-commands.md)。
 
 ## 构建输入与复用
 
@@ -102,7 +102,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 2. 建立该平台的 Action 依赖闭包及语言选择。目标已有包记录且未强制重打时，派生包输入身份并与 `builds.json` 比较，查询相关源及已知产物的原生状态；完整命中即跳过该平台的编译。无历史记录或强制重打时直接进入媒体准备。
 3. 对需要构建的包准备媒体。源状态相同直接使用资产登记中的摘要和音频元数据；变化或状态不可靠时，复制稳定源的同时计算摘要。只有转换或波形生成实际需要样本时才读取样本；已有有效转换 PCM 直接载入。
 4. 编译同平台、同语言的共享逻辑和资源，确定包依赖与资源归属。包体直接写入最终 `.bytes`，再完成必需的伴随 JSON 及已开启的附加输出。每个成功包独立记入结果，失败包及依赖它的包报错，独立包和后续平台继续。
-5. 未取消时处理可选 `Project.json`。只有全部选中平台成功且启用 Self-cleaning 时枚举目标目录、清理退出本次清单的文件；不清理请求不为收尾扫描整个输出目录。不重新读取所有包，不在平台结束或请求结束再次验证源文件。
+5. 未取消时处理可选 `Project.json`。全部选中平台成功且启用 Auto-clean Redundant Exports 时，对选中目录和缓存记录中的失效目录识别 `.bytes`、`.pack` 的 Harken 文件头及其伴随 JSON。按本轮有效产物清单清理冗余文件。波形清理覆盖当前波形目录以及缓存记录的旧路径，并保留未选中现存平台仍引用的波形。
 6. 对尚未派生输入的成功包，使用本请求已知源身份补齐记录；部分失败只派生成功路径，取消时不再派生新输入。实际进入过构建时先回收无用 PCM，并在尚未读取到 version 3 状态时清理旧缓存，然后将构建记录和资产源状态各保存一次，未变不写。全部命中时不扫描转换目录。
 
 包输入身份包含编译器身份、实际平台配置、公共编译选项、本包 Action 依赖闭包及祖先对象语义、源内容身份和有效转换设置；对象摘要在请求内复用。Init 另包含总线／变量／衰减配置和本次包输入集合。仍需遍历工程图、建立计划并计算这些身份；不声称重打完全没有计算。notes、color、编辑器位置、未引用资产和只影响 `Project.json` 的信息不作为包内容输入。
@@ -163,7 +163,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | 旧缓存清理 | 仅未读到 version 3 的首次／旧状态构建，在保存 version 3 前移除 pack/targets、pack/sources.json、pack-build、pack-inputs、media/pack-derivatives、pack-artifacts.json 和 .vkd.source.json。已读到 version 3 就不再扫描；没有额外迁移标记，删除失败只记日志、不重试 |
 | 打包选择 | 工程内 `.user/pack-export-selection.json` 保存个人选择。首次打开缺少此文件的工程时，优先从原有 QSettings 的 `PackExportSelection/<projectId>` 读取，其次读取工程旧缓存。写入成功后清理本工程的旧缓存文件，保留设置键供其他工程副本迁移。另存为会将当前选择写入新目录 |
 | 部分打包的保留包发现 | 仅部分打包实际进入构建时枚举最终平台目录，发现仍在磁盘上的保留包，用于容量合并与必要更新；成功缓存不是完整产物清单。完整复用不增加扫描，不保存失败清单或恢复标记 |
-| 输出清理 | 仅 Self-cleaning 请求枚举并清理目标文件；删除成功后同步删掉状态表中退出本输出根的目标／包记录，其他输出根记录保留；删除失败报告错误 |
+| 输出清理 | 只删除已识别且本轮不需要的产物。未选中现存平台与其他输出根的目标记录保留，成功后移除本输出根的失效平台记录并裁剪选中平台包记录。缺少缓存记录的旧平台目录保留。单项删除失败后继续处理其余文件，收尾报告错误 |
 | 目标记录回收 | 读状态表时按当前平台定义移除已删除平台；状态表确有变更而需要保存时顺便移除已不存在的目标目录。完整命中不为此扫描其他目标，仍存在的其他输出根记录保留 |
 
 源身份保留严格的变更状态：Windows 本地 NTFS／ReFS 使用卷／文件 ID、大小、LastWriteTime、ChangeTime；macOS 本地 APFS 使用设备、inode、大小、mtime、ctime；Linux 使用满足精度要求的相应状态。不能可靠获得源状态时不复用旧源摘要。生成的包体、JSON 和波形只保存文件身份、大小、mtime，设为只读不触发重写；这是一般变更检测，不承担内容完整性审计，也不检测人为原位修改后恢复大小和 mtime 的情况。
@@ -193,6 +193,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | 元数据先写临时文件并比较 | `global/InfoFile_InfoFileGenerator_InfoFile_WriteMainB_15b3a8bd04fa.c:141` 写临时路径，`:367` 比较新旧内容，`:454` 调用 `HandleTempFile`；`SoundBankFileManagerPaths/HandleTempFile.c:16` 相同则删除临时文件，不同且无需 Source Control 处理时删除旧目标并 Move。不能概括成 Wwise 所有文件都直接覆盖 |
 | 单 Bank 失败继续其他 Bank | `SoundBankEngine/GenerateSoundBanksInternal.c:988` 写失败退出当前 Bank 的语言循环，`:1026` 仅 ShouldStop 终止整轮，`:1043` 继续下一 Bank。该 Bank 剩余语言会跳过；平台前置失败仍可阻断该平台 |
 | 失败文件清理 | `SoundBankGenerator/WriteSoundBankToDisk.c:247` 对错误或不允许的超限尝试删除本次选择的路径，没有恢复旧文件。`:154` 的打开失败也能进入该分支；Harken 只删除已成功打开并截断后的未完成文件，不照搬此边界 |
+| 冗余产物清理 | `SoundBankFileManager::LoadBankFileInfo` 按 Bank、伴随元数据和 `.wem` 等已知文件类型登记现存产物，生成时标记仍需要的产物。`RemoveUnusedFiles` 删除已存在且不再需要的产物，失败时报告 `Failed to remove unused file`。`RemoveEmptyFolders` 只删除空目录。`SoundBankSettingsPersistence::GetFlags` 处理工程级开关 `bRemoveUnusedGeneratedFiles` |
 | 收尾保存缓存 | `SoundBankEngine/GenerateSoundBanksInternal.c:290` 统一调用缓存 Save；`lib/SoundBankInfoCache/Save.c:98` 直接覆盖写 .dat，并未先判断整个缓存是否变化；`:147` 起仅对更新的 Bank 补查写入时间。收尾没有重新读取所有 Bank 载荷的证据 |
 
 `lib/SoundBankInfoCache/IsBankFileUpToDate.c` 先比较设置与文件时间，时间变化时只读 48 字节 Bank 头再核对逻辑身份。可借鉴的是职责清楚、按需读取、逐包处理；不能推导为完全不计算、不写缓存或不使用临时文件。Harken 保留未变缓存不写、独立语言继续的现有行为。真实 test-wwise 的 .wproj 是 2024.1.9，其当前仅见 CacheVersion 和 LMDB 文件的缓存不能作为完整 2026 文件清单。
@@ -250,8 +251,8 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | 平台公共结构错误 | 采样率、总线／身份、全局变量、总容量等错误结束当前平台；后续平台继续 |
 | 共享字段组解析失败 | Output／Send／Spatial 引用等错误仍会使共享字段组快照失败并结束该平台；此边界尚不按包隔离 |
 | 独立失败 | 独立包及后续平台继续；已完成包保留，不回滚整个目录 |
-| 取消 | 停止后续工作，保留此前完成包；未完成文件不取得成功记录；不执行根目录项目信息／自清理 |
-| 未取消但部分失败 | 仍处理项目元数据并保存成功包状态；不执行 Self-cleaning |
+| 取消 | 停止后续工作，保留此前完成包。收尾开始前取消会跳过项目信息和清理，清理期间取消时已删文件不回滚 |
+| 未取消但部分失败 | 平台部分失败时仍处理项目元数据并保存成功包状态，跳过冗余产物清理 |
 | 关闭项目信息导出 | 未取消的请求删除根目录 Project.json；旧 ProjectData.json 同时清理 |
 | 关闭包元数据导出 | 本次重建的伴随 JSON 移除 metadata；未选中包的伴随文件保留 |
 
@@ -261,7 +262,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 |---|---|---|
 | Name、语言分区 | 当前工程 | 由 Action 和语言依赖派生 |
 | 包勾选、Export Platforms | 工程内 `.user/pack-export-selection.json` | 不进入工程撤销栈；包勾选不改变导出平台选择 |
-| Built、Size、Modified、File、Version | builds.json 的启动投影及会话内存 | 从已知成功包和实际文件恢复，不另写显示缓存；构建成功与 Self-cleaning 已知删除同步更新 |
+| Built、Size、Modified、File、Version | builds.json 的启动投影及会话内存 | 从已知成功包和实际文件恢复，不另写显示缓存。构建成功时更新对应平台，清理时按实际删除的 Pack 路径移除记录 |
 | Result、Cost | 当前工程会话 | GUI 与 IPC 共用；工程关闭后清空，不写缓存或工程文件 |
 | Cost 统计口径 | 每包资源准备与写包 | 不包含共享编译和请求末尾处理耗时，表头与单元格提示说明口径 |
 | 全局阶段 | 当前构建任务 | 显示媒体准备、共享编译、写包及输出整理；不再显示暂存验证或事务发布阶段 |

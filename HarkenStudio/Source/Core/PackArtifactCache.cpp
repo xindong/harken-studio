@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 
 #include <algorithm>
 
@@ -87,17 +88,15 @@ void PackArtifactCache::publish(const QString& platform,
     emit changed();
 }
 
-void PackArtifactCache::removeUnselectedPlatforms(const QString& outputRoot,
-                                                 const QStringList& platforms)
+void PackArtifactCache::removePaths(const QStringList& paths)
 {
-    const QDir directory(outputRoot);
-    const auto removed = artifacts_.removeIf([&](const auto& artifact) {
-        const auto relative = directory.relativeFilePath(artifact.outputPath);
-        return !platforms.contains(artifact.platform) && !QDir::isAbsolutePath(relative)
-            && !relative.startsWith(QStringLiteral("../"));
-    });
-    if (removed == 0) return;
-    emit changed();
+    if (paths.isEmpty()) return;
+    QSet<QString> removedPaths;
+    for (const auto& path : paths) removedPaths.insert(QDir::cleanPath(path).toCaseFolded());
+    if (artifacts_.removeIf([&](const auto& artifact) {
+            return removedPaths.contains(QDir::cleanPath(artifact.outputPath).toCaseFolded());
+        }) != 0)
+        emit changed();
 }
 
 const PackArtifactMetadata* PackArtifactCache::find(

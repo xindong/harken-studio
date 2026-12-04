@@ -4465,7 +4465,7 @@ void MainWindow::recordPackGenerationResult(const QString& packName, uint32_t ob
 void MainWindow::generateProjectPacks(const QStringList& platforms,
                                       const QStringList& packPaths,
                                       bool includeUnchecked,
-                                      bool forceReexport, bool selfCleaning)
+                                      bool forceReexport)
 {
     finishProjectSettingsEditing();
     auto& progressStore = PackGenerationRecordStore::instance();
@@ -4522,7 +4522,7 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
     ProjectPackExporter::beginBackgroundExport();
     auto* thread = QThread::create(
         [window, store, projectLease, snapshot, genPlatforms, packPaths,
-         exportSelection, baseDir, includeUnchecked, forceReexport, selfCleaning, cancel, runId,
+         exportSelection, baseDir, includeUnchecked, forceReexport, cancel, runId,
          platformActivity, outputLock]() {
         struct ExportGate {
             ~ExportGate() { ProjectPackExporter::endBackgroundExport(); }
@@ -4538,7 +4538,7 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
         opts.selection = exportSelection;
         opts.includeUnchecked = includeUnchecked;
         opts.forceReexport = forceReexport;
-        opts.selfCleaning = selfCleaning && packPaths.isEmpty();
+        opts.cleanRedundantExports = snapshot->project.buildAutoCleanRedundantExports && packPaths.isEmpty();
         opts.updateSelectedOnly = !packPaths.isEmpty();
         for (const QString& unit : packPaths)
             opts.onlyPackPaths.insert(unit);
@@ -4650,31 +4650,29 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
         const bool canceled = build.canceled;
         QString publicationError;
         QStringList publicationWarnings;
-        bool cleanedOutput = false;
+        QStringList removedPackPaths;
         if (build.finalization == ProjectPackBuildService::Finalization::Complete) {
             const auto& publication = build.finalizationResult;
             publicationWarnings = publication.warnings;
             warningCount += publicationWarnings.size();
-            if (publication.success) {
-                removedCount += publication.removedPackCount;
-                cleanedOutput = selfCleaning && packPaths.isEmpty() && build.allPlatformsSucceeded;
-            } else if (!canceled) {
+            removedCount += publication.removedPackCount;
+            removedPackPaths = publication.removedPackPaths;
+            if (!publication.success && !canceled) {
                 ++failedCount;
                 publicationError = publication.error;
             }
         }
         QMetaObject::invokeMethod(store,
             [window, store, projectLease, runId, canceled, failedCount, builtCount,
-             skippedCount, omittedCount, warningCount, removedCount, baseDir, cleanedOutput,
-             genPlatforms, publicationError, publicationWarnings,
+             skippedCount, omittedCount, warningCount, removedCount, removedPackPaths,
+             publicationError, publicationWarnings,
              platformActivity, outputLock]() {
             if (!store->isCurrentRun(runId)) return;
             if (ProjectManager::instance().currentProject() != projectLease.get()) {
                 store->finishProgress(runId, true);
                 return;
             }
-            if (cleanedOutput)
-                PackArtifactCache::instance().removeUnselectedPlatforms(baseDir, genPlatforms);
+            PackArtifactCache::instance().removePaths(removedPackPaths);
             store->finishProgress(runId, canceled);
             if (!window) return;
             for (const QString& warning : publicationWarnings)

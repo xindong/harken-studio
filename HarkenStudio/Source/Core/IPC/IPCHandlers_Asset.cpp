@@ -217,7 +217,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
     const auto project = projectManager_->currentProjectLease();
     if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
 
-    for (const auto& key : {QStringLiteral("all"), QStringLiteral("force"), QStringLiteral("self_clean")}) {
+    for (const auto& key : {QStringLiteral("all"), QStringLiteral("force"), QStringLiteral("clean_redundant")}) {
         if (args.contains(key) && !args.value(key).isBool())
             return errorResponse("INVALID_ARGS", QStringLiteral("%1 must be a boolean").arg(key));
     }
@@ -227,7 +227,6 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
     }
     const bool exportAll = args.value(QStringLiteral("all")).toBool();
     const bool forceReexport = args.value(QStringLiteral("force")).toBool();
-    const bool selfCleaning = args.value(QStringLiteral("self_clean")).toBool();
 
     QString outputPath = args["output_path"].toString().trimmed();
     if (outputPath.isEmpty())
@@ -255,8 +254,9 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
     }
 
     const QString actionName = args["action_name"].toString().trimmed();
-    if (!actionName.isEmpty() && (exportAll || selfCleaning))
-        return errorResponse("INVALID_ARGS", "action_name cannot be combined with all=true or self_clean=true");
+    const auto cleanOverride = args.value(QStringLiteral("clean_redundant"));
+    if (!actionName.isEmpty() && (exportAll || cleanOverride.toBool()))
+        return errorResponse("INVALID_ARGS", "action_name cannot be combined with all=true or clean_redundant=true");
     harken::studio::types::ObjectId actionStableId = {};
     if (!actionName.isEmpty()) {
         const auto units = ProjectPackExporter::CollectActionPackUnits(*project);
@@ -337,9 +337,11 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
     QPointer<ProjectManager> pmGuard = projectManager_;
     ProjectPackExporter::beginBackgroundExport();
     const auto platformActivity = ProjectPlatformActivity::acquire();
+    const bool cleanRedundantExports = actionName.isEmpty()
+        && cleanOverride.toBool(snapshot->project.buildAutoCleanRedundantExports);
     QThread* buildThread = QThread::create(
         [this, pmGuard, project, snapshot, outputPath, platforms, actionName,
-         actionStableId, language, exportSelection, exportAll, forceReexport, selfCleaning,
+         actionStableId, language, exportSelection, exportAll, forceReexport, cleanRedundantExports,
          cancel, runId, platformActivity, outputLock]() {
         struct ExportGate {
             ~ExportGate() { ProjectPackExporter::endBackgroundExport(); }
@@ -357,7 +359,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
         exportOpts.language = language;
         exportOpts.includeUnchecked = exportAll;
         exportOpts.forceReexport = forceReexport;
-        exportOpts.selfCleaning = selfCleaning;
+        exportOpts.cleanRedundantExports = cleanRedundantExports;
         if (!harken::studio::types::IsNull(actionStableId))
             exportOpts.onlyActionStableIds.insert(actionStableId);
         exportOpts.cancelCheck = [cancel]() {
@@ -493,11 +495,12 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 firstError = publicationError;
             }
         }
+        const auto removedPackPaths = build.finalizationResult.removedPackPaths;
         packBuildCompletion_ = [this, platformResults, generationRecords, unitProgress, publishedArtifacts, partialPlatforms,
                                          allSuccess, firstError, pmGuard, preflightSucceeded,
                                           canceled, runId, project, platformActivity,
                                           outputLock, actionStableId,
-                                          publicationWarnings]() mutable {
+                                          publicationWarnings, removedPackPaths]() mutable {
             if (!pmGuard || !pmGuard->currentProject()
                 || pmGuard->currentProject() != project.get()
                 || !PackGenerationRecordStore::instance().isCurrentRun(runId)) {
@@ -512,6 +515,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
             for (auto it = publishedArtifacts.cbegin(); it != publishedArtifacts.cend(); ++it)
                 PackArtifactCache::instance().publish(it.key(), it.value(),
                     !harken::studio::types::IsNull(actionStableId) || partialPlatforms.contains(it.key()));
+            PackArtifactCache::instance().removePaths(removedPackPaths);
             for (const auto& [key, progress] : unitProgress) {
                 PackGenerationRecordStore::instance().updateProgress(runId,
                     {progress.platform, progress.language, progress.unitKey, 0, PackGenerationStage::Queued});
