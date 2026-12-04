@@ -183,10 +183,21 @@ QWidget* InspectorTabContainer::tabWidget(int index) const
     return scroll ? scroll->widget() : nullptr;
 }
 
+void InspectorTabContainer::setPreferredHeight(int height)
+{
+    if (preferredHeight_ == height) return;
+    preferredHeight_ = height;
+    updateGeometry();
+}
+
 QSize InspectorTabContainer::sizeHint() const
 {
     QSize hint = QFrame::sizeHint();
     if (frame_ != FramePlacement::Group || currentTabIndex() < 0) return hint;
+    if (hasPreferredHeight()) {
+        hint.setHeight(preferredHeight_);
+        return hint;
+    }
     const auto* scroll = static_cast<QScrollArea*>(stack_->currentWidget());
     const auto* page = scroll->widget();
     const auto padding = content_->layout()->contentsMargins();

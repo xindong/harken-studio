@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <optional>
 
 namespace harken::studio {
 
@@ -12,10 +13,10 @@ class BottomResizeEdge final : public QWidget
 
 public:
     BottomResizeEdge(QWidget* target, ThemeManager& theme, bool highlightOnHover = false);
-    void setHeights(int initialHeight, int minimumHeight);
+    void setHeights(std::optional<int> initialHeight, int minimumHeight);
 
 signals:
-    void targetHeightChanged();
+    void heightRequested(int height);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -26,7 +27,6 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    void setTargetHeight(int height);
     void positionEdge();
     void finishDragging();
 

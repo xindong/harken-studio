@@ -55,7 +55,7 @@ QWidget#timelineHeaderColumn QWidget#timelineLane {
 }
 
 QWidget#timelineHeaderColumn QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"] {
-    border-right: @borderWidth@px solid @componentBorder@;
+    border-right: @borderWidth@px solid @tableBorder@;
 }
 
 QFrame#timelineHeaderResizeBar {
@@ -1036,8 +1036,8 @@ QListView::item {
 QTableView, QTableWidget {
     background-color: @tableContentBackground@;
     alternate-background-color: @tableContentBackground@;
-    border-color: @componentBorder@;
-    gridline-color: @componentBorder@;
+    border-color: @tableBorder@;
+    gridline-color: @tableBorder@;
 }
 
 QHeaderView { background-color: transparent; }
@@ -1055,6 +1055,15 @@ QHeaderView::section {
 
 QHeaderView::section:!last:!only-one {
     border-right: @borderWidth@px solid @componentBorder@;
+}
+
+QTableView QHeaderView::section,
+QAbstractItemView[tableRole] QHeaderView::section {
+    border-bottom-color: @tableBorder@;
+}
+QTableView QHeaderView::section:!last:!only-one,
+QAbstractItemView[tableRole] QHeaderView::section:!last:!only-one {
+    border-right-color: @tableBorder@;
 }
 
 QHeaderView::up-arrow, QHeaderView::down-arrow {
@@ -1610,7 +1619,7 @@ QLabel[fontEmphasis="strong"] { font-weight: @emphasisWeight@; }
 
 QFrame#listBox {
     background-color: transparent;
-    border: @borderWidth@px solid @borderContainer@;
+    border: @borderWidth@px solid @tableBorder@;
 }
 QFrame#listBox[dropActive="true"] { border-color: @activated@; }
 QFrame#sourceLanguageDropIndicator {
@@ -1624,7 +1633,7 @@ QScrollArea[tableBody="true"] {
 QWidget#tableHeaderClip {
     background-color: @tableShellBackground@;
     border: none;
-    border-bottom: @borderWidth@px solid @componentBorder@;
+    border-bottom: @borderWidth@px solid @tableBorder@;
 }
 QWidget#listHead { background: transparent; border: none; }
 QWidget#listHead QLabel {
@@ -1634,7 +1643,7 @@ QWidget#listHead QLabel {
     border: none;
 }
 QWidget#listHead QLabel[lastColumn="false"] {
-    border-right: @borderWidth@px solid @componentBorder@;
+    border-right: @borderWidth@px solid @tableBorder@;
 }
 QWidget#listHead QLabel[lastColumn="false"][resizeHovered="true"]:enabled {
     border-right-color: @activated@;
@@ -1643,7 +1652,7 @@ QFrame#listBox QWidget#listRow,
 QFrame#listBox QWidget[listRow="true"] {
     background: transparent;
     border: none;
-    border-bottom: @borderWidth@px solid @componentBorder@;
+    border-bottom: @borderWidth@px solid @tableBorder@;
     border-left: @accentBorderWidth@px solid transparent;
 }
 QFrame#listBox QWidget#listRow[lastRow="true"],
@@ -1668,13 +1677,13 @@ QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"][selected="tr
 QWidget#listFoot {
     background-color: @tableShellBackground@;
     border: none;
-    border-top: @borderWidth@px solid @componentBorder@;
+    border-top: @borderWidth@px solid @tableBorder@;
 }
 QWidget#listFoot[tableGroupFooter="true"] {
     border-top: none;
 }
 QWidget#listFoot[tableGroupFooter="true"][lastRow="false"] {
-    border-bottom: @borderWidth@px solid @componentBorder@;
+    border-bottom: @borderWidth@px solid @tableBorder@;
 }
 QToolButton[listFootBtn="true"] {
     border: none;
@@ -1883,10 +1892,10 @@ QFrame#listBox QAbstractItemView[tableRole="navigation"] {
     border: none;
 }
 QScrollBar[scrollRole="table"]:vertical {
-    border-left: @borderWidth@px solid @componentBorder@;
+    border-left: @borderWidth@px solid @tableBorder@;
 }
 QScrollBar[scrollRole="table"]:horizontal {
-    border-top: @borderWidth@px solid @componentBorder@;
+    border-top: @borderWidth@px solid @tableBorder@;
 }
 QScrollBar[scrollRole="table"]::handle:vertical:disabled,
 QScrollBar[scrollRole="table"]::handle:horizontal:disabled {
@@ -1895,8 +1904,18 @@ QScrollBar[scrollRole="table"]::handle:horizontal:disabled {
 QWidget#tableScrollCorner {
     background: transparent;
     border: none;
-    border-top: @borderWidth@px solid @componentBorder@;
-    border-left: @borderWidth@px solid @componentBorder@;
+    border-top: @borderWidth@px solid @tableBorder@;
+    border-left: @borderWidth@px solid @tableBorder@;
+}
+QFrame#listBox[tableRole="navigation"] { border-color: @borderContainer@; }
+QFrame#listBox[tableRole="navigation"] QWidget#listFoot,
+QFrame#listBox[tableRole="navigation"] QScrollBar[scrollRole="table"]:horizontal,
+QFrame#listBox[tableRole="navigation"] QWidget#tableScrollCorner {
+    border-top-color: @componentBorder@;
+}
+QFrame#listBox[tableRole="navigation"] QScrollBar[scrollRole="table"]:vertical,
+QFrame#listBox[tableRole="navigation"] QWidget#tableScrollCorner {
+    border-left-color: @componentBorder@;
 }
 QAbstractItemView[tableRole="data"]::item {
     padding: @tableCellPaddingY@px @tableCellPaddingX@px;
@@ -1908,7 +1927,6 @@ QAbstractItemView[rowProgress="true"]::item,
 QAbstractItemView[rowProgress="true"]::item:selected,
 QAbstractItemView[rowProgress="true"]::item:hover:!selected { background-color: transparent; }
 QFrame#tableRowInsertion { background-color: @activated@; border: none; }
-QFrame[matrixTable="true"] QTableView { gridline-color: @componentBorder@; }
 QFrame[matrixHeader="true"] {
     background-color: transparent;
     border: none;

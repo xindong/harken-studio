@@ -19,16 +19,11 @@ namespace harken::studio {
 void AppearancePage::buildTypography(QWidget* section)
 {
     auto* layout = static_cast<QVBoxLayout*>(section->layout());
-    typographyTable_ = new TableWidget(TableOptions::display(TableBodySizing::Content), section, themeManager_);
-    typographyTable_->setColumnsMovable(false);
-    fontTree_ = typographyTable_->createItemView(QStringLiteral("appearanceFontTree"),
-        {tr("Role"), tr("Family"), tr("Size"), tr("Weight")}, {1, 1, 1, 1});
+    typographyTable_ = addPreviewTable(section, QStringLiteral("appearanceFontTree"),
+        {tr("Role"), tr("Family"), tr("Size"), tr("Weight")}, fontTree_, PreviewRows::Flat);
     fontTree_->setAccessibleName(tr("Typography"));
     fontTree_->setAccessibleDescription(tr("Font family, size, and weight for each text role."));
     fontTree_->setSelectionMode(QAbstractItemView::SingleSelection);
-    fontTree_->setContextMenuPolicy(Qt::PreventContextMenu);
-    fontTree_->setAllColumnsShowFocus(true);
-    layout->addWidget(typographyTable_);
     for (const auto& token : themeFontTokens()) {
         const QString key = QString::fromLatin1(token.key);
         const QString name = tr(token.label);

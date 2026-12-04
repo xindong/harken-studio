@@ -154,6 +154,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 面板、内容区和字段区 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields` | Panel 用于面板主体。Content 用于树、列表、只读输出和绘图区。Fields 用于 Inspector、设置等以字段和编辑控件为主的区域，输入控件本体使用 `global.component.control.background` |
 | 分区标题 | `global.component.header.primary.background`、`global.component.header.secondary.background` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
 | 表格外壳与正文 | `global.component.table.background.shell`、`global.component.table.background.content` | 表格外壳色 用于列头与表尾操作栏（含分组表尾）。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
+| 表格边框 | `global.component.table.border` | 表格本体的外框、表头、表尾、分组和行列分隔，以及表体与滚动条之间的边线。Dark 默认 `#3D4554`，Light 默认 `#8D9EAF` |
 | 固定标尺带 | `local.timeline.ruler.background`、`local.waveform.ruler.background`、`local.curve.ruler.background`、`local.meter.ruler.background` | 分别归入 Timeline、Waveform、Curves、Meters。时间线的时间、标记、dB 带使用 Timeline 色，音源裁切的时间与幅度尺使用 Waveform 色。绘图区上直接叠画的坐标文字与网格保留绘图区底色 |
 | 时间线轨道 | `local.timeline.track.background`、`local.timeline.track.background.alternate` | 独立 Track 使用基础轨道色。Segment 内从第一条轨道起交替使用两色，每条轨道的名称与画布对应。Dark 取原配色 `#0F1318` / `#131820`，Light 取 `#F8FAFC` / `#EEF3F7` |
 | 组件与浮层 | `global.component.control.background`、`global.background.raised` | Component background（global.component）用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised background（global.background）用于菜单、浮动刻度读数与平台对比弹窗 |
@@ -161,13 +162,13 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#233C5F`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用激活色，与是否选中无关，并随试听目标实时切换 |
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 分区与容器边界 | `global.background.border.zone`、`global.background.border.container` | Zone 用于 Dock 和主要界面分区的分隔。Container 用于内容框、画布边框和容器内部的分隔 |
-| 组件边框（Component border） | `global.component.control.border` | global.component。控件与按钮描边、表格完整外框、网格及行列分隔；禁用态控件描边仍属此类 |
+| 控件边框 | `global.component.control.border` | 按钮、输入框等控件的常态与禁用描边，包括嵌入表格单元格的控件 |
 | 网格与刻度（Grid and ticks） | `global.component.grid` | global.component。时间轴、曲线、波形与 Meter 的刻度短线和坐标网格；刻度文字仍使用次要文字 |
 | 标记 | `global.state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
 | 结果与诊断 | `global.state.success`、`global.state.warning`、`global.state.error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
 | 播放状态与停止操作 | `global.state.playing`、`local.tools.stop` | Playing 用于预览播放头和蓝图中正在播放的节点、端口及连线。停止播放按钮和 Assistant 的停止生成按钮共用 Tools 下的停止色 |
 | 滚动条 | `global.component.scrollbar.thumb`、`global.component.scrollbar.track` | 面板、画布和控件内的滚动条滑块与轨道。轨道默认透明，显示下层底色 |
-| 分段开关当前项 | `global.component.control.background`、`global.state.activated` | Loop 等分段开关在普通控件底色上叠加激活色，叠加时将激活色原有的 Alpha 乘以 36/255。Dark 默认合成为 `#143A46`，Light 为 `#C7DDE5`。数字、箭头和段文字使用主要前景 |
+| 分段开关当前项 | `global.component.selected` | Loop 等分段开关的当前项直接使用选中底色。数字、箭头和段文字使用主要前景。旧主题包显式指定的 `component.switchTargetBackground` 仍按包内配色绘制 |
 | 滑杆填充 | `global.component.slider.track.fill` | global.component，Slider fill track。滑杆和推子从 0 到当前值的填充段，不区分是否改动过。Dark 默认 `#378191`，Light 默认 `#4A95A6`；外部主题未声明时继承 `global.state.activated` |
 | 滑杆手柄 | `global.component.slider.thumb` | global.component，Slider thumb。滑杆和推子的手柄。Dark 默认 `#A9B4C2`，Light 默认 `#5C6B7D`；外部主题未声明时继承 `global.component.scrollbar.thumb` |
 | 播放工具 | `local.tools.play`、`local.tools.stop`、`local.tools.reset` | 播放、停止及复位控件 |
@@ -194,7 +195,7 @@ AI 空状态归入首要色后，追加 3 项现有预览与样式测试通过�
 
 Harken 不再开放 `text.muted` 作为独立编辑职责。`textRole=muted` 消费者保留，直接使用 `text.secondary`；2026-11-07 起 `text.muted` 渲染位置已删除。Dark / Light 的标题默认色分别沿用各自首要文字的默认色，标题职责可独立编辑，没有另行指定新的 RGB 值。
 
-2026-11-01 将边界职责收束为首要、次要和刻度线。首要与次要默认值保持，刻度线沿用原 `border.view` 的 Dark `#272E3C` / Light `#B9C5D1`，保留已有网格与主次刻度的透明度层次。`border.view` 和 `section.separator` 的绘制位置直接使用首要边界（2026-11-07 起不再作为独立渲染位置）；Harken 的旧 `border.view` 覆盖值迁移到 `border.tick`，已有 `border.tick` 覆盖优先，其他主题的同名职责不迁移。表格属于控件，外框与内部表头、分组、行列分隔统一使用次要边界，覆盖原生表格、组合表格和矩阵表格。Dock、主窗口与 Inspector 内嵌分割器的缝隙使用原有背景色。
+2026-11-01 将边界职责收束为首要、次要和刻度线。首要与次要默认值保持，刻度线沿用原 `border.view` 的 Dark `#272E3C` / Light `#B9C5D1`，保留已有网格与主次刻度的透明度层次。`border.view` 和 `section.separator` 的绘制位置直接使用首要边界（2026-11-07 起不再作为独立渲染位置）；Harken 的旧 `border.view` 覆盖值迁移到 `border.tick`，已有 `border.tick` 覆盖优先，其他主题的同名职责不迁移。当时原生表格、组合表格和矩阵表格共用次要边界。2026-12-04 起这些表格的外框与内部分隔统一使用 `global.component.table.border`。Dock、主窗口与 Inspector 内嵌分割器的缝隙使用原有背景色。
 
 Filter 图表与字段共用首要边界外框；两者之间及面板分区之间保留 1px 分隔边界，常态使用首要边界色，启用时悬停使用强调色。拖动命中范围向两侧扩展，不增加可见线宽或布局间距。面板分区任一相邻分节收起后边界不可拖动，也不显示悬停强调色。
 
@@ -206,7 +207,7 @@ Blueprint 内嵌 Meter 的宽度边界及通用表格的列宽边界在悬停时
 
 Harken 的所有滑杆和推子使用`global.component.slider.track.unfill`绘制底轨，Dark 默认 `#2A3140`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `component.background`；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一使用 `global.component.slider.track.fill`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `global.component.slider.thumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
 
-滚动条滑块统一使用 `global.component.scrollbar.thumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。滚动条的分隔线仍属于控件边框。
+滚动条滑块统一使用 `global.component.scrollbar.thumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。表体与滚动条之间的分隔线使用 `global.component.table.border`。
 
 滚动条调整后编辑器与测试目标构建通过，15 项现有样式与表格测试通过。Dark / Light 下对 16 类代表性滚动区域完成 360 项离屏核对，覆盖实际绘制缓冲区中的预览颜色、原生绘制入口的常态/悬停/拖动、嵌套 Notes 与面板的归属，以及确认、重复预览和取消恢复。记录及高对比样张位于 `.temp/scrollbar-role-review/`；该核对不代表完整工程和原生输入验收。
 
@@ -286,7 +287,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 |---|---|---|
 | `global.foreground` | 4 | 标题、主要、次要、激活底色上的前景 |
 | `global.background` | 10 | 主外壳顶栏和底栏、工作区、Dock 标题栏、面板、内容区、字段区、浮层、分区和容器边界 |
-| `global.component` | 13 | 控件底色和边框、两级标题、网格、表格外壳和正文、滚动条、滑杆、选中背景 |
+| `global.component` | 14 | 控件底色和边框、两级标题、网格、表格外壳、正文和边框、滚动条、滑杆、选中背景 |
 | `global.overlay` | 3 | 悬停、禁用、拖放叠色 |
 | `global.state` | 6 | 激活、标记、播放中、成功、警告、错误 |
 | `global.series` | 7 | 从 first 到 seventh 的分类色 |
@@ -304,7 +305,7 @@ Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色�
 
 吸管右侧的 HEX 输入框与选色区域、通道数值和屏幕拾色同步。标记色接受六位 `#RRGGBB`。支持透明度的职责还接受八位 `#AARRGGBB`，前两位为透明度。输入或粘贴时均可省略 `#`。完整色值会实时预览，未写完或无效的输入在结束编辑时恢复为最近的有效色值。
 
-拖动 Colors 表格的底边可调整可见高度。悬停时底边高亮并显示上下调整光标。最小高度可容纳表头、一个分类标题和一行颜色。Theme Configuration 外框随表格与下方重置按钮的高度收放，内容超过面板可用高度时，页签显示纵向滚动条。当前页面在切换分类、搜索或更换色卡时保留所调高度，更改 Editor Scale 时按比例缩放。
+Theme Configuration 初次打开时按当前页签的内容确定高度。拖动分组外框的底边可调整高度，悬停时底边高亮并显示上下调整光标。Colors、Typography 和 Spacing & Sizing 共用本次打开期间手动设置的高度，更改 Editor Scale 时按比例缩放。三个页签的表格都随可用空间伸缩。右侧常驻纵向滚动槽，内容超出表格可见高度时可在表内滚动。
 
 选中颜色行并点击 `Reset Selected` 可恢复该颜色的色卡默认值。表格下方的 `Reset All` 恢复当前主题所选色卡的全部颜色。恢复操作立即保存，其他主题及色卡保留各自的修改。
 

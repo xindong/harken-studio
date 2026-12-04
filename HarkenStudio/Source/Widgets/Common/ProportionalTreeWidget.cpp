@@ -126,7 +126,7 @@ void ProportionalTreeWidget::paintEvent(QPaintEvent* event)
     }
     QPainter painter(viewport());
     painter.setClipRegion(region);
-    painter.fillRect(viewport()->rect(), themeManager_->colors().componentBorder);
+    painter.fillRect(viewport()->rect(), themeManager_->colors().tableBorder);
 }
 
 void ProportionalTreeWidget::setHierarchyIndentation(int indentation)

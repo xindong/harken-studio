@@ -66,6 +66,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.borderLayout = QColor("#313848");
     colors.borderContainer = colors.borderLayout;
     colors.componentBorder = QColor("#3D4554");
+    colors.tableBorder = colors.componentBorder;
     colors.borderTick = QColor("#272E3C");
     colors.scrollbarThumb = colors.borderLayout;
     colors.scrollbarTrack = Qt::transparent;
@@ -348,6 +349,7 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.borderLayout = QColor("#BCC7D3");
     colors.borderContainer = colors.borderLayout;
     colors.componentBorder = QColor("#8D9EAF");
+    colors.tableBorder = colors.componentBorder;
     colors.borderTick = QColor("#B9C5D1");
     colors.scrollbarThumb = colors.borderLayout;
     colors.scrollbarTrack = Qt::transparent;

@@ -49,6 +49,8 @@ const QList<std::pair<QString, QStringList>>& replacedStudioDefaultColorRoles()
                 keys.append(QStringLiteral("global.background.container.fields"));
             if (oldKey == QStringLiteral("border.layout"))
                 keys.append(QStringLiteral("global.background.border.container"));
+            if (oldKey == QStringLiteral("component.border"))
+                keys.append(QStringLiteral("global.component.table.border"));
             result.append({oldKey, keys});
         }
         result.append({

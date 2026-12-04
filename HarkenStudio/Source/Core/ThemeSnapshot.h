@@ -66,6 +66,7 @@ struct ThemeColors
     QColor secondaryHeaderBackground;
     QColor tableShellBackground;
     QColor tableContentBackground;
+    QColor tableBorder;
     QColor legacyBgHover;
     QColor hoverOverlay;
     QColor selectedBackground;

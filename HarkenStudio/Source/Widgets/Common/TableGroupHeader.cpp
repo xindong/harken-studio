@@ -129,7 +129,7 @@ void TableGroupHeader::paint(QPainter& painter, const QRect& rect, const QString
     const auto font = captionFont(themeManager);
     painter.save();
     painter.fillRect(rect, colors.secondaryHeaderBackground);
-    painter.setPen(colors.componentBorder);
+    painter.setPen(colors.tableBorder);
     painter.drawLine(rect.bottomLeft(), rect.bottomRight());
     painter.setPen(colors.textTitle);
     painter.setFont(font);

@@ -39,6 +39,7 @@ public:
 
     QString pageId() const override;
     QString categoryLabel() const override;
+    int heightForWidth(int width) const override;
     void load() override;
 
 protected:
@@ -51,6 +52,9 @@ private:
     void applyLanguage();
     void refreshLanguage();
     void refreshUIScale();
+    enum class PreviewRows { Flat, Grouped };
+    TableWidget* addPreviewTable(QWidget* tab, const QString& name,
+        const QStringList& columns, ProportionalTreeWidget*& tree, PreviewRows rows);
     bool commitAppearance(const ThemeAppearance& appearance);
     void refreshPresets();
     void rebuildColorRoles();
@@ -79,6 +83,7 @@ private:
         const std::function<bool(const QTreeWidgetItem*)>& matches);
 
     ThemeManager* themeManager_ = nullptr;
+    InspectorTabContainer* configurationTabs_ = nullptr;
     QComboBox* themeCombo_ = nullptr;
     QComboBox* colorPresets_ = nullptr;
     QComboBox* languageCombo_ = nullptr;

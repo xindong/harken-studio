@@ -22,24 +22,17 @@ BottomResizeEdge::BottomResizeEdge(QWidget* target, ThemeManager& theme, bool hi
         connect(&theme_, &ThemeManager::appearanceChanged, this, qOverload<>(&QWidget::update));
 }
 
-void BottomResizeEdge::setHeights(int initialHeight, int minimumHeight)
+void BottomResizeEdge::setHeights(std::optional<int> initialHeight, int minimumHeight)
 {
     minimumTargetHeight_ = minimumHeight;
-    const int requested = requestedBaseHeight_ > 0.0
-        ? qRound(requestedBaseHeight_ * theme_.snapshot()->uiScale) : initialHeight;
-    setTargetHeight(std::max(requested, minimumTargetHeight_));
+    if (requestedBaseHeight_ > 0.0)
+        emit heightRequested(std::max(qRound(requestedBaseHeight_ * theme_.snapshot()->uiScale), minimumHeight));
+    else if (initialHeight)
+        emit heightRequested(std::max(*initialHeight, minimumHeight));
     if (dragging_) {
         startGlobalY_ = QCursor::pos().y();
         startHeight_ = parentWidget()->height();
     }
-}
-
-void BottomResizeEdge::setTargetHeight(int height)
-{
-    auto* target = parentWidget();
-    if (target->minimumHeight() == height && target->maximumHeight() == height) return;
-    target->setFixedHeight(height);
-    emit targetHeightChanged();
 }
 
 void BottomResizeEdge::positionEdge()
@@ -92,9 +85,10 @@ void BottomResizeEdge::mouseMoveEvent(QMouseEvent* event)
         return;
     }
     const int delta = qRound(event->globalPosition().y() - startGlobalY_);
+    if (delta == 0 && requestedBaseHeight_ == 0.0) return;
     const int requested = std::max(minimumTargetHeight_, startHeight_ + delta);
     requestedBaseHeight_ = requested / theme_.snapshot()->uiScale;
-    setTargetHeight(requested);
+    emit heightRequested(requested);
     event->accept();
 }
 
