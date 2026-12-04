@@ -850,8 +850,7 @@ void ProjectsPage::renderProjects()
             ++missingCount;
         if (launchingProjects_.contains(record.canonicalPath) &&
             record.lastOpenedAt != launchingStartedOpenedAt_.value(record.canonicalPath)) {
-            launchingProjects_.remove(record.canonicalPath);
-            launchingStartedOpenedAt_.remove(record.canonicalPath);
+            clearLaunching(record.canonicalPath);
         }
         const bool launching = !missing && launchingProjects_.contains(record.canonicalPath);
 
@@ -1054,8 +1053,7 @@ void ProjectsPage::removeProjectFromList(const QString& canonicalPath)
         return;
     }
     projectMetadata_.remove(canonicalPath);
-    launchingProjects_.remove(canonicalPath);
-    launchingStartedOpenedAt_.remove(canonicalPath);
+    clearLaunching(canonicalPath);
     refresh();
 }
 
@@ -1086,8 +1084,7 @@ void ProjectsPage::onCleanupMissingClicked()
             failures.append(QDir::toNativeSeparators(path) + QStringLiteral(": ") + store_->lastError());
         } else {
             projectMetadata_.remove(path);
-            launchingProjects_.remove(path);
-            launchingStartedOpenedAt_.remove(path);
+            clearLaunching(path);
         }
     }
     refresh();
@@ -1103,69 +1100,131 @@ void ProjectsPage::openProject(const QString& canonicalPath)
 {
     if (canonicalPath.isEmpty() || launchingProjects_.contains(canonicalPath))
         return;
-    const std::vector<InstalledVersion> versions =
-        versionsProvider_ ? versionsProvider_() : std::vector<InstalledVersion>{};
-    showLaunchError({});
-
-    ProjectRecord targetRecord;
-    QString selectedBuildId;
-    const auto targetOutcome = ProjectOpenFlow::resolveTargetBuild(
-        store_, canonicalPath, versions, this, &targetRecord, &selectedBuildId);
-    if (targetOutcome.result == ProjectOpenOutcome::Result::Declined)
-        return;
-    if (targetOutcome.result != ProjectOpenOutcome::Result::Started) {
-        showLaunchError(targetOutcome.error);
+    const auto records = store_->listProjects();
+    const auto record = std::find_if(records.begin(), records.end(),
+        [&canonicalPath](const ProjectRecord& value) { return value.canonicalPath == canonicalPath; });
+    if (record == records.end()) {
+        showLaunchError(QCoreApplication::translate("HarkenHub", "The project file could not be found."));
         refresh();
         return;
     }
 
+    showLaunchError({});
+    const quint64 token = ++launchSequence_;
+    launchTokens_.insert(canonicalPath, token);
     launchingProjects_.insert(canonicalPath);
-    launchingStartedOpenedAt_.insert(canonicalPath, targetRecord.lastOpenedAt);
+    launchingStartedOpenedAt_.insert(canonicalPath, record->lastOpenedAt);
     renderProjects();
 
+    const ProjectRecord targetRecord = *record;
+    const VersionsProvider provider = versionsProvider_;
     const QPointer<ProjectsPage> self(this);
     QThreadPool::globalInstance()->start(
-        [self, canonicalPath, targetRecord, versions, selectedBuildId]() {
-            const LaunchDecision decision = LaunchPreflight::evaluate(
-                targetRecord, versions, InstallIndex::snapshot(), selectedBuildId);
+        [self, canonicalPath, targetRecord, provider, token]() {
+            const std::vector<InstalledVersion> versions =
+                provider ? provider() : std::vector<InstalledVersion>{};
+            const ProjectOpenTarget target =
+                ProjectOpenFlow::resolveTarget(targetRecord, versions);
+            LaunchDecision decision;
+            if (target.result == ProjectOpenTarget::Result::Ready)
+                decision = LaunchPreflight::evaluate(
+                    target.record, versions, InstallIndex::snapshot(), target.buildId);
             QMetaObject::invokeMethod(
                 QCoreApplication::instance(),
-                [self, canonicalPath, decision]() {
-                    if (!self)
+                [self, canonicalPath, versions, target, decision, token]() {
+                    if (!self || self->launchTokens_.value(canonicalPath) != token)
                         return;
-                    self->store_->setLastPreflight(
-                        canonicalPath,
-                        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-                    if (decision.verdict != LaunchVerdict::Ready) {
-                        self->launchingProjects_.remove(canonicalPath);
-                        self->launchingStartedOpenedAt_.remove(canonicalPath);
-                        self->showLaunchError(decision.reason);
-                        self->refresh();
-                        return;
-                    }
-                    StudioLaunchSpec spec;
-                    spec.installPath = decision.version.installPath;
-                    spec.executablePath = decision.version.executablePath;
-                    spec.projectPath = canonicalPath;
-                    QString error;
-                    if (!StudioLauncher::start(spec, &error)) {
-                        self->launchingProjects_.remove(canonicalPath);
-                        self->launchingStartedOpenedAt_.remove(canonicalPath);
-                        self->showLaunchError(error);
-                        self->refresh();
-                        return;
-                    }
-                    QTimer::singleShot(3500, self, [self, canonicalPath]() {
-                        if (!self)
-                            return;
-                        if (self->launchingProjects_.remove(canonicalPath)) {
-                            self->launchingStartedOpenedAt_.remove(canonicalPath);
-                            self->renderProjects();
-                        }
-                    });
+                    self->continueLaunch(canonicalPath, versions, target, decision, token);
                 },
                 Qt::QueuedConnection);
         });
+}
+
+void ProjectsPage::continueLaunch(const QString& canonicalPath,
+                                  const std::vector<InstalledVersion>& versions,
+                                  const ProjectOpenTarget& target,
+                                  const LaunchDecision& decision,
+                                  quint64 token)
+{
+    if (target.result == ProjectOpenTarget::Result::Failed) {
+        clearLaunching(canonicalPath);
+        showLaunchError(target.error);
+        refresh();
+        return;
+    }
+    if (target.result != ProjectOpenTarget::Result::Ready) {
+        const ProjectOpenTarget chosen =
+            ProjectOpenFlow::chooseTarget(store_, versions, this, target);
+        if (chosen.result != ProjectOpenTarget::Result::Ready) {
+            clearLaunching(canonicalPath);
+            renderProjects();
+            return;
+        }
+        renderProjects();
+        startPreparedLaunch(chosen.record, versions, chosen.buildId, token);
+        return;
+    }
+    finishLaunch(canonicalPath, decision, token);
+}
+
+void ProjectsPage::startPreparedLaunch(const ProjectRecord& record,
+                                       const std::vector<InstalledVersion>& versions,
+                                       const QString& buildId, quint64 token)
+{
+    const QString canonicalPath = record.canonicalPath;
+    const QPointer<ProjectsPage> self(this);
+    QThreadPool::globalInstance()->start(
+        [self, canonicalPath, record, versions, buildId, token]() {
+            const LaunchDecision decision = LaunchPreflight::evaluate(
+                record, versions, InstallIndex::snapshot(), buildId);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, canonicalPath, decision, token]() {
+                    if (!self || self->launchTokens_.value(canonicalPath) != token)
+                        return;
+                    self->finishLaunch(canonicalPath, decision, token);
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void ProjectsPage::finishLaunch(const QString& canonicalPath,
+                                const LaunchDecision& decision, quint64 token)
+{
+    store_->setLastPreflight(
+        canonicalPath,
+        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+    if (decision.verdict != LaunchVerdict::Ready) {
+        clearLaunching(canonicalPath);
+        showLaunchError(decision.reason);
+        refresh();
+        return;
+    }
+    StudioLaunchSpec spec;
+    spec.installPath = decision.version.installPath;
+    spec.executablePath = decision.version.executablePath;
+    spec.projectPath = canonicalPath;
+    QString error;
+    if (!StudioLauncher::start(spec, &error)) {
+        clearLaunching(canonicalPath);
+        showLaunchError(error);
+        refresh();
+        return;
+    }
+    const QPointer<ProjectsPage> self(this);
+    QTimer::singleShot(3500, this, [self, canonicalPath, token]() {
+        if (!self || self->launchTokens_.value(canonicalPath) != token)
+            return;
+        self->clearLaunching(canonicalPath);
+        self->renderProjects();
+    });
+}
+
+void ProjectsPage::clearLaunching(const QString& canonicalPath)
+{
+    launchingProjects_.remove(canonicalPath);
+    launchingStartedOpenedAt_.remove(canonicalPath);
+    launchTokens_.remove(canonicalPath);
 }
 
 void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)

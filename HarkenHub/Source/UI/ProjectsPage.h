@@ -24,6 +24,9 @@ namespace harken::hub {
 
 class ProjectStore;
 class TableSorting;
+struct LaunchDecision;
+struct ProjectOpenTarget;
+struct ProjectRecord;
 
 class ProjectsPage : public QWidget
 {
@@ -73,6 +76,17 @@ private:
     void clearProjectLaunchGuidance();
     void showRowMenu(int row, const QPoint& globalPos);
     void openProject(const QString& canonicalPath);
+    void continueLaunch(const QString& canonicalPath,
+                        const std::vector<InstalledVersion>& versions,
+                        const ProjectOpenTarget& target,
+                        const LaunchDecision& decision,
+                        quint64 token);
+    void startPreparedLaunch(const ProjectRecord& record,
+                             const std::vector<InstalledVersion>& versions,
+                             const QString& buildId, quint64 token);
+    void finishLaunch(const QString& canonicalPath,
+                      const LaunchDecision& decision, quint64 token);
+    void clearLaunching(const QString& canonicalPath);
     void removeProjectFromList(const QString& canonicalPath);
     void showLaunchError(const QString& error);
 
@@ -102,6 +116,8 @@ private:
     QHash<QString, ProjectMetadata> projectMetadata_;
     QSet<QString> launchingProjects_;
     QHash<QString, QString> launchingStartedOpenedAt_;
+    QHash<QString, quint64> launchTokens_;
+    quint64 launchSequence_ = 0;
     bool metadataRefreshRunning_ = false;
     bool metadataRefreshPending_ = false;
 };
