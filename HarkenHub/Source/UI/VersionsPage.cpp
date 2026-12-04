@@ -392,6 +392,13 @@ void VersionsPage::sortForDisplay(std::vector<InstalledVersion>& versions)
                 return comparison > 0;
             if (left.semanticVersion != right.semanticVersion)
                 return left.semanticVersion > right.semanticVersion;
+            const auto sourceRank = [](const InstalledVersion& item) {
+                return item.isLocalBuild() ? 2 : (item.isStandalonePackage() ? 1 : 0);
+            };
+            const int leftRank = sourceRank(left);
+            const int rightRank = sourceRank(right);
+            if (leftRank != rightRank)
+                return leftRank < rightRank;
             return left.buildId > right.buildId;
         });
 }
@@ -467,10 +474,12 @@ void VersionsPage::refresh()
     table_->clearSpans();
     table_->setRowCount(0);
     table_->setRowCount(totalCount);
+    const auto suffixes = VersionScanner::disambiguationSuffixes(versions_);
     for (int index = 0; index < totalCount; ++index) {
         const auto& version = versions_[static_cast<size_t>(index)];
-        addVersionRow(index, version, linkedCount(version.buildId));
-        if (!version.isLocalBuild())
+        addVersionRow(index, version, linkedCount(version.buildId),
+                      suffixes.value(version.buildId));
+        if (!version.isLocalBuild() && !version.isStandalonePackage())
             releaseNotes_->fetch(version.semanticVersion);
     }
     tryStartVersionHighlight();
@@ -603,13 +612,15 @@ void VersionsPage::updateGetFromServerButton()
 }
 
 void VersionsPage::addVersionRow(int row, const InstalledVersion& version,
-                                 int linkedProjects)
+                                 int linkedProjects,
+                                 const QString& disambiguationSuffix)
 {
     QString displayName =
         QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(version.semanticVersion);
-    if (version.isLocalBuild())
-        displayName += version.available ? QCoreApplication::translate("HarkenHub", " (Standalone)")
-                                         : QCoreApplication::translate("HarkenHub", " (Standalone, Unavailable)");
+    if (version.isLocalBuild() && !version.available)
+        displayName += QCoreApplication::translate("HarkenHub", " (Standalone, Unavailable)");
+    else
+        displayName += disambiguationSuffix;
     if (version.available && !StudioInterface::canCreateProjects(version.semanticVersion))
         displayName += QCoreApplication::translate("HarkenHub", " (Legacy)");
     auto* versionItem = new QTableWidgetItem(displayName);
@@ -1080,13 +1091,15 @@ void VersionsPage::beginGetFromServer()
     QSet<QString> installedVersionNames;
     for (const auto& version : VersionScanner::scanInstalled()) {
         installedBuildIds.insert(version.buildId);
-        installedVersionNames.insert(version.semanticVersion);
+        if (!version.isStandalonePackage())
+            installedVersionNames.insert(version.semanticVersion);
     }
     const InstallIndexSnapshot index = InstallIndex::snapshot();
     if (index.ok) {
         for (const auto& record : index.records) {
             installedBuildIds.insert(record.buildId);
-            installedVersionNames.insert(record.semanticVersion);
+            if (!record.standalonePackage)
+                installedVersionNames.insert(record.semanticVersion);
         }
     }
 
@@ -1392,7 +1405,7 @@ void VersionsPage::showRowMenu(const InstalledVersion& version,
     menu.setToolTipsVisible(true);
     const auto addNotesAction = [&](VersionReleaseNotes::Product product, const QString& text) {
         QAction* viewNotes = menu.addAction(text);
-        if (version.isLocalBuild()) {
+        if (version.isLocalBuild() || version.isStandalonePackage()) {
             viewNotes->setEnabled(false);
             viewNotes->setToolTip(QCoreApplication::translate(
                 "HarkenHub", "Web links do not apply to local builds."));
@@ -1422,7 +1435,7 @@ void VersionsPage::showRowMenu(const InstalledVersion& version,
                    QCoreApplication::translate("HarkenHub", "View Changelog: Studio"));
     addNotesAction(VersionReleaseNotes::Product::UnityIntegration,
                    QCoreApplication::translate("HarkenHub", "View Changelog: Unity Integration Package"));
-    if (!version.isLocalBuild())
+    if (!version.isLocalBuild() && !version.isStandalonePackage())
         releaseNotes_->fetch(version.semanticVersion);
 
     QAction* openFolder = menu.addAction(QCoreApplication::translate("HarkenHub", "Open Folder"));

@@ -164,8 +164,8 @@
         <translation>添加本地 Studio ZIP 包时，校验包内清单与全部文件的 SHA-256 完整性后即可直接安装与修复，不再要求服务器存在配套发布清单。</translation>
     </message>
     <message>
-        <source>Distinguish multiple installed or standalone Studio builds that share the same version number across project version menus and Integration Package selectors.</source>
-        <translation>当多个已安装版或独立构建的 Studio 版本号相同时，在工程版本菜单和集成包来源下拉框中自动附带构建目录标识加以区分。</translation>
+        <source>Distinguish multiple installed or standalone Studio builds that share the same version number across project version menus and Integration Package selectors, and label local unpublished Studio ZIP packages as Local Package.</source>
+        <translation>在版本管理页、工程版本菜单和集成包来源下拉框中，将无线上签名的本地未发布 Studio ZIP 包标注为“（本地包）”，并在多个同版本构建并存时自动附带目录标识区分。</translation>
     </message>
     <message>
         <source>Mark registered projects whose local files were removed, allow removing them directly from each row, and provide a header button to clean up all missing projects at once.</source>
@@ -5107,6 +5107,8 @@ Integration settings outside this directory and the project relationship are kep
     <message><source>HarkenStudio: %1</source><translation>HarkenStudio：%1</translation></message>
     <message><source>Projects open in this Studio version. Creating projects from Hub is unavailable.</source><translation>可以用此 Studio 版本打开工程，但无法从 Hub 新建工程。</translation></message>
     <message><source>Studio did not list its project templates.</source><translation>Studio 未能列出其工程模板。</translation></message>
+    <message><source> (Local Package)</source><translation>（本地包）</translation></message>
+    <message><source> (Local Package, %1)</source><translation>（本地包，%1）</translation></message>
     <message><source> (Standalone, %1)</source><translation>（独立，%1）</translation></message>
     <message><source> (%1)</source><translation>（%1）</translation></message>
     <message><source>%1 — %2</source><translation>%1 — %2</translation></message>

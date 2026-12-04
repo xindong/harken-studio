@@ -63,7 +63,7 @@ private:
     void showRowMenu(const InstalledVersion& version, const QPoint& globalPos);
     void showAddVersionMenu();
     void addVersionRow(int row, const InstalledVersion& version,
-                       int linkedProjects);
+                       int linkedProjects, const QString& disambiguationSuffix);
     void beginAddVersion();
     void beginAddLocalBuild();
     void removeLocalBuild(const InstalledVersion& version);

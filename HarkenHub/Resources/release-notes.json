@@ -7,7 +7,7 @@
     },
     {
       "category": "improved",
-      "text": "Distinguish multiple installed or standalone Studio builds that share the same version number across project version menus and Integration Package selectors."
+      "text": "Distinguish multiple installed or standalone Studio builds that share the same version number across project version menus and Integration Package selectors, and label local unpublished Studio ZIP packages as Local Package."
     },
     {
       "category": "improved",

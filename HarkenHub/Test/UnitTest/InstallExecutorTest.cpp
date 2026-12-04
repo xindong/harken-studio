@@ -785,6 +785,7 @@ TEST_F(InstallExecutorTest, StandalonePackageInstallsAndRepairsWithoutManifestOr
         snapshot.records.begin(), snapshot.records.end(),
         [](const auto& item) { return item.buildId == QStringLiteral("standalone.build99"); });
     ASSERT_NE(recordIt, snapshot.records.end());
+    EXPECT_TRUE(recordIt->standalonePackage);
     EXPECT_TRUE(harken::hub::IntegrityChecker::quickCheck(
                     recordIt->installPath, recordIt->packageManifestHash)
                     .ok);

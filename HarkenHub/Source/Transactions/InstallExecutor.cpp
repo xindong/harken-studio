@@ -429,6 +429,7 @@ InstallOutcome InstallExecutor::run(const QString& transactionId,
         QStringLiteral("package-manifest.json"));
     record.installedAt = now.toUTC().toString(Qt::ISODateWithMs);
     record.healthState = QStringLiteral("Installing");
+    record.standalonePackage = standalonePackage;
     QString indexError;
     if (!InstallIndex::commitInstallation(record, manifest.releaseSequence,
                                           &indexError)) {

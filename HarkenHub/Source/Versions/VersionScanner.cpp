@@ -123,6 +123,7 @@ InstallationIssue VersionScanner::inspect(const InstalledVersionRecord& record,
                     text("The installed version identity does not match its installation record."), error);
     if (issue != InstallationIssue::None)
         return issue;
+    found.standalonePackage = record.standalonePackage;
     if (version)
         *version = std::move(found);
     return InstallationIssue::None;
@@ -215,8 +216,10 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
     QHash<QString, std::vector<size_t>> groups;
     for (size_t index = 0; index < versions.size(); ++index) {
         const auto& version = versions[index];
-        const QString key = version.semanticVersion + QLatin1Char('\0') +
-                            QLatin1Char(version.isLocalBuild() ? '1' : '0');
+        const QChar kind = version.isLocalBuild()
+            ? QLatin1Char('1')
+            : (version.isStandalonePackage() ? QLatin1Char('2') : QLatin1Char('0'));
+        const QString key = version.semanticVersion + QLatin1Char('\0') + kind;
         groups[key].push_back(index);
     }
 
@@ -254,8 +257,10 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
         const auto& indices = it.value();
         if (indices.size() == 1) {
             const auto& single = versions[indices.front()];
-            suffixes.insert(single.buildId,
-                            single.isLocalBuild() ? text(" (Standalone)") : QString());
+            const QString label = single.isLocalBuild()
+                ? text(" (Standalone)")
+                : (single.isStandalonePackage() ? text(" (Local Package)") : QString());
+            suffixes.insert(single.buildId, label);
             continue;
         }
 
@@ -365,7 +370,9 @@ QHash<QString, QString> VersionScanner::disambiguationSuffixes(
                 version.buildId,
                 version.isLocalBuild()
                     ? text(" (Standalone, %1)").arg(tag)
-                    : text(" (%1)").arg(tag));
+                    : (version.isStandalonePackage()
+                           ? text(" (Local Package, %1)").arg(tag)
+                           : text(" (%1)").arg(tag)));
         }
     }
     return suffixes;

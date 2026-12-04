@@ -350,12 +350,32 @@ TEST(VersionScanner, DisambiguationSuffixesKeepIdenticalSemanticVersionsDistinct
     managedDev2.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-dev-windows-x64-2";
     managedDev2.executablePath = managedDev2.installPath + "/HarkenStudio.exe";
 
+    harken::hub::InstalledVersion localPkg0101 = official;
+    localPkg0101.buildId = "local-pkg-0101";
+    localPkg0101.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.10.1-dev-windows-x64";
+    localPkg0101.executablePath = localPkg0101.installPath + "/HarkenStudio.exe";
+    localPkg0101.standalonePackage = true;
+
+    harken::hub::InstalledVersion localPkg090A = managedDev1;
+    localPkg090A.buildId = "local-pkg-090-a";
+    localPkg090A.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-local-a";
+    localPkg090A.executablePath = localPkg090A.installPath + "/HarkenStudio.exe";
+    localPkg090A.standalonePackage = true;
+
+    harken::hub::InstalledVersion localPkg090B = localPkg090A;
+    localPkg090B.buildId = "local-pkg-090-b";
+    localPkg090B.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-local-b";
+    localPkg090B.executablePath = localPkg090B.installPath + "/HarkenStudio.exe";
+
     const auto suffixes = VersionScanner::disambiguationSuffixes(
-        {official, localA, localB, singleLocal, managedDev1, managedDev2});
+        {official, localPkg0101, localA, localB, singleLocal, managedDev1, managedDev2, localPkg090A, localPkg090B});
     EXPECT_TRUE(suffixes.value(official.buildId).isEmpty());
+    EXPECT_EQ(suffixes.value(localPkg0101.buildId), QStringLiteral(" (Local Package)"));
     EXPECT_EQ(suffixes.value(singleLocal.buildId), QStringLiteral(" (Standalone)"));
     EXPECT_EQ(suffixes.value(localA.buildId), QStringLiteral(" (Standalone, build-nc)"));
     EXPECT_EQ(suffixes.value(localB.buildId), QStringLiteral(" (Standalone, build-dev)"));
+    EXPECT_EQ(suffixes.value(localPkg090A.buildId), QStringLiteral(" (Local Package, 0.9.0-local-a)"));
+    EXPECT_EQ(suffixes.value(localPkg090B.buildId), QStringLiteral(" (Local Package, 0.9.0-local-b)"));
     EXPECT_NE(suffixes.value(managedDev1.buildId), suffixes.value(managedDev2.buildId));
     EXPECT_FALSE(suffixes.value(managedDev1.buildId).isEmpty());
     EXPECT_FALSE(suffixes.value(managedDev2.buildId).isEmpty());

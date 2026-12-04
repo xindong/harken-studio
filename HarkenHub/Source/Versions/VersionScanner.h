@@ -35,10 +35,12 @@ struct InstalledVersion
     QString executableFingerprint;
     qint64 releaseSequence = 0;
     VersionSource source = VersionSource::InstalledPackage;
+    bool standalonePackage = false;
     bool available = true;
     QString availabilityError;
 
     bool isLocalBuild() const { return source == VersionSource::LocalBuild; }
+    bool isStandalonePackage() const { return source == VersionSource::InstalledPackage && standalonePackage; }
     QString launchBuildId() const
     {
         return runtimeBuildId.isEmpty() ? buildId : runtimeBuildId;

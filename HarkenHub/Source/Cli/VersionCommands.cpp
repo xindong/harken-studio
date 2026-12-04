@@ -60,6 +60,7 @@ QJsonObject versionJson(const InstalledVersion& version)
 {
     return {{"buildId", version.buildId}, {"version", version.semanticVersion}, {"channel", version.channel},
         {"path", version.installPath}, {"executable", version.executablePath}, {"localBuild", version.isLocalBuild()},
+        {"standalonePackage", version.isStandalonePackage()},
         {"available", version.available}, {"error", version.availabilityError}};
 }
 
@@ -271,6 +272,7 @@ Reply versions(const Arguments& args)
             row["buildId"] = record.buildId;
             row["version"] = record.semanticVersion;
             row["path"] = record.installPath;
+            row["standalonePackage"] = record.standalonePackage;
             row["available"] = available;
             row["healthState"] = record.healthState;
             row["error"] = issue;
@@ -388,10 +390,10 @@ Reply versions(const Arguments& args)
         return success({{"buildId", build}, {"operation", args.operation}});
     }
     QString semanticVersion;
-    bool localBuild = false;
+    bool localOrUnlisted = false;
     if (version != available.end()) {
         semanticVersion = version->semanticVersion;
-        localBuild = version->isLocalBuild();
+        localOrUnlisted = version->isLocalBuild() || version->isStandalonePackage();
     } else {
         const auto index = InstallIndex::snapshot();
         require(index.ok, index.error);
@@ -399,8 +401,9 @@ Reply versions(const Arguments& args)
             [&](const auto& value) { return value.buildId == build; });
         require(record != index.records.end(), "Unknown build id");
         semanticVersion = record->semanticVersion;
+        localOrUnlisted = record->standalonePackage;
     }
-    require(!localBuild && ManifestVerifier::isSafeFileToken(semanticVersion)
+    require(!localOrUnlisted && ManifestVerifier::isSafeFileToken(semanticVersion)
         && semanticVersion.size() <= 128, "Release notes are available only for published Studio versions");
     VersionReleaseNotes notes;
     QEventLoop loop;
