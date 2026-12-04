@@ -37,11 +37,17 @@ def write_platform_zip(platform_dir, destination):
             if not source.is_file():
                 continue
             name = source.relative_to(platform_dir).as_posix()
+            size = source.stat().st_size
+            inputs += size
+            if name.startswith("Media/"):
+                target = destination.parent / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                continue
             info = zipfile.ZipInfo(name)  # Fixed timestamp, permissions and member order.
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            info.file_size = source.stat().st_size
-            inputs += info.file_size
+            info.file_size = size
             if info.file_size <= MAX_GZIP_MEMBER_BYTES:
                 raw = source.read_bytes()
                 # The raw DEFLATE stream inside a zlib frame excludes its 2-byte header and 4-byte checksum.

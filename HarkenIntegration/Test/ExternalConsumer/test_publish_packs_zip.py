@@ -23,9 +23,16 @@ class PackZipPublicationTest(unittest.TestCase):
             auxiliary = language / "Media.vkd"
             with auxiliary.open("wb") as output:
                 output.truncate(publisher.MAX_GZIP_MEMBER_BYTES + 1)
-            first, second = root / "first.zip", root / "second.zip"
-            publisher.write_platform_zip(platform, first)
-            publisher.write_platform_zip(platform, second)
+            media = {"Media/sound.smf": b"plain", "Media/Japanese/voice.smf": b"localized"}
+            for name, payload in media.items():
+                path = platform / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(payload)
+            first, second = root / "first/Packs.zip", root / "second/Packs.zip"
+            for destination in (first, second):
+                publisher.write_platform_zip(platform, destination)
+                for name, payload in media.items():
+                    self.assertEqual((destination.parent / name).read_bytes(), payload)
             self.assertEqual(first.read_bytes(), second.read_bytes())
             with zipfile.ZipFile(first) as archive:
                 self.assertIsNone(archive.testzip())

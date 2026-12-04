@@ -11,6 +11,10 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
 
+### Removed
+
+- Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
+
 ## [0.10.0] - 2026-11-26
 
 Paired with Harken Studio 0.10.0. Export Packs again with Studio 0.10.0 and ship them with this package. Both the Pack binary format and Pack metadata use generation 5.

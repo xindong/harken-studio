@@ -52,7 +52,7 @@
 | Unity 身份 | 外层分发命名不改变 Unity 包标识、程序集、GUID 或工程安装位置 |
 | 运行库升级 | 游戏工程需更新集成包才能获得原生运行库修正，单独升级 Studio 不会替换游戏工程运行库 |
 | Schema 兼容 | Studio 0.10.0 写出 Pack 5 与 PackMetadata 5。升级游戏项目时，用 Studio 0.10.0 重新导出旧 Pack，并与 0.10.0 集成包一起交付 |
-| 发布工具 | 仓内 `HarkenIntegration/Test/PackPublishing` 的 Python 工具调用 StudioCLI 导出后生成逐包压缩、平台 ZIP 或 Windows 常驻发布物。Unity 集成包只分发 `Unity/Harken` 下的内容 |
+| 发布工具 | 仓内 `HarkenIntegration/Test/PackPublishing` 的 Python 工具调用 StudioCLI 导出后生成逐包压缩、平台 ZIP 或 Windows 常驻发布物。三种形式均按原路径交付平台 `Media/` 下的文件，ZIP 发布时 `Media/` 与 `Packs.zip` 并列。Unity 集成包只分发 `Unity/Harken` 下的内容 |
 
 ## 命名与兼容边界
 
