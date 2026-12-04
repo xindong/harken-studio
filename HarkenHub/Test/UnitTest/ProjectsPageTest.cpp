@@ -523,3 +523,52 @@ TEST_F(ProjectsPageLaunchTest, EarlierLaunchTimeoutCannotClearALaterAttempt)
     }, 15000));
     launchedPids.append(launchPid());
 }
+
+TEST_F(ProjectsPageLaunchTest, RemovingAProjectDuringLaunchCancelsThePendingLaunch)
+{
+    auto* pool = QThreadPool::globalInstance();
+    ASSERT_TRUE(pool->waitForDone(5000));
+    const int previousLimit = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    QSemaphore entered;
+    QSemaphore release;
+    pool->start([&]() { entered.release(); release.acquire(); });
+    bool released = false;
+    const auto unblock = qScopeGuard([&]() {
+        if (!released)
+            release.release();
+        pool->waitForDone(5000);
+        pool->setMaxThreadCount(previousLimit);
+    });
+    ASSERT_TRUE(entered.tryAcquire(1, 5000));
+
+    clickLaunch();
+    auto* button = rowLaunchButton();
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->text(), QStringLiteral("Opening..."));
+
+    bool visited = false;
+    QTimer::singleShot(0, page.get(), [&]() {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        ASSERT_NE(menu, nullptr);
+        const auto close = qScopeGuard([&]() { menu->close(); });
+        visited = true;
+        menu->actions().last()->trigger();
+    });
+    auto* menuButton = table->cellWidget(0, 3)->findChild<QToolButton*>(QStringLiteral("rowMenuButton"));
+    ASSERT_NE(menuButton, nullptr);
+    menuButton->click();
+    ASSERT_TRUE(visited);
+    EXPECT_FALSE(store.contains(projectPath));
+    EXPECT_EQ(table->rowCount(), 0);
+
+    release.release();
+    released = true;
+    ASSERT_TRUE(pool->waitForDone(5000));
+    QTest::qWait(1500);
+    QCoreApplication::processEvents();
+    const qint64 pid = launchPid();
+    if (pid > 0)
+        launchedPids.append(pid);
+    EXPECT_EQ(pid, 0);
+}

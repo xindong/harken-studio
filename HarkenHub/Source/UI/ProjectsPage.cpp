@@ -1242,8 +1242,12 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
     const auto removeSelected = [this, selectedPaths]() {
         QStringList failures;
         for (const auto& path : selectedPaths) {
-            if (!store_->removeProject(path))
+            if (!store_->removeProject(path)) {
                 failures.append(QDir::toNativeSeparators(path) + QStringLiteral(": ") + store_->lastError());
+                continue;
+            }
+            projectMetadata_.remove(path);
+            clearLaunching(path);
         }
         refresh();
         if (!failures.isEmpty())
