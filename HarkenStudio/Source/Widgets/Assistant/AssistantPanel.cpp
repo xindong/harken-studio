@@ -126,10 +126,10 @@ AIMessageWidget::AIMessageWidget(const QString& text, int fontSize, QWidget* par
         [this, text, snapshot = ThemeManager::instance().snapshot()](ThemeSnapshotPtr next) mutable {
             if (snapshot->ui.typography == next->ui.typography
                 && snapshot->uiScale == next->uiScale
-                && snapshot->ui.colors.componentBorder == next->ui.colors.componentBorder)
+                && snapshot->ui.colors.tableBorder == next->ui.colors.tableBorder)
                 return;
             snapshot = std::move(next);
-            const auto html = messageHtml(text, snapshot->ui.colors.componentBorder);
+            const auto html = messageHtml(text, snapshot->ui.colors.tableBorder);
             if (contentLabel_->text() == html) return;
             const int selectionStart = contentLabel_->selectionStart();
             const int selectionLength = contentLabel_->selectedText().size();
@@ -148,7 +148,7 @@ void AIMessageWidget::setupUI(const QString& text, int fontSize)
     contentLabel_ = new QLabel();
     contentLabel_->setTextFormat(Qt::RichText);
     contentLabel_->setText(messageHtml(
-        text, ThemeManager::instance().colors().componentBorder));
+        text, ThemeManager::instance().colors().tableBorder));
     contentLabel_->setWordWrap(true);
     contentLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     contentLabel_->setOpenExternalLinks(false);

@@ -124,7 +124,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.handleFill"), std::nullopt},
          }},
         {QStringLiteral("global.component.control.border"),
-         QStringLiteral("Outlines of buttons, fields and other components, table frames, grids, and row and column separators."),
+         QStringLiteral("Outlines of buttons, fields and other controls."),
          {
              {QStringLiteral("component.border"), std::nullopt},
              {QStringLiteral("qtPalette.mid"), std::nullopt},
@@ -163,6 +163,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("table.contentBackground"), std::nullopt},
          }},
+        {QStringLiteral("global.component.table.border"),
+         QStringLiteral("Table frames, header and footer dividers, and row and column separators."),
+         {
+             {QStringLiteral("table.border"), std::nullopt},
+         }},
         {QStringLiteral("global.component.scrollbar.thumb"),
          QStringLiteral("Draggable thumbs of all scrollbars, in panels, canvases and controls."),
          {
@@ -189,7 +194,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("component.sliderTrack"), std::nullopt},
          }},
         {QStringLiteral("global.component.selected"),
-         QStringLiteral("Selected data rows, cells and text, open menu bar items, and the current command in popup menus and dropdown lists."),
+         QStringLiteral("Selected segments, data rows, cells and text, open menu bar items, and the current command in popup menus and dropdown lists."),
          {
              {QStringLiteral("interaction.selected"), std::nullopt},
              {QStringLiteral("qtPalette.highlight"), std::nullopt},

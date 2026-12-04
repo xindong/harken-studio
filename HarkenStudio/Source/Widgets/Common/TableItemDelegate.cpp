@@ -157,7 +157,7 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     }
     paintContents(painter, styled, index);
     painter->save();
-    painter->setPen(colors.componentBorder);
+    painter->setPen(colors.tableBorder);
     const auto* table = qobject_cast<const QTableView*>(option.widget);
     if (!table || !table->showGrid())
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());

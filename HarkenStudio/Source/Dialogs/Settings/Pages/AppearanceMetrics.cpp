@@ -34,19 +34,10 @@ void AppearancePage::buildMetrics(QWidget* section)
     filters->addWidget(metricSearch_, 0, 1);
     layout->addLayout(filters);
 
-    auto* table = new TableWidget(TableOptions::display(), section, themeManager_);
-    table->setColumnsMovable(false);
-    themeManager_->bindMetrics(table, [table](const ThemeMetrics& metrics) {
-        table->setFixedHeight(metrics.panel.previewHeight);
-    });
-    metricTree_ = table->createItemView(QStringLiteral("appearanceMetricTree"),
-        {tr("Dimension"), tr("Value"), tr("Theme Default")}, {1, 1, 1});
-    metricTree_->setAccessibleName(tr("Theme dimensions"));
-    metricTree_->setRootIsDecorated(false);
-    metricTree_->setAllColumnsShowFocus(true);
-    metricTree_->setContextMenuPolicy(Qt::PreventContextMenu);
-    bindGroupedTree(metricTree_);
+    auto* table = addPreviewTable(section, QStringLiteral("appearanceMetricTree"),
+        {tr("Dimension"), tr("Value"), tr("Theme Default")}, metricTree_, PreviewRows::Grouped);
     metricTableMessage_ = table->bodyMessage();
+    metricTree_->setAccessibleName(tr("Theme dimensions"));
     QHash<QString, QTreeWidgetItem*> groups;
     for (const auto& token : themeMetricTokens()) {
         const QString key = QString::fromLatin1(token.key);
@@ -83,7 +74,6 @@ void AppearancePage::buildMetrics(QWidget* section)
             commitAppearance(next);
         });
     }
-    layout->addWidget(table);
 
     auto* actions = new QHBoxLayout();
     ThemeLayout::spacing(actions, ThemeLayout::Space::Tight, *themeManager_);

@@ -117,6 +117,7 @@ public:
         auto& theme = ThemeManager::instance();
         auto* edge = new BottomResizeEdge(this, theme);
         edge->setObjectName(QStringLiteral("plainTextResizeEdge"));
+        connect(edge, &BottomResizeEdge::heightRequested, this, &QWidget::setFixedHeight);
         theme.bindMetrics(edge, [this, edge](const ThemeMetrics&) {
             const auto skin = QtControlSkin::current();
             setViewportMargins(skin.fieldTextMargins());

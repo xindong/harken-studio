@@ -157,21 +157,6 @@ QColor blendRgb(const QColor& base, const QColor& tint, qreal amount)
                   qRound(std::lerp(base.blue(), tint.blue(), amount)));
 }
 
-QColor switchBackground(const harken::studio::ThemeColors& colors)
-{
-    if (colors.switchTargetBackground.isValid())
-        return colors.switchTargetBackground;
-    const auto& base = colors.componentBackground;
-    const auto& tint = colors.activated;
-    const qreal tintAlpha = tint.alphaF() * harken::studio::ThemeSoftTintAlpha / 255.0;
-    const qreal alpha = tintAlpha + base.alphaF() * (1.0 - tintAlpha);
-    if (alpha == 0.0)
-        return Qt::transparent;
-    auto background = blendRgb(base, tint, tintAlpha / alpha);
-    background.setAlphaF(alpha);
-    return background;
-}
-
 QString styleSheetImagePath(const harken::studio::ThemeImageResource& resource)
 {
     static QTemporaryDir directory(
@@ -530,6 +515,7 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("secondaryHeaderBackground"), colors().secondaryHeaderBackground);
     colorToken(QStringLiteral("tableShellBackground"), colors().tableShellBackground);
     colorToken(QStringLiteral("tableContentBackground"), colors().tableContentBackground);
+    colorToken(QStringLiteral("tableBorder"), colors().tableBorder);
     colorToken(QStringLiteral("borderLayout"), colors().borderLayout);
     colorToken(QStringLiteral("borderContainer"), colors().borderContainer);
     colorToken(QStringLiteral("componentBorder"), colors().componentBorder);
@@ -541,8 +527,10 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("scrollbarTrack"), colors().scrollbarTrack);
     colorToken(QStringLiteral("sliderFill"), colors().sliderFill);
     colorToken(QStringLiteral("sliderThumb"), colors().sliderThumb);
-    colorToken(QStringLiteral("switchTargetBackground"), switchBackground(colors()));
-    colorToken(QStringLiteral("switchTargetText"), colors().switchTargetBackground.isValid()
+    const bool hasLegacySwitchColor = colors().switchTargetBackground.isValid();
+    colorToken(QStringLiteral("switchTargetBackground"), hasLegacySwitchColor
+                   ? colors().switchTargetBackground : colors().selectedBackground);
+    colorToken(QStringLiteral("switchTargetText"), hasLegacySwitchColor
                    ? colors().activatedText : colors().textPrimary);
     colorToken(QStringLiteral("success"), colors().success);
     replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));

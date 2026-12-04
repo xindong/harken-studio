@@ -38,6 +38,27 @@ namespace harken::studio {
 
 namespace {
 
+class AppearancePreviewTable final : public TableWidget
+{
+public:
+    AppearancePreviewTable(QWidget* parent, ThemeManager& theme)
+        : TableWidget(TableOptions::display(), parent, &theme), theme_(theme)
+    {
+    }
+
+    QSize sizeHint() const override
+    {
+        QSize size = TableWidget::sizeHint();
+        size.setHeight(theme_.metrics().panel.previewHeight);
+        return size;
+    }
+
+    bool hasHeightForWidth() const override { return false; }
+
+private:
+    ThemeManager& theme_;
+};
+
 class ColorSwatchField final : public PreviewField
 {
 public:
@@ -272,9 +293,9 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     static_cast<QVBoxLayout*>(appearance->layout())->addLayout(appearanceForm);
     body->addWidget(appearance, 0, Qt::AlignTop);
 
-    auto* tabs = new InspectorTabContainer(this, InspectorTabContainer::FramePlacement::Group);
-    auto* configuration = makeSection(tr("Theme Configuration"), tabs);
-    body->addWidget(configuration);
+    configurationTabs_ = new InspectorTabContainer(this, InspectorTabContainer::FramePlacement::Group);
+    auto* tabs = configurationTabs_;
+    body->addWidget(makeSection(tr("Theme Configuration"), tabs));
     auto* colors = makeTab(tabs, tr("Colors"));
     const auto colorsTopic = ContextTopic::forPanel(QStringLiteral("settings.appearance.colors"));
     ContextInfo::tag(colors, colorsTopic);
@@ -301,30 +322,11 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     colorsForm->addWidget(colorGroup_, filterRow, 0, Qt::AlignLeft);
     colorsForm->addWidget(colorSearch_, filterRow, 1);
 
-    auto* table = new TableWidget(TableOptions::display(), colors, themeManager_);
-    table->setColumnsMovable(false);
-    colorTree_ = table->createItemView(QStringLiteral("appearanceColorTree"),
-        {tr("Role"), tr("Color"), tr("Palette Default")}, {1, 1, 1});
+    auto* colorTable = addPreviewTable(colors, QStringLiteral("appearanceColorTree"),
+        {tr("Role"), tr("Color"), tr("Palette Default")}, colorTree_, PreviewRows::Grouped);
+    colorTableMessage_ = colorTable->bodyMessage();
     colorTree_->setAccessibleName(tr("Theme colors"));
-    colorTree_->setRootIsDecorated(false);
     colorTree_->setSelectionMode(QAbstractItemView::SingleSelection);
-    colorTree_->setAllColumnsShowFocus(true);
-    colorTree_->setContextMenuPolicy(Qt::PreventContextMenu);
-    bindGroupedTree(colorTree_);
-    colorTableMessage_ = table->bodyMessage();
-    auto* resizeEdge = new BottomResizeEdge(table, *themeManager_, true);
-    resizeEdge->setObjectName(QStringLiteral("appearanceColorResizeEdge"));
-    themeManager_->bindMetrics(resizeEdge, [this, resizeEdge](const ThemeMetrics& metrics) {
-        const int rowHeight = TableGroupHeader::preferredHeight(themeManager_);
-        const int minimumHeight = colorTree_->header()->height() + 2 * rowHeight + 2 * metrics.borderWidth;
-        resizeEdge->setHeights(metrics.panel.previewHeight, minimumHeight);
-    });
-    connect(resizeEdge, &BottomResizeEdge::targetHeightChanged, this, [tabs, configuration, body] {
-        tabs->updateGeometry();
-        configuration->updateGeometry();
-        body->activate();
-    });
-    colorsLayout->addWidget(table);
 
     auto* actions = new QHBoxLayout();
     ThemeLayout::spacing(actions, ThemeLayout::Space::Tight, *themeManager_);
@@ -339,17 +341,14 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     colorsLayout->addLayout(actions);
 
     colors->setToolTip(tr("Color edits are saved to the selected palette of this theme."));
-    colorsLayout->addStretch();
 
     auto* typography = makeTab(tabs, tr("Typography"));
     ContextInfo::tag(typography, ContextTopic::forPanel(QStringLiteral("settings.appearance.typography")));
     buildTypography(typography);
-    static_cast<QVBoxLayout*>(typography->layout())->addStretch();
 
     auto* metrics = makeTab(tabs, tr("Spacing & Sizing"));
     ContextInfo::tag(metrics, ContextTopic::forPanel(QStringLiteral("settings.appearance.metrics")));
     buildMetrics(metrics);
-    static_cast<QVBoxLayout*>(metrics->layout())->addStretch();
     connect(tabs, &InspectorTabContainer::currentChanged, this, [this](int index) {
         if (index != 0 && colorDialog_)
             colorDialog_->reject();
@@ -364,6 +363,13 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     errorLabel_->hide();
     body->addWidget(errorLabel_);
     body->addStretch(1);
+
+    auto* resizeEdge = new BottomResizeEdge(tabs, *themeManager_, true);
+    resizeEdge->setObjectName(QStringLiteral("appearanceConfigurationResizeEdge"));
+    connect(resizeEdge, &BottomResizeEdge::heightRequested, tabs, &InspectorTabContainer::setPreferredHeight);
+    themeManager_->bindMetrics(resizeEdge, [tabs, resizeEdge](const ThemeMetrics&) {
+        resizeEdge->setHeights(std::nullopt, tabs->minimumSizeHint().height());
+    });
 
     previewTimer_ = new QTimer(this);
     previewTimer_->setInterval(16);
@@ -415,6 +421,13 @@ AppearancePage::~AppearancePage()
     if (colorDialog_) disconnect(colorDialog_, nullptr, this, nullptr);
     if (systemFontDialog_) disconnect(systemFontDialog_, nullptr, this, nullptr);
     cancelPreview();
+}
+
+int AppearancePage::heightForWidth(int width) const
+{
+    if (configurationTabs_ && configurationTabs_->hasPreferredHeight())
+        return layout()->totalMinimumHeightForWidth(width);
+    return SettingsPage::heightForWidth(width);
 }
 
 QString AppearancePage::pageId() const
@@ -651,6 +664,27 @@ void AppearancePage::refreshColors()
             value == original ? TableTextState::Normal : TableTextState::Custom));
     }
     filterColors();
+}
+
+TableWidget* AppearancePage::addPreviewTable(QWidget* tab, const QString& name,
+    const QStringList& columns, ProportionalTreeWidget*& tree, PreviewRows rows)
+{
+    auto* table = new AppearancePreviewTable(tab, *themeManager_);
+    table->setColumnsMovable(false);
+    tree = table->createItemView(name, columns, QList<int>(columns.size(), 1));
+    tree->setRootIsDecorated(false);
+    tree->setAllColumnsShowFocus(true);
+    tree->setContextMenuPolicy(Qt::PreventContextMenu);
+    if (rows == PreviewRows::Grouped)
+        bindGroupedTree(tree);
+    themeManager_->bindMetrics(table, [this, table, tree, rows](const ThemeMetrics& metrics) {
+        const int groupHeight = rows == PreviewRows::Grouped ? TableGroupHeader::preferredHeight(themeManager_) : 0;
+        const int rowHeight = qMax(metrics.table.rowHeight, tree->fontMetrics().height() + metrics.layout.rowInset * 2);
+        table->setMinimumHeight(tree->header()->height() + groupHeight + rowHeight + metrics.borderWidth * 2);
+        table->updateGeometry();
+    });
+    static_cast<QVBoxLayout*>(tab->layout())->addWidget(table, 1);
+    return table;
 }
 
 void AppearancePage::bindGroupedTree(ProportionalTreeWidget* tree)

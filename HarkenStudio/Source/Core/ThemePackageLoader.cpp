@@ -891,6 +891,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("header.secondary", ui.colors.secondaryHeaderBackground);
     COLOR_SLOT("table.shellBackground", ui.colors.tableShellBackground);
     COLOR_SLOT("table.contentBackground", ui.colors.tableContentBackground);
+    COLOR_SLOT("table.border", ui.colors.tableBorder);
     COLOR_SLOT("track.background", domains.timeline.trackBackground);
     COLOR_SLOT("track.backgroundAlternate", domains.timeline.trackBackgroundAlternate);
     COLOR_SLOT("tableHeader.background", ui.colors.tableShellBackground);
@@ -1693,6 +1694,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("component.sliderTrack"), QStringLiteral("component.background"));
     inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
     inherit(QStringLiteral("border.container"), QStringLiteral("border.layout"));
+    inherit(QStringLiteral("table.border"), QStringLiteral("component.border"));
     inherit(QStringLiteral("container.fieldsBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("component.sliderFill"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("component.sliderThumb"), QStringLiteral("component.scrollbarThumb"));
@@ -2154,6 +2156,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
             copyLegacy(QStringLiteral("status.info"), QStringLiteral("state.marked"), QStringLiteral("global.state.marked"));
             copyLegacy(QStringLiteral("content.background"), QStringLiteral("container.fieldsBackground"), QStringLiteral("global.background.container.fields"));
             copyLegacy(QStringLiteral("border.layout"), QStringLiteral("border.container"), QStringLiteral("global.background.border.container"));
+            copyLegacy(QStringLiteral("component.border"), QStringLiteral("table.border"), QStringLiteral("global.component.table.border"));
         }
         const auto sources = inheritedColorSources(effective, colorRoles);
         if (documents->colors)

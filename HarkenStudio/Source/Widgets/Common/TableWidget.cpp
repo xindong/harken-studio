@@ -363,6 +363,7 @@ QListWidget* TableWidget::createNavigationView(const QString& name)
 {
     Q_ASSERT(!rows_ && !view_);
     navigation_ = true;
+    QtControlSkin::setSemanticProperty(this, "tableRole", QStringLiteral("navigation"));
     auto* view = new TableNavigationList(this);
     view->setObjectName(name);
     view->setSelectionMode(QAbstractItemView::SingleSelection);
