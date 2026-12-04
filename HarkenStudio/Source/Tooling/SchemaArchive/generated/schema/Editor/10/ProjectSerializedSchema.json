@@ -3425,6 +3425,9 @@
               "audio": {
                 "$ref": "#/$defs/projectAudio"
               },
+              "buildAutoCleanRedundantExports": {
+                "type": "boolean"
+              },
               "buildExportPackMetadata": {
                 "type": "boolean"
               },
