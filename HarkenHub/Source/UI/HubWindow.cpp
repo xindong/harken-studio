@@ -820,6 +820,14 @@ bool HubWindow::event(QEvent* event)
         windowSizeSaveTimer_->stop();
         persistWindowGeometry();
     }
+    if (event->type() == QEvent::WindowActivate &&
+        !QApplication::activePopupWidget() &&
+        !QApplication::activeModalWidget() && pages_) {
+        if (pages_->currentWidget() == projectsPage_ && projectsPage_)
+            projectsPage_->refresh();
+        else if (pages_->currentWidget() == engineIntegrationsPage_ && engineIntegrationsPage_)
+            engineIntegrationsPage_->refresh();
+    }
     return QMainWindow::event(event);
 }
 

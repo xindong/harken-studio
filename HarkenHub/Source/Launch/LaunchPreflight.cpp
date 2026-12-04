@@ -120,7 +120,7 @@ LaunchDecision LaunchPreflight::evaluate(
     if (!target->isLocalBuild()) {
         const InstalledVersionRecord* installRecord =
             index.ok ? installRecordFor(index, target->buildId) : nullptr;
-        const IntegrityReport integrity = IntegrityChecker::check(
+        const IntegrityReport integrity = IntegrityChecker::quickCheck(
             target->installPath,
             installRecord ? installRecord->packageManifestHash : QString());
         if (!integrity.ok)

@@ -132,14 +132,38 @@ Reply projects(const Arguments& args)
     if (probe.ok) path = probe.canonicalPath;
     const auto records = store.listProjects();
     requireStore(store, store.lastError().isEmpty());
-    const auto project = std::find_if(records.begin(), records.end(), [&](const auto& value) { return value.canonicalPath == path; });
+    const auto samePath = [](const QString& lhs, const QString& rhs) {
+#ifdef Q_OS_WIN
+        return QDir::cleanPath(lhs).compare(QDir::cleanPath(rhs), Qt::CaseInsensitive) == 0;
+#else
+        return QDir::cleanPath(lhs) == QDir::cleanPath(rhs);
+#endif
+    };
+    auto project = std::find_if(records.begin(), records.end(),
+        [&](const auto& value) { return samePath(value.canonicalPath, path); });
+    if (project == records.end()) {
+        std::vector<std::vector<ProjectRecord>::const_iterator> inDir;
+        for (auto it = records.begin(); it != records.end(); ++it) {
+            if (samePath(QFileInfo(it->canonicalPath).dir().path(), path))
+                inDir.push_back(it);
+        }
+        require(inDir.size() <= 1, "Multiple registered projects exist under this directory; specify the .hsp file path.");
+        if (inDir.size() == 1)
+            project = inDir.front();
+    }
     require(project != records.end(), "Project is not registered. Use projects add first.");
+    path = project->canonicalPath;
     if (args.operation == "remove") {
         confirm(args, {{"registration", projectJson(*project)}, {"deleteProjectFiles", false}});
         requireStore(store, store.removeProject(path));
     } else if (args.operation == "select-version") {
-        const auto version = selectedVersion(args.required("build"));
-        requireStore(store, store.setPreferredBuild(path, version.buildId));
+        const QString build = args.required("build");
+        if (build == QStringLiteral("auto")) {
+            requireStore(store, store.setPreferredBuild(path, {}));
+        } else {
+            const auto version = selectedVersion(build);
+            requireStore(store, store.setPreferredBuild(path, version.buildId));
+        }
     } else {
         requireConsent("studio");
         const auto available = VersionScanner::scanAvailable();

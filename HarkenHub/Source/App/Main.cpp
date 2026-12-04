@@ -293,20 +293,25 @@ int main(int argc, char* argv[])
         if (qstrcmp(argv[i], "--install-package") == 0) {
             QCoreApplication app(argc, argv);
             bool explicitInstall = false;
+            bool standalonePackage = false;
             QString reviewedDestination;
             QString reviewedIndexHash;
             QString reviewedManifestHash;
+            QString reviewedPackageHash;
             for (int j = 1; j < argc; ++j) {
                 if (j + 1 < argc && qstrcmp(argv[j], "--reviewed-destination") == 0) reviewedDestination = app.arguments().value(j + 1);
                 if (j + 1 < argc && qstrcmp(argv[j], "--reviewed-index") == 0) reviewedIndexHash = QString::fromLatin1(argv[j + 1]);
                 if (j + 1 < argc && qstrcmp(argv[j], "--reviewed-manifest") == 0) reviewedManifestHash = QString::fromLatin1(argv[j + 1]);
+                if (j + 1 < argc && qstrcmp(argv[j], "--reviewed-package") == 0) reviewedPackageHash = QString::fromLatin1(argv[j + 1]);
                 if (qstrcmp(argv[j], "--explicit-install") == 0)
                     explicitInstall = true;
+                if (qstrcmp(argv[j], "--standalone-package") == 0)
+                    standalonePackage = true;
             }
             const auto outcome = harken::hub::InstallExecutor::run(
                 QString::fromLatin1(argv[i + 1]),
                 harken::hub::TrustAnchors::manifestPublicKey(),
-                QDateTime::currentDateTimeUtc(), explicitInstall, reviewedDestination, reviewedIndexHash, reviewedManifestHash);
+                QDateTime::currentDateTimeUtc(), explicitInstall, reviewedDestination, reviewedIndexHash, reviewedManifestHash, reviewedPackageHash, standalonePackage);
             if (!outcome.ok) {
                 qCritical().noquote()
                     << "Install failed:" << outcome.failureCode << outcome.error;
