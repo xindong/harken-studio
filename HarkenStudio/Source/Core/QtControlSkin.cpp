@@ -289,10 +289,11 @@ void QtControlSkin::paintPopupItem(QPainter& painter, const QStyleOptionMenuItem
         QPixmap glyph = item.icon.pixmap(QSize(extent, extent),
             painter.device()->devicePixelRatioF(), QIcon::Normal, state);
         if (!glyph.isNull()) {
-            QPainter tint(&glyph);
-            tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            tint.fillRect(glyph.rect(), textColor);
-            tint.end();
+            if (!widget || !widget->property("colorSwatchMenu").toBool()) {
+                QPainter tint(&glyph);
+                tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                tint.fillRect(glyph.rect(), textColor);
+            }
             painter.drawPixmap(QStyle::visualRect(item.direction, item.rect,
                 QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter,
                                     glyph.deviceIndependentSize().toSize(), iconRect)), glyph);

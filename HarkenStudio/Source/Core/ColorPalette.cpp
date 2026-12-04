@@ -3,24 +3,77 @@
 #include "BuiltinTheme.h"
 #include "ThemePackageLoader.h"
 
+#include <QSet>
+
 #include <utility>
 
 namespace harken::studio {
 
+std::optional<ThemeColorOverrides> resolvePaletteRoleColors(const QVector<ThemeColorRole>& roles,
+    const ColorPalette& palette, const ThemeColorSources& sourceOverrides,
+    const ThemeColorOverrides& colorOverrides)
+{
+    ThemeColorSources sources = palette.sources;
+    sources.insert(sourceOverrides);
+    QSet<QString> keys;
+    for (const auto& role : roles)
+        keys.insert(role.key);
+    for (const auto& [key, source] : sources.asKeyValueRange())
+        if (!key.startsWith(QStringLiteral("local.")) || !keys.contains(key)
+            || (!source.isEmpty() && (!source.startsWith(QStringLiteral("global.")) || !keys.contains(source))))
+            return std::nullopt;
+    for (const auto& [key, color] : colorOverrides.asKeyValueRange())
+        if (!keys.contains(key) || !color.isValid())
+            return std::nullopt;
+
+    ThemeColorOverrides resolved;
+    for (const auto& role : roles) {
+        const QString source = sources.value(role.key);
+        const QString& baseKey = source.isEmpty() ? role.key : source;
+        const QColor value = colorOverrides.value(role.key, colorOverrides.value(baseKey, palette.colors.value(baseKey)));
+        if (!value.isValid())
+            return std::nullopt;
+        resolved.insert(role.key, value);
+    }
+    return resolved;
+}
+
+static const ThemeColorSources& studioDefaultColorSources()
+{
+    static const ThemeColorSources sources{
+        {QStringLiteral("local.tools.play"), QStringLiteral("global.state.playing")},
+        {QStringLiteral("local.waveform.ruler.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.curve.ruler.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.meter.ruler.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.timeline.ruler.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.curve.attenuation.volume"), QStringLiteral("global.state.activated")},
+        {QStringLiteral("local.curve.grid.fade"), QStringLiteral("global.state.activated")},
+        {QStringLiteral("local.meter.peak.gradient.warning"), QStringLiteral("global.state.warning")},
+        {QStringLiteral("local.meter.peak.gradient.overload"), QStringLiteral("global.state.error")},
+        {QStringLiteral("local.timeline.cursor"), QStringLiteral("global.state.playing")},
+        {QStringLiteral("local.blueprint.canvas.background"), QStringLiteral("global.background.container.content")},
+        {QStringLiteral("local.blueprint.node.header.background"), QStringLiteral("global.component.header.primary.background")},
+        {QStringLiteral("local.blueprint.grid.dot"), QStringLiteral("global.component.grid")},
+    };
+    return sources;
+}
+
 ThemeColorOverrides studioDefaultRoleColors(const ThemeSnapshot& theme)
 {
-    ThemeColorOverrides colors;
-    for (const auto& role : studioDefaultColorRoles())
-        colors.insert(role.key, readThemeColor(theme, role.bindings.first().target));
-    return colors;
+    ColorPalette palette;
+    palette.sources = studioDefaultColorSources();
+    const auto& roles = studioDefaultColorRoles();
+    for (const auto& role : roles)
+        if (!palette.sources.contains(role.key))
+            palette.colors.insert(role.key, readThemeColor(theme, role.bindings.first().target));
+    return resolvePaletteRoleColors(roles, palette, {}, {}).value();
 }
 
 QList<ColorPalette> createStudioDefaultPalettes()
 {
     QList<ColorPalette> palettes;
     const auto add = [&](const QString& id, const QString& name, ThemeSnapshot theme) {
-        ColorPalette palette{id, name, {},
-                             std::make_shared<const ThemeSnapshot>(std::move(theme))};
+        ColorPalette palette{id, name, {}, std::make_shared<const ThemeSnapshot>(std::move(theme)), studioDefaultColorSources()};
         palette.colors = studioDefaultRoleColors(*palette.snapshot);
         palettes.append(std::move(palette));
     };

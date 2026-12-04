@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QImage>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QSet>
 #include <QScopeGuard>
@@ -30,6 +31,7 @@
 #include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 
@@ -67,21 +69,51 @@ bool applyColorPreset(QComboBox& presets, const QString& id)
     return true;
 }
 
+QTreeWidgetItem* colorRow(QTreeWidget& colors, const QString& key)
+{
+    for (QTreeWidgetItemIterator it(&colors, QTreeWidgetItemIterator::NoChildren); *it; ++it)
+        if ((*it)->data(0, Qt::UserRole).toString() == key)
+            return *it;
+    return nullptr;
+}
+
 bool selectColor(QTreeWidget& colors, const QString& key)
 {
-    for (QTreeWidgetItemIterator it(&colors, QTreeWidgetItemIterator::NoChildren); *it; ++it) {
-        if ((*it)->data(0, Qt::UserRole).toString() == key) {
-            colors.setCurrentItem(*it);
-            return true;
-        }
-    }
-    return false;
+    auto* row = colorRow(colors, key);
+    if (!row) return false;
+    colors.setCurrentItem(row);
+    return true;
 }
 
 QColor shownColor(QTreeWidget& colors)
 {
     auto* field = colors.currentItem() ? colors.itemWidget(colors.currentItem(), 1) : nullptr;
     return field ? QColor(field->accessibleDescription()) : QColor();
+}
+
+QMenu* openColorMenu(QTreeWidget& colors, const QString& key)
+{
+    auto* cell = colors.itemWidget(colorRow(colors, key), 1);
+    auto* button = cell ? cell->findChild<QToolButton*>(QStringLiteral("appearanceColorMode")) : nullptr;
+    if (!button) return nullptr;
+    button->click();
+    return qobject_cast<QMenu*>(QApplication::activePopupWidget());
+}
+
+void activateColorAction(QMenu* menu, QAction* action)
+{
+    menu->close();
+    action->trigger();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+bool overrideColor(QTreeWidget& colors, const QString& key)
+{
+    QMenu* menu = openColorMenu(colors, key);
+    auto* action = menu ? menu->findChild<QAction*>(QStringLiteral("appearanceColorOverride")) : nullptr;
+    if (!action) return false;
+    activateColorAction(menu, action);
+    return true;
 }
 
 harken::studio::ColorEditorDialog* openColorEditor(QWidget& page, QTreeWidget& colors)
@@ -636,6 +668,96 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     EXPECT_EQ(shownColor(*colors), externalColor);
 }
 
+TEST_F(SettingsApplyContractTest, LocalColorSourcesFollowEditsAndResumeAfterClearingAnOverride)
+{
+    AppearancePage page(*theme_);
+    page.load();
+    auto* colors = page.findChild<QTreeWidget*>(QStringLiteral("appearanceColorTree"));
+    auto* reset = page.findChild<QPushButton*>(QStringLiteral("appearanceColorReset"));
+    ASSERT_TRUE(colors && reset);
+    const auto initial = theme_->appearance();
+    const auto palette = theme_->loadPalette(initial.paletteId);
+    ASSERT_TRUE(palette.ok());
+    const QString upstream = QStringLiteral("global.foreground.primary");
+    const QString first = QStringLiteral("local.tools.stop");
+    const QString second = QStringLiteral("local.tools.play");
+    const QColor original = palette.palette->colors.value(upstream);
+    const QColor edited(147, 82, 39);
+    const auto sourceAction = [](QMenu* menu, const QString& source) -> QAction* {
+        for (auto* group : menu->findChildren<QMenu*>())
+            for (auto* action : group->actions())
+                if (action->data().toString() == source)
+                    return action;
+        return nullptr;
+    };
+    const auto follow = [&](const QString& key, const QString& source) {
+        QMenu* menu = openColorMenu(*colors, key);
+        if (!menu) return false;
+        auto* action = sourceAction(menu, source);
+        if (!action || action->icon().isNull()) return false;
+        activateColorAction(menu, action);
+        return true;
+    };
+    ASSERT_TRUE(selectColor(*colors, upstream));
+    ASSERT_TRUE(follow(first, upstream));
+    ASSERT_TRUE(follow(second, upstream));
+    ASSERT_TRUE(selectColor(*colors, second));
+    EXPECT_EQ(shownColor(*colors), original);
+    EXPECT_EQ(openColorEditor(page, *colors), nullptr);
+    auto* inheritedCell = colors->itemWidget(colors->currentItem(), 1);
+    auto* swatch = inheritedCell->findChild<PreviewField*>();
+    EXPECT_TRUE(!swatch || swatch->isHidden());
+    auto* menu = openColorMenu(*colors, first);
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(sourceAction(menu, second), nullptr);
+    auto* fixed = menu->findChild<QAction*>(QStringLiteral("appearanceColorOverride"));
+    ASSERT_NE(fixed, nullptr);
+    ASSERT_GE(menu->actions().size(), 3);
+    EXPECT_EQ(menu->actions().front(), fixed);
+    EXPECT_EQ(fixed->text(), QStringLiteral("Override current color"));
+    EXPECT_TRUE(fixed->icon().isNull());
+    EXPECT_TRUE(menu->actions().at(1)->isSeparator());
+    auto* selectedSource = sourceAction(menu, upstream);
+    ASSERT_NE(selectedSource, nullptr);
+    EXPECT_TRUE(selectedSource->isChecked());
+    const auto* selectedGroup = qobject_cast<QMenu*>(selectedSource->parent());
+    ASSERT_NE(selectedGroup, nullptr);
+    EXPECT_TRUE(selectedGroup->menuAction()->isChecked());
+    activateColorAction(menu, fixed);
+    ASSERT_TRUE(selectColor(*colors, upstream));
+    ASSERT_TRUE(finishColorEdit(page, *colors, edited));
+    ASSERT_TRUE(selectColor(*colors, second));
+    EXPECT_EQ(shownColor(*colors), edited);
+    ASSERT_TRUE(selectColor(*colors, first));
+    EXPECT_EQ(shownColor(*colors), original);
+    menu = openColorMenu(*colors, first);
+    ASSERT_NE(menu, nullptr);
+    for (auto* action : menu->actions())
+        ASSERT_NE(action->menu(), nullptr);
+    auto* nextSource = sourceAction(menu, upstream);
+    ASSERT_NE(nextSource, nullptr);
+    activateColorAction(menu, nextSource);
+    ASSERT_TRUE(selectColor(*colors, first));
+    EXPECT_EQ(shownColor(*colors), edited);
+    ASSERT_TRUE(selectColor(*colors, second));
+    EXPECT_EQ(shownColor(*colors), edited);
+    ASSERT_TRUE(overrideColor(*colors, second));
+    auto* picker = openColorEditor(page, *colors);
+    ASSERT_NE(picker, nullptr);
+    picker->setCurrentColor(original);
+    settlePreviewEvents();
+    EXPECT_EQ(shownColor(*colors), original);
+    picker->reject();
+    QCoreApplication::sendPostedEvents(picker, QEvent::DeferredDelete);
+    const auto restored = theme_->appearance();
+    EXPECT_EQ(restored.colors.value(restored.themeId).value(restored.paletteId).value(second), edited);
+    EXPECT_EQ(restored.colorSources.value(restored.themeId).value(restored.paletteId).value(second), upstream);
+    EXPECT_EQ(shownColor(*colors), edited);
+    reset->click();
+    EXPECT_EQ(shownColor(*colors), palette.palette->colors.value(second));
+    EXPECT_FALSE(reset->isEnabled());
+}
+
 TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
 {
     const auto committed = theme_->appearance();
@@ -773,14 +895,19 @@ TEST_F(SettingsApplyContractTest, EveryPaletteRoleHasIdenticalPreviewAndCommitte
     };
     const auto original = theme_->appearance();
     for (const auto& palette : theme_->availablePalettes()) {
-        auto committed = original;
-        committed.paletteId = palette.id;
+        auto base = original;
+        base.paletteId = palette.id;
+        const auto loaded = theme_->loadPalette(palette.id);
+        ASSERT_TRUE(loaded.ok());
         const auto roles = theme_->colorRoles();
         for (const auto& role : roles) {
             SCOPED_TRACE((palette.id + QLatin1Char('/') + role.key).toStdString());
-            ASSERT_TRUE(theme_->applyAppearance(committed).ok());
+            ASSERT_TRUE(theme_->applyAppearance(base).ok());
             settlePreviewEvents();
             ASSERT_TRUE(selectColor(*colors, role.key));
+            if (!loaded.palette->sources.value(role.key).isEmpty())
+                ASSERT_TRUE(overrideColor(*colors, role.key));
+            const auto committed = theme_->appearance();
             const auto before = presentation();
             ASSERT_FALSE(before.isEmpty());
             const auto storage = storedValues(*themeStorage_);

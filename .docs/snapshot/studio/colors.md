@@ -301,13 +301,32 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、激活色、主要前景、次要前景、成功、警告、错误、标记色十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
 
-Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。表格按 key 的前两段分组，职责行显示其余各段组成的相对名称。分类筛选下拉框提供 `All categories` 和各个实际分组，如 `Global.Foreground` 和 `Local.Tools`。搜索可匹配完整 key 和用途说明，空组自动隐藏。列表并列展示当前颜色与 `Palette Default`，两列使用同一个单元格组件：左侧为色块预览字段，右侧为字段外的十六进制色值。色块宽 48 个逻辑像素，底部 4 个逻辑像素细条显示不透明度，外框沿用预览字段的组件边框，两列均随实时预览刷新。两列都是浮在行上的控件，选中行时呈现一致。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看完整 key 和该颜色的用途。当前颜色列的色块是与 Filter 预览等相同的预览字段：悬停时边框变为激活色，单击打开 `ColorEditorDialog`；`Palette Default` 列的色块为只读，不响应悬停和点击。双击行或按 Enter 不再打开编辑器，与 Typography、Spacing & Sizing 的行内编辑方式一致。已自定义的职责名称按自定义值样式显示。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。标记色只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
+Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。表格按 key 的前两段分组，职责行显示其余各段组成的相对名称。分类筛选下拉框提供 `All categories` 和各个实际分组，如 `Global.Foreground` 和 `Local.Tools`。搜索可匹配完整 key 和用途说明，空组自动隐藏。列表并列展示当前颜色与 `Palette Default`，全局行与默认列展示色块和十六进制色值。局部当前值单元格右端提供独立的下拉箭头。普通色块宽 48 个逻辑像素，底部 4 个逻辑像素细条显示不透明度，外框沿用预览字段的组件边框，两列均随实时预览刷新。两列都是浮在行上的控件，选中行时呈现一致。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看完整 key 和该颜色的用途。可编辑色块采用与 Filter 等预览字段相同的控件，悬停时边框变为激活色，单击打开 `ColorEditorDialog`；`Palette Default` 列的色块为只读，不响应悬停和点击。双击行或按 Enter 不再打开编辑器，与 Typography、Spacing & Sizing 的行内编辑方式一致。已自定义的职责名称按自定义值样式显示。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。标记色只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
 
 吸管右侧的 HEX 输入框与选色区域、通道数值和屏幕拾色同步。标记色接受六位 `#RRGGBB`。支持透明度的职责还接受八位 `#AARRGGBB`，前两位为透明度。输入或粘贴时均可省略 `#`。完整色值会实时预览，未写完或无效的输入在结束编辑时恢复为最近的有效色值。
 
 Theme Configuration 初次打开时按当前页签的内容确定高度。拖动分组外框的底边可调整高度，悬停时底边高亮并显示上下调整光标。Colors、Typography 和 Spacing & Sizing 共用本次打开期间手动设置的高度，更改 Editor Scale 时按比例缩放。三个页签的表格都随可用空间伸缩。右侧常驻纵向滚动槽，内容超出表格可见高度时可在表内滚动。
 
-选中颜色行并点击 `Reset Selected` 可恢复该颜色的色卡默认值。表格下方的 `Reset All` 恢复当前主题所选色卡的全部颜色。恢复操作立即保存，其他主题及色卡保留各自的修改。
+Local 只能直接继承当前色卡声明的 `global.*` 职责。继承行在单行来源 key 前显示与来源菜单相同的只读方形色块，半透明色使用棋盘格底纹。列宽不足时在右侧显示省略号，悬停名称可查看完整 key。使用固定色或本地覆盖时，左侧显示可编辑色块和十六进制值。右端的独立箭头在两种模式下都能打开菜单。每个全局候选色均展示实际颜色与十六进制值，选源后立即采用其完整 RGBA。
+
+继承行菜单首项为 `Override current color`，选择后即可以当前有效色开始本地编辑。分隔线下列出 Global 分组，当前来源及所属分组均带勾。固定色和本地覆盖行的菜单直接列出 Global 分组。选择任一 Global 即恢复继承。选色器确认后保存本地颜色，取消会恢复预览前的颜色。
+
+`Reset Selected` 恢复色卡声明的来源和颜色。`Reset All` 清除当前主题当前色卡的所有自定义来源和颜色。旧设置中已保存的局部色值作为本地覆盖继续生效。
+
+Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各自的色卡专色，同样可以手动选源。
+
+| 局部职责 | 默认继承源 |
+|---|---|
+| `local.tools.play`、`local.timeline.cursor` | `global.state.playing` |
+| Waveform、Curve、Meter、Timeline 四个域的 `ruler.background` | `global.component.control.background` |
+| `local.curve.attenuation.volume`、`local.curve.grid.fade` | `global.state.activated` |
+| `local.meter.peak.gradient.warning` | `global.state.warning` |
+| `local.meter.peak.gradient.overload` | `global.state.error` |
+| `local.blueprint.canvas.background` | `global.background.container.content` |
+| `local.blueprint.node.header.background` | `global.component.header.primary.background` |
+| `local.blueprint.grid.dot` | `global.component.grid` |
+
+主题包在色卡的 `colors` 中用 `"local.tools.play": {"source": "global.state.playing"}` 声明引用。继承该主题的子包可在 `tokens.colors` 中使用相同写法重新指定来源，或者写入十六进制色值，使该职责成为子包的固定默认色。引用的目标必须是当前主题声明的 Global 颜色职责。
 
 选色器的 SV 二维颜色区域与 H 色相条都是输入控件，两者外框统一使用次要边界 `component.border`，每次绘制读取当前主题颜色，并随主题统一发布实时重绘。
 

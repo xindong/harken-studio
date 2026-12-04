@@ -427,6 +427,66 @@ TEST(ThemePackageLoader, InheritedPalettesReceiveRoleAndFixedColorOverridesIndep
     EXPECT_NE(parent.candidate->snapshot->ui.colors.textPrimary, QColor("#ddeeff"));
 }
 
+TEST(ThemePackageLoader, PaletteReferencesPropagateAcrossPackagesUntilLocallyOverridden)
+{
+    using namespace harken::studio;
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto definition = QJsonDocument::fromJson(R"json({
+        "roles": [
+            {"key":"local.leaf","description":"Leaf","bindings":[{"target":"toolbar.background"}]},
+            {"key":"local.middle","description":"Middle","bindings":[{"target":"shell.footerBackground"}]},
+            {"key":"global.root","description":"Root","bindings":[{"target":"panel.background"}]},
+            {"key":"global.other","description":"Other","bindings":[{"target":"text.primary"}]}
+        ],
+        "palettes": [{"id":"night","displayName":"Night","colorScheme":"dark","colors":{
+            "local.leaf":{"source":"global.root"},"local.middle":{"source":"global.root"},
+            "global.root":"#81235589","global.other":"#456789"
+        }}],
+        "defaultPalette":"night"
+    })json").object();
+    const QString parentId = QStringLiteral("theme.parent");
+    const QString childId = QStringLiteral("theme.child");
+    const QString grandchildId = QStringLiteral("theme.grandchild");
+    ASSERT_TRUE(writeColorPackage(root.path(), parentId, builtinThemeId(), {}));
+    ASSERT_TRUE(writeColorDefinition(root.path(), parentId, definition));
+    ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId,
+        {{QStringLiteral("panel.background"), QStringLiteral("#4589AB")}}));
+    ASSERT_TRUE(writeColorPackage(root.path(), grandchildId, childId,
+        {{QStringLiteral("local.middle"), QStringLiteral("#40332211")}}));
+    const auto parent = loadThemePackageCandidate(root.path(), parentId);
+    const auto child = loadThemePackageCandidate(root.path(), childId);
+    const auto grandchild = loadThemePackageCandidate(root.path(), grandchildId);
+    ASSERT_TRUE(parent.ok());
+    ASSERT_TRUE(child.ok());
+    ASSERT_TRUE(grandchild.ok());
+    EXPECT_EQ(parent.candidate->snapshot->ui.colors.toolbarBackground, QColor("#81235589"));
+    EXPECT_EQ(child.candidate->snapshot->ui.colors.toolbarBackground, QColor("#4589AB"));
+    const auto& palette = grandchild.candidate->palettes.front();
+    EXPECT_EQ(palette.snapshot->ui.colors.panelBackground, QColor("#4589AB"));
+    EXPECT_EQ(palette.snapshot->ui.colors.shellFooterBackground, QColor("#40332211"));
+    EXPECT_EQ(palette.snapshot->ui.colors.toolbarBackground, QColor("#4589AB"));
+    EXPECT_EQ(palette.sources.value(QStringLiteral("local.leaf")), QStringLiteral("global.root"));
+    EXPECT_FALSE(palette.sources.contains(QStringLiteral("local.middle")));
+
+    const QString overrideId = QStringLiteral("theme.override");
+    const QJsonObject rootSource{{QStringLiteral("source"), QStringLiteral("global.root")}};
+    const QJsonObject otherSource{{QStringLiteral("source"), QStringLiteral("global.other")}};
+    const QJsonObject leafSource{{QStringLiteral("source"), QStringLiteral("local.leaf")}};
+    ASSERT_TRUE(writeColorPackage(root.path(), overrideId, grandchildId,
+        {{QStringLiteral("local.leaf"), otherSource}, {QStringLiteral("local.middle"), rootSource}}));
+    const auto retargeted = loadThemePackageCandidate(root.path(), overrideId);
+    ASSERT_TRUE(retargeted.ok());
+    EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.shellFooterBackground, QColor("#4589AB"));
+    EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.toolbarBackground, QColor("#456789"));
+
+    ASSERT_TRUE(writeColorPackage(root.path(), overrideId, childId, {{QStringLiteral("local.middle"), leafSource}}));
+    EXPECT_FALSE(loadThemePackageCandidate(root.path(), overrideId).ok());
+    ASSERT_TRUE(writeColorPackage(root.path(), overrideId, childId,
+        {{QStringLiteral("local.middle"), rootSource}, {QStringLiteral("shell.footerBackground"), QStringLiteral("#123456")}}));
+    EXPECT_FALSE(loadThemePackageCandidate(root.path(), overrideId).ok());
+}
+
 TEST(ThemePackageLoader, RejectsUnknownAndDuplicateBindingTargets)
 {
     const QList<QJsonArray> bindings{

@@ -86,7 +86,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.play = colors.success;
     colors.stop = colors.error;
 
-    colors.toolPlay = colors.success;
     colors.toolStop = colors.error;
     colors.toolReset = colors.warning;
     colors.toolRemote = colors.warning;
@@ -163,13 +162,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     qtAds.dropOverlayOpacity = 0.08;
 
     auto& domains = theme.domains;
-    const QColor rulerBackground("#171C28");
     domains.timeline.trackBackground = QColor("#0F1318");
     domains.timeline.trackBackgroundAlternate = QColor("#131820");
-    domains.waveform.rulerBackground = rulerBackground;
-    domains.curve.colors.rulerBackground = rulerBackground;
-    domains.meter.rulerBackground = rulerBackground;
-    domains.timeline.rulerBackground = rulerBackground;
 
     domains.startup.wavePalette = {{
         QColor("#06121F"),
@@ -185,8 +179,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     meterInteractionColors.accentGuide = QColor(0xFF, 0x88, 0x00);
 
     auto& peakColors = domains.meter.peakMeter.colors;
-    peakColors.gradientError = colors.error;
-    peakColors.gradientWarning = QColor(0xFF, 0xD6, 0x00);
     peakColors.gradientYellow = QColor(0xFF, 0xD6, 0x00);
     peakColors.gradientAccent = colors.activated;
     peakColors.rmsOverlay = QColor(0xFF, 0xFF, 0xFF, 0x3C);
@@ -243,10 +235,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.waveform.rawPeaks.centerLine = QColor(60, 60, 60, 100);
 
     auto& curveColors = domains.curve.colors;
-    curveColors.attenuationVolume = colors.activated;
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
     curveColors.parameterBinding = colors.activated;
-    curveColors.gridFade = colors.activated;
     curveColors.crosshair = colors.borderTick;
     domains.meter.interaction.colors.crosshair = colors.borderTick;
     curveColors.ghost = QColor(0xFF, 0xFF, 0xFF, 90);
@@ -265,7 +255,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.pinDomain.targetBad = QColor(0xDC, 0x3C, 0x3C);
 
     domains.nodeGraphNode.bodyNormal = QColor("#222836");
-    domains.nodeGraphNode.headerBackground = QColor("#1B2130");
     domains.nodeGraphNode.bodySelected = colors.legacyBgHover;
     domains.nodeGraphNode.borderNormal = QColor(0x10, 0x11, 0x14);
     domains.nodeGraphNode.borderHoverMix = QColor(0xFF, 0xFF, 0xFF);
@@ -278,8 +267,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.nodeGraphNode.waveformCenter = QColor(0x3C, 0x3C, 0x3C, 0x64);
     domains.nodeGraphNode.blueprintWaveform = QColor(0x0F, 0xB5, 0xA8, 0xCC);
 
-    domains.blueprint.canvasBackground = QColor(0x0B, 0x0E, 0x14);
-    domains.blueprint.gridDot = QColor(0x33, 0x3C, 0x4D);
     domains.blueprint.edgeLabelBg = QColor(0x0B, 0x0E, 0x14, 0xE6);
     domains.blueprint.placementChain = QColor(0x00, 0xF0, 0xFF);
     domains.blueprint.organizationChain = QColor(0x9B, 0x6E, 0xFF);
@@ -299,7 +286,6 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     domains.music.beatGridMajor = QColor(0xFF, 0xFF, 0xFF, 0x30);
     domains.music.beatGridMinor = QColor(0xFF, 0xFF, 0xFF, 0x12);
-    domains.music.cursor = colors.play;
 
     domains.log.debug = QColor(0x80, 0x80, 0x80);
     domains.log.info = QColor(0xBB, 0xBB, 0xBB);
@@ -367,7 +353,6 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.play = colors.success;
     colors.stop = colors.error;
 
-    colors.toolPlay = colors.success;
     colors.toolStop = colors.error;
     colors.toolReset = colors.warning;
     colors.toolRemote = colors.warning;
@@ -386,13 +371,8 @@ ThemeSnapshot createBuiltinLightTheme()
     qtAds.dropOverlayOpacity = 0.10;
 
     auto& domains = theme.domains;
-    const QColor rulerBackground("#E8EDF3");
     domains.timeline.trackBackground = QColor("#F8FAFC");
     domains.timeline.trackBackgroundAlternate = QColor("#EEF3F7");
-    domains.waveform.rulerBackground = rulerBackground;
-    domains.curve.colors.rulerBackground = rulerBackground;
-    domains.meter.rulerBackground = rulerBackground;
-    domains.timeline.rulerBackground = rulerBackground;
     domains.startup.wavePalette = {{
         QColor("#BACFDF"), QColor("#92B6CD"), QColor("#578BAA"), QColor("#256585"),
     }};
@@ -406,8 +386,6 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& peak = meter.peakMeter.colors;
     peak.gradientAccent = QColor("#008E94");
     peak.gradientYellow = QColor("#A99216");
-    peak.gradientWarning = QColor("#C17B13");
-    peak.gradientError = colors.error;
     peak.rmsOverlay = QColor("#60203040");
     peak.holdHalo = QColor("#30334557");
     peak.holdLine = QColor("#E0334557");
@@ -439,10 +417,8 @@ ThemeSnapshot createBuiltinLightTheme()
     waveform.rawPeaks.centerLine = QColor("#60607488");
 
     auto& curve = domains.curve.colors;
-    curve.attenuationVolume = colors.activated;
     curve.attenuationPitch = QColor("#326EB4");
     curve.parameterBinding = QColor("#7753B8");
-    curve.gridFade = colors.activated;
     curve.crosshair = colors.borderTick;
     meter.interaction.colors.crosshair = colors.borderTick;
     curve.ghost = QColor("#70506174");
@@ -459,7 +435,6 @@ ThemeSnapshot createBuiltinLightTheme()
 
     auto& node = domains.nodeGraphNode;
     node.bodyNormal = QColor("#E8EDF3");
-    node.headerBackground = QColor("#E2E8EF");
     node.bodySelected = colors.legacyBgHover;
     node.borderNormal = QColor("#A9B7C6");
     node.borderHoverMix = QColor("#34485C");
@@ -473,8 +448,6 @@ ThemeSnapshot createBuiltinLightTheme()
     node.blueprintWaveform = QColor("#D0007B80");
 
     auto& blueprint = domains.blueprint;
-    blueprint.canvasBackground = QColor("#F5F8FB");
-    blueprint.gridDot = QColor("#C1CEDA");
     blueprint.edgeLabelBg = QColor("#EBF5F8FB");
     blueprint.placementChain = colors.activated;
     blueprint.organizationChain = QColor("#7753B8");
@@ -495,7 +468,6 @@ ThemeSnapshot createBuiltinLightTheme()
 
     domains.music.beatGridMajor = QColor("#40506174");
     domains.music.beatGridMinor = QColor("#20506174");
-    domains.music.cursor = colors.play;
 
     domains.log.debug = colors.textSecondary;
     domains.log.info = colors.textPrimary;

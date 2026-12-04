@@ -8,6 +8,7 @@
 #include "Core/ThemeColorResolver.h"
 #include "Dialogs/ColorEditorDialog.h"
 #include "Widgets/Common/BottomResizeEdge.h"
+#include "Widgets/Common/ElidedLabel.h"
 #include "Widgets/Common/InspectorTabContainer.h"
 #include "Widgets/Common/PreviewField.h"
 #include "Widgets/Common/ProportionalTreeWidget.h"
@@ -23,6 +24,7 @@
 #include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPainter>
 #include <QPushButton>
 #include <QScopedValueRollback>
@@ -32,6 +34,7 @@
 #include <QStyledItemDelegate>
 #include <QStylePainter>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidgetItemIterator>
 
 namespace harken::studio {
@@ -59,6 +62,28 @@ private:
     ThemeManager& theme_;
 };
 
+void paintColorSample(QPainter& painter, const QRectF& bounds, const QColor& color)
+{
+    painter.fillRect(bounds, Qt::white);
+    const qreal cell = qMax<qreal>(1.0, bounds.height() / 4);
+    for (int row = 0; row * cell < bounds.height(); ++row)
+        for (int column = row % 2; column * cell < bounds.width(); column += 2)
+            painter.fillRect(QRectF(bounds.left() + column * cell, bounds.top() + row * cell,
+                                    cell, cell).intersected(bounds), Qt::lightGray);
+    painter.fillRect(bounds, color);
+}
+
+QPixmap colorSamplePixmap(const QColor& color, const QWidget& widget, int extent)
+{
+    const qreal ratio = widget.devicePixelRatioF();
+    QPixmap sample(QSize(extent, extent) * ratio);
+    sample.setDevicePixelRatio(ratio);
+    sample.fill(Qt::transparent);
+    QPainter painter(&sample);
+    paintColorSample(painter, QRectF(0, 0, extent, extent), color);
+    return sample;
+}
+
 class ColorSwatchField final : public PreviewField
 {
 public:
@@ -78,14 +103,7 @@ protected:
         const qreal alphaHeight = qMin<qreal>(metrics.colorPreview.alphaHeight, bounds.height() / 2);
         const QRectF colorRect = bounds.adjusted(0, 0, 0, -alphaHeight);
         const QRectF alphaRect(colorRect.left(), colorRect.bottom(), colorRect.width(), alphaHeight);
-        painter.fillRect(colorRect, Qt::white);
-        const qreal cell = qMax<qreal>(1.0, colorRect.height() / 4);
-        for (qreal y = 0; y < colorRect.height(); y += cell)
-            for (qreal x = 0; x < colorRect.width(); x += cell)
-                if ((int(x / cell) + int(y / cell)) % 2 == 0)
-                    painter.fillRect(QRectF(colorRect.left() + x, colorRect.top() + y, cell, cell).intersected(colorRect),
-                                     Qt::lightGray);
-        painter.fillRect(colorRect, color_);
+        paintColorSample(painter, colorRect, color_);
         painter.fillRect(alphaRect, Qt::black);
         painter.fillRect(QRectF(alphaRect.topLeft(), QSizeF(alphaRect.width() * color_.alphaF(), alphaRect.height())),
                          Qt::white);
@@ -98,36 +116,74 @@ private:
 class ColorValueCell final : public QWidget
 {
 public:
-    ColorValueCell(QWidget* parent, bool editable)
-        : QWidget(parent), swatch_(new ColorSwatchField(this)), hex_(new QLabel(this))
+    ColorValueCell(QWidget* parent, ThemeManager& theme, bool editable, bool local = false)
+        : QWidget(parent), swatch_(new ColorSwatchField(this)), label_(new ElidedLabel(this))
     {
         auto* layout = new QHBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
-        layout->addWidget(swatch_);
-        layout->addWidget(hex_, 1);
-        if (editable)
+        layout->addWidget(swatch_, 0, Qt::AlignVCenter);
+        layout->addWidget(label_, 1);
+        if (local) {
+            sourceSample_ = new QLabel(this);
+            sourceSample_->setAttribute(Qt::WA_TransparentForMouseEvents);
+            sourceSample_->setScaledContents(true);
+            sourceSample_->hide();
+            layout->insertWidget(1, sourceSample_, 0, Qt::AlignVCenter);
+            source_ = new QToolButton(this);
+            source_->setObjectName(QStringLiteral("appearanceColorMode"));
+            source_->setAutoRaise(true);
+            source_->setArrowType(Qt::DownArrow);
+            source_->setFocusPolicy(Qt::StrongFocus);
+            source_->setCursor(Qt::PointingHandCursor);
+            source_->setAccessibleName(tr("Color source and override"));
+            source_->setToolTip(source_->accessibleName());
+            QtControlSkin::setSemanticProperty(source_, "flatIconButton", true);
+            QtControlSkin::setSemanticProperty(source_, "navigationRole", QStringLiteral("chevron"));
+            layout->addWidget(source_, 0, Qt::AlignVCenter);
+        }
+        swatch_->setAttribute(Qt::WA_TransparentForMouseEvents, !editable);
+        if (editable) {
             swatch_->setCursor(Qt::PointingHandCursor);
-        else
-            swatch_->setAttribute(Qt::WA_TransparentForMouseEvents);
-        ThemeManager::instance().bindMetrics(this, [this, layout](const ThemeMetrics& metrics) {
+            swatch_->setToolTip(tr("Edit color"));
+        }
+        theme.bindMetrics(this, [this, layout](const ThemeMetrics& metrics) {
             layout->setSpacing(metrics.layout.controlGap);
             swatch_->setFixedWidth(metrics.colorPreview.swatchWidth + (metrics.spacingCompact + metrics.borderWidth) * 2);
+            if (source_) {
+                sourceSample_->setFixedSize(metrics.iconExtent, metrics.iconExtent);
+                source_->setFixedSize(metrics.iconExtent, metrics.iconExtent);
+            }
         });
     }
 
     ColorSwatchField* swatch() const { return swatch_; }
+    QToolButton* sourceButton() const { return source_; }
+    bool isInherited() const { return inherited_; }
 
-    void setColor(const QColor& color)
+    void setColor(const QColor& color, const QString& source = {})
     {
+        inherited_ = !source.isEmpty();
         swatch_->setColor(color);
-        const QString text = color.isValid() ? ColorEditorDialog::hexText(color) : QString();
-        hex_->setText(text);
-        setAccessibleDescription(text);
+        const QString hex = color.isValid() ? ColorEditorDialog::hexText(color) : QString();
+        label_->setText(inherited_ ? source : hex);
+        label_->setToolTip(source);
+        swatch_->setAccessibleName(hex);
+        setAccessibleDescription(hex);
+        if (source_) {
+            source_->setAccessibleDescription(label_->text());
+            if (inherited_)
+                sourceSample_->setPixmap(colorSamplePixmap(color, *sourceSample_, sourceSample_->width()));
+            sourceSample_->setVisible(inherited_);
+            swatch_->setVisible(!inherited_);
+        }
     }
 
 private:
     ColorSwatchField* swatch_;
-    QLabel* hex_;
+    ElidedLabel* label_;
+    QLabel* sourceSample_ = nullptr;
+    QToolButton* source_ = nullptr;
+    bool inherited_ = false;
 };
 
 QString roleText(const QString& text)
@@ -135,13 +191,21 @@ QString roleText(const QString& text)
     return QCoreApplication::translate("ThemeColorCatalog", text.toUtf8().constData());
 }
 
+void removePaletteEdit(auto& edits, const ThemeAppearance& appearance, const QString& key = {})
+{
+    auto theme = edits.find(appearance.themeId);
+    if (theme == edits.end()) return;
+    auto palette = theme->find(appearance.paletteId);
+    if (palette == theme->end()) return;
+    if (!key.isEmpty()) palette->remove(key);
+    if (key.isEmpty() || palette->isEmpty()) theme->erase(palette);
+    if (theme->isEmpty()) edits.erase(theme);
+}
+
 QPixmap presetSwatch(const ColorPalette& palette, const QVector<ThemeColorRole>& roles,
-                     const ThemeColorOverrides& overrides, const ThemeMetrics& metrics)
+                     const ThemeColorOverrides& values, const ThemeMetrics& metrics)
 {
     ThemeSnapshot snapshot = *palette.snapshot;
-    auto values = palette.colors;
-    for (auto value = overrides.cbegin(); value != overrides.cend(); ++value)
-        values.insert(value.key(), value.value());
     resolveThemeColors(snapshot, roles, values);
     const auto& colors = snapshot.ui.colors;
     const QColor samples[]{colors.workspaceBackground, colors.componentBackground, colors.selectedBackground,
@@ -390,10 +454,12 @@ AppearancePage::AppearancePage(ThemeManager& themeManager, QWidget* parent)
     connect(colorSearch_, &QLineEdit::textChanged, this, &AppearancePage::filterColors);
     connect(colorTree_, &QTreeWidget::itemSelectionChanged, this, &AppearancePage::refreshColorActions);
     connect(colorReset_, &QPushButton::clicked, this, [this] {
-        const auto rows = colorTree_->selectedItems();
-        if (!basePalette_ || rows.isEmpty()) return;
-        const auto key = rows.front()->data(0, Qt::UserRole).toString();
-        setColor(key, basePalette_->colors.value(key));
+        const QString key = selectedColorKey();
+        if (key.isEmpty()) return;
+        auto next = themeManager_->appearance();
+        removePaletteEdit(next.colors, next, key);
+        removePaletteEdit(next.colorSources, next, key);
+        commitAppearance(next);
     });
     connect(colorsReset_, &QPushButton::clicked, this, &AppearancePage::resetColors);
     connect(themeManager_, &ThemeManager::appearanceChanged, this, [this](ThemeSnapshotPtr snapshot) {
@@ -517,12 +583,12 @@ void AppearancePage::rebuildColorRoles()
         const QString description = role.key + QLatin1Char('\n') + roleText(role.description);
         for (int column = 0; column < colorTree_->columnCount(); ++column)
             item->setToolTip(column, description);
-        auto* value = new ColorValueCell(colorTree_, true);
+        auto* value = new ColorValueCell(colorTree_, *themeManager_, true, role.key.startsWith(QStringLiteral("local.")));
         value->setObjectName(QStringLiteral("appearanceColorValue"));
         value->setAccessibleName(tr("%1 color").arg(item->text(0)));
         value->setToolTip(description);
         colorTree_->setItemWidget(item, 1, value);
-        auto* original = new ColorValueCell(colorTree_, false);
+        auto* original = new ColorValueCell(colorTree_, *themeManager_, false);
         original->setObjectName(QStringLiteral("appearanceColorDefault"));
         original->setAccessibleName(tr("%1 palette default").arg(item->text(0)));
         original->setToolTip(description);
@@ -531,6 +597,12 @@ void AppearancePage::rebuildColorRoles()
             colorTree_->setCurrentItem(item);
             editColor(item);
         });
+        if (auto* button = value->sourceButton()) {
+            connect(button, &QToolButton::clicked, this, [this, item, button] {
+                colorTree_->setCurrentItem(item);
+                showColorMenu(item, button);
+            });
+        }
         if (role.key == selected) colorTree_->setCurrentItem(item);
     }
     const int groupIndex = colorGroup_->findData(group);
@@ -621,9 +693,12 @@ void AppearancePage::refreshPresets()
         const QString id = colorPresets_->itemData(i).toString();
         const QString name = colorPresets_->itemText(i);
         const auto base = palettes_.constFind(id);
-        const bool available = base != palettes_.cend();
-        const auto overrides = appearance_.colors.value(appearance_.themeId).value(id);
-        colorPresets_->setItemData(i, available ? presetSwatch(*base, colorRoles_, overrides, themeManager_->metrics()) : QPixmap(), Qt::UserRole + 1);
+        const auto values = base == palettes_.cend() ? std::nullopt : resolvePaletteRoleColors(
+            colorRoles_, *base, appearance_.colorSources.value(appearance_.themeId).value(id),
+            appearance_.colors.value(appearance_.themeId).value(id));
+        const bool available = values.has_value();
+        if (id == appearance_.paletteId) resolvedColors_ = values.value_or(ThemeColorOverrides{});
+        colorPresets_->setItemData(i, available ? presetSwatch(*base, colorRoles_, *values, themeManager_->metrics()) : QPixmap(), Qt::UserRole + 1);
         model->item(i)->setEnabled(available);
         colorPresets_->setItemData(i, available
             ? tr("Use the %1 palette of this theme. Edits are saved for this theme and palette.\nWorkspace background · Controls · Selection · Primary accent · Primary foreground\nSecondary foreground · Success · Warning · Error · Secondary accent").arg(name)
@@ -633,35 +708,30 @@ void AppearancePage::refreshPresets()
     colorPresets_->update();
 }
 
-QColor AppearancePage::effectiveColor(const ThemeColorRole& role) const
-{
-    const QString key = role.key;
-    return appearance_.colors.value(appearance_.themeId).value(appearance_.paletteId).value(key, basePalette_->colors.value(key));
-}
-
 void AppearancePage::refreshColors()
 {
     refreshPresets();
     colorTree_->setEnabled(bool(basePalette_));
     colorGroup_->setEnabled(bool(basePalette_));
     colorSearch_->setEnabled(bool(basePalette_));
+    const auto sources = appearance_.colorSources.value(appearance_.themeId).value(appearance_.paletteId);
+    const auto colors = appearance_.colors.value(appearance_.themeId).value(appearance_.paletteId);
     for (QTreeWidgetItemIterator it(colorTree_, QTreeWidgetItemIterator::NoChildren); *it; ++it) {
         auto* item = *it;
         auto* valueCell = static_cast<ColorValueCell*>(colorTree_->itemWidget(item, 1));
         auto* originalCell = static_cast<ColorValueCell*>(colorTree_->itemWidget(item, 2));
-        const auto* role = findThemeColorRole(colorRoles_, item->data(0, Qt::UserRole).toString());
+        const QString key = item->data(0, Qt::UserRole).toString();
         if (!basePalette_) {
             valueCell->setColor(QColor());
             originalCell->setColor(QColor());
             item->setData(0, TableTextRole, static_cast<int>(TableTextState::Normal));
             continue;
         }
-        const QColor value = effectiveColor(*role);
-        const QColor original = basePalette_->colors.value(role->key);
-        valueCell->setColor(value);
-        originalCell->setColor(original);
+        const QString source = colors.contains(key) ? QString{} : sources.value(key, basePalette_->sources.value(key));
+        valueCell->setColor(resolvedColors_.value(key), source);
+        originalCell->setColor(basePalette_->colors.value(key));
         item->setData(0, TableTextRole, static_cast<int>(
-            value == original ? TableTextState::Normal : TableTextState::Custom));
+            colors.contains(key) || sources.contains(key) ? TableTextState::Custom : TableTextState::Normal));
     }
     filterColors();
 }
@@ -739,19 +809,10 @@ void AppearancePage::filterColors()
 ThemeAppearance AppearancePage::appearanceWithColor(const QString& key, const QColor& color) const
 {
     auto next = themeManager_->appearance();
-    if (color == basePalette_->colors.value(key)) {
-        auto theme = next.colors.find(next.themeId);
-        if (theme != next.colors.end()) {
-            auto overrides = theme->find(next.paletteId);
-            if (overrides != theme->end()) {
-                overrides->remove(key);
-                if (overrides->isEmpty()) theme->erase(overrides);
-            }
-            if (theme->isEmpty()) next.colors.erase(theme);
-        }
-    } else {
+    if (key.startsWith(QStringLiteral("local.")) || color != basePalette_->colors.value(key))
         next.colors[next.themeId][next.paletteId].insert(key, color);
-    }
+    else
+        removePaletteEdit(next.colors, next, key);
     return next;
 }
 
@@ -767,8 +828,10 @@ void AppearancePage::editColor(QTreeWidgetItem* item)
     const auto* role = findThemeColorRole(colorRoles_, item->data(0, Qt::UserRole).toString());
     if (!role) return;
     const QString key = role->key;
+    const auto* value = static_cast<ColorValueCell*>(colorTree_->itemWidget(item, 1));
+    if (value->isInherited()) return;
     previewColorKey_ = key;
-    auto* dialog = new ColorEditorDialog(effectiveColor(*role), this, role->opaque);
+    auto* dialog = new ColorEditorDialog(resolvedColors_.value(key), this, role->opaque);
     colorDialog_ = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName(QStringLiteral("appearanceColorDialog"));
@@ -811,22 +874,85 @@ void AppearancePage::publishPreview()
     showError(result.diagnostics);
 }
 
+QString AppearancePage::selectedColorKey() const
+{
+    const auto rows = colorTree_->selectedItems();
+    return rows.isEmpty() ? QString{} : rows.front()->data(0, Qt::UserRole).toString();
+}
+
 void AppearancePage::refreshColorActions()
 {
+    const auto colors = appearance_.colors.value(appearance_.themeId).value(appearance_.paletteId);
+    const auto sources = appearance_.colorSources.value(appearance_.themeId).value(appearance_.paletteId);
+    const QString key = selectedColorKey();
+    colorReset_->setEnabled(basePalette_ && (colors.contains(key) || sources.contains(key)));
+    colorsReset_->setEnabled(basePalette_ && (!colors.isEmpty() || !sources.isEmpty()));
+}
+
+void AppearancePage::showColorMenu(QTreeWidgetItem* item, QToolButton* button)
+{
+    if (!basePalette_) return;
+    const QString key = item->data(0, Qt::UserRole).toString();
     const auto edits = appearance_.colors.value(appearance_.themeId).value(appearance_.paletteId);
-    const auto rows = colorTree_->selectedItems();
-    colorReset_->setEnabled(basePalette_ && !rows.isEmpty() && edits.contains(rows.front()->data(0, Qt::UserRole).toString()));
-    colorsReset_->setEnabled(basePalette_ && !edits.isEmpty());
+    const auto sources = appearance_.colorSources.value(appearance_.themeId).value(appearance_.paletteId);
+    const QString source = edits.contains(key) ? QString{} : sources.value(key, basePalette_->sources.value(key));
+    auto* menu = new QMenu(button);
+    menu->setObjectName(QStringLiteral("appearanceColorModeMenu"));
+    connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+    connect(themeManager_, &ThemeManager::appearanceChanged, menu, &QMenu::close);
+
+    if (!source.isEmpty()) {
+        const QColor value = resolvedColors_.value(key);
+        auto* pin = menu->addAction(tr("Override current color"));
+        pin->setObjectName(QStringLiteral("appearanceColorOverride"));
+        connect(pin, &QAction::triggered, this, [this, key, value] { setColor(key, value); });
+        menu->addSeparator();
+    }
+
+    QHash<QString, QMenu*> groups;
+    for (const auto& role : colorRoles_) {
+        if (!role.key.startsWith(QStringLiteral("global."))) continue;
+        const auto parts = role.key.split(QLatin1Char('.'));
+        const auto depth = qMin<qsizetype>(2, parts.size() - 1);
+        const QString path = parts.sliced(0, depth).join(QLatin1Char('.'));
+        auto*& group = groups[path];
+        if (!group) {
+            group = menu->addMenu(path);
+            group->setProperty("colorSwatchMenu", true);
+        }
+        const QColor color = resolvedColors_.value(role.key);
+        const QString label = parts.sliced(depth).join(QLatin1Char('.'));
+        const QIcon icon(colorSamplePixmap(color, *button, themeManager_->metrics().iconExtent));
+        auto* option = group->addAction(icon, label + QLatin1Char('\t') + ColorEditorDialog::hexText(color));
+        option->setIconVisibleInMenu(true);
+        option->setData(role.key);
+        option->setCheckable(true);
+        if (source == role.key) {
+            group->menuAction()->setCheckable(true);
+            group->menuAction()->setChecked(true);
+            option->setChecked(true);
+        }
+        connect(option, &QAction::triggered, this, [this, key, target = role.key] { followColorSource(key, target); });
+    }
+    menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+}
+
+void AppearancePage::followColorSource(const QString& key, const QString& source)
+{
+    auto next = themeManager_->appearance();
+    removePaletteEdit(next.colors, next, key);
+    if (source == basePalette_->sources.value(key))
+        removePaletteEdit(next.colorSources, next, key);
+    else
+        next.colorSources[next.themeId][next.paletteId].insert(key, source);
+    commitAppearance(next);
 }
 
 void AppearancePage::resetColors()
 {
     auto next = themeManager_->appearance();
-    auto theme = next.colors.find(next.themeId);
-    if (theme != next.colors.end()) {
-        theme->remove(next.paletteId);
-        if (theme->isEmpty()) next.colors.erase(theme);
-    }
+    removePaletteEdit(next.colors, next);
+    removePaletteEdit(next.colorSources, next);
     commitAppearance(next);
 }
 

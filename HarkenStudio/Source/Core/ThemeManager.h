@@ -37,6 +37,7 @@ struct ThemeAppearance
     QMap<QString, ColorPaletteCustomizations> colors;
     QMap<QString, QMap<QString, int>> metrics;
     QMap<QString, QMap<QString, ThemeFontOverride>> fonts;
+    QMap<QString, QMap<QString, ThemeColorSources>> colorSources;
 
     bool operator==(const ThemeAppearance&) const = default;
 };

@@ -86,7 +86,8 @@ TEST(ThemePackageParser, PaletteValuesMustExactlyCoverTheirThemeRoles)
                     {QStringLiteral("unrelated.role"), QStringLiteral("#abcdef")}},
         QJsonObject{{QStringLiteral("custom.surface"), QStringLiteral("red")}},
         QJsonObject{{QStringLiteral("custom.surface"), QStringLiteral("#12345")}},
-        QJsonObject{{QStringLiteral("custom.surface"), 123456}}};
+        QJsonObject{{QStringLiteral("custom.surface"), 123456}},
+        QJsonObject{{QStringLiteral("custom.surface"), QJsonObject{{QStringLiteral("source"), QStringLiteral("custom.surface")}}}}};
     for (const auto& colors : invalidColors) {
         QJsonObject document = validColorDefinition();
         QJsonObject palette = document.value(QStringLiteral("palettes")).toArray().first().toObject();
@@ -100,4 +101,30 @@ TEST(ThemePackageParser, PaletteValuesMustExactlyCoverTheirThemeRoles)
     palette.insert(QStringLiteral("colors"), QJsonObject{});
     fixedTheme.insert(QStringLiteral("palettes"), QJsonArray{palette});
     EXPECT_TRUE(harken::studio::parseThemeColorDefinition(QJsonDocument(fixedTheme).toJson()).ok());
+}
+
+TEST(ThemePackageParser, LocalColorSourcesMustBeDeclaredGlobalRoles)
+{
+    const auto valid = QJsonDocument::fromJson(R"json({
+        "roles": [
+            {"key":"local.a","description":"A","bindings":[{"target":"panel.background"}]},
+            {"key":"local.b","description":"B","bindings":[{"target":"toolbar.background"}]},
+            {"key":"private.root","description":"Private","bindings":[{"target":"component.background"}]},
+            {"key":"global.b","description":"Global","bindings":[{"target":"workspace.background"}]}
+        ],
+        "palettes":[{"id":"day","displayName":"Day","colorScheme":"light",
+            "colors":{"local.a":{"source":"global.b"},"local.b":"#112233","private.root":"#998877","global.b":"#80234567"}}],
+        "defaultPalette":"day"
+    })json").object();
+    ASSERT_TRUE(harken::studio::parseThemeColorDefinition(QJsonDocument(valid).toJson()).ok());
+    for (const auto& source : {QStringLiteral("local.a"), QStringLiteral("local.b"), QStringLiteral("private.root"),
+                               QStringLiteral("global.missing")}) {
+        QJsonObject document = valid;
+        QJsonObject palette = document.value(QStringLiteral("palettes")).toArray().first().toObject();
+        QJsonObject colors = palette.value(QStringLiteral("colors")).toObject();
+        colors.insert(QStringLiteral("local.b"), QJsonObject{{QStringLiteral("source"), source}});
+        palette.insert(QStringLiteral("colors"), colors);
+        document.insert(QStringLiteral("palettes"), QJsonArray{palette});
+        EXPECT_FALSE(harken::studio::parseThemeColorDefinition(QJsonDocument(document).toJson()).ok());
+    }
 }

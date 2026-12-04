@@ -12,6 +12,7 @@
 namespace harken::studio {
 
 using ThemeColorOverrides = QMap<QString, QColor>;
+using ThemeColorSources = QMap<QString, QString>;
 using ColorPaletteCustomizations = QMap<QString, ThemeColorOverrides>;
 
 struct ThemeColorBinding
