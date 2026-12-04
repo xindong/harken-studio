@@ -645,6 +645,8 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
                              QStringLiteral("#ff334455")));
     const QColor packageOverride(QStringLiteral("#ff345678"));
     const QColor builtinOverride(QStringLiteral("#ff876543"));
+    const QString playRole = QStringLiteral("local.tools.play");
+    const QString accentRole = QStringLiteral("global.state.activated");
     QMap<QString, harken::studio::ColorPaletteCustomizations> expected;
     expected[packageId][QStringLiteral("dark")].insert(QStringLiteral("global.state.activated"), packageOverride);
     expected[harken::studio::builtinThemeId()][QStringLiteral("dark")].insert(
@@ -655,6 +657,7 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
         auto draft = manager.appearance();
         draft.themeId = packageId;
         draft.colors = expected;
+        draft.colorSources[packageId][QStringLiteral("dark")].insert(playRole, accentRole);
         ASSERT_TRUE(manager.applyAppearance(draft).ok());
     }
     ASSERT_TRUE(QFile::remove(manifestPath));
@@ -676,6 +679,7 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
     restored.refreshThemes();
     ASSERT_TRUE(restored.selectTheme(packageId).ok());
     EXPECT_EQ(restored.snapshot()->ui.colors.activated, packageOverride);
+    EXPECT_EQ(restored.colors().toolPlay, packageOverride);
     EXPECT_EQ(restored.appearance().colors, expected);
 }
 
@@ -1088,6 +1092,18 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
     invalidColor.colors[invalidColor.themeId][invalidColor.paletteId].insert(
         QStringLiteral("global.state.activated"), QColor());
     invalid.append(invalidColor);
+    const QString first = QStringLiteral("local.tools.play");
+    const QString second = QStringLiteral("local.tools.stop");
+    auto unknownSource = committed;
+    unknownSource.colorSources[committed.themeId][committed.paletteId][first] = QStringLiteral("missing.role");
+    invalid.append(unknownSource);
+    auto localSource = committed;
+    localSource.colorSources[committed.themeId][committed.paletteId][first] = second;
+    localSource.colors[committed.themeId][committed.paletteId].insert(first, QColor(Qt::red));
+    invalid.append(localSource);
+    auto inactiveLocalSource = localSource;
+    inactiveLocalSource.paletteId = QStringLiteral("light");
+    invalid.append(inactiveLocalSource);
     auto invalidFont = committed;
     invalidFont.fonts[committed.themeId][QStringLiteral("body")].pointSize = -1;
     invalid.append(invalidFont);
@@ -1113,6 +1129,76 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
         EXPECT_EQ(manager.appearance(), committed);
         EXPECT_EQ(storedValues(*stored), settings);
     }
+}
+
+TEST(ThemeManager, LocalColorOverridesSuspendAndResumeGlobalSourcesAcrossRestart)
+{
+    using namespace harken::studio;
+    QTemporaryDir root;
+    const QString file = root.filePath(QStringLiteral("settings.ini"));
+    const QString source = QStringLiteral("global.foreground.primary");
+    const QString middle = QStringLiteral("local.tools.play");
+    const QString leaf = QStringLiteral("local.tools.stop");
+    const QColor fixed(QStringLiteral("#804080c0"));
+    const QColor changed(QStringLiteral("#f0203040"));
+    {
+        auto storage = std::make_unique<QSettingsStorage>(file);
+        auto* stored = storage.get();
+        ThemeManager manager(root.path(), std::move(storage));
+        auto values = manager.appearance();
+        auto& sources = values.colorSources[values.themeId][values.paletteId];
+        sources.insert(middle, source);
+        sources.insert(leaf, source);
+        values.colors[values.themeId][values.paletteId].insert(source, fixed);
+        ASSERT_TRUE(manager.applyAppearance(values).ok());
+        EXPECT_EQ(manager.colors().toolStop, fixed);
+        values.colors[values.themeId][values.paletteId].insert(middle, fixed);
+        ASSERT_TRUE(manager.applyAppearance(values).ok());
+        const auto settings = storedValues(*stored);
+        auto draft = values;
+        draft.colors[draft.themeId][draft.paletteId].insert(source, changed);
+        ASSERT_TRUE(manager.previewAppearance(draft).ok());
+        EXPECT_EQ(manager.colors().textPrimary, changed);
+        EXPECT_EQ(manager.colors().toolStop, changed);
+        EXPECT_EQ(manager.colors().toolPlay, fixed);
+        EXPECT_EQ(storedValues(*stored), settings);
+        manager.cancelAppearancePreview();
+        EXPECT_EQ(manager.colors().textPrimary, fixed);
+        ASSERT_TRUE(manager.applyAppearance(draft).ok());
+    }
+    ThemeManager manager(root.path(), std::make_unique<QSettingsStorage>(file));
+    auto restored = manager.appearance();
+    EXPECT_EQ(restored.colorSources.value(restored.themeId).value(restored.paletteId).value(leaf), source);
+    EXPECT_EQ(manager.colors().textPrimary, changed);
+    EXPECT_EQ(manager.colors().toolPlay, fixed);
+    EXPECT_EQ(manager.colors().toolStop, changed);
+    restored.colors[restored.themeId][restored.paletteId].remove(middle);
+    ASSERT_TRUE(manager.applyAppearance(restored).ok());
+    EXPECT_EQ(manager.colors().toolPlay, changed);
+    EXPECT_EQ(manager.colors().toolStop, changed);
+    restored.colorSources[restored.themeId][restored.paletteId][middle] = QString();
+    ASSERT_TRUE(manager.applyAppearance(restored).ok());
+    ThemeManager detached(root.path(), std::make_unique<QSettingsStorage>(file));
+    const auto palette = detached.loadPalette(restored.paletteId);
+    ASSERT_TRUE(palette.ok());
+    EXPECT_EQ(detached.appearance().colorSources, restored.colorSources);
+    EXPECT_EQ(detached.colors().toolPlay, palette.palette->colors.value(middle));
+    EXPECT_EQ(detached.colors().toolStop, changed);
+
+    const QString reset = QStringLiteral("local.tools.reset");
+    const QString capture = QStringLiteral("local.tools.capture");
+    {
+        QSettingsStorage storage(file);
+        storage.setValue(QStringLiteral("Appearance/ThemePaletteColorSources"), QVariantMap{
+            {restored.themeId, QVariantMap{{restored.paletteId, QVariantMap{
+                {middle, source}, {leaf, middle}, {reset, capture}}}}}});
+        storage.sync();
+    }
+    ThemeManager migrated(root.path(), std::make_unique<QSettingsStorage>(file));
+    EXPECT_EQ(migrated.appearance().colorSources.value(restored.themeId).value(restored.paletteId).value(leaf), source);
+    EXPECT_EQ(migrated.colors().toolStop, changed);
+    EXPECT_EQ(migrated.appearance().colors.value(restored.themeId).value(restored.paletteId).value(reset),
+              palette.palette->colors.value(capture));
 }
 
 TEST(ThemeManager, StructuralOverridesFollowTheirThemeAcrossPaletteChangesScaleAndRestart)

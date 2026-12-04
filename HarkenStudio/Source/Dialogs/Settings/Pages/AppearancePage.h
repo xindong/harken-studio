@@ -15,6 +15,7 @@ class QPushButton;
 class QShowEvent;
 class QSpinBox;
 class QTimer;
+class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -61,7 +62,9 @@ private:
     bool loadBasePalette();
     void refreshColors();
     void filterColors();
-    QColor effectiveColor(const ThemeColorRole& role) const;
+    QString selectedColorKey() const;
+    void showColorMenu(QTreeWidgetItem* item, QToolButton* button);
+    void followColorSource(const QString& key, const QString& source);
     ThemeAppearance appearanceWithColor(const QString& key, const QColor& color) const;
     bool setColor(const QString& key, const QColor& color);
     void editColor(QTreeWidgetItem* item);
@@ -118,6 +121,7 @@ private:
     QColor pendingPreviewColor_;
 
     QVector<ThemeColorRole> colorRoles_;
+    ThemeColorOverrides resolvedColors_;
     std::optional<ColorPalette> basePalette_;
     QMap<QString, ColorPalette> palettes_;
     ThemeAppearance appearance_;

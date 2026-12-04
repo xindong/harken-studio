@@ -1748,6 +1748,23 @@ bool collectRoleOverrides(SemanticDocuments& documents,
         overrides.insert(role.key, value);
         documents.tokens.colors.erase(direct);
     }
+    for (auto [key, source] : documents.tokens.sources.asKeyValueRange())
+    {
+        const QString file = prefix + package.manifest.entries.tokens;
+        const QString path = QStringLiteral("$.colors.") + key;
+        if (!findThemeColorRole(roles, key) || !findThemeColorRole(roles, source))
+        {
+            diagnostics.append(diagnostic(ThemePackageErrorCode::UnknownSemanticKey, file, path,
+                QStringLiteral("The color role and its source must both be declared.")));
+            return false;
+        }
+        if (documents.colors)
+        {
+            diagnostics.append(diagnostic(ThemePackageErrorCode::InvalidValue, file, path,
+                QStringLiteral("This role is already defined by this package's palettes.")));
+            return false;
+        }
+    }
     const auto collect = [&](const QMap<QString, QString>& colors, const QString& relative) {
         for (auto color = colors.constBegin(); color != colors.constEnd(); ++color)
         {
@@ -1759,6 +1776,8 @@ bool collectRoleOverrides(SemanticDocuments& documents,
             QString conflict;
             if (documents.colors)
                 conflict = QStringLiteral("Color role '%1' is defined by this package's palettes; remove the direct render color assignment.").arg(roleKey);
+            else if (documents.tokens.sources.contains(roleKey))
+                conflict = QStringLiteral("Color role '%1' already inherits a source in this package.").arg(roleKey);
             else if (binding.scaledAlpha)
                 conflict = QStringLiteral("Color target '%1' has an alpha multiplier binding; override role '%2' in a color definition instead.")
                     .arg(color.key(), roleKey);
@@ -2179,7 +2198,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
                     return result;
                 }
                 palettes.append({definition.id, definition.displayName, definition.colors,
-                    std::make_shared<const ThemeSnapshot>(std::move(paletteSnapshot))});
+                    std::make_shared<const ThemeSnapshot>(std::move(paletteSnapshot)), definition.sources});
             }
         }
         else
@@ -2192,14 +2211,19 @@ ThemePackageLoadResult loadThemePackageCandidate(
                                     paletteSnapshot, result.diagnostics))
                     return result;
                 overlayMap(palette.colors, roleOverrides);
+                for (auto it = roleOverrides.cbegin(); it != roleOverrides.cend(); ++it)
+                    palette.sources.remove(it.key());
+                overlayMap(palette.sources, documents->tokens.sources);
                 normalizeOpaqueThemeColors(colorRoles, palette.colors, palette.snapshot->ui.colors.workspaceBackground);
-                if (!resolveThemeColors(paletteSnapshot, colorRoles, palette.colors))
+                auto resolved = resolvePaletteRoleColors(colorRoles, palette, {}, {});
+                if (!resolved || !resolveThemeColors(paletteSnapshot, colorRoles, *resolved))
                 {
                     result.diagnostics.append(diagnostic(ThemePackageErrorCode::InvalidColor,
                         package->displayRoot + QStringLiteral("/manifest.json"),
                         QStringLiteral("$.entries"), QStringLiteral("Inherited palette colors could not be resolved.")));
                     return result;
                 }
+                palette.colors = std::move(*resolved);
                 palette.snapshot = std::make_shared<const ThemeSnapshot>(std::move(paletteSnapshot));
             }
         }
@@ -2223,7 +2247,12 @@ ThemePackageLoadResult loadThemePackageCandidate(
     }
     candidate.manifest = packages.value(themeId).manifest;
     candidate.snapshot = std::make_shared<const ThemeSnapshot>(std::move(snapshot));
-    colorRoles.removeIf([](const ThemeColorRole& role) { return role.bindings.isEmpty(); });
+    colorRoles.removeIf([&palettes](const ThemeColorRole& role) {
+        return role.bindings.isEmpty() && std::none_of(palettes.cbegin(), palettes.cend(),
+            [&role](const ColorPalette& palette) {
+                return palette.sources.contains(role.key) || palette.sources.values().contains(role.key);
+            });
+    });
     candidate.colorRoles = std::move(colorRoles);
     candidate.palettes = std::move(palettes);
     candidate.defaultPaletteId = defaultPaletteId;
