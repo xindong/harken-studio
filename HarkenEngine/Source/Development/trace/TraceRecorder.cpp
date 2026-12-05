@@ -264,6 +264,8 @@ VnResult TraceRecorder::Start(const char* utf8Path) {
 void TraceRecorder::RecordSessionTerminate() noexcept {
     if (!m_active) return;
     SyncBlocks();
+    FlushSmfOpens(true);
+    if (!m_active) return;
     const std::size_t start = BeginRecord(kTraceRecordSessionTerminate);
     CommitRecord(start);
 }

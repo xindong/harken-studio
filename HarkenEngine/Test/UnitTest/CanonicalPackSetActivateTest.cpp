@@ -4805,8 +4805,15 @@ void CheckCapturedSmfPlayback(bool external) {
             if (reopen) {
                 ASSERT_TRUE(harkentest::WriteBytes(externalFile, different));
                 ExpectSameAudible(changedReference, PostAndCapture(session.Engine(), kBlocks), kFrames);
+                // Leave one external stream open when the session ends the recording.
+                VnPostActionDesc post{};
+                post.structSize = sizeof(post);
+                post.actionId = action;
+                VnActionFiringHandle firing{};
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+            } else {
+                ASSERT_EQ(VN_OK, Vn_TraceStop());
             }
-            ASSERT_EQ(VN_OK, Vn_TraceStop());
         }
         ASSERT_TRUE(std::filesystem::remove(set.init));
         if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
