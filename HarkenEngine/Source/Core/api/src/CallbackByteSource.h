@@ -15,6 +15,7 @@ namespace harken::detail {
 
 class CallbackByteSource final : public StreamByteSource {
 public:
+    std::shared_ptr<const void> owner;
     VnByteSourceDescV1 desc;
     std::atomic<bool> armed{false};
     mutable std::atomic<bool> released{false};

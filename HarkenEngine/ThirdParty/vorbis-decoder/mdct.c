@@ -325,25 +325,28 @@ static inline __m128 hv_mdct_pair(const float* first,const float* second){
   __m128 pair=_mm_loadl_pi(_mm_setzero_ps(),(const __m64*)first);
   return _mm_loadh_pi(pair,(const __m64*)second);
 }
-static inline void hv_mdct_butterfly_stage(float* data,int points,const float* trig,int step){
+static inline void hv_mdct_butterfly_stage(float* data,int points,const float* trig,int step,int groups){
   int half=points/2;
   for(int i=half-8;i>=0;i-=8,trig+=4*step){
-    float* lower=data+i;
-    float* upper=lower+half;
-    __m128 lo0=_mm_loadu_ps(lower),lo1=_mm_loadu_ps(lower+4);
-    __m128 hi0=_mm_loadu_ps(upper),hi1=_mm_loadu_ps(upper+4);
-    __m128 d0=_mm_sub_ps(hi0,lo0),d1=_mm_sub_ps(hi1,lo1);
-    __m128 even=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(2,0,2,0));
-    __m128 odd=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(3,1,3,1));
     __m128 p0=hv_mdct_pair(trig+3*step,trig+2*step),p1=hv_mdct_pair(trig+step,trig);
     __m128 cosine=_mm_shuffle_ps(p0,p1,_MM_SHUFFLE(2,0,2,0));
     __m128 sine=_mm_shuffle_ps(p0,p1,_MM_SHUFFLE(3,1,3,1));
-    __m128 real=_mm_add_ps(_mm_mul_ps(odd,sine),_mm_mul_ps(even,cosine));
-    __m128 imag=_mm_sub_ps(_mm_mul_ps(odd,cosine),_mm_mul_ps(even,sine));
-    _mm_storeu_ps(upper,_mm_add_ps(hi0,lo0));
-    _mm_storeu_ps(upper+4,_mm_add_ps(hi1,lo1));
-    _mm_storeu_ps(lower,_mm_unpacklo_ps(real,imag));
-    _mm_storeu_ps(lower+4,_mm_unpackhi_ps(real,imag));
+    /* All groups at this stage use the same four rotation coefficients. */
+    for(int g=0;g<groups;g++){
+      float* lower=data+g*points+i;
+      float* upper=lower+half;
+      __m128 lo0=_mm_loadu_ps(lower),lo1=_mm_loadu_ps(lower+4);
+      __m128 hi0=_mm_loadu_ps(upper),hi1=_mm_loadu_ps(upper+4);
+      __m128 d0=_mm_sub_ps(hi0,lo0),d1=_mm_sub_ps(hi1,lo1);
+      __m128 even=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(2,0,2,0));
+      __m128 odd=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(3,1,3,1));
+      __m128 real=_mm_add_ps(_mm_mul_ps(odd,sine),_mm_mul_ps(even,cosine));
+      __m128 imag=_mm_sub_ps(_mm_mul_ps(odd,cosine),_mm_mul_ps(even,sine));
+      _mm_storeu_ps(upper,_mm_add_ps(hi0,lo0));
+      _mm_storeu_ps(upper+4,_mm_add_ps(hi1,lo1));
+      _mm_storeu_ps(lower,_mm_unpacklo_ps(real,imag));
+      _mm_storeu_ps(lower+4,_mm_unpackhi_ps(real,imag));
+    }
   }
 }
 #endif
@@ -357,17 +360,17 @@ STIN void mdct_butterflies(mdct_lookup *init,
 
   if(--stages>0){
 #ifdef HV_MDCT_STAGE_VECTOR
-    hv_mdct_butterfly_stage(x,points,T,4);
+    hv_mdct_butterfly_stage(x,points,T,4,1);
 #else
     mdct_butterfly_first(T,x,points);
 #endif
   }
 
   for(i=1;--stages>0;i++){
-    for(j=0;j<(1<<i);j++)
 #if defined(HV_MDCT_STAGE_VECTOR)
-      hv_mdct_butterfly_stage(x+(points>>i)*j,points>>i,T,4<<i);
+    hv_mdct_butterfly_stage(x,points>>i,T,4<<i,1<<i);
 #else
+    for(j=0;j<(1<<i);j++)
       mdct_butterfly_generic(T,x+(points>>i)*j,points>>i,4<<i);
 #endif
   }
@@ -461,13 +464,62 @@ STIN void mdct_bitreverse(mdct_lookup *init,
 #endif
 }
 
-void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
+void mdct_backward_bounded(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out, int activeBins){
   int n=init->n;
   int n2=n>>1;
   int n4=n>>2;
 
   /* rotate */
 
+#if defined(HV_MDCT_STAGE_VECTOR)
+  DATA_TYPE *T = init->trig+n4;
+  float *low = out+n2+n4, *high = low;
+  const float *front = T, *back = T;
+  const __m128 sign = _mm_set1_ps(-0.0f);
+  if (activeBins<n2-16 && _MM_GET_ROUNDING_MODE()!=_MM_ROUND_NEAREST)
+    activeBins=n2;
+  for (int i = n2-16; i >= 0; i -= 16) {
+    __m128 x0 = _mm_loadu_ps(in+i), x1 = _mm_loadu_ps(in+i+4);
+    __m128 x2 = _mm_loadu_ps(in+i+8), x3 = _mm_loadu_ps(in+i+12);
+    __m128 a0 = _mm_unpacklo_ps(x0,x1), a1 = _mm_unpacklo_ps(x2,x3);
+    __m128 b0 = _mm_unpackhi_ps(x0,x1), b1 = _mm_unpackhi_ps(x2,x3);
+    __m128 evenRe = _mm_movelh_ps(a0,a1), oddRe = _mm_movehl_ps(a1,a0);
+    __m128 evenIm = _mm_movelh_ps(b0,b1), oddIm = _mm_movehl_ps(b1,b0);
+    __m128 t0 = _mm_loadu_ps(front), t1 = _mm_loadu_ps(front+4);
+    __m128 c = _mm_shuffle_ps(t1,t0,_MM_SHUFFLE(0,2,0,2));
+    __m128 s = _mm_shuffle_ps(t1,t0,_MM_SHUFFLE(1,3,1,3));
+    __m128 real = _mm_sub_ps(_mm_mul_ps(_mm_xor_ps(oddIm,sign),s),_mm_mul_ps(oddRe,c));
+    __m128 imag = _mm_sub_ps(_mm_mul_ps(oddRe,s),_mm_mul_ps(oddIm,c));
+    low -= 8;
+    _mm_storeu_ps(low,_mm_unpacklo_ps(real,imag));
+    _mm_storeu_ps(low+4,_mm_unpackhi_ps(real,imag));
+    front += 8;
+    back -= 8;
+    t0 = _mm_loadu_ps(back); t1 = _mm_loadu_ps(back+4);
+    c = _mm_shuffle_ps(t0,t1,_MM_SHUFFLE(2,0,2,0));
+    s = _mm_shuffle_ps(t0,t1,_MM_SHUFFLE(3,1,3,1));
+    real = _mm_add_ps(_mm_mul_ps(evenRe,s),_mm_mul_ps(evenIm,c));
+    imag = _mm_sub_ps(_mm_mul_ps(evenRe,c),_mm_mul_ps(evenIm,s));
+    real = _mm_shuffle_ps(real,real,_MM_SHUFFLE(0,1,2,3));
+    imag = _mm_shuffle_ps(imag,imag,_MM_SHUFFLE(0,1,2,3));
+    _mm_storeu_ps(high,_mm_unpacklo_ps(real,imag));
+    _mm_storeu_ps(high+4,_mm_unpackhi_ps(real,imag));
+    high += 8;
+    /* Rotate the highest group normally for its quadrant-boundary signed zero.
+       Every later group of positive zeros produces positive zeros on both sides. */
+    if (i==n2-16 && i>activeBins) {
+      int sideBins=(i-activeBins)/2;
+      low-=sideBins;
+      memset(low,0,sideBins*sizeof(*low));
+      memset(high,0,sideBins*sizeof(*high));
+      high+=sideBins;
+      front+=sideBins;
+      back-=sideBins;
+      i=activeBins;
+    }
+  }
+#else
+  (void)activeBins;
   DATA_TYPE *iX = in+n2-7;
   DATA_TYPE *oX = out+n2+n4;
   DATA_TYPE *T  = init->trig+n4;
@@ -496,6 +548,7 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     oX         += 4;
   }while(iX>=in);
 
+#endif
   mdct_butterflies(init,out+n2,n2);
   mdct_bitreverse(init,out);
 
@@ -507,6 +560,24 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     DATA_TYPE *iX =out;
     T             =init->trig+n2;
 
+#if defined(HV_MDCT_STAGE_VECTOR)
+    do {
+      __m128 x0 = _mm_loadu_ps(iX), x1 = _mm_loadu_ps(iX + 4);
+      __m128 t0 = _mm_loadu_ps(T), t1 = _mm_loadu_ps(T + 4);
+      __m128 re = _mm_shuffle_ps(x0, x1, _MM_SHUFFLE(2,0,2,0));
+      __m128 im = _mm_shuffle_ps(x0, x1, _MM_SHUFFLE(3,1,3,1));
+      __m128 cosines = _mm_shuffle_ps(t0, t1, _MM_SHUFFLE(2,0,2,0));
+      __m128 sines = _mm_shuffle_ps(t0, t1, _MM_SHUFFLE(3,1,3,1));
+      __m128 left = _mm_sub_ps(_mm_mul_ps(re, sines), _mm_mul_ps(im, cosines));
+      __m128 right = _mm_add_ps(_mm_mul_ps(re, cosines), _mm_mul_ps(im, sines));
+      oX1 -= 4;
+      _mm_storeu_ps(oX1, _mm_shuffle_ps(left, left, _MM_SHUFFLE(0,1,2,3)));
+      _mm_storeu_ps(oX2, _mm_xor_ps(right, _mm_set1_ps(-0.0f)));
+      oX2 += 4;
+      iX += 8;
+      T += 8;
+    } while (iX < oX1);
+#else
     do{
       oX1-=4;
 
@@ -527,6 +598,7 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
       T     +=   8;
     }while(iX<oX1);
 
+#endif
     iX=out+n2+n4;
     oX1=out+n4;
     oX2=oX1;
@@ -535,10 +607,17 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
       oX1-=4;
       iX-=4;
 
+#if defined(HV_MDCT_STAGE_VECTOR)
+      __m128 group = _mm_loadu_ps(iX);
+      _mm_storeu_ps(oX1, group);
+      _mm_storeu_ps(oX2, _mm_xor_ps(_mm_shuffle_ps(group, group, _MM_SHUFFLE(0,1,2,3)),
+                                    _mm_set1_ps(-0.0f)));
+#else
       oX2[0] = -(oX1[3] = iX[3]);
       oX2[1] = -(oX1[2] = iX[2]);
       oX2[2] = -(oX1[1] = iX[1]);
       oX2[3] = -(oX1[0] = iX[0]);
+#endif
 
       oX2+=4;
     }while(oX2<iX);
@@ -548,13 +627,20 @@ void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
     oX2=out+n2;
     do{
       oX1-=4;
+#if defined(HV_MDCT_STAGE_VECTOR)
+      __m128 group = _mm_loadu_ps(iX);
+      _mm_storeu_ps(oX1, _mm_shuffle_ps(group, group, _MM_SHUFFLE(0,1,2,3)));
+#else
       oX1[0]= iX[3];
       oX1[1]= iX[2];
       oX1[2]= iX[1];
       oX1[3]= iX[0];
+#endif
       iX+=4;
     }while(oX1>oX2);
   }
 }
 
-
+void mdct_backward(mdct_lookup *init, DATA_TYPE *in, DATA_TYPE *out){
+  mdct_backward_bounded(init,in,out,init->n/2);
+}

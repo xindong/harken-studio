@@ -112,6 +112,7 @@ struct PackTocEntry {
     std::uint32_t flags = 0;
     std::uint64_t loopStartFrame = 0;
     std::uint64_t loopEndFrame = 0; // 0 = whole file when loopable
+    bool explicitMediaReference = false;
 };
 
 } // namespace harken

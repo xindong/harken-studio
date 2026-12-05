@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace harken {
@@ -21,7 +22,12 @@ namespace harken {
 // well below HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES.
 inline constexpr std::uint32_t kPackMediaRangeChunkFrames = 4096;
 
+class SmfExternalLocator;
+class VorbisStreamMedia;
+struct SmfMedia;
 struct PackMediaRange {
+    std::shared_ptr<const SmfExternalLocator> external;
+    std::shared_ptr<const VorbisStreamMedia> vorbis;
     std::shared_ptr<const StreamByteSource> source;
     std::uint64_t blobOffset = 0;
     std::uint32_t sampleRate = 0;
@@ -32,6 +38,8 @@ struct PackMediaRange {
     std::uint64_t contentRevision = 0;
     std::uint32_t chunkFrames = 0;
     std::vector<std::uint64_t> chunkChecksums;
+
+    std::shared_ptr<const SmfMedia> smf;
 
     std::uint64_t ChunkBytes() const noexcept {
         return static_cast<std::uint64_t>(chunkFrames) * channelCount * sizeof(float);
@@ -65,6 +73,17 @@ private:
     std::uint64_t m_position = 0;
     std::uint64_t m_total = 0;
 };
+
+// Process-local integrity check for the verified, padded PCM chunk.
+std::uint64_t PackPcmChunkFingerprint(const float* samples, std::size_t count) noexcept;
+std::uint64_t PackStreamSegmentFingerprint(const std::uint8_t* bytes, std::size_t size) noexcept;
+// Checks the bytes freshly read for this chunk before publishing any samples.
+bool MatchesFinitePackPcmChunk(const float* samples, std::size_t count, std::uint64_t expected) noexcept;
+// Unaligned plane lengths use the contiguous reader. The strided window path
+// accepts whole eight-sample stripes and rejects invalid or truncated geometry.
+bool MatchesPackPcmWindow(std::span<const float> data, std::size_t frames,
+                          std::uint32_t channels, std::size_t stride,
+                          std::uint64_t expected) noexcept;
 
 // Reads one chunk of the range into staging (resized to the chunk shape) and
 // proves it against the chunk checksum recorded at validation.

@@ -43,7 +43,7 @@ struct OriginalGroupMemberTestAccess {
     }
     static ScheduleGroupSliceIdentity ObservePreparedOrigin(const ScheduledTransactionPool& pool,
         DecisionToken decision, std::uint32_t slice) {
-        for (std::size_t row = 0; row < pool.pageGroupSlots_.size(); ++row) {
+        for (std::size_t row = 0; row < pool.nativeGroupRows_.Capacity(); ++row) {
             if (!pool.HasPageGroupStorage(row)) continue;
             if (pool.PageGroupData(row).value.memberCount == 0) continue;
             const auto& original = pool.PageGroupOriginals(row)[0];

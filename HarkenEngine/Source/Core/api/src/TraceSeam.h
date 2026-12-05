@@ -21,6 +21,8 @@ struct MeterProbeAttachment;
 struct VariableOutcomeRecord;
 struct PlayableControlState;
 class TraceRecorder;
+class SmfExternalLocator;
+class StreamByteSource;
 
 inline bool IsTransientPackTraceRefusal(VnResult result) noexcept {
     return result == VN_BACKPRESSURE || result == VN_PACK_RESIDENT_CAPACITY ||
@@ -119,6 +121,9 @@ bool Active(const TraceRecorder* recorder) noexcept;
 void Stop(TraceRecorder* recorder) noexcept;
 void UpdateBegin(TraceRecorder* recorder) noexcept;
 void UpdateEnd(TraceRecorder* recorder) noexcept;
+bool DiscardUnreadablePack(TraceRecorder*, std::uint64_t) noexcept;
+std::uint64_t ObservePackSource(TraceRecorder*, std::shared_ptr<const StreamByteSource>&) noexcept;
+std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const SmfExternalLocator& locator) noexcept;
 std::uint64_t RecordPackBytes(TraceRecorder* recorder, const void* bytes,
                               std::uint64_t count) noexcept;
 void RecordCurrentWorldInstall(
@@ -210,6 +215,9 @@ inline bool Active(const TraceRecorder*) noexcept { return false; }
 inline void Stop(TraceRecorder*) noexcept {}
 inline void UpdateBegin(TraceRecorder*) noexcept {}
 inline void UpdateEnd(TraceRecorder*) noexcept {}
+inline bool DiscardUnreadablePack(TraceRecorder*, std::uint64_t) noexcept { return false; }
+inline std::uint64_t ObservePackSource(TraceRecorder*, std::shared_ptr<const StreamByteSource>&) noexcept { return 0; }
+inline std::uint64_t ObserveSmfOpens(TraceRecorder*, const SmfExternalLocator&) noexcept { return 0; }
 inline std::uint64_t RecordPackBytes(TraceRecorder*, const void*, std::uint64_t) noexcept { return 0; }
 inline void RecordCurrentWorldInstall(TraceRecorder*, const ContainerWorldInstallViewV1&,
                                       const WorldInstallResult&, std::uint32_t = 0,

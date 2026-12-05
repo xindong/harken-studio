@@ -408,18 +408,19 @@ int vorbis_book_init_decode(HvAllocator *allocator, codebook *c,const static_cod
     }
 
     if(n==1 && c->dec_maxlength==1){
-      /* special case the 'single entry codebook' with a single bit
-       fastpath table (that always returns entry 0 )in order to use
-       unmodified decode paths. */
+      /* A singleton may be sparse. Scalar books return its original index. */
       c->dec_firsttablen=1;
       c->dec_firsttable=hv_callocate(allocator, 2,sizeof(*c->dec_firsttable));
-      c->dec_firsttable[0]=c->dec_firsttable[1]=1;
+      c->dec_firsttable[0]=c->dec_firsttable[1]=1u|
+          ((c->valuelist ? 0u : (ogg_uint32_t)c->dec_index[0])<<4);
 
     }else{
       c->dec_firsttablen=ov_ilog(c->used_entries)-1; /* this is magic */
       if(c->dec_firsttablen<8)c->dec_firsttablen=8;
       if(c->dec_firsttablen>11)c->dec_firsttablen=11;
 
+      if(c->valuelist && (c->dim==2 || c->dim==4))
+        c->dec_firsttablen=c->dec_maxlength<10 ? c->dec_maxlength : 10;
       if(allocator->compactCodebook){
         c->dec_firsttablen=ov_ilog(c->used_entries)-4;
         if(c->dec_firsttablen<5)c->dec_firsttablen=5;
@@ -431,8 +432,11 @@ int vorbis_book_init_decode(HvAllocator *allocator, codebook *c,const static_cod
       for(i=0;i<n;i++){
         if(c->dec_codelengths[i]<=c->dec_firsttablen){
           ogg_uint32_t orig=bitreverse(c->codelist[i]);
+          /* Vector adds index the sorted values. Scalar books return the
+             original symbol directly without a second lookup. */
+          ogg_uint32_t index=(ogg_uint32_t)(c->valuelist ? i : c->dec_index[i]);
           for(j=0;j<(1<<(c->dec_firsttablen-c->dec_codelengths[i]));j++)
-            c->dec_firsttable[orig|(j<<c->dec_codelengths[i])]=((ogg_uint32_t)i<<4)|c->dec_codelengths[i];
+            c->dec_firsttable[orig|(j<<c->dec_codelengths[i])]=(index<<4)|c->dec_codelengths[i];
         }
       }
 
@@ -452,6 +456,32 @@ int vorbis_book_init_decode(HvAllocator *allocator, codebook *c,const static_cod
                In order to overflow gracefully (nothing breaks, efficiency
                just drops), encode as the difference from the extremes. */
             {
+              /* For a complete subtree of height at most three, successive
+                 codeword starts are a subset of the seven boundaries
+                 between eight three-bit suffixes. Store its shape and
+                 first sorted leaf in this slot, without growing the table. */
+              if(hi-lo<=8 && lo<0x1000000){
+                static const unsigned char treeMask[26]={
+                  0,8,40,104,56,120,10,42,106,58,122,14,46,
+                  110,62,126,11,43,107,59,123,15,47,111,63,127
+                };
+                unsigned breaks=0;
+                int k;
+                for(k=lo;k<hi;++k){
+                  if(c->dec_codelengths[k]>c->dec_firsttablen+3)break;
+                  if(k>lo){
+                    unsigned bucket=(c->codelist[k]>>(29-c->dec_firsttablen))&7u;
+                    breaks|=1u<<(bucket-1);
+                  }
+                }
+                if(k==hi){
+                  for(unsigned shape=1;shape<26;++shape)if(treeMask[shape]==breaks){
+                    c->dec_firsttable[bitreverse(word)]=0xc0000000u|(shape<<24)|(unsigned)lo;
+                    break;
+                  }
+                  if(c->dec_firsttable[bitreverse(word)])continue;
+                }
+              }
               unsigned long loval=lo;
               unsigned long hival=n-hi;
 

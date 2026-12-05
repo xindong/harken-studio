@@ -37,6 +37,7 @@
 #include "harken/core/detail/PackDecodeBudget.h"
 #include <span>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace harken {
@@ -144,7 +145,24 @@ struct PackLogicImage {
     }
 };
 
+struct PackSoundMediaReference {
+    VnObjectId soundId{};
+    VnObjectId mediaId{};
+    std::uint32_t location = 0;
+    std::uint32_t loadMode = 0;
+    std::string language;
+};
+
+struct PackEmbeddedSmf {
+    VnObjectId mediaId{};
+    std::uint64_t offset = 0;
+    std::uint64_t byteCount = 0;
+    std::uint64_t metadataHash = 0;
+};
+
 struct PackCanonicalImage {
+    std::vector<PackSoundMediaReference> soundMediaReferences;
+    std::vector<PackEmbeddedSmf> embeddedSmf;
     PackCanonicalImage() = default;
     PackCanonicalImage(const PackCanonicalImage&) = default;
     PackCanonicalImage(PackCanonicalImage&&) noexcept = default;
@@ -406,6 +424,28 @@ struct PackCanonicalReadHooksForTests {
     void (*beforeSequentialRead)(void*, std::uint64_t) = nullptr;
     void* userData = nullptr;
 };
+class SmfMediaRoot;
+struct PackMediaRange;
+struct PackSmfReadObserver {
+    virtual void OnPackSource(std::shared_ptr<const StreamByteSource>&) noexcept = 0;
+    virtual void OnLocate(const PackSoundMediaReference&, VnResult,
+                          const std::shared_ptr<const PackMediaRange>&) noexcept = 0;
+    virtual void OnOpen(const PackSoundMediaReference&, VnResult,
+                        std::shared_ptr<const StreamByteSource>&) noexcept = 0;
+protected:
+    ~PackSmfReadObserver() = default;
+};
+VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+    PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackSmfReadObserver* observer = nullptr);
+std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
+    std::shared_ptr<const std::uint8_t[]> lifetime = {});
+VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
+    const detail::PackDecodeBudget& budget, PackCanonicalImage& image);
+VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+    PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
+    std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackSmfReadObserver* observer = nullptr);
 VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     PackCanonicalImage* out, std::vector<PCMRegistry::PreparedPackSamples>* samples,
     std::uint64_t* byteCount, std::uint64_t* artifactHash, std::uint64_t maxBytes,
@@ -413,7 +453,8 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     bool* retryWithBytes = nullptr, const PackCanonicalReadHooksForTests* hooks = nullptr,
     const detail::PackDecodeBudget& budget = {},
     detail::PackDecodeCharge* sampleStaging = nullptr,
-    const PackMediaDemandResolver* demand = nullptr, bool metadataOnly = false);
+    const PackMediaDemandResolver* demand = nullptr, bool metadataOnly = false, SmfMediaRoot* mediaRoot = nullptr,
+    PackSmfReadObserver* observer = nullptr);
 
 // Same bounded read over an already opened byte source. Streamed media keeps
 // the source alive through its PackMediaRange for as long as it is published.
@@ -424,7 +465,8 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates = {},
     bool* retryWithBytes = nullptr, const detail::PackDecodeBudget& budget = {},
     detail::PackDecodeCharge* sampleStaging = nullptr,
-    const PackMediaDemandResolver* demand = nullptr, bool metadataOnly = false);
+    const PackMediaDemandResolver* demand = nullptr, bool metadataOnly = false, SmfMediaRoot* mediaRoot = nullptr,
+    PackSmfReadObserver* observer = nullptr);
 
 // Already-loaded-state view for the closure check. Every callback
 // answers "does this id resolve outside the pack right now": playables

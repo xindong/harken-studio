@@ -1,5 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
+#include "harken/media/VorbisDecoder.h"
 
 #include <algorithm>
 #include <chrono>
@@ -44,7 +45,7 @@ VnResult StreamManager::BeginSourceImpl(VnSoundId id,
         if (pending && !pending->discard && pending->soundId == id) return VN_IN_USE;
     StreamFile* current = nullptr;
     for (const auto& file : m_files) {
-        if (!file || file->packPrivate) continue;
+        if (!file || file->packRange) continue;
         if (!file->retiring && file->soundId == id) current = file.get();
         if (replace && file->retiring && file->retiredFromId == id) return VN_IN_USE;
     }
@@ -72,8 +73,7 @@ VnResult StreamManager::BeginSourceImpl(VnSoundId id,
         pending->candidate->source = std::move(source);
         out->value = pending->generation;
         *position = std::move(pending);
-        m_serviceRequested = true;
-        m_wake.notify_all();
+        m_serviceWake.Signal();
         return VN_OK;
     } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::StreamStorage); return VN_BACKPRESSURE; }
 }
@@ -118,8 +118,7 @@ bool StreamManager::CancelSource(SourceToken token) {
         request->discard = true;
         request->state = PreparationState::Cancelled;
         request->cancelled.store(true, std::memory_order_release);
-        m_serviceRequested = true;
-        m_wake.notify_all();
+        m_serviceWake.Signal();
         return true;
     }
     return false;
@@ -138,7 +137,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
         bool retryable = false;
         StreamFile* previous = nullptr;
         for (auto& file : m_files) {
-            if (!file || file->packPrivate) continue;
+            if (!file || file->packRange) continue;
             if (!file->retiring && file->soundId == request->soundId) previous = file.get();
             if (request->replace && file->retiring && file->retiredFromId == request->soundId) {
                 refusal = VN_IN_USE;
@@ -153,6 +152,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
         if (authority != VN_OK) { refusal = authority; retryable = false; }
         if (refusal == VN_OK) {
             try {
+                if (request->candidate->vorbis && !m_codec->PrepareWorkspaces()) return VN_BACKPRESSURE;
                 auto empty = std::find_if(m_files.begin(), m_files.end(), [](const auto& file) { return !file; });
                 if (empty == m_files.end()) {
                     if (m_files.size() == UINT32_MAX) throw std::bad_alloc{};
@@ -163,6 +163,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
                 record.sourceGeneration = ++m_lastSourceGeneration;
                 if (previous) {
                     previous->retiring = true;
+                    m_retiringFileCount.fetch_add(1, std::memory_order_relaxed);
                     previous->retiredFromId = previous->soundId;
                     previous->soundId = {};
                 }
@@ -179,8 +180,7 @@ VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult
                 }
                 *empty = std::move(request->candidate);
                 request.reset();
-                m_serviceRequested = true;
-                m_wake.notify_all();
+                m_serviceWake.Signal();
                 return VN_OK;
             } catch (const std::bad_alloc&) { refusal = VN_BACKPRESSURE; }
         }
@@ -217,6 +217,7 @@ VnResult StreamManager::RegisterSourceAndWait(VnSoundId id, const char* path, bo
 
 void StreamManager::QueueCleanup(std::unique_ptr<StreamFile> file) noexcept {
     if (!file) return;
+    if (file->retiring) m_retiringFileCount.fetch_sub(1, std::memory_order_relaxed);
     file->nextCleanup = std::move(m_cleanup);
     m_cleanup = std::move(file);
 }
@@ -258,6 +259,7 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
         std::lock_guard<std::mutex> lock(m_mutex);
         adopted.swap(m_adoptedSources);
         files.swap(m_files);
+        m_retiringFileCount.store(0, std::memory_order_relaxed);
         requests.swap(m_sourceRequests);
         cleanup = std::move(m_cleanup);
     }
@@ -310,9 +312,9 @@ void StreamManager::IoMain(std::size_t index) {
             switch (lane.kind) {
             case IoLane::Kind::Chunk:
 #if HARKEN_ENGINE_DEV
-                lane.valid = RunChunkJob(lane.chunk, lane.slot->staging, lane.slot->window, lane.readFacts);
+                lane.valid = RunChunkJob(lane.chunk, lane.slot->window, lane.readFacts);
 #else
-                lane.valid = RunChunkJob(lane.chunk, lane.slot->staging, lane.slot->window);
+                lane.valid = RunChunkJob(lane.chunk, lane.slot->window);
 #endif
                 break;
             case IoLane::Kind::Source:
@@ -330,11 +332,7 @@ void StreamManager::IoMain(std::size_t index) {
             if (lane.kind == IoLane::Kind::Source) lane.request->result = VN_BAD_STREAM_FILE;
         }
         lane.state.store(3, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_serviceRequested = true;
-        }
-        m_wake.notify_all();
+        m_serviceWake.Signal();
     }
     if (index == 0) {
         std::unique_lock<std::mutex> lock(m_ioMutex);
@@ -345,10 +343,17 @@ void StreamManager::IoMain(std::size_t index) {
 }
 
 void StreamManager::SteadyIoMain() {
+    unsigned completed = 0;
     for (;;) {
         StreamSlot* slot = nullptr;
         {
             std::unique_lock<std::mutex> lock(m_ioMutex);
+            // Always publish the tail before sleeping. Other jobs may block;
+            // the manager also polls every 2 ms while a slot has I/O in flight.
+            if (completed && m_readySteady.empty()) {
+                m_serviceWake.Signal();
+                completed = 0;
+            }
             m_steadyWake.wait(lock, [&] {
                 return m_ioStop.load(std::memory_order_acquire) || !m_readySteady.empty();
             });
@@ -366,17 +371,18 @@ void StreamManager::SteadyIoMain() {
         try {
             if (!job.cancelled.load(std::memory_order_acquire))
 #if HARKEN_ENGINE_DEV
-                job.valid = RunChunkJob(job.input, slot->staging, slot->window, job.readFacts);
+                job.valid = RunChunkJob(job.input, slot->window, job.readFacts);
 #else
-                job.valid = RunChunkJob(job.input, slot->staging, slot->window);
+                job.valid = RunChunkJob(job.input, slot->window);
 #endif
         } catch (...) { job.exception = true; }
+        const bool urgent = !job.valid || job.exception || slot->ring.ReadAvailable() <=
+            slot->ring.RefillWatermark() / 2u;
         job.state.store(3, std::memory_order_release);
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_serviceRequested = true;
+        if (++completed == 4 || urgent) {
+            m_serviceWake.Signal();
+            completed = 0;
         }
-        m_wake.notify_one();
         // The next independent slot needs no manager round trip. This job's
         // buffer remains owned by its slot until the manager consumes it.
     }
@@ -467,7 +473,7 @@ void StreamManager::ServiceRequests() {
                 if (slot.ring.generation.load(std::memory_order_relaxed) != target.generation ||
                     slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) continue;
                 if (slot.exceptionSerial != target.exceptionSerial) request.result = VN_BAD_STREAM_FILE;
-                else if (slot.ioLane >= 0 || (!slot.feedStopped &&
+                else if (slot.ioLane >= 0 || (!slot.feedStopped && !slot.packetCapacityLimited &&
                          slot.ring.writeIndex.load(std::memory_order_relaxed) < target.writeIndex)) request.done = false;
             }
             if (request.result != VN_OK) request.done = true;
@@ -478,15 +484,43 @@ void StreamManager::ServiceRequests() {
 }
 
 void StreamManager::ServeSlots() {
-    std::size_t cachedBytesRemaining = ReadWindow::kCapacityBytes;
+    // Admit several short cache hits per pass. Bound both bytes and elapsed
+    // time under the control mutex, with at most one 16 KiB check in flight.
+    std::size_t cachedBytesRemaining = 8 * ReadWindow::kCapacityBytes;
+    const auto cacheDeadline = std::chrono::steady_clock::now() + std::chrono::microseconds(40);
     for (auto& slot : m_slots) {
         if (slot.ioLane >= 0 || slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active) continue;
         const auto generation = slot.ring.generation.load(std::memory_order_relaxed);
         auto cursor = BeginSlotService(slot);
         const auto written = slot.ring.writeIndex.load(std::memory_order_relaxed);
+        // Complete an outstanding pass first. A packet-limited pass already
+        // filled the physical byte ring and can await consumption.
+        if (m_batch.empty() && slot.ring.startPromoted.load(std::memory_order_acquire) &&
+            (slot.passGoal <= written || slot.packetCapacityLimited)) {
+            // A wake for one packet stream can also refill its neighbours before
+            // they reach their individual wake thresholds. Keep the safety
+            // watermark itself unchanged so an isolated reader wakes on time.
+            auto threshold = slot.ring.RefillWatermark();
+            if (slot.ring.packetDecoder) {
+                const auto usable = slot.ring.PrebufferTarget(slot.ring.capacity);
+                threshold += (usable - threshold) * 3u / 4u;
+            }
+            if (slot.ring.ReadAvailable() > threshold) continue;
+        }
         if (slot.passGoal <= written) {
             std::uint64_t target = written;
-            if (!m_throttled.load(std::memory_order_relaxed)) target += cursor.maxServeFrames;
+            if (!m_throttled.load(std::memory_order_relaxed)) {
+                auto frames = cursor.maxServeFrames;
+                const auto& file = *m_files[slot.fileIndex];
+                // A normal refill stops at the last complete PCM chunk.
+                // Explicit serve requests below keep their exact frame goal.
+                if (m_batch.empty() && slot.ring.UsesPcmHalfRefill() &&
+                    slot.ring.startPromoted.load(std::memory_order_acquire) &&
+                    written % file.chunkFrames == 0 && slot.nextFrame % file.chunkFrames == 0 &&
+                    frames >= file.chunkFrames)
+                    frames -= frames % file.chunkFrames;
+                target += frames;
+            }
             const auto index = slot.index;
             for (const auto* request : m_batch)
                 if (request->kind == Request::Kind::Serve)
@@ -503,14 +537,14 @@ void StreamManager::ServeSlots() {
         // misses and exhausted byte budget retain the normal dispatch path.
         while (cursor.maxServeFrames != 0 && AdvanceSlot(cursor, &job)) {
             if (!slot.ring.startPromoted.load(std::memory_order_acquire) ||
-                job.chunkBytes > cachedBytesRemaining ||
+                job.chunkBytes > ReadWindow::kCapacityBytes || job.chunkBytes > cachedBytesRemaining ||
+                std::chrono::steady_clock::now() >= cacheDeadline ||
                 slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation ||
-                !TryCopyReadWindow(job, slot.staging, slot.window)) break;
+                !SelectWindowChunk(job, slot.window)) break;
             cachedBytesRemaining -= static_cast<std::size_t>(job.chunkBytes);
             slot.stagedChunk = kNoChunk;
-            const bool valid = ValidateChunk(job, slot.staging,
-                Fnv1a64(slot.staging.data(), static_cast<std::size_t>(job.chunkBytes)));
+            const bool valid = ValidateChunk(job, slot.window);
             if (slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
                 slot.ring.generation.load(std::memory_order_relaxed) != generation) break;
 #if HARKEN_ENGINE_DEV
@@ -563,33 +597,33 @@ void StreamManager::DispatchIo() {
     if (m_slots.size() == 0) return;
     auto& prepare = *m_ioLanes[kPreparationIoLane];
     std::size_t queuedSteady = 0;
-    for (std::size_t choice = 0; choice <= m_slots.size(); ++choice) {
-        const bool steady = choice != 0;
-        if (!steady && prepare.state.load(std::memory_order_acquire) != 0) continue;
-        StreamSlot* selected = nullptr;
-        double leastTime = std::numeric_limits<double>::infinity();
-        for (std::size_t n = 0; n < m_slots.size(); ++n) {
-            auto& slot = m_slots[(m_slotCursor + n) % m_slots.size()];
-            if (slot.ioLane >= 0 || slot.feedStopped ||
-                slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
-                slot.ring.startPromoted.load(std::memory_order_acquire) != steady ||
-                slot.passGoal <= slot.ring.writeIndex.load(std::memory_order_relaxed)) continue;
-            const double time = static_cast<double>(slot.ring.ReadAvailable()) /
-                                m_files[slot.fileIndex]->toc.sampleRate;
-            if (time < leastTime) { selected = &slot; leastTime = time; }
+    m_refillCandidates.clear();
+    StreamSlot* preparation = nullptr;
+    double leastTime = std::numeric_limits<double>::infinity();
+    for (std::size_t n = 0; n < m_slots.size(); ++n) {
+        auto& slot = m_slots[(m_slotCursor + n) % m_slots.size()];
+        if (slot.ioLane >= 0 || slot.feedStopped || slot.packetCapacityLimited ||
+            slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
+            slot.passGoal <= slot.ring.writeIndex.load(std::memory_order_relaxed)) continue;
+        const double time = static_cast<double>(slot.ring.ReadAvailable()) / m_files[slot.fileIndex]->toc.sampleRate;
+        if (slot.ring.startPromoted.load(std::memory_order_acquire)) {
+            m_refillCandidates.push_back({&slot, time});
+        } else if (time < leastTime) {
+            preparation = &slot;
+            leastTime = time;
         }
-        if (!selected) {
-            // Remaining steady choices observe the same eligibility set.
-            // The preparation choice must still yield to steady work.
-            if (steady) break;
-            continue;
-        }
-        auto& slot = *selected;
+    }
+    std::sort(m_refillCandidates.begin(), m_refillCandidates.end(),
+        [](const RefillCandidate& a, const RefillCandidate& b) {
+            if (a.remainingSeconds != b.remainingSeconds) return a.remainingSeconds < b.remainingSeconds;
+            return a.slot->index < b.slot->index;
+        });
+    const auto submit = [&](StreamSlot& slot, bool steady) {
         auto cursor = BeginSlotService(slot);
         cursor.maxServeFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(
             cursor.maxServeFrames, slot.passGoal - slot.ring.writeIndex.load(std::memory_order_relaxed)));
         ChunkJob job;
-        if (!AdvanceSlot(cursor, &job)) continue;
+        if (!AdvanceSlot(cursor, &job)) return;
         slot.stagedChunk = kNoChunk;
         m_slotCursor = static_cast<std::size_t>(slot.index) + 1;
         if (steady) {
@@ -612,6 +646,17 @@ void StreamManager::DispatchIo() {
             prepare.chunk = job;
             dispatch(prepare);
         }
+    };
+    if (preparation && prepare.state.load(std::memory_order_acquire) == 0)
+        submit(*preparation, false);
+    for (auto begin = m_refillCandidates.begin(); begin != m_refillCandidates.end();) {
+        const auto end = std::find_if(begin + 1, m_refillCandidates.end(),
+            [&](const auto& c) { return c.remainingSeconds != begin->remainingSeconds; });
+        const auto first = std::lower_bound(begin, end, m_slotCursor,
+            [](const auto& c, std::size_t cursor) { return c.slot->index < cursor; });
+        for (auto it = first; it != end; ++it) submit(*it->slot, true);
+        for (auto it = begin; it != first; ++it) submit(*it->slot, true);
+        begin = end;
     }
     if (queuedSteady > 1) m_steadyWake.notify_one();
 }

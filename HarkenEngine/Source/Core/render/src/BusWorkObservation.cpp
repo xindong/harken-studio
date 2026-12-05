@@ -27,9 +27,10 @@ void BusTree::BeginWorkObservations() noexcept {
     else for (std::uint32_t i = 0; i < m_audioCount; ++i) if (HasWorkRow(i)) reset(i);
 }
 
-void BusTree::NoteAudioBusUser(BusSlotRef bus) noexcept {
-    if (!HasWorkRow(bus.index) || !AudioRefMatches(bus)) return;
+bool BusTree::NoteAudioBusUser(BusSlotRef bus) noexcept {
+    if (!HasWorkRow(bus.index) || !AudioRefMatches(bus)) return false;
     m_workSlots[bus.index]->observed.physicalVoice = true;
+    return true;
 }
 
 bool BusTree::LocalRecoveryReady(const Bus& bus) const noexcept {

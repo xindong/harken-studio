@@ -78,6 +78,14 @@ public:
         entries_.back().frames = frames;
     }
 
+    void AddEmbeddedSmf(VnObjectId id, std::vector<std::uint8_t> blob, std::uint64_t hash) {
+        std::vector<std::uint8_t> locator(sizeof(HkPackEmbeddedSmf));
+        harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedSmf, byteCount), blob.size());
+        harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedSmf, metadataHash), hash);
+        AddEntry(HK_PACK_ENTRY_KIND_EMBEDDED_SMF, id, std::move(locator));
+        entries_.back().encoded = std::move(blob);
+    }
+
     std::vector<std::uint8_t> Build() {
         const std::uint64_t directoryOffset = harken::kPackBytes<HkPackFileHeader>;
         const std::uint64_t directoryBytes =
@@ -106,7 +114,11 @@ public:
         std::vector<std::uint8_t> bytes(
             static_cast<std::size_t>(contentEnd), 0);
         for (std::size_t i = 0; i < entries_.size(); ++i) {
-            if (!entries_[i].samples.empty() || !entries_[i].encoded.empty()) {
+            if (entries_[i].kind == HK_PACK_ENTRY_KIND_EMBEDDED_SMF) {
+                harken::StoreLE64(entries_[i].payload.data(), mediaOffsets[i]);
+                const auto& blob = entries_[i].encoded;
+                std::memcpy(bytes.data() + mediaOffsets[i], blob.data(), blob.size());
+            } else if (!entries_[i].samples.empty() || !entries_[i].encoded.empty()) {
                 harken::PackTocEntry media;
                 media.soundId = entries_[i].id;
                 media.sampleRate = 48000;

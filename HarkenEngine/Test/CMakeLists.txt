@@ -12,6 +12,10 @@ add_executable(harken_vorbis_qualification_tests EXCLUDE_FROM_ALL
     UnitTest/VorbisDecoderTest.cpp UnitTest/AllocationProbe.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
+    ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
+    ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfMedia.cpp
+    ${HARKEN_CORE_DIR}/core/src/Utf8Path.cpp
     ${HARKEN_CORE_DIR}/core/src/AllocGuard.cpp)
 target_include_directories(harken_vorbis_qualification_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -119,6 +123,8 @@ gtest_discover_tests(harken_pack_storage_tests PROPERTIES TIMEOUT 120)
 add_executable(harken_runtime_tests
     UnitTest/VorbisMediaTest.cpp
     UnitTest/VorbisPlaybackTest.cpp
+    UnitTest/ExternalMediaPlaybackTest.cpp
+    UnitTest/SmfLifecycleTest.cpp
     UnitTest/VorbisDecoderTest.cpp
     UnitTest/AllocationProbe.cpp
     UnitTest/AbiExceptionFirewallSweepTest.cpp
@@ -176,6 +182,7 @@ add_executable(harken_runtime_tests
     UnitTest/EffectParamBindingTableTest.cpp
     UnitTest/EffectParamBindingE2ETest.cpp
     UnitTest/StreamFormatTest.cpp
+    UnitTest/SmfMediaTest.cpp
     UnitTest/StreamRegisterTest.cpp
     UnitTest/StreamPlaybackTest.cpp
     UnitTest/StreamWorkerLifecycleTest.cpp

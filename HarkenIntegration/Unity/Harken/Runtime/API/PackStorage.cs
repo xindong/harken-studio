@@ -21,11 +21,12 @@ namespace Harken
             using (var stream = new MemoryStream(bytes, false)) return Inflate(stream);
         }
 
-        internal static byte[] ReadBinary(Stream file)
+        internal static byte[] ReadBinary(Stream file, out bool compressed, bool metadataOnly = false)
         {
-            bool compressed = file.ReadByte() == 0x1f && file.ReadByte() == 0x8b;
+            compressed = file.ReadByte() == 0x1f && file.ReadByte() == 0x8b;
             file.Position = 0;
-            return compressed ? Inflate(file) : ReadPlain(file);
+            if (compressed) return Inflate(file);
+            return metadataOnly ? ReadExactly(file, (int)Math.Min(8, file.Length)) : ReadPlain(file);
         }
 
         internal sealed class InvalidMember : IOException

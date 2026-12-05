@@ -14,6 +14,7 @@
 
 #include "TraceFormat.h"
 #include "TraceSeam.h"
+#include "harken/media/SmfMediaRoot.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/param/MeterProbe.h"
 #include "harken/param/VariableService.h"
@@ -22,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <deque>
 #include <memory>
 #include <map>
 #include <vector>
@@ -43,6 +45,7 @@ TraceRecorderFault TraceRecorderFaultForTests() noexcept;
 struct Engine;
 struct PlayableControlState;
 class TraceRecorder;
+struct TraceSmfImage;
 struct ProjectGenerationReservationDomainV1;
 
 class PreparedProjectGenerationTraceV1 {
@@ -54,6 +57,7 @@ public:
 
 private:
     friend class TraceRecorder;
+struct TraceSmfImage;
     void Reset() noexcept {
         domain_.reset();
         recorder_ = nullptr;
@@ -93,6 +97,9 @@ public:
     bool Active() const noexcept { return m_active; }
     std::size_t BufferedBytes() const noexcept { return m_buffer.size(); }
     std::uint64_t NextOrdinal() const noexcept { return m_ordinal; }
+    bool DiscardUnreadablePack(std::uint64_t resource) noexcept;
+    std::uint64_t ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept;
+    std::uint64_t ObserveSmfOpens(const SmfExternalLocator& locator) noexcept;
     std::uint64_t RecordPackBytes(const void* bytes, std::uint64_t count) noexcept;
     static bool PrepareProjectGenerationTraceV1(
         Engine& engine, const TopologyPlanView& plan,
@@ -197,6 +204,18 @@ private:
     std::vector<VnEmitterHandle> m_emitterHandles;
     std::vector<std::uint64_t> m_previewHandles;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
+    std::shared_ptr<SmfExternalLocator::Observer> m_smfObserver;
+    std::uint64_t m_nextSmfLocator = 1;
+    struct PendingSmfOpen {
+        VnResult result;
+        std::shared_ptr<TraceSmfImage> image;
+        std::weak_ptr<const StreamByteSource> reader;
+    };
+    std::map<std::uint64_t, std::deque<PendingSmfOpen>> m_pendingSmfOpens;
+    bool m_smfReadMismatch = false;
+    unsigned m_openScribes = 0;
+    void FlushSmfOpens(bool stopping = false) noexcept;
+    void RecordSmfOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;
     bool m_injectWriteFailure = false;

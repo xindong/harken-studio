@@ -35988,6 +35988,169 @@ TEST(ActionFiringApi, StreamSeekRefusalsLeavePlaybackAndRingOwnershipUnchanged) 
     run(true);
 }
 
+TEST(ActionFiringApi, SeventeenStreamSeeksRemainConcurrentUntilAudioAppliesThem) {
+    (void)Vn_Term();
+    VnConfig config = harkentest::MakeNullConfig(18, 64, 48000);
+    config.streamRingFrames = 256;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    harken::Engine* engine = session.Engine();
+    engine->streams.SetMaxServeFramesForTest(512);
+
+    std::vector<float> samples(4096, -0.01f);
+    std::fill(samples.begin() + 1024, samples.end(), 0.02f);
+    const std::string path = WriteActionStream(
+        "action_stream_seek_seventeen.stream",
+        CanonicalActionWorld::kFirstSound, samples);
+    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(CanonicalActionWorld::kFirstSound, path.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound, &facts));
+    CanonicalActionWorld image(facts.contentRevision);
+    image.properties[0].payload.presentMask |= UINT64_C(0x10);
+    image.properties[0].payload.values[4].bits = 1;
+    image.RelinkFirstSound();
+    image.MakeImmediateSoundPlayAction();
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, image.world).status);
+
+    VnPostActionDesc post = ValidPostDesc();
+    post.actionId = image.actions[9].actionStableId;
+    std::array<VnActionFiringHandle, 18> firings{};
+    for (auto& firing : firings) {
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        ASSERT_NE(0u, firing);
+    }
+    const auto serviceFor = [&](VnActionFiringHandle firing) {
+        return std::find_if(engine->playableServices.begin(), engine->playableServices.end(),
+            [&](const harken::EnginePlayableServiceRow& row) {
+                return row.phase == harken::EnginePlayableStartPhase::Started &&
+                    row.InvocationValid() && row.Invocation().actionFiring == firing;
+            });
+    };
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine->streams.SyncServe();
+        const auto before = engine->mixer.BlocksRendered();
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
+        if (std::all_of(firings.begin(), firings.end(), [&](auto firing) {
+            return serviceFor(firing) != engine->playableServices.end();
+        })) break;
+    }
+    ASSERT_EQ(VN_OK, Vn_Update());
+    std::array<VnVoiceHandle, 18> voices{};
+    std::array<std::uint64_t, 18> oldRings{};
+    for (unsigned index = 0; index < firings.size(); ++index) {
+        const auto service = serviceFor(firings[index]);
+        ASSERT_NE(engine->playableServices.end(), service);
+        voices[index] = service->renderHandle;
+        ASSERT_TRUE(engine->voices.CaptureStreamRingToken(voices[index], &oldRings[index]));
+    }
+    std::array<VnActionSeekTicket, 17> tickets{};
+    for (unsigned index = 0; index < tickets.size(); ++index) {
+        VnActionSeekDescV1 seek{};
+        seek.structSize = sizeof(seek); seek.firing = firings[index];
+        seek.positionMs = 1024.0 * 1000.0 / 48000.0;
+        seek.mode = VN_ACTION_SEEK_ABSOLUTE;
+        ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &tickets[index]));
+    }
+    EXPECT_GE(engine->streamSeekHandoffs.Capacity(), 17u);
+    VnActionSeekDescV1 remaining{};
+    remaining.structSize = sizeof(remaining);
+    remaining.firing = firings.back();
+    remaining.positionMs = 1024.0 * 1000.0 / 48000.0;
+    remaining.mode = VN_ACTION_SEEK_ABSOLUTE;
+    const auto published = engine->commands.PublishedHead();
+    VnActionSeekTicket lastTicket = 0;
+    engine->streams.SetThrottled(true);
+    EXPECT_EQ(VN_BACKPRESSURE, Vn_SeekActionFiring(&remaining, &lastTicket));
+    engine->streams.SetThrottled(false);
+    EXPECT_EQ(0u, lastTicket);
+    EXPECT_EQ(published, engine->commands.PublishedHead());
+    const auto before = engine->mixer.BlocksRendered();
+    engine->nullBackend.Pump(1);
+    ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
+    for (unsigned index = 0; index < voices.size(); ++index) {
+        std::uint64_t ring = 0;
+        ASSERT_TRUE(engine->voices.CaptureStreamRingToken(voices[index], &ring));
+        if (index == tickets.size()) {
+            EXPECT_EQ(oldRings[index], ring);
+            EXPECT_EQ(0u, engine->voices.Resolve(voices[index])->streamActivationStartFrame);
+        } else {
+            EXPECT_NE(oldRings[index], ring);
+            VnActionSeekInfoV1 info{}; info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionSeek(tickets[index], &info));
+            EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(tickets[index]));
+        }
+    }
+    EXPECT_NEAR(17 * 0.02f - 0.01f,
+        engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
+    ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&remaining, &lastTicket));
+    ASSERT_NE(0u, lastTicket);
+    const auto retryBlock = engine->mixer.BlocksRendered();
+    engine->nullBackend.Pump(1);
+    ASSERT_EQ(retryBlock + 1, engine->mixer.BlocksRendered());
+    VnActionSeekInfoV1 info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionSeek(lastTicket, &info));
+    EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+    EXPECT_NEAR(18 * 0.02f,
+        engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(lastTicket));
+}
+
+TEST(ActionFiringApi, MixedImmediateFixedSoundCohortStalledStreamCannotOutliveFixedDeadline) {
+    (void)Vn_Term();
+    constexpr std::uint32_t frames = 64;
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, frames, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    engine->streams.SetThrottled(true);
+    const std::vector<float> samples(1024, 0.25f);
+    const auto path = WriteActionStream("action_mixed_deadline.stream", CanonicalActionWorld::kFirstSound, samples);
+    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(CanonicalActionWorld::kFirstSound, path.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound, &facts));
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &pcm));
+    CanonicalActionWorld image(facts.contentRevision, engine->registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+    image.properties[0].payload.presentMask |= UINT64_C(0x10);
+    image.properties[0].payload.values[4].bits = 1;
+    image.RelinkFirstSound();
+    image.MakeImmediateSoundPlayAction();
+    image.steps[12] = image.steps[11];
+    image.steps[12].authoredEventIndex = 1;
+    image.steps[12].target.stableId = image.properties[1].stableId;
+    image.steps[12].target.expectedProgramSemanticFingerprint = image.properties[1].programSemanticFingerprint;
+    const auto base = std::max(engine->timelinePool.PublishCutoffFrame(),
+        (engine->mixer.BlocksRendered() + engine->config.publishLeadQuanta) * frames);
+    const auto fixedFrame = ((base + frames - 1u) / frames + 8u) * frames;
+    SetAbsoluteTime(&image.steps[12].delay, DelayNanosecondsForTargetFrame(*engine, fixedFrame));
+    image.actions[9].stepCount = 2;
+    image.actions[9].expandedStepOccurrenceCount = 2;
+    image.actions[9].directFeatureMask = image.actions[9].transitiveFeatureMask = 1;
+    image.actions[9].programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(image.actions[9]);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, image.world).status);
+    auto desc = ValidPostDesc();
+    desc.actionId = image.actions[9].actionStableId;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+    for (std::uint64_t q = 0; q < fixedFrame / frames + 16u; ++q) {
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(0.0f, harkentest::Peak(engine->nullBackend.LastBlock(), frames * engine->nullBackend.Channels()));
+    }
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+    EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+    EXPECT_EQ(0u, info.livePlayableCount);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(ActionFiringApi, StreamSeekTargetsOnlyTheSelectedConcurrentFiring) {
     (void)Vn_Term();
     VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);

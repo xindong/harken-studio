@@ -27,6 +27,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <type_traits>
 #include <span>
 #include <utility>
@@ -800,8 +801,10 @@ public:
         while (cap < depth) {
             cap <<= 1;
         }
-        m_slots.resize(cap);
-        m_publicationScratch.resize(cap);
+        // Writes publish a complete record before the consumer can observe it.
+        static_assert(std::is_trivially_default_constructible_v<CommandRecord>);
+        m_slots = std::make_unique_for_overwrite<CommandRecord[]>(cap);
+        m_publicationScratch = std::make_unique_for_overwrite<CommandRecord[]>(cap);
         m_originalRanges.resize(cap, nullptr);
         m_busActivities.resize(cap, nullptr);
         m_preparedOriginalRanges.resize(cap, nullptr);
@@ -812,7 +815,7 @@ public:
     ~CommandQueue() { assert(m_liveFrozenOrigin == 0); }
 
     std::uint32_t Capacity() const {
-        return static_cast<std::uint32_t>(m_slots.size());
+        return m_mask + 1u;
     }
 
     // Producer side. `full` lets a caller refuse before committing side
@@ -821,7 +824,7 @@ public:
     bool Full() const {
         return m_head.load(std::memory_order_relaxed) -
                    m_tail.load(std::memory_order_acquire) >=
-               m_slots.size();
+               Capacity();
     }
 
     // Whether at least `count` records can be pushed right now. Lets a caller
@@ -831,7 +834,7 @@ public:
     bool HasRoom(std::uint32_t count) const {
         const std::uint64_t used = m_head.load(std::memory_order_relaxed) -
                                    m_tail.load(std::memory_order_acquire);
-        return used + count <= m_slots.size();
+        return used + count <= Capacity();
     }
 
     // Producer capacity available right now, for admission arithmetic that
@@ -840,7 +843,7 @@ public:
     std::uint32_t FreeSlots() const {
         const std::uint64_t used = m_head.load(std::memory_order_relaxed) -
                                    m_tail.load(std::memory_order_acquire);
-        return static_cast<std::uint32_t>(m_slots.size() - used);
+        return static_cast<std::uint32_t>(Capacity() - used);
     }
 
     // Claims producer admission without publishing slots or changing any
@@ -858,7 +861,7 @@ public:
         const std::uint64_t head = m_head.load(std::memory_order_relaxed);
         const std::uint64_t tail = m_tail.load(std::memory_order_acquire);
         const std::uint64_t used = head - tail;
-        if (count > m_slots.size() - used) {
+        if (count > Capacity() - used) {
             ++m_backpressure;
             return false;
         }
@@ -1406,7 +1409,7 @@ public:
                "command opcode outside the frozen audio-thread vocabulary");
         const std::uint64_t head = m_head.load(std::memory_order_relaxed);
         const std::uint64_t tail = m_tail.load(std::memory_order_acquire);
-        if (head - tail >= m_slots.size()) {
+        if (head - tail >= Capacity()) {
             ++m_backpressure;
             return false;
         }
@@ -1450,7 +1453,7 @@ public:
         }
         const std::uint64_t head = m_head.load(std::memory_order_relaxed);
         const std::uint64_t tail = m_tail.load(std::memory_order_acquire);
-        if (head - tail + count > m_slots.size()) {
+        if (head - tail + count > Capacity()) {
             ++m_backpressure;
             return false;
         }
@@ -2018,7 +2021,7 @@ private:
         if (auto* activity = std::exchange(slot, nullptr)) activity->discard(activity->context);
     }
 
-    std::vector<CommandRecord> m_slots;
+    std::unique_ptr<CommandRecord[]> m_slots;
     SparseRowSegment<InitialSourceEntry> m_initialSources;
     std::array<CommandRecord, 3> m_initialPreparation{};
     std::atomic<std::uint64_t> m_initialHead{0};
@@ -2034,7 +2037,7 @@ private:
     std::vector<GroupStop> m_groupStops;
     std::uint32_t m_groupStopsInFlight = 0;
     std::uint32_t m_lastGroupStop = UINT32_MAX;
-    std::vector<CommandRecord> m_publicationScratch;
+    std::unique_ptr<CommandRecord[]> m_publicationScratch;
     std::vector<OriginalBatchRange*> m_originalRanges;
     std::vector<BusActivityAttachment*> m_busActivities;
     BusActivityAttachment* m_frozenBusActivity = nullptr;

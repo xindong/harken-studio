@@ -1,4 +1,5 @@
 #include "TraceRecorder.h"
+#include "TraceSmfSource.h"
 
 #include "Engine.h"
 #include "PlayableRuntime.h"
@@ -7,6 +8,7 @@
 #include "harken/core/Utf8Path.h"
 #include "harken/media/CurrentWorldBodyVintage.h"
 #include "harken/media/PackFormat.h"
+#include "harken/media/StreamByteSource.h"
 
 #include <algorithm>
 #include <cassert>
@@ -262,6 +264,8 @@ VnResult TraceRecorder::Start(const char* utf8Path) {
 void TraceRecorder::RecordSessionTerminate() noexcept {
     if (!m_active) return;
     SyncBlocks();
+    FlushSmfOpens(true);
+    if (!m_active) return;
     const std::size_t start = BeginRecord(kTraceRecordSessionTerminate);
     CommitRecord(start);
 }
@@ -272,7 +276,11 @@ void TraceRecorder::Stop() noexcept {
     }
     SyncBlocks();
     if (m_active) {
+        FlushSmfOpens(true);
+    }
+    if (m_active) {
         const std::size_t start = BeginRecord(kTraceRecordEnd);
+        if (m_smfReadMismatch) SetFlag(start, kTraceFlagArgsUnreplayable);
         if (m_sawCallbackContextCall) {
             // Aggregate marker: analysis tooling can classify the journal
             // from its end record without walking every call.
@@ -821,6 +829,7 @@ void TraceRecorder::UpdateEnd() noexcept {
 }
 
 void TraceRecorder::SyncBlocks() noexcept {
+    if (!m_openScribes && !m_pendingSmfOpens.empty()) FlushSmfOpens();
     if (!m_active) {
         return;
     }
@@ -845,6 +854,101 @@ void TraceRecorder::EmitBarrier(std::uint16_t type,
     const std::size_t start = BeginRecord(type);
     AppendU64(index);
     CommitRecord(start);
+}
+
+std::uint64_t TraceRecorder::ObserveSmfOpens(const SmfExternalLocator& locator) noexcept {
+    if (!m_active) return 0;
+    try {
+        if (!m_smfObserver) {
+            auto observer = std::make_shared<SmfExternalLocator::Observer>();
+            observer->onOpen = [this](std::uint64_t token, VnResult result, auto& source) {
+                RecordSmfOpen(token, result, source);
+            };
+            observer->onPrepareFailure = [this](std::uint64_t token, VnResult result) {
+                const auto it = m_pendingSmfOpens.find(token);
+                if (it == m_pendingSmfOpens.end()) return;
+                auto& row = it->second.back();
+                if (row.image->readFailed || row.image->checksumFailed) {
+                    row.result = result;
+                    row.image->bytes.clear();
+                    row.image->readFailed = false;
+                    row.image->checksumFailed = false;
+                }
+            };
+            m_smfObserver = std::move(observer);
+        }
+        return locator.Observe(m_smfObserver, m_nextSmfLocator++);
+    } catch (...) {
+        FailTrace();
+        return 0;
+    }
+}
+
+bool TraceRecorder::DiscardUnreadablePack(std::uint64_t resource) noexcept {
+    // An activation rejected by its underlying read has no replayable input.
+    // Preserve the failed-input policy used for providers, without manufacturing Pack bytes.
+    if (!(resource & kTracePackObserved)) return false;
+    const auto it = m_pendingSmfOpens.find(resource & ~kTracePackRandomAccess);
+    if (it == m_pendingSmfOpens.end()) return false;
+    {
+        const auto& image = it->second.front().image;
+        std::lock_guard lock(image->mutex);
+        if (!image->readFailed) return false;
+    }
+    m_pendingSmfOpens.erase(it);
+    return true;
+}
+
+std::uint64_t TraceRecorder::ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept {
+    if (!m_active) return 0;
+    const auto token = kTracePackObserved | m_nextSmfLocator++;
+    RecordSmfOpen(token, VN_OK, file);
+    return m_active ? kTracePackRandomAccess | token : 0;
+}
+
+void TraceRecorder::RecordSmfOpen(std::uint64_t locator, VnResult result,
+                                  std::shared_ptr<const StreamByteSource>& file) noexcept {
+    if (!m_active) return;
+    detail::LogicAllocCallScope recordingAllocation;
+    try {
+        const auto size = file ? file->ByteCount() : 0;
+        if (size > UINT32_MAX - (locator & kTracePackObserved ? 24u : 20u) || (result == VN_OK) != (file != nullptr)) {
+            FailTrace();
+            return;
+        }
+        auto image = std::make_shared<TraceSmfImage>(static_cast<std::size_t>(size));
+        auto observed = file ? std::make_shared<TraceSmfSource>(file, image) : nullptr;
+        m_pendingSmfOpens[locator].push_back({result, std::move(image), observed});
+        if (observed) file = std::move(observed);
+    } catch (...) {
+        FailTrace();
+    }
+}
+
+void TraceRecorder::FlushSmfOpens(bool stopping) noexcept {
+    for (auto it = m_pendingSmfOpens.begin(); it != m_pendingSmfOpens.end();) {
+        const auto token = it->first;
+        auto& pending = it->second;
+        while (!pending.empty() && (stopping || pending.front().reader.expired())) {
+            auto row = std::move(pending.front());
+            pending.pop_front();
+            std::lock_guard lock(row.image->mutex);
+            m_smfReadMismatch |= row.image->readFailed || row.image->checksumFailed;
+            const auto& bytes = row.image->bytes;
+            const bool pack = (token & kTracePackObserved) != 0;
+            const auto start = BeginRecord(pack ? kTraceRecordPackBytes : kTraceRecordSmfOpen);
+            SetFlag(start, kTraceFlagSmfObservedReads);
+            AppendU64(token);
+            if (!pack) AppendU32(static_cast<std::uint32_t>(row.result));
+            AppendU64(Fnv1a64(bytes.data(), bytes.size()));
+            if (pack) AppendU64(bytes.size());
+            if (!bytes.empty()) Append(bytes.data(), bytes.size());
+            CommitRecord(start);
+            if (!m_active) return;
+        }
+        if (pending.empty()) it = m_pendingSmfOpens.erase(it);
+        else ++it;
+    }
 }
 
 std::uint64_t TraceRecorder::RecordPackBytes(const void* bytes, std::uint64_t count) noexcept {
@@ -986,6 +1090,7 @@ void TraceRecorder::FailTrace() noexcept {
     // surface through the sticky snapshot flag and a log record. The journal
     // on disk keeps everything up to the last successful flush.
     m_active = false;
+    m_pendingSmfOpens.clear();
     m_engine.traceFailedSticky = true;
     LogRecord record{};
     record.level = VN_LOG_ERROR;
@@ -1031,6 +1136,7 @@ TraceCallScribe::TraceCallScribe(TraceRecorder* recorder,
         m_recorder = nullptr;
         return;
     }
+    ++m_recorder->m_openScribes;
     if (m_recorder->m_updateDepth > 0) {
         // Issued from a callback that re-entered the API inside Vn_Update:
         // journaled at its real ordinal, replayed after the enclosing
@@ -1052,6 +1158,7 @@ TraceCallScribe::TraceCallScribe(TraceCallScribe&& other) noexcept
 TraceCallScribe::~TraceCallScribe() noexcept {
     if (m_recorder != nullptr) {
         m_recorder->CommitRecord(m_recordStart);
+        if (--m_recorder->m_openScribes == 0) m_recorder->FlushSmfOpens();
     }
 }
 
@@ -1523,6 +1630,18 @@ bool Active(const TraceRecorder* recorder) noexcept {
 void Stop(TraceRecorder* recorder) noexcept { recorder->Stop(); }
 void UpdateBegin(TraceRecorder* recorder) noexcept { recorder->UpdateBegin(); }
 void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
+
+std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const SmfExternalLocator& locator) noexcept {
+    return recorder->ObserveSmfOpens(locator);
+}
+
+bool DiscardUnreadablePack(TraceRecorder* recorder, std::uint64_t resource) noexcept {
+    return recorder->DiscardUnreadablePack(resource);
+}
+
+std::uint64_t ObservePackSource(TraceRecorder* recorder, std::shared_ptr<const StreamByteSource>& source) noexcept {
+    return recorder->ObservePackSource(source);
+}
 
 std::uint64_t RecordPackBytes(TraceRecorder* recorder, const void* bytes,
                               std::uint64_t count) noexcept {
