@@ -358,7 +358,7 @@ struct BlobStore {
             const auto hash = record.U64();
             const auto count = record.Remaining();
             const auto* bytes = record.Bytes(count);
-            if (record.failed || !token || (result != VN_OK && (result != VN_CONTENT_NOT_LOADED || count)) ||
+            if (record.failed || !token || result > VN_OK || (result != VN_OK && count != 0) ||
                 hash != harken::Fnv1a64(bytes, count)) return false;
             smfOpens[token].push_back({result, {bytes, count}});
         }

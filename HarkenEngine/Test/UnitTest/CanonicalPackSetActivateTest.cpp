@@ -4473,6 +4473,7 @@ struct LogicalMedia : MemoryByteSource {
     VnObjectId id = harkentest::ObjectId(8391);
     std::string language;
     bool missing = false;
+    VnResult openResult = VN_OK;
     unsigned probes = 0, opens = 0;
     std::atomic<unsigned> rootReleases{0};
     std::atomic<bool> blockReads{false}, enteredRead{false}, sawCancellation{false};
@@ -4497,6 +4498,7 @@ struct LogicalMedia : MemoryByteSource {
         if (id != media.id || !language || language != media.language || media.missing) return VN_CONTENT_NOT_LOADED;
         if (!out) { ++media.probes; return VN_OK; }
         ++media.opens;
+        if (media.openResult != VN_OK) return media.openResult;
         *out = media.Desc();
         out->userData = &media;
         out->readAt = &Read;
@@ -4782,6 +4784,38 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
 
 TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedSmfAfterReplacement) {
     CheckCapturedSmfPlayback(true);
+}
+
+TEST(CanonicalPackSetActivate, TraceReplaysExternalStreamOpenBackpressure) {
+    using namespace packstream;
+    LogicalMedia media;
+    media.openResult = VN_BACKPRESSURE;
+    const SmfReferenceFixture ref{media.id, true, true, {}};
+    PathSet set("smf-trace-open-backpressure");
+    ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+        PathSet::ContentId(), 1, false, PlanarSignal(0.5f), 0, false, 0, nullptr, 0, 0, &ref)));
+    const auto trace = set.directory / "open-failure.vtrc";
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(set.members, report));
+        EXPECT_GT(media.probes, 0u);
+        EXPECT_EQ(0u, media.opens);
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        EXPECT_NE(VN_OK, Vn_PostAction(&post, &firing));
+        EXPECT_EQ(0u, firing);
+        EXPECT_GT(media.opens, 0u);
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    std::string output;
+    EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
 TEST(CanonicalPackSetActivate, TraceRefusesReplayIfAnOpenedExternalStreamReadsChangedBytes) {
