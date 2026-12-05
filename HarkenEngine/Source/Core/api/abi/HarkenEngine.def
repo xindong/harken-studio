@@ -38,6 +38,7 @@ EXPORTS
     Vn_Init
     Vn_InitWithOutputPreparation
     Vn_InspectCanonicalPackFileV1
+    Vn_InspectCanonicalPackSourceV1
     Vn_InspectCanonicalPackV1
     Vn_InspectInitPack
     Vn_InspectPackExternalMediaV1

@@ -8942,6 +8942,30 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "name": "Vn_InspectCanonicalPackSourceV1",
+      "note": "Inspect a borrowed random-access Pack and borrow Init bytes. No remote opcode.",
+      "params": [
+        {
+          "name": "source",
+          "ctype": "const VnByteSourceDescV1*",
+          "wire": "desc",
+          "type": "VnByteSourceDescV1"
+        },
+        {
+          "name": "desc",
+          "ctype": "const VnPackInspectDescV1*",
+          "wire": "desc",
+          "type": "VnPackInspectDescV1"
+        },
+        {
+          "name": "report",
+          "ctype": "VnPackInspectReportV1*",
+          "wire": "outstruct",
+          "type": "VnPackInspectReportV1"
+        }
+      ]
+    },
+    {
       "name": "Vn_InspectCanonicalPackV1",
       "note": "Inspect immutable Pack spans without an engine. No remote opcode.",
       "params": [
@@ -14107,7 +14131,7 @@ TABLE_JSON = r'''
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 10
+        "value": 11
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",

@@ -45,9 +45,10 @@ namespace Harken
                     { diagnostic = "Invalid Action candidate: " + name; return VnResult.VN_INVALID_ARG; }
                     result = source.Capture(name, next.Init.Facts.projectId, next.Init.Bytes, out PackMetadataInput input);
                     if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }
+                    using var apk = input.ApkEntry?.Open();
                     result = PackMetadataNative.Inspect(input.Bytes, next.Init.Bytes, input.Names,
                         out var detail, out var occurrences, out var media, true,
-                        input.Bytes == null ? input.PlainFilePath : null, input.ByteCount, input.ContainmentRoot);
+                        input.Bytes == null ? input.PlainFilePath : null, input.ByteCount, input.ContainmentRoot, apk);
                     if (result == VnResult.VN_OK && detail.contentHash != input.Facts.contentHash)
                         result = VnResult.VN_PACK_STALE_REVISION;
                     if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }

@@ -151,12 +151,12 @@ namespace Harken
         internal static unsafe VnResult Inspect(byte[] bytes, byte[] init, PackMetadata names,
             out VnPackInspectReportV1 report, out VnPackOccurrenceFactV1[] occurrences,
             out VnPackMediaFactV1[] media, bool details = true, string filePath = null, long fileLength = 0,
-            string containmentRoot = null)
+            string containmentRoot = null, ApkRange apk = null)
         {
             report = default;
             occurrences = Array.Empty<VnPackOccurrenceFactV1>();
             media = Array.Empty<VnPackMediaFactV1>();
-            if ((bytes == null && filePath == null) || names == null ||
+            if ((bytes == null && filePath == null && apk == null) || names == null ||
                 (filePath != null && (string.IsNullOrEmpty(containmentRoot) || fileLength <= 0)))
                 return VnResult.VN_INVALID_ARG;
             try
@@ -173,14 +173,15 @@ namespace Harken
                         structSize = pathPtr == null ? OriginalInspectSize : (uint)sizeof(VnPackInspectDescV1),
                         rootActionId = names.RootId,
                         utf8ContainmentRoot = (IntPtr)rootPtr, expectedFileBytes = pathPtr == null ? 0 : (ulong)fileLength,
-                        pack = filePath != null ? default : new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
+                        pack = filePath != null || apk != null ? default : new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)packPtr, byteCount = (ulong)bytes.LongLength },
                         init = new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)initPtr, byteCount = (ulong)(init?.LongLength ?? 0) },
                         maxInputBytes = (ulong)(bytes?.LongLength ?? fileLength) + (ulong)(init?.LongLength ?? 0) + 1024u
                     };
                     report.structSize = (uint)sizeof(VnPackInspectReportV1);
-                    VnResult result = pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
+                    VnResult result = apk != null ? HarkenNative.Vn_InspectCanonicalPackSourceV1(apk.Descriptor, desc, ref report)
+                            : pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
                             : HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
                     if (result != VnResult.VN_OK || !details) return result;
                     ulong inspectedHash = report.contentHash;
@@ -201,7 +202,8 @@ namespace Harken
                         desc.media = (IntPtr)mediaPtr;
                         desc.variables = (IntPtr)variablePtr;
                         desc.labels = (IntPtr)labelPtr;
-                        result = pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
+                        result = apk != null ? HarkenNative.Vn_InspectCanonicalPackSourceV1(apk.Descriptor, desc, ref report)
+                            : pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
                             : HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
                     }
                     if (result == VnResult.VN_OK && report.contentHash != inspectedHash)
@@ -219,6 +221,9 @@ namespace Harken
             report = default;
             results = null;
             int[] providers = null;
+            ApkRange[] ranges = null;
+            VnByteSourceDescV1[] descriptors = null;
+            GCHandle descriptorPin = default;
             GCHandle[] paths = null;
             ulong[] fileHashes = null;
             try
@@ -238,6 +243,22 @@ namespace Harken
                     member.source.expectedHandle = source.Expected.Handle;
                     rows[i].structSize = (uint)sizeof(VnCanonicalPackSetMemberResultV1);
                     if (source.Operation == VnConstants.VN_PACK_MEMBER_KEEP) continue;
+                    if (source.Input?.ApkEntry != null)
+                    {
+                        if (ranges == null)
+                        {
+                            ranges = new ApkRange[members.Length];
+                            descriptors = new VnByteSourceDescV1[members.Length];
+                            descriptorPin = GCHandle.Alloc(descriptors, GCHandleType.Pinned);
+                        }
+                        ranges[i] = source.Input.ApkEntry.Open();
+                        descriptors[i] = ranges[i].Descriptor;
+                        fileHashes ??= new ulong[members.Length];
+                        fileHashes[i] = source.Input.Facts.contentHash;
+                        member.source.flags = VnConstants.VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE;
+                        member.source.providerUserData = descriptorPin.AddrOfPinnedObject() + i * sizeof(VnByteSourceDescV1);
+                        continue;
+                    }
                     if (source.Input?.PlainFilePath != null && HarkenEngine.NativeAbiMinor >= 7)
                     {
                         paths ??= new GCHandle[checked(members.Length * 2)];
@@ -255,12 +276,21 @@ namespace Harken
                     PackByteProvider.BindMember(ref member.source, providers[i]);
                 }
                 VnResult result = ActivatePrepared(native, rows, members.Length, init, revision, out report, fileHashes);
-                if (result == VnResult.VN_OK) results = rows;
+                if (result == VnResult.VN_OK)
+                {
+                    if (ranges != null) foreach (var range in ranges) range?.Transfer();
+                    results = rows;
+                }
                 return result;
             }
             catch (OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
+            catch (System.IO.InvalidDataException) { return VnResult.VN_BAD_PACK; }
+            catch (System.IO.IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
+            catch (UnauthorizedAccessException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
             finally
             {
+                if (descriptorPin.IsAllocated) descriptorPin.Free();
+                if (ranges != null) foreach (var range in ranges) range?.Dispose();
                 if (paths != null) foreach (var path in paths) if (path.IsAllocated) path.Free();
                 if (providers != null) foreach (int key in providers) if (key != 0) PackByteProvider.Unregister(key);
             }

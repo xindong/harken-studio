@@ -1522,7 +1522,7 @@
         "VN_ABI_VERSION_MINOR": {
           "edition": "core",
           "type": "u32",
-          "value": 10
+          "value": 11
         },
         "VN_ATTENUATION_MAX_CURVE_POINTS": {
           "edition": "core",
@@ -3387,6 +3387,26 @@
             {
               "ctype": "VnPackInspectReportV1*",
               "name": "outReport"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_InspectCanonicalPackSourceV1",
+          "parameters": [
+            {
+              "ctype": "const VnByteSourceDescV1*",
+              "name": "source"
+            },
+            {
+              "ctype": "const VnPackInspectDescV1*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnPackInspectReportV1*",
+              "name": "report"
             }
           ],
           "returnType": "VnResult"
@@ -7012,6 +7032,7 @@
         "Vn_Init",
         "Vn_InitWithOutputPreparation",
         "Vn_InspectCanonicalPackFileV1",
+        "Vn_InspectCanonicalPackSourceV1",
         "Vn_InspectCanonicalPackV1",
         "Vn_InspectInitPack",
         "Vn_InspectPackExternalMediaV1",
@@ -28207,7 +28228,7 @@
       }
     }
   },
-  "contractSha256": "e76bff583475f693239615ebb41c12708098e31d55c9741ae2c05987bc3218eb",
+  "contractSha256": "654d3b99bed2c65a4e3d8eb021230b784b81a05a88ca4dd45caa1a981db4b99d",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

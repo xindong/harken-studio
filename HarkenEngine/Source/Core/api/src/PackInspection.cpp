@@ -2,6 +2,7 @@
 #include <harken/Harken.h>
 
 #include "HarkenApiInternal.h"
+#include "CallbackByteSource.h"
 
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/core/Utf8Path.h"
@@ -311,7 +312,7 @@ VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* d
 }
 
 static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1* desc,
-                                    VnPackInspectReportV1* report) {
+                                    VnPackInspectReportV1* report, const VnByteSourceDescV1* source = nullptr) {
     return harken::detail::InvokeApi([&]() -> VnResult {
     if (desc == nullptr || report == nullptr ||
         (desc->structSize != sizeof(*desc) && desc->structSize != offsetof(VnPackInspectDescV1, utf8ContainmentRoot)) ||
@@ -331,7 +332,13 @@ static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1
         const auto* root = desc->structSize == sizeof(*desc) ? desc->utf8ContainmentRoot : nullptr;
         const auto expectedSize = desc->structSize == sizeof(*desc) ? desc->expectedFileBytes : 0;
         if ((root == nullptr) != (expectedSize == 0) || (root && !path)) return VN_INVALID_ARG;
-        if (path) {
+        if (source) {
+            if (source->structSize != sizeof(*source) || source->flags || !source->readAt ||
+                !source->byteLength || source->byteLength > SIZE_MAX || desc->pack.bytes || packBytes ||
+                desc->pack.structSize || desc->pack.reserved0) return VN_INVALID_ARG;
+            file = std::make_shared<harken::detail::CallbackByteSource>(*source);
+            packBytes = source->byteLength;
+        } else if (path) {
             if (!*path || desc->pack.bytes || packBytes || desc->pack.reserved0 ||
                 (desc->pack.structSize && desc->pack.structSize != sizeof(desc->pack))) return VN_INVALID_ARG;
             if (root) {
@@ -457,6 +464,11 @@ static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1
 
 VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc, VnPackInspectReportV1* report) {
     return InspectCanonicalPack(nullptr, desc, report);
+}
+
+VnResult Vn_InspectCanonicalPackSourceV1(const VnByteSourceDescV1* source, const VnPackInspectDescV1* desc,
+                                         VnPackInspectReportV1* report) {
+    return source ? InspectCanonicalPack(nullptr, desc, report, source) : VN_INVALID_ARG;
 }
 
 extern "C" VnResult Vn_InspectCanonicalPackFileV1(const char* utf8PackPath, const VnPackInspectDescV1* desc,

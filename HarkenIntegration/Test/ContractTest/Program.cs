@@ -86,6 +86,8 @@ namespace Harken.Test
 
             Console.WriteLine("== Harken C# binding gates ==");
             Console.WriteLine("Native mode : " + (requireNative ? "REQUIRED" : "OPTIONAL"));
+            bool apkOk = ApkRangeContract.Run();
+            Console.WriteLine("APK range reads: " + (apkOk ? "PASS" : "FAIL"));
             bool abiOk = RunAbiFidelity();
             bool variableApiOk = VariableApiContract.Run();
             bool coordinatesOk = RunCoordinateConversions();
@@ -114,7 +116,7 @@ namespace Harken.Test
                 }
             }
 
-            bool ok = metadataVersionOk && variableApiOk && abiOk && coordinatesOk && bootstrapOk &&
+            bool ok = apkOk && metadataVersionOk && variableApiOk && abiOk && coordinatesOk && bootstrapOk &&
                 (namePost == 0 || (!requireNative && namePost == 2)) &&
                 (zeroGc == 0 || (!requireNative && zeroGc == 2)) &&
                 (remoteNative == 0 || (!requireNative && remoteNative == 2));

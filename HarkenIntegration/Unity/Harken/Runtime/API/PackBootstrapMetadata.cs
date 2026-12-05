@@ -759,7 +759,7 @@ namespace Harken
                 NameTable.Table names = NameTable.PrepareInit(init.Facts.projectId, init.Names);
                 candidate.BindPackSource(source, names);
                 var members = new[] { new PackMetadataMember(init.Facts.packStableId,
-                    VnConstants.VN_CANONICAL_PACK_SET_MEMBER_INIT, default, VnConstants.VN_PACK_MEMBER_CONTENT, init.Bytes) };
+                    VnConstants.VN_CANONICAL_PACK_SET_MEMBER_INIT, default, VnConstants.VN_PACK_MEMBER_CONTENT, init.Bytes, init.ApkEntry == null ? null : init) };
                 string mediaDirectory = init.ContainmentRoot == null ? null : Path.Combine(init.ContainmentRoot, "Media");
                 result = source.Validate(init);
                 if (result != VnResult.VN_OK) return result;
@@ -770,7 +770,8 @@ namespace Harken
                 result = HarkenEngine.Init(config, outputTicket);
                 if (result != VnResult.VN_OK) return result;
                 VnCanonicalPackSetActivationReportV1 report = default;
-                if (mediaDirectory != null && HarkenEngine.NativeAbiMinor >= 9)
+                if (source.Apk != null) result = source.Apk.Register();
+                else if (mediaDirectory != null && HarkenEngine.NativeAbiMinor >= 9)
                     result = MediaFiles.SetRoot(mediaDirectory);
                 if (result == VnResult.VN_OK)
                     result = PackMetadataNative.Activate(members, default, 0, out report, out _);

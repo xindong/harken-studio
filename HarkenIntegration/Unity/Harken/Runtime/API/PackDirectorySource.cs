@@ -8,6 +8,7 @@ namespace Harken
         internal byte[] Bytes;
         internal byte[] Json;
         internal string PlainFilePath;
+        internal ApkPackSource.Entry ApkEntry;
         internal string ContainmentRoot;
         internal PackMetadata Names;
         internal VnPackInspectReportV1 Facts;

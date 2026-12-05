@@ -10,6 +10,20 @@
         "type": "VnCanonicalPackSetActivationReportV1"
       }
     ],
+    "Vn_InspectCanonicalPackSourceV1": [
+      {
+        "wire": "desc",
+        "type": "VnByteSourceDescV1"
+      },
+      {
+        "wire": "desc",
+        "type": "VnPackInspectDescV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnPackInspectReportV1"
+      }
+    ],
     "Vn_InspectCanonicalPackFileV1": [
       {
         "wire": "string"

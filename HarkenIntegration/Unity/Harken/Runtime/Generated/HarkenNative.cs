@@ -68,6 +68,15 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_InspectCanonicalPackSourceV1", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_InspectCanonicalPackSourceV1Native(in VnByteSourceDescV1 source, in VnPackInspectDescV1 desc, ref VnPackInspectReportV1 report);
+        public static VnResult Vn_InspectCanonicalPackSourceV1(in VnByteSourceDescV1 source, in VnPackInspectDescV1 desc, ref VnPackInspectReportV1 report)
+        {
+            VnResult result = Vn_InspectCanonicalPackSourceV1Native(in source, in desc, ref report);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
         [DllImport(LibraryName, EntryPoint = "Vn_InspectCanonicalPackV1", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_InspectCanonicalPackV1Native(in VnPackInspectDescV1 desc, ref VnPackInspectReportV1 outReport);
         public static VnResult Vn_InspectCanonicalPackV1(in VnPackInspectDescV1 desc, ref VnPackInspectReportV1 outReport)

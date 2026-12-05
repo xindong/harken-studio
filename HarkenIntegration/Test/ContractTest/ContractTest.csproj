@@ -35,6 +35,7 @@
     <Compile Include="..\..\..\HarkenIntegration\Unity\Harken\Runtime\Unity\UnityCoordinates.cs" />
     <!-- The harness itself. -->
     <Compile Include="Program.cs" />
+    <Compile Include="ApkRangeContract.cs" />
     <Compile Include="ActionLanguageContract.cs" />
     <Compile Include="VariableApiContract.cs" />
     <Compile Include="RemoteCommunicationContract.cs" />

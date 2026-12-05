@@ -1439,7 +1439,7 @@ typedef void (*VnPackByteReleaseFn)(
     VnPackByteSpan span);
 
 #define VN_ABI_VERSION_MAJOR 1u
-#define VN_ABI_VERSION_MINOR 10u
+#define VN_ABI_VERSION_MINOR 11u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;
@@ -2295,6 +2295,10 @@ typedef struct VnByteSourceDescV1 {
     VnByteSourceReadAtFn readAt;
     VnByteSourceReleaseFn release;
 } VnByteSourceDescV1;
+
+/* Inspect a borrowed random-access source. Its lease remains with the caller. */
+VnResult Vn_InspectCanonicalPackSourceV1(const VnByteSourceDescV1* source,
+    const VnPackInspectDescV1* desc, VnPackInspectReportV1* report);
 
 /* Resolve the exact media ID and UTF-8 language (empty for the default).
  * A null outSource probes existence only; do not acquire a lease for a probe.
