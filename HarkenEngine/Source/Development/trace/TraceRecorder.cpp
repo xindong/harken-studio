@@ -884,6 +884,21 @@ std::uint64_t TraceRecorder::ObserveSmfOpens(const SmfExternalLocator& locator) 
     }
 }
 
+bool TraceRecorder::DiscardUnreadablePack(std::uint64_t resource) noexcept {
+    // An activation rejected by its underlying read has no replayable input.
+    // Preserve the failed-input policy used for providers, without manufacturing Pack bytes.
+    if (!(resource & kTracePackObserved)) return false;
+    const auto it = m_pendingSmfOpens.find(resource & ~kTracePackRandomAccess);
+    if (it == m_pendingSmfOpens.end()) return false;
+    {
+        const auto& image = it->second.front().image;
+        std::lock_guard lock(image->mutex);
+        if (!image->readFailed) return false;
+    }
+    m_pendingSmfOpens.erase(it);
+    return true;
+}
+
 std::uint64_t TraceRecorder::ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept {
     if (!m_active) return 0;
     const auto token = kTracePackObserved | m_nextSmfLocator++;
@@ -1618,6 +1633,10 @@ void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
 
 std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const SmfExternalLocator& locator) noexcept {
     return recorder->ObserveSmfOpens(locator);
+}
+
+bool DiscardUnreadablePack(TraceRecorder* recorder, std::uint64_t resource) noexcept {
+    return recorder->DiscardUnreadablePack(resource);
 }
 
 std::uint64_t ObservePackSource(TraceRecorder* recorder, std::shared_ptr<const StreamByteSource>& source) noexcept {

@@ -97,6 +97,7 @@ public:
     bool Active() const noexcept { return m_active; }
     std::size_t BufferedBytes() const noexcept { return m_buffer.size(); }
     std::uint64_t NextOrdinal() const noexcept { return m_ordinal; }
+    bool DiscardUnreadablePack(std::uint64_t resource) noexcept;
     std::uint64_t ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept;
     std::uint64_t ObserveSmfOpens(const SmfExternalLocator& locator) noexcept;
     std::uint64_t RecordPackBytes(const void* bytes, std::uint64_t count) noexcept;

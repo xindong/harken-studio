@@ -4805,6 +4805,12 @@ void CheckCapturedSmfPlayback(bool external) {
             }
             ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
             VnCanonicalPackSetActivationReportV1 report{};
+            if (callback && !external) {
+                source.fail = true;
+                ASSERT_EQ(VN_BAD_PACK, Activate(set.members, report));
+                ASSERT_EQ(0u, source.releases.load());
+                source.fail = false;
+            }
             if (external && !callback) {
                 ASSERT_TRUE(std::filesystem::remove(externalFile));
                 ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(set.members, report));

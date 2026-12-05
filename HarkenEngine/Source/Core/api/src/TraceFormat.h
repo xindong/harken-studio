@@ -141,7 +141,7 @@ inline constexpr std::uint16_t kTraceFlagArgsUnreplayable = 0x0001;
 // aggregate — at least one such call exists in this journal.
 inline constexpr std::uint16_t kTraceFlagCallbackContext = 0x0002;
 inline constexpr std::uint16_t kTraceFlagRawReadableAttempt = 0x0004;
-// SmfOpen images with this flag contain observed reads, with zero-filled gaps.
+// SMF and Pack images with this flag contain observed reads, with zero-filled gaps.
 inline constexpr std::uint16_t kTraceFlagSmfObservedReads = 0x0008;
 
 // VTRC v3+ argument encodings are field-wise, fixed-width little-endian. Every

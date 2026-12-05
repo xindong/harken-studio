@@ -24,7 +24,7 @@ public:
     StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
                             StreamReadCancellation cancel) const override {
         const auto result = file_->ReadAt(offset, out, count, cancel);
-        if (result.status == StreamReadStatus::Cancelled) return result;
+        if (result.status == StreamReadStatus::Cancelled && cancel.IsCancelled()) return result;
         if (auto image = image_.lock()) {
             std::lock_guard lock(image->mutex);
             if (result.status != StreamReadStatus::Ok || (count && !result.bytes) || result.bytes > count ||

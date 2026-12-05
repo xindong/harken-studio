@@ -130542,7 +130542,12 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
             : ReadPackCanonicalFile(path.c_str(), engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
                   candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, mediaRoot, external);
-        if (external && traceResource) *traceResource = external->packResource;
+        if (external && traceResource) {
+            *traceResource = external->packResource;
+            if ((parsed == VN_BAD_PACK || parsed == VN_PACK_PROVIDER_FAILED) &&
+                tracing::DiscardUnreadablePack(external->recorder, *traceResource))
+                *traceResource = 0;
+        }
         if (parsed == VN_OK) {
             // Storage was chosen from definitions collected earlier; a changed
             // artifact could have changed them.
