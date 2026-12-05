@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Harken.Test
 {
@@ -39,9 +41,65 @@ namespace Harken.Test
                 passed &= read(desc.userData, 1, (IntPtr)data, 2, (IntPtr)(&count), (IntPtr)(&view)) ==
                     VnConstants.VN_BYTE_READ_CANCELLED && count == 0;
                 GC.KeepAlive(cancel);
-                return passed;
+                return passed && ConcurrentReads(path);
             }
             finally { File.Delete(path); }
+        }
+
+        private sealed class PausedReader : FileStream
+        {
+            internal readonly ManualResetEventSlim Reading = new ManualResetEventSlim();
+            internal readonly ManualResetEventSlim Continue = new ManualResetEventSlim();
+
+            internal PausedReader(string path) : base(path, FileMode.Open, FileAccess.Read, FileShare.Read) { }
+
+            public override int Read(Span<byte> buffer)
+            {
+                Reading.Set();
+                Continue.Wait();
+                return base.Read(buffer);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) { Reading.Dispose(); Continue.Dispose(); }
+                base.Dispose(disposing);
+            }
+        }
+
+        private static unsafe bool ConcurrentReads(string path)
+        {
+            var file = new PausedReader(path);
+            using var range = new ApkRange(file, 0, 4);
+            var desc = range.Descriptor;
+            var read = Marshal.GetDelegateForFunctionPointer<VnByteSourceReadAtFn>(desc.readAt);
+            VnReadIsCancelledFn cancel = context => context == IntPtr.Zero ? 0u : 1u;
+            bool ReadByte(ulong offset, byte expected, bool cancelled)
+            {
+                var view = new VnReadCancellationViewV1 { structSize = (uint)sizeof(VnReadCancellationViewV1),
+                    context = cancelled ? new IntPtr(1) : IntPtr.Zero, isCancelled = Marshal.GetFunctionPointerForDelegate(cancel) };
+                byte value = 0;
+                uint count;
+                int result = read(desc.userData, offset, (IntPtr)(&value), 1, (IntPtr)(&count), (IntPtr)(&view));
+                return cancelled ? result == VnConstants.VN_BYTE_READ_CANCELLED && count == 0 :
+                    result == VnConstants.VN_BYTE_READ_OK && count == 1 && value == expected;
+            }
+
+            var first = Task.Run(() => ReadByte(0, (byte)'P', false));
+            Task<bool> other = null;
+            try
+            {
+                if (!file.Reading.Wait(TimeSpan.FromSeconds(5))) return false;
+                other = Task.Run(() => ReadByte(1, 0, true) && ReadByte(1, (byte)'K', false));
+                return other.Wait(TimeSpan.FromSeconds(5)) && other.Result;
+            }
+            finally
+            {
+                file.Continue.Set();
+                if (!first.Result) throw new InvalidDataException("Overlapping APK reads changed the first offset.");
+                other?.Wait();
+                GC.KeepAlive(cancel);
+            }
         }
     }
 }

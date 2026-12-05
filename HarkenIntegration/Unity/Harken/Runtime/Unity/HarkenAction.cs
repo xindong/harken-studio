@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using UnityEngine;
 
 namespace Harken.Unity
@@ -22,6 +23,7 @@ namespace Harken.Unity
         private string preparationName;
         private string preparationProject;
         private bool preparing;
+        private CancellationTokenSource automaticPreparation;
         private uint enableGeneration;
         private ulong observationRevision;
         private bool releaseObserved;
@@ -115,12 +117,45 @@ namespace Harken.Unity
                 return;
             }
             automaticPlay = AutomaticPlayState.Consumed;
-            Play();
+            if (runtime.Session.UsesAsyncPackSource) PrepareAutomaticPlay();
+            else Play();
+        }
+
+        private async void PrepareAutomaticPlay()
+        {
+            var request = new CancellationTokenSource();
+            automaticPreparation = request;
+            HarkenAudioSystem host = runtime;
+            PackBootstrapSession owner = host.Session;
+            HarkenEmitter source = emitter;
+            Emitter target = source.Handle;
+            uint generation = enableGeneration;
+            string name = actionName;
+            string project = projectId;
+            ActionPreparationResult prepared = default;
+            try
+            {
+                prepared = await owner.PrepareActionsAsync(new[] { name }, project, request.Token);
+                if (request.IsCancellationRequested ||
+                    !PlayContextIsCurrent(host, owner, source, target, generation, name, project)) return;
+                automaticPreparation = null;
+                if (prepared.Result == VnResult.VN_OK) Play();
+                else ObserveAction(prepared.Result);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(automaticPreparation, request)) automaticPreparation = null;
+                if (prepared.Preparation != null && prepared.Preparation.Release() != VnResult.VN_OK && host)
+                    host.TakeFiringCleanup(default, owner, 0, prepared.Preparation);
+                request.Dispose();
+            }
         }
 
         public VnResult Play()
         {
             if (runtime != null && runtime.IsPublishingSpatial) return VnResult.VN_IN_USE;
+            automaticPreparation?.Cancel();
             automaticPlay = AutomaticPlayState.Consumed;
             ForgetTerminatedFiring();
             if (runtime == null || !runtime.IsReady ||
@@ -228,6 +263,7 @@ namespace Harken.Unity
 
         public VnResult Stop()
         {
+            automaticPreparation?.Cancel();
             ForgetTerminatedFiring();
             return !firing.IsValid
                 ? Observe("ActionFiring.Stop", VnResult.VN_OK)
@@ -236,6 +272,7 @@ namespace Harken.Unity
 
         public void BeforeRuntimeShutdown()
         {
+            automaticPreparation?.Cancel();
             TransferFiringCleanup();
             cacheValid = false;
         }
@@ -336,6 +373,7 @@ namespace Harken.Unity
         private void OnDisable()
         {
             ++enableGeneration;
+            automaticPreparation?.Cancel();
             TransferFiringCleanup();
             if (!runtimeBound || runtime == null)
             {

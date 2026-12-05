@@ -148,6 +148,7 @@ namespace Harken
     internal sealed unsafe class ApkRange : IDisposable
     {
         private readonly FileStream file;
+        private readonly Stack<FileStream> idleReaders = new Stack<FileStream>();
         private readonly long start, length;
         private GCHandle handle;
         private bool transferred;
@@ -158,6 +159,7 @@ namespace Harken
         internal ApkRange(FileStream file, long start, long length)
         {
             this.file = file;
+            idleReaders.Push(file);
             this.start = start;
             this.length = length;
             Descriptor = new VnByteSourceDescV1 { structSize = (uint)sizeof(VnByteSourceDescV1),
@@ -169,7 +171,11 @@ namespace Harken
 
         internal void Transfer() => transferred = true;
         public void Dispose() { if (!transferred) Close(); }
-        private void Close() { file.Dispose(); handle.Free(); }
+        private void Close()
+        {
+            foreach (var reader in idleReaders) reader.Dispose();
+            handle.Free();
+        }
 
         internal byte[] ReadInit(bool wrapped)
         {
@@ -199,16 +205,22 @@ namespace Harken
                 if (offset > (ulong)range.length) return VnConstants.VN_BYTE_READ_IO_ERROR;
                 var view = (VnReadCancellationViewV1*)cancellation;
                 var query = Marshal.GetDelegateForFunctionPointer<VnReadIsCancelledFn>(view->isCancelled);
-                lock (range.file)
+                if (query(view->context) != 0) return VnConstants.VN_BYTE_READ_CANCELLED;
+                FileStream reader;
+                lock (range.idleReaders)
+                    reader = range.idleReaders.Count == 0 ? null : range.idleReaders.Pop();
+                reader ??= File.OpenRead(range.file.Name);
+                try
                 {
                     if (query(view->context) != 0) return VnConstants.VN_BYTE_READ_CANCELLED;
-                    range.file.Position = range.start + (long)offset;
+                    reader.Position = range.start + (long)offset;
                     int size = (int)Math.Min(65536UL, Math.Min(count, (ulong)range.length - offset));
-                    int read = range.file.Read(new Span<byte>((void*)destination, size));
+                    int read = reader.Read(new Span<byte>((void*)destination, size));
                     if (query(view->context) != 0) return VnConstants.VN_BYTE_READ_CANCELLED;
                     *(uint*)written = (uint)read;
                     return VnConstants.VN_BYTE_READ_OK;
                 }
+                finally { lock (range.idleReaders) range.idleReaders.Push(reader); }
             }
             catch { return VnConstants.VN_BYTE_READ_IO_ERROR; }
         }

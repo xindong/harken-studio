@@ -10,6 +10,7 @@ namespace Harken
     {
         internal IReadOnlyDictionary<ulong, string> packLocators;
         private PackSource packSource;
+        internal bool UsesAsyncPackSource => packSource?.IsAsync == true;
         private SharedPack[] packOwners = Array.Empty<SharedPack>();
         private VnCanonicalPackSetMemberV2[] packKeepMembers = Array.Empty<VnCanonicalPackSetMemberV2>();
         private VnCanonicalPackSetMemberResultV1[] packKeepResults = Array.Empty<VnCanonicalPackSetMemberResultV1>();

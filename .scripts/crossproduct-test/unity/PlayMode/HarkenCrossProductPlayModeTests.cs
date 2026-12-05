@@ -209,6 +209,68 @@ namespace HarkenCrossProduct
         }
 
         [UnityTest]
+        public IEnumerator ColdPlayOnEnableWaitsForItsCurrentRequest()
+        {
+            var reading = new TaskCompletionSource<bool>();
+            var resume = new TaskCompletionSource<bool>();
+            string main = Main;
+            yield return StartFrom(PackSource.FromAsyncReader(async (name, cancellation) =>
+            {
+                if (name == inputs.toneAction + ".bytes")
+                {
+                    var gate = resume.Task;
+                    reading.TrySetResult(true);
+                    await gate;
+                }
+                return File.ReadAllBytes(Path.Combine(main, name));
+            }));
+            AssertReady();
+            DevelopmentMeter.Enable();
+            var cue = new GameObject("Cold automatic Action");
+            cue.SetActive(false);
+            cue.transform.SetParent(owner.transform);
+            var emitter = cue.AddComponent<HarkenEmitter>();
+            var action = cue.AddComponent<HarkenAction>();
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance;
+            typeof(HarkenAction).GetField("actionName", fields).SetValue(action, inputs.toneAction);
+            typeof(HarkenAction).GetField("projectId", fields).SetValue(action, inputs.projectId);
+            typeof(HarkenAction).GetField("playOnEnable", fields).SetValue(action, true);
+            typeof(HarkenAction).GetField("emitter", fields).SetValue(action, emitter);
+
+            cue.SetActive(true);
+            yield return Await(reading.Task);
+            Assert.That(action.Stop(), Is.EqualTo(VnResult.VN_OK));
+            resume.SetResult(true);
+            yield return null;
+            yield return null;
+            Assert.That(action.IsPlaying, Is.False, "Stop during preparation must suppress the pending cue");
+
+            cue.SetActive(false);
+            reading = new TaskCompletionSource<bool>();
+            resume = new TaskCompletionSource<bool>();
+            cue.SetActive(true);
+            yield return Await(reading.Task);
+            cue.SetActive(false);
+            resume.SetResult(true);
+            yield return null;
+            yield return null;
+            float[] quiet = null;
+            yield return Measure(value => quiet = value);
+            Assert.That(DevelopmentMeter.Peak(quiet), Is.LessThan(Silent), "a disabled cue cannot post a late firing");
+
+            cue.SetActive(true);
+            float deadline = Time.realtimeSinceStartup + StartupSeconds;
+            while (!action.IsPlaying && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(action.IsPlaying, Is.True, action.LastResult.ToString());
+            var firing = action.Firing;
+            float[] playing = null;
+            yield return Measure(value => playing = value);
+            Assert.That(DevelopmentMeter.Peak(playing), Is.GreaterThan(Audible), "the first cold Action is audible");
+            Assert.That(action.Firing, Is.EqualTo(firing), "one enable posts one firing");
+        }
+
+        [UnityTest]
         public IEnumerator UnsupportedMetadataAndMissingInitRefuseThenRetry()
         {
             string copy = Path.Combine(Application.temporaryCachePath, "HarkenCrossProduct-" + Guid.NewGuid().ToString("N"));
