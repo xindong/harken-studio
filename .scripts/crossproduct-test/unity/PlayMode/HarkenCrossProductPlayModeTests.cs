@@ -238,13 +238,27 @@ namespace HarkenCrossProduct
             typeof(HarkenAction).GetField("playOnEnable", fields).SetValue(action, true);
             typeof(HarkenAction).GetField("emitter", fields).SetValue(action, emitter);
 
+            IEnumerator FinishReadWhileSuspended()
+            {
+                yield return Await(reading.Task);
+                Assert.That(runtime.SetSuspended(true), Is.EqualTo(VnResult.VN_OK));
+                resume.SetResult(true);
+                float until = Time.realtimeSinceStartup + StartupSeconds;
+                while (Actions.Resolve(inputs.toneAction, inputs.projectId, out _) != VnResult.VN_OK &&
+                       Time.realtimeSinceStartup < until) yield return null;
+                Assert.That(Actions.Resolve(inputs.toneAction, inputs.projectId, out _), Is.EqualTo(VnResult.VN_OK),
+                    "the completed preparation remains available while audio is suspended");
+                yield return null;
+                Assert.That(action.IsPlaying, Is.False, "preparation must not post while suspended");
+            }
+
             cue.SetActive(true);
-            yield return Await(reading.Task);
+            yield return FinishReadWhileSuspended();
             Assert.That(action.Stop(), Is.EqualTo(VnResult.VN_OK));
-            resume.SetResult(true);
+            Assert.That(runtime.SetSuspended(false), Is.EqualTo(VnResult.VN_OK));
             yield return null;
             yield return null;
-            Assert.That(action.IsPlaying, Is.False, "Stop during preparation must suppress the pending cue");
+            Assert.That(action.IsPlaying, Is.False, "Stop while suspended must suppress playback on resume");
 
             cue.SetActive(false);
             reading = new TaskCompletionSource<bool>();
@@ -259,7 +273,11 @@ namespace HarkenCrossProduct
             yield return Measure(value => quiet = value);
             Assert.That(DevelopmentMeter.Peak(quiet), Is.LessThan(Silent), "a disabled cue cannot post a late firing");
 
+            reading = new TaskCompletionSource<bool>();
+            resume = new TaskCompletionSource<bool>();
             cue.SetActive(true);
+            yield return FinishReadWhileSuspended();
+            Assert.That(runtime.SetSuspended(false), Is.EqualTo(VnResult.VN_OK));
             float deadline = Time.realtimeSinceStartup + StartupSeconds;
             while (!action.IsPlaying && Time.realtimeSinceStartup < deadline) yield return null;
             Assert.That(action.IsPlaying, Is.True, action.LastResult.ToString());
@@ -268,6 +286,10 @@ namespace HarkenCrossProduct
             yield return Measure(value => playing = value);
             Assert.That(DevelopmentMeter.Peak(playing), Is.GreaterThan(Audible), "the first cold Action is audible");
             Assert.That(action.Firing, Is.EqualTo(firing), "one enable posts one firing");
+            Assert.That(runtime.SetSuspended(true), Is.EqualTo(VnResult.VN_OK));
+            Assert.That(runtime.SetSuspended(false), Is.EqualTo(VnResult.VN_OK));
+            yield return null;
+            Assert.That(action.Firing, Is.EqualTo(firing), "resuming an existing firing must not start another");
         }
 
         [UnityTest]

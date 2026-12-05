@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Harken.Unity
@@ -24,6 +25,7 @@ namespace Harken.Unity
         private string preparationProject;
         private bool preparing;
         private CancellationTokenSource automaticPreparation;
+        private TaskCompletionSource<bool> automaticResume;
         private uint enableGeneration;
         private ulong observationRevision;
         private bool releaseObserved;
@@ -110,6 +112,8 @@ namespace Harken.Unity
 
         private void TryAutomaticPlay()
         {
+            if (automaticResume != null && (runtime == null || runtime.State != HarkenRuntimeState.Suspended))
+                automaticResume.TrySetResult(true);
             if (automaticPlay != AutomaticPlayState.Armed || runtime == null ||
                 !runtime.IsPreparationComplete || emitter == null ||
                 !emitter.IsCreated)
@@ -136,6 +140,18 @@ namespace Harken.Unity
             try
             {
                 prepared = await owner.PrepareActionsAsync(new[] { name }, project, request.Token);
+                while (prepared.Result == VnResult.VN_OK && !request.IsCancellationRequested && host &&
+                       host.State == HarkenRuntimeState.Suspended && ReferenceEquals(host.Session, owner))
+                {
+                    var resumed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    automaticResume = resumed;
+                    try
+                    {
+                        using (request.Token.Register(() => resumed.TrySetCanceled()))
+                            await resumed.Task;
+                    }
+                    finally { if (ReferenceEquals(automaticResume, resumed)) automaticResume = null; }
+                }
                 if (request.IsCancellationRequested ||
                     !PlayContextIsCurrent(host, owner, source, target, generation, name, project)) return;
                 automaticPreparation = null;
@@ -263,6 +279,7 @@ namespace Harken.Unity
 
         public VnResult Stop()
         {
+            automaticPlay = AutomaticPlayState.Consumed;
             automaticPreparation?.Cancel();
             ForgetTerminatedFiring();
             return !firing.IsValid
