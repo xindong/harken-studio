@@ -964,6 +964,7 @@ def validate_table_metadata(table: dict[str, Any]) -> None:
 
     expected_missing_fields = {
         "VnConfig": "engine-defaults",
+        "VnCanonicalPackSetActivationDescV2": "unchecked-file-content",
         "VnSnapshot": "caller-tail-untouched",
         "VnPlayDesc": "documented-play-defaults",
         "VnAttenuationDesc": "legacy-proximity-frequency-and-disabled-highpass",

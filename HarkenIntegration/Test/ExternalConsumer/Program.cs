@@ -16,10 +16,34 @@ internal static class Program
         {
             Require(typeof(HarkenEngine).Assembly != typeof(Program).Assembly, "Integration must be a separate assembly.");
             if (args.Length == 2 && args[0] == "--surface") CheckSurface(args[1]);
-            else throw new ArgumentException("Expected --surface policy.json.");
+            else if (args.Length == 6 && args[0] == "--media-files")
+                CheckMediaFiles(args[1], args[2], VnObjectId.Parse(args[3]), args[4], VnObjectId.Parse(args[5]));
+            else throw new ArgumentException("Expected --surface policy.json or --media-files native-library pcm-file pcm-id vorbis-file vorbis-id.");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static void CheckMediaFiles(string nativePath, string pcmPath, VnObjectId pcmId, string vorbisPath, VnObjectId vorbisId)
+    {
+        IntPtr library = NativeLibrary.Load(Path.GetFullPath(nativePath));
+        NativeLibrary.SetDllImportResolver(typeof(HarkenEngine).Assembly, (name, _, _) =>
+            name == "HarkenEngine" || name == "HarkenEngineDev" ? library : IntPtr.Zero);
+        var config = HarkenEngine.DefaultConfig();
+        config.deviceMode = (uint)VnDeviceMode.VN_DEVICE_NULL;
+        Expect(HarkenEngine.Init(config), VnResult.VN_OK, "Initialize");
+        try
+        {
+            foreach (var (path, id) in new[] { (pcmPath, pcmId), (vorbisPath, vorbisId) })
+            foreach (MediaLoadMode mode in new[] { MediaLoadMode.Resident, MediaLoadMode.Stream })
+            {
+                Expect(MediaFiles.Register(id, path, mode), VnResult.VN_OK, "Register " + path + " " + mode);
+                Expect(MediaFiles.Register(id, path, mode), VnResult.VN_IN_USE, "Reject duplicate");
+                Expect(MediaFiles.Unregister(id, mode), VnResult.VN_OK, "Unregister");
+                Console.WriteLine("Registered and unregistered " + path + " " + mode);
+            }
+        }
+        finally { Expect(HarkenEngine.Term(), VnResult.VN_OK, "Terminate"); }
     }
 
     private static void CheckSurface(string policyPath)

@@ -119,6 +119,8 @@ gtest_discover_tests(harken_pack_storage_tests PROPERTIES TIMEOUT 120)
 add_executable(harken_runtime_tests
     UnitTest/VorbisMediaTest.cpp
     UnitTest/VorbisPlaybackTest.cpp
+    UnitTest/ExternalMediaPlaybackTest.cpp
+    UnitTest/SmfLifecycleTest.cpp
     UnitTest/VorbisDecoderTest.cpp
     UnitTest/AllocationProbe.cpp
     UnitTest/AbiExceptionFirewallSweepTest.cpp
@@ -176,6 +178,7 @@ add_executable(harken_runtime_tests
     UnitTest/EffectParamBindingTableTest.cpp
     UnitTest/EffectParamBindingE2ETest.cpp
     UnitTest/StreamFormatTest.cpp
+    UnitTest/SmfMediaTest.cpp
     UnitTest/StreamRegisterTest.cpp
     UnitTest/StreamPlaybackTest.cpp
     UnitTest/StreamWorkerLifecycleTest.cpp

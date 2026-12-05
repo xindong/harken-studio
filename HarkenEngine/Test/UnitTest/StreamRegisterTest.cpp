@@ -5,12 +5,16 @@
 // the cross-namespace exclusivity with Vn_RegisterPCM — one VnSoundId
 // names one asset, resident or streamed, never both.
 #include <harken/HarkenDevelopment.h>
+#include "AllocationProbe.h"
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/StreamBuilder.h"
+#include "Common/VorbisFixture.h"
 #include "Common/TestUtil.h"
 #include "Common/MonitorExecutionTestSupport.h"
 
+#include "harken/media/ExternalMediaFile.h"
 #include "harken/media/PackFormatV2.h"
+#include "harken/media/SmfPlayback.h"
 #include "harken/media/StreamManager.h"
 
 #include <algorithm>
@@ -45,6 +49,9 @@ struct StreamManagerTestAccess {
     static void SetCommitPageLimit(StreamManager& manager, std::size_t pages) {
         for (auto& column : manager.m_ringStorage) column.SetCommitPageLimitForTests(pages);
     }
+    static void SetSlotCommitPageLimit(StreamManager& manager, std::size_t pages) {
+        manager.m_slots.SetCommitPageLimitForTests(pages);
+    }
     static std::size_t CommittedBytes(const StreamManager& manager) {
         std::size_t bytes = 0;
         for (const auto& column : manager.m_ringStorage) bytes += column.CommittedBytes();
@@ -74,10 +81,10 @@ struct StreamManagerTestAccess {
         if (source.stagedChunk == StreamManager::kNoChunk) return true;
         const auto& file = *manager.m_files[source.fileIndex];
         const auto bytes = hkPackStreamFileChunkBytes(file.chunkFrames, file.toc.channelCount);
-        return source.stagedChunk < file.chunkChecksums.size() &&
-            source.staging.size() * sizeof(float) == bytes &&
-            Fnv1a64(source.staging.data(), static_cast<std::size_t>(bytes)) ==
-                file.chunkChecksums[source.stagedChunk];
+        return source.stagedChunk < file.Checksums().size() &&
+            source.window.selectedOffset + bytes <= source.window.storage.size() * sizeof(float) &&
+            Fnv1a64(source.window.Selected(), static_cast<std::size_t>(bytes)) ==
+                file.Checksums()[source.stagedChunk];
     }
 };
 } // namespace harken::detail
@@ -294,6 +301,50 @@ struct NativeSourceState {
         return {sizeof(VnByteSourceDescV1), 0, bytes.size(), this, &Read, &Release};
     }
 };
+
+TEST(StreamRegister, TwoFrameRingWakesRefillOnFirstConsumedFrame) {
+    harken::StreamServiceWake wake;
+    harken::StreamRing ring;
+    ring.capacity = 2;
+    ring.serviceWake = &wake;
+    ring.PublishWrite(2);
+    harken::StreamRefillWakeBatch block;
+    ring.AdvanceRead(1);
+    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+}
+
+TEST(StreamRegister, BufferedRingsPublishReadsBeforeTheirSharedBlockWake) {
+    harken::StreamServiceWake wake;
+    harken::StreamRing rings[2];
+    {
+        harken::StreamRefillWakeBatch block;
+        for (auto& ring : rings) {
+            ring.capacity = 64;
+            ring.serviceWake = &wake;
+            ring.PublishWrite(64);
+            ring.AdvanceRead(16);
+            EXPECT_EQ(48u, ring.ReadAvailable());
+        }
+        EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
+    }
+    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+    EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
+}
+
+TEST(StreamRegister, RepeatedReadsWakeBeforeAnAlreadyBufferedRingRunsDry) {
+    harken::StreamServiceWake wake;
+    harken::StreamRing ring;
+    ring.capacity = 64;
+    ring.serviceWake = &wake;
+    ring.PublishWrite(64);
+    harken::StreamRefillWakeBatch block;
+    ring.AdvanceRead(16);
+    ring.AdvanceRead(16);
+    EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
+    ring.AdvanceRead(16);
+    EXPECT_EQ(16u, ring.ReadAvailable());
+    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
+}
 
 TEST(StreamRegister, PublicSourceAdmissionCancelAndNamespaceStayResponsive) {
     NativeSourceState blocked, refused;
@@ -558,6 +609,122 @@ TEST(StreamRegister, SourceReadAndReleaseDoNotBlockRegisteredSlotActivation) {
     }
 }
 
+TEST(StreamRegister, SixtyFourStreamsRecoverTheirOwnOutputAndReleaseEverySlot) {
+    auto config = MakeNullConfig(64, 64, 48000);
+    config.renderWorkerCount = 0;
+    config.maxStreams = 0;
+    config.streamRingFrames = 256;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto& streams = engine.streams;
+    const auto initialFree = streams.FreeSlotCount();
+    std::vector<harken::StreamRing*> rings;
+    std::vector<VnVoiceHandle> voices;
+    float expectedMix = 0;
+    for (unsigned index = 0; index < 64; ++index) {
+        harkentest::StreamSpec spec;
+        spec.soundId = harkentest::ObjectId(18000 + index);
+        spec.chunkFrames = 128;
+        spec.loopable = true; spec.loopStartFrame = 128; spec.loopEndFrame = 512;
+        const float value = 0.0001f * (index + 1);
+        expectedMix += value;
+        auto source = std::make_shared<ControlledSource>();
+        source->bytes = BuildStreamBytes(spec, std::vector<float>(1024, value));
+        harken::StreamManager::SourceToken prepared;
+        ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, source, false, 0, &prepared));
+        ASSERT_TRUE(WaitUntil([&] {
+            return streams.QuerySource(prepared) == harken::StreamManager::PreparationState::Ready;
+        }));
+        harken::StreamManager::StreamFacts facts;
+        ASSERT_EQ(VN_OK, streams.TakeSource(prepared, &facts));
+        std::uint32_t slot = UINT32_MAX;
+        ASSERT_TRUE(streams.PeekFreeSlot(&slot));
+        ASSERT_TRUE(streams.PrepareSlotWorkingSet(slot, 1));
+        std::uint64_t token = 0;
+        ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, facts.fileIndex, 0, 128, 512, 0, &token));
+        auto* ring = streams.RingOf(slot);
+        VnVoiceHandle voice = 0;
+        ASSERT_EQ(VN_OK, engine.voices.PlayStream(ring, 1, 48000, 0, 0, 1, 0, false, 0, 0, 0,
+            harken::ResolvePanGains(engine.config.mixChannelLayout, 0), 0, 1024, 128, 512, 0,
+            harken::ResampleProfile::LegacyCompatibility, &voice));
+        ASSERT_TRUE(engine.voices.BindStreamRingToken(voice, ring, token));
+        engine.voices.ApplyPlay(voice, voice, 0, engine.mixer.BlocksRendered());
+        rings.push_back(ring); voices.push_back(voice);
+        EXPECT_EQ(rings.front(), streams.RingOf(0));
+    }
+    ASSERT_EQ(64u, engine.voices.ActiveCount());
+    for (unsigned pass = 0; pass < 32; ++pass) {
+        streams.SyncServe();
+        for (unsigned index = 0; index < rings.size(); ++index) {
+            auto& ring = *rings[index];
+            ASSERT_GE(ring.ReadAvailable(), config.blockFrames);
+            for (unsigned frame = 0; frame < config.blockFrames; ++frame)
+                ASSERT_FLOAT_EQ(0.0001f * (index + 1), ring.planes[0][(ring.readIndex.load() + frame) & (ring.capacity - 1)])
+                    << index << '/' << pass;
+        }
+        const auto before = engine.mixer.BlocksRendered();
+        allocation_probe::count = 0;
+        allocation_probe::enabled = true;
+        engine.nullBackend.Pump(1);
+        allocation_probe::enabled = false;
+        EXPECT_EQ(0u, allocation_probe::count);
+        ASSERT_EQ(before + 1, engine.mixer.BlocksRendered());
+        for (unsigned sample = 0; sample < config.blockFrames * 2; ++sample)
+            ASSERT_NEAR(expectedMix, engine.nullBackend.LastBlock()[sample], 1e-6f);
+    }
+    streams.SetThrottled(true); streams.SyncServe();
+    for (unsigned block = 0; block < 16; ++block) engine.nullBackend.Pump(1);
+    for (unsigned index = 0; index < rings.size(); ++index) {
+        EXPECT_EQ(0u, rings[index]->ReadAvailable());
+        ASSERT_NE(nullptr, engine.voices.Resolve(voices[index]));
+        EXPECT_TRUE(engine.voices.Resolve(voices[index])->starvedThisBlock);
+    }
+    streams.SetThrottled(false);
+    for (unsigned block = 0; block < 16; ++block) {
+        streams.SyncServe();
+        const auto before = engine.mixer.BlocksRendered();
+        allocation_probe::count = 0;
+        allocation_probe::enabled = true;
+        engine.nullBackend.Pump(1);
+        allocation_probe::enabled = false;
+        EXPECT_EQ(0u, allocation_probe::count);
+        ASSERT_EQ(before + 1, engine.mixer.BlocksRendered());
+    }
+    for (auto voice : voices) EXPECT_FALSE(engine.voices.Resolve(voice)->starvedThisBlock);
+    for (unsigned sample = 0; sample < config.blockFrames * 2; ++sample)
+        ASSERT_NEAR(expectedMix, engine.nullBackend.LastBlock()[sample], 1e-6f);
+    for (auto voice : voices)
+        engine.voices.ApplyStop(voice, 0, 0, engine.notifications, engine.mixer.BlocksRendered());
+    streams.SyncServe();
+    ASSERT_TRUE(WaitUntil([&] { return streams.FreeSlotCount() == initialFree; }));
+    for (unsigned index = 0; index < 64; ++index)
+        EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(18000 + index)));
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+}
+
+TEST(StreamRegister, RecreatedEngineRejectsPreviousStreamSeekToken) {
+    std::uint64_t old = 0;
+    harken::StreamRing ring;
+    ring.generation.store(1);
+    for (unsigned run = 0; run < 2; ++run) {
+        harkentest::EngineSession session(harkentest::MakeNullConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        ring.state.store(harken::StreamSlotState::Active);
+        auto& table = session.Engine()->streamSeekHandoffs;
+        std::uint64_t token = 0;
+        ASSERT_TRUE(table.Prepare(1, 1, 1, &ring, UINT64_C(1) << 32, 0, 1, 0, 4096, 48000, 0, &token));
+        harken::StreamSeekHandoffSnapshot snapshot;
+        ASSERT_TRUE(table.CanApply(token, 1, 1, &snapshot));
+        if (run) {
+            EXPECT_NE(old, token);
+            EXPECT_FALSE(table.CanApply(old, 1, 1, &snapshot));
+        }
+        old = token;
+    }
+}
+
+
 TEST(StreamRegister, SlowSameSourceActiveReadDoesNotBlockHealthyInstanceOrReleaseEarly) {
     using Manager = harken::StreamManager;
     for (const bool failWorker : {false, true}) {
@@ -679,6 +846,373 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     for (unsigned i = 0; i < 2; ++i) EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(i), tokens[i]));
     streams.SyncServe();
     EXPECT_TRUE(WaitUntil([&] { return streams.ReadWindowBytes() == 0; }));
+    }
+}
+
+TEST(StreamRegister, CompressedSegmentIntegrityIncludesUnalignedTailBytes) {
+    std::array<std::uint8_t, 131> storage{};
+    auto* bytes = storage.data() + 1;
+    for (std::size_t i = 0; i < storage.size() - 1; ++i)
+        bytes[i] = static_cast<std::uint8_t>(i + 1);
+    for (const auto size : {1u, 15u, 16u, 17u, 62u, 63u, 64u, 65u, 129u}) {
+        const auto expected = harken::PackStreamSegmentFingerprint(bytes, size);
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes[i] ^= 0x80;
+            EXPECT_NE(harken::PackStreamSegmentFingerprint(bytes, size), expected);
+            bytes[i] ^= 0x80;
+        }
+        bytes[size] ^= 0x80;
+        EXPECT_EQ(harken::PackStreamSegmentFingerprint(bytes, size), expected);
+        bytes[size] ^= 0x80;
+    }
+}
+
+TEST(StreamRegister, FiniteChunkChecksEveryBitAndRejectsNonFinitePayloads) {
+    // Exercise the vector boundary, scalar tail and unaligned input.
+    auto samples = ServiceSamples(66, 0);
+    auto* data = samples.data() + 1;
+    for (const auto frames : {1u, 15u, 16u, 17u, 63u, 64u, 65u}) {
+        const auto good = harken::PackPcmChunkFingerprint(data, frames);
+        ASSERT_TRUE(harken::MatchesFinitePackPcmChunk(data, frames, good));
+        const auto saved = data[frames - 1];
+        data[frames - 1] = saved == 0.25f ? 0.5f : 0.25f;
+        EXPECT_FALSE(harken::MatchesFinitePackPcmChunk(data, frames, good));
+        for (const auto bits : {0x7f800000u, 0xff800000u, 0x7fc00001u}) {
+            std::memcpy(data + frames - 1, &bits, sizeof(bits));
+            EXPECT_FALSE(harken::MatchesFinitePackPcmChunk(data, frames, good));
+            const auto bad = harken::PackPcmChunkFingerprint(data, frames);
+            EXPECT_FALSE(harken::MatchesFinitePackPcmChunk(data, frames, bad));
+        }
+        data[frames - 1] = saved;
+    }
+}
+
+TEST(StreamRegister, StridedVerificationMatchesContiguousBitsAndRejectsInvalidGeometry) {
+    const auto data = ServiceSamples(40, 0);
+    const auto window = std::span<const float>(data).subspan(1);
+    std::vector<float> packed(window.begin(), window.begin() + 8);
+    packed.insert(packed.end(), window.begin() + 13, window.begin() + 21);
+    const auto expected = harken::PackPcmChunkFingerprint(packed.data(), packed.size());
+    EXPECT_TRUE(harken::MatchesPackPcmWindow(window, 8, 2, 13, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window.subspan(1), 8, 2, 13, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window.first(20), 8, 2, 13, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window, 3, 3, 5, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window, 8, 2, 7, expected));
+    EXPECT_FALSE(harken::MatchesPackPcmWindow(window, 0, 2, 0, expected));
+}
+
+namespace {
+constexpr std::uint32_t kDirectChunk = 4096;
+constexpr std::uint32_t kDirectRing = 4 * kDirectChunk;
+struct MonoRingFixture {
+    std::shared_ptr<ControlledSource> source = std::make_shared<ControlledSource>();
+    std::shared_ptr<harken::PackMediaRange> range = std::make_shared<harken::PackMediaRange>();
+    std::vector<float> samples;
+    explicit MonoRingFixture(std::uint32_t frames, std::uint32_t bias = 0)
+        : samples(ServiceSamples(frames, bias)) {
+        source->bytes.resize(samples.size() * sizeof(float));
+        std::memcpy(source->bytes.data(), samples.data(), source->bytes.size());
+        range->source = source;
+        range->frameCount = frames;
+        range->channelCount = 1;
+        range->sampleRate = kRate;
+        range->chunkFrames = kDirectChunk;
+        for (unsigned i = 0; i < frames; i += kDirectChunk)
+            range->chunkChecksums.push_back(harken::PackPcmChunkFingerprint(samples.data() + i, kDirectChunk));
+    }
+    void Activate(harken::StreamManager& streams, std::uint64_t& token,
+                  std::shared_ptr<const harken::PackMediaRange> playbackRange = {}) const {
+        if (!playbackRange) playbackRange = range;
+        harken::StreamManager::StreamFacts facts{};
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(playbackRange, &facts));
+        ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
+        ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, facts.frameCount, 1, &token));
+    }
+};
+
+void CheckDirectMonoRefill(bool smf) {
+    for (bool corrupt : {false, true}) {
+        SCOPED_TRACE(corrupt);
+        harken::EngineConfig config{};
+        config.maxStreams = 1;
+        config.streamRingFrames = kDirectRing;
+        harken::StreamManager streams(config);
+        MonoRingFixture input(2 * kDirectRing);
+        // The second chunk of the direct half is bad; its preceding chunk is playable.
+        std::shared_ptr<const harken::PackMediaRange> playbackRange;
+        if (smf) {
+            const auto bytes = input.samples.size() * sizeof(float);
+            const harken::SmfInfo info{kRate, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, input.samples.size()};
+            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+                {reinterpret_cast<const std::uint8_t*>(input.samples.data()), bytes}, input.source->bytes));
+            harken::SmfMedia media;
+            ASSERT_EQ(VN_OK, harken::OpenSmfMedia(input.source, 0, input.source->ByteCount(), SIZE_MAX, media));
+            ASSERT_EQ(VN_OK, harken::PrepareSmfRange(nullptr, media, SIZE_MAX, playbackRange));
+            if (corrupt) {
+                const auto payloadOffset = input.source->ByteCount() - media.payload->ByteCount();
+                input.source->bytes[payloadOffset + 5 * kDirectChunk * sizeof(float)] ^= 1;
+            }
+        } else if (corrupt) {
+            input.range->chunkChecksums[5] ^= 1;
+        }
+        std::uint64_t token = 0;
+        ASSERT_NO_FATAL_FAILURE(input.Activate(streams, token, std::move(playbackRange)));
+        input.range.reset();
+        auto& ring = *streams.RingOf(0);
+        ASSERT_EQ(kDirectRing, ring.ReadAvailable());
+        ASSERT_GT(streams.ReadWindowBytes(), 0u);
+        const float* initial[harken::kMaxChannels]{};
+        ASSERT_GE(ring.ContiguousRead(initial), kDirectRing / 2);
+        ASSERT_EQ(0, std::memcmp(initial[0], input.samples.data(), kDirectRing / 2 * sizeof(float)));
+        ring.AdvanceRead(kDirectRing / 2);
+        ASSERT_TRUE(WaitUntil([&] {
+            return corrupt ? ring.SourceEnded() : ring.ReadAvailable() == kDirectRing;
+        }));
+        EXPECT_EQ(0u, streams.ReadWindowBytes());
+        const auto verified = corrupt ? 5 * kDirectChunk : 2 * kDirectRing;
+        for (unsigned frame = kDirectRing / 2; frame < verified;) {
+            streams.SyncServe();
+            const float* planes[harken::kMaxChannels]{};
+            const auto count = ring.ContiguousRead(planes);
+            ASSERT_GT(count, 0u);
+            ASSERT_LE(frame + count, verified);
+            ASSERT_EQ(0, std::memcmp(planes[0], input.samples.data() + frame, count * sizeof(float)));
+            ring.AdvanceRead(count);
+            frame += count;
+        }
+        streams.SyncServe();
+        EXPECT_EQ(0u, ring.ReadAvailable());
+        EXPECT_EQ(corrupt ? harken::StreamTerminalReason::IntegrityAbort : harken::StreamTerminalReason::NaturalEnd,
+            ring.TerminalReason());
+    }
+}
+}
+
+TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
+    CheckDirectMonoRefill(false);
+}
+
+TEST(StreamRegister, SmfMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
+    CheckDirectMonoRefill(true);
+}
+
+TEST(StreamRegister, MonoPrebufferStopsAtFirstDamagedChunkAndRetainsVerifiedPrefix) {
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = kDirectRing;
+    harken::StreamManager streams(config);
+    MonoRingFixture input(2 * kDirectRing);
+    input.range->chunkChecksums[2] ^= 1;
+    std::uint64_t token{};
+    ASSERT_NO_FATAL_FAILURE(input.Activate(streams, token));
+
+    auto& ring = *streams.RingOf(0);
+    ASSERT_EQ(harken::StreamTerminalReason::IntegrityAbort, ring.TerminalReason());
+    ASSERT_EQ(2 * kDirectChunk, ring.ReadAvailable());
+    const float* planes[harken::kMaxChannels]{};
+    ASSERT_EQ(2 * kDirectChunk, ring.ContiguousRead(planes));
+    EXPECT_EQ(0, std::memcmp(planes[0], input.samples.data(), 2 * kDirectChunk * sizeof(float)));
+}
+
+TEST(StreamRegister, UnloadedPackRemainsReadableFromPendingStartUntilVoiceRetires) {
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = kDirectRing;
+    harken::StreamManager streams(config);
+    MonoRingFixture input(2 * kDirectRing);
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(input.range, &facts));
+    ASSERT_TRUE(streams.AcquirePendingRef(facts.fileIndex));
+    input.range.reset();
+    streams.SyncServe();
+
+    std::uint64_t token = 0;
+    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, input.samples.size(), 1, &token));
+    streams.ReleasePendingRef(facts.fileIndex);
+    auto& ring = *streams.RingOf(0);
+    const float* planes[harken::kMaxChannels]{};
+    ASSERT_EQ(kDirectRing, ring.ContiguousRead(planes));
+    EXPECT_EQ(0, std::memcmp(planes[0], input.samples.data(), kDirectRing * sizeof(float)));
+    ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+    EXPECT_TRUE(WaitUntil([&] {
+        streams.SyncServe();
+        harken::StreamManager::StreamFacts remaining{};
+        return !streams.FactsForFileIndex(facts.fileIndex, &remaining);
+    }));
+}
+
+TEST(StreamRegister, RetiredDirectMonoReadKeepsTheOldRingUntilProviderReturns) {
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = kDirectRing;
+    harken::StreamManager streams(config);
+    MonoRingFixture first(2 * kDirectRing), next(2 * kDirectRing, 29);
+    std::uint64_t token = 0;
+    ASSERT_NO_FATAL_FAILURE(first.Activate(streams, token));
+    auto& ring = *streams.RingOf(0);
+    first.source->gate->offset.store(kDirectRing * sizeof(float));
+    ReleaseReadGate release{*first.source->gate};
+    ring.AdvanceRead(kDirectRing / 2);
+    ASSERT_TRUE(WaitUntil([&] { return first.source->gate->entered.load(); }));
+    EXPECT_EQ(kDirectRing / 2, ring.ReadAvailable());
+    ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+    EXPECT_NE(harken::StreamSlotState::Free, ring.state.load(std::memory_order_acquire));
+    first.source->gate->release.store(true);
+    ASSERT_TRUE(WaitUntil([&] { return ring.state.load(std::memory_order_acquire) == harken::StreamSlotState::Free; }));
+    std::uint64_t newToken = 0;
+    ASSERT_NO_FATAL_FAILURE(next.Activate(streams, newToken));
+    EXPECT_NE(token, newToken);
+    const float* planes[harken::kMaxChannels]{};
+    ASSERT_EQ(kDirectRing, ring.ContiguousRead(planes));
+    EXPECT_EQ(0, std::memcmp(planes[0], next.samples.data(), kDirectRing * sizeof(float)));
+}
+
+TEST(StreamRegister, DirectMonoRefillReturnsToWindowForUnalignedLoop) {
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = kDirectRing;
+    harken::StreamManager streams(config);
+    MonoRingFixture input(5 * kDirectRing);
+    const unsigned end = 4 * kDirectRing + 37;
+    const unsigned start = 13;
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(input.range, &facts));
+    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
+    std::uint64_t token = 0;
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, start, end, 2, &token));
+    auto& ring = *streams.RingOf(0);
+    ring.AdvanceRead(kDirectRing / 2);
+    ASSERT_TRUE(WaitUntil([&] { return ring.ReadAvailable() == kDirectRing; }));
+    EXPECT_EQ(0u, streams.ReadWindowBytes());
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const auto limit = pass == 0 ? end : static_cast<unsigned>(input.samples.size());
+        for (unsigned pos = pass == 0 ? kDirectRing / 2 : start; pos < limit;) {
+            streams.SyncServe();
+            const float* planes[harken::kMaxChannels]{};
+            const auto n = std::min(ring.ContiguousRead(planes), limit - pos);
+            ASSERT_GT(n, 0u);
+            ASSERT_EQ(0, std::memcmp(planes[0], input.samples.data() + pos, n * sizeof(float)));
+            ring.AdvanceRead(n);
+            pos += n;
+        }
+    }
+    EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+}
+
+TEST(StreamRegister, ExternalStereoRoundtripKeepsPlanesAndRejectsDamagedReplacement) {
+    constexpr unsigned chunk = harken::kPackMediaRangeChunkFrames;
+    constexpr unsigned frames = 3 * chunk + 13;
+    const auto id = harkentest::ObjectId(17347);
+    const auto samples = ServiceSamples(2 * frames, 17);
+    constexpr auto offset = harken::kExternalMediaHeaderBytes;
+    const auto size = samples.size() * sizeof(float);
+    std::vector<std::uint8_t> bytes(offset + size);
+    std::memcpy(bytes.data(), harken::kExternalMediaMagic, 8);
+    std::memcpy(bytes.data() + offset, samples.data(), size);
+    harken::PackTocEntry entry{id, kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR,
+        frames, offset, size, harken::Fnv1a64(bytes.data() + offset, size)};
+    harken::SerializePackRow<HkPackMedia>(entry, bytes.data() + 8);
+    harken::StoreLE64(bytes.data() + 88, harken::Fnv1a64(bytes.data(), 88));
+    const auto valid = TempPath("stream_stereo_planes.vcm");
+    WriteFileBytes(valid, bytes);
+    harken::EngineConfig config{};
+    config.maxStreams = 1;
+    config.streamRingFrames = 2 * chunk;
+    harken::StreamManager streams(config);
+    ASSERT_EQ(VN_OK, streams.RegisterFile(id, valid.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(streams.FindFile(id, &facts));
+    const float* channels[] = {samples.data(), samples.data() + frames};
+    std::uint64_t revision = 0;
+    ASSERT_TRUE(harken::ComputeMediaPcmContentRevisionV1(kRate, 2, frames, channels, 1, &revision));
+    EXPECT_EQ(revision, facts.contentRevision);
+
+    const auto damaged = TempPath("stream_stereo_damaged.vcm");
+    bytes.back() ^= 1;
+    WriteFileBytes(damaged, bytes);
+    EXPECT_EQ(VN_BAD_STREAM_FILE, streams.ReplaceFile(id, damaged.c_str()));
+    harken::StreamManager::StreamFacts current{};
+    ASSERT_TRUE(streams.FindFile(id, &current));
+    EXPECT_EQ(facts.sourceGeneration, current.sourceGeneration);
+    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 2));
+    std::uint64_t token = 0;
+    constexpr unsigned start = chunk - 7;
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, current.fileIndex, start, 0, frames, 1, &token));
+    auto& ring = *streams.RingOf(0);
+    for (unsigned frame = start; frame < frames;) {
+        streams.SyncServe();
+        const float* planes[harken::kMaxChannels]{};
+        const auto n = ring.ContiguousRead(planes);
+        ASSERT_GT(n, 0u);
+        ASSERT_LE(frame + n, frames);
+        for (unsigned ch = 0; ch < 2; ++ch)
+            ASSERT_EQ(0, std::memcmp(planes[ch], channels[ch] + frame, n * sizeof(float)));
+        ring.AdvanceRead(n);
+        frame += n;
+    }
+    streams.SyncServe();
+    EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+    ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+    streams.SyncServe();
+    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
+}
+
+TEST(StreamRegister, PlanarPackReadAheadPreservesChannelsAndVerifiedPrefixOnTruncation) {
+    constexpr std::uint32_t chunk = 4096;
+    constexpr std::uint32_t total = 4 * chunk + 13;
+    for (auto channels : {2u, harken::kMaxChannels}) {
+        for (bool truncate : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << channels << " channels, truncated=" << truncate);
+            auto input = std::make_shared<ControlledSource>();
+            const auto samples = ServiceSamples(total * channels, 0);
+            input->bytes.resize(samples.size() * sizeof(float));
+            std::memcpy(input->bytes.data(), samples.data(), input->bytes.size());
+            auto range = std::make_shared<harken::PackMediaRange>();
+            range->source = input;
+            range->frameCount = total;
+            range->channelCount = channels;
+            range->sampleRate = kRate;
+            range->chunkFrames = chunk;
+            std::vector<float> staged(channels * chunk);
+            for (unsigned i = 0; i < harken::PackMediaChunkCount(total, chunk); ++i) {
+                ASSERT_EQ(harken::StreamReadStatus::Ok, harken::ReadPlanarMediaChunk(
+                    *input, 0, total, channels, chunk, i, staged.data(), {}));
+                range->chunkChecksums.push_back(harken::PackPcmChunkFingerprint(staged.data(), staged.size()));
+            }
+            // Only the final channel is shortened. The first three complete chunks remain valid.
+            if (truncate) input->bytes.resize((total * (channels - 1) + 3 * chunk + 7) * sizeof(float));
+            input->reads.store(0);
+            harken::EngineConfig config{};
+            config.maxStreams = 1;
+            config.streamRingFrames = 2 * chunk;
+            harken::StreamManager streams(config);
+            harken::StreamManager::StreamFacts facts{};
+            ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
+            ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, channels));
+            std::uint64_t token = 0;
+            ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, total, 1, &token));
+            auto& ring = *streams.RingOf(0);
+            const unsigned verified = truncate ? 3 * chunk : total;
+            for (unsigned frame = 0; frame < verified;) {
+                streams.SyncServe();
+                const float* planes[harken::kMaxChannels]{};
+                const auto n = ring.ContiguousRead(planes);
+                ASSERT_GT(n, 0u);
+                ASSERT_LE(frame + n, verified);
+                for (unsigned ch = 0; ch < channels; ++ch)
+                    ASSERT_EQ(0, std::memcmp(planes[ch], samples.data() + ch * total + frame, n * sizeof(float)));
+                ring.AdvanceRead(n);
+                frame += n;
+            }
+            streams.SyncServe();
+            EXPECT_EQ(truncate ? harken::StreamTerminalReason::IntegrityAbort :
+                                 harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
+            if (!truncate) EXPECT_LT(input->reads.load(), channels * harken::PackMediaChunkCount(total, chunk));
+            ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
+            streams.SyncServe();
+            EXPECT_EQ(0u, streams.ReadWindowBytes());
+        }
     }
 }
 
@@ -1595,6 +2129,42 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
 
 }
 
+TEST(StreamRegister, VorbisSeekUsesPacketRingWithoutCommittingPcmPlanes) {
+    EngineSession session(MakeNullConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    using Access = harken::detail::StreamManagerTestAccess;
+    Access::SetCommitPageLimit(engine.streams, 0);
+    const auto fixture = harken::test::MakeVorbisFixture(1, false, 0, 0, 4096, true, 173);
+    const auto path = TempPath("vorbis-seek-packet-ring.media");
+    WriteFileBytes(path, fixture.media);
+    auto range = std::make_shared<harken::PackMediaRange>();
+    range->source = harken::OpenStreamByteSource(path.c_str());
+    range->sampleRate = 48000;
+    range->channelCount = 1;
+    range->frameCount = fixture.reference.size();
+    harken::PCMRegistry::PreparedPackSamples samples;
+    ASSERT_EQ(VN_OK, engine.registry.PrepareStreamVorbis(harkentest::ObjectId(7031), range, fixture.media.size(),
+        harken::Fnv1a64(fixture.media.data(), fixture.media.size()), SIZE_MAX, &samples));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_EQ(VN_OK, engine.streams.ResolvePackSource(range, &facts));
+
+    constexpr std::uint64_t target = 117;
+    std::uint32_t slot = UINT32_MAX;
+    std::uint64_t token = 0;
+    harken::StreamRing* ring = nullptr;
+    ASSERT_EQ(VN_OK, engine.streams.PrepareSeekSlot(facts.fileIndex, facts.contentRevision,
+        target, 1, &slot, &ring, &token));
+    ASSERT_NE(nullptr, ring->packetDecoder);
+    harken::PCMView view;
+    ASSERT_EQ(harken::StreamDecodeResult::Ready, ring->packetDecoder->ReadStream(*ring, 16, 0, view));
+    ASSERT_EQ(16u, view.frames);
+    for (unsigned n = 0; n < view.frames; ++n)
+        EXPECT_NEAR(fixture.reference[target + n], view.ReadSample(0, n), 0.0002f);
+    EXPECT_EQ(0u, Access::CommittedBytes(engine.streams));
+    EXPECT_TRUE(engine.streams.RetirePreparedSlot(ring, token));
+}
+
 TEST(StreamRegister, RegisterExposesTocFactsThroughFindFile) {
     EngineSession session(MakeNullConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
@@ -1627,7 +2197,17 @@ TEST(StreamRegister, RegisterExposesTocFactsThroughFindFile) {
     auto play = harkentest::MakePlayDesc(spec.soundId);
     VnVoiceHandle voice = 0;
     const auto freeSlots = streams.FreeSlotCount();
+    RingAccess::SetSlotCommitPageLimit(streams, 0);
+    const auto headBefore = session.Engine()->commands.PublishedHead();
     EXPECT_EQ(VN_NO_STREAM, harkentest::PlayRaw(&play, &voice));
+    EXPECT_EQ(0u, voice);
+    EXPECT_EQ(headBefore, session.Engine()->commands.PublishedHead());
+    EXPECT_EQ(freeSlots, streams.FreeSlotCount());
+    EXPECT_EQ(0u, RingAccess::CommittedBytes(streams));
+    EXPECT_EQ(0u, session.Engine()->voices.ActiveCount());
+    RingAccess::SetSlotCommitPageLimit(streams, SIZE_MAX);
+    EXPECT_EQ(VN_NO_STREAM, harkentest::PlayRaw(&play, &voice));
+    EXPECT_EQ(headBefore, session.Engine()->commands.PublishedHead());
     EXPECT_EQ(0u, voice);
     EXPECT_EQ(freeSlots, streams.FreeSlotCount());
     EXPECT_EQ(0u, session.Engine()->voices.ActiveCount());
@@ -1686,9 +2266,10 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
     ASSERT_TRUE(streams.FindFile(spec.soundId, &wide));
     ASSERT_TRUE(streams.FindFile(harkentest::ObjectId(7012), &mono));
     ASSERT_TRUE(streams.AcquirePendingRef(wide.fileIndex));
+    std::array<std::uint64_t, 2> monoTokens{};
     for (std::uint32_t slot = 0; slot < 2; ++slot) {
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(slot, 1));
-        ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, mono.fileIndex, 0, 0, 4096, 1));
+        ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, mono.fileIndex, 0, 0, 4096, 1, &monoTokens[slot]));
     }
     const auto bytes = RingAccess::CommittedBytes(streams);
     RingAccess::SetCommitPageLimit(streams, 0);
@@ -1738,6 +2319,18 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
     EXPECT_TRUE(available);
     EXPECT_EQ(2u, readySlot);
     monoSource->gate->release.store(true);
+    ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), monoTokens[0]));
+    ASSERT_TRUE(WaitUntil([&] {
+        streams.SyncServe();
+        return streams.RingOf(0)->state.load() == harken::StreamSlotState::Free;
+    }));
+    ASSERT_EQ(harken::StreamSlotState::Active, streams.RingOf(1)->state.load());
+    ASSERT_TRUE(streams.PeekPreparedFreeSlot(2, &readySlot));
+    ASSERT_EQ(0u, readySlot);
+    std::uint64_t reusedToken = 0;
+    ASSERT_EQ(VN_OK, streams.ActivateSlot(readySlot, wide.fileIndex, 0, 0, 4096, 1, &reusedToken));
+    EXPECT_EQ(bytes, RingAccess::CommittedBytes(streams));
+    ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(readySlot), reusedToken));
     streams.ReleasePendingRef(wide.fileIndex);
     streams.SyncServe();
     EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));

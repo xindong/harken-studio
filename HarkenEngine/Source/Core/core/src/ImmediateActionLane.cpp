@@ -1130,7 +1130,7 @@ void ImmediateActionLane::EventStorageRegistration::Detach() noexcept {
     owner_ = nullptr;
     previous_ = next_ = nullptr;
     context_ = nullptr;
-    prepare_ = prepareAttempts_ = nullptr;
+    prepare_ = prepareAttempts_ = prepareGroups_ = nullptr;
 }
 
 std::uint32_t ImmediateActionLane::EventStorageHighWater() const noexcept {
@@ -1140,15 +1140,24 @@ std::uint32_t ImmediateActionLane::EventStorageHighWater() const noexcept {
     return count;
 }
 
+bool ImmediateActionLane::HasGroupStorage() const noexcept {
+    for (const auto& metadata : metadata_) {
+        if (metadata.active.demand.groups != 0 || metadata.standby.demand.groups != 0) return true;
+    }
+    return false;
+}
+
 void ImmediateActionLane::AttachEventStorage(EventStorageRegistration& registration,
     void* context, EventStorageRegistration::Prepare prepare,
-    EventStorageRegistration::Prepare prepareAttempts) const noexcept {
+    EventStorageRegistration::Prepare prepareAttempts,
+    EventStorageRegistration::Prepare prepareGroups) const noexcept {
     assert(!memguard::IsAudioTagged() && Valid() && prepare != nullptr);
     registration.Detach();
     registration.owner_ = this;
     registration.context_ = context;
     registration.prepare_ = prepare;
     registration.prepareAttempts_ = prepareAttempts;
+    registration.prepareGroups_ = prepareGroups;
     registration.next_ = eventStorageConsumers_;
     if (eventStorageConsumers_ != nullptr) eventStorageConsumers_->previous_ = &registration;
     eventStorageConsumers_ = &registration;
@@ -1165,6 +1174,12 @@ bool ImmediateActionLane::PrepareAttemptStorage(std::uint32_t slot,
     };
     if (demand.members <= attempt.memberStorageCount && metadataReady()) return true;
     if (memguard::IsAudioTagged() || payloadGrowth_.preparedUsers != 0) return false;
+    if (demand.groups != 0 && metadata.active.demand.groups == 0 && metadata.standby.demand.groups == 0) {
+        for (auto* consumer = eventStorageConsumers_; consumer != nullptr; consumer = consumer->next_) {
+            if (consumer->prepareGroups_ != nullptr &&
+                !consumer->prepareGroups_(consumer->context_, demand.groups)) return false;
+        }
+    }
     const bool singleEvent = demand.events == 1 && demand.groups == 0 &&
         demand.members == 0 && demand.buckets == 1;
     const auto availableEvents = std::max(attempt.eventStorageCount,

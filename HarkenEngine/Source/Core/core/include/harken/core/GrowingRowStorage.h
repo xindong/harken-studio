@@ -37,6 +37,13 @@ public:
             std::forward<PrepareDependencies>(prepare));
     }
 
+    bool PrechargeControlPrefix(std::uint32_t count) noexcept {
+        if (memguard::IsAudioTagged() || HasPreparedBacking()) return false;
+        return ExtendSegmentsThrough(count, [](auto& segment, auto localCount) {
+            return segment.PrechargeControlPrefix(localCount);
+        });
+    }
+
     bool ConstructThrough(std::uint32_t count) noexcept {
         return ConstructThrough(count, [](std::uint32_t) noexcept { return true; });
     }
@@ -216,6 +223,17 @@ private:
     bool ConstructUnheldThrough(std::uint32_t count, PrepareDependencies&& prepare) noexcept {
         if (count <= constructed_) return true;
         if (memguard::IsAudioTagged() || growth_.preparedUsers != 0 || !prepare(count)) return false;
+        if (!ExtendSegmentsThrough(count, [](auto& segment, auto localCount) {
+                return segment.ConstructThrough(localCount);
+            })) return false;
+        // Publish only after all newly constructed rows and their dependencies are ready.
+        constructed_.store(count, std::memory_order_release);
+        return true;
+    }
+
+    template<class ExtendSegment>
+    bool ExtendSegmentsThrough(std::uint32_t count, ExtendSegment&& extend) noexcept {
+        if (count <= ConstructedCount()) return true;
         if (pageBytes_ == 0) {
             pageBytes_ = detail::StablePageReservation::SystemPageBytes();
             if (pageBytes_ == 0) return false;
@@ -242,14 +260,12 @@ private:
             segment.SetCommitPageLimitForTests(remainingPagesForTests_);
             const auto previousBytes = segment.CommittedBytes();
             const auto localCount = std::min(count - first, segmentCapacity);
-            const bool ready = segment.ConstructThrough(localCount);
+            const bool ready = extend(segment, localCount);
             if (remainingPagesForTests_ != SIZE_MAX)
                 remainingPagesForTests_ -= (segment.CommittedBytes() - previousBytes) / pageBytes_;
             if (!ready) return false;
             cursor = first + localCount;
         }
-        // Dependencies and every requested segment are ready before exposing the prefix.
-        constructed_.store(count, std::memory_order_release);
         return true;
     }
 

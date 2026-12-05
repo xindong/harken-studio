@@ -799,15 +799,44 @@ namespace Harken.Unity
                 return;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Restore Android directory auto-start after it consumes current Pack metadata without a legacy inventory.
-            if (!TryBeginStartup(out _)) return;
-            try
+            var settings = HarkenProjectSettings.ActiveForStartup();
+            ApplyProjectStartupPolicy(settings);
+            string assets = Application.streamingAssetsPath;
+            if (assets.StartsWith("jar:file:", StringComparison.OrdinalIgnoreCase) &&
+                HarkenProjectSettings.TryResolveStreamingPackDirectory(settings.PackDirectory, assets, out var relative, out _))
             {
-                LastStartupError = "Android directory auto-start is temporarily unavailable. " +
-                    "Use HarkenStreamingAssetsPackSource with StartRuntimeAsync or configure a Pack source before startup.";
-                CompleteSessionStartup(VnResult.VN_CAPABILITY_UNAVAILABLE, string.Empty);
+                string platform = string.IsNullOrEmpty(packPlatform) ? CurrentPackBasePlatform() : packPlatform;
+                if (!PackPaths.IsPlatformName(platform) || !MatchesConfiguredInit("Init.bytes"))
+                {
+                    LastStartupError = "Invalid Android Pack platform or Init path.";
+                    CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
+                    return;
+                }
+                bool selectedExport = string.IsNullOrEmpty(packPlatform) &&
+                    HarkenProjectSettings.PlayerIncludesExport(relative, out _, settings);
+                if (!selectedExport && !string.Equals(Path.GetFileName(relative), platform, StringComparison.Ordinal))
+                    relative += "/" + platform;
+                if (!HarkenProjectSettings.PlayerIncludesExport(relative, out var error, settings))
+                {
+                    LastStartupError = error;
+                    CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
+                    return;
+                }
+                try
+                {
+                    string root = assets.TrimEnd('/') + "/" + string.Join("/", Array.ConvertAll(relative.Split('/'), Uri.EscapeDataString));
+                    configuredPackSource = HarkenStreamingAssetsPackSource.Create(root, language);
+                    StartConfiguredPackSource();
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException ||
+                    ex is UnauthorizedAccessException)
+                {
+                    LastStartupError = ex.Message;
+                    CompleteSessionStartup(VnResult.VN_PACK_PROVIDER_FAILED, string.Empty);
+                }
+                return;
             }
-            finally { starting = false; }
+            StartFromProjectPackDirectory(outputTicket);
 #else
             StartFromProjectPackDirectory(outputTicket);
 #endif

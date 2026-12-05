@@ -639,9 +639,15 @@ bool BusTree::AdoptActivity(BusActivityPlan& plan) noexcept {
 void BusTree::DrainActivities() noexcept {
     // First acquire retirement, then capture the completed receipt. A plan
     // that retires after this pass may still publish that latest receipt.
-    for (auto& plan : m_activities)
+    bool hasCandidate = false;
+    for (auto& plan : m_activities) {
         plan->reclaimCandidate = plan.get() != m_pendingSleep && plan->logicPins == 0 &&
             plan->phase.load(std::memory_order_acquire) == BusActivityPlan::Phase::Retired;
+        hasCandidate |= plan->reclaimCandidate;
+    }
+    // The snapshot protects a retiring plan. With no plan or work row to
+    // reclaim, the next drain can pick up any concurrent retirement.
+    if (!hasCandidate && m_workRetired.load(std::memory_order_acquire) == nullptr) return;
     SnapshotPayload receipt;
     if (m_activitySnapshots != nullptr && !m_activitySnapshots->Capture(receipt)) return;
     std::erase_if(m_activities, [&](const auto& plan) {

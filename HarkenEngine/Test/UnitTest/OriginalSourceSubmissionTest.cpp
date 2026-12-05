@@ -1134,7 +1134,7 @@ TEST(OriginalSourceSubmission, GenuineBodyFactoryInstallsThenEndsWhileForeignRet
     ++bad.renderGeneration;
     EXPECT_FALSE(engine.voices.IsOriginalSourceBodyLifetimePinFor(original, bad, body.source));
     EXPECT_FALSE(engine.voices.IsOriginalSourceBodyLifetimePinFor(original, body.arm, body.independent));
-    harken::VoicePool foreignReceiver(engine.config, &engine.tables, &engine.multirateTables,
+    harken::VoicePool foreignReceiver(engine.config, &engine.tables, nullptr,
         &engine.biquadTrig, engine.effectBank, engine.dynamicRoutes, &engine.timelineArms);
     EXPECT_FALSE(foreignReceiver.IsOriginalSourceBodyLifetimePinFor(original, body.arm, body.source));
     EXPECT_FALSE(foreignReceiver.IsOriginalSourceBodyCurrent(original));
@@ -1846,7 +1846,7 @@ TEST(OriginalSourceSubmission, PreparedSingleBundleRejectsNativeForeignReceiverA
     ASSERT_TRUE(episode.Prepare(engine));
     SingleBundle output;
     Registry foreign(engine.timelineArms, engine.voices, engine.commands, engine.effectBank);
-    harken::VoicePool foreignVoices(engine.config, &engine.tables, &engine.multirateTables,
+    harken::VoicePool foreignVoices(engine.config, &engine.tables, nullptr,
         &engine.biquadTrig, engine.effectBank, engine.dynamicRoutes);
     EXPECT_FALSE(SingleBundle::Prepare(engine.originalSourceSubmissions, foreignVoices,
         engine.timelineArms, engine.decisions, engine.timelineOccurrences, engine.ledger,

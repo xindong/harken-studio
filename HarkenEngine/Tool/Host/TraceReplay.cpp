@@ -22,6 +22,9 @@
 #include "TraceCodec.h"
 #include "TraceFormat.h"
 #include "harken/core/CurrentWorldArtifact.h"
+#include "harken/media/PackLogicImage.h"
+#include "harken/media/SmfMediaRoot.h"
+#include "harken/media/PackMediaRange.h"
 #include "TraceRecorder.h" // HashFileContents
 #include "harken/core/Utf8Path.h" // non-throwing UTF-8 path construction
 #include "harken/media/PackFormat.h" // Fnv1a64 for the render capture hash
@@ -305,7 +308,62 @@ struct BlobStore {
     std::deque<std::vector<float>> pcm;
     std::deque<std::vector<const float*>> planes;
     // Pack spans point into the immutable journal, which outlives replay.
-    std::vector<VnPackByteSpan> packs;
+    std::deque<VnPackByteSpan> packs;
+    bool usesRecordedStreams = false;
+    struct OpenedSmf {
+        VnResult result;
+        std::span<const std::uint8_t> bytes;
+    };
+    std::map<std::uint64_t, std::deque<OpenedSmf>> smfOpens;
+    std::map<std::uint64_t, std::weak_ptr<const harken::PackMediaRange>> smfLocators;
+    bool missingSmfOpen = false;
+
+    std::shared_ptr<const harken::PackMediaRange> SmfLocator(std::uint64_t token) {
+        auto& weak = smfLocators[token];
+        if (auto live = weak.lock()) return live;
+        auto range = std::make_shared<harken::PackMediaRange>();
+        range->external = std::make_shared<harken::SmfExternalLocator>(
+            [this, token](std::shared_ptr<const harken::StreamByteSource>& out) -> VnResult {
+                auto found = smfOpens.find(token);
+                if (found == smfOpens.end() || found->second.empty()) {
+                    missingSmfOpen = true;
+                    return VN_BAD_PACK;
+                }
+                const auto image = found->second.front();
+                found->second.pop_front();
+                if (image.result == VN_OK) out = harken::MakePackSpanSource(image.bytes);
+                return image.result;
+            });
+        weak = range;
+        return range;
+    }
+
+    bool IndexSmfOpens(ByteReader records) {
+        // Opens can occur inside Update, whose begin barrier replays the entire call.
+        while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
+            const auto size = records.U32();
+            const auto type = records.U16();
+            const auto flags = records.U16();
+            (void)records.Bytes(harken::kTraceRecordHeaderBytes - 8);
+            const auto* payload = records.Bytes(size);
+            if (!payload) break;
+            if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
+                std::fprintf(stderr, "error: external SMF changed during a recorded stream read\n");
+                return false;
+            }
+            if (type != harken::kTraceRecordSmfOpen) continue;
+            ByteReader record{payload, size};
+            const auto token = record.U64();
+            const auto result = static_cast<VnResult>(static_cast<std::int32_t>(record.U32()));
+            const auto hash = record.U64();
+            const auto count = record.Remaining();
+            const auto* bytes = record.Bytes(count);
+            if (record.failed || !token || (result != VN_OK && (result != VN_CONTENT_NOT_LOADED || count)) ||
+                hash != harken::Fnv1a64(bytes, count)) return false;
+            smfOpens[token].push_back({result, {bytes, count}});
+        }
+        return true;
+    }
     std::vector<std::pair<std::uint64_t, std::uint64_t>> packGenerations;
 };
 
@@ -359,6 +417,15 @@ VnResult ReplayPackBytes(void* context, std::uint64_t, const char*, std::uint32_
 }
 
 void ReleaseReplayPackBytes(void*, std::uint64_t, VnPackByteSpan) {}
+
+std::int32_t ReadReplayPack(void* context, std::uint64_t offset, void* destination,
+                            std::uint32_t count, std::uint32_t* read, const VnReadCancellationViewV1*) {
+    const auto& span = *static_cast<const VnPackByteSpan*>(context);
+    if (offset > span.byteCount || count > span.byteCount - offset) return VN_BYTE_READ_IO_ERROR;
+    std::memcpy(destination, span.bytes + offset, count);
+    *read = count;
+    return VN_BYTE_READ_OK;
+}
 
 using ActionFiringHandleMap = std::vector<
     std::pair<VnActionFiringHandle, VnActionFiringHandle>>;
@@ -1807,10 +1874,11 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const auto baseRevision = r.U64();
         const auto setRevision = r.U64();
         const auto count = r.U32();
-        if (r.failed || vintage != 1 || count == 0 || r.Remaining() < 40 ||
+        if (r.failed || (vintage < 1 || vintage > 4) || count == 0 || r.Remaining() < 40 ||
             count > (r.Remaining() - 40) / 32) return 1;
         std::vector<VnCanonicalPackSetMemberV2> members(count);
         std::vector<VnPackByteSpan> spans(count);
+        std::vector<VnByteSourceDescV1> sources(count);
         std::vector<VnCanonicalPackSetMemberResultV1> outputs(count), expected(count);
         for (std::uint32_t i = 0; i < count; ++i) {
             auto& member = members[i];
@@ -1820,10 +1888,24 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             member.source.packStableId = r.U64();
             member.source.expectedHandle = RemapPackHandle(packHandles, r.U64());
             member.source.packKind = r.U32();
-            const auto resource = r.U64();
-            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size()) return 1;
+            const auto tag = r.U64();
+            const bool randomAccess = vintage >= 2 && (tag & harken::kTracePackRandomAccess);
+            const auto resource = randomAccess ? tag & ~harken::kTracePackRandomAccess : tag;
+            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size() ||
+                (randomAccess && !resource)) return 1;
             if (member.operation == VN_PACK_MEMBER_KEEP) {
                 if (resource != 0) return 1;
+            } else if (randomAccess) {
+                blobs.usesRecordedStreams = true;
+                auto& span = blobs.packs[resource - 1];
+                auto& source = sources[i];
+                source.structSize = sizeof(source);
+                source.byteLength = span.byteCount;
+                source.userData = &span;
+                source.readAt = ReadReplayPack;
+                source.release = [](void*) {};
+                member.source.flags = VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE;
+                member.source.providerUserData = &source;
             } else {
                 if (resource != 0) spans[i] = blobs.packs[resource - 1];
                 member.source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;
@@ -1832,6 +1914,36 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 member.source.release = ReleaseReplayPackBytes;
             }
             outputs[i].structSize = sizeof(outputs[i]);
+        }
+        std::shared_ptr<harken::SmfMediaRoot> external;
+        if (vintage >= 3) {
+            harken::SmfMediaRoot::Snapshot files;
+            harken::SmfMediaRoot::StreamLocators streams;
+            const auto fileCount = r.U32();
+            if (!fileCount || r.Remaining() < 40 || fileCount > (r.Remaining() - 40) / (vintage == 3 ? 28 : 36)) return 1;
+            for (std::uint32_t i = 0; i < fileCount; ++i) {
+                const auto id = r.ObjectId();
+                std::string language;
+                if (!r.Str(&language)) return 1;
+                const auto resource = r.U64();
+                const bool empty = vintage == 4 && resource == UINT64_MAX;
+                if (r.failed || (!resource && vintage == 3) || (!empty && resource > blobs.packs.size())) return 1;
+                const auto key = std::make_pair(id, std::move(language));
+                if (resource) {
+                    std::span<const std::uint8_t> bytes;
+                    if (!empty) {
+                        const auto& file = blobs.packs[resource - 1];
+                        bytes = {file.bytes, static_cast<std::size_t>(file.byteCount)};
+                    }
+                    if (!files.emplace(key, harken::MakePackSpanSource(bytes)).second) return 1;
+                }
+                if (vintage == 4) {
+                    const auto token = r.U64();
+                    if (r.failed || !streams.emplace(key, token ? blobs.SmfLocator(token) : nullptr).second) return 1;
+                }
+            }
+            external = harken::SmfMediaRoot::FromSnapshot(std::move(files), std::move(streams));
+            blobs.usesRecordedStreams = true;
         }
         const auto recordedResult = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
         const auto policy = r.U32();
@@ -1874,7 +1986,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             desc.outputMembers = outputs.data();
             VnCanonicalPackSetActivationReportV1 report{};
             report.structSize = sizeof(report);
+            auto previousRoot = engine.mediaRoot;
+            if (external) engine.mediaRoot = std::move(external);
             result = Vn_ActivateCanonicalPackSetV2(&desc, &report);
+            engine.mediaRoot = std::move(previousRoot);
             if (result != recordedResult) return 1;
             if (result == VN_OK) {
                 if (report.resultSetRevision != afterRevision || report.activationGeneration != afterActivation ||
@@ -2197,6 +2312,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         result = Vn_SetVoiceEffectParam(handle, slot, paramIndex, value);
         break;
     }
+    case harken::kTraceCallRegisterResidentMediaFile:
     case harken::kTraceCallRegisterStreamFile:
     case harken::kTraceCallReplaceStreamFile: {
         const VnObjectId soundId = r.ObjectId();
@@ -2207,6 +2323,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const int gate = VerifyFileRef(ref);
         if (gate != 0) {
             return gate;
+        }
+        if (callId == harken::kTraceCallRegisterResidentMediaFile) {
+            result = Vn_RegisterMediaFile(soundId, ref.path.c_str(), VN_MEDIA_LOAD_RESIDENT);
+            break;
         }
         result = (callId == harken::kTraceCallRegisterStreamFile)
                      ? Vn_RegisterStreamFile(soundId, ref.path.c_str())
@@ -3422,6 +3542,11 @@ int RunTraceReplay(int argc, char** argv) {
 
     ReplayStats stats;
     BlobStore blobs;
+    if (!blobs.IndexSmfOpens(r)) {
+        std::fprintf(stderr, "error: invalid external SMF open record\n");
+        Vn_Term();
+        return 1;
+    }
     VoiceHandleMap voiceHandles;
     PackHandleMap packHandles;
     ActionFiringHandleMap actionFiringHandles;
@@ -3530,6 +3655,8 @@ int RunTraceReplay(int argc, char** argv) {
             break;
         }
         switch (recordType) {
+        case harken::kTraceRecordSmfOpen:
+            break; // Consumed at the matching playback preparation.
         case harken::kTraceRecordPackBytes: {
             const auto id = rec.U64();
             const auto hash = rec.U64();
@@ -3633,6 +3760,7 @@ int RunTraceReplay(int argc, char** argv) {
                 exitCode = 1;
                 break;
             }
+            if (blobs.usesRecordedStreams) engine->streams.SyncServe();
             PumpOneBlock(engine, capture);
             ++stats.blocks;
             ++nextBlockIndex;
@@ -4351,6 +4479,13 @@ int RunTraceReplay(int argc, char** argv) {
 
     if (exitCode == 0 && !variableOutcomes.Empty() && !limitedCallbackContext) {
         std::fprintf(stderr, "error: missing variable outcome at end of journal\n");
+        exitCode = 1;
+    }
+
+    if (exitCode == 0 && cleanEnd && !limitedCallbackContext && (blobs.missingSmfOpen ||
+        std::any_of(blobs.smfOpens.begin(), blobs.smfOpens.end(),
+                    [](const auto& entry) { return !entry.second.empty(); }))) {
+        std::fprintf(stderr, "error: external SMF opens differ from the recording\n");
         exitCode = 1;
     }
 
