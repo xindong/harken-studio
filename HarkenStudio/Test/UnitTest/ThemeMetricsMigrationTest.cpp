@@ -667,7 +667,7 @@ TEST(ThemeMetricsMigration, BorderPreviewRepaintsOpaqueDescendantsWithoutRepolis
         EXPECT_EQ(editor->text(), QStringLiteral("unfinished input"));
         EXPECT_EQ(manager->appearance(), committed);
     };
-    for (const QString role : {QStringLiteral("global.background.border.zone"), QStringLiteral("global.component.control.border"),
+    for (const QString role : {QStringLiteral("global.background.border.panel"), QStringLiteral("global.component.control.border"),
                                QStringLiteral("global.component.grid")}) {
         SCOPED_TRACE(role.toStdString());
         for (const QColor color : {QColor("#e74f31"), QColor("#358bd4")}) {
@@ -1007,7 +1007,7 @@ TEST(ThemeMetricsMigration, ToolbarSurfaceAndBorderSurviveNativeStyleWrapping)
         const auto image = renderWidget(toolbar);
         const int x = toolbar.width() - toolbar.contentsMargins().right() - 1;
         EXPECT_EQ(image.pixelColor(x, toolbar.height() / 2), manager->snapshot()->qtPalette.window);
-        EXPECT_EQ(image.pixelColor(x, 0), manager->colors().borderLayout);
+        EXPECT_EQ(image.pixelColor(x, 0), manager->colors().borderPanel);
     }
 }
 
@@ -1035,13 +1035,13 @@ TEST(ThemeMetricsMigration, OwnedPanelSurfaceSurvivesVisibilityAndColorPreview)
         EXPECT_EQ(image.pixelColor(origin + QPoint(1, panel.height() / 2)),
                   manager->colors().panelBackground);
         EXPECT_EQ(image.pixelColor(origin + QPoint(panel.width() / 2, 0)),
-                  manager->colors().borderLayout);
+                  manager->colors().borderPanel);
         EXPECT_EQ(panel.geometry(), geometry);
     };
     check("initial show");
     panel.hide();
     auto preview = manager->appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.border.zone"),
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.border.panel"),
                                              QColor(QStringLiteral("#945bd1")));
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.panel"),
                                              QColor(QStringLiteral("#1a2836")));

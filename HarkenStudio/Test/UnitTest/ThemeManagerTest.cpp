@@ -596,7 +596,10 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
             storage.setValue(QStringLiteral("Appearance/PaletteId"), QStringLiteral("harken.palette.amber"));
             storage.setValue(QStringLiteral("Appearance/") + oldKey, QVariantMap{
                 {prefix + packageId, QVariantMap{{QStringLiteral("state.activated"), packageOverride.name(QColor::HexArgb)}}},
-                {prefix + oldDefault, QVariantMap{{QStringLiteral("state.activated"), builtinOverride.name(QColor::HexArgb)}}},
+                {prefix + oldDefault, QVariantMap{
+                    {QStringLiteral("state.activated"), builtinOverride.name(QColor::HexArgb)},
+                    {QStringLiteral("global.background.border.zone"), QStringLiteral("#654321")},
+                    {QStringLiteral("global.background.border.container"), QStringLiteral("#123456")}}},
                 {global ? QStringLiteral("harken.palette.amber") : oldAmber,
                     QVariantMap{{key, QStringLiteral("#ff987654")}}}
             });
@@ -608,6 +611,8 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
             EXPECT_EQ(manager.currentPaletteId(), dark);
             EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinOverride);
             EXPECT_EQ(manager.appearance().colors.size(), 2);
+            EXPECT_EQ(manager.colors().borderPanel, QColor("#654321"));
+            EXPECT_EQ(manager.colors().borderZone, QColor("#123456"));
             EXPECT_EQ(manager.appearance().colors.value(packageId).value(dark).value(key), packageOverride);
             ASSERT_TRUE(manager.selectTheme(packageId).ok());
             EXPECT_EQ(manager.snapshot()->ui.colors.activated, packageOverride);
@@ -625,6 +630,9 @@ TEST(ThemeManager, MigratesLegacyColorsToTheirOwningThemesAndRetiresAmber)
         EXPECT_EQ(restored.currentThemeId(), harken::studio::builtinThemeId());
         EXPECT_EQ(restored.currentPaletteId(), QStringLiteral("light"));
         EXPECT_EQ(restored.snapshot()->colorScheme, harken::studio::ThemeColorScheme::Light);
+        const auto restoredDark = restored.appearance().colors.value(restored.currentThemeId()).value(dark);
+        EXPECT_EQ(restoredDark.value(QStringLiteral("global.background.border.panel")), QColor("#654321"));
+        EXPECT_EQ(restoredDark.value(QStringLiteral("global.background.border.zone")), QColor("#123456"));
         harken::studio::QSettingsStorage stored(storagePath);
         EXPECT_TRUE(stored.contains(QStringLiteral("Appearance/ThemePaletteColors")));
         EXPECT_FALSE(stored.contains(QStringLiteral("Appearance/PaletteColors")));
@@ -645,7 +653,7 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
                              QStringLiteral("#ff334455")));
     const QColor packageOverride(QStringLiteral("#ff345678"));
     const QColor builtinOverride(QStringLiteral("#ff876543"));
-    const QString playRole = QStringLiteral("local.tools.play");
+    const QString playRole = QStringLiteral("local.toolbar.play");
     const QString accentRole = QStringLiteral("global.state.activated");
     QMap<QString, harken::studio::ColorPaletteCustomizations> expected;
     expected[packageId][QStringLiteral("dark")].insert(QStringLiteral("global.state.activated"), packageOverride);
@@ -750,7 +758,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString backgroundKey = QStringLiteral("global.background.workspace");
     const QString contentKey = QStringLiteral("global.background.container.content");
     const QString fieldsKey = QStringLiteral("global.background.container.fields");
-    const QString stopKey = QStringLiteral("local.tools.stop");
+    const QString stopKey = QStringLiteral("local.toolbar.stop");
     const QString oldHeaderKey = QStringLiteral("header.background");
     const QString tertiaryKey = QStringLiteral("header.tertiary");
     const QString tableHeaderKey = QStringLiteral("tableHeader.background");
@@ -816,10 +824,11 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         expected[builtinId][dark].insert(tickKey, mutedColor);
         expected[builtinId][dark].insert(backgroundKey, QColor(Qt::green));
         expected[builtinId][dark].insert(shellKey, privateColor);
-        for (const auto& domain : {"curve", "timeline", "waveform"})
+        for (const auto& domain : {"curve", "waveform"})
             expected[builtinId][dark].insert(QStringLiteral("local.") + QLatin1StringView(domain) + QStringLiteral(".ruler.background"), mutedColor);
+        expected[builtinId][dark].insert(QStringLiteral("local.timeline.shell.background"), mutedColor);
         expected[builtinId][dark].insert(meterRulerKey, secondaryColor);
-        expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background"), mutedColor);
+        expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background.body"), mutedColor);
         expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background.alternate"), privateColor);
         expected[builtinId][dark].insert(secondaryAccentKey, QColor(160, 95, 160));
         expected[missingId][format == QStringLiteral("ThemePaletteColors") ? dark : QString()]
@@ -1092,8 +1101,8 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
     invalidColor.colors[invalidColor.themeId][invalidColor.paletteId].insert(
         QStringLiteral("global.state.activated"), QColor());
     invalid.append(invalidColor);
-    const QString first = QStringLiteral("local.tools.play");
-    const QString second = QStringLiteral("local.tools.stop");
+    const QString first = QStringLiteral("local.toolbar.play");
+    const QString second = QStringLiteral("local.toolbar.stop");
     auto unknownSource = committed;
     unknownSource.colorSources[committed.themeId][committed.paletteId][first] = QStringLiteral("missing.role");
     invalid.append(unknownSource);
@@ -1137,8 +1146,8 @@ TEST(ThemeManager, LocalColorOverridesSuspendAndResumeGlobalSourcesAcrossRestart
     QTemporaryDir root;
     const QString file = root.filePath(QStringLiteral("settings.ini"));
     const QString source = QStringLiteral("global.foreground.primary");
-    const QString middle = QStringLiteral("local.tools.play");
-    const QString leaf = QStringLiteral("local.tools.stop");
+    const QString middle = QStringLiteral("local.toolbar.play");
+    const QString leaf = QStringLiteral("local.toolbar.stop");
     const QColor fixed(QStringLiteral("#804080c0"));
     const QColor changed(QStringLiteral("#f0203040"));
     {
@@ -1185,16 +1194,20 @@ TEST(ThemeManager, LocalColorOverridesSuspendAndResumeGlobalSourcesAcrossRestart
     EXPECT_EQ(detached.colors().toolPlay, palette.palette->colors.value(middle));
     EXPECT_EQ(detached.colors().toolStop, changed);
 
-    const QString reset = QStringLiteral("local.tools.reset");
-    const QString capture = QStringLiteral("local.tools.capture");
+    const QString reset = QStringLiteral("local.toolbar.reset");
+    const QString capture = QStringLiteral("local.toolbar.capture");
     {
         QSettingsStorage storage(file);
         storage.setValue(QStringLiteral("Appearance/ThemePaletteColorSources"), QVariantMap{
             {restored.themeId, QVariantMap{{restored.paletteId, QVariantMap{
-                {middle, source}, {leaf, middle}, {reset, capture}}}}}});
+                {QStringLiteral("local.tools.play"), source},
+                {QStringLiteral("local.tools.stop"), QStringLiteral("local.tools.play")},
+                {reset, capture}, {QStringLiteral("local.startup.wave.low"), source}}}}}});
         storage.sync();
     }
     ThemeManager migrated(root.path(), std::make_unique<QSettingsStorage>(file));
+    EXPECT_FALSE(migrated.appearance().colorSources.value(restored.themeId).value(restored.paletteId)
+                     .contains(QStringLiteral("local.startup.wave.low")));
     EXPECT_EQ(migrated.appearance().colorSources.value(restored.themeId).value(restored.paletteId).value(leaf), source);
     EXPECT_EQ(migrated.colors().toolStop, changed);
     EXPECT_EQ(migrated.appearance().colors.value(restored.themeId).value(restored.paletteId).value(reset),

@@ -158,7 +158,7 @@ TimelineStyleView TimelineRuler::styleView() const
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
     style.canvasBackground = snapshot->domains.timeline.rulerBackground;
-    style.canvasBorder = snapshot->ui.colors.borderContainer;
+    style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.axisTick = snapshot->ui.colors.borderTick;
@@ -192,18 +192,16 @@ void TimelineRuler::paintEvent(QPaintEvent*)
         QRect(headerWidth, 0, canvasWidth, labelHeight),
         panel_->timeTicks(), FontRole::Body, TimeAxisLabelAlignment::AfterTick, dualAxis);
     painter.setPen(style.canvasBorder);
-    painter.drawLine(0, rulerHeight - 1, width(), rulerHeight - 1);
+    painter.drawLine(0, rulerHeight - 1, headerWidth - gap - 1, rulerHeight - 1);
+    painter.drawLine(markerLane_->isVisible() ? headerWidth + canvasWidth : headerWidth,
+        rulerHeight - 1, width() - 1, rulerHeight - 1);
+    const int border = theme->ui.metrics.borderWidth;
+    painter.fillRect(headerWidth - gap - border, 0, border, rulerHeight, style.canvasBorder);
     if (gap > 0) {
-        const bool highlighted = panel_->laneHeaderResizeHighlighted();
-        const int border = theme->ui.metrics.borderWidth;
-        const QRect gapRect(headerWidth - gap, 0, gap, height());
-        painter.fillRect(gapRect, highlighted ? theme->ui.colors.activated : theme->ui.colors.contentBackground);
-        if (!highlighted) {
-            painter.fillRect(gapRect.left(), 0, border, height(), theme->ui.colors.borderLayout);
-            painter.fillRect(gapRect.right() + 1 - border, 0, border, height(), theme->ui.colors.borderLayout);
-        }
-    } else
-        painter.drawLine(headerWidth - 1, 0, headerWidth - 1, rulerHeight - 1);
+        painter.fillRect(headerWidth, 0, border, labelHeight, style.canvasBorder);
+        if (panel_->laneHeaderResizeHighlighted())
+            painter.fillRect(headerWidth - gap, 0, gap, height(), theme->ui.colors.activated);
+    }
     painter.drawLine(headerWidth + canvasWidth, 0, headerWidth + canvasWidth, height());
     const QRect grip = cursorHandleRect();
     if (!grip.isEmpty()) {

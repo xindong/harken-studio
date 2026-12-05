@@ -16,6 +16,7 @@
 #include <QVector4D>
 #include <QDebug>
 
+#include <array>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -23,6 +24,24 @@
 namespace {
 
 constexpr int kPixelSize = 1;
+
+struct StartupColors
+{
+    QColor background;
+    std::array<QColor, 4> wave;
+    std::array<QColor, 3> logo;
+};
+
+const StartupColors darkColors{
+    QColor(0x10, 0x15, 0x1F),
+    {QColor(0x06, 0x12, 0x1F), QColor(0x17, 0x3D, 0x5C), QColor(0x5F, 0x9E, 0xC7), QColor(0xE4, 0xF3, 0xFF)},
+    {QColor(181, 181, 181), QColor(211, 211, 213), QColor(255, 255, 255)}
+};
+const StartupColors lightColors{
+    QColor(0xEE, 0xF2, 0xF6),
+    {QColor(0xBA, 0xCF, 0xDF), QColor(0x92, 0xB6, 0xCD), QColor(0x57, 0x8B, 0xAA), QColor(0x25, 0x65, 0x85)},
+    {QColor(0x34, 0x4B, 0x60), QColor(0x28, 0x6B, 0x83), QColor(0x00, 0x7B, 0x8B)}
+};
 
 const char* kVertexShader = R"glsl(
 #version 330 core
@@ -272,6 +291,7 @@ void StartupRenderer::renderFrame()
     if (frame.failed)
         return;
 
+    const auto& colors = theme_->colorScheme == ThemeColorScheme::Light ? lightColors : darkColors;
     if (!frame.initialized) {
         frame.context.setFormat(format_);
         if (!frame.context.create() || !frame.context.makeCurrent(window_)) {
@@ -304,12 +324,12 @@ void StartupRenderer::renderFrame()
             return;
         }
 
-        const auto& paletteColors = theme_->domains.startup.wavePalette;
+        const auto& paletteColors = colors.wave;
         QVector4D palette[4];
         for (int i = 0; i < 4; ++i)
             palette[i] = QVector4D(paletteColors[i].redF(), paletteColors[i].greenF(),
                                    paletteColors[i].blueF(), paletteColors[i].alphaF());
-        const QColor& background = theme_->ui.colors.panelBackground;
+        const QColor& background = colors.background;
         frame.ditherProgram.bind();
         frame.ditherProgram.setUniformValueArray("uPalette", palette, 4);
         frame.ditherProgram.setUniformValue("uBackground",
@@ -384,8 +404,7 @@ void StartupRenderer::renderFrame()
 
     QOpenGLPaintDevice device(QSize(width, height));
     device.setDevicePixelRatio(dpr);
-    drawLogo(device, frame.logo, time, theme_->ui.colors.panelBackground,
-             theme_->domains.startup.logoPalette);
+    drawLogo(device, frame.logo, time, colors.background, colors.logo);
     frame.context.swapBuffers(window_);
     if (!initialFramePresented_.exchange(true, std::memory_order_acq_rel))
         emit initialFramePresented();

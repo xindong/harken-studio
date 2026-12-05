@@ -38,6 +38,7 @@ struct ThemeAppearance
     QMap<QString, QMap<QString, int>> metrics;
     QMap<QString, QMap<QString, ThemeFontOverride>> fonts;
     QMap<QString, QMap<QString, ThemeColorSources>> colorSources;
+    QSet<QString> pendingBorderRoleMigrations;
 
     bool operator==(const ThemeAppearance&) const = default;
 };
@@ -128,7 +129,7 @@ public:
             .arg(color.blue())
             .arg(color.alpha());
     }
-    QString borderLayout() const { return colors().borderLayout.name(QColor::HexArgb); }
+    QString borderZone() const { return colors().borderZone.name(QColor::HexArgb); }
     QString componentBorder() const { return colors().componentBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }

@@ -103,13 +103,13 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.readoutBackground"), std::nullopt},
              {QStringLiteral("meter.interaction.readoutBackground"), std::nullopt},
          }},
-        {QStringLiteral("global.background.border.zone"),
-         QStringLiteral("Dividers between layout zones and docked panels."),
+        {QStringLiteral("global.background.border.panel"),
+         QStringLiteral("Outer boundaries of docked panels and main window chrome."),
          {
              {QStringLiteral("border.layout"), std::nullopt},
          }},
-        {QStringLiteral("global.background.border.container"),
-         QStringLiteral("Borders around framed content, canvases and other containers."),
+        {QStringLiteral("global.background.border.zone"),
+         QStringLiteral("Frames and dividers of content zones within a panel, including trees, field areas and canvases."),
          {
              {QStringLiteral("border.container"), std::nullopt},
              {QStringLiteral("curve.canvasBorder"), std::nullopt},
@@ -286,33 +286,38 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("palette.categorical6"), std::nullopt},
          }},
-        {QStringLiteral("local.tools.toolbar.background"),
-         QStringLiteral("Main application toolbar."),
+        {QStringLiteral("local.toolbar.control.background"),
+         QStringLiteral("Background of controls on the main toolbar."),
          {
-             {QStringLiteral("toolbar.background"), std::nullopt},
+             {QStringLiteral("toolbar.control.background"), std::nullopt},
          }},
-        {QStringLiteral("local.tools.play"),
+        {QStringLiteral("local.toolbar.control.border"),
+         QStringLiteral("Outline of controls on the main toolbar."),
+         {
+             {QStringLiteral("toolbar.control.border"), std::nullopt},
+         }},
+        {QStringLiteral("local.toolbar.play"),
          QStringLiteral("Play controls."),
          {
              {QStringLiteral("tool.play"), std::nullopt},
          }},
-        {QStringLiteral("local.tools.stop"),
+        {QStringLiteral("local.toolbar.stop"),
          QStringLiteral("Stop playback controls and the stop button while the Assistant is generating a reply."),
          {
              {QStringLiteral("tool.stop"), std::nullopt},
              {QStringLiteral("status.stop"), std::nullopt},
          }},
-        {QStringLiteral("local.tools.reset"),
+        {QStringLiteral("local.toolbar.reset"),
          QStringLiteral("Reset playback controls."),
          {
              {QStringLiteral("tool.reset"), std::nullopt},
          }},
-        {QStringLiteral("local.tools.remote"),
+        {QStringLiteral("local.toolbar.remote"),
          QStringLiteral("Toolbar button background while connected to an application."),
          {
              {QStringLiteral("tool.remote"), std::nullopt},
          }},
-        {QStringLiteral("local.tools.capture"),
+        {QStringLiteral("local.toolbar.capture"),
          QStringLiteral("Toolbar button background while capturing runtime data."),
          {
              {QStringLiteral("tool.capture"), std::nullopt},
@@ -427,35 +432,35 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("meter.spectrum.peakLine"), std::nullopt},
          }},
-        {QStringLiteral("local.timeline.track.background"),
-         QStringLiteral("Single tracks and the first of each pair of lanes in a segment, including track names."),
+        {QStringLiteral("local.timeline.shell.background"),
+         QStringLiteral("Time and marker strips, the track amplitude ruler, and the corners beside the horizontal scrollbar."),
+         {
+             {QStringLiteral("timeline.rulerBackground"), std::nullopt},
+         }},
+        {QStringLiteral("local.timeline.border"),
+         QStringLiteral("The timeline frame, ruler and scrollbar dividers, track rows and index column."),
+         {
+             {QStringLiteral("timeline.border"), std::nullopt},
+         }},
+        {QStringLiteral("local.timeline.track.background.header"),
+         QStringLiteral("The timeline track header column, including the space below its rows."),
+         {
+             {QStringLiteral("timeline.trackHeaderBackground"), std::nullopt},
+         }},
+        {QStringLiteral("local.timeline.track.background.body"),
+         QStringLiteral("Background of a single track and the first of each pair of lanes in a segment."),
          {
              {QStringLiteral("timeline.trackBackground"), std::nullopt},
          }},
         {QStringLiteral("local.timeline.track.background.alternate"),
-         QStringLiteral("The second of each pair of lanes in a segment, including track names."),
+         QStringLiteral("Background of every second track body in a segment."),
          {
              {QStringLiteral("timeline.trackBackgroundAlternate"), std::nullopt},
          }},
-        {QStringLiteral("local.timeline.ruler.background"),
-         QStringLiteral("Time and marker strips and the track amplitude ruler in the timeline."),
-         {
-             {QStringLiteral("timeline.rulerBackground"), std::nullopt},
-         }},
         {QStringLiteral("local.timeline.clip.background"),
-         QStringLiteral("The default fill of timeline clip bodies and unselected title tabs, unless an object color is assigned."),
+         QStringLiteral("Base color of timeline clips without an assigned object color."),
          {
              {QStringLiteral("timeline.clip"), std::nullopt},
-         }},
-        {QStringLiteral("local.timeline.clip.selected"),
-         QStringLiteral("Selected title tabs without an object color, and the nominal range tint of timeline context bands."),
-         {
-             {QStringLiteral("timeline.clipSelected"), std::nullopt},
-         }},
-        {QStringLiteral("local.timeline.clip.text"),
-         QStringLiteral("Names and labels drawn on timeline clips."),
-         {
-             {QStringLiteral("timeline.clipText"), std::nullopt},
          }},
         {QStringLiteral("local.timeline.marker.entry"),
          QStringLiteral("Entry points and nominal span indicators."),
@@ -471,11 +476,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Playback and edit cursor in the timeline."),
          {
              {QStringLiteral("music.cursor"), std::nullopt},
-         }},
-        {QStringLiteral("local.timeline.marker.transition"),
-         QStringLiteral("Transition markers and regions."),
-         {
-             {QStringLiteral("timeline.transition"), std::nullopt},
          }},
         {QStringLiteral("local.blueprint.canvas.background"),
          QStringLiteral("The Blueprint editing canvas."),
@@ -531,26 +531,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Waveform previews inside Blueprint nodes."),
          {
              {QStringLiteral("nodeGraph.node.blueprintWaveform"), std::nullopt},
-         }},
-        {QStringLiteral("local.startup.wave.shadow"),
-         QStringLiteral("The darkest shade of the startup wave animation. Applies on next startup."),
-         {
-             {QStringLiteral("startup.wave.shadow"), std::nullopt},
-         }},
-        {QStringLiteral("local.startup.wave.low"),
-         QStringLiteral("The lower middle shade of the startup wave animation. Applies on next startup."),
-         {
-             {QStringLiteral("startup.wave.low"), std::nullopt},
-         }},
-        {QStringLiteral("local.startup.wave.high"),
-         QStringLiteral("The upper middle shade of the startup wave animation. Applies on next startup."),
-         {
-             {QStringLiteral("startup.wave.high"), std::nullopt},
-         }},
-        {QStringLiteral("local.startup.wave.highlight"),
-         QStringLiteral("The brightest shade of the startup wave animation. Applies on next startup."),
-         {
-             {QStringLiteral("startup.wave.highlight"), std::nullopt},
          }},
     };
     return roles;

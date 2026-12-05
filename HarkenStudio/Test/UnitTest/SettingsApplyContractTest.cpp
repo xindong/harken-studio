@@ -679,8 +679,8 @@ TEST_F(SettingsApplyContractTest, LocalColorSourcesFollowEditsAndResumeAfterClea
     const auto palette = theme_->loadPalette(initial.paletteId);
     ASSERT_TRUE(palette.ok());
     const QString upstream = QStringLiteral("global.foreground.primary");
-    const QString first = QStringLiteral("local.tools.stop");
-    const QString second = QStringLiteral("local.tools.play");
+    const QString first = QStringLiteral("local.toolbar.stop");
+    const QString second = QStringLiteral("local.toolbar.play");
     const QColor original = palette.palette->colors.value(upstream);
     const QColor edited(147, 82, 39);
     const auto sourceAction = [](QMenu* menu, const QString& source) -> QAction* {

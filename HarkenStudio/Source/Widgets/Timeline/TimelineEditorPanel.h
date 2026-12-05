@@ -29,6 +29,7 @@ class QDoubleSpinBox;
 class QComboBox;
 class QDialog;
 class QFrame;
+class QGridLayout;
 class QHBoxLayout;
 class QScrollArea;
 class QScrollBar;
@@ -399,6 +400,7 @@ private:
     QLabel* stateLabel_ = nullptr;
     QFrame* timelinePage_ = nullptr;
     QFrame* laneHeaderResizeBar_ = nullptr;
+    QFrame* laneHeaderGapEdges_ = nullptr;
     QFrame* laneHeaderRulerResizeBar_ = nullptr;
     bool forwardingRulerPress_ = false;
     bool laneHeaderResizeHighlighted_ = false;
@@ -429,7 +431,7 @@ private:
     TimelineHeaderColumn* headerColumn_ = nullptr;
     TimelineCanvas* canvas_ = nullptr;
     QScrollBar* horizontalScrollBar_ = nullptr;
-    QHBoxLayout* scrollRow_ = nullptr;
+    QGridLayout* scrollRow_ = nullptr;
     QWidget* horizontalSpacer_ = nullptr;
     QFrame* scrollCorner_ = nullptr;
     QVBoxLayout* laneLayout_ = nullptr;

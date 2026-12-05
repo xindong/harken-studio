@@ -167,23 +167,12 @@ QRect TimelineHeaderColumn::laneRect(int index) const
     return row ? QRect(row->mapTo(this, QPoint()), row->size()) : QRect();
 }
 
-void TimelineHeaderColumn::paintEvent(QPaintEvent* event)
+void TimelineHeaderColumn::paintEvent(QPaintEvent*)
 {
     const auto theme = ThemeManager::instance().snapshot();
     QPainter painter(this);
     if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track) {
-        QRegion background = event->region();
-        for (int lane = 0; lane < laneLayout_->count(); ++lane) {
-            const QRect row = laneRect(lane);
-            if (row.top() > event->rect().bottom())
-                break;
-            if (!row.intersects(event->rect()))
-                continue;
-            painter.fillRect(row, TimelineRenderer::trackBackground(theme->domains.timeline, lane));
-            background -= row;
-        }
-        for (const QRect& area : background)
-            painter.fillRect(area, theme->ui.colors.contentBackground);
+        painter.fillRect(rect(), theme->domains.timeline.trackHeaderBackground);
         return;
     }
     painter.fillRect(rect(), theme->domains.timeline.rulerBackground);
@@ -209,6 +198,8 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent* event)
                               width() - geometry.timeAxis.minorTickLength - geometry.timeAxis.labelPadding - geometry.borderWidth, metrics.height()),
             Qt::AlignRight | Qt::AlignVCenter, tick.label);
     }
+    const int border = theme->ui.metrics.borderWidth;
+    painter.fillRect(width() - border, 0, border, height(), theme->domains.timeline.border);
 }
 
 bool TimelineHeaderColumn::eventFilter(QObject* watched, QEvent* event)

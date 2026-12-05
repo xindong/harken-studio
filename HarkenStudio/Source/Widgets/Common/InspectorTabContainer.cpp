@@ -31,9 +31,9 @@ protected:
         const int stroke = theme.metrics().borderWidth;
         QPainter painter(this);
         if (geometry().left() > 0)
-            painter.fillRect(0, 0, stroke, height(), theme.colors().borderLayout);
+            painter.fillRect(0, 0, stroke, height(), theme.colors().borderZone);
         if (geometry().right() < parentWidget()->rect().right())
-            painter.fillRect(width() - stroke, 0, stroke, height(), theme.colors().borderLayout);
+            painter.fillRect(width() - stroke, 0, stroke, height(), theme.colors().borderZone);
     }
 };
 

@@ -369,7 +369,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     }
     painter.restore();
 
-    painter.setPen(colors.borderContainer);
+    painter.setPen(colors.borderZone);
     painter.drawLine(plot.left(), 0, plot.left(), plot.bottom());
     painter.drawLine(plot.right() + 1, 0, plot.right() + 1, height());
     painter.drawLine(0, rulerHeight - 1, width(), rulerHeight - 1);

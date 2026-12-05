@@ -60,7 +60,8 @@ struct ThemeColors
     QColor fieldsBackground;
     QColor shellHeaderBackground;
     QColor dockHeaderBackground;
-    QColor toolbarBackground;
+    QColor toolbarControlBackground;
+    QColor toolbarControlBorder;
     QColor shellFooterBackground;
     QColor primaryHeaderBackground;
     QColor secondaryHeaderBackground;
@@ -72,8 +73,8 @@ struct ThemeColors
     QColor selectedBackground;
     QColor dropTargetOverlay;
 
-    QColor borderLayout;
-    QColor borderContainer;
+    QColor borderPanel;
+    QColor borderZone;
     QColor componentBorder;
     QColor borderTick;
 
@@ -827,12 +828,6 @@ struct DomainColors
     WaveformStyle waveform;
     CurveStyle curve;
 
-    struct Startup {
-        std::array<QColor, 4> wavePalette;
-        std::array<QColor, 3> logoPalette;
-        bool operator==(const Startup&) const = default;
-    } startup;
-
     struct PinDomain {
         QColor audio;
         QColor control;
@@ -882,13 +877,12 @@ struct DomainColors
     struct Timeline {
         QColor entry;
         QColor rulerBackground;
+        QColor border;
+        QColor trackHeaderBackground;
         QColor trackBackground;
         QColor trackBackgroundAlternate;
         QColor exit;
-        QColor transition;
         QColor clip;
-        QColor clipSelected;
-        QColor clipText;
         QColor emergenceMarker;
         QColor unavailableOverlay;
         QColor unavailableText;

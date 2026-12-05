@@ -31,7 +31,7 @@ enum class ThemeArrayInheritancePolicy
 struct ThemePackageContract
 {
     static constexpr int minimumSchemaVersion = 7;
-    static constexpr int maximumSchemaVersion = 7;
+    static constexpr int maximumSchemaVersion = 8;
     static constexpr ThemeUnknownFieldPolicy unknownFieldPolicy =
         ThemeUnknownFieldPolicy::Reject;
     static constexpr ThemeDeprecatedFieldPolicy deprecatedFieldPolicy =
