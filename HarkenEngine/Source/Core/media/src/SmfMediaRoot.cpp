@@ -59,7 +59,8 @@ VnResult SmfMediaRoot::Open(VnObjectId id, std::string_view language,
     if (snapshot_) {
         const auto found = snapshot_->find({id, std::string(language)});
         if (found == snapshot_->end()) return VN_CONTENT_NOT_LOADED;
-        out = found->second;
+        if (const auto* failure = std::get_if<VnResult>(&found->second)) return *failure;
+        out = std::get<std::shared_ptr<const StreamByteSource>>(found->second);
         return VN_OK;
     }
     auto opened = OpenContainedMediaSource(root_, dir, file);
@@ -78,7 +79,8 @@ VnResult SmfMediaRoot::Locate(VnObjectId id, std::string_view language,
     if (snapshot_) {
         const auto stream = streamLocators_.find({id, std::string(language)});
         if (stream != streamLocators_.end()) {
-            out = stream->second;
+            if (const auto* failure = std::get_if<VnResult>(&stream->second)) return *failure;
+            out = std::get<std::shared_ptr<const PackMediaRange>>(stream->second);
             return out ? VN_OK : VN_CONTENT_NOT_LOADED;
         }
         if (!snapshot_->contains({id, std::string(language)})) return VN_CONTENT_NOT_LOADED;

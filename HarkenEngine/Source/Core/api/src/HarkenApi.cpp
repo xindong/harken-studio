@@ -130447,9 +130447,13 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
 
 struct TraceExternalSmf {
     using Key = std::pair<VnObjectId, std::string>;
-    struct Resource { std::uint64_t resident = 0, stream = 0; };
+    struct Resource {
+        std::uint64_t resident = 0, stream = 0;
+        VnResult openResult = VN_OK, probeResult = VN_OK;
+    };
     std::map<Key, Resource> resources;
     SmfMediaRoot::Snapshot files;
+    bool hasResolverFailure = false;
 
     VnResult Capture(Engine& engine, SmfMediaRoot* disk, const PackCanonicalImage& image,
                      std::shared_ptr<SmfMediaRoot>& snapshot) try {
@@ -130461,12 +130465,21 @@ struct TraceExternalSmf {
             hasExternal = true;
             Key key{ref.mediaId, ref.language};
             if (ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM) {
-                auto& locator = locators[key];
+                if (locators.contains(key)) continue;
+                std::shared_ptr<const PackMediaRange> locator;
                 auto& resource = resources[key];
                 const auto result = disk ? disk->Locate(ref.mediaId, ref.language, locator) : VN_CONTENT_NOT_LOADED;
-                if (result == VN_CONTENT_NOT_LOADED) continue;
-                if (result != VN_OK) return result;
+                if (result != VN_OK) {
+                    locators.emplace(key, result);
+                    resource.stream = 0;
+                    if (result != VN_CONTENT_NOT_LOADED) {
+                        resource.probeResult = result;
+                        hasResolverFailure = true;
+                    }
+                    break;
+                }
                 resource.stream = tracing::ObserveSmfOpens(engine.trace.get(), *locator->external);
+                locators.emplace(key, std::move(locator));
                 continue;
             }
             if (const auto saved = files.find(key); saved != files.end()) {
@@ -130476,8 +130489,14 @@ struct TraceExternalSmf {
             std::shared_ptr<const StreamByteSource> file;
             auto& resource = resources[key];
             const auto opened = disk ? disk->Open(ref.mediaId, ref.language, file) : VN_CONTENT_NOT_LOADED;
-            if (opened == VN_CONTENT_NOT_LOADED) continue;
-            if (opened != VN_OK) return opened;
+            if (opened != VN_OK) {
+                memberFiles.emplace(key, opened);
+                if (opened != VN_CONTENT_NOT_LOADED) {
+                    resource.openResult = opened;
+                    hasResolverFailure = true;
+                }
+                break;
+            }
             const auto size = file->ByteCount();
             if (size == 0) {
                 // An empty file still opens and must run the normal SMF header check.
@@ -131432,6 +131451,7 @@ void CommitCanonicalPackSet(Engine& engine, PreparedCanonicalPackSetV1& prepared
     } else {
         CommitCanonicalBindingPlanStageC(engine, prepared.bindings, false);
     }
+    engine.activeMediaRoot = std::move(prepared.mediaRoot);
     prepared.engine = nullptr;
     prepared.occupied = false;
 }
@@ -131873,7 +131893,9 @@ VnResult ActivateCanonicalPackSetAttempt(
         }
         auto desc = input;
         desc.members = members.data();
-        prepared.mediaRoot = engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot;
+        prepared.mediaRoot = engine.mediaRoot;
+        if (!prepared.mediaRoot && operations && operations->front() == VN_PACK_MEMBER_KEEP)
+            prepared.mediaRoot = engine.activeMediaRoot;
         if (!engine.mediaRoot && members.front().utf8Path != nullptr) {
             std::string initPath;
             std::filesystem::path path;
@@ -131881,7 +131903,9 @@ VnResult ActivateCanonicalPackSetAttempt(
             if (resolved != VN_OK) return resolved;
             if (!TryMakeUtf8Path(initPath.c_str(), &path)) return VN_INVALID_ARG;
             const auto mediaPath = path.parent_path() / "Media";
-            if (!prepared.mediaRoot || prepared.mediaRoot->Directory() != mediaPath) {
+            if (engine.activeMediaRoot && engine.activeMediaRoot->Directory() == mediaPath) {
+                prepared.mediaRoot = engine.activeMediaRoot;
+            } else {
                 const auto made = SmfMediaRoot::Create(Utf8PathString(mediaPath).c_str(), prepared.mediaRoot);
                 if (made != VN_OK) return made;
             }
@@ -132030,7 +132054,6 @@ VnResult ActivateCanonicalPackSetAttempt(
                     std::min<std::uint64_t>(available, SIZE_MAX)));
             }
             CommitCanonicalPackSet(engine, prepared);
-            engine.activeMediaRoot = std::move(prepared.mediaRoot);
         }
         engine.statefulCallSeen = true;
         engine.traceOriginWorldProbeOnly = false;
@@ -132185,14 +132208,16 @@ VnResult ActivateCanonicalPackSetV2(
         recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr);
     if (!recording) return result;
     auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
-    if (result == VN_INVALID_ARG || (hashes != nullptr && result == VN_PACK_STALE_REVISION)) {
+    if (!external.hasResolverFailure &&
+        (result == VN_INVALID_ARG || (hashes != nullptr && result == VN_PACK_STALE_REVISION))) {
         trace.MarkUnreplayable();
         return result;
     }
     const bool hasRandomAccess = std::any_of(resources.begin(), resources.end(), [](std::uint64_t id) {
         return (id & kTracePackRandomAccess) != 0;
     });
-    trace.U32(!external.resources.empty() ? 4 : hasRandomAccess ? 2 : 1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
+    const auto vintage = external.hasResolverFailure ? 5u : !external.resources.empty() ? 4u : hasRandomAccess ? 2u : 1u;
+    trace.U32(vintage).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
         .U64(desc.setRevision).U32(desc.memberCount);
     for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
         const auto& member = members[i];
@@ -132201,10 +132226,13 @@ VnResult ActivateCanonicalPackSetV2(
     }
     if (!external.resources.empty()) {
         trace.U32(static_cast<std::uint32_t>(external.resources.size()));
-        for (const auto& [key, resource] : external.resources)
+        for (const auto& [key, resource] : external.resources) {
             trace.ObjectId(key.first).Str(key.second.c_str()).U64(resource.resident).U64(resource.stream);
+            if (vintage == 5)
+                trace.U32(static_cast<std::uint32_t>(resource.openResult)).U32(static_cast<std::uint32_t>(resource.probeResult));
+        }
     }
-    const auto policy = IsTransientPackTraceRefusal(result) ? 1u :
+    const auto policy = external.hasResolverFailure ? 0u : IsTransientPackTraceRefusal(result) ? 1u :
         (missingInput && (result == VN_PACK_PROVIDER_FAILED || result == VN_BAD_PACK) ? 2u : 0u);
     const auto* after = engine.packComposition.Published();
     trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result))).U32(policy).U64(priorRevision)

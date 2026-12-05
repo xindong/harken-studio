@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <variant>
 
 namespace harken {
 class StreamByteSource;
@@ -16,8 +17,10 @@ class VorbisCodec;
 
 class SmfMediaRoot final : public std::enable_shared_from_this<SmfMediaRoot> {
 public:
-    using Snapshot = std::map<std::pair<VnObjectId, std::string>, std::shared_ptr<const StreamByteSource>>;
-    using StreamLocators = std::map<Snapshot::key_type, std::shared_ptr<const PackMediaRange>>;
+    template<class T>
+    using SnapshotEntry = std::variant<std::shared_ptr<const T>, VnResult>;
+    using Snapshot = std::map<std::pair<VnObjectId, std::string>, SnapshotEntry<StreamByteSource>>;
+    using StreamLocators = std::map<Snapshot::key_type, SnapshotEntry<PackMediaRange>>;
     static std::shared_ptr<SmfMediaRoot> FromSnapshot(Snapshot files, StreamLocators locators = {});
     using Resolve = std::function<VnResult(VnObjectId, const char*, std::shared_ptr<const StreamByteSource>*)>;
     static std::shared_ptr<SmfMediaRoot> FromResolver(Resolve resolve);

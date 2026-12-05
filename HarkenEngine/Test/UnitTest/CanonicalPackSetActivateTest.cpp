@@ -4168,6 +4168,41 @@ TEST(CanonicalPackSetActivate, ReloadingUnchangedPackPicksUpReplacedExternalResi
     ExpectSameAudible(expectedSecond, PostAndCapture(session.Engine(), kBlocks), kFrames);
 }
 
+TEST(CanonicalPackSetActivate, ImplicitMediaDirectoryBelongsToTheFileInit) {
+    using namespace packstream;
+    EngineSession session(StreamConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("smf-implicit-root-lifetime");
+    const auto directory = set.directory / "Media";
+    std::filesystem::create_directories(directory);
+    const auto pcm = PlanarSignal(0.5f);
+    const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> smf;
+    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
+    const SmfReferenceFixture ref{harkentest::ObjectId(8311), true, false, smf};
+    ASSERT_TRUE(harkentest::WriteBytes(directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
+    Provider init{Build(true, PackId("Init"))};
+    Provider content{BuildSoundContent(PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
+    std::vector memory{Member(PackId("Init"), true, &init), Member(PathSet::ContentId(), false, &content)};
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(memory, report));
+    set.members.resize(1);
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    std::vector keep{Member(PackId("Init"), true, nullptr, report.initHandle, VN_PACK_MEMBER_KEEP), memory[1]};
+    ASSERT_EQ(VN_OK, Activate(keep, report, 1));
+    auto replace = memory;
+    replace[0].source.expectedHandle = report.initHandle;
+    replace[1].source.expectedHandle = keep[1].source.expectedHandle;
+    auto failed = report;
+    ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(replace, failed, 2));
+    const VnCanonicalPackSetUnloadDescV1 unload{sizeof(unload), 0, report.initHandle, 2, 3, 0};
+    ASSERT_EQ(VN_OK, Vn_UnloadCanonicalPackSetV1(&unload));
+    ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(memory, report));
+    ASSERT_EQ(VN_OK, Vn_SetMediaRoot(directory.string().c_str()));
+    ASSERT_EQ(VN_OK, Activate(memory, report));
+}
+
 TEST(CanonicalPackSetActivate, ExplicitResidentMediaBudgetRejectsProviderSetAtomically) {
     using namespace packstream;
     auto config = StreamConfig();
@@ -4473,7 +4508,7 @@ struct LogicalMedia : MemoryByteSource {
     VnObjectId id = harkentest::ObjectId(8391);
     std::string language;
     bool missing = false;
-    VnResult openResult = VN_OK;
+    VnResult openResult = VN_OK, probeResult = VN_OK;
     unsigned probes = 0, opens = 0;
     std::atomic<unsigned> rootReleases{0};
     std::atomic<bool> blockReads{false}, enteredRead{false}, sawCancellation{false};
@@ -4496,7 +4531,7 @@ struct LogicalMedia : MemoryByteSource {
     static VnResult Resolve(void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) {
         auto& media = *static_cast<LogicalMedia*>(context);
         if (id != media.id || !language || language != media.language || media.missing) return VN_CONTENT_NOT_LOADED;
-        if (!out) { ++media.probes; return VN_OK; }
+        if (!out) { ++media.probes; return media.probeResult; }
         ++media.opens;
         if (media.openResult != VN_OK) return media.openResult;
         *out = media.Desc();
@@ -4784,6 +4819,44 @@ TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackI
 
 TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedSmfAfterReplacement) {
     CheckCapturedSmfPlayback(true);
+}
+
+TEST(CanonicalPackSetActivate, TraceReplaysExternalMediaActivationRefusals) {
+    using namespace packstream;
+    LogicalMedia media;
+    media.probeResult = VN_BAD_STREAM_FILE;
+    media.openResult = VN_PACK_PROVIDER_FAILED;
+    PathSet set("smf-trace-activation-refusals");
+    const auto trace = set.directory / "refusals.vtrc";
+    {
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+        VnCanonicalPackSetActivationReportV1 report{};
+        const auto pcm = PlanarSignal(0.5f);
+        SmfReferenceFixture ref{media.id, true, false, {}};
+        const auto activate = [&] {
+            EXPECT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+                PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
+            return Activate(set.members, report);
+        };
+        ASSERT_EQ(media.openResult, activate());
+        ref.streamed = true;
+        ASSERT_EQ(media.probeResult, activate());
+        ASSERT_EQ(1u, media.opens);
+        ASSERT_EQ(1u, media.probes);
+        ref.mediaId = harkentest::ObjectId(8311);
+        ref.secondSound = harkentest::ObjectId(8301);
+        ref.secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
+        ref.secondExternalMediaId = media.id;
+        ASSERT_EQ(VN_CONTENT_NOT_LOADED, activate());
+        EXPECT_EQ(1u, media.probes);
+        ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    std::string output;
+    EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
 TEST(CanonicalPackSetActivate, TraceReplaysExternalStreamOpenBackpressure) {

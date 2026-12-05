@@ -1874,7 +1874,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const auto baseRevision = r.U64();
         const auto setRevision = r.U64();
         const auto count = r.U32();
-        if (r.failed || (vintage < 1 || vintage > 4) || count == 0 || r.Remaining() < 40 ||
+        if (r.failed || (vintage < 1 || vintage > 5) || count == 0 || r.Remaining() < 40 ||
             count > (r.Remaining() - 40) / 32) return 1;
         std::vector<VnCanonicalPackSetMemberV2> members(count);
         std::vector<VnPackByteSpan> spans(count);
@@ -1920,13 +1920,15 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             harken::SmfMediaRoot::Snapshot files;
             harken::SmfMediaRoot::StreamLocators streams;
             const auto fileCount = r.U32();
-            if (!fileCount || r.Remaining() < 40 || fileCount > (r.Remaining() - 40) / (vintage == 3 ? 28 : 36)) return 1;
+            const auto minRowBytes = vintage == 3 ? 28u : vintage == 4 ? 36u : 44u;
+            if (!fileCount || r.Remaining() < 40 || fileCount > (r.Remaining() - 40) / minRowBytes) return 1;
+            bool hasResolverFailure = false;
             for (std::uint32_t i = 0; i < fileCount; ++i) {
                 const auto id = r.ObjectId();
                 std::string language;
                 if (!r.Str(&language)) return 1;
                 const auto resource = r.U64();
-                const bool empty = vintage == 4 && resource == UINT64_MAX;
+                const bool empty = vintage >= 4 && resource == UINT64_MAX;
                 if (r.failed || (!resource && vintage == 3) || (!empty && resource > blobs.packs.size())) return 1;
                 const auto key = std::make_pair(id, std::move(language));
                 if (resource) {
@@ -1937,11 +1939,23 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                     }
                     if (!files.emplace(key, harken::MakePackSpanSource(bytes)).second) return 1;
                 }
-                if (vintage == 4) {
+                if (vintage >= 4) {
                     const auto token = r.U64();
-                    if (r.failed || !streams.emplace(key, token ? blobs.SmfLocator(token) : nullptr).second) return 1;
+                    const auto openResult = vintage == 5 ? static_cast<VnResult>(r.U32()) : VN_OK;
+                    const auto probeResult = vintage == 5 ? static_cast<VnResult>(r.U32()) : VN_OK;
+                    if (r.failed || openResult > VN_OK || probeResult > VN_OK ||
+                        (openResult && resource) || (probeResult && token)) return 1;
+                    if (openResult || probeResult) {
+                        if (hasResolverFailure || (openResult && probeResult)) return 1;
+                        hasResolverFailure = true;
+                    }
+                    if (openResult && !files.emplace(key, openResult).second) return 1;
+                    if (probeResult) {
+                        if (!streams.emplace(key, probeResult).second) return 1;
+                    } else if (!streams.emplace(key, token ? blobs.SmfLocator(token) : nullptr).second) return 1;
                 }
             }
+            if (vintage == 5 && !hasResolverFailure) return 1;
             external = harken::SmfMediaRoot::FromSnapshot(std::move(files), std::move(streams));
             blobs.usesRecordedStreams = true;
         }
@@ -1965,6 +1979,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             }
         }
         if (r.failed || r.Remaining() != 0 || policy > 2 ||
+            (vintage == 5 && (policy != 0 || recordedResult >= VN_OK)) ||
             priorRevision != PackSetRevision(engine)) return 1;
         const auto before = engine.packComposition.PublishedHandle();
         if (policy != 0) {
