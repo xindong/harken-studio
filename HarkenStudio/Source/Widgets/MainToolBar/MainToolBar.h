@@ -13,13 +13,13 @@ namespace harken::studio {
 
 class PlatformContextService;
 
-class PlatformBar : public QToolBar
+class MainToolBar : public QToolBar
 {
     Q_OBJECT
 
 public:
-    explicit PlatformBar(QWidget* parent = nullptr);
-    explicit PlatformBar(PlatformContextService& service, QWidget* parent = nullptr);
+    explicit MainToolBar(QWidget* parent = nullptr);
+    explicit MainToolBar(PlatformContextService& service, QWidget* parent = nullptr);
     QToolButton* addLeadingAction(QAction* action, const QString& objectName = {});
     void addCenterWidget(QWidget* widget);
     void addTrailingWidget(QWidget* widget);

@@ -532,17 +532,18 @@ int TimelineEditorPanel::laneHeaderWidth() const
         return std::max(metrics.horizontalAdvance(QStringLiteral("-96.00")) + themeManager_->metrics().spacingSmall,
             themeManager_->metrics().iconExtent);
     }
-    const int desired = std::max(timelineMetrics().laneHeaderMinimumWidth,
-        laneHeaderWidth_ > 0 ? qRound(laneHeaderWidth_ * themeManager_->snapshot()->uiScale)
-                             : timelineMetrics().laneHeaderWidth);
+    const int minimum = std::max(timelineMetrics().laneHeaderMinimumWidth, laneHeaderDividerWidth());
+    const int desired = laneHeaderWidth_ > 0 ? qRound(laneHeaderWidth_ * themeManager_->snapshot()->uiScale)
+                                             : timelineMetrics().laneHeaderWidth;
     const int available = scrollArea_ && scrollArea_->isVisible()
         ? scrollArea_->viewport()->width() : width();
-    return std::min(desired, std::max(timelineMetrics().laneHeaderMinimumWidth, available / 2));
+    return std::clamp(desired, minimum, std::max(minimum, available / 2));
 }
 
-int TimelineEditorPanel::laneHeaderGap() const
+int TimelineEditorPanel::laneHeaderDividerWidth() const
 {
-    return viewKind_ == ViewKind::Segment ? themeManager_->metrics().control.splitterExtent : 0;
+    const auto& metrics = themeManager_->metrics();
+    return viewKind_ == ViewKind::Segment ? metrics.control.splitterExtent + 2 * metrics.borderWidth : 0;
 }
 
 QRect TimelineEditorPanel::laneRect(int index) const
@@ -618,13 +619,13 @@ void TimelineEditorPanel::setLaneHeaderResizeHighlighted(bool highlighted)
 void TimelineEditorPanel::applyLaneHeaderWidth()
 {
     const int width = laneHeaderWidth();
-    const int gap = laneHeaderGap();
+    const int divider = laneHeaderDividerWidth();
     if (headerColumn_) {
-        headerColumn_->setFixedWidth(width - gap);
-        laneHost_->layout()->setSpacing(gap);
+        headerColumn_->setFixedWidth(width - divider);
+        laneHost_->layout()->setSpacing(divider);
     }
     if (horizontalSpacer_) {
-        horizontalSpacer_->setFixedWidth(width - gap);
+        horizontalSpacer_->setFixedWidth(width - divider);
         scrollRow_->setColumnMinimumWidth(0, width);
     }
     elideLaneHeaderText();
@@ -636,12 +637,13 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
     if (laneHeaderResizeBar_ && ruler_) {
         const QRect contents = timelinePage_->contentsRect();
         const int resizeTop = ruler_->y() + ruler_->height();
-        const int gapLeft = contents.left() + width - gap;
+        const int border = themeManager_->metrics().borderWidth;
+        const int dividerLeft = contents.left() + width - divider;
+        const int gapLeft = dividerLeft + border;
+        const int gap = std::max(0, divider - 2 * border);
+        laneHeaderGapEdges_->setGeometry(dividerLeft, resizeTop, divider, contents.bottom() - resizeTop + 1);
+        laneHeaderGapEdges_->raise();
         if (gap > 0) {
-            const int border = themeManager_->metrics().borderWidth;
-            laneHeaderGapEdges_->setGeometry(gapLeft - border, resizeTop,
-                gap + 2 * border, contents.bottom() - resizeTop + 1);
-            laneHeaderGapEdges_->raise();
             const QRect gapColumn(gapLeft, 0, gap, timelinePage_->height());
             const QRegion frame = QRegion(timelinePage_->rect()) - contents;
             timelinePage_->setMask(QRegion(timelinePage_->rect()) - (frame & gapColumn));
@@ -3409,8 +3411,7 @@ void TimelineEditorPanel::syncLaneGeometry()
         refreshVerticalRange();
         return;
     }
-    const int contentHeight = std::max(timelineMetrics().laneHeight,
-        laneLayout_->totalSizeHint().height());
+    const int contentHeight = laneLayout_->totalSizeHint().height();
     canvas_->setMinimumHeight(contentHeight);
     laneHost_->setMinimumHeight(contentHeight);
     laneHost_->resize(laneHost_->width(), std::max(contentHeight, scrollArea_->viewport()->height()));

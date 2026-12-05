@@ -120,7 +120,7 @@ void TimelineRuler::syncGeometry()
     const auto& metrics = ThemeManager::instance().metrics();
     const int extent = metrics.iconExtent;
     const int x = segment
-        ? panel_->laneHeaderWidth() - panel_->laneHeaderGap() - metrics.layout.controlGap - extent
+        ? panel_->laneHeaderWidth() - panel_->laneHeaderDividerWidth() - metrics.layout.controlGap - extent
         : (panel_->laneHeaderWidth() - extent) / 2;
     axisModeButton_->setGeometry(x, (timeRulerHeight() - extent) / 2, extent, extent);
     axisModeButton_->setIconSize(QSize(extent, extent));
@@ -181,8 +181,9 @@ void TimelineRuler::paintEvent(QPaintEvent*)
     const auto theme = ThemeManager::instance().snapshot();
     const bool dualAxis = panel_->hasSecondaryAxis();
     const int labelHeight = markerLane_->isVisible() ? markerLane_->y() : rulerHeight;
-    const int gap = panel_->laneHeaderGap();
-    painter.fillRect(0, 0, headerWidth - gap, height(), style.canvasBackground);
+    const int divider = panel_->laneHeaderDividerWidth();
+    const int headerEnd = headerWidth - divider;
+    painter.fillRect(0, 0, headerEnd, height(), style.canvasBackground);
     painter.fillRect(headerWidth, 0, canvasWidth, labelHeight, style.canvasBackground);
     painter.fillRect(headerWidth + canvasWidth, 0, width() - headerWidth - canvasWidth,
         height(), style.canvasBackground);
@@ -192,15 +193,15 @@ void TimelineRuler::paintEvent(QPaintEvent*)
         QRect(headerWidth, 0, canvasWidth, labelHeight),
         panel_->timeTicks(), FontRole::Body, TimeAxisLabelAlignment::AfterTick, dualAxis);
     painter.setPen(style.canvasBorder);
-    painter.drawLine(0, rulerHeight - 1, headerWidth - gap - 1, rulerHeight - 1);
+    painter.drawLine(0, rulerHeight - 1, headerEnd - 1, rulerHeight - 1);
     painter.drawLine(markerLane_->isVisible() ? headerWidth + canvasWidth : headerWidth,
         rulerHeight - 1, width() - 1, rulerHeight - 1);
     const int border = theme->ui.metrics.borderWidth;
-    painter.fillRect(headerWidth - gap - border, 0, border, rulerHeight, style.canvasBorder);
-    if (gap > 0) {
-        painter.fillRect(headerWidth, 0, border, labelHeight, style.canvasBorder);
+    painter.fillRect(headerWidth - border, 0, border, rulerHeight, style.canvasBorder);
+    if (divider > 0) {
+        painter.fillRect(headerEnd, 0, border, rulerHeight, style.canvasBorder);
         if (panel_->laneHeaderResizeHighlighted())
-            painter.fillRect(headerWidth - gap, 0, gap, height(), theme->ui.colors.activated);
+            painter.fillRect(headerEnd + border, 0, divider - 2 * border, height(), theme->ui.colors.activated);
     }
     painter.drawLine(headerWidth + canvasWidth, 0, headerWidth + canvasWidth, height());
     const QRect grip = cursorHandleRect();

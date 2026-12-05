@@ -37,7 +37,7 @@ PlaybackControls::PlaybackControls(QWidget* parent)
     for (auto* button : {playBtn_, stopBtn_, resetBtn_}) {
         button->setProperty("flatIconButton", true);
         ThemeManager::instance().bindMetrics(button, [button](const ThemeMetrics& metrics) {
-            button->setFixedWidth(metrics.control.largeHeight);
+            button->setFixedWidth(qMax(metrics.control.largeHeight, metrics.iconExtent + 2 * metrics.borderWidth));
             button->setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
         });
         button->setAutoRaise(true);

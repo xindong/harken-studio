@@ -171,7 +171,7 @@ public:
     std::vector<TimelineSpan> overlapRegions(int laneIndex) const;
     const ThemeMetrics::Timeline& timelineMetrics() const;
     int laneHeaderWidth() const;
-    int laneHeaderGap() const;
+    int laneHeaderDividerWidth() const;
     bool laneHeaderResizeHighlighted() const { return laneHeaderResizeHighlighted_; }
     QRect laneRect(int index) const;
     int laneHeight(int index) const;

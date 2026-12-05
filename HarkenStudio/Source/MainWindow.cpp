@@ -89,8 +89,8 @@
 #include "Widgets/Assistant/AssistantPanel.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/ControlPanel/ControlPanel.h"
-#include "Widgets/PlatformBar/PlatformBar.h"
-#include "Widgets/PlatformBar/PlaybackControls.h"
+#include "Widgets/MainToolBar/MainToolBar.h"
+#include "Widgets/MainToolBar/PlaybackControls.h"
 #include "Widgets/Common/ToolBarComboBox.h"
 #include "Monitor/MonitorAdapter.h"
 #include "Monitor/MonitorCaptureControlHost.h"
@@ -223,6 +223,8 @@ void applyFramelessFloatingChrome(ads::CFloatingDockContainer* fw)
 #endif
 
 namespace {
+
+constexpr int mainWindowStateVersion = 1;
 
 QStringList itemTitlePath(const ProjectItem* item)
 {
@@ -1388,7 +1390,7 @@ void MainWindow::setupMenuBar()
 
 void MainWindow::setupMainToolBar()
 {
-    auto* toolbar = new PlatformBar(this);
+    auto* toolbar = new MainToolBar(this);
     addToolBar(toolbar);
     playbackControls_ = new PlaybackControls(toolbar);
     toolbar->addCenterWidget(playbackControls_);
@@ -1418,6 +1420,7 @@ void MainWindow::setupMainToolBar()
     auto* remoteAction = new QAction(tr("Remote Connection"), toolbar);
     remoteAction->setCheckable(true);
     auto* button = toolbar->addLeadingAction(remoteAction, QStringLiteral("remoteConnectButton"));
+    button->setProperty("tone", QStringLiteral("remote"));
 
     const auto refresh = [this, button, remoteAction] {
         using harken::studio::bridge::RemoteConnectionState;
@@ -1441,6 +1444,7 @@ void MainWindow::setupMainToolBar()
     captureAction->setObjectName(QStringLiteral("captureAction"));
     captureAction->setCheckable(true);
     auto* captureButton = toolbar->addLeadingAction(captureAction, QStringLiteral("captureButton"));
+    captureButton->setProperty("tone", QStringLiteral("capture"));
     const auto refreshCapture = [this, captureAction, captureButton] {
         const bool capturing = eventCaptureController_->canStop();
         const bool canStart = eventCaptureController_->canStart();
@@ -4092,8 +4096,14 @@ void MainWindow::loadSettings()
     QSettings settings;
     settings.beginGroup("MainWindow");
 
-    if (settings.contains("windowState"))
-        restoreState(settings.value("windowState").toByteArray());
+    const auto state = settings.value("windowState").toByteArray();
+    if (!state.isEmpty() && !restoreState(state, mainWindowStateVersion)) {
+        auto* toolbar = findChild<MainToolBar*>(Qt::FindDirectChildrenOnly);
+        const auto currentName = toolbar->objectName();
+        toolbar->setObjectName(QStringLiteral("platformBar"));
+        restoreState(state);
+        toolbar->setObjectName(currentName);
+    }
 
     settings.endGroup();
 
@@ -4116,7 +4126,7 @@ void MainWindow::saveSettings()
     QSettings settings;
     settings.beginGroup("MainWindow");
     saveWindowPresentation(settings, *this, normalWindowSize_);
-    settings.setValue("windowState", saveState());
+    settings.setValue("windowState", saveState(mainWindowStateVersion));
     settings.endGroup();
 }
 
