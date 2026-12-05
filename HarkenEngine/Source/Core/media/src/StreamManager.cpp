@@ -1,6 +1,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
 #include "harken/media/SmfMedia.h"
+#include "ObservedStreamRead.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/ExternalMediaFile.h"
 #include "harken/media/SmfMediaRoot.h"
@@ -1420,58 +1421,24 @@ void StreamManager::DetachRetiredSlots() {
 }
 
 #if HARKEN_ENGINE_DEV
-namespace {
-// A stack adapter measures the actual provider boundary, including planar and
-// short-read retries. It owns no source and changes neither bytes nor outcomes.
-class ObservedStreamRead final : public StreamByteSource {
-public:
-    ObservedStreamRead(const StreamByteSource& source, VnMonitorStreamFactV1& facts)
-        : source_(source), facts_(facts) {}
-    std::uint64_t ByteCount() const noexcept override { return source_.ByteCount(); }
-    StreamReadResult ReadAt(std::uint64_t offset, void* destination, std::size_t bytes,
-        StreamReadCancellation cancellation) const override {
-        const auto begin = LogTimestampNs();
-        if (facts_.readCalls == 0) facts_.readBeginNs = begin;
-        ++facts_.readCalls;
-        facts_.readOffset = offset;
-        facts_.readRequestedBytes = bytes;
-        facts_.lastReadBytes = 0;
-        try {
-            const auto result = source_.ReadAt(offset, destination, bytes, cancellation);
-            facts_.readEndNs = LogTimestampNs();
-            facts_.readCostNs += facts_.readEndNs - begin;
-            facts_.lastReadBytes = result.bytes;
-            facts_.readBytes += result.bytes;
-            facts_.readStatus = result.status == StreamReadStatus::Cancelled ? 5u :
-                result.status != StreamReadStatus::Ok || result.bytes == 0 || result.bytes > bytes ? 2u : 1u;
-            return result;
-        } catch (...) {
-            facts_.readEndNs = LogTimestampNs();
-            facts_.readCostNs += facts_.readEndNs - begin;
-            facts_.readStatus = 4;
-            throw;
-        }
-    }
-private:
-    const StreamByteSource& source_;
-    VnMonitorStreamFactV1& facts_;
-};
-} // namespace
-
 bool StreamManager::RunChunkJob(ChunkJob& job, ReadWindow& window, VnMonitorStreamFactV1& facts) {
     facts = {};
-    ObservedStreamRead source(*job.file->source, facts);
+    const bool smf = job.file->packRange && job.file->packRange->smf;
+    ScopedSmfReadObservation scope(smf ? &facts : nullptr);
+    ObservedStreamRead observed(*job.file->source, facts);
+    const StreamByteSource& source = smf ? *job.file->source : observed;
     if (job.directMono) {
         StreamReadStatus readStatus = StreamReadStatus::Ok;
         const auto ok = ReadDirectMono(job, source, readStatus);
         if (!ok) {
             if (job.cancellation.IsCancelled() || readStatus == StreamReadStatus::Cancelled) facts.readStatus = 5;
-            else facts.readStatus = readStatus == StreamReadStatus::Ok ? 3u : 2u;
+            else facts.readStatus = readStatus == StreamReadStatus::Ok || (smf && facts.readStatus == 1) ? 3u : 2u;
         }
         return ok;
     }
     if (!ReadChunk(job, window, source)) {
         if (job.cancellation.IsCancelled()) facts.readStatus = 5;
+        else if (smf && facts.readStatus == 1) facts.readStatus = 3;
         else if (facts.readStatus == 0 || facts.readStatus == 1) facts.readStatus = 2;
         return false;
     }

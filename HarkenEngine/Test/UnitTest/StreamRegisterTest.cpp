@@ -2726,6 +2726,50 @@ TEST(StreamRegister, LegalUtf8PathRegistersEndToEnd) {
 } // namespace
 
 
+TEST(StreamRegister, StereoSmfObservationsCountPhysicalProviderShortReads) {
+    using namespace harken;
+    const unsigned frames = HK_SMF_PCM_CHUNK_FRAMES;
+    const auto samples = ServiceSamples(2 * frames, 0);
+    for (bool corrupt : {false, true}) {
+        SCOPED_TRACE(corrupt);
+        EngineSession session(MakeNullConfig(1, 64, kRate));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& streams = session.Engine()->streams;
+        auto source = std::make_shared<ControlledSource>();
+        const SmfInfo info{kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        ASSERT_EQ(VN_OK, BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+            samples.size() * sizeof(float)}, source->bytes));
+        SmfMedia media;
+        ASSERT_EQ(VN_OK, OpenSmfMedia(source, 0, source->ByteCount(), SIZE_MAX, media));
+        std::shared_ptr<const PackMediaRange> range;
+        ASSERT_EQ(VN_OK, PrepareSmfRange(nullptr, media, SIZE_MAX, range));
+        StreamManager::StreamFacts facts{};
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
+        ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 2));
+        source->maxRead = 1024;
+        source->reads = 0;
+        if (corrupt) source->bytes.back() ^= 1;
+
+        std::uint64_t token = 0;
+        ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, frames, 1, &token));
+        const auto monitor = harkentest::monitor::OpenIdentityEvents(4);
+        streams.PublishPlaybackObservations();
+        const auto rows = harkentest::monitor::ReadExecutionEvents<VnMonitorStreamFactV1>(monitor);
+        ASSERT_FALSE(rows.empty());
+        const auto& fact = rows.back().fact;
+        EXPECT_EQ(token, fact.ringToken);
+        EXPECT_GT(source->reads.load(), 1u);
+        EXPECT_EQ(source->reads.load(), fact.totalReadCalls);
+        EXPECT_EQ(media.payload->ByteCount(), fact.totalReadBytes);
+        EXPECT_EQ(source->ByteCount() - source->maxRead, fact.readOffset);
+        EXPECT_GE(fact.readEndNs, fact.readBeginNs + fact.readCostNs);
+        EXPECT_EQ(corrupt ? 3u : 1u, fact.readStatus);
+        EXPECT_EQ(corrupt ? VN_BAD_STREAM_FILE : VN_OK, fact.result);
+        EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), token));
+        EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(monitor));
+    }
+}
+
 TEST(StreamRegister, StreamObservationsMeasureProviderCallsCacheFailuresAndReuse) {
     using Manager = harken::StreamManager;
     class ObservedSource final : public ControlledSource {

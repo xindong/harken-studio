@@ -17,7 +17,6 @@
 #define HK_PCM_CRC_X86 0
 #endif
 #include <bit>
-#include <cassert>
 #include <cstring>
 #include <initializer_list>
 #include <limits>
@@ -340,28 +339,18 @@ bool EqualResidentSamples(const PCMView& left, const PCMView& right) noexcept {
         const auto b = right.encoded->ContentBytes();
         return a.size() == b.size() && !a.empty() && std::memcmp(a.data(), b.data(), a.size()) == 0;
     }
-    assert(left.stride == 1 && right.stride == 1);
-    if (right.sampleFormat == PcmSampleFormat::Float32) {
-        for (std::uint32_t ch = 0; ch < left.channelCount; ++ch) {
-            if (left.sampleFormat == PcmSampleFormat::Float32) {
-                if (std::memcmp(left.channels[ch], right.channels[ch],
-                                static_cast<std::size_t>(left.frames) * sizeof(float)) != 0)
-                    return false;
-            } else {
-                for (std::uint64_t frame = 0; frame < left.frames; ++frame) {
-                    const float sample = left.ReadSample(ch, frame);
-                    if (std::memcmp(&sample, right.SamplePtr(ch, frame), sizeof(float)) != 0)
-                        return false;
-                }
-            }
-        }
+    if (left.channelCount != right.channelCount || left.frames != right.frames) return false;
+    if (left.stride == 1 && right.stride == 1 && left.sampleFormat == right.sampleFormat) {
+        const auto sampleBytes = left.sampleFormat == PcmSampleFormat::Float32 ? sizeof(float) : sizeof(std::int16_t);
+        for (std::uint32_t ch = 0; ch < left.channelCount; ++ch)
+            if (std::memcmp(left.channels[ch], right.channels[ch], left.frames * sampleBytes) != 0) return false;
         return true;
     }
-    if (left.sampleFormat == PcmSampleFormat::Float32) return EqualResidentSamples(right, left);
     for (std::uint32_t ch = 0; ch < left.channelCount; ++ch) {
-        if (std::memcmp(left.channels[ch], right.channels[ch],
-                        static_cast<std::size_t>(left.frames) * sizeof(std::int16_t)) != 0)
-            return false;
+        for (std::uint64_t frame = 0; frame < left.frames; ++frame) {
+            if (std::bit_cast<std::uint32_t>(left.ReadSample(ch, frame)) !=
+                std::bit_cast<std::uint32_t>(right.ReadSample(ch, frame))) return false;
+        }
     }
     return true;
 }

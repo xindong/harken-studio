@@ -4090,6 +4090,50 @@ TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedSmfAndKeepIndependentSo
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, ref.secondAction), kFrames);
 }
 
+TEST(CanonicalPackSetActivate, PlayingResidentSmfReusesIdenticalAudioWithinOneCopyBudget) {
+    using namespace packstream;
+    auto samples = PlanarSignal(0.75f);
+    auto config = StreamConfig();
+    config.maxPackResourceBytes = samples.size() * sizeof(float);
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    PathSet set("smf-playing-resident-budget");
+    const auto writeRevision = [&](unsigned revision) {
+        std::vector<std::uint8_t> smf;
+        const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        EXPECT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+            samples.size() * sizeof(float)}, smf));
+        const SmfReferenceFixture ref{harkentest::ObjectId(8311), false, false, smf};
+        return harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), revision,
+            false, samples, 0, false, 0, nullptr, 0, 0.0f, &ref));
+    };
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_TRUE(writeRevision(1));
+    ASSERT_EQ(VN_OK, Activate(set.members, report));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    harkentest::Capture audio;
+    for (unsigned i = 0; i < kBlocks && Audible(audio) == audio.left.size(); ++i)
+        PumpFiring(session.Engine(), 1, audio);
+    ASSERT_LT(Audible(audio), audio.left.size());
+
+    const auto& registry = session.Engine()->registry;
+    const auto original = registry.ReferenceOf(kSound, registry.CookieOf(kSound));
+    ASSERT_TRUE(writeRevision(2));
+    ASSERT_EQ(VN_OK, Activate(set.members, report, 1));
+    EXPECT_EQ(original.Cost().resource, registry.ReferenceOf(kSound, registry.CookieOf(kSound)).Cost().resource);
+
+    // The final frame of channel two distinguishes interleaved samples with equal prefixes.
+    samples.back() = -samples.back();
+    ASSERT_TRUE(writeRevision(3));
+    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, Activate(set.members, report, 2));
+    PumpFiring(session.Engine(), kBlocks, audio);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(CanonicalPackSetActivate, ReloadingUnchangedPackPicksUpReplacedExternalResidentSmf) {
     using namespace packstream;
     const auto first = PlanarSignal(0.25f);

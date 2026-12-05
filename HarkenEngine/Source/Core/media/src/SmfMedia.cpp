@@ -1,4 +1,5 @@
 #include "harken/media/SmfMedia.h"
+#include "ObservedStreamRead.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/VorbisMedia.h"
 #include <bit>
@@ -36,6 +37,17 @@ public:
     std::uint64_t ByteCount() const noexcept override { return length; }
     StreamReadResult ReadAt(std::uint64_t offset, void* destination, std::size_t bytes,
                             StreamReadCancellation cancel) const override {
+#if HARKEN_ENGINE_DEV
+        if (auto* facts = ScopedSmfReadObservation::Current()) {
+            ObservedStreamRead observed(*file, *facts);
+            return ReadVerified(observed, offset, destination, bytes, cancel);
+        }
+#endif
+        return ReadVerified(*file, offset, destination, bytes, cancel);
+    }
+private:
+    StreamReadResult ReadVerified(const StreamByteSource& source, std::uint64_t offset, void* destination,
+                                  std::size_t bytes, StreamReadCancellation cancel) const {
         if (offset > length || bytes > length - offset || (bytes && !destination)) return {};
         auto* out = static_cast<std::uint8_t*>(destination);
         std::array<std::uint8_t, blockBytes> scratch;
@@ -55,7 +67,7 @@ public:
                 if (at + count != length) count -= count % blockBytes;
             }
             auto* buffer = aligned ? out + done : scratch.data();
-            const auto status = ReadStreamBytes(*file, start + begin, buffer, count, cancel);
+            const auto status = ReadStreamBytes(source, start + begin, buffer, count, cancel);
             if (status != StreamReadStatus::Ok) return {status, 0};
             const auto* expected = directory.data() + first * 8;
             std::size_t checked = 0;
