@@ -46,6 +46,10 @@ public:
         return ReadVerified(*file, offset, destination, bytes, cancel);
     }
 private:
+    StreamReadResult InvalidChecksum() const noexcept {
+        file->NoteSmfChecksumFailure();
+        return {};
+    }
     StreamReadResult ReadVerified(const StreamByteSource& source, std::uint64_t offset, void* destination,
                                   std::size_t bytes, StreamReadCancellation cancel) const {
         if (offset > length || bytes > length - offset || (bytes && !destination)) return {};
@@ -75,11 +79,11 @@ private:
                 const auto second = std::min<std::size_t>(blockBytes, count - checked - blockBytes);
                 const auto* pair = buffer + checked;
                 const auto hashes = Fnv1a64Pair(pair, blockBytes, pair + blockBytes, second);
-                if (hashes[0] != LoadLE64(expected) || hashes[1] != LoadLE64(expected + 8)) return {};
+                if (hashes[0] != LoadLE64(expected) || hashes[1] != LoadLE64(expected + 8)) return InvalidChecksum();
                 checked += blockBytes + second;
                 expected += 16;
             }
-            if (checked < count && Fnv1a64(buffer + checked, count - checked) != LoadLE64(expected)) return {};
+            if (checked < count && Fnv1a64(buffer + checked, count - checked) != LoadLE64(expected)) return InvalidChecksum();
             if (!aligned) std::memcpy(out + done, buffer + inside, take);
             done += aligned ? count : take;
         }

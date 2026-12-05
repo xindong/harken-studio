@@ -118,12 +118,14 @@ VnResult SmfExternalLocator::Acquire(VorbisCodec* codec, std::size_t budget,
     std::lock_guard lock(mutex_);
     std::shared_ptr<const StreamByteSource> source;
     auto result = root_ ? root_->Open(id_, language_, source) : replayOpen_(source);
-    if (auto observer = observer_.lock()) (*observer)(traceToken_, result, source);
+    const auto observer = observer_.lock();
+    if (observer) observer->onOpen(traceToken_, result, source);
     if (result != VN_OK) return result;
     SmfMedia media;
     result = OpenSmfMedia(source, 0, source->ByteCount(), budget, media);
-    if (result != VN_OK) return result;
-    return PrepareSmfRange(codec, media, budget, out);
+    if (result == VN_OK) result = PrepareSmfRange(codec, media, budget, out);
+    if (result != VN_OK && observer) observer->onPrepareFailure(traceToken_, result);
+    return result;
 } catch (const std::bad_alloc&) {
     return VN_PACK_RESIDENT_CAPACITY;
 } catch (const std::filesystem::filesystem_error&) {

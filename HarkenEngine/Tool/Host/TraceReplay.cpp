@@ -300,6 +300,23 @@ bool ReadPortableDesc(ByteReader& r, VnBindingAttachDesc* out) {
     return !r.failed;
 }
 
+// Replay may schedule a prefetch beyond the bytes read during capture. A
+// checksum refusal there cannot be reported as a successful replay.
+class ReplaySmfSource final : public harken::StreamByteSource {
+public:
+    ReplaySmfSource(std::span<const std::uint8_t> bytes, std::atomic<bool>& mismatch)
+        : source_(harken::MakePackSpanSource(bytes)), mismatch_(mismatch) {}
+    std::uint64_t ByteCount() const noexcept override { return source_->ByteCount(); }
+    harken::StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
+                                   harken::StreamReadCancellation cancel) const override {
+        return source_->ReadAt(offset, out, count, cancel);
+    }
+    void NoteSmfChecksumFailure() const noexcept override { mismatch_.store(true, std::memory_order_release); }
+private:
+    std::shared_ptr<const harken::StreamByteSource> source_;
+    std::atomic<bool>& mismatch_;
+};
+
 // Session-lifetime storage for decoded argument blobs whose addresses must
 // outlive the call: PCM sample data registered under the REFERENCE policy
 // stays pinned inside the engine until unregister, so every decoded blob
@@ -312,11 +329,13 @@ struct BlobStore {
     bool usesRecordedStreams = false;
     struct OpenedSmf {
         VnResult result;
+        bool observed;
         std::span<const std::uint8_t> bytes;
     };
     std::map<std::uint64_t, std::deque<OpenedSmf>> smfOpens;
     std::map<std::uint64_t, std::weak_ptr<const harken::PackMediaRange>> smfLocators;
     bool missingSmfOpen = false;
+    std::atomic<bool> smfReadMismatch{false};
 
     std::shared_ptr<const harken::PackMediaRange> SmfLocator(std::uint64_t token) {
         auto& weak = smfLocators[token];
@@ -331,7 +350,10 @@ struct BlobStore {
                 }
                 const auto image = found->second.front();
                 found->second.pop_front();
-                if (image.result == VN_OK) out = harken::MakePackSpanSource(image.bytes);
+                if (image.result == VN_OK) {
+                    if (image.observed) out = std::make_shared<ReplaySmfSource>(image.bytes, smfReadMismatch);
+                    else out = harken::MakePackSpanSource(image.bytes);
+                }
                 return image.result;
             });
         weak = range;
@@ -360,7 +382,7 @@ struct BlobStore {
             const auto* bytes = record.Bytes(count);
             if (record.failed || !token || result > VN_OK || (result != VN_OK && count != 0) ||
                 hash != harken::Fnv1a64(bytes, count)) return false;
-            smfOpens[token].push_back({result, {bytes, count}});
+            smfOpens[token].push_back({result, (flags & harken::kTraceFlagSmfObservedReads) != 0, {bytes, count}});
         }
         return true;
     }
@@ -4601,6 +4623,10 @@ int RunTraceReplay(int argc, char** argv) {
     engine->variableOutcomeSink = nullptr;
     engine->variableOutcomeSinkContext = nullptr;
     Vn_Term();
+    if (exitCode == 0 && cleanEnd && blobs.smfReadMismatch.load(std::memory_order_acquire)) {
+        std::fprintf(stderr, "error: external SMF replay read differs from the recording\n");
+        exitCode = 1;
+    }
 
     if (capture.toFile) {
         capture.file.close();

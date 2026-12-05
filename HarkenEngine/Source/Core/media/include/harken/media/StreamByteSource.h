@@ -32,6 +32,7 @@ public:
     // destructor. The owner calls it only when no reader can still use the
     // source. Plain sources hold no lease.
     virtual void ReleaseLease() const noexcept {}
+    virtual void NoteSmfChecksumFailure() const noexcept {}
     virtual std::uint64_t ByteCount() const noexcept = 0;
     virtual StreamReadResult ReadAt(std::uint64_t offset, void* destination,
         std::size_t bytes, StreamReadCancellation cancellation) const = 0;

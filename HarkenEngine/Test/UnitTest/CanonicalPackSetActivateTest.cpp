@@ -4517,6 +4517,8 @@ struct LogicalMedia : MemoryByteSource {
     VnObjectId id = harkentest::ObjectId(8391);
     std::string language;
     bool missing = false;
+    std::atomic<bool> failNextRead{false};
+    std::uint32_t failedReadBytes = 0;
     VnResult openResult = VN_OK, probeResult = VN_OK;
     unsigned probes = 0, opens = 0;
     std::atomic<unsigned> rootReleases{0};
@@ -4525,6 +4527,11 @@ struct LogicalMedia : MemoryByteSource {
     static std::int32_t Read(void* context, std::uint64_t offset, void* destination, std::uint32_t count,
                              std::uint32_t* read, const VnReadCancellationViewV1* cancel) {
         auto& media = *static_cast<LogicalMedia*>(context);
+        if (media.failNextRead.exchange(false)) {
+            media.failedReadBytes = count;
+            *read = 0;
+            return VN_BYTE_READ_IO_ERROR;
+        }
         if (media.blockReads.load()) {
             media.enteredRead.store(true);
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -4958,6 +4965,62 @@ TEST(CanonicalPackSetActivate, TraceReplaysRepeatedMediaAccessesAcrossContentMem
             ASSERT_EQ(VN_OK, Activate(set.members, report));
             ASSERT_EQ(4u, source.visits);
             ASSERT_EQ(VN_OK, Vn_TraceStop());
+        }
+        std::string output;
+        EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
+    }
+}
+
+TEST(CanonicalPackSetActivate, TracePreservesFirstExternalReadFailure) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.5f);
+    for (const bool streamed : {false, true}) {
+        PathSet set(streamed ? "smf-trace-stream-first-read" : "smf-trace-resident-first-read");
+        const auto trace = set.directory / "first-read.vtrc";
+        VnResult untraced = VN_OK;
+        for (const bool recording : {false, true}) {
+            LogicalMedia media;
+            const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                pcm.size() * sizeof(float)}, media.bytes));
+            const SmfReferenceFixture ref{media.id, true, streamed, {}};
+            ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+                PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto resolver = media.Resolver();
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            if (recording) ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+
+            media.failNextRead = true;
+            VnCanonicalPackSetActivationReportV1 report{};
+            auto members = set.members;
+            auto result = Activate(members, report);
+            if (streamed) {
+                ASSERT_EQ(VN_OK, result);
+                EXPECT_EQ(1u, report.resultSetRevision);
+                VnPostActionDesc post{};
+                post.structSize = sizeof(post);
+                post.actionId = action;
+                VnActionFiringHandle firing{};
+                result = Vn_PostAction(&post, &firing);
+                EXPECT_EQ(0u, firing);
+            } else {
+                EXPECT_EQ(VN_BAD_STREAM_FILE, result);
+                EXPECT_EQ(0u, report.resultSetRevision);
+            }
+            EXPECT_EQ(sizeof(HkSmfHeader), media.failedReadBytes);
+            EXPECT_NE(VN_OK, result);
+            if (!recording) untraced = result;
+            else {
+                EXPECT_EQ(untraced, result);
+                VnSnapshot snapshot{};
+                snapshot.structSize = sizeof(snapshot);
+                ASSERT_EQ(VN_OK, Vn_CaptureSnapshot(&snapshot));
+                EXPECT_EQ(1u, snapshot.traceActive);
+                EXPECT_EQ(0u, snapshot.traceFailed);
+                ASSERT_EQ(VN_OK, Vn_TraceStop());
+            }
         }
         std::string output;
         EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;

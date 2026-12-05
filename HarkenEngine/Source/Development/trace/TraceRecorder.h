@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <deque>
 #include <memory>
 #include <map>
 #include <vector>
@@ -44,6 +45,7 @@ TraceRecorderFault TraceRecorderFaultForTests() noexcept;
 struct Engine;
 struct PlayableControlState;
 class TraceRecorder;
+struct TraceSmfImage;
 struct ProjectGenerationReservationDomainV1;
 
 class PreparedProjectGenerationTraceV1 {
@@ -55,6 +57,7 @@ public:
 
 private:
     friend class TraceRecorder;
+struct TraceSmfImage;
     void Reset() noexcept {
         domain_.reset();
         recorder_ = nullptr;
@@ -201,13 +204,15 @@ private:
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
     std::shared_ptr<SmfExternalLocator::Observer> m_smfObserver;
     std::uint64_t m_nextSmfLocator = 1;
-    using SmfReadImage = std::vector<std::uint8_t>;
-    std::vector<std::pair<std::weak_ptr<const StreamByteSource>, std::shared_ptr<const SmfReadImage>>> m_smfReadImages;
-    std::shared_ptr<std::atomic<bool>> m_smfReadMismatch;
-    struct PendingSmfOpen { std::uint64_t token; VnResult result; std::shared_ptr<const SmfReadImage> image; };
-    std::vector<PendingSmfOpen> m_pendingSmfOpens;
+    struct PendingSmfOpen {
+        VnResult result;
+        std::shared_ptr<TraceSmfImage> image;
+        std::weak_ptr<const StreamByteSource> reader;
+    };
+    std::map<std::uint64_t, std::deque<PendingSmfOpen>> m_pendingSmfOpens;
+    bool m_smfReadMismatch = false;
     unsigned m_openScribes = 0;
-    void FlushSmfOpens() noexcept;
+    void FlushSmfOpens(bool stopping = false) noexcept;
     void RecordSmfOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;

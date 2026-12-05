@@ -39,6 +39,7 @@
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/SmfMediaRoot.h"
 #include "ResidentPackDirectory.h"
+#include "TraceSmfSource.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
 #include "harken/core/PackComposition.h"
 #include "harken/core/PlayablePropertyRuntime.h"
@@ -130456,39 +130457,47 @@ struct TraceExternalSmf final : PackSmfReadObserver {
     explicit TraceExternalSmf(TraceRecorder* recorder) : recorder(recorder) {}
     TraceRecorder* recorder;
     std::vector<Access> accesses;
+    std::shared_ptr<TraceSmfImage> pending;
 
     void FailTrace() noexcept { (void)tracing::RecordPackBytes(recorder, nullptr, 0); }
 
     void OnLocate(const PackSoundMediaReference& ref, VnResult result,
                   const std::shared_ptr<const PackMediaRange>& range) noexcept override try {
+        CommitReads(VN_OK);
+        if (!tracing::Active(recorder)) return;
         const auto token = result == VN_OK ? tracing::ObserveSmfOpens(recorder, *range->external) : 0;
         accesses.push_back({ref.mediaId, ref.language, true, result, token});
     } catch (const std::bad_alloc&) { FailTrace(); }
 
     void OnOpen(const PackSoundMediaReference& ref, VnResult result,
                 std::shared_ptr<const StreamByteSource>& source) noexcept override try {
+        CommitReads(VN_OK);
+        if (!tracing::Active(recorder)) return;
         if (result != VN_OK) {
             accesses.push_back({ref.mediaId, ref.language, false, result, 0});
             return;
         }
         const auto size = source->ByteCount();
-        std::uint64_t resource = UINT64_MAX; // An opened, empty file still runs the SMF header check.
-        if (size) {
-            if (size > UINT32_MAX - 24u) {
-                FailTrace();
-                return;
-            }
-            auto bytes = std::make_shared_for_overwrite<std::uint8_t[]>(static_cast<std::size_t>(size));
-            if (ReadStreamBytes(*source, 0, bytes.get(), size, {}) != StreamReadStatus::Ok) {
-                FailTrace();
-                return;
-            }
-            resource = tracing::RecordPackBytes(recorder, bytes.get(), size);
-            if (!resource) return;
-            source = MakePackSpanSource({bytes.get(), static_cast<std::size_t>(size)}, bytes);
-        }
-        accesses.push_back({ref.mediaId, ref.language, false, VN_OK, resource});
+        if (size > UINT32_MAX - 24u) { FailTrace(); return; }
+        auto image = std::make_shared<TraceSmfImage>(static_cast<std::size_t>(size));
+        auto observed = std::make_shared<TraceSmfSource>(source, image);
+        accesses.push_back({ref.mediaId, ref.language, false, VN_OK, UINT64_MAX});
+        pending = std::move(image);
+        source = std::move(observed);
     } catch (const std::bad_alloc&) { FailTrace(); }
+
+    void CommitReads(VnResult activation) noexcept {
+        auto image = std::move(pending);
+        if (!image || !tracing::Active(recorder)) return;
+        auto& access = accesses.back();
+        if (image->readFailed) {
+            if (activation == VN_OK) { FailTrace(); return; }
+            access.result = activation;
+            access.resource = 0;
+        } else if (!image->bytes.empty()) {
+            access.resource = tracing::RecordPackBytes(recorder, image->bytes.data(), image->bytes.size());
+        }
+    }
 };
 
 VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
@@ -132162,6 +132171,7 @@ VnResult ActivateCanonicalPackSetV2(
     const auto result = ActivateCanonicalPackSetImpl(engine, &desc, outReport, &operations,
         recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr);
     if (!recording) return result;
+    external.CommitReads(result);
     auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
     const bool externalRefusal = !external.accesses.empty() && external.accesses.back().result != VN_OK;
     if (!externalRefusal &&
