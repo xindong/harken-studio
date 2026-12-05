@@ -18,20 +18,19 @@ namespace Harken
         private readonly Func<ulong> revision;
         private readonly PackDirectorySource directory;
         internal readonly ApkPackSource Apk;
-        private readonly PackArchive archive;
         private readonly Func<string, VnObjectId, byte[], PackMetadataCapture> snapshot;
         private readonly Func<PackMetadataInput, VnResult> snapshotValidation;
         public string Language { get; }
         public bool IsAsync => asyncReader != null;
         internal bool IsDirectory => directory != null;
         internal bool IsResidentDirectory => directory?.IsResidentDirectory == true;
-        internal string Root => directory?.Root ?? archive?.Root ?? string.Empty;
+        internal string Root => directory?.Root ?? string.Empty;
 
         private PackSource(string language, Func<string, byte[]> reader = null,
             Func<string, CancellationToken, Task<byte[]>> asyncReader = null,
             Func<ulong> revision = null, PackDirectorySource directory = null,
             Func<string, VnObjectId, byte[], PackMetadataCapture> snapshot = null,
-            Func<PackMetadataInput, VnResult> snapshotValidation = null, PackArchive archive = null, ApkPackSource apk = null)
+            Func<PackMetadataInput, VnResult> snapshotValidation = null, ApkPackSource apk = null)
         {
             if (!PackDirectorySource.ValidLanguage(language)) throw new ArgumentException("Invalid Pack language.", nameof(language));
             Language = language ?? string.Empty;
@@ -39,7 +38,6 @@ namespace Harken
             this.asyncReader = asyncReader;
             this.revision = revision;
             this.directory = directory;
-            this.archive = archive;
             Apk = apk;
             this.snapshot = snapshot;
             this.snapshotValidation = snapshotValidation;
@@ -47,9 +45,6 @@ namespace Harken
 
         internal static PackSource FromApk(ApkPackSource apk, Func<string, CancellationToken, Task<byte[]>> reader, string language)
             => new PackSource(language, asyncReader: reader, apk: apk);
-
-        internal static PackSource FromArchive(PackArchive archive, string language)
-            => new PackSource(language, archive: archive);
 
         internal static PackSource FromSnapshot(string language,
             Func<string, VnObjectId, byte[], PackMetadataCapture> capture, Func<PackMetadataInput, VnResult> validate)
@@ -75,7 +70,7 @@ namespace Harken
         {
             if (snapshot != null) return null;
             return new PackSource(language, reader, asyncReader, revision,
-                directory?.ForLanguage(language), archive: archive, apk: Apk);
+                directory?.ForLanguage(language), apk: Apk);
         }
 
         internal static bool HasControlContext => SynchronizationContext.Current != null &&
@@ -126,7 +121,6 @@ namespace Harken
         private async Task<byte[]> Read(string path, CancellationToken cancellation, Action<bool> readPhase)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (archive != null) return archive.Read(path);
             Task<byte[]> pending = null;
             byte[] bytes = null;
             readPhase?.Invoke(true);

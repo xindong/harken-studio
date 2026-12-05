@@ -308,8 +308,6 @@ namespace Harken
                     packSource = null;
                     actionSources.Clear();
                     pendingActionSources.Clear();
-                    ownedArchive?.Dispose();
-                    ownedArchive = null;
                     packLocators = null;
                     directoryLease = null;
                     packOwners = Array.Empty<SharedPack>();

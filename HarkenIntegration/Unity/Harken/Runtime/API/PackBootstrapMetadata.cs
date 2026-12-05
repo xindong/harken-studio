@@ -10,7 +10,6 @@ namespace Harken
     {
         internal IReadOnlyDictionary<ulong, string> packLocators;
         private PackSource packSource;
-        internal PackArchive ownedArchive;
         private SharedPack[] packOwners = Array.Empty<SharedPack>();
         private VnCanonicalPackSetMemberV2[] packKeepMembers = Array.Empty<VnCanonicalPackSetMemberV2>();
         private VnCanonicalPackSetMemberResultV1[] packKeepResults = Array.Empty<VnCanonicalPackSetMemberResultV1>();
@@ -582,41 +581,6 @@ namespace Harken
             catch (IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
         }
 
-        /// <summary>Starts from a published platform ZIP. The session owns the open archive.</summary>
-        public static VnResult StartArchive(string archivePath, string language, ref VnConfig config,
-            out PackBootstrapSession session)
-            => StartArchive(archivePath, language, ref config, out session, CancellationToken.None);
-
-        private static VnResult StartArchive(string archivePath, string language, ref VnConfig config,
-            out PackBootstrapSession session, CancellationToken cancellation, ulong outputTicket = 0)
-        {
-            session = null;
-            cancellation.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(archivePath) || !PackDirectorySource.ValidLanguage(language))
-                return VnResult.VN_INVALID_ARG;
-            PackArchive archive = null;
-            try
-            {
-                archive = new PackArchive(archivePath);
-                VnResult result = CaptureAndStart(PackSource.FromArchive(archive, language), ref config,
-                    out session, cancellation, outputTicket);
-                if (session != null)
-                {
-                    session.ownedArchive = archive;
-                    archive = null;
-                }
-                return result;
-            }
-            catch (InvalidDataException) { return VnResult.VN_BAD_PACK; }
-            catch (FileNotFoundException) { return VnResult.VN_CONTENT_NOT_LOADED; }
-            catch (DirectoryNotFoundException) { return VnResult.VN_CONTENT_NOT_LOADED; }
-            catch (UnauthorizedAccessException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
-            catch (IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
-            catch (OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
-            catch (ArgumentException) { return VnResult.VN_INVALID_ARG; }
-            finally { archive?.Dispose(); }
-        }
-
         /// <summary>Starts an explicitly selected Pack source with Init only.</summary>
         public static VnResult Start(PackSource source, ref VnConfig config, out PackBootstrapSession session)
         {
@@ -636,12 +600,6 @@ namespace Harken
             try
             {
                 if (ownedTicket != 0) outputTicket = ownedTicket;
-                string archive = Path.Combine(source.Root, PackArchive.FileName);
-                if (File.Exists(archive) && !File.Exists(Path.Combine(source.Root, "Init.hrp")) && !File.Exists(Path.Combine(source.Root, "Init.bytes")) &&
-                    !File.Exists(Path.Combine(source.Root, "Init.json")))
-                {
-                    return StartArchive(archive, source.Language, ref config, out session, cancellation, outputTicket);
-                }
                 return CaptureAndStart(source, ref config, out session, cancellation, outputTicket);
             }
             finally { HarkenEngine.CancelOutputPreparation(ownedTicket); }

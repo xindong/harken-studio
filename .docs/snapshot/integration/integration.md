@@ -25,7 +25,7 @@
 | 调用顺序与生命周期 | 不缓存局部值或重排跨 scope 写入 | 同步提交，显式无效 Emitter 拒绝，组件销毁结束 Emitter 及其局部状态 | 一致 |
 | 原生库版本 | 发行构建不含开发能力 | 随包提供正式版 `HarkenEngine` 与开发版 `HarkenEngineDev`；项目设置可选自动、正式或开发，自动时编辑器与 Development Build 使用开发版；ABI 主版本不一致时拒绝启动 | 已实现 |
 | 容量 | 运行期存储按需增长 | Pack、Action、firing、Emitter 与 Variable 不再有可配置上限；Max Voices 默认 0，按需增长至 16384；旧设置属性标记废弃且无效 | 已实现 |
-| Pack 读取形式 | 同一套启动与准备入口覆盖各交付形式 | 支持目录、StreamingAssets（含 Android）、自定义同步与异步 reader、TextAsset；目录来源识别逐包压缩、平台 ZIP 与 Windows 常驻三种发布形式 | 已实现 |
+| Pack 读取形式 | 同一套启动与准备入口覆盖各交付形式 | 支持目录、StreamingAssets（含 Android）、自定义同步与异步 reader、TextAsset；目录来源识别逐包压缩和 Windows 常驻发布形式 | 已实现 |
 | Pack 元数据 | 每个包版本只读取一个元数据版本 | 当前为 5，其他版本返回 `VN_BAD_PACK`，Pack 二进制版本由引擎校验 | 一致 |
 | 语言切换 | 会话内切换且不产生混合状态 | `SetLanguageAsync` 成组替换已装载的 Action，失败不改变任何内容；已在播放的声音保持原语言 | 已实现 |
 | 首关启动 | 启动与首关准备可并行 | `StartLevelAsync` 启动会话并准备首关 Action；Windows 在装载期间后台打开设备，默认组件启动同样提前打开设备 | 已实现 |
@@ -52,7 +52,7 @@
 | Unity 身份 | 外层分发命名不改变 Unity 包标识、程序集、GUID 或工程安装位置 |
 | 运行库升级 | 游戏工程需更新集成包才能获得原生运行库修正，单独升级 Studio 不会替换游戏工程运行库 |
 | Schema 兼容 | Studio 0.10.0 写出 Pack 5 与 PackMetadata 5。升级游戏项目时，用 Studio 0.10.0 重新导出旧 Pack，并与 0.10.0 集成包一起交付 |
-| 发布工具 | 仓内 `HarkenIntegration/Test/PackPublishing` 的 Python 工具调用 StudioCLI 导出后生成逐包压缩、平台 ZIP 或 Windows 常驻发布物。三种形式均按原路径交付平台 `Media/` 下的文件，ZIP 发布时 `Media/` 与 `Packs.zip` 并列。Unity 集成包只分发 `Unity/Harken` 下的内容 |
+| 发布工具 | 仓内 `HarkenIntegration/Test/PackPublishing` 的 Python 工具调用 StudioCLI 导出后生成逐包压缩或 Windows 常驻发布物。两种形式均按原路径交付平台 `Media/` 下的文件。Unity 集成包只分发 `Unity/Harken` 下的内容 |
 
 ## 命名与兼容边界
 
