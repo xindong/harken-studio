@@ -4029,6 +4029,15 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         ++d.expectedFileBytes;
         EXPECT_EQ(VN_PACK_STALE_REVISION, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
         --d.expectedFileBytes;
+#ifdef _WIN32
+        const auto mixedCaseRoot = set.directory.parent_path() / "Smf-file-inspection";
+        const auto mixedCaseText = mixedCaseRoot.string();
+        d.utf8ContainmentRoot = mixedCaseText.c_str();
+        std::error_code error;
+        const auto sameDirectory = std::filesystem::equivalent(set.directory, mixedCaseRoot, error);
+        EXPECT_EQ(sameDirectory ? VN_OK : VN_PACK_PATH_ESCAPE,
+                  Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+#endif
         const auto otherRoot = (set.directory / "Other").string();
         d.utf8ContainmentRoot = otherRoot.c_str();
         EXPECT_EQ(VN_PACK_PATH_ESCAPE, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));

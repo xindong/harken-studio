@@ -38,21 +38,39 @@ bool DiskSpelling(const std::filesystem::path& directory, std::filesystem::path&
     name = data.cFileName;
     return true;
 }
+
+bool SamePackRoot(const std::filesystem::path& root, const std::filesystem::path& candidate) {
+    if (root == candidate) return true;
+    if (CompareStringOrdinal(root.c_str(), -1, candidate.c_str(), -1, TRUE) != CSTR_EQUAL)
+        return false;
+    // Case-sensitive Windows directories can contain both spellings.
+    std::error_code error;
+    return std::filesystem::equivalent(root, candidate, error);
+}
 #endif
 
 VnResult OpenDirectoryPack(const char* root, const char* path, std::shared_ptr<const StreamByteSource>& file) {
     std::filesystem::path directory, absolute;
     if (!TryMakeUtf8Path(root, &directory) || !directory.is_absolute() ||
         !TryMakeUtf8Path(path, &absolute) || !absolute.is_absolute()) return VN_INVALID_ARG;
+#ifdef _WIN32
+    directory = directory.lexically_normal();
+    if (directory.has_relative_path() && !directory.has_filename()) directory = directory.parent_path();
+    auto parent = absolute.make_preferred().parent_path();
+    if (!SamePackRoot(directory, parent)) {
+        parent = parent.parent_path();
+        if (!SamePackRoot(directory, parent)) return VN_PACK_PATH_ESCAPE;
+    }
+    const auto relative = absolute.lexically_relative(parent);
+#else
     const auto relative = absolute.lexically_relative(directory);
+#endif
     auto language = relative.parent_path();
     auto name = relative.filename();
     if (relative.empty() || name.empty() || name == "." || name == ".." || language == "." ||
         language == ".." || language != language.filename()) return VN_PACK_PATH_ESCAPE;
 #ifdef _WIN32
     // The containment check compares the final handle path using the filesystem's spelling.
-    directory = directory.lexically_normal();
-    if (directory.has_relative_path() && !directory.has_filename()) directory = directory.parent_path();
     auto rootName = directory.filename();
     std::error_code error;
     directory = std::filesystem::canonical(directory.parent_path(), error);
