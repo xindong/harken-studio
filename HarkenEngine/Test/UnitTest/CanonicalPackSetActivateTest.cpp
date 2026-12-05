@@ -4859,6 +4859,54 @@ TEST(CanonicalPackSetActivate, TraceReplaysExternalMediaActivationRefusals) {
     EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
+TEST(CanonicalPackSetActivate, TraceStopsOpeningMediaWhenAnEarlierResidentSmfIsInvalid) {
+    using namespace packstream;
+    std::filesystem::path trace;
+    const auto pcm = PlanarSignal(0.5f);
+    for (bool recording : {false, true}) {
+        SCOPED_TRACE(recording);
+        PathSet set("smf-trace-open-order");
+        trace = set.directory / "order.vtrc";
+        struct Sources {
+            LogicalMedia empty, later;
+            unsigned laterOpens = 0;
+        } sources;
+        sources.empty.id = harkentest::ObjectId(8311);
+        const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+            {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, sources.later.bytes));
+        EngineSession session(StreamConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &sources,
+            +[](void* context, VnObjectId id, const char* language, VnByteSourceDescV1* out) -> VnResult {
+                auto& sources = *static_cast<Sources*>(context);
+                if (id == sources.empty.id) return LogicalMedia::Resolve(&sources.empty, id, language, out);
+                if (id == sources.later.id && out && ++sources.laterOpens == 1) return VN_PACK_PROVIDER_FAILED;
+                return LogicalMedia::Resolve(&sources.later, id, language, out);
+            }, +[](void*) {}};
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        if (recording) ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+        VnCanonicalPackSetActivationReportV1 report{};
+        const auto activate = [&](const SmfReferenceFixture& ref) {
+            EXPECT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
+                PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
+            return Activate(set.members, report);
+        };
+        const SmfReferenceFixture both{sources.empty.id, true, false, sources.empty.bytes,
+            harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1),
+            {}, sources.later.id};
+        ASSERT_EQ(VN_BAD_STREAM_FILE, activate(both));
+        ASSERT_EQ(0u, sources.laterOpens);
+        const SmfReferenceFixture later{sources.later.id, true, false, sources.later.bytes};
+        ASSERT_EQ(VN_PACK_PROVIDER_FAILED, activate(later));
+        ASSERT_EQ(VN_OK, activate(later));
+        EXPECT_EQ(2u, sources.laterOpens);
+        if (recording) ASSERT_EQ(VN_OK, Vn_TraceStop());
+    }
+    std::string output;
+    EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
+}
+
 TEST(CanonicalPackSetActivate, TraceReplaysExternalStreamOpenBackpressure) {
     using namespace packstream;
     LogicalMedia media;

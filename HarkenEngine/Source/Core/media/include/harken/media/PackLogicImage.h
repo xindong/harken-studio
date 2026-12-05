@@ -425,9 +425,18 @@ struct PackCanonicalReadHooksForTests {
     void* userData = nullptr;
 };
 class SmfMediaRoot;
+struct PackMediaRange;
+struct PackSmfReadObserver {
+    virtual void OnLocate(const PackSoundMediaReference&, VnResult,
+                          const std::shared_ptr<const PackMediaRange>&) noexcept = 0;
+    virtual void OnOpen(const PackSoundMediaReference&, VnResult,
+                        std::shared_ptr<const StreamByteSource>&) noexcept = 0;
+protected:
+    ~PackSmfReadObserver() = default;
+};
 VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes);
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackSmfReadObserver* observer = nullptr);
 std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
     std::shared_ptr<const std::uint8_t[]> lifetime = {});
 VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
@@ -435,7 +444,7 @@ VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
-    std::shared_ptr<const std::uint8_t[]> snapshot = {});
+    std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackSmfReadObserver* observer = nullptr);
 VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     PackCanonicalImage* out, std::vector<PCMRegistry::PreparedPackSamples>* samples,
     std::uint64_t* byteCount, std::uint64_t* artifactHash, std::uint64_t maxBytes,

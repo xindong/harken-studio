@@ -2381,7 +2381,7 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
 
 VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes) try {
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackSmfReadObserver* observer) try {
     if (image.soundMediaReferences.size() != image.media.size()) return VN_BAD_PACK;
     detail::PackDecodeCharge ownership(staging.Budget()), scratch(staging.Budget());
     std::vector<PCMRegistry::PreparedPackSamples> completed;
@@ -2404,17 +2404,18 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
             formats[i] = formats[prior->second];
             continue;
         }
-        if (external && !root) return VN_CONTENT_NOT_LOADED;
         std::shared_ptr<const PackMediaRange> range;
         VnResult result;
         if (external && stream) {
-            result = root->Locate(ref.mediaId, ref.language, range);
+            result = root ? root->Locate(ref.mediaId, ref.language, range) : VN_CONTENT_NOT_LOADED;
+            if (observer) observer->OnLocate(ref, result, range);
         } else {
             auto bytes = source;
             auto offset = row.blobOffset;
             auto count = row.blobBytes;
             if (external) {
-                result = root->Open(ref.mediaId, ref.language, bytes);
+                result = root ? root->Open(ref.mediaId, ref.language, bytes) : VN_CONTENT_NOT_LOADED;
+                if (observer) observer->OnOpen(ref, result, bytes);
                 if (result != VN_OK) return result;
                 offset = 0;
                 count = bytes->ByteCount();
@@ -2515,13 +2516,13 @@ VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
-    std::shared_ptr<const std::uint8_t[]> snapshot) try {
+    std::shared_ptr<const std::uint8_t[]> snapshot, PackSmfReadObserver* observer) try {
     if (!snapshot) for (const auto& ref : image.soundMediaReferences) {
         if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
             return VN_CAPABILITY_UNAVAILABLE;
     }
     return PreparePackSmfMedia(image, MakePackSpanSource(bytes, std::move(snapshot)), registry,
-        root, samples, staging, maxResidentBytes);
+        root, samples, staging, maxResidentBytes, observer);
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 
 void CollectSoundStreaming(const ContainerWorldInstallViewV1& view,
