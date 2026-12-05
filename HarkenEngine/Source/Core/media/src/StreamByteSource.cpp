@@ -201,7 +201,21 @@ std::shared_ptr<const StreamByteSource> OpenContainedMediaSource(const std::file
     std::replace(wanted.begin(), wanted.end(), L'/', L'\\');
     if (wanted.starts_with(LR"(\\?\UNC\)")) wanted = LR"(\\)" + wanted.substr(8);
     else if (wanted.starts_with(LR"(\\?\)")) wanted.erase(0, 4);
-    if (actual != wanted) return {};
+    if (actual != wanted) {
+        if (CompareStringOrdinal(actual.c_str(), -1, wanted.c_str(), -1, TRUE) != CSTR_EQUAL) return {};
+        const std::filesystem::path actualFile(actual);
+        auto actualRoot = actualFile.parent_path();
+        if (!language.empty()) actualRoot = actualRoot.parent_path();
+        if (actualRoot / language / filename != actualFile) return {};
+        // A registered root can acquire its on-disk casing after registration.
+        // Accept that spelling only for the same directory, without redirection.
+        for (auto path = root; path.has_relative_path(); path = path.parent_path()) {
+            const auto attributes = GetFileAttributesW(path.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+        }
+        std::error_code error;
+        if (!std::filesystem::equivalent(root, actualRoot, error)) return {};
+    }
     source->length = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
 #else
     struct Directory {

@@ -4037,12 +4037,15 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         const auto sameDirectory = std::filesystem::equivalent(set.directory, mixedCaseRoot, error);
         EXPECT_EQ(sameDirectory ? VN_OK : VN_PACK_PATH_ESCAPE,
                   Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
+#endif
+        d.utf8ContainmentRoot = root.c_str();
+        const auto dottedMember = (set.directory / "." / std::filesystem::path(set.content).filename()).string();
+        EXPECT_EQ(VN_OK, Vn_InspectCanonicalPackFileV1(dottedMember.c_str(), &d, &file));
         const auto dotted = set.directory.parent_path() / "." / set.directory.filename();
         const auto dottedRoot = dotted.string();
         const auto dottedFile = (dotted / std::filesystem::path(set.content).filename()).string();
         d.utf8ContainmentRoot = dottedRoot.c_str();
         EXPECT_EQ(VN_OK, Vn_InspectCanonicalPackFileV1(dottedFile.c_str(), &d, &file));
-#endif
         const auto otherRoot = (set.directory / "Other").string();
         d.utf8ContainmentRoot = otherRoot.c_str();
         EXPECT_EQ(VN_PACK_PATH_ESCAPE, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));

@@ -94,6 +94,25 @@ TEST_F(ExternalSmf, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlo
     EXPECT_FLOAT_EQ(0.5f, chunk.front());
 }
 
+#ifdef _WIN32
+TEST_F(ExternalSmf, RootCanBeInstalledAfterRegistrationWithItsOnDiskCasing) {
+    const auto requested = dir / "late_media";
+    const auto installed = dir / "Late_Media";
+    ASSERT_EQ(VN_OK, harken::SmfMediaRoot::Create(harken::Utf8PathString(requested).c_str(), root));
+    std::filesystem::create_directories(installed / "English");
+    path = installed / "English" / path.filename();
+    ASSERT_NO_FATAL_FAILURE(Write(0.25f));
+
+    std::error_code error;
+    const auto sameDirectory = std::filesystem::equivalent(requested, installed, error);
+    std::shared_ptr<const harken::PackMediaRange> locator;
+    std::shared_ptr<const harken::StreamByteSource> source;
+    const auto expected = sameDirectory ? VN_OK : VN_CONTENT_NOT_LOADED;
+    EXPECT_EQ(expected, root->Locate(mediaId, "English", locator));
+    EXPECT_EQ(expected, root->Open(mediaId, "English", source));
+}
+#endif
+
 TEST_F(ExternalSmf, ResidentSnapshotPreservesBothChannelsAndTailAfterFileRemoval) {
     ASSERT_NO_FATAL_FAILURE(Write(0.75f));
     std::shared_ptr<const harken::StreamByteSource> opened;

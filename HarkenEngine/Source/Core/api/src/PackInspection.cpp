@@ -26,6 +26,14 @@
 namespace {
 using namespace harken;
 
+std::filesystem::path PackDirectorySpelling(const std::filesystem::path& path) {
+    auto directory = path.root_path();
+    for (const auto& component : path.relative_path()) {
+        if (!component.empty() && component != ".") directory /= component;
+    }
+    return directory.make_preferred();
+}
+
 #ifdef _WIN32
 bool DiskSpelling(const std::filesystem::path& directory, std::filesystem::path& name) {
     if (name.empty()) return true;
@@ -37,14 +45,6 @@ bool DiskSpelling(const std::filesystem::path& directory, std::filesystem::path&
         CompareStringOrdinal(name.c_str(), -1, data.cFileName, -1, TRUE) != CSTR_EQUAL) return false;
     name = data.cFileName;
     return true;
-}
-
-std::filesystem::path PackDirectorySpelling(const std::filesystem::path& path) {
-    auto directory = path.root_path();
-    for (const auto& component : path.relative_path()) {
-        if (!component.empty() && component != ".") directory /= component;
-    }
-    return directory.make_preferred();
 }
 
 bool SamePackRoot(const std::filesystem::path& root, const std::filesystem::path& candidate) {
@@ -61,9 +61,9 @@ VnResult OpenDirectoryPack(const char* root, const char* path, std::shared_ptr<c
     std::filesystem::path directory, absolute;
     if (!TryMakeUtf8Path(root, &directory) || !directory.is_absolute() ||
         !TryMakeUtf8Path(path, &absolute) || !absolute.is_absolute()) return VN_INVALID_ARG;
-#ifdef _WIN32
     directory = PackDirectorySpelling(directory);
     absolute = PackDirectorySpelling(absolute.parent_path()) / absolute.filename();
+#ifdef _WIN32
     auto parent = absolute.parent_path();
     if (!SamePackRoot(directory, parent)) {
         parent = parent.parent_path();
