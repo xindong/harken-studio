@@ -21,9 +21,9 @@ namespace Harken.Unity
                 return PackSource.FromDirectory(uri.LocalPath, language);
             string root = platformRoot.TrimEnd('/', '\\');
             int thread = Environment.CurrentManagedThreadId;
-            var apk = ApkPackSource.FromUri(root);
-            if (apk != null)
-                return PackSource.FromApk(apk, (path, token) => Read(root, path, thread, token), language);
+            if (root.StartsWith("jar:file:", StringComparison.OrdinalIgnoreCase) &&
+                HarkenEngine.TryGetAbi(out var abi) && abi.minor >= 11)
+                return PackSource.FromApk(ApkPackSource.FromUri(root), (path, token) => Read(root, path, thread, token), language);
             return PackSource.FromAsyncReader((path, token) => Read(root, path, thread, token), language);
         }
 

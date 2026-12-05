@@ -177,8 +177,6 @@ namespace Harken
                 string scope = name == null ? string.Empty : Language;
                 string basename = name ?? "Init";
                 string prefix = scope.Length == 0 ? string.Empty : scope + "/";
-                if (Apk != null && (!HarkenEngine.TryGetAbi(out var abi) || abi.minor < 11))
-                    return new PackMetadataCapture(VnResult.VN_CAPABILITY_UNAVAILABLE);
                 if (Apk != null && scope.Length != 0 && Apk.Find(prefix + basename + ".bytes") == null &&
                     Apk.Find(prefix + basename + ".json") == null) { prefix = scope = string.Empty; }
                 var entry = Apk?.Find(prefix + basename + ".bytes");

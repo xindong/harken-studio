@@ -703,9 +703,12 @@ namespace Harken
             ulong[] startupIds = null, IReadOnlyDictionary<ulong, string> locators = null, ulong outputTicket = 0)
         {
             session = null;
+            bool ownsEngine = false;
+            VnResult result;
+            VnResult terminated = VnResult.VN_OK;
             try
             {
-                VnResult result = PackByteProvider.InspectInit(init.Facts.packStableId, PackByteProvider.PreparedBytes,
+                result = PackByteProvider.InspectInit(init.Facts.packStableId, PackByteProvider.PreparedBytes,
                     init.Bytes, out InitPackInspection inspection);
                 if (result != VnResult.VN_OK) return result;
                 result = ApplyRecommendations(ref config, inspection, 0);
@@ -728,24 +731,27 @@ namespace Harken
                 using var initGuard = guards;
                 result = HarkenEngine.Init(config, outputTicket);
                 if (result != VnResult.VN_OK) return result;
+                ownsEngine = true;
                 VnCanonicalPackSetActivationReportV1 report = default;
                 if (source.Apk != null) result = source.Apk.Register();
                 else if (mediaDirectory != null && HarkenEngine.NativeAbiMinor >= 9)
                     result = MediaFiles.SetRoot(mediaDirectory);
                 if (result == VnResult.VN_OK)
                     result = PackMetadataNative.Activate(members, default, 0, out report, out _);
-                if (result != VnResult.VN_OK)
+                if (result == VnResult.VN_OK)
                 {
-                    VnResult terminated = HarkenEngine.Term();
-                    return terminated == VnResult.VN_OK ? result : terminated;
+                    candidate.CompletePackSourceStartup(report, names);
+                    session = candidate;
                 }
-                candidate.CompletePackSourceStartup(report, names);
-                session = candidate;
-                return VnResult.VN_OK;
             }
-            catch (OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
-            catch (ArgumentException) { return VnResult.VN_INVALID_ARG; }
-            catch (IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
+            catch (OutOfMemoryException) { result = VnResult.VN_DEVICE_ERROR; }
+            catch (ArgumentException) { result = VnResult.VN_INVALID_ARG; }
+            catch (IOException) { result = VnResult.VN_PACK_PROVIDER_FAILED; }
+            finally
+            {
+                if (ownsEngine && session == null) terminated = HarkenEngine.Term();
+            }
+            return terminated == VnResult.VN_OK ? result : terminated;
         }
     }
 }
