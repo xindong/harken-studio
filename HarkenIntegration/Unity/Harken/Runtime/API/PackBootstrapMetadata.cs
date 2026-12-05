@@ -75,7 +75,7 @@ namespace Harken
             return PrepareActionPacks(new[] { name }, projectId, true, out preparation);
         }
 
-        private VnResult PrepareActionPacks(string[] names, string project, bool refresh, out ActionPreparation preparation)
+        internal VnResult PrepareActionPacks(string[] names, string project, bool refresh, out ActionPreparation preparation)
         {
             preparation = null;
             VnResult allowed = PackMutationAllowed();

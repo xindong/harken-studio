@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Security.Cryptography;
 
 namespace Harken
@@ -13,6 +15,8 @@ namespace Harken
             internal PackMetadataInput Input;
             internal byte[] Digest;
             internal long ByteCount;
+            internal ulong?[] ExternalMedia = Array.Empty<ulong?>();
+            internal ulong MediaRevision;
             internal VnPackOccurrenceFactV1[] Occurrences;
             internal VnPackMediaFactV1[] Media;
             internal string Path => (Input.Names.Language.Length == 0 ? "" : Input.Names.Language + "/") + Input.Names.Name;
@@ -39,6 +43,7 @@ namespace Harken
                 if (result != VnResult.VN_OK) { diagnostic = "Init: " + result; return result; }
                 next.initDigest = Hash(next.Init.Bytes);
                 var roots = new HashSet<VnObjectId>();
+                var mediaFiles = new Dictionary<string, ulong?>(StringComparer.Ordinal);
                 foreach (string name in candidates.Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal))
                 {
                     if (!PackMetadata.IsName(name) || name == "Init")
@@ -57,6 +62,13 @@ namespace Harken
                     { diagnostic = "Duplicate Pack or Action identity: " + name; return VnResult.VN_BAD_PACK; }
                     var entry = new Entry { Input = input, ByteCount = input.ByteCount,
                         Digest = input.Bytes == null ? null : Hash(input.Bytes), Occurrences = occurrences, Media = media };
+                    // External SMF rows have no format facts in the Pack itself.
+                    if (input.ContainmentRoot != null && media.Any(row => row.sampleRate == 0) &&
+                        HarkenEngine.TryGetAbi(out var abi) && abi.minor >= 9)
+                    {
+                        result = CaptureExternalMedia(input, mediaFiles, out entry.ExternalMedia);
+                        if (result != VnResult.VN_OK) { diagnostic = name + ": " + result; return result; }
+                    }
                     input.Bytes = null;
                     next.Actions.Add(name, entry);
                     next.Names.Add(input.Facts.packStableId, name);
@@ -93,7 +105,79 @@ namespace Harken
         }
 
         // Existing sessions retain this snapshot and consult the refreshed equivalent reader.
-        internal void RefreshOrigin(ActionCatalogSnapshot equivalent) => origin = equivalent.origin;
+        internal void RefreshOrigin(ActionCatalogSnapshot equivalent)
+        {
+            origin = equivalent.origin;
+            foreach (var pair in Actions)
+            {
+                var next = equivalent.Actions[pair.Key].ExternalMedia;
+                if (pair.Value.ExternalMedia.SequenceEqual(next)) continue;
+                pair.Value.ExternalMedia = next;
+                ++pair.Value.MediaRevision;
+            }
+        }
+
+        private static unsafe VnResult CaptureExternalMedia(PackMetadataInput input,
+            Dictionary<string, ulong?> files, out ulong?[] revisions)
+        {
+            revisions = Array.Empty<ulong?>();
+            byte[] path = input.Bytes == null ? Encoding.UTF8.GetBytes(input.PlainFilePath + "\0") : null;
+            fixed (byte* pathPtr = path, packPtr = input.Bytes)
+            {
+                var desc = new VnPackExternalMediaInspectDescV1 {
+                    structSize = (uint)sizeof(VnPackExternalMediaInspectDescV1), utf8Path = (IntPtr)pathPtr,
+                    maxMetadataBytes = ulong.MaxValue,
+                    pack = packPtr == null ? default : new VnPackByteSpan {
+                        structSize = (uint)sizeof(VnPackByteSpan), bytes = (IntPtr)packPtr, byteCount = (ulong)input.ByteCount }
+                };
+                var report = new VnPackExternalMediaInspectReportV1 { structSize = (uint)sizeof(VnPackExternalMediaInspectReportV1) };
+                VnResult result = HarkenNative.Vn_InspectPackExternalMediaV1(desc, ref report);
+                if (result != VnResult.VN_OK || report.rowCount == 0) return result;
+                var rows = new VnPackExternalMediaRowV1[report.rowCount];
+                var languages = new byte[report.languageBytes];
+                fixed (VnPackExternalMediaRowV1* rowPtr = rows)
+                fixed (byte* languagePtr = languages)
+                {
+                    desc.rows = (IntPtr)rowPtr;
+                    desc.rowCapacity = report.rowCount;
+                    desc.languages = (IntPtr)languagePtr;
+                    desc.languageCapacity = report.languageBytes;
+                    result = HarkenNative.Vn_InspectPackExternalMediaV1(desc, ref report);
+                }
+                if (result != VnResult.VN_OK) return result;
+                var root = Path.Combine(input.ContainmentRoot, "Media");
+                revisions = new ulong?[report.rowCount];
+                for (int i = 0; i < revisions.Length; ++i)
+                {
+                    var row = rows[i];
+                    string language = Encoding.UTF8.GetString(languages, (int)row.languageOffset, (int)row.languageBytes);
+                    if (!PackDirectorySource.ValidLanguage(language)) return VnResult.VN_BAD_PACK;
+                    string file = Path.Combine(root, language, row.mediaId + ".smf");
+                    if (!files.TryGetValue(file, out var revision))
+                        files[file] = revision = ReadMediaRevision(file, language.Length != 0);
+                    revisions[i] = revision;
+                }
+                return VnResult.VN_OK;
+            }
+        }
+
+        private static ulong? ReadMediaRevision(string file, bool localized)
+        {
+            // The SMF metadata hash covers its format, payload checksum and block checksums.
+            // Unavailable media may still be browsed; preparation reports its actual read error.
+            try
+            {
+                if (localized && (File.GetAttributes(Path.GetDirectoryName(file)) & FileAttributes.ReparsePoint) != 0)
+                    return null;
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return null;
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                stream.Position = 96; // HkSmfHeader.metadataHash
+                using var reader = new BinaryReader(stream);
+                return reader.ReadUInt64();
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
 
         internal bool SameExecution(ActionCatalogSnapshot other)
         {
