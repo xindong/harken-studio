@@ -5,8 +5,8 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
-import xml.etree.ElementTree as ET
 
 
 SCENARIOS = (
@@ -30,7 +30,12 @@ def layout_order(output, trainer, packs, map_file, profdata):
         for index, pack in enumerate(packs):
             raw = Path(temp) / f"{index}.profraw"
             merged = raw.with_suffix(".profdata")
-            run([trainer, *pack], timeout=120, env={**os.environ, "LLVM_PROFILE_FILE": str(raw)})
+            # The trainer runs beside its counter file; Pack arguments still resolve at the caller.
+            arguments = list(pack)
+            for position in (0, 2):
+                arguments[position] = Path(arguments[position]).resolve()
+            run([trainer, *arguments], cwd=temp, timeout=120,
+                env={**os.environ, "LLVM_PROFILE_FILE": raw.name})
             run([profdata, "merge", raw, "-o", merged])
             trace = subprocess.check_output([profdata, "show", "--temporal-profile-traces", merged],
                                             text=True, errors="replace")
@@ -72,17 +77,23 @@ def main():
          "-DHARKEN_BUILD_TOOLS=ON", "-DHARKEN_PGO_TRAIN=ON"])
     run(["cmake", "--build", learn, "--target", "harken_pgo_training", *parallel])
     trainer = next(learn.rglob("harken_pgo_training.exe"))
-    profdata = Path((learn / "HarkenEngine/pgo-profdata.txt").read_text())
+    profdata = Path((learn / "HarkenEngine/pgo-profdata.txt").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="training-", dir=output) as temp:
         scratch = Path(temp)
         profile = scratch / "runtime.profraw"
-        report = scratch / "executed.xml"
-        run([trainer, "--gtest_filter=" + ":".join(SCENARIOS),
-             f"--gtest_output=xml:{report}"], timeout=600, env={**os.environ, "LLVM_PROFILE_FILE": str(profile)})
-        cases = {test.get("classname") + "." + test.get("name") for test in ET.parse(report).iter("testcase")
-                 if test.get("result") == "completed"}
-        if set(SCENARIOS) != cases:
-            raise RuntimeError("The training binary did not execute every requested scenario.")
+        # GoogleTest's narrow Windows XML filename loses the output directory's Unicode spelling.
+        # Check each passing test on stdout and let the profiler open an ASCII name in the working directory.
+        training = subprocess.run([trainer, "--gtest_filter=" + ":".join(SCENARIOS),
+                                   "--gtest_color=no", "--gtest_brief=0", "--gtest_print_time=0"],
+                                  cwd=scratch, timeout=600, stdout=subprocess.PIPE,
+                                  env={**os.environ, "LLVM_PROFILE_FILE": profile.name})
+        sys.stdout.buffer.write(training.stdout)
+        sys.stdout.buffer.flush()
+        training.check_returncode()
+        passed = {line[len(b"[       OK ] "):].decode("ascii") for line in training.stdout.splitlines()
+                  if line.startswith(b"[       OK ] ")}
+        if set(SCENARIOS) != passed:
+            raise RuntimeError("The training binary did not pass every requested scenario.")
         merged = scratch / "runtime.profdata"
         run([profdata, "merge", profile, "-o", merged])
         digest = hashlib.sha256(merged.read_bytes()).hexdigest()
