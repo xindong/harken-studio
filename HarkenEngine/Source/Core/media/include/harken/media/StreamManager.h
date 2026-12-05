@@ -39,6 +39,8 @@
 namespace harken {
 
 namespace detail { struct StreamManagerTestAccess; }
+class VorbisCodec;
+class VorbisSettingsCache;
 
 // Deterministic streaming-thread failures for internal boundary tests.
 // Enqueue fails the request handoff itself; WorkerStartup makes the streaming
@@ -84,9 +86,10 @@ enum class StreamWorkerState : std::uint32_t {
     Stopped = 4
 };
 
+class VorbisStreamMedia;
 class StreamManager {
 public:
-    explicit StreamManager(const EngineConfig& config);
+    explicit StreamManager(const EngineConfig& config, VorbisCodec* codec = nullptr);
     ~StreamManager();
 
     StreamManager(const StreamManager&) = delete;
@@ -148,7 +151,7 @@ public:
     // is reclaimed once the range has expired and both counts drained.
     // Logic thread only.
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
-                               StreamFacts* out);
+                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr);
 
     // Facts by file index rather than id — the generation-pinned lookup a
     // deferred stream start uses so it begins on the file it was admitted
@@ -313,7 +316,7 @@ public:
     bool CancelSource(SourceToken token);
     VnResult TakeSource(SourceToken token, StreamFacts* out = nullptr, VnResult authority = VN_OK);
     std::uint64_t SourcePreparationBytes() const;
-    // Actual private read-window capacity, separate from staging and metadata.
+    // Actual private storage for prefetch and the selected verified chunk.
     std::uint64_t ReadWindowBytes() const noexcept;
     bool HasPendingSource(VnSoundId soundId) const;
 
@@ -384,17 +387,22 @@ private:
         // drain and every bound slot has settled its last I/O job.
         bool retiring = false;
         VnSoundId retiredFromId{};
-        // Pack media read through an exact closure. The weak range is identity
-        // only; source, blob location and checksums are owned copies so
-        // in-flight reads outlive the Pack entry.
-        bool packPrivate = false;
-        std::weak_ptr<const PackMediaRange> packRange;
+        // A Pack record shares its sealed checksums through the range. The
+        // final owner is released off the manager after all reads drain.
+        std::shared_ptr<const PackMediaRange> packRange;
+        std::shared_ptr<const SmfExternalLocator> externalLocator;
+        std::shared_ptr<const VorbisStreamMedia> vorbis;
+        bool planar = false;
         std::uint64_t packBlobOffset = 0;
         std::shared_ptr<const StreamByteSource> source;
         std::unique_ptr<StreamFile> nextCleanup;
         StreamTocEntry toc;
+        std::uint32_t PcmPlaneCount() const noexcept { return vorbis ? 0u : toc.channelCount; }
         std::uint32_t chunkFrames = 0;
         std::vector<std::uint64_t> chunkChecksums;
+        const std::vector<std::uint64_t>& Checksums() const noexcept {
+            return packRange ? packRange->chunkChecksums : chunkChecksums;
+        }
         std::uint64_t contentRevision = 0;
         std::uint64_t sourceGeneration = 0;
         // Slots currently bound to this file: incremented by the logic
@@ -425,6 +433,12 @@ private:
         std::uint32_t channels = 0;
         std::uint64_t chunkBytes = 0;
         StreamReadCancellation cancellation;
+        // The manager reserves unpublished space until this job settles.
+        float* directMono = nullptr;
+        std::uint32_t directFrames = 0;
+        std::uint32_t verifiedFrames = 0;
+
+        std::uint64_t WindowOffset() const noexcept;
     };
     struct SlotIoJob {
         ChunkJob input;
@@ -438,9 +452,23 @@ private:
 
     struct ReadWindow {
         static constexpr std::size_t kCapacityBytes = 16 * 1024;
-        std::vector<std::uint8_t> bytes;
+        // PCM storage is aligned. Compressed packet segments may begin at any byte.
+        std::vector<float> storage;
+        std::size_t selectedOffset = 0;
+        std::size_t planeStride = 0;
+        std::uint8_t* Bytes() noexcept { return reinterpret_cast<std::uint8_t*>(storage.data()); }
+        const std::uint8_t* Selected() const noexcept {
+            return reinterpret_cast<const std::uint8_t*>(storage.data()) + selectedOffset;
+        }
+        const float* Plane(std::uint32_t ch) const noexcept {
+            return storage.data() + selectedOffset / sizeof(float) + ch * planeStride;
+        }
         std::uint64_t offset = 0;
         std::size_t validBytes = 0;
+        std::uint64_t nextPlanarFrame = 0;
+        bool slowPacketSource = false;
+        bool Resize(std::size_t size);
+        void Release() noexcept;
         std::atomic<std::uint64_t> capacityBytes{0};
     };
 
@@ -456,6 +484,9 @@ private:
         SlotIoJob io;
         ReadWindow window;
         std::uint64_t passGoal = 0;
+        std::uint64_t packetOffset = 0, packetDiscard = 0;
+        std::uint32_t packetPreviousBlock = 0;
+        bool packetCapacityLimited = false;
         std::uint64_t exceptionSerial = 0;
 #if HARKEN_ENGINE_DEV
         VnMonitorStreamFactV1 observation{};
@@ -480,7 +511,6 @@ private:
         std::uint32_t loopPassesRemaining = 1;
         std::uint32_t stagedChunk = kNoChunk;
         bool feedStopped = false;        // end reached or integrity abort
-        std::vector<float> staging;      // one verified chunk, planar
     };
 
     struct SourceRequest {
@@ -497,6 +527,13 @@ private:
         std::atomic<bool> cancelled{false};
         std::atomic<std::uint64_t> metadataBytes{sizeof(StreamFile)};
         unsigned phase = 0;
+        struct ExternalPcmValidation {
+            PlanarChunkChecksumBuilder chunks;
+            std::uint64_t position = 0;
+            std::uint64_t expectedChecksum = 0;
+            std::vector<float> staging;
+        };
+        std::unique_ptr<ExternalPcmValidation> pcm;
         StreamHeader header{};
         std::uint64_t checksum = 0;
         std::uint32_t checksumsRead = 0;
@@ -517,8 +554,10 @@ private:
     };
 
     void ThreadMain();
+    std::chrono::milliseconds ServiceWaitInterval() const noexcept;
     VnResult PostAndWait(Request& request);
     void HandleUnregister(Request& request);
+    static void SetPcmRefillInterval(StreamSlot& slot, const StreamFile& file) noexcept;
     // Caller holds m_mutex and has acquired the source's active reference.
     // The slot is private and its storage is already prepared; cannot fail.
     std::uint64_t InitializeSlot(std::uint32_t slot, std::uint32_t fileIndex,
@@ -531,7 +570,9 @@ private:
     VnResult BeginSourceImpl(VnSoundId soundId, std::shared_ptr<const StreamByteSource> source,
         const char* path, bool replace, std::uint64_t expected, SourceToken* out);
     VnResult RegisterSourceAndWait(VnSoundId soundId, const char* path, bool replace);
-    static void ValidateSourceSlice(SourceRequest& request);
+    void ValidateSourceSlice(SourceRequest& request);
+    VnResult BeginExternalSource(SourceRequest& request, StreamReadCancellation cancel);
+    static VnResult ValidateExternalPcmSlice(SourceRequest& request, StreamReadCancellation cancel);
     void SettleIo();
 #if HARKEN_ENGINE_DEV
     void CompleteReadObservation(StreamSlot& slot, const ChunkJob& job,
@@ -570,6 +611,8 @@ private:
     void DetachRetiredSlots();
     // Closes retiring files whose active and pending counts both drained.
     // Streaming thread, under the mutex (m_files mutation).
+    VnResult ResolveOpenedPackSource(const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
+                                   const std::shared_ptr<const SmfExternalLocator>& locator);
     void CloseDrainedRetiringFiles();
     void ServeSlots();
 
@@ -587,24 +630,23 @@ private:
 #endif
         std::thread thread;
     };
-    // Stages one whole verified chunk into `staging`. False on a short read or a
+    // Selects and verifies one whole chunk in the slot-owned window. False on a short read or a
     // checksum mismatch; the caller decides what that means for the slot, since
     // only the caller knows the slot. Static: the job depends on nothing but its
     // arguments, which is what makes it relocatable.
 #if HARKEN_ENGINE_DEV
-    static bool RunChunkJob(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
+    static bool RunChunkJob(ChunkJob& job, ReadWindow& window,
                             VnMonitorStreamFactV1& readFacts);
 #else
-    static bool RunChunkJob(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window);
+    static bool RunChunkJob(ChunkJob& job, ReadWindow& window);
 #endif
-    static bool ReadChunk(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
+    static bool ReadDirectMono(ChunkJob& job, const StreamByteSource& source, StreamReadStatus& readStatus);
+    static bool ReadChunk(const ChunkJob& job, ReadWindow& window,
                           const StreamByteSource& source);
-    static bool TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
-                                  const ReadWindow& window) noexcept;
-    static bool ValidateChunk(const ChunkJob& job,
-                              const std::vector<float>& staging,
-                              std::uint64_t checksum);
-    static void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
+    static bool SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept;
+    static bool ValidateChunk(const ChunkJob& job, const ReadWindow& window);
+    void RecordRingHighWater(const StreamRing& ring) noexcept;
+    void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 
     struct ServiceCursor {
@@ -614,8 +656,14 @@ private:
         bool scalarOnly = false;
     };
     ServiceCursor BeginSlotService(StreamSlot& slot) const;
+    static void ResetPacketCursor(StreamSlot&, const StreamFile&);
+    bool AdvancePacketSlot(ServiceCursor&, ChunkJob*);
     bool AdvanceSlot(ServiceCursor& cursor, ChunkJob* job);
 
+    VorbisCodec* const m_codec;
+    const std::size_t m_externalDecodeBudget;
+    // Only the source I/O lane accesses this cache.
+    std::unique_ptr<VorbisSettingsCache> m_externalSettings;
     std::uint32_t m_ringFrames = 0; // per-slot capacity, power of two
     const std::uint32_t m_prebufferMs;
 
@@ -627,6 +675,9 @@ private:
     std::uint64_t m_lastPreparationGeneration = 0; // logic thread only
 
     const std::uint32_t m_slotLimit;
+    // Count published replacements still awaiting retirement. Logic polls this
+    // each update without taking the streaming worker's mutex.
+    std::atomic<std::uint32_t> m_retiringFileCount{0};
     GrowingRowStorage<StreamSlot> m_slots;
     std::uint32_t m_pendingPromotionCount = 0;
     std::vector<std::unique_ptr<SourceRequest>> m_sourceRequests;
@@ -638,6 +689,11 @@ private:
     std::condition_variable m_steadyWake;
     std::deque<StreamSlot*> m_readySteady; // one entry per outstanding steady slot
     std::unique_ptr<StreamFile> m_cleanup;
+    struct RefillCandidate {
+        StreamSlot* slot;
+        double remainingSeconds;
+    };
+    std::vector<RefillCandidate> m_refillCandidates;
     std::vector<std::shared_ptr<const StreamByteSource>> m_adoptedSources;
     std::size_t m_sourceCursor = 0, m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;
@@ -648,11 +704,10 @@ private:
     // Request transport between the logic and streaming threads. The
     // audio thread never touches any of this.
     mutable std::mutex m_mutex;
-    std::condition_variable m_wake;  // streaming thread waits here
+    StreamServiceWake m_serviceWake;
     std::condition_variable m_done;  // requesters wait here
     std::deque<Request*> m_requests;
     bool m_shutdown = false;
-    bool m_serviceRequested = false; // under m_mutex
 
     // Active finite service barriers. Callers own them until completion;
     // asynchronous I/O jobs never borrow the callers' stack storage.

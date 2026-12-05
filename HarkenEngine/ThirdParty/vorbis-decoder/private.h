@@ -31,6 +31,7 @@
 #define mapping0_inverse hv_private_mapping0_inverse
 #define mapping0_unpack hv_private_mapping0_unpack
 #define mdct_backward hv_private_mdct_backward
+#define mdct_backward_bounded hv_private_mdct_backward_bounded
 #define mdct_bitreverse hv_private_mdct_bitreverse
 #define mdct_butterflies hv_private_mdct_butterflies
 #define mdct_butterfly_16 hv_private_mdct_butterfly_16

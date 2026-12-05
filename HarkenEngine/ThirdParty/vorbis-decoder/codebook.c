@@ -177,7 +177,40 @@ static ogg_uint32_t bitreverse(ogg_uint32_t x){
   return((x>> 1)&0x55555555) | ((x<< 1)&0xaaaaaaaa);
 }
 
-STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b){
+/* Every binary subtree of height three is either a leaf or a pair of
+   height-two subtrees, giving 1 + 5 * 5 shapes. A row indexes the next
+   three LSB-first wire bits. Each cell holds (sorted leaf offset << 2)
+   plus the number of extra bits consumed. The row order matches the
+   setup-time boundary masks in sharedbook.c. */
+static const unsigned char hvSmallTree[26][8]={
+  {0,0,0,0,0,0,0,0},
+  {1,5,1,5,1,5,1,5},
+  {1,6,1,10,1,6,1,10},
+  {1,6,1,11,1,6,1,15},
+  {1,7,1,14,1,11,1,14},
+  {1,7,1,15,1,11,1,19},
+  {2,9,6,9,2,9,6,9},
+  {2,10,6,14,2,10,6,14},
+  {2,10,6,15,2,10,6,19},
+  {2,11,6,18,2,15,6,18},
+  {2,11,6,19,2,15,6,23},
+  {2,13,7,13,2,13,11,13},
+  {2,14,7,18,2,14,11,18},
+  {2,14,7,19,2,14,11,23},
+  {2,15,7,22,2,19,11,22},
+  {2,15,7,23,2,19,11,27},
+  {3,13,10,13,7,13,10,13},
+  {3,14,10,18,7,14,10,18},
+  {3,14,10,19,7,14,10,23},
+  {3,15,10,22,7,19,10,22},
+  {3,15,10,23,7,19,10,27},
+  {3,17,11,17,7,17,15,17},
+  {3,18,11,22,7,18,15,22},
+  {3,18,11,23,7,18,15,27},
+  {3,19,11,26,7,23,15,26},
+  {3,19,11,27,7,23,15,31},
+};
+STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b, int original){
   int  read=book->dec_maxlength;
   long lo,hi;
   long lok;
@@ -201,10 +234,29 @@ STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b){
       b->ptr+=cursor>>3;
       b->endbyte+=cursor>>3;
       b->endbit=cursor&7u;
-      return entry>>4;
+      const long index=(long)(entry>>4);
+      return original && book->valuelist ? book->dec_index[index] : index;
     }
-    lo=(entry>>15)&0x7fff;
-    hi=book->used_entries-(entry&0x7fff);
+    if((entry & 0xc0000000u)==0xc0000000u){
+      /* A packet tail may contain a complete code without a three-bit
+         lookahead. The original bounded search handles that case. */
+      unsigned length=book->dec_firsttablen;
+      long ext=have_window?(long)(window&0x7fffffffu):oggpack_look(b,length+3);
+      if(ext>=0){
+        unsigned node=hvSmallTree[(entry>>24)&31u][((unsigned)ext>>length)&7u];
+        unsigned cursor=b->endbit+length+(node&3);
+        b->ptr+=cursor>>3;
+        b->endbyte+=cursor>>3;
+        b->endbit=cursor&7u;
+        const long index=(entry&0xffffffu)+(node>>2);
+        return original ? book->dec_index[index] : index;
+      }
+      lo=0;
+      hi=book->used_entries;
+    }else{
+      lo=(entry>>15)&0x7fff;
+      hi=book->used_entries-(entry&0x7fff);
+    }
   }else{
     lo=0;
     hi=book->used_entries;
@@ -228,7 +280,7 @@ STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b){
 
     if(book->dec_codelengths[lo]<=read){
       oggpack_adv(b, book->dec_codelengths[lo]);
-      return(lo);
+      return original ? book->dec_index[lo] : lo;
     }
   }
 
@@ -254,9 +306,7 @@ STIN long decode_packed_entry_number(codebook *book, oggpack_buffer *b){
 /* returns the [original, not compacted] entry number or -1 on eof *********/
 long vorbis_book_decode(codebook *book, oggpack_buffer *b){
   if(book->used_entries>0){
-    long packed_entry=decode_packed_entry_number(book,b);
-    if(packed_entry>=0)
-      return(book->dec_index[packed_entry]);
+    return decode_packed_entry_number(book,b,1);
   }
 
   /* if there's no dec_index, the codebook unpacking isn't collapsed */
@@ -274,7 +324,7 @@ long vorbis_book_decodevs_add(codebook *book,float *a,oggpack_buffer *b,int n){
     int i,j,o;
 
     for (i = 0; i < step; i++) {
-      entry[i]=decode_packed_entry_number(book,b);
+      entry[i]=decode_packed_entry_number(book,b,0);
       if(entry[i]==-1){ b->workspace->used=mark; return(-1); }
       t[i] = book->valuelist+entry[i]*book->dim;
     }
@@ -316,7 +366,7 @@ long vorbis_book_decodev_add(codebook *book,float *a,oggpack_buffer *b,int n){
           i+=dim;
         }
         if(i==begin) {
-          entry=decode_packed_entry_number(book,b);
+          entry=decode_packed_entry_number(book,b,0);
           if(entry==-1)return -1;
           t=book->valuelist+entry*dim;
           a[i]+=t[0];a[i+1]+=t[1];
@@ -328,7 +378,7 @@ long vorbis_book_decodev_add(codebook *book,float *a,oggpack_buffer *b,int n){
         }
       }
       for(;i<=n-dim;i+=dim){
-        entry=decode_packed_entry_number(book,b);
+        entry=decode_packed_entry_number(book,b,0);
         if(entry==-1)return -1;
         t=book->valuelist+entry*dim;
         a[i]+=t[0];
@@ -337,7 +387,7 @@ long vorbis_book_decodev_add(codebook *book,float *a,oggpack_buffer *b,int n){
       }
     }else i=0;
     for(;i<n;){
-      entry = decode_packed_entry_number(book,b);
+      entry = decode_packed_entry_number(book,b,0);
       if(entry==-1)return(-1);
       t     = book->valuelist+entry*book->dim;
       for(j=0;i<n && j<book->dim;)
@@ -356,7 +406,7 @@ long vorbis_book_decodev_set(codebook *book,float *a,oggpack_buffer *b,int n){
     float *t;
 
     for(i=0;i<n;){
-      entry = decode_packed_entry_number(book,b);
+      entry = decode_packed_entry_number(book,b,0);
       if(entry==-1)return(-1);
       t     = book->valuelist+entry*book->dim;
       for (j=0;i<n && j<book->dim;){
@@ -408,14 +458,14 @@ STIN long hv_decode_stereo(codebook* book,float** planes,long start,long end,
       reader->endbit=next&7;
       continue;
     }
-    const long entry=decode_packed_entry_number(book,reader);
+    const long entry=decode_packed_entry_number(book,reader,0);
     if(entry<0)return -1;
     hv_add_stereo(planes[0]+frame,planes[1]+frame,
                   book->valuelist+entry*2*framesPerEntry,framesPerEntry);
     frame+=framesPerEntry;
   }
   while(frame<end){
-    const long entry=decode_packed_entry_number(book,reader);
+    const long entry=decode_packed_entry_number(book,reader,0);
     if(entry<0)return -1;
     const int frames=end-frame<framesPerEntry?(int)(end-frame):framesPerEntry;
     hv_add_stereo(planes[0]+frame,planes[1]+frame,
@@ -440,7 +490,7 @@ long vorbis_book_decodevv_add(codebook *book,float **a,long offset,int ch,
       }
     }
     for(i=offset/ch;i<m;){
-      entry = decode_packed_entry_number(book,b);
+      entry = decode_packed_entry_number(book,b,0);
       if(entry==-1)return(-1);
       {
         const float *t = book->valuelist+entry*book->dim;

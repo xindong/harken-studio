@@ -34,6 +34,7 @@ typedef struct{
   void (*free_info) (HvAllocator *allocator, vorbis_info_floor *);
   void (*free_look) (HvAllocator *allocator, vorbis_look_floor *);
   void *(*inverse1)  (struct vorbis_block *,vorbis_look_floor *);
+  /* Return the active bin count; all remaining bins are positive zero. */
   int   (*inverse2)  (struct vorbis_block *,vorbis_look_floor *,
                      void *buffer,float *);
 } vorbis_func_floor;

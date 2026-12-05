@@ -1,0 +1,59 @@
+#pragma once
+
+#include "harken/Harken.h"
+#include "harken/ObjectId.h"
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string_view>
+
+namespace harken {
+class StreamByteSource;
+struct PackMediaRange;
+class VorbisCodec;
+
+class SmfMediaRoot final : public std::enable_shared_from_this<SmfMediaRoot> {
+public:
+    using Snapshot = std::map<std::pair<VnObjectId, std::string>, std::shared_ptr<const StreamByteSource>>;
+    using StreamLocators = std::map<Snapshot::key_type, std::shared_ptr<const PackMediaRange>>;
+    static std::shared_ptr<SmfMediaRoot> FromSnapshot(Snapshot files, StreamLocators locators = {});
+    using Resolve = std::function<VnResult(VnObjectId, const char*, std::shared_ptr<const StreamByteSource>*)>;
+    static std::shared_ptr<SmfMediaRoot> FromResolver(Resolve resolve);
+    static VnResult Create(const char* mediaDirectory, std::shared_ptr<SmfMediaRoot>& out);
+    const std::filesystem::path& Directory() const noexcept { return root_; }
+    VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
+    VnResult Locate(VnObjectId id, std::string_view language, std::shared_ptr<const PackMediaRange>& out);
+private:
+    explicit SmfMediaRoot(std::filesystem::path root) : root_(std::move(root)) {}
+    std::filesystem::path root_;
+    std::unique_ptr<const Snapshot> snapshot_;
+    StreamLocators streamLocators_;
+    Resolve resolve_;
+    std::mutex mutex_;
+    std::map<std::filesystem::path, std::weak_ptr<const PackMediaRange>> locators_;
+    unsigned sweep_ = 0;
+};
+
+// Pack activation owns this locator. Only playback preparations and active
+// voices keep the resolved file and its checked metadata alive.
+class SmfExternalLocator {
+public:
+    SmfExternalLocator(std::shared_ptr<const SmfMediaRoot> root, VnObjectId id, std::string_view language)
+        : root_(std::move(root)), id_(id), language_(language) {}
+    using Observer = std::function<void(std::uint64_t, VnResult, std::shared_ptr<const StreamByteSource>&)>;
+    using ReplayOpen = std::function<VnResult(std::shared_ptr<const StreamByteSource>&)>;
+    explicit SmfExternalLocator(ReplayOpen replayOpen) : replayOpen_(std::move(replayOpen)) {}
+    std::uint64_t Observe(const std::shared_ptr<Observer>& observer, std::uint64_t candidate) const;
+    VnResult Acquire(VorbisCodec* codec, std::size_t budget, std::shared_ptr<const PackMediaRange>& out) const;
+private:
+    std::shared_ptr<const SmfMediaRoot> root_;
+    VnObjectId id_{};
+    ReplayOpen replayOpen_;
+    mutable std::weak_ptr<Observer> observer_;
+    mutable std::uint64_t traceToken_ = 0;
+    std::string language_;
+    mutable std::mutex mutex_;
+};
+}

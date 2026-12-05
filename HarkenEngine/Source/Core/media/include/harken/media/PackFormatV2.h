@@ -720,7 +720,9 @@ inline bool PackIsCanonicalEntryKind(std::uint32_t entryKind) {
            entryKind == HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT ||
            entryKind == HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY ||
            entryKind == HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS ||
-           entryKind == HK_PACK_ENTRY_KIND_EFFECT_PRESET;
+           entryKind == HK_PACK_ENTRY_KIND_EFFECT_PRESET ||
+           entryKind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE ||
+           entryKind == HK_PACK_ENTRY_KIND_EMBEDDED_SMF;
 }
 inline bool ReadPackBusDefinitionSnapshotHeader(
     const std::uint8_t* in, std::uint64_t size,

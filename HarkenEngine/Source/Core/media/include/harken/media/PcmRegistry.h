@@ -93,6 +93,7 @@ private:
 
 public:
     PCMRegistry() = default;
+    VorbisCodec* SmfCodec() const noexcept { return codec_; }
     explicit PCMRegistry(VorbisCodec& codec) noexcept : codec_(&codec) {}
     class PackReference {
     public:
@@ -149,6 +150,22 @@ public:
         const PackMediaRange* Range() const noexcept {
             return m_entry != nullptr ? m_entry->range.get() : nullptr;
         }
+        PackReference::ResidentCost Cost() const noexcept { return MakeReference(m_entry).Cost(); }
+        PreparedPackSamples ShareForSound(VnSoundId soundId) const {
+            PreparedPackSamples alias;
+            alias.m_soundId = soundId;
+            alias.m_entry = std::make_shared<Entry>();
+            auto& entry = *alias.m_entry;
+            entry.view = m_entry->view;
+            entry.view.useCount = &entry.uses;
+            entry.range = m_entry->range;
+            entry.encoded = m_entry->encoded;
+            entry.contentOwner = m_entry->contentOwner ? m_entry->contentOwner : m_entry;
+            return alias;
+        }
+        void SetSmfRevision(std::uint64_t revision) noexcept {
+            if (m_entry && !m_entry->cookie) m_entry->view.contentRevision = revision;
+        }
         bool SharesEntry(const PreparedPackSamples& other) const noexcept {
             return m_entry != nullptr && m_entry == other.m_entry;
         }
@@ -170,6 +187,7 @@ public:
         PackSampleBuilder(PackSampleBuilder&&) noexcept = default;
         PackSampleBuilder& operator=(PackSampleBuilder&&) noexcept = default;
         VnResult Append(const float* samples, std::size_t count);
+        VnResult Append(const float* samples, std::size_t count, detail::PackDecodeCharge* staging);
         VnResult Complete(PreparedPackSamples* out);
         // False preserves both builders and outputs for their single-record path.
         bool TryCompletePair(PackSampleBuilder& following,
@@ -184,7 +202,6 @@ public:
     private:
         friend class PCMRegistry;
         VnResult PrepareStorage();
-        VnResult Append(const float* samples, std::size_t count, detail::PackDecodeCharge* staging);
         VnResult Store(const float* samples, std::size_t count, detail::PackDecodeCharge* staging);
         void PrepareSampleView() noexcept;
         void MoveCompleted(PreparedPackSamples* out) noexcept;
@@ -215,6 +232,7 @@ public:
         friend class PCMRegistry;
         std::shared_ptr<Entry> m_target;
         detail::PcmSampleBuffer m_samples;
+        std::shared_ptr<VorbisResident> m_encoded;
     };
 
     struct PackReferenceRegistration {
@@ -314,6 +332,8 @@ public:
     // be unregistered and reused by anyone (the registry stays
     // source-agnostic). Internal surface only; callers that do not track
     // provenance ignore it.
+    VnResult RegisterResidentFile(VnSoundId soundId, const StreamByteSource& source, std::uint64_t budget);
+
     VnResult RegisterPCM(VnSoundId soundId, const VnPCMDesc* desc,
                          std::uint64_t* outCookie = nullptr,
                          PcmLoopRegion loop = {});
@@ -354,9 +374,14 @@ public:
                              PackSampleBuilder* out, PcmLoopRegion loop = {},
                              const PreparedPackSamples* equalCandidate = nullptr);
 
+    VnResult BeginChargedPackSamples(VnSoundId id, const VnPCMDesc& shape, PackSampleBuilder& builder,
+        PcmLoopRegion loop, detail::PackDecodeCharge& storage);
     VnResult PrepareVorbisSamples(VnSoundId soundId, VorbisCodec& codec,
         std::vector<std::uint8_t> bytes, std::size_t budget, PreparedPackSamples* out, bool packFormat = false,
         const std::uint64_t* verifiedChecksum = nullptr);
+    VnResult PrepareStreamVorbis(VnSoundId id, std::shared_ptr<PackMediaRange> range,
+        std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out,
+        std::uint64_t* artifactHash = nullptr);
     VnResult PrepareResidentVorbis(VnSoundId soundId, std::vector<std::uint8_t> bytes,
         std::size_t budget, PreparedPackSamples* out, const std::uint64_t* verifiedChecksum = nullptr);
 
@@ -372,8 +397,8 @@ public:
 
     // Reads and verifies a range-only entry into private resident storage.
     // Refuses an entry that already has resident samples or has no range.
-    VnResult PrepareResidentUpgrade(const PackReference& reference,
-                                    PreparedResidentUpgrade* out);
+    VnResult PrepareResidentUpgrade(VnSoundId soundId, const PackReference& reference,
+                                    PreparedResidentUpgrade* out, detail::PackDecodeCharge& charge);
     // Logic thread. Render readers capture PCMView by value, so publishing
     // the planes here cannot race a reader of the entry.
     void CommitResidentUpgrade(PreparedResidentUpgrade* prepared) noexcept;

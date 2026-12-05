@@ -37,6 +37,7 @@
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackLogicImage.h"
+#include "harken/media/SmfMediaRoot.h"
 #include "ResidentPackDirectory.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
 #include "harken/core/PackComposition.h"
@@ -8507,6 +8508,7 @@ Destination CopyTimelineVoiceInstallFacts(const Source& source) noexcept {
     facts.streamFrameCount = source.streamFrameCount;
     facts.streamContentRevision = source.streamContentRevision;
     facts.streamSourceGeneration = source.streamSourceGeneration;
+    facts.streamPreparation = source.streamPreparation;
     facts.streamLoopStartFrame = source.streamLoopStartFrame;
     facts.streamLoopEndFrame = source.streamLoopEndFrame;
     facts.timelineResync = source.timelineResync;
@@ -9253,6 +9255,19 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
     std::uint64_t streamRingToken = 0;
     harken::VoicePool::PreparedCommitInput voicePreparation{};
     VnResult play = VN_OK;
+    const bool ordinarySound = directSoundPreparationOwner != nullptr &&
+        engine.MatchesOriginalPlayableServiceStorage(*directSoundPreparationOwner) &&
+        directSoundPreparationOwner->InvocationValid() &&
+        directSoundPreparationOwner->root.kind == harken::PlayableKindV1::Sound &&
+        directSoundPreparationOwner->leaf.kind == harken::PlayableKindV1::Sound &&
+        directSoundPreparationOwner->ownerInstance == parentInstance &&
+        directSoundPreparationOwner->rootInstance == parentInstance &&
+        playableRoot == parentInstance && parentInstance != 0 &&
+        !directSoundPreparationOwner->parentService.Valid() &&
+        !directSoundPreparationOwner->variableControlInstance.Valid() &&
+        directSoundPreparationOwner->Invocation().variableControlOuterRootInstance == 0;
+    const bool prepareOwnedWeights = !ordinarySound && variableWeightService == nullptr;
+    const bool prepareTimelineCurves = !ordinarySound || resourceService != nullptr;
     if (install.streamed) {
         const auto requestedPrebuffer = std::max<std::uint64_t>(2u,
             (static_cast<std::uint64_t>(engine.config.prebufferMs) * streamFacts.sampleRate + 999u) / 1000u);
@@ -9288,7 +9303,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
                 install.loopCount, harken::SelectResampleProfile(streamFacts.sampleRate,
                     engine.config.mixRate.SampleRate()), &render, bus.generation,
                 ~std::uint32_t{0}, 0, nullptr, install.outputBusVolumeDb, true,
-                install.spatializationMix, install.sourcePhase);
+                install.spatializationMix, install.sourcePhase, prepareOwnedWeights, prepareTimelineCurves);
             if (play != VN_OK) {
                 (void)engine.streams.RetirePreparedSlot(owned.ring, owned.ringToken);
             } else if (!engine.voices.BindStreamRingToken(render, owned.ring, owned.ringToken)) {
@@ -9299,17 +9314,6 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             }
         }
     } else {
-        const bool ordinarySound = directSoundPreparationOwner != nullptr &&
-            engine.MatchesOriginalPlayableServiceStorage(*directSoundPreparationOwner) &&
-            directSoundPreparationOwner->InvocationValid() &&
-            directSoundPreparationOwner->root.kind == harken::PlayableKindV1::Sound &&
-            directSoundPreparationOwner->leaf.kind == harken::PlayableKindV1::Sound &&
-            directSoundPreparationOwner->ownerInstance == parentInstance &&
-            directSoundPreparationOwner->rootInstance == parentInstance &&
-            playableRoot == parentInstance && parentInstance != 0 &&
-            !directSoundPreparationOwner->parentService.Valid() &&
-            !directSoundPreparationOwner->variableControlInstance.Valid() &&
-            directSoundPreparationOwner->Invocation().variableControlOuterRootInstance == 0;
         play = engine.voices.Play(
             view, install.volumeDb, install.pitchRatio, bus.index,
             install.spatialized, 0.0f, 0.0f, 0.0f,
@@ -9321,8 +9325,7 @@ TimelineVoiceInstallResult InstallTimelineVoiceStart(
             install.outputBusVolumeDb, install.spatializationMix,
             // An explicit ancestor owner prepares its actual weight bindings
             // below, before publication, using the existing demand-backed path.
-            !ordinarySound && variableWeightService == nullptr,
-            !ordinarySound || resourceService != nullptr, install.sourcePhase);
+            prepareOwnedWeights, prepareTimelineCurves, install.sourcePhase);
     }
     if (play != VN_OK) {
         if (render != 0) {
@@ -13329,6 +13332,24 @@ bool PrepareFrontierQueueOwner(harken::Engine& engine, harken::EngineFrontierQue
         seed, hasSuccessor, checkpointOwner, action);
 }
 
+void SetPendingImmediateEntryWork(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row, bool pending) noexcept {
+    const auto identity = engine.CapturePlayableServiceWorkIdentity(row.identity.slot);
+    const bool recorded = engine.playableServiceWork.SetMembership(identity,
+        harken::RuntimeActivitySet::Ready, pending,
+        [&](harken::Engine::PlayableServiceWorkIdentity current) noexcept {
+            return current == engine.CapturePlayableServiceWorkIdentity(current.slot);
+        });
+    assert(recorded);
+    if (!recorded) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+}
+
+// Ready covers both initial admission and the later discharge of its Queue clock.
+void SetQueueTimingPending(harken::Engine& engine, harken::EnginePlayableServiceRow& row, bool pending) noexcept {
+    row.queueTimingPending = pending;
+    if (pending) SetPendingImmediateEntryWork(engine, row, true);
+}
+
 bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlayScratch& scratch,
     harken::EnginePlayableServiceRow& service, const harken::ContainerProgramViewV3& program,
     const harken::EffectiveQueueState& initial, const harken::EffectiveQueueState& resetInitial,
@@ -13351,7 +13372,7 @@ bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlaySc
         initialService->invocation == service.invocation &&
         initialService->invocationGeneration == service.invocationGeneration &&
         initialService->Invocation().actionFiring != 0) {
-        service.queueTimingPending = true;
+        SetQueueTimingPending(engine, service, true);
         service.queueInitialCohortEntryFrame =
             initialService->queueInitialCohortEntryFrame;
         engine.SetPlayableServiceCohortRoot(service,
@@ -13363,18 +13384,6 @@ bool PrepareFrontierQueueMode(harken::Engine& engine, harken::EngineActionPlaySc
         return false;
     }
     return ReserveInitialSourceAdmission(engine, scratch, service, service.startFrame);
-}
-
-void SetPendingImmediateEntryWork(harken::Engine& engine,
-    const harken::EnginePlayableServiceRow& row, bool pending) noexcept {
-    const auto identity = engine.CapturePlayableServiceWorkIdentity(row.identity.slot);
-    const bool recorded = engine.playableServiceWork.SetMembership(identity,
-        harken::RuntimeActivitySet::Ready, pending,
-        [&](harken::Engine::PlayableServiceWorkIdentity current) noexcept {
-            return current == engine.CapturePlayableServiceWorkIdentity(current.slot);
-        });
-    assert(recorded);
-    if (!recorded) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 }
 
 harken::EnginePlayableServiceRow* NextPendingImmediateEntryService(
@@ -13416,7 +13425,7 @@ void TransferFrontierLeafResource(harken::Engine& engine,
     // The real leaf keeps its parent's initial cohort even when its local
     // container is an ordinary Random/Sequence rather than another Queue.
     child.pendingImmediateEntry = parent.pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, child, child.pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, child, child.pendingImmediateEntry || child.queueTimingPending);
     if (child.pendingImmediateEntry) {
         engine.SetPlayableServiceCohortRoot(child, parent.PendingImmediateCohortRoot());
         child.queueInitialCohortEntryFrame = parent.queueInitialCohortEntryFrame;
@@ -18475,6 +18484,7 @@ bool MusicSourceExitDue(harken::Engine& engine, const harken::EngineSourceExit& 
 }
 
 void ServiceDueMusicSourceExits(harken::Engine& engine, std::uint64_t observed) noexcept {
+    if (!engine.playableServiceWork.Any(harken::RuntimeActivitySet::NextBlock)) return;
     // Stop only the exact outgoing occurrence. Keep descriptors and child
     // records stable here; their ordinary retirement pass owns reclamation.
     bool hasExits = false;
@@ -18514,7 +18524,7 @@ void ServiceDueMusicSourceExits(harken::Engine& engine, std::uint64_t observed) 
 bool MusicSourceExitRetryPending(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     std::uint64_t observed) noexcept {
     std::uint32_t cursor = 0;
-    if (engine.NextPlayableServiceSourceExit(&cursor) == nullptr) return false;
+    if (!row.parentService.Valid() || engine.NextPlayableServiceSourceExit(&cursor) == nullptr) return false;
     const auto* current = &row;
     for (std::size_t depth = 0; current != nullptr && depth < engine.playableServices.size(); ++depth) {
         harken::EngineScheduleAggregateChild* child = nullptr;
@@ -23007,6 +23017,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         (cut.effectEdgeCount != 0 && cut.effectEdges == nullptr))
         return harken::PlayableStartStatus::InvalidInput;
     bool streamed = cut.streamingMode != 0;
+    bool explicitMediaReference = false;
     const bool leased = leaseOrNull != nullptr && leaseOrNull->leaseToken != 0;
     harken::PCMView media{};
     harken::StreamManager::StreamFacts streamFacts{};
@@ -23016,14 +23027,15 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         harken::PCMRegistry::PackReference reference;
         if (engine.packs.LookupExactClosureReference(
                 leaseOrNull->resourceClosureToken, cut.leaf.stableId,
-                engine.registry, &reference) != VN_OK) {
+                engine.registry, &reference, nullptr, nullptr, &explicitMediaReference) != VN_OK) {
             return harken::PlayableStartStatus::MediaMismatch;
         }
-        const auto range = streamed ? reference.Range() : nullptr;
+        const auto range = (streamed || explicitMediaReference) ? reference.Range() : nullptr;
         if (range != nullptr) {
             if (!allowDirectActionStream) return harken::PlayableStartStatus::CapabilityUnavailable;
-            if (engine.streams.ResolvePackSource(range, &streamFacts) != VN_OK ||
-                streamFacts.contentRevision != cut.leaf.contentRevision)
+            streamed = true;
+            if (engine.streams.ResolvePackSource(range, &streamFacts, &source.facts.streamPreparation) != VN_OK ||
+                (!explicitMediaReference && streamFacts.contentRevision != cut.leaf.contentRevision))
                 return harken::PlayableStartStatus::MediaMismatch;
         } else {
             streamed = false;
@@ -23039,7 +23051,7 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         media = engine.registry.Lookup(cut.leaf.stableId);
     }
     if ((!streamed &&
-         (!media.Valid() || media.contentRevision != cut.leaf.contentRevision)) ||
+         (!media.Valid() || (!explicitMediaReference && media.contentRevision != cut.leaf.contentRevision))) ||
         (streamed && engine.streams.WorkerState() !=
                          harken::StreamWorkerState::Ready)) {
         return harken::PlayableStartStatus::MediaMismatch;
@@ -23132,6 +23144,11 @@ harken::PlayableStartStatus ResolveTimelineVoiceInstallSource(
         cut.spatial.attenuationDistanceScaling;
     voice.attenuationId = cut.spatial.attenuationRef;
     voice.loopCount = cut.loopCount;
+    if (streamed && cut.loopCount == 1u && cut.pathCount >= 2) {
+        const auto& parent = cut.path[cut.pathCount - 2];
+        voice.timelineResync = parent.rowKind == harken::ResolvedPlayablePathRowKindV1::Occurrence &&
+            parent.contentPropertyKind == harken::playableproperties::ContentPropertyKindV1::Track;
+    }
     voice.spatialized = cut.spatial.is3DEnabled;
     voice.attenuationResolved = cut.spatial.attenuationRef != VnObjectId{};
     return harken::PlayableStartStatus::Accepted;
@@ -23287,7 +23304,7 @@ harken::PlayableStartStatus CaptureTimelineVoiceInstallFromCut(
             facts.target = finalTarget;
             facts.authoredDurationFrames = authoredDurationFrames;
             facts.sourceOutputOffsetFrames = sourceOutputOffsetFrames;
-            facts.timelineResync = timelineClip && facts.streamed && facts.loopCount == 1u;
+            facts.timelineResync |= timelineClip && facts.streamed && facts.loopCount == 1u;
             return PopulateTimelineVoiceInstallColumns(
                 engine, cut, source, bindings, path, sends, effects);
         }, out);
@@ -23800,8 +23817,12 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
         const auto index = preferHighSlots
             ? static_cast<std::uint32_t>(engine.actionPlayScratch.size() - 1u - offset)
             : offset;
+        bool resetRequired = true;
         if (!engine.actionPlayScratch.IsConstructed(index)) {
             if (engine.actionPlayScratch.PreparedUseActive()) continue;
+            // A newly constructed scratch and storage have no previous ownership to return.
+            resetRequired = engine.actionPlayStorage.IsConstructed(index) ||
+                engine.actionPlayScratch.HasPreparedBacking();
             if (!engine.EnsureActionPlaySlot(index, needsContainerState)) return nullptr;
         }
         auto& scratch = engine.actionPlayScratch[index];
@@ -23816,7 +23837,7 @@ harken::EngineActionPlayScratch* AcquireFrontierAttempt(
         if (width != 0 && !engine.FitsDeferredTree(storage, width)) continue;
         if (!engine.EnsureActionPlaySlot(index, needsContainerState)) return nullptr;
         if (!engine.ProtectActionPlayBackingForAcquire(index)) return nullptr;
-        if (!ResetImmediateActionPlayScratch(engine, &scratch)) {
+        if (resetRequired && !ResetImmediateActionPlayScratch(engine, &scratch)) {
             storage.phase = harken::EngineFrontierAttemptPhase::CancelPending;
             continue;
         }
@@ -27204,7 +27225,7 @@ harken::PlayableStartResult PrepareVariableControlInitialImpl(
     row.rootInstance = instance;
     row.startFrame = startFrame;
     row.pendingImmediateEntry = laneEntry;
-    SetPendingImmediateEntryWork(engine, row, laneEntry);
+    SetPendingImmediateEntryWork(engine, row, laneEntry || row.queueTimingPending);
     row.hasZeroWorkCompletion = logicalCompletion.hasZeroWorkCompletion;
     row.zeroWorkCompletionFrame = zeroWorkCompletionFrame;
     row.variableControlDiscreteHasZeroWorkCompletion =
@@ -30545,8 +30566,11 @@ public:
                  const harken::RandomQueueSeedContext& seed,
                  const harken::EffectiveQueueState& current,
                  harken::EffectiveQueueState* next, bool allowElision = true) noexcept {
-        if (!owned_ || next == nullptr || program.childCount == 0 ||
-            program.childCount >= engine_.queueProjectionScratch.size()) return false;
+        const auto configuredRows = static_cast<std::size_t>(engine_.config.maxQueueChildren) + 1u;
+        const auto slotLimit = std::max(configuredRows, engine_.queueProjectionScratch.size());
+        if (!owned_ || next == nullptr || program.childCount == 0 || program.childCount >= slotLimit) return false;
+        if (engine_.queueProjectionScratch.size() < slotLimit)
+            engine_.queueProjectionScratch.resize(slotLimit);
         previous_ = current;
         resolved_.states_ = nullptr;
         resolved_.queue_ = row.queueInstance;
@@ -38039,17 +38063,28 @@ void ServiceStreamResyncs(harken::Engine& engine) noexcept {
         }
         if (!engine.voices.CaptureStreamRingToken(row.handle, &oldRingToken) ||
             engine.streams.FreeSlotCount() <= engine.pendingStreamReservations) continue;
-        std::uint32_t slot = UINT32_MAX;
-        harken::StreamRing* ring = nullptr;
-        std::uint64_t ringToken = 0;
-        VnResult prepared = VN_DEVICE_ERROR;
-        try {
-            prepared = engine.streams.PrepareSeekSlot(row.fileIndex, row.contentRevision, target,
-                row.prebufferFrames, &slot, &ring, &ringToken);
-        } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
-            prepared = VN_DEVICE_ERROR;
+        harken::StreamManager::StreamFacts facts{};
+        if (!engine.streams.FactsForFileIndex(row.fileIndex, &facts) ||
+            facts.contentRevision != row.contentRevision) continue;
+        harken::StreamManager::ReplacementRequest request{};
+        request.fileIndex = row.fileIndex;
+        request.sourceGeneration = facts.sourceGeneration;
+        request.contentRevision = row.contentRevision;
+        request.targetFrame = target;
+        request.loopEndFrame = row.frameCount;
+        request.prebufferTargetFrames = row.prebufferFrames;
+        request.pendingSlotReservations = engine.pendingStreamReservations;
+        harken::StreamManager::PreparedToken preparation;
+        if (engine.streams.BeginReplacement(request, &preparation) != VN_OK) continue;
+        harken::StreamManager::PreparedStream replacement;
+        if (engine.streams.TransferReplacement(preparation, &replacement) != VN_OK) {
+            (void)engine.streams.CancelReplacement(preparation);
+            continue;
         }
-        if (prepared != VN_OK) continue;
+        // Render checks this candidate at its exact scheduled frame and
+        // requests a fresh target if preparation misses that boundary.
+        auto* ring = replacement.ring;
+        const auto ringToken = replacement.ringToken;
         const std::uint64_t ticket = kResyncTicketBit | ++engine.streamResyncTickets;
         std::uint64_t token = 0;
         if (!engine.streamSeekHandoffs.Prepare(ticket, row.handle, oldRingToken, ring, ringToken,
@@ -52593,7 +52628,8 @@ bool MatchesPrivateCommittedInitialQueueTimingMember(harken::Engine& engine,
 }
 
 void DischargeInitialQueueTimingGates(harken::Engine& engine) noexcept {
-    for (auto& member : engine.playableServices) {
+    for (std::uint32_t cursor = 0; auto* row = NextPendingImmediateEntryService(engine, &cursor);) {
+        auto& member = *row;
         if (!member.queueTimingPending ||
             member.phase == harken::EnginePlayableStartPhase::Free ||
             member.PendingImmediateCohortRoot() == 0) continue;
@@ -53352,7 +53388,6 @@ void ServiceOriginalPlainEntry(harken::Engine& engine,
         }
 }
 
-#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
 bool IsIndependentRelativeSound(const harken::EnginePlayableServiceRow& row) noexcept {
     return row.root.kind == harken::PlayableKindV1::Sound &&
         row.pendingImmediateTimeDomain == harken::ImmediateLaneTimeDomain::RelativeToAnchor &&
@@ -53360,6 +53395,7 @@ bool IsIndependentRelativeSound(const harken::EnginePlayableServiceRow& row) noe
         !row.pendingCancellationIntent;
 }
 
+#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
 bool OnlyWaitingRelativeSounds(harken::Engine& engine) noexcept {
     std::uint32_t cursor = 0;
     while (auto* row = engine.NextOccupiedPlayableService(&cursor)) {
@@ -53429,7 +53465,7 @@ void ServicePendingImmediateEntries(
         auto& row = *service;
         // A completed entry can leave this conservative work set until the next service.
         if (!row.pendingImmediateEntry) {
-            SetPendingImmediateEntryWork(engine, row, false);
+            if (!row.queueTimingPending) SetPendingImmediateEntryWork(engine, row, false);
             continue;
         }
         if (row.phase != harken::EnginePlayableStartPhase::PendingImmediateEntry) continue;
@@ -54049,6 +54085,7 @@ void ServicePendingImmediateEntries(
             continue;
         }
         bool awaitingApply = false;
+        bool awaitingMedia = false;
         bool invalidArm = false;
 #if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
         bool onlyRelativeSounds = engine.gameOutputStartup.Opening() || engine.device.UsesGameOutput();
@@ -54062,6 +54099,15 @@ void ServicePendingImmediateEntries(
 #if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
             onlyRelativeSounds &= IsIndependentRelativeSound(member);
 #endif
+            // An untimed root Sound chooses its start frame only after the first read.
+            if (IsIndependentRelativeSound(member)) {
+                harken::EngineTimelineVoiceInstallIdentity installed{};
+                if (engine.CaptureTimelineVoiceInstallIdentity(member.renderHandle, &installed) && installed.streamed) {
+                    const auto media = engine.CapturedTimelineStreamStartStatus(installed);
+                    awaitingMedia |= media == harken::VariableReadCutStatus::Waiting;
+                    invalidArm |= media == harken::VariableReadCutStatus::Failed;
+                }
+            }
             for (std::uint32_t leaf = 0; leaf < leafCount(member); ++leaf) {
                 const auto* program = leafProgram(member, leaf);
                 harken::TimelineArmObservation arm{};
@@ -54161,7 +54207,10 @@ void ServicePendingImmediateEntries(
             }
             return !fixedDeadlineExpired && !invalidTiming;
         };
+        // A dry relative Sound can wait only while every fixed member still has a legal start.
+        if (awaitingMedia && !fixedSoundCohort) continue;
         bool filingFailed = !validateCohortTiming(startFrame);
+        if (awaitingMedia && !filingFailed) continue;
         if (filingFailed && !fixedSoundCohort) continue;
         bool privatePinGroupsFailed = false;
         bool privateInitialCleanupOwned = false;
@@ -57722,26 +57771,30 @@ void PublishSharedScheduleSources(harken::Engine& engine, std::uint64_t* blockin
     }
 }
 
-void ServicePlayableStarts(harken::Engine& engine,
+// Unmodified ordinary root Sounds keep their original source arm until retirement.
+// Other control work wakes the same dirty index, independent of arm observation.
+void WakeRetiringRootSounds(harken::Engine& engine) noexcept {
+    const bool independentRoots = engine.activeImmediateEntryAttemptCount == 0 &&
+        engine.playableMemberRecords.size() == 0;
+    engine.playableServiceWork.VisitCurrent(harken::RuntimeActivitySet::Retiring, [&](std::uint32_t slot) {
+        auto* service = engine.playableServices.TryAt(slot);
+        if (service == nullptr || !service->partition.Valid() || service->identity.generation == 0) return;
+        auto& row = *service;
+        if (independentRoots && !row.pendingCancellationIntent && !row.partitionRetiring && !row.pendingImmediateEntry &&
+            !row.pendingDirectStartBinding && row.sourceStartLanes.empty() && !row.HasFeatureArrays() &&
+            row.phase == harken::EnginePlayableStartPhase::Started &&
+            row.controlLifecycle == harken::PlayableControlLifecycle::Active &&
+            row.controlReason == harken::PlayableControlReason::None &&
+            engine.timelineArms.StartedWithoutLogicalCompletion(row.arm)) return;
+        engine.SetRootArmRetirementWatch(row, false);
+        engine.SetPlayableServiceNeedsWork(row, true);
+    });
+}
+
+void ServiceDirtyPlayableStarts(harken::Engine& engine,
                            std::uint64_t observedAudioSequence,
                            std::uint64_t* blockingFrame,
                            std::uint64_t* requiredPublicationFrame) noexcept {
-    if (engine.scheduleAggregateDue.PreparedCount() != 0) {
-        const auto earliest = QueueEarliestContinuationFrame(engine);
-        const auto block = static_cast<std::uint64_t>(engine.config.blockFrames);
-        const auto through = earliest > UINT64_MAX - block ? UINT64_MAX : earliest + block;
-        engine.scheduleAggregateDue.VisitDue({through}, [&](auto identity) noexcept {
-            if (identity == engine.CapturePlayableServiceWorkIdentity(identity.slot))
-                engine.SetPlayableServiceNeedsWork(engine.playableServices[identity.slot], true);
-            else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-        }, true);
-        if (requiredPublicationFrame != nullptr)
-            *requiredPublicationFrame = std::max(*requiredPublicationFrame,
-                RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
-    }
-    ServiceDueMusicSourceExits(engine, observedAudioSequence);
-    ServiceOrdinaryRetiringSources(engine);
-    ObserveVariableControlMemberCompletion(engine, observedAudioSequence);
     const std::uint64_t blockFrames = engine.config.blockFrames;
     engine.scheduleSourceSettlementWork.clear();
     engine.scheduleSourcePublicationWork.clear();
@@ -57796,6 +57849,17 @@ void ServicePlayableStarts(harken::Engine& engine,
         if (!harken::Engine::SameSelectionServiceReference(previousService, currentService)) {
             previousService = currentService;
             queueSettlementPasses = 0;
+        }
+        // A published root Sound without queue storage or outstanding Source starts
+        // cannot own any of the private, ancestor or queue work below.
+        if (engine.activeImmediateEntryAttemptCount == 0 && !row.HasFeatureArrays() &&
+            row.sourceStartLanes.empty() && ServiceStartedRootSoundWithoutPendingWork(engine, row)) {
+            if (row.scheduleLeafCount == 0 && row.activeLeafInstance == 0 &&
+                engine.playableMemberRecords.size() == 0) {
+                engine.SetRootArmRetirementWatch(row, true);
+                engine.SetPlayableServiceNeedsWork(row, false);
+            }
+            continue;
         }
         if (row.phase == harken::EnginePlayableStartPhase::Free) continue;
         if (auto* native = FindPendingPrivateInitialNativeRoot(engine, row); native != nullptr) {
@@ -63439,6 +63503,35 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     engine.scheduleSourceServicePhase = harken::EngineScheduleSourceServicePhase::Idle;
     engine.scheduleSourceSettlementWork.clear();
     engine.scheduleSourcePublicationWork.clear();
+}
+
+void ServicePlayableStarts(harken::Engine& engine,
+                           std::uint64_t observedAudioSequence,
+                           std::uint64_t* blockingFrame,
+                           std::uint64_t* requiredPublicationFrame) noexcept {
+    if (engine.scheduleAggregateDue.PreparedCount() != 0) {
+        const auto earliest = QueueEarliestContinuationFrame(engine);
+        const auto block = static_cast<std::uint64_t>(engine.config.blockFrames);
+        const auto through = earliest > UINT64_MAX - block ? UINT64_MAX : earliest + block;
+        engine.scheduleAggregateDue.VisitDue({through}, [&](auto identity) noexcept {
+            if (identity == engine.CapturePlayableServiceWorkIdentity(identity.slot))
+                engine.SetPlayableServiceNeedsWork(engine.playableServices[identity.slot], true);
+            else engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        }, true);
+        if (requiredPublicationFrame != nullptr)
+            *requiredPublicationFrame = std::max(*requiredPublicationFrame,
+                RollingPlayablePublicationFrame(engine, observedAudioSequence, UINT64_MAX));
+    }
+    ServiceDueMusicSourceExits(engine, observedAudioSequence);
+    if (engine.ordinaryRetiringSourceCount != 0) ServiceOrdinaryRetiringSources(engine);
+    if (engine.sourceTerminals.OccupiedCount() != 0)
+        ObserveVariableControlMemberCompletion(engine, observedAudioSequence);
+    WakeRetiringRootSounds(engine);
+    if (!engine.playableServiceWork.Any(harken::RuntimeActivitySet::Dirty)) {
+        engine.scheduleSourceObservedAudioSequence = observedAudioSequence;
+        return;
+    }
+    ServiceDirtyPlayableStarts(engine, observedAudioSequence, blockingFrame, requiredPublicationFrame);
 }
 
 harken::PlayableStartStatus BuildTimelineVoiceInstallFromCutForExport(
@@ -74232,9 +74325,9 @@ void TimelineServiceCoordinator::Service() {
 
     std::uint64_t blockingFrame = UINT64_MAX;
     std::uint64_t requiredPublicationFrame = 0;
-    ServiceAuthoredStops(engine_, observedAudioSequence, &blockingFrame,
-                        &requiredPublicationFrame);
-    ServiceDecisionRetirements(engine_, observedAudioSequence);
+    if (engine_.authoredStopRootPrefixCount != 0)
+        ServiceAuthoredStops(engine_, observedAudioSequence, &blockingFrame, &requiredPublicationFrame);
+    if (engine_.decisions.ConstructedRowCount() != 0) ServiceDecisionRetirements(engine_, observedAudioSequence);
     ServiceQueueProgramBanks(engine_);
     engine_.ServiceRetiredMemberPrograms();
     engine_.ServiceOriginalPlayableLifetimes();
@@ -74252,12 +74345,16 @@ void TimelineServiceCoordinator::Service() {
                 container.stoppingBlockerHeld
                     ? container.stoppingBlockerFrame : container.earliestFrame);
     }
-    ServiceImmediateLaneReceipts(engine_, observedAudioSequence);
-    if (!engine_.deferPendingImmediateEntriesForTest)
+    if (engine_.activeImmediateEntryAttemptCount != 0 || engine_.timelinePool.HasImmediateLaneGroups())
+        ServiceImmediateLaneReceipts(engine_, observedAudioSequence);
+    if (!engine_.deferPendingImmediateEntriesForTest &&
+        engine_.playableServiceWork.Any(harken::RuntimeActivitySet::Ready))
         ServicePendingImmediateEntries(engine_, &requiredPublicationFrame);
     if (engine_.timelineStartScratch.retryCleanup.active) return;
-    ServicePendingImmediateStopIntents(engine_);
-    ServiceNativeQueueReplacements(engine_, observedAudioSequence);
+    if (engine_.actionDeferredRecords.LiveCount() != 0) ServicePendingImmediateStopIntents(engine_);
+    if (engine_.authoredStopRootPrefixCount != 0 || engine_.originalQueueReplacementBatch != nullptr ||
+        engine_.originalQueueReplacementAbandonCount != 0 || engine_.originalQueueReplacementCount != 0)
+        ServiceNativeQueueReplacements(engine_, observedAudioSequence);
     ServicePlayableStarts(engine_, observedAudioSequence, &blockingFrame,
                           &requiredPublicationFrame);
     engine_.ServiceOriginalQueueSourcePreparations();
@@ -74266,6 +74363,76 @@ void TimelineServiceCoordinator::Service() {
     harken::ReclaimRetiredSelectionMemory(engine_);
     if (ObserveActiveArrivalsBeforeArmReclaim(engine_))
         (void)engine_.timelineArms.ReclaimTombstoned(observedAudioSequence);
+    const auto publicationCutoff = [&]() noexcept {
+        std::uint64_t desiredCutoff =
+            engine_.timelinePool.WindowStartFrame() +
+            static_cast<std::uint64_t>(
+                engine_.timelinePool.PublishLeadQuanta()) *
+                engine_.timelinePool.QuantumFrames();
+#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
+        // A pending relative Sound has no fixed start until the audio thread
+        // acknowledges its arm. Keep empty pages writable through that wait.
+        if ((engine_.gameOutputStartup.Opening() || engine_.device.UsesGameOutput()) && requiredPublicationFrame == 0 &&
+            blockingFrame == UINT64_MAX && !engine_.runtimeTransportResetActive &&
+            engine_.timelinePool.LiveTransactionCount() == 0 &&
+            engine_.timelineDeferred.Count() == 0 && engine_.timelineDeferred.PreparedCount() == 0 &&
+            OnlyWaitingRelativeSounds(engine_)) {
+            desiredCutoff = std::min(desiredCutoff, engine_.timelinePool.WindowStartFrame() + std::uint64_t{2} * engine_.timelinePool.QuantumFrames());
+        }
+#endif
+        if (requiredPublicationFrame != 0) {
+            const std::uint64_t quantumFrames =
+                engine_.timelinePool.QuantumFrames();
+            const std::uint64_t requiredCutoff =
+                requiredPublicationFrame > UINT64_MAX - quantumFrames
+                    ? UINT64_MAX
+                    : requiredPublicationFrame + quantumFrames;
+            desiredCutoff = std::max(desiredCutoff, requiredCutoff);
+        }
+        const std::uint64_t windowEnd = engine_.timelinePool.WindowEndFrame();
+        if (desiredCutoff > windowEnd) {
+            desiredCutoff = windowEnd;
+        }
+        return desiredCutoff;
+    };
+    const auto publish = [&](std::uint64_t desiredCutoff) {
+        harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};
+        harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
+        if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
+            blockingFrame = std::min(blockingFrame, pendingPass.value);
+        const std::uint64_t safeCutoff =
+            blockingFrame == UINT64_MAX
+                ? desiredCutoff
+                : std::min(desiredCutoff,
+                           blockingFrame -
+                               blockingFrame % engine_.timelinePool.QuantumFrames());
+        engine_.timelinePlanner.PublishThrough(safeCutoff);
+        if (engine_.immediateEntryAfterPublishHookForTest != nullptr)
+            engine_.immediateEntryAfterPublishHookForTest(
+                engine_, engine_.immediateEntryAfterPublishContextForTest);
+    };
+    const std::uint64_t budgetQuantumStamp =
+        engine_.timelinePool.WindowStartQuantum();
+    if (budgetQuantumStamp_ != budgetQuantumStamp) {
+        budgetQuantumStamp_ = budgetQuantumStamp;
+        materializationsUsed_ = 0;
+        budgetPacedForStamp_ = false;
+    }
+    if (fixedPlayQuotaQuantum_ != observedAudioSequence) {
+        fixedPlayQuotaQuantum_ = observedAudioSequence;
+        fixedPlayBeforeDeadlineUsed_ = false;
+        fixedPlayExpiredUsed_ = false;
+    }
+
+    // With no retained programs or deferred claims, the current owners already
+    // supplied all blockers. Publish on the same clock as the general route.
+    if (engine_.timelineProgramSets[0] == nullptr && engine_.timelineProgramSets[1] == nullptr &&
+        !engine_.timelinePlanner.HasDeferredMaintenance() && engine_.actionDeferredRecords.LiveCount() == 0 &&
+        !engine_.runtimeTransportResetActive && !engine_.forceRetainedPagePublicationPressureForTest) {
+        publish(std::min(engine_.timelinePool.WindowEndFrame(),
+                         std::max(publicationCutoff(), observedAudioFrame)));
+        return;
+    }
     const harken::EngineTimelineProgramSet* currentSet = nullptr;
     for (const std::unique_ptr<harken::EngineTimelineProgramSet>& set :
          engine_.timelineProgramSets) {
@@ -74558,35 +74725,8 @@ void TimelineServiceCoordinator::Service() {
         }
     }
 
-    std::uint64_t desiredCutoff =
-        engine_.timelinePool.WindowStartFrame() +
-        static_cast<std::uint64_t>(
-            engine_.timelinePool.PublishLeadQuanta()) *
-            engine_.timelinePool.QuantumFrames();
-#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
-    // A pending relative Sound has no fixed start until the audio thread
-    // acknowledges its arm. Keep empty pages writable through that wait.
-    if ((engine_.gameOutputStartup.Opening() || engine_.device.UsesGameOutput()) && requiredPublicationFrame == 0 &&
-        blockingFrame == UINT64_MAX && !engine_.runtimeTransportResetActive &&
-        engine_.timelinePool.LiveTransactionCount() == 0 &&
-        engine_.timelineDeferred.Count() == 0 && engine_.timelineDeferred.PreparedCount() == 0 &&
-        OnlyWaitingRelativeSounds(engine_)) {
-        desiredCutoff = std::min(desiredCutoff, engine_.timelinePool.WindowStartFrame() + std::uint64_t{2} * engine_.timelinePool.QuantumFrames());
-    }
-#endif
-    if (requiredPublicationFrame != 0) {
-        const std::uint64_t quantumFrames =
-            engine_.timelinePool.QuantumFrames();
-        const std::uint64_t requiredCutoff =
-            requiredPublicationFrame > UINT64_MAX - quantumFrames
-                ? UINT64_MAX
-                : requiredPublicationFrame + quantumFrames;
-        desiredCutoff = std::max(desiredCutoff, requiredCutoff);
-    }
-    const std::uint64_t windowEnd = engine_.timelinePool.WindowEndFrame();
-    if (desiredCutoff > windowEnd) {
-        desiredCutoff = windowEnd;
-    }
+    const auto windowEnd = engine_.timelinePool.WindowEndFrame();
+    auto desiredCutoff = publicationCutoff();
     const std::uint64_t deferredPublicationBlocker =
         engine_.runtimeTransportResetActive
             ? UINT64_MAX
@@ -74620,13 +74760,6 @@ void TimelineServiceCoordinator::Service() {
             }
         }
     }
-    const std::uint64_t budgetQuantumStamp =
-        engine_.timelinePool.WindowStartQuantum();
-    if (budgetQuantumStamp_ != budgetQuantumStamp) {
-        budgetQuantumStamp_ = budgetQuantumStamp;
-        materializationsUsed_ = 0;
-        budgetPacedForStamp_ = false;
-    }
     const std::uint32_t ordinaryBudget =
         deferredMaterializationBudgetForTests_ != 0
             ? deferredMaterializationBudgetForTests_
@@ -74658,12 +74791,7 @@ void TimelineServiceCoordinator::Service() {
         engine_.hasDeferredPairFault = true;
         engine_.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     };
-    if (fixedPlayQuotaQuantum_ != observedAudioSequence) {
-        fixedPlayQuotaQuantum_ = observedAudioSequence;
-        fixedPlayBeforeDeadlineUsed_ = false;
-        fixedPlayExpiredUsed_ = false;
-    }
-    if (!engine_.runtimeTransportResetActive) {
+    if (!engine_.runtimeTransportResetActive && engine_.actionDeferredRecords.LiveCount() != 0) {
         for (const harken::FixedPlayClaimMode mode :
              {harken::FixedPlayClaimMode::BeforeDeadline,
               harken::FixedPlayClaimMode::Expired}) {
@@ -74700,7 +74828,7 @@ void TimelineServiceCoordinator::Service() {
         }
     }
     std::uint32_t dueMaterializations = 0;
-    if (!engine_.runtimeTransportResetActive) {
+    if (!engine_.runtimeTransportResetActive && engine_.timelineDeferred.Count() != 0) {
         engine_.timelinePlanner.DropStaleDeferred();
         while (materializationsUsed_ < ordinaryBudget) {
             harken::DeferredIntentClaim claim{};
@@ -74790,20 +74918,7 @@ void TimelineServiceCoordinator::Service() {
             (void)TryQueueTimelineDeclickStop(engine_, occurrence);
         }
     }
-    harken::Engine::PlayableServiceWorkIdentity pendingAggregate{};
-    harken::RuntimeDueTime<harken::RuntimeFrameClock> pendingPass{};
-    if (engine_.scheduleAggregateDue.Peek(&pendingAggregate, &pendingPass))
-        blockingFrame = std::min(blockingFrame, pendingPass.value);
-    const std::uint64_t safeCutoff =
-        blockingFrame == UINT64_MAX
-            ? desiredCutoff
-            : std::min(desiredCutoff,
-                       blockingFrame -
-                           blockingFrame % engine_.timelinePool.QuantumFrames());
-    engine_.timelinePlanner.PublishThrough(safeCutoff);
-    if (engine_.immediateEntryAfterPublishHookForTest != nullptr)
-        engine_.immediateEntryAfterPublishHookForTest(
-            engine_, engine_.immediateEntryAfterPublishContextForTest);
+    publish(desiredCutoff);
 
     std::array<bool, 2> reclaimableSets{};
     bool hasSupersededSet = false;
@@ -83065,6 +83180,7 @@ bool HasEffectChainPublicationConsumers(const Engine& engine) noexcept {
 }
 
 void ReclaimRetiredSelectionMemory(Engine& engine) noexcept {
+    if (engine.selectionMemory.RowCount() == 0) return;
     const bool packAuthority =
         engine.packComposition.Authority() == PackAuthorityMode::Pack;
     const WorldGeneration currentGeneration = packAuthority
@@ -89207,8 +89323,8 @@ bool PrepareContainerQueueRoot(
         engine.SetPlayableServiceCohortRoot(row, context.rootHandle);
     // A terminal direct child has no successor timing cohort. A retained
     // frontier child still owns its independently prepared timing resources.
-    row.queueTimingPending = row.pendingImmediateEntry &&
-        (hasContinuation || scratch->frontierInitialChild.Valid());
+    SetQueueTimingPending(engine, row, row.pendingImmediateEntry &&
+        (hasContinuation || scratch->frontierInitialChild.Valid()));
     if (row.queueTimingPending)
         row.queueInitialCohortEntryFrame = context.admittedImmediateFrame;
     if (ownerInstance == 0) {
@@ -91721,8 +91837,7 @@ bool PrepareQueueContinuation(
             row.invocation == scratch->row->invocation &&
             row.invocationGeneration == scratch->row->invocationGeneration &&
             row.Invocation().actionFiring == row.PendingImmediateCohortRoot();
-        row.queueTimingPending = sameInitialCohort ||
-            scratch->row->pendingImmediateEntry;
+        SetQueueTimingPending(engine, row, sameInitialCohort || scratch->row->pendingImmediateEntry);
         if (row.queueTimingPending && !sameInitialCohort)
             row.queueInitialCohortEntryFrame =
                 scratch->row->queueInitialCohortEntryFrame;
@@ -93639,7 +93754,7 @@ bool PromoteInitialVariableControlQueuesToLane(
             queue->invocation != root->invocation ||
             queue->invocationGeneration != root->invocationGeneration)
             return false;
-        queue->queueTimingPending = true;
+        SetQueueTimingPending(*plan.engine, *queue, true);
         queue->queueInitialCohortEntryFrame = plan.admittedImmediateFrame;
         plan.engine->SetPlayableServiceCohortRoot(*queue, firing);
     }
@@ -95969,7 +96084,7 @@ bool PrepareContainerSingleLeaf(
         (instanceKind != harken::PlayableKind::Container || directOrdinaryStream);
     row->pendingDirectEntryFrame = row->pendingDirectStartBinding ? startFrame : 0;
     row->pendingImmediateEntry = pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     if (pendingImmediateEntry) {
         row->pendingImmediateTimeDomain = planned.deferredFrame == 0
             ? harken::ImmediateLaneTimeDomain::RelativeToAnchor
@@ -96279,7 +96394,7 @@ bool PrepareContainerSingleLeaf(
         row->pendingDirectStartBinding = false;
         row->pendingDirectEntryFrame = 0;
         row->pendingImmediateEntry = false;
-        SetPendingImmediateEntryWork(engine, *row, false);
+        SetPendingImmediateEntryWork(engine, *row, row->queueTimingPending);
         row->zeroWorkMarker = true;
         row->pendingFutureCount = 1;
         row->hasZeroWorkCompletion = false;
@@ -96699,10 +96814,10 @@ bool PrepareContainerCompositeQueueChild(
         static_cast<std::uint32_t>(memberBase);
     row->QueuePayload().queueCurrentScheduleLeafCount = materialized.leafCount;
     row->pendingImmediateEntry = pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     engine.SetPlayableServiceCohortRoot(*row, pendingImmediateEntry
         ? context.rootHandle : 0);
-    row->queueTimingPending = pendingImmediateEntry && initialQueue;
+    SetQueueTimingPending(engine, *row, pendingImmediateEntry && initialQueue);
     if (row->queueTimingPending)
         row->queueInitialCohortEntryFrame = context.admittedImmediateFrame;
     row->pendingFutureCount = markerOnly ? 1u : materialized.leafCount;
@@ -103730,7 +103845,7 @@ bool PrepareStaticScheduleExecution(
     row->pendingDirectStartBinding = (context.directRoot || context.pendingScheduleAnchor) && !markerOnly;
     row->pendingDirectEntryFrame = row->pendingDirectStartBinding ? baseStartFrame : 0;
     row->pendingImmediateEntry = pendingImmediateEntry;
-    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry);
+    SetPendingImmediateEntryWork(engine, *row, pendingImmediateEntry || row->queueTimingPending);
     row->pendingFutureCount = markerOnly ? 1u : materialized.leafCount;
     row->startFrame = markerOnly
         ? zeroWorkCompletionFrame
@@ -113195,6 +113310,7 @@ VnResult Vn_Update(void) {
         // re-enter the drains mid-iteration.
         return VN_OK;
     }
+    const std::uint64_t updateBeginTicks = harken::CpuClockTicks();
     engine->commands.ReclaimGroupStops();
 
     // Until the first output admission the device only writes silence. Apply
@@ -113233,10 +113349,6 @@ VnResult Vn_Update(void) {
         record.code = harken::kLogCodeStreamWorkerFailed;
         engine->logicLogRing.Push(record);
     }
-    /* Self-measurement window opens at entry and closes just before the
-     * return below; everything the pump does — including any session-trace
-     * writes — is honest update cost. */
-    const std::uint64_t updateBeginTicks = harken::CpuClockTicks();
     engine->variables.AcknowledgeFinishedTimelineReadUses(engine->mixer.BlocksRendered());
     harken::RefreshRetainedPackSignals(*engine);
     harken::remote::Pump();
@@ -113494,11 +113606,12 @@ VnResult Vn_Update(void) {
     engine->effectBank.DrainRetire();
     engine->voices.DrainEffectChainUpdates();
     engine->voices.DrainVoiceSendSets();
-    for (std::uint32_t slot = 0; slot < engine->voiceSendConfig.size(); ++slot) {
-        ResetFreeVoiceSendMirror(*engine, slot);
+    if (engine->voiceSendActive != 0) {
+        for (std::uint32_t slot = 0; slot < engine->voiceSendConfig.size(); ++slot)
+            ResetFreeVoiceSendMirror(*engine, slot);
     }
     engine->buses.DrainPreviewEffectChains();
-    {
+    if (engine->buses.PendingSleep() != nullptr) {
         harken::detail::LogicAllocCallScope sleepAllocation;
         (void)harken::AcknowledgeBusSleep(*engine);
     }
@@ -114634,6 +114747,36 @@ VnResult Vn_CommitStreamSource(VnStreamSourceRequest request) {
         return replace ? NoteHotReload(*engine, result, harken::kHotReloadClassStream, id) : result;
     } catch (...) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::ApiEntry); return VN_DEVICE_ERROR; }
     });
+}
+
+VnResult Vn_RegisterMediaFile(VnSoundId soundId, const char* utf8Path, uint32_t loadMode) {
+    if (loadMode == VN_MEDIA_LOAD_STREAM) return Vn_RegisterStreamFile(soundId, utf8Path);
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        auto* engine = harken::detail::g_engine;
+        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        if (loadMode != VN_MEDIA_LOAD_RESIDENT || !utf8Path || !*utf8Path) return VN_INVALID_ARG;
+        TraceStateful(engine, harken::kTraceCallRegisterResidentMediaFile).ObjectId(soundId).FileRef(utf8Path);
+        harken::StreamManager::StreamFacts streamFacts;
+        if (engine->registry.CookieOf(soundId) || engine->streams.FindFile(soundId, &streamFacts) ||
+            engine->streams.HasPendingSource(soundId)) return VN_IN_USE;
+        try {
+            auto source = harken::OpenStreamByteSource(utf8Path);
+            if (!source) return VN_BAD_STREAM_FILE;
+            return engine->registry.RegisterResidentFile(soundId, *source, engine->config.maxPackDecodeStagingBytes);
+        } catch (const harken::detail::PackDecodeCapacity&) {
+            return VN_PACK_RESIDENT_CAPACITY;
+        } catch (const std::bad_alloc&) {
+            harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
+            return VN_OUT_OF_MEMORY;
+        }
+    });
+}
+
+VnResult Vn_UnregisterMediaFile(VnSoundId soundId, uint32_t loadMode) {
+    if (loadMode == VN_MEDIA_LOAD_RESIDENT) return Vn_UnregisterPCM(soundId);
+    if (loadMode == VN_MEDIA_LOAD_STREAM) return Vn_UnregisterStreamFile(soundId);
+    return VN_INVALID_ARG;
 }
 
 VnResult Vn_RegisterStreamFile(VnSoundId soundId, const char* utf8Path) {
@@ -122280,10 +122423,11 @@ VnResult Vn_SeekActionFiring(const VnActionSeekDescV1* desc,
             if (!engine->voices.IsAlive(row.renderHandle)) {
                 return VN_STALE_HANDLE;
             }
-            if (targetCount >= engine->actionSeekCommandScratch.size() ||
-                targetCount >= engine->actionSeekPreparationScratch.size()) {
+            if (targetCount >= engine->actionSeekCommandScratch.size()) {
                 return VN_DEVICE_ERROR;
             }
+            if (engine->actionSeekPreparationScratch.size() == targetCount)
+                engine->actionSeekPreparationScratch.emplace_back();
             harken::EngineActionSeekPreparation& preparation =
                 engine->actionSeekPreparationScratch[targetCount];
             preparation = {};
@@ -122332,7 +122476,8 @@ VnResult Vn_SeekActionFiring(const VnActionSeekDescV1* desc,
                     media = engine->registry.Lookup(row.leaf.stableId);
                 }
                 if (!media.Valid() ||
-                    media.contentRevision != row.leaf.contentRevision) {
+                    media.contentRevision != (voice.capturedMedia.Valid() ?
+                        voice.capturedMedia.contentRevision : row.leaf.contentRevision)) {
                     return VN_STALE_HANDLE;
                 }
                 sourceSampleRate = media.sampleRate;
@@ -128792,6 +128937,7 @@ std::vector<PackEntry> MakeCanonicalMediaEntries(
         PackEntry entry;
         entry.soundId = item.soundId;
         entry.flags = item.flags;
+        entry.explicitMediaReference = item.explicitMediaReference;
         entry.frameCount = item.frameCount;
         entry.loopStartFrame = item.loopStartFrame;
         entry.loopEndFrame = item.loopEndFrame;
@@ -130029,15 +130175,14 @@ struct CanonicalResidentUpgrades {
     VnResult Add(Engine& engine, const CanonicalMediaDemand& demand, VnSoundId soundId,
                  const PCMRegistry::PackReference& reference) {
         bool streamed = true;
-        if (!reference.Valid() || reference.View().Valid() || reference.Range() == nullptr ||
+        const auto range = reference.Range();
+        if (!range || range->external || range->smf || reference.View().Valid() ||
             !demand.Defined(soundId, &streamed) || streamed ||
             std::any_of(prepared.begin(), prepared.end(),
                 [&](const auto& upgrade) { return upgrade.Targets(reference); }))
             return VN_OK;
-        const auto facts = reference.Facts();
-        charge.Add(detail::DecodeBytes(facts.frames * facts.channelCount, sizeof(float)));
         PCMRegistry::PreparedResidentUpgrade upgrade;
-        const auto result = engine.registry.PrepareResidentUpgrade(reference, &upgrade);
+        const auto result = engine.registry.PrepareResidentUpgrade(soundId, reference, &upgrade, charge);
         if (result != VN_OK) return result;
         prepared.push_back(std::move(upgrade));
         return VN_OK;
@@ -130051,11 +130196,13 @@ void CommitCanonicalResidentUpgrades(Engine& engine, CanonicalResidentUpgrades& 
 }
 
 struct PreparedCanonicalPackSetV1 {
+    std::shared_ptr<SmfMediaRoot> mediaRoot;
     detail::PackDecodeBudget budget;
     detail::PackDecodeCharge staging;
     const PackComposition::PublishedView* basePublication = nullptr;
     std::uint64_t baseGeneration = 0;
     bool preserveInit = false;
+    bool externalMediaUsed = false;
     std::vector<AcquiredCanonicalSetMember> members;
     PackTable::PreparedSetMutation storage;
     CanonicalResidentUpgrades residentUpgrades;
@@ -130253,16 +130400,20 @@ void CollectCanonicalSetDemand(Engine& engine, const VnCanonicalPackSetActivatio
 
 // Prepare all rows of a mixed memory-backed member together. Pack publication
 // consumes either raw PCM bytes or a complete array of unpublished owners.
-VnResult PrepareCompressedMember(Engine& engine, const PackCanonicalImage& image,
-    const std::uint8_t* bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging) {
+VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
+    std::span<const std::uint8_t> bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, SmfMediaRoot* mediaRoot,
+    std::shared_ptr<const std::uint8_t[]> snapshot = {}) {
+    if (!image.soundMediaReferences.empty())
+        return PreparePackSmfSpan(image, bytes, engine.registry, mediaRoot, samples, staging,
+            engine.config.maxPackResourceBytes ? engine.config.maxPackResourceBytes : UINT64_MAX, std::move(snapshot));
     if (std::none_of(image.media.begin(), image.media.end(), [](const auto& row) {
             return row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
         })) return VN_OK;
     detail::DecodeResize(samples, image.media.size(), staging);
     for (std::size_t i = 0; i < image.media.size(); ++i) {
         const auto& row = image.media[i];
-        const auto* blob = bytes + row.blobOffset;
+        const auto* blob = bytes.data() + row.blobOffset;
         VnResult result;
         if (row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
             const auto available = staging.Budget()->limit - staging.Budget()->live;
@@ -130294,40 +130445,118 @@ VnResult PrepareCompressedMember(Engine& engine, const PackCanonicalImage& image
     return VN_OK;
 }
 
+struct TraceExternalSmf {
+    using Key = std::pair<VnObjectId, std::string>;
+    struct Resource { std::uint64_t resident = 0, stream = 0; };
+    std::map<Key, Resource> resources;
+    SmfMediaRoot::Snapshot files;
+
+    VnResult Capture(Engine& engine, SmfMediaRoot* disk, const PackCanonicalImage& image,
+                     std::shared_ptr<SmfMediaRoot>& snapshot) try {
+        SmfMediaRoot::Snapshot memberFiles;
+        SmfMediaRoot::StreamLocators locators;
+        bool hasExternal = false;
+        for (const auto& ref : image.soundMediaReferences) {
+            if (ref.location != HK_PACK_MEDIA_LOCATION_EXTERNAL) continue;
+            hasExternal = true;
+            Key key{ref.mediaId, ref.language};
+            if (ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM) {
+                auto& locator = locators[key];
+                auto& resource = resources[key];
+                const auto result = disk ? disk->Locate(ref.mediaId, ref.language, locator) : VN_CONTENT_NOT_LOADED;
+                if (result == VN_CONTENT_NOT_LOADED) continue;
+                if (result != VN_OK) return result;
+                resource.stream = tracing::ObserveSmfOpens(engine.trace.get(), *locator->external);
+                continue;
+            }
+            if (const auto saved = files.find(key); saved != files.end()) {
+                memberFiles.emplace(key, saved->second);
+                continue;
+            }
+            std::shared_ptr<const StreamByteSource> file;
+            auto& resource = resources[key];
+            const auto opened = disk ? disk->Open(ref.mediaId, ref.language, file) : VN_CONTENT_NOT_LOADED;
+            if (opened == VN_CONTENT_NOT_LOADED) continue;
+            if (opened != VN_OK) return opened;
+            const auto size = file->ByteCount();
+            if (size == 0) {
+                // An empty file still opens and must run the normal SMF header check.
+                resource.resident = UINT64_MAX;
+                auto empty = MakePackSpanSource({});
+                files.emplace(key, empty);
+                memberFiles.emplace(std::move(key), std::move(empty));
+                continue;
+            }
+            if (size > UINT32_MAX - 24u) {
+                (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
+                return VN_OK;
+            }
+            auto bytes = std::make_shared_for_overwrite<std::uint8_t[]>(static_cast<std::size_t>(size));
+            if (ReadStreamBytes(*file, 0, bytes.get(), size, {}) != StreamReadStatus::Ok) {
+                (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
+                return VN_OK;
+            }
+            const auto id = tracing::RecordPackBytes(engine.trace.get(), bytes.get(), size);
+            if (!id) return VN_OK;
+            resource.resident = id;
+            auto captured = MakePackSpanSource({bytes.get(), static_cast<std::size_t>(size)}, bytes);
+            files.emplace(key, captured);
+            memberFiles.emplace(std::move(key), std::move(captured));
+        }
+        if (hasExternal)
+            snapshot = SmfMediaRoot::FromSnapshot(std::move(memberFiles), std::move(locators));
+        return VN_OK;
+    } catch (const std::bad_alloc&) {
+        (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
+        return VN_OK;
+    }
+};
+
 VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
-    const detail::PackDecodeBudget& budget,
+    const detail::PackDecodeBudget& budget, SmfMediaRoot* mediaRoot,
     AcquiredCanonicalSetMember* out, std::uint64_t* traceResource = nullptr,
     std::span<const AcquiredCanonicalSetMember> previous = {},
     const PackMediaDemandResolver* demand = nullptr,
-    const std::vector<PackSoundStreamingRow>* expectedRows = nullptr) {
+    const std::vector<PackSoundStreamingRow>* expectedRows = nullptr, TraceExternalSmf* external = nullptr) {
     if (!budget || budget->live > budget->limit) return VN_PACK_RESIDENT_CAPACITY;
     out->encodedStaging = detail::PackDecodeCharge(budget);
     out->sampleStaging = detail::PackDecodeCharge(budget);
     VnResult parsed = VN_OK;
     CanonicalByteSpanGuard guard{load};
     const std::uint8_t* preparedBytes = nullptr;
-    if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && engine.trace == nullptr) {
+    if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && traceResource == nullptr) {
         std::string path;
         const auto byteSource = ResolvePackByteSource(load);
         if (byteSource == nullptr) {
             const auto rooted = ResolveCanonicalFilePath(load, &path);
             if (rooted != VN_OK) return rooted;
+            if (engine.trace && tracing::Active(engine.trace.get())) {
+                std::filesystem::path nativePath;
+                if (!TryMakeUtf8Path(path.c_str(), &nativePath)) return VN_BAD_PACK;
+                std::error_code error;
+                const auto bytes = std::filesystem::file_size(nativePath, error);
+                if (error) return VN_BAD_PACK;
+                if (bytes > budget->limit - budget->live) return VN_PACK_RESIDENT_CAPACITY;
+            }
         }
         detail::PackDecodeCharge candidateScratch(budget);
         std::size_t candidateCount = 0;
-        for (const auto& member : previous) candidateCount += member.samples.size();
+        for (const auto& member : previous)
+            if (member.image.soundMediaReferences.empty()) candidateCount += member.samples.size();
         std::vector<const PCMRegistry::PreparedPackSamples*> candidates;
         detail::DecodeReserve(candidates, candidateCount, candidateScratch);
-        for (const auto& member : previous)
+        for (const auto& member : previous) {
+            if (!member.image.soundMediaReferences.empty()) continue;
             for (const auto& samples : member.samples) candidates.push_back(&samples);
+        }
         bool retry = false;
         parsed = byteSource != nullptr
             ? ReadPackCanonicalSource(byteSource, engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, budget, &out->sampleStaging, demand)
+                  candidates, &retry, budget, &out->sampleStaging, demand, false, mediaRoot)
             : ReadPackCanonicalFile(path.c_str(), engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand);
+                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, mediaRoot);
         if (parsed == VN_OK) {
             // Storage was chosen from definitions collected earlier; a changed
             // artifact could have changed them.
@@ -130366,9 +130595,8 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
             preparedBytes = out->bytes.get();
         }
         if (recording) {
-            out->hash = Fnv1a64(out->bytes.get(), static_cast<std::size_t>(out->byteCount));
             *traceResource = harken::tracing::RecordPackBytes(engine.trace.get(), out->bytes.get(), out->byteCount);
-            parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount, &out->image, nullptr, budget);
+            parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount, &out->image, &out->hash, budget);
         } else if (!haveImage) {
             parsed = ParsePackForResidentPreparation(out->bytes.get(), out->byteCount,
                                              &out->image, &out->hash, budget);
@@ -130376,8 +130604,21 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     }
     if (parsed != VN_OK) { return parsed; }
     if (!out->boundedFile) {
-        const auto prepared = PrepareCompressedMember(engine, out->image, preparedBytes,
-            out->samples, out->sampleStaging);
+        std::shared_ptr<SmfMediaRoot> recordedRoot;
+        if (external) {
+            const auto captured = external->Capture(engine, mediaRoot, out->image, recordedRoot);
+            if (captured != VN_OK) return captured;
+        }
+        std::shared_ptr<const std::uint8_t[]> snapshot;
+        if (traceResource && (load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 &&
+            std::any_of(out->image.soundMediaReferences.begin(), out->image.soundMediaReferences.end(), [](const auto& ref) {
+                return ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM;
+            })) {
+            snapshot = std::move(out->bytes);
+            if (*traceResource) *traceResource |= kTracePackRandomAccess;
+        }
+        const auto prepared = PrepareMemoryMember(engine, out->image, {preparedBytes, static_cast<std::size_t>(out->byteCount)},
+            out->samples, out->sampleStaging, recordedRoot ? recordedRoot.get() : mediaRoot, std::move(snapshot));
         if (prepared != VN_OK) return prepared;
         if (!out->samples.empty()) {
             out->bytes.reset();
@@ -131241,12 +131482,17 @@ VnResult PrepareCanonicalSetActivation(Engine& engine,
         } else {
             if (capturedMembers == nullptr) {
                 const auto loaded = AcquireCanonicalSetMember(engine, MemberToLoadDesc(desc.members[i]),
-                    budget, &captured,
+                    budget, out->mediaRoot.get(), &captured,
                     nullptr, std::span<const AcquiredCanonicalSetMember>(out->members.data(), i),
                     &resolver, demandCollected[i] != 0 ? &demandRows[i] : nullptr);
                 if (loaded != VN_OK) return loaded;
             }
-            if (operations != nullptr && old != nullptr && captured.hash == old->contentHash)
+            const auto& references = captured.image.soundMediaReferences;
+            const bool hasExternal = std::any_of(references.begin(), references.end(), [](const auto& ref) {
+                return ref.location == HK_PACK_MEDIA_LOCATION_EXTERNAL;
+            });
+            out->externalMediaUsed |= hasExternal;
+            if (operations != nullptr && old != nullptr && captured.hash == old->contentHash && !hasExternal)
                 captured.keptOwner = old;
         }
         const auto& image = captured.image;
@@ -131556,7 +131802,8 @@ VnResult ActivateCanonicalPackSetAttempt(
     VnCanonicalPackSetActivationReportV1* outReport,
     const std::vector<std::uint32_t>* operations,
     std::vector<std::uint64_t>* traceResources,
-    bool* traceInputMissing, bool widenPrepared, const detail::PackDecodeBudget& outerBudget) {
+    bool* traceInputMissing, bool widenPrepared, const detail::PackDecodeBudget& outerBudget,
+    const std::uint64_t* expectedFileHashes, TraceExternalSmf* external) {
     VariableOperationScope variableOperation(&engine);
     if (descriptor == nullptr || outReport == nullptr ||
         descriptor->structSize != sizeof(VnCanonicalPackSetActivationDescV1) ||
@@ -131626,6 +131873,19 @@ VnResult ActivateCanonicalPackSetAttempt(
         }
         auto desc = input;
         desc.members = members.data();
+        prepared.mediaRoot = engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot;
+        if (!engine.mediaRoot && members.front().utf8Path != nullptr) {
+            std::string initPath;
+            std::filesystem::path path;
+            const auto resolved = ResolveCanonicalFilePath(MemberToLoadDesc(members.front()), &initPath);
+            if (resolved != VN_OK) return resolved;
+            if (!TryMakeUtf8Path(initPath.c_str(), &path)) return VN_INVALID_ARG;
+            const auto mediaPath = path.parent_path() / "Media";
+            if (!prepared.mediaRoot || prepared.mediaRoot->Directory() != mediaPath) {
+                const auto made = SmfMediaRoot::Create(Utf8PathString(mediaPath).c_str(), prepared.mediaRoot);
+                if (made != VN_OK) return made;
+            }
+        }
         const auto previousHandle = engine.packComposition.PublishedHandle();
         const PackComposition::PublishedView* success = nullptr;
         bool commit = false;
@@ -131644,7 +131904,15 @@ VnResult ActivateCanonicalPackSetAttempt(
                 std::vector<std::vector<PackSoundStreamingRow>> demandRows;
                 std::vector<std::uint8_t> demandCollected;
                 CanonicalMediaDemand demand;
-                if (hasMemberOperations)
+                // Init has no media. With one incoming file-backed Content pack,
+                // its own definitions and the already acquired Init cover every Sound.
+                const bool sequentialDemand = hasMemberOperations && desc.memberCount <= 2 &&
+                    !engine.trace && std::all_of(members.begin(), members.end(), [](const auto& member) {
+                        return (member.flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0;
+                    }) && std::all_of(operations->begin(), operations->end(), [](auto operation) {
+                        return operation == VN_PACK_MEMBER_CONTENT;
+                    });
+                if (hasMemberOperations && !sequentialDemand)
                     CollectCanonicalSetDemand(engine, desc, operations, previous, prepared.budget,
                                               &demandRows, &demandCollected, &demand);
                 const auto resolver = demand.Resolver();
@@ -131656,15 +131924,20 @@ VnResult ActivateCanonicalPackSetAttempt(
                         semanticKey = Fnv1a64(identity, sizeof(identity), semanticKey);
                         if (operation == VN_PACK_MEMBER_KEEP) continue;
                         const auto result = AcquireCanonicalSetMember(engine,
-                            MemberToLoadDesc(desc.members[i]), prepared.budget, &captured[i],
+                            MemberToLoadDesc(desc.members[i]), prepared.budget, prepared.mediaRoot.get(), &captured[i],
                             traceResources != nullptr ? &(*traceResources)[i] : nullptr,
                             std::span<const AcquiredCanonicalSetMember>(captured.data(), i),
-                            &resolver, demandCollected[i] != 0 ? &demandRows[i] : nullptr);
+                            &resolver, !sequentialDemand && demandCollected[i] != 0 ? &demandRows[i] : nullptr, external);
                         if (result != VN_OK) {
                             if (traceInputMissing != nullptr && traceResources != nullptr)
                                 *traceInputMissing = (*traceResources)[i] == 0;
                             return result;
                         }
+                        if (expectedFileHashes != nullptr &&
+                            (desc.members[i].flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0 &&
+                            captured[i].hash != expectedFileHashes[i]) return VN_PACK_STALE_REVISION;
+                        if (sequentialDemand && i == 0 && captured[i].boundedFile)
+                            demand.incoming.push_back(&captured[i].image.soundStreaming);
                         semanticKey = Fnv1a64(&captured[i].hash, sizeof(captured[i].hash), semanticKey);
                     }
                 }
@@ -131757,6 +132030,7 @@ VnResult ActivateCanonicalPackSetAttempt(
                     std::min<std::uint64_t>(available, SIZE_MAX)));
             }
             CommitCanonicalPackSet(engine, prepared);
+            engine.activeMediaRoot = std::move(prepared.mediaRoot);
         }
         engine.statefulCallSeen = true;
         engine.traceOriginWorldProbeOnly = false;
@@ -131765,8 +132039,12 @@ VnResult ActivateCanonicalPackSetAttempt(
             try {
                 // Commit already published. Scribe write failure is FailTrace
                 // and must not change this VN_OK. Path allocation must not roll back.
-                if (operations == nullptr)
+                if (operations == nullptr && prepared.externalMediaUsed) {
+                    // V1 journals paths and hashes for Pack members only.
+                    ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSet).MarkUnreplayable();
+                } else if (operations == nullptr) {
                     JournalSuccessfulCanonicalPackSetActivation(engine, desc, *outReport);
+                }
             } catch (...) {
             }
         }
@@ -131807,7 +132085,8 @@ VnResult ActivateCanonicalPackSetImpl(
     VnCanonicalPackSetActivationReportV1* outReport,
     const std::vector<std::uint32_t>* operations = nullptr,
     std::vector<std::uint64_t>* traceResources = nullptr,
-    bool* traceInputMissing = nullptr, const detail::PackDecodeBudget& outerBudget = {}) {
+    bool* traceInputMissing = nullptr, const detail::PackDecodeBudget& outerBudget = {},
+    const std::uint64_t* expectedFileHashes = nullptr, TraceExternalSmf* external = nullptr) {
     bool replayable = descriptor && descriptor->structSize == sizeof(*descriptor) &&
         descriptor->members && descriptor->memberStructSize == sizeof(VnCanonicalPackSetMemberV1) &&
         descriptor->memberCount != 0 && ActivationArrayFits(descriptor->memberCount, descriptor->members);
@@ -131831,7 +132110,7 @@ VnResult ActivateCanonicalPackSetImpl(
     PackByteSourceCall byteSources;
     const VnResult result = WithPackCodebookFallback(engine, replayable, [&] {
         return ActivateCanonicalPackSetAttempt(engine, descriptor, outReport, operations,
-                                              traceResources, traceInputMissing, widenPrepared, outerBudget);
+                                              traceResources, traceInputMissing, widenPrepared, outerBudget, expectedFileHashes, external);
     });
     if (result == VN_OK) {
         for (std::uint32_t i = 0; i < descriptor->memberCount; ++i) {
@@ -131859,7 +132138,10 @@ VnResult ActivateCanonicalPackSetV2(
         trace.MarkUnreplayable();
         return result;
     };
-    if (input == nullptr || input->structSize != sizeof(*input) || input->flags != 0 ||
+    const bool checkedFiles = input != nullptr && input->structSize == sizeof(*input);
+    const auto* hashes = checkedFiles ? input->expectedFileHashes : nullptr;
+    if (input == nullptr || (!checkedFiles && input->structSize != offsetof(VnCanonicalPackSetActivationDescV2, expectedFileHashes)) ||
+        input->flags != 0 ||
         input->memberStructSize != sizeof(VnCanonicalPackSetMemberV2) ||
         input->members == nullptr || input->memberCount == 0 ||
         outReport == nullptr || outReport->structSize != sizeof(*outReport) ||
@@ -131898,20 +132180,29 @@ VnResult ActivateCanonicalPackSetV2(
     const auto* before = engine.packComposition.Published();
     const auto priorRevision = before != nullptr ? before->ledger.setRevision : 0;
     bool missingInput = false;
+    TraceExternalSmf external;
     const auto result = ActivateCanonicalPackSetImpl(engine, &desc, outReport, &operations,
-        recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget);
+        recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr);
     if (!recording) return result;
     auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
-    if (result == VN_INVALID_ARG) {
+    if (result == VN_INVALID_ARG || (hashes != nullptr && result == VN_PACK_STALE_REVISION)) {
         trace.MarkUnreplayable();
         return result;
     }
-    trace.U32(1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
+    const bool hasRandomAccess = std::any_of(resources.begin(), resources.end(), [](std::uint64_t id) {
+        return (id & kTracePackRandomAccess) != 0;
+    });
+    trace.U32(!external.resources.empty() ? 4 : hasRandomAccess ? 2 : 1).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
         .U64(desc.setRevision).U32(desc.memberCount);
     for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
         const auto& member = members[i];
         trace.U32(operations[i]).U64(member.packStableId).U64(member.expectedHandle)
             .U32(member.packKind).U64(resources[i]);
+    }
+    if (!external.resources.empty()) {
+        trace.U32(static_cast<std::uint32_t>(external.resources.size()));
+        for (const auto& [key, resource] : external.resources)
+            trace.ObjectId(key.first).Str(key.second.c_str()).U64(resource.resident).U64(resource.stream);
     }
     const auto policy = IsTransientPackTraceRefusal(result) ? 1u :
         (missingInput && (result == VN_PACK_PROVIDER_FAILED || result == VN_BAD_PACK) ? 2u : 0u);
@@ -132209,15 +132500,15 @@ VnResult LoadCanonicalPackImpl(Engine& engine, const VnPackLoadDesc* desc,
     if (static_cast<std::uint32_t>(token.Handle() >> 32) == UINT32_MAX) {
         return VN_RUNTIME_RECREATE_REQUIRED;
     }
-    std::vector<PackEntry> mediaEntries = MakeCanonicalMediaEntries(image.media);
     const PackRevisionKey revisionKey =
         MakeCanonicalRevisionKey(token.Handle(), image);
     std::vector<PCMRegistry::PreparedPackSamples> decoded;
     if (samples == nullptr) {
-        const auto result = PrepareCompressedMember(engine, image, owned.get(), decoded, staging);
+        const auto result = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, decoded, staging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (result != VN_OK) return result;
         if (!decoded.empty()) samples = &decoded;
     }
+    std::vector<PackEntry> mediaEntries = MakeCanonicalMediaEntries(image.media);
     PackTable::AlignedBuffer noMediaBytes;
     const VnResult loaded = engine.packs.LoadPrepared(
         &token, samples ? noMediaBytes : owned, std::move(mediaEntries), image.media, engine.registry,
@@ -132490,7 +132781,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         bool retry = false;
         const auto read = ReadPackCanonicalFile(path.c_str(), engine.registry, &image, &samples,
             &byteCount, &artifactHash, engine.config.maxPackDecodeStagingBytes, {}, &retry, nullptr, budget, &sampleStaging,
-            &resolver);
+            &resolver, false, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (read == VN_OK) boundedFile = true;
         else if (!retry) return read;
     }
@@ -132536,7 +132827,7 @@ static VnResult ReplaceCanonicalPackAttempt(Engine& engine, VnPackHandle handle,
         boundedFile = true;
     }
     if (!boundedFile) {
-        const auto prepared = PrepareCompressedMember(engine, image, owned.get(), samples, sampleStaging);
+        const auto prepared = PrepareMemoryMember(engine, image, {owned.get(), static_cast<std::size_t>(span.byteCount)}, samples, sampleStaging, (engine.mediaRoot ? engine.mediaRoot : engine.activeMediaRoot).get());
         if (prepared != VN_OK) return prepared;
         if (!samples.empty()) {
             owned.reset();
@@ -132824,6 +133115,54 @@ VnResult Vn_ClearVoiceBinding(VnVoiceHandle handle, VnBindingId bindingId) {
 
 
 
+
+VnResult Vn_SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        using namespace harken;
+        if (detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        auto* engine = detail::g_engine;
+        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        if (!resolver || resolver->structSize != sizeof(*resolver) || resolver->flags ||
+            !resolver->resolve || !resolver->release) return VN_INVALID_ARG;
+
+        struct Registration {
+            VnMediaSourceResolverV1 callbacks{};
+            bool owned = false;
+            ~Registration() { if (owned) callbacks.release(callbacks.userData); }
+        };
+        auto registration = std::make_shared<Registration>();
+        registration->callbacks = *resolver;
+        auto root = SmfMediaRoot::FromResolver([registration, engine](VnObjectId id, const char* language,
+            std::shared_ptr<const StreamByteSource>* out) -> VnResult {
+            const auto& callbacks = registration->callbacks;
+            if (!out) return callbacks.resolve(callbacks.userData, id, language, nullptr);
+            auto source = std::make_shared<detail::CallbackByteSource>(VnByteSourceDescV1{});
+            source->owner = registration;
+            source->desc.structSize = sizeof(source->desc);
+            if (!engine->streams.AdoptByteSource(source)) return VN_BACKPRESSURE;
+            const auto result = callbacks.resolve(callbacks.userData, id, language, &source->desc);
+            if (result != VN_OK) return result;
+            if (!source->desc.release) return VN_INVALID_ARG;
+            source->armed.store(true, std::memory_order_release);
+            if (source->desc.structSize != sizeof(source->desc) || source->desc.flags ||
+                !source->desc.readAt) return VN_INVALID_ARG;
+            *out = std::move(source);
+            return VN_OK;
+        });
+        registration->owned = true;
+        engine->mediaRoot = std::move(root);
+        return VN_OK;
+    });
+}
+
+VnResult Vn_SetMediaRoot(const char* utf8MediaDirectory) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
+        auto* engine = harken::detail::g_engine;
+        if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
+        return harken::SmfMediaRoot::Create(utf8MediaDirectory, engine->mediaRoot);
+    });
+}
 
 VnResult Vn_LoadPack(const VnPackDesc* desc, VnPackHandle* outHandle) {
     return harken::detail::InvokeApi([&]() -> VnResult {

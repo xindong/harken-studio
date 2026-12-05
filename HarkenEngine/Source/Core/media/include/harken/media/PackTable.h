@@ -52,6 +52,7 @@ struct PackEntry {
     std::uint64_t registrationCookie = 0;
     std::uint64_t mediaChecksum = 0;
     bool mediaChecksumKnown = false;
+    bool explicitMediaReference = false;
     PCMRegistry::PackReference registration;
 };
 
@@ -461,10 +462,12 @@ public:
     // forms return its resident view, which is invalid for range-only media.
     VnResult LookupExactReference(PackResourceRevisionToken resourceToken,
         VnSoundId soundId, const PCMRegistry& registry, PCMRegistry::PackReference* out,
-        std::uint64_t* mediaChecksum = nullptr, bool* checksumKnown = nullptr) const noexcept;
+        std::uint64_t* mediaChecksum = nullptr, bool* checksumKnown = nullptr,
+        bool* explicitMediaReference = nullptr) const noexcept;
     VnResult LookupExactClosureReference(PackResourceClosureToken closureToken,
         VnSoundId soundId, const PCMRegistry& registry, PCMRegistry::PackReference* out,
-        std::uint64_t* mediaChecksum = nullptr, bool* checksumKnown = nullptr) const noexcept;
+        std::uint64_t* mediaChecksum = nullptr, bool* checksumKnown = nullptr,
+        bool* explicitMediaReference = nullptr) const noexcept;
     VnResult SetResourceClosureGenerationForTests(
         std::size_t rowIndex, std::uint32_t generation) noexcept;
     void SetStorageCommitPageLimitsForTests(std::size_t slots,

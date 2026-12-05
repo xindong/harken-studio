@@ -14,6 +14,7 @@
 
 #include "TraceFormat.h"
 #include "TraceSeam.h"
+#include "harken/media/SmfMediaRoot.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/param/MeterProbe.h"
 #include "harken/param/VariableService.h"
@@ -93,6 +94,7 @@ public:
     bool Active() const noexcept { return m_active; }
     std::size_t BufferedBytes() const noexcept { return m_buffer.size(); }
     std::uint64_t NextOrdinal() const noexcept { return m_ordinal; }
+    std::uint64_t ObserveSmfOpens(const SmfExternalLocator& locator) noexcept;
     std::uint64_t RecordPackBytes(const void* bytes, std::uint64_t count) noexcept;
     static bool PrepareProjectGenerationTraceV1(
         Engine& engine, const TopologyPlanView& plan,
@@ -197,6 +199,16 @@ private:
     std::vector<VnEmitterHandle> m_emitterHandles;
     std::vector<std::uint64_t> m_previewHandles;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
+    std::shared_ptr<SmfExternalLocator::Observer> m_smfObserver;
+    std::uint64_t m_nextSmfLocator = 1;
+    using SmfReadImage = std::vector<std::uint8_t>;
+    std::vector<std::pair<std::weak_ptr<const StreamByteSource>, std::shared_ptr<const SmfReadImage>>> m_smfReadImages;
+    std::shared_ptr<std::atomic<bool>> m_smfReadMismatch;
+    struct PendingSmfOpen { std::uint64_t token; VnResult result; std::shared_ptr<const SmfReadImage> image; };
+    std::vector<PendingSmfOpen> m_pendingSmfOpens;
+    unsigned m_openScribes = 0;
+    void FlushSmfOpens() noexcept;
+    void RecordSmfOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;
     bool m_injectWriteFailure = false;

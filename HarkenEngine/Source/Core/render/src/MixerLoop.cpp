@@ -10,6 +10,7 @@
 #include "harken/core/ChannelLayout.h"
 #include "harken/core/CpuClock.h"
 #include "harken/core/FloatMode.h"
+#include "harken/core/StreamServiceWake.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/dsp/DownmixSum.h"
 
@@ -1712,6 +1713,8 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     const std::uint64_t ticksEntry = CpuClockTicks();
     floatmode::ScopedFlushDenormals floatModeScope;
     memguard::AudioThreadScope audioScope;
+
+    StreamRefillWakeBatch refillWakeBatch;
 
     if (interleavedOut == nullptr || frames == 0 || channels == 0) {
         return;

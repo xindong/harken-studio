@@ -10,7 +10,6 @@ namespace Harken
     {
         internal IReadOnlyDictionary<ulong, string> packLocators;
         private PackSource packSource;
-        internal PackArchive ownedArchive;
         private SharedPack[] packOwners = Array.Empty<SharedPack>();
         private VnCanonicalPackSetMemberV2[] packKeepMembers = Array.Empty<VnCanonicalPackSetMemberV2>();
         private VnCanonicalPackSetMemberResultV1[] packKeepResults = Array.Empty<VnCanonicalPackSetMemberResultV1>();
@@ -347,11 +346,13 @@ namespace Harken
                 Pack expected = ids[i] == owner.StableId ? owner.Handle : default;
                 if (changes.TryGetValue(owner, out PackMetadataInput input))
                 {
-                    uint operation = expected.IsValid && owner.ContentHash == input.Facts.contentHash &&
+                    // SMF media can change independently of an unchanged Pack.
+                    uint operation = HarkenEngine.NativeAbiMinor < 9 && expected.IsValid &&
+                        owner.ContentHash == input.Facts.contentHash &&
                         owner.ByteCount == input.ByteCount
                         ? VnConstants.VN_PACK_MEMBER_KEEP : VnConstants.VN_PACK_MEMBER_CONTENT;
                     members[i + 1] = new PackMetadataMember(ids[i], VnConstants.VN_CANONICAL_PACK_SET_MEMBER_CONTENT,
-                        expected, operation, input.Bytes);
+                        expected, operation, input.Bytes, input);
                 }
                 else members[i + 1] = new PackMetadataMember(ids[i], VnConstants.VN_CANONICAL_PACK_SET_MEMBER_CONTENT, expected);
             }
@@ -580,41 +581,6 @@ namespace Harken
             catch (IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
         }
 
-        /// <summary>Starts from a published platform ZIP. The session owns the open archive.</summary>
-        public static VnResult StartArchive(string archivePath, string language, ref VnConfig config,
-            out PackBootstrapSession session)
-            => StartArchive(archivePath, language, ref config, out session, CancellationToken.None);
-
-        private static VnResult StartArchive(string archivePath, string language, ref VnConfig config,
-            out PackBootstrapSession session, CancellationToken cancellation, ulong outputTicket = 0)
-        {
-            session = null;
-            cancellation.ThrowIfCancellationRequested();
-            if (string.IsNullOrWhiteSpace(archivePath) || !PackDirectorySource.ValidLanguage(language))
-                return VnResult.VN_INVALID_ARG;
-            PackArchive archive = null;
-            try
-            {
-                archive = new PackArchive(archivePath);
-                VnResult result = CaptureAndStart(PackSource.FromArchive(archive, language), ref config,
-                    out session, cancellation, outputTicket);
-                if (session != null)
-                {
-                    session.ownedArchive = archive;
-                    archive = null;
-                }
-                return result;
-            }
-            catch (InvalidDataException) { return VnResult.VN_BAD_PACK; }
-            catch (FileNotFoundException) { return VnResult.VN_CONTENT_NOT_LOADED; }
-            catch (DirectoryNotFoundException) { return VnResult.VN_CONTENT_NOT_LOADED; }
-            catch (UnauthorizedAccessException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
-            catch (IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
-            catch (OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
-            catch (ArgumentException) { return VnResult.VN_INVALID_ARG; }
-            finally { archive?.Dispose(); }
-        }
-
         /// <summary>Starts an explicitly selected Pack source with Init only.</summary>
         public static VnResult Start(PackSource source, ref VnConfig config, out PackBootstrapSession session)
         {
@@ -634,12 +600,6 @@ namespace Harken
             try
             {
                 if (ownedTicket != 0) outputTicket = ownedTicket;
-                string archive = Path.Combine(source.Root, PackArchive.FileName);
-                if (File.Exists(archive) && !File.Exists(Path.Combine(source.Root, "Init.hrp")) && !File.Exists(Path.Combine(source.Root, "Init.bytes")) &&
-                    !File.Exists(Path.Combine(source.Root, "Init.json")))
-                {
-                    return StartArchive(archive, source.Language, ref config, out session, cancellation, outputTicket);
-                }
                 return CaptureAndStart(source, ref config, out session, cancellation, outputTicket);
             }
             finally { HarkenEngine.CancelOutputPreparation(ownedTicket); }
@@ -757,7 +717,8 @@ namespace Harken
                 NameTable.Table names = NameTable.PrepareInit(init.Facts.projectId, init.Names);
                 candidate.BindPackSource(source, names);
                 var members = new[] { new PackMetadataMember(init.Facts.packStableId,
-                    VnConstants.VN_CANONICAL_PACK_SET_MEMBER_INIT, default, VnConstants.VN_PACK_MEMBER_CONTENT, init.Bytes) };
+                    VnConstants.VN_CANONICAL_PACK_SET_MEMBER_INIT, default, VnConstants.VN_PACK_MEMBER_CONTENT, init.Bytes, init.ApkEntry == null ? null : init) };
+                string mediaDirectory = init.ContainmentRoot == null ? null : Path.Combine(init.ContainmentRoot, "Media");
                 result = source.Validate(init);
                 if (result != VnResult.VN_OK) return result;
                 cancellation.ThrowIfCancellationRequested();
@@ -766,7 +727,12 @@ namespace Harken
                 using var initGuard = guards;
                 result = HarkenEngine.Init(config, outputTicket);
                 if (result != VnResult.VN_OK) return result;
-                result = PackMetadataNative.Activate(members, default, 0, out var report, out _);
+                VnCanonicalPackSetActivationReportV1 report = default;
+                if (source.Apk != null) result = source.Apk.Register();
+                else if (mediaDirectory != null && HarkenEngine.NativeAbiMinor >= 9)
+                    result = MediaFiles.SetRoot(mediaDirectory);
+                if (result == VnResult.VN_OK)
+                    result = PackMetadataNative.Activate(members, default, 0, out report, out _);
                 if (result != VnResult.VN_OK)
                 {
                     VnResult terminated = HarkenEngine.Term();

@@ -18,8 +18,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#pragma comment(lib, "cabinet.lib")
-#pragma comment(lib, "bcrypt.lib")
+
 namespace {
 // Largest byte array accepted by the Windows Unity reader and publisher.
 constexpr uint64_t MaxResidentArrayBytes = 0x7fffffc7u;
@@ -149,14 +148,50 @@ VnResult Provide(void *ctx, uint64_t, const char *, uint32_t, uint64_t,
   return VN_OK;
 }
 void Release(void *, uint64_t, VnPackByteSpan) {}
-bool Unpack(DECOMPRESSOR_HANDLE decoder, uint32_t format,
+// Each visit owns the modules until its workers and decoders have finished.
+class SystemModule {
+public:
+  explicit SystemModule(const wchar_t* name) {
+    const auto capacity = GetSystemDirectoryW(nullptr, 0);
+    if (!capacity) return;
+    std::wstring path(capacity, wchar_t{});
+    const auto length = GetSystemDirectoryW(path.data(), capacity);
+    if (!length || length >= capacity) return;
+    path.resize(length);
+    path += L"\\";
+    path += name;
+    module_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module_ && GetLastError() == ERROR_INVALID_PARAMETER)
+      module_ = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  }
+  ~SystemModule() { if (module_) FreeLibrary(module_); }
+  SystemModule(const SystemModule&) = delete;
+  SystemModule& operator=(const SystemModule&) = delete;
+
+  template<class T> T Find(const char* name) const noexcept {
+    return module_ ? reinterpret_cast<T>(GetProcAddress(module_, name)) : nullptr;
+  }
+private:
+  HMODULE module_{};
+};
+
+struct ResidentPackFunctions {
+  SystemModule cabinet{L"cabinet.dll"};
+  SystemModule bcrypt{L"bcrypt.dll"};
+  decltype(&CreateDecompressor) create = cabinet.Find<decltype(create)>("CreateDecompressor");
+  decltype(&CloseDecompressor) close = cabinet.Find<decltype(close)>("CloseDecompressor");
+  decltype(&Decompress) decompress = cabinet.Find<decltype(decompress)>("Decompress");
+  decltype(&BCryptHash) hash = bcrypt.Find<decltype(hash)>("BCryptHash");
+};
+
+bool Unpack(const ResidentPackFunctions& api, DECOMPRESSOR_HANDLE decoder, uint32_t format,
             std::span<const uint8_t> input, size_t remaining, uint8_t* output) {
   if (format == Hrp1) {
     SIZE_T written{};
     if (!output)
-      return !Decompress(decoder, input.data(), input.size(), nullptr, 0, &written) &&
+      return !api.decompress(decoder, input.data(), input.size(), nullptr, 0, &written) &&
              GetLastError() == ERROR_INSUFFICIENT_BUFFER && written == remaining;
-    return Decompress(decoder, input.data(), input.size(), output, remaining, &written) &&
+    return api.decompress(decoder, input.data(), input.size(), output, remaining, &written) &&
            written == remaining;
   }
   while (remaining) {
@@ -171,7 +206,7 @@ bool Unpack(DECOMPRESSOR_HANDLE decoder, uint32_t format,
         memcpy(output, input.data(), bytes);
       } else {
         SIZE_T written{};
-        if (!Decompress(decoder, input.data(), stored, output, bytes, &written) ||
+        if (!api.decompress(decoder, input.data(), stored, output, bytes, &written) ||
             written != bytes) return false;
       }
       output += bytes;
@@ -203,10 +238,11 @@ struct VisitScope {
 thread_local VisitScope* VisitScope::current = nullptr;
 
 struct Decoder {
+  const ResidentPackFunctions& api;
   DECOMPRESSOR_HANDLE h{};
   ~Decoder() {
     if (h)
-      CloseDecompressor(h);
+      api.close(h);
   }
 };
 } // namespace
@@ -344,11 +380,14 @@ static VnResult VisitDirectory(const VnResidentPackVisitDescV1 *desc, bool keepI
     std::vector<Owner> owners(count);
     std::vector<Row> rows(count);
     harken::VorbisSetupBatch setupBatch;
+    const ResidentPackFunctions api;
+    if (!api.create || !api.close || !api.decompress || !api.hash)
+      return VN_CAPABILITY_UNAVAILABLE;
     auto prepareRange = [&](uint32_t begin, uint32_t endIndex, std::wstring_view rest,
                             const harken::detail::PackDecodeBudget& laneBudget,
                             harken::detail::PackDecodeCharge& rawBytes) -> VnResult {
-      Decoder decoder;
-      if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &decoder.h))
+      Decoder decoder{api};
+      if (!api.create(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &decoder.h))
         return VN_DEVICE_ERROR;
       for (uint32_t j = begin; j < endIndex; ++j) {
         size_t end = rest.find(L'\n');
@@ -396,7 +435,7 @@ static VnResult VisitDirectory(const VnResidentPackVisitDescV1 *desc, bool keepI
         if (!ReadFile(owner.file, image.data() + sizeof(h), remaining, &read, nullptr) || read != remaining)
           return VN_PACK_PROVIDER_FAILED;
         uint8_t digest[32];
-        if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, image.data(),
+        if (api.hash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, image.data(),
                        ULONG(image.size() - 32), digest, 32) < 0)
           return VN_DEVICE_ERROR;
         if (memcmp(digest, image.data() + image.size() - 32, 32))
@@ -406,9 +445,9 @@ static VnResult VisitDirectory(const VnResidentPackVisitDescV1 *desc, bool keepI
           return VN_CAPABILITY_UNAVAILABLE;
         const std::span<const uint8_t> compressed{image.data() + sizeof(h) + h[2], h[3]};
         // Validate the declared output against the compressed data before allocating it.
-        if (!Unpack(decoder.h, h[0], compressed, h[1], nullptr)) return VN_BAD_PACK;
+        if (!Unpack(api, decoder.h, h[0], compressed, h[1], nullptr)) return VN_BAD_PACK;
         owner.bytes.resize(h[1]);
-        if (!Unpack(decoder.h, h[0], compressed, h[1], owner.bytes.data()))
+        if (!Unpack(api, decoder.h, h[0], compressed, h[1], owner.bytes.data()))
           return VN_BAD_PACK;
         VnPackInspectDescV1 req{};
         req.structSize = sizeof req;

@@ -2366,6 +2366,17 @@ struct EnginePlayableServiceRow {
     PlayableInstanceHandle ownerInstance = 0;
     PlayableInstanceHandle rootInstance = 0;
     TimelineArmToken arm{};
+    EnginePlayableStartPhase phase = EnginePlayableStartPhase::Free;
+    PlayableControlLifecycle controlLifecycle = PlayableControlLifecycle::Preparing;
+    PlayableControlReason controlReason = PlayableControlReason::None;
+    std::uint8_t pendingCancellationIntent = 0;
+    bool partitionRetiring = false;
+    bool pendingImmediateEntry = false;
+    bool pendingDirectStartBinding = false;
+    std::vector<std::unique_ptr<EngineSourceStartLane>> sourceStartLanes;
+private:
+    std::unique_ptr<EngineServiceFeatureArrays> featureArrays_;
+public:
     VnVoiceHandle renderHandle = 0;
     std::uint64_t lastAppliedBlockSequence = 0;
     PlayableRefV1 root{};
@@ -2387,15 +2398,7 @@ struct EnginePlayableServiceRow {
     std::uint32_t childLiveCount = 0;
     std::uint32_t childAudibleRetiringCount = 0;
     std::uint32_t pendingFutureCount = 0;
-    EnginePlayableStartPhase phase = EnginePlayableStartPhase::Free;
-    PlayableControlLifecycle controlLifecycle = PlayableControlLifecycle::Preparing;
-    PlayableControlReason controlReason = PlayableControlReason::None;
-    std::uint8_t pendingCancellationIntent = 0;
-    bool partitionRetiring = false;
-    bool pendingImmediateEntry = false;
     bool pendingImmediateRetry = false;
-    bool pendingDirectStartBinding = false;
-    std::vector<std::unique_ptr<EngineSourceStartLane>> sourceStartLanes;
     std::uint64_t pendingDirectEntryFrame = 0;
     bool zeroWorkMarker = false;
     bool hasZeroWorkCompletion = false;
@@ -3024,8 +3027,6 @@ public:
         featureArrays_ = std::move(featureArrays);
         BindFeatureArrays();
     }
-private:
-    std::unique_ptr<EngineServiceFeatureArrays> featureArrays_;
 };
 
 struct EngineTimelineOccurrence {
@@ -5191,6 +5192,8 @@ struct EngineActionPlayScratch {
         EnginePlayableServiceRow* row = nullptr;
     } variableControlExposureOwnerContext{};
     struct PreparedTimelineVoiceOwnerContext {
+        PreparedTimelineVoiceOwnerContext() noexcept = default;
+        PreparedTimelineVoiceOwnerContext(Engine* e, EnginePreparedTimelineVoiceStart* t, bool c) noexcept : engine(e), token(t), committed(c) {}
         Engine* engine = nullptr;
         EnginePreparedTimelineVoiceStart* token = nullptr;
         bool committed = false;
@@ -7135,7 +7138,7 @@ public:
           registry(vorbis),
           packComposition(packGenerationFloor),
           packs(handleFloors.pack),
-          streams(resolved),
+          streams(resolved, &vorbis),
           effectBank(resolved),
           decisions(UINT32_MAX,
                     resolved.maxParticipantsPerDecision),
@@ -7166,7 +7169,7 @@ public:
 #endif
           influenceVisited(resolved.maxBuses, 0),
           influenceStack(resolved.maxBuses, 0),
-          voices(resolved, &tables, &multirateTables, &biquadTrig, effectBank,
+          voices(resolved, &tables, nullptr, &biquadTrig, effectBank,
                  dynamicRoutes, &timelineArms),
           buses(resolved, topologyPlans, effectBank, dynamicRoutes,
                 &biquadTrig),
@@ -7210,7 +7213,6 @@ public:
           queueSelectionChildScratch(resolved.maxQueueChildren),
           queueRemainingScratch(resolved.maxQueueChildren),
           queuePermutationScratch(resolved.maxQueueChildren),
-          queueProjectionScratch(static_cast<std::size_t>(resolved.maxQueueChildren) + 1u),
           bindings(resolved.maxBindings, resolved.maxBindingAttachments,
                    resolved.maxBuses, params.BindingCapacity()),
           busTargets(resolved.maxBuses,
@@ -7233,10 +7235,11 @@ public:
                                        : resolved.randomSeed),
           commands(resolved.commandQueueDepth, &timelineArms),
           originalSourceSubmissions(timelineArms, voices, commands, effectBank),
-          actionPlayCommandScratch(commands.Capacity()),
-          actionSeekCommandScratch(commands.Capacity()),
-          actionSeekPreparationScratch(commands.Capacity()),
-          playLedBatchScratch(commands.Capacity()),
+          commandScratchStorage(std::make_unique_for_overwrite<CommandRecord[]>(
+              static_cast<std::size_t>(commands.Capacity()) * 3u)),
+          actionPlayCommandScratch(commandScratchStorage.get(), commands.Capacity()),
+          actionSeekCommandScratch(actionPlayCommandScratch.data() + commands.Capacity(), commands.Capacity()),
+          playLedBatchScratch(actionSeekCommandScratch.data() + commands.Capacity(), commands.Capacity()),
           propertyPublisher(commands.Capacity()),
           notifications(resolved.notificationQueueDepth),
           voiceManager(resolved.voiceCapacity.Render(), resolved.voiceCapacity.Logical(),
@@ -7258,6 +7261,8 @@ public:
            hostBackend(mixer, resolved),
            device((openingOutput ? *openingOutput : localOutput).device),
            gameOutputStartup((openingOutput ? *openingOutput : localOutput).startup) {
+        actionSeekPreparationScratch.reserve(commands.Capacity());
+        queueProjectionScratch.reserve(static_cast<std::size_t>(resolved.maxQueueChildren) + 1u);
         playableInstances.SetStoragePreparation(this, [](void* context, std::uint32_t count) noexcept {
             auto& engine = *static_cast<Engine*>(context);
 #if HARKEN_ENGINE_DEV
@@ -7398,7 +7403,6 @@ public:
         // Polyphase tables are shared read-only across voices; building them
         // here keeps every transcendental off the audio thread.
         tables.Init();
-        multirateTables.Init();
         ScheduledTransactionPool::Config timelinePoolConfig{};
         timelinePoolConfig.quantumFrames = resolved.blockFrames;
         timelinePoolConfig.scheduleHorizonFrames =
@@ -14084,7 +14088,6 @@ public:
         return playableStorage.EndpointBase(playablePartitions.Capacity());
     }
     ResampleTables tables;
-    MultirateResampleTables multirateTables;
     BiquadTrigTable biquadTrig;
     VorbisCodec vorbis;
     PCMRegistry registry;
@@ -14094,6 +14097,8 @@ public:
     // only.
     PackLogicStore logicPacks;
     PackComposition packComposition;
+    std::shared_ptr<class SmfMediaRoot> mediaRoot;
+    std::shared_ptr<SmfMediaRoot> activeMediaRoot;
     PackTable packs; // registry entries of loaded packs reference the
                           // pack buffers; both live for the engine's life,
                           // and teardown never dereferences sample data
@@ -15058,6 +15063,7 @@ public:
         if (!occupied) {
             ForgetScheduleAggregateDue(row);
             SetPlayableServiceSourceExits(row, false);
+            SetRootArmRetirementWatch(row, false);
         }
         SetPlayableServiceNeedsWork(row, occupied);
         const bool recorded = playableServiceWork.SetMembership(identity, RuntimeActivitySet::Active,
@@ -15076,6 +15082,14 @@ public:
         const auto identity = playableServiceWork.Next(RuntimeActivitySet::Active, cursor,
             [&](std::uint32_t slot) noexcept { return CapturePlayableServiceWorkIdentity(slot); });
         return identity.Valid() ? &playableServices[identity.slot] : nullptr;
+    }
+    void SetRootArmRetirementWatch(EnginePlayableServiceRow& row, bool enabled) noexcept {
+        const auto id = CapturePlayableServiceWorkIdentity(row.identity.slot);
+        if (!playableServiceWork.SetMembership(id, RuntimeActivitySet::Retiring, enabled,
+                [&](PlayableServiceWorkIdentity current) noexcept {
+                    return current == CapturePlayableServiceWorkIdentity(current.slot);
+                }))
+            RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
     }
     void SetPlayableServiceNeedsWork(EnginePlayableServiceRow& row, bool pending) noexcept {
         const auto identity = CapturePlayableServiceWorkIdentity(row.identity.slot);
@@ -15651,10 +15665,12 @@ public:
     // Must outlive the proof, whose cancellation releases all prepared seeds.
     std::vector<EffectParamTargetStore::PreparedSeedToken> preparedVoiceEffectSeeds;
     CommandQueue::PreparedBatchProof preparedVoiceCommandBatchProof;
-    std::vector<CommandRecord> actionPlayCommandScratch;
-    std::vector<CommandRecord> actionSeekCommandScratch;
+    // Each producer fills its own records before publication. These ranges can be live together.
+    std::unique_ptr<CommandRecord[]> commandScratchStorage;
+    std::span<CommandRecord> actionPlayCommandScratch;
+    std::span<CommandRecord> actionSeekCommandScratch;
     std::vector<EngineActionSeekPreparation> actionSeekPreparationScratch;
-    std::vector<CommandRecord> playLedBatchScratch;
+    std::span<CommandRecord> playLedBatchScratch;
     // Transactional property publication: one tick's resolved property
     // changes cross to the audio thread
     // whole or not at all, and a deferred batch reserves its admission

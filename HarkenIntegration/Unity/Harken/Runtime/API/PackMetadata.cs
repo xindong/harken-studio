@@ -134,42 +134,57 @@ namespace Harken
         internal readonly uint Kind, Operation;
         internal readonly Pack Expected;
         internal readonly byte[] Bytes;
+        internal readonly PackMetadataInput Input;
         internal PackMetadataMember(ulong id, uint kind, Pack expected, uint operation = VnConstants.VN_PACK_MEMBER_KEEP,
-            byte[] bytes = null)
-        { Id = id; Kind = kind; Expected = expected; Operation = operation; Bytes = bytes; }
+            byte[] bytes = null, PackMetadataInput input = null)
+        { Id = id; Kind = kind; Expected = expected; Operation = operation; Bytes = bytes; Input = input; }
     }
 
     internal static class PackMetadataNative
     {
+        private static readonly uint OriginalInspectSize =
+            (uint)Marshal.OffsetOf<VnPackInspectDescV1>(nameof(VnPackInspectDescV1.utf8ContainmentRoot));
         internal static unsafe VnResult Inspect(byte[] bytes, byte[] init, PackMetadata names,
             out VnPackInspectReportV1 report)
             => Inspect(bytes, init, names, out report, out _, out _, false);
 
         internal static unsafe VnResult Inspect(byte[] bytes, byte[] init, PackMetadata names,
             out VnPackInspectReportV1 report, out VnPackOccurrenceFactV1[] occurrences,
-            out VnPackMediaFactV1[] media, bool details = true)
+            out VnPackMediaFactV1[] media, bool details = true, string filePath = null, long fileLength = 0,
+            string containmentRoot = null, ApkRange apk = null)
         {
             report = default;
             occurrences = Array.Empty<VnPackOccurrenceFactV1>();
             media = Array.Empty<VnPackMediaFactV1>();
-            if (bytes == null || names == null) return VnResult.VN_INVALID_ARG;
+            if ((bytes == null && filePath == null && apk == null) || names == null ||
+                (filePath != null && (string.IsNullOrEmpty(containmentRoot) || fileLength <= 0)))
+                return VnResult.VN_INVALID_ARG;
             try
             {
+                byte[] path = filePath == null ? null : Encoding.UTF8.GetBytes(filePath + "\0");
+                byte[] root = path == null ? null : Encoding.UTF8.GetBytes(containmentRoot + "\0");
+                fixed (byte* pathPtr = path)
+                fixed (byte* rootPtr = root)
                 fixed (byte* packPtr = bytes)
                 fixed (byte* initPtr = init)
                 {
                     var desc = new VnPackInspectDescV1
                     {
-                        structSize = (uint)sizeof(VnPackInspectDescV1), rootActionId = names.RootId,
-                        pack = new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
+                        structSize = pathPtr == null ? OriginalInspectSize : (uint)sizeof(VnPackInspectDescV1),
+                        rootActionId = names.RootId,
+                        utf8ContainmentRoot = (IntPtr)rootPtr, expectedFileBytes = pathPtr == null ? 0 : (ulong)fileLength,
+                        pack = filePath != null || apk != null ? default : new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)packPtr, byteCount = (ulong)bytes.LongLength },
                         init = new VnPackByteSpan { structSize = (uint)sizeof(VnPackByteSpan),
                             bytes = (IntPtr)initPtr, byteCount = (ulong)(init?.LongLength ?? 0) },
-                        maxInputBytes = (ulong)bytes.LongLength + (ulong)(init?.LongLength ?? 0) + 1024u
+                        maxInputBytes = (ulong)(bytes?.LongLength ?? fileLength) + (ulong)(init?.LongLength ?? 0) + 1024u
                     };
                     report.structSize = (uint)sizeof(VnPackInspectReportV1);
-                    VnResult result = HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
+                    VnResult result = apk != null ? HarkenNative.Vn_InspectCanonicalPackSourceV1(apk.Descriptor, desc, ref report)
+                            : pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
+                            : HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
                     if (result != VnResult.VN_OK || !details) return result;
+                    ulong inspectedHash = report.contentHash;
                     var occurrenceRows = new VnPackOccurrenceFactV1[checked((int)report.occurrenceCount)];
                     var mediaRows = new VnPackMediaFactV1[checked((int)report.mediaCount)];
                     var variables = new VnPackVariableFactV1[checked((int)report.variableCount)];
@@ -187,8 +202,12 @@ namespace Harken
                         desc.media = (IntPtr)mediaPtr;
                         desc.variables = (IntPtr)variablePtr;
                         desc.labels = (IntPtr)labelPtr;
-                        result = HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
+                        result = apk != null ? HarkenNative.Vn_InspectCanonicalPackSourceV1(apk.Descriptor, desc, ref report)
+                            : pathPtr != null ? HarkenNative.Vn_InspectCanonicalPackFileV1(pathPtr, desc, ref report)
+                            : HarkenNative.Vn_InspectCanonicalPackV1(desc, ref report);
                     }
+                    if (result == VnResult.VN_OK && report.contentHash != inspectedHash)
+                        return VnResult.VN_PACK_STALE_REVISION;
                     if (result == VnResult.VN_OK) { occurrences = occurrenceRows; media = mediaRows; }
                     return result;
                 }
@@ -202,6 +221,11 @@ namespace Harken
             report = default;
             results = null;
             int[] providers = null;
+            ApkRange[] ranges = null;
+            VnByteSourceDescV1[] descriptors = null;
+            GCHandle descriptorPin = default;
+            GCHandle[] paths = null;
+            ulong[] fileHashes = null;
             try
             {
                 var native = new VnCanonicalPackSetMemberV2[members.Length];
@@ -219,32 +243,73 @@ namespace Harken
                     member.source.expectedHandle = source.Expected.Handle;
                     rows[i].structSize = (uint)sizeof(VnCanonicalPackSetMemberResultV1);
                     if (source.Operation == VnConstants.VN_PACK_MEMBER_KEEP) continue;
+                    if (source.Input?.ApkEntry != null)
+                    {
+                        if (ranges == null)
+                        {
+                            ranges = new ApkRange[members.Length];
+                            descriptors = new VnByteSourceDescV1[members.Length];
+                            descriptorPin = GCHandle.Alloc(descriptors, GCHandleType.Pinned);
+                        }
+                        ranges[i] = source.Input.ApkEntry.Open();
+                        descriptors[i] = ranges[i].Descriptor;
+                        fileHashes ??= new ulong[members.Length];
+                        fileHashes[i] = source.Input.Facts.contentHash;
+                        member.source.flags = VnConstants.VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE;
+                        member.source.providerUserData = descriptorPin.AddrOfPinnedObject() + i * sizeof(VnByteSourceDescV1);
+                        continue;
+                    }
+                    if (source.Input?.PlainFilePath != null && HarkenEngine.NativeAbiMinor >= 7)
+                    {
+                        paths ??= new GCHandle[checked(members.Length * 2)];
+                        fileHashes ??= new ulong[members.Length];
+                        paths[i * 2] = GCHandle.Alloc(Encoding.UTF8.GetBytes(source.Input.PlainFilePath + "\0"), GCHandleType.Pinned);
+                        paths[i * 2 + 1] = GCHandle.Alloc(Encoding.UTF8.GetBytes(source.Input.ContainmentRoot + "\0"), GCHandleType.Pinned);
+                        member.source.flags = VnConstants.VN_CANONICAL_PACK_SET_MEMBER_ROOT;
+                        member.source.utf8Path = paths[i * 2].AddrOfPinnedObject();
+                        member.source.utf8ContainmentRoot = paths[i * 2 + 1].AddrOfPinnedObject();
+                        fileHashes[i] = source.Input.Facts.contentHash;
+                        continue;
+                    }
                     providers[i] = PackByteProvider.Register(PackByteProvider.PreparedBytes, source.Bytes);
                     if (providers[i] == 0) return VnResult.VN_BACKPRESSURE;
                     PackByteProvider.BindMember(ref member.source, providers[i]);
                 }
-                VnResult result = ActivatePrepared(native, rows, members.Length, init, revision, out report);
-                if (result == VnResult.VN_OK) results = rows;
+                VnResult result = ActivatePrepared(native, rows, members.Length, init, revision, out report, fileHashes);
+                if (result == VnResult.VN_OK)
+                {
+                    if (ranges != null) foreach (var range in ranges) range?.Transfer();
+                    results = rows;
+                }
                 return result;
             }
             catch (OutOfMemoryException) { return VnResult.VN_DEVICE_ERROR; }
+            catch (System.IO.InvalidDataException) { return VnResult.VN_BAD_PACK; }
+            catch (System.IO.IOException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
+            catch (UnauthorizedAccessException) { return VnResult.VN_PACK_PROVIDER_FAILED; }
             finally
             {
+                if (descriptorPin.IsAllocated) descriptorPin.Free();
+                if (ranges != null) foreach (var range in ranges) range?.Dispose();
+                if (paths != null) foreach (var path in paths) if (path.IsAllocated) path.Free();
                 if (providers != null) foreach (int key in providers) if (key != 0) PackByteProvider.Unregister(key);
             }
         }
 
         internal static unsafe VnResult ActivatePrepared(VnCanonicalPackSetMemberV2[] members,
             VnCanonicalPackSetMemberResultV1[] rows, int count, Pack init, ulong revision,
-            out VnCanonicalPackSetActivationReportV1 report)
+            out VnCanonicalPackSetActivationReportV1 report, ulong[] fileHashes = null)
         {
             report = default;
+            fixed (ulong* hashes = fileHashes)
             fixed (VnCanonicalPackSetMemberV2* membersPtr = members)
             fixed (VnCanonicalPackSetMemberResultV1* rowsPtr = rows)
             {
                 var desc = new VnCanonicalPackSetActivationDescV2
                 {
-                    structSize = (uint)sizeof(VnCanonicalPackSetActivationDescV2),
+                    structSize = HarkenEngine.NativeAbiMinor >= 7 ? (uint)sizeof(VnCanonicalPackSetActivationDescV2)
+                        : (uint)Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>(nameof(VnCanonicalPackSetActivationDescV2.expectedFileHashes)),
+                    expectedFileHashes = (IntPtr)hashes,
                     expectedCurrentInitHandle = init.Handle, baseSetRevision = revision, setRevision = revision + 1,
                     memberCount = (uint)count, memberStructSize = (uint)sizeof(VnCanonicalPackSetMemberV2),
                     members = (IntPtr)membersPtr, outputMemberCapacity = (uint)count,

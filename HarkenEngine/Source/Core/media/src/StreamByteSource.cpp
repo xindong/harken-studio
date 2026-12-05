@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <limits>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -16,6 +17,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <winioctl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -73,7 +75,7 @@ public:
         // Its event is reusable only because completion is drained below.
         thread_local ReadEvent event;
         if (event.handle == nullptr) event.handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (event.handle == nullptr || !ResetEvent(event.handle)) return {};
+        if (event.handle == nullptr) return {};
         OVERLAPPED operation{};
         operation.Offset = static_cast<DWORD>(offset);
         operation.OffsetHigh = static_cast<DWORD>(offset >> 32u);
@@ -106,9 +108,47 @@ public:
 #endif
     }
 };
+#ifdef _WIN32
+class FileReadLease final : public StreamFileReadLease {
+public:
+    explicit FileReadLease(std::shared_ptr<FileSource> file) : file_(std::move(file)) {}
+    bool Begin() noexcept {
+        event_.handle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!event_.handle) return false;
+        operation_.hEvent = event_.handle;
+        DWORD ignored = 0;
+        // Level 2 grants read caching only. A writer can break it without
+        // waiting for acknowledgment, including a writer in this process.
+        pending_ = !DeviceIoControl(file_->handle, FSCTL_REQUEST_OPLOCK_LEVEL_2,
+            nullptr, 0, nullptr, 0, &ignored, &operation_) && GetLastError() == ERROR_IO_PENDING;
+        return pending_;
+    }
+    bool Intact() const noexcept override {
+        return pending_ && WaitForSingleObject(event_.handle, 0) == WAIT_TIMEOUT;
+    }
+    ~FileReadLease() override {
+        if (!pending_) return;
+        CancelIoEx(file_->handle, &operation_);
+        DWORD ignored = 0;
+        GetOverlappedResult(file_->handle, &operation_, &ignored, TRUE);
+    }
+private:
+    std::shared_ptr<FileSource> file_;
+    ReadEvent event_;
+    OVERLAPPED operation_{};
+    bool pending_ = false;
+};
+#endif
 }
 
 std::shared_ptr<const StreamByteSource> OpenStreamByteSource(const char* utf8Path) {
+    return OpenStreamByteSource(utf8Path, nullptr);
+}
+
+std::shared_ptr<const StreamByteSource> OpenStreamByteSource(
+    const char* utf8Path, std::unique_ptr<StreamFileReadLease>* lease) {
+    if (lease) lease->reset();
+
     std::filesystem::path path;
     if (!TryMakeUtf8Path(utf8Path, &path)) return {};
     auto source = std::make_shared<FileSource>();
@@ -120,11 +160,64 @@ std::shared_ptr<const StreamByteSource> OpenStreamByteSource(const char* utf8Pat
     if (source->handle == INVALID_HANDLE_VALUE || !GetFileSizeEx(source->handle, &length) ||
         length.QuadPart < 0) return {};
     source->length = static_cast<std::uint64_t>(length.QuadPart);
+    if (lease) {
+        auto guard = std::make_unique<FileReadLease>(source);
+        if (guard->Begin()) *lease = std::move(guard);
+    }
 #else
     source->handle = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat facts{};
     if (source->handle == -1 || fstat(source->handle, &facts) != 0 || facts.st_size < 0) return {};
     source->length = static_cast<std::uint64_t>(facts.st_size);
+#endif
+    return source;
+}
+
+std::shared_ptr<const StreamByteSource> OpenContainedMediaSource(const std::filesystem::path& root,
+    const std::filesystem::path& language, const std::filesystem::path& filename) {
+    if (!root.is_absolute() || filename.empty() || filename != filename.filename() ||
+        language != language.filename() || language == "." || language == ".." ||
+        filename == "." || filename == "..") return {};
+    auto source = std::make_shared<FileSource>();
+#ifdef _WIN32
+    const auto expected = (root / language / filename).lexically_normal();
+    source->handle = CreateFileW(expected.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OVERLAPPED, nullptr);
+    if (source->handle == INVALID_HANDLE_VALUE) return {};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(source->handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        GetFileType(source->handle) != FILE_TYPE_DISK) return {};
+    const auto needed = GetFinalPathNameByHandleW(source->handle, nullptr, 0, FILE_NAME_NORMALIZED);
+    if (!needed) return {};
+    std::wstring actual(needed, L'\0');
+    const auto written = GetFinalPathNameByHandleW(source->handle, actual.data(), needed, FILE_NAME_NORMALIZED);
+    if (!written || written >= needed) return {};
+    actual.resize(written);
+    if (actual.starts_with(LR"(\\?\UNC\)")) actual = LR"(\\)" + actual.substr(8);
+    else if (actual.starts_with(LR"(\\?\)")) actual.erase(0, 4);
+    auto wanted = expected.native();
+    std::replace(wanted.begin(), wanted.end(), L'/', L'\\');
+    if (wanted.starts_with(LR"(\\?\UNC\)")) wanted = LR"(\\)" + wanted.substr(8);
+    else if (wanted.starts_with(LR"(\\?\)")) wanted.erase(0, 4);
+    if (actual != wanted) return {};
+    source->length = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+#else
+    struct Directory {
+        int fd;
+        ~Directory() { if (fd != -1) close(fd); }
+    };
+    Directory parent{open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
+    if (parent.fd == -1) return {};
+    Directory sub{language.empty() ? -1 : openat(parent.fd, language.c_str(),
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
+    if (!language.empty() && sub.fd == -1) return {};
+    source->handle = openat(sub.fd != -1 ? sub.fd : parent.fd, filename.c_str(),
+        O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat info{};
+    if (source->handle == -1 || fstat(source->handle, &info) || !S_ISREG(info.st_mode) || info.st_size < 0) return {};
+    source->length = static_cast<std::uint64_t>(info.st_size);
 #endif
     return source;
 }

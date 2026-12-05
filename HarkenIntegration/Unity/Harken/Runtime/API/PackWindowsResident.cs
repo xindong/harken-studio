@@ -277,7 +277,8 @@ namespace Harken
                 result = PackMetadataNative.Inspect(bytes, init, names, out VnPackInspectReportV1 facts);
                 if (result != VnResult.VN_OK) return result;
                 names.ProjectId = facts.projectId;
-                input = new PackMetadataInput { Bytes = bytes, Json = json, Names = names, Facts = facts, Selection = selection };
+                input = new PackMetadataInput { Bytes = bytes, Json = json, Names = names, Facts = facts,
+                    Selection = selection, ContainmentRoot = Root };
                 return VnResult.VN_OK;
             }
         }

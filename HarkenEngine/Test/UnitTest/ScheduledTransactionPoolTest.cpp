@@ -101,7 +101,8 @@ struct ScheduledTransactionPoolCancelTestAccess {
     }
     static bool SetFreePageGroupGeneration(ScheduledTransactionPool& pool,
         std::size_t index, std::uint32_t generation) {
-        if (generation == 0 || index >= pool.pageGroupSlots_.size() ||
+        if (generation == 0 || index >= pool.nativeGroupRows_.Capacity() ||
+            !pool.PrepareGroupStorage(1) ||
             pool.pageScheduleGroupRowStates_[index] != ScheduledTransactionPool::ScheduleGroupRowState::Free ||
             pool.HasPageGroupStorage(index)) return false;
         pool.pageScheduleGroupClaimGenerations_[index] = generation;

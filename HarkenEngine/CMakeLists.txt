@@ -137,6 +137,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp
     ${HARKEN_CORE_DIR}/dsp/src/ResamplerAvx2.cpp
     ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
     ${HARKEN_CORE_DIR}/media/src/PcmRegistry.cpp
@@ -145,7 +146,11 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfPlayback.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfMediaRoot.cpp
+    ${HARKEN_CORE_DIR}/media/src/ExternalMediaFile.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
+    ${HARKEN_CORE_DIR}/core/src/WindowsEvent.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManagerIo.cpp
     ${HARKEN_CORE_DIR}/param/src/BindingTable.cpp
     ${HARKEN_CORE_DIR}/param/src/BusTargetStore.cpp
@@ -607,4 +612,12 @@ endif()
 
 if(TARGET harken_runtime_ci_tests AND TARGET harken_host_selection_copy_test)
     add_dependencies(harken_runtime_ci_tests harken_host_selection_copy_test)
+endif()
+
+if(HARKEN_PGO_TRAIN OR HARKEN_PGO_PROFILE)
+    include(Tool/Profile/Profile.cmake)
+endif()
+
+if(HARKEN_MSVC_PGO_PHASE)
+    include(Tool/Profile/NativeProfile.cmake)
 endif()

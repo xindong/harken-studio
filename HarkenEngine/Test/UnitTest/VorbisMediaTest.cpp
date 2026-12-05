@@ -10,6 +10,13 @@ void Write(std::vector<std::uint8_t>& bytes, std::size_t at, std::uint64_t value
     for (unsigned i = 0; i < count; ++i) bytes.at(at + i) = static_cast<std::uint8_t>(value >> (8 * i));
 }
 
+TEST(VorbisMedia, SeekRowsPreserveFullWidthFileOffsets) {
+    const auto offset = (UINT64_C(1) << 52) + 12345;
+    VorbisSeekPoint row(offset, 4096);
+    EXPECT_EQ(offset, row.PacketOffset());
+    EXPECT_EQ(4096u, row.discardFrames);
+}
+
 TEST(VorbisMedia, FixtureSeeksAndLoopBoundariesMatchIndependentLinearDecode) {
     for (unsigned channels : {1u, 2u, 4u, 6u, 8u}) {
         SCOPED_TRACE(channels);

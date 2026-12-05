@@ -12,11 +12,18 @@ namespace Harken.Unity
         public static PackSource Create(string platformRoot, string language = null)
         {
             if (string.IsNullOrWhiteSpace(platformRoot)) throw new ArgumentException("A selected platform URI is required.", nameof(platformRoot));
+            const string localApkPrefix = "jar:file:/";
+            if (platformRoot.StartsWith(localApkPrefix, StringComparison.OrdinalIgnoreCase) &&
+                !platformRoot.StartsWith("jar:file://", StringComparison.OrdinalIgnoreCase))
+                platformRoot = "jar:file:///" + platformRoot.Substring(localApkPrefix.Length);
             if (!platformRoot.Contains("://")) return PackSource.FromDirectory(platformRoot, language);
             if (Uri.TryCreate(platformRoot, UriKind.Absolute, out Uri uri) && uri.IsFile)
                 return PackSource.FromDirectory(uri.LocalPath, language);
             string root = platformRoot.TrimEnd('/', '\\');
             int thread = Environment.CurrentManagedThreadId;
+            var apk = ApkPackSource.FromUri(root);
+            if (apk != null)
+                return PackSource.FromApk(apk, (path, token) => Read(root, path, thread, token), language);
             return PackSource.FromAsyncReader((path, token) => Read(root, path, thread, token), language);
         }
 
