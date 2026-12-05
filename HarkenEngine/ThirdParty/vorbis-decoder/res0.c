@@ -46,7 +46,8 @@ typedef struct {
   codebook ***partbooks;
 
   int         partvals;
-  int       **decodemap;
+  unsigned char *decodemap;
+  uint32_t *pairedBooks;
 
   long      postbits;
   long      phrasebits;
@@ -141,8 +142,7 @@ void res0_free_look(HvAllocator *allocator, vorbis_look_residue *i){
     for(j=0;j<look->parts;j++)
       if(look->partbooks[j])hv_free(allocator, look->partbooks[j]);
     hv_free(allocator, look->partbooks);
-    for(j=0;j<look->partvals;j++)
-      hv_free(allocator, look->decodemap[j]);
+    if(look->pairedBooks)hv_free(allocator,look->pairedBooks);
     hv_free(allocator, look->decodemap);
 
     memset(look,0,sizeof(*look));
@@ -269,16 +269,33 @@ vorbis_look_residue *res0_look(HvAllocator *allocator, vorbis_dsp_state *vd,
       look->partvals*=look->parts;
 
   look->stages=maxstage;
-  look->decodemap=hv_allocate(allocator, look->partvals*sizeof(*look->decodemap));
+  look->decodemap=hv_allocate(allocator, (size_t)look->partvals*dim);
   for(j=0;j<look->partvals;j++){
     long val=j;
     long mult=look->partvals/look->parts;
-    look->decodemap[j]=hv_allocate(allocator, dim*sizeof(*look->decodemap[j]));
     for(k=0;k<dim;k++){
       long deco=val/mult;
       val-=deco*mult;
       mult/=look->parts;
-      look->decodemap[j][k]=deco;
+      look->decodemap[(size_t)j*dim+k]=(unsigned char)deco;
+    }
+  }
+  /* Keep the prepared stage rows within the old per-phrase storage cost. */
+  if(vd->vi->channels==1 && dim==2 && maxstage>0 &&
+     2u+maxstage*sizeof(uint32_t)<=sizeof(void*)+2*sizeof(int)){
+    look->pairedBooks=hv_callocate(allocator,(size_t)maxstage*look->partvals,sizeof(*look->pairedBooks));
+    for(int stage=0;stage<maxstage;++stage){
+      for(int phrase=0;phrase<look->partvals;++phrase){
+        uint32_t books=0;
+        for(int part=0;part<2;++part){
+          unsigned cls=look->decodemap[2*phrase+part];
+          if(info->secondstages[cls] & (1<<stage)){
+            unsigned id=(unsigned)(look->partbooks[cls][stage]-look->fullbooks)+1;
+            books|=(uint32_t)id<<(16*part);
+          }
+        }
+        look->pairedBooks[stage*look->partvals+phrase]=books;
+      }
     }
   }
 #if defined(TRAIN_RES) || defined (TRAIN_RESAUX)
@@ -288,6 +305,30 @@ vorbis_look_residue *res0_look(HvAllocator *allocator, vorbis_dsp_state *vd,
   }
 #endif
   return(look);
+}
+
+static void decode_paired_residue(vorbis_block *vb,const vorbis_look_residue0 *look,
+                                  float *output,int partitions){
+  const int words=(partitions+1)/2;
+  uint16_t *phrases=_vorbis_block_alloc(vb,(size_t)words*sizeof(*phrases));
+  const int group=look->info->grouping;
+  for(int stage=0;stage<look->stages;++stage){
+    const uint32_t *stageBooks=look->pairedBooks+stage*look->partvals;
+    for(int w=0;w<words;++w){
+      if(stage==0){
+        int phrase=vorbis_book_decode(look->phrasebook,&vb->opb);
+        if(phrase<0 || phrase>=look->partvals)return;
+        phrases[w]=(uint16_t)phrase;
+      }
+      uint32_t pair=stageBooks[phrases[w]];
+      if(!pair)continue;
+      unsigned first=pair&0xffffu,second=pair>>16;
+      float *dest=output+look->info->begin+2*w*group;
+      if(first && vorbis_book_decodev_add(look->fullbooks+first-1,dest,&vb->opb,group)<0)return;
+      if(second && 2*w+1<partitions &&
+         vorbis_book_decodev_add(look->fullbooks+second-1,dest+group,&vb->opb,group)<0)return;
+    }
+  }
 }
 
 /* break an abstraction and copy some code for performance purposes */
@@ -307,10 +348,14 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
   int end=(info->end<max?info->end:max);
   int n=end-info->begin;
 
+  if(n>0 && ch==1 && look->pairedBooks && decodepart==vorbis_book_decodev_add){
+    decode_paired_residue(vb,look,in[0],n/samples_per_partition);
+    return 0;
+  }
   if(n>0){
     int partvals=n/samples_per_partition;
     int partwords=(partvals+partitions_per_word-1)/partitions_per_word;
-    int **partword[8];
+    const unsigned char **partword[8];
 
     for(j=0;j<ch;j++)
       partword[j]=_vorbis_block_alloc(vb,partwords*sizeof(*partword[j]));
@@ -326,8 +371,7 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
             int temp=vorbis_book_decode(look->phrasebook,&vb->opb);
 
             if(temp==-1 || temp>=info->partvals)goto eopbreak;
-            partword[j][l]=look->decodemap[temp];
-            if(partword[j][l]==NULL)goto errout;
+            partword[j][l]=look->decodemap+(size_t)temp*partitions_per_word;
           }
         }
 
@@ -346,7 +390,6 @@ static int _01inverse(vorbis_block *vb,vorbis_look_residue *vl,
       }
     }
   }
- errout:
  eopbreak:
   return(0);
 }
@@ -403,7 +446,7 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
   if(n>0){
     int partvals=n/samples_per_partition;
     int partwords=(partvals+partitions_per_word-1)/partitions_per_word;
-    int **partword=_vorbis_block_alloc(vb,partwords*sizeof(*partword));
+    const unsigned char **partword=_vorbis_block_alloc(vb,partwords*sizeof(*partword));
 
     for(i=0;i<ch;i++)if(nonzero[i])break;
     if(i==ch)return(0); /* no nonzero vectors */
@@ -415,8 +458,7 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
           /* fetch the partition word */
           int temp=vorbis_book_decode(look->phrasebook,&vb->opb);
           if(temp==-1 || temp>=info->partvals)goto eopbreak;
-          partword[l]=look->decodemap[temp];
-          if(partword[l]==NULL)goto errout;
+          partword[l]=look->decodemap+(size_t)temp*partitions_per_word;
         }
 
         /* now we decode residual values for the partitions */
@@ -434,7 +476,6 @@ int res2_inverse(vorbis_block *vb,vorbis_look_residue *vl,
       }
     }
   }
- errout:
  eopbreak:
   return(0);
 }

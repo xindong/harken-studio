@@ -325,25 +325,28 @@ static inline __m128 hv_mdct_pair(const float* first,const float* second){
   __m128 pair=_mm_loadl_pi(_mm_setzero_ps(),(const __m64*)first);
   return _mm_loadh_pi(pair,(const __m64*)second);
 }
-static inline void hv_mdct_butterfly_stage(float* data,int points,const float* trig,int step){
+static inline void hv_mdct_butterfly_stage(float* data,int points,const float* trig,int step,int groups){
   int half=points/2;
   for(int i=half-8;i>=0;i-=8,trig+=4*step){
-    float* lower=data+i;
-    float* upper=lower+half;
-    __m128 lo0=_mm_loadu_ps(lower),lo1=_mm_loadu_ps(lower+4);
-    __m128 hi0=_mm_loadu_ps(upper),hi1=_mm_loadu_ps(upper+4);
-    __m128 d0=_mm_sub_ps(hi0,lo0),d1=_mm_sub_ps(hi1,lo1);
-    __m128 even=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(2,0,2,0));
-    __m128 odd=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(3,1,3,1));
     __m128 p0=hv_mdct_pair(trig+3*step,trig+2*step),p1=hv_mdct_pair(trig+step,trig);
     __m128 cosine=_mm_shuffle_ps(p0,p1,_MM_SHUFFLE(2,0,2,0));
     __m128 sine=_mm_shuffle_ps(p0,p1,_MM_SHUFFLE(3,1,3,1));
-    __m128 real=_mm_add_ps(_mm_mul_ps(odd,sine),_mm_mul_ps(even,cosine));
-    __m128 imag=_mm_sub_ps(_mm_mul_ps(odd,cosine),_mm_mul_ps(even,sine));
-    _mm_storeu_ps(upper,_mm_add_ps(hi0,lo0));
-    _mm_storeu_ps(upper+4,_mm_add_ps(hi1,lo1));
-    _mm_storeu_ps(lower,_mm_unpacklo_ps(real,imag));
-    _mm_storeu_ps(lower+4,_mm_unpackhi_ps(real,imag));
+    /* All groups at this stage use the same four rotation coefficients. */
+    for(int g=0;g<groups;g++){
+      float* lower=data+g*points+i;
+      float* upper=lower+half;
+      __m128 lo0=_mm_loadu_ps(lower),lo1=_mm_loadu_ps(lower+4);
+      __m128 hi0=_mm_loadu_ps(upper),hi1=_mm_loadu_ps(upper+4);
+      __m128 d0=_mm_sub_ps(hi0,lo0),d1=_mm_sub_ps(hi1,lo1);
+      __m128 even=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(2,0,2,0));
+      __m128 odd=_mm_shuffle_ps(d0,d1,_MM_SHUFFLE(3,1,3,1));
+      __m128 real=_mm_add_ps(_mm_mul_ps(odd,sine),_mm_mul_ps(even,cosine));
+      __m128 imag=_mm_sub_ps(_mm_mul_ps(odd,cosine),_mm_mul_ps(even,sine));
+      _mm_storeu_ps(upper,_mm_add_ps(hi0,lo0));
+      _mm_storeu_ps(upper+4,_mm_add_ps(hi1,lo1));
+      _mm_storeu_ps(lower,_mm_unpacklo_ps(real,imag));
+      _mm_storeu_ps(lower+4,_mm_unpackhi_ps(real,imag));
+    }
   }
 }
 #endif
@@ -357,17 +360,17 @@ STIN void mdct_butterflies(mdct_lookup *init,
 
   if(--stages>0){
 #ifdef HV_MDCT_STAGE_VECTOR
-    hv_mdct_butterfly_stage(x,points,T,4);
+    hv_mdct_butterfly_stage(x,points,T,4,1);
 #else
     mdct_butterfly_first(T,x,points);
 #endif
   }
 
   for(i=1;--stages>0;i++){
-    for(j=0;j<(1<<i);j++)
 #if defined(HV_MDCT_STAGE_VECTOR)
-      hv_mdct_butterfly_stage(x+(points>>i)*j,points>>i,T,4<<i);
+    hv_mdct_butterfly_stage(x,points>>i,T,4<<i,1<<i);
 #else
+    for(j=0;j<(1<<i);j++)
       mdct_butterfly_generic(T,x+(points>>i)*j,points>>i,4<<i);
 #endif
   }

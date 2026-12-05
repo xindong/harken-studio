@@ -2366,6 +2366,17 @@ struct EnginePlayableServiceRow {
     PlayableInstanceHandle ownerInstance = 0;
     PlayableInstanceHandle rootInstance = 0;
     TimelineArmToken arm{};
+    EnginePlayableStartPhase phase = EnginePlayableStartPhase::Free;
+    PlayableControlLifecycle controlLifecycle = PlayableControlLifecycle::Preparing;
+    PlayableControlReason controlReason = PlayableControlReason::None;
+    std::uint8_t pendingCancellationIntent = 0;
+    bool partitionRetiring = false;
+    bool pendingImmediateEntry = false;
+    bool pendingDirectStartBinding = false;
+    std::vector<std::unique_ptr<EngineSourceStartLane>> sourceStartLanes;
+private:
+    std::unique_ptr<EngineServiceFeatureArrays> featureArrays_;
+public:
     VnVoiceHandle renderHandle = 0;
     std::uint64_t lastAppliedBlockSequence = 0;
     PlayableRefV1 root{};
@@ -2387,15 +2398,7 @@ struct EnginePlayableServiceRow {
     std::uint32_t childLiveCount = 0;
     std::uint32_t childAudibleRetiringCount = 0;
     std::uint32_t pendingFutureCount = 0;
-    EnginePlayableStartPhase phase = EnginePlayableStartPhase::Free;
-    PlayableControlLifecycle controlLifecycle = PlayableControlLifecycle::Preparing;
-    PlayableControlReason controlReason = PlayableControlReason::None;
-    std::uint8_t pendingCancellationIntent = 0;
-    bool partitionRetiring = false;
-    bool pendingImmediateEntry = false;
     bool pendingImmediateRetry = false;
-    bool pendingDirectStartBinding = false;
-    std::vector<std::unique_ptr<EngineSourceStartLane>> sourceStartLanes;
     std::uint64_t pendingDirectEntryFrame = 0;
     bool zeroWorkMarker = false;
     bool hasZeroWorkCompletion = false;
@@ -3024,8 +3027,6 @@ public:
         featureArrays_ = std::move(featureArrays);
         BindFeatureArrays();
     }
-private:
-    std::unique_ptr<EngineServiceFeatureArrays> featureArrays_;
 };
 
 struct EngineTimelineOccurrence {

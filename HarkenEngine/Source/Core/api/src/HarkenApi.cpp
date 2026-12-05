@@ -57774,18 +57774,18 @@ void PublishSharedScheduleSources(harken::Engine& engine, std::uint64_t* blockin
 // Unmodified ordinary root Sounds keep their original source arm until retirement.
 // Other control work wakes the same dirty index, independent of arm observation.
 void WakeRetiringRootSounds(harken::Engine& engine) noexcept {
+    const bool independentRoots = engine.activeImmediateEntryAttemptCount == 0 &&
+        engine.playableMemberRecords.size() == 0;
     engine.playableServiceWork.VisitCurrent(harken::RuntimeActivitySet::Retiring, [&](std::uint32_t slot) {
-        if (!engine.CapturePlayableServiceWorkIdentity(slot).Valid()) return;
-        auto& row = engine.playableServices[slot];
-        harken::TimelineArmObservation source{};
-        if (!row.pendingCancellationIntent && !row.partitionRetiring && !row.pendingImmediateEntry &&
+        auto* service = engine.playableServices.TryAt(slot);
+        if (service == nullptr || !service->partition.Valid() || service->identity.generation == 0) return;
+        auto& row = *service;
+        if (independentRoots && !row.pendingCancellationIntent && !row.partitionRetiring && !row.pendingImmediateEntry &&
             !row.pendingDirectStartBinding && row.sourceStartLanes.empty() && !row.HasFeatureArrays() &&
             row.phase == harken::EnginePlayableStartPhase::Started &&
             row.controlLifecycle == harken::PlayableControlLifecycle::Active &&
             row.controlReason == harken::PlayableControlReason::None &&
-            engine.activeImmediateEntryAttemptCount == 0 && engine.playableMemberRecords.size() == 0 &&
-            engine.timelineArms.Observe(row.arm, &source) && source.state == harken::ArmState::Started &&
-            source.startedBlockSequence != 0 && source.logicalCompletionSequence == 0) return;
+            engine.timelineArms.StartedWithoutLogicalCompletion(row.arm)) return;
         engine.SetRootArmRetirementWatch(row, false);
         engine.SetPlayableServiceNeedsWork(row, true);
     });

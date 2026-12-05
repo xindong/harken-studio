@@ -305,6 +305,19 @@ static const float FLOOR1_fromdB_LOOKUP[256]={
   0.82788260F, 0.88168307F, 0.9389798F, 1.F,
 };
 
+/* Each entry is floor((2^32 - 1) / width). Adding one gives the
+   upward-rounded Q32 reciprocal, including for powers of two. */
+#define HV_FLOOR_RECIP4(w) UINT32_MAX/(w), UINT32_MAX/((w)+1), UINT32_MAX/((w)+2), UINT32_MAX/((w)+3)
+#define HV_FLOOR_RECIP16(w) HV_FLOOR_RECIP4(w), HV_FLOOR_RECIP4((w)+4), HV_FLOOR_RECIP4((w)+8), HV_FLOOR_RECIP4((w)+12)
+static const uint32_t floor_reciprocal[256]={
+  HV_FLOOR_RECIP16(1),   HV_FLOOR_RECIP16(17),  HV_FLOOR_RECIP16(33),  HV_FLOOR_RECIP16(49),
+  HV_FLOOR_RECIP16(65),  HV_FLOOR_RECIP16(81),  HV_FLOOR_RECIP16(97),  HV_FLOOR_RECIP16(113),
+  HV_FLOOR_RECIP16(129), HV_FLOOR_RECIP16(145), HV_FLOOR_RECIP16(161), HV_FLOOR_RECIP16(177),
+  HV_FLOOR_RECIP16(193), HV_FLOOR_RECIP16(209), HV_FLOOR_RECIP16(225), HV_FLOOR_RECIP16(241)
+};
+#undef HV_FLOOR_RECIP16
+#undef HV_FLOOR_RECIP4
+
 static void render_line(int n, int x0,int x1,int y0,int y1,float *d){
   const int width=x1-x0;
   const int dy=y1-y0;
@@ -321,7 +334,12 @@ static void render_line(int n, int x0,int x1,int y0,int y1,float *d){
      so the integer lookup indices equal the Vorbis line exactly. */
   {
     const uint64_t unit=UINT64_C(1)<<32;
-    const uint64_t magnitude=((uint64_t)abs(dy)*unit+width-1)/width;
+    /* For short lines the slope error per bin is below 255 / 2^32.
+       Accumulated to the last bin it is below 1 / width, so even the
+       closest nonintegral position keeps its exact floor index. */
+    const uint64_t magnitude=width<=256
+        ? (uint64_t)abs(dy)*((uint64_t)floor_reciprocal[width-1]+1)
+        : ((uint64_t)abs(dy)*unit+width-1)/width;
     uint64_t position=(uint64_t)y0*unit;
     uint64_t step=magnitude;
     if(dy<0){position+=unit-1;step=0-magnitude;}
