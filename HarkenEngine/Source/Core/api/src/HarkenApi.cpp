@@ -130446,42 +130446,29 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
 }
 
 struct TraceExternalSmf final : PackSmfReadObserver {
-    using Key = std::pair<VnObjectId, std::string>;
-    struct Resource {
-        std::uint64_t resident = 0, stream = 0;
-        VnResult openResult = VN_OK, probeResult = VN_OK;
+    struct Access {
+        VnObjectId id;
+        std::string language;
+        bool probe;
+        VnResult result;
+        std::uint64_t resource;
     };
     explicit TraceExternalSmf(TraceRecorder* recorder) : recorder(recorder) {}
     TraceRecorder* recorder;
-    std::map<Key, Resource> resources;
-    bool hasResolverFailure = false;
+    std::vector<Access> accesses;
 
     void FailTrace() noexcept { (void)tracing::RecordPackBytes(recorder, nullptr, 0); }
 
     void OnLocate(const PackSoundMediaReference& ref, VnResult result,
                   const std::shared_ptr<const PackMediaRange>& range) noexcept override try {
-        auto& row = resources[{ref.mediaId, ref.language}];
         const auto token = result == VN_OK ? tracing::ObserveSmfOpens(recorder, *range->external) : 0;
-        if (row.stream && row.stream != token) {
-            FailTrace();
-            return;
-        }
-        row.stream = token;
-        if (result != VN_OK && result != VN_CONTENT_NOT_LOADED) {
-            row.probeResult = result;
-            hasResolverFailure = true;
-        }
+        accesses.push_back({ref.mediaId, ref.language, true, result, token});
     } catch (const std::bad_alloc&) { FailTrace(); }
 
     void OnOpen(const PackSoundMediaReference& ref, VnResult result,
                 std::shared_ptr<const StreamByteSource>& source) noexcept override try {
-        auto& row = resources[{ref.mediaId, ref.language}];
         if (result != VN_OK) {
-            if (row.resident) FailTrace();
-            if (result != VN_CONTENT_NOT_LOADED) {
-                row.openResult = result;
-                hasResolverFailure = true;
-            }
+            accesses.push_back({ref.mediaId, ref.language, false, result, 0});
             return;
         }
         const auto size = source->ByteCount();
@@ -130500,8 +130487,7 @@ struct TraceExternalSmf final : PackSmfReadObserver {
             if (!resource) return;
             source = MakePackSpanSource({bytes.get(), static_cast<std::size_t>(size)}, bytes);
         }
-        if (row.resident && row.resident != resource) FailTrace();
-        row.resident = resource;
+        accesses.push_back({ref.mediaId, ref.language, false, VN_OK, resource});
     } catch (const std::bad_alloc&) { FailTrace(); }
 };
 
@@ -132177,7 +132163,8 @@ VnResult ActivateCanonicalPackSetV2(
         recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr);
     if (!recording) return result;
     auto trace = ::TraceStateful(&engine, kTraceCallActivateCanonicalPackSetV2);
-    if (!external.hasResolverFailure &&
+    const bool externalRefusal = !external.accesses.empty() && external.accesses.back().result != VN_OK;
+    if (!externalRefusal &&
         (result == VN_INVALID_ARG || (hashes != nullptr && result == VN_PACK_STALE_REVISION))) {
         trace.MarkUnreplayable();
         return result;
@@ -132185,7 +132172,7 @@ VnResult ActivateCanonicalPackSetV2(
     const bool hasRandomAccess = std::any_of(resources.begin(), resources.end(), [](std::uint64_t id) {
         return (id & kTracePackRandomAccess) != 0;
     });
-    const auto vintage = external.hasResolverFailure ? 5u : !external.resources.empty() ? 4u : hasRandomAccess ? 2u : 1u;
+    const auto vintage = !external.accesses.empty() ? 6u : hasRandomAccess ? 2u : 1u;
     trace.U32(vintage).U64(desc.expectedCurrentInitHandle).U64(desc.baseSetRevision)
         .U64(desc.setRevision).U32(desc.memberCount);
     for (std::uint32_t i = 0; i < desc.memberCount; ++i) {
@@ -132193,15 +132180,13 @@ VnResult ActivateCanonicalPackSetV2(
         trace.U32(operations[i]).U64(member.packStableId).U64(member.expectedHandle)
             .U32(member.packKind).U64(resources[i]);
     }
-    if (!external.resources.empty()) {
-        trace.U32(static_cast<std::uint32_t>(external.resources.size()));
-        for (const auto& [key, resource] : external.resources) {
-            trace.ObjectId(key.first).Str(key.second.c_str()).U64(resource.resident).U64(resource.stream);
-            if (vintage == 5)
-                trace.U32(static_cast<std::uint32_t>(resource.openResult)).U32(static_cast<std::uint32_t>(resource.probeResult));
-        }
+    if (!external.accesses.empty()) {
+        trace.U32(static_cast<std::uint32_t>(external.accesses.size()));
+        for (const auto& access : external.accesses)
+            trace.ObjectId(access.id).Str(access.language.c_str()).U32(access.probe)
+                .U32(static_cast<std::uint32_t>(access.result)).U64(access.resource);
     }
-    const auto policy = external.hasResolverFailure ? 0u : IsTransientPackTraceRefusal(result) ? 1u :
+    const auto policy = externalRefusal ? 0u : IsTransientPackTraceRefusal(result) ? 1u :
         (missingInput && (result == VN_PACK_PROVIDER_FAILED || result == VN_BAD_PACK) ? 2u : 0u);
     const auto* after = engine.packComposition.Published();
     trace.U32(static_cast<std::uint32_t>(harken::detail::NormalizeApiResult(result))).U32(policy).U64(priorRevision)

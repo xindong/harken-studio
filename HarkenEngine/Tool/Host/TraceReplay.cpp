@@ -604,6 +604,48 @@ bool ReadFileRef(ByteReader& r, FileRef* out) {
     return !r.failed;
 }
 
+struct ReplaySmfSequence final : harken::SmfMediaRoot {
+    struct Access {
+        VnObjectId id;
+        std::string language;
+        bool probe;
+        VnResult result;
+        std::shared_ptr<const harken::StreamByteSource> file;
+        std::shared_ptr<const harken::PackMediaRange> locator;
+    };
+    ReplaySmfSequence() : SmfMediaRoot({}) {}
+    std::vector<Access> accesses;
+    bool Complete() const { return next == accesses.size(); }
+
+    VnResult Open(VnObjectId id, std::string_view language,
+                  std::shared_ptr<const harken::StreamByteSource>& out) const override {
+        const auto* access = Take(id, language, false);
+        if (!access) return VN_BAD_PACK;
+        out = access->file;
+        return access->result;
+    }
+    VnResult Locate(VnObjectId id, std::string_view language,
+                    std::shared_ptr<const harken::PackMediaRange>& out) override {
+        const auto* access = Take(id, language, true);
+        if (!access) return VN_BAD_PACK;
+        out = access->locator;
+        return access->result;
+    }
+private:
+    mutable std::size_t next = 0;
+    const Access* Take(VnObjectId id, std::string_view language, bool probe) const {
+        if (next < accesses.size()) {
+            const auto& access = accesses[next];
+            if (access.id == id && access.language == language && access.probe == probe) {
+                ++next;
+                return &access;
+            }
+        }
+        next = SIZE_MAX;
+        return nullptr;
+    }
+};
+
 struct ReplayStats {
     std::uint64_t calls = 0;
     std::uint64_t callsNotOk = 0;
@@ -1874,7 +1916,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const auto baseRevision = r.U64();
         const auto setRevision = r.U64();
         const auto count = r.U32();
-        if (r.failed || (vintage < 1 || vintage > 5) || count == 0 || r.Remaining() < 40 ||
+        if (r.failed || (vintage < 1 || vintage > 6) || count == 0 || r.Remaining() < 40 ||
             count > (r.Remaining() - 40) / 32) return 1;
         std::vector<VnCanonicalPackSetMemberV2> members(count);
         std::vector<VnPackByteSpan> spans(count);
@@ -1916,7 +1958,37 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             outputs[i].structSize = sizeof(outputs[i]);
         }
         std::shared_ptr<harken::SmfMediaRoot> external;
-        if (vintage >= 3) {
+        std::shared_ptr<ReplaySmfSequence> sequence;
+        if (vintage == 6) {
+            const auto accesses = r.U32();
+            if (!accesses || r.Remaining() < 40 || accesses > (r.Remaining() - 40) / 36) return 1;
+            sequence = std::make_shared<ReplaySmfSequence>();
+            sequence->accesses.reserve(accesses);
+            for (std::uint32_t i = 0; i < accesses; ++i) {
+                ReplaySmfSequence::Access access{};
+                access.id = r.ObjectId();
+                if (!r.Str(&access.language)) return 1;
+                const auto probe = r.U32();
+                access.result = static_cast<VnResult>(r.U32());
+                const auto resource = r.U64();
+                if (r.failed || probe > 1 || access.result > VN_OK ||
+                    (access.result == VN_OK) != (resource != 0) ||
+                    (access.result != VN_OK && i + 1 != accesses)) return 1;
+                access.probe = probe != 0;
+                if (resource && access.probe) {
+                    access.locator = blobs.SmfLocator(resource);
+                } else if (resource == UINT64_MAX) {
+                    access.file = harken::MakePackSpanSource({});
+                } else if (resource) {
+                    if (resource > blobs.packs.size()) return 1;
+                    const auto& file = blobs.packs[resource - 1];
+                    access.file = harken::MakePackSpanSource({file.bytes, static_cast<std::size_t>(file.byteCount)});
+                }
+                sequence->accesses.push_back(std::move(access));
+            }
+            external = sequence;
+            blobs.usesRecordedStreams = true;
+        } else if (vintage >= 3) {
             harken::SmfMediaRoot::Snapshot files;
             harken::SmfMediaRoot::StreamLocators streams;
             const auto fileCount = r.U32();
@@ -1980,6 +2052,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         }
         if (r.failed || r.Remaining() != 0 || policy > 2 ||
             (vintage == 5 && (policy != 0 || recordedResult >= VN_OK)) ||
+            (sequence && sequence->accesses.back().result != VN_OK && policy != 0) ||
             priorRevision != PackSetRevision(engine)) return 1;
         const auto before = engine.packComposition.PublishedHandle();
         if (policy != 0) {
@@ -2005,7 +2078,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             if (external) engine.mediaRoot = std::move(external);
             result = Vn_ActivateCanonicalPackSetV2(&desc, &report);
             engine.mediaRoot = std::move(previousRoot);
-            if (result != recordedResult) return 1;
+            if (result != recordedResult || (sequence && !sequence->Complete())) return 1;
             if (result == VN_OK) {
                 if (report.resultSetRevision != afterRevision || report.activationGeneration != afterActivation ||
                     report.busContentGeneration != busGeneration || report.publishedBusFingerprint != busFingerprint ||

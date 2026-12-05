@@ -332,6 +332,7 @@ enum : std::uint16_t {
     kTraceCallReservedSetGameplayCatalog = 136,
     // Vintages 3/4 capture external files/stream tokens. Vintage 5 additionally
     // stores the signed resident-open and stream-probe results for each key.
+    // Vintage 6 records each access in order, including repeated keys.
     kTraceCallActivateCanonicalPackSetV2 = 137,
     kTraceCallUnloadCanonicalPackSet = 138,
     kTraceCallUnloadPackV2 = 139,

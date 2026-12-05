@@ -4907,6 +4907,54 @@ TEST(CanonicalPackSetActivate, TraceStopsOpeningMediaWhenAnEarlierResidentSmfIsI
     EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
+TEST(CanonicalPackSetActivate, TraceReplaysRepeatedMediaAccessesAcrossContentMembers) {
+    using namespace packstream;
+    const auto pcm = PlanarSignal(0.5f);
+    const auto secondAction = harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1);
+    const auto secondSound = harkentest::ObjectId(8301);
+    const auto secondId = PackId("action_" + harken::ObjectIdString(secondAction));
+    for (bool streamed : {false, true}) {
+        SCOPED_TRACE(streamed);
+        PathSet set(streamed ? "smf-trace-repeated-probe" : "smf-trace-repeated-open");
+        const auto trace = set.directory / "repeated.vtrc";
+        struct Source {
+            LogicalMedia media;
+            unsigned visits = 0;
+        } source;
+        const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+            {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, source.media.bytes));
+        const SmfReferenceFixture ref{source.media.id, true, streamed, source.media.bytes};
+        Provider first{BuildSoundContent(PathSet::ContentId(), 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
+        Provider second{harkentest::packsound::BuildSoundContent(project, secondAction, secondSound,
+            PackId("Init"), secondId, 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
+        set.members[1] = Member(PathSet::ContentId(), false, &first);
+        set.members.push_back(Member(secondId, false, &second));
+        if (secondId < PathSet::ContentId()) std::swap(set.members[1], set.members[2]);
+        {
+            EngineSession session(StreamConfig());
+            ASSERT_EQ(VN_OK, session.InitResult());
+            VnMediaSourceResolverV1 resolver{sizeof(resolver), 0, &source,
+                +[](void* ctx, VnObjectId id, const char* lang, VnByteSourceDescV1* out) -> VnResult {
+                    auto& source = *static_cast<Source*>(ctx);
+                    if (++source.visits == 2) return VN_PACK_PROVIDER_FAILED;
+                    return LogicalMedia::Resolve(&source.media, id, lang, out);
+                }, +[](void*) {}};
+            ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+            ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
+            VnCanonicalPackSetActivationReportV1 report{};
+            ASSERT_EQ(VN_PACK_PROVIDER_FAILED, Activate(set.members, report));
+            ASSERT_EQ(2u, source.visits);
+            ASSERT_EQ(0u, report.initHandle);
+            ASSERT_EQ(VN_OK, Activate(set.members, report));
+            ASSERT_EQ(4u, source.visits);
+            ASSERT_EQ(VN_OK, Vn_TraceStop());
+        }
+        std::string output;
+        EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
+    }
+}
+
 TEST(CanonicalPackSetActivate, TraceReplaysExternalStreamOpenBackpressure) {
     using namespace packstream;
     LogicalMedia media;

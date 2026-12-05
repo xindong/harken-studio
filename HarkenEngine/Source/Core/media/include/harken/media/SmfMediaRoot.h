@@ -15,8 +15,9 @@ class StreamByteSource;
 struct PackMediaRange;
 class VorbisCodec;
 
-class SmfMediaRoot final : public std::enable_shared_from_this<SmfMediaRoot> {
+class SmfMediaRoot : public std::enable_shared_from_this<SmfMediaRoot> {
 public:
+    virtual ~SmfMediaRoot() = default;
     template<class T>
     using SnapshotEntry = std::variant<std::shared_ptr<const T>, VnResult>;
     using Snapshot = std::map<std::pair<VnObjectId, std::string>, SnapshotEntry<StreamByteSource>>;
@@ -26,10 +27,11 @@ public:
     static std::shared_ptr<SmfMediaRoot> FromResolver(Resolve resolve);
     static VnResult Create(const char* mediaDirectory, std::shared_ptr<SmfMediaRoot>& out);
     const std::filesystem::path& Directory() const noexcept { return root_; }
-    VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
-    VnResult Locate(VnObjectId id, std::string_view language, std::shared_ptr<const PackMediaRange>& out);
-private:
+    virtual VnResult Open(VnObjectId id, std::string_view language, std::shared_ptr<const StreamByteSource>& out) const;
+    virtual VnResult Locate(VnObjectId id, std::string_view language, std::shared_ptr<const PackMediaRange>& out);
+protected:
     explicit SmfMediaRoot(std::filesystem::path root) : root_(std::move(root)) {}
+private:
     std::filesystem::path root_;
     std::unique_ptr<const Snapshot> snapshot_;
     StreamLocators streamLocators_;
