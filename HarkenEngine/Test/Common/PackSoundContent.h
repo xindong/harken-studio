@@ -28,7 +28,8 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
                                             std::uint64_t encodedRevision = 0,
                                             const std::vector<std::uint8_t>* encoded = nullptr,
                                             std::size_t leadingFrames = 4096, float leadingSample = 0.125f,
-                                            const SmfReferenceFixture* smf = nullptr) {
+                                            const SmfReferenceFixture* smf = nullptr,
+                                            std::uint32_t authoredStableOrder = 0) {
     using namespace harken;
     using namespace harkentest::packfoundation;
     const auto bus = DefaultRuntimeBusFixture();
@@ -39,6 +40,7 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     if (encodedRevision) mediaRevision = encodedRevision;
     PlayablePropertyProgramViewV1 property{};
     property.stableId = sound;
+    property.authoredStableOrder = authoredStableOrder;
     property.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
     property.contentRevision = mediaRevision;
     property.routeStableId = VN_BUS_MASTER;

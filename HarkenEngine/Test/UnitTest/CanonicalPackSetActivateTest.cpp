@@ -4927,7 +4927,7 @@ TEST(CanonicalPackSetActivate, TraceReplaysRepeatedMediaAccessesAcrossContentMem
         const SmfReferenceFixture ref{source.media.id, true, streamed, source.media.bytes};
         Provider first{BuildSoundContent(PathSet::ContentId(), 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
         Provider second{harkentest::packsound::BuildSoundContent(project, secondAction, secondSound,
-            PackId("Init"), secondId, 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
+            PackId("Init"), secondId, 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref, 1)};
         set.members[1] = Member(PathSet::ContentId(), false, &first);
         set.members.push_back(Member(secondId, false, &second));
         if (secondId < PathSet::ContentId()) std::swap(set.members[1], set.members[2]);
