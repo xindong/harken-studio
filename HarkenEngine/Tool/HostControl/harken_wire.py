@@ -178,6 +178,14 @@ TABLE_JSON = r'''
         ],
         "missingFields": "unchecked-file-content",
         "unknownSize": "reject"
+      },
+      "VnPackInspectDescV1": {
+        "mode": "exact-discrete-prefix",
+        "boundaryFields": [
+          "utf8ContainmentRoot"
+        ],
+        "missingFields": "no-containment-root-or-expected-file-length",
+        "unknownSize": "reject"
       }
     },
     "nonStandaloneStructSizePolicies": {

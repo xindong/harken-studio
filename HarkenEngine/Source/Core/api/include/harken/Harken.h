@@ -1598,7 +1598,7 @@ typedef struct VnCanonicalPackSetActivationDescV2 {
     uint32_t outputMemberCapacity;
     uint32_t outputMemberStructSize;
     VnCanonicalPackSetMemberResultV1* outputMembers;
-    /* Optional ABI 1.6 tail. One hash per member from VnPackInspectReportV1.
+    /* Optional ABI 1.7 tail. One hash per member from VnPackInspectReportV1.
      * File Content entries must match before publication. Keep and provider rows
      * ignore their entry. A null array or an older prefix does not check hashes. */
     const uint64_t* expectedFileHashes;

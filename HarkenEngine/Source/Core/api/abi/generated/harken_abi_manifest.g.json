@@ -27796,11 +27796,22 @@
           },
           "VnPackInspectDescV1": {
             "acceptedSizes": [
+              128,
               144
             ],
+            "boundaries": [
+              {
+                "field": "utf8ContainmentRoot",
+                "size": 128
+              }
+            ],
+            "boundaryFields": [
+              "utf8ContainmentRoot"
+            ],
             "currentSize": 144,
-            "mode": "exact-current",
-            "source": "default",
+            "missingFields": "no-containment-root-or-expected-file-length",
+            "mode": "exact-discrete-prefix",
+            "source": "explicit",
             "unknownSize": "reject"
           },
           "VnPackInspectReportV1": {
@@ -28228,7 +28239,7 @@
       }
     }
   },
-  "contractSha256": "654d3b99bed2c65a4e3d8eb021230b784b81a05a88ca4dd45caa1a981db4b99d",
+  "contractSha256": "936cea20cfa8b7da6599e355d5818257df0a4d3a31957e4de8df9212af22718b",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }
