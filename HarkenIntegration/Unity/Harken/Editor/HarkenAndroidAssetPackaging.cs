@@ -1,6 +1,7 @@
 #if UNITY_ANDROID
 using System;
 using System.IO;
+using System.Text;
 using UnityEditor.Android;
 using UnityEngine;
 
@@ -21,8 +22,32 @@ namespace Harken.Unity.Editor
             if (File.Exists(launcher)) KeepMediaSeekable(launcher);
         }
 
-        private static bool ContainsPack(string directory) => Directory.Exists(directory) &&
-            Directory.GetFiles(directory, "Init.bytes", SearchOption.AllDirectories).Length != 0;
+        private static bool ContainsPack(string directory)
+        {
+            if (!Directory.Exists(directory)) return false;
+            foreach (string init in Directory.EnumerateFiles(directory, "Init.bytes", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    using var binary = File.OpenRead(init);
+                    byte[] prefix = PackStorage.ReadBinary(binary, out bool compressed, metadataOnly: true);
+                    if (!PackMetadata.HasPackHeader(prefix)) continue;
+                    using var inflated = compressed ? new MemoryStream(prefix, false) : null;
+                    Stream image = (Stream)inflated ?? binary;
+                    // HkPackFileHeader stores headerBytes, fileBytes and packKind after the magic and version.
+                    const uint headerBytes = 44, initKind = 2;
+                    if (image.Length < headerBytes) continue;
+                    image.Position = 8;
+                    using var reader = new BinaryReader(image, Encoding.UTF8, true);
+                    if (reader.ReadUInt32() == headerBytes && reader.ReadUInt64() == (ulong)image.Length &&
+                        reader.ReadUInt32() == initKind)
+                        return true;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return false;
+        }
 
         private static void KeepMediaSeekable(string project)
         {

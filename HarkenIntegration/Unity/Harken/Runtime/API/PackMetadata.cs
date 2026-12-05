@@ -42,12 +42,14 @@ namespace Harken
 
         private static bool Letter(char c) => c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z';
 
+        internal static bool HasPackHeader(byte[] pack) => pack != null && pack.Length >= 8 &&
+            pack[0] == 'V' && pack[1] == 'S' && pack[2] == 'P' && pack[3] == 'K';
+
         internal static VnResult Parse(byte[] json, byte[] pack, string name, string language,
             VnObjectId project, out PackMetadata metadata)
         {
             metadata = null;
-            if (json == null || json.Length == 0 || pack == null || pack.Length < 8 ||
-                pack[0] != 'V' || pack[1] != 'S' || pack[2] != 'P' || pack[3] != 'K')
+            if (json == null || json.Length == 0 || !HasPackHeader(pack))
                 return VnResult.VN_BAD_PACK;
             try
             {
