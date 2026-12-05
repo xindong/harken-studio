@@ -177,7 +177,7 @@ struct TimelineRenderData
     QVector<AmplitudeAxisTick> amplitudeTicks;
     TimeAxisTicks timeAxis;
     bool frameless = false;
-    bool bottomBorder = false;
+    bool markerStrip = false;
     QVector<TimelineSemanticBand> semanticBands;
     QVector<TimelineClipItem> clipItems;
     QVector<TimelineCrossfadeRegion> crossfadeRegions;

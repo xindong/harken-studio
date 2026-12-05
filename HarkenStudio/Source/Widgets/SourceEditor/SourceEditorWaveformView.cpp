@@ -267,14 +267,14 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
     if (presentation_ == Presentation::TrimEditor) {
         paintTimeline(painter);
         drawAxisCrosshair(painter, theme->domains.curve, crosshairRect(), crosshair());
-        painter.setPen(theme->ui.colors.borderContainer);
+        painter.setPen(theme->ui.colors.borderZone);
         painter.setBrush(Qt::NoBrush);
         painter.drawRect(rect().adjusted(0, 0, -1, -1));
         return;
     }
 
     painter.fillRect(rect(), theme->ui.colors.contentBackground);
-    painter.setPen(theme->ui.colors.borderContainer);
+    painter.setPen(theme->ui.colors.borderZone);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 
     if (state_ == State::Ready && peaks_.isValid()) {

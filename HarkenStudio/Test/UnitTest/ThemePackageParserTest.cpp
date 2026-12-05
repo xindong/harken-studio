@@ -108,7 +108,7 @@ TEST(ThemePackageParser, LocalColorSourcesMustBeDeclaredGlobalRoles)
     const auto valid = QJsonDocument::fromJson(R"json({
         "roles": [
             {"key":"local.a","description":"A","bindings":[{"target":"panel.background"}]},
-            {"key":"local.b","description":"B","bindings":[{"target":"toolbar.background"}]},
+            {"key":"local.b","description":"B","bindings":[{"target":"toolbar.control.background"}]},
             {"key":"private.root","description":"Private","bindings":[{"target":"component.background"}]},
             {"key":"global.b","description":"Global","bindings":[{"target":"workspace.background"}]}
         ],

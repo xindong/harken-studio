@@ -51,7 +51,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.contentBackground = QColor("#0D111A");
     colors.fieldsBackground = colors.contentBackground;
     colors.shellHeaderBackground = QColor("#171C28");
-    colors.toolbarBackground = QColor("#0D111A");
     colors.shellFooterBackground = QColor("#0D111A");
     colors.primaryHeaderBackground = QColor("#1B2130");
     colors.dockHeaderBackground = colors.primaryHeaderBackground;
@@ -63,12 +62,12 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.selectedBackground = QColor("#233C5F");
     colors.dropTargetOverlay = QColor("#2400F0FF");
 
-    colors.borderLayout = QColor("#313848");
-    colors.borderContainer = colors.borderLayout;
+    colors.borderPanel = QColor("#313848");
+    colors.borderZone = colors.borderPanel;
     colors.componentBorder = QColor("#3D4554");
     colors.tableBorder = colors.componentBorder;
     colors.borderTick = QColor("#272E3C");
-    colors.scrollbarThumb = colors.borderLayout;
+    colors.scrollbarThumb = colors.borderPanel;
     colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#2A3140");
     colors.sliderFill = QColor("#378191");
@@ -163,17 +162,10 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     auto& domains = theme.domains;
     domains.timeline.trackBackground = QColor("#0F1318");
+    domains.timeline.border = colors.tableBorder;
+    domains.timeline.trackHeaderBackground = colors.componentBackground;
     domains.timeline.trackBackgroundAlternate = QColor("#131820");
 
-    domains.startup.wavePalette = {{
-        QColor("#06121F"),
-        QColor("#173D5C"),
-        QColor("#5F9EC7"),
-        QColor("#E4F3FF"),
-    }};
-    domains.startup.logoPalette = {{
-        QColor(181, 181, 181), QColor(211, 211, 213), QColor(255, 255, 255),
-    }};
 
     auto& meterInteractionColors = domains.meter.interaction.colors;
     meterInteractionColors.accentGuide = QColor(0xFF, 0x88, 0x00);
@@ -275,10 +267,7 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     domains.timeline.entry = QColor(0xFF, 0xCA, 0x28);
     domains.timeline.exit = colors.error;
-    domains.timeline.transition = QColor(232, 184, 74);
     domains.timeline.clip = QColor(54, 105, 168);
-    domains.timeline.clipSelected = QColor(62, 142, 247);
-    domains.timeline.clipText = QColor(230, 240, 255);
     domains.timeline.emergenceMarker = QColor(255, 190, 64);
     domains.timeline.unavailableOverlay = QColor(128, 128, 128, 28);
     domains.timeline.unavailableText = QColor(255, 255, 255, 70);
@@ -321,7 +310,6 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.contentBackground = QColor("#FFFFFF");
     colors.fieldsBackground = colors.contentBackground;
     colors.shellHeaderBackground = QColor("#DCE4EC");
-    colors.toolbarBackground = QColor("#F4F6F9");
     colors.shellFooterBackground = QColor("#E2E8EF");
     colors.primaryHeaderBackground = QColor("#DCE4EC");
     colors.dockHeaderBackground = colors.primaryHeaderBackground;
@@ -332,12 +320,12 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.hoverOverlay = QColor("#14202B38");
     colors.selectedBackground = QColor("#C2D4EC");
     colors.dropTargetOverlay = QColor("#24007B8B");
-    colors.borderLayout = QColor("#BCC7D3");
-    colors.borderContainer = colors.borderLayout;
+    colors.borderPanel = QColor("#BCC7D3");
+    colors.borderZone = colors.borderPanel;
     colors.componentBorder = QColor("#8D9EAF");
     colors.tableBorder = colors.componentBorder;
     colors.borderTick = QColor("#B9C5D1");
-    colors.scrollbarThumb = colors.borderLayout;
+    colors.scrollbarThumb = colors.borderPanel;
     colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#D3DBE4");
     colors.sliderFill = QColor("#4A95A6");
@@ -372,13 +360,9 @@ ThemeSnapshot createBuiltinLightTheme()
 
     auto& domains = theme.domains;
     domains.timeline.trackBackground = QColor("#F8FAFC");
+    domains.timeline.border = colors.tableBorder;
+    domains.timeline.trackHeaderBackground = colors.componentBackground;
     domains.timeline.trackBackgroundAlternate = QColor("#EEF3F7");
-    domains.startup.wavePalette = {{
-        QColor("#BACFDF"), QColor("#92B6CD"), QColor("#578BAA"), QColor("#256585"),
-    }};
-    domains.startup.logoPalette = {{
-        QColor("#344B60"), QColor("#286B83"), QColor("#007B8B"),
-    }};
 
     auto& meter = domains.meter;
     meter.interaction.colors.accentGuide = QColor("#A76400");
@@ -457,10 +441,7 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& timeline = domains.timeline;
     timeline.entry = QColor("#A88214");
     timeline.exit = colors.error;
-    timeline.transition = QColor("#A87312");
     timeline.clip = QColor("#C6DDF0");
-    timeline.clipSelected = QColor("#77AED8");
-    timeline.clipText = QColor("#24425F");
     timeline.emergenceMarker = QColor("#AF7915");
     timeline.unavailableOverlay = QColor("#30758595");
     timeline.unavailableText = QColor("#90607080");

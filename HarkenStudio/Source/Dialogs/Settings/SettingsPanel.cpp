@@ -72,7 +72,7 @@ protected:
         }
         QPainter painter(viewport());
         painter.setClipRegion(edges);
-        painter.fillRect(bounds, theme.colors().borderLayout);
+        painter.fillRect(bounds, theme.colors().borderZone);
     }
 
 private:

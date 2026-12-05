@@ -509,16 +509,20 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("panelBackground"), colors().panelBackground);
     colorToken(QStringLiteral("contentBackground"), colors().contentBackground);
     colorToken(QStringLiteral("fieldsBackground"), colors().fieldsBackground);
+    colorToken(QStringLiteral("timelineBorder"), snapshot_->domains.timeline.border);
+    colorToken(QStringLiteral("timelineShellBackground"), snapshot_->domains.timeline.rulerBackground);
+    colorToken(QStringLiteral("timelineTrackBodyBackground"), snapshot_->domains.timeline.trackBackground);
     colorToken(QStringLiteral("shellHeaderBackground"), colors().shellHeaderBackground);
-    colorToken(QStringLiteral("toolbarBackground"), colors().toolbarBackground);
+    colorToken(QStringLiteral("toolbarControlBackground"), colors().toolbarControlBackground);
+    colorToken(QStringLiteral("toolbarControlBorder"), colors().toolbarControlBorder);
     colorToken(QStringLiteral("shellFooterBackground"), colors().shellFooterBackground);
     colorToken(QStringLiteral("primaryHeaderBackground"), colors().primaryHeaderBackground);
     colorToken(QStringLiteral("secondaryHeaderBackground"), colors().secondaryHeaderBackground);
     colorToken(QStringLiteral("tableShellBackground"), colors().tableShellBackground);
     colorToken(QStringLiteral("tableContentBackground"), colors().tableContentBackground);
     colorToken(QStringLiteral("tableBorder"), colors().tableBorder);
-    colorToken(QStringLiteral("borderLayout"), colors().borderLayout);
-    colorToken(QStringLiteral("borderContainer"), colors().borderContainer);
+    colorToken(QStringLiteral("borderPanel"), colors().borderPanel);
+    colorToken(QStringLiteral("borderZone"), colors().borderZone);
     colorToken(QStringLiteral("componentBorder"), colors().componentBorder);
     colorToken(QStringLiteral("textPrimary"), colors().textPrimary);
     colorToken(QStringLiteral("textSecondary"), colors().textSecondary);
@@ -673,19 +677,19 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
     if (level <= 0)
     {
         border   = QString("border: none; border-bottom: %1px solid %2;")
-            .arg(metrics().borderWidth).arg(borderLayout());
+            .arg(metrics().borderWidth).arg(borderZone());
         verticalBorder = metrics().borderWidth;
         if (custom)
             border += QString(" border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor);
         if (topSeparator) {
-            border += QStringLiteral(" border-top: %1px solid %2;").arg(metrics().borderWidth).arg(borderLayout());
+            border += QStringLiteral(" border-top: %1px solid %2;").arg(metrics().borderWidth).arg(borderZone());
             verticalBorder += metrics().borderWidth;
         }
     }
     else if (level == 1)
     {
         border   = QString("border: none; border-bottom: %1px solid %2;")
-            .arg(metrics().borderWidth).arg(borderLayout());
+            .arg(metrics().borderWidth).arg(borderZone());
         verticalBorder = metrics().borderWidth;
         if (custom)
             border += QString(" border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor);

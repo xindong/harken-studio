@@ -41,11 +41,14 @@ std::optional<ThemeColorOverrides> resolvePaletteRoleColors(const QVector<ThemeC
 static const ThemeColorSources& studioDefaultColorSources()
 {
     static const ThemeColorSources sources{
-        {QStringLiteral("local.tools.play"), QStringLiteral("global.state.playing")},
+        {QStringLiteral("local.toolbar.control.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.toolbar.control.border"), QStringLiteral("global.component.control.border")},
+        {QStringLiteral("local.toolbar.play"), QStringLiteral("global.state.playing")},
         {QStringLiteral("local.waveform.ruler.background"), QStringLiteral("global.component.control.background")},
         {QStringLiteral("local.curve.ruler.background"), QStringLiteral("global.component.control.background")},
         {QStringLiteral("local.meter.ruler.background"), QStringLiteral("global.component.control.background")},
-        {QStringLiteral("local.timeline.ruler.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.timeline.border"), QStringLiteral("global.component.table.border")},
+        {QStringLiteral("local.timeline.shell.background"), QStringLiteral("global.component.table.background.shell")},
         {QStringLiteral("local.curve.attenuation.volume"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.curve.grid.fade"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.meter.peak.gradient.warning"), QStringLiteral("global.state.warning")},
@@ -125,7 +128,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
 
     target.domains.curve.colors = source.domains.curve.colors;
     target.domains.curve.metrics.discreteGuideAlpha = source.domains.curve.metrics.discreteGuideAlpha;
-    target.domains.startup = source.domains.startup;
     target.domains.pinDomain = source.domains.pinDomain;
     target.domains.nodeGraphNode = source.domains.nodeGraphNode;
     target.domains.blueprint = source.domains.blueprint;

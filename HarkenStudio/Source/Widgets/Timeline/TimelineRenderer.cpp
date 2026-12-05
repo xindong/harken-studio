@@ -58,8 +58,7 @@ QColor clipFill(const TimelineClipItem& item, const TimelineStyleView& style)
 QColor clipTitleFill(const TimelineClipItem& item, const TimelineStyleView& style)
 {
     const bool selected = item.state == TimelineClipVisualState::Selected;
-    const QColor base = item.objectColor.isValid() ? item.objectColor
-        : selected ? style.timeline.clipSelected : style.timeline.clip;
+    const QColor base = item.objectColor.isValid() ? item.objectColor : style.timeline.clip;
     return withOpacity(base, (selected ? 150 : item.state == TimelineClipVisualState::Hover ? 115 : 90) / 255.0);
 }
 
@@ -127,7 +126,7 @@ void drawSemanticBands(QPainter& painter,
     for (const TimelineSemanticBand& band : data.semanticBands) {
         switch (band.kind) {
         case TimelineSemanticBandKind::Nominal:
-            painter.fillRect(band.rect, withOpacity(timeline.clipSelected, 24 / 255.0));
+            painter.fillRect(band.rect, withOpacity(timeline.entry, 24 / 255.0));
             break;
         case TimelineSemanticBandKind::Pickup:
         case TimelineSemanticBandKind::Tail:
@@ -193,7 +192,7 @@ void drawClipChrome(QPainter& painter,
         painter.restore();
         return;
     }
-    painter.setPen(style.timeline.clipText);
+    painter.setPen(style.textPrimary);
     const QString elided = metrics.elidedText(item.label, Qt::ElideRight,
                                               std::max(0, right - left));
     painter.drawText(QRect(left, title.top(), right - left, title.height()),
@@ -287,8 +286,8 @@ void drawCrossfades(QPainter& painter,
                     const TimelineStyleView& style,
                     const TimelineRenderData& data)
 {
-    const QColor fill = withOpacity(style.timeline.transition, 26 / 255.0);
-    const QColor line = withOpacity(style.timeline.transition, 220 / 255.0);
+    const QColor fill = withOpacity(style.textPrimary, 26 / 255.0);
+    const QColor line = withOpacity(style.textPrimary, 220 / 255.0);
     for (const TimelineCrossfadeRegion& region : data.crossfadeRegions) {
         if (region.rect.isEmpty())
             continue;
@@ -309,9 +308,9 @@ QColor markerColor(const TimelineStyleView& style, const TimelineMarker& marker)
     case MarkerKind::Exit:
         return style.timeline.exit;
     case MarkerKind::Custom:
-        return style.timeline.transition;
+        return style.textPrimary;
     }
-    return style.timeline.transition;
+    return style.textPrimary;
 }
 
 void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QColor& color,
@@ -480,8 +479,8 @@ void TimelineRenderer::render(QPainter& painter,
         drawSemanticBands(painter, style, data);
         if (!data.frameless)
             for (const TimelineLaneRect& lane : data.laneRects)
-                painter.fillRect(QRect(lane.rect.left(), lane.rect.bottom(), lane.rect.width(), 1),
-                    style.canvasBorder);
+                painter.fillRect(lane.rect.left(), lane.rect.bottom() + 1 - style.metrics.borderWidth,
+                    lane.rect.width(), style.metrics.borderWidth, style.canvasBorder);
         if (data.clipItems.isEmpty() && !data.placeholder.isEmpty())
             drawPlaceholder(painter, style, data);
         else {
@@ -492,9 +491,13 @@ void TimelineRenderer::render(QPainter& painter,
         drawClips(painter, style, data);
         drawCrossfades(painter, style, data);
     }
-    if (data.bottomBorder && !data.viewport.isEmpty())
-        painter.fillRect(QRect(data.viewport.left(), data.viewport.bottom(), data.viewport.width(), 1),
-            style.canvasBorder);
+    if (data.markerStrip && !data.viewport.isEmpty()) {
+        const int border = style.metrics.borderWidth;
+        painter.fillRect(data.viewport.left(), data.viewport.top(), border,
+            data.viewport.height() - border, style.canvasBorder);
+        painter.fillRect(data.viewport.left(), data.viewport.bottom() + 1 - border,
+            data.viewport.width(), border, style.canvasBorder);
+    }
     drawMarkers(painter, style, data);
     if (data.nominalBar.visible)
         painter.fillRect(data.nominalBar.rect, style.timeline.entry);

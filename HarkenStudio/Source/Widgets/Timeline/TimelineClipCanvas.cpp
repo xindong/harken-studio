@@ -67,7 +67,7 @@ TimelineStyleView TimelineMarkerRuler::styleView() const
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
     style.canvasBackground = snapshot->domains.timeline.rulerBackground;
-    style.canvasBorder = snapshot->ui.colors.borderContainer;
+    style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
     style.axisTick = snapshot->ui.colors.borderTick;
@@ -84,7 +84,7 @@ TimelineRenderData TimelineMarkerRuler::buildRenderData() const
 {
     TimelineRenderData data;
     data.viewport = rect();
-    data.bottomBorder = true;
+    data.markerStrip = true;
     data.timeAxis = panel_->timeTicks();
     data.markers.reserve(panel_->markerCount());
     for (int index = 0; index < panel_->markerCount(); ++index) {
