@@ -326,6 +326,7 @@ struct BlobStore {
     std::deque<std::vector<const float*>> planes;
     // Pack spans point into the immutable journal, which outlives replay.
     std::deque<VnPackByteSpan> packs;
+    std::map<std::uint64_t, VnPackByteSpan> observedPacks;
     bool usesRecordedStreams = false;
     struct OpenedSmf {
         VnResult result;
@@ -372,6 +373,18 @@ struct BlobStore {
             if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
                 std::fprintf(stderr, "error: external SMF changed during a recorded stream read\n");
                 return false;
+            }
+            if (type == harken::kTraceRecordPackBytes && (flags & harken::kTraceFlagSmfObservedReads)) {
+                ByteReader record{payload, size};
+                const auto token = record.U64();
+                const auto hash = record.U64();
+                const auto count = record.U64();
+                if (record.failed || !(token & harken::kTracePackObserved) || count != record.Remaining()) return false;
+                const auto* bytes = record.Bytes(static_cast<std::size_t>(count));
+                const VnPackByteSpan span{sizeof(VnPackByteSpan), 0, bytes, count};
+                if (hash != harken::Fnv1a64(bytes, static_cast<std::size_t>(count)) ||
+                    !observedPacks.emplace(token, span).second) return false;
+                continue;
             }
             if (type != harken::kTraceRecordSmfOpen) continue;
             ByteReader record{payload, size};
@@ -1955,13 +1968,15 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             const auto tag = r.U64();
             const bool randomAccess = vintage >= 2 && (tag & harken::kTracePackRandomAccess);
             const auto resource = randomAccess ? tag & ~harken::kTracePackRandomAccess : tag;
-            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size() ||
+            const bool observed = randomAccess && (resource & harken::kTracePackObserved);
+            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT ||
+                (observed ? !blobs.observedPacks.contains(resource) : resource > blobs.packs.size()) ||
                 (randomAccess && !resource)) return 1;
             if (member.operation == VN_PACK_MEMBER_KEEP) {
                 if (resource != 0) return 1;
             } else if (randomAccess) {
                 blobs.usesRecordedStreams = true;
-                auto& span = blobs.packs[resource - 1];
+                auto& span = observed ? blobs.observedPacks.at(resource) : blobs.packs[resource - 1];
                 auto& source = sources[i];
                 source.structSize = sizeof(source);
                 source.byteLength = span.byteCount;
@@ -3768,6 +3783,7 @@ int RunTraceReplay(int argc, char** argv) {
         case harken::kTraceRecordSmfOpen:
             break; // Consumed at the matching playback preparation.
         case harken::kTraceRecordPackBytes: {
+            if (flags & harken::kTraceFlagSmfObservedReads) break; // Indexed before playback.
             const auto id = rec.U64();
             const auto hash = rec.U64();
             const auto count = rec.U64();

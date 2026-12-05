@@ -4467,6 +4467,7 @@ struct MemoryByteSource {
     std::atomic<std::uint32_t> releases{0};
     std::atomic<std::uint64_t> largestRead{0};
     std::uint64_t payloadStart = UINT64_MAX;
+    std::uint32_t maxRead = UINT32_MAX;
     std::atomic<std::uint64_t> payloadBytesRead{0};
     std::atomic<bool> corruptPayload{false};
     std::atomic<bool> releasedOnOwnerThread{false};
@@ -4485,6 +4486,7 @@ struct MemoryByteSource {
         auto* self = static_cast<MemoryByteSource*>(userData);
         if (self->fail || offset > self->bytes.size() || count > self->bytes.size() - offset)
             return VN_BYTE_READ_IO_ERROR;
+        count = std::min(count, self->maxRead);
         std::memcpy(destination, self->bytes.data() + offset, count);
         *outRead = count;
         if (offset + count > self->payloadStart) {
@@ -4781,13 +4783,21 @@ void CheckCapturedSmfPlayback(bool external) {
                                (callback ? "smf-trace-read-at" : "smf-trace-path"));
         const auto externalFile = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
         const auto trace = set.directory / "stream.vtrc";
+        MemoryByteSource source;
         {
-            MemoryByteSource source;
             source.bytes = BuildSoundContent(PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref);
+            auto config = StreamConfig();
+            if (!external) {
+                config.maxPackDecodeStagingBytes = 65536;
+                ASSERT_GT(source.bytes.size(), config.maxPackDecodeStagingBytes);
+                source.payloadStart = source.bytes.size() - smf.size() +
+                    harken::LoadLE64(smf.data() + offsetof(HkSmfHeader, payloadOffset));
+                source.maxRead = 256;
+            }
             const auto desc = source.Desc();
             if (callback) set.members[1] = ByteSourceMember(PathSet::ContentId(), false, &desc);
             else ASSERT_TRUE(harkentest::WriteBytes(set.content, source.bytes));
-            EngineSession session(StreamConfig());
+            EngineSession session(config);
             ASSERT_EQ(VN_OK, session.InitResult());
             if (external) {
                 ASSERT_TRUE(harkentest::WriteBytes(externalFile, reopen ? different : smf));
@@ -4803,6 +4813,7 @@ void CheckCapturedSmfPlayback(bool external) {
                 ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
             }
             ASSERT_EQ(VN_OK, Activate(set.members, report));
+            if (callback && !external) EXPECT_EQ(0u, source.payloadBytesRead.load());
             if (reopen) ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
             ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
             if (reopen) {
@@ -4819,7 +4830,8 @@ void CheckCapturedSmfPlayback(bool external) {
             }
         }
         ASSERT_TRUE(std::filesystem::remove(set.init));
-        if (!callback) ASSERT_TRUE(std::filesystem::remove(set.content));
+        if (callback) EXPECT_TRUE(source.ReleasedOffTheCallingThread());
+        else ASSERT_TRUE(std::filesystem::remove(set.content));
         if (external) ASSERT_TRUE(std::filesystem::remove(externalFile));
         std::string output;
         const auto raw = set.directory / "replay.f32";

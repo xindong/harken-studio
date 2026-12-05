@@ -130379,7 +130379,7 @@ void CollectCanonicalSetDemand(Engine& engine, const VnCanonicalPackSetActivatio
         const auto load = MemberToLoadDesc(desc.members[i]);
         std::string path;
         const auto byteSource = ResolvePackByteSource(load);
-        if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) != 0 || engine.trace != nullptr ||
+        if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) != 0 ||
             (byteSource == nullptr && ResolveCanonicalFilePath(load, &path) != VN_OK))
             continue;
         PackCanonicalImage image;
@@ -130456,6 +130456,10 @@ struct TraceExternalSmf final : PackSmfReadObserver {
     };
     explicit TraceExternalSmf(TraceRecorder* recorder) : recorder(recorder) {}
     TraceRecorder* recorder;
+    std::uint64_t packResource = 0;
+    void OnPackSource(std::shared_ptr<const StreamByteSource>& source) noexcept override {
+        packResource = tracing::ObservePackSource(recorder, source);
+    }
     std::vector<Access> accesses;
     std::shared_ptr<TraceSmfImage> pending;
 
@@ -130512,20 +130516,12 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     VnResult parsed = VN_OK;
     CanonicalByteSpanGuard guard{load};
     const std::uint8_t* preparedBytes = nullptr;
-    if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0 && traceResource == nullptr) {
+    if ((load.flags & VN_PACK_LOAD_FLAG_PROVIDER) == 0) {
         std::string path;
         const auto byteSource = ResolvePackByteSource(load);
         if (byteSource == nullptr) {
             const auto rooted = ResolveCanonicalFilePath(load, &path);
             if (rooted != VN_OK) return rooted;
-            if (engine.trace && tracing::Active(engine.trace.get())) {
-                std::filesystem::path nativePath;
-                if (!TryMakeUtf8Path(path.c_str(), &nativePath)) return VN_BAD_PACK;
-                std::error_code error;
-                const auto bytes = std::filesystem::file_size(nativePath, error);
-                if (error) return VN_BAD_PACK;
-                if (bytes > budget->limit - budget->live) return VN_PACK_RESIDENT_CAPACITY;
-            }
         }
         detail::PackDecodeCharge candidateScratch(budget);
         std::size_t candidateCount = 0;
@@ -130538,13 +130534,15 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
             for (const auto& samples : member.samples) candidates.push_back(&samples);
         }
         bool retry = false;
+        if (external) external->packResource = 0;
         parsed = byteSource != nullptr
             ? ReadPackCanonicalSource(byteSource, engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, budget, &out->sampleStaging, demand, false, mediaRoot)
+                  candidates, &retry, budget, &out->sampleStaging, demand, false, mediaRoot, external)
             : ReadPackCanonicalFile(path.c_str(), engine.registry, &out->image, &out->samples,
                   &out->byteCount, &out->hash, budget->limit - budget->live,
-                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, mediaRoot);
+                  candidates, &retry, nullptr, budget, &out->sampleStaging, demand, false, mediaRoot, external);
+        if (external && traceResource) *traceResource = external->packResource;
         if (parsed == VN_OK) {
             // Storage was chosen from definitions collected earlier; a changed
             // artifact could have changed them.
@@ -131895,7 +131893,7 @@ VnResult ActivateCanonicalPackSetAttempt(
                 // Init has no media. With one incoming file-backed Content pack,
                 // its own definitions and the already acquired Init cover every Sound.
                 const bool sequentialDemand = hasMemberOperations && desc.memberCount <= 2 &&
-                    !engine.trace && std::all_of(members.begin(), members.end(), [](const auto& member) {
+                    std::all_of(members.begin(), members.end(), [](const auto& member) {
                         return (member.flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) == 0;
                     }) && std::all_of(operations->begin(), operations->end(), [](auto operation) {
                         return operation == VN_PACK_MEMBER_CONTENT;
@@ -132161,9 +132159,14 @@ VnResult ActivateCanonicalPackSetV2(
     desc.outputMemberCapacity = input->outputMemberCapacity;
     desc.outputMemberStructSize = input->outputMemberStructSize;
     desc.outputMembers = input->outputMembers;
-    const bool recording = engine.trace != nullptr && harken::tracing::Active(engine.trace.get());
+    bool recording = engine.trace && tracing::Active(engine.trace.get());
     std::vector<std::uint64_t> resources;
-    if (recording) detail::DecodeResize(resources, desc.memberCount, staging);
+    if (recording) try {
+        resources.resize(desc.memberCount);
+    } catch (const std::bad_alloc&) {
+        (void)tracing::RecordPackBytes(engine.trace.get(), nullptr, 0);
+        recording = false;
+    }
     const auto* before = engine.packComposition.Published();
     const auto priorRevision = before != nullptr ? before->ledger.setRevision : 0;
     bool missingInput = false;

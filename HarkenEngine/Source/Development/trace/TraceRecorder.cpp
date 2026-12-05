@@ -884,13 +884,20 @@ std::uint64_t TraceRecorder::ObserveSmfOpens(const SmfExternalLocator& locator) 
     }
 }
 
+std::uint64_t TraceRecorder::ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept {
+    if (!m_active) return 0;
+    const auto token = kTracePackObserved | m_nextSmfLocator++;
+    RecordSmfOpen(token, VN_OK, file);
+    return m_active ? kTracePackRandomAccess | token : 0;
+}
+
 void TraceRecorder::RecordSmfOpen(std::uint64_t locator, VnResult result,
                                   std::shared_ptr<const StreamByteSource>& file) noexcept {
     if (!m_active) return;
     detail::LogicAllocCallScope recordingAllocation;
     try {
         const auto size = file ? file->ByteCount() : 0;
-        if (size > UINT32_MAX - 20u || (result == VN_OK) != (file != nullptr)) {
+        if (size > UINT32_MAX - (locator & kTracePackObserved ? 24u : 20u) || (result == VN_OK) != (file != nullptr)) {
             FailTrace();
             return;
         }
@@ -913,11 +920,13 @@ void TraceRecorder::FlushSmfOpens(bool stopping) noexcept {
             std::lock_guard lock(row.image->mutex);
             m_smfReadMismatch |= row.image->readFailed || row.image->checksumFailed;
             const auto& bytes = row.image->bytes;
-            const auto start = BeginRecord(kTraceRecordSmfOpen);
+            const bool pack = (token & kTracePackObserved) != 0;
+            const auto start = BeginRecord(pack ? kTraceRecordPackBytes : kTraceRecordSmfOpen);
             SetFlag(start, kTraceFlagSmfObservedReads);
             AppendU64(token);
-            AppendU32(static_cast<std::uint32_t>(row.result));
+            if (!pack) AppendU32(static_cast<std::uint32_t>(row.result));
             AppendU64(Fnv1a64(bytes.data(), bytes.size()));
+            if (pack) AppendU64(bytes.size());
             if (!bytes.empty()) Append(bytes.data(), bytes.size());
             CommitRecord(start);
             if (!m_active) return;
@@ -1609,6 +1618,10 @@ void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
 
 std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const SmfExternalLocator& locator) noexcept {
     return recorder->ObserveSmfOpens(locator);
+}
+
+std::uint64_t ObservePackSource(TraceRecorder* recorder, std::shared_ptr<const StreamByteSource>& source) noexcept {
+    return recorder->ObservePackSource(source);
 }
 
 std::uint64_t RecordPackBytes(TraceRecorder* recorder, const void* bytes,
