@@ -493,8 +493,6 @@ void TimelineRenderer::render(QPainter& painter,
     }
     if (data.markerStrip && !data.viewport.isEmpty()) {
         const int border = style.metrics.borderWidth;
-        painter.fillRect(data.viewport.left(), data.viewport.top(), border,
-            data.viewport.height() - border, style.canvasBorder);
         painter.fillRect(data.viewport.left(), data.viewport.bottom() + 1 - border,
             data.viewport.width(), border, style.canvasBorder);
     }

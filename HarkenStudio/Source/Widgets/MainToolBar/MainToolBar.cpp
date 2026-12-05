@@ -1,4 +1,4 @@
-#include "PlatformBar.h"
+#include "MainToolBar.h"
 #include "Core/ThemeLayout.h"
 
 #include "../../Core/LanguageContextService.h"
@@ -44,32 +44,31 @@ protected:
 
 }
 
-PlatformBar::PlatformBar(QWidget* parent)
-    : PlatformBar(PlatformContextService::instance(), parent)
+MainToolBar::MainToolBar(QWidget* parent)
+    : MainToolBar(PlatformContextService::instance(), parent)
 {
 }
 
-PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
+MainToolBar::MainToolBar(PlatformContextService& service, QWidget* parent)
     : QToolBar(parent)
     , service_(&service)
 {
-    setObjectName(QStringLiteral("platformBar"));
+    setObjectName(QStringLiteral("mainToolBar"));
     setMovable(false);
     setFloatable(false);
     setContextMenuPolicy(Qt::PreventContextMenu);
-    ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
-        setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
-    });
     ensurePolished();
 
     host_ = new QWidget(this);
     host_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto* layout = new QGridLayout(host_);
-    ThemeLayout::margins(layout, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
-    ThemeManager::instance().bindMetrics(host_, [this](const ThemeMetrics& metrics) {
-        const int contentHeight = QtControlSkin::current().toolBarControlHeight() + metrics.layout.tightGap * 2;
-        host_->setFixedHeight(contentHeight);
-        setFixedHeight(qMax(metrics.chrome.mainWindowToolBarHeight, contentHeight));
+    ThemeManager::instance().bindMetrics(layout, [this, layout](const ThemeMetrics& metrics) {
+        setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
+        setMinimumHeight(metrics.chrome.mainWindowToolBarHeight);
+        const auto border = ThemeManager::instance().widgetAppearance().visual(this, QStyle::State_Enabled).borders;
+        const QMargins padding(metrics.layout.panelPadding, metrics.layout.tightGap,
+                               metrics.layout.panelPadding, metrics.layout.tightGap);
+        layout->setContentsMargins(border + padding);
     });
     ThemeLayout::spacing(layout, ThemeLayout::Space::Section);
     layout->setColumnStretch(0, 1);
@@ -88,19 +87,19 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
     leadingLayout->addWidget(leading_);
 
     platformCombo_ = new ToolBarComboBox(leading);
-    platformCombo_->setObjectName(QStringLiteral("platformBarSelector"));
+    platformCombo_->setObjectName(QStringLiteral("platformSelector"));
     platformCombo_->setAccessibleName(tr("Edit and Audition Platform"));
     platformCombo_->setToolTip(tr("Current audition and work platform"));
     leadingLayout->addWidget(platformCombo_);
 
     languageCombo_ = new ToolBarComboBox(leading);
-    languageCombo_->setObjectName(QStringLiteral("platformBarLanguages"));
+    languageCombo_->setObjectName(QStringLiteral("languageSelector"));
     languageCombo_->setAccessibleName(tr("Edit and Audition Language"));
     languageCombo_->setToolTip(tr("Edit and Audition Language"));
     leadingLayout->addWidget(languageCombo_);
 
     previewModeCombo_ = new ToolBarComboBox(leading);
-    previewModeCombo_->setObjectName(QStringLiteral("platformBarPreviewMode"));
+    previewModeCombo_->setObjectName(QStringLiteral("previewModeSelector"));
     previewModeCombo_->setAccessibleName(tr("Preview Media"));
     previewModeCombo_->setToolTip(tr("Current playback source"));
     previewModeCombo_->addItem(tr("Original"), static_cast<int>(PreviewMediaMode::Original));
@@ -126,13 +125,13 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
 
     addWidget(host_);
 
-    connect(platformCombo_, &QComboBox::currentIndexChanged, this, &PlatformBar::onPlatformChanged);
-    connect(languageCombo_, &QComboBox::currentIndexChanged, this, &PlatformBar::onLanguageChanged);
+    connect(platformCombo_, &QComboBox::currentIndexChanged, this, &MainToolBar::onPlatformChanged);
+    connect(languageCombo_, &QComboBox::currentIndexChanged, this, &MainToolBar::onLanguageChanged);
 
     auto& pm = ProjectManager::instance();
     connect(&pm, &ProjectManager::projectOpened, this,
             [this](ProjectData*) { rebuild(); });
-    connect(&pm, &ProjectManager::projectClosed, this, &PlatformBar::rebuild);
+    connect(&pm, &ProjectManager::projectClosed, this, &MainToolBar::rebuild);
     connect(&pm, &ProjectManager::targetPlatformsChanged, this,
             [this](QStringList) { rebuild(); });
     connect(&pm, &ProjectManager::projectLanguagesChanged, this,
@@ -145,7 +144,7 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
     rebuild();
 }
 
-QToolButton* PlatformBar::addLeadingAction(QAction* action, const QString& objectName)
+QToolButton* MainToolBar::addLeadingAction(QAction* action, const QString& objectName)
 {
     auto* button = new ToolBarButton(leading_);
     button->setObjectName(objectName);
@@ -161,7 +160,7 @@ QToolButton* PlatformBar::addLeadingAction(QAction* action, const QString& objec
     return button;
 }
 
-void PlatformBar::addCenterWidget(QWidget* widget)
+void MainToolBar::addCenterWidget(QWidget* widget)
 {
     center_ = widget;
     auto* layout = qobject_cast<QGridLayout*>(host_->layout());
@@ -169,14 +168,14 @@ void PlatformBar::addCenterWidget(QWidget* widget)
     setVisible(true);
 }
 
-void PlatformBar::addTrailingWidget(QWidget* widget)
+void MainToolBar::addTrailingWidget(QWidget* widget)
 {
     trailing_->layout()->addWidget(widget);
     trailing_->show();
     setVisible(true);
 }
 
-void PlatformBar::rebuild()
+void MainToolBar::rebuild()
 {
     updating_ = true;
 
@@ -203,7 +202,7 @@ void PlatformBar::rebuild()
                || leading_->layout()->count() != 0 || trailing_->layout()->count() != 0);
 }
 
-void PlatformBar::rebuildLanguages()
+void MainToolBar::rebuildLanguages()
 {
     updating_ = true;
     languageCombo_->clear();
@@ -216,14 +215,14 @@ void PlatformBar::rebuildLanguages()
     languageCombo_->setVisible(languageCombo_->count() > 0);
 }
 
-void PlatformBar::applyLanguage(const QString& language)
+void MainToolBar::applyLanguage(const QString& language)
 {
     updating_ = true;
     languageCombo_->setCurrentIndex(languageCombo_->findData(language));
     updating_ = false;
 }
 
-void PlatformBar::applyContext(const PlatformContext& context)
+void MainToolBar::applyContext(const PlatformContext& context)
 {
     updating_ = true;
     platformCombo_->setVisible(platformCombo_->count() > 0);
@@ -231,7 +230,7 @@ void PlatformBar::applyContext(const PlatformContext& context)
     updating_ = false;
 }
 
-void PlatformBar::onPlatformChanged(int index)
+void MainToolBar::onPlatformChanged(int index)
 {
     if (updating_ || index < 0)
         return;
@@ -239,7 +238,7 @@ void PlatformBar::onPlatformChanged(int index)
     service_->setPrimary(platformCombo_->itemData(index).toUuid());
 }
 
-void PlatformBar::onLanguageChanged(int index)
+void MainToolBar::onLanguageChanged(int index)
 {
     if (updating_ || index < 0)
         return;

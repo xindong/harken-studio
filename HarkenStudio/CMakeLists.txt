@@ -407,7 +407,7 @@ add_subdirectory(Source/Widgets/Information)
 add_subdirectory(Source/Widgets/Assistant)
 add_subdirectory(Source/Widgets/TitleBar)
 add_subdirectory(Source/Widgets/ControlPanel)
-add_subdirectory(Source/Widgets/PlatformBar)
+add_subdirectory(Source/Widgets/MainToolBar)
 
 add_library(harken_editor_lib OBJECT ${HARKEN_EDITOR_LIB_SOURCES})
 
@@ -440,7 +440,7 @@ target_link_libraries(harken_editor_lib PUBLIC harken_editor_information)
 target_link_libraries(harken_editor_lib PUBLIC harken_editor_assistant)
 target_link_libraries(harken_editor_lib PUBLIC harken_editor_titlebar)
 target_link_libraries(harken_editor_lib PUBLIC harken_editor_control)
-target_link_libraries(harken_editor_lib PUBLIC harken_editor_platformbar)
+target_link_libraries(harken_editor_lib PUBLIC harken_editor_maintoolbar)
 
 set_target_properties(harken_editor_lib PROPERTIES
     AUTOMOC ON
