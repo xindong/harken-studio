@@ -347,7 +347,7 @@ TEST(CanonicalPackSetActivate, FileBudgetRefusalPrecedesWholeFileAllocationAndCa
             const auto allocated = allocation_probe::bytes;
             // The bounded file path judges capacity by resident need after
             // metadata validation, so this invalid file is refused as such.
-            EXPECT_EQ(trace ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK, result);
+            EXPECT_EQ(VN_BAD_PACK, result);
             EXPECT_LT(allocated, oversizedBytes);
             EXPECT_EQ(0u, handle);
             EXPECT_EQ(nullptr, session.Engine()->packComposition.Published());
