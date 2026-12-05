@@ -39,6 +39,14 @@ bool DiskSpelling(const std::filesystem::path& directory, std::filesystem::path&
     return true;
 }
 
+std::filesystem::path PackDirectorySpelling(const std::filesystem::path& path) {
+    auto directory = path.root_path();
+    for (const auto& component : path.relative_path()) {
+        if (!component.empty() && component != ".") directory /= component;
+    }
+    return directory.make_preferred();
+}
+
 bool SamePackRoot(const std::filesystem::path& root, const std::filesystem::path& candidate) {
     if (root == candidate) return true;
     if (CompareStringOrdinal(root.c_str(), -1, candidate.c_str(), -1, TRUE) != CSTR_EQUAL)
@@ -54,9 +62,9 @@ VnResult OpenDirectoryPack(const char* root, const char* path, std::shared_ptr<c
     if (!TryMakeUtf8Path(root, &directory) || !directory.is_absolute() ||
         !TryMakeUtf8Path(path, &absolute) || !absolute.is_absolute()) return VN_INVALID_ARG;
 #ifdef _WIN32
-    directory = directory.lexically_normal();
-    if (directory.has_relative_path() && !directory.has_filename()) directory = directory.parent_path();
-    auto parent = absolute.make_preferred().parent_path();
+    directory = PackDirectorySpelling(directory);
+    absolute = PackDirectorySpelling(absolute.parent_path()) / absolute.filename();
+    auto parent = absolute.parent_path();
     if (!SamePackRoot(directory, parent)) {
         parent = parent.parent_path();
         if (!SamePackRoot(directory, parent)) return VN_PACK_PATH_ESCAPE;
@@ -71,6 +79,8 @@ VnResult OpenDirectoryPack(const char* root, const char* path, std::shared_ptr<c
         language == ".." || language != language.filename()) return VN_PACK_PATH_ESCAPE;
 #ifdef _WIN32
     // The containment check compares the final handle path using the filesystem's spelling.
+    directory = directory.lexically_normal();
+    if (directory.has_relative_path() && !directory.has_filename()) directory = directory.parent_path();
     auto rootName = directory.filename();
     std::error_code error;
     directory = std::filesystem::canonical(directory.parent_path(), error);
