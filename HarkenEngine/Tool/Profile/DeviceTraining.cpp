@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <string>
 #include <thread>
-#include <vector>
 
 namespace {
 using namespace harken::training;
@@ -52,7 +51,7 @@ void Update() {
     Require(Vn_Update() == VN_OK, "update");
 }
 
-void Train(char** args) {
+void Train(std::span<const std::string> args) {
     VnConfig config{};
     config.structSize = sizeof(config);
     config.deviceMode = VN_DEVICE_REAL;
@@ -118,18 +117,7 @@ void Train(char** args) {
 int wmain(int argc, wchar_t** argv) {
     if (argc != 5 + 2 * voices) return 2;
     try {
-        std::vector<std::string> strings;
-        std::vector<char*> arguments;
-        for (int i = 1; i < argc; ++i) {
-            const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1,
-                                                 nullptr, 0, nullptr, nullptr);
-            Require(size > 0, "invalid argument");
-            auto& s = strings.emplace_back(size, '\0');
-            Require(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1, s.data(), size,
-                                        nullptr, nullptr) == size, "argument conversion");
-        }
-        for (auto& s : strings) arguments.push_back(s.data());
-        Train(arguments.data());
+        Train(harken::training::Utf8Arguments(argc, argv));
     } catch (const std::exception& error) {
         std::fprintf(stderr, "Device training failed: %s\n", error.what());
         return 1;

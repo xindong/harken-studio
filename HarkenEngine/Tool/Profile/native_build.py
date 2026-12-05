@@ -23,12 +23,15 @@ def workload(description, folder):
         path = (folder / filename).resolve(strict=True)
         packs.append({"path": str(path), "sha256": digest(path)})
         arguments.extend([str(path), str(int(stable_id))])
+    platform = Path(packs[0]["path"]).parent
+    media = [{"path": path.relative_to(platform).as_posix(), "sha256": digest(path)}
+             for path in sorted((platform / "Media").rglob("*.smf")) if path.is_file()]
     actions = [tuple(int(part) for part in pair) for pair in description["actions"]]
     if (len(actions) != 16 or len(set(actions)) != 16 or any(len(pair) != 2 for pair in actions)):
         raise ValueError("Each workload needs 16 distinct action ID pairs")
     for pair in actions:
         arguments.extend(map(str, pair))
-    return packs, arguments
+    return packs, media, arguments
 
 
 def main():
@@ -44,7 +47,8 @@ def main():
     source = Path(__file__).resolve().parents[3]
     output = args.output.resolve()
     spec = json.loads(args.workloads.read_text(encoding="utf-8"))
-    cases = {name: workload(spec[name], args.workloads.resolve().parent) for name in ("pcm", "vorbis")}
+    folder = args.workloads.resolve().parent
+    cases = {name: workload(spec[name], folder) for name in ("pcm", "vorbis")}
     tool_names = ("cl.exe", "link.exe", "pgomgr.exe", "cmake.exe")
     tools = {name: shutil.which(name) for name in tool_names}
     compiler = Path(tools["cl.exe"]) if tools["cl.exe"] else None
@@ -102,7 +106,7 @@ def main():
     compile_phase("GENERATE", "harken_device_training")
     manifest.update(instrument_sha256=digest(dll), host_sha256=digest(host))
     pgcs = []
-    for name, (packs, arguments) in cases.items():
+    for name, (packs, media, arguments) in cases.items():
         run = output / name
         run.mkdir()
         for src in (host, dll, Path(tools["pgort140.dll"])):
@@ -110,11 +114,13 @@ def main():
         with (run / "training.log").open("wb") as log:
             subprocess.run([run / host.name, *arguments], cwd=run, stdout=log,
                            stderr=subprocess.STDOUT, timeout=60, check=True)
+        if workload(spec[name], folder) != cases[name]:
+            raise RuntimeError("Training inputs changed during the build: " + name)
         files = list(run.glob("*.pgc"))
         if len(files) != 1 or not files[0].stat().st_size:
             raise RuntimeError("Expected one fresh counter file for " + name)
         pgcs.extend(files)
-        manifest["training"][name] = {"packs": packs, "actions": spec[name]["actions"],
+        manifest["training"][name] = {"packs": packs, "media": media, "actions": spec[name]["actions"],
                                       "profile_sha256": digest(files[0])}
     subprocess.run([tools["pgomgr.exe"], "/merge", *pgcs, pgd], check=True)
     compile_phase("USE", "harken_engine_release")

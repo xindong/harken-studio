@@ -9,7 +9,7 @@
 namespace {
 using namespace harken::training;
 
-void Train(char** args) {
+void Train(std::span<const std::string> args) {
     VnConfig config{};
     config.structSize = sizeof(config);
     config.deviceMode = VN_DEVICE_NULL;
@@ -60,10 +60,10 @@ void Train(char** args) {
 }
 }
 
-int main(int argc, char** argv) {
+int wmain(int argc, wchar_t** argv) {
     if (argc != 7) return 2;
     try {
-        Train(argv + 1);
+        Train(harken::training::Utf8Arguments(argc, argv));
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Layout training failed: %s\n", e.what());

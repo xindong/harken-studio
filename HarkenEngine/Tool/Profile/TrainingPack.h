@@ -3,6 +3,10 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <filesystem>
+#include <span>
+#include <string>
+#include <vector>
 #include <stdexcept>
 #include <string_view>
 
@@ -18,7 +22,18 @@ inline uint64_t Number(std::string_view value) {
     return result;
 }
 
-inline VnCanonicalPackSetActivationReportV1 Activate(char** args) {
+inline std::string Utf8Path(const std::filesystem::path& path) {
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+inline std::vector<std::string> Utf8Arguments(int argc, wchar_t** argv) {
+    std::vector<std::string> result;
+    for (int i = 1; i < argc; ++i) result.push_back(Utf8Path(argv[i]));
+    return result;
+}
+
+inline VnCanonicalPackSetActivationReportV1 Activate(std::span<const std::string> args) {
     std::array<VnCanonicalPackSetMemberV2, 2> members{};
     std::array<VnCanonicalPackSetMemberResultV1, 2> results{};
     for (unsigned i = 0; i < members.size(); ++i) {
@@ -26,7 +41,7 @@ inline VnCanonicalPackSetActivationReportV1 Activate(char** args) {
         member.structSize = sizeof(member);
         member.operation = VN_PACK_MEMBER_CONTENT;
         member.source.structSize = sizeof(member.source);
-        member.source.utf8Path = args[i * 2];
+        member.source.utf8Path = args[i * 2].c_str();
         member.source.packStableId = Number(args[i * 2 + 1]);
         member.source.packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
         results[i].structSize = sizeof(results[i]);

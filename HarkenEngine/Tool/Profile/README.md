@@ -58,6 +58,12 @@ objects. The Runtime C++ sources still use MSVC device training and LTCG.
 
 The input can be moved between machines. Keep the four Pack files, the JSON
 with paths relative to itself, and the optional LLVM decoder profile together.
+For each platform that uses external audio, also copy its complete `Media`
+directory beside its Init Pack, preserving language subdirectories. The build
+records every `.smf` in that directory, including sounds outside the selected
+Actions. Each workload's `media` list in `identity.json` gives the path relative
+to the Init Pack's directory and the SHA-256 of each file. Workloads with
+embedded audio need only their Packs and can have an empty media list.
 The PCM/Vorbis Pack hashes, Action IDs, decoder profile hash, compiler hashes,
 source revision and shipping DLL hash are recorded in `identity.json`.
 Training on a different machine may produce different counters and a different

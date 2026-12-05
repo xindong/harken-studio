@@ -33,7 +33,7 @@ void Train(const harken::SmfInfo& info, std::span<const std::uint8_t> payload,
     };
     const auto initId = packId("Init");
     const auto contentId = packId("action_" + harken::ObjectIdString(action));
-    const auto directory = std::filesystem::path(HARKEN_TEMP_DIR);
+    const auto directory = std::filesystem::path(u8"" HARKEN_TEMP_DIR);
     const auto bus = DefaultRuntimeBusFixture();
     std::uint64_t bodyBytes{};
     auto partition = PartitionPayload(initId, 1, 0, 0, &bodyBytes, 64, project, bus.triple);
@@ -42,11 +42,9 @@ void Train(const harken::SmfInfo& info, std::span<const std::uint8_t> payload,
         RequirementPayload(initId, 1, 1, 0, bodyBytes, bus.triple));
     init.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, initId, std::move(partition));
     init.AddEntry(HK_PACK_ENTRY_KIND_BUS_DEFINITION_SNAPSHOT, 1, bus.snapshot);
-    auto initPath = (directory / "Init.pack").string();
-    auto contentPath = (directory / "Content.pack").string();
-    auto initNumber = std::to_string(initId);
-    auto contentNumber = std::to_string(contentId);
-    const auto write = [](const std::string& path, const std::vector<std::uint8_t>& bytes) {
+    const auto initPath = directory / "Init.pack";
+    const auto contentPath = directory / "Content.pack";
+    const auto write = [](const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {
         std::ofstream output(path, std::ios::binary);
         output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         output.close();
@@ -64,7 +62,8 @@ void Train(const harken::SmfInfo& info, std::span<const std::uint8_t> payload,
     harkentest::EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
-    char* args[] = {initPath.data(), initNumber.data(), contentPath.data(), contentNumber.data()};
+    const std::string args[] = {harken::training::Utf8Path(initPath), std::to_string(initId),
+                                harken::training::Utf8Path(contentPath), std::to_string(contentId)};
     const auto report = harken::training::Activate(args);
     std::vector<VnActionFiringHandle> firings;
     double energy = 0.0;
