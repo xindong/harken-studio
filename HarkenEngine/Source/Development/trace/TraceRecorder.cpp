@@ -866,10 +866,11 @@ std::uint64_t TraceRecorder::ObserveSmfOpens(const SmfExternalLocator& locator) 
                 const auto it = m_pendingSmfOpens.find(token);
                 if (it == m_pendingSmfOpens.end()) return;
                 auto& row = it->second.back();
-                if (row.image->readFailed) {
+                if (row.image->readFailed || row.image->checksumFailed) {
                     row.result = result;
                     row.image->bytes.clear();
                     row.image->readFailed = false;
+                    row.image->checksumFailed = false;
                 }
             };
             m_smfObserver = std::move(observer);
