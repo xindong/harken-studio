@@ -193,7 +193,7 @@ VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
 
 VorbisFixture MakeVorbisFixture(const std::string& filename, bool streaming,
     std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
-    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
+    const auto path = std::filesystem::path(u8"" __FILE__).parent_path().parent_path() /
         "Fixtures" / "Vorbis" / filename;
     std::ifstream file(path, std::ios::binary);
     std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
