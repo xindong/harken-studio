@@ -12,6 +12,10 @@ add_executable(harken_vorbis_qualification_tests EXCLUDE_FROM_ALL
     UnitTest/VorbisDecoderTest.cpp UnitTest/AllocationProbe.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
+    ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
+    ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
+    ${HARKEN_CORE_DIR}/media/src/SmfMedia.cpp
+    ${HARKEN_CORE_DIR}/core/src/Utf8Path.cpp
     ${HARKEN_CORE_DIR}/core/src/AllocGuard.cpp)
 target_include_directories(harken_vorbis_qualification_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
