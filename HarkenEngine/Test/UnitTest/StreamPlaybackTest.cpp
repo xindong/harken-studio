@@ -400,14 +400,16 @@ TEST(StreamPlayback, PlaysToEndReleasesSlotAndRecycles) {
 }
 
 TEST(StreamPlayback, DefaultSeventeenthStreamMixesWhileAllEarlierStreamsContinue) {
-    EngineSession session(MakeNullConfig(0, kBlockFrames, kRate));
+    NotificationLog log;
+    EngineSession session(MakeStreamConfig(&log));
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
     StreamSpec spec{};
     spec.sampleRate = kRate;
     spec.channelCount = 2;
     spec.chunkFrames = 256;
-    constexpr std::uint32_t frames = 32768;
+    constexpr std::uint32_t measuredBlocks = 4096;
+    constexpr std::uint32_t frames = (measuredBlocks + 4) * kBlockFrames;
     std::vector<float> source(frames * 2u);
     const auto bed = harkentest::ObjectId(79001);
     const auto accent = harkentest::ObjectId(79002);
@@ -418,7 +420,9 @@ TEST(StreamPlayback, DefaultSeventeenthStreamMixesWhileAllEarlierStreamsContinue
     ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(bed, bedPath.c_str()));
     spec.soundId = accent;
     std::fill_n(source.begin(), frames, 0.0f);
-    std::fill(source.begin() + frames, source.end(), 0.125f);
+    // Alternate the marker every block so replaying an old output block fails.
+    for (std::uint32_t frame = 0; frame < frames; ++frame)
+        source[frames + frame] = (frame / kBlockFrames) % 2 == 0 ? 0.125f : 0.0625f;
     const auto accentPath = TempPath("stream_seventeen_accent.stream");
     WriteFileBytes(accentPath, BuildStreamBytes(spec, source));
     ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(accent, accentPath.c_str()));
@@ -430,18 +434,34 @@ TEST(StreamPlayback, DefaultSeventeenthStreamMixesWhileAllEarlierStreamsContinue
     engine.nullBackend.Pump(2);
     play.soundId = accent;
     ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &handles.back()));
-    for (std::uint32_t block = 0; block < 8; ++block) {
+    float expectedRight = 0.0f;
+    for (std::uint32_t block = 0; block <= measuredBlocks; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
         engine.streams.SyncServe();
         engine.nullBackend.Pump(1);
         if (block == 0) continue;
         const auto* mixed = engine.nullBackend.LastBlock();
+        if (block == 1) expectedRight = mixed[1] > 0.09375f ? 0.125f : 0.0625f;
         for (std::uint32_t i = 0; i < kBlockFrames; ++i) {
             ASSERT_NEAR(0.25f, mixed[2 * i], 1e-5f) << block << ":" << i;
-            ASSERT_NEAR(0.125f, mixed[2 * i + 1], 1e-5f) << block << ":" << i;
+            ASSERT_NEAR(expectedRight, mixed[2 * i + 1], 1e-5f) << block << ":" << i;
         }
+        expectedRight = expectedRight == 0.125f ? 0.0625f : 0.125f;
     }
     EXPECT_EQ(17u, engine.voices.ActiveCount());
     for (auto voice : handles) EXPECT_NE(0u, harkentest::RenderHandle(&engine, voice));
+    for (unsigned i = 0; i < 8; ++i) {
+        engine.streams.SyncServe();
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+    EXPECT_TRUE(log.OfType(VN_NOTIFY_VOICE_STARVED).empty());
+    const auto ended = log.OfType(VN_NOTIFY_VOICE_ENDED);
+    ASSERT_EQ(handles.size(), ended.size());
+    for (auto voice : handles)
+        EXPECT_EQ(1, std::count_if(ended.begin(), ended.end(),
+            [voice](const VnNotification& n) { return n.voiceHandle == voice; }));
 }
 
 TEST(StreamPlayback, NoStreamRefusalIsSideEffectFreeAndOrdered) {
@@ -496,6 +516,77 @@ TEST(StreamPlayback, NoStreamRefusalIsSideEffectFreeAndOrdered) {
     VnVoiceHandle recycled = 0;
     EXPECT_EQ(VN_OK, harkentest::PlayRaw(&playStream, &recycled));
     EXPECT_EQ(0u, harken::memguard::HitCount());
+}
+
+TEST(StreamPlayback, SixChannelIoStallsWithinAndBeyondTheBufferedWindow) {
+    constexpr std::uint32_t channels = 6;
+    constexpr std::uint32_t ringFrames = 8 * kBlockFrames;
+    constexpr std::uint32_t frames = 8 * ringFrames;
+    auto config = harkentest::MakeNullConfigLayout(2, kBlockFrames, kRate,
+        VN_CHANNEL_LAYOUT_5_1, VN_CHANNEL_LAYOUT_5_1);
+    config.streamRingFrames = ringFrames;
+    config.prebufferMs = 1;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    StreamSpec spec;
+    spec.soundId = harkentest::ObjectId(17501);
+    spec.sampleRate = kRate;
+    spec.channelCount = channels;
+    spec.chunkFrames = kBlockFrames;
+    std::vector<float> planar(frames * channels);
+    for (unsigned ch = 0; ch < channels; ++ch)
+        std::fill_n(planar.data() + ch * frames, frames, .04f * (ch + 1));
+    const auto path = TempPath("surround_io_stall.stream");
+    WriteFileBytes(path, BuildStreamBytes(spec, planar));
+    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, path.c_str()));
+    const auto desc = MakePlayDesc(spec.soundId);
+    VnVoiceHandle voice{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&desc, &voice));
+
+    const auto pump = [&] {
+        const auto before = engine->mixer.BlocksRendered();
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
+    };
+    const auto checkOutput = [&](bool silent) {
+        const auto* output = engine->nullBackend.LastBlock();
+        ASSERT_NE(nullptr, output);
+        for (unsigned frame = 0; frame < kBlockFrames; ++frame)
+            for (unsigned ch = 0; ch < channels; ++ch)
+                ASSERT_NEAR(output[frame * channels + ch], silent ? 0.0f : .04f * (ch + 1), 1e-6f)
+                    << "frame=" << frame << " channel=" << ch;
+    };
+    engine->streams.SyncServe();
+    ASSERT_NO_FATAL_FAILURE(pump());
+    engine->streams.SyncServe();
+    auto* render = engine->voices.Resolve(harkentest::RenderHandle(engine, voice));
+    ASSERT_NE(nullptr, render);
+    engine->streams.SetThrottled(true);
+    for (unsigned block = 0; block < 3; ++block) {
+        ASSERT_NO_FATAL_FAILURE(pump());
+        ASSERT_FALSE(render->starvedThisBlock);
+        ASSERT_NO_FATAL_FAILURE(checkOutput(false));
+    }
+
+    engine->streams.SetThrottled(false);
+    engine->streams.SyncServe();
+    ASSERT_NO_FATAL_FAILURE(pump());
+    ASSERT_FALSE(render->starvedThisBlock);
+    ASSERT_NO_FATAL_FAILURE(checkOutput(false));
+
+    engine->streams.SetThrottled(true);
+    for (unsigned block = 0; block < ringFrames / kBlockFrames + 3; ++block)
+        ASSERT_NO_FATAL_FAILURE(pump());
+    ASSERT_TRUE(render->starvedThisBlock);
+    ASSERT_NO_FATAL_FAILURE(checkOutput(true));
+    engine->streams.SetThrottled(false);
+    for (unsigned block = 0; block < 3; ++block) {
+        engine->streams.SyncServe();
+        ASSERT_NO_FATAL_FAILURE(pump());
+        ASSERT_FALSE(render->starvedThisBlock);
+        if (block != 0) ASSERT_NO_FATAL_FAILURE(checkOutput(false));
+    }
 }
 
 TEST(StreamPlayback, StarvationSurvivesWithExactCooldownAndRecovers) {

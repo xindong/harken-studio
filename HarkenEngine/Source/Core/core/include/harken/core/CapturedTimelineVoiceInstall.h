@@ -46,7 +46,10 @@ public:
     bool ClearForReuse() noexcept {
         assert(!memguard::IsAudioTagged());
         if (ReferenceCount() > 1u) return false;
-        if (HasStorage()) allocation_->populated = false;
+        if (HasStorage()) {
+            allocation_->facts.streamPreparation.reset();
+            allocation_->populated = false;
+        }
         return true;
     }
 
@@ -105,7 +108,6 @@ private:
         bool populated = false;
     };
 
-    static_assert(std::is_trivially_destructible_v<Header>);
     static_assert(alignof(Header) <= alignof(std::max_align_t));
     static_assert(std::is_trivially_destructible_v<TimelineVoiceBindingInstall>);
     static_assert(std::is_trivially_destructible_v<PlaybackPathRow>);
@@ -125,7 +127,10 @@ private:
         assert(!memguard::IsAudioTagged());
         auto* allocation = std::exchange(allocation_, nullptr);
         assert(allocation->references != 0);
-        if (--allocation->references == 0) ::operator delete(allocation);
+        if (--allocation->references == 0) {
+            std::destroy_at(allocation);
+            ::operator delete(allocation);
+        }
     }
 
     friend class CapturedTimelineVoiceInstallBuilder;

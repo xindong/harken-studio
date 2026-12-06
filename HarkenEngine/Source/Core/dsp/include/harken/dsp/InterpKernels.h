@@ -10,7 +10,7 @@
 // The math uses standard, publicly documented DSP formulations with no
 // proprietary origin (Catmull-Rom / Hermite cubic; Kaiser-windowed sinc
 // polyphase). Table ownership and memory placement are this project's design:
-// tables are built off the audio thread at engine init and shared read-only.
+// the standard legacy tables are generated offline and shared read-only.
 // References: J. O. Smith, Digital Audio Resampling (CCRMA); Crochiere and
 // Rabiner, Multirate Digital Signal Processing.
 //

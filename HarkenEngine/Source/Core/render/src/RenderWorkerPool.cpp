@@ -405,6 +405,11 @@ bool RenderWorkerPool::CreateThreadSet(
     if (workerCount == 0) {
         return true;
     }
+#if defined(_WIN32) && defined(HARKEN_DELAY_PARALLEL_WAIT)
+    // Resolve the optional worker wake entry on the lifecycle thread, before
+    // a render callback can dispatch its first parallel batch.
+    m_epoch.notify_all();
+#endif
     m_threadCount = workerCount;
     try {
         m_workerBusyTicks[0].assign(workerCount, 0);

@@ -39,6 +39,14 @@ class UnityIntegrationContractTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 MODULE.verify(integration, False)
 
+    def test_scripts_with_the_same_guid_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            integration = self.copy_integration(directory)
+            api = integration / "Runtime" / "API"
+            shutil.copyfile(api / "ActionCatalog.cs.meta", api / "GameplayPublication.cs.meta")
+            with self.assertRaisesRegex(SystemExit, "Duplicate Unity GUID"):
+                MODULE.verify(integration, False)
+
     def test_meta_without_asset_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             integration = self.copy_integration(directory)

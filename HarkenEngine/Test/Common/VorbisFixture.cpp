@@ -116,9 +116,13 @@ VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
     auto containing = [&](std::uint64_t frame) {
         return static_cast<std::size_t>(std::upper_bound(ends.begin(), ends.end(), frame) - ends.begin());
     };
+    struct WireSeekPoint {
+        std::uint64_t frame = 0, packetOffset = 0;
+        std::uint32_t discardFrames = 0;
+    };
     auto point = [&](std::uint64_t frame) {
         const auto i = containing(frame); Require(i > 0 && i < offsets.size());
-        return VorbisSeekPoint{frame, offsets[i - 1], static_cast<std::uint32_t>(frame - starts[i])};
+        return WireSeekPoint{frame, offsets[i - 1], static_cast<std::uint32_t>(frame - starts[i])};
     };
     if (packFormat) {
         Require(frames > leadingTrim && !streaming && granularity == HK_PACK_VORBIS_SEEK_GRAIN);
@@ -149,9 +153,9 @@ VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
         result.reference.erase(result.reference.begin(), result.reference.begin() + leadingTrim * channels);
         return result;
     }
-    std::vector<VorbisSeekPoint> seek;
+    std::vector<WireSeekPoint> seek;
     for (std::uint64_t frame = 0; frame < frames; frame += granularity) seek.push_back(point(frame));
-    const auto loop = loopEnd ? point(loopStart) : VorbisSeekPoint{};
+    const auto loop = loopEnd ? point(loopStart) : WireSeekPoint{};
     const auto loopLast = loopEnd ? containing(loopEnd - 1) : 0;
     VorbisFixture result; auto& out = result.media;
     Put(out, vorbis_test_wire::kMediaMagic, 4); Put(out, vorbis_test_wire::kVersion, 2);
@@ -183,8 +187,14 @@ VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
 
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
     std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
-    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() /
-        "Fixtures" / "Vorbis" / ("signal-" + std::to_string(channels) + ".ogg");
+    return MakeVorbisFixture("signal-" + std::to_string(channels) + ".ogg", streaming, loopStart,
+                             loopEnd, granularity, packFormat, leadingTrim);
+}
+
+VorbisFixture MakeVorbisFixture(const std::string& filename, bool streaming,
+    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
+    const auto path = std::filesystem::path(u8"" __FILE__).parent_path().parent_path() /
+        "Fixtures" / "Vorbis" / filename;
     std::ifstream file(path, std::ios::binary);
     std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
     return BuildFixture(ogg, streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
@@ -252,8 +262,8 @@ std::vector<float> DecodeReferencePackets(const VorbisMedia& media, std::uint64_
     headers.Read({media.setup, media.setup + media.setupBytes});
     Decoder decoder(headers.info);
     const auto* seek = media.Seek(frame); Require(seek != nullptr);
-    std::uint64_t skip = seek->discardFrames + frame - seek->frame;
-    std::uint64_t at = seek->packetOffset;
+    std::uint64_t skip = seek->discardFrames + frame % media.seekGranularity;
+    std::uint64_t at = seek->PacketOffset();
     std::vector<float> out;
     while (out.size() / media.channels < count) {
         const std::uint8_t* bytes = nullptr; std::uint32_t size = 0;

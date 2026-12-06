@@ -84,6 +84,14 @@ TEST(RuntimeWorkIndex, TraversesSparseActivityThroughTheLastUsableSlot) {
         EXPECT_EQ(resolve(slot), activity.Next(set, &cursor, resolve));
     EXPECT_EQ(UINT32_MAX, cursor);
     EXPECT_FALSE(activity.Next(set, &cursor, resolve).Valid());
+    std::vector<std::uint32_t> visited;
+    EXPECT_TRUE(activity.Any(set));
+    activity.VisitCurrent(set, [&](std::uint32_t slot) {
+        visited.push_back(slot);
+        EXPECT_TRUE(activity.SetMembership(resolve(slot), set, false, matches));
+    });
+    EXPECT_EQ((std::vector<std::uint32_t>{0u, 1u << 24u, UINT32_MAX - 1u}), visited);
+    EXPECT_FALSE(activity.Any(set));
 }
 
 TEST(RuntimeWorkIndex, GrowthFailurePreservesAnAlreadyScheduledOwner) {

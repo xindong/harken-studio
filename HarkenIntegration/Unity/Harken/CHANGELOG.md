@@ -13,6 +13,8 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Removed selected-Action resource copying and platform ZIP publication and loading. Publish and load the platform directory instead.
+
 - Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
 
 ## [0.10.0] - 2026-11-26

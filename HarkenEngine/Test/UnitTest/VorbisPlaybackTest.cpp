@@ -79,6 +79,42 @@ TEST(VorbisPlayback, ResidentMatchesPcmThroughRenderPitchLoopSeekAndWorkers) {
     }
 }
 
+TEST(VorbisPlayback, NonMixRateCompressedAudioMatchesPcmResampling) {
+    for (unsigned mixRate : {44100u, 48000u}) {
+        SCOPED_TRACE(mixRate);
+        for (unsigned rate : {22050u, 32000u, 44100u}) {
+            SCOPED_TRACE(rate);
+            const auto fixture = harken::test::MakeVorbisFixture("stereo-" + std::to_string(rate) + "-q4.ogg");
+            auto config = harkentest::MakeNullConfig(2, 64, mixRate);
+            config.renderWorkerCount = 0;
+            harkentest::EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto& engine = *session.Engine();
+            harken::VorbisPrepareResult result;
+            auto source = harken::VorbisResident::Prepare(engine.vorbis, fixture.media, 4 * 1024 * 1024, result);
+            ASSERT_NE(source, nullptr);
+            const auto encoded = source->View();
+            auto pcm = encoded; pcm.encoded = nullptr; pcm.stride = 2;
+            pcm.channels[0] = fixture.reference.data(); pcm.channels[1] = fixture.reference.data() + 1;
+            std::vector<float> reference;
+            for (bool compressed : {false, true}) {
+                VnVoiceHandle voice = 0;
+                ASSERT_EQ(VN_OK, Start(engine, compressed ? encoded : pcm, 1.0, 1, 0, voice));
+                for (unsigned block = 0; block < 800; ++block) {
+                    ASSERT_TRUE(PumpQuantum(engine));
+                    const auto* output = engine.nullBackend.LastBlock();
+                    for (unsigned i = 0; i < 128; ++i) {
+                        if (!compressed) reference.push_back(output[i]);
+                        else ASSERT_NEAR(reference[block * 128 + i], output[i], 2e-7f) << block << '/' << i;
+                    }
+                }
+                Stop(engine, voice);
+            }
+            EXPECT_GT(*std::max_element(reference.begin(), reference.end()), 0.001f);
+        }
+    }
+}
+
 TEST(VorbisPlayback, PreparedCancellationAndRapidStopsRecycleDecoderState) {
     auto config = harkentest::MakeNullConfig(2, 64, 48000);
     harkentest::EngineSession session(config);

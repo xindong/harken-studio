@@ -134,7 +134,7 @@ namespace Harken
                     owner.Handle = new Pack(packKeepResults[i + 1].handle);
                     owner.StableId = row.facts.packStableId;
                     owner.ContentHash = row.facts.contentHash;
-                    owner.ByteCount = (int)row.byteCount;
+                    owner.ByteCount = (long)row.byteCount;
                     owner.Names = metadata[index];
                     owner.NameRevision = nameRevision + (ulong)index + 1;
                     owner.CallableFingerprint = row.facts.executionFingerprint;

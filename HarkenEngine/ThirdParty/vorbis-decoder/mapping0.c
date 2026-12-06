@@ -133,6 +133,7 @@ static int mapping0_inverse(vorbis_block *vb,vorbis_info_mapping *l){
   int zerobundle[8];
 
   int nonzero[8];
+  int activeBins[8];
   void *floormemo[8];
 
   /* recover the spectral envelope; store it in the PCM vector for now */
@@ -222,7 +223,7 @@ static int mapping0_inverse(vorbis_block *vb,vorbis_info_mapping *l){
   for(i=0;i<vi->channels;i++){
     float *pcm=vb->pcm[i];
     int submap=info->chmuxlist[i];
-    _floor_P[ci->floor_type[info->floorsubmap[submap]]]->
+    activeBins[i]=_floor_P[ci->floor_type[info->floorsubmap[submap]]]->
       inverse2(vb,b->flr[info->floorsubmap[submap]],
                floormemo[i],pcm);
   }
@@ -233,7 +234,7 @@ static int mapping0_inverse(vorbis_block *vb,vorbis_info_mapping *l){
   /* only MDCT right now.... */
   for(i=0;i<vi->channels;i++){
     float *pcm=vb->pcm[i];
-    mdct_backward(b->transform[vb->W][0],pcm,pcm);
+    mdct_backward_bounded(b->transform[vb->W][0],pcm,pcm,activeBins[i]);
   }
 
   /* all done! */

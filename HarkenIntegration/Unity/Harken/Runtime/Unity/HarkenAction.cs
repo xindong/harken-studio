@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Harken.Unity
@@ -22,6 +24,8 @@ namespace Harken.Unity
         private string preparationName;
         private string preparationProject;
         private bool preparing;
+        private CancellationTokenSource automaticPreparation;
+        private TaskCompletionSource<bool> automaticResume;
         private uint enableGeneration;
         private ulong observationRevision;
         private bool releaseObserved;
@@ -108,6 +112,8 @@ namespace Harken.Unity
 
         private void TryAutomaticPlay()
         {
+            if (automaticResume != null && (runtime == null || runtime.State != HarkenRuntimeState.Suspended))
+                automaticResume.TrySetResult(true);
             if (automaticPlay != AutomaticPlayState.Armed || runtime == null ||
                 !runtime.IsPreparationComplete || emitter == null ||
                 !emitter.IsCreated)
@@ -115,12 +121,57 @@ namespace Harken.Unity
                 return;
             }
             automaticPlay = AutomaticPlayState.Consumed;
-            Play();
+            if (runtime.Session.UsesAsyncPackSource) PrepareAutomaticPlay();
+            else Play();
+        }
+
+        private async void PrepareAutomaticPlay()
+        {
+            var request = new CancellationTokenSource();
+            automaticPreparation = request;
+            HarkenAudioSystem host = runtime;
+            PackBootstrapSession owner = host.Session;
+            HarkenEmitter source = emitter;
+            Emitter target = source.Handle;
+            uint generation = enableGeneration;
+            string name = actionName;
+            string project = projectId;
+            ActionPreparationResult prepared = default;
+            try
+            {
+                prepared = await owner.PrepareActionsAsync(new[] { name }, project, request.Token);
+                while (prepared.Result == VnResult.VN_OK && !request.IsCancellationRequested && host &&
+                       host.State == HarkenRuntimeState.Suspended && ReferenceEquals(host.Session, owner))
+                {
+                    var resumed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    automaticResume = resumed;
+                    try
+                    {
+                        using (request.Token.Register(() => resumed.TrySetCanceled()))
+                            await resumed.Task;
+                    }
+                    finally { if (ReferenceEquals(automaticResume, resumed)) automaticResume = null; }
+                }
+                if (request.IsCancellationRequested ||
+                    !PlayContextIsCurrent(host, owner, source, target, generation, name, project)) return;
+                automaticPreparation = null;
+                if (prepared.Result == VnResult.VN_OK) Play();
+                else ObserveAction(prepared.Result);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(automaticPreparation, request)) automaticPreparation = null;
+                if (prepared.Preparation != null && prepared.Preparation.Release() != VnResult.VN_OK && host)
+                    host.TakeFiringCleanup(default, owner, 0, prepared.Preparation);
+                request.Dispose();
+            }
         }
 
         public VnResult Play()
         {
             if (runtime != null && runtime.IsPublishingSpatial) return VnResult.VN_IN_USE;
+            automaticPreparation?.Cancel();
             automaticPlay = AutomaticPlayState.Consumed;
             ForgetTerminatedFiring();
             if (runtime == null || !runtime.IsReady ||
@@ -228,6 +279,8 @@ namespace Harken.Unity
 
         public VnResult Stop()
         {
+            automaticPlay = AutomaticPlayState.Consumed;
+            automaticPreparation?.Cancel();
             ForgetTerminatedFiring();
             return !firing.IsValid
                 ? Observe("ActionFiring.Stop", VnResult.VN_OK)
@@ -236,6 +289,7 @@ namespace Harken.Unity
 
         public void BeforeRuntimeShutdown()
         {
+            automaticPreparation?.Cancel();
             TransferFiringCleanup();
             cacheValid = false;
         }
@@ -336,6 +390,7 @@ namespace Harken.Unity
         private void OnDisable()
         {
             ++enableGeneration;
+            automaticPreparation?.Cancel();
             TransferFiringCleanup();
             if (!runtimeBound || runtime == null)
             {

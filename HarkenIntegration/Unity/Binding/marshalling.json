@@ -10,6 +10,33 @@
         "type": "VnCanonicalPackSetActivationReportV1"
       }
     ],
+    "Vn_InspectCanonicalPackSourceV1": [
+      {
+        "wire": "desc",
+        "type": "VnByteSourceDescV1"
+      },
+      {
+        "wire": "desc",
+        "type": "VnPackInspectDescV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnPackInspectReportV1"
+      }
+    ],
+    "Vn_InspectCanonicalPackFileV1": [
+      {
+        "wire": "string"
+      },
+      {
+        "wire": "desc",
+        "type": "VnPackInspectDescV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnPackInspectReportV1"
+      }
+    ],
     "Vn_InspectCanonicalPackV1": [
       {
         "wire": "desc",
@@ -304,6 +331,25 @@
       },
       {
         "wire": "f32"
+      }
+    ],
+    "Vn_RegisterMediaFile": [
+      {
+        "wire": "objectid"
+      },
+      {
+        "wire": "string"
+      },
+      {
+        "wire": "u32"
+      }
+    ],
+    "Vn_UnregisterMediaFile": [
+      {
+        "wire": "objectid"
+      },
+      {
+        "wire": "u32"
       }
     ],
     "Vn_RegisterStreamFile": [
@@ -1834,6 +1880,27 @@
       },
       {
         "wire": "out"
+      }
+    ],
+    "Vn_SetMediaRoot": [
+      {
+        "wire": "string"
+      }
+    ],
+    "Vn_InspectPackExternalMediaV1": [
+      {
+        "wire": "desc",
+        "type": "VnPackExternalMediaInspectDescV1"
+      },
+      {
+        "wire": "outstruct",
+        "type": "VnPackExternalMediaInspectReportV1"
+      }
+    ],
+    "Vn_SetMediaSourceResolverV1": [
+      {
+        "wire": "desc",
+        "type": "VnMediaSourceResolverV1"
       }
     ]
   },

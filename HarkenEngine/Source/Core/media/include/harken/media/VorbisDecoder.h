@@ -1,6 +1,7 @@
 #ifndef HARKEN_MEDIA_VORBIS_DECODER_H
 #define HARKEN_MEDIA_VORBIS_DECODER_H
 #include "harken/media/VorbisMedia.h"
+#include "harken/media/StreamByteSource.h"
 #include "harken/core/MediaCodec.h"
 #include "harken/core/PcmView.h"
 #include <array>
@@ -29,8 +30,10 @@ public:
     unsigned LongBlock() const noexcept;
     std::size_t Bytes() const noexcept;
     std::size_t StateBytes() const noexcept;
+    long PacketBlock(const std::uint8_t* packet, std::size_t bytes) const noexcept;
     bool ValidateResident(const VorbisMedia& media) const noexcept;
 private:
+    friend class VorbisStreamMedia;
     friend class VorbisSettingsCache;
     friend class VorbisStatePool;
     VorbisSettings() = default;
@@ -91,13 +94,17 @@ public:
     struct State : MediaDecoder {
         bool Read(std::uint64_t frame, std::uint32_t frames,
                   std::uint32_t renderThread, PCMView& output) noexcept override;
+        StreamDecodeResult ReadStream(StreamRing&, std::uint32_t, std::uint32_t, PCMView&) noexcept override;
         void Restart() noexcept;
         bool Decode(VorbisWorkspace& workspace, const std::uint8_t* packet, std::size_t bytes,
                     const float* (&pcm)[8], unsigned& frames, std::uint64_t generation = 0) noexcept;
-        void Retire() noexcept override { retired.store(true, std::memory_order_release); }
+        void Retire() noexcept override;
     private:
         friend class VorbisStatePool;
         friend class VorbisResident;
+        friend class VorbisStreamMedia;
+        VorbisStatePool* pool = nullptr;
+        VorbisCodec* codec = nullptr;
         const VorbisResident* resident = nullptr;
         std::uint64_t packetOffset = 0;
         std::uint64_t nextFrame = UINT64_MAX;
@@ -134,6 +141,7 @@ private:
     std::size_t bytes_ = 0;
     std::atomic<std::size_t> activeBytes_{0};
     std::size_t highWater_ = 0;
+    std::atomic<bool> retirementsPending_{false};
 };
 
 // Engine lifetime owns tables, reusable state and one workspace for
@@ -144,10 +152,45 @@ public:
 #if HARKEN_ENGINE_DEV
     std::uint64_t TakeDecodeTicks() noexcept;
 #endif
+    bool PrepareWorkspaces();
     std::uint64_t nextGeneration = 1;
     VorbisSettingsCache settings;
     VorbisStatePool states;
     std::vector<std::unique_ptr<VorbisWorkspace>> workspaces;
+};
+
+struct SmfMedia;
+class VorbisStreamMedia {
+public:
+    static std::shared_ptr<VorbisStreamMedia> PrepareSmf(VorbisCodec& codec, const SmfMedia& smf,
+        std::size_t budget, VorbisPrepareResult& result);
+    static std::shared_ptr<VorbisStreamMedia> Prepare(VorbisCodec& codec, const StreamByteSource& source,
+        std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
+        std::uint64_t* artifactHash = nullptr);
+    // Source I/O uses its own cache; only the logic thread prepares the render owner's workspaces.
+    static std::shared_ptr<VorbisStreamMedia> PrepareWithSettings(VorbisCodec& owner, VorbisSettingsCache& cache,
+        const StreamByteSource& source, std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum,
+        std::size_t budget, VorbisPrepareResult& result, StreamReadCancellation cancellation,
+        std::uint64_t* artifactHash = nullptr, const SmfMedia* smf = nullptr);
+    const VorbisMedia& Media() const noexcept { return media_; }
+    const VorbisSettings& Settings() const noexcept { return *settings_; }
+    MediaDecoder* Acquire() const noexcept;
+    std::size_t MetadataBytes() const noexcept;
+    std::uint64_t prefixBytes = 0;
+    static constexpr std::size_t kMeasuredSegments = 7;
+    std::size_t maxSegmentBytes = 0;
+    std::uint32_t maxPacketBytes = 0;
+    // A non-final segment needs the next packet's length and mode byte for its last overlap.
+    std::size_t SmfLookaheadBytes(std::uint32_t index) const noexcept {
+        return std::size_t(index) + 1 < media_.seek.size() ? sizeof(std::uint32_t) + 1 : 0;
+    }
+    bool ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const;
+    std::size_t MaxWindowRecordBytes() const noexcept { return maxWindowRecordBytes_; }
+private:
+    VorbisCodec* codec_ = nullptr;
+    VorbisMedia media_;
+    std::shared_ptr<const VorbisSettings> settings_;
+    std::size_t maxWindowRecordBytes_ = 0;
 };
 
 class VorbisResident final : public EncodedMedia {

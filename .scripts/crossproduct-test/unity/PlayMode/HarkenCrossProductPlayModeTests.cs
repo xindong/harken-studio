@@ -209,6 +209,90 @@ namespace HarkenCrossProduct
         }
 
         [UnityTest]
+        public IEnumerator ColdPlayOnEnableWaitsForItsCurrentRequest()
+        {
+            var reading = new TaskCompletionSource<bool>();
+            var resume = new TaskCompletionSource<bool>();
+            string main = Main;
+            yield return StartFrom(PackSource.FromAsyncReader(async (name, cancellation) =>
+            {
+                if (name == inputs.toneAction + ".bytes")
+                {
+                    var gate = resume.Task;
+                    reading.TrySetResult(true);
+                    await gate;
+                }
+                return File.ReadAllBytes(Path.Combine(main, name));
+            }));
+            AssertReady();
+            DevelopmentMeter.Enable();
+            var cue = new GameObject("Cold automatic Action");
+            cue.SetActive(false);
+            cue.transform.SetParent(owner.transform);
+            var emitter = cue.AddComponent<HarkenEmitter>();
+            var action = cue.AddComponent<HarkenAction>();
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance;
+            typeof(HarkenAction).GetField("actionName", fields).SetValue(action, inputs.toneAction);
+            typeof(HarkenAction).GetField("projectId", fields).SetValue(action, inputs.projectId);
+            typeof(HarkenAction).GetField("playOnEnable", fields).SetValue(action, true);
+            typeof(HarkenAction).GetField("emitter", fields).SetValue(action, emitter);
+
+            IEnumerator FinishReadWhileSuspended()
+            {
+                yield return Await(reading.Task);
+                Assert.That(runtime.SetSuspended(true), Is.EqualTo(VnResult.VN_OK));
+                resume.SetResult(true);
+                float until = Time.realtimeSinceStartup + StartupSeconds;
+                while (Actions.Resolve(inputs.toneAction, inputs.projectId, out _) != VnResult.VN_OK &&
+                       Time.realtimeSinceStartup < until) yield return null;
+                Assert.That(Actions.Resolve(inputs.toneAction, inputs.projectId, out _), Is.EqualTo(VnResult.VN_OK),
+                    "the completed preparation remains available while audio is suspended");
+                yield return null;
+                Assert.That(action.IsPlaying, Is.False, "preparation must not post while suspended");
+            }
+
+            cue.SetActive(true);
+            yield return FinishReadWhileSuspended();
+            Assert.That(action.Stop(), Is.EqualTo(VnResult.VN_OK));
+            Assert.That(runtime.SetSuspended(false), Is.EqualTo(VnResult.VN_OK));
+            yield return null;
+            yield return null;
+            Assert.That(action.IsPlaying, Is.False, "Stop while suspended must suppress playback on resume");
+
+            cue.SetActive(false);
+            reading = new TaskCompletionSource<bool>();
+            resume = new TaskCompletionSource<bool>();
+            cue.SetActive(true);
+            yield return Await(reading.Task);
+            cue.SetActive(false);
+            resume.SetResult(true);
+            yield return null;
+            yield return null;
+            float[] quiet = null;
+            yield return Measure(value => quiet = value);
+            Assert.That(DevelopmentMeter.Peak(quiet), Is.LessThan(Silent), "a disabled cue cannot post a late firing");
+
+            reading = new TaskCompletionSource<bool>();
+            resume = new TaskCompletionSource<bool>();
+            cue.SetActive(true);
+            yield return FinishReadWhileSuspended();
+            Assert.That(runtime.SetSuspended(false), Is.EqualTo(VnResult.VN_OK));
+            float deadline = Time.realtimeSinceStartup + StartupSeconds;
+            while (!action.IsPlaying && Time.realtimeSinceStartup < deadline) yield return null;
+            Assert.That(action.IsPlaying, Is.True, action.LastResult.ToString());
+            var firing = action.Firing;
+            float[] playing = null;
+            yield return Measure(value => playing = value);
+            Assert.That(DevelopmentMeter.Peak(playing), Is.GreaterThan(Audible), "the first cold Action is audible");
+            Assert.That(action.Firing, Is.EqualTo(firing), "one enable posts one firing");
+            Assert.That(runtime.SetSuspended(true), Is.EqualTo(VnResult.VN_OK));
+            Assert.That(runtime.SetSuspended(false), Is.EqualTo(VnResult.VN_OK));
+            yield return null;
+            Assert.That(action.Firing, Is.EqualTo(firing), "resuming an existing firing must not start another");
+        }
+
+        [UnityTest]
         public IEnumerator UnsupportedMetadataAndMissingInitRefuseThenRetry()
         {
             string copy = Path.Combine(Application.temporaryCachePath, "HarkenCrossProduct-" + Guid.NewGuid().ToString("N"));

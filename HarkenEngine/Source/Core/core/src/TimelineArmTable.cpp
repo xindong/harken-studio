@@ -3896,6 +3896,13 @@ bool TimelineArmTable::AckSnapshot(
     return true;
 }
 
+bool TimelineArmTable::StartedWithoutLogicalCompletion(TimelineArmToken token) const noexcept {
+    const Row* row = token.Valid() ? rows_.TryAt(token.slot) : nullptr;
+    return row != nullptr && row->state.load(std::memory_order_acquire) == ArmState::Started &&
+        IdentityMatches(*row, token) && row->startedBlockSequence.load(std::memory_order_acquire) != 0 &&
+        row->logicalCompletionSequence.load(std::memory_order_acquire) == 0;
+}
+
 bool TimelineArmTable::Observe(
     TimelineArmToken token,
     TimelineArmObservation* out) const noexcept {

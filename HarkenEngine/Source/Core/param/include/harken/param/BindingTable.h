@@ -980,10 +980,10 @@ public:
         m_voiceEffectInstances.SetCommitPageLimitForTests(pages);
     }
     std::uint32_t DefinitionCapacity() const {
-        return static_cast<std::uint32_t>(m_definitions.size());
+        return m_definitionCapacity;
     }
     std::uint32_t AttachmentCapacity() const {
-        return static_cast<std::uint32_t>(m_attachments.size());
+        return m_attachmentCapacity;
     }
     bool DefinitionUsedAt(std::uint32_t slotIndex) const {
         return slotIndex < m_definitions.size() &&
@@ -1065,6 +1065,8 @@ private:
                                        std::uint32_t transitionMs,
                                        Curve* outCurve);
 
+    std::uint32_t m_definitionCapacity = 0;
+    std::uint32_t m_attachmentCapacity = 0;
     GrowingRowStorage<Definition> m_definitions;
     GrowingRowStorage<Attachment> m_attachments;
     struct AttachmentEvaluation {

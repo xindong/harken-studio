@@ -16,6 +16,7 @@ namespace Harken.Unity.Editor
         private readonly List<Scope> scopes = new List<Scope>();
         private PackBootstrapSession session;
         private HarkenPreviewContent scopedSource;
+        private readonly Dictionary<string, ulong> preparedMedia = new Dictionary<string, ulong>(StringComparer.Ordinal);
         private bool closeWhenIdle;
         private bool stoppingAll;
         private bool ticking;
@@ -144,7 +145,13 @@ namespace Harken.Unity.Editor
                 DropEndedSession();
                 if (IsPrepared && !transitioning && pendingNames == null &&
                     ReferenceEquals(source, this.source) && SameNames(names, preparedNames))
-                    return Observe(VnResult.VN_OK, "<prepare>");
+                {
+                    if (!preview.NeedsMediaRefresh(source, names)) return Observe(VnResult.VN_OK, "<prepare>");
+                    // Keep this scope's lease and any active firings while replacing the resident media.
+                    VnResult refreshed = preview.PrepareScopeActions(source, names, out var additional);
+                    if (refreshed == VnResult.VN_OK) refreshed = additional.Release();
+                    return Observe(refreshed, "<prepare>");
+                }
                 if (pendingNames != null && ReferenceEquals(pendingSource, source) && SameNames(names, pendingNames))
                     return Observe(LastResult == VnResult.VN_OK ? VnResult.VN_IN_USE : LastResult, "<prepare>");
                 pendingSource = source;
@@ -603,8 +610,7 @@ namespace Harken.Unity.Editor
                 scope.failedResidual = false;
                 return scope.Observe(VnResult.VN_OK, "<prepare>");
             }
-            VnResult result = session.PrepareActions(names, scope.source.Catalog.ProjectId,
-                out ActionPreparation preparation);
+            VnResult result = PrepareScopeActions(scope.source, names, out ActionPreparation preparation);
             if (preparation != null) scope.preparation = preparation;
             if (scope.disposed || shutdownRequested || !ReferenceEquals(session, scope.capturedSession) ||
                 !session.IsActive)
@@ -731,6 +737,25 @@ namespace Harken.Unity.Editor
             return false;
         }
 
+        private VnResult PrepareScopeActions(HarkenPreviewContent source, string[] names, out ActionPreparation preparation)
+        {
+            VnResult result = NeedsMediaRefresh(source, names)
+                ? session.PrepareActionPacks(names, source.Catalog.ProjectId, true, out preparation)
+                : session.PrepareActions(names, source.Catalog.ProjectId, out preparation);
+            if (result == VnResult.VN_OK)
+                foreach (string name in names)
+                    preparedMedia[name] = source.Snapshot.Actions[name].MediaRevision;
+            return result;
+        }
+
+        private bool NeedsMediaRefresh(HarkenPreviewContent source, string[] names)
+        {
+            foreach (string name in names)
+                if (preparedMedia.TryGetValue(name, out ulong revision) && revision != source.Snapshot.Actions[name].MediaRevision)
+                    return true;
+            return false;
+        }
+
         private static bool NeedsRelease(Scope scope)
             => scope.disposed || scope.preview.shutdownRequested || scope.transitioning || scope.failedResidual ||
                 (scope.pendingNames != null && (scope.pendingNames.Length == 0 ||
@@ -802,6 +827,7 @@ namespace Harken.Unity.Editor
             session = null;
             sessionEmitter = Emitter.None;
             scopedSource = null;
+            preparedMedia.Clear();
             firings.Clear();
             foreach (Scope scope in scopes)
             {
