@@ -172,7 +172,10 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
     const auto theme = ThemeManager::instance().snapshot();
     QPainter painter(this);
     if (panel_->viewKind() != TimelineEditorPanel::ViewKind::Track) {
-        painter.fillRect(rect(), theme->domains.timeline.trackHeaderBackground);
+        const int rows = laneLayout_->count();
+        const int tracksHeight = rows ? laneRect(rows - 1).bottom() + 1 : 0;
+        painter.fillRect(0, 0, width(), tracksHeight, theme->domains.timeline.trackHeaderBackground);
+        painter.fillRect(0, tracksHeight, width(), height() - tracksHeight, theme->ui.colors.canvasBackground);
         return;
     }
     painter.fillRect(rect(), theme->domains.timeline.rulerBackground);

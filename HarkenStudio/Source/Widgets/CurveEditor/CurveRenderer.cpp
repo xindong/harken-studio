@@ -9,21 +9,6 @@
 namespace harken::studio {
 namespace {
 
-QColor curveColor(const CurveStyle::Colors& colors, CurveColorRole role)
-{
-    switch (role) {
-    case CurveColorRole::AttenuationVolume:
-        return colors.attenuationVolume;
-    case CurveColorRole::AttenuationPitch:
-        return colors.attenuationPitch;
-    case CurveColorRole::ParameterBinding:
-        return colors.parameterBinding;
-    case CurveColorRole::GridFade:
-        return colors.gridFade;
-    }
-    Q_UNREACHABLE_RETURN(colors.attenuationVolume);
-}
-
 void drawGrid(QPainter& painter, const CurveStyle& style, const CurveRenderData& data)
 {
     painter.save();
@@ -156,7 +141,7 @@ void drawOverlays(QPainter& painter,
 {
     painter.setBrush(Qt::NoBrush);
     for (const CurveRenderOverlay& overlay : data.overlays) {
-        QColor color = overlay.color.isValid() ? overlay.color : curveColor(style.colors, overlay.colorRole);
+        QColor color = overlay.color;
         if (!overlay.selectable)
             color.setAlphaF(color.alphaF() * style.metrics.discreteGuideAlpha / 255.0);
         QColor guide = color;
@@ -194,19 +179,17 @@ void drawPlayhead(QPainter& painter,
 
 void CurveRenderer::render(QPainter& painter,
                            const CurveStyle& style,
-                           CurveColorRole colorRole,
                            const CurveRenderData& data)
 {
     renderBackground(painter, style, data);
-    renderForeground(painter, style, colorRole, data);
+    renderForeground(painter, style, data);
 }
 
 void CurveRenderer::renderBackground(QPainter& painter, const CurveStyle& style, const CurveRenderData& data)
 {
     const QRect plot = data.graphRect.toRect();
-    drawChartCanvas(painter, data.canvasRect.toRect(), plot, data.axes,
-        style.colors.canvasBackground, style.colors.rulerBackground, plot);
-    painter.fillRect(plot, style.colors.plotBackground);
+    drawChartCanvas(painter, data.canvasRect.toRect(), plot,
+        style.colors.plotBackground, style.colors.rulerBackground);
     painter.setRenderHint(QPainter::Antialiasing);
     if (data.frameVisible) {
         painter.setPen(QPen(style.colors.canvasBorder, 1.0));
@@ -218,7 +201,7 @@ void CurveRenderer::renderBackground(QPainter& painter, const CurveStyle& style,
 }
 
 void CurveRenderer::renderForeground(QPainter& painter, const CurveStyle& style,
-                                    CurveColorRole colorRole, const CurveRenderData& data)
+                                    const CurveRenderData& data)
 {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.save();
@@ -226,8 +209,7 @@ void CurveRenderer::renderForeground(QPainter& painter, const CurveStyle& style,
         : style.metrics.pointSelectedRadius + style.metrics.pointBorderWidth;
     painter.setClipRect(data.graphRect.adjusted(-padding, -padding, padding, padding));
     drawOverlays(painter, style, data);
-    drawCurve(painter, style, data.curveColor.isValid() ? data.curveColor
-        : curveColor(style.colors, colorRole), data);
+    drawCurve(painter, style, data.curveColor, data);
     drawPlayhead(painter, style, data);
     drawGhost(painter, style, data.ghost);
     drawLasso(painter, style, data.lasso);

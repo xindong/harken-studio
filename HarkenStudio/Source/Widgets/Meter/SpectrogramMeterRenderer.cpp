@@ -26,7 +26,7 @@ void SpectrogramMeterRenderer::render(
     const auto& colors = spectrogram.colors;
     const auto& metrics = spectrogram.metrics;
     drawChartCanvas(painter, frame.canvasBounds, frame.hasPlot ? frame.plotBounds : QRect{},
-        Qt::Vertical, colors.canvasBackground, style.rulerBackground);
+        colors.canvasBackground, style.rulerBackground);
     if (!frame.hasPlot)
         return;
 

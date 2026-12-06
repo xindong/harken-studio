@@ -322,7 +322,7 @@ TimelineStyleView TimelineCanvas::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->domains.timeline.trackBackground;
+    style.canvasBackground = snapshot->ui.colors.canvasBackground;
     style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;

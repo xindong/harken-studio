@@ -45,8 +45,8 @@ struct CurveCanvasProfile : CurvePlotProfile
     void setVariableAxis(VariableKind kind, const std::vector<VariableLabel>& labels);
 
     float defaultEndValue = -96.0f;
-    CurveColorRole colorRole = CurveColorRole::ParameterBinding;
-    QColor color;
+    CurveColorRole colorRole = CurveColorRole::Series;
+    int seriesIndex = 0;
     QString clipboardFamily{QStringLiteral("volume")};
     bool endpointsFollowDomain = true;
     bool preserveOutOfRangeValues = false;
@@ -56,8 +56,7 @@ struct CurveOverlay
 {
     QVector<CurvePointDef> points;
     QVector<CurveHandlePairDef> handles;
-    CurveColorRole colorRole = CurveColorRole::ParameterBinding;
-    QColor color;
+    int seriesIndex = 0;
     bool selectable = false;
 };
 

@@ -65,7 +65,7 @@ TEST(SpectrogramMeterRenderer, HistoryColorsComposeOnceOverCanvas)
     auto style = harken::studio::createBuiltinDarkTheme().domains.meter;
     auto& colors = style.spectrogramMeter.colors;
     colors.canvasBackground = QColor(24, 48, 72);
-    style.rulerBackground = colors.canvasBackground;
+    style.rulerBackground = QColor(80, 60, 40);
     colors.grid = Qt::transparent;
     harken::studio::SpectrogramHistory history(48000, 2048, 4);
     harken::studio::SpectrogramMeterRenderFrame frame;
@@ -85,9 +85,10 @@ TEST(SpectrogramMeterRenderer, HistoryColorsComposeOnceOverCanvas)
         const auto palette = harken::studio::MeterColorMap::colorTable(colors);
         frame.waterfallImage = {};
         QImage expected(frame.canvasBounds.size(), QImage::Format_ARGB32_Premultiplied);
-        expected.fill(colors.canvasBackground);
+        expected.fill(style.rulerBackground);
         {
             QPainter painter(&expected);
+            painter.fillRect(frame.plotBounds, colors.canvasBackground);
             painter.fillRect(frame.plotBounds, colors.emptyHistory);
         }
         EXPECT_EQ(render(), expected);

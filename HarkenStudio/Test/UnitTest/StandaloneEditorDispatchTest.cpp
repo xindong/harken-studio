@@ -371,8 +371,8 @@ TEST_F(EditorDockLayoutTest, ColorRefreshPreservesBlueprintEditorsAndStructureRe
         drainEvents();
     });
     auto draft = theme.appearance();
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("workspace.background"), QColor(QStringLiteral("#293746")));
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("text.primary"), QColor(QStringLiteral("#ff3366")));
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("global.background.border.zone"), QColor(QStringLiteral("#293746")));
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("global.foreground.primary"), QColor(QStringLiteral("#ff3366")));
     ASSERT_TRUE(theme.previewAppearance(draft).ok());
     drainEvents();
     for (const auto& editor : editors) EXPECT_FALSE(editor.isNull());

@@ -220,7 +220,6 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     auto& curveColors = domains.curve.colors;
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
-    curveColors.parameterBinding = colors.activated;
     curveColors.crosshair = colors.borderTick;
     domains.meter.interaction.colors.crosshair = colors.borderTick;
     curveColors.ghost = QColor(0xFF, 0xFF, 0xFF, 90);
@@ -390,7 +389,6 @@ ThemeSnapshot createBuiltinLightTheme()
 
     auto& curve = domains.curve.colors;
     curve.attenuationPitch = QColor("#326EB4");
-    curve.parameterBinding = QColor("#7753B8");
     curve.crosshair = colors.borderTick;
     meter.interaction.colors.crosshair = colors.borderTick;
     curve.ghost = QColor("#70506174");

@@ -570,7 +570,7 @@ enum class CurveColorRole
 {
     AttenuationVolume,
     AttenuationPitch,
-    ParameterBinding,
+    Series,
     GridFade
 };
 
@@ -586,7 +586,6 @@ struct CurveStyle
         QColor axisText;
         QColor attenuationVolume;
         QColor attenuationPitch;
-        QColor parameterBinding;
         QColor gridFade;
         QColor ghost;
         QColor lassoBorder;

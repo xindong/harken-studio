@@ -108,9 +108,11 @@ void TransitionFadeButton::paintEvent(QPaintEvent*)
     QStyleOptionToolButton option;
     initStyleOption(&option);
     style()->drawPrimitive(QStyle::PE_PanelButtonTool, &option, &painter, this);
-    const auto& colors = ThemeManager::instance().colors();
+    const auto theme = ThemeManager::instance().snapshot();
+    const auto& colors = theme->ui.colors;
     const bool inactive = dimmed_ || !isEnabled();
-    const QColor line = inactive ? colors.disabled(colors.activated) : colors.activated;
+    const QColor& fadeColor = theme->domains.curve.colors.gridFade;
+    const QColor line = inactive ? colors.disabled(fadeColor) : fadeColor;
     const auto& metrics = ThemeManager::instance().metrics();
     const int padding = metrics.spacingXSmall;
     const QRect content = rect().adjusted(padding, padding, -padding, -padding);

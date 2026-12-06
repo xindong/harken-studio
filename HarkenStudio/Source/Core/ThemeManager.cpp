@@ -42,6 +42,7 @@ const QStringList retiredStudioDefaultColorRoles{
     QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
     QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
     QStringLiteral("waveform.multiBand.color2"),
+    QStringLiteral("curve.parameterBinding"),
     QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"),
     QStringLiteral("startup.wave.high"), QStringLiteral("startup.wave.highlight")};
 
@@ -71,9 +72,7 @@ const QList<std::pair<QString, QStringList>>& replacedStudioDefaultColorRoles()
             {QStringLiteral("header.tertiary"), {QStringLiteral("global.component.table.background.shell")}},
             {QStringLiteral("header.background"), {QStringLiteral("global.component.table.background.shell")}},
             {QStringLiteral("track.background"), {QStringLiteral("local.timeline.track.background.body")}},
-            {QStringLiteral("ruler.background"), {QStringLiteral("local.curve.ruler.background"),
-                QStringLiteral("local.waveform.shell.background"), QStringLiteral("local.meter.ruler.background"),
-                QStringLiteral("local.timeline.shell.background")}}
+            {QStringLiteral("ruler.background"), {}}
         });
         return result;
     }();
@@ -117,21 +116,23 @@ bool migrateLocalRoleEdits(ThemeAppearance& appearance, const ThemePackageCandid
         }
         changed = true;
     };
+    const auto& replacements = legacyStudioLocalColorRoles();
     if (base.usesStudioDefaultColorRoles)
-        for (const auto& [oldKey, keys] : legacyStudioLocalColorRoles().asKeyValueRange())
+        for (const auto& [oldKey, keys] : replacements)
             migrate(oldKey, keys);
     for (const auto& key : base.retiredColorRoles)
         migrate(key, {});
     for (auto it = sources.begin(); it != sources.end(); ) {
-        const auto legacy = legacyStudioLocalColorRoles().constFind(it.value());
-        const bool rename = base.usesStudioDefaultColorRoles && legacy != legacyStudioLocalColorRoles().cend();
+        const auto legacy = std::find_if(replacements.cbegin(), replacements.cend(),
+            [&](const auto& replacement) { return replacement.first == it.value(); });
+        const bool rename = base.usesStudioDefaultColorRoles && legacy != replacements.cend();
         if ((!rename && !base.retiredColorRoles.contains(it.value()))
             || (saved && savedSources.value(it.key()) != it.value())) {
             ++it;
             continue;
         }
-        if (rename && !legacy->isEmpty()) {
-            it.value() = legacy->first();
+        if (rename && !legacy->second.isEmpty()) {
+            it.value() = legacy->second.first();
             ++it;
         } else {
             it = sources.erase(it);

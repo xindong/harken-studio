@@ -77,10 +77,12 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
     modeSelector_->addItem(tr("Spectrogram"), static_cast<int>(Mode::Spectrogram));
     masterLabel_->setFixedHeight(modeSelector_->sizeHint().height());
     if (presentation_ == Presentation::Embedded) {
-        ThemeLayout::margins(root, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::Tight, ThemeLayout::Space::None);
         root->setSpacing(0);
         header_ = new QWidget(this);
-        ThemeLayout::margins(header_, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::None, ThemeLayout::Space::Tight);
+        ThemeManager::instance().bindMetrics(this, [this, root](const ThemeMetrics& metrics) {
+            root->setContentsMargins(0, 0, metrics.borderWidth, 0);
+            header_->setContentsMargins(0, 0, 0, metrics.borderWidth);
+        });
         header_->installEventFilter(this);
         auto* header = new QHBoxLayout(header_);
         ThemeLayout::margins(header, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
@@ -104,7 +106,7 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
         root->addWidget(header_);
         connect(expandButton_, &QToolButton::toggled, this, [this]() {
             updatePresentation();
-            resize(sizeHint().width(), height());
+            updateGeometry();
             emit expandedChanged(expandButton_->isChecked());
         });
         connect(detachButton_, &QToolButton::clicked, this,
@@ -191,7 +193,7 @@ QSize MeterPanel::sizeHint() const
 void MeterPanel::setEmbeddedPreferredWidth(int width)
 {
     expandedWidth_ = width;
-    resize(sizeHint().width(), height());
+    updateGeometry();
 }
 
 QSize MeterPanel::minimumSizeHint() const
@@ -704,9 +706,11 @@ void MeterPanel::paintEvent(QPaintEvent* event)
     QWidget::paintEvent(event);
     if (presentation_ == Presentation::Embedded) {
         QPainter painter(this);
-        painter.setPen(ThemeManager::instance().snapshot()->ui.colors.borderZone);
-        painter.drawLine(width() - 1, 0, width() - 1, height() - 1);
-        painter.drawLine(0, header_->geometry().bottom(), width() - 1, header_->geometry().bottom());
+        const auto& theme = ThemeManager::instance();
+        const int border = theme.metrics().borderWidth;
+        painter.fillRect(width() - border, 0, border, height(), theme.colors().borderZone);
+        painter.fillRect(0, header_->geometry().bottom() + 1 - border, width() - border, border,
+                         theme.colors().borderZone);
     }
 }
 
@@ -898,7 +902,7 @@ void MeterPanel::paintCanvas(QPainter& painter)
             QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())), crosshair());
     }
     painter.restore();
-    painter.setPen(snapshot->ui.colors.borderZone);
+    painter.setPen(snapshot->ui.colors.tableBorder);
     painter.setBrush(Qt::NoBrush);
     if (presentation_ == Presentation::Standalone)
         painter.drawRect(canvas_->rect().adjusted(0, 0, -1, -1));

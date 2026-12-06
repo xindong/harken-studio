@@ -42,14 +42,12 @@ void MixingRowCanvas::setClips(const QVector<MixingCurveClip>& clips, int select
         ? selected : -1;
     overlayClips_.clear();
     QVector<CurveOverlay> overlays;
-    const auto& colors = ThemeManager::instance().colors();
     for (int i = 0; i < clips.size(); ++i) {
         if (clips[i].points.isEmpty()) continue;
         if (i == selected_) setCurve(clips[i].points, clips[i].handles);
         else {
             overlayClips_.append(i);
-            overlays.append({clips[i].points, clips[i].handles, CurveColorRole::GridFade,
-                             unselectedClipColor(colors.categoricalColor(i)), true});
+            overlays.append({clips[i].points, clips[i].handles, i, true});
         }
     }
     setCurveVisible(profile().xAxisVisible && selected_ >= 0);
@@ -104,13 +102,13 @@ void MixingRowCanvas::paintEvent(QPaintEvent*)
     const auto& colors = ThemeManager::instance().colors();
     if (selected_ >= 0)
         data.curveColor = colors.categoricalColor(selected_);
-    for (int i = 0; i < data.overlays.size(); ++i)
-        data.overlays[i].color = unselectedClipColor(colors.categoricalColor(overlayClips_[i]));
+    for (auto& overlay : data.overlays)
+        overlay.color = unselectedClipColor(overlay.color);
     if (!isEnabled())
         style.colors.axisText = colors.disabled(style.colors.axisText);
     CurveRenderer::renderBackground(painter, style, data);
     if (!profile().xAxisVisible) {
-        CurveRenderer::renderForeground(painter, style, CurveColorRole::GridFade, data);
+        CurveRenderer::renderForeground(painter, style, data);
         return;
     }
     auto drawOrder = overlayClips_;
@@ -158,7 +156,7 @@ void MixingRowCanvas::paintEvent(QPaintEvent*)
         style.colors.pointSelectedBorder = data.curveColor;
         style.colors.pointSelectedFill = data.curveColor;
     }
-    CurveRenderer::renderForeground(painter, style, CurveColorRole::GridFade, data);
+    CurveRenderer::renderForeground(painter, style, data);
 }
 
 void MixingRowCanvas::paintClipFill(QPainter& painter, const QPainterPath& path, qreal top, qreal bottom,

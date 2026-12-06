@@ -93,11 +93,11 @@ QFrame#timelineViewportPage {
 
 QFrame#timelineScrollControls,
 QFrame#timelineVerticalTools {
-    background-color: @timelineTrackBodyBackground@;
+    background-color: @timelineShellBackground@;
 }
 
 QFrame#sourceWaveScrollControls {
-    background-color: @contentBackground@;
+    background-color: transparent;
 }
 
 QFrame#timelineScrollControls,

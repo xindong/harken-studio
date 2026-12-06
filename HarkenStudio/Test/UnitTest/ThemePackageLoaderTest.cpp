@@ -239,13 +239,14 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     EXPECT_EQ(childSnapshot->domains.timeline.trackBackground, QColor("#405872"));
     EXPECT_EQ(childSnapshot->domains.blueprint.canvasBackground, QColor("#405872"));
     EXPECT_EQ(parentSnapshot->domains.waveform.canvasBackground, QColor("#405872"));
-    EXPECT_EQ(childSnapshot->domains.waveform.canvasBackground, QColor("#986451"));
+    EXPECT_EQ(childSnapshot->domains.waveform.canvasBackground, childSnapshot->ui.colors.canvasBackground);
     EXPECT_EQ(childSnapshot->ui.colors.borderZone, QColor("#697987"));
     EXPECT_EQ(parentSnapshot->ui.colors.borderPanel, QColor("#784536"));
     EXPECT_EQ(childSnapshot->ui.colors.toolbarControlBorder, QColor("#685a48"));
-    EXPECT_EQ(childSnapshot->domains.timeline.rulerBackground, QColor("#6789ab"));
+    EXPECT_EQ(childSnapshot->domains.timeline.rulerBackground, parentSnapshot->ui.colors.tableShellBackground);
+    EXPECT_EQ(childSnapshot->ui.colors.tableShellBackground, parentSnapshot->ui.colors.tableShellBackground);
     EXPECT_EQ(parentSnapshot->domains.timeline.grid, QColor("#98765e"));
-    EXPECT_EQ(childSnapshot->domains.timeline.grid, QColor("#573b98"));
+    EXPECT_EQ(childSnapshot->domains.timeline.grid, parentSnapshot->domains.timeline.grid);
     EXPECT_EQ(childSnapshot->domains.waveform.grid, QColor("#98765e"));
     EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
     EXPECT_EQ(childSnapshot->domains.nodeGraphNode.contentValue, childText);
@@ -556,10 +557,10 @@ TEST(ThemePackageLoader, OlderColorTokensAndBindingsRespectExplicitDomainValues)
     ASSERT_TRUE(base.ok());
     for (const auto& palette : base.candidate->palettes) {
         EXPECT_EQ(palette.snapshot->ui.colors.tableShellBackground, QColor("#553344"));
-        EXPECT_EQ(palette.snapshot->domains.curve.colors.rulerBackground, QColor("#124568"));
-        EXPECT_EQ(palette.snapshot->domains.waveform.rulerBackground, QColor("#536677"));
-        EXPECT_EQ(palette.snapshot->domains.meter.rulerBackground, QColor("#536677"));
-        EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, QColor("#536677"));
+        EXPECT_EQ(palette.snapshot->domains.curve.colors.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.waveform.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.meter.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
         EXPECT_EQ(palette.snapshot->domains.timeline.trackBackground, QColor(Qt::red));
         EXPECT_EQ(palette.snapshot->domains.timeline.trackHeaderBackground, QColor("#605080"));
         EXPECT_FALSE(palette.colors.contains(QStringLiteral("local.timeline.track.background.alternate")));

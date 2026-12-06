@@ -69,7 +69,6 @@ struct CurveRenderOverlay
 {
     QPainterPath path;
     std::optional<QPainterPath> discretePath;
-    CurveColorRole colorRole = CurveColorRole::ParameterBinding;
     QColor color;
     bool selectable = false;
 };
@@ -84,7 +83,6 @@ struct CurveRenderData
 {
     bool frameVisible = true;
     bool clipToPlot = false;
-    Qt::Orientations axes;
     QRectF canvasRect;
     QRectF graphRect;
     QFont tickFont;
@@ -111,10 +109,9 @@ class CurveRenderer
 public:
     static void renderBackground(QPainter& painter, const CurveStyle& style, const CurveRenderData& data);
     static void renderForeground(QPainter& painter, const CurveStyle& style,
-                                 CurveColorRole colorRole, const CurveRenderData& data);
+                                 const CurveRenderData& data);
     static void render(QPainter& painter,
                        const CurveStyle& style,
-                       CurveColorRole colorRole,
                        const CurveRenderData& data);
 };
 

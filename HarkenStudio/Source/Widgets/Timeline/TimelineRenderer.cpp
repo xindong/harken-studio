@@ -69,7 +69,7 @@ void drawViewport(QPainter& painter,
     QRegion background(data.viewport);
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
-        QColor fill = style.canvasBackground;
+        QColor fill = style.timeline.trackBackground;
         if (lane.selected)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
         if (lane.highlighted)

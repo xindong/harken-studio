@@ -46,8 +46,8 @@ QString editText(const BindingAddress& address, const QString& verb)
 class BindingCurveThumbnail final : public QWidget
 {
 public:
-    explicit BindingCurveThumbnail(QWidget* parent)
-        : QWidget(parent)
+    BindingCurveThumbnail(int seriesIndex, QWidget* parent)
+        : QWidget(parent), seriesIndex_(seriesIndex)
     {
         setObjectName(QStringLiteral("bindingCurveThumb"));
         setAttribute(Qt::WA_TranslucentBackground);
@@ -118,11 +118,12 @@ protected:
             painter.setClipRect(area);
         }
         painter.setPen(QPen(
-            theme.snapshot()->domains.curve.colors.parameterBinding, theme.snapshot()->domains.curve.metrics.curveLineWidth));
+            theme.colors().categoricalColor(seriesIndex_), theme.snapshot()->domains.curve.metrics.curveLineWidth));
         painter.drawPolyline(points);
     }
 
 private:
+    int seriesIndex_;
     ParameterBindingDef binding_;
     VariableKind kind_ = VariableKind::Smooth;
     bool volume_ = false;
@@ -298,7 +299,7 @@ QWidget* BindingFieldEditor::buildRow(int index)
     variableCell->addWidget(variable);
     cells->addWidget(variableCell);
     auto* thumbnailCell = table_->createCell(row);
-    auto* thumbnail = new BindingCurveThumbnail(thumbnailCell);
+    auto* thumbnail = new BindingCurveThumbnail(index, thumbnailCell);
     thumbnail->setBinding(entry.binding);
     thumbnail->setProperty("rowIndex", index);
     thumbnail->installEventFilter(this);

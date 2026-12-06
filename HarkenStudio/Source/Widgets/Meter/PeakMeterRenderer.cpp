@@ -147,7 +147,7 @@ void PeakMeterRenderer::render(QPainter& painter,
         painter.fillRect(frame.bars[index].bounds, colors.trackBackground);
     }
     const QRect plot = bars.boundingRect();
-    drawChartCanvas(painter, frame.canvasBounds, plot, inlineScale ? Qt::Orientations{} : Qt::Vertical,
+    drawChartCanvas(painter, frame.canvasBounds, inlineScale ? frame.canvasBounds : plot,
         colors.canvasBackground, style.rulerBackground, bars);
     painter.save();
     painter.setOpacity(painter.opacity() * annotationOpacity);

@@ -176,7 +176,7 @@ void SourceEditorWaveformView::paintFades(QPainter& painter)
                 }
             }
         }
-        CurveRenderer::renderForeground(painter, style, CurveColorRole::GridFade, data);
+        CurveRenderer::renderForeground(painter, style, data);
     }
     painter.restore();
 }

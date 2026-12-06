@@ -512,10 +512,7 @@ void CurveCanvas::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     const ThemeSnapshotPtr snapshot = ThemeManager::instance().snapshot();
-    CurveRenderer::render(painter,
-                          snapshot->domains.curve,
-                          profile_.colorRole,
-                          renderData());
+    CurveRenderer::render(painter, snapshot->domains.curve, renderData());
 }
 
 void CurveCanvas::contextMenuEvent(QContextMenuEvent* event)
@@ -1928,6 +1925,7 @@ void CurveCanvasProfile::setVariableAxis(VariableKind kind, const std::vector<Va
 
 CurveRenderData CurveCanvas::renderData() const
 {
+    const auto theme = ThemeManager::instance().snapshot();
     const auto geometry = plotGeometry();
     auto axes = geometry.renderData();
     auto data = std::move(axes.render);
@@ -1961,8 +1959,7 @@ CurveRenderData CurveCanvas::renderData() const
             if (overlay.points.size() < 2)
                 continue;
             CurveRenderOverlay drawn;
-            drawn.colorRole = overlay.colorRole;
-            drawn.color = overlay.color;
+            drawn.color = theme->ui.colors.categoricalColor(overlay.seriesIndex);
             drawn.selectable = overlay.selectable;
             drawn.path = curveSampledPath(overlay.points, overlay.handles, axisScale(), xMin_, xMax_,
                                           profile_.endpointsFollowDomain, devicePixelRatioF(), toScreen);
@@ -2000,7 +1997,20 @@ CurveRenderData CurveCanvas::renderData() const
         }
     }
 
-    data.curveColor = profile_.color;
+    switch (profile_.colorRole) {
+    case CurveColorRole::AttenuationVolume:
+        data.curveColor = theme->domains.curve.colors.attenuationVolume;
+        break;
+    case CurveColorRole::AttenuationPitch:
+        data.curveColor = theme->domains.curve.colors.attenuationPitch;
+        break;
+    case CurveColorRole::GridFade:
+        data.curveColor = theme->domains.curve.colors.gridFade;
+        break;
+    case CurveColorRole::Series:
+        data.curveColor = theme->ui.colors.categoricalColor(profile_.seriesIndex);
+        break;
+    }
     if (!curveVisible_) {
         data.continuousPath = {};
         data.discretePath.reset();
