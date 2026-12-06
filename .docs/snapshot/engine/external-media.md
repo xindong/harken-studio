@@ -17,7 +17,7 @@ Unity 通过 `PackBootstrap.StartDirectory` 加载平台目录时，会自动使
 
 **写包合同。** kind 30 的目录 ID 是 Sound ID，记录媒体 ID、位置、读取方式与 UTF-8 语言。kind 31 的目录 ID 是媒体 ID，记录内嵌 SMF 在 Pack 中的绝对偏移、长度和 SMF 元数据校验值。多个 Sound 可以只写一份 kind 31。嵌入字节和外置文件来自同一份转换输出。[Pack 结构定义](../../../HarkenEngine/Schema/Pack/current/PackMedia.h)
 
-**SMF 文件头。** 固定头为 104 字节，采用小端。头内记录标识 `HARKSMF1`、版本、编码、采样率、声道数、总帧数、循环起止帧，以及校验表和音频数据的偏移、长度与校验值。各偏移相对当前 SMF 的首字节。头后是每 16 KiB 音频数据的 64 位校验值。PCM 每 4,096 帧组成一块，块内各声道依次存放，末块缺的采样补零。Vorbis 保存编码设置、定位表和压缩音频包。这里的文件头描述媒体，声音起播沿用引擎已有的预读缓冲。[文件头定义](../../../HarkenEngine/Schema/Pack/current/PackSmf.h) · [生成与读取样例](../../../HarkenEngine/Test/UnitTest/SmfMediaTest.cpp)
+**SMF 文件头。** 固定头为 104 字节，采用小端。头内记录标识 `HARKSMF1`、版本、编码、采样率、声道数、总帧数、循环起止帧，以及校验表和音频数据的偏移、长度与校验值。各偏移相对当前 SMF 的首字节。头后是每 16 KiB 音频数据的 64 位校验值。PCM 每 4,096 帧组成一块，块内各声道依次存放，末块缺的采样补零。Vorbis 保存编码设置、定位表和压缩音频包。这里的文件头描述媒体，声音起播沿用引擎已有的预读缓冲。[文件头定义](../../../HarkenEngine/Schema/Pack/current/PackMedia.h) · [生成与读取样例](../../../HarkenEngine/Test/UnitTest/SmfMediaTest.cpp)
 
 **加载失败。** 包内流式需要文件路径或可按偏移读取的 Pack 来源。把含包内流式引用的 Pack 当作整块内存提供会返回 `VN_CAPABILITY_UNAVAILABLE`。包外文件缺失、常驻文件损坏或常驻预算不足时，激活失败，上一批声音仍可使用。包外流式在准备时读取文件头，播放时校验实际读取的块。
 

@@ -2,7 +2,7 @@
 #define HARKEN_MEDIA_SMF_MEDIA_H
 #include "harken/media/StreamByteSource.h"
 #include <harken/Harken.h>
-#include <harken_pack/PackSmf.h>
+#include <harken_pack/PackMedia.h>
 #include <span>
 #include <vector>
 
