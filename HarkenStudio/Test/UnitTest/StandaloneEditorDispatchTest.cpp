@@ -231,7 +231,7 @@ TEST_F(EditorDockLayoutTest, PackWarningsKeepTheirOwnershipAcrossBuildAndReuse)
         QEventLoop completion;
         QObject::connect(&store, &harken::studio::PackGenerationRecordStore::exportActivityChanged,
             &completion, [&](bool active) { if (!active) completion.quit(); });
-        emit publisher->exportRequested(selected, {}, true, false, false);
+        emit publisher->exportRequested(selected, {}, true, false);
         if (store.isExporting()) {
             QTimer::singleShot(10000, &completion, &QEventLoop::quit);
             completion.exec();

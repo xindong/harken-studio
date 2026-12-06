@@ -3353,6 +3353,9 @@
               "packBuildOutputDir": {
                 "type": "string"
               },
+              "buildAutoCleanRedundantExports": {
+                "type": "boolean"
+              },
               "buildExportProjectData": {
                 "type": "boolean"
               },

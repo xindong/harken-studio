@@ -3225,6 +3225,38 @@ void registerProjectActions(ActionManager& mgr,
 
     {
         ActionDef def;
+        def.id = "set_build_auto_clean_redundant_exports";
+        def.displayName = "Set Auto-clean Redundant Exports";
+        def.category = "project";
+        def.undoable = true;
+        def.paramSchema = commandInputSchema(def.id);
+        def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
+            if (!projectManager || !projectManager->isProjectOpen())
+                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+            const QJsonValue enabled = args.value("enabled");
+            if (!enabled.isBool())
+                return {false, {}, "INVALID_ARGS", "'enabled' boolean argument is required"};
+            const bool nextEnabled = enabled.toBool();
+            const bool previousEnabled = projectManager->currentProject()->buildAutoCleanRedundantExports;
+            ActionResult result;
+            result.success = true;
+            result.data = QJsonObject{{"enabled", nextEnabled}};
+            if (nextEnabled == previousEnabled) return result;
+            projectManager->setBuildAutoCleanRedundantExportsInternal(nextEnabled);
+            result.undoFn = [previousEnabled]() {
+                ProjectManager::instance().setBuildAutoCleanRedundantExportsInternal(previousEnabled);
+            };
+            result.redoFn = [nextEnabled]() {
+                ProjectManager::instance().setBuildAutoCleanRedundantExportsInternal(nextEnabled);
+            };
+            result.undoText = QStringLiteral("Set Auto-clean Redundant Exports");
+            return result;
+        };
+        mgr.registerAction(def);
+    }
+
+    {
+        ActionDef def;
         def.id = "set_build_project_data_export";
         def.displayName = "Set Project Data Export";
         def.category = "project";

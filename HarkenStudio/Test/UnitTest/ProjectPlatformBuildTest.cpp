@@ -341,7 +341,7 @@ TEST_F(ProjectPlatformBuild, IndependentBuildMatchesSavedProjectPublication)
     EXPECT_TRUE(targets.output.contains(platforms.back().toUtf8()));
     EXPECT_EQ(directoryContents(projectRoot), saved);
 
-    QStringList arguments{"build", "--project", projectPath, "--all", "--self-clean", "off",
+    QStringList arguments{"build", "--project", projectPath, "--all", "--clean-redundant", "off",
         "--platform-id", platforms.front(), "--platform-id", platforms.back(), "--output", consoleRoot};
     for (const bool force : {false, false, true}) {
         auto current = arguments;
@@ -360,7 +360,7 @@ TEST_F(ProjectPlatformBuild, IndependentBuildRejectsUnavailableInputsWithoutChan
     const QString projectPath = project().projectPath;
     const QString projectRoot = QFileInfo(projectPath).absolutePath();
     const QString outputRoot = directory.filePath("ConsoleRejected");
-    const QStringList arguments{"build", "--project", projectPath, "--all", "--self-clean", "off",
+    const QStringList arguments{"build", "--project", projectPath, "--all", "--clean-redundant", "off",
         "--platform-id", Platforms::idString(low), "--output", outputRoot};
     const auto saved = directoryContents(projectRoot);
     const auto occupied = runStudioCli(arguments);
