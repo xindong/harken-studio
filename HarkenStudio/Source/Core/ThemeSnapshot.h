@@ -58,6 +58,7 @@ struct ThemeColors
     QColor panelBackground;
     QColor contentBackground;
     QColor fieldsBackground;
+    QColor canvasBackground;
     QColor shellHeaderBackground;
     QColor dockHeaderBackground;
     QColor toolbarControlBackground;
@@ -513,8 +514,12 @@ struct ThirdPartyStyles
 struct WaveformStyle
 {
     QColor rulerBackground;
+    QColor canvasBackground;
+    QColor border;
+    QColor grid;
     QColor trimHandle;
     QColor loopHandle;
+    QColor fadeHandle;
 
     struct StaticMode {
         QColor quiet;
@@ -523,13 +528,6 @@ struct WaveformStyle
         int accentPeakAlpha = 0;
         bool operator==(const StaticMode&) const = default;
     } staticMode;
-
-    struct MultiBandMode {
-        std::array<QColor, 3> colors;
-        std::array<float, 3> gains{};
-        float alpha = 0.0f;
-        bool operator==(const MultiBandMode&) const = default;
-    } multiBandMode;
 
     struct ColorMapMode {
         std::array<float, 4> offset{};
@@ -878,9 +876,9 @@ struct DomainColors
         QColor entry;
         QColor rulerBackground;
         QColor border;
+        QColor grid;
         QColor trackHeaderBackground;
         QColor trackBackground;
-        QColor trackBackgroundAlternate;
         QColor exit;
         QColor clip;
         QColor emergenceMarker;

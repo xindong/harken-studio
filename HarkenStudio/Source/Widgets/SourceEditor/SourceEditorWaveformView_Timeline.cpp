@@ -15,6 +15,7 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include "Widgets/Common/DecimalSpinBox.h"
+#include <QFrame>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -100,8 +101,13 @@ void SourceEditorWaveformView::setupTimeline()
         update();
     });
 
+    auto* scrollControls = new QFrame(this);
+    scrollControls->setObjectName(QStringLiteral("sourceWaveScrollControls"));
+    auto* scrollLayout = new QHBoxLayout(scrollControls);
+    scrollLayout->setContentsMargins(0, 0, 0, 0);
+    scrollLayout->setSpacing(0);
     const auto button = [&](const QString& name, const QString& tooltip) {
-        auto* result = new QToolButton(this);
+        auto* result = new QToolButton(scrollControls);
         result->setObjectName(name);
         result->setAutoRaise(true);
         result->setToolTip(tooltip);
@@ -118,11 +124,14 @@ void SourceEditorWaveformView::setupTimeline()
     connect(zoomIn_, &QToolButton::clicked, this,
         [this] { zoomAround(waveformRect().center().x(), 2.0); });
 
-    scroll_ = new QScrollBar(Qt::Horizontal, this);
+    scroll_ = new QScrollBar(Qt::Horizontal, scrollControls);
     scroll_->setObjectName(QStringLiteral("sourceWaveScroll"));
     scroll_->setCursor(Qt::ArrowCursor);
     QtControlSkin::setSemanticProperty(scroll_, "scrollRole", QStringLiteral("canvas"));
     scroll_->installEventFilter(this);
+    scrollLayout->addWidget(zoomIn_);
+    scrollLayout->addWidget(scroll_, 1);
+    scrollLayout->addWidget(zoomOut_);
     connect(scroll_, &QScrollBar::valueChanged, this, [this](int value) {
         const double start = scroll_->maximum() > 0
             ? double(value) / scroll_->maximum() * (double(totalFrames()) - viewFrameCount()) : 0.0;
@@ -170,11 +179,13 @@ QRect SourceEditorWaveformView::waveformRect() const
     const int chevronExtent = ThemeManager::instance().metrics().iconExtent;
     const int axisWidth = std::max(metrics.horizontalAdvance(QStringLiteral("-96.00")) + timeAxisMetrics().labelPadding * 2, chevronExtent);
     const int rulerHeight = std::max(metrics.height() + timeAxisMetrics().majorTickLength, chevronExtent);
-    const int rightInset = ThemeManager::instance().snapshot()->domains.curve.metrics.graphRightInset;
+    const auto theme = ThemeManager::instance().snapshot();
+    const int border = theme->ui.metrics.borderWidth;
+    const int rightInset = theme->domains.curve.metrics.graphRightInset;
     const int footerHeight = scroll_ ? scroll_->sizeHint().height() : 0;
     return QRect(axisWidth, rulerHeight,
-        std::max(1, width() - axisWidth - rightInset - 1),
-        std::max(1, height() - rulerHeight - footerHeight - 1));
+        std::max(1, width() - axisWidth - rightInset - border),
+        std::max(1, height() - rulerHeight - footerHeight - 2 * border));
 }
 
 QRect SourceEditorWaveformView::channelViewportRect() const
@@ -256,15 +267,14 @@ void SourceEditorWaveformView::layoutTimeline()
     if (!units_)
         return;
     const QRect plot = waveformRect();
-    const int footerY = plot.bottom() + 1;
+    const int footerY = plot.bottom() + 1 + ThemeManager::instance().metrics().borderWidth;
     const int horizontalExtent = scroll_->sizeHint().height();
     const int chevronExtent = ThemeManager::instance().metrics().iconExtent;
     units_->setGeometry((plot.left() - chevronExtent) / 2,
         (plot.top() - chevronExtent) / 2, chevronExtent, chevronExtent);
-    zoomIn_->setGeometry(plot.left(), footerY, horizontalExtent, horizontalExtent);
-    zoomOut_->setGeometry(plot.right() + 1 - horizontalExtent, footerY, horizontalExtent, horizontalExtent);
-    scroll_->setGeometry(plot.left() + horizontalExtent, footerY,
-        std::max(1, plot.width() - 2 * horizontalExtent), horizontalExtent);
+    scroll_->parentWidget()->setGeometry(plot.left(), footerY, plot.width(), horizontalExtent);
+    for (auto* button : {zoomIn_, zoomOut_})
+        button->setFixedSize(horizontalExtent, horizontalExtent);
 }
 
 void SourceEditorWaveformView::refreshTimelineControls()
@@ -318,12 +328,14 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     const auto& waveStyle = theme->domains.waveform;
     painter.fillRect(0, 0, width(), rulerHeight, waveStyle.rulerBackground);
     painter.fillRect(0, rulerHeight, axisWidth, plot.height(), waveStyle.rulerBackground);
-    painter.fillRect(axisWidth, rulerHeight, width() - axisWidth, plot.height(), colors.contentBackground);
-    painter.fillRect(0, plot.bottom() + 1, width(), height() - plot.bottom() - 1, colors.contentBackground);
+    painter.fillRect(plot.right() + 1, rulerHeight, width() - plot.right() - 1, plot.height(), waveStyle.rulerBackground);
+    painter.fillRect(0, plot.bottom() + 1, width(), height() - plot.bottom() - 1, waveStyle.rulerBackground);
+    painter.fillRect(plot, waveStyle.canvasBackground);
 
     const auto timeTicks = timeAxisTicks();
-    drawTimeAxisRuler(painter, colors, timeAxisMetrics(), QRect(plot.left(), 0, plot.width(), rulerHeight), timeTicks);
-    drawTimeAxisGrid(painter, theme->domains.curve.colors.grid, plot, timeTicks);
+    drawTimeAxisRuler(painter, waveStyle.grid, colors.textSecondary, timeAxisMetrics(),
+        QRect(plot.left(), 0, plot.width(), rulerHeight), rulerHeight - theme->ui.metrics.borderWidth - 1, timeTicks);
+    drawTimeAxisGrid(painter, waveStyle.dbScale.grid, plot, timeTicks);
 
     const QRect channelArea = channelViewportRect();
     const bool detailCovers = detail_.isValid() && viewStart_ >= double(detailStart_)
@@ -341,15 +353,15 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         metrics, theme->domains.curve.metrics.amplitudeGridTargetRowSpacing,
         WaveformRenderer::amplitudeScale(waveStyle, amplitudeExponent_));
     for (const auto& tick : ticks) {
-        painter.setPen(tick.major ? colors.borderTick : theme->domains.curve.colors.grid);
+        painter.setPen(tick.major ? waveStyle.grid : waveStyle.dbScale.grid);
         painter.drawLine(plot.left(), tick.y, plot.right(), tick.y);
         QRect bounds = labelRect(tick.y);
         if (tick.major)
             bounds.moveTop(std::clamp(bounds.top(), channelArea.top(),
                 std::max(channelArea.top(), channelArea.bottom() - metrics.height() + 1)));
         if (channelArea.contains(bounds)) {
-            painter.setPen(colors.borderTick);
-            painter.drawLine(axisWidth - timeAxisMetrics().minorTickLength, tick.y, axisWidth - 1, tick.y);
+            painter.setPen(waveStyle.grid);
+            painter.drawLine(axisWidth - theme->ui.metrics.spacingXSmall, tick.y, axisWidth - 1, tick.y);
             painter.setPen(colors.textSecondary);
             painter.drawText(bounds, Qt::AlignRight | Qt::AlignVCenter, tick.label);
         }
@@ -369,13 +381,8 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     }
     painter.restore();
 
-    painter.setPen(colors.borderZone);
-    painter.drawLine(plot.left(), 0, plot.left(), plot.bottom());
-    painter.drawLine(plot.right() + 1, 0, plot.right() + 1, height());
-    painter.drawLine(0, rulerHeight - 1, width(), rulerHeight - 1);
-    painter.drawLine(0, plot.bottom() + 1, width(), plot.bottom() + 1);
     painter.save();
-    painter.setClipRect(plot.adjusted(-1, 0, 1, 0));
+    painter.setClipRect(plot);
     if (totalFrames() > 0) {
         const auto edge = [&](uint64_t frame) {
             const double ratio = std::clamp((double(frame) - viewStart_)
@@ -384,7 +391,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
         };
         const int left = edge(previewSource_.trimStartFrame);
         const int right = edge(previewSource_.trimEndFrame.value_or(totalFrames()));
-        QColor muted = colors.contentBackground;
+        QColor muted = waveStyle.canvasBackground;
         muted.setAlphaF(muted.alphaF() * 175 / 255.0);
         painter.fillRect(QRect(plot.left(), plot.top(), left - plot.left(), plot.height()), muted);
         painter.fillRect(QRect(right, plot.top(), plot.right() - right + 1, plot.height()), muted);
@@ -401,7 +408,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
             painter.setPen(QPen(color, highlighted ? 2 : 1));
             painter.drawLine(x, plot.top(), x, plot.bottom());
             const QRect grip = trimGripRect(handle);
-            drawTimeAxisHandle(painter, color, colors.contentBackground, grip);
+            drawTimeAxisHandle(painter, color, waveStyle.canvasBackground, grip);
         }
     }
     painter.restore();

@@ -151,12 +151,12 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 激活底上的前景 | `global.foreground.opposite` | 以激活色实心填充的控件内的文字与单色图标 |
 | 工作区 | `global.background.workspace` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
 | 窗口栏位 | `global.background.shell.header`、`global.background.dock`、`global.background.shell.footer` | Main shell header 用于主窗口、浮动窗口和对话框的标题栏及主菜单栏；Dock header 用于 Dock 标题栏、Dock 页签行和自动隐藏侧栏，默认与一级标题同色（Dark `#1B2130`，Light `#DCE4EC`）；Main shell footer 用于窗口底部的日志状态栏 |
-| 面板、内容区和字段区 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields` | Panel 用于面板主体。Content 用于树、列表、只读输出和绘图区。Fields 用于 Inspector、设置等以字段和编辑控件为主的区域，输入控件本体使用 `global.component.control.background` |
+| 面板、内容区、字段区和画布 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields`、`global.background.container.canvas` | Panel 用于面板主体。Content 用于树、列表、只读输出及曲线、仪表等绘图区。Fields 用于 Inspector、设置等字段区，输入控件本体使用 `global.component.control.background`。Canvas 为波形、蓝图和时间线轨道正文提供默认底色，Dark 为 `#0D111A`，Light 为 `#FFFFFF` |
 | 分区标题 | `global.component.header.primary.background`、`global.component.header.secondary.background` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
 | 表格外壳与正文 | `global.component.table.background.shell`、`global.component.table.background.content` | 表格外壳色 用于列头与表尾操作栏（含分组表尾）。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
 | 表格边框 | `global.component.table.border` | 表格本体的外框、表头、表尾、分组和行列分隔，以及表体与滚动条之间的边线。Dark 默认 `#3D4554`，Light 默认 `#8D9EAF` |
-| 固定标尺带 | `local.timeline.shell.background`、`local.waveform.ruler.background`、`local.curve.ruler.background`、`local.meter.ruler.background` | 时间线的时间尺、标记带、dB 标尺和底部角块共用 Timeline Shell。Segment 左右各有一个角块，独立 Track 的角块位于 dB 标尺下方。角块上沿与横滚动区的上边线对齐。音源裁切的时间与幅度尺使用 Waveform 色。绘图区上直接叠画的坐标文字与网格保留绘图区底色 |
-| 时间线轨道 | `local.timeline.track.background.header`、`local.timeline.track.background.body`、`local.timeline.track.background.alternate` | Header 覆盖 Segment 左侧名称列及列内留白，延伸至底部 Shell 的上边线。Dark 默认 `#171C28`、Light 默认 `#E8EDF3`。Body 用于单轨和 Segment 的奇数轨道画布，Alternate 仅用于偶数轨道正文。横竖滚动条及两端的缩放按钮共用轨道背景，在 Body 上按全局滚动条轨道色的透明度叠一层。列间调节缝从外框上沿贯通至下沿，全宽透出下层，交互高亮使用激活色 |
+| 固定标尺带 | `local.timeline.shell.background`、`local.waveform.shell.background`、`local.curve.ruler.background`、`local.meter.ruler.background` | 时间线的时间尺、标记带、dB 标尺和底部角块共用 Timeline Shell。Segment 左右各有一个角块，独立 Track 的角块位于 dB 标尺下方。角块上沿与横滚动区的上边线对齐。音源裁切的时间尺、幅度尺和底部角块使用 Waveform Shell，局部边框分隔标尺、图面及滚动区。滚动区和两端缩放按钮在内容底色上共用一层滚动条轨道色。绘图区上直接叠画的坐标文字与网格保留绘图区底色 |
+| 时间线轨道 | `local.timeline.track.background.header`、`local.timeline.track.background.body` | Header 默认继承 Fields，覆盖 Segment 左侧名称列及列内留白，延伸至底部 Shell 的上边线。Body 默认继承 Canvas，覆盖单轨和 Segment 的整个正文列，包括最后一条轨道下方的留白及零轨道时的空画布。横竖滚动条及两端的缩放按钮共用轨道背景，在 Body 上按全局滚动条轨道色的透明度叠一层。列间调节缝从外框上沿贯通至下沿，全宽透出下层，交互高亮使用激活色 |
 | 时间线剪辑 | `local.timeline.clip.background`、`global.foreground.primary` | 剪辑优先使用项目对象色，其余使用 Clip 底色。悬停与选中时增强该颜色的不透明度，标题使用主要前景色 |
 | 时间线标记 | `local.timeline.marker.entry`、`local.timeline.marker.exit` | Segment 的标记栏可添加 Entry 与 Exit。已有工程的 Custom 标记仍会绘制，缺省使用主要前景色 |
 | 组件与浮层 | `global.component.control.background`、`global.background.raised` | Component background（global.component）用于输入框、按钮、参数滑轨、可拖动的曲线手柄，以及保存工程和导包时的进度槽。Raised background（global.background）用于菜单、浮动刻度读数与平台对比弹窗 |
@@ -166,7 +166,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区和普通画布 |
 | 时间线边框 | `local.timeline.border` | 默认继承 `global.component.table.border`。控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
 | 控件边框 | `global.component.control.border` | 按钮、输入框等控件的常态与禁用描边，包括嵌入表格单元格的控件 |
-| 网格与刻度（Grid and ticks） | `global.component.grid` | global.component。时间轴、曲线、波形与 Meter 的刻度短线和坐标网格；刻度文字仍使用次要文字 |
+| 网格与刻度 | `global.component.grid` | 波形和时间线各自通过局部 Grid 职责默认继承此色。曲线、Meter 绘制刻度短线和坐标网格时同样使用全局网格色。刻度文字使用前景色 |
 | 标记 | `global.state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
 | 结果与诊断 | `global.state.success`、`global.state.warning`、`global.state.error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
 | 播放状态与停止操作 | `global.state.playing`、`local.toolbar.stop` | Playing 用于预览播放头和蓝图中正在播放的节点、端口及连线。停止播放按钮和 Assistant 的停止生成按钮共用 Toolbar 下的停止色 |
@@ -242,7 +242,7 @@ Track 与 Segment 的拖动、拉伸吸附对齐线统一使用现有 Track 样�
 
 `ThemeColorResolver` 接受当前主题的职责绑定与当前色卡值，将它们写入固定的渲染颜色位置。绑定的 `alpha` 表示 0 至 255 的透明度乘数，实际 Alpha 为职责颜色 Alpha × `alpha / 255`；省略时完整保留 RGBA。原有共享文字、网格、节点背景等派生关系已成为 Harken 的绑定声明，解析器不再为所有主题强制建立相同关系。
 
-业务绘制与样式层同样保留源 RGBA，再乘透明度系数；最终 Alpha 为职责 Alpha × 绑定系数 × 业务系数。2026-10-31 的叠乘修正保留了既有系数，后续视觉取舍以各领域记录为准。颜色插值保留 Alpha，多频段波形按频段权重混合源 Alpha 后再乘波形系数。Dock 和样式颜色字符串传递完整 RGBA；SVG 的着色 Alpha 与图形自身透明度相乘，并保持栅格图像与导出的 SVG 一致。
+业务绘制与样式层同样保留源 RGBA，再乘透明度系数；最终 Alpha 为职责 Alpha × 绑定系数 × 业务系数。2026-10-31 的叠乘修正保留了既有系数，后续视觉取舍以各领域记录为准。波形在 Level 的 Quiet 和 Peak 之间插值时也保留源 Alpha。Dock 和样式颜色字符串传递完整 RGBA；SVG 的着色 Alpha 与图形自身透明度相乘，并保持栅格图像与导出的 SVG 一致。
 
 2026-10-31 Alpha 修正后，`harken_studio` 与 `harken_studio_tests` 构建通过，56 项主题、资产、样式及相关测试通过，QSS 归属检查与 `git diff --check` 通过。本地对照图 `.temp/palette-alpha-review/palette-alpha-comparison.png` 使用当前保存的 Harken / Dark 配色，17 组实际组件及生产 Renderer 配合静态示例数据绘制，列出源职责 RGBA、现有业务系数与实际效果；未强制修改职责 Alpha，也未改写用户设置。图中包含收起与展开的 Meter、曲线、Timeline、Inspector、Dock、SVG、蓝图及音源范围等样本，不代表完整工程或所有动态状态的截图。渲染记录与测试结果同存于 `.temp/palette-alpha-review/`。
 
@@ -289,16 +289,16 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | 分类 | 数量 | 开放范围 |
 |---|---|---|
 | `global.foreground` | 4 | 标题、主要、次要、激活底色上的前景 |
-| `global.background` | 10 | 主外壳顶栏和底栏、工作区、Dock 标题栏、面板、内容区、字段区、浮层、分区和容器边界 |
+| `global.background` | 11 | 主外壳顶栏和底栏、工作区、Dock 标题栏、面板、内容区、字段区、画布、浮层、分区和容器边界 |
 | `global.component` | 14 | 控件底色和边框、两级标题、网格、表格外壳、正文和边框、滚动条、滑杆、选中背景 |
 | `global.overlay` | 3 | 悬停、禁用、拖放叠色 |
 | `global.state` | 6 | 激活、标记、播放中、成功、警告、错误 |
 | `global.series` | 7 | 从 first 到 seventh 的分类色 |
 | `local.toolbar` | 7 | 控件底色、控件边框、播放、停止、复位、远程连接、数据采集 |
-| `local.waveform` | 8 | 波形标尺、静态波形低/高幅度、三段频率贡献、裁剪及循环标记 |
+| `local.waveform` | 8 | `level.quiet`、`level.peak`、`shell.background`、`canvas.background`、`border`、`grid`、`trim`、`fade` |
 | `local.curve` | 5 | 曲线标尺、音量衰减、音高衰减、参数绑定、Grid 淡变 |
 | `local.meter` | 9 | 仪表标尺、Peak 四段渐变、RMS、峰值保持、频谱主线/峰值线 |
-| `local.timeline` | 8 | 外壳底色、轨道表头、轨道正文、交替正文、Clip 底色、Entry 标记、Exit 标记、游标 |
+| `local.timeline` | 9 | 外壳底色、边框、网格、轨道表头、轨道正文、Clip 底色、Entry 标记、Exit 标记、游标 |
 | `local.blueprint` | 11 | 画布、节点标题与主体、网格点、三类端口、三类关系连线、节点波形 |
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、激活色、主要前景、次要前景、成功、警告、错误、标记色十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
@@ -320,15 +320,19 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 | 局部职责 | 默认继承源 |
 |---|---|
 | `local.toolbar.play`、`local.timeline.cursor` | `global.state.playing` |
-| `local.toolbar.control.background` 及 Waveform、Curve、Meter 的 `ruler.background` | `global.component.control.background` |
+| `local.toolbar.control.background` 及 Curve、Meter 的 `ruler.background` | `global.component.control.background` |
 | `local.toolbar.control.border` | `global.component.control.border` |
-| `local.timeline.shell.background` | `global.component.table.background.shell` |
+| `local.waveform.shell.background`、`local.timeline.shell.background` | `global.component.table.background.shell` |
+| `local.waveform.border`、`local.timeline.border` | `global.component.table.border` |
 | `local.curve.attenuation.volume`、`local.curve.grid.fade` | `global.state.activated` |
 | `local.meter.peak.gradient.warning` | `global.state.warning` |
 | `local.meter.peak.gradient.overload` | `global.state.error` |
-| `local.blueprint.canvas.background` | `global.background.container.content` |
+| `local.waveform.canvas.background`、`local.blueprint.canvas.background`、`local.timeline.track.background.body` | `global.background.container.canvas` |
+| `local.timeline.track.background.header` | `global.background.container.fields` |
 | `local.blueprint.node.header.background` | `global.component.header.primary.background` |
-| `local.blueprint.grid.dot` | `global.component.grid` |
+| `local.waveform.grid`、`local.timeline.grid`、`local.blueprint.grid.dot` | `global.component.grid` |
+
+File Viewer 音频预览和音源裁切视图使用 `local.waveform.level.quiet` 与 `local.waveform.level.peak` 按振幅着色。`local.waveform.trim` 控制裁切标记，`local.waveform.fade` 控制淡入、淡出曲线与端点。选中端点和拖动中的贝塞尔手柄使用同一 Fade 色填充，Dark 默认为 `#4ABD80`，Light 为 `#278250`。内置目录的旧 Static、Ruler 和 Trim 职责随改名迁移颜色与继承来源。旧 Loop 和 Multiband 的定制在升级时删除。
 
 主题包在色卡的 `colors` 中用 `"local.toolbar.play": {"source": "global.state.playing"}` 声明引用。继承该主题的子包可在 `tokens.colors` 中使用相同写法重新指定来源，或者写入十六进制色值，使该职责成为子包的固定默认色。引用的目标必须是当前主题声明的 Global 颜色职责。
 
@@ -336,7 +340,7 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 
 主题选择、色卡选择、完成颜色编辑、恢复默认及 Information Language 均即时保存。切换主题选择目标主题的默认色卡，重新加载主题和程序重启则保留已保存的主题与所选色卡。颜色对话框实时预览编辑结果。OK 保存当前颜色，Cancel、Esc 或关闭选色器恢复已提交外观。关闭或停靠 Preferences 不撤销已保存设置；AI 连接配置仍使用独立的 Save Connection 事务。
 
-升级使用内置职责目录的色卡时，已保存的旧职责值迁入相应的完整 key，显式新值优先。原 `content.background` 同时迁入 `global.background.container.content` 和 `global.background.container.fields`，`border.layout` 同时迁入面板与分区边框。版本 7 内置职责目录里的 `global.background.border.zone` 改名为 `global.background.border.panel`，原 `global.background.border.container` 改名为 `global.background.border.zone`。已保存的颜色和继承来源随其职责迁移。原 `tool.stop` 优先于 `status.stop`，统一迁入 `local.toolbar.stop`。旧的独立分段开关色已退役。旧表头、标尺和轨道的覆盖随对应职责迁移。旧 `local.tools` 动作的颜色与继承来源迁入 `local.toolbar`，原基础轨道色迁入轨道正文。轨道表头使用独立的色卡默认值或显式配置。
+升级使用内置职责目录的色卡时，已保存的旧职责值迁入相应的完整 key，显式新值优先。原 `content.background` 同时迁入 `global.background.container.content` 和 `global.background.container.fields`，`border.layout` 同时迁入面板与分区边框。版本 7 内置职责目录里的 `global.background.border.zone` 改名为 `global.background.border.panel`，原 `global.background.border.container` 改名为 `global.background.border.zone`。已保存的颜色和继承来源随其职责迁移。原 `tool.stop` 优先于 `status.stop`，统一迁入 `local.toolbar.stop`。旧的独立分段开关色已退役。旧表头、标尺和轨道的覆盖随对应职责迁移。旧 `local.tools` 动作的颜色与继承来源迁入 `local.toolbar`，原基础轨道色迁入轨道正文。旧交替轨道色的值与继承设置在升级时移除。
 
 主题选择保存在 `Appearance/ThemeId`，色卡选择保存在 `Appearance/PaletteId`。颜色覆盖以主题 ID、色卡 ID、职责键分层保存在 `Appearance/ThemePaletteColors`，不修改主题包或项目。旧设置在读取时迁移到所属主题的默认色卡；测试 Amber 不再作为可选配色保留。暂不可用主题的旧默认覆盖以空色卡键暂存，主题恢复后再迁入其声明的默认色卡；已有明确色卡覆盖优先。活动职责失效导致恢复失败时，仍保留其他主题与色卡的覆盖，避免随后保存时丢失。
 
@@ -414,7 +418,7 @@ Harken 已保存的 `text.muted` 覆盖迁入同一色卡的 `global.foreground.
 
 2026-11-07 在 Windows、Qt 6.11.0、`build-nc` RelWithDebInfo 下，`harken_studio` 与 `harken_studio_tests` 构建通过；主题、样式、颜色、设置、表格、Timeline、Meter、曲线、蓝图、Inspector、缩放与字体相关的 231 项测试中 230 项通过、1 项符号链接用例跳过。完整编辑器测试 687 项中 684 项通过、1 项跳过，2 项失败：`EditorDockLayoutTest.ColorRefreshPreservesBlueprintEditorsAndStructureRefreshReplacesThem` 单独运行通过，属于前文记录的跨套件隔离问题；`EditorProjectPackExporterManifest.PartialPublicationCombinesScheduleAndEffectCapacity` 在运行时 `ActivateCanonicalMembersV1` 返回 -415，位于 Pack 导出与引擎激活路径，本次未改动相关代码。QSS 归属检查及其 6 项脚本测试通过，`--self-test` 返回 `ok: true`。2026-11-08 的布局职责收束使用离屏真实窗口探针，在 Dark / Light 下截取主窗口、Explorer、Inspector、Preferences、Project Settings、Log、Information、Blueprint 与 Timeline（Segment / Track），并导出各面板边距、控件高度与行高；与 main 基线对照确认 Explorer 搜索栏上边距、分区标题、行高与表格行高的统一，以及 Inspector Playback 分节在离屏截图中需等待展开动画结束才显示内容（main 同样存在）。
 
-Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：主刻度使用 `border.tick` 完整 Alpha、长度 12，次刻度源 Alpha 乘 50%、长度 4；Timeline 标尺不再借用画布网格色。Clip 取消顶部 1px 留白，只保留底部给轨道分隔线的 1px（`clipBottomInset`）。Segment 视图的轨道头列与时间轴之间留出与面板内分割条相同宽度（`control.splitterExtent`，4）的缝隙，底色 `@contentBackground@`，两侧各一条首要边界线；整条缝隙都可拖动调节：轨道区由调节条绘制并接收鼠标；标尺段由标尺在 cursor 手柄之前绘制缝隙，上方覆盖透明命中层，落在 cursor 手柄上的按下与拖动原样交给标尺，其余位置进入宽度调节；悬停与拖动时整条缝隙显示强调色。蓝图节点紧凑 Slider 恢复 `cb8e8359` 之前的槽高 6、滑块宽 5。
+Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：主刻度分别使用 `local.timeline.grid` 与 `local.waveform.grid` 的完整 Alpha，次刻度源 Alpha 乘 50%。次刻度取主刻度长度的一半，按最近的整数像素取整，默认主、次刻度分别为 12 px 和 6 px。Segment 的时间尺将刻度画到下边框，Marker 手柄叠在同一行。Clip 取消顶部 1px 留白，只保留底部给轨道分隔线的 1px（`clipBottomInset`）。Segment 视图的轨道头列与时间轴之间留出与面板内分割条相同宽度（`control.splitterExtent`，4）的缝隙，底色 `@contentBackground@`，两侧各一条首要边界线；整条缝隙都可拖动调节：轨道区由调节条绘制并接收鼠标；标尺段由标尺在 cursor 手柄之前绘制缝隙，上方覆盖透明命中层，落在 cursor 手柄上的按下与拖动原样交给标尺，其余位置进入宽度调节；悬停与拖动时整条缝隙显示强调色。蓝图节点紧凑 Slider 恢复 `cb8e8359` 之前的槽高 6、滑块宽 5。
 
 ## Harken 的领域绑定
 
@@ -426,10 +430,11 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `curve.canvasBorder` | `border.layout` |
 | `curve.plotBackground` | `content.background` |
 | `curve.handleFill` | `component.background` |
-| `curve.grid`、`waveform.dbScale.grid` | `border.tick`，Alpha 100 |
+| `curve.grid` | `global.component.grid`，Alpha 100 |
+| `waveform.dbScale.grid` | `local.waveform.grid`，Alpha 100 |
 | `curve.plotBorder` | `border.layout` |
-| `waveform.splitStereo.divider` | `border.layout` |
-| `music.beatGridMajor`、`music.beatGridMinor` | `border.tick`，Alpha 分别为 48、18 |
+| `waveform.splitStereo.divider` | `local.waveform.border` |
+| `music.beatGridMajor`、`music.beatGridMinor` | `local.timeline.grid`，Alpha 分别为 48、18 |
 | `curve.axisText`、`curve.handleBorder`、`waveform.dbScale.label`、`waveform.splitStereo.label` | `text.secondary` |
 | `curve.handleLine` | `text.secondary`，Alpha 110 |
 | `curve.handleActiveBorder`、`curve.handleActiveFill`、`curve.pointBorder`、`curve.pointSelectedFill` | `state.activated` |

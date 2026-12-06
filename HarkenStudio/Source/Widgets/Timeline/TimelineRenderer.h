@@ -30,22 +30,18 @@ struct TimelineStyleView
     QColor canvasBorder;
     QColor placeholderText;
     QColor axisText;
-    QColor uniformTimeAxisGrid;
-    QColor axisTick;
     QColor accent;
     QColor textPrimary;
     DomainColors::Timeline timeline;
     DomainColors::Music music;
     WaveformStyle waveform;
     double waveformExponent = 1.0;
-    CurveStyle curve;
     ThemeMetrics metrics;
 };
 
 struct TimelineLaneRect
 {
     QRect rect;
-    int index = 0;
     bool highlighted = false;
     bool selected = false;
     QColor accent;
@@ -88,7 +84,6 @@ struct TimelineClipItem
     TimelineClipVisualState state = TimelineClipVisualState::Normal;
     bool muted = false;
     bool residual = false;
-    int laneIndex = -1;
     int clipIndex = -1;
     QUuid guid;
     std::optional<int> emergencePixel;
@@ -194,7 +189,6 @@ struct TimelineRenderData
 class TimelineRenderer
 {
 public:
-    static QColor trackBackground(const DomainColors::Timeline& colors, int index);
     static int clipTitleHeight(const ThemeMetrics& metrics);
     static QRect markerHandleRect(int x, int height, TimelineMarkerShape shape,
                                   const ThemeMetrics::TimeAxis& geometry);

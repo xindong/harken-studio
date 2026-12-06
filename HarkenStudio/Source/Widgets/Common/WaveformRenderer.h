@@ -17,7 +17,6 @@ struct WaveformPeakData;
 
 enum class WaveColorMode {
     Static,
-    MultiBand,
     ColorMap
 };
 
@@ -78,9 +77,6 @@ public:
 
     static AmplitudeScale amplitudeScale(const WaveformStyle& style,
                                          double exponent = 1.0);
-
-    static QColor bandToColor(float low, float mid, float high,
-                              const WaveformStyle::MultiBandMode& style);
 
 private:
     struct ResolvedChannel {

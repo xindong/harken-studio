@@ -50,6 +50,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.panelBackground = QColor("#10151F");
     colors.contentBackground = QColor("#0D111A");
     colors.fieldsBackground = colors.contentBackground;
+    colors.canvasBackground = colors.contentBackground;
     colors.shellHeaderBackground = QColor("#171C28");
     colors.shellFooterBackground = QColor("#0D111A");
     colors.primaryHeaderBackground = QColor("#1B2130");
@@ -161,10 +162,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     qtAds.dropOverlayOpacity = 0.08;
 
     auto& domains = theme.domains;
-    domains.timeline.trackBackground = QColor("#0F1318");
     domains.timeline.border = colors.tableBorder;
-    domains.timeline.trackHeaderBackground = colors.componentBackground;
-    domains.timeline.trackBackgroundAlternate = QColor("#131820");
 
 
     auto& meterInteractionColors = domains.meter.interaction.colors;
@@ -210,17 +208,11 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     domains.waveform.trimHandle = QColor(0x3E, 0x8E, 0xF7);
     domains.waveform.loopHandle = QColor(0x4A, 0xBD, 0x80);
+    domains.waveform.fadeHandle = QColor(0x4A, 0xBD, 0x80);
     domains.waveform.staticMode.quiet = QColor(60, 140, 255, 180);
     domains.waveform.staticMode.peak = QColor(60, 255, 255, 180);
     domains.waveform.staticMode.accentQuietAlpha = 100;
     domains.waveform.staticMode.accentPeakAlpha = 255;
-    domains.waveform.multiBandMode.colors = {
-        QColor(0xFF, 0x00, 0x00),
-        QColor(0x00, 0xFF, 0x00),
-        QColor(0x00, 0x00, 0xFF),
-    };
-    domains.waveform.multiBandMode.gains = {1.7f, 0.8f, 2.0f};
-    domains.waveform.multiBandMode.alpha = 0.85f;
     domains.waveform.colorMapMode.offset = {0.4f, 0.0f, 0.67f, 0.10f};
     domains.waveform.colorMapMode.slope = {0.6f, 0.27f, -0.34f, 0.75f};
     domains.waveform.rawPeaks.background = QColor(11, 14, 20, 120);
@@ -309,6 +301,7 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.panelBackground = QColor("#EEF2F6");
     colors.contentBackground = QColor("#FFFFFF");
     colors.fieldsBackground = colors.contentBackground;
+    colors.canvasBackground = colors.contentBackground;
     colors.shellHeaderBackground = QColor("#DCE4EC");
     colors.shellFooterBackground = QColor("#E2E8EF");
     colors.primaryHeaderBackground = QColor("#DCE4EC");
@@ -359,10 +352,7 @@ ThemeSnapshot createBuiltinLightTheme()
     qtAds.dropOverlayOpacity = 0.10;
 
     auto& domains = theme.domains;
-    domains.timeline.trackBackground = QColor("#F8FAFC");
     domains.timeline.border = colors.tableBorder;
-    domains.timeline.trackHeaderBackground = colors.componentBackground;
-    domains.timeline.trackBackgroundAlternate = QColor("#EEF3F7");
 
     auto& meter = domains.meter;
     meter.interaction.colors.accentGuide = QColor("#A76400");
@@ -389,11 +379,9 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& waveform = domains.waveform;
     waveform.trimHandle = QColor("#326EB4");
     waveform.loopHandle = QColor("#278250");
+    waveform.fadeHandle = QColor("#278250");
     waveform.staticMode.quiet = QColor("#B43078AD");
     waveform.staticMode.peak = QColor("#C0007E8A");
-    waveform.multiBandMode.colors = {
-        QColor("#C64B4B"), QColor("#388C4F"), QColor("#3B64B7"),
-    };
     waveform.colorMapMode.offset = {0.05f, 0.25f, 0.50f, 0.18f};
     waveform.colorMapMode.slope = {0.0f, 0.35f, 0.15f, 0.75f};
     waveform.splitStereo.divider = QColor("#AEBCCA");

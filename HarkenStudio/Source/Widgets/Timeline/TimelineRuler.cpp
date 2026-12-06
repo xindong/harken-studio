@@ -136,14 +136,15 @@ int TimelineRuler::timeRulerHeight() const
 {
     if (!panel_->hasTimeline())
         return panel_->timelineMetrics().rulerHeight;
-    const QFontMetrics metrics(FontManager::instance().getFont(FontRole::Body), this);
-    const int primaryHeight = std::max(metrics.height() + ThemeManager::instance().metrics().timeAxis.majorTickLength,
-        ThemeManager::instance().metrics().iconExtent);
+    const auto& metrics = ThemeManager::instance().metrics();
+    const QFontMetrics primaryFont(FontManager::instance().getFont(FontRole::Body), this);
+    const int tickBandHeight = panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment
+        ? std::max(metrics.timeAxis.majorTickLength, metrics.timeAxis.handleBandHeight) + metrics.borderWidth
+        : metrics.timeAxis.majorTickLength;
+    const int primaryHeight = std::max(primaryFont.height() + tickBandHeight, metrics.iconExtent);
     const int secondaryHeight = panel_->hasSecondaryAxis()
         ? QFontMetrics(FontManager::instance().getFont(FontRole::Caption), this).height() : 0;
-    const int markerHeight = panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment
-        ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
-    return primaryHeight + secondaryHeight + markerHeight;
+    return primaryHeight + secondaryHeight;
 }
 
 QRect TimelineRuler::timeAxisRect() const
@@ -161,7 +162,6 @@ TimelineStyleView TimelineRuler::styleView() const
     style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
-    style.axisTick = snapshot->ui.colors.borderTick;
     style.textPrimary = snapshot->ui.colors.textPrimary;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
@@ -180,23 +180,22 @@ void TimelineRuler::paintEvent(QPaintEvent*)
     const int canvasWidth = std::max(1, panel_->timelineViewportWidth());
     const auto theme = ThemeManager::instance().snapshot();
     const bool dualAxis = panel_->hasSecondaryAxis();
-    const int labelHeight = markerLane_->isVisible() ? markerLane_->y() : rulerHeight;
+    const int border = theme->ui.metrics.borderWidth;
+    const int axisHeight = markerLane_->isVisible() ? rulerHeight - border : rulerHeight;
+    const int tickBottom = markerLane_->isVisible() ? axisHeight - 1 : axisHeight - 2;
     const int divider = panel_->laneHeaderDividerWidth();
     const int headerEnd = headerWidth - divider;
     painter.fillRect(0, 0, headerEnd, height(), style.canvasBackground);
-    painter.fillRect(headerWidth, 0, canvasWidth, labelHeight, style.canvasBackground);
+    painter.fillRect(headerWidth, 0, canvasWidth, rulerHeight, style.canvasBackground);
     painter.fillRect(headerWidth + canvasWidth, 0, width() - headerWidth - canvasWidth,
         height(), style.canvasBackground);
-    auto primaryColors = theme->ui.colors;
-    primaryColors.textSecondary = primaryColors.textPrimary;
-    drawTimeAxisRuler(painter, primaryColors, theme->ui.metrics.timeAxis,
-        QRect(headerWidth, 0, canvasWidth, labelHeight),
+    drawTimeAxisRuler(painter, style.timeline.grid, style.textPrimary, theme->ui.metrics.timeAxis,
+        QRect(headerWidth, 0, canvasWidth, axisHeight), tickBottom,
         panel_->timeTicks(), FontRole::Body, TimeAxisLabelAlignment::AfterTick, dualAxis);
     painter.setPen(style.canvasBorder);
     painter.drawLine(0, rulerHeight - 1, headerEnd - 1, rulerHeight - 1);
     painter.drawLine(markerLane_->isVisible() ? headerWidth + canvasWidth : headerWidth,
         rulerHeight - 1, width() - 1, rulerHeight - 1);
-    const int border = theme->ui.metrics.borderWidth;
     painter.fillRect(headerWidth - border, 0, border, rulerHeight, style.canvasBorder);
     if (divider > 0) {
         painter.fillRect(headerEnd, 0, border, rulerHeight, style.canvasBorder);
@@ -211,7 +210,10 @@ void TimelineRuler::paintEvent(QPaintEvent*)
         const QColor color = highlighted
             ? themeStateColor(style.music.cursor, style.textPrimary, ThemeStateLayer::Highlight)
             : style.music.cursor;
-        TimelineRenderer::drawCursorLine(painter, color, x, timeAxisRect());
+        QRect cursorLine = timeAxisRect();
+        if (markerLane_->isVisible())
+            cursorLine.setBottom(markerLane_->y() - 1);
+        TimelineRenderer::drawCursorLine(painter, color, x, cursorLine);
         TimelineRenderer::drawCursorHandle(painter, color,
             themeStateColor(color, style.textPrimary, ThemeStateLayer::Highlight), grip);
     }

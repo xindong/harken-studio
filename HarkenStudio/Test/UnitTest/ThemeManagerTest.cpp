@@ -184,7 +184,7 @@ TEST(ThemeManager, ScalingPreservesNonSpatialThemeValuesAndAutomaticRecipeBounds
     EXPECT_EQ(scaled.domains.meter.peakMeter.metrics.rmsWidthRatio,
               base.domains.meter.peakMeter.metrics.rmsWidthRatio);
     EXPECT_EQ(scaled.domains.waveform.amplitudeScale, base.domains.waveform.amplitudeScale);
-    EXPECT_EQ(scaled.domains.waveform.multiBandMode, base.domains.waveform.multiBandMode);
+    EXPECT_EQ(scaled.domains.waveform.staticMode, base.domains.waveform.staticMode);
     EXPECT_EQ(scaled.thirdParty.qtAds.dropOverlayOpacity, base.thirdParty.qtAds.dropOverlayOpacity);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().minimum, -1);
     EXPECT_EQ(scaled.ui.recipes.entries.first().items.first().maximum, -1);
@@ -769,7 +769,10 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         QStringLiteral("meter.lufsShortTerm"), QStringLiteral("meter.lufsIntegrated"),
         QStringLiteral("knob.indicator"), QStringLiteral("bus.background"),
         QStringLiteral("timeline.clipBorder"), QStringLiteral("timeline.clipSelectedBorder"),
-        QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track")};
+        QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track"),
+        QStringLiteral("local.waveform.handle.loop"), QStringLiteral("local.waveform.multiband.low"),
+        QStringLiteral("local.waveform.multiband.mid"), QStringLiteral("local.waveform.multiband.high"),
+        QStringLiteral("local.timeline.track.background.alternate")};
     const QColor packageColor(QStringLiteral("#80123456"));
     const QColor builtinColor(QStringLiteral("#9000ffff"));
     const QColor privateColor(QStringLiteral("#a0ff00ff"));
@@ -824,12 +827,11 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         expected[builtinId][dark].insert(tickKey, mutedColor);
         expected[builtinId][dark].insert(backgroundKey, QColor(Qt::green));
         expected[builtinId][dark].insert(shellKey, privateColor);
-        for (const auto& domain : {"curve", "waveform"})
-            expected[builtinId][dark].insert(QStringLiteral("local.") + QLatin1StringView(domain) + QStringLiteral(".ruler.background"), mutedColor);
+        expected[builtinId][dark].insert(QStringLiteral("local.curve.ruler.background"), mutedColor);
+        expected[builtinId][dark].insert(QStringLiteral("local.waveform.shell.background"), mutedColor);
         expected[builtinId][dark].insert(QStringLiteral("local.timeline.shell.background"), mutedColor);
         expected[builtinId][dark].insert(meterRulerKey, secondaryColor);
         expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background.body"), mutedColor);
-        expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background.alternate"), privateColor);
         expected[builtinId][dark].insert(secondaryAccentKey, QColor(160, 95, 160));
         expected[missingId][format == QStringLiteral("ThemePaletteColors") ? dark : QString()]
             .insert(infoKey, privateColor);

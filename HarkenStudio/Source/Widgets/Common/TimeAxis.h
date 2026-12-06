@@ -54,9 +54,9 @@ QString formatTimeNanoseconds(int64_t nanoseconds, int minimumDecimals = 0, int 
 QString formatTimeMinutesSecondsMilliseconds(int64_t nanoseconds,
     int minimumDecimals = 3, int maximumDecimals = 3);
 QColor timeAxisTickColor(const QColor& tick, bool major);
-void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
+void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
-    const QRect& bounds, const TimeAxisTicks& ticks, FontRole role = FontRole::Caption,
+    const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role = FontRole::Caption,
     TimeAxisLabelAlignment alignment = TimeAxisLabelAlignment::Center, bool pairedLabels = false);
 void drawTimeAxisGrid(QPainter& painter, const QColor& majorColor,
     const QRect& bounds, const TimeAxisTicks& ticks, const QColor& minorColor = {},

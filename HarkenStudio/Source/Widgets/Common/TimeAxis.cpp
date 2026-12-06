@@ -198,9 +198,9 @@ TimeAxisTicks buildNanosecondTimeAxisTicks(NanosecondPosition start, double span
     return result;
 }
 
-void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
+void drawTimeAxisRuler(QPainter& painter, const QColor& gridColor, const QColor& textColor,
     const ThemeMetrics::TimeAxis& geometry,
-    const QRect& bounds, const TimeAxisTicks& ticks, FontRole role,
+    const QRect& bounds, int tickBottom, const TimeAxisTicks& ticks, FontRole role,
     TimeAxisLabelAlignment alignment, bool pairedLabels)
 {
     painter.save();
@@ -214,9 +214,9 @@ void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
     int lastLabelRight = bounds.left();
     for (const auto& tick : ticks.ticks) {
         const int x = bounds.left() + tick.pixel;
-        painter.setPen(timeAxisTickColor(colors.borderTick, tick.major));
+        painter.setPen(timeAxisTickColor(gridColor, tick.major));
         const int tickHeight = tick.major ? geometry.majorTickLength : geometry.minorTickLength;
-        painter.drawLine(x, bounds.bottom() + 1 - tickHeight, x, bounds.bottom());
+        painter.drawLine(x, tickBottom + 1 - tickHeight, x, tickBottom);
         if (tick.label.isEmpty())
             continue;
         const int textWidth = std::max(metrics.horizontalAdvance(tick.label),
@@ -228,15 +228,15 @@ void drawTimeAxisRuler(QPainter& painter, const ThemeColors& colors,
         if (left >= lastLabelRight + padding && left + textWidth <= bounds.right() - padding) {
             if (pairedLabels && !tick.secondaryLabel.isEmpty()) {
                 painter.setFont(secondaryFont);
-                painter.setPen(colors.textSecondary);
+                painter.setPen(textColor);
                 painter.drawText(QRect(left, bounds.top(), textWidth, secondaryHeight),
                     Qt::AlignLeft | Qt::AlignVCenter, tick.secondaryLabel);
-                painter.setPen(colors.borderTick);
+                painter.setPen(gridColor);
                 painter.drawLine(left, bounds.top() + secondaryHeight - 1,
                     left + textWidth - 1, bounds.top() + secondaryHeight - 1);
             }
             painter.setFont(primaryFont);
-            painter.setPen(colors.textSecondary);
+            painter.setPen(textColor);
             painter.drawText(QRect(left, bounds.top() + secondaryHeight, textWidth,
                     bounds.height() - secondaryHeight - geometry.majorTickLength),
                 Qt::AlignLeft | Qt::AlignVCenter, tick.label);

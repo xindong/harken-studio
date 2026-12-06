@@ -17,43 +17,6 @@ AmplitudeScale WaveformRenderer::amplitudeScale(const WaveformStyle& style, doub
 }
 
 
-QColor WaveformRenderer::bandToColor(float low, float mid, float high,
-                                     const WaveformStyle::MultiBandMode& style)
-{
-    low  *= style.gains[0];
-    mid  *= style.gains[1];
-    high *= style.gains[2];
-
-    float maxV = std::max({low, mid, high});
-    if (maxV < 1e-6f)
-        return {};
-
-    float inv = 1.0f / maxV;
-    float wL = low  * inv;
-    float wM = mid  * inv;
-    float wH = high * inv;
-
-    float r = style.colors[0].redF() * wL
-        + style.colors[1].redF() * wM
-        + style.colors[2].redF() * wH;
-    float g = style.colors[0].greenF() * wL
-        + style.colors[1].greenF() * wM
-        + style.colors[2].greenF() * wH;
-    float b = style.colors[0].blueF() * wL
-        + style.colors[1].blueF() * wM
-        + style.colors[2].blueF() * wH;
-
-    return QColor::fromRgbF(
-        std::clamp(r, 0.0f, 1.0f),
-        std::clamp(g, 0.0f, 1.0f),
-        std::clamp(b, 0.0f, 1.0f),
-        style.alpha * (style.colors[0].alphaF() * wL
-            + style.colors[1].alphaF() * wM
-            + style.colors[2].alphaF() * wH) / (wL + wM + wH)
-    );
-}
-
-
 WaveformRenderer::ResolvedChannel WaveformRenderer::resolveChannel(
     WaveChannelSource source, uint32_t numChannels, bool hasMidSideData)
 {
@@ -176,12 +139,6 @@ void WaveformRenderer::render(QPainter& painter,
             : numPeaks - 1 + (frame - lastStart) / std::max(1.0, dataFrames - lastStart);
     };
 
-    bool hasBand = data.hasBandData() && (options.colorMode == WaveColorMode::MultiBand);
-
-    WaveColorMode effectiveMode = options.colorMode;
-    if (options.colorMode == WaveColorMode::MultiBand && !data.hasBandData())
-        effectiveMode = WaveColorMode::Static;
-
     for (int x = 0; x < w; ++x) {
         const double peakStartF = frameCount > 0.0
             ? peakAtFrame(startFrame + double(x) / w * frameCount)
@@ -195,7 +152,6 @@ void WaveformRenderer::render(QPainter& painter,
         if (peakEnd <= peakStart) peakEnd = peakStart + 1;
 
         float pixelMin, pixelMax;
-        float bandLow = 0.0f, bandMid = 0.0f, bandHigh = 0.0f;
 
         if (rc.isMidSide) {
             uint32_t msBase = rc.msChannel * numPeaks * 2;
@@ -223,21 +179,6 @@ void WaveformRenderer::render(QPainter& painter,
                 float monoMax = sumMax * inv;
                 if (monoMin < pixelMin) pixelMin = monoMin;
                 if (monoMax > pixelMax) pixelMax = monoMax;
-
-                if (hasBand) {
-                    for (uint32_t ch = 0; ch < numCh; ++ch) {
-                        uint32_t boff = ch * numPeaks * 3 + p * 3;
-                        bandLow  += data.bandData[boff]     * inv;
-                        bandMid  += data.bandData[boff + 1] * inv;
-                        bandHigh += data.bandData[boff + 2] * inv;
-                    }
-                }
-            }
-
-            int bandCount = peakEnd - peakStart;
-            if (bandCount > 1 && hasBand) {
-                float invB = 1.0f / static_cast<float>(bandCount);
-                bandLow *= invB; bandMid *= invB; bandHigh *= invB;
             }
         } else {
             uint32_t ch = static_cast<uint32_t>(std::max(0, rc.ch));
@@ -250,19 +191,6 @@ void WaveformRenderer::render(QPainter& painter,
                 uint32_t off = ch * numPeaks * 2 + p * 2;
                 if (data.peaks[off] < pixelMin) pixelMin = data.peaks[off];
                 if (data.peaks[off + 1] > pixelMax) pixelMax = data.peaks[off + 1];
-
-                if (hasBand) {
-                    uint32_t boff = ch * numPeaks * 3 + p * 3;
-                    bandLow  += data.bandData[boff];
-                    bandMid  += data.bandData[boff + 1];
-                    bandHigh += data.bandData[boff + 2];
-                }
-            }
-
-            int bandCount = peakEnd - peakStart;
-            if (bandCount > 1 && hasBand) {
-                float invB = 1.0f / static_cast<float>(bandCount);
-                bandLow *= invB; bandMid *= invB; bandHigh *= invB;
             }
         }
 
@@ -276,7 +204,7 @@ void WaveformRenderer::render(QPainter& painter,
         int barH = std::max(1, yMin - yMax);
 
         QColor col;
-        switch (effectiveMode) {
+        switch (options.colorMode) {
             case WaveColorMode::Static: {
                 float amp = std::clamp(std::max(std::abs(pixelMin), std::abs(pixelMax)), 0.0f, 1.0f);
                 if (options.accentColor.isValid()) {
@@ -296,10 +224,6 @@ void WaveformRenderer::render(QPainter& painter,
                 }
                 break;
             }
-            case WaveColorMode::MultiBand:
-                col = bandToColor(bandLow, bandMid, bandHigh, style.multiBandMode);
-                break;
-
             case WaveColorMode::ColorMap: {
                 float normTop = static_cast<float>(centerY - static_cast<int>(offset(pixelMax)) - rect.y())
                     / static_cast<float>(h);

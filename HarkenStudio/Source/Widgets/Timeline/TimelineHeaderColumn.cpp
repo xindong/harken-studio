@@ -183,9 +183,10 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
     for (const auto& tick : ticks) {
         if (tick.label.isEmpty())
             continue;
-        painter.setPen(theme->ui.colors.borderTick);
+        painter.setPen(theme->domains.timeline.grid);
         const auto& geometry = theme->ui.metrics;
-        painter.drawLine(width() - geometry.timeAxis.minorTickLength - geometry.borderWidth, tick.y,
+        const int tickLength = geometry.spacingXSmall;
+        painter.drawLine(width() - tickLength - geometry.borderWidth, tick.y,
                          width() - geometry.borderWidth, tick.y);
         int labelTop = tick.y - metrics.height() / 2;
         if (tick.major) {
@@ -195,7 +196,7 @@ void TimelineHeaderColumn::paintEvent(QPaintEvent*)
         }
         painter.setPen(theme->ui.colors.textSecondary);
         painter.drawText(QRect(geometry.borderWidth, labelTop,
-                              width() - geometry.timeAxis.minorTickLength - geometry.timeAxis.labelPadding - geometry.borderWidth, metrics.height()),
+                              width() - tickLength - geometry.timeAxis.labelPadding - geometry.borderWidth, metrics.height()),
             Qt::AlignRight | Qt::AlignVCenter, tick.label);
     }
     const int border = theme->ui.metrics.borderWidth;
