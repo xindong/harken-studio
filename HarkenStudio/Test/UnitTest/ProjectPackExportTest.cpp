@@ -1067,6 +1067,7 @@ TEST(ProjectPackExport, RenameKeepsPackMetadataIdentitySelfConsistent)
     EXPECT_EQ(renamedEntry.value(QStringLiteral("packMetadata")).toObject().value(QStringLiteral("guid")),
               beforeEntry.value(QStringLiteral("packMetadata")).toObject().value(QStringLiteral("guid")));
 
+    const bool sameFile = QFileInfo::exists(output.filePath(QStringLiteral("afterName.bytes")));
     project.actions.front().rootItem->children.front()->name = QStringLiteral("afterName");
     const auto caseOnly = buildPersistedPackSet(project, root, opts);
     ASSERT_TRUE(caseOnly.success) << caseOnly.error.toStdString();
@@ -1075,6 +1076,8 @@ TEST(ProjectPackExport, RenameKeepsPackMetadataIdentitySelfConsistent)
     EXPECT_EQ(caseEntry.value(QStringLiteral("packStableId")), beforeEntry.value(QStringLiteral("packStableId")));
     EXPECT_EQ(caseEntry.value(QStringLiteral("path")).toString(), QStringLiteral("afterName.bytes"));
     EXPECT_TRUE(QFileInfo::exists(output.filePath(QStringLiteral("afterName.bytes"))));
+    EXPECT_EQ(QFileInfo::exists(output.filePath(QStringLiteral("AfterName.bytes"))), sameFile);
+    EXPECT_EQ(QFileInfo::exists(output.filePath(QStringLiteral("AfterName.json"))), sameFile);
 
     harken::studio::AssetRegistry::instance().clear();
 }
@@ -3292,6 +3295,63 @@ TEST(ProjectPackExport, CleanupRemovesOnlyRecognizedRedundantExports)
     EXPECT_EQ(oldWaveforms.entryList({QStringLiteral("*.vkd")}, QDir::Files), waveforms);
     EXPECT_EQ(readFileBytes(androidPack), otherPackBytes);
     EXPECT_EQ(readFileBytes(androidMetadata), otherMetadataBytes);
+}
+
+TEST(ProjectPackExport, CleanupUsesOnlyRecordsFromTheSameOutputRoot)
+{
+    PackWriteAccessProject context;
+    ASSERT_NO_FATAL_FAILURE(context.setup());
+    const auto initial = buildPersistedPackSet(context.project, context.root, context.options);
+    ASSERT_TRUE(initial.success) << initial.error.toStdString();
+    const auto differentlyCasedRoot = context.directory.filePath(QStringLiteral("Exports"));
+    const bool sameRoot = QDir(differentlyCasedRoot).exists();
+    const QDir destination(QDir(differentlyCasedRoot).filePath(QStringLiteral("Windows")));
+    const auto sidecar = destination.filePath(QStringLiteral("One.json"));
+    if (sameRoot) {
+        ASSERT_TRUE(QFile::remove(context.live.filePath(QStringLiteral("One.bytes"))));
+    } else {
+        ASSERT_TRUE(QDir().mkpath(destination.path()));
+        ASSERT_NO_FATAL_FAILURE(writeFileBytes(sidecar, "User data"));
+    }
+    const auto originalSidecar = readFileBytes(context.live.filePath(QStringLiteral("One.json")));
+    ASSERT_FALSE(originalSidecar.isEmpty());
+
+    context.project.actions.clear();
+    context.options.cleanRedundantExports = true;
+    const auto cleaned = buildPersistedPackSet(context.project, differentlyCasedRoot, context.options);
+    ASSERT_TRUE(cleaned.success) << cleaned.error.toStdString();
+    if (sameRoot) {
+        EXPECT_FALSE(QFileInfo::exists(sidecar));
+    } else {
+        EXPECT_EQ(readFileBytes(sidecar), QByteArray("User data"));
+        EXPECT_EQ(readFileBytes(context.live.filePath(QStringLiteral("One.json"))), originalSidecar);
+        EXPECT_TRUE(QFileInfo::exists(context.live.filePath(QStringLiteral("One.bytes"))));
+    }
+}
+
+TEST(ProjectPackExport, CleanupFollowsFilesystemIdentityAfterChangingPlatformNameCase)
+{
+    PackWriteAccessProject context;
+    ASSERT_NO_FATAL_FAILURE(context.setup());
+    const auto initial = buildPersistedPackSet(context.project, context.root, context.options);
+    ASSERT_TRUE(initial.success) << initial.error.toStdString();
+    const auto sidecar = context.live.filePath(QStringLiteral("Init.bytes.meta"));
+    ASSERT_NO_FATAL_FAILURE(writeFileBytes(sidecar, "Unity GUID"));
+    const QDir renamed(QDir(context.root).filePath(QStringLiteral("windows")));
+    const bool sameDirectory = renamed.exists();
+    ASSERT_EQ(context.project.platforms.front().name, QStringLiteral("Windows"));
+    context.project.platforms.front().name = QStringLiteral("windows");
+    context.options.cleanRedundantExports = true;
+
+    const auto cleaned = buildPersistedPackSet(context.project, context.root, context.options);
+    ASSERT_TRUE(cleaned.success) << cleaned.error.toStdString();
+    EXPECT_TRUE(QFileInfo::exists(renamed.filePath(QStringLiteral("Init.bytes"))));
+    EXPECT_TRUE(QFileInfo::exists(renamed.filePath(QStringLiteral("One.bytes"))));
+    EXPECT_EQ(QFileInfo::exists(context.live.filePath(QStringLiteral("Init.bytes"))), sameDirectory);
+    EXPECT_EQ(QFileInfo::exists(context.live.filePath(QStringLiteral("Init.json"))), sameDirectory);
+    EXPECT_EQ(QFileInfo::exists(context.live.filePath(QStringLiteral("One.bytes"))), sameDirectory);
+    EXPECT_EQ(QFileInfo::exists(context.live.filePath(QStringLiteral("One.json"))), sameDirectory);
+    EXPECT_EQ(readFileBytes(sidecar), QByteArray("Unity GUID"));
 }
 
 TEST(ProjectPackExport, PersistentSourceDigestsTrackContentAcrossReloadAndReplacement)

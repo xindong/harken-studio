@@ -48,6 +48,7 @@ ProjectPublishPage::ProjectPublishPage(QWidget* parent)
     buildAutoCleanRedundantExportsCheckBox_ = new QCheckBox();
     buildAutoCleanRedundantExportsCheckBox_->setObjectName(QStringLiteral("buildAutoCleanRedundantExportsCheckBox"));
     auto* autoCleanLabel = new QLabel(tr("Auto-clean Redundant Exports"));
+    buildAutoCleanRedundantExportsCheckBox_->setAccessibleName(autoCleanLabel->text());
     form->addRow(autoCleanLabel, buildAutoCleanRedundantExportsCheckBox_);
     const auto autoCleanTopic = ContextTopic::forPanel(QStringLiteral("settings.publish.auto_clean_redundant_exports"));
     ContextInfo::tag(autoCleanLabel, autoCleanTopic);

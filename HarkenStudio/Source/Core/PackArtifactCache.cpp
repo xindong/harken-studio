@@ -92,9 +92,16 @@ void PackArtifactCache::removePaths(const QStringList& paths)
 {
     if (paths.isEmpty()) return;
     QSet<QString> removedPaths;
-    for (const auto& path : paths) removedPaths.insert(QDir::cleanPath(path).toCaseFolded());
+    QSet<QString> foldedPaths;
+    for (const auto& path : paths) {
+        const auto absolute = QDir::cleanPath(path);
+        removedPaths.insert(absolute);
+        foldedPaths.insert(absolute.toCaseFolded());
+    }
     if (artifacts_.removeIf([&](const auto& artifact) {
-            return removedPaths.contains(QDir::cleanPath(artifact.outputPath).toCaseFolded());
+            const auto absolute = QDir::cleanPath(artifact.outputPath);
+            return removedPaths.contains(absolute)
+                || (foldedPaths.contains(absolute.toCaseFolded()) && !QFileInfo::exists(absolute));
         }) != 0)
         emit changed();
 }

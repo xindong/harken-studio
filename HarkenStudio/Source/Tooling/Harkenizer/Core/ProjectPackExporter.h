@@ -183,7 +183,7 @@ public:
 
     struct RedundantExportScope
     {
-        QStringList obsoletePlatformDirectories;
+        QMap<QString, QString> obsoleteTargets;
         QStringList unselectedPlatformDirectories;
         QMap<QString, QStringList> recordedPackPaths;
         QString waveformDirectory;

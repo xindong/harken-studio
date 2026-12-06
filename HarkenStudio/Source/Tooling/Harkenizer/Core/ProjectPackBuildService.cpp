@@ -142,7 +142,7 @@ Result run(const Request& request)
             QMap<QString, QJsonArray> retained;
             for (const auto& built : result.platforms)
                 retained.insert(QDir(built.outputDir).absolutePath(), built.result.outputs);
-            options.packBuildState->retainOutputs(cleanupScope->obsoletePlatformDirectories, retained);
+            options.packBuildState->retainOutputs(cleanupScope->obsoleteTargets.keys(), retained);
         }
         result.canceled = result.finalizationResult.canceled || canceled();
     }

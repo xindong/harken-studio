@@ -23,7 +23,7 @@ public:
     bool flush();
     ProjectPackExporter::RedundantExportScope redundantExportScope(
         const QString& outputRoot, const QStringList& selectedPlatformIds) const;
-    void retainOutputs(const QStringList& obsoletePlatformDirectories, const QMap<QString, QJsonArray>& outputs);
+    void retainOutputs(const QStringList& obsoleteTargets, const QMap<QString, QJsonArray>& outputs);
     QString resourceFingerprint(const QString& relativePackPath) const;
     std::optional<QJsonArray> mediaResults(const QString& relativePackPath) const;
     void setResourceFingerprint(const QString& relativePackPath, const QString& fingerprint);

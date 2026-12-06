@@ -483,28 +483,36 @@ ProjectPackExporter::RedundantExportScope PackBuildState::redundantExportScope(
     const auto& project = snapshot_->project;
     auto scope = ProjectPackExporter::redundantExportScope(outputRoot, project, selectedPlatformIds);
     const QDir root(outputRoot);
-    const auto rootKey = root.absolutePath().toCaseFolded();
-    QSet<QString> currentDirectories;
+    const auto rootPath = root.absolutePath();
+    QStringList currentDirectories;
     for (const auto& platform : project.platforms)
-        currentDirectories.insert(QDir::cleanPath(ProjectPackExporter::platformOutputDir(outputRoot, platform)).toCaseFolded());
+        currentDirectories.append(ProjectPackExporter::platformOutputDir(rootPath, platform));
     for (auto target = targets_.constBegin(); target != targets_.constEnd(); ++target) {
         if (!QDir::isAbsolutePath(target.key())) continue;
-        const auto directory = QDir::cleanPath(target.key());
-        const auto key = directory.toCaseFolded();
-        if (QFileInfo(directory).absolutePath().toCaseFolded() != rootKey) continue;
-        if (!currentDirectories.contains(key))
-            scope.obsoletePlatformDirectories.append(target.key());
-        scope.recordedPackPaths[key].append(target.value().toObject().value(QStringLiteral("packs")).toObject().keys());
+        const QFileInfo recorded(QDir::cleanPath(target.key()));
+        const auto parent = recorded.absolutePath();
+        if (parent.compare(rootPath, Qt::CaseInsensitive) != 0 || !PathUtils::isSamePath(parent, rootPath)
+            || recorded.isSymLink())
+            continue;
+        auto directory = root.filePath(recorded.fileName());
+        const auto current = std::find_if(currentDirectories.cbegin(), currentDirectories.cend(), [&](const auto& path) {
+            return path.compare(directory, Qt::CaseInsensitive) == 0 && PathUtils::isSamePath(path, directory);
+        });
+        if (current == currentDirectories.cend())
+            scope.obsoleteTargets.insert(target.key(), directory);
+        else
+            directory = *current;
+        scope.recordedPackPaths[directory].append(target.value().toObject().value(QStringLiteral("packs")).toObject().keys());
     }
     scope.recordedWaveformPaths = waveforms_.keys();
     return scope;
 }
 
-void PackBuildState::retainOutputs(const QStringList& obsoletePlatformDirectories,
+void PackBuildState::retainOutputs(const QStringList& obsoleteTargets,
                                    const QMap<QString, QJsonArray>& outputs)
 {
-    for (const auto& directory : obsoletePlatformDirectories)
-        targets_.remove(directory);
+    for (const auto& target : obsoleteTargets)
+        targets_.remove(target);
     for (auto target = outputs.cbegin(); target != outputs.cend(); ++target) {
         auto state = targets_.value(target.key()).toObject();
         auto packs = state.value(QStringLiteral("packs")).toObject();
