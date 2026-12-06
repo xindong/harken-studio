@@ -12,7 +12,7 @@ v7/v8 工程升级时同步转换历史输出路由字段及效果条目结构�
 |---|---|---|
 | Export Directory | 工程目录下 BuildPacks | 以工程目录为相对路径基准，无法相对化时保留绝对路径 |
 | Auto-clean Redundant Exports | 开启 | 全量导出的所有选中平台成功后，清理本轮不再需要的 Harken 产物 |
-| Waveform File Directory | BuildPacks/Waveforms | 与发布目录采用相同路径保存方式 |
+| Waveform File Directory | BuildPacks/Waveforms | 与导出目录采用相同路径保存方式 |
 | Pack 包体 | 平台目录下的 Init.bytes、Action 包等 | Init 始终包含，未变化时可复用 |
 | 包伴随 JSON | 每个 .bytes 同目录、同名 .json | 必含 packMetadataVersion 和名称映射；可附加 metadata、waveforms |
 | Export Project Information | 默认关闭 | 开启后在发布根目录输出 Project.json，与平台目录并列 |
@@ -45,7 +45,7 @@ CLI 构建结果的每个媒体包含 `format`、`originalBytes`、`outputBytes`
 
 ## 独立构建入口
 
-GUI、IPC 与 CLI 共用打包静态库，内部保留 `harkenizer_core`、`harkenizer_build` 等目标名称，覆盖工程构建计划、媒体准备、资源编译调度、共享逻辑编译、包体装配、直接写入、根目录 Project.json 和自清理。独立 Harkenizer 和 packc 程序均不再交付，不新增内核 DLL。主打包链直接调用资源编译库生成内存条目。
+GUI、IPC 与 CLI 共用打包静态库，内部保留 `harkenizer_core`、`harkenizer_build` 等目标名称，覆盖工程构建计划、媒体准备、资源编译调度、共享逻辑编译、包体装配、直接写入、根目录 Project.json 和冗余产物清理。独立 Harkenizer 和 packc 程序均不再交付，不新增内核 DLL。主打包链直接调用资源编译库生成内存条目。
 
 Studio 的 Publisher 窗口及操作命令与 CLI 命令目录分别注册；共享打包服务不要求 CLI 带入桌面交互。`validate_pack_build_readiness` 按工程平台复用实际打包及 Current World 的总线发布校验，非中性 pan／pitch、Listener 相对路由等不支持配置会出现在预检错误中。
 
@@ -75,7 +75,7 @@ HarkenStudioCLI build --project <project.hsp> --all --platform-id <UUID> [--plat
 | 工程占用 | Studio 已打开同一工程时拒绝执行，不激活 Studio 窗口 |
 | 构建范围 | 显式指定全部包和平台 UUID。省略 `--clean-redundant` 时沿用工程设置，传入 `on` 或 `off` 时覆盖本次导出。沿用工程语言、元数据与波形设置 |
 | 参数边界 | 已保存工程入口不接受编辑输入、`--save` 或 `--timeout`；多次 `--platform-id` 必须合法、无重复且属于当前工程 |
-| 输出目录 | 默认使用工程配置；覆盖参数中的相对路径以工程目录为基准 |
+| 输出目录 | 默认使用工程配置；覆盖参数中的相对路径以工程目录为基准。CLI `--output` 与 IPC `output_path` 等同于把工程导出目录改到该处后导出，不写回工程；波形仍使用工程设置的波形目录。开启清理时，原导出目录中的包可能失去波形，重新导出该目录即可恢复 |
 | 只读范围 | 不改写创作文件；打包仍写出包体、伴随文件、`.cache/pack`、资产源状态及临时锁，不保证整个工程目录无写入 |
 | 目标发现 | JSON 提供 projectId、平台 id/name/basePlatform、语言、Action stableId/name |
 | JSON 输出 | `--json` 使用 CLI 的 `protocolVersion: 1` 与 `status` 外层结果；目标信息或构建结果位于 `result` |
@@ -133,7 +133,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | `state`、`packMetadataState` | 成功写入 → 下次比较 | 包体和同名 JSON 的文件身份、大小和修改时间，检测缺失、替换和一般修改；权限变化不使内容失效，不保存全文件摘要 |
 | `resourceFingerprint` | 资源编译 → 后续资源复用 | 仅在已知时保存；用于判断旧包内资源能否复用，与该包 state 绑定 |
 | `packs[...].media` | 构建结果 → Skipped／保留包报告 | 成功包的媒体格式、原始及产物字节数；未记录与空数组分别保留 |
-| `packs[...].waveforms` | 启用波形导出时 → 下次比较、自清理 | 相对伴随文件目录的波形路径数组；仅保存本包引用，未导出波形则没有该字段 |
+| `packs[...].waveforms` | 启用波形导出时 → 下次比较、冗余产物清理 | 相对伴随文件目录的波形路径数组；仅保存本包引用，未导出波形则没有该字段 |
 | `builds.json.waveforms` | 波形成功写入 → 下次比较 | 波形绝对路径到原生状态的唯一表；多个包／平台共享同一文件记录，空表不保存 |
 | `media/<conversion-key>.pcm` | SoundSourceDerivative → 媒体编译 | 40 字节头、32 字节 SHA-256、交错 float PCM。头含 magic、格式版本、采样率、声道数、循环起止和媒体修订；帧数从载荷推导 |
 | `media/<conversion-key>.vcm` | SoundSourceDerivative → 转换结果、Studio 试听 | 104 字节固定头、32 字节 SHA-256 及 Vorbis 编码块；保存预滚、帧数、循环点、包和 seek 表，独立于 Engine Pack 布局 |
@@ -164,7 +164,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | 打包选择 | 工程内 `.user/pack-export-selection.json` 保存个人选择。首次打开缺少此文件的工程时，优先从原有 QSettings 的 `PackExportSelection/<projectId>` 读取，其次读取工程旧缓存。写入成功后清理本工程的旧缓存文件，保留设置键供其他工程副本迁移。另存为会将当前选择写入新目录 |
 | 部分打包的保留包发现 | 仅部分打包实际进入构建时枚举最终平台目录，发现仍在磁盘上的保留包，用于容量合并与必要更新；成功缓存不是完整产物清单。完整复用不增加扫描，不保存失败清单或恢复标记 |
 | 输出清理 | 只删除已识别且本轮不需要的产物。未选中现存平台与其他输出根的目标记录保留，成功后移除本输出根的失效平台记录并裁剪选中平台包记录。缺少缓存记录的旧平台目录保留。单项删除失败后继续处理其余文件，收尾报告错误 |
-| 目标记录回收 | 读状态表时按当前平台定义移除已删除平台；状态表确有变更而需要保存时顺便移除已不存在的目标目录。完整命中不为此扫描其他目标，仍存在的其他输出根记录保留 |
+| 目标记录回收 | 读状态表时保留已删除平台的目标记录，失败或退出本轮的包保留空记录，供冗余产物清理识别失效目录和残留伴随文件。清理成功后移除本输出根的失效平台记录，并裁剪选中平台包记录。状态表确有变更而需要保存时，顺便移除已不存在的目标目录和波形文件记录；完整命中不为此扫描。其他仍存在的输出根记录保留 |
 
 源身份保留严格的变更状态：Windows 本地 NTFS／ReFS 使用卷／文件 ID、大小、LastWriteTime、ChangeTime；macOS 本地 APFS 使用设备、inode、大小、mtime、ctime；Linux 使用满足精度要求的相应状态。不能可靠获得源状态时不复用旧源摘要。生成的包体、JSON 和波形只保存文件身份、大小、mtime，设为只读不触发重写；这是一般变更检测，不承担内容完整性审计，也不检测人为原位修改后恢复大小和 mtime 的情况。
 

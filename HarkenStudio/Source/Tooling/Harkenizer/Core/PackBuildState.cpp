@@ -484,7 +484,6 @@ ProjectPackExporter::RedundantExportScope PackBuildState::redundantExportScope(
     auto scope = ProjectPackExporter::redundantExportScope(outputRoot, project, selectedPlatformIds);
     const QDir root(outputRoot);
     const auto rootKey = root.absolutePath().toCaseFolded();
-    const auto rootPrefix = rootKey.endsWith(QLatin1Char('/')) ? rootKey : rootKey + QLatin1Char('/');
     QSet<QString> currentDirectories;
     for (const auto& platform : project.platforms)
         currentDirectories.insert(QDir::cleanPath(ProjectPackExporter::platformOutputDir(outputRoot, platform)).toCaseFolded());
@@ -492,7 +491,7 @@ ProjectPackExporter::RedundantExportScope PackBuildState::redundantExportScope(
         if (!QDir::isAbsolutePath(target.key())) continue;
         const auto directory = QDir::cleanPath(target.key());
         const auto key = directory.toCaseFolded();
-        if (key == rootKey || !key.startsWith(rootPrefix)) continue;
+        if (QFileInfo(directory).absolutePath().toCaseFolded() != rootKey) continue;
         if (!currentDirectories.contains(key))
             scope.obsoletePlatformDirectories.append(target.key());
         scope.recordedPackPaths[key].append(target.value().toObject().value(QStringLiteral("packs")).toObject().keys());
@@ -516,13 +515,15 @@ void PackBuildState::retainOutputs(const QStringList& obsoletePlatformDirectorie
         state.insert(QStringLiteral("packs"), packs);
         targets_.insert(target.key(), state);
     }
-    for (const auto& path : waveforms_.keys())
-        if (!QFileInfo::exists(path)) waveforms_.remove(path);
 }
 
 bool PackBuildState::flush()
 {
     if (targets_ == persisted_ && waveforms_ == persistedWaveforms_) return true;
+    for (const auto& path : targets_.keys())
+        if (!QDir(path).exists()) targets_.remove(path);
+    for (const auto& path : waveforms_.keys())
+        if (!QFileInfo::exists(path)) waveforms_.remove(path);
     if (!QDir().mkpath(QFileInfo(cachePath_).absolutePath())) return false;
     QJsonObject state{{QStringLiteral("version"), kPackBuildStateVersion}, {QStringLiteral("targets"), targets_}};
     if (!waveforms_.isEmpty()) state.insert(QStringLiteral("waveforms"), waveforms_);

@@ -62,7 +62,7 @@ def publish(studio_cli, project, platform, output, release_format="directory"):
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".harken-release-") as work:
         canonical = Path(work) / "canonical"
         command = [str(studio_cli), "build", "--project", str(project), "--all",
-                   "--platform-id", platform, "--clean-redundant", "on", "--output", str(canonical), "--json"]
+                   "--platform-id", platform, "--clean-redundant", "off", "--output", str(canonical), "--json"]
         built = subprocess.run(command, check=True, stdout=subprocess.PIPE)
         result = json.loads(built.stdout)["result"]
         if not result["success"] or not result["finalization"]["success"]:

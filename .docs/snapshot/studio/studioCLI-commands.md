@@ -260,7 +260,7 @@ harken> save_project
 | 输入 | 当前内存工程，含未保存编辑 | 磁盘上完整已保存工程 |
 | 平台 | 默认工程导出选择；可传 `platform_id` 或 `platform_ids` | 显式一个或多个 `--platform-id` |
 | 范围 | 导出选择、指定 Action 或 `all:true` | 要求 `--all` |
-| 清理 | 可选 `clean_redundant` 覆盖工程设置，所有选中平台成功后才清理 | 可选 `--clean-redundant on/off` 覆盖工程设置 |
+| 清理 | 可选 `clean_redundant` 覆盖工程设置，所有选中平台成功后才清理。`output_path` 等同于改工程导出目录后导出 | 可选 `--clean-redundant on/off` 覆盖工程设置。`--output` 等同于改工程导出目录后导出 |
 | 保存 | `--save` 或 `save_project` 决定是否保存创作文件 | 不接受编辑输入、`--save` 或 `--timeout` |
 | 共同服务 | 同一工程格式、包体格式、校验与 `ProjectPackBuildService` | 同左 |
 

@@ -240,7 +240,7 @@ void ProjectPublishPage::onPackBuildOutputDirEditingFinished()
     if (text == baselinePackBuildOutputDir_) { sync(); return; }
     if (project->packBuildOutputDir != baselinePackBuildOutputDir_) {
         sync();
-        showError(tr("The publish directory changed while you were editing. The current setting was restored."));
+        showError(tr("The export directory changed while you were editing. The current setting was restored."));
         return;
     }
     if (!PathUtils::isValidPackBuildOutputDir(text, project->projectPath)) { sync(); return; }
