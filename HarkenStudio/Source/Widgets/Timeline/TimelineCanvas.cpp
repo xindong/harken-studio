@@ -322,17 +322,15 @@ TimelineStyleView TimelineCanvas::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.contentBackground;
+    style.canvasBackground = snapshot->domains.timeline.trackBackground;
     style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
-    style.axisTick = snapshot->ui.colors.borderTick;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.waveform = snapshot->domains.waveform;
     style.waveformExponent = panel_->viewKind() == TimelineEditorPanel::ViewKind::Track
         ? panel_->amplitudeExponent() : 1.0;
-    style.curve = snapshot->domains.curve;
     style.metrics = snapshot->ui.metrics;
     style.accent = snapshot->ui.colors.activated;
     style.textPrimary = snapshot->ui.colors.textPrimary;
@@ -421,7 +419,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         }
         const ClipContent& content = *entry;
         item.rect = area;
-        item.laneIndex = laneIndex;
         item.clipIndex = clipIndex;
         item.guid = guid;
         item.label = content.label;
@@ -469,7 +466,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         rect.rect = laneRect(lane);
         if (rect.rect.bottom() < exposed.top() || rect.rect.top() > exposed.bottom())
             continue;
-        rect.index = lane;
         rect.highlighted = !data.frameless && ((dropVisible_ && dropLegal_ && dropLane_ == lane)
             || (dragMode_ == DragMode::Move && previewLane_ == lane));
         rect.selected = false;
@@ -517,7 +513,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
             TimelineClipItem item;
             fillClipItem(item, clip.laneIndex, clipIndex, area, clip.guid, start,
                          clip.duration);
-            item.laneIndex = drawLane;
             item.residual = false;
             item.state = TimelineClipVisualState::Selected;
             data.clipItems.append(item);

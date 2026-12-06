@@ -29,8 +29,11 @@ namespace {
 constexpr auto kBuiltinThemeId = "harken.studio.default";
 
 const QStringList retiredColorTargets{
+    QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"),
     QStringLiteral("toolbar.background"), QStringLiteral("timeline.clipText"), QStringLiteral("timeline.clipSelected"),
-    QStringLiteral("timeline.transition"),
+    QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
+    QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
+    QStringLiteral("waveform.multiBand.color2"),
     QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"), QStringLiteral("startup.wave.high"),
     QStringLiteral("startup.wave.highlight"), QStringLiteral("startup.logo.base"), QStringLiteral("startup.logo.mid"),
     QStringLiteral("startup.logo.highlight")};
@@ -758,7 +761,11 @@ std::optional<SemanticDocuments> loadDocuments(
     {
         documents.tokens.colors.remove(key);
         documents.timeline.colors.remove(key);
+        documents.waveform.colors.remove(key);
     }
+    for (const auto& key : {QStringLiteral("waveform.multiBand.alpha"), QStringLiteral("waveform.multiBand.gain0"),
+                            QStringLiteral("waveform.multiBand.gain1"), QStringLiteral("waveform.multiBand.gain2")})
+        documents.waveform.metrics.remove(key);
     if (documents.tokens.colors.contains(legacyRuler))
     {
         const QString value = documents.tokens.colors.take(legacyRuler);
@@ -780,7 +787,6 @@ std::optional<SemanticDocuments> loadDocuments(
                                  QStringLiteral("header.background")})
         migrateToken(alias, QStringLiteral("table.shellBackground"), documents.tokens.colors);
     migrateToken(QStringLiteral("track.background"), QStringLiteral("timeline.trackBackground"), documents.timeline.colors);
-    migrateToken(QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"), documents.timeline.colors);
 
     for (auto assetIt = documents.assets.assets.begin();
          assetIt != documents.assets.assets.end(); ++assetIt)
@@ -897,6 +903,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
     COLOR_SLOT("container.fieldsBackground", ui.colors.fieldsBackground);
+    COLOR_SLOT("container.canvasBackground", ui.colors.canvasBackground);
     COLOR_SLOT("shell.headerBackground", ui.colors.shellHeaderBackground);
     COLOR_SLOT("dock.headerBackground", ui.colors.dockHeaderBackground);
     COLOR_SLOT("toolbar.control.background", ui.colors.toolbarControlBackground);
@@ -908,7 +915,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("table.contentBackground", ui.colors.tableContentBackground);
     COLOR_SLOT("table.border", ui.colors.tableBorder);
     COLOR_SLOT("track.background", domains.timeline.trackBackground);
-    COLOR_SLOT("track.backgroundAlternate", domains.timeline.trackBackgroundAlternate);
     COLOR_SLOT("tableHeader.background", ui.colors.tableShellBackground);
     COLOR_SLOT("header.tertiary", ui.colors.tableShellBackground);
     COLOR_SLOT("header.background", ui.colors.tableShellBackground);
@@ -989,19 +995,19 @@ auto waveformColorSlot(const QString& key, Snapshot& theme)
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
     COLOR_SLOT("waveform.rulerBackground", domains.waveform.rulerBackground);
+    COLOR_SLOT("waveform.canvasBackground", domains.waveform.canvasBackground);
+    COLOR_SLOT("waveform.border", domains.waveform.border);
+    COLOR_SLOT("waveform.grid", domains.waveform.grid);
     COLOR_SLOT("waveform.dbScale.grid", domains.waveform.dbScale.grid);
     COLOR_SLOT("waveform.dbScale.label", domains.waveform.dbScale.label);
     COLOR_SLOT("waveform.trimHandle", domains.waveform.trimHandle);
-    COLOR_SLOT("waveform.loopHandle", domains.waveform.loopHandle);
+    COLOR_SLOT("waveform.fadeHandle", domains.waveform.fadeHandle);
     COLOR_SLOT("waveform.static.quiet", domains.waveform.staticMode.quiet);
     COLOR_SLOT("waveform.static.peak", domains.waveform.staticMode.peak);
     COLOR_SLOT("waveform.splitStereo.divider", domains.waveform.splitStereo.divider);
     COLOR_SLOT("waveform.splitStereo.label", domains.waveform.splitStereo.label);
     COLOR_SLOT("waveform.rawPeaks.background", domains.waveform.rawPeaks.background);
     COLOR_SLOT("waveform.rawPeaks.centerLine", domains.waveform.rawPeaks.centerLine);
-    COLOR_SLOT("waveform.multiBand.color0", domains.waveform.multiBandMode.colors[0]);
-    COLOR_SLOT("waveform.multiBand.color1", domains.waveform.multiBandMode.colors[1]);
-    COLOR_SLOT("waveform.multiBand.color2", domains.waveform.multiBandMode.colors[2]);
 #undef COLOR_SLOT
     return nullptr;
 }
@@ -1026,7 +1032,6 @@ bool applyWaveformMetric(const QString& key,
         return assignNumber(waveform.field, value)
     WAVEFORM_METRIC("static.accentQuietAlpha", staticMode.accentQuietAlpha);
     WAVEFORM_METRIC("static.accentPeakAlpha", staticMode.accentPeakAlpha);
-    WAVEFORM_METRIC("multiBand.alpha", multiBandMode.alpha);
 #undef WAVEFORM_METRIC
     const struct ArrayBinding
     {
@@ -1034,8 +1039,6 @@ bool applyWaveformMetric(const QString& key,
         float* values;
         int count;
     } arrays[] = {
-        {QStringLiteral("waveform.multiBand.gain"),
-         waveform.multiBandMode.gains.data(), 3},
         {QStringLiteral("waveform.colorMap.offset"),
          waveform.colorMapMode.offset.data(), 4},
         {QStringLiteral("waveform.colorMap.slope"),
@@ -1164,10 +1167,10 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("timeline.entry", domains.timeline.entry);
     COLOR_SLOT("timeline.exit", domains.timeline.exit);
     COLOR_SLOT("timeline.border", domains.timeline.border);
+    COLOR_SLOT("timeline.grid", domains.timeline.grid);
     COLOR_SLOT("timeline.rulerBackground", domains.timeline.rulerBackground);
     COLOR_SLOT("timeline.trackBackground", domains.timeline.trackBackground);
     COLOR_SLOT("timeline.trackHeaderBackground", domains.timeline.trackHeaderBackground);
-    COLOR_SLOT("timeline.trackBackgroundAlternate", domains.timeline.trackBackgroundAlternate);
     COLOR_SLOT("timeline.clip", domains.timeline.clip);
     COLOR_SLOT("timeline.emergenceMarker", domains.timeline.emergenceMarker);
     COLOR_SLOT("timeline.unavailableOverlay", domains.timeline.unavailableOverlay);
@@ -1252,9 +1255,7 @@ bool metricValueWithinBounds(const QString& key, double value)
         || lower.endsWith(QStringLiteral("scale")))
         return value >= 0.0 && value <= 4.0;
     if (lower.endsWith(QStringLiteral("alpha")))
-        return value >= 0.0
-            && value <= (lower.contains(QStringLiteral("multiband")) ? 1.0
-                                                                      : 255.0);
+        return value >= 0.0 && value <= 255.0;
     const QStringList nonNegativeTerms{
         QStringLiteral("width"), QStringLiteral("height"),
         QStringLiteral("radius"), QStringLiteral("count"),
@@ -1687,7 +1688,8 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
             bound.insert(binding.target);
     const auto declared = [&](const QString& key) {
         return bound.contains(key) || documents.tokens.colors.contains(key)
-            || documents.log.colors.contains(key) || documents.timeline.colors.contains(key);
+            || documents.log.colors.contains(key) || documents.timeline.colors.contains(key)
+            || documents.waveform.colors.contains(key) || documents.blueprint.colors.contains(key);
     };
     QMap<QString, QString> sources;
     const auto inherit = [&](const QString& target, const QString& source) {
@@ -1715,6 +1717,16 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("toolbar.control.border"), QStringLiteral("component.border"));
     inherit(QStringLiteral("timeline.border"), QStringLiteral("table.border"));
     inherit(QStringLiteral("timeline.rulerBackground"), QStringLiteral("table.shellBackground"));
+    inherit(QStringLiteral("waveform.rulerBackground"), QStringLiteral("table.shellBackground"));
+    inherit(QStringLiteral("waveform.canvasBackground"), QStringLiteral("container.canvasBackground"));
+    inherit(QStringLiteral("blueprint.canvasBackground"), QStringLiteral("container.canvasBackground"));
+    if (!declared(QStringLiteral("track.background")))
+        inherit(QStringLiteral("timeline.trackBackground"), QStringLiteral("container.canvasBackground"));
+    inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("container.fieldsBackground"));
+    inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("content.background"));
+    inherit(QStringLiteral("waveform.border"), QStringLiteral("table.border"));
+    inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
+    inherit(QStringLiteral("timeline.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.capture"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.reset"), QStringLiteral("status.warning"));
@@ -1834,8 +1846,17 @@ const QMap<QString, QStringList>& legacyStudioLocalColorRoles()
         {QStringLiteral("local.tools.reset"), {QStringLiteral("local.toolbar.reset")}},
         {QStringLiteral("local.tools.remote"), {QStringLiteral("local.toolbar.remote")}},
         {QStringLiteral("local.tools.capture"), {QStringLiteral("local.toolbar.capture")}},
+        {QStringLiteral("local.waveform.static.quiet"), {QStringLiteral("local.waveform.level.quiet")}},
+        {QStringLiteral("local.waveform.static.peak"), {QStringLiteral("local.waveform.level.peak")}},
+        {QStringLiteral("local.waveform.ruler.background"), {QStringLiteral("local.waveform.shell.background")}},
+        {QStringLiteral("local.waveform.handle.trim"), {QStringLiteral("local.waveform.trim")}},
+        {QStringLiteral("local.waveform.handle.loop"), {}},
+        {QStringLiteral("local.waveform.multiband.low"), {}},
+        {QStringLiteral("local.waveform.multiband.mid"), {}},
+        {QStringLiteral("local.waveform.multiband.high"), {}},
         {QStringLiteral("local.timeline.ruler.background"), {QStringLiteral("local.timeline.shell.background")}},
         {QStringLiteral("local.timeline.track.background"), {QStringLiteral("local.timeline.track.background.body")}},
+        {QStringLiteral("local.timeline.track.background.alternate"), {}},
         {QStringLiteral("local.tools.toolbar.background"), {}},
         {QStringLiteral("local.timeline.clip.selected"), {}}, {QStringLiteral("local.timeline.clip.text"), {}},
         {QStringLiteral("local.timeline.marker.transition"), {}},

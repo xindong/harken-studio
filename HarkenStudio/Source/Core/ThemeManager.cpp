@@ -33,12 +33,15 @@ namespace {
 
 const QString markedRole = QStringLiteral("global.state.marked");
 const QStringList retiredStudioDefaultColorRoles{
+    QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"),
     QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track"),
     QStringLiteral("knob.indicator"), QStringLiteral("meter.lufsMomentary"), QStringLiteral("meter.lufsShortTerm"),
     QStringLiteral("meter.lufsIntegrated"), QStringLiteral("bus.background"), QStringLiteral("timeline.clipBorder"),
     QStringLiteral("timeline.clipSelectedBorder"), QStringLiteral("component.switchTargetBackground"),
     QStringLiteral("toolbar.background"), QStringLiteral("timeline.clipSelected"), QStringLiteral("timeline.clipText"),
-    QStringLiteral("timeline.transition"),
+    QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
+    QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
+    QStringLiteral("waveform.multiBand.color2"),
     QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"),
     QStringLiteral("startup.wave.high"), QStringLiteral("startup.wave.highlight")};
 
@@ -68,9 +71,8 @@ const QList<std::pair<QString, QStringList>>& replacedStudioDefaultColorRoles()
             {QStringLiteral("header.tertiary"), {QStringLiteral("global.component.table.background.shell")}},
             {QStringLiteral("header.background"), {QStringLiteral("global.component.table.background.shell")}},
             {QStringLiteral("track.background"), {QStringLiteral("local.timeline.track.background.body")}},
-            {QStringLiteral("track.backgroundAlternate"), {QStringLiteral("local.timeline.track.background.alternate")}},
             {QStringLiteral("ruler.background"), {QStringLiteral("local.curve.ruler.background"),
-                QStringLiteral("local.waveform.ruler.background"), QStringLiteral("local.meter.ruler.background"),
+                QStringLiteral("local.waveform.shell.background"), QStringLiteral("local.meter.ruler.background"),
                 QStringLiteral("local.timeline.shell.background")}}
         });
         return result;

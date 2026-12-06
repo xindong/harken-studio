@@ -69,7 +69,7 @@ void drawViewport(QPainter& painter,
     QRegion background(data.viewport);
     for (const TimelineLaneRect& lane : data.laneRects) {
         background -= lane.rect;
-        QColor fill = TimelineRenderer::trackBackground(style.timeline, lane.index);
+        QColor fill = style.canvasBackground;
         if (lane.selected)
             fill = themeStateColor(fill, style.textPrimary, ThemeStateLayer::Hover);
         if (lane.highlighted)
@@ -90,28 +90,22 @@ void drawGrid(QPainter& painter,
               const TimelineStyleView& style,
               const TimelineRenderData& data)
 {
+    const QColor grid = withOpacity(style.timeline.grid, 100 / 255.0);
     if (!data.timeAxis.ticks.isEmpty()) {
-        const QColor& uniform = style.uniformTimeAxisGrid;
-        drawTimeAxisGrid(painter, uniform.isValid() ? uniform : style.curve.colors.grid,
-            data.viewport, data.timeAxis,
-            uniform.isValid() ? uniform : withOpacity(style.curve.colors.grid, 0.5),
-            uniform.isValid() ? uniform : withOpacity(style.curve.colors.grid, 0.75));
-        painter.save();
-        painter.setRenderHint(QPainter::Antialiasing, false);
-        painter.setPen(style.curve.colors.grid);
-        for (const auto& tick : data.amplitudeTicks)
-            painter.drawLine(data.viewport.left(), tick.y, data.viewport.right(), tick.y);
-        painter.restore();
-        return;
+        drawTimeAxisGrid(painter, grid, data.viewport, data.timeAxis,
+            withOpacity(grid, 0.5), withOpacity(grid, 0.75));
+    } else {
+        for (const TimelineGridLine& line : data.gridLines) {
+            painter.setPen(line.major ? style.music.beatGridMajor : style.music.beatGridMinor);
+            painter.drawLine(line.line);
+        }
     }
-    for (const TimelineGridLine& line : data.gridLines) {
-        painter.setPen(line.major ? style.music.beatGridMajor
-                                  : style.music.beatGridMinor);
-        painter.drawLine(line.line);
-    }
-    painter.setPen(style.curve.colors.grid);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.setPen(grid);
     for (const auto& tick : data.amplitudeTicks)
         painter.drawLine(data.viewport.left(), tick.y, data.viewport.right(), tick.y);
+    painter.restore();
 }
 
 void drawSemanticBands(QPainter& painter,
@@ -244,7 +238,7 @@ void drawClipItem(QPainter& painter,
     drawEmergence(painter, item, style, titleHeight);
     const QRect title(item.rect.topLeft(), QSize(item.rect.width(),
         std::min(item.rect.height(), titleHeight)));
-    painter.fillRect(title, TimelineRenderer::trackBackground(style.timeline, item.laneIndex));
+    painter.fillRect(title, style.timeline.trackBackground);
     painter.fillRect(title, clipTitleFill(item, style));
     drawClipChrome(painter, item, style, labelRect, metrics);
     painter.restore();
@@ -448,11 +442,6 @@ void TimelineRenderer::drawCursorHandle(QPainter& painter, const QColor& color, 
     painter.restore();
 }
 
-QColor TimelineRenderer::trackBackground(const DomainColors::Timeline& colors, int index)
-{
-    return index % 2 == 0 ? colors.trackBackground : colors.trackBackgroundAlternate;
-}
-
 int TimelineRenderer::clipTitleHeight(const ThemeMetrics& metrics)
 {
     return QFontMetrics(FontManager::instance().getFont(FontRole::Caption)).height()
@@ -474,8 +463,10 @@ void TimelineRenderer::render(QPainter& painter,
                               const TimelineRenderData& data)
 {
     if (!data.viewport.isEmpty()) {
-        drawViewport(painter, style, data);
-        drawGrid(painter, style, data);
+        if (!data.markerStrip) {
+            drawViewport(painter, style, data);
+            drawGrid(painter, style, data);
+        }
         drawSemanticBands(painter, style, data);
         if (!data.frameless)
             for (const TimelineLaneRect& lane : data.laneRects)
@@ -557,10 +548,10 @@ void TimelineRenderer::drawTickSet(QPainter& painter,
         const int x = originX + tick.pixel;
         if (x < leftBound || x >= rightBound)
             continue;
-        painter.setPen(timeAxisTickColor(style.axisTick, tick.major));
+        painter.setPen(timeAxisTickColor(style.timeline.grid, tick.major));
         const int length = tick.major ? style.metrics.timeAxis.majorTickLength
                                        : style.metrics.timeAxis.minorTickLength;
-        painter.drawLine(x, height - length, x, height);
+        painter.drawLine(x, height - length, x, height - 1);
         if (!tick.labeled)
             continue;
         painter.setPen(style.axisText);

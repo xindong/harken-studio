@@ -135,8 +135,8 @@ void deriveUiMetrics(ThemeMetrics& m, const ThemeMetrics& base, const Scale& s)
     axis.cursorWidth = smallIcon;
     axis.cursorHeight = medium;
     axis.labelPadding = xSmall;
-    axis.minorTickLength = xSmall;
     axis.majorTickLength = medium;
+    axis.minorTickLength = qRound(axis.majorTickLength * 0.5);
     axis.waveformInset = small;
     axis.channelHeight = s.px(88);
 

@@ -202,15 +202,19 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
         {QStringLiteral("component.sliderTrack"), track.name()},
         {QStringLiteral("local.tools.remote"), QJsonObject{{QStringLiteral("source"), QStringLiteral("global.state.activated")}}},
         {QStringLiteral("content.background"), QStringLiteral("#303942")},
+        {QStringLiteral("global.background.container.canvas"), QStringLiteral("#405872")},
         {QStringLiteral("status.stop"), QStringLiteral("#b73325")},
         {QStringLiteral("tool.stop"), QStringLiteral("#d84932")},
         {QStringLiteral("global.background.border.container"), QStringLiteral("#697987")},
+        {QStringLiteral("global.component.grid"), QStringLiteral("#98765e")},
         {QStringLiteral("global.background.border.zone"), QStringLiteral("#784536")},
         {QStringLiteral("local.toolbar.control.border"), QJsonObject{{QStringLiteral("source"), QStringLiteral("global.background.border.zone")}}},
         {QStringLiteral("state.activated"), QStringLiteral("#1abc9c")}}));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("global.foreground.primary"), childText.name()},
+        {QStringLiteral("local.waveform.canvas.background"), QStringLiteral("#986451")},
         {QStringLiteral("local.timeline.shell.background"), QStringLiteral("#6789ab")},
+        {QStringLiteral("local.timeline.grid"), QStringLiteral("#573b98")},
         {QStringLiteral("status.stop"), QStringLiteral("#e74943")},
         {QStringLiteral("border.layout"), QStringLiteral("#685a48")},
         {QStringLiteral("component.background"), QStringLiteral("#404650")},
@@ -231,10 +235,18 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     EXPECT_EQ(parentSnapshot->ui.colors.stop, QColor("#d84932"));
     EXPECT_EQ(childSnapshot->ui.colors.toolStop, QColor("#e74943"));
     EXPECT_EQ(childSnapshot->ui.colors.fieldsBackground, QColor("#303942"));
+    EXPECT_EQ(childSnapshot->domains.timeline.trackHeaderBackground, childSnapshot->ui.colors.fieldsBackground);
+    EXPECT_EQ(childSnapshot->domains.timeline.trackBackground, QColor("#405872"));
+    EXPECT_EQ(childSnapshot->domains.blueprint.canvasBackground, QColor("#405872"));
+    EXPECT_EQ(parentSnapshot->domains.waveform.canvasBackground, QColor("#405872"));
+    EXPECT_EQ(childSnapshot->domains.waveform.canvasBackground, QColor("#986451"));
     EXPECT_EQ(childSnapshot->ui.colors.borderZone, QColor("#697987"));
     EXPECT_EQ(parentSnapshot->ui.colors.borderPanel, QColor("#784536"));
     EXPECT_EQ(childSnapshot->ui.colors.toolbarControlBorder, QColor("#685a48"));
     EXPECT_EQ(childSnapshot->domains.timeline.rulerBackground, QColor("#6789ab"));
+    EXPECT_EQ(parentSnapshot->domains.timeline.grid, QColor("#98765e"));
+    EXPECT_EQ(childSnapshot->domains.timeline.grid, QColor("#573b98"));
+    EXPECT_EQ(childSnapshot->domains.waveform.grid, QColor("#98765e"));
     EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
     EXPECT_EQ(childSnapshot->domains.nodeGraphNode.contentValue, childText);
     EXPECT_EQ(childSnapshot->qtPalette.text, childText);
@@ -550,7 +562,7 @@ TEST(ThemePackageLoader, OlderColorTokensAndBindingsRespectExplicitDomainValues)
         EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, QColor("#536677"));
         EXPECT_EQ(palette.snapshot->domains.timeline.trackBackground, QColor(Qt::red));
         EXPECT_EQ(palette.snapshot->domains.timeline.trackHeaderBackground, QColor("#605080"));
-        EXPECT_EQ(palette.snapshot->domains.timeline.trackBackgroundAlternate, QColor(Qt::green));
+        EXPECT_FALSE(palette.colors.contains(QStringLiteral("local.timeline.track.background.alternate")));
         EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.background")));
         EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.backgroundAlternate")));
     }

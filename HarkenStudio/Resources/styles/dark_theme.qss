@@ -94,6 +94,15 @@ QFrame#timelineViewportPage {
 QFrame#timelineScrollControls,
 QFrame#timelineVerticalTools {
     background-color: @timelineTrackBodyBackground@;
+}
+
+QFrame#sourceWaveScrollControls {
+    background-color: @contentBackground@;
+}
+
+QFrame#timelineScrollControls,
+QFrame#timelineVerticalTools,
+QFrame#sourceWaveScrollControls {
     background-overlay: @scrollbarTrack@;
     border: none;
 }
@@ -107,7 +116,8 @@ QFrame#timelineVerticalTools {
 }
 
 QScrollBar#timelineHorizontalScroll,
-QScrollBar#timelineVerticalScroll {
+QScrollBar#timelineVerticalScroll,
+QScrollBar#sourceWaveScroll {
     background: transparent;
 }
 

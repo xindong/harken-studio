@@ -44,17 +44,23 @@ static const ThemeColorSources& studioDefaultColorSources()
         {QStringLiteral("local.toolbar.control.background"), QStringLiteral("global.component.control.background")},
         {QStringLiteral("local.toolbar.control.border"), QStringLiteral("global.component.control.border")},
         {QStringLiteral("local.toolbar.play"), QStringLiteral("global.state.playing")},
-        {QStringLiteral("local.waveform.ruler.background"), QStringLiteral("global.component.control.background")},
+        {QStringLiteral("local.waveform.shell.background"), QStringLiteral("global.component.table.background.shell")},
+        {QStringLiteral("local.waveform.canvas.background"), QStringLiteral("global.background.container.canvas")},
+        {QStringLiteral("local.waveform.border"), QStringLiteral("global.component.table.border")},
+        {QStringLiteral("local.waveform.grid"), QStringLiteral("global.component.grid")},
         {QStringLiteral("local.curve.ruler.background"), QStringLiteral("global.component.control.background")},
         {QStringLiteral("local.meter.ruler.background"), QStringLiteral("global.component.control.background")},
         {QStringLiteral("local.timeline.border"), QStringLiteral("global.component.table.border")},
+        {QStringLiteral("local.timeline.grid"), QStringLiteral("global.component.grid")},
         {QStringLiteral("local.timeline.shell.background"), QStringLiteral("global.component.table.background.shell")},
+        {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("global.background.container.fields")},
+        {QStringLiteral("local.timeline.track.background.body"), QStringLiteral("global.background.container.canvas")},
         {QStringLiteral("local.curve.attenuation.volume"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.curve.grid.fade"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.meter.peak.gradient.warning"), QStringLiteral("global.state.warning")},
         {QStringLiteral("local.meter.peak.gradient.overload"), QStringLiteral("global.state.error")},
         {QStringLiteral("local.timeline.cursor"), QStringLiteral("global.state.playing")},
-        {QStringLiteral("local.blueprint.canvas.background"), QStringLiteral("global.background.container.content")},
+        {QStringLiteral("local.blueprint.canvas.background"), QStringLiteral("global.background.container.canvas")},
         {QStringLiteral("local.blueprint.node.header.background"), QStringLiteral("global.component.header.primary.background")},
         {QStringLiteral("local.blueprint.grid.dot"), QStringLiteral("global.component.grid")},
     };
@@ -98,10 +104,13 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     auto& waveform = target.domains.waveform;
     const auto& sourceWaveform = source.domains.waveform;
     waveform.rulerBackground = sourceWaveform.rulerBackground;
+    waveform.canvasBackground = sourceWaveform.canvasBackground;
+    waveform.border = sourceWaveform.border;
+    waveform.grid = sourceWaveform.grid;
     waveform.trimHandle = sourceWaveform.trimHandle;
     waveform.loopHandle = sourceWaveform.loopHandle;
+    waveform.fadeHandle = sourceWaveform.fadeHandle;
     waveform.staticMode = sourceWaveform.staticMode;
-    waveform.multiBandMode = sourceWaveform.multiBandMode;
     waveform.colorMapMode = sourceWaveform.colorMapMode;
     waveform.splitStereo.divider = sourceWaveform.splitStereo.divider;
     waveform.splitStereo.label = sourceWaveform.splitStereo.label;

@@ -137,7 +137,13 @@ void SourceEditorWaveformView::paintFades(QPainter& painter)
     if (totalFrames() == 0)
         return;
     const auto theme = ThemeManager::instance().snapshot();
-    const auto& style = theme->domains.curve;
+    auto style = theme->domains.curve;
+    const QColor& fadeColor = theme->domains.waveform.fadeHandle;
+    style.colors.pointBorder = fadeColor;
+    style.colors.pointSelectedBorder = fadeColor;
+    style.colors.pointSelectedFill = fadeColor;
+    style.colors.handleActiveBorder = fadeColor;
+    style.colors.handleActiveFill = fadeColor;
     const QRectF graph = fadeGraphRect().intersected(QRectF(channelViewportRect()));
     if (graph.isEmpty())
         return;
@@ -148,7 +154,7 @@ void SourceEditorWaveformView::paintFades(QPainter& painter)
         CurveRenderData data;
         data.frameVisible = false;
         data.graphRect = graph;
-        data.curveColor = style.colors.gridFade;
+        data.curveColor = fadeColor;
         if (fade(index).durationFrames > 0)
             data.continuousPath = fadePath(index);
         if (editable_) {
@@ -156,7 +162,7 @@ void SourceEditorWaveformView::paintFades(QPainter& painter)
                 const FadeHit target{index, part};
                 const QPointF point = fadeTargetPosition(target);
                 if (graph.contains(point))
-                    data.points.append({point, selected && selectedFadeAnchor_ == part, hoveredFade_ == target});
+                    data.points.append({point, selected && selectedFadeAnchor_ == part, hoveredFade_ == target, {}});
             }
             if ((selected || hovered) && fade(index).durationFrames > 0) {
                 for (const FadePart part : {FadePart::Handle1, FadePart::Handle2}) {
