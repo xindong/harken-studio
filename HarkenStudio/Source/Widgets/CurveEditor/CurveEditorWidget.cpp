@@ -78,7 +78,6 @@ CurveCanvasProfile bindingCanvasProfile(const BindingContract& contract,
     profile.yMin = 0.0f;
     profile.yMax = 1.0f;
     profile.defaultEndValue = 1.0f;
-    profile.colorRole = CurveColorRole::ParameterBinding;
     profile.xMaxEditable = false;
     profile.yRangeEditable = true;
     profile.yRangeMinimum = contract.legalOutputRange.min;
@@ -353,11 +352,21 @@ void CurveEditorWidget::reloadBindingView(bool preserveCanvasSelection)
         profile.clampYToPlot = false;
         profile.valueDecimals = contract.outputUnit == BindingOutputUnit::Dimensionless ? 3 : 1;
     }
-    canvas_->setProfile(profile);
-
     const BindingSemantics::DisplayDomain domain = variable
         ? BindingSemantics::displayDomain(variable->rangeMin, variable->rangeMax)
         : BindingSemantics::displayDomain(0.0f, 1.0f);
+    QVector<CurveOverlay> overlays;
+    const auto siblings = BindingEditing::ledgerHost(host, binding->address)->bindings.findAll(binding->address);
+    for (int i = 0; i < static_cast<int>(siblings.size()); ++i) {
+        const auto* other = siblings[i];
+        if (other == binding) {
+            profile.seriesIndex = i;
+            continue;
+        }
+        overlays.append({BindingSemantics::storedToDisplay(other->curve, domain),
+                         BindingSemantics::storedToDisplay(other->handles, domain), i});
+    }
+    canvas_->setProfile(profile);
     if (domain.degenerate)
         canvas_->setXDomain(0.0f, 1.0f);
     else
@@ -365,19 +374,6 @@ void CurveEditorWidget::reloadBindingView(bool preserveCanvasSelection)
     canvas_->setCurve(
         BindingSemantics::storedToDisplay(binding->curve, domain),
         BindingSemantics::storedToDisplay(binding->handles, domain));
-
-    QVector<CurveOverlay> overlays;
-    if (const auto* mix = BindingEditing::ledgerHost(host, binding->address)) {
-        for (const ParameterBindingDef* other : mix->bindings.findAll(binding->address)) {
-            if (!other || other->runtimeId() == binding->runtimeId())
-                continue;
-            CurveOverlay overlay;
-            overlay.points = BindingSemantics::storedToDisplay(other->curve, domain);
-            overlay.handles = BindingSemantics::storedToDisplay(other->handles, domain);
-            overlay.colorRole = CurveColorRole::ParameterBinding;
-            overlays.push_back(overlay);
-        }
-    }
     canvas_->setOverlays(overlays);
     refreshBindingPlayhead();
 

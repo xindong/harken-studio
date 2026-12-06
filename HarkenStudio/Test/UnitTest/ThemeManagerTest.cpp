@@ -764,7 +764,6 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString tableHeaderKey = QStringLiteral("tableHeader.background");
     const QString shellKey = QStringLiteral("global.component.table.background.shell");
     const QString rulerKey = QStringLiteral("ruler.background");
-    const QString meterRulerKey = QStringLiteral("local.meter.ruler.background");
     const QStringList retiredKeys{QStringLiteral("meter.lufsMomentary"),
         QStringLiteral("meter.lufsShortTerm"), QStringLiteral("meter.lufsIntegrated"),
         QStringLiteral("knob.indicator"), QStringLiteral("bus.background"),
@@ -772,7 +771,11 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track"),
         QStringLiteral("local.waveform.handle.loop"), QStringLiteral("local.waveform.multiband.low"),
         QStringLiteral("local.waveform.multiband.mid"), QStringLiteral("local.waveform.multiband.high"),
-        QStringLiteral("local.timeline.track.background.alternate")};
+        QStringLiteral("local.timeline.track.background.alternate"), QStringLiteral("local.curve.parameter.binding"),
+        QStringLiteral("local.meter.shell.background"), QStringLiteral("local.waveform.canvas.background"),
+        QStringLiteral("local.timeline.shell.background"), QStringLiteral("local.waveform.border"),
+        QStringLiteral("local.timeline.border"), QStringLiteral("local.timeline.grid"),
+        QStringLiteral("timeline.grid")};
     const QColor packageColor(QStringLiteral("#80123456"));
     const QColor builtinColor(QStringLiteral("#9000ffff"));
     const QColor privateColor(QStringLiteral("#a0ff00ff"));
@@ -802,7 +805,8 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
                                    {oldHeaderKey, mutedColor.name(QColor::HexArgb)},
                                    {tertiaryKey, privateColor.name(QColor::HexArgb)},
                                    {rulerKey, mutedColor.name(QColor::HexArgb)},
-                                   {meterRulerKey, secondaryColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("local.curve.ruler.background"), privateColor.name(QColor::HexArgb)},
+                                   {QStringLiteral("local.meter.ruler.background"), secondaryColor.name(QColor::HexArgb)},
                                    {QStringLiteral("track.background"), mutedColor.name(QColor::HexArgb)},
                                    {QStringLiteral("track.backgroundAlternate"), privateColor.name(QColor::HexArgb)},
                                    {infoKey, privateColor.name(QColor::HexArgb)},
@@ -827,10 +831,6 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         expected[builtinId][dark].insert(tickKey, mutedColor);
         expected[builtinId][dark].insert(backgroundKey, QColor(Qt::green));
         expected[builtinId][dark].insert(shellKey, privateColor);
-        expected[builtinId][dark].insert(QStringLiteral("local.curve.ruler.background"), mutedColor);
-        expected[builtinId][dark].insert(QStringLiteral("local.waveform.shell.background"), mutedColor);
-        expected[builtinId][dark].insert(QStringLiteral("local.timeline.shell.background"), mutedColor);
-        expected[builtinId][dark].insert(meterRulerKey, secondaryColor);
         expected[builtinId][dark].insert(QStringLiteral("local.timeline.track.background.body"), mutedColor);
         expected[builtinId][dark].insert(secondaryAccentKey, QColor(160, 95, 160));
         expected[missingId][format == QStringLiteral("ThemePaletteColors") ? dark : QString()]
@@ -911,8 +911,8 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
             EXPECT_EQ(manager.snapshot()->ui.colors.textSecondary, mutedColor);
             EXPECT_EQ(manager.snapshot()->ui.colors.borderTick, mutedColor);
             auto reset = manager.appearance();
-            reset.colors[builtinId][dark].remove(meterRulerKey);
-            expected[builtinId][dark].remove(meterRulerKey);
+            reset.colors[builtinId][dark].remove(shellKey);
+            expected[builtinId][dark].remove(shellKey);
             ASSERT_TRUE(manager.applyAppearance(reset).ok());
         }
         harken::studio::ThemeManager restored(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));

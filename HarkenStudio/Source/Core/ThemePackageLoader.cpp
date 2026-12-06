@@ -34,9 +34,30 @@ const QStringList retiredColorTargets{
     QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
     QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
     QStringLiteral("waveform.multiBand.color2"),
+    QStringLiteral("curve.parameterBinding"),
     QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"), QStringLiteral("startup.wave.high"),
     QStringLiteral("startup.wave.highlight"), QStringLiteral("startup.logo.base"), QStringLiteral("startup.logo.mid"),
     QStringLiteral("startup.logo.highlight")};
+
+const QMap<QString, QString>& chartFrameSources()
+{
+    static const auto sources = [] {
+        QMap<QString, QString> result;
+        for (const auto& role : studioDefaultColorRoles())
+        {
+            if (role.key != QStringLiteral("global.component.table.background.shell")
+                && role.key != QStringLiteral("global.background.container.canvas")
+                && role.key != QStringLiteral("global.component.table.border"))
+                continue;
+            const QString& source = role.bindings.first().target;
+            for (const auto& binding : role.bindings)
+                if (binding.target != source)
+                    result.insert(binding.target, source);
+        }
+        return result;
+    }();
+    return sources;
+}
 
 struct BuiltinThemeDefinition
 {
@@ -588,6 +609,7 @@ std::optional<SemanticDocuments> loadDocuments(
     const DiscoveredPackage& package,
     const ThemePackageLoadOptions& options,
     qsizetype& totalBytes,
+    bool usesStudioRoles,
     QList<ThemePackageDiagnostic>& diagnostics)
 {
     SemanticDocuments documents;
@@ -760,20 +782,41 @@ std::optional<SemanticDocuments> loadDocuments(
     for (const auto& key : retiredColorTargets)
     {
         documents.tokens.colors.remove(key);
+        documents.curve.colors.remove(key);
         documents.timeline.colors.remove(key);
         documents.waveform.colors.remove(key);
     }
     for (const auto& key : {QStringLiteral("waveform.multiBand.alpha"), QStringLiteral("waveform.multiBand.gain0"),
                             QStringLiteral("waveform.multiBand.gain1"), QStringLiteral("waveform.multiBand.gain2")})
         documents.waveform.metrics.remove(key);
-    if (documents.tokens.colors.contains(legacyRuler))
+    const QString rulerColor = documents.tokens.colors.take(legacyRuler);
+    const bool defaultRoles = usesStudioRoles && !documents.colors;
+    if (defaultRoles)
     {
-        const QString value = documents.tokens.colors.take(legacyRuler);
+        const auto moveVisualColor = [&](ThemeVisualDto& visual, const QString& target, const QString& oldRole) {
+            const QString value = visual.colors.take(target);
+            if (!value.isEmpty() && !documents.tokens.colors.contains(oldRole) && !documents.tokens.sources.contains(oldRole))
+                documents.tokens.colors.insert(oldRole, value);
+        };
+        moveVisualColor(documents.waveform, QStringLiteral("waveform.fadeHandle"), QStringLiteral("local.waveform.fade"));
+        moveVisualColor(documents.curve, QStringLiteral("curve.gridFade"), QStringLiteral("local.curve.grid.fade"));
+        documents.timeline.colors.remove(QStringLiteral("timeline.grid"));
+        for (const auto& [target, source] : chartFrameSources().asKeyValueRange())
+        {
+            documents.tokens.colors.remove(target);
+            documents.curve.colors.remove(target);
+            documents.meter.colors.remove(target);
+            documents.timeline.colors.remove(target);
+            documents.waveform.colors.remove(target);
+        }
+    }
+    else if (!rulerColor.isEmpty())
+    {
         for (const auto& [key, visual] : rulerTargets)
         {
             auto& assignments = (documents.*visual).colors;
             if (!assignments.contains(key) && !explicitTargets.contains(key))
-                assignments.insert(key, value);
+                assignments.insert(key, rulerColor);
         }
     }
     const auto migrateToken = [&](const QString& oldKey, const QString& key, QMap<QString, QString>& assignments) {
@@ -960,7 +1003,6 @@ auto curveColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("curve.readoutText", domains.curve.colors.readoutText);
     COLOR_SLOT("curve.attenuationVolume", domains.curve.colors.attenuationVolume);
     COLOR_SLOT("curve.attenuationPitch", domains.curve.colors.attenuationPitch);
-    COLOR_SLOT("curve.parameterBinding", domains.curve.colors.parameterBinding);
     COLOR_SLOT("curve.gridFade", domains.curve.colors.gridFade);
     COLOR_SLOT("curve.ghost", domains.curve.colors.ghost);
     COLOR_SLOT("curve.lassoBorder", domains.curve.colors.lassoBorder);
@@ -1689,7 +1731,8 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     const auto declared = [&](const QString& key) {
         return bound.contains(key) || documents.tokens.colors.contains(key)
             || documents.log.colors.contains(key) || documents.timeline.colors.contains(key)
-            || documents.waveform.colors.contains(key) || documents.blueprint.colors.contains(key);
+            || documents.waveform.colors.contains(key) || documents.blueprint.colors.contains(key)
+            || documents.curve.colors.contains(key) || documents.meter.colors.contains(key);
     };
     QMap<QString, QString> sources;
     const auto inherit = [&](const QString& target, const QString& source) {
@@ -1715,16 +1758,13 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("tool.play"), QStringLiteral("status.success"));
     inherit(QStringLiteral("toolbar.control.background"), QStringLiteral("component.background"));
     inherit(QStringLiteral("toolbar.control.border"), QStringLiteral("component.border"));
-    inherit(QStringLiteral("timeline.border"), QStringLiteral("table.border"));
-    inherit(QStringLiteral("timeline.rulerBackground"), QStringLiteral("table.shellBackground"));
-    inherit(QStringLiteral("waveform.rulerBackground"), QStringLiteral("table.shellBackground"));
-    inherit(QStringLiteral("waveform.canvasBackground"), QStringLiteral("container.canvasBackground"));
+    for (const auto& [target, source] : chartFrameSources().asKeyValueRange())
+        inherit(target, source);
     inherit(QStringLiteral("blueprint.canvasBackground"), QStringLiteral("container.canvasBackground"));
     if (!declared(QStringLiteral("track.background")))
         inherit(QStringLiteral("timeline.trackBackground"), QStringLiteral("container.canvasBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("container.fieldsBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("content.background"));
-    inherit(QStringLiteral("waveform.border"), QStringLiteral("table.border"));
     inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("timeline.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
@@ -1838,9 +1878,23 @@ QString builtinThemeId()
     return QString::fromLatin1(kBuiltinThemeId);
 }
 
-const QMap<QString, QStringList>& legacyStudioLocalColorRoles()
+const QList<std::pair<QString, QStringList>>& legacyStudioLocalColorRoles()
 {
-    static const QMap<QString, QStringList> keys{
+    static const QList<std::pair<QString, QStringList>> keys{
+        {QStringLiteral("local.meter.ruler.background"), {}},
+        {QStringLiteral("meter.rulerBackground"), {}},
+        {QStringLiteral("local.curve.ruler.background"), {}},
+        {QStringLiteral("curve.rulerBackground"), {}},
+        {QStringLiteral("local.meter.shell.background"), {}},
+        {QStringLiteral("local.meter.canvas.background"), {}},
+        {QStringLiteral("meter.peakMeter.canvasBackground"), {}},
+        {QStringLiteral("local.curve.attenuation.volume"), {QStringLiteral("local.curve.volume")}},
+        {QStringLiteral("local.curve.attenuation.pitch"), {QStringLiteral("local.curve.pitch")}},
+        {QStringLiteral("local.waveform.fade"), {QStringLiteral("local.curve.fade")}},
+        {QStringLiteral("waveform.fadeHandle"), {QStringLiteral("local.curve.fade")}},
+        {QStringLiteral("local.curve.grid.fade"), {QStringLiteral("local.curve.fade")}},
+        {QStringLiteral("curve.gridFade"), {QStringLiteral("local.curve.fade")}},
+        {QStringLiteral("local.curve.parameter.binding"), {}},
         {QStringLiteral("local.tools.play"), {QStringLiteral("local.toolbar.play")}},
         {QStringLiteral("local.tools.stop"), {QStringLiteral("local.toolbar.stop")}},
         {QStringLiteral("local.tools.reset"), {QStringLiteral("local.toolbar.reset")}},
@@ -1848,13 +1902,25 @@ const QMap<QString, QStringList>& legacyStudioLocalColorRoles()
         {QStringLiteral("local.tools.capture"), {QStringLiteral("local.toolbar.capture")}},
         {QStringLiteral("local.waveform.static.quiet"), {QStringLiteral("local.waveform.level.quiet")}},
         {QStringLiteral("local.waveform.static.peak"), {QStringLiteral("local.waveform.level.peak")}},
-        {QStringLiteral("local.waveform.ruler.background"), {QStringLiteral("local.waveform.shell.background")}},
+        {QStringLiteral("local.waveform.ruler.background"), {}},
+        {QStringLiteral("local.waveform.shell.background"), {}},
+        {QStringLiteral("local.waveform.canvas.background"), {}},
+        {QStringLiteral("local.waveform.border"), {}},
+        {QStringLiteral("waveform.border"), {}},
+        {QStringLiteral("waveform.rulerBackground"), {}},
+        {QStringLiteral("waveform.canvasBackground"), {}},
         {QStringLiteral("local.waveform.handle.trim"), {QStringLiteral("local.waveform.trim")}},
         {QStringLiteral("local.waveform.handle.loop"), {}},
         {QStringLiteral("local.waveform.multiband.low"), {}},
         {QStringLiteral("local.waveform.multiband.mid"), {}},
         {QStringLiteral("local.waveform.multiband.high"), {}},
-        {QStringLiteral("local.timeline.ruler.background"), {QStringLiteral("local.timeline.shell.background")}},
+        {QStringLiteral("local.timeline.ruler.background"), {}},
+        {QStringLiteral("local.timeline.shell.background"), {}},
+        {QStringLiteral("local.timeline.border"), {}},
+        {QStringLiteral("timeline.border"), {}},
+        {QStringLiteral("local.timeline.grid"), {}},
+        {QStringLiteral("timeline.grid"), {}},
+        {QStringLiteral("timeline.rulerBackground"), {}},
         {QStringLiteral("local.timeline.track.background"), {QStringLiteral("local.timeline.track.background.body")}},
         {QStringLiteral("local.timeline.track.background.alternate"), {}},
         {QStringLiteral("local.tools.toolbar.background"), {}},
@@ -2189,7 +2255,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
     {
         if (!compatible(*package, options, result.diagnostics))
             return result;
-        auto documents = loadDocuments(*package, options, totalBytes,
+        auto documents = loadDocuments(*package, options, totalBytes, candidate.usesStudioDefaultColorRoles,
                                              result.diagnostics);
         if (!documents)
             return result;
@@ -2208,7 +2274,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
         overlay(effective, *documents);
         if (candidate.usesStudioDefaultColorRoles)
         {
-            for (const auto& [oldKey, keys] : legacyStudioLocalColorRoles().asKeyValueRange())
+            for (const auto& [oldKey, keys] : legacyStudioLocalColorRoles())
             {
                 auto& tokens = documents->tokens;
                 const auto color = tokens.colors.take(oldKey);

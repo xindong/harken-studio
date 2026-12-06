@@ -66,7 +66,7 @@ void SpectrumMeterRenderer::render(QPainter& painter,
     const auto& colors = style.spectrumMeter.colors;
     const auto& metrics = style.spectrumMeter.metrics;
     drawChartCanvas(painter, frame.canvasBounds, frame.hasPlot ? frame.plotBounds : QRect{},
-        Qt::Vertical | Qt::Horizontal, colors.canvasBackground, style.rulerBackground);
+        colors.canvasBackground, style.rulerBackground);
     if (!frame.hasPlot)
         return;
 

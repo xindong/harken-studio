@@ -437,7 +437,6 @@ void MixingEditorWidget::loadCurves(int index)
     profile.valueMinimum = 0.0f;
     profile.valueMaximum = 100.0f;
     profile.defaultEndValue = 100.0f;
-    profile.colorRole = CurveColorRole::GridFade;
     profile.xAxisLabel = variable ? item->name : QString{};
     profile.yAxisLabel = tr("Mix (%)");
     profile.xAxisVisible = variable != nullptr;
@@ -447,7 +446,7 @@ void MixingEditorWidget::loadCurves(int index)
     profile.clipboardFamily = QStringLiteral("blend");
     profile.endpointsFollowDomain = false;
     if (validChild(index, view.selected))
-        profile.color = ThemeManager::instance().colors().categoricalColor(view.selected);
+        profile.seriesIndex = view.selected;
     if (variable) profile.setVariableAxis(variable->kind, variable->labels);
     view.canvas->setProfile(profile);
     view.canvas->setEnabled(variable != nullptr);

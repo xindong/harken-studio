@@ -150,8 +150,7 @@ CurveRenderData FilterResponseCanvas::renderData() const
 void FilterResponseCanvas::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
-    CurveRenderer::render(painter, ThemeManager::instance().snapshot()->domains.curve,
-        CurveColorRole::ParameterBinding, renderData());
+    CurveRenderer::render(painter, ThemeManager::instance().snapshot()->domains.curve, renderData());
 }
 
 void FilterResponseCanvas::editSection(int index, const FilterSection& section)

@@ -25,6 +25,7 @@ namespace harken::studio {
 BlueprintCanvasView::BlueprintCanvasView(QWidget* parent)
     : QGraphicsView(parent)
 {
+    setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setTransformationAnchor(QGraphicsView::NoAnchor);

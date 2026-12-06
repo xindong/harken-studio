@@ -28,7 +28,7 @@ signals:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
 
 private:
     void updateZoomText_(double factor);
@@ -37,7 +37,7 @@ private:
     void syncFilter_();
     void openMenu_(QMenu* menu, QToolButton* button);
     void updateHeaderHeight_();
-    void positionOverlays_();
+    void positionMeterHandle_();
 
     BlueprintCanvasWidget* canvas_      = nullptr;
     QWidget* toolbar_ = nullptr;

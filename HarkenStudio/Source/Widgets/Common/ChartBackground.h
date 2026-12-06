@@ -6,22 +6,14 @@
 namespace harken::studio {
 
 inline void drawChartCanvas(QPainter& painter, const QRect& canvas, const QRect& plot,
-                            Qt::Orientations axes, const QColor& canvasColor,
-                            const QColor& axisColor, const QRegion& separatelyPainted = {})
+                            const QColor& canvasColor, const QColor& shellColor,
+                            const QRegion& separatelyPainted = {})
 {
-    QRegion bands;
-    if (plot.isValid()) {
-        if (axes.testFlag(Qt::Vertical))
-            bands += QRect(canvas.left(), canvas.top(), plot.left() - canvas.left(), canvas.height());
-        if (axes.testFlag(Qt::Horizontal))
-            bands += QRect(plot.left(), plot.bottom() + 1, plot.width(), canvas.bottom() - plot.bottom());
-    }
-    bands &= canvas;
-    const QRegion background = QRegion(canvas) - bands - separatelyPainted;
-    for (const QRect& area : background)
+    const QRect plotArea = plot.isValid() ? plot.intersected(canvas) : canvas;
+    for (const QRect& area : QRegion(canvas) - plotArea)
+        painter.fillRect(area, shellColor);
+    for (const QRect& area : QRegion(plotArea) - separatelyPainted)
         painter.fillRect(area, canvasColor);
-    for (const QRect& area : bands)
-        painter.fillRect(area, axisColor);
 }
 
 }

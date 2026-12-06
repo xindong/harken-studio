@@ -511,7 +511,6 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("fieldsBackground"), colors().fieldsBackground);
     colorToken(QStringLiteral("timelineBorder"), snapshot_->domains.timeline.border);
     colorToken(QStringLiteral("timelineShellBackground"), snapshot_->domains.timeline.rulerBackground);
-    colorToken(QStringLiteral("timelineTrackBodyBackground"), snapshot_->domains.timeline.trackBackground);
     colorToken(QStringLiteral("shellHeaderBackground"), colors().shellHeaderBackground);
     colorToken(QStringLiteral("toolbarControlBackground"), colors().toolbarControlBackground);
     colorToken(QStringLiteral("toolbarControlBorder"), colors().toolbarControlBorder);
