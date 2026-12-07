@@ -85,6 +85,7 @@ SettingsPanel::SettingsPanel(QWidget* parent)
     : QWidget(parent)
 {
     ContextInfo::tag(this, ContextTopic::forPanel(QStringLiteral("settings")));
+    setAttribute(Qt::WA_StyledBackground);
 
     auto* mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(0, 0, 0, 0);
@@ -134,6 +135,7 @@ SettingsPanel::SettingsPanel(QWidget* parent)
 
     emptyState_ = new QLabel(tr("No matching settings."), this);
     emptyState_->setObjectName(QStringLiteral("settingsSearchEmptyState"));
+    emptyState_->setProperty("surfaceRole", QStringLiteral("content"));
     emptyState_->setProperty("textRole", QStringLiteral("muted"));
     emptyState_->setAlignment(Qt::AlignCenter);
     emptyState_->setWordWrap(true);

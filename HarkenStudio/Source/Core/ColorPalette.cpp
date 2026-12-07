@@ -41,9 +41,12 @@ std::optional<ThemeColorOverrides> resolvePaletteRoleColors(const QVector<ThemeC
 static const ThemeColorSources& studioDefaultColorSources()
 {
     static const ThemeColorSources sources{
-        {QStringLiteral("local.toolbar.control.background"), QStringLiteral("global.component.control.background")},
-        {QStringLiteral("local.toolbar.control.border"), QStringLiteral("global.component.control.border")},
+        {QStringLiteral("local.toolbar.background"), QStringLiteral("global.background.panel")},
+        {QStringLiteral("local.toolbar.control.background"), QStringLiteral("global.component.button.background")},
+        {QStringLiteral("local.toolbar.control.border"), QStringLiteral("global.component.button.border")},
         {QStringLiteral("local.toolbar.play"), QStringLiteral("global.state.playing")},
+        {QStringLiteral("local.toolbar.stop"), QStringLiteral("global.state.stop")},
+        {QStringLiteral("local.assistant.stop"), QStringLiteral("global.state.stop")},
         {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("global.background.container.fields")},
         {QStringLiteral("local.timeline.track.background.body"), QStringLiteral("global.background.container.canvas")},
         {QStringLiteral("local.meter.peak.gradient.warning"), QStringLiteral("global.state.warning")},

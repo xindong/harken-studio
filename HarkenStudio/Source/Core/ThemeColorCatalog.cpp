@@ -76,7 +76,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("qtPalette.window"), std::nullopt},
          }},
         {QStringLiteral("global.background.container.content"),
-         QStringLiteral("Framed content, trees, lists and read-only output."),
+         QStringLiteral("Category pages, trees, lists, read-only output and Assistant conversation history."),
          {
              {QStringLiteral("content.background"), std::nullopt},
              {QStringLiteral("qtPalette.base"), std::nullopt},
@@ -84,7 +84,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.crosshairContrast"), std::nullopt},
          }},
         {QStringLiteral("global.background.container.fields"),
-         QStringLiteral("Background of field containers in forms and inspectors."),
+         QStringLiteral("Forms and property editors inside Inspector and Settings pages."),
          {
              {QStringLiteral("container.fieldsBackground"), std::nullopt},
          }},
@@ -119,19 +119,39 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("border.container"), std::nullopt},
          }},
-        {QStringLiteral("global.component.control.background"),
-         QStringLiteral("Input fields, switches, draggable curve handles and task progress tracks."),
+        {QStringLiteral("global.component.button.background"),
+         QStringLiteral("Background of push buttons, segmented buttons and split-button menu actions. Default background of toolbar controls."),
          {
-             {QStringLiteral("component.background"), std::nullopt},
+             {QStringLiteral("button.background"), std::nullopt},
              {QStringLiteral("qtPalette.button"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.button.border"),
+         QStringLiteral("Outline of push buttons, segmented buttons and split-button menu actions. Default outline of toolbar controls."),
+         {
+             {QStringLiteral("button.border"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.input.background"),
+         QStringLiteral("Input fields, checkboxes, switches, draggable curve handles and task progress tracks."),
+         {
+             {QStringLiteral("input.background"), std::nullopt},
              {QStringLiteral("curve.handleFill"), std::nullopt},
          }},
-        {QStringLiteral("global.component.control.border"),
-         QStringLiteral("Outlines of fields, switches and other input controls."),
+        {QStringLiteral("global.component.input.border"),
+         QStringLiteral("Outlines of text, numeric and reference fields, checkboxes and other input controls."),
          {
-             {QStringLiteral("component.border"), std::nullopt},
+             {QStringLiteral("input.border"), std::nullopt},
              {QStringLiteral("qtPalette.mid"), std::nullopt},
              {QStringLiteral("qtPalette.dark"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.dropdown.background"),
+         QStringLiteral("Background of dropdown fields."),
+         {
+             {QStringLiteral("dropdown.background"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.dropdown.border"),
+         QStringLiteral("Outline of dropdown fields."),
+         {
+             {QStringLiteral("dropdown.border"), std::nullopt},
          }},
         {QStringLiteral("global.component.header.primary.background"),
          QStringLiteral("First-level section headers and page tabs."),
@@ -207,16 +227,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("component.sliderTrack"), std::nullopt},
          }},
-        {QStringLiteral("global.component.button.background"),
-         QStringLiteral("Background of standard push buttons and split-button menu actions."),
-         {
-             {QStringLiteral("button.background"), std::nullopt},
-         }},
-        {QStringLiteral("global.component.button.border"),
-         QStringLiteral("Outline of standard push buttons and split-button menu actions."),
-         {
-             {QStringLiteral("button.border"), std::nullopt},
-         }},
         {QStringLiteral("global.component.selected"),
          QStringLiteral("Selected segments, data rows, cells and text, open menu bar items, and the current command in popup menus and dropdown lists."),
          {
@@ -259,6 +269,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Preview playheads, and Blueprint nodes, ports and connections that are currently playing."),
          {
              {QStringLiteral("status.play"), std::nullopt},
+         }},
+        {QStringLiteral("global.state.stop"),
+         QStringLiteral("Default color for controls that stop playback or Assistant generation."),
+         {
+             {QStringLiteral("state.stop"), std::nullopt},
          }},
         {QStringLiteral("global.state.success"),
          QStringLiteral("Success feedback and completed states."),
@@ -310,13 +325,18 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("palette.categorical6"), std::nullopt},
          }},
+        {QStringLiteral("local.toolbar.background"),
+         QStringLiteral("Surface of the main toolbar around its controls."),
+         {
+             {QStringLiteral("toolbar.background"), std::nullopt},
+         }},
         {QStringLiteral("local.toolbar.control.background"),
-         QStringLiteral("Background of controls on the main toolbar."),
+         QStringLiteral("Background of buttons and selectors on the main toolbar."),
          {
              {QStringLiteral("toolbar.control.background"), std::nullopt},
          }},
         {QStringLiteral("local.toolbar.control.border"),
-         QStringLiteral("Outline of controls on the main toolbar."),
+         QStringLiteral("Outline of buttons and selectors on the main toolbar."),
          {
              {QStringLiteral("toolbar.control.border"), std::nullopt},
          }},
@@ -326,10 +346,9 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("tool.play"), std::nullopt},
          }},
         {QStringLiteral("local.toolbar.stop"),
-         QStringLiteral("Stop playback controls and the stop button while the Assistant is generating a reply."),
+         QStringLiteral("Stop playback controls."),
          {
              {QStringLiteral("tool.stop"), std::nullopt},
-             {QStringLiteral("status.stop"), std::nullopt},
          }},
         {QStringLiteral("local.toolbar.reset"),
          QStringLiteral("Reset playback controls."),
@@ -345,6 +364,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Toolbar button background while capturing runtime data."),
          {
              {QStringLiteral("tool.capture"), std::nullopt},
+         }},
+        {QStringLiteral("local.assistant.stop"),
+         QStringLiteral("Stop button while the Assistant is generating a reply."),
+         {
+             {QStringLiteral("status.stop"), std::nullopt},
          }},
         {QStringLiteral("local.waveform.level.quiet"),
          QStringLiteral("Low-amplitude portions of level-colored waveforms."),

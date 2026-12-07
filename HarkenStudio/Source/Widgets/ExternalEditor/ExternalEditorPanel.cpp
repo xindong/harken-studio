@@ -75,6 +75,7 @@ void ExternalEditorPanel::ensureCurveEditor()
     curvesScroll_ = new QScrollArea(this);
     curvesScroll_->setWidgetResizable(true);
     curvesScroll_->setFrameShape(QFrame::NoFrame);
+    curvesScroll_->viewport()->setAutoFillBackground(false);
     curvesScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* curves = new QWidget();
     auto* curvesLayout = new QVBoxLayout(curves);
@@ -84,6 +85,7 @@ void ExternalEditorPanel::ensureCurveEditor()
     curve_->layout()->setContentsMargins(0, 0, 0, 0);
     curvesLayout->addWidget(curve_, 1);
     curvesScroll_->setWidget(curves);
+    curves->setAutoFillBackground(false);
     layout()->addWidget(curvesScroll_);
 }
 

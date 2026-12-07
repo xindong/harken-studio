@@ -30,7 +30,7 @@ constexpr auto kBuiltinThemeId = "harken.studio.default";
 
 const QStringList retiredColorTargets{
     QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"),
-    QStringLiteral("toolbar.background"), QStringLiteral("timeline.clipText"), QStringLiteral("timeline.clipSelected"),
+    QStringLiteral("timeline.clipText"), QStringLiteral("timeline.clipSelected"),
     QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
     QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
     QStringLiteral("waveform.multiBand.color2"),
@@ -883,7 +883,9 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
     COLOR_SLOT("workspace.background", ui.colors.workspaceBackground);
-    COLOR_SLOT("component.background", ui.colors.componentBackground);
+    COLOR_SLOT("component.background", ui.colors.inputBackground);
+    COLOR_SLOT("input.background", ui.colors.inputBackground);
+    COLOR_SLOT("dropdown.background", ui.colors.dropdownBackground);
     COLOR_SLOT("popup.background", ui.colors.popupBackground);
     COLOR_SLOT("text.secondary", ui.colors.textSecondary);
     COLOR_SLOT("text.title", ui.colors.textTitle);
@@ -909,6 +911,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("qtAds.activeTabAccent", thirdParty.qtAds.activeTabAccent);
     COLOR_SLOT("state.activated", ui.colors.activated);
     COLOR_SLOT("state.marked", ui.colors.marked);
+    COLOR_SLOT("state.stop", ui.colors.stop);
     COLOR_SLOT("accent.hover", ui.colors.legacyAccentHover);
     COLOR_SLOT("state.activatedText", ui.colors.activatedText);
     COLOR_SLOT("text.primary", ui.colors.textPrimary);
@@ -926,14 +929,16 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("interaction.dropTarget", ui.colors.dropTargetOverlay);
     COLOR_SLOT("border.layout", ui.colors.borderPanel);
     COLOR_SLOT("border.container", ui.colors.borderZone);
-    COLOR_SLOT("component.border", ui.colors.componentBorder);
+    COLOR_SLOT("component.border", ui.colors.inputBorder);
+    COLOR_SLOT("input.border", ui.colors.inputBorder);
+    COLOR_SLOT("dropdown.border", ui.colors.dropdownBorder);
     COLOR_SLOT("border.tick", ui.colors.borderTick);
     COLOR_SLOT("status.success", ui.colors.success);
     COLOR_SLOT("status.warning", ui.colors.warning);
     COLOR_SLOT("status.error", ui.colors.error);
     COLOR_SLOT("status.info", ui.colors.info);
     COLOR_SLOT("status.play", ui.colors.play);
-    COLOR_SLOT("status.stop", ui.colors.stop);
+    COLOR_SLOT("status.stop", ui.colors.assistantStop);
     COLOR_SLOT("tool.play", ui.colors.toolPlay);
     COLOR_SLOT("tool.stop", ui.colors.toolStop);
     COLOR_SLOT("tool.reset", ui.colors.toolReset);
@@ -953,6 +958,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("container.canvasBackground", ui.colors.canvasBackground);
     COLOR_SLOT("shell.headerBackground", ui.colors.shellHeaderBackground);
     COLOR_SLOT("dock.headerBackground", ui.colors.dockHeaderBackground);
+    COLOR_SLOT("toolbar.background", ui.colors.toolbarBackground);
     COLOR_SLOT("toolbar.control.background", ui.colors.toolbarControlBackground);
     COLOR_SLOT("toolbar.control.border", ui.colors.toolbarControlBorder);
     COLOR_SLOT("shell.footerBackground", ui.colors.shellFooterBackground);
@@ -1744,15 +1750,23 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
             sources.insert(target, source);
     };
     inherit(QStringLiteral("state.marked"), QStringLiteral("status.info"));
+    inherit(QStringLiteral("component.sliderTrack"), QStringLiteral("input.background"));
     inherit(QStringLiteral("component.sliderTrack"), QStringLiteral("component.background"));
     inherit(QStringLiteral("component.scrollbarThumb"), QStringLiteral("border.layout"));
     inherit(QStringLiteral("border.container"), QStringLiteral("border.layout"));
+    inherit(QStringLiteral("table.border"), QStringLiteral("input.border"));
     inherit(QStringLiteral("table.border"), QStringLiteral("component.border"));
     inherit(QStringLiteral("container.fieldsBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("component.sliderFill"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("component.sliderThumb"), QStringLiteral("component.scrollbarThumb"));
+    inherit(QStringLiteral("button.background"), QStringLiteral("input.background"));
     inherit(QStringLiteral("button.background"), QStringLiteral("component.background"));
+    inherit(QStringLiteral("dropdown.background"), QStringLiteral("input.background"));
+    inherit(QStringLiteral("dropdown.background"), QStringLiteral("component.background"));
+    inherit(QStringLiteral("dropdown.border"), QStringLiteral("input.border"));
+    inherit(QStringLiteral("dropdown.border"), QStringLiteral("component.border"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
+    inherit(QStringLiteral("status.stop"), QStringLiteral("state.stop"));
     inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.marked"));
@@ -1761,8 +1775,11 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
     inherit(QStringLiteral("log.category"), QStringLiteral("text.secondary"));
     inherit(QStringLiteral("tool.play"), QStringLiteral("status.success"));
+    inherit(QStringLiteral("toolbar.background"), QStringLiteral("panel.background"));
+    inherit(QStringLiteral("toolbar.control.background"), QStringLiteral("button.background"));
+    inherit(QStringLiteral("toolbar.control.background"), QStringLiteral("input.background"));
     inherit(QStringLiteral("toolbar.control.background"), QStringLiteral("component.background"));
-    inherit(QStringLiteral("toolbar.control.border"), QStringLiteral("component.border"));
+    inherit(QStringLiteral("toolbar.control.border"), QStringLiteral("button.border"));
     for (const auto& [target, source] : chartFrameSources().asKeyValueRange())
         inherit(target, source);
     inherit(QStringLiteral("blueprint.canvasBackground"), QStringLiteral("container.canvasBackground"));
@@ -1772,6 +1789,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("timeline.grid"), QStringLiteral("border.tick"));
+    inherit(QStringLiteral("tool.stop"), QStringLiteral("state.stop"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.capture"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.reset"), QStringLiteral("status.warning"));
@@ -1883,7 +1901,7 @@ QString builtinThemeId()
     return QString::fromLatin1(kBuiltinThemeId);
 }
 
-const QList<std::pair<QString, QStringList>>& legacyStudioLocalColorRoles()
+const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles()
 {
     static const QList<std::pair<QString, QStringList>> keys{
         {QStringLiteral("local.meter.ruler.background"), {}},
@@ -1900,6 +1918,11 @@ const QList<std::pair<QString, QStringList>>& legacyStudioLocalColorRoles()
         {QStringLiteral("local.curve.grid.fade"), {QStringLiteral("local.curve.fade")}},
         {QStringLiteral("curve.gridFade"), {QStringLiteral("local.curve.fade")}},
         {QStringLiteral("local.curve.parameter.binding"), {}},
+        {QStringLiteral("global.component.control.background"), {QStringLiteral("global.component.input.background"), QStringLiteral("global.component.dropdown.background")}},
+        {QStringLiteral("global.component.control.border"), {QStringLiteral("global.component.input.border"), QStringLiteral("global.component.dropdown.border")}},
+        {QStringLiteral("state.stop"), {QStringLiteral("global.state.stop")}},
+        {QStringLiteral("tool.stop"), {QStringLiteral("global.state.stop")}},
+        {QStringLiteral("status.stop"), {QStringLiteral("global.state.stop")}},
         {QStringLiteral("local.tools.play"), {QStringLiteral("local.toolbar.play")}},
         {QStringLiteral("local.tools.stop"), {QStringLiteral("local.toolbar.stop")}},
         {QStringLiteral("local.tools.reset"), {QStringLiteral("local.toolbar.reset")}},
@@ -1931,7 +1954,7 @@ const QList<std::pair<QString, QStringList>>& legacyStudioLocalColorRoles()
         {QStringLiteral("timeline.rulerBackground"), {}},
         {QStringLiteral("local.timeline.track.background"), {QStringLiteral("local.timeline.track.background.body")}},
         {QStringLiteral("local.timeline.track.background.alternate"), {}},
-        {QStringLiteral("local.tools.toolbar.background"), {}},
+        {QStringLiteral("local.tools.toolbar.background"), {QStringLiteral("local.toolbar.background")}},
         {QStringLiteral("local.timeline.clip.selected"), {}}, {QStringLiteral("local.timeline.clip.text"), {}},
         {QStringLiteral("local.timeline.marker.transition"), {}},
         {QStringLiteral("local.startup.wave.shadow"), {}}, {QStringLiteral("local.startup.wave.low"), {}},
@@ -2278,11 +2301,9 @@ ThemePackageLoadResult loadThemePackageCandidate(
         }
         if (candidate.usesStudioDefaultColorRoles && package->manifest.schemaVersion == 7)
             migrateV7StudioBorders(documents->tokens.colors, documents->tokens.sources);
-        SemanticDocuments effective = merged;
-        overlay(effective, *documents);
         if (candidate.usesStudioDefaultColorRoles)
         {
-            for (const auto& [oldKey, keys] : legacyStudioLocalColorRoles())
+            for (const auto& [oldKey, keys] : legacyStudioColorRoles())
             {
                 auto& tokens = documents->tokens;
                 const auto color = tokens.colors.take(oldKey);
@@ -2293,13 +2314,15 @@ ThemePackageLoadResult loadThemePackageCandidate(
                     if (!color.isEmpty()) tokens.colors.insert(key, color);
                     else if (!source.isEmpty()) tokens.sources.insert(key, source);
                 }
+                if (oldKey.startsWith(QStringLiteral("global.")) && !keys.isEmpty())
+                    for (auto& target : tokens.sources)
+                        if (target == oldKey)
+                            target = keys.first();
             }
         }
+        SemanticDocuments effective = merged;
+        overlay(effective, *documents);
         ThemeColorOverrides roleOverrides;
-        if (candidate.usesStudioDefaultColorRoles
-            && (documents->tokens.colors.contains(QStringLiteral("tool.stop"))
-                || documents->tokens.colors.contains(QStringLiteral("local.toolbar.stop"))))
-            documents->tokens.colors.remove(QStringLiteral("status.stop"));
         if (!collectRoleOverrides(*documents, *package, colorRoles, snapshot,
                                   roleOverrides, result.diagnostics))
             return result;
@@ -2316,6 +2339,8 @@ ThemePackageLoadResult loadThemePackageCandidate(
             copyLegacy(QStringLiteral("border.layout"), QStringLiteral("border.container"), QStringLiteral("global.background.border.zone"));
             copyLegacy(QStringLiteral("component.border"), QStringLiteral("table.border"), QStringLiteral("global.component.table.border"));
             copyLegacy(QStringLiteral("component.background"), QStringLiteral("button.background"), QStringLiteral("global.component.button.background"));
+            copyLegacy(QStringLiteral("component.background"), QStringLiteral("dropdown.background"), QStringLiteral("global.component.dropdown.background"));
+            copyLegacy(QStringLiteral("component.border"), QStringLiteral("dropdown.border"), QStringLiteral("global.component.dropdown.border"));
         }
         const auto sources = inheritedColorSources(effective, colorRoles);
         if (documents->colors)

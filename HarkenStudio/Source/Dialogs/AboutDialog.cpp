@@ -89,10 +89,12 @@ AboutDialog::AboutDialog(QWidget* parent, bool showDeveloperInformation)
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     auto* scroll = new PanelScrollArea(this);
+    scroll->setProperty("surfaceRole", QStringLiteral("content"));
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     content_ = new QWidget(scroll);
     scroll->setWidget(content_);
+    content_->setAutoFillBackground(false);
     outer->addWidget(scroll);
     auto* root = new QVBoxLayout(content_);
     ThemeLayout::margins(root, ThemeLayout::Space::Panel);

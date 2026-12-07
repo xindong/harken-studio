@@ -35,7 +35,7 @@ AIAgentPage::AIAgentPage(SecretStoreAccess secretStore, QWidget* parent)
 
     auto* layout = makePageBody();
 
-    auto* credGroup = makeSection(tr("Credentials"));
+    auto* credGroup = makeFieldSection(tr("Credentials"));
     ContextInfo::tag(credGroup, ContextTopic::forPanel(QStringLiteral("settings.ai_agent.credentials")));
     auto* credForm = makeForm();
 
@@ -98,7 +98,7 @@ AIAgentPage::AIAgentPage(SecretStoreAccess secretStore, QWidget* parent)
 
     layout->addWidget(credGroup);
 
-    auto* permGroup = makeSection(tr("Permission"));
+    auto* permGroup = makeFieldSection(tr("Permission"));
     ContextInfo::tag(permGroup, ContextTopic::forPanel(QStringLiteral("settings.ai_agent.permission")));
     auto* permForm = makeForm();
     aiPermissionModeCombo_ = new QComboBox();

@@ -229,13 +229,14 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     ASSERT_TRUE(child.ok());
     const auto parentSnapshot = parent.candidate->snapshot;
     const auto childSnapshot = child.candidate->snapshot;
-    EXPECT_EQ(parentSnapshot->ui.colors.componentBackground, QColor("#202530"));
-    EXPECT_EQ(childSnapshot->ui.colors.componentBackground, QColor("#404650"));
-    EXPECT_EQ(childSnapshot->ui.colors.toolbarControlBackground, QColor("#404650"));
+    EXPECT_EQ(parentSnapshot->ui.colors.inputBackground, QColor("#202530"));
+    EXPECT_EQ(childSnapshot->ui.colors.inputBackground, QColor("#404650"));
+    EXPECT_EQ(childSnapshot->ui.colors.dropdownBackground, QColor("#404650"));
+    EXPECT_EQ(childSnapshot->ui.colors.toolbarControlBackground, childSnapshot->ui.colors.buttonBackground);
     EXPECT_EQ(childSnapshot->ui.colors.toolRemote, childAccent);
     EXPECT_EQ(parentSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(childSnapshot->ui.colors.sliderTrack, track);
-    EXPECT_EQ(parentSnapshot->ui.colors.stop, QColor("#d84932"));
+    EXPECT_EQ(parentSnapshot->ui.colors.assistantStop, QColor("#d84932"));
     EXPECT_EQ(childSnapshot->ui.colors.toolStop, QColor("#e74943"));
     EXPECT_EQ(childSnapshot->ui.colors.fieldsBackground, QColor("#303942"));
     EXPECT_EQ(childSnapshot->domains.timeline.trackHeaderBackground, childSnapshot->ui.colors.fieldsBackground);
@@ -261,9 +262,13 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     const QColor reloadedAccent(QStringLiteral("#fedcba"));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("text.primary"), reloadedText.name()},
+        {QStringLiteral("global.state.stop"), QStringLiteral("#344599")},
+        {QStringLiteral("local.toolbar.stop"), QStringLiteral("#653789")},
         {QStringLiteral("state.activated"), reloadedAccent.name()}}));
     const auto reloaded = harken::studio::loadThemePackageCandidate(root.path(), childId);
     ASSERT_TRUE(reloaded.ok());
+    EXPECT_EQ(reloaded.candidate->snapshot->ui.colors.assistantStop, QColor("#344599"));
+    EXPECT_EQ(reloaded.candidate->snapshot->ui.colors.toolStop, QColor("#653789"));
     EXPECT_EQ(reloaded.candidate->snapshot->domains.nodeGraphNode.contentValue,
               reloadedText);
     EXPECT_EQ(reloaded.candidate->snapshot->domains.curve.colors.handleActiveFill,
@@ -457,7 +462,7 @@ TEST(ThemePackageLoader, PaletteReferencesPropagateAcrossPackagesUntilLocallyOve
     ASSERT_TRUE(root.isValid());
     const auto definition = QJsonDocument::fromJson(R"json({
         "roles": [
-            {"key":"local.leaf","description":"Leaf","bindings":[{"target":"toolbar.control.background"}]},
+            {"key":"local.leaf","description":"Leaf","bindings":[{"target":"dropdown.background"}]},
             {"key":"local.middle","description":"Middle","bindings":[{"target":"shell.footerBackground"}]},
             {"key":"global.root","description":"Root","bindings":[{"target":"panel.background"}]},
             {"key":"global.other","description":"Other","bindings":[{"target":"text.primary"}]}
@@ -483,12 +488,12 @@ TEST(ThemePackageLoader, PaletteReferencesPropagateAcrossPackagesUntilLocallyOve
     ASSERT_TRUE(parent.ok());
     ASSERT_TRUE(child.ok());
     ASSERT_TRUE(grandchild.ok());
-    EXPECT_EQ(parent.candidate->snapshot->ui.colors.toolbarControlBackground, QColor("#81235589"));
-    EXPECT_EQ(child.candidate->snapshot->ui.colors.toolbarControlBackground, QColor("#4589AB"));
+    EXPECT_EQ(parent.candidate->snapshot->ui.colors.dropdownBackground, QColor("#81235589"));
+    EXPECT_EQ(child.candidate->snapshot->ui.colors.dropdownBackground, QColor("#4589AB"));
     const auto& palette = grandchild.candidate->palettes.front();
     EXPECT_EQ(palette.snapshot->ui.colors.panelBackground, QColor("#4589AB"));
     EXPECT_EQ(palette.snapshot->ui.colors.shellFooterBackground, QColor("#40332211"));
-    EXPECT_EQ(palette.snapshot->ui.colors.toolbarControlBackground, QColor("#4589AB"));
+    EXPECT_EQ(palette.snapshot->ui.colors.dropdownBackground, QColor("#4589AB"));
     EXPECT_EQ(palette.sources.value(QStringLiteral("local.leaf")), QStringLiteral("global.root"));
     EXPECT_FALSE(palette.sources.contains(QStringLiteral("local.middle")));
 
@@ -501,7 +506,7 @@ TEST(ThemePackageLoader, PaletteReferencesPropagateAcrossPackagesUntilLocallyOve
     const auto retargeted = loadThemePackageCandidate(root.path(), overrideId);
     ASSERT_TRUE(retargeted.ok());
     EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.shellFooterBackground, QColor("#4589AB"));
-    EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.toolbarControlBackground, QColor("#456789"));
+    EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.dropdownBackground, QColor("#456789"));
 
     ASSERT_TRUE(writeColorPackage(root.path(), overrideId, childId, {{QStringLiteral("local.middle"), leafSource}}));
     EXPECT_FALSE(loadThemePackageCandidate(root.path(), overrideId).ok());

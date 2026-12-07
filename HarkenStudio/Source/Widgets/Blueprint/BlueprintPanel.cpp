@@ -162,7 +162,6 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
         connect(button, &QToolButton::toggled, this, &BlueprintPanel::refreshIcons_);
     refreshIcons_();
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, &BlueprintPanel::refreshIcons_);
-    connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, qOverload<>(&QWidget::update));
 
     auto* statusBar = new QFrame(this);
     statusBar->setObjectName(QStringLiteral("BlueprintStatusBar"));
@@ -232,10 +231,6 @@ BlueprintPanel::BlueprintPanel(QWidget* parent)
     layout->addWidget(statusBar, 2, 0, 1, 2);
     layout->setRowStretch(1, 1);
     layout->setColumnStretch(1, 1);
-    ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
-        const int border = metrics.borderWidth;
-        setContentsMargins(border, border, border, border);
-    });
     meterResizeHandle_ = new QWidget(this);
     meterResizeHandle_->setObjectName(QStringLiteral("BlueprintMeterResizeHandle"));
     meterResizeHandle_->setCursor(Qt::SplitHCursor);
@@ -308,14 +303,6 @@ void BlueprintPanel::positionMeterHandle_()
     meterResizeHandle_->setGeometry(meter.right() + 1 - 3, meter.top(), 6, meter.height());
     meterResizeHandle_->raise();
     canvas_->setNavigationViewportMargins(QMargins(meterResizeHandle_->isHidden() ? 0 : 3, 0, 0, 0));
-}
-
-void BlueprintPanel::paintEvent(QPaintEvent* event)
-{
-    QWidget::paintEvent(event);
-    QPainter painter(this);
-    for (const QRect& edge : QRegion(rect()) - contentsRect())
-        painter.fillRect(edge, ThemeManager::instance().colors().borderZone);
 }
 
 bool BlueprintPanel::eventFilter(QObject* watched, QEvent* event)

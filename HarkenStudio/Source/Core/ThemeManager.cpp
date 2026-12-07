@@ -38,7 +38,7 @@ const QStringList retiredStudioDefaultColorRoles{
     QStringLiteral("knob.indicator"), QStringLiteral("meter.lufsMomentary"), QStringLiteral("meter.lufsShortTerm"),
     QStringLiteral("meter.lufsIntegrated"), QStringLiteral("bus.background"), QStringLiteral("timeline.clipBorder"),
     QStringLiteral("timeline.clipSelectedBorder"), QStringLiteral("component.switchTargetBackground"),
-    QStringLiteral("toolbar.background"), QStringLiteral("timeline.clipSelected"), QStringLiteral("timeline.clipText"),
+    QStringLiteral("timeline.clipSelected"), QStringLiteral("timeline.clipText"),
     QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
     QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
     QStringLiteral("waveform.multiBand.color2"),
@@ -58,14 +58,11 @@ const QList<std::pair<QString, QStringList>>& replacedStudioDefaultColorRoles()
                 keys.append(QStringLiteral("global.background.container.fields"));
             if (oldKey == QStringLiteral("border.layout"))
                 keys.append(QStringLiteral("global.background.border.zone"));
-            if (oldKey == QStringLiteral("component.border"))
-                keys.append(QStringLiteral("global.component.table.border"));
-            if (oldKey == QStringLiteral("component.background"))
-                keys.append(QStringLiteral("global.component.button.background"));
             result.append({oldKey, keys});
         }
         result.append({
-            {QStringLiteral("status.stop"), {QStringLiteral("local.toolbar.stop")}},
+            {QStringLiteral("component.border"), {QStringLiteral("global.component.input.border"), QStringLiteral("global.component.dropdown.border"), QStringLiteral("global.component.table.border")}},
+            {QStringLiteral("component.background"), {QStringLiteral("global.component.input.background"), QStringLiteral("global.component.dropdown.background"), QStringLiteral("global.component.button.background")}},
             {QStringLiteral("accent.secondary"), {markedRole}},
             {QStringLiteral("status.info"), {markedRole}},
             {QStringLiteral("text.muted"), {QStringLiteral("global.foreground.secondary")}},
@@ -118,7 +115,7 @@ bool migrateLocalRoleEdits(ThemeAppearance& appearance, const ThemePackageCandid
         }
         changed = true;
     };
-    const auto& replacements = legacyStudioLocalColorRoles();
+    const auto& replacements = legacyStudioColorRoles();
     if (base.usesStudioDefaultColorRoles)
         for (const auto& [oldKey, keys] : replacements)
             migrate(oldKey, keys);
@@ -1044,7 +1041,7 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     p.drawRoundedRect(back, radius, radius);
 
     p.setPen(Qt::NoPen);
-    p.setBrush(themeColors.componentBackground);
+    p.setBrush(themeColors.inputBackground);
     p.drawRoundedRect(front, radius, radius);
     if (active) {
         QColor fill = themeColors.activated;

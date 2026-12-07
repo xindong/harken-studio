@@ -64,7 +64,8 @@ InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement fra
 
     content_ = new QWidget(this);
     content_->setObjectName(QStringLiteral("inspectorTabContent"));
-    content_->setProperty("framedPage", frame_ == FramePlacement::Page);
+    if (frame_ == FramePlacement::Page)
+        content_->setProperty("surfaceRole", QStringLiteral("content"));
     content_->setAttribute(Qt::WA_StyledBackground, true);
 
     auto* layout = new QVBoxLayout(this);
@@ -93,11 +94,12 @@ void InspectorTabContainer::addTab(QWidget* contentWidget,
     auto* scroll = new QScrollArea(stack_);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->viewport()->setAutoFillBackground(false);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    scroll->setProperty("inspectorTabPage", frame_ == FramePlacement::Page);
-    contentWidget->setProperty("surfaceRole", QStringLiteral("fields"));
-    contentWidget->setAttribute(Qt::WA_StyledBackground);
+    if (frame_ == FramePlacement::Page)
+        scroll->setProperty("surfaceRole", QStringLiteral("framedFields"));
     scroll->setWidget(contentWidget);
+    contentWidget->setAutoFillBackground(false);
 
     const int index = stack_->addWidget(scroll);
 

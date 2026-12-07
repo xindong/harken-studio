@@ -80,7 +80,7 @@ public:
             return canEdit() && isCurrentContext()
                 && from >= 0 && from < count && to >= 0 && to < count;
         });
-        mark_ = new PlatformLocalMarker(this);
+        mark_ = new PlatformLocalMarker(this, PlatformLocalMarker::Surface::TableFrame);
         mark_->setValuesView(showChainDifferences);
         layout->addWidget(attachPlatformMarker(table_, mark_, this));
         auto* footer = table_->footer();

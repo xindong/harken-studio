@@ -18,7 +18,7 @@ inline void draw(QPainter* painter, const QRect& rect, Qt::CheckState state, boo
     const bool partial = state == Qt::PartiallyChecked;
     const QColor activeColor = highlightedText.isValid() ? highlightedText : colors.activated;
     const QColor inactiveColor = highlightedText.isValid() ? highlightedText : colors.textSecondary;
-    QColor fill = highlightedText.isValid() ? QColor(Qt::transparent) : colors.componentBackground;
+    QColor fill = highlightedText.isValid() ? QColor(Qt::transparent) : colors.inputBackground;
     if (on) {
         fill = activeColor;
         fill.setAlphaF(fill.alphaF() * 26 / 255.0);

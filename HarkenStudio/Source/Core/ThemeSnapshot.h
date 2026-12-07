@@ -53,7 +53,8 @@ struct ThemeColors
     std::array<QColor, 7> categoricalPalette;
 
     QColor workspaceBackground;
-    QColor componentBackground;
+    QColor inputBackground;
+    QColor dropdownBackground;
     QColor popupBackground;
     QColor panelBackground;
     QColor contentBackground;
@@ -61,6 +62,7 @@ struct ThemeColors
     QColor canvasBackground;
     QColor shellHeaderBackground;
     QColor dockHeaderBackground;
+    QColor toolbarBackground;
     QColor toolbarControlBackground;
     QColor toolbarControlBorder;
     QColor shellFooterBackground;
@@ -76,7 +78,8 @@ struct ThemeColors
 
     QColor borderPanel;
     QColor borderZone;
-    QColor componentBorder;
+    QColor inputBorder;
+    QColor dropdownBorder;
     QColor borderTick;
 
     QColor textPrimary;
@@ -90,6 +93,7 @@ struct ThemeColors
     QColor info;
     QColor play;
     QColor stop;
+    QColor assistantStop;
 
     QColor toolPlay;
     QColor toolStop;

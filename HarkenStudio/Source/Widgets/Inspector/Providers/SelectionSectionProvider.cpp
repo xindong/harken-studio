@@ -106,7 +106,7 @@ protected:
         const auto& table = data.table(selection->mode, scope);
         for (int row = 1; row < rowCount(); ++row)
             painter.fillRect(QRectF(0, row * pitch(), width(), border()),
-                             ThemeManager::instance().colors().componentBorder);
+                             ThemeManager::instance().colors().tableBorder);
         switch (selection->mode) {
         case SelectionMode::Random: {
             std::vector<std::pair<QString, double>> cells;

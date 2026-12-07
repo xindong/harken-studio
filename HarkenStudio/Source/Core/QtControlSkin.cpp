@@ -501,19 +501,18 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("activated"), colors().activated);
     colorToken(QStringLiteral("activatedText"), colors().activatedText);
     colorToken(QStringLiteral("workspaceBackground"), colors().workspaceBackground);
-    colorToken(QStringLiteral("componentBackground"), colors().componentBackground);
+    colorToken(QStringLiteral("inputBackground"), colors().inputBackground);
     colorToken(QStringLiteral("popupBackground"), colors().popupBackground);
     colorToken(QStringLiteral("hoverOverlay"), colors().hoverOverlay);
     colorToken(QStringLiteral("selectedBackground"), colors().selectedBackground);
     colorToken(QStringLiteral("dropTargetOverlay"), colors().dropTargetOverlay);
     colorToken(QStringLiteral("panelBackground"), colors().panelBackground);
+    colorToken(QStringLiteral("toolbarBackground"), colors().toolbarBackground);
     colorToken(QStringLiteral("contentBackground"), colors().contentBackground);
     colorToken(QStringLiteral("fieldsBackground"), colors().fieldsBackground);
     colorToken(QStringLiteral("timelineBorder"), snapshot_->domains.timeline.border);
     colorToken(QStringLiteral("timelineShellBackground"), snapshot_->domains.timeline.rulerBackground);
     colorToken(QStringLiteral("shellHeaderBackground"), colors().shellHeaderBackground);
-    colorToken(QStringLiteral("toolbarControlBackground"), colors().toolbarControlBackground);
-    colorToken(QStringLiteral("toolbarControlBorder"), colors().toolbarControlBorder);
     colorToken(QStringLiteral("shellFooterBackground"), colors().shellFooterBackground);
     colorToken(QStringLiteral("primaryHeaderBackground"), colors().primaryHeaderBackground);
     colorToken(QStringLiteral("secondaryHeaderBackground"), colors().secondaryHeaderBackground);
@@ -522,7 +521,7 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("tableBorder"), colors().tableBorder);
     colorToken(QStringLiteral("borderPanel"), colors().borderPanel);
     colorToken(QStringLiteral("borderZone"), colors().borderZone);
-    colorToken(QStringLiteral("componentBorder"), colors().componentBorder);
+    colorToken(QStringLiteral("inputBorder"), colors().inputBorder);
     colorToken(QStringLiteral("textPrimary"), colors().textPrimary);
     colorToken(QStringLiteral("textSecondary"), colors().textSecondary);
     colorToken(QStringLiteral("textTitle"), colors().textTitle);
@@ -533,6 +532,10 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("sliderThumb"), colors().sliderThumb);
     colorToken(QStringLiteral("buttonBackground"), colors().buttonBackground);
     colorToken(QStringLiteral("buttonBorder"), colors().buttonBorder);
+    colorToken(QStringLiteral("toolbarControlBackground"), colors().toolbarControlBackground);
+    colorToken(QStringLiteral("toolbarControlBorder"), colors().toolbarControlBorder);
+    colorToken(QStringLiteral("dropdownBackground"), colors().dropdownBackground);
+    colorToken(QStringLiteral("dropdownBorder"), colors().dropdownBorder);
     const bool hasLegacySwitchColor = colors().switchTargetBackground.isValid();
     colorToken(QStringLiteral("switchTargetBackground"), hasLegacySwitchColor
                    ? colors().switchTargetBackground : colors().selectedBackground);
@@ -544,7 +547,7 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("toolRemote"), colors().toolRemote);
     replace(QStringLiteral("@warningSoft@"), soft(colors().warning));
     colorToken(QStringLiteral("error"), colors().error);
-    colorToken(QStringLiteral("stop"), colors().stop);
+    colorToken(QStringLiteral("assistantStop"), colors().assistantStop);
     colorToken(QStringLiteral("toolCapture"), colors().toolCapture);
     colorToken(QStringLiteral("errorText"), contrastTextColor(colors().error));
     colorToken(QStringLiteral("shellCloseHover"), colors().shellCloseHover);
