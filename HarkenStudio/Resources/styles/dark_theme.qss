@@ -548,12 +548,12 @@ QWidget#Explorer QTreeWidget#ProjectTreeWidget {
 QPushButton,
 QToolButton[splitButtonPart="dropdown"],
 QToolButton[menuActionButtonPart="dropdown"] {
-    background-color: @componentBackground@;
+    background-color: @buttonBackground@;
+    border: @borderWidth@px solid @buttonBorder@;
     color: @textPrimary@;
 }
 
 QPushButton {
-    border: none;
     padding: 0px @textPadding@px;
     min-height: @fieldHeight@px;
     max-height: @fieldHeight@px;
@@ -588,7 +588,6 @@ QPushButton[menuActionButtonPart="primary"] {
 
 QToolButton[splitButtonPart="dropdown"],
 QToolButton[menuActionButtonPart="dropdown"] {
-    border: none;
     border-radius: 0;
     padding: 0;
 }
@@ -1509,9 +1508,9 @@ QLabel[settingsRole="subtitle"] {
 QPushButton:disabled,
 QToolButton[splitButtonPart="dropdown"]:disabled,
 QToolButton[menuActionButtonPart="dropdown"]:disabled {
-    background-color: @disabled:componentBackground@;
+    background-color: @disabled:buttonBackground@;
     color: @disabled:textPrimary@;
-    border-color: @disabled:componentBorder@;
+    border-color: @disabled:buttonBorder@;
 }
 
 QLabel[settingsRole="statusSuccess"] { color: @success@; }

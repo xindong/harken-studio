@@ -531,6 +531,8 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("scrollbarTrack"), colors().scrollbarTrack);
     colorToken(QStringLiteral("sliderFill"), colors().sliderFill);
     colorToken(QStringLiteral("sliderThumb"), colors().sliderThumb);
+    colorToken(QStringLiteral("buttonBackground"), colors().buttonBackground);
+    colorToken(QStringLiteral("buttonBorder"), colors().buttonBorder);
     const bool hasLegacySwitchColor = colors().switchTargetBackground.isValid();
     colorToken(QStringLiteral("switchTargetBackground"), hasLegacySwitchColor
                    ? colors().switchTargetBackground : colors().selectedBackground);

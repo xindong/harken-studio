@@ -775,7 +775,8 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
         QStringLiteral("local.meter.shell.background"), QStringLiteral("local.waveform.canvas.background"),
         QStringLiteral("local.timeline.shell.background"), QStringLiteral("local.waveform.border"),
         QStringLiteral("local.timeline.border"), QStringLiteral("local.timeline.grid"),
-        QStringLiteral("timeline.grid")};
+        QStringLiteral("timeline.grid"), QStringLiteral("local.waveform.grid"),
+        QStringLiteral("waveform.grid"), QStringLiteral("waveform.dbScale.grid")};
     const QColor packageColor(QStringLiteral("#80123456"));
     const QColor builtinColor(QStringLiteral("#9000ffff"));
     const QColor privateColor(QStringLiteral("#a0ff00ff"));

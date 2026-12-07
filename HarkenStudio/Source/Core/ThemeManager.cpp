@@ -60,6 +60,8 @@ const QList<std::pair<QString, QStringList>>& replacedStudioDefaultColorRoles()
                 keys.append(QStringLiteral("global.background.border.zone"));
             if (oldKey == QStringLiteral("component.border"))
                 keys.append(QStringLiteral("global.component.table.border"));
+            if (oldKey == QStringLiteral("component.background"))
+                keys.append(QStringLiteral("global.component.button.background"));
             result.append({oldKey, keys});
         }
         result.append({

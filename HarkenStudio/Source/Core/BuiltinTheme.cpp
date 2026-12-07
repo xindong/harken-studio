@@ -73,6 +73,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.sliderTrack = QColor("#2A3140");
     colors.sliderFill = QColor("#378191");
     colors.sliderThumb = QColor("#A9B4C2");
+    colors.buttonBackground = colors.componentBackground;
+    colors.buttonBorder = Qt::transparent;
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
@@ -219,6 +221,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.waveform.rawPeaks.centerLine = QColor(60, 60, 60, 100);
 
     auto& curveColors = domains.curve.colors;
+    curveColors.attenuationVolume = QColor("#E8B568");
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
     curveColors.crosshair = colors.borderTick;
     domains.meter.interaction.colors.crosshair = colors.borderTick;
@@ -322,6 +325,8 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.sliderTrack = QColor("#D3DBE4");
     colors.sliderFill = QColor("#4A95A6");
     colors.sliderThumb = QColor("#5C6B7D");
+    colors.buttonBackground = colors.componentBackground;
+    colors.buttonBorder = Qt::transparent;
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
@@ -388,6 +393,7 @@ ThemeSnapshot createBuiltinLightTheme()
     waveform.rawPeaks.centerLine = QColor("#60607488");
 
     auto& curve = domains.curve.colors;
+    curve.attenuationVolume = QColor("#915A18");
     curve.attenuationPitch = QColor("#326EB4");
     curve.crosshair = colors.borderTick;
     meter.interaction.colors.crosshair = colors.borderTick;
