@@ -45,7 +45,7 @@ TraceRecorderFault TraceRecorderFaultForTests() noexcept;
 struct Engine;
 struct PlayableControlState;
 class TraceRecorder;
-struct TraceSmfImage;
+struct TraceRuntimeMediaImage;
 struct ProjectGenerationReservationDomainV1;
 
 class PreparedProjectGenerationTraceV1 {
@@ -57,7 +57,7 @@ public:
 
 private:
     friend class TraceRecorder;
-struct TraceSmfImage;
+struct TraceRuntimeMediaImage;
     void Reset() noexcept {
         domain_.reset();
         recorder_ = nullptr;
@@ -99,7 +99,7 @@ public:
     std::uint64_t NextOrdinal() const noexcept { return m_ordinal; }
     bool DiscardUnreadablePack(std::uint64_t resource) noexcept;
     std::uint64_t ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept;
-    std::uint64_t ObserveSmfOpens(const ExternalMediaLocator& locator) noexcept;
+    std::uint64_t ObserveRuntimeMediaOpens(const ExternalMediaLocator& locator) noexcept;
     std::uint64_t RecordPackBytes(const void* bytes, std::uint64_t count) noexcept;
     static bool PrepareProjectGenerationTraceV1(
         Engine& engine, const TopologyPlanView& plan,
@@ -204,18 +204,18 @@ private:
     std::vector<VnEmitterHandle> m_emitterHandles;
     std::vector<std::uint64_t> m_previewHandles;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
-    std::shared_ptr<ExternalMediaLocator::Observer> m_smfObserver;
-    std::uint64_t m_nextSmfLocator = 1;
-    struct PendingSmfOpen {
+    std::shared_ptr<ExternalMediaLocator::Observer> m_runtimeMediaObserver;
+    std::uint64_t m_nextRuntimeMediaLocator = 1;
+    struct PendingRuntimeMediaOpen {
         VnResult result;
-        std::shared_ptr<TraceSmfImage> image;
+        std::shared_ptr<TraceRuntimeMediaImage> image;
         std::weak_ptr<const StreamByteSource> reader;
     };
-    std::map<std::uint64_t, std::deque<PendingSmfOpen>> m_pendingSmfOpens;
-    bool m_smfReadMismatch = false;
+    std::map<std::uint64_t, std::deque<PendingRuntimeMediaOpen>> m_pendingRuntimeMediaOpens;
+    bool m_runtimeMediaReadMismatch = false;
     unsigned m_openScribes = 0;
-    void FlushSmfOpens(bool stopping = false) noexcept;
-    void RecordSmfOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
+    void FlushRuntimeMediaOpens(bool stopping = false) noexcept;
+    void RecordRuntimeMediaOpen(std::uint64_t locator, VnResult result, std::shared_ptr<const StreamByteSource>& file) noexcept;
     bool m_active = false;
     bool m_appendFailed = false;
     bool m_injectWriteFailure = false;

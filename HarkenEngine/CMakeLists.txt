@@ -139,7 +139,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp
     ${HARKEN_CORE_DIR}/dsp/src/ResamplerAvx2.cpp
     ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
-    ${HARKEN_CORE_DIR}/media/src/SmfMedia.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
     ${HARKEN_CORE_DIR}/media/src/PcmRegistry.cpp
@@ -148,7 +148,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
-    ${HARKEN_CORE_DIR}/media/src/SmfPlayback.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMediaPlayback.cpp
     ${HARKEN_CORE_DIR}/media/src/ExternalMediaRoot.cpp
     ${HARKEN_CORE_DIR}/media/src/ExternalMediaFile.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp

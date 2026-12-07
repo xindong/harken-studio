@@ -1,7 +1,7 @@
 #include "harken/media/ExternalMediaRoot.h"
 #include "harken/core/Utf8Path.h"
 #include "harken/media/PackMediaRange.h"
-#include "harken/media/SmfPlayback.h"
+#include "harken/media/RuntimeMediaPlayback.h"
 #include "harken/ObjectId.h"
 #include <algorithm>
 #ifdef _WIN32
@@ -118,10 +118,10 @@ VnResult ExternalMediaRoot::ResolveFile(VnObjectId id, std::string_view language
     for (; it != end; ++it) {
         auto source = OpenContainedMediaSource(root_, directory, it->second);
         if (!source) return VN_BAD_PACK;
-        char signature[sizeof(HkSmfHeader::magic)];
+        char signature[sizeof(HkRuntimeMediaHeader::magic)];
         if (source->ByteCount() < sizeof(signature)) continue;
         if (ReadStreamBytes(*source, 0, signature, sizeof(signature), {}) != StreamReadStatus::Ok) return VN_BAD_PACK;
-        if (std::memcmp(signature, HK_SMF_MAGIC, sizeof(signature)) != 0) continue;
+        if (std::memcmp(signature, HK_RUNTIME_MEDIA_MAGIC, sizeof(signature)) != 0) continue;
         if (selected) return VN_BAD_PACK;
         selected = std::move(source);
     }
@@ -193,9 +193,9 @@ VnResult ExternalMediaLocator::Acquire(VorbisCodec* codec, std::size_t budget,
     const auto observer = observer_.lock();
     if (observer) observer->onOpen(traceToken_, result, source);
     if (result != VN_OK) return result;
-    SmfMedia media;
-    result = OpenSmfMedia(source, 0, source->ByteCount(), budget, media);
-    if (result == VN_OK) result = PrepareSmfRange(codec, media, budget, out);
+    RuntimeMedia media;
+    result = OpenRuntimeMedia(source, 0, source->ByteCount(), budget, media);
+    if (result == VN_OK) result = PrepareRuntimeMediaRange(codec, media, budget, out);
     if (result != VN_OK && observer) observer->onPrepareFailure(traceToken_, result);
     return result;
 } catch (const std::bad_alloc&) {

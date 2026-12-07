@@ -43,14 +43,14 @@ private:
     VnMonitorStreamFactV1& facts_;
 };
 
-// Only reads of the active SMF job go through its physical provider observer.
-class ScopedSmfReadObservation {
+// Only reads of the active runtime media job go through its physical provider observer.
+class ScopedRuntimeMediaReadObservation {
 public:
-    explicit ScopedSmfReadObservation(VnMonitorStreamFactV1* facts) noexcept
+    explicit ScopedRuntimeMediaReadObservation(VnMonitorStreamFactV1* facts) noexcept
         : previous_(current_) { current_ = facts; }
-    ~ScopedSmfReadObservation() { current_ = previous_; }
-    ScopedSmfReadObservation(const ScopedSmfReadObservation&) = delete;
-    ScopedSmfReadObservation& operator=(const ScopedSmfReadObservation&) = delete;
+    ~ScopedRuntimeMediaReadObservation() { current_ = previous_; }
+    ScopedRuntimeMediaReadObservation(const ScopedRuntimeMediaReadObservation&) = delete;
+    ScopedRuntimeMediaReadObservation& operator=(const ScopedRuntimeMediaReadObservation&) = delete;
     static VnMonitorStreamFactV1* Current() noexcept { return current_; }
 
 private:

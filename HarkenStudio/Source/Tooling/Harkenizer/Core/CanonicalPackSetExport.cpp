@@ -333,7 +333,7 @@ bool checkUnrecordedMedia(const QFileInfo& target, const QString& id,
             *error = QStringLiteral("Cannot inspect existing media '%1'").arg(file.fileName());
             return false;
         }
-        if (file.read(sizeof(HkSmfHeader::magic)) == QByteArrayView(HK_SMF_MAGIC, sizeof(HkSmfHeader::magic))) {
+        if (file.read(sizeof(HkRuntimeMediaHeader::magic)) == QByteArrayView(HK_RUNTIME_MEDIA_MAGIC, sizeof(HkRuntimeMediaHeader::magic))) {
             *error = QStringLiteral("Unrecorded media '%1' already has the ID needed for '%2'").arg(file.fileName(), target.filePath());
             return false;
         }
@@ -4158,7 +4158,7 @@ bool scanRedundantMedia(const QDir& root, const QDir& platform, const ExportPath
                 || !safePublicationPath(root, root.relativeFilePath(absolute))) continue;
             QFile file(absolute);
             if (file.open(QIODevice::ReadOnly)
-                && file.read(sizeof(HkSmfHeader::magic)) == QByteArrayView(HK_SMF_MAGIC, sizeof(HkSmfHeader::magic)))
+                && file.read(sizeof(HkRuntimeMediaHeader::magic)) == QByteArrayView(HK_RUNTIME_MEDIA_MAGIC, sizeof(HkRuntimeMediaHeader::magic)))
                 candidates.insert(absolute, false);
         }
     }

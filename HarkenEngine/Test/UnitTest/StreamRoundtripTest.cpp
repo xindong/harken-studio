@@ -131,7 +131,7 @@ void BuildContainer(const SourceSpec& source, std::string* outPath) {
         for (std::size_t f = 0; f < frames; ++f)
             planar[ch * frames + f] = source.interleaved[f * source.channels + ch];
     *outPath = TempPath(source.baseName + ".smf");
-    harkentest::WriteFileBytes(*outPath, harkentest::BuildSmfBytes(spec, planar));
+    harkentest::WriteFileBytes(*outPath, harkentest::BuildRuntimeMediaBytes(spec, planar));
 }
 
 TEST(StreamRoundtrip, StreamPlaybackBitIdenticalToResident) {
@@ -150,7 +150,7 @@ TEST(StreamRoundtrip, StreamPlaybackBitIdenticalToResident) {
         EngineSession session(MakeNullConfig(0, kBlockFrames, kRate));
         ASSERT_EQ(VN_OK, session.InitResult());
         for (std::size_t i = 0; i < sources.size(); ++i) {
-            ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sources[i].id,
+            ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(sources[i].id,
                                                    containers[i].c_str()));
         }
         for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -232,7 +232,7 @@ TEST(StreamRoundtrip, SpatialMonoAndStereoPreserveChannelsAndMatchResident) {
         auto& captures = path == 0 ? fromStream : fromResident;
         for (std::size_t i = 0; i < sources.size(); ++i) {
             if (path == 0) {
-                ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sources[i].id, containers[i].c_str()));
+                ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(sources[i].id, containers[i].c_str()));
             } else {
                 const auto desc = harkentest::InterleavedDesc(
                     sources[i].interleaved, sources[i].channels, kRate);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -703,6 +704,14 @@ namespace Harken
             }
         }
 
+        private static unsafe VnResult SetMediaRoot(string directory)
+        {
+            if (directory.IndexOf('\0') >= 0) return VnResult.VN_INVALID_ARG;
+            byte[] utf8 = Encoding.UTF8.GetBytes(directory + "\0");
+            fixed (byte* pointer = utf8)
+                return HarkenNative.Vn_SetMediaRoot(pointer);
+        }
+
         internal static VnResult StartCaptured(PackSource source, PackMetadataInput init, ref VnConfig config,
             out PackBootstrapSession session, CancellationToken cancellation = default,
             ulong[] startupIds = null, IReadOnlyDictionary<ulong, string> locators = null, ulong outputTicket = 0)
@@ -740,7 +749,7 @@ namespace Harken
                 VnCanonicalPackSetActivationReportV1 report = default;
                 if (source.Apk != null) result = source.Apk.Register();
                 else if (mediaDirectory != null && HarkenEngine.NativeAbi.IsAtLeast(1, 9))
-                    result = MediaFiles.SetRoot(mediaDirectory);
+                    result = SetMediaRoot(mediaDirectory);
                 if (result == VnResult.VN_OK)
                     result = PackMetadataNative.Activate(members, default, 0, out report, out _);
                 if (result == VnResult.VN_OK)

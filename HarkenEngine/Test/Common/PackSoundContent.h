@@ -2,14 +2,14 @@
 
 #include "Common/PackFoundationFixture.h"
 #include "harken/core/MediaContentRevision.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include <gtest/gtest.h>
 #include <array>
 #include <bit>
 
 namespace harkentest::packsound {
 
-struct SmfReferenceFixture {
+struct RuntimeMediaReferenceFixture {
     VnObjectId mediaId;
     bool external;
     bool streamed;
@@ -29,7 +29,7 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
                                             std::uint64_t encodedRevision = 0,
                                             const std::vector<std::uint8_t>* encoded = nullptr,
                                             std::size_t leadingFrames = 4096, float leadingSample = 0.125f,
-                                            const SmfReferenceFixture* smf = nullptr,
+                                            const RuntimeMediaReferenceFixture* runtimeMedia = nullptr,
                                             std::uint32_t authoredStableOrder = 0) {
     using namespace harken;
     using namespace harkentest::packfoundation;
@@ -49,17 +49,17 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     property.payload.presentMask = kResolvedSectionGroupPropertyMaskV1 | 1u;
     property.payload.values[3].bits = 1;
     property.payload.values[6].objectId = VN_BUS_MASTER;
-    property.payload.values[HK_PACK_PROPERTY_SPATIAL_IS3D_ENABLED - 1].bits = smf && smf->spatialized;
+    property.payload.values[HK_PACK_PROPERTY_SPATIAL_IS3D_ENABLED - 1].bits = runtimeMedia && runtimeMedia->spatialized;
     property.payload.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
     property.payload.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
     std::vector<std::uint8_t> streamBytes;
-    SmfReferenceFixture streamRef{sound, false, true, streamBytes};
-    if (streamed && !smf) {
-        const SmfInfo info{48000, 2, encoded ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+    RuntimeMediaReferenceFixture streamRef{sound, false, true, streamBytes};
+    if (streamed && !runtimeMedia) {
+        const RuntimeMediaInfo info{48000, 2, encoded ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
         const auto source = encoded ? std::span<const std::uint8_t>(*encoded)
             : std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
-        EXPECT_EQ(VN_OK, BuildSmfMedia(info, source, streamBytes));
-        smf = &streamRef;
+        EXPECT_EQ(VN_OK, BuildRuntimeMedia(info, source, streamBytes));
+        runtimeMedia = &streamRef;
     }
     property.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(property);
     ActionStepProgramViewV1 step{};
@@ -79,14 +79,14 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     std::array properties{property, property};
     std::array programs{program, program};
     auto secondStep = step;
-    const bool twoSounds = smf && smf->secondSound != VnObjectId{};
+    const bool twoSounds = runtimeMedia && runtimeMedia->secondSound != VnObjectId{};
     if (twoSounds) {
-        properties[1].stableId = smf->secondSound;
+        properties[1].stableId = runtimeMedia->secondSound;
         properties[1].authoredStableOrder = properties[0].authoredStableOrder + 1;
         properties[1].programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(properties[1]);
-        secondStep.target.stableId = smf->secondSound;
+        secondStep.target.stableId = runtimeMedia->secondSound;
         secondStep.target.expectedProgramSemanticFingerprint = properties[1].programSemanticFingerprint;
-        programs[1].actionStableId = smf->secondAction;
+        programs[1].actionStableId = runtimeMedia->secondAction;
         programs[1].steps = &secondStep;
         programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
     }
@@ -120,24 +120,24 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     image.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, id, std::move(partition));
     image.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(initPackId, 1, bus.triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-    if (smf) {
-        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference) + smf->language.size());
-        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, languageBytes), static_cast<std::uint32_t>(smf->language.size()));
-        std::copy(smf->language.begin(), smf->language.end(), ref.begin() + sizeof(HkPackSoundMediaReference));
-        StoreObjectId(ref.data(), smf->mediaId);
+    if (runtimeMedia) {
+        std::vector<std::uint8_t> ref(sizeof(HkPackSoundMediaReference) + runtimeMedia->language.size());
+        StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, languageBytes), static_cast<std::uint32_t>(runtimeMedia->language.size()));
+        std::copy(runtimeMedia->language.begin(), runtimeMedia->language.end(), ref.begin() + sizeof(HkPackSoundMediaReference));
+        StoreObjectId(ref.data(), runtimeMedia->mediaId);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, location),
-                  smf->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
+                  runtimeMedia->external ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
         StoreLE32(ref.data() + offsetof(HkPackSoundMediaReference, loadMode),
-                  smf->streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+                  runtimeMedia->streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
         if (twoSounds) {
-            if (smf->secondExternalMediaId != VnObjectId{}) StoreObjectId(ref.data(), smf->secondExternalMediaId);
-            image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, smf->secondSound, ref);
-            StoreObjectId(ref.data(), smf->mediaId);
+            if (runtimeMedia->secondExternalMediaId != VnObjectId{}) StoreObjectId(ref.data(), runtimeMedia->secondExternalMediaId);
+            image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, runtimeMedia->secondSound, ref);
+            StoreObjectId(ref.data(), runtimeMedia->mediaId);
         }
         image.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, sound, std::move(ref));
-        if (!smf->external) {
-            image.AddEmbeddedSmf(smf->mediaId, smf->bytes,
-                LoadLE64(smf->bytes.data() + offsetof(HkSmfHeader, metadataHash)));
+        if (!runtimeMedia->external) {
+            image.AddEmbeddedRuntimeMedia(runtimeMedia->mediaId, runtimeMedia->bytes,
+                LoadLE64(runtimeMedia->bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
         }
         return image.Build();
     }

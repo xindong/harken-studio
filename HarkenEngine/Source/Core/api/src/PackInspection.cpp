@@ -7,7 +7,7 @@
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/core/Utf8Path.h"
 #include "harken/media/PackLogicImage.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/core/PlayablePropertyCut.h"
 #include "harken/param/VariableService.h"
 
@@ -94,13 +94,13 @@ VnResult OpenDirectoryPack(const char* root, const char* path, std::shared_ptr<c
 }
 
 VnResult ReadEmbeddedMediaFacts(const std::shared_ptr<const StreamByteSource>& source, PackCanonicalImage& image) {
-    std::map<std::uint64_t, SmfInfo> facts;
+    std::map<std::uint64_t, RuntimeMediaInfo> facts;
     for (auto& row : image.media) {
         if (row.blobBytes == 0) continue;
         auto [entry, first] = facts.try_emplace(row.blobOffset);
         if (first) {
-            SmfMedia media;
-            const auto result = OpenSmfMedia(source, row.blobOffset, row.blobBytes,
+            RuntimeMedia media;
+            const auto result = OpenRuntimeMedia(source, row.blobOffset, row.blobBytes,
                 static_cast<std::size_t>(source->ByteCount()), media);
             if (result != VN_OK) return result == VN_BAD_STREAM_FILE ? VN_BAD_PACK : result;
             if (media.metadataHash != row.blobChecksum) return VN_BAD_PACK;
@@ -297,8 +297,8 @@ VnResult Vn_InspectMediaFileRevisionV1(const char* utf8Path, uint64_t maxMetadat
         if (!utf8Path || !*utf8Path || !maxMetadataBytes || !outRevision) return VN_INVALID_ARG;
         auto source = OpenStreamByteSource(utf8Path);
         if (!source) return VN_CONTENT_NOT_LOADED;
-        SmfMedia media;
-        const auto result = OpenSmfMedia(source, 0, source->ByteCount(),
+        RuntimeMedia media;
+        const auto result = OpenRuntimeMedia(source, 0, source->ByteCount(),
             static_cast<std::size_t>(std::min<uint64_t>(maxMetadataBytes, SIZE_MAX)), media);
         if (result == VN_OK) *outRevision = media.metadataHash;
         return result;

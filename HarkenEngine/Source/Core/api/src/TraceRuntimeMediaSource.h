@@ -8,17 +8,17 @@ namespace harken {
 
 // A trace image contains the bytes actually returned to the player. Unread
 // regions retain zero padding so the original file length and offsets survive.
-struct TraceSmfImage {
-    explicit TraceSmfImage(std::size_t size) : bytes(size) {}
+struct TraceRuntimeMediaImage {
+    explicit TraceRuntimeMediaImage(std::size_t size) : bytes(size) {}
     std::vector<std::uint8_t> bytes;
     std::mutex mutex;
     bool readFailed = false;
     bool checksumFailed = false;
 };
 
-class TraceSmfSource final : public StreamByteSource {
+class TraceRuntimeMediaSource final : public StreamByteSource {
 public:
-    TraceSmfSource(std::shared_ptr<const StreamByteSource> file, const std::shared_ptr<TraceSmfImage>& image)
+    TraceRuntimeMediaSource(std::shared_ptr<const StreamByteSource> file, const std::shared_ptr<TraceRuntimeMediaImage>& image)
         : file_(std::move(file)), image_(image) {}
     std::uint64_t ByteCount() const noexcept override { return file_->ByteCount(); }
     StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
@@ -36,7 +36,7 @@ public:
         }
         return result;
     }
-    void NoteSmfChecksumFailure() const noexcept override {
+    void NoteRuntimeMediaChecksumFailure() const noexcept override {
         if (auto image = image_.lock()) {
             std::lock_guard lock(image->mutex);
             image->checksumFailed = true;
@@ -44,6 +44,6 @@ public:
     }
 private:
     std::shared_ptr<const StreamByteSource> file_;
-    std::weak_ptr<TraceSmfImage> image_;
+    std::weak_ptr<TraceRuntimeMediaImage> image_;
 };
 } // namespace harken

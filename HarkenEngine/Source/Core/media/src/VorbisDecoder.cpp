@@ -1,5 +1,5 @@
 #include "harken/media/VorbisDecoder.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/core/StreamRing.h"
 #include "harken/media/VorbisSetupBatch.h"
 #include "harken/media/PackFormat.h"
@@ -420,19 +420,19 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec
     if (stream && !codec.PrepareWorkspaces()) { result = VorbisPrepareResult::OutOfMemory; return {}; }
     return stream;
 }
-std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareSmf(VorbisCodec& codec, const SmfMedia& smf,
+std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareRuntimeMedia(VorbisCodec& codec, const RuntimeMedia& runtimeMedia,
     std::size_t budget, VorbisPrepareResult& result) {
     result = VorbisPrepareResult::Invalid;
-    if (!smf.payload || smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) return {};
-    auto stream = PrepareWithSettings(codec, codec.settings, *smf.payload, 0, smf.payload->ByteCount(),
-        smf.metadataHash, budget, result, {}, nullptr, &smf);
+    if (!runtimeMedia.payload || runtimeMedia.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) return {};
+    auto stream = PrepareWithSettings(codec, codec.settings, *runtimeMedia.payload, 0, runtimeMedia.payload->ByteCount(),
+        runtimeMedia.metadataHash, budget, result, {}, nullptr, &runtimeMedia);
     if (stream && !codec.PrepareWorkspaces()) { result = VorbisPrepareResult::OutOfMemory; return {}; }
     return stream;
 }
 std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(VorbisCodec& owner, VorbisSettingsCache& cache,
     const StreamByteSource& source, std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum,
     std::size_t budget, VorbisPrepareResult& result, StreamReadCancellation cancellation, std::uint64_t* artifactHash,
-    const SmfMedia* smf) {
+    const RuntimeMedia* runtimeMedia) {
     result = VorbisPrepareResult::Invalid;
     std::array<std::uint8_t, sizeof(HkPackVorbisHeader)> header{};
     if (offset > source.ByteCount() || bytes > source.ByteCount() - offset || bytes < header.size() ||
@@ -453,7 +453,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(Vorbis
     stream->prefixBytes = prefix.size();
     media.revision = checksum ? checksum : 1;
     const auto rows = media.seek.size();
-    const auto rowBytes = sizeof(VorbisSeekPoint) + (smf ? 0 : sizeof(std::uint64_t));
+    const auto rowBytes = sizeof(VorbisSeekPoint) + (runtimeMedia ? 0 : sizeof(std::uint64_t));
     if (rows > (budget - prefix.size()) / rowBytes) {
         result = VorbisPrepareResult::OutOfMemory; return {};
     }
@@ -463,10 +463,10 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(Vorbis
     stream->settings_ = cache.Prepare(media, remaining, result);
     if (!stream->settings_) return {};
     result = VorbisPrepareResult::Invalid;
-    if (smf) {
-        if (media.channels != smf->info.channelCount || media.frames != smf->info.frameCount ||
-            media.sampleRate != smf->info.sampleRate || media.loopStart != smf->info.loopStartFrame ||
-            media.loopEnd != smf->info.loopEndFrame || stream->settings_->Channels() != media.channels ||
+    if (runtimeMedia) {
+        if (media.channels != runtimeMedia->info.channelCount || media.frames != runtimeMedia->info.frameCount ||
+            media.sampleRate != runtimeMedia->info.sampleRate || media.loopStart != runtimeMedia->info.loopStartFrame ||
+            media.loopEnd != runtimeMedia->info.loopEndFrame || stream->settings_->Channels() != media.channels ||
             stream->settings_->LongBlock() != media.blockLong) return {};
         for (std::size_t i = 0; i < rows; ++i) {
             const auto begin = i ? media.seek[i].PacketOffset() : 0;
@@ -553,7 +553,7 @@ std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(Vorbis
     result = VorbisPrepareResult::Ok;
     return stream;
 }
-bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const {
+bool VorbisStreamMedia::ValidateRuntimeMediaSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const {
     const auto& m = media_;
     if (index >= m.seek.size()) return false;
     const auto& point = m.seek[index];
@@ -561,7 +561,7 @@ bool VorbisStreamMedia::ValidateSmfSegment(std::uint32_t index, const std::uint8
     const bool last = index + 1u == m.seek.size();
     const auto end = last ? m.packetBytes : m.seek[index + 1u].PacketOffset();
     const auto segmentBytes = static_cast<std::size_t>(end - begin);
-    if (!bytes || count < segmentBytes || count - segmentBytes < SmfLookaheadBytes(index)) return false;
+    if (!bytes || count < segmentBytes || count - segmentBytes < RuntimeMediaLookaheadBytes(index)) return false;
     const auto raw = std::uint64_t(index) * m.seekGranularity + m.prerollFrames;
     const auto loop = m.loopStart + m.prerollFrames;
     auto produced = index ? raw - point.discardFrames : 0;

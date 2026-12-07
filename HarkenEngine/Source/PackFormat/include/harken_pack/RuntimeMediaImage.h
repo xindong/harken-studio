@@ -9,35 +9,6 @@
 #include <cstring>
 #include <span>
 
-/* All fields are little-endian. Offsets are relative to the start of this media. */
-#define HK_SMF_MAGIC "HARKSMF1"
-#define HK_SMF_VERSION 1u
-#define HK_SMF_PCM_CHUNK_FRAMES 4096u
-#define HK_SMF_CHECK_BLOCK_BYTES 16384u
-#pragma pack(push, 1)
-typedef struct HkSmfHeader {
-    uint8_t magic[8];
-    uint32_t version;
-    uint32_t headerBytes;
-    uint32_t sampleFormat;
-    uint32_t sampleRate;
-    uint32_t channelCount;
-    uint32_t pcmChunkFrames;
-    uint64_t frameCount;
-    uint64_t loopStartFrame;
-    uint64_t loopEndFrame;
-    uint32_t checkBlockBytes;
-    uint32_t checkBlockCount;
-    uint64_t directoryOffset;
-    uint64_t payloadOffset;
-    uint64_t payloadBytes;
-    uint64_t payloadChecksum;
-    /* FNV-1a over header bytes preceding this field, then the LE u64 block checksums. */
-    uint64_t metadataHash;
-} HkSmfHeader;
-#pragma pack(pop)
-HK_PACK_SIZE(HkSmfHeader, 104);
-
 namespace harken::runtime_media {
 
 static_assert(std::endian::native == std::endian::little);
@@ -47,7 +18,7 @@ struct Info {
     std::uint64_t frameCount = 0, loopStartFrame = 0, loopEndFrame = 0;
 };
 
-inline Info Describe(const HkSmfHeader& header) {
+inline Info Describe(const HkRuntimeMediaHeader& header) {
     return {header.sampleRate, header.channelCount, header.sampleFormat, header.frameCount,
             header.loopStartFrame, header.loopEndFrame};
 }
@@ -60,7 +31,7 @@ inline bool ValidShape(const Info& info) {
          info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT);
 }
 
-inline bool MakeHeader(const Info& info, std::uint64_t vorbisBytes, HkSmfHeader& header) {
+inline bool MakeHeader(const Info& info, std::uint64_t vorbisBytes, HkRuntimeMediaHeader& header) {
     if (!ValidShape(info)) return false;
     const bool pcm = info.sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
     const auto count = [](std::uint64_t size, std::uint32_t block) {
@@ -68,15 +39,15 @@ inline bool MakeHeader(const Info& info, std::uint64_t vorbisBytes, HkSmfHeader&
     };
     std::uint64_t bytes = vorbisBytes;
     if (pcm) {
-        const auto chunks = count(info.frameCount, HK_SMF_PCM_CHUNK_FRAMES);
+        const auto chunks = count(info.frameCount, HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES);
         if (chunks > UINT32_MAX) return false;
-        bytes = chunks * HK_SMF_PCM_CHUNK_FRAMES * info.channelCount * sizeof(float);
+        bytes = chunks * HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES * info.channelCount * sizeof(float);
     } else if (bytes < sizeof(HkPackVorbisHeader)) return false;
-    const auto blocks = count(bytes, HK_SMF_CHECK_BLOCK_BYTES);
+    const auto blocks = count(bytes, HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES);
     if (blocks > UINT32_MAX) return false;
     header = {};
-    std::memcpy(header.magic, HK_SMF_MAGIC, sizeof(header.magic));
-    header.version = HK_SMF_VERSION;
+    std::memcpy(header.magic, HK_RUNTIME_MEDIA_MAGIC, sizeof(header.magic));
+    header.version = HK_RUNTIME_MEDIA_VERSION;
     header.headerBytes = sizeof(header);
     header.sampleFormat = info.sampleFormat;
     header.sampleRate = info.sampleRate;
@@ -84,8 +55,8 @@ inline bool MakeHeader(const Info& info, std::uint64_t vorbisBytes, HkSmfHeader&
     header.frameCount = info.frameCount;
     header.loopStartFrame = info.loopStartFrame;
     header.loopEndFrame = info.loopEndFrame;
-    header.pcmChunkFrames = pcm ? HK_SMF_PCM_CHUNK_FRAMES : 0;
-    header.checkBlockBytes = HK_SMF_CHECK_BLOCK_BYTES;
+    header.pcmChunkFrames = pcm ? HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES : 0;
+    header.checkBlockBytes = HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES;
     header.checkBlockCount = static_cast<std::uint32_t>(blocks);
     header.directoryOffset = sizeof(header);
     header.payloadOffset = sizeof(header) + blocks * sizeof(std::uint64_t);
@@ -93,23 +64,23 @@ inline bool MakeHeader(const Info& info, std::uint64_t vorbisBytes, HkSmfHeader&
     return true;
 }
 
-inline bool ValidHeader(const HkSmfHeader& header, std::uint64_t mediaBytes) {
-    HkSmfHeader expected;
+inline bool ValidHeader(const HkRuntimeMediaHeader& header, std::uint64_t mediaBytes) {
+    HkRuntimeMediaHeader expected;
     return MakeHeader(Describe(header), header.payloadBytes, expected) &&
-        std::memcmp(&expected, &header, offsetof(HkSmfHeader, payloadChecksum)) == 0 &&
+        std::memcmp(&expected, &header, offsetof(HkRuntimeMediaHeader, payloadChecksum)) == 0 &&
         mediaBytes == expected.payloadOffset + expected.payloadBytes;
 }
 
-inline std::uint64_t MetadataHash(const HkSmfHeader& header, const void* directory) {
+inline std::uint64_t MetadataHash(const HkRuntimeMediaHeader& header, const void* directory) {
     return hkPackFnv1a64(directory, static_cast<std::size_t>(header.checkBlockCount) * sizeof(std::uint64_t),
-        hkPackFnv1a64(&header, offsetof(HkSmfHeader, metadataHash), HK_PACK_FNV1A64_OFFSET_BASIS));
+        hkPackFnv1a64(&header, offsetof(HkRuntimeMediaHeader, metadataHash), HK_PACK_FNV1A64_OFFSET_BASIS));
 }
 
 enum class PcmOrder { Planar, Interleaved };
 
 inline bool ReadMetadata(std::span<const std::uint8_t> image, Info& info, std::uint64_t& hash) {
-    if (image.size() < sizeof(HkSmfHeader)) return false;
-    HkSmfHeader header;
+    if (image.size() < sizeof(HkRuntimeMediaHeader)) return false;
+    HkRuntimeMediaHeader header;
     std::memcpy(&header, image.data(), sizeof(header));
     if (!ValidHeader(header, image.size()) ||
         header.metadataHash != MetadataHash(header, image.data() + header.directoryOffset)) return false;
@@ -118,7 +89,7 @@ inline bool ReadMetadata(std::span<const std::uint8_t> image, Info& info, std::u
     return true;
 }
 
-inline bool WriteImage(HkSmfHeader header, std::span<const std::uint8_t> input, PcmOrder order,
+inline bool WriteImage(HkRuntimeMediaHeader header, std::span<const std::uint8_t> input, PcmOrder order,
                        std::span<std::uint8_t> image) {
     if (!ValidHeader(header, image.size())) return false;
     auto* payload = image.data() + header.payloadOffset;
@@ -130,8 +101,8 @@ inline bool WriteImage(HkSmfHeader header, std::span<const std::uint8_t> input, 
             if ((bits & 0x7f800000u) == 0x7f800000u) return false;
         }
         auto* dest = payload;
-        for (std::uint64_t first = 0; first < header.frameCount; first += HK_SMF_PCM_CHUNK_FRAMES) {
-            const auto valid = std::min<std::uint64_t>(HK_SMF_PCM_CHUNK_FRAMES, header.frameCount - first);
+        for (std::uint64_t first = 0; first < header.frameCount; first += HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES) {
+            const auto valid = std::min<std::uint64_t>(HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES, header.frameCount - first);
             for (std::uint32_t ch = 0; ch < header.channelCount; ++ch) {
                 if (order == PcmOrder::Planar) {
                     std::memcpy(dest, input.data() + (ch * header.frameCount + first) * sizeof(float), valid * sizeof(float));
@@ -140,8 +111,8 @@ inline bool WriteImage(HkSmfHeader header, std::span<const std::uint8_t> input, 
                         std::memcpy(dest + frame * sizeof(float), input.data() +
                             ((first + frame) * header.channelCount + ch) * sizeof(float), sizeof(float));
                 }
-                std::memset(dest + valid * sizeof(float), 0, (HK_SMF_PCM_CHUNK_FRAMES - valid) * sizeof(float));
-                dest += HK_SMF_PCM_CHUNK_FRAMES * sizeof(float);
+                std::memset(dest + valid * sizeof(float), 0, (HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES - valid) * sizeof(float));
+                dest += HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES * sizeof(float);
             }
         }
     } else {

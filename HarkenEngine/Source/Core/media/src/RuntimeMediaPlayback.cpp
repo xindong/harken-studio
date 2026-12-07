@@ -1,16 +1,16 @@
-#include "harken/media/SmfPlayback.h"
+#include "harken/media/RuntimeMediaPlayback.h"
 #include "harken/core/detail/PackDecodeBudget.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/media/VorbisDecoder.h"
 
 namespace harken {
-VnResult PrepareSmfRange(VorbisCodec* codec, const SmfMedia& media, std::size_t budget,
+VnResult PrepareRuntimeMediaRange(VorbisCodec* codec, const RuntimeMedia& media, std::size_t budget,
                          std::shared_ptr<const PackMediaRange>& out, bool metadataOnly) {
     if (!media.payload) return VN_BAD_PACK;
     if (media.metadataBytes > budget) return VN_PACK_RESIDENT_CAPACITY;
     auto range = std::make_shared<PackMediaRange>();
-    range->smf = std::make_shared<SmfMedia>(media);
+    range->runtimeMedia = std::make_shared<RuntimeMedia>(media);
     range->source = media.payload;
     range->sampleRate = media.info.sampleRate;
     range->channelCount = media.info.channelCount;
@@ -24,7 +24,7 @@ VnResult PrepareSmfRange(VorbisCodec* codec, const SmfMedia& media, std::size_t 
         range->chunkFrames = HK_PACK_VORBIS_SEEK_GRAIN;
         if (!metadataOnly) {
             VorbisPrepareResult result;
-            range->vorbis = VorbisStreamMedia::PrepareSmf(*codec, media, budget - media.metadataBytes, result);
+            range->vorbis = VorbisStreamMedia::PrepareRuntimeMedia(*codec, media, budget - media.metadataBytes, result);
             if (!range->vorbis) return result == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
         }
     }
@@ -32,7 +32,7 @@ VnResult PrepareSmfRange(VorbisCodec* codec, const SmfMedia& media, std::size_t 
     return VN_OK;
 }
 
-VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia& media,
+VnResult PrepareRuntimeMediaResident(PCMRegistry& registry, VnSoundId id, const RuntimeMedia& media,
                             PCMRegistry::PreparedPackSamples& out, detail::PackDecodeCharge& staging) try {
     if (!media.payload || out.IsPrepared()) return VN_INVALID_ARG;
     const auto& info = media.info;
@@ -73,7 +73,7 @@ VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia&
         std::vector<float> planes(chunkSamples), interleaved(chunkSamples);
         std::uint64_t hash = kFnv1a64OffsetBasis;
         for (std::uint64_t frame = 0; frame < info.frameCount; frame += media.pcmChunkFrames) {
-            result = ReadSmfPcmChunk(media, static_cast<std::uint32_t>(frame / media.pcmChunkFrames), planes);
+            result = ReadRuntimeMediaPcmChunk(media, static_cast<std::uint32_t>(frame / media.pcmChunkFrames), planes);
             if (result != VN_OK) return result;
             if constexpr (std::endian::native == std::endian::little)
                 hash = Fnv1a64(planes.data(), chunkSamples * sizeof(float), hash);
@@ -95,7 +95,7 @@ VnResult PrepareSmfResident(PCMRegistry& registry, VnSoundId id, const SmfMedia&
         result = builder.Complete(&prepared);
         if (result != VN_OK) return result;
     }
-    prepared.SetSmfRevision(media.metadataHash ? media.metadataHash : 1);
+    prepared.SetRuntimeMediaRevision(media.metadataHash ? media.metadataHash : 1);
     staging.Merge(std::move(storage));
     out = std::move(prepared);
     return VN_OK;

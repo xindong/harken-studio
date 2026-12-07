@@ -9,7 +9,7 @@
 
 #include "harken/media/ExternalMediaFile.h"
 #include "harken/media/PackFormatV2.h"
-#include "harken/media/SmfPlayback.h"
+#include "harken/media/RuntimeMediaPlayback.h"
 #include "harken/media/StreamManager.h"
 
 #include <algorithm>
@@ -569,7 +569,7 @@ struct MonoRingFixture {
     }
 };
 
-void CheckDirectMonoRefill(bool smf) {
+void CheckDirectMonoRefill(bool runtimeMedia) {
     for (bool corrupt : {false, true}) {
         SCOPED_TRACE(corrupt);
         harken::EngineConfig config{};
@@ -579,14 +579,14 @@ void CheckDirectMonoRefill(bool smf) {
         MonoRingFixture input(2 * kDirectRing);
         // The second chunk of the direct half is bad; its preceding chunk is playable.
         std::shared_ptr<const harken::PackMediaRange> playbackRange;
-        if (smf) {
+        if (runtimeMedia) {
             const auto bytes = input.samples.size() * sizeof(float);
-            const harken::SmfInfo info{kRate, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, input.samples.size()};
-            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+            const harken::RuntimeMediaInfo info{kRate, 1, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, input.samples.size()};
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
                 {reinterpret_cast<const std::uint8_t*>(input.samples.data()), bytes}, input.source->bytes));
-            harken::SmfMedia media;
-            ASSERT_EQ(VN_OK, harken::OpenSmfMedia(input.source, 0, input.source->ByteCount(), SIZE_MAX, media));
-            ASSERT_EQ(VN_OK, harken::PrepareSmfRange(nullptr, media, SIZE_MAX, playbackRange));
+            harken::RuntimeMedia media;
+            ASSERT_EQ(VN_OK, harken::OpenRuntimeMedia(input.source, 0, input.source->ByteCount(), SIZE_MAX, media));
+            ASSERT_EQ(VN_OK, harken::PrepareRuntimeMediaRange(nullptr, media, SIZE_MAX, playbackRange));
             if (corrupt) {
                 const auto payloadOffset = input.source->ByteCount() - media.payload->ByteCount();
                 input.source->bytes[payloadOffset + 5 * kDirectChunk * sizeof(float)] ^= 1;
@@ -631,7 +631,7 @@ TEST(StreamRegister, DirectMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPrep
     CheckDirectMonoRefill(false);
 }
 
-TEST(StreamRegister, SmfMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
+TEST(StreamRegister, RuntimeMediaMonoRefillPublishesOnlyVerifiedSamplesAndReleasesPreparationWindow) {
     CheckDirectMonoRefill(true);
 }
 
@@ -740,15 +740,15 @@ TEST(StreamRegister, DirectMonoRefillReturnsToWindowForUnalignedLoop) {
 }
 
 TEST(StreamRegister, ExternalStereoRoundtripKeepsPlanes) {
-    constexpr unsigned chunk = HK_SMF_PCM_CHUNK_FRAMES;
+    constexpr unsigned chunk = HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES;
     constexpr unsigned frames = 3 * chunk + 13;
     const auto samples = ServiceSamples(2 * frames, 17);
     StreamSpec spec;
     spec.channelCount = 2;
     auto source = std::make_shared<ControlledSource>();
-    source->bytes = harkentest::BuildSmfBytes(spec, samples);
+    source->bytes = harkentest::BuildRuntimeMediaBytes(spec, samples);
     std::shared_ptr<const harken::PackMediaRange> range;
-    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(source, range));
+    ASSERT_EQ(VN_OK, harkentest::OpenRuntimeMediaRange(source, range));
     harken::EngineConfig config{};
     config.maxStreams = 1;
     config.streamRingFrames = 2 * chunk;
@@ -1700,9 +1700,9 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
 
 } // namespace
 
-TEST(StreamRegister, StereoSmfObservationsCountPhysicalProviderShortReads) {
+TEST(StreamRegister, StereoRuntimeMediaObservationsCountPhysicalProviderShortReads) {
     using namespace harken;
-    const unsigned frames = HK_SMF_PCM_CHUNK_FRAMES;
+    const unsigned frames = HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES;
     const auto samples = ServiceSamples(2 * frames, 0);
     for (bool corrupt : {false, true}) {
         SCOPED_TRACE(corrupt);
@@ -1710,13 +1710,13 @@ TEST(StreamRegister, StereoSmfObservationsCountPhysicalProviderShortReads) {
         ASSERT_EQ(VN_OK, session.InitResult());
         auto& streams = session.Engine()->streams;
         auto source = std::make_shared<ControlledSource>();
-        const SmfInfo info{kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
-        ASSERT_EQ(VN_OK, BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+        const RuntimeMediaInfo info{kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        ASSERT_EQ(VN_OK, BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
             samples.size() * sizeof(float)}, source->bytes));
-        SmfMedia media;
-        ASSERT_EQ(VN_OK, OpenSmfMedia(source, 0, source->ByteCount(), SIZE_MAX, media));
+        RuntimeMedia media;
+        ASSERT_EQ(VN_OK, OpenRuntimeMedia(source, 0, source->ByteCount(), SIZE_MAX, media));
         std::shared_ptr<const PackMediaRange> range;
-        ASSERT_EQ(VN_OK, PrepareSmfRange(nullptr, media, SIZE_MAX, range));
+        ASSERT_EQ(VN_OK, PrepareRuntimeMediaRange(nullptr, media, SIZE_MAX, range));
         StreamManager::StreamFacts facts{};
         ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 2));

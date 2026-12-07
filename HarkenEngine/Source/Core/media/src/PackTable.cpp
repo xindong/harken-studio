@@ -31,7 +31,7 @@ MediaContentMatch MatchPackMedia(bool leftExplicit, const PCMView& left, const P
     if (leftExplicit && rightExplicit && !leftRange && !rightRange && left.Valid() && right.Valid())
         return EqualResidentSamples(left, right) ? MediaContentMatch::Equal : MediaContentMatch::Different;
     if (leftExplicit || rightExplicit) {
-        // An SMF stream belongs to its specific file range or external locator.
+        // A runtime media stream belongs to its specific file range or external locator.
         // Byte comparison would open and read a stream during activation.
         return (leftExplicit && rightExplicit && leftRange && leftRange == rightRange &&
                 left.Valid() == right.Valid()) ? MediaContentMatch::Equal : MediaContentMatch::Different;

@@ -13,7 +13,7 @@
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "Tooling/Harkenizer/Core/SoundSourceDerivative.h"
 
-#include <harken_pack/PackFile.h>
+#include <harken_pack/PackMedia.h>
 
 #include <QCryptographicHash>
 #include <QDebug>
@@ -40,6 +40,13 @@ QString packMetadataPath(const QString& path)
 {
     const QFileInfo file(path);
     return QDir::cleanPath(QDir(file.path()).filePath(file.completeBaseName() + QStringLiteral(".json")));
+}
+
+const QString& resourceFormatPrefix()
+{
+    static const QString prefix = QStringLiteral(HK_RUNTIME_MEDIA_MAGIC "/") + QString::number(HK_RUNTIME_MEDIA_VERSION)
+        + QLatin1Char('/') + QString::number(HK_PACK_FORMAT_VERSION) + QLatin1Char('/');
+    return prefix;
 }
 
 QString fileState(const QString& path)
@@ -593,10 +600,11 @@ bool PackBuildState::restore(ExportResult* result, std::vector<BuildRecord>* rec
 
 QString PackBuildState::resourceFingerprint(const QString& path) const
 {
-    const auto row = packs_.value(path).toObject();
-    return savedPackMatches(path)
-        && savedPackMetadataMatches(path)
-        ? row.value(QStringLiteral("resourceFingerprint")).toString() : QString();
+    const auto fingerprint = packs_.value(path).toObject().value(QStringLiteral("resourceFingerprint")).toString();
+    const auto& format = resourceFormatPrefix();
+    if (!fingerprint.startsWith(format) || !savedPackMatches(path) || !savedPackMetadataMatches(path))
+        return {};
+    return fingerprint.mid(format.size());
 }
 
 std::optional<QJsonArray> PackBuildState::mediaResults(const QString& path) const
@@ -609,7 +617,7 @@ std::optional<QJsonArray> PackBuildState::mediaResults(const QString& path) cons
 
 void PackBuildState::setResourceFingerprint(const QString& path, const QString& fingerprint)
 {
-    resources_.insert(path, fingerprint);
+    resources_.insert(path, resourceFormatPrefix() + fingerprint);
 }
 
 void PackBuildState::save(const ExportResult& result, const std::vector<BuildRecord>& records)

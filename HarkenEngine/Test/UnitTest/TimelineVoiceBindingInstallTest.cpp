@@ -1108,10 +1108,10 @@ TEST(TimelineVoiceInstall, OutputCropUsesBoundPitchAndPreservesLoopOutroSamples)
                     spec.loopStartFrame = 64;
                     spec.loopEndFrame = 256;
                     const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "compose_crop.smf").string();
-                    harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(spec, pcm));
-                    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(kSound, path.c_str()));
+                    harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, pcm));
+                    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(kSound, path.c_str()));
                     harken::StreamManager::StreamFacts source;
-                    ASSERT_TRUE(harkentest::SmfFacts(kSound, &source));
+                    ASSERT_TRUE(harkentest::RuntimeMediaFacts(kSound, &source));
                     facts.streamed = true;
                     facts.streamFileIndex = source.fileIndex;
                     facts.streamSampleRate = source.sampleRate;
@@ -1200,10 +1200,10 @@ TEST(TimelineVoiceInstall, OneFrameStreamRingRejectsMissingNeighborButAcceptsNat
         harkentest::StreamSpec spec;
         spec.soundId = kSound;
         const auto path = (std::filesystem::path(HARKEN_TEMP_DIR) / "compose_ring_one.smf").string();
-        harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(spec, std::vector<float>(sourceFrames, 0.25f)));
-        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(kSound, path.c_str()));
+        harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, std::vector<float>(sourceFrames, 0.25f)));
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(kSound, path.c_str()));
         harken::StreamManager::StreamFacts source;
-        ASSERT_TRUE(harkentest::SmfFacts(kSound, &source));
+        ASSERT_TRUE(harkentest::RuntimeMediaFacts(kSound, &source));
         harken::TimelineVoiceInstallFacts facts{};
         facts.soundId = kSound;
         facts.outputBusId = VN_BUS_MASTER;

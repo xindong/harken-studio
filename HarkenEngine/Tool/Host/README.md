@@ -33,8 +33,8 @@ Studio Content pack using the sound UUID and a new output path.
 harken_extract_media <content.pack> <sound-uuid> <output-path>
 ```
 
-For an embedded SMF reference the tool copies its exact bytes. For older Pack
-media it converts the PCM or Vorbis payload to SMF. In a Pack with an external
+For an embedded runtime media reference the tool copies its exact bytes. For older Pack
+media it converts the PCM or Vorbis payload to the runtime media format. In a Pack with an external
 reference, publish the file under its media UUID in the platform Media directory.
 The Sound reference selects resident or streamed playback. The output path must
 be new.

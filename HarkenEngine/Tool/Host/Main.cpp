@@ -27,7 +27,7 @@
 #include "RemoteServe.h"
 #include "SchedulingMeasure.h"
 #include "TraceReplay.h"
-#include "SmfFixture.h"
+#include "RuntimeMediaFixture.h"
 #include "harken/core/AllocGuard.h"
 #include "harken/media/PackFormatV2.h"
 #include "Engine.h" // internal: --null mode drives blocks via the pump
@@ -863,7 +863,7 @@ std::string JsonEscape(const std::filesystem::path& path) {
     return out;
 }
 
-bool WriteSmfFromWav(const std::filesystem::path& source, const std::filesystem::path& output) {
+bool WriteRuntimeMediaFromWav(const std::filesystem::path& source, const std::filesystem::path& output) {
     LoadedWav wav;
     if (!LoadWav(source.string(), &wav)) return false;
     std::vector<float> planar(wav.samples.size());
@@ -872,20 +872,20 @@ bool WriteSmfFromWav(const std::filesystem::path& source, const std::filesystem:
             planar[ch * wav.frames + frame] = wav.samples[frame * wav.channels + ch];
         }
     }
-    const harken::SmfInfo info{wav.sampleRate, wav.channels, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, wav.frames};
+    const harken::RuntimeMediaInfo info{wav.sampleRate, wav.channels, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, wav.frames};
     const std::span payload(reinterpret_cast<const std::uint8_t*>(planar.data()), planar.size() * sizeof(float));
     std::vector<std::uint8_t> bytes;
-    if (harken::BuildSmfMedia(info, payload, bytes) != VN_OK) return false;
+    if (harken::BuildRuntimeMedia(info, payload, bytes) != VN_OK) return false;
     std::ofstream out(output, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     out.close();
     return out.good();
 }
 
-VnResult LoadSmfForDemo(VnSoundId sound, const std::filesystem::path& path) {
+VnResult LoadRuntimeMediaForDemo(VnSoundId sound, const std::filesystem::path& path) {
     auto& engine = *harken::detail::ActiveEngine();
     const auto bytes = harken::OpenStreamByteSource(path.string().c_str());
-    return harkenhost::InstallSmfRange(engine.registry, sound, bytes, engine.config.maxPackDecodeStagingBytes);
+    return harkenhost::InstallRuntimeMediaRange(engine.registry, sound, bytes, engine.config.maxPackDecodeStagingBytes);
 }
 
 bool WriteEnduranceWav16(const std::filesystem::path& path,
@@ -1127,7 +1127,7 @@ int RunStreamEndurance(const Options& options, char** argv) {
         std::fprintf(stderr, "error: cannot write endurance wav\n");
         return 1;
     }
-    if (!WriteSmfFromWav(wavPath, streamPath)) {
+    if (!WriteRuntimeMediaFromWav(wavPath, streamPath)) {
         std::fprintf(stderr, "error: cannot write endurance stream\n");
         return 1;
     }
@@ -1153,7 +1153,7 @@ int RunStreamEndurance(const Options& options, char** argv) {
         return 3;
     }
 #endif
-    if (!Check(LoadSmfForDemo(kStreamId, streamPath), "LoadSmfForDemo")) {
+    if (!Check(LoadRuntimeMediaForDemo(kStreamId, streamPath), "LoadRuntimeMediaForDemo")) {
         Vn_Term();
         return 3;
     }
@@ -2079,7 +2079,7 @@ int RunSceneMix(const Options& options, char** argv) {
                     expectedMusicSeconds);
     }
 
-    if (!WriteSmfFromWav(musicWavPath, streamPath)) {
+    if (!WriteRuntimeMediaFromWav(musicWavPath, streamPath)) {
         std::fprintf(stderr, "error: cannot write scene-mix stream\n");
         return 1;
     }
@@ -2135,7 +2135,7 @@ int RunSceneMix(const Options& options, char** argv) {
 
     const VnPCMDesc ambienceDesc = ScenePcmDesc(ambience);
     const VnPCMDesc oneShotDesc = ScenePcmDesc(oneShot);
-    if (!Check(LoadSmfForDemo(kMusicId, streamPath), "LoadSmfForDemo(music)") ||
+    if (!Check(LoadRuntimeMediaForDemo(kMusicId, streamPath), "LoadRuntimeMediaForDemo(music)") ||
         !Check(Vn_RegisterPCM(kAmbienceId, &ambienceDesc),
                "Vn_RegisterPCM(ambience)") ||
         !Check(Vn_RegisterPCM(kOneShotId, &oneShotDesc),

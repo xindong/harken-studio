@@ -5,7 +5,7 @@
 #include "Common/TestUtil.h"
 #include "Common/VorbisFixture.h"
 #include "Common/PackSoundContent.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 
 #include "Engine.h"
 #include "ProjectGenerationTransaction.h"
@@ -3679,7 +3679,7 @@ std::vector<float> PlanarSignal(float scale) {
     return samples;
 }
 
-using harkentest::packsound::SmfReferenceFixture;
+using harkentest::packsound::RuntimeMediaReferenceFixture;
 
 std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revision,
                                             bool streamed, const std::vector<float>& samples,
@@ -3687,9 +3687,9 @@ std::vector<std::uint8_t> BuildSoundContent(std::uint64_t id, std::uint64_t revi
                                             std::uint64_t encodedRevision = 0,
                                             const std::vector<std::uint8_t>* encoded = nullptr,
                                             std::size_t leadingFrames = 4096, float leadingSample = 0.125f,
-                                            const SmfReferenceFixture* smf = nullptr) {
+                                            const RuntimeMediaReferenceFixture* runtimeMedia = nullptr) {
     return harkentest::packsound::BuildSoundContent(project, action, kSound, PackId("Init"), id, revision,
-        streamed, samples, providerId, leadingMedia, encodedRevision, encoded, leadingFrames, leadingSample, smf);
+        streamed, samples, providerId, leadingMedia, encodedRevision, encoded, leadingFrames, leadingSample, runtimeMedia);
 }
 
 // Content pack carrying only the stereo media; its Sound is defined by a
@@ -3862,8 +3862,8 @@ TEST(CanonicalPackSetActivate, ResidentVorbisActionLoadsMixedPackAndRendersAgain
             ASSERT_EQ(VN_OK, Activate(set.members, report));
             if (streamed) {
                 const auto ref = engine.registry.ReferenceOf(kSound, engine.registry.CookieOf(kSound));
-                ASSERT_TRUE(ref.Range() && ref.Range()->smf);
-                EXPECT_EQ(HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, ref.Range()->smf->info.sampleFormat);
+                ASSERT_TRUE(ref.Range() && ref.Range()->runtimeMedia);
+                EXPECT_EQ(HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, ref.Range()->runtimeMedia->info.sampleFormat);
                 EXPECT_FALSE(ref.View().Valid());
             }
             const auto decoded = PostAndCapture(&engine, blocks);
@@ -3896,14 +3896,14 @@ TEST(CanonicalPackSetActivate, ExternalResidentChecksSpatialChannelsAtActivation
             ASSERT_EQ(VN_OK, session.InitResult());
             PathSet set("external-resident-channels");
             const std::vector<float> pcm(frames * channels, 0.25f);
-            const harken::SmfInfo info{48000, channels, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
-            std::vector<std::uint8_t> smf;
-            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
-                pcm.size() * sizeof(float)}, smf));
-            SmfReferenceFixture ref{harkentest::ObjectId(8311), true, false, smf};
+            const harken::RuntimeMediaInfo info{48000, channels, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+            std::vector<std::uint8_t> runtimeMedia;
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                pcm.size() * sizeof(float)}, runtimeMedia));
+            RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, false, runtimeMedia};
             ref.spatialized = spatial;
             ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
-            ASSERT_TRUE(harkentest::WriteBytes(set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
+            ASSERT_TRUE(harkentest::WriteBytes(set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), runtimeMedia));
             ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1,
                 false, stereo, 0, false, 0, nullptr, 0, 0.0f, &ref)));
             VnCanonicalPackSetActivationReportV1 report{};
@@ -3912,7 +3912,7 @@ TEST(CanonicalPackSetActivate, ExternalResidentChecksSpatialChannelsAtActivation
     }
 }
 
-TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalResidentOrStreamedMedia) {
+TEST(CanonicalPackSetActivate, RuntimeMediaActionRendersBothCodecsFromEmbeddedOrExternalResidentOrStreamedMedia) {
     using namespace packstream;
     const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
     harken::VorbisMedia vorbis;
@@ -3929,7 +3929,7 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
     {
         EngineSession session(StreamConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
-        PathSet set("smf-action-reference");
+        PathSet set("runtime-media-action-reference");
         ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, false, pcm)));
         VnCanonicalPackSetActivationReportV1 report{};
         ASSERT_EQ(VN_OK, Activate(set.members, report));
@@ -3939,31 +3939,34 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
     ASSERT_LE(start + frames, reference.left.size());
     const std::vector<float> oldSoundSamples(2 * frames, 0.03125f);
     for (bool compressed : {false, true}) {
-        harken::SmfInfo info{};
+        harken::RuntimeMediaInfo info{};
         info.sampleRate = 48000;
         info.channelCount = 2;
         info.frameCount = frames;
         info.sampleFormat = compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
-        std::vector<std::uint8_t> smf;
+        std::vector<std::uint8_t> runtimeMedia;
         const std::span<const std::uint8_t> pcmBytes{reinterpret_cast<const std::uint8_t*>(pcm.data()),
                                                      pcm.size() * sizeof(float)};
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media)
-                                                                 : pcmBytes, smf));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media)
+                                                                 : pcmBytes, runtimeMedia));
         for (bool external : {false, true}) {
             for (bool streamed : {false, true}) {
                 SCOPED_TRACE(::testing::Message() << "Vorbis=" << compressed << " external=" << external
                                                  << " streamed=" << streamed);
                 EngineSession session(StreamConfig());
                 ASSERT_EQ(VN_OK, session.InitResult());
-                PathSet set(external ? "smf-action-external" : "smf-action-embedded");
-                const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, streamed, smf};
+                const auto directory = std::string("runtime-media-action-") +
+                    (external ? "external-" : "embedded-") + (compressed ? "vorbis" : "pcm");
+                PathSet set(directory.c_str());
+                const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), external, streamed, runtimeMedia};
                 if (external) {
                     const auto root = streamed ? set.directory / "Media" : set.directory;
                     if (streamed) std::filesystem::create_directories(root);
                     else ASSERT_EQ(VN_OK, Vn_SetMediaRoot(root.string().c_str()));
-                    ASSERT_TRUE(harkentest::WriteBytes(root / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
+                    const auto filename = harken::ObjectIdString(ref.mediaId) + (compressed ? "" : ".audio");
+                    ASSERT_TRUE(harkentest::WriteBytes(root / filename, runtimeMedia));
                 }
-                // The Sound's old revision and load preference both disagree with the SMF reference.
+                // The Sound's old revision and load preference both disagree with the runtime media reference.
                 const auto content = BuildSoundContent(PathSet::ContentId(), 1, !streamed, oldSoundSamples,
                     0, false, 0, nullptr, 0, 0.0f, &ref);
                 ASSERT_TRUE(harkentest::WriteBytes(set.content, content));
@@ -4003,14 +4006,14 @@ TEST(CanonicalPackSetActivate, SmfActionRendersBothCodecsFromEmbeddedOrExternalR
 
 TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums) {
     using namespace packstream;
-    PathSet set("smf-file-inspection");
+    PathSet set("runtime-media-file-inspection");
     auto init = Build(true, PackId("Init"));
     const auto pcm = PlanarSignal(0.25f);
-    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-    std::vector<std::uint8_t> smf;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
-        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
-    SmfReferenceFixture ref{harkentest::ObjectId(8311), false, true, smf,
+    harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, runtimeMedia));
+    RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), false, true, runtimeMedia,
         harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
     for (bool native : {false, true}) {
         auto bytes = BuildSoundContent(PathSet::ContentId(), 1, native, pcm, 0, false, 0, nullptr, 0, 0.0f,
@@ -4058,7 +4061,7 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         EXPECT_EQ(VN_PACK_STALE_REVISION, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
         --d.expectedFileBytes;
 #ifdef _WIN32
-        const auto mixedCaseRoot = set.directory.parent_path() / "Smf-file-inspection";
+        const auto mixedCaseRoot = set.directory.parent_path() / "Runtime-media-file-inspection";
         const auto mixedCaseText = mixedCaseRoot.string();
         d.utf8ContainmentRoot = mixedCaseText.c_str();
         std::error_code error;
@@ -4093,9 +4096,9 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
         EXPECT_EQ(native ? VN_OK : VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
         if (native) {
             EXPECT_EQ(memory.contentHash, file.contentHash);
-            auto header = std::search(bytes.begin(), bytes.end(), smf.begin(), smf.begin() + sizeof(HkSmfHeader));
+            auto header = std::search(bytes.begin(), bytes.end(), runtimeMedia.begin(), runtimeMedia.begin() + sizeof(HkRuntimeMediaHeader));
             ASSERT_NE(bytes.end(), header);
-            header[offsetof(HkSmfHeader, sampleRate)] ^= 1;
+            header[offsetof(HkRuntimeMediaHeader, sampleRate)] ^= 1;
             ASSERT_TRUE(harkentest::WriteBytes(set.content, bytes));
             EXPECT_EQ(VN_BAD_PACK, Vn_InspectCanonicalPackFileV1(set.content.c_str(), &d, &file));
             d.pack = {sizeof(d.pack), 0, bytes.data(), bytes.size()};
@@ -4104,22 +4107,22 @@ TEST(CanonicalPackSetActivate, FileInspectionMatchesSpanFactsAndLegacyChecksums)
     }
 }
 
-TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedSmfAndKeepIndependentSoundRegistrations) {
+TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedRuntimeMediaAndKeepIndependentSoundRegistrations) {
     using namespace packstream;
     const auto samples = PlanarSignal(0.75f);
-    const auto reference = ResidentReference("smf-shared-actions-reference", samples);
+    const auto reference = ResidentReference("runtime-media-shared-actions-reference", samples);
     EngineSession session(StreamConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
-    PathSet set("smf-shared-actions");
-    harken::SmfInfo info{};
+    PathSet set("runtime-media-shared-actions");
+    harken::RuntimeMediaInfo info{};
     info.sampleRate = 48000;
     info.channelCount = 2;
     info.frameCount = kFrames;
     info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
-    std::vector<std::uint8_t> smf;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
-                                                 samples.size() * sizeof(float)}, smf));
-    const SmfReferenceFixture ref{harkentest::ObjectId(8311), false, false, smf,
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                                                 samples.size() * sizeof(float)}, runtimeMedia));
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), false, false, runtimeMedia,
                                   harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1)};
     ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true,
         samples, 0, false, 0, nullptr, 0, 0.0f, &ref)));
@@ -4135,20 +4138,20 @@ TEST(CanonicalPackSetActivate, TwoActionsShareOneEmbeddedSmfAndKeepIndependentSo
     ExpectSameAudible(reference, PostAndCapture(engine, kBlocks, ref.secondAction), kFrames);
 }
 
-TEST(CanonicalPackSetActivate, PlayingResidentSmfReusesIdenticalAudioWithinOneCopyBudget) {
+TEST(CanonicalPackSetActivate, PlayingResidentRuntimeMediaReusesIdenticalAudioWithinOneCopyBudget) {
     using namespace packstream;
     auto samples = PlanarSignal(0.75f);
     auto config = StreamConfig();
     config.maxPackResourceBytes = samples.size() * sizeof(float);
     EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
-    PathSet set("smf-playing-resident-budget");
+    PathSet set("runtime-media-playing-resident-budget");
     const auto writeRevision = [&](unsigned revision) {
-        std::vector<std::uint8_t> smf;
-        const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-        EXPECT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
-            samples.size() * sizeof(float)}, smf));
-        const SmfReferenceFixture ref{harkentest::ObjectId(8311), false, false, smf};
+        std::vector<std::uint8_t> runtimeMedia;
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        EXPECT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+            samples.size() * sizeof(float)}, runtimeMedia));
+        const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), false, false, runtimeMedia};
         return harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), revision,
             false, samples, 0, false, 0, nullptr, 0, 0.0f, &ref));
     };
@@ -4179,27 +4182,27 @@ TEST(CanonicalPackSetActivate, PlayingResidentSmfReusesIdenticalAudioWithinOneCo
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
 }
 
-TEST(CanonicalPackSetActivate, ReloadingUnchangedPackPicksUpReplacedExternalResidentSmf) {
+TEST(CanonicalPackSetActivate, ReloadingUnchangedPackPicksUpReplacedExternalResidentRuntimeMedia) {
     using namespace packstream;
     const auto first = PlanarSignal(0.25f);
     const auto second = PlanarSignal(-0.75f);
-    const auto expectedFirst = ResidentReference("smf-reload-old-reference", first);
-    const auto expectedSecond = ResidentReference("smf-reload-new-reference", second);
+    const auto expectedFirst = ResidentReference("runtime-media-reload-old-reference", first);
+    const auto expectedSecond = ResidentReference("runtime-media-reload-new-reference", second);
     EngineSession session(StreamConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
-    PathSet set("smf-reload-external");
-    harken::SmfInfo info{};
+    PathSet set("runtime-media-reload-external");
+    harken::RuntimeMediaInfo info{};
     info.sampleRate = 48000;
     info.channelCount = 2;
     info.frameCount = kFrames;
     info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
-    std::vector<std::uint8_t> smf;
-    const SmfReferenceFixture ref{harkentest::ObjectId(8311), true, false, smf};
+    std::vector<std::uint8_t> runtimeMedia;
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, false, runtimeMedia};
     const auto file = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
     const auto writeMedia = [&](const std::vector<float>& samples) {
-        return harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
-                                            samples.size() * sizeof(float)}, smf) == VN_OK &&
-               harkentest::WriteBytes(file, smf);
+        return harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
+                                            samples.size() * sizeof(float)}, runtimeMedia) == VN_OK &&
+               harkentest::WriteBytes(file, runtimeMedia);
     };
     ASSERT_TRUE(writeMedia(first));
     ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
@@ -4217,16 +4220,16 @@ TEST(CanonicalPackSetActivate, ImplicitMediaDirectoryBelongsToTheFileInit) {
     using namespace packstream;
     EngineSession session(StreamConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
-    PathSet set("smf-implicit-root-lifetime");
+    PathSet set("runtime-media-implicit-root-lifetime");
     const auto directory = set.directory / "Media";
     std::filesystem::create_directories(directory);
     const auto pcm = PlanarSignal(0.5f);
-    const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-    std::vector<std::uint8_t> smf;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
-        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
-    const SmfReferenceFixture ref{harkentest::ObjectId(8311), true, false, smf};
-    ASSERT_TRUE(harkentest::WriteBytes(directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), smf));
+    const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, runtimeMedia));
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, false, runtimeMedia};
+    ASSERT_TRUE(harkentest::WriteBytes(directory / (harken::ObjectIdString(ref.mediaId) + ".smf"), runtimeMedia));
     Provider init{Build(true, PackId("Init"))};
     Provider content{BuildSoundContent(PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
     std::vector memory{Member(PackId("Init"), true, &init), Member(PathSet::ContentId(), false, &content)};
@@ -4679,22 +4682,22 @@ TEST(CanonicalPackSetActivate, CallbackPacksAndLogicalMediaPlayBothCodecsInEvery
         pcm[i] = fixture.reference[2*i];
         pcm[frames+i] = fixture.reference[2*i+1];
     }
-    const auto reference = ResidentReference("smf-logical-reference", pcm);
+    const auto reference = ResidentReference("runtime-media-logical-reference", pcm);
     const auto start = Audible(reference);
     ASSERT_LE(start + frames, reference.left.size());
     for (bool compressed : {false, true}) for (bool external : {false, true}) for (bool streamed : {false, true}) {
         SCOPED_TRACE(::testing::Message() << compressed << "/" << external << "/" << streamed);
         LogicalMedia media;
         media.language = streamed ? "en-US" : "";
-        const harken::SmfInfo info{48000, 2, compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+        const harken::RuntimeMediaInfo info{48000, 2, compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
             HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
         const auto samples = std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(pcm.data()),
                                                             pcm.size() * sizeof(float));
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media) :
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, compressed ? std::span<const std::uint8_t>(fixture.media) :
                                                samples, media.bytes));
         MemoryByteSource init, content;
         init.bytes = Build(true, PackId("Init"));
-        SmfReferenceFixture ref{media.id, external, streamed, media.bytes};
+        RuntimeMediaReferenceFixture ref{media.id, external, streamed, media.bytes};
         if (external) ref.language = media.language;
         content.bytes = BuildSoundContent(PathSet::ContentId(), 1, streamed, pcm, 0, false, 0, nullptr, 0, 0.0f, &ref);
         auto initDesc = init.Desc(), contentDesc = content.Desc();
@@ -4740,10 +4743,10 @@ TEST(CanonicalPackSetActivate, CallbackPacksAndLogicalMediaPlayBothCodecsInEvery
 TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResidentOpen) {
     using namespace packstream;
     const auto pcm = PlanarSignal(0.25f);
-    const auto reference = ResidentReference("smf-resolver-swap-reference", pcm);
+    const auto reference = ResidentReference("runtime-media-resolver-swap-reference", pcm);
     LogicalMedia oldRoot, newRoot;
-    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+    harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
         pcm.size() * sizeof(float)}, oldRoot.bytes));
     newRoot.bytes = oldRoot.bytes;
     {
@@ -4754,8 +4757,8 @@ TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResi
         EXPECT_EQ(VN_INVALID_ARG, Vn_SetMediaSourceResolverV1(&newDesc));
         EXPECT_EQ(0u, newRoot.rootReleases.load());
         ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&oldDesc));
-        PathSet set("smf-resolver-swap");
-        SmfReferenceFixture ref{oldRoot.id, true, true, oldRoot.bytes};
+        PathSet set("runtime-media-resolver-swap");
+        RuntimeMediaReferenceFixture ref{oldRoot.id, true, true, oldRoot.bytes};
         ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(PathSet::ContentId(), 1, true, pcm,
             0, false, 0, nullptr, 0, 0.0f, &ref)));
         VnCanonicalPackSetActivationReportV1 report{};
@@ -4786,29 +4789,29 @@ TEST(CanonicalPackSetActivate, ResolverSwapPreservesOldPackAndReleasesFailedResi
     EXPECT_EQ(newRoot.opens, newRoot.releases.load());
 }
 
-void CheckCapturedSmfPlayback(bool external) {
+void CheckCapturedRuntimeMediaPlayback(bool external) {
     using namespace packstream;
     const auto pcm = PlanarSignal(0.5f);
-    const auto reference = ResidentReference("smf-stream-trace-reference", pcm);
-    harken::SmfInfo info{};
+    const auto reference = ResidentReference("runtime-media-stream-trace-reference", pcm);
+    harken::RuntimeMediaInfo info{};
     info.sampleRate = 48000;
     info.channelCount = 2;
     info.frameCount = kFrames;
     info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
-    std::vector<std::uint8_t> smf;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
-                                                 pcm.size() * sizeof(float)}, smf));
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                                                 pcm.size() * sizeof(float)}, runtimeMedia));
     const auto changed = PlanarSignal(-0.25f);
-    const auto changedReference = ResidentReference("smf-stream-trace-changed", changed);
+    const auto changedReference = ResidentReference("runtime-media-stream-trace-changed", changed);
     std::vector<std::uint8_t> different;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(changed.data()),
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(changed.data()),
                                                  changed.size() * sizeof(float)}, different));
     for (bool callback : {false, true}) {
         SCOPED_TRACE(callback);
         const bool reopen = external && callback;
-        const SmfReferenceFixture ref{harkentest::ObjectId(8311), external, !external || callback, smf};
-        PathSet set(external ? (callback ? "smf-trace-external-stream" : "smf-trace-external-resident") :
-                               (callback ? "smf-trace-read-at" : "smf-trace-path"));
+        const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), external, !external || callback, runtimeMedia};
+        PathSet set(external ? (callback ? "runtime-media-trace-external-stream" : "runtime-media-trace-external-resident") :
+                               (callback ? "runtime-media-trace-read-at" : "runtime-media-trace-path"));
         const auto externalFile = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
         const auto trace = set.directory / "stream.vtrc";
         MemoryByteSource source;
@@ -4818,8 +4821,8 @@ void CheckCapturedSmfPlayback(bool external) {
             if (!external) {
                 config.maxPackDecodeStagingBytes = 65536;
                 ASSERT_GT(source.bytes.size(), config.maxPackDecodeStagingBytes);
-                source.payloadStart = source.bytes.size() - smf.size() +
-                    harken::LoadLE64(smf.data() + offsetof(HkSmfHeader, payloadOffset));
+                source.payloadStart = source.bytes.size() - runtimeMedia.size() +
+                    harken::LoadLE64(runtimeMedia.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
                 source.maxRead = 256;
             }
             const auto desc = source.Desc();
@@ -4828,7 +4831,7 @@ void CheckCapturedSmfPlayback(bool external) {
             EngineSession session(config);
             ASSERT_EQ(VN_OK, session.InitResult());
             if (external) {
-                ASSERT_TRUE(harkentest::WriteBytes(externalFile, reopen ? different : smf));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, reopen ? different : runtimeMedia));
                 ASSERT_EQ(VN_OK, Vn_SetMediaRoot(set.directory.string().c_str()));
             }
             ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
@@ -4844,11 +4847,11 @@ void CheckCapturedSmfPlayback(bool external) {
                 ASSERT_EQ(VN_CONTENT_NOT_LOADED, Activate(set.members, report));
                 ASSERT_TRUE(harkentest::WriteBytes(externalFile, {}));
                 ASSERT_EQ(VN_BAD_STREAM_FILE, Activate(set.members, report));
-                ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
+                ASSERT_TRUE(harkentest::WriteBytes(externalFile, runtimeMedia));
             }
             ASSERT_EQ(VN_OK, Activate(set.members, report));
             if (callback && !external) EXPECT_EQ(0u, source.payloadBytesRead.load());
-            if (reopen) ASSERT_TRUE(harkentest::WriteBytes(externalFile, smf));
+            if (reopen) ASSERT_TRUE(harkentest::WriteBytes(externalFile, runtimeMedia));
             ExpectSameAudible(reference, PostAndCapture(session.Engine(), kBlocks), kFrames);
             if (reopen) {
                 ASSERT_TRUE(harkentest::WriteBytes(externalFile, different));
@@ -4890,12 +4893,12 @@ void CheckCapturedSmfPlayback(bool external) {
     }
 }
 
-TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedSmfStreamAfterFileOrCallbackIsGone) {
-    CheckCapturedSmfPlayback(false);
+TEST(CanonicalPackSetActivate, TraceReplaysEmbeddedRuntimeMediaStreamAfterFileOrCallbackIsGone) {
+    CheckCapturedRuntimeMediaPlayback(false);
 }
 
-TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedSmfAfterReplacement) {
-    CheckCapturedSmfPlayback(true);
+TEST(CanonicalPackSetActivate, TraceReplaysExternalResidentAndStreamedRuntimeMediaAfterReplacement) {
+    CheckCapturedRuntimeMediaPlayback(true);
 }
 
 TEST(CanonicalPackSetActivate, TraceReplaysExternalMediaActivationRefusals) {
@@ -4903,7 +4906,7 @@ TEST(CanonicalPackSetActivate, TraceReplaysExternalMediaActivationRefusals) {
     LogicalMedia media;
     media.probeResult = VN_BAD_STREAM_FILE;
     media.openResult = VN_PACK_PROVIDER_FAILED;
-    PathSet set("smf-trace-activation-refusals");
+    PathSet set("runtime-media-trace-activation-refusals");
     const auto trace = set.directory / "refusals.vtrc";
     {
         EngineSession session(StreamConfig());
@@ -4913,7 +4916,7 @@ TEST(CanonicalPackSetActivate, TraceReplaysExternalMediaActivationRefusals) {
         ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
         VnCanonicalPackSetActivationReportV1 report{};
         const auto pcm = PlanarSignal(0.5f);
-        SmfReferenceFixture ref{media.id, true, false, {}};
+        RuntimeMediaReferenceFixture ref{media.id, true, false, {}};
         const auto activate = [&] {
             EXPECT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
                 PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
@@ -4936,21 +4939,21 @@ TEST(CanonicalPackSetActivate, TraceReplaysExternalMediaActivationRefusals) {
     EXPECT_EQ(0, ReplayV2ActivationTrace(trace, output)) << output;
 }
 
-TEST(CanonicalPackSetActivate, TraceStopsOpeningMediaWhenAnEarlierResidentSmfIsInvalid) {
+TEST(CanonicalPackSetActivate, TraceStopsOpeningMediaWhenAnEarlierResidentRuntimeMediaIsInvalid) {
     using namespace packstream;
     std::filesystem::path trace;
     const auto pcm = PlanarSignal(0.5f);
     for (bool recording : {false, true}) {
         SCOPED_TRACE(recording);
-        PathSet set("smf-trace-open-order");
+        PathSet set("runtime-media-trace-open-order");
         trace = set.directory / "order.vtrc";
         struct Sources {
             LogicalMedia empty, later;
             unsigned laterOpens = 0;
         } sources;
         sources.empty.id = harkentest::ObjectId(8311);
-        const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
             {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, sources.later.bytes));
         EngineSession session(StreamConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
@@ -4964,17 +4967,17 @@ TEST(CanonicalPackSetActivate, TraceStopsOpeningMediaWhenAnEarlierResidentSmfIsI
         ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
         if (recording) ASSERT_EQ(VN_OK, Vn_TraceStart(trace.string().c_str()));
         VnCanonicalPackSetActivationReportV1 report{};
-        const auto activate = [&](const SmfReferenceFixture& ref) {
+        const auto activate = [&](const RuntimeMediaReferenceFixture& ref) {
             EXPECT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
                 PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
             return Activate(set.members, report);
         };
-        const SmfReferenceFixture both{sources.empty.id, true, false, sources.empty.bytes,
+        const RuntimeMediaReferenceFixture both{sources.empty.id, true, false, sources.empty.bytes,
             harkentest::ObjectId(8301), harkentest::ObjectId(harkentest::packfoundation::kActionBase + 1),
             {}, sources.later.id};
         ASSERT_EQ(VN_BAD_STREAM_FILE, activate(both));
         ASSERT_EQ(0u, sources.laterOpens);
-        const SmfReferenceFixture later{sources.later.id, true, false, sources.later.bytes};
+        const RuntimeMediaReferenceFixture later{sources.later.id, true, false, sources.later.bytes};
         ASSERT_EQ(VN_PACK_PROVIDER_FAILED, activate(later));
         ASSERT_EQ(VN_OK, activate(later));
         EXPECT_EQ(2u, sources.laterOpens);
@@ -4992,16 +4995,16 @@ TEST(CanonicalPackSetActivate, TraceReplaysRepeatedMediaAccessesAcrossContentMem
     const auto secondId = PackId("action_" + harken::ObjectIdString(secondAction));
     for (bool streamed : {false, true}) {
         SCOPED_TRACE(streamed);
-        PathSet set(streamed ? "smf-trace-repeated-probe" : "smf-trace-repeated-open");
+        PathSet set(streamed ? "runtime-media-trace-repeated-probe" : "runtime-media-trace-repeated-open");
         const auto trace = set.directory / "repeated.vtrc";
         struct Source {
             LogicalMedia media;
             unsigned visits = 0;
         } source;
-        const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+        const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
             {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, source.media.bytes));
-        const SmfReferenceFixture ref{source.media.id, true, streamed, source.media.bytes};
+        const RuntimeMediaReferenceFixture ref{source.media.id, true, streamed, source.media.bytes};
         Provider first{BuildSoundContent(PathSet::ContentId(), 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref)};
         Provider second{harkentest::packsound::BuildSoundContent(project, secondAction, secondSound,
             PackId("Init"), secondId, 1, streamed, pcm, 0, false, 0, nullptr, 0, 0, &ref, 1)};
@@ -5036,15 +5039,15 @@ TEST(CanonicalPackSetActivate, TracePreservesFirstExternalReadFailure) {
     using namespace packstream;
     const auto pcm = PlanarSignal(0.5f);
     for (const bool streamed : {false, true}) {
-        PathSet set(streamed ? "smf-trace-stream-first-read" : "smf-trace-resident-first-read");
+        PathSet set(streamed ? "runtime-media-trace-stream-first-read" : "runtime-media-trace-resident-first-read");
         const auto trace = set.directory / "first-read.vtrc";
         VnResult untraced = VN_OK;
         for (const bool recording : {false, true}) {
             LogicalMedia media;
-            const harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-            ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
+            const harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+            ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(pcm.data()),
                 pcm.size() * sizeof(float)}, media.bytes));
-            const SmfReferenceFixture ref{media.id, true, streamed, {}};
+            const RuntimeMediaReferenceFixture ref{media.id, true, streamed, {}};
             ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
                 PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
             EngineSession session(StreamConfig());
@@ -5070,7 +5073,7 @@ TEST(CanonicalPackSetActivate, TracePreservesFirstExternalReadFailure) {
                 EXPECT_EQ(VN_BAD_STREAM_FILE, result);
                 EXPECT_EQ(0u, report.resultSetRevision);
             }
-            EXPECT_EQ(sizeof(HkSmfHeader), media.failedReadBytes);
+            EXPECT_EQ(sizeof(HkRuntimeMediaHeader), media.failedReadBytes);
             EXPECT_NE(VN_OK, result);
             if (!recording) untraced = result;
             else {
@@ -5092,8 +5095,8 @@ TEST(CanonicalPackSetActivate, TraceReplaysExternalStreamOpenBackpressure) {
     using namespace packstream;
     LogicalMedia media;
     media.openResult = VN_BACKPRESSURE;
-    const SmfReferenceFixture ref{media.id, true, true, {}};
-    PathSet set("smf-trace-open-backpressure");
+    const RuntimeMediaReferenceFixture ref{media.id, true, true, {}};
+    PathSet set("runtime-media-trace-open-backpressure");
     ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
         PathSet::ContentId(), 1, false, PlanarSignal(0.5f), 0, false, 0, nullptr, 0, 0, &ref)));
     const auto trace = set.directory / "open-failure.vtrc";
@@ -5123,17 +5126,17 @@ TEST(CanonicalPackSetActivate, TraceReplaysExternalStreamOpenBackpressure) {
 TEST(CanonicalPackSetActivate, TraceRefusesReplayIfAnOpenedExternalStreamReadsChangedBytes) {
     using namespace packstream;
     const auto pcm = PlanarSignal(0.5f);
-    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
-    std::vector<std::uint8_t> smf;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
-        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, smf));
-    const SmfReferenceFixture ref{harkentest::ObjectId(8311), true, true, smf};
-    PathSet set("smf-trace-changed-open-stream");
+    harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, kFrames};
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, runtimeMedia));
+    const RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8311), true, true, runtimeMedia};
+    PathSet set("runtime-media-trace-changed-open-stream");
     ASSERT_TRUE(harkentest::WriteBytes(set.content, BuildSoundContent(
         PathSet::ContentId(), 1, false, pcm, 0, false, 0, nullptr, 0, 0, &ref)));
     const auto file = set.directory / (harken::ObjectIdString(ref.mediaId) + ".smf");
     const auto trace = set.directory / "changed.vtrc";
-    ASSERT_TRUE(harkentest::WriteBytes(file, smf));
+    ASSERT_TRUE(harkentest::WriteBytes(file, runtimeMedia));
     {
         EngineSession session(StreamConfig());
         ASSERT_EQ(VN_OK, session.InitResult());
@@ -5154,8 +5157,8 @@ TEST(CanonicalPackSetActivate, TraceRefusesReplayIfAnOpenedExternalStreamReadsCh
         harken::StreamManager::StreamFacts facts{};
         ASSERT_EQ(VN_OK, session.Engine()->streams.ResolvePackSource(locator, &facts, &opened));
         ASSERT_TRUE(opened && opened->source);
-        smf.back() ^= 1;
-        ASSERT_TRUE(harkentest::WriteBytes(file, smf));
+        runtimeMedia.back() ^= 1;
+        ASSERT_TRUE(harkentest::WriteBytes(file, runtimeMedia));
         std::uint8_t last{};
         EXPECT_EQ(harken::StreamReadStatus::IoError, harken::ReadStreamBytes(
             *opened->source, opened->source->ByteCount() - 1, &last, 1, {}));
@@ -5163,10 +5166,10 @@ TEST(CanonicalPackSetActivate, TraceRefusesReplayIfAnOpenedExternalStreamReadsCh
     }
     std::string output;
     EXPECT_NE(0, ReplayV2ActivationTrace(trace, output));
-    EXPECT_NE(std::string::npos, output.find("external SMF changed during a recorded stream read")) << output;
+    EXPECT_NE(std::string::npos, output.find("external runtime media changed during a recorded stream read")) << output;
 }
 
-TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlayback) {
+TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoRuntimeMediaPayloadUntilActionPlayback) {
     using namespace packstream;
     const auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true);
     const auto frames = fixture.reference.size() / 2;
@@ -5181,16 +5184,16 @@ TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlaybac
         SCOPED_TRACE(vorbis);
         MemoryByteSource init, content;
         init.bytes = Build(true, PackId("Init"));
-        harken::SmfInfo info{48000, 2, vorbis ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+        harken::RuntimeMediaInfo info{48000, 2, vorbis ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
             HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
-        std::vector<std::uint8_t> smf;
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, vorbis ? std::span<const std::uint8_t>(fixture.media) : pcmBytes, smf));
-        SmfReferenceFixture ref{harkentest::ObjectId(8391), false, true, smf};
+        std::vector<std::uint8_t> runtimeMedia;
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, vorbis ? std::span<const std::uint8_t>(fixture.media) : pcmBytes, runtimeMedia));
+        RuntimeMediaReferenceFixture ref{harkentest::ObjectId(8391), false, true, runtimeMedia};
         content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, pcm, 0, false, 0, nullptr, 0, 0.0f, &ref);
-        ASSERT_GE(content.bytes.size(), smf.size());
-        ASSERT_TRUE(std::equal(smf.rbegin(), smf.rend(), content.bytes.rbegin()));
-        content.payloadStart = content.bytes.size() - smf.size() +
-            harken::LoadLE64(smf.data() + offsetof(HkSmfHeader, payloadOffset));
+        ASSERT_GE(content.bytes.size(), runtimeMedia.size());
+        ASSERT_TRUE(std::equal(runtimeMedia.rbegin(), runtimeMedia.rend(), content.bytes.rbegin()));
+        content.payloadStart = content.bytes.size() - runtimeMedia.size() +
+            harken::LoadLE64(runtimeMedia.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
         const auto initDesc = init.Desc();
         const auto contentDesc = content.Desc();
         std::vector<VnCanonicalPackSetMemberV2> members = {
@@ -5207,7 +5210,7 @@ TEST(CanonicalPackSetActivate, EmbeddedStreamReadsNoSmfPayloadUntilActionPlaybac
             // Opening the codec reads the first block for its header and setup.
             // Sequential playback should read each payload block just once more.
             EXPECT_LE(content.payloadBytesRead.load(), content.bytes.size() - content.payloadStart +
-                2 * HK_SMF_CHECK_BLOCK_BYTES);
+                2 * HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES);
         }
         EXPECT_LT(Audible(capture), capture.left.size());
         auto& engine = *session.Engine();

@@ -302,16 +302,16 @@ bool ReadPortableDesc(ByteReader& r, VnBindingAttachDesc* out) {
 
 // Replay may schedule a prefetch beyond the bytes read during capture. A
 // checksum refusal there cannot be reported as a successful replay.
-class ReplaySmfSource final : public harken::StreamByteSource {
+class ReplayRuntimeMediaSource final : public harken::StreamByteSource {
 public:
-    ReplaySmfSource(std::span<const std::uint8_t> bytes, std::atomic<bool>& mismatch)
+    ReplayRuntimeMediaSource(std::span<const std::uint8_t> bytes, std::atomic<bool>& mismatch)
         : source_(harken::MakePackSpanSource(bytes)), mismatch_(mismatch) {}
     std::uint64_t ByteCount() const noexcept override { return source_->ByteCount(); }
     harken::StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
                                    harken::StreamReadCancellation cancel) const override {
         return source_->ReadAt(offset, out, count, cancel);
     }
-    void NoteSmfChecksumFailure() const noexcept override { mismatch_.store(true, std::memory_order_release); }
+    void NoteRuntimeMediaChecksumFailure() const noexcept override { mismatch_.store(true, std::memory_order_release); }
 private:
     std::shared_ptr<const harken::StreamByteSource> source_;
     std::atomic<bool>& mismatch_;
@@ -328,31 +328,31 @@ struct BlobStore {
     std::deque<VnPackByteSpan> packs;
     std::map<std::uint64_t, VnPackByteSpan> observedPacks;
     bool usesRecordedStreams = false;
-    struct OpenedSmf {
+    struct OpenedRuntimeMedia {
         VnResult result;
         bool observed;
         std::span<const std::uint8_t> bytes;
     };
-    std::map<std::uint64_t, std::deque<OpenedSmf>> smfOpens;
-    std::map<std::uint64_t, std::weak_ptr<const harken::PackMediaRange>> smfLocators;
-    bool missingSmfOpen = false;
-    std::atomic<bool> smfReadMismatch{false};
+    std::map<std::uint64_t, std::deque<OpenedRuntimeMedia>> runtimeMediaOpens;
+    std::map<std::uint64_t, std::weak_ptr<const harken::PackMediaRange>> runtimeMediaLocators;
+    bool missingRuntimeMediaOpen = false;
+    std::atomic<bool> runtimeMediaReadMismatch{false};
 
-    std::shared_ptr<const harken::PackMediaRange> SmfLocator(std::uint64_t token) {
-        auto& weak = smfLocators[token];
+    std::shared_ptr<const harken::PackMediaRange> RuntimeMediaLocator(std::uint64_t token) {
+        auto& weak = runtimeMediaLocators[token];
         if (auto live = weak.lock()) return live;
         auto range = std::make_shared<harken::PackMediaRange>();
         range->external = std::make_shared<harken::ExternalMediaLocator>(
             [this, token](std::shared_ptr<const harken::StreamByteSource>& out) -> VnResult {
-                auto found = smfOpens.find(token);
-                if (found == smfOpens.end() || found->second.empty()) {
-                    missingSmfOpen = true;
+                auto found = runtimeMediaOpens.find(token);
+                if (found == runtimeMediaOpens.end() || found->second.empty()) {
+                    missingRuntimeMediaOpen = true;
                     return VN_BAD_PACK;
                 }
                 const auto image = found->second.front();
                 found->second.pop_front();
                 if (image.result == VN_OK) {
-                    if (image.observed) out = std::make_shared<ReplaySmfSource>(image.bytes, smfReadMismatch);
+                    if (image.observed) out = std::make_shared<ReplayRuntimeMediaSource>(image.bytes, runtimeMediaReadMismatch);
                     else out = harken::MakePackSpanSource(image.bytes);
                 }
                 return image.result;
@@ -361,7 +361,7 @@ struct BlobStore {
         return range;
     }
 
-    bool IndexSmfOpens(ByteReader records) {
+    bool IndexRuntimeMediaOpens(ByteReader records) {
         // Opens can occur inside Update, whose begin barrier replays the entire call.
         while (records.Remaining() >= harken::kTraceRecordHeaderBytes) {
             const auto size = records.U32();
@@ -371,10 +371,10 @@ struct BlobStore {
             const auto* payload = records.Bytes(size);
             if (!payload) break;
             if (type == harken::kTraceRecordEnd && (flags & harken::kTraceFlagArgsUnreplayable)) {
-                std::fprintf(stderr, "error: external SMF changed during a recorded stream read\n");
+                std::fprintf(stderr, "error: external runtime media changed during a recorded stream read\n");
                 return false;
             }
-            if (type == harken::kTraceRecordPackBytes && (flags & harken::kTraceFlagSmfObservedReads)) {
+            if (type == harken::kTraceRecordPackBytes && (flags & harken::kTraceFlagRuntimeMediaObservedReads)) {
                 ByteReader record{payload, size};
                 const auto token = record.U64();
                 const auto hash = record.U64();
@@ -386,7 +386,7 @@ struct BlobStore {
                     !observedPacks.emplace(token, span).second) return false;
                 continue;
             }
-            if (type != harken::kTraceRecordSmfOpen) continue;
+            if (type != harken::kTraceRecordRuntimeMediaOpen) continue;
             ByteReader record{payload, size};
             const auto token = record.U64();
             const auto result = static_cast<VnResult>(static_cast<std::int32_t>(record.U32()));
@@ -395,7 +395,7 @@ struct BlobStore {
             const auto* bytes = record.Bytes(count);
             if (record.failed || !token || result > VN_OK || (result != VN_OK && count != 0) ||
                 hash != harken::Fnv1a64(bytes, count)) return false;
-            smfOpens[token].push_back({result, (flags & harken::kTraceFlagSmfObservedReads) != 0, {bytes, count}});
+            runtimeMediaOpens[token].push_back({result, (flags & harken::kTraceFlagRuntimeMediaObservedReads) != 0, {bytes, count}});
         }
         return true;
     }
@@ -639,7 +639,7 @@ bool ReadFileRef(ByteReader& r, FileRef* out) {
     return !r.failed;
 }
 
-struct ReplaySmfSequence final : harken::ExternalMediaRoot {
+struct ReplayRuntimeMediaSequence final : harken::ExternalMediaRoot {
     struct Access {
         VnObjectId id;
         std::string language;
@@ -648,7 +648,7 @@ struct ReplaySmfSequence final : harken::ExternalMediaRoot {
         std::shared_ptr<const harken::StreamByteSource> file;
         std::shared_ptr<const harken::PackMediaRange> locator;
     };
-    ReplaySmfSequence() : ExternalMediaRoot({}) {}
+    ReplayRuntimeMediaSequence() : ExternalMediaRoot({}) {}
     std::vector<Access> accesses;
     bool Complete() const { return next == accesses.size(); }
 
@@ -1995,14 +1995,14 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             outputs[i].structSize = sizeof(outputs[i]);
         }
         std::shared_ptr<harken::ExternalMediaRoot> external;
-        std::shared_ptr<ReplaySmfSequence> sequence;
+        std::shared_ptr<ReplayRuntimeMediaSequence> sequence;
         if (vintage == 6) {
             const auto accesses = r.U32();
             if (!accesses || r.Remaining() < 40 || accesses > (r.Remaining() - 40) / 36) return 1;
-            sequence = std::make_shared<ReplaySmfSequence>();
+            sequence = std::make_shared<ReplayRuntimeMediaSequence>();
             sequence->accesses.reserve(accesses);
             for (std::uint32_t i = 0; i < accesses; ++i) {
-                ReplaySmfSequence::Access access{};
+                ReplayRuntimeMediaSequence::Access access{};
                 access.id = r.ObjectId();
                 if (!r.Str(&access.language)) return 1;
                 const auto probe = r.U32();
@@ -2013,7 +2013,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                     (access.result != VN_OK && i + 1 != accesses)) return 1;
                 access.probe = probe != 0;
                 if (resource && access.probe) {
-                    access.locator = blobs.SmfLocator(resource);
+                    access.locator = blobs.RuntimeMediaLocator(resource);
                 } else if (resource == UINT64_MAX) {
                     access.file = harken::MakePackSpanSource({});
                 } else if (resource) {
@@ -2061,7 +2061,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                     if (openResult && !files.emplace(key, openResult).second) return 1;
                     if (probeResult) {
                         if (!streams.emplace(key, probeResult).second) return 1;
-                    } else if (!streams.emplace(key, token ? blobs.SmfLocator(token) : nullptr).second) return 1;
+                    } else if (!streams.emplace(key, token ? blobs.RuntimeMediaLocator(token) : nullptr).second) return 1;
                 }
             }
             if (vintage == 5 && !hasResolverFailure) return 1;
@@ -3656,8 +3656,8 @@ int RunTraceReplay(int argc, char** argv) {
 
     ReplayStats stats;
     BlobStore blobs;
-    if (!blobs.IndexSmfOpens(r)) {
-        std::fprintf(stderr, "error: invalid external SMF open record\n");
+    if (!blobs.IndexRuntimeMediaOpens(r)) {
+        std::fprintf(stderr, "error: invalid external runtime media open record\n");
         Vn_Term();
         return 1;
     }
@@ -3769,10 +3769,10 @@ int RunTraceReplay(int argc, char** argv) {
             break;
         }
         switch (recordType) {
-        case harken::kTraceRecordSmfOpen:
+        case harken::kTraceRecordRuntimeMediaOpen:
             break; // Consumed at the matching playback preparation.
         case harken::kTraceRecordPackBytes: {
-            if (flags & harken::kTraceFlagSmfObservedReads) break; // Indexed before playback.
+            if (flags & harken::kTraceFlagRuntimeMediaObservedReads) break; // Indexed before playback.
             const auto id = rec.U64();
             const auto hash = rec.U64();
             const auto count = rec.U64();
@@ -4597,10 +4597,10 @@ int RunTraceReplay(int argc, char** argv) {
         exitCode = 1;
     }
 
-    if (exitCode == 0 && cleanEnd && !limitedCallbackContext && (blobs.missingSmfOpen ||
-        std::any_of(blobs.smfOpens.begin(), blobs.smfOpens.end(),
+    if (exitCode == 0 && cleanEnd && !limitedCallbackContext && (blobs.missingRuntimeMediaOpen ||
+        std::any_of(blobs.runtimeMediaOpens.begin(), blobs.runtimeMediaOpens.end(),
                     [](const auto& entry) { return !entry.second.empty(); }))) {
-        std::fprintf(stderr, "error: external SMF opens differ from the recording\n");
+        std::fprintf(stderr, "error: external runtime media opens differ from the recording\n");
         exitCode = 1;
     }
 
@@ -4628,8 +4628,8 @@ int RunTraceReplay(int argc, char** argv) {
     engine->variableOutcomeSink = nullptr;
     engine->variableOutcomeSinkContext = nullptr;
     Vn_Term();
-    if (exitCode == 0 && cleanEnd && blobs.smfReadMismatch.load(std::memory_order_acquire)) {
-        std::fprintf(stderr, "error: external SMF replay read differs from the recording\n");
+    if (exitCode == 0 && cleanEnd && blobs.runtimeMediaReadMismatch.load(std::memory_order_acquire)) {
+        std::fprintf(stderr, "error: external runtime media replay read differs from the recording\n");
         exitCode = 1;
     }
 

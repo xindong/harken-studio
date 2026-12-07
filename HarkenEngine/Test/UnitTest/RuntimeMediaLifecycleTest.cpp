@@ -5,7 +5,7 @@
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/media/ExternalMediaRoot.h"
-#include "harken/media/SmfPlayback.h"
+#include "harken/media/RuntimeMediaPlayback.h"
 #include "harken/media/StreamManager.h"
 #include <gtest/gtest.h>
 #include <chrono>
@@ -16,13 +16,13 @@ namespace {
 constexpr VnObjectId mediaId = VN_OBJECT_ID(0xaaa, 0x1234);
 constexpr VnObjectId soundId = VN_OBJECT_ID(0xbbb, 0x1234);
 
-class ExternalSmf : public ::testing::Test {
+class ExternalRuntimeMedia : public ::testing::Test {
 protected:
     std::filesystem::path dir, path;
     std::shared_ptr<harken::ExternalMediaRoot> root;
     void SetUp() override {
         dir = std::filesystem::path(HARKEN_TEMP_DIR) /
-            ("smf-lifecycle-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            ("runtime-media-lifecycle-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(dir / "English");
         path = dir / "English" / (harken::ObjectIdString(mediaId) + ".smf");
         ASSERT_EQ(VN_OK, harken::ExternalMediaRoot::Create(harken::Utf8PathString(dir).c_str(), root));
@@ -32,18 +32,18 @@ protected:
         std::filesystem::remove_all(dir, ec);
     }
     void Write(float left) {
-        harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, 4097, 0, 0};
+        harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, 4097, 0, 0};
         std::vector<float> audio(info.frameCount * 2, -left);
         std::fill_n(audio.begin(), info.frameCount, left);
         audio[4096] = left / 2;
         std::vector<std::uint8_t> bytes;
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info,
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
             {reinterpret_cast<const std::uint8_t*>(audio.data()), audio.size() * sizeof(float)}, bytes));
         harkentest::WriteFileBytes(harken::Utf8PathString(path), bytes);
     }
 };
 
-TEST_F(ExternalSmf, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlotsRetire) {
+TEST_F(ExternalRuntimeMedia, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlotsRetire) {
     harken::EngineConfig config{};
     config.maxStreams = 2;
     config.streamRingFrames = 256;
@@ -105,12 +105,12 @@ TEST_F(ExternalSmf, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlo
     EXPECT_NE(a.sourceGeneration, b.sourceGeneration);
     EXPECT_NE(a.contentRevision, b.contentRevision);
     std::vector<float> chunk(second->chunkFrames * second->channelCount);
-    ASSERT_EQ(VN_OK, harken::ReadSmfPcmChunk(*second->smf, 0, chunk));
+    ASSERT_EQ(VN_OK, harken::ReadRuntimeMediaPcmChunk(*second->runtimeMedia, 0, chunk));
     EXPECT_FLOAT_EQ(0.5f, chunk.front());
 }
 
 #ifdef _WIN32
-TEST_F(ExternalSmf, RootCanBeInstalledAfterRegistrationWithItsOnDiskCasing) {
+TEST_F(ExternalRuntimeMedia, RootCanBeInstalledAfterRegistrationWithItsOnDiskCasing) {
     const auto requested = dir / "late_media";
     const auto installed = dir / "Late_Media";
     ASSERT_EQ(VN_OK, harken::ExternalMediaRoot::Create(harken::Utf8PathString(requested).c_str(), root));
@@ -128,23 +128,23 @@ TEST_F(ExternalSmf, RootCanBeInstalledAfterRegistrationWithItsOnDiskCasing) {
 }
 #endif
 
-TEST_F(ExternalSmf, ResidentSnapshotPreservesBothChannelsAndTailAfterFileRemoval) {
+TEST_F(ExternalRuntimeMedia, ResidentSnapshotPreservesBothChannelsAndTailAfterFileRemoval) {
     path.replace_extension(".meta");
     ASSERT_NO_FATAL_FAILURE(Write(0.75f));
     std::shared_ptr<const harken::StreamByteSource> opened;
     ASSERT_EQ(VN_OK, root->Open(mediaId, "English", opened));
-    harken::SmfMedia media;
-    ASSERT_EQ(VN_OK, harken::OpenSmfMedia(opened, 0, opened->ByteCount(), 1u << 20, media));
+    harken::RuntimeMedia media;
+    ASSERT_EQ(VN_OK, harken::OpenRuntimeMedia(opened, 0, opened->ByteCount(), 1u << 20, media));
     harken::PCMRegistry registry;
     harken::PCMRegistry::PreparedPackSamples prepared;
     for (const auto limit : {1u, 65537u}) {
         harken::detail::PackDecodeCharge small(harken::detail::MakePackDecodeBudget(limit));
-        ASSERT_EQ(VN_PACK_RESIDENT_CAPACITY, harken::PrepareSmfResident(registry, soundId, media, prepared, small));
+        ASSERT_EQ(VN_PACK_RESIDENT_CAPACITY, harken::PrepareRuntimeMediaResident(registry, soundId, media, prepared, small));
         EXPECT_FALSE(prepared.IsPrepared());
         EXPECT_EQ(0u, small.Budget()->live);
     }
     harken::detail::PackDecodeCharge staging(harken::detail::MakePackDecodeBudget(1u << 20));
-    ASSERT_EQ(VN_OK, harken::PrepareSmfResident(registry, soundId, media, prepared, staging));
+    ASSERT_EQ(VN_OK, harken::PrepareRuntimeMediaResident(registry, soundId, media, prepared, staging));
     EXPECT_EQ(media.metadataHash, prepared.View().contentRevision);
     media = {};
     opened.reset();

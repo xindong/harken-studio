@@ -744,8 +744,8 @@ TEST(BaselineRegression, StreamedSubregionLoop) {
     HARKENTEST_ASSERT_NON_SILENT(source);
     const std::string path = TempPath("baseline_streamed_subregion.smf");
     harkentest::WriteFileBytes(path,
-                              harkentest::BuildSmfBytes(spec, source));
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(spec.soundId, path.c_str()));
+                              harkentest::BuildRuntimeMediaBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(spec.soundId, path.c_str()));
 
     VnPlayDesc play = MakePlayDesc(spec.soundId);
     play.loopCount = 5;
@@ -813,8 +813,8 @@ TEST(BaselineRegression, CombinedM2Scene) {
     HARKENTEST_ASSERT_NON_SILENT(music);
     const std::string musicPath = TempPath("baseline_m2_music.smf");
     harkentest::WriteFileBytes(
-        musicPath, harkentest::BuildSmfBytes(musicSpec, music));
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(musicSpec.soundId,
+        musicPath, harkentest::BuildRuntimeMediaBytes(musicSpec, music));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(musicSpec.soundId,
                                            musicPath.c_str()));
 
     const std::vector<float> ambience =

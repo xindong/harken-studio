@@ -248,7 +248,6 @@
       "VN_EMITTER_CREATE_STATE_ONLY": "tool-types",
       "VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES": "native-binding",
       "VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN": "native-binding",
-      "VN_MEDIA_LOAD_RESIDENT": "native-binding",
       "VN_BYTE_READ_OK": "required-types",
       "VN_BYTE_READ_CANCELLED": "required-types",
       "VN_BYTE_READ_IO_ERROR": "required-types",
@@ -272,14 +271,17 @@
       ],
       "constants": [
         "VN_MONITOR_",
-        "VN_PREVIEW_"
+        "VN_PREVIEW_",
+        "VN_MEDIA_LOAD_"
       ],
       "functions": [
         "Vn_Monitor",
         "Vn_QueryActionPlaybackReadiness",
         "VnPreview_",
         "Vn_QueryHostOutputFormat",
-        "Vn_RenderHostOutput"
+        "Vn_RenderHostOutput",
+        "Vn_RegisterMediaFile",
+        "Vn_UnregisterMediaFile"
       ],
       "results": [
         "VN_MONITOR_"

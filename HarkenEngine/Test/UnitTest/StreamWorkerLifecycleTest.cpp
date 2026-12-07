@@ -37,7 +37,7 @@
 
 namespace {
 
-using harkentest::BuildSmfBytes;
+using harkentest::BuildRuntimeMediaBytes;
 using harkentest::EngineSession;
 using harkentest::MakeNullConfig;
 using harkentest::StreamSpec;
@@ -117,7 +117,7 @@ std::string WriteStream(const std::string& name, VnSoundId soundId) {
     spec.soundId = soundId;
     spec.channelCount = 1;
     const std::vector<float> planar(2048, 0.25f);
-    const std::vector<std::uint8_t> bytes = BuildSmfBytes(spec, planar);
+    const std::vector<std::uint8_t> bytes = BuildRuntimeMediaBytes(spec, planar);
     const std::string path = TempPath(name);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()),
@@ -220,7 +220,7 @@ TEST(StreamWorkerLifecycle, PlayAfterWorkerDeathIsRefusedAndClaimsNoSlot) {
     ASSERT_EQ(VN_OK, session.InitResult());
 
     const std::string path = WriteStream("swl_play_after_death.smf", harkentest::ObjectId(9107));
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9107), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(harkentest::ObjectId(9107), path.c_str()));
 
     const std::uint32_t freeSlotsBefore =
         session.Engine()->streams.FreeSlotCount();
@@ -272,9 +272,9 @@ TEST(StreamWorkerLifecycle, WorkerDeathEndsActiveStreamVoices) {
     ASSERT_EQ(VN_OK, session.InitResult());
 
     const std::string path = WriteStream("swl_active.smf", harkentest::ObjectId(9104));
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9104), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(harkentest::ObjectId(9104), path.c_str()));
     harken::StreamManager::StreamFacts probe;
-    ASSERT_TRUE(harkentest::SmfFacts(harkentest::ObjectId(9104), &probe))
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(harkentest::ObjectId(9104), &probe))
         << "registration reported success but the id does not resolve";
 
     const VnPlayDesc desc = harkentest::MakePlayDesc(harkentest::ObjectId(9104));
@@ -403,7 +403,7 @@ TEST(StreamWorkerLifecycle, ReclamationClosesASlotActivatedAfterTheFailure) {
     harken::StreamManager streams(config);
     ASSERT_EQ(harken::StreamWorkerState::Ready, streams.WorkerState());
     std::shared_ptr<const harken::PackMediaRange> range;
-    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(harken::OpenStreamByteSource(path.c_str()), range));
+    ASSERT_EQ(VN_OK, harkentest::OpenRuntimeMediaRange(harken::OpenStreamByteSource(path.c_str()), range));
     harken::StreamManager::StreamFacts facts;
     ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, facts.channelCount));
@@ -448,7 +448,7 @@ TEST(StreamWorkerLifecycle, ReplacementControlDoesNotWaitForStalledWorker) {
     const auto id = harkentest::ObjectId(9110);
     const auto path = WriteStream("swl_prepare_stall.smf", id);
     std::shared_ptr<const harken::PackMediaRange> range;
-    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(harken::OpenStreamByteSource(path.c_str()), range));
+    ASSERT_EQ(VN_OK, harkentest::OpenRuntimeMediaRange(harken::OpenStreamByteSource(path.c_str()), range));
     Manager::StreamFacts facts;
     ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     Manager::ReplacementRequest request;
@@ -502,7 +502,7 @@ TEST(StreamWorkerLifecycle, FailedReplacementCancellationDrainsRetiringSource) {
     const auto id = harkentest::ObjectId(9111);
     const auto path = WriteStream("swl_prepare_failure.smf", id);
     std::shared_ptr<const harken::PackMediaRange> range;
-    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(harken::OpenStreamByteSource(path.c_str()), range));
+    ASSERT_EQ(VN_OK, harkentest::OpenRuntimeMediaRange(harken::OpenStreamByteSource(path.c_str()), range));
     Manager::StreamFacts facts;
     ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     Manager::ReplacementRequest request;

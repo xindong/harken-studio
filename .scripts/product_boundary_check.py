@@ -30,14 +30,16 @@ PRODUCTS = (
 )
 
 PACK_FORMAT_INCLUDE_PREFIX = "harken_pack/"
-PACK_FORMAT_PUBLIC_INCLUDE = "HarkenEngine/Source/PackFormat/include/"
+PACK_FORMAT_SOURCE_INCLUDE = "HarkenEngine/Source/PackFormat/include/"
+PACK_FORMAT_MEDIA_IMAGE = PACK_FORMAT_SOURCE_INCLUDE + PACK_FORMAT_INCLUDE_PREFIX + "RuntimeMediaImage.h"
 CROSSPRODUCT_ROOT = ".scripts/crossproduct-test/"
 ENGINE_PUBLIC_HEADER_NAMES = ("Harken.h", "HarkenDevelopment.h")
 
 ALLOWED_EDGES = {
     ("HarkenStudio", "HarkenEngine"): {
         "targets": {"Harken::EngineDev", "Harken::PackFormat"},
-        "paths": ("HarkenEngine/Schema/Pack/", PACK_FORMAT_PUBLIC_INCLUDE),
+        "paths": ("HarkenEngine/Schema/Pack/",),
+        "files": {PACK_FORMAT_MEDIA_IMAGE},
         "public_headers": True,
     },
     ("HarkenIntegration", "HarkenEngine"): {
@@ -101,7 +103,7 @@ def path_allowed(source: str, target_path: str,
         return False
     if rules["public_headers"] and target_path in public_headers:
         return True
-    return any(target_path.startswith(prefix) for prefix in rules["paths"])
+    return target_path in rules.get("files", ()) or any(target_path.startswith(prefix) for prefix in rules["paths"])
 
 
 def is_engine_public_root(path: str) -> bool:
@@ -306,7 +308,7 @@ class Checker:
             return [local]
         if include.startswith(PACK_FORMAT_INCLUDE_PREFIX):
             staged = "HarkenEngine/Schema/Pack/current/" + include[len(PACK_FORMAT_INCLUDE_PREFIX):]
-            return [path for path in (staged, PACK_FORMAT_PUBLIC_INCLUDE + include) if path in self.file_set]
+            return [path for path in (staged, PACK_FORMAT_SOURCE_INCLUDE + include) if path in self.file_set]
         suffix = "/" + include.lstrip("./")
         candidates = self.header_index.get(PurePosixPath(include).name, [])
         return [c for c in candidates if ("/" + c).endswith(suffix)]

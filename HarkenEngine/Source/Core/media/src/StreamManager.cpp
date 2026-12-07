@@ -1,6 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "ObservedStreamRead.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/ExternalMediaRoot.h"
@@ -238,19 +238,19 @@ VnResult StreamManager::ResolveOpenedPackSource(
     const std::shared_ptr<const ExternalMediaLocator>& locator) {
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
-        range->chunkFrames == 0 || range->chunkFrames > HK_SMF_PCM_CHUNK_FRAMES ||
-        (!range->smf && !range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
+        range->chunkFrames == 0 || range->chunkFrames > HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES ||
+        (!range->runtimeMedia && !range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
         return VN_INVALID_ARG;
-    if (range->smf) {
-        const auto& smf = *range->smf;
-        if (range->source != smf.payload || range->blobOffset ||
-            range->sampleRate != smf.info.sampleRate || range->channelCount != smf.info.channelCount ||
-            range->frameCount != smf.info.frameCount || range->loop.startFrame != smf.info.loopStartFrame ||
-            range->loop.endFrame != smf.info.loopEndFrame ||
-            (smf.info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT
+    if (range->runtimeMedia) {
+        const auto& runtimeMedia = *range->runtimeMedia;
+        if (range->source != runtimeMedia.payload || range->blobOffset ||
+            range->sampleRate != runtimeMedia.info.sampleRate || range->channelCount != runtimeMedia.info.channelCount ||
+            range->frameCount != runtimeMedia.info.frameCount || range->loop.startFrame != runtimeMedia.info.loopStartFrame ||
+            range->loop.endFrame != runtimeMedia.info.loopEndFrame ||
+            (runtimeMedia.info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT
                 ? range->chunkFrames != HK_PACK_VORBIS_SEEK_GRAIN
-                : (smf.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR || range->vorbis ||
-                    range->chunkFrames != smf.pcmChunkFrames)))
+                : (runtimeMedia.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR || range->vorbis ||
+                    range->chunkFrames != runtimeMedia.pcmChunkFrames)))
             return VN_INVALID_ARG;
     }
     std::unique_lock lock(m_mutex);
@@ -279,15 +279,15 @@ VnResult StreamManager::ResolveOpenedPackSource(
     if (reuse()) return VN_OK;
     try {
         auto vorbis = range->vorbis;
-        if (!vorbis && range->smf && range->smf->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
+        if (!vorbis && range->runtimeMedia && range->runtimeMedia->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
             if (!m_codec) return VN_CAPABILITY_UNAVAILABLE;
-            if (range->smf->metadataBytes > m_externalDecodeBudget) return VN_PACK_RESIDENT_CAPACITY;
+            if (range->runtimeMedia->metadataBytes > m_externalDecodeBudget) return VN_PACK_RESIDENT_CAPACITY;
             // The logic thread may read from a user provider while preparing the first voice.
             // Leave the worker free to service other streams during this read.
             lock.unlock();
             VorbisPrepareResult status;
-            vorbis = VorbisStreamMedia::PrepareSmf(*m_codec, *range->smf,
-                m_externalDecodeBudget - static_cast<std::size_t>(range->smf->metadataBytes), status);
+            vorbis = VorbisStreamMedia::PrepareRuntimeMedia(*m_codec, *range->runtimeMedia,
+                m_externalDecodeBudget - static_cast<std::size_t>(range->runtimeMedia->metadataBytes), status);
             if (!vorbis) return status == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
             lock.lock();
             if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
@@ -297,7 +297,7 @@ VnResult StreamManager::ResolveOpenedPackSource(
         auto record = std::make_unique<StreamFile>();
         record->packRange = range;
         record->externalLocator = locator;
-        record->planar = !range->vorbis && !range->smf;
+        record->planar = !range->vorbis && !range->runtimeMedia;
         record->packBlobOffset = range->blobOffset;
         record->vorbis = std::move(vorbis);
         record->source = range->source;
@@ -457,7 +457,7 @@ void StreamManager::SetPcmRefillInterval(StreamSlot& slot, const StreamFile& fil
     const auto chunk = file.chunkFrames;
     const auto written = ring.writeIndex.load(std::memory_order_relaxed);
     std::uint64_t until = 0;
-    if ((file.planar || (file.packRange && file.packRange->smf && !file.vorbis &&
+    if ((file.planar || (file.packRange && file.packRange->runtimeMedia && !file.vorbis &&
             std::endian::native == std::endian::little)) && file.packRange->channelCount == 1 &&
         file.packRange->sampleRate <= 48000u && ring.capacity == 16384u && chunk != 0 &&
         chunk <= ring.capacity / 4u && ring.capacity % (2 * chunk) == 0 &&
@@ -1059,22 +1059,22 @@ void StreamManager::DetachRetiredSlots() {
 #if HARKEN_ENGINE_DEV
 bool StreamManager::RunChunkJob(ChunkJob& job, ReadWindow& window, VnMonitorStreamFactV1& facts) {
     facts = {};
-    const bool smf = job.file->packRange && job.file->packRange->smf;
-    ScopedSmfReadObservation scope(smf ? &facts : nullptr);
+    const bool runtimeMedia = job.file->packRange && job.file->packRange->runtimeMedia;
+    ScopedRuntimeMediaReadObservation scope(runtimeMedia ? &facts : nullptr);
     ObservedStreamRead observed(*job.file->source, facts);
-    const StreamByteSource& source = smf ? *job.file->source : observed;
+    const StreamByteSource& source = runtimeMedia ? *job.file->source : observed;
     if (job.directMono) {
         StreamReadStatus readStatus = StreamReadStatus::Ok;
         const auto ok = ReadDirectMono(job, source, readStatus);
         if (!ok) {
             if (job.cancellation.IsCancelled() || readStatus == StreamReadStatus::Cancelled) facts.readStatus = 5;
-            else facts.readStatus = readStatus == StreamReadStatus::Ok || (smf && facts.readStatus == 1) ? 3u : 2u;
+            else facts.readStatus = readStatus == StreamReadStatus::Ok || (runtimeMedia && facts.readStatus == 1) ? 3u : 2u;
         }
         return ok;
     }
     if (!ReadChunk(job, window, source)) {
         if (job.cancellation.IsCancelled()) facts.readStatus = 5;
-        else if (smf && facts.readStatus == 1) facts.readStatus = 3;
+        else if (runtimeMedia && facts.readStatus == 1) facts.readStatus = 3;
         else if (facts.readStatus == 0 || facts.readStatus == 1) facts.readStatus = 2;
         return false;
     }
@@ -1196,8 +1196,8 @@ bool StreamManager::SelectWindowChunk(const ChunkJob& job, ReadWindow& window) n
     const auto offset = job.WindowOffset();
     if (offset < window.offset || offset - window.offset > window.validBytes ||
         job.chunkBytes > window.validBytes - (offset - window.offset)) return false;
-    if (job.file->vorbis && job.file->packRange && job.file->packRange->smf &&
-        window.validBytes - (offset - window.offset) - job.chunkBytes < job.file->vorbis->SmfLookaheadBytes(job.chunkIndex))
+    if (job.file->vorbis && job.file->packRange && job.file->packRange->runtimeMedia &&
+        window.validBytes - (offset - window.offset) - job.chunkBytes < job.file->vorbis->RuntimeMediaLookaheadBytes(job.chunkIndex))
         return false;
     window.selectedOffset = static_cast<std::size_t>(offset - window.offset);
     window.planeStride = job.chunkFrames;
@@ -1237,8 +1237,8 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
     for (std::uint32_t at = 0; at < frames; at += job.chunkFrames) {
         if (job.cancellation.IsCancelled()) return false;
         const auto* samples = job.directMono + at;
-        // The SMF source already verified all bytes read directly into the unpublished ring reservation.
-        if (file.packRange && file.packRange->smf) {
+        // The runtime media source already verified all bytes read directly into the unpublished ring reservation.
+        if (file.packRange && file.packRange->runtimeMedia) {
             if (!AllSamplesFinite(samples, job.chunkFrames)) return false;
         } else if (!MatchesFinitePackPcmChunk(samples, job.chunkFrames,
                        file.packRange->chunkChecksums[job.chunkIndex + at / job.chunkFrames])) return false;
@@ -1250,24 +1250,24 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
 bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const StreamByteSource& source) {
     const auto required = static_cast<std::size_t>(job.chunkBytes);
     if (job.cancellation.IsCancelled()) return false;
-    if (job.file->packRange && job.file->packRange->smf && !job.file->vorbis) {
+    if (job.file->packRange && job.file->packRange->runtimeMedia && !job.file->vorbis) {
         window.validBytes = window.selectedOffset = 0;
         window.planeStride = job.chunkFrames;
         return window.Resize(required) &&
-            ReadSmfPcmChunk(*job.file->packRange->smf, job.chunkIndex, window.storage, job.cancellation) == VN_OK;
+            ReadRuntimeMediaPcmChunk(*job.file->packRange->runtimeMedia, job.chunkIndex, window.storage, job.cancellation) == VN_OK;
     }
-    if (job.file->packRange && job.file->packRange->smf && job.file->vorbis) {
-        // The verified source reads whole SMF blocks. Keep those bytes for all
+    if (job.file->packRange && job.file->packRange->runtimeMedia && job.file->vorbis) {
+        // The verified source reads whole runtime media blocks. Keep those bytes for all
         // segments within this playback window, including the next warmup header.
         const auto offset = job.WindowOffset();
         const auto length = source.ByteCount();
         if (offset > length || required > length - offset) return false;
         const auto end = offset + required;
         if (SelectWindowChunk(job, window)) return true;
-        const auto lookahead = job.file->vorbis->SmfLookaheadBytes(job.chunkIndex);
+        const auto lookahead = job.file->vorbis->RuntimeMediaLookaheadBytes(job.chunkIndex);
         if (lookahead > length - end) return false;
         const auto needed = end + lookahead;
-        constexpr auto block = HK_SMF_CHECK_BLOCK_BYTES;
+        constexpr auto block = HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES;
         const auto begin = offset - offset % block;
         const auto padding = (block - needed % block) % block;
         const auto limit = needed + std::min<std::uint64_t>(padding, length - needed);
@@ -1376,10 +1376,10 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
                                   const ReadWindow& window) {
     const StreamFile& file = *job.file;
     const auto bytes = static_cast<std::size_t>(job.chunkBytes);
-    if (file.packRange && file.packRange->smf) {
+    if (file.packRange && file.packRange->runtimeMedia) {
         if (!file.vorbis) return true;
         const auto available = window.validBytes ? window.validBytes - window.selectedOffset : bytes;
-        return file.vorbis->ValidateSmfSegment(job.chunkIndex, window.Selected(), available);
+        return file.vorbis->ValidateRuntimeMediaSegment(job.chunkIndex, window.Selected(), available);
     }
     if (file.vorbis)
         return PackStreamSegmentFingerprint(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
@@ -1437,7 +1437,7 @@ void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
 
 void StreamManager::ResetPacketCursor(StreamSlot& slot, const StreamFile& file) {
     const auto& media = file.vorbis->Media();
-    if (file.packRange && file.packRange->smf) {
+    if (file.packRange && file.packRange->runtimeMedia) {
         slot.window.validBytes = 0;
         slot.stagedChunk = UINT32_MAX;
     }

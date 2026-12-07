@@ -9,7 +9,7 @@
 | 包外常驻 | 平台的 Media 目录 | 激活时读完并关文件，下次重新加载 Content Pack 时更新 |
 | 包外流式 | 同一个目录 | 激活时查文件是否存在，准备播放时打开。多个声部共享文件，各自推进播放位置 |
 
-**集成接法。** 使用 `Vn_ActivateCanonicalPackSetV2` 激活整组 Pack，使用 `Vn_PostAction` 播放。给 Init 的是文件路径时，默认媒体目录是该文件旁的 `Media/`。也可以在引擎初始化后先调用 `Vn_SetMediaRoot`，传入媒体目录的绝对 UTF-8 路径。Unity 绑定可用 `MediaFiles.SetRoot`。默认语言直接查媒体根，本地化媒体查对应的语言子目录。目录解析器用媒体 ID 的 36 字符 `ObjectIdString` 匹配文件基名，读取时校验媒体内容。同一目录中多个媒体文件匹配同一 ID 时返回 `VN_BAD_PACK`。
+**集成接法。** 使用 `Vn_ActivateCanonicalPackSetV2` 激活整组 Pack，使用 `Vn_PostAction` 播放。给 Init 的是文件路径时，默认媒体目录是该文件旁的 `Media/`。也可以在引擎初始化后先调用 `Vn_SetMediaRoot`，传入媒体目录的绝对 UTF-8 路径。Unity 由 `PackBootstrap` 设置媒体根或注册 APK 读取器。默认语言直接查媒体根，本地化媒体查对应的语言子目录。目录解析器用媒体 ID 的 36 字符 `ObjectIdString` 匹配文件基名，读取时校验媒体内容。同一目录中多个媒体文件匹配同一 ID 时返回 `VN_BAD_PACK`。
 
 Unity 通过 `PackBootstrap.StartDirectory` 加载平台目录时，会自动使用同目录下的 `Media/`。Init 可以是普通文件或 gzip 压缩文件。普通 Action 的 `.bytes` 文件按路径检查和加载，包内流式媒体从该文件按需读取。gzip Action 会解压为内存来源，适用于常驻媒体或包外流式媒体。
 
@@ -17,7 +17,7 @@ Unity 通过 `PackBootstrap.StartDirectory` 加载平台目录时，会自动使
 
 **写包合同。** kind 30 的目录 ID 是 Sound ID，记录媒体 ID、位置、读取方式与 UTF-8 语言。kind 31 的目录 ID 是媒体 ID，记录内嵌媒体在 Pack 中的绝对偏移、长度和媒体元数据校验值。多个 Sound 可以只写一份 kind 31。嵌入字节和外置文件来自同一份转换输出。[Pack 结构定义](../../../HarkenEngine/Schema/Pack/current/PackMedia.h)
 
-**运行时媒体编码。** 固定头为 104 字节，采用小端。头内记录标识 `HARKSMF1`、版本、编码、采样率、声道数、总帧数、循环起止帧，以及校验表和音频数据的偏移、长度与校验值。各偏移相对当前媒体的首字节。头后是每 16 KiB 音频数据的 64 位校验值。PCM 每 4,096 帧组成一块，块内各声道依次存放，末块缺的采样补零。Vorbis 保存编码设置、定位表和压缩音频包。这里的文件头描述媒体，声音起播沿用引擎已有的预读缓冲。[媒体读写定义](../../../HarkenEngine/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h) · [生成与读取样例](../../../HarkenEngine/Test/UnitTest/SmfMediaTest.cpp)
+**运行时媒体编码。** Pack 内嵌和外置文件使用同一种格式，读取器按内容识别。Studio 默认以 `.smf`（separate media file）作为文件后缀。固定头为 104 字节，采用小端，记录标识 `HARKMED1`、版本、编码、采样率、声道数、总帧数、循环起止帧，以及校验表和音频数据的偏移、长度与校验值。各偏移相对当前媒体的首字节。头后是每 16 KiB 音频数据的 64 位校验值。PCM 每 4,096 帧组成一块，块内各声道依次存放，末块缺的采样补零。Vorbis 保存编码设置、定位表和压缩音频包。声音起播沿用引擎已有的预读缓冲。[媒体布局](../../../HarkenEngine/Schema/Pack/current/PackMedia.h) · [媒体读写实现](../../../HarkenEngine/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h)
 
 **加载失败。** 包内流式需要文件路径或可按偏移读取的 Pack 来源。把含包内流式引用的 Pack 当作整块内存提供会返回 `VN_CAPABILITY_UNAVAILABLE`。包外文件缺失、常驻文件损坏或常驻预算不足时，激活失败，上一批声音仍可使用。包外流式在准备时读取文件头，播放时校验实际读取的块。
 
@@ -32,7 +32,7 @@ ABI 1.10 起，在 `Vn_Init` 成功后用 `Vn_SetMediaSourceResolverV1` 注册�
 
 ## 旧版逐声注册
 
-ABI 2.0 的 `Vn_RegisterMediaFile`、`Vn_UnregisterMediaFile` 仍支持通过声音 ID 常驻注册旧版 `.vcm`。Unity 对应 `MediaFiles.Register`、`MediaFiles.Unregister` 和 `MediaLoadMode.Resident`。常驻注册读完并关闭文件，Vorbis 保持压缩。已经从 Pack 加载的声音占用该 ID，再注册同一 ID 会返回 `VN_IN_USE`。流式播放由 Pack 的 Sound 媒体引用指定，来源为包内媒体区间或外置媒体文件。
+ABI 2.0 的 `Vn_RegisterMediaFile`、`Vn_UnregisterMediaFile` 支持原生调用方通过声音 ID 常驻注册旧版 `.vcm`。常驻注册读完并关闭文件，Vorbis 保持压缩。已经从 Pack 加载的声音占用该 ID，再注册同一 ID 会返回 `VN_IN_USE`。Unity 使用 Pack 的 Sound 媒体引用选择包内区间或外置文件。
 
 ## VCM 第 1 版
 

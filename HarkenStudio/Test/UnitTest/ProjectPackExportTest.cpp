@@ -2089,7 +2089,7 @@ TEST(ProjectPackExport, RuntimeBundlePreservesLanguagePathsThroughDeploy)
             const auto& media = image.media.front();
             ASSERT_EQ(media.channelCount, 1u);
             ASSERT_EQ(media.sampleFormat, HK_PACK_SAMPLE_FORMAT_F32_PLANAR);
-            HkSmfHeader header;
+            HkRuntimeMediaHeader header;
             std::memcpy(&header, contents.constData() + media.blobOffset, sizeof(header));
             const auto pcmOffset = media.blobOffset + header.payloadOffset;
             ASSERT_LE(pcmOffset + 2 * sizeof(float), static_cast<std::uint64_t>(contents.size()));
@@ -3244,8 +3244,7 @@ TEST(ProjectPackExport, CleanupRemovesOnlyRecognizedRedundantExports)
     ASSERT_TRUE(initial.finalizationResult.success);
     const auto waveforms = oldWaveforms.entryList({QStringLiteral("*.vkd")}, QDir::Files);
     ASSERT_FALSE(waveforms.isEmpty());
-    const auto mediaFiles = QDir(selected.filePath(QStringLiteral("Media"))).entryList(
-        {QStringLiteral("*.smf")}, QDir::Files);
+    const auto mediaFiles = QDir(selected.filePath(QStringLiteral("Media"))).entryList(QDir::Files);
     ASSERT_EQ(mediaFiles.size(), 1);
     const auto mediaPath = QStringLiteral("Media/") + mediaFiles.front();
     const auto androidMedia = other.filePath(mediaPath);
@@ -4031,7 +4030,7 @@ TEST(ResidentVorbisPackPlayback, EnginePlaysSeeksAndLoopsStudioExport)
     ASSERT_TRUE(preview && preview->vorbis) << error.toStdString();
     const auto& packedMedia = image.media.front();
     EXPECT_EQ(derivative->cacheImage, content.sliced(packedMedia.blobOffset, packedMedia.blobBytes));
-    HkSmfHeader header;
+    HkRuntimeMediaHeader header;
     std::memcpy(&header, derivative->cacheImage.constData(), sizeof(header));
     ASSERT_EQ(preview->vorbis->bytes.size(), header.payloadBytes);
     EXPECT_EQ(0, std::memcmp(preview->vorbis->bytes.data(),

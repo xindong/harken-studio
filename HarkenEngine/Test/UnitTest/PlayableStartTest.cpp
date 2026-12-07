@@ -21351,7 +21351,7 @@ TEST(PlayableStart,
     }
 }
 
-void ActivateSmfPlayable(harken::ContainerWorldInstallViewV1 install,
+void ActivateRuntimeMediaPlayable(harken::ContainerWorldInstallViewV1 install,
                          const harken::PlayableRefV1& root, bool streamFirst,
                          std::vector<std::uint8_t> first, std::vector<std::uint8_t> second) {
     using namespace harken;
@@ -21395,8 +21395,8 @@ void ActivateSmfPlayable(harken::ContainerWorldInstallViewV1 install,
     builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22, std::move(partition));
     builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(11, 1, DefaultFixtureBusTriple()), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-    harkentest::AddSoundSmf(builder, kSound, streamFirst, std::move(first));
-    harkentest::AddSoundSmf(builder, kSecondSound, !streamFirst, std::move(second));
+    harkentest::AddSoundRuntimeMedia(builder, kSound, streamFirst, std::move(first));
+    harkentest::AddSoundRuntimeMedia(builder, kSecondSound, !streamFirst, std::move(second));
     const auto directory = harkentest::TestTempDirectory(HARKEN_TEMP_DIR);
     const std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
     const auto initPath = (directory / (name + "-init.pack")).string();
@@ -21417,7 +21417,7 @@ void ActivateSmfPlayable(harken::ContainerWorldInstallViewV1 install,
     ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, results, report));
 }
 
-void PostSmfPlayable(VnActionFiringHandle& firing, VnActionStepResult& step) {
+void PostRuntimeMediaPlayable(VnActionFiringHandle& firing, VnActionStepResult& step) {
     VnPostActionDesc post{};
     post.structSize = sizeof(post);
     post.actionId = harkentest::ObjectId(990000);
@@ -21442,16 +21442,16 @@ TEST(PlayableStart, QueueInitialStreamWaitPreservesSignalOnlyResidentSuccessorOr
             engine.voices, harken::CpuClockTicksPerSecond());
         const auto voicesBefore = engine.voices.AvailableSlotCount();
         const std::vector<float> resident(256, -0.5f);
-        auto streamSmf = harkentest::BuildSmfBytes({}, std::vector<float>(sourceFrames, 0.25f));
-        auto residentSmf = harkentest::BuildSmfBytes({}, resident);
-        SequenceQueueWorldImage image(harken::LoadLE64(streamSmf.data() + offsetof(HkSmfHeader, metadataHash)),
-                                      harken::LoadLE64(residentSmf.data() + offsetof(HkSmfHeader, metadataHash)));
-        ASSERT_NO_FATAL_FAILURE(ActivateSmfPlayable(PlayableWorldInstall(image.world), image.Root(), true,
-            std::move(streamSmf), std::move(residentSmf)));
+        auto streamRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, std::vector<float>(sourceFrames, 0.25f));
+        auto residentRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, resident);
+        SequenceQueueWorldImage image(harken::LoadLE64(streamRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)),
+                                      harken::LoadLE64(residentRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
+        ASSERT_NO_FATAL_FAILURE(ActivateRuntimeMediaPlayable(PlayableWorldInstall(image.world), image.Root(), true,
+            std::move(streamRuntimeMedia), std::move(residentRuntimeMedia)));
         engine.streams.SetThrottled(true);
         VnActionFiringHandle firing{};
         VnActionStepResult step{};
-        ASSERT_NO_FATAL_FAILURE(PostSmfPlayable(firing, step));
+        ASSERT_NO_FATAL_FAILURE(PostRuntimeMediaPlayable(firing, step));
         for (unsigned block = 0; block < 20; ++block) {
             ASSERT_EQ(VN_OK, Vn_Update());
             engine.nullBackend.Pump(1);
@@ -21509,18 +21509,18 @@ TEST(PlayableStart, ContainerLoopStreamedSuccessorPlaysWholeAfterPreparationOrIs
         const auto voicesBefore = engine.voices.AvailableSlotCount();
         const std::vector<float> resident(2048, 0.25f);
         constexpr unsigned kStreamFrames = 512;
-        auto residentSmf = harkentest::BuildSmfBytes({}, resident);
-        auto streamSmf = harkentest::BuildSmfBytes({}, std::vector<float>(kStreamFrames, -0.5f));
+        auto residentRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, resident);
+        auto streamRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, std::vector<float>(kStreamFrames, -0.5f));
         TwoChildPlayableWorldImage image(
-            harken::LoadLE64(residentSmf.data() + offsetof(HkSmfHeader, metadataHash)),
-            harken::LoadLE64(streamSmf.data() + offsetof(HkSmfHeader, metadataHash)), harken::ContainerModeV1::Sequence);
+            harken::LoadLE64(residentRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)),
+            harken::LoadLE64(streamRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)), harken::ContainerModeV1::Sequence);
         image.SetContainerLoopCount(2);
-        ASSERT_NO_FATAL_FAILURE(ActivateSmfPlayable(image.world, image.Root(), false,
-            std::move(residentSmf), std::move(streamSmf)));
+        ASSERT_NO_FATAL_FAILURE(ActivateRuntimeMediaPlayable(image.world, image.Root(), false,
+            std::move(residentRuntimeMedia), std::move(streamRuntimeMedia)));
         engine.streams.SetThrottled(starve);
         VnActionFiringHandle firing{};
         VnActionStepResult step{};
-        ASSERT_NO_FATAL_FAILURE(PostSmfPlayable(firing, step));
+        ASSERT_NO_FATAL_FAILURE(PostRuntimeMediaPlayable(firing, step));
         std::vector<float> output;
         for (unsigned block = 0; block < 96; ++block) {
             ASSERT_EQ(VN_OK, Vn_Update());
@@ -21583,23 +21583,23 @@ TEST(PlayableStart, DirectTrackMixedStreamWaitsStartsTogetherAndCancelsBeforeRea
         }
         harkentest::StreamSpec spec;
         spec.channelCount = 2;
-        auto residentSmf = harkentest::BuildSmfBytes(spec, resident);
-        auto streamSmf = harkentest::BuildSmfBytes(spec, streamed);
+        auto residentRuntimeMedia = harkentest::BuildRuntimeMediaBytes(spec, resident);
+        auto streamRuntimeMedia = harkentest::BuildRuntimeMediaBytes(spec, streamed);
         DirectCompositeTrackWorldImage image(
-            harken::LoadLE64(residentSmf.data() + offsetof(HkSmfHeader, metadataHash)),
-            harken::LoadLE64(streamSmf.data() + offsetof(HkSmfHeader, metadataHash)));
+            harken::LoadLE64(residentRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)),
+            harken::LoadLE64(streamRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
         image.placements[1].authoredStart = 0;
         for (auto& placement : image.placements) placement.authoredDuration = INT64_C(8000000);
         image.track.scheduleSemanticFingerprint = harken::ComputeTrackScheduleFingerprintV1(image.track);
         auto install = PlayableWorldInstall(image.world);
         install.trackSchedules = &image.track;
         install.trackScheduleCount = 1;
-        ASSERT_NO_FATAL_FAILURE(ActivateSmfPlayable(install, image.Root(), false,
-            std::move(residentSmf), std::move(streamSmf)));
+        ASSERT_NO_FATAL_FAILURE(ActivateRuntimeMediaPlayable(install, image.Root(), false,
+            std::move(residentRuntimeMedia), std::move(streamRuntimeMedia)));
         engine.streams.SetThrottled(true);
         VnActionFiringHandle firing{};
         VnActionStepResult step{};
-        ASSERT_NO_FATAL_FAILURE(PostSmfPlayable(firing, step));
+        ASSERT_NO_FATAL_FAILURE(PostRuntimeMediaPlayable(firing, step));
         for (unsigned block = 0; block < 6; ++block) {
             ASSERT_EQ(VN_OK, Vn_Update());
             EXPECT_FALSE(engine.preparedVoiceCommandBatchProof.Valid());
@@ -21680,18 +21680,18 @@ TEST(PlayableStart, VariableControlStreamedTargetSwitchesOnPreparedBoundaryOrKee
         harken::detail::VoicePoolReleaseTestAccess::SetWorkerDeadline(
             engine.voices, harken::CpuClockTicksPerSecond());
         const std::vector<float> resident(65536, 0.125f);
-        auto residentSmf = harkentest::BuildSmfBytes({}, resident);
-        auto targetSmf = harkentest::BuildSmfBytes({}, std::vector<float>(16384, 0.25f));
+        auto residentRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, resident);
+        auto targetRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, std::vector<float>(16384, 0.25f));
         const harken::VariableDefinitionV1 variable = {
             harkentest::ObjectId(41), harken::VariableKindV1::Step, 0.0f, 8.0f, 3.0f};
         VariableControlDiscreteMembershipWorldImage image(
-            harken::LoadLE64(residentSmf.data() + offsetof(HkSmfHeader, metadataHash)), 1);
+            harken::LoadLE64(residentRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)), 1);
         image.SetImmediateFades(0, 0);
         std::array<harken::PlayablePropertyProgramViewV1, 3> properties{
             image.properties[0], image.properties[0], image.properties[1]};
         properties[1].stableId = kSecondSound;
         properties[1].authoredStableOrder = 2;
-        properties[1].contentRevision = harken::LoadLE64(targetSmf.data() + offsetof(HkSmfHeader, metadataHash));
+        properties[1].contentRevision = harken::LoadLE64(targetRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash));
         properties[1].programSemanticFingerprint =
             harken::ComputePlayablePropertyFingerprintV1(properties[1]);
         image.children[1].playable.stableId = kSecondSound;
@@ -21710,11 +21710,11 @@ TEST(PlayableStart, VariableControlStreamedTargetSwitchesOnPreparedBoundaryOrKee
         auto install = PlayableWorldInstall(image.world);
         install.variables = &variable;
         install.variableCount = 1;
-        ASSERT_NO_FATAL_FAILURE(ActivateSmfPlayable(install, image.Root(), false,
-            std::move(residentSmf), std::move(targetSmf)));
+        ASSERT_NO_FATAL_FAILURE(ActivateRuntimeMediaPlayable(install, image.Root(), false,
+            std::move(residentRuntimeMedia), std::move(targetRuntimeMedia)));
         VnActionFiringHandle firing{};
         VnActionStepResult step{};
-        ASSERT_NO_FATAL_FAILURE(PostSmfPlayable(firing, step));
+        ASSERT_NO_FATAL_FAILURE(PostRuntimeMediaPlayable(firing, step));
         ASSERT_TRUE(PumpUntilAudible(engine));
         engine.streams.SetThrottled(true);
         ASSERT_EQ(VN_OK, Vn_SetValue(harkentest::ObjectId(41), 7.0f));
@@ -21779,13 +21779,13 @@ TEST(PlayableStart, MusicSegmentStarvedVorbisStemRejoinsItsTimelinePosition) {
         const auto fixture = harken::test::MakeVorbisFixture(1, false, 0, 0, 4096, true, 173);
         const auto kFrames = fixture.reference.size();
         const std::vector<float> resident(kFrames, 0.25f);
-        auto residentSmf = harkentest::BuildSmfBytes({}, resident);
-        std::vector<std::uint8_t> streamSmf;
-        ASSERT_EQ(VN_OK, harken::BuildSmfMedia({48000, 1, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, kFrames},
-            fixture.media, streamSmf));
+        auto residentRuntimeMedia = harkentest::BuildRuntimeMediaBytes({}, resident);
+        std::vector<std::uint8_t> streamRuntimeMedia;
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia({48000, 1, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT, kFrames},
+            fixture.media, streamRuntimeMedia));
         DirectCompositeSegmentWorldImage image(
-            harken::LoadLE64(residentSmf.data() + offsetof(HkSmfHeader, metadataHash)),
-            harken::LoadLE64(streamSmf.data() + offsetof(HkSmfHeader, metadataHash)));
+            harken::LoadLE64(residentRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)),
+            harken::LoadLE64(streamRuntimeMedia.data() + offsetof(HkRuntimeMediaHeader, metadataHash)));
         for (auto& clip : image.schedule.placements)
             clip.authoredDuration = static_cast<std::int64_t>(kFrames * UINT64_C(1000000000) / 48000);
         image.schedule.track.scheduleSemanticFingerprint = harken::ComputeTrackScheduleFingerprintV1(image.schedule.track);
@@ -21799,14 +21799,14 @@ TEST(PlayableStart, MusicSegmentStarvedVorbisStemRejoinsItsTimelinePosition) {
         install.segmentSchedules = &image.segment;
         install.segmentScheduleCount = 1;
         const bool observe = supply == Supply::Restored;
-        ASSERT_NO_FATAL_FAILURE(ActivateSmfPlayable(install, image.Root(), false,
-            std::move(residentSmf), std::move(streamSmf)));
+        ASSERT_NO_FATAL_FAILURE(ActivateRuntimeMediaPlayable(install, image.Root(), false,
+            std::move(residentRuntimeMedia), std::move(streamRuntimeMedia)));
         const auto ref = engine.registry.ReferenceOf(kSecondSound, engine.registry.CookieOf(kSecondSound));
-        ASSERT_TRUE(ref.Range() && ref.Range()->smf);
+        ASSERT_TRUE(ref.Range() && ref.Range()->runtimeMedia);
         const auto monitor = observe ? harkentest::monitor::OpenIdentityEvents(4) : 0;
         VnActionFiringHandle firing{};
         VnActionStepResult step{};
-        ASSERT_NO_FATAL_FAILURE(PostSmfPlayable(firing, step));
+        ASSERT_NO_FATAL_FAILURE(PostRuntimeMediaPlayable(firing, step));
         const auto instance = step.producedPlayableInstance;
         ASSERT_NE(0u, instance);
         std::uint64_t initialRing = 0;

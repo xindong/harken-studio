@@ -414,7 +414,7 @@ std::string WriteActionStream(const char* name, VnSoundId soundId,
     spec.loopEndFrame = loopable ? 1024 : 0;
     const std::string path = ActionStreamTempPath(name);
     harkentest::WriteFileBytes(
-        path, harkentest::BuildSmfBytes(spec, samples));
+        path, harkentest::BuildRuntimeMediaBytes(spec, samples));
     return path;
 }
 
@@ -34266,7 +34266,7 @@ TEST(ActionFiringContract, RelativeSeekFrameOverflowRefusesWithoutTicket) {
 }
 
 void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
-                          const std::string& smfPath, unsigned actionCount = 1) {
+                          const std::string& runtimeMediaPath, unsigned actionCount = 1) {
     using namespace harken;
     using namespace harkentest::packfoundation;
     const auto second = engine.registry.Lookup(CanonicalActionWorld::kSecondSound);
@@ -34300,10 +34300,10 @@ void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
     content.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kResidentPackStableId, std::move(partition));
     content.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(kInitPackStableId, 1, DefaultFixtureBusTriple()), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
-    std::ifstream file(smfPath, std::ios::binary);
+    std::ifstream file(runtimeMediaPath, std::ios::binary);
     ASSERT_TRUE(file.good());
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
-    harkentest::AddSoundSmf(content, CanonicalActionWorld::kFirstSound, true, std::move(bytes));
+    harkentest::AddSoundRuntimeMedia(content, CanonicalActionWorld::kFirstSound, true, std::move(bytes));
     PCMRegistry::RetiredGeneration previous;
     ASSERT_TRUE(engine.registry.ExtractRetiring(CanonicalActionWorld::kFirstSound,
         engine.registry.CookieOf(CanonicalActionWorld::kFirstSound), &previous));
@@ -34315,11 +34315,11 @@ void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
         harkentest::StreamSpec spec;
         spec.sampleRate = second.sampleRate;
         spec.channelCount = static_cast<std::uint16_t>(second.channelCount);
-        harkentest::AddSoundSmf(content, CanonicalActionWorld::kSecondSound, false, harkentest::BuildSmfBytes(spec, samples));
+        harkentest::AddSoundRuntimeMedia(content, CanonicalActionWorld::kSecondSound, false, harkentest::BuildRuntimeMediaBytes(spec, samples));
         ASSERT_EQ(VN_OK, Vn_UnregisterPCM(CanonicalActionWorld::kSecondSound));
     }
-    const std::string initPath = smfPath + ".init.pack";
-    const std::string contentPath = smfPath + ".pack";
+    const std::string initPath = runtimeMediaPath + ".init.pack";
+    const std::string contentPath = runtimeMediaPath + ".pack";
     ASSERT_TRUE(harkentest::WriteBytes(initPath, harkentest::BuildMasterOnlyInitBytes()));
     ASSERT_TRUE(harkentest::WriteBytes(contentPath, content.Build()));
     VnCanonicalPackSetMemberV1 members[2]{};
@@ -34355,10 +34355,10 @@ TEST(ActionFiringContract, SeekPreservesResamplingOfNonUnityPitch) {
             path = WriteActionStream(
                 "action_stream_seek_resampling.smf",
                 CanonicalActionWorld::kFirstSound, samples);
-            ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+            ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                 CanonicalActionWorld::kFirstSound, path.c_str()));
             harken::StreamManager::StreamFacts facts{};
-            ASSERT_TRUE(harkentest::SmfFacts(
+            ASSERT_TRUE(harkentest::RuntimeMediaFacts(
                 CanonicalActionWorld::kFirstSound, &facts));
             revision = facts.contentRevision;
         } else {
@@ -35055,10 +35055,10 @@ TEST(ActionFiringApi, StreamLocalStopPreservesMissingBoundaryPolicy) {
             const std::vector<float> samples(4096, 0.25f);
             const auto path = WriteActionStream("action_stream_local_stop.smf",
                 CanonicalActionWorld::kFirstSound, samples);
-            ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+            ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                 CanonicalActionWorld::kFirstSound, path.c_str()));
             harken::StreamManager::StreamFacts facts{};
-            ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound, &facts));
+            ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound, &facts));
             CanonicalActionWorld image(facts.contentRevision);
 
 
@@ -35120,10 +35120,10 @@ TEST(ActionFiringApi, SeventeenthPostedStreamAddsToAllSixteenPlaying) {
     spec.sampleRate = 48000;
     spec.channelCount = 2;
     const auto path = ActionStreamTempPath("action_stream_seventeen.smf");
-    harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(spec, samples));
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(spec.soundId, path.c_str()));
+    harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, samples));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(spec.soundId, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(spec.soundId, &facts));
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(spec.soundId, &facts));
     CanonicalActionWorld image(facts.contentRevision);
 
 
@@ -35174,10 +35174,10 @@ TEST(ActionFiringApi, StreamSeekSwapsExactRingAndRendersRequestedSourceFrames) {
     const std::string path = WriteActionStream(
         "action_stream_seek_exact.smf", CanonicalActionWorld::kFirstSound,
         samples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
 
     CanonicalActionWorld image(facts.contentRevision);
@@ -35448,10 +35448,10 @@ TEST(ActionFiringApi, StreamSeekNaturalEndCompletesAndReclaimsTheFiring) {
     const std::string path = WriteActionStream(
         "action_stream_seek_natural_end.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
     CanonicalActionWorld image(facts.contentRevision);
 
@@ -35573,10 +35573,10 @@ TEST(ActionFiringApi, MixedResidentAndStreamSeekBackpressureIsAtomic) {
     const std::string path = WriteActionStream(
         "action_mixed_seek_atomic.smf",
         CanonicalActionWorld::kFirstSound, streamSamples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts streamFacts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &streamFacts));
     const std::vector<float> residentSamples(4096, -0.25f);
     const VnPCMDesc residentPcm =
@@ -35709,10 +35709,10 @@ TEST(ActionFiringApi, StreamSeekPreparationFailurePreservesThePlayingRing) {
             throttleReplacement ? "action_stream_seek_throttled.smf"
                                 : "action_stream_seek_no_slot.smf",
             CanonicalActionWorld::kFirstSound, samples);
-        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                              CanonicalActionWorld::kFirstSound, path.c_str()));
         harken::StreamManager::StreamFacts facts{};
-        ASSERT_TRUE(harkentest::SmfFacts(
+        ASSERT_TRUE(harkentest::RuntimeMediaFacts(
             CanonicalActionWorld::kFirstSound, &facts));
         CanonicalActionWorld image(facts.contentRevision);
 
@@ -35801,10 +35801,10 @@ TEST(ActionFiringApi, StreamSeekWorkerFailurePublishesNoTicketOrCommand) {
     const std::string path = WriteActionStream(
         "action_stream_seek_worker_failure.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
     CanonicalActionWorld image(facts.contentRevision);
 
@@ -35898,10 +35898,10 @@ TEST(ActionFiringApi, StreamSeekRefusalsLeavePlaybackAndRingOwnershipUnchanged) 
             looped ? "action_stream_seek_loop_refusal.smf"
                    : "action_stream_seek_relative_refusal.smf",
             CanonicalActionWorld::kFirstSound, samples, looped);
-        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                              CanonicalActionWorld::kFirstSound, path.c_str()));
         harken::StreamManager::StreamFacts facts{};
-        ASSERT_TRUE(harkentest::SmfFacts(
+        ASSERT_TRUE(harkentest::RuntimeMediaFacts(
             CanonicalActionWorld::kFirstSound, &facts));
         CanonicalActionWorld image(facts.contentRevision);
 
@@ -36001,9 +36001,9 @@ TEST(ActionFiringApi, SeventeenStreamSeeksRemainConcurrentUntilAudioAppliesThem)
     const std::string path = WriteActionStream(
         "action_stream_seek_seventeen.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(CanonicalActionWorld::kFirstSound, path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound, &facts));
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound, &facts));
     CanonicalActionWorld image(facts.contentRevision);
 
 
@@ -36107,9 +36107,9 @@ TEST(ActionFiringApi, MixedImmediateFixedSoundCohortStalledStreamCannotOutliveFi
     engine->streams.SetThrottled(true);
     const std::vector<float> samples(1024, 0.25f);
     const auto path = WriteActionStream("action_mixed_deadline.smf", CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(CanonicalActionWorld::kFirstSound, path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound, &facts));
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound, &facts));
     const auto pcm = harkentest::MonoDesc(samples, 48000);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &pcm));
     CanonicalActionWorld image(facts.contentRevision, engine->registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
@@ -36165,10 +36165,10 @@ TEST(ActionFiringApi, StreamSeekTargetsOnlyTheSelectedConcurrentFiring) {
     const std::string path = WriteActionStream(
         "action_stream_seek_isolation.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(harkentest::SmfFacts(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
     CanonicalActionWorld image(facts.contentRevision);
 

@@ -78,7 +78,7 @@ public:
         entries_.back().frames = frames;
     }
 
-    void AddEmbeddedSmf(VnObjectId id, std::vector<std::uint8_t> blob, std::uint64_t hash) {
+    void AddEmbeddedRuntimeMedia(VnObjectId id, std::vector<std::uint8_t> blob, std::uint64_t hash) {
         std::vector<std::uint8_t> locator(sizeof(HkPackEmbeddedMedia));
         harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedMedia, byteCount), blob.size());
         harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedMedia, metadataHash), hash);

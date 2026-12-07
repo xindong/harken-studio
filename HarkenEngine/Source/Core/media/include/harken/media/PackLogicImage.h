@@ -396,26 +396,26 @@ struct PackCanonicalReadHooksForTests {
 };
 class ExternalMediaRoot;
 struct PackMediaRange;
-struct PackSmfReadObserver {
+struct PackRuntimeMediaReadObserver {
     virtual void OnPackSource(std::shared_ptr<const StreamByteSource>&) noexcept = 0;
     virtual void OnLocate(const PackSoundMediaReference&, VnResult,
                           const std::shared_ptr<const PackMediaRange>&) noexcept = 0;
     virtual void OnOpen(const PackSoundMediaReference&, VnResult,
                         std::shared_ptr<const StreamByteSource>&) noexcept = 0;
 protected:
-    ~PackSmfReadObserver() = default;
+    ~PackRuntimeMediaReadObserver() = default;
 };
-VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+VnResult PreparePackRuntimeMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackSmfReadObserver* observer = nullptr);
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackRuntimeMediaReadObserver* observer = nullptr);
 std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
     std::shared_ptr<const std::uint8_t[]> lifetime = {});
 VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
     const detail::PackDecodeBudget& budget, PackCanonicalImage& image);
-VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+VnResult PreparePackRuntimeMediaSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
-    std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackSmfReadObserver* observer = nullptr);
+    std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackRuntimeMediaReadObserver* observer = nullptr);
 VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     PackCanonicalImage* out, std::vector<PCMRegistry::PreparedPackSamples>* samples,
     std::uint64_t* byteCount, std::uint64_t* artifactHash, std::uint64_t maxBytes,
@@ -424,7 +424,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     const detail::PackDecodeBudget& budget = {},
     detail::PackDecodeCharge* sampleStaging = nullptr,
     bool metadataOnly = false, ExternalMediaRoot* mediaRoot = nullptr,
-    PackSmfReadObserver* observer = nullptr);
+    PackRuntimeMediaReadObserver* observer = nullptr);
 
 // Same bounded read over an already opened byte source. Streamed media keeps
 // the source alive through its PackMediaRange for as long as it is published.
@@ -436,7 +436,7 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
     bool* retryWithBytes = nullptr, const detail::PackDecodeBudget& budget = {},
     detail::PackDecodeCharge* sampleStaging = nullptr,
     bool metadataOnly = false, ExternalMediaRoot* mediaRoot = nullptr,
-    PackSmfReadObserver* observer = nullptr);
+    PackRuntimeMediaReadObserver* observer = nullptr);
 
 // Already-loaded-state view for the closure check. Every callback
 // answers "does this id resolve outside the pack right now": playables

@@ -902,9 +902,9 @@ TEST(VariableCurrentSlice, DirectStreamStarvationKeepsFirstValueThroughUpdateAnd
         spec.sampleRate = kSampleRate;
         spec.channelCount = 1;
         const std::string path = std::string(HARKEN_TEMP_DIR) + "/r03_direct_starvation.smf";
-        harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(
+        harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(
             spec, std::vector<float>(kSampleRate, 0.05f)));
-        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sound, path.c_str()));
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(sound, path.c_str()));
         RegisterVoiceAttachment(harkentest::ObjectId(7242), sound);
         ASSERT_EQ(VN_OK, Vn_Update());
         e.nullBackend.Pump(2);
@@ -961,9 +961,9 @@ TEST(VariableCurrentSlice, DirectSettersSupersedeAcknowledgedVariableWhileStream
         spec.sampleRate = kSampleRate;
         spec.channelCount = 1;
         const std::string path = std::string(HARKEN_TEMP_DIR) + "/r03_direct_setter_starvation.smf";
-        harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(
+        harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(
             spec, std::vector<float>(kSampleRate, 0.05f)));
-        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sound, path.c_str()));
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(sound, path.c_str()));
         RegisterVoiceAttachment(harkentest::ObjectId(7244), sound);
         const auto pitchBinding = harkentest::ObjectId(7245);
         RegisterLinearBinding(pitchBinding, kVariable, VN_TARGET_SCOPE_VOICE,
@@ -1172,8 +1172,8 @@ TEST(VariableCurrentSlice, LatePendingStartPublishesSourcesAndCalendarInSameUpda
             spec.sampleRate = kSampleRate;
             spec.channelCount = 1;
             const std::string path = std::string(HARKEN_TEMP_DIR) + "/r03_pending.smf";
-            harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(spec, samples));
-            ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sound, path.c_str()));
+            harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, samples));
+            ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(sound, path.c_str()));
         } else {
             ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
         }
@@ -1564,8 +1564,8 @@ TEST(VariableCurrentSlice, StreamPressureReturnKeepsCapturedFirstPcmThroughArena
         spec.sampleRate = kSampleRate;
         spec.channelCount = 1;
         const std::string path = std::string(HARKEN_TEMP_DIR) + "/r03_pressure_return.smf";
-        harkentest::WriteFileBytes(path, harkentest::BuildSmfBytes(spec, samples));
-        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sound, path.c_str()));
+        harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, samples));
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(sound, path.c_str()));
         RegisterVoiceAttachment(harkentest::ObjectId(7372), sound);
         ASSERT_EQ(VN_OK, Vn_Update());
         e.nullBackend.Pump(2);

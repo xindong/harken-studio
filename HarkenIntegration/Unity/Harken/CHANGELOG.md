@@ -15,7 +15,7 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removed selected-Action resource copying and platform ZIP publication and loading. Publish and load the platform directory instead.
 
-- Native ABI 2.0 removes standalone stream registration and the stream mode of `MediaFiles.Register`. Export a Sound with a streamed media reference and load its Pack.
+- Native ABI 2.0 removes standalone stream registration. Export a Sound with a streamed media reference and load its Pack.
 
 - Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
 

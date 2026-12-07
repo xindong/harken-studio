@@ -1,4 +1,4 @@
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "ObservedStreamRead.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/VorbisMedia.h"
@@ -7,10 +7,10 @@
 
 namespace harken {
 namespace {
-static_assert(sizeof(HkSmfHeader) == 104);
-constexpr auto blockBytes = HK_SMF_CHECK_BLOCK_BYTES;
-constexpr auto pcmFrames = HK_SMF_PCM_CHUNK_FRAMES;
-constexpr auto headerBytes = sizeof(HkSmfHeader);
+static_assert(sizeof(HkRuntimeMediaHeader) == 104);
+constexpr auto blockBytes = HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES;
+constexpr auto pcmFrames = HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES;
+constexpr auto headerBytes = sizeof(HkRuntimeMediaHeader);
 
 class VerifiedPayload final : public StreamByteSource {
 public:
@@ -21,7 +21,7 @@ public:
     StreamReadResult ReadAt(std::uint64_t offset, void* destination, std::size_t bytes,
                             StreamReadCancellation cancel) const override {
 #if HARKEN_ENGINE_DEV
-        if (auto* facts = ScopedSmfReadObservation::Current()) {
+        if (auto* facts = ScopedRuntimeMediaReadObservation::Current()) {
             ObservedStreamRead observed(*file, *facts);
             return ReadVerified(observed, offset, destination, bytes, cancel);
         }
@@ -30,7 +30,7 @@ public:
     }
 private:
     StreamReadResult InvalidChecksum() const noexcept {
-        file->NoteSmfChecksumFailure();
+        file->NoteRuntimeMediaChecksumFailure();
         return {};
     }
     StreamReadResult ReadVerified(const StreamByteSource& source, std::uint64_t offset, void* destination,
@@ -76,19 +76,19 @@ private:
 };
 }
 
-VnResult OpenSmfMedia(std::shared_ptr<const StreamByteSource> source,
+VnResult OpenRuntimeMedia(std::shared_ptr<const StreamByteSource> source,
         std::uint64_t mediaOffset, std::uint64_t mediaBytes, std::size_t metadataBudget,
-        SmfMedia& out, StreamReadCancellation cancel) try {
+        RuntimeMedia& out, StreamReadCancellation cancel) try {
     if (!source) return VN_INVALID_ARG;
     const auto length = source->ByteCount();
     std::array<std::uint8_t, headerBytes> bytes;
     if (mediaOffset > length || mediaBytes > length - mediaOffset || mediaBytes < bytes.size() ||
         ReadStreamBytes(*source, mediaOffset, bytes.data(), bytes.size(), cancel) != StreamReadStatus::Ok)
         return VN_BAD_STREAM_FILE;
-    HkSmfHeader header;
+    HkRuntimeMediaHeader header;
     std::memcpy(&header, bytes.data(), sizeof(header));
     if (!runtime_media::ValidHeader(header, mediaBytes)) return VN_BAD_STREAM_FILE;
-    SmfMedia media;
+    RuntimeMedia media;
     media.info = runtime_media::Describe(header);
     media.pcmChunkFrames = header.pcmChunkFrames;
     const auto directoryBytes = std::uint64_t(header.checkBlockCount) * sizeof(std::uint64_t);
@@ -109,7 +109,7 @@ VnResult OpenSmfMedia(std::shared_ptr<const StreamByteSource> source,
     return VN_OK;
 } catch (const std::bad_alloc&) { return VN_OUT_OF_MEMORY; }
 
-VnResult ReadSmfPcmChunk(const SmfMedia& media, std::uint32_t chunk, std::span<float> staging,
+VnResult ReadRuntimeMediaPcmChunk(const RuntimeMedia& media, std::uint32_t chunk, std::span<float> staging,
                          StreamReadCancellation cancel) {
     if (!media.payload || media.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR ||
         media.pcmChunkFrames != pcmFrames || !runtime_media::ValidShape(media.info)) return VN_INVALID_ARG;
@@ -129,9 +129,9 @@ VnResult ReadSmfPcmChunk(const SmfMedia& media, std::uint32_t chunk, std::span<f
     return VN_OK;
 }
 
-VnResult BuildSmfMedia(const SmfInfo& info, std::span<const std::uint8_t> input,
+VnResult BuildRuntimeMedia(const RuntimeMediaInfo& info, std::span<const std::uint8_t> input,
                        std::vector<std::uint8_t>& out) try {
-    HkSmfHeader header;
+    HkRuntimeMediaHeader header;
     if (!runtime_media::MakeHeader(info, input.size(), header) || input.empty()) return VN_INVALID_ARG;
     if (info.sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR) {
         if (input.size() != info.frameCount * info.channelCount * sizeof(float)) return VN_INVALID_ARG;

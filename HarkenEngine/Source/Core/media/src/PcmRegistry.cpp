@@ -1,6 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/PcmRegistry.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/ExternalMediaFile.h"
@@ -669,7 +669,7 @@ VnResult PCMRegistry::PreparePackRangeSamples(VnSoundId soundId,
     const PreparedPackSamples* provenEqual) {
     if (!out || out->IsPrepared() || !range) return VN_INVALID_ARG;
     if (!range->external && (!range->source || !range->channelCount || range->channelCount > kMaxChannels ||
-        !range->frameCount || !range->sampleRate || (!range->vorbis && !range->smf &&
+        !range->frameCount || !range->sampleRate || (!range->vorbis && !range->runtimeMedia &&
         range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames))))
         return VN_INVALID_ARG;
     if (provenEqual != nullptr) {

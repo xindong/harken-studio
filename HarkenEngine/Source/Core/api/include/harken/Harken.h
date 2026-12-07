@@ -1733,7 +1733,7 @@ VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
                                   VnPackInspectReportV1* outReport);
 
 /* Same inspection contract as Vn_InspectCanonicalPackV1. Supply the Pack path
- * instead of desc.pack. SMF media payloads are not read during inspection. */
+ * instead of desc.pack. runtime media payloads are not read during inspection. */
 VnResult Vn_InspectCanonicalPackFileV1(const char* utf8PackPath, const VnPackInspectDescV1* desc,
                                       VnPackInspectReportV1* outReport);
 
@@ -2298,7 +2298,7 @@ VnResult Vn_InspectCanonicalPackSourceV1(const VnByteSourceDescV1* source,
  * Return VN_CONTENT_NOT_LOADED for a missing entry. For an open, return
  * VN_OK with a fresh immutable byte source, its length, readAt and release.
  * The engine transfers no ownership on callback failure. On callback success
- * it releases the returned source once, even if the SMF or Pack is rejected.
+ * it releases the returned source once, even if the runtime media or Pack is rejected.
  * The language and output descriptor are borrowed for this call only.
  * Resolve runs during control-side activation or preparation, never rendering.
  * Do not reenter the engine or throw from these callbacks. */

@@ -20,7 +20,7 @@ void Render(harken::Engine& engine, unsigned block, double& energy) {
         energy += sample * sample;
     }
 }
-void Train(const harken::SmfInfo& info, std::span<const std::uint8_t> payload,
+void Train(const harken::RuntimeMediaInfo& info, std::span<const std::uint8_t> payload,
            unsigned voices, unsigned startInterval) {
     using namespace harkentest::packfoundation;
     const auto project = harkentest::ObjectId(7100);
@@ -50,9 +50,9 @@ void Train(const harken::SmfInfo& info, std::span<const std::uint8_t> payload,
         output.close();
         return output.good();
     };
-    std::vector<std::uint8_t> smf;
-    ASSERT_EQ(VN_OK, harken::BuildSmfMedia(info, payload, smf));
-    const harkentest::packsound::SmfReferenceFixture ref{media, false, true, smf};
+    std::vector<std::uint8_t> runtimeMedia;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, payload, runtimeMedia));
+    const harkentest::packsound::RuntimeMediaReferenceFixture ref{media, false, true, runtimeMedia};
     ASSERT_TRUE(write(initPath, init.Build()));
     ASSERT_TRUE(write(contentPath, harkentest::packsound::BuildSoundContent(project, action, sound,
         initId, contentId, 1, true, {0.0f, 0.0f}, 0, false, 0, nullptr, 0, 0, &ref)));
@@ -94,7 +94,7 @@ void Train(const harken::SmfInfo& info, std::span<const std::uint8_t> payload,
 TEST(RuntimeProfile, VorbisPlayback) {
     for (unsigned channels : {1u, 2u}) {
         const auto fixture = harken::test::MakeVorbisFixture(channels, false, 0, 0, 4096, true);
-        harken::SmfInfo info{48000, channels, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT,
+        harken::RuntimeMediaInfo info{48000, channels, HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT,
                             fixture.reference.size() / channels};
         for (unsigned voices : {1u, 4u, 16u}) Train(info, fixture.media, voices, 0);
     }
@@ -107,6 +107,6 @@ TEST(RuntimeProfile, PcmStreaming) {
         samples[i] = std::sin(i * 0.08f) * 0.025f;
         samples[frames + i] = std::sin(i * 0.06f) * 0.025f;
     }
-    harken::SmfInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+    harken::RuntimeMediaInfo info{48000, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
     Train(info, {reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float)}, 16, 6);
 }

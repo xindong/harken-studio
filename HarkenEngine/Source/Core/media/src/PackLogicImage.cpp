@@ -16,8 +16,8 @@
 #include "harken/media/PackMediaRange.h"
 #include "harken/media/StreamByteSource.h"
 #include "harken/media/ExternalMediaRoot.h"
-#include "harken/media/SmfPlayback.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMediaPlayback.h"
+#include "harken/media/RuntimeMedia.h"
 
 #include <algorithm>
 #include <exception>
@@ -1126,7 +1126,7 @@ struct SpanCanonicalSource {
     bool prepareVorbisAfterParse = false;
     std::uint32_t pairedMediaEntry = UINT32_MAX;
     std::uint64_t pairedMediaChecksum = 0;
-    void SetSmfIdentity(std::uint64_t identity) noexcept {
+    void SetRuntimeMediaIdentity(std::uint64_t identity) noexcept {
         artifact.hash = identity;
         artifact.cursor = artifact.byteCount;
     }
@@ -1228,7 +1228,7 @@ struct FileCanonicalSource {
     const PackCanonicalReadHooksForTests* hooks;
     bool metadataOnly = false;
     ExternalMediaRoot* mediaRoot = nullptr;
-    PackSmfReadObserver* observer = nullptr;
+    PackRuntimeMediaReadObserver* observer = nullptr;
     std::filesystem::path path;
     std::uint64_t hash = kFnv1a64OffsetBasis;
     bool retryWithBytes = false;
@@ -1238,7 +1238,7 @@ struct FileCanonicalSource {
     detail::PackDecodeCharge* outputStaging = nullptr;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::vector<std::uint8_t>> metadata;
 
-    void SetSmfIdentity(std::uint64_t identity) noexcept { hash = identity; }
+    void SetRuntimeMediaIdentity(std::uint64_t identity) noexcept { hash = identity; }
     std::uint64_t ByteCount() const noexcept { return fileBytes; }
     const std::uint8_t* Data(std::uint64_t offset, std::uint64_t size) {
         if (offset > fileBytes || size > fileBytes - offset || size > SIZE_MAX)
@@ -1281,7 +1281,7 @@ struct FileCanonicalSource {
         if (metadataOnly) return VN_OK;
         if (!image.soundMediaReferences.empty()) {
             detail::PackDecodeCharge local(scratch.Budget());
-            return PreparePackSmfMedia(image, file, registry, mediaRoot, *output,
+            return PreparePackRuntimeMedia(image, file, registry, mediaRoot, *output,
                 outputStaging ? *outputStaging : local, maxResidentBytes, observer);
         }
         detail::PackDecodeCharge scanScratch(scratch.Budget());
@@ -2003,7 +2003,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
             image.media.push_back(row);
         }
         if (std::find(used.begin(), used.end(), 0) != used.end()) return VN_BAD_PACK;
-        source.SetSmfIdentity(Fnv1a64(bytes, kPackBytes<HkPackFileHeader>));
+        source.SetRuntimeMediaIdentity(Fnv1a64(bytes, kPackBytes<HkPackFileHeader>));
     }
     const auto finished = source.Finish(image, ranges);
     if (finished != VN_OK) return finished;
@@ -2055,7 +2055,7 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackSmfReadObserver* observer);
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer);
 
 } // namespace
 
@@ -2065,7 +2065,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackSmfReadObserver* observer) try {
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer) try {
     if (budget != nullptr && sampleStaging == nullptr) return VN_INVALID_ARG;
     if (retryWithBytes != nullptr) *retryWithBytes = false;
     if (out == nullptr || samples == nullptr || byteCount == nullptr || artifactHash == nullptr)
@@ -2088,7 +2088,7 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const detail::PackDecodeBudget& budget,
     detail::PackDecodeCharge* sampleStaging,
-    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackSmfReadObserver* observer) try {
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer) try {
     if (budget != nullptr && sampleStaging == nullptr) return VN_INVALID_ARG;
     if (retryWithBytes != nullptr) *retryWithBytes = false;
     if (source == nullptr || out == nullptr || samples == nullptr || byteCount == nullptr ||
@@ -2110,7 +2110,7 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackSmfReadObserver* observer) {
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer) {
     const auto size = file->ByteCount();
     if (size == 0 || size > SIZE_MAX) return VN_BAD_PACK;
     FileCanonicalSource source{std::move(file), size, maxBytes, registry, equalCandidates,
@@ -2132,9 +2132,9 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
 
 } // namespace
 
-VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+VnResult PreparePackRuntimeMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
     PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
-    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackSmfReadObserver* observer) try {
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackRuntimeMediaReadObserver* observer) try {
     if (image.soundMediaReferences.size() != image.media.size()) return VN_BAD_PACK;
     detail::PackDecodeCharge ownership(staging.Budget()), scratch(staging.Budget());
     std::vector<PCMRegistry::PreparedPackSamples> completed;
@@ -2179,17 +2179,17 @@ VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const St
             const auto remaining = [&] {
                 return static_cast<std::size_t>(budget ? std::min<std::uint64_t>(budget->limit - budget->live, SIZE_MAX) : SIZE_MAX);
             };
-            SmfMedia smf;
+            RuntimeMedia runtimeMedia;
             const auto mediaBudget = remaining();
-            result = OpenSmfMedia(bytes, offset, count, mediaBudget, smf);
+            result = OpenRuntimeMedia(bytes, offset, count, mediaBudget, runtimeMedia);
             if (result != VN_OK) return result;
-            if (!external && row.blobChecksum != smf.metadataHash) return VN_BAD_PACK;
-            formats[i] = static_cast<std::uint16_t>(smf.info.sampleFormat);
+            if (!external && row.blobChecksum != runtimeMedia.metadataHash) return VN_BAD_PACK;
+            formats[i] = static_cast<std::uint16_t>(runtimeMedia.info.sampleFormat);
             detail::PackDecodeCharge metadata(staging.Budget());
-            metadata.Add(smf.metadataBytes);
-            if (stream) result = PrepareSmfRange(registry.SmfCodec(), smf, mediaBudget, range, true);
+            metadata.Add(runtimeMedia.metadataBytes);
+            if (stream) result = PrepareRuntimeMediaRange(registry.RuntimeMediaCodec(), runtimeMedia, mediaBudget, range, true);
             else {
-                result = PrepareSmfResident(registry, ref.soundId, smf, completed[i], ownership);
+                result = PrepareRuntimeMediaResident(registry, ref.soundId, runtimeMedia, completed[i], ownership);
                 if (result == VN_OK) {
                     const auto cost = completed[i].Cost();
                     if (cost.privateBytes > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
@@ -2270,15 +2270,15 @@ VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8
         &hash, 0, {}, nullptr, budget, &staging, true);
 }
 
-VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+VnResult PreparePackRuntimeMediaSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
     PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
-    std::shared_ptr<const std::uint8_t[]> snapshot, PackSmfReadObserver* observer) try {
+    std::shared_ptr<const std::uint8_t[]> snapshot, PackRuntimeMediaReadObserver* observer) try {
     if (!snapshot) for (const auto& ref : image.soundMediaReferences) {
         if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
             return VN_CAPABILITY_UNAVAILABLE;
     }
-    return PreparePackSmfMedia(image, MakePackSpanSource(bytes, std::move(snapshot)), registry,
+    return PreparePackRuntimeMedia(image, MakePackSpanSource(bytes, std::move(snapshot)), registry,
         root, samples, staging, maxResidentBytes, observer);
 } catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 

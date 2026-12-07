@@ -1,4 +1,4 @@
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/media/PackLogicImage.h"
 
 #include <algorithm>
@@ -35,30 +35,30 @@ void Extract(const fs::path& input, VnSoundId id, const fs::path& output) {
     const auto payload = std::span<const std::uint8_t>(bytes).subspan(
         static_cast<std::size_t>(row.blobOffset), static_cast<std::size_t>(row.blobBytes));
     std::vector<std::uint8_t> converted;
-    auto smf = payload;
+    auto runtimeMedia = payload;
     if (row.explicitMediaReference) {
-        harken::SmfMedia media;
-        if (harken::OpenSmfMedia(harken::MakePackSpanSource(payload), 0, payload.size(), SIZE_MAX, media) != VN_OK ||
+        harken::RuntimeMedia media;
+        if (harken::OpenRuntimeMedia(harken::MakePackSpanSource(payload), 0, payload.size(), SIZE_MAX, media) != VN_OK ||
             media.metadataHash != row.blobChecksum)
-            throw std::runtime_error("Invalid embedded SMF metadata");
-        std::array<std::uint8_t, HK_SMF_CHECK_BLOCK_BYTES> block;
+            throw std::runtime_error("Invalid embedded runtime media metadata");
+        std::array<std::uint8_t, HK_RUNTIME_MEDIA_CHECK_BLOCK_BYTES> block;
         auto hash = harken::kFnv1a64OffsetBasis;
         const auto length = media.payload->ByteCount();
         for (std::uint64_t offset = 0; offset < length;) {
             const auto count = static_cast<std::size_t>(std::min<std::uint64_t>(block.size(), length - offset));
             if (harken::ReadStreamBytes(*media.payload, offset, block.data(), count, {}) != harken::StreamReadStatus::Ok)
-                throw std::runtime_error("Invalid embedded SMF block");
+                throw std::runtime_error("Invalid embedded runtime media block");
             hash = harken::Fnv1a64(block.data(), count, hash);
             offset += count;
         }
-        if (hash != media.payloadChecksum) throw std::runtime_error("Invalid embedded SMF checksum");
+        if (hash != media.payloadChecksum) throw std::runtime_error("Invalid embedded runtime media checksum");
     } else {
         const auto loop = harken::CanonicalPcmLoop(row);
-        const harken::SmfInfo info{row.sampleRate, row.channelCount, row.sampleFormat,
+        const harken::RuntimeMediaInfo info{row.sampleRate, row.channelCount, row.sampleFormat,
             row.frameCount, loop.startFrame, loop.endFrame};
-        if (harken::BuildSmfMedia(info, payload, converted) != VN_OK)
-            throw std::runtime_error("Cannot convert the media payload to SMF");
-        smf = converted;
+        if (harken::BuildRuntimeMedia(info, payload, converted) != VN_OK)
+            throw std::runtime_error("Cannot convert the media payload to the runtime media format");
+        runtimeMedia = converted;
     }
 
 #ifdef _WIN32
@@ -68,12 +68,12 @@ void Extract(const fs::path& input, VnSoundId id, const fs::path& output) {
     auto* dest = std::fopen(output.c_str(), "wbx");
 #endif
     if (!dest) throw std::runtime_error("Cannot create output file (target must not exist)");
-    const bool wrote = std::fwrite(smf.data(), 1, smf.size(), dest) == smf.size();
+    const bool wrote = std::fwrite(runtimeMedia.data(), 1, runtimeMedia.size(), dest) == runtimeMedia.size();
     if (std::fclose(dest) != 0 || !wrote) {
         fs::remove(output);
         throw std::runtime_error("Cannot write external media file");
     }
-    std::cout << harken::ObjectIdString(id) << " " << smf.size() << " SMF bytes\n";
+    std::cout << harken::ObjectIdString(id) << " " << runtimeMedia.size() << " runtime media bytes\n";
 }
 }
 

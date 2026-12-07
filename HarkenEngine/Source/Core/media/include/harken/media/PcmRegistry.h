@@ -93,7 +93,7 @@ private:
 
 public:
     PCMRegistry() = default;
-    VorbisCodec* SmfCodec() const noexcept { return codec_; }
+    VorbisCodec* RuntimeMediaCodec() const noexcept { return codec_; }
     explicit PCMRegistry(VorbisCodec& codec) noexcept : codec_(&codec) {}
     class PackReference {
     public:
@@ -163,7 +163,7 @@ public:
             entry.contentOwner = m_entry->contentOwner ? m_entry->contentOwner : m_entry;
             return alias;
         }
-        void SetSmfRevision(std::uint64_t revision) noexcept {
+        void SetRuntimeMediaRevision(std::uint64_t revision) noexcept {
             if (m_entry && !m_entry->cookie) m_entry->view.contentRevision = revision;
         }
         bool SharesEntry(const PreparedPackSamples& other) const noexcept {

@@ -1,5 +1,5 @@
 #include "TraceRecorder.h"
-#include "TraceSmfSource.h"
+#include "TraceRuntimeMediaSource.h"
 
 #include "Engine.h"
 #include "PlayableRuntime.h"
@@ -264,7 +264,7 @@ VnResult TraceRecorder::Start(const char* utf8Path) {
 void TraceRecorder::RecordSessionTerminate() noexcept {
     if (!m_active) return;
     SyncBlocks();
-    FlushSmfOpens(true);
+    FlushRuntimeMediaOpens(true);
     if (!m_active) return;
     const std::size_t start = BeginRecord(kTraceRecordSessionTerminate);
     CommitRecord(start);
@@ -276,11 +276,11 @@ void TraceRecorder::Stop() noexcept {
     }
     SyncBlocks();
     if (m_active) {
-        FlushSmfOpens(true);
+        FlushRuntimeMediaOpens(true);
     }
     if (m_active) {
         const std::size_t start = BeginRecord(kTraceRecordEnd);
-        if (m_smfReadMismatch) SetFlag(start, kTraceFlagArgsUnreplayable);
+        if (m_runtimeMediaReadMismatch) SetFlag(start, kTraceFlagArgsUnreplayable);
         if (m_sawCallbackContextCall) {
             // Aggregate marker: analysis tooling can classify the journal
             // from its end record without walking every call.
@@ -829,7 +829,7 @@ void TraceRecorder::UpdateEnd() noexcept {
 }
 
 void TraceRecorder::SyncBlocks() noexcept {
-    if (!m_openScribes && !m_pendingSmfOpens.empty()) FlushSmfOpens();
+    if (!m_openScribes && !m_pendingRuntimeMediaOpens.empty()) FlushRuntimeMediaOpens();
     if (!m_active) {
         return;
     }
@@ -856,17 +856,17 @@ void TraceRecorder::EmitBarrier(std::uint16_t type,
     CommitRecord(start);
 }
 
-std::uint64_t TraceRecorder::ObserveSmfOpens(const ExternalMediaLocator& locator) noexcept {
+std::uint64_t TraceRecorder::ObserveRuntimeMediaOpens(const ExternalMediaLocator& locator) noexcept {
     if (!m_active) return 0;
     try {
-        if (!m_smfObserver) {
+        if (!m_runtimeMediaObserver) {
             auto observer = std::make_shared<ExternalMediaLocator::Observer>();
             observer->onOpen = [this](std::uint64_t token, VnResult result, auto& source) {
-                RecordSmfOpen(token, result, source);
+                RecordRuntimeMediaOpen(token, result, source);
             };
             observer->onPrepareFailure = [this](std::uint64_t token, VnResult result) {
-                const auto it = m_pendingSmfOpens.find(token);
-                if (it == m_pendingSmfOpens.end()) return;
+                const auto it = m_pendingRuntimeMediaOpens.find(token);
+                if (it == m_pendingRuntimeMediaOpens.end()) return;
                 auto& row = it->second.back();
                 if (row.image->readFailed || row.image->checksumFailed) {
                     row.result = result;
@@ -875,9 +875,9 @@ std::uint64_t TraceRecorder::ObserveSmfOpens(const ExternalMediaLocator& locator
                     row.image->checksumFailed = false;
                 }
             };
-            m_smfObserver = std::move(observer);
+            m_runtimeMediaObserver = std::move(observer);
         }
-        return locator.Observe(m_smfObserver, m_nextSmfLocator++);
+        return locator.Observe(m_runtimeMediaObserver, m_nextRuntimeMediaLocator++);
     } catch (...) {
         FailTrace();
         return 0;
@@ -888,25 +888,25 @@ bool TraceRecorder::DiscardUnreadablePack(std::uint64_t resource) noexcept {
     // An activation rejected by its underlying read has no replayable input.
     // Preserve the failed-input policy used for providers, without manufacturing Pack bytes.
     if (!(resource & kTracePackObserved)) return false;
-    const auto it = m_pendingSmfOpens.find(resource & ~kTracePackRandomAccess);
-    if (it == m_pendingSmfOpens.end()) return false;
+    const auto it = m_pendingRuntimeMediaOpens.find(resource & ~kTracePackRandomAccess);
+    if (it == m_pendingRuntimeMediaOpens.end()) return false;
     {
         const auto& image = it->second.front().image;
         std::lock_guard lock(image->mutex);
         if (!image->readFailed) return false;
     }
-    m_pendingSmfOpens.erase(it);
+    m_pendingRuntimeMediaOpens.erase(it);
     return true;
 }
 
 std::uint64_t TraceRecorder::ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept {
     if (!m_active) return 0;
-    const auto token = kTracePackObserved | m_nextSmfLocator++;
-    RecordSmfOpen(token, VN_OK, file);
+    const auto token = kTracePackObserved | m_nextRuntimeMediaLocator++;
+    RecordRuntimeMediaOpen(token, VN_OK, file);
     return m_active ? kTracePackRandomAccess | token : 0;
 }
 
-void TraceRecorder::RecordSmfOpen(std::uint64_t locator, VnResult result,
+void TraceRecorder::RecordRuntimeMediaOpen(std::uint64_t locator, VnResult result,
                                   std::shared_ptr<const StreamByteSource>& file) noexcept {
     if (!m_active) return;
     detail::LogicAllocCallScope recordingAllocation;
@@ -916,28 +916,28 @@ void TraceRecorder::RecordSmfOpen(std::uint64_t locator, VnResult result,
             FailTrace();
             return;
         }
-        auto image = std::make_shared<TraceSmfImage>(static_cast<std::size_t>(size));
-        auto observed = file ? std::make_shared<TraceSmfSource>(file, image) : nullptr;
-        m_pendingSmfOpens[locator].push_back({result, std::move(image), observed});
+        auto image = std::make_shared<TraceRuntimeMediaImage>(static_cast<std::size_t>(size));
+        auto observed = file ? std::make_shared<TraceRuntimeMediaSource>(file, image) : nullptr;
+        m_pendingRuntimeMediaOpens[locator].push_back({result, std::move(image), observed});
         if (observed) file = std::move(observed);
     } catch (...) {
         FailTrace();
     }
 }
 
-void TraceRecorder::FlushSmfOpens(bool stopping) noexcept {
-    for (auto it = m_pendingSmfOpens.begin(); it != m_pendingSmfOpens.end();) {
+void TraceRecorder::FlushRuntimeMediaOpens(bool stopping) noexcept {
+    for (auto it = m_pendingRuntimeMediaOpens.begin(); it != m_pendingRuntimeMediaOpens.end();) {
         const auto token = it->first;
         auto& pending = it->second;
         while (!pending.empty() && (stopping || pending.front().reader.expired())) {
             auto row = std::move(pending.front());
             pending.pop_front();
             std::lock_guard lock(row.image->mutex);
-            m_smfReadMismatch |= row.image->readFailed || row.image->checksumFailed;
+            m_runtimeMediaReadMismatch |= row.image->readFailed || row.image->checksumFailed;
             const auto& bytes = row.image->bytes;
             const bool pack = (token & kTracePackObserved) != 0;
-            const auto start = BeginRecord(pack ? kTraceRecordPackBytes : kTraceRecordSmfOpen);
-            SetFlag(start, kTraceFlagSmfObservedReads);
+            const auto start = BeginRecord(pack ? kTraceRecordPackBytes : kTraceRecordRuntimeMediaOpen);
+            SetFlag(start, kTraceFlagRuntimeMediaObservedReads);
             AppendU64(token);
             if (!pack) AppendU32(static_cast<std::uint32_t>(row.result));
             AppendU64(Fnv1a64(bytes.data(), bytes.size()));
@@ -946,7 +946,7 @@ void TraceRecorder::FlushSmfOpens(bool stopping) noexcept {
             CommitRecord(start);
             if (!m_active) return;
         }
-        if (pending.empty()) it = m_pendingSmfOpens.erase(it);
+        if (pending.empty()) it = m_pendingRuntimeMediaOpens.erase(it);
         else ++it;
     }
 }
@@ -1090,7 +1090,7 @@ void TraceRecorder::FailTrace() noexcept {
     // surface through the sticky snapshot flag and a log record. The journal
     // on disk keeps everything up to the last successful flush.
     m_active = false;
-    m_pendingSmfOpens.clear();
+    m_pendingRuntimeMediaOpens.clear();
     m_engine.traceFailedSticky = true;
     LogRecord record{};
     record.level = VN_LOG_ERROR;
@@ -1158,7 +1158,7 @@ TraceCallScribe::TraceCallScribe(TraceCallScribe&& other) noexcept
 TraceCallScribe::~TraceCallScribe() noexcept {
     if (m_recorder != nullptr) {
         m_recorder->CommitRecord(m_recordStart);
-        if (--m_recorder->m_openScribes == 0) m_recorder->FlushSmfOpens();
+        if (--m_recorder->m_openScribes == 0) m_recorder->FlushRuntimeMediaOpens();
     }
 }
 
@@ -1631,8 +1631,8 @@ void Stop(TraceRecorder* recorder) noexcept { recorder->Stop(); }
 void UpdateBegin(TraceRecorder* recorder) noexcept { recorder->UpdateBegin(); }
 void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
 
-std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept {
-    return recorder->ObserveSmfOpens(locator);
+std::uint64_t ObserveRuntimeMediaOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept {
+    return recorder->ObserveRuntimeMediaOpens(locator);
 }
 
 bool DiscardUnreadablePack(TraceRecorder* recorder, std::uint64_t resource) noexcept {

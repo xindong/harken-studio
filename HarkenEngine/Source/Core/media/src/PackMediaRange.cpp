@@ -1,5 +1,5 @@
 #include "harken/media/PackMediaRange.h"
-#include "harken/media/SmfMedia.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/media/VorbisDecoder.h"
 
 #include "harken/media/PackFormat.h"
@@ -321,7 +321,7 @@ bool MatchesPackPcmWindow(std::span<const float> data, std::size_t frames,
 bool ReadVerifiedPackMediaChunk(const PackMediaRange& range, std::uint32_t chunk,
                        std::vector<float>& staging) {
     staging.resize(static_cast<std::size_t>(range.chunkFrames) * range.channelCount);
-    if (range.smf) return ReadSmfPcmChunk(*range.smf, chunk, staging) == VN_OK;
+    if (range.runtimeMedia) return ReadRuntimeMediaPcmChunk(*range.runtimeMedia, chunk, staging) == VN_OK;
     if (chunk >= range.chunkChecksums.size()) return false;
     return ReadPlanarMediaChunk(*range.source, range.blobOffset, range.frameCount,
                range.channelCount, range.chunkFrames, chunk, staging.data(), {}) ==
@@ -386,8 +386,8 @@ MediaContentMatch MatchMediaContent(const PCMView& leftResident, const PackMedia
             hash = Fnv1a64(left.data(), n, hash);
             at += n;
         }
-        if (leftRange && leftRange->vorbis && hash != (leftRange->smf ? leftRange->smf->payloadChecksum : leftRange->contentRevision)) return MediaContentMatch::LeftFailed;
-        if (rightRange && rightRange->vorbis && hash != (rightRange->smf ? rightRange->smf->payloadChecksum : rightRange->contentRevision)) return MediaContentMatch::RightFailed;
+        if (leftRange && leftRange->vorbis && hash != (leftRange->runtimeMedia ? leftRange->runtimeMedia->payloadChecksum : leftRange->contentRevision)) return MediaContentMatch::LeftFailed;
+        if (rightRange && rightRange->vorbis && hash != (rightRange->runtimeMedia ? rightRange->runtimeMedia->payloadChecksum : rightRange->contentRevision)) return MediaContentMatch::RightFailed;
         return MediaContentMatch::Equal;
     }
     const bool bothRanges = leftRange != nullptr && rightRange != nullptr;

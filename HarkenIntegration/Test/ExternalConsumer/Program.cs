@@ -15,35 +15,12 @@ internal static class Program
         try
         {
             Require(typeof(HarkenEngine).Assembly != typeof(Program).Assembly, "Integration must be a separate assembly.");
-            if (args.Length == 2 && args[0] == "--surface") CheckSurface(args[1]);
-            else if (args.Length == 6 && args[0] == "--media-files")
-                CheckMediaFiles(args[1], args[2], VnObjectId.Parse(args[3]), args[4], VnObjectId.Parse(args[5]));
-            else throw new ArgumentException("Expected --surface policy.json or --media-files native-library pcm-file pcm-id vorbis-file vorbis-id.");
+            if (args.Length != 2 || args[0] != "--surface")
+                throw new ArgumentException("Expected --surface policy.json.");
+            CheckSurface(args[1]);
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
-    }
-
-    private static void CheckMediaFiles(string nativePath, string pcmPath, VnObjectId pcmId, string vorbisPath, VnObjectId vorbisId)
-    {
-        IntPtr library = NativeLibrary.Load(Path.GetFullPath(nativePath));
-        NativeLibrary.SetDllImportResolver(typeof(HarkenEngine).Assembly, (name, _, _) =>
-            name == "HarkenEngine" || name == "HarkenEngineDev" ? library : IntPtr.Zero);
-        var config = HarkenEngine.DefaultConfig();
-        config.deviceMode = (uint)VnDeviceMode.VN_DEVICE_NULL;
-        Expect(HarkenEngine.Init(config), VnResult.VN_OK, "Initialize");
-        try
-        {
-            foreach (var (path, id) in new[] { (pcmPath, pcmId), (vorbisPath, vorbisId) })
-            {
-                const MediaLoadMode mode = MediaLoadMode.Resident;
-                Expect(MediaFiles.Register(id, path, mode), VnResult.VN_OK, "Register " + path + " " + mode);
-                Expect(MediaFiles.Register(id, path, mode), VnResult.VN_IN_USE, "Reject duplicate");
-                Expect(MediaFiles.Unregister(id, mode), VnResult.VN_OK, "Unregister");
-                Console.WriteLine("Registered and unregistered " + path + " " + mode);
-            }
-        }
-        finally { Expect(HarkenEngine.Term(), VnResult.VN_OK, "Terminate"); }
     }
 
     private static void CheckSurface(string policyPath)
@@ -53,6 +30,8 @@ internal static class Program
         string[] trusted = { "Harken.Unity", "Harken.Unity.Editor" };
         Require(friends.OrderBy(x => x).SequenceEqual(trusted.OrderBy(x => x)), "Unexpected friend assembly.");
         Require(!friends.Contains(typeof(Program).Assembly.GetName().Name), "Consumer cannot be a friend.");
+        Require(integration.GetType("Harken.MediaFiles")?.IsVisible != true &&
+            integration.GetType("Harken.MediaLoadMode")?.IsVisible != true, "Standalone media must not be a public managed API.");
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(policyPath));
         JsonElement policy = document.RootElement;
         bool ExpectedPublic(JsonProperty symbol) =>
@@ -111,8 +90,6 @@ internal static class Program
         HarkenEngine.SetBusVolume(id, 0, 0); HarkenEngine.SetBusOutputVolume(id, 0, 0); HarkenEngine.SetBusMute(id, 0, 0);
     }
 
-    private static void Expect(VnResult actual, VnResult expected, string operation)
-        => Require(actual == expected, operation + ": " + actual + " != " + expected);
     private static void Require(bool condition, string message)
     { if (!condition) throw new InvalidOperationException(message); }
 }

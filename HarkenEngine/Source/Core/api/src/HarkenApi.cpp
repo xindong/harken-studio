@@ -39,7 +39,7 @@
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/ExternalMediaRoot.h"
 #include "ResidentPackDirectory.h"
-#include "TraceSmfSource.h"
+#include "TraceRuntimeMediaSource.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
 #include "harken/core/PackComposition.h"
 #include "harken/core/PlayablePropertyRuntime.h"
@@ -129892,9 +129892,9 @@ VnResult ValidateCanonicalV2InitBusEntries(const PackCanonicalImage& init) {
 VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
     std::span<const std::uint8_t> bytes, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, ExternalMediaRoot* mediaRoot,
-    std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackSmfReadObserver* observer = nullptr) {
+    std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackRuntimeMediaReadObserver* observer = nullptr) {
     if (!image.soundMediaReferences.empty())
-        return PreparePackSmfSpan(image, bytes, engine.registry, mediaRoot, samples, staging,
+        return PreparePackRuntimeMediaSpan(image, bytes, engine.registry, mediaRoot, samples, staging,
             engine.config.maxPackResourceBytes ? engine.config.maxPackResourceBytes : UINT64_MAX, std::move(snapshot), observer);
     if (std::none_of(image.media.begin(), image.media.end(), [](const auto& row) {
             return row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
@@ -129934,7 +129934,7 @@ VnResult PrepareMemoryMember(Engine& engine, PackCanonicalImage& image,
     return VN_OK;
 }
 
-struct TraceExternalSmf final : PackSmfReadObserver {
+struct TraceExternalRuntimeMedia final : PackRuntimeMediaReadObserver {
     struct Access {
         VnObjectId id;
         std::string language;
@@ -129942,14 +129942,14 @@ struct TraceExternalSmf final : PackSmfReadObserver {
         VnResult result;
         std::uint64_t resource;
     };
-    explicit TraceExternalSmf(TraceRecorder* recorder) : recorder(recorder) {}
+    explicit TraceExternalRuntimeMedia(TraceRecorder* recorder) : recorder(recorder) {}
     TraceRecorder* recorder;
     std::uint64_t packResource = 0;
     void OnPackSource(std::shared_ptr<const StreamByteSource>& source) noexcept override {
         packResource = tracing::ObservePackSource(recorder, source);
     }
     std::vector<Access> accesses;
-    std::shared_ptr<TraceSmfImage> pending;
+    std::shared_ptr<TraceRuntimeMediaImage> pending;
 
     void FailTrace() noexcept { (void)tracing::RecordPackBytes(recorder, nullptr, 0); }
 
@@ -129957,7 +129957,7 @@ struct TraceExternalSmf final : PackSmfReadObserver {
                   const std::shared_ptr<const PackMediaRange>& range) noexcept override try {
         CommitReads(VN_OK);
         if (!tracing::Active(recorder)) return;
-        const auto token = result == VN_OK ? tracing::ObserveSmfOpens(recorder, *range->external) : 0;
+        const auto token = result == VN_OK ? tracing::ObserveRuntimeMediaOpens(recorder, *range->external) : 0;
         accesses.push_back({ref.mediaId, ref.language, true, result, token});
     } catch (const std::bad_alloc&) { FailTrace(); }
 
@@ -129971,8 +129971,8 @@ struct TraceExternalSmf final : PackSmfReadObserver {
         }
         const auto size = source->ByteCount();
         if (size > UINT32_MAX - 24u) { FailTrace(); return; }
-        auto image = std::make_shared<TraceSmfImage>(static_cast<std::size_t>(size));
-        auto observed = std::make_shared<TraceSmfSource>(source, image);
+        auto image = std::make_shared<TraceRuntimeMediaImage>(static_cast<std::size_t>(size));
+        auto observed = std::make_shared<TraceRuntimeMediaSource>(source, image);
         accesses.push_back({ref.mediaId, ref.language, false, VN_OK, UINT64_MAX});
         pending = std::move(image);
         source = std::move(observed);
@@ -129996,7 +129996,7 @@ VnResult AcquireCanonicalSetMember(Engine& engine, const VnPackLoadDesc& load,
     const detail::PackDecodeBudget& budget, ExternalMediaRoot* mediaRoot,
     AcquiredCanonicalSetMember* out, std::uint64_t* traceResource = nullptr,
     std::span<const AcquiredCanonicalSetMember> previous = {},
-    TraceExternalSmf* external = nullptr) {
+    TraceExternalRuntimeMedia* external = nullptr) {
     if (!budget || budget->live > budget->limit) return VN_PACK_RESIDENT_CAPACITY;
     out->encodedStaging = detail::PackDecodeCharge(budget);
     out->sampleStaging = detail::PackDecodeCharge(budget);
@@ -131242,7 +131242,7 @@ VnResult ActivateCanonicalPackSetAttempt(
     const std::vector<std::uint32_t>* operations,
     std::vector<std::uint64_t>* traceResources,
     bool* traceInputMissing, bool widenPrepared, const detail::PackDecodeBudget& outerBudget,
-    const std::uint64_t* expectedFileHashes, TraceExternalSmf* external) {
+    const std::uint64_t* expectedFileHashes, TraceExternalRuntimeMedia* external) {
     VariableOperationScope variableOperation(&engine);
     if (descriptor == nullptr || outReport == nullptr ||
         descriptor->structSize != sizeof(VnCanonicalPackSetActivationDescV1) ||
@@ -131511,7 +131511,7 @@ VnResult ActivateCanonicalPackSetImpl(
     const std::vector<std::uint32_t>* operations = nullptr,
     std::vector<std::uint64_t>* traceResources = nullptr,
     bool* traceInputMissing = nullptr, const detail::PackDecodeBudget& outerBudget = {},
-    const std::uint64_t* expectedFileHashes = nullptr, TraceExternalSmf* external = nullptr) {
+    const std::uint64_t* expectedFileHashes = nullptr, TraceExternalRuntimeMedia* external = nullptr) {
     bool replayable = descriptor && descriptor->structSize == sizeof(*descriptor) &&
         descriptor->members && descriptor->memberStructSize == sizeof(VnCanonicalPackSetMemberV1) &&
         descriptor->memberCount != 0 && ActivationArrayFits(descriptor->memberCount, descriptor->members);
@@ -131610,7 +131610,7 @@ VnResult ActivateCanonicalPackSetV2(
     const auto* before = engine.packComposition.Published();
     const auto priorRevision = before != nullptr ? before->ledger.setRevision : 0;
     bool missingInput = false;
-    TraceExternalSmf external(engine.trace.get());
+    TraceExternalRuntimeMedia external(engine.trace.get());
     const auto result = ActivateCanonicalPackSetImpl(engine, &desc, outReport, &operations,
         recording ? &resources : nullptr, recording ? &missingInput : nullptr, budget, hashes, recording ? &external : nullptr);
     if (!recording) return result;

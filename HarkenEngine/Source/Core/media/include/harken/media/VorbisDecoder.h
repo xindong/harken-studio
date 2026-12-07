@@ -159,10 +159,10 @@ public:
     std::vector<std::unique_ptr<VorbisWorkspace>> workspaces;
 };
 
-struct SmfMedia;
+struct RuntimeMedia;
 class VorbisStreamMedia {
 public:
-    static std::shared_ptr<VorbisStreamMedia> PrepareSmf(VorbisCodec& codec, const SmfMedia& smf,
+    static std::shared_ptr<VorbisStreamMedia> PrepareRuntimeMedia(VorbisCodec& codec, const RuntimeMedia& runtimeMedia,
         std::size_t budget, VorbisPrepareResult& result);
     static std::shared_ptr<VorbisStreamMedia> Prepare(VorbisCodec& codec, const StreamByteSource& source,
         std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
@@ -171,7 +171,7 @@ public:
     static std::shared_ptr<VorbisStreamMedia> PrepareWithSettings(VorbisCodec& owner, VorbisSettingsCache& cache,
         const StreamByteSource& source, std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum,
         std::size_t budget, VorbisPrepareResult& result, StreamReadCancellation cancellation,
-        std::uint64_t* artifactHash = nullptr, const SmfMedia* smf = nullptr);
+        std::uint64_t* artifactHash = nullptr, const RuntimeMedia* runtimeMedia = nullptr);
     const VorbisMedia& Media() const noexcept { return media_; }
     const VorbisSettings& Settings() const noexcept { return *settings_; }
     MediaDecoder* Acquire() const noexcept;
@@ -181,10 +181,10 @@ public:
     std::size_t maxSegmentBytes = 0;
     std::uint32_t maxPacketBytes = 0;
     // A non-final segment needs the next packet's length and mode byte for its last overlap.
-    std::size_t SmfLookaheadBytes(std::uint32_t index) const noexcept {
+    std::size_t RuntimeMediaLookaheadBytes(std::uint32_t index) const noexcept {
         return std::size_t(index) + 1 < media_.seek.size() ? sizeof(std::uint32_t) + 1 : 0;
     }
-    bool ValidateSmfSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const;
+    bool ValidateRuntimeMediaSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const;
     std::size_t MaxWindowRecordBytes() const noexcept { return maxWindowRecordBytes_; }
 private:
     VorbisCodec* codec_ = nullptr;

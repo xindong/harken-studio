@@ -14,7 +14,7 @@ add_executable(harken_vorbis_qualification_tests EXCLUDE_FROM_ALL
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
     ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
-    ${HARKEN_CORE_DIR}/media/src/SmfMedia.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMedia.cpp
     ${HARKEN_CORE_DIR}/core/src/Utf8Path.cpp
     ${HARKEN_CORE_DIR}/core/src/AllocGuard.cpp)
 target_include_directories(harken_vorbis_qualification_tests PRIVATE
@@ -124,7 +124,7 @@ add_executable(harken_runtime_tests
     UnitTest/VorbisMediaTest.cpp
     UnitTest/VorbisPlaybackTest.cpp
     UnitTest/ExternalMediaPlaybackTest.cpp
-    UnitTest/SmfLifecycleTest.cpp
+    UnitTest/RuntimeMediaLifecycleTest.cpp
     UnitTest/VorbisDecoderTest.cpp
     UnitTest/AllocationProbe.cpp
     UnitTest/AbiExceptionFirewallSweepTest.cpp
@@ -181,7 +181,7 @@ add_executable(harken_runtime_tests
     UnitTest/EffectParamTargetStoreTest.cpp
     UnitTest/EffectParamBindingTableTest.cpp
     UnitTest/EffectParamBindingE2ETest.cpp
-    UnitTest/SmfMediaTest.cpp
+    UnitTest/RuntimeMediaTest.cpp
     UnitTest/StreamRegisterTest.cpp
     UnitTest/StreamPlaybackTest.cpp
     UnitTest/StreamWorkerLifecycleTest.cpp

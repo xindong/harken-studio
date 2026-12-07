@@ -93,7 +93,8 @@ QByteArray requestKey(const QString& inputFingerprint, const SoundSourceDef& sou
     QByteArray request;
     QDataStream stream(&request, QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_6_0);
-    stream << static_cast<quint32>(HK_SMF_VERSION) << static_cast<quint32>(kMediaCacheArtifactVersion)
+    stream.writeRawData(HK_RUNTIME_MEDIA_MAGIC, sizeof(HkRuntimeMediaHeader::magic));
+    stream << static_cast<quint32>(HK_RUNTIME_MEDIA_VERSION) << static_cast<quint32>(kMediaCacheArtifactVersion)
            << inputFingerprint << static_cast<quint64>(range->start) << static_cast<quint64>(range->end)
            << static_cast<quint64>(loop ? loop->start : 0) << static_cast<quint64>(loop ? loop->end : 0)
            << static_cast<quint64>(*offset)
@@ -118,7 +119,7 @@ QString artifactPath(const QString& outputDir, const QString& key)
     return QDir(outputDir).filePath(mediaArtifactFileName(key));
 }
 
-bool readHeader(QFile& file, ConversionFormat format, HkSmfHeader& header, QByteArray& directory)
+bool readHeader(QFile& file, ConversionFormat format, HkRuntimeMediaHeader& header, QByteArray& directory)
 {
     if (file.read(reinterpret_cast<char*>(&header), sizeof(header)) != sizeof(header) ||
         !runtime_media::ValidHeader(header, static_cast<uint64_t>(file.size())) ||
@@ -151,7 +152,7 @@ bool encodeArtifact(MaterializedArtifact& artifact)
     const std::span<const uint8_t> input = pcm
         ? std::span(reinterpret_cast<const uint8_t*>(artifact.samples->data()), artifact.samples->size() * sizeof(float))
         : std::span<const uint8_t>(artifact.residentVorbis->bytes);
-    HkSmfHeader header;
+    HkRuntimeMediaHeader header;
     if (!runtime_media::MakeHeader(info, input.size(), header) ||
         header.payloadOffset + header.payloadBytes > uint64_t(std::numeric_limits<qsizetype>::max())) return false;
     artifact.cacheImage.resize(static_cast<qsizetype>(header.payloadOffset + header.payloadBytes));
@@ -172,7 +173,7 @@ std::optional<MaterializedArtifact> loadArtifact(const QString& outputDir, const
     artifact.cacheKey = QString::fromLatin1(key);
     artifact.path = artifactPath(outputDir, artifact.cacheKey);
     QFile file(artifact.path);
-    HkSmfHeader header;
+    HkRuntimeMediaHeader header;
     QByteArray directory;
     if (!file.open(QIODevice::ReadOnly) || !readHeader(file, format, header, directory)) return std::nullopt;
     const auto imageBytes = header.payloadOffset + header.payloadBytes;
@@ -198,10 +199,10 @@ std::optional<MaterializedArtifact> loadArtifact(const QString& outputDir, const
     artifact.loopable = header.loopEndFrame != 0;
     if (format == ConversionFormat::PCM) {
         auto samples = std::make_shared<std::vector<float>>(header.frameCount * header.channelCount);
-        for (uint64_t start = 0; start < header.frameCount; start += HK_SMF_PCM_CHUNK_FRAMES) {
-            const auto count = std::min<uint64_t>(HK_SMF_PCM_CHUNK_FRAMES, header.frameCount - start);
+        for (uint64_t start = 0; start < header.frameCount; start += HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES) {
+            const auto count = std::min<uint64_t>(HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES, header.frameCount - start);
             for (uint32_t ch = 0; ch < header.channelCount; ++ch) {
-                for (uint64_t i = 0; i < HK_SMF_PCM_CHUNK_FRAMES; ++i) {
+                for (uint64_t i = 0; i < HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES; ++i) {
                     uint32_t bits = build::LoadLE32(reinterpret_cast<const uint8_t*>(payload));
                     payload += sizeof(float);
                     if (i < count) {
@@ -286,7 +287,7 @@ std::optional<CachedMediaProperties> inspectCachedArtifact(const QString& key,
     if (key.isEmpty() || outputDir.isEmpty()) return std::nullopt;
     const auto path = artifactPath(outputDir, key);
     QFile file(path);
-    HkSmfHeader header;
+    HkRuntimeMediaHeader header;
     QByteArray directory;
     if (!file.open(QIODevice::ReadOnly) || !readHeader(file, format, header, directory)) return std::nullopt;
     return CachedMediaProperties{path, header.sampleRate, static_cast<uint16_t>(header.channelCount),
@@ -596,7 +597,7 @@ std::optional<MaterializedArtifact> materialize(const QString& inputPath,
             }
         }
         if (!encodeArtifact(artifact)) {
-            fail(creationError, QStringLiteral("Cannot encode SMF media"));
+            fail(creationError, QStringLiteral("Cannot encode runtime media"));
             return std::nullopt;
         }
         return artifact;

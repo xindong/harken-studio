@@ -17,7 +17,7 @@ inline constexpr std::uint32_t kPackMediaRangeChunkFrames = 4096;
 
 class ExternalMediaLocator;
 class VorbisStreamMedia;
-struct SmfMedia;
+struct RuntimeMedia;
 struct PackMediaRange {
     std::shared_ptr<const ExternalMediaLocator> external;
     std::shared_ptr<const VorbisStreamMedia> vorbis;
@@ -32,7 +32,7 @@ struct PackMediaRange {
     std::uint32_t chunkFrames = 0;
     std::vector<std::uint64_t> chunkChecksums;
 
-    std::shared_ptr<const SmfMedia> smf;
+    std::shared_ptr<const RuntimeMedia> runtimeMedia;
 
     std::uint64_t ChunkBytes() const noexcept {
         return static_cast<std::uint64_t>(chunkFrames) * channelCount * sizeof(float);
