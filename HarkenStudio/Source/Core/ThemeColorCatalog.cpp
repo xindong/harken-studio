@@ -120,14 +120,14 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("border.container"), std::nullopt},
          }},
         {QStringLiteral("global.component.control.background"),
-         QStringLiteral("Buttons, input fields, switches, draggable curve handles and task progress tracks."),
+         QStringLiteral("Input fields, switches, draggable curve handles and task progress tracks."),
          {
              {QStringLiteral("component.background"), std::nullopt},
              {QStringLiteral("qtPalette.button"), std::nullopt},
              {QStringLiteral("curve.handleFill"), std::nullopt},
          }},
         {QStringLiteral("global.component.control.border"),
-         QStringLiteral("Outlines of buttons, fields and other controls."),
+         QStringLiteral("Outlines of fields, switches and other input controls."),
          {
              {QStringLiteral("component.border"), std::nullopt},
              {QStringLiteral("qtPalette.mid"), std::nullopt},
@@ -148,6 +148,8 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("border.tick"), std::nullopt},
              {QStringLiteral("curve.grid"), 100},
+             {QStringLiteral("waveform.grid"), std::nullopt},
+             {QStringLiteral("waveform.dbScale.grid"), 100},
              {QStringLiteral("meter.peakMeter.grid"), std::nullopt},
              {QStringLiteral("meter.spectrum.horizontalGrid"), std::nullopt},
              {QStringLiteral("meter.spectrum.verticalGrid"), std::nullopt},
@@ -204,6 +206,16 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Unfilled grooves of all sliders and faders."),
          {
              {QStringLiteral("component.sliderTrack"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.button.background"),
+         QStringLiteral("Background of standard push buttons and split-button menu actions."),
+         {
+             {QStringLiteral("button.background"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.button.border"),
+         QStringLiteral("Outline of standard push buttons and split-button menu actions."),
+         {
+             {QStringLiteral("button.border"), std::nullopt},
          }},
         {QStringLiteral("global.component.selected"),
          QStringLiteral("Selected segments, data rows, cells and text, open menu bar items, and the current command in popup menus and dropdown lists."),
@@ -343,12 +355,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("High-amplitude portions of level-colored waveforms."),
          {
              {QStringLiteral("waveform.static.peak"), std::nullopt},
-         }},
-        {QStringLiteral("local.waveform.grid"),
-         QStringLiteral("Time and amplitude grid lines and ticks in the waveform editor."),
-         {
-             {QStringLiteral("waveform.grid"), std::nullopt},
-             {QStringLiteral("waveform.dbScale.grid"), 100},
          }},
         {QStringLiteral("local.waveform.trim"),
          QStringLiteral("Trim boundaries, handles and source range thumbnails."),

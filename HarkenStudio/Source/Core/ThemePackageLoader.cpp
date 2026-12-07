@@ -800,6 +800,8 @@ std::optional<SemanticDocuments> loadDocuments(
         };
         moveVisualColor(documents.waveform, QStringLiteral("waveform.fadeHandle"), QStringLiteral("local.waveform.fade"));
         moveVisualColor(documents.curve, QStringLiteral("curve.gridFade"), QStringLiteral("local.curve.grid.fade"));
+        documents.waveform.colors.remove(QStringLiteral("waveform.grid"));
+        documents.waveform.colors.remove(QStringLiteral("waveform.dbScale.grid"));
         documents.timeline.colors.remove(QStringLiteral("timeline.grid"));
         for (const auto& [target, source] : chartFrameSources().asKeyValueRange())
         {
@@ -942,6 +944,8 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("component.scrollbarTrack", ui.colors.scrollbarTrack);
     COLOR_SLOT("component.sliderFill", ui.colors.sliderFill);
     COLOR_SLOT("component.sliderThumb", ui.colors.sliderThumb);
+    COLOR_SLOT("button.background", ui.colors.buttonBackground);
+    COLOR_SLOT("button.border", ui.colors.buttonBorder);
     COLOR_SLOT("component.switchTargetBackground", ui.colors.switchTargetBackground);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
@@ -1747,6 +1751,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("container.fieldsBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("component.sliderFill"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("component.sliderThumb"), QStringLiteral("component.scrollbarThumb"));
+    inherit(QStringLiteral("button.background"), QStringLiteral("component.background"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
     inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
@@ -1907,6 +1912,9 @@ const QList<std::pair<QString, QStringList>>& legacyStudioLocalColorRoles()
         {QStringLiteral("local.waveform.canvas.background"), {}},
         {QStringLiteral("local.waveform.border"), {}},
         {QStringLiteral("waveform.border"), {}},
+        {QStringLiteral("local.waveform.grid"), {}},
+        {QStringLiteral("waveform.grid"), {}},
+        {QStringLiteral("waveform.dbScale.grid"), {}},
         {QStringLiteral("waveform.rulerBackground"), {}},
         {QStringLiteral("waveform.canvasBackground"), {}},
         {QStringLiteral("local.waveform.handle.trim"), {QStringLiteral("local.waveform.trim")}},
@@ -2307,6 +2315,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
             copyLegacy(QStringLiteral("content.background"), QStringLiteral("container.fieldsBackground"), QStringLiteral("global.background.container.fields"));
             copyLegacy(QStringLiteral("border.layout"), QStringLiteral("border.container"), QStringLiteral("global.background.border.zone"));
             copyLegacy(QStringLiteral("component.border"), QStringLiteral("table.border"), QStringLiteral("global.component.table.border"));
+            copyLegacy(QStringLiteral("component.background"), QStringLiteral("button.background"), QStringLiteral("global.component.button.background"));
         }
         const auto sources = inheritedColorSources(effective, colorRoles);
         if (documents->colors)

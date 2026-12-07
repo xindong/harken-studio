@@ -215,10 +215,13 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
         {QStringLiteral("local.waveform.canvas.background"), QStringLiteral("#986451")},
         {QStringLiteral("local.timeline.shell.background"), QStringLiteral("#6789ab")},
         {QStringLiteral("local.timeline.grid"), QStringLiteral("#573b98")},
+        {QStringLiteral("local.waveform.grid"), QStringLiteral("#432791")},
         {QStringLiteral("status.stop"), QStringLiteral("#e74943")},
         {QStringLiteral("border.layout"), QStringLiteral("#685a48")},
         {QStringLiteral("component.background"), QStringLiteral("#404650")},
         {QStringLiteral("state.activated"), childAccent.name()}}, 8));
+    ASSERT_TRUE(writeFile(QDir(root.path()).filePath(childId + QStringLiteral("/visuals/waveform.json")),
+        R"json({"colors":{"waveform.grid":"#456789","waveform.dbScale.grid":"#456789"}})json"));
 
     const auto parent = harken::studio::loadThemePackageCandidate(root.path(), parentId);
     const auto child = harken::studio::loadThemePackageCandidate(root.path(), childId);

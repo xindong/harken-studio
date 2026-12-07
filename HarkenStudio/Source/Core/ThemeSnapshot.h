@@ -102,6 +102,8 @@ struct ThemeColors
     QColor scrollbarTrack;
     QColor sliderFill;
     QColor sliderThumb;
+    QColor buttonBackground;
+    QColor buttonBorder;
     QColor switchTargetBackground;
 
     QColor shellCloseHover;
