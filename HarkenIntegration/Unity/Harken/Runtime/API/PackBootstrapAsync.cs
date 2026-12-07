@@ -261,13 +261,13 @@ namespace Harken
         }
 
         internal async Task<VnResult> AcquireActionPacksAsync(string[] names, SharedPack[] acquired,
-            bool refresh, CancellationToken cancellation)
+            bool refresh, CancellationToken cancellation, HashSet<string> refreshedNames = null)
         {
             VnResult allowed = PackMutationAllowed();
             if (allowed != VnResult.VN_OK) return allowed;
             cancellation.ThrowIfCancellationRequested();
-            if (!packSource.IsAsync) return AcquireActionPacks(names, acquired, refresh, 0, null, cancellation);
-            bool warm = !refresh;
+            if (!packSource.IsAsync) return AcquireActionPacks(names, acquired, refresh, 0, null, cancellation, refreshedNames);
+            bool warm = !refresh && (refreshedNames == null || refreshedNames.Count == 0);
             foreach (string name in names)
                 warm &= metadataNames.TryGetValue(name, out SharedPack owner) && owner.Handle.IsValid;
             if (warm) return AcquireActionPacks(names, acquired, false);
@@ -281,7 +281,8 @@ namespace Harken
             {
                 foreach (string name in names)
                 {
-                    if (!refresh && metadataNames.TryGetValue(name, out SharedPack owner) && owner.Handle.IsValid) continue;
+                    bool refreshName = refresh || (refreshedNames != null && refreshedNames.Contains(name));
+                    if (!refreshName && metadataNames.TryGetValue(name, out SharedPack owner) && owner.Handle.IsValid) continue;
                     if (!packReads.TryGetValue(name, out PendingCapture pending))
                     {
                         pending = new PendingCapture();
@@ -300,6 +301,7 @@ namespace Harken
                 if (!active) return VnResult.VN_NOT_INITIALIZED;
                 foreach (var pair in captured)
                 {
+                    bool refreshName = refresh || (refreshedNames != null && refreshedNames.Contains(pair.Key));
                     PackMetadataInput input = pair.Value;
                     foreach (SharedPack owner in packs.Values)
                     {
@@ -307,14 +309,14 @@ namespace Harken
                         if (before.TryGetValue(owner, out var old) && old.Handle == owner.Handle.Handle &&
                             ReferenceEquals(old.Names, owner.Names)) break;
                         // Another waiter may have installed this exact captured input already.
-                        if (!refresh && owner.Handle.IsValid && owner.StableId == input.Facts.packStableId &&
+                        if (!refreshName && owner.Handle.IsValid && owner.StableId == input.Facts.packStableId &&
                             owner.ContentHash == input.Facts.contentHash && owner.ByteCount == input.ByteCount &&
                             owner.Names.Name == input.Names.Name && owner.Names.Language == input.Names.Language) break;
                         return VnResult.VN_PACK_STALE_REVISION;
                     }
                 }
                 // No await or cancellation check after native commit: a successful caller owns its lease.
-                return AcquireActionPacks(names, acquired, refresh, 0, captured, cancellation);
+                return AcquireActionPacks(names, acquired, refresh, 0, captured, cancellation, refreshedNames);
             }
             finally
             {
