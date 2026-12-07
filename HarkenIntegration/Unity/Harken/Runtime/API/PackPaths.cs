@@ -8,6 +8,10 @@ namespace Harken
 {
     internal static class PackPaths
     {
+        private static readonly byte[] RuntimeMediaSignature = Encoding.ASCII.GetBytes("HARKMED1");
+
+        internal static bool HasRuntimeMediaSignature(byte[] signature) => signature.AsSpan().SequenceEqual(RuntimeMediaSignature);
+
         internal static string MediaFileId(string name)
         {
             if (name.EndsWith(".", StringComparison.Ordinal)) return null;

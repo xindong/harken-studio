@@ -132,6 +132,7 @@ void PackBuildState::select(const ProjectPackExporter::ExportOptions& options, c
     metadataInputs_.clear();
     embeddedByPack_.clear();
     externalByPack_.clear();
+    residentByPack_.clear();
     packMatches_.clear();
     packMetadataMatches_.clear();
     current_.clear();
@@ -285,7 +286,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
                 definitions.insert(objectIdString(item->runtimeId()), fingerprint);
             }
         };
-        std::set<std::pair<QString, PackMediaLocation>> resident;
+        PackResidentMedia resident;
         for (const auto& variant : options.buildPlan->variants) {
             if (variant.variant != unit.variant
                 || std::find(unit.actionStableIds.begin(), unit.actionStableIds.end(), variant.actionStableId)
@@ -333,6 +334,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         publicationUnits.insert(path, publicationInput);
         if (hasSteps) {
             residentMediaCount_ += static_cast<int>(resident.size());
+            if (!resident.empty()) residentByPack_.insert(path, std::move(resident));
             inputs_.insert(path, input);
             publicationInputs_.insert(path, publicationInput);
             embeddedByPack_.insert(path, embedded);
@@ -571,6 +573,9 @@ bool PackBuildState::restore(ExportResult* result, std::vector<BuildRecord>* rec
         const auto path = QDir(outputDirectory_).relativeFilePath(record.outputPath);
         const auto row = packs_.value(path).toObject();
         const auto media = row.value(QStringLiteral("media")).toArray();
+        const auto resident = residentByPack_.constFind(path);
+        if (resident != residentByPack_.cend())
+            restored.residentMediaBytes += PackBuildPlanning::residentMediaBytes(media, *resident);
         for (const auto& value : media) {
             auto entry = value.toObject();
             entry.insert(QStringLiteral("pack"), path);

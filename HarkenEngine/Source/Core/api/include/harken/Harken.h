@@ -2319,17 +2319,6 @@ typedef struct VnMediaSourceResolverV1 {
  * SetMediaRoot selects a directory again. Flags must be zero. */
 VnResult Vn_SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver);
 
-#define VN_MEDIA_LOAD_RESIDENT 0u
-
-/* Registers an external media file under a playable sound id. The path is UTF-8.
- * Resident mode validates the file and retains its PCM samples or compressed
- * Vorbis data. loadMode must be VN_MEDIA_LOAD_RESIDENT.
- * Registration refuses an occupied id with VN_IN_USE and leaves it unchanged. */
-VnResult Vn_RegisterMediaFile(VnSoundId soundId, const char* utf8Path, uint32_t loadMode);
-/* Removes the registered resident sound.
- * A playing voice keeps its registration in use until it drains. */
-VnResult Vn_UnregisterMediaFile(VnSoundId soundId, uint32_t loadMode);
-
 /* Creates an emitter — a game object whose position and orientation many
  * voices can follow, and which carries a small local Variable table. The
  * engine mints a generational handle into *outHandle (never 0). A voice

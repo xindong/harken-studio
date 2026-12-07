@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,16 +18,21 @@ namespace Harken.Test
                 var id = new VnObjectId(0, 1);
                 using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
                 {
-                    foreach (string name in new[] { "en/" + id + ".audio", id.ToString(), id + ".meta",
-                                                     "de/" + id + ".first", "de/" + id + ".second", "ja/" + id + ".meta" })
+                    foreach (string name in new[] { "en/" + id + ".audio", "en/" + id + ".meta", id.ToString(), id + ".meta",
+                        "de/" + id + ".first", "de/" + id + ".second", "fr/" + id + ".meta",
+                        "ja/" + id + ".meta", "it/" + id + ".audio", "it/" + id + ".meta" })
                     {
                         using var stream = archive.CreateEntry("assets/packs/Media/" + name, CompressionLevel.NoCompression).Open();
-                        stream.Write(new byte[] { 1, 2, 3, 4 });
+                        bool runtimeMeta = name == "ja/" + id + ".meta" || name == "it/" + id + ".meta";
+                        if (name.EndsWith(".meta", StringComparison.Ordinal))
+                            stream.Write(Encoding.ASCII.GetBytes(runtimeMeta ? "HARKMED1" : "fileFormatVersion: 2\n"));
+                        else stream.Write(new byte[] { 1, 2, 3, 4 });
                     }
                 }
                 var apk = ApkPackSource.FromUri("jar:" + new Uri(path).AbsoluteUri + "!/assets/packs");
                 if (apk.FindMedia(id, "fr", out _) != VnResult.VN_CONTENT_NOT_LOADED ||
                     apk.FindMedia(id, "de", out _) != VnResult.VN_BAD_PACK ||
+                    apk.FindMedia(id, "it", out _) != VnResult.VN_BAD_PACK ||
                     apk.FindMedia(id, "", out _) != VnResult.VN_OK ||
                     apk.FindMedia(id, "ja", out _) != VnResult.VN_OK ||
                     apk.FindMedia(id, "en", out var localized) != VnResult.VN_OK) return false;
@@ -47,9 +53,30 @@ namespace Harken.Test
                 passed &= read(desc.userData, 1, (IntPtr)data, 2, (IntPtr)(&count), (IntPtr)(&view)) ==
                     VnConstants.VN_BYTE_READ_CANCELLED && count == 0;
                 GC.KeepAlive(cancel);
-                return passed && ConcurrentReads(path);
+                return passed && ConcurrentReads(path) && RefusesZip64(path);
             }
             finally { File.Delete(path); }
+        }
+
+        private static bool RefusesZip64(string path)
+        {
+            byte[] classic = File.ReadAllBytes(path);
+            byte[] locator = new byte[20];
+            new byte[] { 0x50, 0x4b, 0x06, 0x07 }.CopyTo(locator, 0);
+            string zip64Path = path + ".zip64";
+            try
+            {
+                using (var output = File.Create(zip64Path))
+                {
+                    output.Write(classic, 0, classic.Length - 22);
+                    output.Write(locator);
+                    output.Write(classic, classic.Length - 22, 22);
+                }
+                ApkPackSource.FromUri("jar:" + new Uri(zip64Path).AbsoluteUri + "!/assets/packs");
+                return false;
+            }
+            catch (InvalidDataException error) { return error.Message.Contains("ZIP64"); }
+            finally { File.Delete(zip64Path); }
         }
 
         private sealed class PausedReader : FileStream

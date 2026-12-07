@@ -33,6 +33,8 @@ struct PackMediaReference
     QJsonObject toJson() const;
 };
 
+using PackResidentMedia = std::set<std::pair<QString, PackMediaLocation>>;
+
 struct PackBuildVariant
 {
     harken::studio::types::ObjectId actionStableId = {};
@@ -110,6 +112,7 @@ private:
 
 namespace PackBuildPlanning {
 
+qint64 residentMediaBytes(const QJsonArray& media, PackResidentMedia resident);
 PackMediaReference mediaReference(const SoundSourceDef& source, const QString& language,
                                   double scheduleOffsetSec, const MediaConversionRequest& input,
                                   const QString& conversionKey);

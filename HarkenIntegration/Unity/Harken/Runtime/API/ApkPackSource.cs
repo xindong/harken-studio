@@ -24,18 +24,31 @@ namespace Harken
                 try
                 {
                     using var reader = new BinaryReader(file, Encoding.UTF8, true);
-                    file.Position = Header;
-                    if (reader.ReadUInt32() != 0x04034b50) throw new InvalidDataException();
-                    file.Position += 2;
-                    if ((reader.ReadUInt16() & 1) != 0 || reader.ReadUInt16() != Method) throw new InvalidDataException();
-                    file.Position += 16;
-                    int nameSize = reader.ReadUInt16(), extra = reader.ReadUInt16();
-                    if (Encoding.UTF8.GetString(reader.ReadBytes(nameSize)) != Name) throw new InvalidDataException();
-                    long start = file.Position + extra;
-                    if (start + Length > Directory) throw new InvalidDataException();
-                    return new ApkRange(file, start, Length);
+                    return new ApkRange(file, DataStart(reader), Length);
                 }
                 catch { file.Dispose(); throw; }
+            }
+
+            private long DataStart(BinaryReader reader)
+            {
+                var file = reader.BaseStream;
+                file.Position = Header;
+                if (reader.ReadUInt32() != 0x04034b50) throw new InvalidDataException();
+                file.Position += 2;
+                if ((reader.ReadUInt16() & 1) != 0 || reader.ReadUInt16() != Method) throw new InvalidDataException();
+                file.Position += 16;
+                int nameSize = reader.ReadUInt16(), extra = reader.ReadUInt16();
+                if (Encoding.UTF8.GetString(reader.ReadBytes(nameSize)) != Name) throw new InvalidDataException();
+                long start = file.Position + extra;
+                if (start + Length > Directory) throw new InvalidDataException();
+                return start;
+            }
+
+            internal bool IsRuntimeMedia(BinaryReader reader)
+            {
+                if (Method != 0 || Length < 8) return false;
+                reader.BaseStream.Position = DataStart(reader);
+                return PackPaths.HasRuntimeMediaSignature(reader.ReadBytes(8));
             }
         }
 
@@ -74,6 +87,12 @@ namespace Harken
             int count = BitConverter.ToUInt16(tail, end + 10);
             long directory = BitConverter.ToUInt32(tail, end + 16);
             long limit = file.Length - tailSize + end;
+            if (limit >= 20)
+            {
+                file.Position = limit - 20;
+                if (reader.ReadUInt32() == 0x07064b50)
+                    throw new InvalidDataException("ZIP64 APKs are not supported.");
+            }
             if (BitConverter.ToUInt16(tail, end + 8) != count ||
                 directory + BitConverter.ToUInt32(tail, end + 12) != limit) throw new InvalidDataException();
             file.Position = directory;
@@ -107,7 +126,7 @@ namespace Harken
                 string id = PackPaths.MediaFileId(relative.Substring(fileName));
                 if (id == null) continue;
                 string key = relative.Substring(0, fileName) + id;
-                if (relative.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) && entries.ContainsKey(key)) continue;
+                if (relative.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) && !asset.Value.IsRuntimeMedia(reader)) continue;
                 media[key] = media.ContainsKey(key) ? null : asset.Value;
             }
         }

@@ -3869,6 +3869,8 @@ TEST(ProjectPackExport, ProjectBuildReuseRestoresRowsAfterReload)
             ? initial.platforms.front() : added.platforms.front();
         EXPECT_EQ(platform.result.objectCount, previous.result.objectCount);
         EXPECT_EQ(platform.result.mediaCount, previous.result.mediaCount);
+        EXPECT_GT(previous.result.residentMediaBytes, 0);
+        EXPECT_EQ(platform.result.residentMediaBytes, previous.result.residentMediaBytes);
         EXPECT_EQ(platform.result.actionCount, previous.result.actionCount);
         EXPECT_EQ(platform.result.warnings, previous.result.warnings);
         EXPECT_EQ(platform.result.globalWarnings, previous.result.globalWarnings);

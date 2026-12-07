@@ -25,7 +25,8 @@
 | 调用顺序与生命周期 | 不缓存局部值或重排跨 scope 写入 | 同步提交，显式无效 Emitter 拒绝，组件销毁结束 Emitter 及其局部状态 | 一致 |
 | 原生库版本 | 发行构建不含开发能力 | 随包提供正式版 `HarkenEngine` 与开发版 `HarkenEngineDev`；项目设置可选自动、正式或开发，自动时编辑器与 Development Build 使用开发版；ABI 主版本不一致时拒绝启动 | 已实现 |
 | 容量 | 运行期存储按需增长 | Pack、Action、firing、Emitter 与 Variable 不再有可配置上限；Max Voices 默认 0，按需增长至 16384；旧设置属性标记废弃且无效 | 已实现 |
-| Pack 读取形式 | 同一套启动与准备入口覆盖各交付形式 | 支持目录、StreamingAssets（含 Android）、自定义同步与异步 reader、TextAsset；目录来源识别逐包压缩和 Windows 常驻发布形式 | 已实现 |
+| Pack 读取形式 | 同一套启动与准备入口覆盖各交付形式 | 桌面目录的普通 `.bytes` 按路径检查与加载，`PackBootstrap` 自动交付相邻的 `Media/`。目录也支持逐包 gzip 和 Windows 常驻 `.hrp`。自定义 reader 与 TextAsset 以整块内存交付 | 已实现 |
+| Android APK | 包内资产可按偏移读取 | Pack 与外置 `Media/` 通过同一类回调随机读取 APK 内的未压缩条目。Gradle 后处理将已识别的 Harken 资产路径保存到各模块的 `.harken-uncompressed-assets.txt`，由 Groovy 或 Kotlin 构建脚本加入 `androidResources.noCompress`。APK 使用标准 ZIP 目录，遇到 ZIP64 报错 | 已实现 |
 | Pack 元数据 | 每个包版本只读取一个元数据版本 | 当前为 5，其他版本返回 `VN_BAD_PACK`，Pack 二进制版本由引擎校验 | 一致 |
 | 语言切换 | 会话内切换且不产生混合状态 | `SetLanguageAsync` 成组替换已装载的 Action，失败不改变任何内容；`SetActionLanguageAsync` 按单个 Action 独立选语言（全局切换后恢复会话语言）；已在播放的声音保持原语言与路由 | 已实现 |
 | 首关启动 | 启动与首关准备可并行 | `StartLevelAsync` 启动会话并准备首关 Action；Windows 在装载期间后台打开设备，默认组件启动同样提前打开设备 | 已实现 |

@@ -110,6 +110,7 @@ public:
         int     objectCount = 0;
         int     mediaCount  = 0;
         int     residentMediaCount = 0;
+        qint64  residentMediaBytes = 0;
         int     actionCount  = 0;
         QString error;
         QStringList warnings;

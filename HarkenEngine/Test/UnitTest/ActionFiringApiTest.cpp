@@ -34265,17 +34265,10 @@ TEST(ActionFiringContract, RelativeSeekFrameOverflowRefusesWithoutTicket) {
     EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(ticket));
 }
 
-void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
-                          const std::string& runtimeMediaPath, unsigned actionCount = 1) {
+void ActivateCanonicalActionContent(harken::ContainerWorldInstallViewV1 world,
+    harkentest::packfoundation::ImageBuilder& content, const std::string& path) {
     using namespace harken;
     using namespace harkentest::packfoundation;
-    const auto second = engine.registry.Lookup(CanonicalActionWorld::kSecondSound);
-    auto world = ContainerWorldInstallViewV1{};
-    world.identity.projectId = image.world.identity.projectId;
-    world.playableProperties = image.properties;
-    world.playablePropertyCount = second.Valid() ? 2 : 1;
-    world.actions = &image.actions[9];
-    world.actionCount = actionCount;
     world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
     world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
     std::vector<std::uint8_t> body;
@@ -34287,19 +34280,46 @@ void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
     header.packStableId = kResidentPackStableId;
     header.partitionRevision = 1;
-    header.ownedDefinitionCount = world.playablePropertyCount + world.actionCount;
+    header.ownedDefinitionCount = world.variableCount + world.playablePropertyCount + world.actionCount;
     ApplyCanonicalBusTriple(&header, DefaultFixtureBusTriple());
     std::vector<std::uint8_t> partition(header.headerBytes + body.size());
     SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
     header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
     SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
     std::copy(body.begin(), body.end(), partition.begin() + header.headerBytes);
-    ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
     content.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kResidentPackStableId,
         RequirementPayload(kResidentPackStableId, 1, 1, header.ownedDefinitionCount, body.size()));
     content.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kResidentPackStableId, std::move(partition));
     content.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(kInitPackStableId, 1, DefaultFixtureBusTriple()), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+    const std::string initPath = path + ".init.pack";
+    const std::string contentPath = path + ".pack";
+    ASSERT_TRUE(harkentest::WriteBytes(initPath, harkentest::BuildMasterOnlyInitBytes()));
+    ASSERT_TRUE(harkentest::WriteBytes(contentPath, content.Build()));
+    VnCanonicalPackSetMemberV1 members[2]{};
+    VnCanonicalPackSetMemberResultV1 rows[2]{};
+    for (unsigned index = 0; index < 2; ++index) {
+        members[index].structSize = sizeof(members[index]);
+        members[index].packStableId = index ? kResidentPackStableId : kInitPackStableId;
+        members[index].packKind = index ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
+        members[index].utf8Path = index ? contentPath.c_str() : initPath.c_str();
+        rows[index].structSize = sizeof(rows[index]);
+    }
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, rows, report));
+}
+
+void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
+                          const std::string& runtimeMediaPath, unsigned actionCount = 1) {
+    using namespace harken;
+    const auto second = engine.registry.Lookup(CanonicalActionWorld::kSecondSound);
+    auto world = ContainerWorldInstallViewV1{};
+    world.identity.projectId = image.world.identity.projectId;
+    world.playableProperties = image.properties;
+    world.playablePropertyCount = second.Valid() ? 2 : 1;
+    world.actions = &image.actions[9];
+    world.actionCount = actionCount;
+    harkentest::packfoundation::ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
     std::ifstream file(runtimeMediaPath, std::ios::binary);
     ASSERT_TRUE(file.good());
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
@@ -34318,21 +34338,101 @@ void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
         harkentest::AddSoundRuntimeMedia(content, CanonicalActionWorld::kSecondSound, false, harkentest::BuildRuntimeMediaBytes(spec, samples));
         ASSERT_EQ(VN_OK, Vn_UnregisterPCM(CanonicalActionWorld::kSecondSound));
     }
-    const std::string initPath = runtimeMediaPath + ".init.pack";
-    const std::string contentPath = runtimeMediaPath + ".pack";
-    ASSERT_TRUE(harkentest::WriteBytes(initPath, harkentest::BuildMasterOnlyInitBytes()));
-    ASSERT_TRUE(harkentest::WriteBytes(contentPath, content.Build()));
-    VnCanonicalPackSetMemberV1 members[2]{};
-    VnCanonicalPackSetMemberResultV1 rows[2]{};
-    for (unsigned index = 0; index < 2; ++index) {
-        members[index].structSize = sizeof(members[index]);
-        members[index].packStableId = index ? kResidentPackStableId : kInitPackStableId;
-        members[index].packKind = index ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
-        members[index].utf8Path = index ? contentPath.c_str() : initPath.c_str();
-        rows[index].structSize = sizeof(rows[index]);
+    ASSERT_NO_FATAL_FAILURE(ActivateCanonicalActionContent(world, content, runtimeMediaPath));
+}
+
+void CheckContainerRuntimeMedia(bool variableControl, bool external, bool streamed) {
+    using namespace harken;
+    constexpr std::uint32_t rate = 48000;
+    constexpr std::uint32_t frames = 4096;
+    VnConfig config = harkentest::MakeNullConfig(8, 64, rate);
+    config.maxStreams = 4;
+    config.streamRingFrames = 8192;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const std::vector<float> first(frames, 0.25f), second(frames, -0.25f);
+    const auto source = CanonicalActionWorld::kFirstSound;
+    const auto target = CanonicalActionWorld::kSecondSound;
+    CanonicalActionWorld image(123, 456);
+    if (variableControl) {
+        image.MakeImmediateVariableControlPlayThenSetValueAction();
+        image.containers[3].discreteTiming = 1;
+        image.containers[3].evaluationPeriodFrames = 64;
+        image.EnableNaturalEndVariableControlTransition(128, 64);
+    } else if (streamed) {
+        image.MakeImmediateContainerToQueuePlayAction();
+    } else {
+        image.MakeImmediateSequenceQueuePlayAction();
     }
-    VnCanonicalPackSetActivationReportV1 report{};
-    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, rows, report));
+    auto world = image.world;
+    world.capacity = {};
+    world.actions = &image.actions[9];
+    world.actionCount = 1;
+    const auto directory = std::filesystem::path(HARKEN_TEMP_DIR) /
+        (std::string(variableControl ? "variable-media-" : "queue-media-") +
+         (external ? "external-" : "embedded-") + (streamed ? "stream" : "resident"));
+    harkentest::packfoundation::ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
+    auto bytes = harkentest::BuildRuntimeMediaBytes({}, first);
+    if (external) {
+        const auto root = directory / "Media";
+        std::filesystem::create_directories(root);
+        ASSERT_TRUE(harkentest::WriteBytes(root / ObjectIdString(source), bytes));
+        ASSERT_EQ(VN_OK, Vn_SetMediaRoot(root.string().c_str()));
+        std::vector<std::uint8_t> reference(sizeof(HkPackSoundMediaReference));
+        StoreObjectId(reference.data(), source);
+        StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EXTERNAL);
+        StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, loadMode),
+            streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+        content.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, source, std::move(reference));
+    } else {
+        harkentest::AddSoundRuntimeMedia(content, source, streamed, std::move(bytes));
+    }
+    harkentest::AddSoundRuntimeMedia(content, target, !variableControl && !streamed,
+        harkentest::BuildRuntimeMediaBytes({}, second));
+    ASSERT_NO_FATAL_FAILURE(ActivateCanonicalActionContent(world, content, (directory / "World").string()));
+
+    auto post = ValidPostDesc();
+    post.actionId = image.actions[9].actionStableId;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    bool heardSource = false, heardTarget = false, preparedRetarget = false;
+    for (unsigned block = 0; block < 256 && !heardTarget; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        if (variableControl && !preparedRetarget) {
+            preparedRetarget = std::any_of(engine.playableServices.begin(), engine.playableServices.end(),
+                [](const auto& row) { return row.variableControlDiscreteRetargetPrepared; });
+        }
+        engine.streams.SyncServe();
+        engine.nullBackend.Pump(1);
+        const auto* samples = engine.nullBackend.LastBlock();
+        for (std::uint32_t sample = 0; sample < config.blockFrames * engine.nullBackend.Channels(); ++sample) {
+            if (samples[sample] > 0.01f) heardSource = true;
+            if (heardSource && samples[sample] < -0.01f) heardTarget = true;
+        }
+    }
+    EXPECT_TRUE(heardSource);
+    EXPECT_TRUE(heardTarget);
+    if (variableControl) EXPECT_TRUE(preparedRetarget);
+}
+
+TEST(ActionFiringApi, PackedQueuePlaysThroughStreamedSound) {
+    for (const bool external : {false, true}) {
+        SCOPED_TRACE(external);
+        ASSERT_NO_FATAL_FAILURE(CheckContainerRuntimeMedia(false, external, true));
+    }
+    ASSERT_NO_FATAL_FAILURE(CheckContainerRuntimeMedia(false, false, false));
+}
+
+TEST(ActionFiringApi, PackedVariableControlNaturalEndUsesPlayingMedia) {
+    for (const bool external : {false, true}) {
+        for (const bool streamed : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "external=" << external << " streamed=" << streamed);
+            ASSERT_NO_FATAL_FAILURE(CheckContainerRuntimeMedia(true, external, streamed));
+        }
+    }
 }
 
 TEST(ActionFiringContract, SeekPreservesResamplingOfNonUnityPitch) {

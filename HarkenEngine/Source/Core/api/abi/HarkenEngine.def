@@ -55,7 +55,6 @@ EXPORTS
     Vn_QueryVariableTicket
     Vn_RegisterAttenuation
     Vn_RegisterBinding
-    Vn_RegisterMediaFile
     Vn_RegisterPCM
     Vn_ReleaseActionFiring
     Vn_ReleaseActionSeek
@@ -123,7 +122,6 @@ EXPORTS
     Vn_UnloadPack
     Vn_UnloadPackEx
     Vn_UnregisterBinding
-    Vn_UnregisterMediaFile
     Vn_UnregisterPCM
     Vn_Update
     Vn_VisitResidentPackDirectoryV1

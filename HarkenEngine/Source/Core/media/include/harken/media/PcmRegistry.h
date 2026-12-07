@@ -311,7 +311,6 @@ public:
     // be unregistered and reused by anyone (the registry stays
     // source-agnostic). Internal surface only; callers that do not track
     // provenance ignore it.
-    VnResult RegisterResidentFile(VnSoundId soundId, const StreamByteSource& source, std::uint64_t budget);
 
     VnResult RegisterPCM(VnSoundId soundId, const VnPCMDesc* desc,
                          std::uint64_t* outCookie = nullptr,

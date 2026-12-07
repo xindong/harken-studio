@@ -459,6 +459,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 {"object_count", result.objectCount},
                 {"media_count", result.mediaCount},
                 {"resident_media_count", result.residentMediaCount},
+                {"resident_media_bytes", result.residentMediaBytes},
                 {"media_cache_hits", result.mediaCacheHits},
                 {"media_conversions", result.mediaConversions},
                 {"media", result.media},

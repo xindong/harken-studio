@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEditor.Android;
 using UnityEngine;
 
@@ -16,20 +17,21 @@ namespace Harken.Unity.Editor
         public void OnPostGenerateGradleAndroidProject(string path)
         {
             string assets = Path.Combine(path, "src", "main", "assets");
-            var suffixes = new SortedSet<string>(StringComparer.Ordinal);
-            CollectSeekableSuffixes(assets, suffixes);
-            CollectSeekableSuffixes(Application.streamingAssetsPath, suffixes);
-            if (suffixes.Count == 0) return;
-            string setting = "android.aaptOptions.noCompress " + string.Join(", ",
-                suffixes.Select(suffix => "'" + suffix.Replace("\\", "\\\\").Replace("'", "\\'") + "'"));
-            KeepMediaSeekable(Path.Combine(path, "build.gradle"), setting);
-            string launcher = Path.Combine(path, "..", "launcher", "build.gradle");
-            if (File.Exists(launcher)) KeepMediaSeekable(launcher, setting);
+            var seekable = new SortedSet<string>(StringComparer.Ordinal);
+            CollectSeekableAssets(assets, seekable);
+            CollectSeekableAssets(Application.streamingAssetsPath, seekable);
+            KeepMediaSeekable(path, seekable, "LibraryExtension", required: true);
+            KeepMediaSeekable(Path.Combine(path, "..", "launcher"), seekable, "ApplicationExtension", required: false);
         }
 
-        private static void CollectSeekableSuffixes(string directory, SortedSet<string> suffixes)
+        private static void CollectSeekableAssets(string directory, SortedSet<string> seekable)
         {
             if (!Directory.Exists(directory)) return;
+            void AddAsset(string path)
+            {
+                string relative = Path.GetRelativePath(directory, path).Replace('\\', '/');
+                if (PackPaths.IsSafeRelativePath(relative)) seekable.Add("assets/" + relative);
+            }
             foreach (string init in Directory.EnumerateFiles(directory, "Init.bytes", SearchOption.AllDirectories))
             {
                 try
@@ -49,23 +51,61 @@ namespace Harken.Unity.Editor
                 }
                 catch (IOException) { continue; }
                 catch (UnauthorizedAccessException) { continue; }
-                suffixes.Add("bytes");
-                var media = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(init), "Media"));
+                AddAsset(init);
+                var platform = new DirectoryInfo(Path.GetDirectoryName(init));
+                foreach (var folder in platform.EnumerateDirectories().Prepend(platform))
+                {
+                    if ((folder != platform && folder.Name == "Media") || !PackPaths.IsMediaDirectory(folder)) continue;
+                    foreach (var pack in folder.EnumerateFiles("*.bytes"))
+                        if (File.Exists(Path.ChangeExtension(pack.FullName, ".json"))) AddAsset(pack.FullName);
+                }
+                var media = new DirectoryInfo(Path.Combine(platform.FullName, "Media"));
                 if (!PackPaths.IsMediaDirectory(media)) continue;
                 foreach (var source in media.EnumerateDirectories().Prepend(media))
                     foreach (var file in PackPaths.MediaFiles(source))
                     {
-                        if (file.Extension.Equals(".meta", StringComparison.OrdinalIgnoreCase) &&
-                            File.Exists(Path.ChangeExtension(file.FullName, null))) continue;
-                        suffixes.Add(file.Extension.Length == 0 ? file.Name : file.Extension.Substring(1));
+                        if (file.Extension.Equals(".meta", StringComparison.OrdinalIgnoreCase))
+                        {
+                            using var input = new BinaryReader(file.OpenRead());
+                            if (!PackPaths.HasRuntimeMediaSignature(input.ReadBytes(8))) continue;
+                        }
+                        AddAsset(file.FullName);
                     }
             }
         }
 
-        private static void KeepMediaSeekable(string project, string setting)
+        private static void KeepMediaSeekable(string module, SortedSet<string> seekable, string extension, bool required)
         {
-            if (File.ReadAllText(project).IndexOf(setting, StringComparison.Ordinal) < 0)
-                File.AppendAllText(project, Environment.NewLine + setting + Environment.NewLine);
+            string project = Path.Combine(module, "build.gradle");
+            bool kotlin = !File.Exists(project);
+            if (kotlin) project += ".kts";
+            if (!File.Exists(project))
+            {
+                if (required && seekable.Count > 0) throw new FileNotFoundException("Android Gradle module script was not generated.", project);
+                return;
+            }
+
+            const string marker = " // Harken random-access assets";
+            const string fileName = ".harken-uncompressed-assets.txt";
+            string manifest = Path.Combine(module, fileName);
+            string original = File.ReadAllText(project);
+            string updated = Regex.Replace(original, @"(?m)^.*" + Regex.Escape(marker) + @"\r?\n?", "");
+            if (seekable.Count > 0)
+            {
+                string paths = string.Join("\n", seekable) + "\n";
+                if (!File.Exists(manifest) || File.ReadAllText(manifest) != paths)
+                    File.WriteAllText(manifest, paths);
+                string charset = kotlin ? "Charsets.UTF_8" : "\"UTF-8\"";
+                string items = "file(\"" + fileName + "\").readLines(" + charset + ")";
+                string setting = kotlin
+                    ? "(extensions.getByName(\"android\") as com.android.build.api.dsl." + extension +
+                        ").androidResources.noCompress.addAll(" + items + ")"
+                    : "android.androidResources.noCompress.addAll(" + items + ")";
+                if (!updated.EndsWith("\n", StringComparison.Ordinal)) updated += Environment.NewLine;
+                updated += setting + marker + Environment.NewLine;
+            }
+            else File.Delete(manifest);
+            if (updated != original) File.WriteAllText(project, updated);
         }
     }
 }

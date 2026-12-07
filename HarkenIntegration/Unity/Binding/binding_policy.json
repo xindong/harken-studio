@@ -271,17 +271,14 @@
       ],
       "constants": [
         "VN_MONITOR_",
-        "VN_PREVIEW_",
-        "VN_MEDIA_LOAD_"
+        "VN_PREVIEW_"
       ],
       "functions": [
         "Vn_Monitor",
         "Vn_QueryActionPlaybackReadiness",
         "VnPreview_",
         "Vn_QueryHostOutputFormat",
-        "Vn_RenderHostOutput",
-        "Vn_RegisterMediaFile",
-        "Vn_UnregisterMediaFile"
+        "Vn_RenderHostOutput"
       ],
       "results": [
         "VN_MONITOR_"

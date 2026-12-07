@@ -7,7 +7,6 @@
 #include "Common/TestUtil.h"
 #include "Common/MonitorExecutionTestSupport.h"
 
-#include "harken/media/ExternalMediaFile.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/RuntimeMediaPlayback.h"
 #include "harken/media/StreamManager.h"

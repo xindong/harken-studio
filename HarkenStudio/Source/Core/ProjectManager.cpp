@@ -5866,10 +5866,11 @@ bool ProjectManager::restoreFieldGroupsInternal(
                                                      replacement, expectedBefore);
     if (!prepared.ok()) return false;
     if (!prepared.changed) return true;
-    item->fieldGroups.mediaLoading = replacement.mediaLoading;
-    const bool mediaLoadingOnly = item->fieldGroups == replacement;
+    const auto& validated = *prepared.after;
+    item->fieldGroups.mediaLoading = validated.mediaLoading;
+    const bool mediaLoadingOnly = item->fieldGroups == validated;
     if (!mediaLoadingOnly) {
-        item->fieldGroups = replacement;
+        item->fieldGroups = validated;
         if (!refreshFieldGroupDerivedViews(*m_currentProject)) {
             item->fieldGroups = *prepared.before;
             return false;

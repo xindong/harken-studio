@@ -35,6 +35,20 @@ QJsonObject PackMediaReference::toJson() const
     return result;
 }
 
+qint64 PackBuildPlanning::residentMediaBytes(const QJsonArray& media, PackResidentMedia resident)
+{
+    qint64 bytes = 0;
+    for (const auto& value : media) {
+        const auto row = value.toObject();
+        const auto location = row.value(QStringLiteral("location")).toString() == QStringLiteral("separateMediaFile")
+            ? PackMediaLocation::SeparateMediaFile : PackMediaLocation::Embedded;
+        const auto size = row.value(QStringLiteral("outputBytes")).toInteger();
+        if (size > 0 && resident.erase({row.value(QStringLiteral("mediaId")).toString(), location}))
+            bytes += size;
+    }
+    return bytes;
+}
+
 QJsonArray PackBuildVariant::mediaReferencesJson() const
 {
     QJsonArray result;

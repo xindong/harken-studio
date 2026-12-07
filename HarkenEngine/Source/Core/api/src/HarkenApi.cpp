@@ -8766,6 +8766,24 @@ harken::KnownCompletionFactsV1 CompletionFactsForVoice(
     return facts;
 }
 
+bool ResolveQueueCompletionFacts(const harken::Engine& engine,
+    const harken::EnginePlayableMemberRecord& member,
+    const harken::PackPartitionLease* lease,
+    harken::KnownCompletionFactsV1& facts) noexcept {
+    const auto input = member.voice.Input();
+    if (input.facts == nullptr) return false;
+    harken::PCMView media{};
+    if (!input.facts->streamed && !input.facts->capturedMedia.Valid()) {
+        if (lease != nullptr) {
+            if (engine.packs.LookupExactClosure(lease->resourceClosureToken,
+                    member.leaf.stableId, engine.registry, &media) != VN_OK) return false;
+        } else media = engine.registry.Lookup(member.leaf.stableId);
+        if (!media.Valid()) return false;
+    }
+    facts = CompletionFactsForVoice(engine, input, media);
+    return true;
+}
+
 bool AppendTimelineBindingCommands(
     harken::Engine& engine, VnVoiceHandle render, std::uint32_t* commandIndex,
     const harken::VariableReadCutReader* reader = nullptr,
@@ -41146,30 +41164,38 @@ VariableRetargetPrepareStatus PrepareVariableControlDiscreteReplacement(
     if (sourceBoundary) {
         sourceStopFrame = 0;
         for (std::uint32_t index = 0; index < sourceMemberCount; ++index) {
-            const std::size_t sourceSlot = sourceSlots[index];
-            const auto& currentVoice = engine.ReadPlayableMember(sourceSlot).voice.Facts();
-            const harken::PlayableRefV1& currentLeaf =
-                engine.ReadPlayableMember(sourceSlot).leaf;
-            harken::PCMView currentMedia{};
-            if (row.Invocation().packLease.leaseToken != 0) {
-                if (engine.packs.LookupExactClosure(row.Invocation().packLease.resourceClosureToken,
-                        currentLeaf.stableId, engine.registry, &currentMedia) != VN_OK)
-                    return VariableRetargetPrepareStatus::Retry;
-            } else currentMedia = engine.registry.Lookup(currentVoice.soundId);
-            const std::uint64_t currentStartFrame =
-                engine.ReadPlayableMember(sourceSlot).startFrame;
-            if (!currentMedia.Valid() ||
-                currentMedia.contentRevision != currentLeaf.contentRevision ||
-                currentMedia.sampleRate !=
-                    engine.config.mixRate.SampleRate() ||
-                currentVoice.pitchRatio != 1.0f ||
-                currentVoice.loopCount != 1u ||
-                currentVoice.sourceStartFrame > currentMedia.frames ||
-                engine.voices.RenderWorkerCount() != 0) {
+            const auto& member = engine.ReadPlayableMember(sourceSlots[index]);
+            const auto& currentVoice = member.voice.Facts();
+            std::uint64_t currentStartFrame = member.startFrame;
+            std::uint64_t frameCount = currentVoice.streamFrameCount;
+            std::uint32_t sampleRate = currentVoice.streamSampleRate;
+            if (currentVoice.streamed) {
+                currentStartFrame = member.completion.sourceActualStartFrame;
+                if (currentStartFrame == UINT64_MAX) return VariableRetargetPrepareStatus::Retry;
+            } else {
+                auto media = currentVoice.capturedMedia;
+                if (!media.Valid()) {
+                    bool explicitMediaReference = false;
+                    const auto& lease = row.Invocation().packLease;
+                    if (lease.leaseToken != 0) {
+                        harken::PCMRegistry::PackReference reference;
+                        if (engine.packs.LookupExactClosureReference(lease.resourceClosureToken,
+                                member.leaf.stableId, engine.registry, &reference, nullptr, nullptr,
+                                &explicitMediaReference) != VN_OK) return VariableRetargetPrepareStatus::Retry;
+                        media = reference.View();
+                    } else media = engine.registry.Lookup(currentVoice.soundId);
+                    if (!media.Valid() || (!explicitMediaReference && media.contentRevision != member.leaf.contentRevision))
+                        return VariableRetargetPrepareStatus::Retry;
+                }
+                frameCount = media.frames;
+                sampleRate = media.sampleRate;
+            }
+            if (frameCount == 0 || sampleRate != engine.config.mixRate.SampleRate() ||
+                currentVoice.pitchRatio != 1.0f || currentVoice.loopCount != 1u ||
+                currentVoice.sourceStartFrame > frameCount || engine.voices.RenderWorkerCount() != 0) {
                 return VariableRetargetPrepareStatus::Retry;
             }
-            const std::uint64_t remainingFrames =
-                currentMedia.frames - currentVoice.sourceStartFrame;
+            const std::uint64_t remainingFrames = frameCount - currentVoice.sourceStartFrame;
             if (remainingFrames > UINT64_MAX - currentStartFrame) {
                 return VariableRetargetPrepareStatus::Fatal;
             }
@@ -92818,8 +92844,8 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
     }
     const auto base = engine.playableStorage.MemberBase(voiceService->partition.slot);
     std::array<std::size_t, harken::kMaxKnownScheduleLeaves> slots{};
-    std::array<harken::PCMView, harken::kMaxKnownScheduleLeaves> media{};
     std::array<harken::KnownCompletionFactsV1, harken::kMaxKnownScheduleLeaves> completionFacts{};
+    const auto* lease = parent.packLeaseOwned || parent.packLeaseBorrowed ? &parent.packLease : nullptr;
     std::uint32_t count = 0;
     for (std::uint32_t voiceIndex = 0; voiceIndex < voiceScratch->voiceStartCount; ++voiceIndex) {
         auto& voice = voiceScratch->voiceStarts[voiceIndex];
@@ -92827,14 +92853,8 @@ bool PrepareQueueCurrentCore(harken::Engine& engine,
             const auto slot = base + offset;
             if (voice.renderHandle == 0 || engine.ReadPlayableMember(slot).render != voice.renderHandle) continue;
             if (count == slots.size()) return false;
-            const auto& captured = engine.ReadPlayableMember(slot).voice;
-            const auto& leaf = engine.ReadPlayableMember(slot).leaf;
-            if (parent.packLeaseOwned || parent.packLeaseBorrowed) {
-                if (engine.packs.LookupExactClosure(parent.packLease.resourceClosureToken,
-                        leaf.stableId, engine.registry, &media[count]) != VN_OK) return false;
-            } else media[count] = engine.registry.Lookup(leaf.stableId);
-            if (!media[count].Valid()) return false;
-            completionFacts[count] = CompletionFactsForVoice(engine, captured.Input(), media[count]);
+            if (!ResolveQueueCompletionFacts(engine, engine.ReadPlayableMember(slot), lease,
+                    completionFacts[count])) return false;
             std::uint64_t duration = 0;
             const auto classification = harken::ResolveKnownCompletionDuration(
                 completionFacts[count], &duration);
@@ -102672,13 +102692,9 @@ bool PrepareQueueSoundTargetCompletion(harken::Engine& engine,
     if (!engine.ResolvePlayableMember(native.members[0], &owner, &slot) || owner != scratch.row) return false;
     auto& member = engine.MutablePlayableMember(slot);
     auto& voice = scratch.voiceStarts[0];
-    harken::PCMView media{};
-    if (scratch.packLeaseOwned || scratch.packLeaseBorrowed) {
-        if (engine.packs.LookupExactClosure(scratch.packLease.resourceClosureToken,
-                member.leaf.stableId, engine.registry, &media) != VN_OK) return false;
-    } else media = engine.registry.Lookup(member.leaf.stableId);
-    if (!media.Valid() || member.render != voice.renderHandle) return false;
-    auto facts = CompletionFactsForVoice(engine, member.voice.Input(), media);
+    const auto* lease = scratch.packLeaseOwned || scratch.packLeaseBorrowed ? &scratch.packLease : nullptr;
+    harken::KnownCompletionFactsV1 facts{};
+    if (member.render != voice.renderHandle || !ResolveQueueCompletionFacts(engine, member, lease, facts)) return false;
     std::uint64_t duration = 0;
     const auto predictability = harken::ResolveKnownCompletionDuration(facts, &duration);
     if (predictability == harken::CompletionPredictability::SignalOnly) return true;
@@ -114458,32 +114474,6 @@ VnResult Vn_ActivateCanonicalPackSetV2(
         return VN_DEVICE_ERROR;
     }
     });
-}
-
-VnResult Vn_RegisterMediaFile(VnSoundId soundId, const char* utf8Path, uint32_t loadMode) {
-    return harken::detail::InvokeApi([&]() -> VnResult {
-        if (harken::detail::CanonicalSetMutationBlocked()) return VN_IN_USE;
-        auto* engine = harken::detail::g_engine;
-        if (!engine || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
-        if (loadMode != VN_MEDIA_LOAD_RESIDENT || !utf8Path || !*utf8Path) return VN_INVALID_ARG;
-        TraceStateful(engine, harken::kTraceCallRegisterResidentMediaFile).ObjectId(soundId).FileRef(utf8Path);
-        if (engine->registry.CookieOf(soundId)) return VN_IN_USE;
-        try {
-            auto source = harken::OpenStreamByteSource(utf8Path);
-            if (!source) return VN_BAD_STREAM_FILE;
-            return engine->registry.RegisterResidentFile(soundId, *source, engine->config.maxPackDecodeStagingBytes);
-        } catch (const harken::detail::PackDecodeCapacity&) {
-            return VN_PACK_RESIDENT_CAPACITY;
-        } catch (const std::bad_alloc&) {
-            harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
-            return VN_OUT_OF_MEMORY;
-        }
-    });
-}
-
-VnResult Vn_UnregisterMediaFile(VnSoundId soundId, uint32_t loadMode) {
-    if (loadMode == VN_MEDIA_LOAD_RESIDENT) return Vn_UnregisterPCM(soundId);
-    return VN_INVALID_ARG;
 }
 
 } // extern "C"

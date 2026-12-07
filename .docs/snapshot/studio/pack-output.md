@@ -31,7 +31,7 @@ PCM 和 Vorbis 共用运行时媒体封装。Studio 的 `HARKEN_STUDIO_MEDIA_FIL
 
 CLI 构建结果的每条媒体记录包含媒体 ID、转换 key、实际源语言、位置、读取方式、格式、源大小与转换产物大小，以及适用的外置路径。成功包的记录保存在 `builds.json`，供下次增量构建及部分发布恢复报告。更改 Studio 输出后缀后，单包导出会给独占媒体改名，未选包仍引用的共享媒体沿用原路径。全量导出时共享媒体和伴随 JSON 一同更新。
 
-构建报告的 `resident_media_count` 只统计常驻引用。每个包内按（媒体 ID、内嵌或外置位置）去重，再对各包的数量求和。同一包内，同一媒体同时用于内嵌常驻和外置常驻时计两份。
+CLI 和 IPC 构建报告的 `resident_media_count` 与 `resident_media_bytes` 只统计常驻引用。每个包内按媒体 ID 和内嵌或外置位置去重，再按平台汇总各包的数量与运行时媒体产物字节数。同一包内，同一媒体同时用于内嵌常驻和外置常驻时计两份。运行时解码与分配开销另由 Engine 计量。媒体明细使用 `location` 与 `readMode` 对应二进制引用的 `location` 与 `loadMode`。
 
 ## 导出范围
 
@@ -158,8 +158,8 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | 源载荷读取 | 原生状态变化／不可复用时识别源；实际转换或生成波形时读取稳定副本。已知不变源需要副本时只复制，不再算一遍源摘要 |
 | 稳定源副本 | 本请求内按真实文件共享，使用系统临时目录，释放输入时删除；Windows 读取句柄禁止同时写入／替换，读取完成不重复查状态；其他系统读取前后核对状态，避免把不同内容的头和样本组合使用 |
 | 旧包资源读取 | 只有实际构建需要复用旧包资源时发生；完整相等跳过不读旧包 |
-| 包体写入 | 直接打开目标 .bytes 并截断，按头、目录、条目和媒体顺序写；没有整平台暂存、复制保留包、发布证明、恢复标记或目录事务 |
-| 单文件替换 | JSON、波形和 PCM／Vorbis 缓存仍使用单文件临时写入后替换，避免留下半份共享记录／缓存；不复制或回滚平台目录 |
+| 包体写入 | `QSaveFile` 在目标目录写入头、目录、条目和媒体，提交后替换对应 `.bytes` |
+| 单文件替换 | 包体、JSON、外置媒体、波形和转换缓存各自使用单文件临时写入后替换 |
 | 锁文件 | 输出根 .harken-pack-build.lock、平台 .harken-pack-platform.lock、共享波形 .harken-pack-waveforms.lock；持有期间存在，防止同一输出被同时修改 |
 | 平台大小写改名 | 必要时通过 .harken-pack-rename-* 中转目录完成一次改名；不是打包暂存区 |
 | 转换回收 | 每次实际构建结束后、状态落盘前，按当前工程 Sound／平台／语言的有效源和转换设置推导所需 key。删除无用的媒体缓存、旧 .pcm／.vcm 及其遗留临时文件，删除失败记入日志 |
@@ -171,7 +171,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 
 源身份保留严格的变更状态：Windows 本地 NTFS／ReFS 使用卷／文件 ID、大小、LastWriteTime、ChangeTime；macOS 本地 APFS 使用设备、inode、大小、mtime、ctime；Linux 使用满足精度要求的相应状态。不能可靠获得源状态时不复用旧源摘要。生成的包体、JSON 和波形只保存文件身份、大小、mtime，设为只读不触发重写；这是一般变更检测，不承担内容完整性审计，也不检测人为原位修改后恢复大小和 mtime 的情况。
 
-成功包立即获得构建记录；平台中的另一个包失败不撤销它。构建记录和源状态各在请求末尾保存一次，保存失败只影响后续复用并产生警告。目标包体打开并截断成功后，写入／flush 失败或写入期间取消会关闭并删除本次未完成文件；删除失败报告残留，打开失败保留旧文件，伴随文件后续失败不删除已完整写好的包体。进程崩溃或被强杀仍可能留下不完整文件，不建立恢复机制。独立包继续，没有平台回滚，也不在末尾增加整轮源复检。
+成功包立即获得构建记录。构建记录和源状态各在请求末尾保存一次，保存失败会影响后续复用并产生警告。包体写入失败或提交前取消时，旧目标仍可用。包体提交后，伴随文件若失败，仍保留已完整写好的包体。其他独立包继续构建。
 
 ### 构建期共享与并行
 
@@ -181,7 +181,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 
 媒体准备按源 ID 分组，最多八个工作线程且不超过逻辑处理器数量；同源请求保持原顺序，不同源可以并行。按转换预计输出设置 64 MiB 同时转换预算，单个超预算任务独占；预算不代表进程总内存上限。取消先停止并等待工作线程，再释放结果。
 
-准备好的 PCM 直接交给资源编译，相同内容共享不可变样本和媒体修订；多声道只转换一次 planar 布局。绑定在最终归属确定后序列化一次，包顺序写入，不构造完整包内存映像。平台调度和包结果仍按确定顺序汇总。
+PCM 在转换缓存生成时写成分块 planar 布局，Vorbis 在同一阶段生成压缩包和定位表。资源编译使用转换结果的修订及运行时媒体字节，内嵌与外置原样写入。绑定在最终归属确定后序列化一次，包顺序写入。平台调度和包结果按确定顺序汇总。
 
 ### Wwise 参考边界
 
@@ -195,7 +195,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | Source Control 的逐文件临时输出 | 开启时使用同目录文件名追加 `~` 的路径；`global/anonymous_namespace_dynamic_initializer_for_k_tempNameAddOn.c:11` 定义后缀，`SoundBankFileManager/CopyFilesToOutput_L_class_std_map_L_struct_Sou_e81ea12760b7.c:59` 仅处理需写、无文件错误的项并逐文件 Move。此路径不构成整平台目录事务 |
 | 元数据先写临时文件并比较 | `global/InfoFile_InfoFileGenerator_InfoFile_WriteMainB_15b3a8bd04fa.c:141` 写临时路径，`:367` 比较新旧内容，`:454` 调用 `HandleTempFile`；`SoundBankFileManagerPaths/HandleTempFile.c:16` 相同则删除临时文件，不同且无需 Source Control 处理时删除旧目标并 Move。不能概括成 Wwise 所有文件都直接覆盖 |
 | 单 Bank 失败继续其他 Bank | `SoundBankEngine/GenerateSoundBanksInternal.c:988` 写失败退出当前 Bank 的语言循环，`:1026` 仅 ShouldStop 终止整轮，`:1043` 继续下一 Bank。该 Bank 剩余语言会跳过；平台前置失败仍可阻断该平台 |
-| 失败文件清理 | `SoundBankGenerator/WriteSoundBankToDisk.c:247` 对错误或不允许的超限尝试删除本次选择的路径，没有恢复旧文件。`:154` 的打开失败也能进入该分支；Harken 只删除已成功打开并截断后的未完成文件，不照搬此边界 |
+| 失败文件清理 | `SoundBankGenerator/WriteSoundBankToDisk.c:247` 对错误或不允许的超限尝试删除本次选择的路径。Harken 的 `.bytes` 通过 `QSaveFile` 在提交前保留旧目标 |
 | 冗余产物清理 | `SoundBankFileManager::LoadBankFileInfo` 按 Bank、伴随元数据和 `.wem` 等已知文件类型登记现存产物，生成时标记仍需要的产物。`RemoveUnusedFiles` 删除已存在且不再需要的产物，失败时报告 `Failed to remove unused file`。`RemoveEmptyFolders` 只删除空目录。`SoundBankSettingsPersistence::GetFlags` 处理工程级开关 `bRemoveUnusedGeneratedFiles` |
 | 收尾保存缓存 | `SoundBankEngine/GenerateSoundBanksInternal.c:290` 统一调用缓存 Save；`lib/SoundBankInfoCache/Save.c:98` 直接覆盖写 .dat，并未先判断整个缓存是否变化；`:147` 起仅对更新的 Bank 补查写入时间。收尾没有重新读取所有 Bank 载荷的证据 |
 
@@ -205,11 +205,11 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
-| schemaVersion | 整数 | Pack 合同版本，当前为 5，与包体及伴随 JSON 一致 |
+| packMetadataVersion | 整数 | PackMetadata 合同版本，当前为 5，与包伴随 JSON 的字段一致 |
 | projectGuid | 字符串 | 项目稳定 GUID，规范小写形式 |
 | projectName | 字符串 | 项目名称 |
 | studioVersion | 字符串 | 执行导出的 Studio 软件版本 |
-| studioSchemaVersion | 整数 | Editor 合同版本，当前为 9 |
+| studioSchemaVersion | 整数 | Editor 合同版本，当前为 10 |
 | platforms | 数组 | 完整平台配置，每项仅含 guid、name、basePlatform |
 | languages | 字符串数组 | 完整语言名称，不含 SFX；未配置时为空数组 |
 
@@ -219,7 +219,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 
 | 字段 | 存在条件 | 内容 |
 |---|---|---|
-| schemaVersion | 必需 | 与包体相同的 Pack 合同版本 |
+| packMetadataVersion | 必需 | 伴随 JSON 的 PackMetadata 合同版本 |
 | name、guid | Action 名称映射 | Action 名称与稳定 GUID |
 | variables | 有 Variable／Label 映射 | 变量及标签名称映射 |
 | metadata.packStableId | 开启 Export Pack MetaData | 十进制字符串，保留 64 位整数精度 |
@@ -227,6 +227,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | metadata.language | 同上 | 实际构建语言；无语言时为空字符串 |
 | metadata.objects | 同上 | 平铺、按 GUID 去重并稳定排序的依赖对象清单 |
 | metadata.objects[].guid / name / type / path | 对象清单项 | Studio 对象身份、名称、类型和工程对象路径 |
+| media | 开启 Export Pack MetaData，且包引用外置媒体 | 相对平台目录的外置媒体路径数组 |
 | waveforms | 开启波形导出且完整成功 | 波形文件、Sound GUID 及裁剪范围索引；路径优先相对伴随 JSON，无法相对化时使用绝对路径 |
 
 | 对象清单范围 | 当前规则 |
@@ -286,7 +287,7 @@ Pack 的 `.bytes` 布局由 Engine 定义，唯一来源是 `HarkenEngine/Schema
 | 版本 | 与 Studio 的两棵 Schema 树同一机制：`manifest.json` + `current/` + 冻结版本号目录（3、4 为旧 `HarkenSchema` 原文留档）。`HK_PACK_FORMAT_VERSION` 由构建按 manifest 最后一个已发布版本生成到 `harken_pack/PackVersion.h`，当前为 5。发布者经 `.scripts/schema_lock.py stage --pack same|next` 决定是否换代，`--pack` 同时冻结 PackMetadata 与 Pack 二进制。Engine 经 `Vn_QueryPackFormatVersion` 声明可读范围 |
 | 伴随 JSON | 由 Studio 定义，Schema 位于 `HarkenStudio/Schema/PackMetadata`；Engine 不读取伴随文件，Pack 激活只接收二进制 |
 
-有效目录 kind 共 16 个。DiscreteVariable(5)、MeterWiring(6)、Action(10)、InitRoutingCatalog(20)、GameplayCatalog(25)、VariableNameCatalog(28) 已退役，读取端不再接纳；Action 的当前生产数据位于分区 body。Engine 只以 ID 识别创作内容，名称与 ID 的换算由 Studio 与 Integration 依据伴随 JSON 完成。
+当前合同定义 19 个有效目录 kind，其中 SoundMediaReference(30) 和 EmbeddedMedia(31) 记录媒体引用与内嵌范围。DiscreteVariable(5)、MeterWiring(6)、Action(10)、InitRoutingCatalog(20)、GameplayCatalog(25)、VariableNameCatalog(28) 已退役。Action 的当前生产数据位于分区 body。Engine 以 ID 识别创作内容，名称与 ID 的换算由 Studio 与 Integration 依据伴随 JSON 完成。
 
 Studio 按分区选择 body 版本。包含 Ducking 路由或接收器的分区写 V20，语义指纹使用 V7。其余分区写 V18，使用 V5。Studio 检查、复用和增量导出既有 Pack 时按分区头读取 V18 或 V20。Engine 的 Pack 检查与激活按各分区头读取 V18、V19、V20。
 

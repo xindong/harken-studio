@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 
@@ -58,6 +59,7 @@ private:
     QMap<QString, QString> metadataInputs_;
     QMap<QString, QJsonObject> embeddedByPack_;
     QMap<QString, QJsonObject> externalByPack_;
+    QMap<QString, PackResidentMedia> residentByPack_;
     QMap<QString, QString> resources_;
     mutable QHash<QString, bool> packMatches_;
     mutable QHash<QString, bool> packMetadataMatches_;

@@ -458,7 +458,7 @@ struct PackMeta
     bool previousValid = false;
     harken::studio::build::WorldCapacitySummaryV1 previousCapacity;
     QMap<QString, PackMediaReference> externalMedia;
-    int residentMediaCount = 0;
+    PackResidentMedia residentMedia;
     bool retained = false;
     bool metadataUpdated = false;
     bool skipped = false;
@@ -2688,7 +2688,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         packs.push_back(std::move(content));
     }
     for (PackMeta& content : packs) {
-        std::set<std::pair<QString, PackMediaLocation>> resident;
         for (const PackBuildVariant& variant : request.plan->variants) {
             if (std::find(content.actionStableIds.begin(), content.actionStableIds.end(),
                           variant.actionStableId) == content.actionStableIds.end()
@@ -2698,7 +2697,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             for (const auto& media : variant.closure.media) {
                 const auto ref = variant.mediaReferences.constFind(media.soundStableId);
                 if (ref == variant.mediaReferences.cend()) continue;
-                if (ref->readMode == PackMediaReadMode::Resident) resident.emplace(ref->mediaId, ref->location);
+                if (ref->readMode == PackMediaReadMode::Resident)
+                    content.residentMedia.emplace(ref->mediaId, ref->location);
                 if (ref->location == PackMediaLocation::SeparateMediaFile) {
                     const auto path = request.options.packBuildState
                         ? request.options.packBuildState->externalMediaPath(*ref) : ref->externalPath();
@@ -2715,7 +2715,6 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                         .arg(content.name, content.platform, content.language, diagnostic.message));
             }
         }
-        content.residentMediaCount = static_cast<int>(resident.size());
     }
 
     QStringList previousPaths;
@@ -4025,7 +4024,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         if (!pack.retained || pack.packKind == HK_PACK_KIND_INIT) {
             result.fileSize += unit.fileSize;
             result.mediaCount += unit.mediaCount;
-            result.residentMediaCount += pack.residentMediaCount;
+            result.residentMediaCount += static_cast<int>(pack.residentMedia.size());
+            result.residentMediaBytes += PackBuildPlanning::residentMediaBytes(unit.media, pack.residentMedia);
             result.objectCount += unit.objectCount;
             result.actionCount += unit.actionCount;
             const auto path = liveDir.filePath(pack.fileName);

@@ -2437,19 +2437,6 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         result = Vn_SetVoiceEffectParam(handle, slot, paramIndex, value);
         break;
     }
-    case harken::kTraceCallRegisterResidentMediaFile: {
-        const VnObjectId soundId = r.ObjectId();
-        FileRef ref;
-        if (!ReadFileRef(r, &ref)) {
-            return 1;
-        }
-        const int gate = VerifyFileRef(ref);
-        if (gate != 0) {
-            return gate;
-        }
-        result = Vn_RegisterMediaFile(soundId, ref.path.c_str(), VN_MEDIA_LOAD_RESIDENT);
-        break;
-    }
     case harken::kTraceCallCreateEmitter:
     case harken::kTraceCallCreateEmitterEx: {
         VnEmitterHandle handle = 0;
@@ -3239,6 +3226,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
     case harken::kTraceCallRemoved66:
     case harken::kTraceCallRemoved67:
     case harken::kTraceCallRemoved74:
+    case harken::kTraceCallRemoved202:
         return 1;
     case harken::kTraceCallCapturePropertyTargets:
     case harken::kTraceCallCapturePropertyBindings:
