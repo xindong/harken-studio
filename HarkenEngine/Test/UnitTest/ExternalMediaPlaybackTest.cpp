@@ -23,29 +23,19 @@ std::vector<std::uint8_t> FileImage(harken::PackTocEntry media, const std::vecto
     return bytes;
 }
 
-void Render(const harken::PackTocEntry& media, std::uint32_t mode, harkentest::Capture& output) {
+void Render(const harken::PackTocEntry& media, harkentest::Capture& output) {
     auto cfg = harkentest::MakeNullConfig(0, 256, media.sampleRate);
     cfg.prebufferMs = 1;
     harkentest::EngineSession session(cfg);
     ASSERT_EQ(session.InitResult(), VN_OK);
-    ASSERT_EQ(Vn_RegisterMediaFile(kSound, kPath.c_str(), mode), VN_OK);
-    if (mode == VN_MEDIA_LOAD_RESIDENT)
-        ASSERT_TRUE(std::filesystem::remove(kPath));
+    ASSERT_EQ(Vn_RegisterMediaFile(kSound, kPath.c_str(), VN_MEDIA_LOAD_RESIDENT), VN_OK);
+    ASSERT_TRUE(std::filesystem::remove(kPath));
     auto& engine = *session.Engine();
-    const bool streamed = mode == VN_MEDIA_LOAD_STREAM;
-    std::uint64_t revision;
-    if (streamed) {
-        harken::StreamManager::StreamFacts facts{};
-        ASSERT_TRUE(engine.streams.FindFile(kSound, &facts));
-        revision = facts.contentRevision;
-    } else {
-        revision = engine.registry.Lookup(kSound).contentRevision;
-    }
+    const auto revision = engine.registry.Lookup(kSound).contentRevision;
     constexpr auto action = VN_OBJECT_ID(1, 237);
     harken::PlayablePropertyPayloadViewV1 properties{};
-    properties.presentMask = harken::kResolvedSectionGroupPropertyMaskV1 | UINT64_C(0x10);
+    properties.presentMask = harken::kResolvedSectionGroupPropertyMaskV1;
     properties.values[3].bits = 1;
-    properties.values[4].bits = streamed ? 1u : 0u;
     properties.values[6].objectId = VN_BUS_MASTER;
     properties.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
     properties.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
@@ -71,7 +61,7 @@ void Render(const harken::PackTocEntry& media, std::uint32_t mode, harkentest::C
         engine.nullBackend.Pump(1);
     };
     for (unsigned block = 0; block < 8; ++block) pump();
-    EXPECT_EQ(Vn_UnregisterMediaFile(kSound, mode), VN_IN_USE);
+    EXPECT_EQ(Vn_UnregisterMediaFile(kSound, VN_MEDIA_LOAD_RESIDENT), VN_IN_USE);
     VnActionSeekDescV1 seek{};
     seek.structSize = sizeof(seek);
     seek.firing = firing;
@@ -91,7 +81,7 @@ void Render(const harken::PackTocEntry& media, std::uint32_t mode, harkentest::C
     ASSERT_EQ(Vn_StopActionFiring(firing, 0), VN_OK);
     for (unsigned block = 0; block < 8; ++block) pump();
     ASSERT_EQ(Vn_ReleaseActionFiring(firing), VN_OK);
-    ASSERT_EQ(Vn_UnregisterMediaFile(kSound, mode), VN_OK);
+    ASSERT_EQ(Vn_UnregisterMediaFile(kSound, VN_MEDIA_LOAD_RESIDENT), VN_OK);
 }
 
 void CheckSignal(const std::vector<float>& samples, const std::vector<float>& reference,
@@ -111,7 +101,7 @@ void CheckSignal(const std::vector<float>& samples, const std::vector<float>& re
         ASSERT_NEAR(samples[start + f], reference[f * channels + channel], 0.0001f) << f;
 }
 
-TEST(ExternalMediaPlayback, SameFilePlaysFromMemoryOrDiskForBothCodecs) {
+TEST(ExternalMediaPlayback, ResidentFilePlaysBothCodecsAfterRemoval) {
     auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true);
     for (bool encoded : {false, true}) {
         SCOPED_TRACE(encoded ? "Vorbis" : "PCM");
@@ -131,11 +121,10 @@ TEST(ExternalMediaPlayback, SameFilePlaysFromMemoryOrDiskForBothCodecs) {
                 }
         }
         const auto bytes = FileImage(media, payload);
-        for (const auto mode : {VN_MEDIA_LOAD_STREAM, VN_MEDIA_LOAD_RESIDENT}) {
-            SCOPED_TRACE(mode);
+        {
             harkentest::WriteFileBytes(kPath, bytes);
             harkentest::Capture output;
-            ASSERT_NO_FATAL_FAILURE(Render(media, mode, output));
+            ASSERT_NO_FATAL_FAILURE(Render(media, output));
             ASSERT_NO_FATAL_FAILURE(CheckSignal(output.left, fixture.reference, 0, 2));
             ASSERT_NO_FATAL_FAILURE(CheckSignal(output.right, fixture.reference, 1, 2));
         }

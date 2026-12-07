@@ -737,16 +737,15 @@ TEST(BaselineRegression, StreamedSubregionLoop) {
     spec.soundId = harkentest::ObjectId(8201);
     spec.sampleRate = 48000;
     spec.channelCount = 1;
-    spec.chunkFrames = 128;
     spec.loopable = true;
     spec.loopStartFrame = 4096;
     spec.loopEndFrame = 8192;
     const std::vector<float> source = MakeDistinctSignal(24000);
     HARKENTEST_ASSERT_NON_SILENT(source);
-    const std::string path = TempPath("baseline_streamed_subregion.stream");
+    const std::string path = TempPath("baseline_streamed_subregion.smf");
     harkentest::WriteFileBytes(path,
-                              harkentest::BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, path.c_str()));
+                              harkentest::BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(spec.soundId, path.c_str()));
 
     VnPlayDesc play = MakePlayDesc(spec.soundId);
     play.loopCount = 5;
@@ -809,14 +808,13 @@ TEST(BaselineRegression, CombinedM2Scene) {
     musicSpec.soundId = harkentest::ObjectId(8301);
     musicSpec.sampleRate = 48000;
     musicSpec.channelCount = 1;
-    musicSpec.chunkFrames = 128;
     const std::vector<float> music =
         MakeMiniMusic(static_cast<std::size_t>(2.0 * kRate));
     HARKENTEST_ASSERT_NON_SILENT(music);
-    const std::string musicPath = TempPath("baseline_m2_music.stream");
+    const std::string musicPath = TempPath("baseline_m2_music.smf");
     harkentest::WriteFileBytes(
-        musicPath, harkentest::BuildStreamBytes(musicSpec, music));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(musicSpec.soundId,
+        musicPath, harkentest::BuildSmfBytes(musicSpec, music));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(musicSpec.soundId,
                                            musicPath.c_str()));
 
     const std::vector<float> ambience =

@@ -7,6 +7,8 @@
 
 namespace harken::studio {
 
+struct PackMediaReference;
+
 class PackBuildState
 {
 public:
@@ -15,10 +17,13 @@ public:
     bool restore(ProjectPackExporter::ExportResult* result,
                  std::vector<ProjectPackExporter::PackBuildRecord>* records) const;
     QJsonObject publicationPlan() const;
-    void planPackMetadata(const QString& relativePackPath, QJsonObject metadata);
+    void planPackMetadata(const QString& relativePackPath, const QJsonObject& metadata);
     void planRetainedInitUpdate(const QString& relativePackPath, quint64 revision, const QJsonObject& metadata);
     void applyCounts(ProjectPackExporter::ExportResult& result) const;
     bool isCurrent(const QString& relativePackPath) const;
+    QString externalMediaPath(const PackMediaReference& reference) const;
+    QJsonObject previousExternalMedia(const QString& mediaId) const;
+    bool isExternalMediaCurrent(const QString& mediaId, const QString& path, const QString& conversionKey) const;
     bool isWaveformCurrent(const QString& relativePackPath, const QString& relativeWaveformPath) const;
     void recordWaveformOutput(const QString& absolutePath);
     void save(const ProjectPackExporter::ExportResult& result,
@@ -45,6 +50,7 @@ private:
     QJsonObject waveforms_;
     QJsonObject persistedWaveforms_;
     QJsonObject packs_;
+    QSet<QString> selectedPackPaths_;
     QMap<QString, QString> inputs_;
     QMap<QString, QString> publicationInputs_;
     QMap<QString, QString> metadataInputs_;
@@ -59,6 +65,7 @@ private:
     QHash<const ProjectItem*, QString> objectDigests_;
     int objectCount_ = 0;
     int mediaCount_ = 0;
+    int residentMediaCount_ = 0;
     int actionCount_ = 0;
     bool reusable_ = false;
     bool retainedInitUpdated_ = false;

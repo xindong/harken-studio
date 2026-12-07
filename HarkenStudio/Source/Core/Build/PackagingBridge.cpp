@@ -24,6 +24,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QMutex>
 #include <QMutexLocker>
 
@@ -35,6 +36,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -717,8 +719,8 @@ struct PackBuildSession::Impl
     QString lastError;
     QStringList warnings;
     QStringList pendingWarnings;
-    std::vector<PackMediaDesc> media;
-    std::shared_ptr<harkenizer::resourcecompiler::MediaCache> mediaCache;
+    std::vector<PackSoundMediaReference> mediaReferences;
+    std::map<types::ObjectId, QByteArray> embeddedMedia;
     std::unordered_set<harken::studio::types::ObjectId> mediaIds;
     std::vector<PackBus> buses;
     std::vector<PackBusSend> busSends;
@@ -1064,7 +1066,7 @@ struct PackBuildSession::Impl
     QJsonObject description()
     {
         const bool resident = initPack;
-        if (resident && !media.empty())
+        if (resident && (!mediaReferences.empty() || !embeddedMedia.empty()))
             warn(QStringLiteral("Resident pack refuses media; "
                                 "media entries were not emitted"));
         if (!resident && (!buses.empty() || !busSends.empty() || !attenuations.empty()))
@@ -1098,11 +1100,6 @@ PackBuildSession::PackBuildSession()
 PackBuildSession::~PackBuildSession() = default;
 
 void PackBuildSession::setInitPack(bool enable) { impl_->initPack = enable; }
-
-void PackBuildSession::setMediaCache(std::shared_ptr<harkenizer::resourcecompiler::MediaCache> cache)
-{
-    impl_->mediaCache = std::move(cache);
-}
 
 void PackBuildSession::addBus(const PackBus& bus)
 {
@@ -1156,10 +1153,16 @@ void PackBuildSession::addWarning(const QString& warning)
         impl_->pendingWarnings.append(warning);
 }
 
-void PackBuildSession::addMedia(const PackMediaDesc& media)
+void PackBuildSession::addMediaReference(const PackSoundMediaReference& reference)
 {
-    if (!harken::studio::types::IsNull(media.sourceId)
-        && impl_->mediaIds.insert(media.sourceId).second) impl_->media.push_back(media);
+    if (!types::IsNull(reference.soundId) && impl_->mediaIds.insert(reference.soundId).second)
+        impl_->mediaReferences.push_back(reference);
+}
+
+bool PackBuildSession::addEmbeddedMedia(types::ObjectId mediaId, const QByteArray& image)
+{
+    const auto [existing, inserted] = impl_->embeddedMedia.emplace(mediaId, image);
+    return inserted || existing->second == image;
 }
 
 namespace {
@@ -1192,9 +1195,10 @@ bool writeCanonicalPack(const QString& outputPath,
     std::vector<std::uint64_t> blobOffsets(entries.size(), 0);
     std::uint64_t fileBytes = contentEnd;
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (entries[i].kind != HK_PACK_ENTRY_KIND_MEDIA)
+        if (entries[i].kind != HK_PACK_ENTRY_KIND_MEDIA && entries[i].kind != HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA)
             continue;
-        if (entries[i].payload.size() < harken::studio::build::kPackBytes<HkPackMedia>) {
+        const auto expected = entries[i].kind == HK_PACK_ENTRY_KIND_MEDIA ? sizeof(HkPackMedia) : sizeof(HkPackEmbeddedMedia);
+        if (entries[i].payload.size() != expected) {
             if (error)
                 *error = QStringLiteral("Media entry is missing its TOC payload");
             return false;
@@ -1203,21 +1207,15 @@ bool writeCanonicalPack(const QString& outputPath,
         fileBytes = blobOffsets[i] + entries[i].mediaBytes();
     }
     std::vector<std::uint8_t> directory(static_cast<std::size_t>(dirBytes));
-    std::vector<std::array<std::uint8_t, harken::studio::build::kPackBytes<HkPackMedia>>>
-        mediaPayloads;
-    mediaPayloads.reserve(std::count_if(entries.begin(), entries.end(), [](const auto& entry) {
-        return entry.kind == HK_PACK_ENTRY_KIND_MEDIA;
-    }));
+    std::vector<std::vector<std::uint8_t>> placements(entries.size());
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const std::uint8_t* payload = entries[i].payload.data();
-        if (entries[i].kind == HK_PACK_ENTRY_KIND_MEDIA) {
-            harken::studio::build::PackTocEntry toc =
-                harken::studio::build::ReadPackMedia(payload);
-            toc.blobOffset = blobOffsets[i];
-            toc.blobBytes = entries[i].mediaBytes();
-            auto& mediaPayload = mediaPayloads.emplace_back();
-            harken::studio::build::SerializePackRow<HkPackMedia>(toc, mediaPayload.data());
-            payload = mediaPayload.data();
+        if (blobOffsets[i]) {
+            placements[i] = entries[i].payload;
+            const auto field = entries[i].kind == HK_PACK_ENTRY_KIND_MEDIA
+                ? offsetof(HkPackMedia, blobOffset) : offsetof(HkPackEmbeddedMedia, offset);
+            harken::studio::build::StoreLE64(placements[i].data() + field, blobOffsets[i]);
+            payload = placements[i].data();
         }
         harken::studio::build::PackDirectoryEntry record;
         record.kind = entries[i].kind;
@@ -1243,19 +1241,14 @@ bool writeCanonicalPack(const QString& outputPath,
     std::array<std::uint8_t, harken::studio::build::kPackBytes<HkPackFileHeader>> headerBytes;
     harken::studio::build::SerializePackRow<HkPackFileHeader>(header, headerBytes.data());
     QDir().mkpath(QFileInfo(outputPath).absolutePath());
-    QFile file(outputPath);
+    QSaveFile file(outputPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         if (error)
             *error = QStringLiteral("Cannot write pack '%1'").arg(outputPath);
         return false;
     }
     const auto writeFailed = [&] {
-        file.close();
-        const bool removed = file.remove();
-        if (error)
-            *error = removed ? QStringLiteral("Failed writing pack '%1'").arg(outputPath)
-                : QStringLiteral("Failed writing pack '%1'; could not remove the incomplete file")
-                    .arg(outputPath);
+        if (error) *error = QStringLiteral("Cannot write Pack '%1': %2").arg(outputPath, file.errorString());
         return false;
     };
     const std::array<char, HK_PACK_BLOB_ALIGN> padding{};
@@ -1278,20 +1271,18 @@ bool writeCanonicalPack(const QString& outputPath,
     if (!writeAt(0, headerBytes.data(), headerBytes.size())
         || !writeAt(dirOffset, directory.data(), directory.size()))
         return writeFailed();
-    std::size_t mediaIndex = 0;
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        const auto* payload = entries[i].kind == HK_PACK_ENTRY_KIND_MEDIA
-            ? mediaPayloads[mediaIndex++].data() : entries[i].payload.data();
+        const auto* payload = blobOffsets[i]
+            ? placements[i].data() : entries[i].payload.data();
         if (!writeAt(offsets[i], payload, payloadSizes[i]))
             return writeFailed();
     }
     for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (entries[i].kind != HK_PACK_ENTRY_KIND_MEDIA)
-            continue;
+        if (!blobOffsets[i]) continue;
         if (!writeAt(blobOffsets[i], entries[i].mediaData(), entries[i].mediaBytes()))
             return writeFailed();
     }
-    if (!file.flush())
+    if (!file.commit())
         return writeFailed();
     return true;
 }
@@ -1348,7 +1339,12 @@ bool collectExistingEntries(const QString& sourcePath,
             reinterpret_cast<const std::uint8_t*>(bytes.constData()) + record.offset,
             reinterpret_cast<const std::uint8_t*>(bytes.constData()) + record.offset +
                 record.size);
-        if (record.kind == HK_PACK_ENTRY_KIND_MEDIA) {
+        if (record.kind == HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA) {
+            const auto offset = harken::studio::build::LoadLE64(entry.payload.data());
+            const auto size = harken::studio::build::LoadLE64(entry.payload.data() + offsetof(HkPackEmbeddedMedia, byteCount));
+            entry.embeddedBytes = bytes.sliced(offset, size);
+            harken::studio::build::StoreLE64(entry.payload.data(), 0);
+        } else if (record.kind == HK_PACK_ENTRY_KIND_MEDIA) {
             const harken::studio::build::PackTocEntry toc = harken::studio::build::ReadPackMedia(entry.payload.data());
             const auto* blob = data + toc.blobOffset;
             if (toc.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
@@ -1391,52 +1387,11 @@ bool PackBuildSession::buildEntries(std::vector<CanonicalPackEntry>* entries)
     impl_->warnings = impl_->pendingWarnings;
     const auto description = impl_->description();
     if (!impl_->lastError.isEmpty()) return false;
-    std::vector<harkenizer::resourcecompiler::MediaInput> media;
-    if (!impl_->initPack) {
-        media.reserve(impl_->media.size());
-        for (const auto& source : impl_->media) {
-            harkenizer::resourcecompiler::MediaInput input;
-            input.id = source.sourceId;
-            input.sourcePath = source.sourcePath.toStdString();
-            input.contentHash = source.contentHash.toStdString();
-            input.sampleRate = source.sampleRate;
-            input.channels = source.channels;
-            input.downmixToMono = source.downmixToMono;
-            input.loopable = source.loopable;
-            input.loopStartFrame = source.loopStartFrame;
-            input.loopEndFrame = source.loopEndFrame;
-            if (source.format == PackMediaFormat::Vorbis) {
-                if (!source.residentVorbis) {
-                    impl_->lastError = QStringLiteral("Encoded build input is unavailable: %1").arg(source.sourcePath);
-                    return false;
-                }
-                input.residentVorbis = source.residentVorbis;
-                input.frameCount = source.encodedFrameCount;
-            } else if (source.interleavedSamples) {
-                input.samplesOwner = source.interleavedSamples;
-                input.interleavedSamples = source.interleavedSamples->data();
-                input.sampleCount = source.interleavedSamples->size();
-            } else {
-                auto samples = std::make_shared<std::vector<float>>();
-                int channels = 0, sampleRate = 0;
-                if (!decodeAudioFileInterleaved(source.sourcePath, *samples, channels, sampleRate)) {
-                    impl_->lastError = QStringLiteral("Cannot decode build input: %1").arg(source.sourcePath);
-                    return false;
-                }
-                input.interleavedSamples = samples->data();
-                input.sampleCount = samples->size();
-                input.samplesOwner = std::move(samples);
-                input.sampleRate = static_cast<uint32_t>(sampleRate);
-                input.channels = static_cast<uint16_t>(channels);
-            }
-            media.push_back(std::move(input));
-        }
-    }
     std::vector<harkenizer::resourcecompiler::CompiledEntry> compiled;
     std::string error;
     if (!harkenizer::resourcecompiler::compileEntries(
             QJsonDocument(description).toJson(QJsonDocument::Compact).toStdString(),
-            impl_->initPack, media, &compiled, &error, impl_->mediaCache.get())) {
+            impl_->initPack, impl_->mediaReferences, impl_->embeddedMedia, &compiled, &error)) {
         impl_->lastError = QString::fromStdString(error);
         return false;
     }
@@ -1449,8 +1404,7 @@ bool PackBuildSession::buildEntries(std::vector<CanonicalPackEntry>* entries)
         entry.id = source.id;
         entry.relationOrdinal = source.relationOrdinal;
         entry.payload = std::move(source.payload);
-        entry.media = std::move(source.media);
-        entry.encodedBytes = std::move(source.encodedBytes);
+        entry.embeddedBytes = std::move(source.embeddedBytes);
         entries->push_back(std::move(entry));
     }
     return impl_->appendEffectPresetEntries(entries);
@@ -1472,45 +1426,21 @@ QString PackBuildSession::inputFingerprint()
         hash.addData(QByteArrayView(reinterpret_cast<const char*>(entry.payload.data()),
             static_cast<qsizetype>(entry.payload.size())));
     if (!impl_->initPack) {
-        for (const auto& source : impl_->media) {
+        for (const auto& source : impl_->mediaReferences) {
             const QJsonObject identity{
-                {QStringLiteral("id"), harken::studio::objectIdString(source.sourceId)},
-                {QStringLiteral("sampleRate"), static_cast<qint64>(source.sampleRate)},
-                {QStringLiteral("channels"), source.channels},
-                {QStringLiteral("downmixToMono"), source.downmixToMono},
-                {QStringLiteral("loopable"), source.loopable},
-                {QStringLiteral("loopStartFrame"), static_cast<qint64>(source.loopStartFrame)},
-                {QStringLiteral("loopEndFrame"), static_cast<qint64>(source.loopEndFrame)}};
+                {QStringLiteral("sound"), objectIdString(source.soundId)},
+                {QStringLiteral("media"), objectIdString(source.mediaId)},
+                {QStringLiteral("language"), QString::fromStdString(source.language)},
+                {QStringLiteral("external"), source.location == PackMediaLocation::SeparateMediaFile},
+                {QStringLiteral("streamed"), source.readMode == PackMediaReadMode::Stream}};
             hash.addData(QJsonDocument(identity).toJson(QJsonDocument::Compact));
-            if (source.format == PackMediaFormat::Vorbis) {
-                if (!source.residentVorbis || source.contentHash.isEmpty()) {
-                    impl_->lastError = QStringLiteral("Encoded build input is unavailable: %1").arg(source.sourcePath);
+            if (source.location == PackMediaLocation::Embedded) {
+                const auto image = impl_->embeddedMedia.find(source.mediaId);
+                if (image == impl_->embeddedMedia.end()) {
+                    impl_->lastError = QStringLiteral("Missing embedded media image");
                     return {};
                 }
-                hash.addData(QByteArrayView("vorbis\0", 7));
-                hash.addData(source.contentHash.toLatin1());
-            } else if (source.interleavedSamples) {
-                const auto byteCount = source.interleavedSamples->size() * sizeof(float);
-                hash.addData(QByteArray::number(byteCount) + '\0');
-                if (!source.contentHash.isEmpty()) {
-                    hash.addData(QByteArrayView("sha256\0", 7));
-                    hash.addData(source.contentHash.toLatin1());
-                } else {
-                    hash.addData(QByteArrayView(
-                        reinterpret_cast<const char*>(source.interleavedSamples->data()),
-                        static_cast<qsizetype>(byteCount)));
-                }
-            } else {
-                QFile file(source.sourcePath);
-                if (!file.open(QIODevice::ReadOnly)) {
-                    impl_->lastError = QStringLiteral("Cannot fingerprint build input: %1").arg(source.sourcePath);
-                    return {};
-                }
-                hash.addData(QByteArray::number(file.size()) + '\0');
-                if (!hash.addData(&file)) {
-                    impl_->lastError = QStringLiteral("Cannot read build input: %1").arg(source.sourcePath);
-                    return {};
-                }
+                hash.addData(image->second);
             }
         }
     }

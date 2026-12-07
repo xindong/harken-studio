@@ -1,9 +1,4 @@
 // Immutable range of one Pack media blob inside an opened Pack artifact.
-// The blob is whole-media planar float32 (channel 0's frames, then channel
-// 1's, ...). Streaming reads it in fixed chunks whose staged shape matches
-// the .stream chunk: chunkFrames floats per channel, final chunk zero padded.
-// Per-chunk checksums are runtime integrity evidence computed while the
-// artifact is validated; they are not a Pack format field.
 #ifndef HARKEN_MEDIA_PACK_MEDIA_RANGE_H
 #define HARKEN_MEDIA_PACK_MEDIA_RANGE_H
 
@@ -18,15 +13,13 @@
 
 namespace harken {
 
-// The streaming compiler's default chunk length. It bounds per-slot staging
-// well below HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES.
 inline constexpr std::uint32_t kPackMediaRangeChunkFrames = 4096;
 
-class SmfExternalLocator;
+class ExternalMediaLocator;
 class VorbisStreamMedia;
 struct SmfMedia;
 struct PackMediaRange {
-    std::shared_ptr<const SmfExternalLocator> external;
+    std::shared_ptr<const ExternalMediaLocator> external;
     std::shared_ptr<const VorbisStreamMedia> vorbis;
     std::shared_ptr<const StreamByteSource> source;
     std::uint64_t blobOffset = 0;

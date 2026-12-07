@@ -23,7 +23,7 @@
 #include "TraceFormat.h"
 #include "harken/core/CurrentWorldArtifact.h"
 #include "harken/media/PackLogicImage.h"
-#include "harken/media/SmfMediaRoot.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/media/PackMediaRange.h"
 #include "TraceRecorder.h" // HashFileContents
 #include "harken/core/Utf8Path.h" // non-throwing UTF-8 path construction
@@ -342,7 +342,7 @@ struct BlobStore {
         auto& weak = smfLocators[token];
         if (auto live = weak.lock()) return live;
         auto range = std::make_shared<harken::PackMediaRange>();
-        range->external = std::make_shared<harken::SmfExternalLocator>(
+        range->external = std::make_shared<harken::ExternalMediaLocator>(
             [this, token](std::shared_ptr<const harken::StreamByteSource>& out) -> VnResult {
                 auto found = smfOpens.find(token);
                 if (found == smfOpens.end() || found->second.empty()) {
@@ -639,7 +639,7 @@ bool ReadFileRef(ByteReader& r, FileRef* out) {
     return !r.failed;
 }
 
-struct ReplaySmfSequence final : harken::SmfMediaRoot {
+struct ReplaySmfSequence final : harken::ExternalMediaRoot {
     struct Access {
         VnObjectId id;
         std::string language;
@@ -648,19 +648,19 @@ struct ReplaySmfSequence final : harken::SmfMediaRoot {
         std::shared_ptr<const harken::StreamByteSource> file;
         std::shared_ptr<const harken::PackMediaRange> locator;
     };
-    ReplaySmfSequence() : SmfMediaRoot({}) {}
+    ReplaySmfSequence() : ExternalMediaRoot({}) {}
     std::vector<Access> accesses;
     bool Complete() const { return next == accesses.size(); }
 
     VnResult Open(VnObjectId id, std::string_view language,
-                  std::shared_ptr<const harken::StreamByteSource>& out) const override {
+                  std::shared_ptr<const harken::StreamByteSource>& out, DirectoryIndex*) const override {
         const auto* access = Take(id, language, false);
         if (!access) return VN_BAD_PACK;
         out = access->file;
         return access->result;
     }
     VnResult Locate(VnObjectId id, std::string_view language,
-                    std::shared_ptr<const harken::PackMediaRange>& out) override {
+                    std::shared_ptr<const harken::PackMediaRange>& out, DirectoryIndex*) override {
         const auto* access = Take(id, language, true);
         if (!access) return VN_BAD_PACK;
         out = access->locator;
@@ -1994,7 +1994,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             }
             outputs[i].structSize = sizeof(outputs[i]);
         }
-        std::shared_ptr<harken::SmfMediaRoot> external;
+        std::shared_ptr<harken::ExternalMediaRoot> external;
         std::shared_ptr<ReplaySmfSequence> sequence;
         if (vintage == 6) {
             const auto accesses = r.U32();
@@ -2026,8 +2026,8 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             external = sequence;
             blobs.usesRecordedStreams = true;
         } else if (vintage >= 3) {
-            harken::SmfMediaRoot::Snapshot files;
-            harken::SmfMediaRoot::StreamLocators streams;
+            harken::ExternalMediaRoot::Snapshot files;
+            harken::ExternalMediaRoot::StreamLocators streams;
             const auto fileCount = r.U32();
             const auto minRowBytes = vintage == 3 ? 28u : vintage == 4 ? 36u : 44u;
             if (!fileCount || r.Remaining() < 40 || fileCount > (r.Remaining() - 40) / minRowBytes) return 1;
@@ -2065,7 +2065,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 }
             }
             if (vintage == 5 && !hasResolverFailure) return 1;
-            external = harken::SmfMediaRoot::FromSnapshot(std::move(files), std::move(streams));
+            external = harken::ExternalMediaRoot::FromSnapshot(std::move(files), std::move(streams));
             blobs.usesRecordedStreams = true;
         }
         const auto recordedResult = static_cast<VnResult>(static_cast<std::int32_t>(r.U32()));
@@ -2437,9 +2437,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         result = Vn_SetVoiceEffectParam(handle, slot, paramIndex, value);
         break;
     }
-    case harken::kTraceCallRegisterResidentMediaFile:
-    case harken::kTraceCallRegisterStreamFile:
-    case harken::kTraceCallReplaceStreamFile: {
+    case harken::kTraceCallRegisterResidentMediaFile: {
         const VnObjectId soundId = r.ObjectId();
         FileRef ref;
         if (!ReadFileRef(r, &ref)) {
@@ -2449,18 +2447,9 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         if (gate != 0) {
             return gate;
         }
-        if (callId == harken::kTraceCallRegisterResidentMediaFile) {
-            result = Vn_RegisterMediaFile(soundId, ref.path.c_str(), VN_MEDIA_LOAD_RESIDENT);
-            break;
-        }
-        result = (callId == harken::kTraceCallRegisterStreamFile)
-                     ? Vn_RegisterStreamFile(soundId, ref.path.c_str())
-                     : Vn_ReplaceStreamFile(soundId, ref.path.c_str());
+        result = Vn_RegisterMediaFile(soundId, ref.path.c_str(), VN_MEDIA_LOAD_RESIDENT);
         break;
     }
-    case harken::kTraceCallUnregisterStreamFile:
-        result = Vn_UnregisterStreamFile(r.ObjectId());
-        break;
     case harken::kTraceCallCreateEmitter:
     case harken::kTraceCallCreateEmitterEx: {
         VnEmitterHandle handle = 0;

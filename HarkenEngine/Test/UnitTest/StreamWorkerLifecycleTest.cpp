@@ -37,7 +37,7 @@
 
 namespace {
 
-using harkentest::BuildStreamBytes;
+using harkentest::BuildSmfBytes;
 using harkentest::EngineSession;
 using harkentest::MakeNullConfig;
 using harkentest::StreamSpec;
@@ -116,9 +116,8 @@ std::string WriteStream(const std::string& name, VnSoundId soundId) {
     StreamSpec spec;
     spec.soundId = soundId;
     spec.channelCount = 1;
-    spec.chunkFrames = 256;
     const std::vector<float> planar(2048, 0.25f);
-    const std::vector<std::uint8_t> bytes = BuildStreamBytes(spec, planar);
+    const std::vector<std::uint8_t> bytes = BuildSmfBytes(spec, planar);
     const std::string path = TempPath(name);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()),
@@ -135,9 +134,7 @@ TEST(StreamWorkerLifecycle, HandshakePublishesReadyAndServesRequests) {
     EXPECT_EQ(harken::StreamWorkerState::Ready,
               session.Engine()->streams.WorkerState());
 
-    const std::string path = WriteStream("swl_ready.stream", harkentest::ObjectId(9101));
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9101), path.c_str()));
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(harkentest::ObjectId(9101)));
+    EXPECT_EQ(VN_OK, session.Engine()->streams.SyncServe());
 }
 
 // The streaming thread cannot start: initialization must fail outright
@@ -171,7 +168,6 @@ TEST(StreamWorkerLifecycle, StartupFailureFailsInitInsteadOfStranding) {
 TEST(StreamWorkerLifecycle, WorkerDeathReleasesWaitersInsteadOfBlocking) {
     EngineSession session(MakeNullConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
-    const std::string path = WriteStream("swl_death.stream", harkentest::ObjectId(9102));
 
     StreamRequestFaultGuard fault(harken::StreamRequestFault::WorkerLoop);
 
@@ -179,10 +175,7 @@ TEST(StreamWorkerLifecycle, WorkerDeathReleasesWaitersInsteadOfBlocking) {
     // call may legitimately still be served before the thread dies. What must
     // never happen is that it does not come back at all.
     BoundedCall first;
-    const std::string firstPath = path;
-    first.Start([firstPath] {
-        return Vn_RegisterStreamFile(harkentest::ObjectId(9102), firstPath.c_str());
-    });
+    first.Start([&session] { return session.Engine()->streams.SyncServe(); });
 
     VnResult firstResult = VN_OK;
     ASSERT_TRUE(first.Wait(&firstResult))
@@ -196,9 +189,7 @@ TEST(StreamWorkerLifecycle, WorkerDeathReleasesWaitersInsteadOfBlocking) {
     ASSERT_TRUE(WaitForWorkerFailure(session.Engine()->streams))
         << "the streaming thread never published Failed within the budget";
     BoundedCall later;
-    later.Start([firstPath] {
-        return Vn_RegisterStreamFile(harkentest::ObjectId(9103), firstPath.c_str());
-    });
+    later.Start([&session] { return session.Engine()->streams.SyncServe(); });
     VnResult laterResult = VN_OK;
     ASSERT_TRUE(later.Wait(&laterResult))
         << "a stream call issued after the streaming thread died never "
@@ -228,8 +219,8 @@ TEST(StreamWorkerLifecycle, PlayAfterWorkerDeathIsRefusedAndClaimsNoSlot) {
     EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
 
-    const std::string path = WriteStream("swl_play_after_death.stream", harkentest::ObjectId(9107));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9107), path.c_str()));
+    const std::string path = WriteStream("swl_play_after_death.smf", harkentest::ObjectId(9107));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9107), path.c_str()));
 
     const std::uint32_t freeSlotsBefore =
         session.Engine()->streams.FreeSlotCount();
@@ -280,10 +271,10 @@ TEST(StreamWorkerLifecycle, WorkerDeathEndsActiveStreamVoices) {
     EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
 
-    const std::string path = WriteStream("swl_active.stream", harkentest::ObjectId(9104));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9104), path.c_str()));
+    const std::string path = WriteStream("swl_active.smf", harkentest::ObjectId(9104));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9104), path.c_str()));
     harken::StreamManager::StreamFacts probe;
-    ASSERT_TRUE(session.Engine()->streams.FindFile(harkentest::ObjectId(9104), &probe))
+    ASSERT_TRUE(harkentest::SmfFacts(harkentest::ObjectId(9104), &probe))
         << "registration reported success but the id does not resolve";
 
     const VnPlayDesc desc = harkentest::MakePlayDesc(harkentest::ObjectId(9104));
@@ -338,7 +329,6 @@ TEST(StreamWorkerLifecycle, ShutdownCompletesRequestsStillQueued) {
     config.maxStreams = 2;
     config.streamRingFrames = 1024;
 
-    const std::string path = WriteStream("swl_shutdown.stream", harkentest::ObjectId(9105));
 
     harken::SetStreamWorkerStallReleaseForTests(false);
     const std::uint32_t stallsBefore = harken::StreamWorkerStallEntriesForTests();
@@ -354,8 +344,7 @@ TEST(StreamWorkerLifecycle, ShutdownCompletesRequestsStillQueued) {
         // queue unlocked.
         harken::StreamManager* raw = streams.get();
         BoundedCall stalling;
-        const std::string p = path;
-        stalling.Start([raw, p] { return raw->RegisterFile(harkentest::ObjectId(9105), p.c_str()); });
+        stalling.Start([raw] { return raw->SyncServe(); });
 
         const auto deadline =
             std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -367,7 +356,7 @@ TEST(StreamWorkerLifecycle, ShutdownCompletesRequestsStillQueued) {
             << "the streaming thread never reached the stall window";
 
         // Second request queues behind the stalled pass and is not claimed.
-        queued.Start([raw, p] { return raw->RegisterFile(harkentest::ObjectId(9106), p.c_str()); });
+        queued.Start([raw] { return raw->SyncServe(); });
         const auto queuedBy =
             std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (raw->PendingRequestCountForTest() == 0 &&
@@ -409,13 +398,14 @@ TEST(StreamWorkerLifecycle, ReclamationClosesASlotActivatedAfterTheFailure) {
     config.maxStreams = 1;
     config.streamRingFrames = 1024;
 
-    const std::string path = WriteStream("swl_race_slot.stream", harkentest::ObjectId(9108));
+    const std::string path = WriteStream("swl_race_slot.smf", harkentest::ObjectId(9108));
 
     harken::StreamManager streams(config);
     ASSERT_EQ(harken::StreamWorkerState::Ready, streams.WorkerState());
-    ASSERT_EQ(VN_OK, streams.RegisterFile(harkentest::ObjectId(9108), path.c_str()));
+    std::shared_ptr<const harken::PackMediaRange> range;
+    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(harken::OpenStreamByteSource(path.c_str()), range));
     harken::StreamManager::StreamFacts facts;
-    ASSERT_TRUE(streams.FindFile(harkentest::ObjectId(9108), &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, facts.channelCount));
 
     {
@@ -449,53 +439,6 @@ TEST(StreamWorkerLifecycle, ReclamationClosesASlotActivatedAfterTheFailure) {
     }
 }
 
-// Retiring files are closed only by the streaming thread, so after it dies a
-// replaced-away generation would stay open and keep counting for the session.
-TEST(StreamWorkerLifecycle, WorkerDeathStillClosesDrainedRetiringFiles) {
-    VnConfig config = MakeNullConfig(4, 256, 48000);
-    config.maxStreams = 2;
-    config.streamRingFrames = 1024;
-    EngineSession session(config);
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    const std::string first = WriteStream("swl_retire_a.stream", harkentest::ObjectId(9109));
-    const std::string second = WriteStream("swl_retire_b.stream", harkentest::ObjectId(9109));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9109), first.c_str()));
-
-    // Play, then replace while it plays: the old generation retires with a
-    // consumer still on it.
-    const VnPlayDesc desc = harkentest::MakePlayDesc(harkentest::ObjectId(9109));
-    VnVoiceHandle handle = 0;
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&desc, &handle));
-    ASSERT_EQ(VN_OK, Vn_Update());
-    ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(harkentest::ObjectId(9109), second.c_str()));
-    ASSERT_EQ(1u, session.Engine()->streams.RetiringFileCount());
-
-    {
-        StreamRequestFaultGuard fault(harken::StreamRequestFault::WorkerLoop);
-        BoundedCall sync;
-        sync.Start([&session] {
-            session.Engine()->streams.SyncServe();
-            return VN_OK;
-        });
-        VnResult ignored = VN_OK;
-        ASSERT_TRUE(sync.Wait(&ignored));
-        ASSERT_TRUE(WaitForWorkerFailure(session.Engine()->streams))
-            << "the streaming thread never published Failed within the budget";
-        ASSERT_EQ(harken::StreamWorkerState::Failed,
-                  session.Engine()->streams.WorkerState());
-
-        for (int block = 0; block < 64; ++block) {
-            session.Engine()->nullBackend.Pump(1);
-            Vn_Update();
-        }
-    }
-
-    EXPECT_EQ(0u, session.Engine()->streams.RetiringFileCount())
-        << "the retiring generation was never closed, so its handle leaks and "
-           "the retiring count stays permanently high";
-}
-
 TEST(StreamWorkerLifecycle, ReplacementControlDoesNotWaitForStalledWorker) {
     using Manager = harken::StreamManager;
     harken::EngineConfig config{};
@@ -503,10 +446,11 @@ TEST(StreamWorkerLifecycle, ReplacementControlDoesNotWaitForStalledWorker) {
     config.streamRingFrames = 1024;
     Manager streams(config);
     const auto id = harkentest::ObjectId(9110);
-    const auto path = WriteStream("swl_prepare_stall.stream", id);
-    ASSERT_EQ(VN_OK, streams.RegisterFile(id, path.c_str()));
+    const auto path = WriteStream("swl_prepare_stall.smf", id);
+    std::shared_ptr<const harken::PackMediaRange> range;
+    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(harken::OpenStreamByteSource(path.c_str()), range));
     Manager::StreamFacts facts;
-    ASSERT_TRUE(streams.FindFile(id, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     Manager::ReplacementRequest request;
     request.fileIndex = facts.fileIndex;
     request.sourceGeneration = facts.sourceGeneration;
@@ -545,7 +489,6 @@ TEST(StreamWorkerLifecycle, ReplacementControlDoesNotWaitForStalledWorker) {
     EXPECT_EQ(VN_OK, result);
     streams.SyncServe();
     EXPECT_EQ(1u, streams.FreeSlotCount());
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
     harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::None);
     harken::SetStreamWorkerStallReleaseForTests(false);
 }
@@ -557,10 +500,11 @@ TEST(StreamWorkerLifecycle, FailedReplacementCancellationDrainsRetiringSource) {
     config.streamRingFrames = 1024;
     Manager streams(config);
     const auto id = harkentest::ObjectId(9111);
-    const auto path = WriteStream("swl_prepare_failure.stream", id);
-    ASSERT_EQ(VN_OK, streams.RegisterFile(id, path.c_str()));
+    const auto path = WriteStream("swl_prepare_failure.smf", id);
+    std::shared_ptr<const harken::PackMediaRange> range;
+    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(harken::OpenStreamByteSource(path.c_str()), range));
     Manager::StreamFacts facts;
-    ASSERT_TRUE(streams.FindFile(id, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     Manager::ReplacementRequest request;
     request.fileIndex = facts.fileIndex;
     request.sourceGeneration = facts.sourceGeneration;
@@ -573,8 +517,9 @@ TEST(StreamWorkerLifecycle, FailedReplacementCancellationDrainsRetiringSource) {
            std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     ASSERT_EQ(Manager::PreparationState::Ready, streams.QueryReplacement(token));
-    ASSERT_EQ(VN_OK, streams.ReplaceFile(id, path.c_str()));
-    ASSERT_EQ(1u, streams.RetiringFileCount());
+    std::weak_ptr<const harken::PackMediaRange> oldRange = range;
+    range.reset();
+    ASSERT_FALSE(oldRange.expired());
     StreamRequestFaultGuard fault(harken::StreamRequestFault::WorkerLoop);
     BoundedCall service;
     service.Start([&streams] { streams.SyncServe(); return VN_OK; });
@@ -588,7 +533,12 @@ TEST(StreamWorkerLifecycle, FailedReplacementCancellationDrainsRetiringSource) {
     EXPECT_TRUE(streams.CancelReplacement(token));
     streams.ReclaimAfterWorkerFailure();
     EXPECT_EQ(1u, streams.FreeSlotCount());
-    EXPECT_EQ(0u, streams.RetiringFileCount());
+    const auto drainedBy = std::chrono::steady_clock::now() + kCallBudget;
+    while (!oldRange.expired() && std::chrono::steady_clock::now() < drainedBy) {
+        streams.ReclaimAfterWorkerFailure();
+        std::this_thread::yield();
+    }
+    EXPECT_TRUE(oldRange.expired());
     EXPECT_EQ(Manager::PreparationState::Cancelled, streams.QueryReplacement(token));
     EXPECT_EQ(VN_DEVICE_ERROR, streams.BeginReplacement(request, &token));
 }

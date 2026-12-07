@@ -724,16 +724,15 @@ void RenderStarveScene(std::uint32_t workerCount, std::uint32_t arenaBytes,
     spec.soundId = kStarveStream;
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 256;
     const std::vector<float> streamSine =
         harkentest::MakeSine(kRate, 220.0, kRate, 0.25f);
     std::filesystem::create_directories(HARKEN_TEMP_DIR);
     const std::string streamPath = std::string(HARKEN_TEMP_DIR "/") +
                                    "rw_starve_" + std::to_string(_getpid()) +
-                                   ".stream";
+                                   ".smf";
     harkentest::WriteFileBytes(streamPath,
-                              harkentest::BuildStreamBytes(spec, streamSine));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(kStarveStream, streamPath.c_str()));
+                              harkentest::BuildSmfBytes(spec, streamSine));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(kStarveStream, streamPath.c_str()));
 
     // The streamed voice takes slot 0 (first Free), so its scratch + tap are
     // reserved before the PCM voices — the tap participates in the sequence

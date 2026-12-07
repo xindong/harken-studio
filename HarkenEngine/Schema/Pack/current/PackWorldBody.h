@@ -84,7 +84,7 @@ typedef struct HkPackBodyPayloadHeader {
     uint32_t volume;
     uint32_t pitch;
     uint32_t outputBusVolume;
-    uint32_t streamingMode;
+    uint32_t reservedProperty5;
     uint32_t loopCount;
     uint8_t spatialIs3DEnabled;
     uint16_t reserved;
@@ -108,7 +108,7 @@ HK_PACK_OFFSET(HkPackBodyPayloadHeader, presentMask, 0);
 HK_PACK_OFFSET(HkPackBodyPayloadHeader, volume, 8);
 HK_PACK_OFFSET(HkPackBodyPayloadHeader, pitch, 12);
 HK_PACK_OFFSET(HkPackBodyPayloadHeader, outputBusVolume, 16);
-HK_PACK_OFFSET(HkPackBodyPayloadHeader, streamingMode, 20);
+HK_PACK_OFFSET(HkPackBodyPayloadHeader, reservedProperty5, 20);
 HK_PACK_OFFSET(HkPackBodyPayloadHeader, loopCount, 24);
 HK_PACK_OFFSET(HkPackBodyPayloadHeader, spatialIs3DEnabled, 28);
 HK_PACK_OFFSET(HkPackBodyPayloadHeader, reserved, 29);

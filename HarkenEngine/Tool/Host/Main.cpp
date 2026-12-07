@@ -27,7 +27,7 @@
 #include "RemoteServe.h"
 #include "SchedulingMeasure.h"
 #include "TraceReplay.h"
-#include "StreamImage.h"
+#include "SmfFixture.h"
 #include "harken/core/AllocGuard.h"
 #include "harken/media/PackFormatV2.h"
 #include "Engine.h" // internal: --null mode drives blocks via the pump
@@ -90,7 +90,6 @@ struct Options {
     bool nullMode = false;
     bool synth = false;
     std::string outDir = ".temp/m7-s7-listen";
-    std::uint32_t chunkFrames = 4096;
 };
 
 void PrintUsage() {
@@ -100,9 +99,9 @@ void PrintUsage() {
         "[--null]\n"
         "       harken_host demo --synth [--seconds N] [--null]\n"
         "       harken_host stream-endurance [--seconds N] "
-        "[--chunk-frames N] [--null]\n"
+        "[--null]\n"
         "       harken_host scene-mix [--seconds N] "
-        "[--chunk-frames N] [--music <wav>] [--ambience <wav>] "
+        "[--music <wav>] [--ambience <wav>] "
         "[--oneshot <wav>] [--null]\n"
         "       harken_host m6-scene [--seconds N] [--null]\n"
         "       harken_host m7-s7-render [--out <dir>]\n"
@@ -142,7 +141,7 @@ void PrintUsage() {
         "                 by an internal clock - no audio hardware.\n");
     std::fprintf(stderr,
                  "\nstream-endurance writes a low-level source under .temp/,\n"
-                 "writes it as a .stream container, streams it, polls\n"
+                 "streams the generated media, polls\n"
                  "Vn_CaptureSnapshot, and exits on the ended notification.\n");
     std::fprintf(stderr,
                  "\nscene-mix plays a streamed music sound, an in-memory\n"
@@ -180,26 +179,6 @@ void PrintUsage() {
     harkenhost::PrintPreviewPlayUsage();
     harkenhost::PrintAtt03KeepProbeUsage();
     harkenhost::PrintAtt04NearFarProbeUsage();
-}
-
-bool ModeUsesStream(Options::Mode mode) {
-    return mode == Options::Mode::StreamEndurance ||
-           mode == Options::Mode::SceneMix;
-}
-
-bool ParseChunkFrames(const char* text, std::uint32_t* out) {
-    char* end = nullptr;
-    const unsigned long value = std::strtoul(text, &end, 10);
-    if (end == text || *end != '\0' || value == 0 ||
-        value > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES) {
-        std::fprintf(stderr,
-                     "error: --chunk-frames must be an integer in "
-                     "[1, %u]\n",
-                     HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES);
-        return false;
-    }
-    *out = static_cast<std::uint32_t>(value);
-    return true;
 }
 
 bool ParseOptions(int argc, char** argv, Options* out) {
@@ -251,11 +230,6 @@ bool ParseOptions(int argc, char** argv, Options* out) {
             out->outDir = argv[++i];
         } else if (out->mode == Options::Mode::Demo && arg == "--synth") {
             out->synth = true;
-        } else if (ModeUsesStream(out->mode) && arg == "--chunk-frames" &&
-                   i + 1 < argc) {
-            if (!ParseChunkFrames(argv[++i], &out->chunkFrames)) {
-                return false;
-            }
         } else if (out->mode == Options::Mode::SceneMix &&
                    arg == "--music" && i + 1 < argc) {
             out->musicPath = argv[++i];
@@ -889,23 +863,29 @@ std::string JsonEscape(const std::filesystem::path& path) {
     return out;
 }
 
-bool WriteStreamFromWav(VnObjectId sound, const std::filesystem::path& source,
-    const std::filesystem::path& output, std::uint32_t chunkFrames) {
+bool WriteSmfFromWav(const std::filesystem::path& source, const std::filesystem::path& output) {
     LoadedWav wav;
-    if (!LoadWav(source.string(), &wav)) {
-        return false;
+    if (!LoadWav(source.string(), &wav)) return false;
+    std::vector<float> planar(wav.samples.size());
+    for (std::size_t frame = 0; frame < wav.frames; ++frame) {
+        for (std::size_t ch = 0; ch < wav.channels; ++ch) {
+            planar[ch * wav.frames + frame] = wav.samples[frame * wav.channels + ch];
+        }
     }
-    harkenhost::StreamSpec spec;
-    spec.soundId = sound;
-    spec.sampleRate = wav.sampleRate;
-    spec.channelCount = static_cast<std::uint16_t>(wav.channels);
-    spec.chunkFrames = chunkFrames;
-    const std::vector<std::uint8_t> bytes = harkenhost::BuildStreamBytes(
-        spec, harkenhost::DeinterleaveFrames(wav.samples, wav.channels));
+    const harken::SmfInfo info{wav.sampleRate, wav.channels, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, wav.frames};
+    const std::span payload(reinterpret_cast<const std::uint8_t*>(planar.data()), planar.size() * sizeof(float));
+    std::vector<std::uint8_t> bytes;
+    if (harken::BuildSmfMedia(info, payload, bytes) != VN_OK) return false;
     std::ofstream out(output, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()),
-              static_cast<std::streamsize>(bytes.size()));
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close();
     return out.good();
+}
+
+VnResult LoadSmfForDemo(VnSoundId sound, const std::filesystem::path& path) {
+    auto& engine = *harken::detail::ActiveEngine();
+    const auto bytes = harken::OpenStreamByteSource(path.string().c_str());
+    return harkenhost::InstallSmfRange(engine.registry, sound, bytes, engine.config.maxPackDecodeStagingBytes);
 }
 
 bool WriteEnduranceWav16(const std::filesystem::path& path,
@@ -1142,12 +1122,12 @@ int RunStreamEndurance(const Options& options, char** argv) {
     const std::filesystem::path wavPath =
         ".temp/harken_host_stream_endurance.wav";
     const std::filesystem::path streamPath =
-        ".temp/harken_host_stream_endurance.stream";
+        ".temp/harken_host_stream_endurance";
     if (!WriteEnduranceWav16(wavPath, options.seconds)) {
         std::fprintf(stderr, "error: cannot write endurance wav\n");
         return 1;
     }
-    if (!WriteStreamFromWav(kStreamId, wavPath, streamPath, options.chunkFrames)) {
+    if (!WriteSmfFromWav(wavPath, streamPath)) {
         std::fprintf(stderr, "error: cannot write endurance stream\n");
         return 1;
     }
@@ -1173,8 +1153,7 @@ int RunStreamEndurance(const Options& options, char** argv) {
         return 3;
     }
 #endif
-    if (!Check(Vn_RegisterStreamFile(kStreamId, streamPath.string().c_str()),
-               "Vn_RegisterStreamFile")) {
+    if (!Check(LoadSmfForDemo(kStreamId, streamPath), "LoadSmfForDemo")) {
         Vn_Term();
         return 3;
     }
@@ -2056,7 +2035,7 @@ int RunSceneMix(const Options& options, char** argv) {
             ? std::filesystem::path(".temp/harken_host_scene_mix_music.wav")
             : std::filesystem::path(options.musicPath);
     const std::filesystem::path streamPath =
-        ".temp/harken_host_scene_mix.stream";
+        ".temp/harken_host_scene_mix";
     const double oneShotStartSeconds =
         options.seconds * kSceneOneShotStartRatio;
     const double minMusicSeconds =
@@ -2100,7 +2079,7 @@ int RunSceneMix(const Options& options, char** argv) {
                     expectedMusicSeconds);
     }
 
-    if (!WriteStreamFromWav(kMusicId, musicWavPath, streamPath, options.chunkFrames)) {
+    if (!WriteSmfFromWav(musicWavPath, streamPath)) {
         std::fprintf(stderr, "error: cannot write scene-mix stream\n");
         return 1;
     }
@@ -2156,9 +2135,7 @@ int RunSceneMix(const Options& options, char** argv) {
 
     const VnPCMDesc ambienceDesc = ScenePcmDesc(ambience);
     const VnPCMDesc oneShotDesc = ScenePcmDesc(oneShot);
-    if (!Check(Vn_RegisterStreamFile(kMusicId,
-                                     streamPath.string().c_str()),
-               "Vn_RegisterStreamFile(music)") ||
+    if (!Check(LoadSmfForDemo(kMusicId, streamPath), "LoadSmfForDemo(music)") ||
         !Check(Vn_RegisterPCM(kAmbienceId, &ambienceDesc),
                "Vn_RegisterPCM(ambience)") ||
         !Check(Vn_RegisterPCM(kOneShotId, &oneShotDesc),

@@ -185,7 +185,7 @@ namespace Harken
             if (allowed != VnResult.VN_OK) return allowed;
             bool resident = captured == null && initSelection != null && Language.Length == 0 && !HasActionLanguageOverrides && expectedId == 0 &&
                 !refresh && names.Length != 0;
-            if (resident && HarkenEngine.NativeAbiMinor >= 2 && !directEntryMissing && !cancellation.CanBeCanceled &&
+            if (resident && HarkenEngine.NativeAbi.IsAtLeast(1, 2) && !directEntryMissing && !cancellation.CanBeCanceled &&
                 names.Length <= SmallBatchLimit && (directoryLease == null ? KnownOwnerCount == 0 :
                     directoryLease.Scope == null && directoryLease.Names.Length == names.Length))
             {
@@ -204,7 +204,7 @@ namespace Harken
                     // ABI 1.1 reports BAD_PACK for an HRP2 envelope before visiting its contents.
                     // The managed reader validates the whole set again under its publication guards.
                     bool legacyReadFailure = !consumed && batch == VnResult.VN_BAD_PACK &&
-                        HarkenEngine.NativeAbiMinor < 2 && HasBlockEnvelope(names);
+                        !HarkenEngine.NativeAbi.IsAtLeast(1, 2) && HasBlockEnvelope(names);
                     if (!legacyReadFailure && (consumed || batch != VnResult.VN_CAPABILITY_UNAVAILABLE)) return batch;
                 }
             }
@@ -347,8 +347,7 @@ namespace Harken
                 Pack expected = ids[i] == owner.StableId ? owner.Handle : default;
                 if (changes.TryGetValue(owner, out PackMetadataInput input))
                 {
-                    // SMF media can change independently of an unchanged Pack.
-                    uint operation = HarkenEngine.NativeAbiMinor < 9 && expected.IsValid &&
+                    uint operation = !HarkenEngine.NativeAbi.IsAtLeast(1, 9) && expected.IsValid &&
                         owner.ContentHash == input.Facts.contentHash &&
                         owner.ByteCount == input.ByteCount
                         ? VnConstants.VN_PACK_MEMBER_KEEP : VnConstants.VN_PACK_MEMBER_CONTENT;
@@ -656,7 +655,7 @@ namespace Harken
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
             if (config.deviceMode == (uint)VnDeviceMode.VN_DEVICE_REAL && PackSource.HasControlContext)
             {
-                if (HarkenEngine.TryGetAbi(out var abi) && abi.minor >= 4)
+                if (HarkenEngine.TryGetAbi(out var abi) && abi.IsAtLeast(1, 4))
                 {
                     config.deviceMode = (uint)VnDeviceMode.VN_DEVICE_REAL_BACKGROUND;
                     background = true;
@@ -734,7 +733,7 @@ namespace Harken
                 ownsEngine = true;
                 VnCanonicalPackSetActivationReportV1 report = default;
                 if (source.Apk != null) result = source.Apk.Register();
-                else if (mediaDirectory != null && HarkenEngine.NativeAbiMinor >= 9)
+                else if (mediaDirectory != null && HarkenEngine.NativeAbi.IsAtLeast(1, 9))
                     result = MediaFiles.SetRoot(mediaDirectory);
                 if (result == VnResult.VN_OK)
                     result = PackMetadataNative.Activate(members, default, 0, out report, out _);

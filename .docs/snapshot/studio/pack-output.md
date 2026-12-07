@@ -13,9 +13,10 @@ v7/v8 工程升级时同步转换历史输出路由字段及效果条目结构�
 | Publish Directory | 工程目录下 BuildPacks | 以工程目录为相对路径基准，无法相对化时保留绝对路径 |
 | Waveform File Directory | BuildPacks/Waveforms | 与发布目录采用相同路径保存方式 |
 | Pack 包体 | 平台目录下的 Init.bytes、Action 包等 | Init 始终包含，未变化时可复用 |
-| 包伴随 JSON | 每个 .bytes 同目录、同名 .json | 必含 packMetadataVersion 和名称映射；可附加 metadata、waveforms |
+| 外置媒体 | 默认写到平台目录下的 `Media/[<实际源语言>/]<媒体ID>.smf` | 多个 Sound 或包可引用同一文件，无语言媒体直接位于 `Media/` |
+| 包伴随 JSON | 每个 .bytes 同目录、同名 .json | 必含 packMetadataVersion 和名称映射，可附加 metadata、media、waveforms |
 | Export Project Information | 默认关闭 | 开启后在发布根目录输出 Project.json，与平台目录并列 |
-| Export Pack MetaData | 默认关闭 | 在本次构建包的伴随 JSON 中写入 metadata |
+| Export Pack MetaData | 默认关闭 | 在本次构建包的伴随 JSON 中写入 metadata，引用外置媒体时同时写入相对于平台目录的 media 路径列表 |
 | Export Wave Buffer | 独立开关 | 在波形目录输出按内容 SHA-256 命名的 `<hash>.vkd`，并在伴随 JSON 写入 waveforms |
 | 配置提交 | 编辑完成即更新项目，支持撤销 | 写入工程文件仍需 Save；保存与发布先提交有效编辑，无效输入标红并恢复旧值 |
 
@@ -25,9 +26,11 @@ v7/v8 工程升级时同步转换历史输出路由字段及效果条目结构�
 
 Conversion 预设位于 `Conversions/`，按原始文件大小保存有序规则，每条规则独立指定采样率、PCM／Vorbis 格式和适用于 Vorbis 的质量。Sound、Container、Layer、Track、Segment 的 Conversion 字段组按目标平台（Shared 加平台覆写）沿层级解析 Settings 引用；空引用表示不转换，仍以原始采样率导出 PCM，Bus／Action 不适用。各平台 Default Conversion 只决定新根对象的初始平台覆写。
 
-命中 Vorbis 规则的 Source 按 Engine 的常驻媒体格式写入 Pack。PCM 与 Vorbis 可以出现在同一个包中。Vorbis 支持 1、2、4、6、8 声道，其他声道数在转换时返回错误。打包和 Converted 试听从同一份转换缓存生成编码块，循环点与跳播位置均以媒体的输出帧计。
+PCM 和 Vorbis 共用运行时媒体封装。Studio 的 `HARKEN_STUDIO_MEDIA_FILE_SUFFIX` 决定转换缓存与发布文件的后缀，默认值为 `smf`，空值生成无后缀文件。每个 Sound 用一条媒体引用独立指定位置和读取方式。内嵌媒体在同一包内按媒体 ID 保存一份，外置媒体在同一平台按路径发布一次。两种位置的媒体字节都与转换缓存相同。Vorbis 支持 1、2、4、6、8 声道，循环点与跳播位置均以媒体的输出帧计。
 
-CLI 构建结果的每个媒体包含 `format`、`originalBytes`、`outputBytes`；Vorbis 的产物大小只计编码块，不计 `.vcm` 缓存头及摘要。这些字段不进入包伴随 JSON；`builds.json` 保存成功包的媒体结果以恢复 Skipped／部分发布报告，区分未记录结果与已知空媒体列表。
+CLI 构建结果的每条媒体记录包含媒体 ID、转换 key、实际源语言、位置、读取方式、格式、源大小与转换产物大小，以及适用的外置路径。成功包的记录保存在 `builds.json`，供下次增量构建及部分发布恢复报告。更改 Studio 输出后缀后，单包导出会给独占媒体改名，未选包仍引用的共享媒体沿用原路径。全量导出时共享媒体和伴随 JSON 一同更新。
+
+构建报告的 `resident_media_count` 只统计常驻引用。每个包内按（媒体 ID、内嵌或外置位置）去重，再对各包的数量求和。同一包内，同一媒体同时用于内嵌常驻和外置常驻时计两份。
 
 ## 导出范围
 
@@ -117,7 +120,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 ├── waveforms/<source-relative-path>.vkd
 └── pack/
     ├── builds.json
-    ├── media/<conversion-key>.pcm 或 .vcm
+    ├── media/<conversion-key>.smf
     └── .build.lock                  仅持锁期间存在
 ```
 
@@ -135,8 +138,8 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | `packs[...].media` | 构建结果 → Skipped／保留包报告 | 成功包的媒体格式、原始及产物字节数；未记录与空数组分别保留 |
 | `packs[...].waveforms` | 启用波形导出时 → 下次比较、自清理 | 相对伴随文件目录的波形路径数组；仅保存本包引用，未导出波形则没有该字段 |
 | `builds.json.waveforms` | 波形成功写入 → 下次比较 | 波形绝对路径到原生状态的唯一表；多个包／平台共享同一文件记录，空表不保存 |
-| `media/<conversion-key>.pcm` | SoundSourceDerivative → 媒体编译 | 40 字节头、32 字节 SHA-256、交错 float PCM。头含 magic、格式版本、采样率、声道数、循环起止和媒体修订；帧数从载荷推导 |
-| `media/<conversion-key>.vcm` | SoundSourceDerivative → 转换结果、Studio 试听 | 104 字节固定头、32 字节 SHA-256 及 Vorbis 编码块；保存预滚、帧数、循环点、包和 seek 表，独立于 Engine Pack 布局 |
+| `media/<conversion-key>.smf` | SoundSourceDerivative → 试听、打包、外置发布 | 128 位转换 key。104 字节媒体头，分块 planar PCM 或 Vorbis 包及 seek 表，16 KiB 校验块 |
+| `targets[...].externalMedia` | 发布 → 后续构建与自清理 | 记录媒体 ID、平台相对路径、转换 key、文件状态及引用包。包体命中时仍修复缺失或过期的外置文件。右键单包导出仅更新所需文件，成功的自清理按有效包的引用保留共享文件 |
 | `waveforms/<source-relative-path>.vkd` | WaveformCache → 编辑器、波形导出 | 共用波形数据；不再附带 .vkd.source.json 或第二份源摘要 |
 | `.build.lock` | 构建服务 → 其他构建请求 | QLockFile 进程锁记录，串行维护同一工程的 builds.json 和转换缓存；不是历史或成功标记 |
 
@@ -159,7 +162,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 | 单文件替换 | JSON、波形和 PCM／Vorbis 缓存仍使用单文件临时写入后替换，避免留下半份共享记录／缓存；不复制或回滚平台目录 |
 | 锁文件 | 输出根 .harken-pack-build.lock、平台 .harken-pack-platform.lock、共享波形 .harken-pack-waveforms.lock；持有期间存在，防止同一输出被同时修改 |
 | 平台大小写改名 | 必要时通过 .harken-pack-rename-* 中转目录完成一次改名；不是打包暂存区 |
-| 转换回收 | 每次实际构建结束后、状态落盘前，按当前工程 Sound／平台／语言的有效源和转换设置推导所需 key，删除无用 .pcm／.vcm 及其遗留临时文件；不读音频载荷，不维护持久引用清单；删除失败只记日志、不重试 |
+| 转换回收 | 每次实际构建结束后、状态落盘前，按当前工程 Sound／平台／语言的有效源和转换设置推导所需 key。删除无用的媒体缓存、旧 .pcm／.vcm 及其遗留临时文件，删除失败记入日志 |
 | 旧缓存清理 | 仅未读到 version 3 的首次／旧状态构建，在保存 version 3 前移除 pack/targets、pack/sources.json、pack-build、pack-inputs、media/pack-derivatives、pack-artifacts.json 和 .vkd.source.json。已读到 version 3 就不再扫描；没有额外迁移标记，删除失败只记日志、不重试 |
 | 打包选择 | 工程内 `.user/pack-export-selection.json` 保存个人选择。首次打开缺少此文件的工程时，优先从原有 QSettings 的 `PackExportSelection/<projectId>` 读取，其次读取工程旧缓存。写入成功后清理本工程的旧缓存文件，保留设置键供其他工程副本迁移。另存为会将当前选择写入新目录 |
 | 部分打包的保留包发现 | 仅部分打包实际进入构建时枚举最终平台目录，发现仍在磁盘上的保留包，用于容量合并与必要更新；成功缓存不是完整产物清单。完整复用不增加扫描，不保存失败清单或恢复标记 |

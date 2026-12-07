@@ -1,18 +1,5 @@
-// .stream round-trip fidelity through the real compiler tool: the
-// test synthesizes sources, writes IEEE float32 wav files, runs packc in
-// --stream mode as a subprocess, registers the container as a stream,
-// and renders it on the null backend against the same source registered
-// as resident PCM — asserting the two renders are bit-identical
-// (tolerance zero). Float32 wav keeps the chain lossless end to end, and
-// a streamed voice whose whole file fits in the default ring is
-// prebuffered synchronously at raw voice start, so both renders start on the
-// same block and exact equality is the honest expectation.
-//
-// Also covered here because they need the real tool: byte-stable output
-// with a full checksum audit of the produced image, the manifest
-// chunkFrames key, and the stream-specific manifest refusals.
 #include "Common/ObjectIdTestSupport.h"
-#include "Common/TestPackWriter.h"
+#include "Common/StreamBuilder.h"
 #include "Common/TestUtil.h"
 #include "UnitTest/JsonTestUtil.h"
 
@@ -52,95 +39,6 @@ std::string TempPath(const std::string& name) {
     return std::string(HARKEN_TEMP_DIR "/") + name;
 }
 
-void WriteTextFile(const std::string& path, const std::string& text) {
-    std::filesystem::create_directories(HARKEN_TEMP_DIR);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    ASSERT_TRUE(out.good()) << "cannot open " << path;
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    ASSERT_TRUE(out.good()) << "cannot write " << path;
-}
-
-bool ReadFileBytes(const std::string& path,
-                   std::vector<std::uint8_t>* out) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return false;
-    }
-    out->assign(std::istreambuf_iterator<char>(in),
-                std::istreambuf_iterator<char>());
-    return true;
-}
-
-int CompileContainer(const std::string& manifestPath, bool stream) {
-    if (stream) {
-        return harkentest::BuildTestPack({manifestPath, "--stream"});
-    }
-    return harkentest::BuildTestPack({manifestPath});
-}
-
-std::string ManifestPrefix(const std::string& outputPath) {
-    return "{\"manifestVersion\":3,\"output\":\"" + outputPath + "\",";
-}
-
-// Minimal IEEE float32 (format tag 3) RIFF/WAVE writer: 18-byte fmt chunk
-// (cbSize 0) plus the fact chunk the float format prescribes. Samples are
-// written verbatim — no conversion, no dithering — which is the point.
-// Test-local on purpose: tests never include host code, and the host's
-// writer is 16-bit PCM, whose quantization would break exactness anyway.
-void WriteWavF32(const std::string& path,
-                 const std::vector<float>& interleaved,
-                 std::uint32_t channels, std::uint32_t sampleRate) {
-    ASSERT_NE(0u, channels);
-    ASSERT_EQ(0u, interleaved.size() % channels);
-    std::filesystem::create_directories(HARKEN_TEMP_DIR);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    ASSERT_TRUE(out.good()) << "cannot open " << path;
-
-    const std::uint32_t bytesPerSample = 4;
-    const std::uint16_t blockAlign =
-        static_cast<std::uint16_t>(channels * bytesPerSample);
-    const std::uint32_t dataBytes =
-        static_cast<std::uint32_t>(interleaved.size() * bytesPerSample);
-    const std::uint32_t byteRate = sampleRate * blockAlign;
-    const std::uint32_t fmtSize = 18;
-    const std::uint32_t factSize = 4;
-    const std::uint32_t riffSize =
-        4 + (8 + fmtSize) + (8 + factSize) + (8 + dataBytes);
-    const std::uint16_t formatIeeeFloat = 3;
-    const std::uint16_t bitsPerSample = 32;
-    const std::uint16_t cbSize = 0;
-    const std::uint16_t channels16 = static_cast<std::uint16_t>(channels);
-    const std::uint32_t sampleFrames =
-        static_cast<std::uint32_t>(interleaved.size() / channels);
-
-    auto write = [&](const void* data, std::size_t bytes) {
-        out.write(static_cast<const char*>(data),
-                  static_cast<std::streamsize>(bytes));
-    };
-    write("RIFF", 4);
-    write(&riffSize, 4);
-    write("WAVE", 4);
-    write("fmt ", 4);
-    write(&fmtSize, 4);
-    write(&formatIeeeFloat, 2);
-    write(&channels16, 2);
-    write(&sampleRate, 4);
-    write(&byteRate, 4);
-    write(&blockAlign, 2);
-    write(&bitsPerSample, 2);
-    write(&cbSize, 2);
-    write("fact", 4);
-    write(&factSize, 4);
-    write(&sampleFrames, 4);
-    write("data", 4);
-    write(&dataBytes, 4);
-    write(interleaved.data(), interleaved.size() * sizeof(float));
-    ASSERT_TRUE(out.good()) << "cannot write " << path;
-}
-
-// Fixed-seed xorshift32 noise mapped through an exactly representable
-// 24-bit slice (baseline-regression precedent for deterministic
-// broadband material).
 std::vector<float> MakeSeededNoise(std::size_t frames, float amplitude) {
     std::vector<float> s(frames);
     std::uint32_t rng = 0x2468ace1u;
@@ -223,23 +121,17 @@ std::vector<SourceSpec> MakeRoundtripSources() {
     return sources;
 }
 
-// Builds the one-sound manifest and runs packc --stream for it.
 void BuildContainer(const SourceSpec& source, std::string* outPath) {
-    const std::string wavPath = TempPath(source.baseName + ".wav");
-    WriteWavF32(wavPath, source.interleaved, source.channels, kRate);
-    *outPath = TempPath(source.baseName + ".stream");
-    std::string manifest = ManifestPrefix(*outPath);
-    if (source.chunkFrames != 0) {
-        manifest +=
-            "  \"chunkFrames\": " + std::to_string(source.chunkFrames) +
-            ",\n";
-    }
-    manifest += "  \"entries\": [ { \"path\": \"" + wavPath +
-                "\", \"id\": " + "\"" + harken::ObjectIdString(source.id) + "\"" + " } ]\n}\n";
-    const std::string manifestPath =
-        TempPath(source.baseName + "_manifest.json");
-    WriteTextFile(manifestPath, manifest);
-    ASSERT_EQ(0, CompileContainer(manifestPath, true));
+    harkentest::StreamSpec spec;
+    spec.sampleRate = kRate;
+    spec.channelCount = static_cast<std::uint16_t>(source.channels);
+    std::vector<float> planar(source.interleaved.size());
+    const auto frames = planar.size() / source.channels;
+    for (unsigned ch = 0; ch < source.channels; ++ch)
+        for (std::size_t f = 0; f < frames; ++f)
+            planar[ch * frames + f] = source.interleaved[f * source.channels + ch];
+    *outPath = TempPath(source.baseName + ".smf");
+    harkentest::WriteFileBytes(*outPath, harkentest::BuildSmfBytes(spec, planar));
 }
 
 TEST(StreamRoundtrip, StreamPlaybackBitIdenticalToResident) {
@@ -258,7 +150,7 @@ TEST(StreamRoundtrip, StreamPlaybackBitIdenticalToResident) {
         EngineSession session(MakeNullConfig(0, kBlockFrames, kRate));
         ASSERT_EQ(VN_OK, session.InitResult());
         for (std::size_t i = 0; i < sources.size(); ++i) {
-            ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(sources[i].id,
+            ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sources[i].id,
                                                    containers[i].c_str()));
         }
         for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -327,18 +219,7 @@ TEST(StreamRoundtrip, SpatialMonoAndStereoPreserveChannelsAndMatchResident) {
     std::vector<std::string> containers(sources.size());
     for (std::size_t i = 0; i < sources.size(); ++i) {
         ASSERT_NO_FATAL_FAILURE(BuildContainer(sources[i], &containers[i]));
-        std::vector<std::uint8_t> bytes;
-        ASSERT_TRUE(ReadFileBytes(containers[i], &bytes));
-        ASSERT_GE(bytes.size(), HK_PACK_STREAM_FILE_HEADER_BYTES);
-        harken::StreamHeader header;
-        ASSERT_TRUE(harken::ParseStreamHeader(bytes.data(), &header));
-        ASSERT_LE(header.tocOffset, bytes.size());
-        ASSERT_LE(HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES, bytes.size() - header.tocOffset);
-        const auto toc = harken::ParseStreamTocEntry(bytes.data() + header.tocOffset);
-        EXPECT_EQ(sources[i].id, toc.soundId);
-        EXPECT_EQ(sources[i].channels, toc.channelCount);
-        EXPECT_EQ(kRate, toc.sampleRate);
-        EXPECT_EQ(sources[i].interleaved.size() / sources[i].channels, toc.frameCount);
+
     }
 
     const std::array<SpatialCaptureSettings, 3> spatialCases{{
@@ -351,7 +232,7 @@ TEST(StreamRoundtrip, SpatialMonoAndStereoPreserveChannelsAndMatchResident) {
         auto& captures = path == 0 ? fromStream : fromResident;
         for (std::size_t i = 0; i < sources.size(); ++i) {
             if (path == 0) {
-                ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(sources[i].id, containers[i].c_str()));
+                ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sources[i].id, containers[i].c_str()));
             } else {
                 const auto desc = harkentest::InterleavedDesc(
                     sources[i].interleaved, sources[i].channels, kRate);

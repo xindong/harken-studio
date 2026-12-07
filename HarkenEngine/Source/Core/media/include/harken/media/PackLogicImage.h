@@ -42,32 +42,6 @@
 
 namespace harken {
 
-struct ContainerWorldInstallViewV1;
-struct PackCanonicalImage;
-
-// Decoded Sound definition streaming choices of one artifact, sorted by
-// id. Runtime-internal summary of the partition; not a wire structure.
-struct PackSoundStreamingRow {
-    VnObjectId soundId{};
-    bool streamed = false;
-};
-
-// Appends the Sound rows of a decoded definition view, then sorts by id.
-void CollectSoundStreaming(const ContainerWorldInstallViewV1& view,
-                           std::vector<PackSoundStreamingRow>* out);
-// True when rows define soundId; *streamed receives its mode.
-bool FindSoundStreaming(const std::vector<PackSoundStreamingRow>& rows,
-                        VnSoundId soundId, bool* streamed) noexcept;
-
-// Storage a media item needs in the candidate publication. Media with no
-// Sound definition anywhere keep resident capability.
-enum class PackMediaDemand : std::uint8_t { Resident, Stream };
-struct PackMediaDemandResolver {
-    void* ctx = nullptr;
-    PackMediaDemand (*resolve)(void* ctx, const PackCanonicalImage& image,
-                               VnSoundId soundId) = nullptr;
-};
-
 inline PcmLoopRegion CanonicalPcmLoop(const PackTocEntry& media) noexcept {
     if ((media.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) == 0) return {};
     // Pack permits EOF as zero; keep the default PCM region representation.
@@ -151,9 +125,10 @@ struct PackSoundMediaReference {
     std::uint32_t location = 0;
     std::uint32_t loadMode = 0;
     std::string language;
+    bool spatialized = false;
 };
 
-struct PackEmbeddedSmf {
+struct PackEmbeddedMedia {
     VnObjectId mediaId{};
     std::uint64_t offset = 0;
     std::uint64_t byteCount = 0;
@@ -162,7 +137,7 @@ struct PackEmbeddedSmf {
 
 struct PackCanonicalImage {
     std::vector<PackSoundMediaReference> soundMediaReferences;
-    std::vector<PackEmbeddedSmf> embeddedSmf;
+    std::vector<PackEmbeddedMedia> embeddedMedia;
     PackCanonicalImage() = default;
     PackCanonicalImage(const PackCanonicalImage&) = default;
     PackCanonicalImage(PackCanonicalImage&&) noexcept = default;
@@ -202,7 +177,6 @@ struct PackCanonicalImage {
     };
     std::vector<VariableRequirement> variableRequirements;
     bool hasVariableRequirements = false;
-    std::vector<PackSoundStreamingRow> soundStreaming;
     std::vector<PackTocEntry> media;
     std::vector<PackBusEntry> buses;
     std::vector<PackBusSendEntry> busSends;
@@ -416,15 +390,11 @@ VnResult ParsePackForResidentPreparation(const std::uint8_t* bytes, std::uint64_
 // physical bytes before returning immutable sample owners. Image and sample
 // outputs are unchanged on failure. Unsupported layouts request a byte-span retry.
 // One opened source serves metadata, validation and later range reads.
-// Media whose demand is Stream get a validated range owner instead of
-// resident samples; without a resolver only the artifact's own Sound
-// definitions decide. With metadataOnly no physical bytes are consumed and
-// no samples are produced.
 struct PackCanonicalReadHooksForTests {
     void (*beforeSequentialRead)(void*, std::uint64_t) = nullptr;
     void* userData = nullptr;
 };
-class SmfMediaRoot;
+class ExternalMediaRoot;
 struct PackMediaRange;
 struct PackSmfReadObserver {
     virtual void OnPackSource(std::shared_ptr<const StreamByteSource>&) noexcept = 0;
@@ -436,14 +406,14 @@ protected:
     ~PackSmfReadObserver() = default;
 };
 VnResult PreparePackSmfMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
-    PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackSmfReadObserver* observer = nullptr);
 std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
     std::shared_ptr<const std::uint8_t[]> lifetime = {});
 VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
     const detail::PackDecodeBudget& budget, PackCanonicalImage& image);
 VnResult PreparePackSmfSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
-    PCMRegistry& registry, SmfMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
     detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
     std::shared_ptr<const std::uint8_t[]> snapshot = {}, PackSmfReadObserver* observer = nullptr);
 VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
@@ -453,7 +423,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     bool* retryWithBytes = nullptr, const PackCanonicalReadHooksForTests* hooks = nullptr,
     const detail::PackDecodeBudget& budget = {},
     detail::PackDecodeCharge* sampleStaging = nullptr,
-    const PackMediaDemandResolver* demand = nullptr, bool metadataOnly = false, SmfMediaRoot* mediaRoot = nullptr,
+    bool metadataOnly = false, ExternalMediaRoot* mediaRoot = nullptr,
     PackSmfReadObserver* observer = nullptr);
 
 // Same bounded read over an already opened byte source. Streamed media keeps
@@ -465,7 +435,7 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates = {},
     bool* retryWithBytes = nullptr, const detail::PackDecodeBudget& budget = {},
     detail::PackDecodeCharge* sampleStaging = nullptr,
-    const PackMediaDemandResolver* demand = nullptr, bool metadataOnly = false, SmfMediaRoot* mediaRoot = nullptr,
+    bool metadataOnly = false, ExternalMediaRoot* mediaRoot = nullptr,
     PackSmfReadObserver* observer = nullptr);
 
 // Already-loaded-state view for the closure check. Every callback

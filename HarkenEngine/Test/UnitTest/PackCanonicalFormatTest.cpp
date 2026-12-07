@@ -637,68 +637,6 @@ std::filesystem::path CanonicalReadTestPath(const char* filename) {
     return directory / filename;
 }
 
-TEST(PackCanonicalFormat, StreamedMonoScanKeepsSignedZeroRevisionPaddedTailAndRefusesChangedVerifiedBytes) {
-    enum class Fault { None, BeforeScan, AfterFirstWindow, NonFinite };
-    for (auto fault : {Fault::None, Fault::BeforeScan, Fault::AfterFirstWindow, Fault::NonFinite}) {
-        SCOPED_TRACE(static_cast<int>(fault));
-        auto bytes = BuildCanonicalMediaFixture({90001});
-        PackFileHeader header;
-        ASSERT_TRUE(ReadPackFileHeader(bytes.data(), &header));
-        auto row = ReadPackDirectoryEntry(bytes.data() + header.directoryOffset + kPackBytes<HkPackDirectoryEntry>);
-        auto media = ReadPackMedia(bytes.data() + row.offset);
-        std::vector<float> values(static_cast<std::size_t>(media.frameCount));
-        for (std::size_t i = 0; i < values.size(); ++i) values[i] = static_cast<float>(i % 257) / 257.0f;
-        values[0] = -0.0f;
-        if (fault == Fault::NonFinite) values.back() = std::numeric_limits<float>::infinity();
-        std::memcpy(bytes.data() + media.blobOffset, values.data(), media.blobBytes);
-        media.blobChecksum = Fnv1a64(bytes.data() + media.blobOffset, media.blobBytes);
-        SerializePackRow<HkPackMedia>(media, bytes.data() + row.offset);
-        RecomputeChecksums(&bytes);
-        if (fault == Fault::BeforeScan) bytes[media.blobOffset + 1] ^= 1;
-        const auto path = CanonicalReadTestPath("mono-scan.pack");
-        ASSERT_TRUE(harkentest::packfoundation::WriteFile(path, bytes));
-        struct Change { std::filesystem::path path; std::uint64_t blob; bool changed = false; } change{path, media.blobOffset};
-        PackCanonicalReadHooksForTests hooks;
-        hooks.userData = &change;
-        hooks.beforeSequentialRead = [](void* context, std::uint64_t offset) {
-            auto& state = *static_cast<Change*>(context);
-            if (state.changed || offset <= state.blob + 16384) return;
-            std::fstream out(state.path, std::ios::binary | std::ios::in | std::ios::out);
-            out.seekp(state.blob);
-            out.put(1);
-            state.changed = out.good();
-        };
-        PCMRegistry registry;
-        PackCanonicalImage image;
-        std::vector<PCMRegistry::PreparedPackSamples> prepared;
-        std::uint64_t count = 0, hash = 0;
-        PackMediaDemandResolver demand{nullptr, [](void*, const PackCanonicalImage&, VnSoundId) { return PackMediaDemand::Stream; }};
-        auto result = ReadPackCanonicalFile(path.string().c_str(), registry, &image, &prepared, &count, &hash,
-            SIZE_MAX, {}, nullptr, fault == Fault::AfterFirstWindow ? &hooks : nullptr, {}, nullptr, &demand);
-        if (fault != Fault::None) {
-            EXPECT_EQ(fault == Fault::NonFinite ? VN_INVALID_ARG : VN_BAD_PACK, result);
-            EXPECT_TRUE(prepared.empty());
-            if (fault == Fault::AfterFirstWindow) EXPECT_TRUE(change.changed);
-            continue;
-        }
-        ASSERT_EQ(VN_OK, result);
-        ASSERT_EQ(1u, prepared.size());
-        const auto range = prepared[0].Range();
-        ASSERT_TRUE(range);
-        std::uint64_t revision = 0;
-        const float* planes[]{values.data()};
-        ASSERT_TRUE(ComputeMediaPcmContentRevisionV1(media.sampleRate, 1, values.size(), planes, 1, &revision));
-        EXPECT_EQ(revision, range->contentRevision);
-        EXPECT_EQ(Fnv1a64(bytes.data(), bytes.size()), hash);
-        std::vector<float> block(range->chunkFrames);
-        for (std::uint32_t i = 0; i < range->chunkChecksums.size(); ++i) {
-            std::fill(block.begin(), block.end(), 0.0f);
-            const auto start = std::size_t(i) * range->chunkFrames;
-            std::copy_n(values.data() + start, std::min<std::size_t>(block.size(), values.size()-start), block.begin());
-            ASSERT_EQ(PackPcmChunkFingerprint(block.data(), block.size()), range->chunkChecksums[i]);
-        }
-    }
-}
 
 TEST(PackCanonicalFormat, BoundedFileKeepsDirectoryOrderAndFinalSampleIdentity) {
     auto bytes = BuildCanonicalMediaFixture({40006, 17000, 90001});

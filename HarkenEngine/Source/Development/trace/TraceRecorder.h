@@ -14,7 +14,7 @@
 
 #include "TraceFormat.h"
 #include "TraceSeam.h"
-#include "harken/media/SmfMediaRoot.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/core/EngineConfig.h"
 #include "harken/param/MeterProbe.h"
 #include "harken/param/VariableService.h"
@@ -99,7 +99,7 @@ public:
     std::uint64_t NextOrdinal() const noexcept { return m_ordinal; }
     bool DiscardUnreadablePack(std::uint64_t resource) noexcept;
     std::uint64_t ObservePackSource(std::shared_ptr<const StreamByteSource>& file) noexcept;
-    std::uint64_t ObserveSmfOpens(const SmfExternalLocator& locator) noexcept;
+    std::uint64_t ObserveSmfOpens(const ExternalMediaLocator& locator) noexcept;
     std::uint64_t RecordPackBytes(const void* bytes, std::uint64_t count) noexcept;
     static bool PrepareProjectGenerationTraceV1(
         Engine& engine, const TopologyPlanView& plan,
@@ -204,7 +204,7 @@ private:
     std::vector<VnEmitterHandle> m_emitterHandles;
     std::vector<std::uint64_t> m_previewHandles;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> m_packResources;
-    std::shared_ptr<SmfExternalLocator::Observer> m_smfObserver;
+    std::shared_ptr<ExternalMediaLocator::Observer> m_smfObserver;
     std::uint64_t m_nextSmfLocator = 1;
     struct PendingSmfOpen {
         VnResult result;

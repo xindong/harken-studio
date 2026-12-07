@@ -1,4 +1,5 @@
 #include "ResourceCompiler.h"
+#include <harken_pack/RuntimeMediaImage.h>
 #include "JsonReader.h"
 #include <harken_studio_build/AuthoredParameters.h>
 #include "Manifest.h"
@@ -30,64 +31,6 @@ using harken::studio::pack::ManifestContainer;
 using harken::studio::pack::ManifestCurve;
 using harken::studio::pack::ManifestDynamicRoute;
 using harken::studio::pack::ManifestVoiceRecipe;
-
-struct PackEntry {
-    std::string path;
-    std::shared_ptr<const ResidentVorbisBlob> residentVorbis;
-    std::uint32_t sampleRate = 0;
-    std::uint16_t channelCount = 0;
-    std::uint64_t frameCount = 0;
-    harken::studio::types::ObjectId soundId{};
-    bool loopable = false;
-    std::uint64_t loopStartFrame = 0;
-    std::uint64_t loopEndFrame = 0; // 0 = whole file
-    bool downmixToMono = false;
-};
-
-bool PrepareAudioLayout(PackEntry* entry, const float* samples, std::size_t sampleCount,
-                        std::uint16_t channels, std::uint32_t sampleRate, Diag* diag) {
-    if (!samples || sampleCount == 0 || channels == 0 || sampleRate == 0
-        || sampleCount % channels != 0) {
-        return Fail(diag, "invalid prepared audio for '%s'", entry->path.c_str());
-    }
-    if (!entry->downmixToMono && channels != 1 && channels != 2) {
-        return Fail(diag, "'%s' has %u channels; only mono and stereo are supported",
-                    entry->path.c_str(), channels);
-    }
-    entry->sampleRate = sampleRate;
-    entry->frameCount = sampleCount / channels;
-    if (entry->downmixToMono && channels > 2) {
-        return Fail(diag,
-                    "cannot downmix '%s' to mono: source has %u "
-                    "channels; only mono or stereo is supported",
-                    entry->path.c_str(), channels);
-    }
-
-    entry->channelCount = entry->downmixToMono ? 1 : channels;
-    return true;
-}
-
-bool ValidateLoopPoints(const PackEntry& entry, std::size_t entryIndex,
-                        Diag* diag) {
-    if (!entry.loopable) {
-        return true;
-    }
-    const std::uint64_t loopEnd =
-        entry.loopEndFrame == 0 ? entry.frameCount : entry.loopEndFrame;
-    if (loopEnd > entry.frameCount ||
-        entry.loopStartFrame >= loopEnd) {
-        return Fail(diag,
-                    "sounds[%zu] '%s' has invalid loop points: need "
-                    "loopStartFrame < loopEndFrame <= frameCount (%llu), "
-                    "got start %llu end %llu",
-                    entryIndex, entry.path.c_str(),
-                    static_cast<unsigned long long>(entry.frameCount),
-                    static_cast<unsigned long long>(
-                        entry.loopStartFrame),
-                    static_cast<unsigned long long>(entry.loopEndFrame));
-    }
-    return true;
-}
 
 harken::studio::build::AttenuationCurve ToAttenuationCurve(const ManifestCurve& curve,
                                       bool enabled) {
@@ -129,7 +72,7 @@ struct EntryPlacement {
 };
 
 std::vector<EntryPlacement> BuildEntryPlacements(
-    const Manifest& manifest, const std::vector<PackEntry>& entries) {
+    const Manifest& manifest) {
     std::vector<EntryPlacement> placements;
     const auto place = [&placements](std::uint32_t kind,
                                      harken::studio::types::ObjectId id, std::size_t index,
@@ -141,10 +84,6 @@ std::vector<EntryPlacement> BuildEntryPlacements(
         placement.size = size;
         placements.push_back(placement);
     };
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        place(HK_PACK_ENTRY_KIND_MEDIA, entries[i].soundId, i,
-              harken::studio::build::kPackBytes<HkPackMedia>);
-    }
     for (std::size_t i = 0; i < manifest.buses.size(); ++i) {
         place(HK_PACK_ENTRY_KIND_BUS, manifest.buses[i].id, i,
               harken::studio::build::kPackBytes<HkPackBus>);
@@ -197,30 +136,8 @@ std::vector<EntryPlacement> BuildEntryPlacements(
 }
 
 bool SerializeEntryPayload(const Manifest& manifest,
-                           const std::vector<PackEntry>& entries,
-                           const EntryPlacement& placement, std::uint8_t* dst, Diag* diag,
-                           std::uint64_t blobChecksum = 0) {
+                           const EntryPlacement& placement, std::uint8_t* dst, Diag* diag) {
     switch (placement.kind) {
-    case HK_PACK_ENTRY_KIND_MEDIA: {
-        const PackEntry& entry = entries[placement.index];
-        const std::uint64_t blobBytes = entry.residentVorbis ? entry.residentVorbis->bytes.size() :
-            entry.frameCount * entry.channelCount * sizeof(float);
-        harken::studio::build::PackTocEntry toc;
-        toc.soundId = entry.soundId;
-        toc.sampleRate = entry.sampleRate;
-        toc.channelCount = entry.channelCount;
-        toc.sampleFormat = entry.residentVorbis ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
-        toc.frameCount = entry.frameCount;
-        toc.blobOffset = 0;
-        toc.blobBytes = blobBytes;
-        toc.blobChecksum = blobChecksum;
-        toc.flags = entry.loopable ? HK_PACK_MEDIA_FLAG_LOOPABLE : 0;
-        toc.loopStartFrame =
-            entry.loopable ? entry.loopStartFrame : 0;
-        toc.loopEndFrame = entry.loopable ? entry.loopEndFrame : 0;
-        harken::studio::build::SerializePackRow<HkPackMedia>(toc, dst);
-        break;
-    }
     case HK_PACK_ENTRY_KIND_BUS: {
         const ManifestBus& bus = manifest.buses[placement.index];
         harken::studio::build::PackBusEntry wire;
@@ -455,59 +372,6 @@ bool SerializeEntryPayload(const Manifest& manifest,
 
 }
 
-PreparedMediaBlob MediaCache::prepare(const MediaInput& input)
-{
-    std::lock_guard lock(mutex_);
-    const auto key = std::make_tuple(input.contentHash, input.channels, input.downmixToMono);
-    if (!input.contentHash.empty()) {
-        const auto found = prepared_.find(key);
-        if (found != prepared_.end()) return found->second;
-    }
-    PreparedMediaBlob result;
-    const auto frames = input.sampleCount / input.channels;
-    const bool downmixed = input.downmixToMono && input.channels == 2;
-    if (input.channels == 1 && input.samplesOwner) {
-        result.samples = input.samplesOwner;
-    } else {
-        auto samples = std::make_shared<std::vector<float>>(
-            frames * (downmixed ? 1 : input.channels));
-        auto* blob = reinterpret_cast<std::uint8_t*>(samples->data());
-        if (input.channels == 1) {
-            std::memcpy(blob, input.interleavedSamples, samples->size() * sizeof(float));
-        } else if (downmixed) {
-            for (std::size_t frame = 0; frame < frames; ++frame) {
-                const float sample = static_cast<float>(
-                    (static_cast<double>(input.interleavedSamples[frame * 2])
-                     + static_cast<double>(input.interleavedSamples[frame * 2 + 1])) * 0.5);
-                std::memcpy(blob + frame * sizeof(float), &sample, sizeof(float));
-            }
-        } else {
-            for (std::size_t channel = 0; channel < input.channels; ++channel) {
-                for (std::size_t frame = 0; frame < frames; ++frame) {
-                    std::memcpy(blob + (channel * frames + frame) * sizeof(float),
-                                input.interleavedSamples + frame * input.channels + channel,
-                                sizeof(float));
-                }
-            }
-        }
-        result.samples = std::move(samples);
-    }
-    const auto bytes = result.samples->size() * sizeof(float);
-    result.checksum = harken::studio::build::Fnv1a64(result.samples->data(), bytes);
-    const auto candidates = blobs_.equal_range(result.checksum);
-    for (auto found = candidates.first; found != candidates.second; ++found) {
-        if (found->second->size() == result.samples->size()
-            && std::memcmp(found->second->data(), result.samples->data(), bytes) == 0) {
-            result.samples = found->second;
-            if (!input.contentHash.empty()) prepared_.emplace(key, result);
-            return result;
-        }
-    }
-    blobs_.emplace(result.checksum, result.samples);
-    if (!input.contentHash.empty()) prepared_.emplace(key, result);
-    return result;
-}
-
 std::shared_ptr<const std::vector<float>> MediaCache::intern(
     const std::uint8_t* data, std::size_t bytes, std::uint64_t checksum)
 {
@@ -525,29 +389,10 @@ std::shared_ptr<const std::vector<float>> MediaCache::intern(
     return samples;
 }
 
-std::shared_ptr<const ResidentVorbisBlob> MediaCache::prepareVorbis(const std::string& derivativeKey,
-    const harken::studio::VorbisEncoder::EncodedMedia& media, QString* error)
-{
-    const std::lock_guard lock(mutex_);
-    const auto found = vorbis_.find(derivativeKey);
-    if (found != vorbis_.end()) return found->second;
-    auto blob = harken::studio::VorbisEncoder::prepareResidentVorbis(media, error);
-    if (blob) vorbis_.emplace(derivativeKey, blob);
-    return blob;
-}
-
-void MediaCache::clear()
-{
-    std::lock_guard lock(mutex_);
-    prepared_.clear();
-    vorbis_.clear();
-    blobs_.clear();
-}
-
 bool compileEntries(const std::string& logicSections, bool resident,
-                    const std::vector<MediaInput>& media,
-                    std::vector<CompiledEntry>* entries, std::string* error,
-                    MediaCache* mediaCache) {
+                    const std::vector<harken::studio::PackSoundMediaReference>& references,
+                    const std::map<harken::studio::types::ObjectId, QByteArray>& embeddedMedia,
+                    std::vector<CompiledEntry>* entries, std::string* error) {
     using namespace harken::studio::pack;
     entries->clear();
     Diag diag;
@@ -575,69 +420,61 @@ bool compileEntries(const std::string& logicSections, bool resident,
         || !ParseLogicSection(root, "containers", ParseContainersSection, &manifest, &diag))
         return refuse();
 
-    std::vector<PackEntry> prepared;
-    prepared.reserve(media.size());
+    using namespace harken::studio::build;
     std::vector<CompiledEntry> compiled;
-    compiled.reserve(media.size());
-    MediaCache localMediaCache;
-    if (!mediaCache) mediaCache = &localMediaCache;
-    std::unordered_set<harken::studio::types::ObjectId> identities;
-    for (std::size_t i = 0; i < media.size(); ++i) {
-        const auto& input = media[i];
-        if (harken::studio::types::IsNull(input.id) || !identities.insert(input.id).second) {
-            Fail(&diag, "media[%zu] has a missing or duplicate identity", i);
+    std::unordered_set<harken::studio::types::ObjectId> sounds;
+    for (const auto& input : references) {
+        if (harken::studio::types::IsNull(input.soundId) || !sounds.insert(input.soundId).second ||
+            harken::studio::types::IsNull(input.mediaId) ||
+            (input.location == harken::studio::PackMediaLocation::Embedded && !embeddedMedia.contains(input.mediaId))) {
+            Fail(&diag, "Invalid Sound media reference");
             return refuse();
         }
-        PackEntry entry;
-        entry.path = input.sourcePath;
-        entry.soundId = input.id;
-        entry.downmixToMono = input.downmixToMono;
-        entry.loopable = input.loopable;
-        entry.loopStartFrame = input.loopStartFrame;
-        entry.loopEndFrame = input.loopEndFrame;
-        if (input.residentVorbis) {
-            entry.residentVorbis = input.residentVorbis;
-            entry.sampleRate = input.sampleRate;
-            entry.channelCount = input.channels;
-            entry.frameCount = input.frameCount;
-        } else if (!PrepareAudioLayout(&entry, input.interleavedSamples, input.sampleCount,
-                                      input.channels, input.sampleRate, &diag)) return refuse();
-        if (!ValidateLoopPoints(entry, i, &diag)) return refuse();
-        manifest.entries.push_back({input.id, input.sourcePath});
-        prepared.push_back(std::move(entry));
-
-        EntryPlacement placement;
-        placement.kind = HK_PACK_ENTRY_KIND_MEDIA;
-        placement.id = input.id;
-        placement.index = i;
-        placement.size = harken::studio::build::kPackBytes<HkPackMedia>;
-        CompiledEntry resource;
-        resource.kind = placement.kind;
-        resource.vintage = harken::studio::build::PackEntryVintage(placement.kind);
-        resource.id = placement.id;
-        const auto audio = input.residentVorbis ? PreparedMediaBlob{} : mediaCache->prepare(input);
-        resource.media = audio.samples;
-        if (input.residentVorbis)
-            resource.encodedBytes = {input.residentVorbis, &input.residentVorbis->bytes};
-        const auto checksum = input.residentVorbis ? input.residentVorbis->checksum : audio.checksum;
-        resource.payload.resize(static_cast<std::size_t>(placement.size));
-        if (!SerializeEntryPayload(manifest, prepared, placement, resource.payload.data(), &diag,
-                                   checksum)) return refuse();
-        compiled.push_back(std::move(resource));
+        manifest.entries.push_back({input.soundId, {}});
+        auto& ref = compiled.emplace_back();
+        ref.kind = HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE;
+        ref.vintage = PackEntryVintage(ref.kind);
+        ref.id = input.soundId;
+        ref.payload.resize(sizeof(HkPackSoundMediaReference) + input.language.size());
+        auto* data = ref.payload.data();
+        StoreObjectId(data, input.mediaId);
+        StoreLE32(data + offsetof(HkPackSoundMediaReference, location),
+            input.location == harken::studio::PackMediaLocation::SeparateMediaFile
+                ? HK_PACK_MEDIA_LOCATION_EXTERNAL : HK_PACK_MEDIA_LOCATION_EMBEDDED);
+        StoreLE32(data + offsetof(HkPackSoundMediaReference, loadMode),
+            input.readMode == harken::studio::PackMediaReadMode::Stream ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+        StoreLE32(data + offsetof(HkPackSoundMediaReference, languageBytes), static_cast<std::uint32_t>(input.language.size()));
+        std::memcpy(data + sizeof(HkPackSoundMediaReference), input.language.data(), input.language.size());
+    }
+    for (const auto& [id, bytes] : embeddedMedia) {
+        harken::runtime_media::Info info;
+        std::uint64_t metadataHash;
+        if (!harken::runtime_media::ReadMetadata({reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                static_cast<std::size_t>(bytes.size())}, info, metadataHash)) {
+            Fail(&diag, "Invalid embedded media image");
+            return refuse();
+        }
+        auto& entry = compiled.emplace_back();
+        entry.kind = HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA;
+        entry.vintage = PackEntryVintage(entry.kind);
+        entry.id = id;
+        entry.embeddedBytes = bytes;
+        entry.payload.resize(sizeof(HkPackEmbeddedMedia));
+        StoreLE64(entry.payload.data() + offsetof(HkPackEmbeddedMedia, byteCount), bytes.size());
+        StoreLE64(entry.payload.data() + offsetof(HkPackEmbeddedMedia, metadataHash), metadataHash);
     }
     if (!ValidateLogicSections(manifest, &diag)) return refuse();
 
-    const auto placements = BuildEntryPlacements(manifest, prepared);
-    compiled.reserve(placements.size());
+    const auto placements = BuildEntryPlacements(manifest);
+    compiled.reserve(compiled.size() + placements.size());
     for (const auto& placement : placements) {
-        if (placement.kind == HK_PACK_ENTRY_KIND_MEDIA) continue;
         CompiledEntry entry;
         entry.kind = placement.kind;
         entry.vintage = harken::studio::build::PackEntryVintage(placement.kind);
         entry.id = placement.id;
         entry.relationOrdinal = harken::studio::types::IsNull(placement.id) ? placement.index : 0;
         entry.payload.resize(static_cast<std::size_t>(placement.size));
-        if (!SerializeEntryPayload(manifest, prepared, placement, entry.payload.data(), &diag)) return refuse();
+        if (!SerializeEntryPayload(manifest, placement, entry.payload.data(), &diag)) return refuse();
         compiled.push_back(std::move(entry));
     }
     *entries = std::move(compiled);

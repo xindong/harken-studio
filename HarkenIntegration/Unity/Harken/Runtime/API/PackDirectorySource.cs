@@ -55,7 +55,7 @@ namespace Harken
             {
                 if (resident) return CaptureResident(name, project, init, retained, out input);
                 string scope = name == null ? string.Empty : Language;
-                bool metadataOnly = name != null && HarkenEngine.TryGetAbi(out var abi) && abi.minor >= 9;
+                bool metadataOnly = name != null && HarkenEngine.TryGetAbi(out var abi) && abi.IsAtLeast(1, 9);
                 VnResult result = CapturePair(name ?? "Init", scope, metadataOnly, out byte[] bytes, out byte[] json,
                     out string plainPath, out long length);
                 bool fallback = name != null && scope.Length != 0 && result == VnResult.VN_CONTENT_NOT_LOADED;

@@ -3,20 +3,16 @@
 #include "harken/media/SmfMedia.h"
 #include "ObservedStreamRead.h"
 #include "harken/media/VorbisDecoder.h"
-#include "harken/media/ExternalMediaFile.h"
-#include "harken/media/SmfMediaRoot.h"
+#include "harken/media/ExternalMediaRoot.h"
 
-#include "harken/core/MediaContentRevision.h"
 #include "harken/core/MonitorLifecycleSink.h"
 #include "harken/core/LogRing.h"
-#include "harken/core/Utf8Path.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
 #include <cstring>
-#include <filesystem>
 #include <new>
 #include <stdexcept>
 
@@ -28,10 +24,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-// Keep the WinSDK alias from rewriting the StreamManager method definition.
-#ifdef ReplaceFile
-#undef ReplaceFile
-#endif
 #endif
 
 namespace harken {
@@ -47,90 +39,12 @@ std::atomic<std::uint32_t> g_streamWorkerStallEntries{0};
 // inside what a prebuffered ring absorbs, at negligible idle cost.
 constexpr std::chrono::milliseconds kServiceInterval{2};
 
-// Registration-time sanity bound on a file's declared sample rate: no
-// real recording exceeds 1 MHz, and bounding it keeps downstream frame
-// math (prebuffer spans, resample ratios) inside 64-bit headroom.
-constexpr std::uint32_t kMaxSaneSampleRate = 1'000'000;
-
-
 std::uint64_t RoundUpPow2(std::uint64_t v) {
     std::uint64_t p = 1;
     while (p < v) {
         p <<= 1;
     }
     return p;
-}
-
-// Mirrors the pack loader's TOC validation posture: every bound is checked
-// in an order that cannot wrap.
-bool ValidateStreamEntry(const StreamHeader& header,
-                            const StreamTocEntry& e,
-                            std::uint64_t fileBytes) {
-    if (e.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR) {
-        return false;
-    }
-    if ((e.flags & ~HK_PACK_STREAM_FILE_KNOWN_FLAGS) != 0) {
-        return false;
-    }
-    if (e.sampleRate == 0 || e.sampleRate > kMaxSaneSampleRate ||
-        e.channelCount == 0 || e.channelCount > kMaxChannels ||
-        e.frameCount == 0) {
-        return false;
-    }
-    // chunkCount must be exactly the count the chunk grid implies; the
-    // explicit field exists to be cross-checked, not trusted.
-    if (e.frameCount >
-        static_cast<std::uint64_t>(header.chunkFrames) * 0xffffffffull) {
-        return false; // chunk index space exceeded
-    }
-    if (e.chunkCount == 0 ||
-        e.chunkCount != hkPackStreamFileChunkCount(e.frameCount,
-                                            header.chunkFrames)) {
-        return false;
-    }
-    const std::uint64_t checksumBytes =
-        static_cast<std::uint64_t>(e.chunkCount) *
-        HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES;
-    const std::uint64_t tocEnd =
-        static_cast<std::uint64_t>(header.tocOffset) +
-        HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES;
-    if (e.chunkChecksumOffset < tocEnd ||
-        e.chunkChecksumOffset > fileBytes ||
-        checksumBytes > fileBytes - e.chunkChecksumOffset) {
-        return false;
-    }
-    if (e.payloadOffset % HK_PACK_STREAM_FILE_PAYLOAD_ALIGN != 0) {
-        return false;
-    }
-    if (e.payloadOffset < e.chunkChecksumOffset + checksumBytes) {
-        return false;
-    }
-    // Fixed-size framing: the payload is exactly chunkCount full chunks,
-    // the last one zero-padded.
-    const std::uint64_t chunkBytes =
-        hkPackStreamFileChunkBytes(header.chunkFrames, e.channelCount);
-    if (chunkBytes == 0 ||
-        e.chunkCount > UINT64_MAX / chunkBytes) {
-        return false;
-    }
-    if (e.payloadBytes !=
-        static_cast<std::uint64_t>(e.chunkCount) * chunkBytes) {
-        return false;
-    }
-    if (e.payloadOffset > fileBytes ||
-        e.payloadBytes > fileBytes - e.payloadOffset) {
-        return false;
-    }
-    if ((e.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) != 0) {
-        const std::uint64_t loopEnd =
-            e.loopEndFrame == 0 ? e.frameCount : e.loopEndFrame;
-        if (loopEnd > e.frameCount || e.loopStartFrame >= loopEnd) {
-            return false;
-        }
-    } else if (e.loopStartFrame != 0 || e.loopEndFrame != 0) {
-        return false;
-    }
-    return true;
 }
 
 } // namespace
@@ -153,10 +67,7 @@ std::uint32_t StreamWorkerStallEntriesForTests() noexcept {
 
 std::size_t StreamManager::PendingRequestCountForTest() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_requests.size() + static_cast<std::size_t>(std::count_if(
-        m_sourceRequests.begin(), m_sourceRequests.end(), [](const auto& request) {
-            return request && !request->discard && request->state == PreparationState::Preparing;
-        }));
+    return m_requests.size();
 }
 
 StreamManager::StreamManager(const EngineConfig& config, VorbisCodec* codec)
@@ -260,14 +171,6 @@ void StreamManager::HandleTerminalWorkerFailure() noexcept {
     EndActiveStreamsOnFailure();
     for (auto& lane : m_ioLanes) lane->cancelled.store(true, std::memory_order_release);
     for (auto& slot : m_slots) slot.io.cancelled.store(true, std::memory_order_release);
-    for (auto& request : m_sourceRequests) {
-        if (!request) continue;
-        request->cancelled.store(true, std::memory_order_release);
-        if (request->state == PreparationState::Preparing || request->state == PreparationState::Ready) {
-            request->state = PreparationState::Failed;
-            if (request->ioLane < 0) request->result = VN_DEVICE_ERROR;
-        }
-    }
     FailQueuedRequestsLocked();
     for (auto* request : m_batch) { request->result = VN_DEVICE_ERROR; request->done = true; }
     m_batch.clear();
@@ -294,41 +197,6 @@ bool StreamManager::ConsumeWorkerFailureForLog() noexcept {
     }
     m_workerFailureLogged = true;
     return true;
-}
-
-VnResult StreamManager::RegisterFile(VnSoundId soundId, const char* utf8Path) {
-    return RegisterSourceAndWait(soundId, utf8Path, false);
-}
-VnResult StreamManager::UnregisterFile(VnSoundId soundId) {
-    Request request;
-    request.kind = Request::Kind::Unregister;
-    request.soundId = soundId;
-    return PostAndWait(request);
-}
-VnResult StreamManager::ReplaceFile(VnSoundId soundId, const char* utf8Path) {
-    return RegisterSourceAndWait(soundId, utf8Path, true);
-}
-
-bool StreamManager::FindFile(VnSoundId soundId, StreamFacts* out) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (std::size_t i = 0; i < m_files.size(); ++i) {
-        const StreamFile* file = m_files[i].get();
-        if (file == nullptr || file->retiring || file->packRange ||
-            file->soundId != soundId) {
-            continue;
-        }
-        out->fileIndex = static_cast<std::uint32_t>(i);
-        out->sampleRate = file->toc.sampleRate;
-        out->channelCount = file->toc.channelCount;
-        out->frameCount = file->toc.frameCount;
-        out->contentRevision = file->contentRevision;
-        out->sourceGeneration = file->sourceGeneration;
-        out->flags = file->toc.flags;
-        out->loopStartFrame = file->toc.loopStartFrame;
-        out->loopEndFrame = file->toc.loopEndFrame;
-        return true;
-    }
-    return false;
 }
 
 VnResult StreamManager::ResolvePackSource(
@@ -367,10 +235,10 @@ VnResult StreamManager::ResolvePackSource(
 
 VnResult StreamManager::ResolveOpenedPackSource(
     const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
-    const std::shared_ptr<const SmfExternalLocator>& locator) {
+    const std::shared_ptr<const ExternalMediaLocator>& locator) {
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
-        range->chunkFrames == 0 || range->chunkFrames > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES ||
+        range->chunkFrames == 0 || range->chunkFrames > HK_SMF_PCM_CHUNK_FRAMES ||
         (!range->smf && !range->vorbis && range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames)))
         return VN_INVALID_ARG;
     if (range->smf) {
@@ -389,14 +257,14 @@ VnResult StreamManager::ResolveOpenedPackSource(
     if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
     const auto fill = [&](std::size_t index, const StreamFile& file) {
         out->fileIndex = static_cast<std::uint32_t>(index);
-        out->sampleRate = file.toc.sampleRate;
-        out->channelCount = file.toc.channelCount;
-        out->frameCount = file.toc.frameCount;
+        out->sampleRate = file.packRange->sampleRate;
+        out->channelCount = file.packRange->channelCount;
+        out->frameCount = file.packRange->frameCount;
         out->contentRevision = file.contentRevision;
         out->sourceGeneration = file.sourceGeneration;
-        out->flags = file.toc.flags;
-        out->loopStartFrame = file.toc.loopStartFrame;
-        out->loopEndFrame = file.toc.loopEndFrame;
+        out->flags = file.packRange->packFlags & HK_PACK_MEDIA_FLAG_LOOPABLE;
+        out->loopStartFrame = file.packRange->loop.startFrame;
+        out->loopEndFrame = file.packRange->loop.endFrame;
     };
     const auto reuse = [&] {
         for (std::size_t i = 0; i < m_files.size(); ++i) {
@@ -433,14 +301,6 @@ VnResult StreamManager::ResolveOpenedPackSource(
         record->packBlobOffset = range->blobOffset;
         record->vorbis = std::move(vorbis);
         record->source = range->source;
-        record->toc.sampleRate = range->sampleRate;
-        record->toc.channelCount = static_cast<std::uint16_t>(range->channelCount);
-        record->toc.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
-        record->toc.frameCount = range->frameCount;
-        record->toc.chunkCount = PackMediaChunkCount(range->frameCount, range->chunkFrames);
-        record->toc.flags = range->packFlags & HK_PACK_STREAM_FILE_KNOWN_FLAGS;
-        record->toc.loopStartFrame = range->loop.startFrame;
-        record->toc.loopEndFrame = range->loop.endFrame;
         record->chunkFrames = range->chunkFrames;
         record->contentRevision = range->contentRevision;
         auto empty = std::find_if(m_files.begin(), m_files.end(), [](const auto& file) { return !file; });
@@ -467,30 +327,15 @@ bool StreamManager::FactsForFileIndex(std::uint32_t fileIndex,
     }
     const StreamFile* file = m_files[fileIndex].get();
     out->fileIndex = fileIndex;
-    out->sampleRate = file->toc.sampleRate;
-    out->channelCount = file->toc.channelCount;
-    out->frameCount = file->toc.frameCount;
+    out->sampleRate = file->packRange->sampleRate;
+    out->channelCount = file->packRange->channelCount;
+    out->frameCount = file->packRange->frameCount;
     out->contentRevision = file->contentRevision;
     out->sourceGeneration = file->sourceGeneration;
-    out->flags = file->toc.flags;
-    out->loopStartFrame = file->toc.loopStartFrame;
-    out->loopEndFrame = file->toc.loopEndFrame;
+    out->flags = file->packRange->packFlags & HK_PACK_MEDIA_FLAG_LOOPABLE;
+    out->loopStartFrame = file->packRange->loop.startFrame;
+    out->loopEndFrame = file->packRange->loop.endFrame;
     return true;
-}
-
-std::uint32_t StreamManager::RetiringFileCount() const {
-    return m_retiringFileCount.load(std::memory_order_relaxed);
-}
-
-bool StreamManager::HasRetiringFor(VnSoundId soundId) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (const std::unique_ptr<StreamFile>& file : m_files) {
-        if (file != nullptr && file->retiring &&
-            file->retiredFromId == soundId) {
-            return true;
-        }
-    }
-    return false;
 }
 
 bool StreamManager::AcquirePendingRef(std::uint32_t fileIndex) {
@@ -498,7 +343,7 @@ bool StreamManager::AcquirePendingRef(std::uint32_t fileIndex) {
     if (fileIndex >= m_files.size() || m_files[fileIndex] == nullptr) {
         return false;
     }
-    const auto channels = m_files[fileIndex]->toc.channelCount;
+    const auto channels = m_files[fileIndex]->packRange->channelCount;
     for (std::uint32_t ch = 0; ch < channels; ++ch) {
         if (m_pendingRingSlots[ch] == UINT32_MAX) return false;
     }
@@ -514,7 +359,7 @@ void StreamManager::ReleasePendingRef(std::uint32_t fileIndex) {
         return;
     }
     assert(m_files[fileIndex]->pendingRefs.load(std::memory_order_relaxed) != 0);
-    for (std::uint32_t ch = 0; ch < m_files[fileIndex]->toc.channelCount; ++ch) {
+    for (std::uint32_t ch = 0; ch < m_files[fileIndex]->packRange->channelCount; ++ch) {
         assert(m_pendingRingSlots[ch] != 0);
         --m_pendingRingSlots[ch];
     }
@@ -613,8 +458,8 @@ void StreamManager::SetPcmRefillInterval(StreamSlot& slot, const StreamFile& fil
     const auto written = ring.writeIndex.load(std::memory_order_relaxed);
     std::uint64_t until = 0;
     if ((file.planar || (file.packRange && file.packRange->smf && !file.vorbis &&
-            std::endian::native == std::endian::little)) && file.toc.channelCount == 1 &&
-        file.toc.sampleRate <= 48000u && ring.capacity == 16384u && chunk != 0 &&
+            std::endian::native == std::endian::little)) && file.packRange->channelCount == 1 &&
+        file.packRange->sampleRate <= 48000u && ring.capacity == 16384u && chunk != 0 &&
         chunk <= ring.capacity / 4u && ring.capacity % (2 * chunk) == 0 &&
         written % chunk == slot.nextFrame % chunk) {
         until = UINT64_MAX;
@@ -703,13 +548,13 @@ std::uint64_t StreamManager::InitializeSlot(
     assert((loopCount == 1) || loopStartFrame < loopEndFrame);
     s.stagedChunk = kNoChunk;
     s.feedStopped = false;
-    s.ring.ResetForUse(file.toc.channelCount);
+    s.ring.ResetForUse(file.packRange->channelCount);
     SetPcmRefillInterval(s, file);
 
     s.ring.sourceGeneration = file.sourceGeneration;
     s.ring.contentRevision = file.contentRevision;
     s.prebufferTargetFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(s.ring.capacity,
-        std::max<std::uint64_t>(1, (static_cast<std::uint64_t>(m_prebufferMs) * file.toc.sampleRate + 999) / 1000)));
+        std::max<std::uint64_t>(1, (static_cast<std::uint64_t>(m_prebufferMs) * file.packRange->sampleRate + 999) / 1000)));
 #if HARKEN_ENGINE_DEV
     s.observation = {};
     s.observation.structSize = sizeof(s.observation);
@@ -746,9 +591,9 @@ VnResult StreamManager::BeginReplacement(
         if (request.sourceGeneration == 0 ||
             file.sourceGeneration != request.sourceGeneration ||
             file.contentRevision != request.contentRevision) return VN_STALE_HANDLE;
-        if (request.targetFrame > file.toc.frameCount ||
+        if (request.targetFrame > file.packRange->frameCount ||
             request.loopStartFrame > request.loopEndFrame ||
-            request.loopEndFrame > file.toc.frameCount ||
+            request.loopEndFrame > file.packRange->frameCount ||
             (request.loopCount != 1 &&
              (request.loopStartFrame == request.loopEndFrame ||
               request.targetFrame >= request.loopEndFrame))) return VN_INVALID_ARG;
@@ -835,7 +680,6 @@ bool StreamManager::CapturePlayback(std::uint64_t token, PlaybackObservation* ou
     value.preparationGeneration = slot.preparationGeneration;
     value.sourceGeneration = file.sourceGeneration;
     value.contentRevision = file.contentRevision;
-    value.soundId = file.toc.soundId;
     value.sourceFrame = slot.nextFrame;
     value.appliedAudioBlock = slot.ring.appliedAudioBlock.load(std::memory_order_acquire);
     if (value.appliedAudioBlock != 0) {
@@ -953,7 +797,7 @@ VnResult StreamManager::PrepareSeekSlot(
         std::lock_guard<std::mutex> lock(m_mutex);
         if (fileIndex >= m_files.size() || !m_files[fileIndex]) return VN_STALE_HANDLE;
         const auto& file = *m_files[fileIndex];
-        frameCount = file.toc.frameCount;
+        frameCount = file.packRange->frameCount;
         if (file.contentRevision != contentRevision || targetFrame > frameCount) return VN_STALE_HANDLE;
         if (!PeekFreeSlot(&slot) ||
             !PrepareRingStorage(std::max(slot + 1u, OccupiedSlotPrefix()), file.PcmPlaneCount()))
@@ -1003,10 +847,10 @@ bool StreamManager::RetirePreparedSlot(
     return true;
 }
 
-void StreamManager::SyncServe() {
+VnResult StreamManager::SyncServe() {
     Request request;
     request.kind = Request::Kind::Serve;
-    (void)PostAndWait(request);
+    return PostAndWait(request);
 }
 
 VnResult StreamManager::PostAndWait(Request& request) {
@@ -1168,222 +1012,14 @@ bool StreamManager::RingStorageReady(
     return true;
 }
 
-VnResult StreamManager::BeginExternalSource(SourceRequest& request, StreamReadCancellation cancel) {
-    auto& record = *request.candidate;
-    PackTocEntry media;
-    const auto result = ReadExternalMediaHeader(*record.source, request.soundId, media, cancel);
-    if (result != VN_OK) return result;
-    record.packBlobOffset = media.blobOffset;
-    auto& toc = record.toc;
-    toc.soundId = media.soundId;
-    toc.sampleRate = media.sampleRate;
-    toc.channelCount = media.channelCount;
-    toc.sampleFormat = media.sampleFormat;
-    toc.frameCount = media.frameCount;
-    toc.flags = media.flags & HK_PACK_STREAM_FILE_KNOWN_FLAGS;
-    toc.loopStartFrame = media.loopStartFrame;
-    toc.loopEndFrame = media.loopEndFrame;
-    toc.payloadBytes = media.blobBytes;
-    if (media.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
-        if (!m_codec) return VN_CAPABILITY_UNAVAILABLE;
-        if (!m_externalSettings) m_externalSettings = std::make_unique<VorbisSettingsCache>(
-            m_externalDecodeBudget < EngineConfig::kDefaultPackDecodeStagingBytes);
-        VorbisPrepareResult status;
-        auto encoded = VorbisStreamMedia::PrepareWithSettings(*m_codec, *m_externalSettings, *record.source,
-            media.blobOffset, media.blobBytes, media.blobChecksum, m_externalDecodeBudget, status, cancel);
-        if (!encoded) return status == VorbisPrepareResult::OutOfMemory ? VN_BACKPRESSURE : VN_BAD_STREAM_FILE;
-        const auto& bitstream = encoded->Media();
-        if (bitstream.frames != media.frameCount || bitstream.channels != media.channelCount ||
-            bitstream.sampleRate != media.sampleRate || bitstream.loopStart != media.loopStartFrame ||
-            bitstream.loopEnd != media.loopEndFrame) return VN_BAD_STREAM_FILE;
-        record.chunkFrames = bitstream.seekGranularity;
-        record.contentRevision = bitstream.revision;
-        request.metadataBytes.store(sizeof(StreamFile) + encoded->MetadataBytes(), std::memory_order_release);
-        record.vorbis = std::move(encoded);
-        request.phase = 3;
-        return VN_OK;
-    }
-
-    record.planar = true;
-    record.chunkFrames = kPackMediaRangeChunkFrames;
-    toc.chunkCount = PackMediaChunkCount(media.frameCount, record.chunkFrames);
-    if (!toc.chunkCount) return VN_BAD_STREAM_FILE;
-    const auto tableBytes = std::uint64_t(toc.chunkCount) * sizeof(std::uint64_t);
-    const auto stageSamples = std::size_t(media.channelCount) * record.chunkFrames;
-    if (tableBytes + stageSamples * sizeof(float) > m_externalDecodeBudget) return VN_BACKPRESSURE;
-    auto pcm = std::make_unique<SourceRequest::ExternalPcmValidation>();
-    if (!pcm->chunks.Begin(media.frameCount, media.channelCount, record.chunkFrames)) return VN_BAD_STREAM_FILE;
-    pcm->expectedChecksum = media.blobChecksum;
-    pcm->staging.resize(stageSamples);
-    request.checksum = HK_PACK_FNV1A64_OFFSET_BASIS;
-    request.metadataBytes.store(sizeof(StreamFile) + tableBytes + stageSamples * sizeof(float),
-                                std::memory_order_release);
-    request.pcm = std::move(pcm);
-    return VN_OK;
-}
-
-VnResult StreamManager::ValidateExternalPcmSlice(SourceRequest& request, StreamReadCancellation cancel) {
-    auto& record = *request.candidate;
-    auto& pcm = *request.pcm;
-    const auto& toc = record.toc;
-    const MediaPcmContentRevisionInputV1 identity{toc.sampleRate, toc.channelCount, toc.frameCount,
-        nullptr, 1, toc.loopStartFrame, toc.loopEndFrame};
-    if (pcm.position < toc.payloadBytes) {
-        // The whole-file checksum covers physical channel order. Record evidence per padded chunk
-        // during that pass so the second pass cannot accept bytes changed in between.
-        auto* bytes = reinterpret_cast<std::uint8_t*>(pcm.staging.data());
-        const auto size = static_cast<std::size_t>(std::min<std::uint64_t>(
-            pcm.staging.size() * sizeof(float), toc.payloadBytes - pcm.position));
-        if (ReadStreamBytes(*record.source, record.packBlobOffset + pcm.position, bytes, size, cancel)
-                != StreamReadStatus::Ok) return VN_BAD_STREAM_FILE;
-        request.checksum = Fnv1a64(bytes, size, request.checksum);
-        pcm.chunks.Add(bytes, size);
-        pcm.position += size;
-        if (pcm.position == toc.payloadBytes) {
-            if (request.checksum != pcm.expectedChecksum || !pcm.chunks.Complete()) return VN_BAD_STREAM_FILE;
-            record.chunkChecksums = pcm.chunks.Take();
-            request.revision = detail::BeginMediaPcmRevisionV1(identity);
-        }
-        return VN_OK;
-    }
-
-    const auto chunk = request.checksumsRead;
-    const auto frames = record.chunkFrames;
-    if (ReadPlanarMediaChunk(*record.source, record.packBlobOffset, toc.frameCount, toc.channelCount,
-            frames, chunk, pcm.staging.data(), cancel) != StreamReadStatus::Ok ||
-        Fnv1a64(pcm.staging.data(), pcm.staging.size() * sizeof(float)) != record.chunkChecksums[chunk])
-        return VN_BAD_STREAM_FILE;
-    record.chunkChecksums[chunk] = PackPcmChunkFingerprint(pcm.staging.data(), pcm.staging.size());
-    const auto valid = hkPackStreamFileChunkValidFrames(chunk, frames, toc.frameCount);
-    for (std::uint32_t frame = 0; frame < valid; ++frame) {
-        for (std::uint32_t ch = 0; ch < toc.channelCount; ++ch) {
-            std::uint32_t bits;
-            if (!detail::ReadMediaPcmRevisionBitsV1(pcm.staging.data() + ch * frames, frame, &bits))
-                return VN_BAD_STREAM_FILE;
-            request.revision->AddU32(bits);
-        }
-    }
-    if (++request.checksumsRead == toc.chunkCount) {
-        record.contentRevision = detail::FinishMediaPcmRevisionV1(*request.revision, identity);
-        request.pcm.reset();
-        request.metadataBytes.store(sizeof(StreamFile) + record.chunkChecksums.capacity() * sizeof(std::uint64_t),
-                                    std::memory_order_release);
-        request.phase = 3;
-    }
-    return VN_OK;
-}
-
-void StreamManager::ValidateSourceSlice(SourceRequest& request) {
-    auto& record = *request.candidate;
-    const StreamReadCancellation cancel{&request.cancelled};
-    if (cancel.IsCancelled()) return;
-    if (request.pcm) {
-        request.result = ValidateExternalPcmSlice(request, cancel);
-        return;
-    }
-    if (request.phase == 0) {
-        if (!record.source) record.source = OpenStreamByteSource(request.path.c_str());
-        if (!record.source) { request.result = VN_BAD_STREAM_FILE; return; }
-        std::array<std::uint8_t, HK_PACK_STREAM_FILE_HEADER_BYTES> bytes{};
-        if (ReadStreamBytes(*record.source, 0, bytes.data(), bytes.size(), cancel) != StreamReadStatus::Ok) {
-            request.result = VN_BAD_STREAM_FILE; return;
-        }
-        if (IsExternalMediaFile(bytes.data(), bytes.size())) {
-            request.result = BeginExternalSource(request, cancel);
-            return;
-        }
-        if (!ParseStreamHeader(bytes.data(), &request.header)) {
-            request.result = VN_BAD_STREAM_FILE; return;
-        }
-        const auto& header = request.header;
-        const auto length = record.source->ByteCount();
-        if (header.formatVersion != HK_PACK_STREAM_FILE_FORMAT_VERSION || header.headerBytes != HK_PACK_STREAM_FILE_HEADER_BYTES ||
-            header.fileBytes != length || header.entryCount != HK_PACK_STREAM_FILE_ENTRY_COUNT ||
-            header.chunkFrames == 0 || header.chunkFrames > HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES ||
-            header.tocOffset < header.headerBytes || header.tocOffset > length ||
-            HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES > length - header.tocOffset) {
-            request.result = VN_BAD_STREAM_FILE; return;
-        }
-        request.phase = 1;
-        return;
-    }
-    if (request.phase == 1) {
-        std::array<std::uint8_t, HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES> bytes{};
-        if (ReadStreamBytes(*record.source, request.header.tocOffset, bytes.data(), bytes.size(), cancel)
-            != StreamReadStatus::Ok) { request.result = VN_BAD_STREAM_FILE; return; }
-        record.toc = ParseStreamTocEntry(bytes.data());
-        const auto& entry = record.toc;
-        const std::uint64_t checksumBytes = static_cast<std::uint64_t>(entry.chunkCount) * sizeof(std::uint64_t);
-        if (!ValidateStreamEntry(request.header, entry, record.source->ByteCount()) ||
-            entry.soundId != request.soundId || checksumBytes > SIZE_MAX) {
-            request.result = VN_BAD_STREAM_FILE; return;
-        }
-        record.chunkFrames = request.header.chunkFrames;
-        record.chunkChecksums.resize(entry.chunkCount);
-        request.metadataBytes.store(sizeof(StreamFile) +
-            static_cast<std::uint64_t>(record.chunkChecksums.capacity()) * sizeof(std::uint64_t),
-            std::memory_order_release);
-        request.checksum = Fnv1a64(bytes.data(), bytes.size());
-        request.semantic = {entry.sampleRate, entry.channelCount, entry.frameCount, entry.sampleFormat,
-            request.header.formatVersion, record.chunkFrames, entry.chunkCount,
-            (entry.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) != 0 ? entry.loopStartFrame : 0,
-            (entry.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) != 0
-                ? (entry.loopEndFrame == 0 ? entry.frameCount : entry.loopEndFrame) : 0};
-        request.revision = BeginMediaStreamContentRevisionV1(request.semantic);
-        request.phase = 2;
-        return;
-    }
-    // Only scratch is bounded by the work quantum; the final table is charged
-    // to the actual source metadata and may contain any validated chunk count.
-    std::array<std::uint8_t, 64 * 1024> bytes{};
-    const auto count = std::min<std::uint32_t>(record.toc.chunkCount - request.checksumsRead,
-        static_cast<std::uint32_t>(bytes.size() / HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES));
-    const auto size = static_cast<std::size_t>(count) * HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES;
-    const auto offset = record.toc.chunkChecksumOffset +
-        static_cast<std::uint64_t>(request.checksumsRead) * HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES;
-    if (ReadStreamBytes(*record.source, offset, bytes.data(), size, cancel) != StreamReadStatus::Ok) {
-        request.result = VN_BAD_STREAM_FILE; return;
-    }
-    request.checksum = Fnv1a64(bytes.data(), size, request.checksum);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const auto checksum = LoadLE64(bytes.data() + i * HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES);
-        record.chunkChecksums[request.checksumsRead + i] = checksum;
-        request.revision->AddU64(checksum);
-    }
-    request.checksumsRead += count;
-    if (request.checksumsRead == record.toc.chunkCount) {
-        if (request.checksum != request.header.tocChecksum) { request.result = VN_BAD_STREAM_FILE; return; }
-        record.contentRevision = FinishMediaStreamContentRevisionV1(*request.revision, request.semantic);
-        request.phase = 3;
-    }
-}
-
 void StreamManager::CloseDrainedRetiringFiles() {
     for (std::unique_ptr<StreamFile>& file : m_files) {
-        if (file != nullptr && (file->retiring || file->packRange.use_count() == 1) &&
+        if (file != nullptr && file->packRange.use_count() == 1 &&
             file->activeStreams.load(std::memory_order_relaxed) == 0 &&
             file->pendingRefs.load(std::memory_order_relaxed) == 0) {
             QueueCleanup(std::move(file));
         }
     }
-}
-
-void StreamManager::HandleUnregister(Request& request) {
-    for (std::unique_ptr<StreamFile>& file : m_files) {
-        if (file == nullptr || file->retiring || file->packRange ||
-            file->soundId != request.soundId) {
-            continue;
-        }
-        if (file->activeStreams.load(std::memory_order_relaxed) != 0 ||
-            file->pendingRefs.load(std::memory_order_relaxed) != 0) {
-            request.result = VN_IN_USE;
-            return;
-        }
-        QueueCleanup(std::move(file));
-        request.result = VN_OK;
-        return;
-    }
-    request.result = VN_UNKNOWN_ID;
 }
 
 void StreamManager::DetachRetiredSlots() {
@@ -1454,7 +1090,7 @@ void StreamManager::CompleteReadObservation(StreamSlot& slot, const ChunkJob& jo
     value.sourceFrameBegin = static_cast<std::uint64_t>(job.chunkIndex) * job.chunkFrames;
     const auto checked = job.directMono ? std::min(job.directFrames,
         job.verifiedFrames + (valid ? 0u : job.chunkFrames)) : job.chunkFrames;
-    value.sourceFrameEnd = std::min(value.sourceFrameBegin + checked, job.file->toc.frameCount);
+    value.sourceFrameEnd = std::min(value.sourceFrameBegin + checked, job.file->packRange->frameCount);
     value.readOffset = facts.readOffset;
     value.readRequestedBytes = facts.readRequestedBytes;
     value.lastReadBytes = facts.lastReadBytes;
@@ -1522,7 +1158,7 @@ std::uint64_t StreamManager::ChunkJob::WindowOffset() const noexcept {
         const auto packet = chunkIndex ? encoded->Media().seek[chunkIndex].PacketOffset() : 0;
         return file->packBlobOffset + encoded->prefixBytes + packet;
     }
-    return hkPackStreamFileChunkOffset(file->toc.payloadOffset, chunkIndex, chunkBytes);
+    return static_cast<std::uint64_t>(chunkIndex) * chunkBytes;
 }
 
 void StreamManager::ReadWindow::Release() noexcept {
@@ -1544,7 +1180,7 @@ bool StreamManager::SelectWindowChunk(const ChunkJob& job, ReadWindow& window) n
         window.validBytes > window.storage.size() * sizeof(float)) return false;
     if (job.file->planar) {
         const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
-        const auto total = job.file->toc.frameCount;
+        const auto total = job.file->packRange->frameCount;
         if (first < window.nextPlanarFrame || first >= total) return false;
         const auto planeFrames = window.validBytes / sizeof(float) / job.channels;
         const auto available = std::min<std::uint64_t>(job.chunkFrames, total - first);
@@ -1605,7 +1241,7 @@ bool StreamManager::ReadDirectMono(ChunkJob& job, const StreamByteSource& source
         if (file.packRange && file.packRange->smf) {
             if (!AllSamplesFinite(samples, job.chunkFrames)) return false;
         } else if (!MatchesFinitePackPcmChunk(samples, job.chunkFrames,
-                       file.Checksums()[job.chunkIndex + at / job.chunkFrames])) return false;
+                       file.packRange->chunkChecksums[job.chunkIndex + at / job.chunkFrames])) return false;
         job.verifiedFrames += job.chunkFrames;
     }
     return true;
@@ -1655,7 +1291,7 @@ bool StreamManager::ReadChunk(const ChunkJob& job, ReadWindow& window, const Str
     window.selectedOffset = 0;
     window.planeStride = job.chunkFrames;
     if (job.file->planar) {
-        const auto total = job.file->toc.frameCount;
+        const auto total = job.file->packRange->frameCount;
         const auto first = std::uint64_t(job.chunkIndex) * job.chunkFrames;
         const auto direct = [&] {
             return window.Resize(required) && ReadPlanarMediaChunk(source, job.file->packBlobOffset, total,
@@ -1747,18 +1383,14 @@ bool StreamManager::ValidateChunk(const ChunkJob& job,
     }
     if (file.vorbis)
         return PackStreamSegmentFingerprint(window.Selected(), bytes) == file.vorbis->Media().segmentChecksums[job.chunkIndex];
-    const auto expected = file.Checksums()[job.chunkIndex];
-    if (file.planar) {
-        const auto data = std::span<const float>(window.storage).subspan(window.selectedOffset / sizeof(float));
-        if (!MatchesPackPcmWindow(data, job.chunkFrames, job.channels, window.planeStride, expected)) return false;
-    } else if (Fnv1a64(window.Selected(), bytes) != expected) {
-        return false;
-    }
+    const auto expected = file.packRange->chunkChecksums[job.chunkIndex];
+    const auto data = std::span<const float>(window.storage).subspan(window.selectedOffset / sizeof(float));
+    if (!MatchesPackPcmWindow(data, job.chunkFrames, job.channels, window.planeStride, expected)) return false;
     // A valid checksum does not make NaN/Infinity safe for persistent DSP.
     // Check every real sample before publishing any of this chunk; unused
     // final-chunk padding is checksummed above but is never sent to the ring.
-    const std::uint32_t validFrames = hkPackStreamFileChunkValidFrames(
-        job.chunkIndex, job.chunkFrames, file.toc.frameCount);
+    const std::uint32_t validFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+        job.chunkFrames, file.packRange->frameCount - std::uint64_t(job.chunkIndex) * job.chunkFrames));
     for (std::uint32_t ch = 0; ch < job.channels; ++ch) {
         if (!AllSamplesFinite(window.Plane(ch), validFrames)) return false;
     }
@@ -1787,7 +1419,7 @@ void StreamManager::CompleteChunk(StreamSlot& slot, const ChunkJob& job,
             RecordRingHighWater(slot.ring);
         }
         if (valid) {
-            if (!slot.loopInfinite && slot.loopPassesRemaining <= 1 && slot.nextFrame == job.file->toc.frameCount) {
+            if (!slot.loopInfinite && slot.loopPassesRemaining <= 1 && slot.nextFrame == job.file->packRange->frameCount) {
                 slot.ring.MarkEndOfData(StreamTerminalReason::NaturalEnd);
                 slot.feedStopped = true;
             }
@@ -1905,9 +1537,9 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
     StreamFile& file = *m_files[slot.fileIndex];
     const std::uint32_t chunkFrames = file.chunkFrames;
     const std::uint32_t channels = ring.channelCount;
-    const std::uint64_t frameCount = file.toc.frameCount;
+    const std::uint64_t frameCount = file.packRange->frameCount;
     const std::uint64_t chunkBytes =
-        hkPackStreamFileChunkBytes(chunkFrames, file.toc.channelCount);
+        file.packRange->ChunkBytes();
 
     for (;;) {
         const bool wrapAtLimit =
@@ -1934,19 +1566,19 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             return false;
         }
         if (cursor.framesServed >= cursor.maxServeFrames) return false;
-        const HkPackStreamFileSeek seek =
-            hkPackStreamFileSeekToFrame(slot.nextFrame, chunkFrames);
-        if (slot.stagedChunk != seek.chunkIndex) {
+        const auto chunkIndex = static_cast<std::uint32_t>(slot.nextFrame / chunkFrames);
+        const auto frameInChunk = static_cast<std::uint32_t>(slot.nextFrame % chunkFrames);
+        if (slot.stagedChunk != chunkIndex) {
             // Stage and verify the whole chunk before any of it becomes
             // eligible for the ring: frames the audio thread can see have
             // always passed their checksum and finite-sample validation.
-            *job = {&file, seek.chunkIndex, chunkFrames, channels, chunkBytes};
+            *job = {&file, chunkIndex, chunkFrames, channels, chunkBytes};
             // Preparation follows the existing chunk-by-chunk publication order.
             // Transfer to direct reads only when its last prefetched chunk was consumed.
             const bool exhausted = !slot.window.validBytes ||
                 slot.nextFrame >= slot.window.offset + slot.window.validBytes / sizeof(float);
             if (ring.UsesPcmHalfRefill() && ring.startPromoted.load(std::memory_order_acquire) &&
-                exhausted && seek.frameInChunk == 0 && chunkFrames <= 16384u &&
+                exhausted && frameInChunk == 0 && chunkFrames <= 16384u &&
                 limit - slot.nextFrame >= chunkFrames) {
                 float* planes[kMaxChannels];
                 const auto contiguous = ring.ContiguousWrite(planes);
@@ -1961,9 +1593,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             }
             return true;
         }
-        const std::uint32_t valid = hkPackStreamFileChunkValidFrames(
-            seek.chunkIndex, chunkFrames, frameCount);
-        const std::uint32_t remainInChunk = valid - seek.frameInChunk;
+        const auto remainInChunk = chunkFrames - frameInChunk;
         const std::uint32_t remainToLimit = static_cast<std::uint32_t>(
             std::min<std::uint64_t>(limit - slot.nextFrame, remainInChunk));
         float* dst[kMaxChannels];
@@ -1977,7 +1607,7 @@ bool StreamManager::AdvanceSlot(ServiceCursor& cursor, ChunkJob* job) {
             std::min({serveBudget, remainInChunk, remainToLimit});
         for (std::uint32_t ch = 0; ch < channels; ++ch) {
             std::memcpy(dst[ch],
-                        slot.window.Plane(ch) + seek.frameInChunk,
+                        slot.window.Plane(ch) + frameInChunk,
                         static_cast<std::size_t>(n) * sizeof(float));
         }
         ring.PublishWrite(n);

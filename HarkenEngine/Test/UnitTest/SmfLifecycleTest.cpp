@@ -4,7 +4,7 @@
 #include "harken/core/detail/PackDecodeBudget.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackMediaRange.h"
-#include "harken/media/SmfMediaRoot.h"
+#include "harken/media/ExternalMediaRoot.h"
 #include "harken/media/SmfPlayback.h"
 #include "harken/media/StreamManager.h"
 #include <gtest/gtest.h>
@@ -19,13 +19,13 @@ constexpr VnObjectId soundId = VN_OBJECT_ID(0xbbb, 0x1234);
 class ExternalSmf : public ::testing::Test {
 protected:
     std::filesystem::path dir, path;
-    std::shared_ptr<harken::SmfMediaRoot> root;
+    std::shared_ptr<harken::ExternalMediaRoot> root;
     void SetUp() override {
         dir = std::filesystem::path(HARKEN_TEMP_DIR) /
             ("smf-lifecycle-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(dir / "English");
         path = dir / "English" / (harken::ObjectIdString(mediaId) + ".smf");
-        ASSERT_EQ(VN_OK, harken::SmfMediaRoot::Create(harken::Utf8PathString(dir).c_str(), root));
+        ASSERT_EQ(VN_OK, harken::ExternalMediaRoot::Create(harken::Utf8PathString(dir).c_str(), root));
     }
     void TearDown() override {
         std::error_code ec;
@@ -51,12 +51,27 @@ TEST_F(ExternalSmf, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlo
     std::shared_ptr<const harken::PackMediaRange> locator, secondLocator, first, second;
     EXPECT_EQ(VN_CONTENT_NOT_LOADED, root->Locate(mediaId, "English", locator));
     EXPECT_EQ(VN_BAD_PACK, root->Locate(mediaId, "../English", locator));
+    path.replace_extension(".audio");
     std::ofstream(path, std::ios::binary) << "invalid";
     ASSERT_EQ(VN_OK, root->Locate(mediaId, "English", locator));
+    const auto bare = path.parent_path() / path.stem();
+    std::ofstream(bare, std::ios::binary) << "duplicate";
+    std::shared_ptr<const harken::StreamByteSource> opened;
+    EXPECT_EQ(VN_BAD_PACK, root->Locate(mediaId, "English", secondLocator));
+    EXPECT_EQ(VN_BAD_PACK, root->Open(mediaId, "English", opened));
+    ASSERT_TRUE(std::filesystem::remove(path));
+    path = bare;
     ASSERT_EQ(VN_OK, root->Locate(mediaId, "English", secondLocator));
     harken::StreamManager::StreamFacts a{}, b{};
     EXPECT_NE(VN_OK, streams.ResolvePackSource(locator, &a, &first));
     ASSERT_NO_FATAL_FAILURE(Write(0.25f));
+    const auto sidecar = path.parent_path() / (harken::ObjectIdString(mediaId) + ".meta");
+    ASSERT_TRUE(std::filesystem::copy_file(path, sidecar));
+    harken::ExternalMediaRoot::DirectoryIndex activation;
+    EXPECT_EQ(VN_BAD_PACK, root->Locate(mediaId, "English", secondLocator, &activation));
+    EXPECT_EQ(VN_BAD_PACK, root->Open(mediaId, "English", opened));
+    std::ofstream(sidecar) << "Unity metadata";
+    ASSERT_EQ(VN_OK, root->Locate(mediaId, "English", secondLocator, &activation));
     ASSERT_EQ(VN_OK, streams.ResolvePackSource(locator, &a, &first));
     ASSERT_EQ(VN_OK, streams.ResolvePackSource(secondLocator, &b, &second));
     ASSERT_EQ(first, second);
@@ -98,7 +113,7 @@ TEST_F(ExternalSmf, StreamingOpensOnFirstUseSharesTheReaderAndDropsItWhenBothSlo
 TEST_F(ExternalSmf, RootCanBeInstalledAfterRegistrationWithItsOnDiskCasing) {
     const auto requested = dir / "late_media";
     const auto installed = dir / "Late_Media";
-    ASSERT_EQ(VN_OK, harken::SmfMediaRoot::Create(harken::Utf8PathString(requested).c_str(), root));
+    ASSERT_EQ(VN_OK, harken::ExternalMediaRoot::Create(harken::Utf8PathString(requested).c_str(), root));
     std::filesystem::create_directories(installed / "English");
     path = installed / "English" / path.filename();
     ASSERT_NO_FATAL_FAILURE(Write(0.25f));
@@ -114,6 +129,7 @@ TEST_F(ExternalSmf, RootCanBeInstalledAfterRegistrationWithItsOnDiskCasing) {
 #endif
 
 TEST_F(ExternalSmf, ResidentSnapshotPreservesBothChannelsAndTailAfterFileRemoval) {
+    path.replace_extension(".meta");
     ASSERT_NO_FATAL_FAILURE(Write(0.75f));
     std::shared_ptr<const harken::StreamByteSource> opened;
     ASSERT_EQ(VN_OK, root->Open(mediaId, "English", opened));

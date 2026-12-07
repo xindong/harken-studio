@@ -352,19 +352,6 @@
         "wire": "u32"
       }
     ],
-    "Vn_RegisterStreamFile": [
-      {
-        "wire": "objectid"
-      },
-      {
-        "wire": "string"
-      }
-    ],
-    "Vn_UnregisterStreamFile": [
-      {
-        "wire": "objectid"
-      }
-    ],
     "Vn_CreateEmitter": [
       {
         "wire": "out"
@@ -541,14 +528,6 @@
       {
         "wire": "desc",
         "type": "VnPCMDesc"
-      }
-    ],
-    "Vn_ReplaceStreamFile": [
-      {
-        "wire": "objectid"
-      },
-      {
-        "wire": "string"
       }
     ],
     "Vn_ReplacePack": [
@@ -1433,54 +1412,6 @@
         "type": "VnMonitorHostRegistrationV2"
       }
     ],
-    "Vn_BeginStreamSource": [
-      {
-        "wire": "objectid"
-      },
-      {
-        "wire": "u32"
-      },
-      {
-        "wire": "desc",
-        "type": "VnByteSourceDescV1"
-      },
-      {
-        "wire": "out"
-      }
-    ],
-    "Vn_BeginStreamFile": [
-      {
-        "wire": "objectid"
-      },
-      {
-        "wire": "u32"
-      },
-      {
-        "wire": "string"
-      },
-      {
-        "wire": "out"
-      }
-    ],
-    "Vn_QueryStreamSource": [
-      {
-        "wire": "u64"
-      },
-      {
-        "wire": "outstruct",
-        "type": "VnStreamSourceInfoV1"
-      }
-    ],
-    "Vn_CancelStreamSource": [
-      {
-        "wire": "u64"
-      }
-    ],
-    "Vn_CommitStreamSource": [
-      {
-        "wire": "u64"
-      }
-    ],
     "Vn_QueryActionPlaybackReadiness": [
       {
         "wire": "u64"
@@ -1885,6 +1816,17 @@
     "Vn_SetMediaRoot": [
       {
         "wire": "string"
+      }
+    ],
+    "Vn_InspectMediaFileRevisionV1": [
+      {
+        "wire": "string"
+      },
+      {
+        "wire": "u64"
+      },
+      {
+        "wire": "out"
       }
     ],
     "Vn_InspectPackExternalMediaV1": [

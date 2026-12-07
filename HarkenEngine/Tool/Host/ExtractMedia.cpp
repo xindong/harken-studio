@@ -29,7 +29,6 @@ void Extract(const fs::path& input, VnSoundId id, const fs::path& output) {
     const auto it = std::find_if(image.media.begin(), image.media.end(),
         [&](const auto& row) { return row.soundId == id; });
     if (it == image.media.end()) throw std::runtime_error("Sound id has no media in this pack");
-    if (output.extension() != ".smf") throw std::runtime_error("Expected a new .smf output path");
     const auto& row = *it;
     if (row.explicitMediaReference && !row.blobBytes)
         throw std::runtime_error("This Sound already refers to an external media file");
@@ -84,7 +83,7 @@ int wmain(int argc, wchar_t** argv) {
 int main(int argc, char** argv) {
 #endif
     if (argc != 4) {
-        std::cerr << "Usage: harken_extract_media <content.pack> <sound-uuid> <new-output.smf>\n";
+        std::cerr << "Usage: harken_extract_media <content.pack> <sound-uuid> <output-path>\n";
         return 2;
     }
     try {

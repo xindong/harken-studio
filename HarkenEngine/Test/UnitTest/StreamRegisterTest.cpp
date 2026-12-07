@@ -1,9 +1,4 @@
-// Vn_RegisterStreamFile / Vn_UnregisterStreamFile validation: the
-// streaming thread performs the open and the header/TOC/checksum-table
-// verification during the (blocking) call, so every refusal here is
-// observable synchronously and must leave no trace behind. Also covers
-// the cross-namespace exclusivity with Vn_RegisterPCM — one VnSoundId
-// names one asset, resident or streamed, never both.
+#include <harken_pack/RuntimeMediaImage.h>
 #include <harken/HarkenDevelopment.h>
 #include "AllocationProbe.h"
 #include "Common/ObjectIdTestSupport.h"
@@ -80,18 +75,16 @@ struct StreamManagerTestAccess {
         const auto& source = manager.m_slots[slot];
         if (source.stagedChunk == StreamManager::kNoChunk) return true;
         const auto& file = *manager.m_files[source.fileIndex];
-        const auto bytes = hkPackStreamFileChunkBytes(file.chunkFrames, file.toc.channelCount);
-        return source.stagedChunk < file.Checksums().size() &&
-            source.window.selectedOffset + bytes <= source.window.storage.size() * sizeof(float) &&
-            Fnv1a64(source.window.Selected(), static_cast<std::size_t>(bytes)) ==
-                file.Checksums()[source.stagedChunk];
+        const auto data = std::span<const float>(source.window.storage).subspan(source.window.selectedOffset / sizeof(float));
+        return source.stagedChunk < file.packRange->chunkChecksums.size() &&
+            MatchesPackPcmWindow(data, file.chunkFrames, file.packRange->channelCount, source.window.planeStride,
+                file.packRange->chunkChecksums[source.stagedChunk]);
     }
 };
 } // namespace harken::detail
 
 namespace {
 
-using harkentest::BuildStreamBytes;
 using harkentest::EngineSession;
 using harkentest::MakeNullConfig;
 using harkentest::StreamSpec;
@@ -99,54 +92,8 @@ using harkentest::WriteFileBytes;
 
 constexpr std::uint32_t kRate = 48000;
 
-struct StreamRequestFaultGuard {
-    explicit StreamRequestFaultGuard(harken::StreamRequestFault fault) {
-        harken::SetStreamRequestFaultForTests(fault);
-    }
-    ~StreamRequestFaultGuard() {
-        harken::SetStreamRequestFaultForTests(
-            harken::StreamRequestFault::None);
-    }
-    StreamRequestFaultGuard(const StreamRequestFaultGuard&) = delete;
-    StreamRequestFaultGuard& operator=(const StreamRequestFaultGuard&) =
-        delete;
-};
-
 std::string TempPath(const std::string& name) {
     return std::string(HARKEN_TEMP_DIR "/") + name;
-}
-
-// Recomputes the header's tocChecksum from the (possibly patched) TOC
-// entry and chunk-checksum table, so a test can alter a validated TOC
-// field and prove the refusal comes from field validation rather than
-// from the checksum tripping first.
-void FixTocChecksum(std::vector<std::uint8_t>* bytes) {
-    harken::StreamHeader header;
-    ASSERT_TRUE(harken::ParseStreamHeader(bytes->data(), &header));
-    const harken::StreamTocEntry entry = harken::ParseStreamTocEntry(
-        bytes->data() + header.tocOffset);
-    std::uint64_t checksum =
-        harken::Fnv1a64(bytes->data() + header.tocOffset,
-                       HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES);
-    checksum = harken::Fnv1a64(
-        bytes->data() + static_cast<std::size_t>(entry.chunkChecksumOffset),
-        static_cast<std::size_t>(entry.chunkCount) *
-            HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES,
-        checksum);
-    header.tocChecksum = checksum;
-    harken::SerializeStreamHeader(header, bytes->data());
-}
-
-std::vector<std::uint8_t> MakeValidImage(VnObjectId soundId,
-                                         std::size_t frames = 1000) {
-    StreamSpec spec;
-    spec.soundId = soundId;
-    spec.sampleRate = kRate;
-    spec.channelCount = 1;
-    spec.chunkFrames = 256;
-    const std::vector<float> tone =
-        harkentest::MakeSine(frames, 500.0, kRate, 0.5f);
-    return BuildStreamBytes(spec, tone);
 }
 
 class ReadObserver final {
@@ -267,40 +214,28 @@ public:
     }
 };
 
-struct NativeSourceState {
-    std::vector<std::uint8_t> bytes;
-    ReadGate gate;
-    std::atomic<unsigned> reads{0}, releases{0};
-    bool cooperate = true;
-    std::size_t maxRead = SIZE_MAX;
-    std::thread::id releaseThread;
-    static std::int32_t Read(void* context, std::uint64_t offset, void* destination,
-        std::uint32_t count, std::uint32_t* outRead, const VnReadCancellationViewV1* cancel) {
-        auto& self = *static_cast<NativeSourceState*>(context);
-        self.reads.fetch_add(1);
-        *outRead = 0;
-        if (offset == self.gate.offset.load()) {
-            self.gate.entered.store(true);
-            while (!self.gate.release.load()) {
-                if (self.cooperate && cancel->isCancelled(cancel->context)) return VN_BYTE_READ_CANCELLED;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+std::shared_ptr<harken::PackMediaRange> PcmRange(const std::vector<float>& samples, unsigned chunk,
+    const std::shared_ptr<ControlledSource>& source = std::make_shared<ControlledSource>(), unsigned channels = 1) {
+    auto range = std::make_shared<harken::PackMediaRange>();
+    range->source = source;
+    range->sampleRate = kRate;
+    range->channelCount = channels;
+    range->frameCount = samples.size() / channels;
+    range->chunkFrames = chunk;
+    source->bytes.resize(samples.size() * sizeof(float));
+    std::memcpy(source->bytes.data(), samples.data(), source->bytes.size());
+    std::vector<float> block(chunk * channels);
+    for (std::size_t first = 0; first < range->frameCount; first += chunk) {
+        std::fill(block.begin(), block.end(), 0.0f);
+        const auto count = std::min<std::size_t>(chunk, range->frameCount - first);
+        for (unsigned ch = 0; ch < channels; ++ch) {
+            std::copy_n(samples.data() + ch * range->frameCount + first, count, block.data() + ch * chunk);
         }
-        if (cancel->isCancelled(cancel->context)) return VN_BYTE_READ_CANCELLED;
-        if (offset > self.bytes.size() || count > self.bytes.size() - offset) return VN_BYTE_READ_IO_ERROR;
-        *outRead = static_cast<std::uint32_t>(std::min<std::size_t>(count, self.maxRead));
-        std::memcpy(destination, self.bytes.data() + offset, *outRead);
-        return VN_BYTE_READ_OK;
+        range->chunkChecksums.push_back(harken::PackPcmChunkFingerprint(block.data(), block.size()));
     }
-    static void Release(void* context) {
-        auto& self = *static_cast<NativeSourceState*>(context);
-        self.releaseThread = std::this_thread::get_id();
-        self.releases.fetch_add(1, std::memory_order_release);
-    }
-    VnByteSourceDescV1 Descriptor() {
-        return {sizeof(VnByteSourceDescV1), 0, bytes.size(), this, &Read, &Release};
-    }
-};
+    range->contentRevision = harken::Fnv1a64(source->bytes.data(), source->bytes.size());
+    return range;
+}
 
 TEST(StreamRegister, TwoFrameRingWakesRefillOnFirstConsumedFrame) {
     harken::StreamServiceWake wake;
@@ -346,269 +281,6 @@ TEST(StreamRegister, RepeatedReadsWakeBeforeAnAlreadyBufferedRingRunsDry) {
     EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
 }
 
-TEST(StreamRegister, PublicSourceAdmissionCancelAndNamespaceStayResponsive) {
-    NativeSourceState blocked, refused;
-    const auto id = harkentest::ObjectId(17330);
-    blocked.bytes = MakeValidImage(id);
-    refused.bytes = blocked.bytes;
-    blocked.gate.offset.store(0);
-    blocked.cooperate = false;
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    ReleaseReadGate release{blocked.gate};
-    const auto healthyId = harkentest::ObjectId(17331);
-    const auto path = TempPath("stream_sdk_source.stream");
-    WriteFileBytes(path, MakeValidImage(healthyId));
-    VnStreamSourceRequest healthy = 0;
-    ASSERT_EQ(VN_OK, Vn_BeginStreamFile(healthyId, VN_STREAM_SOURCE_REGISTER, path.c_str(), &healthy));
-    VnStreamSourceInfoV1 info{sizeof(info)};
-    ASSERT_TRUE(WaitUntil([&] { return Vn_QueryStreamSource(healthy, &info) == VN_OK && info.state == VN_STREAM_SOURCE_READY; }));
-    ASSERT_EQ(VN_OK, Vn_CommitStreamSource(healthy));
-    VnPlayDesc play = harkentest::MakePlayDesc(healthyId);
-    VnVoiceHandle voice = 0;
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
-    auto desc = blocked.Descriptor();
-    VnStreamSourceRequest pending = 0;
-    ASSERT_EQ(VN_OK, Vn_BeginStreamSource(id, VN_STREAM_SOURCE_REGISTER, &desc, &pending));
-    ASSERT_TRUE(WaitUntil([&] { return blocked.gate.entered.load(); }));
-    EXPECT_EQ(VN_OK, Vn_Update());
-    session.Engine()->nullBackend.Pump(1);
-    EXPECT_EQ(VN_BACKPRESSURE, Vn_CommitStreamSource(pending));
-    auto other = refused.Descriptor();
-    VnStreamSourceRequest rejected = 99;
-    EXPECT_EQ(VN_IN_USE, Vn_BeginStreamSource(id, VN_STREAM_SOURCE_REGISTER, &other, &rejected));
-    EXPECT_EQ(0u, rejected);
-    EXPECT_EQ(0u, refused.reads.load());
-    EXPECT_EQ(0u, refused.releases.load());
-    const std::vector<float> tone(64, 0.25f);
-    auto pcm = harkentest::MonoDesc(tone, kRate);
-    EXPECT_EQ(VN_IN_USE, Vn_RegisterPCM(id, &pcm));
-    EXPECT_EQ(VN_OK, Vn_CancelStreamSource(pending));
-    EXPECT_EQ(VN_STALE_HANDLE, Vn_QueryStreamSource(pending, &info));
-    EXPECT_EQ(VN_STALE_HANDLE, Vn_CancelStreamSource(pending));
-    EXPECT_EQ(VN_STALE_HANDLE, Vn_CommitStreamSource(pending));
-    EXPECT_EQ(0u, blocked.releases.load());
-    EXPECT_EQ(VN_OK, Vn_RegisterPCM(id, &pcm));
-    blocked.gate.release.store(true);
-    ASSERT_TRUE(WaitUntil([&] { return blocked.releases.load(std::memory_order_acquire) == 1; }));
-    EXPECT_NE(std::this_thread::get_id(), blocked.releaseThread);
-    other.flags = 1;
-    rejected = 99;
-    EXPECT_EQ(VN_INVALID_ARG, Vn_BeginStreamSource(harkentest::ObjectId(17332), 0, &other, &rejected));
-    EXPECT_EQ(0u, rejected);
-    EXPECT_EQ(0u, refused.reads.load());
-    EXPECT_EQ(0u, refused.releases.load());
-}
-
-TEST(StreamRegister, PublicReadyFailureAndReplacementKeepIndependentOwnership) {
-    NativeSourceState first, second, failed, stale;
-    const auto a = harkentest::ObjectId(17333), b = harkentest::ObjectId(17334);
-    first.bytes = MakeValidImage(a); first.maxRead = 7;
-    second.bytes = MakeValidImage(b);
-    failed.bytes = {0, 1, 2, 3};
-    stale.bytes = first.bytes;
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    auto d1 = first.Descriptor(), d2 = second.Descriptor(), bad = failed.Descriptor();
-    VnStreamSourceRequest one = 0, two = 0, replacement = 0;
-    ASSERT_EQ(VN_OK, Vn_BeginStreamSource(a, 0, &d1, &one));
-    ASSERT_EQ(VN_OK, Vn_BeginStreamSource(b, 0, &d2, &two));
-    VnStreamSourceInfoV1 i1{sizeof(i1)}, i2{sizeof(i2)};
-    ASSERT_TRUE(WaitUntil([&] { return Vn_QueryStreamSource(one, &i1) == VN_OK &&
-        Vn_QueryStreamSource(two, &i2) == VN_OK && i1.state == VN_STREAM_SOURCE_READY && i2.state == VN_STREAM_SOURCE_READY; }));
-    ASSERT_EQ(VN_OK, Vn_CommitStreamSource(one));
-    EXPECT_EQ(VN_STALE_HANDLE, Vn_CommitStreamSource(one));
-    ASSERT_EQ(VN_OK, Vn_BeginStreamSource(a, VN_STREAM_SOURCE_REPLACE, &bad, &replacement));
-    ASSERT_TRUE(WaitUntil([&] { return Vn_QueryStreamSource(replacement, &i1) == VN_OK && i1.state == VN_STREAM_SOURCE_FAILED; }));
-    EXPECT_EQ(VN_BAD_STREAM_FILE, Vn_CommitStreamSource(replacement));
-    EXPECT_EQ(0u, failed.releases.load());
-    harken::StreamManager::StreamFacts facts;
-    EXPECT_TRUE(session.Engine()->streams.FindFile(a, &facts));
-    EXPECT_EQ(1000u, facts.frameCount);
-    EXPECT_EQ(VN_OK, Vn_CancelStreamSource(replacement));
-    EXPECT_EQ(VN_OK, Vn_CancelStreamSource(two));
-    ASSERT_TRUE(WaitUntil([&] { return failed.releases.load() == 1 && second.releases.load() == 1; }));
-    EXPECT_EQ(0u, first.releases.load());
-    auto staleDesc = stale.Descriptor();
-    ASSERT_EQ(VN_OK, Vn_BeginStreamSource(a, VN_STREAM_SOURCE_REPLACE, &staleDesc, &replacement));
-    ASSERT_TRUE(WaitUntil([&] { return Vn_QueryStreamSource(replacement, &i1) == VN_OK && i1.state == VN_STREAM_SOURCE_READY; }));
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(a));
-    ASSERT_TRUE(WaitUntil([&] { return first.releases.load() == 1; }));
-    EXPECT_EQ(VN_STALE_HANDLE, Vn_CommitStreamSource(replacement));
-    EXPECT_EQ(VN_OK, Vn_QueryStreamSource(replacement, &i1));
-    EXPECT_EQ(VN_STREAM_SOURCE_FAILED, i1.state);
-    EXPECT_EQ(VN_STALE_HANDLE, i1.result);
-    EXPECT_EQ(0u, stale.releases.load());
-    EXPECT_EQ(VN_OK, Vn_CancelStreamSource(replacement));
-    ASSERT_TRUE(WaitUntil([&] { return stale.releases.load() == 1; }));
-}
-
-TEST(StreamRegister, PublicFailedWorkerAndTermDiscardWithoutTokenReuse) {
-    NativeSourceState old, current;
-    const auto id = harkentest::ObjectId(17335);
-    old.bytes = MakeValidImage(id); current.bytes = old.bytes;
-    VnStreamSourceRequest oldToken = 0;
-    {
-        EngineSession session(MakeNullConfig());
-        ASSERT_EQ(VN_OK, session.InitResult());
-        auto desc = old.Descriptor();
-        old.gate.offset.store(0);
-        ReleaseReadGate release{old.gate};
-        ASSERT_EQ(VN_OK, Vn_BeginStreamSource(id, 0, &desc, &oldToken));
-        ASSERT_TRUE(WaitUntil([&] { return old.gate.entered.load(); }));
-        harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::WorkerLoop);
-        const bool failed = WaitUntil([&] { return session.Engine()->streams.WorkerState() == harken::StreamWorkerState::Failed; });
-        harken::SetStreamRequestFaultForTests(harken::StreamRequestFault::None);
-        ASSERT_TRUE(failed);
-        VnStreamSourceInfoV1 info{sizeof(info)};
-        EXPECT_EQ(VN_OK, Vn_QueryStreamSource(oldToken, &info));
-        EXPECT_EQ(VN_STREAM_SOURCE_FAILED, info.state);
-        EXPECT_EQ(VN_DEVICE_ERROR, info.result);
-        EXPECT_EQ(VN_OK, Vn_CancelStreamSource(oldToken));
-        EXPECT_EQ(VN_STALE_HANDLE, Vn_QueryStreamSource(oldToken, &info));
-    }
-    EXPECT_EQ(1u, old.releases.load());
-    {
-        EngineSession session(MakeNullConfig());
-        ASSERT_EQ(VN_OK, session.InitResult());
-        auto desc = current.Descriptor();
-        current.gate.offset.store(0);
-        ReleaseReadGate release{current.gate};
-        VnStreamSourceRequest token = 0;
-        ASSERT_EQ(VN_OK, Vn_BeginStreamSource(id, 0, &desc, &token));
-        EXPECT_NE(oldToken, token);
-        EXPECT_EQ(VN_STALE_HANDLE, Vn_CancelStreamSource(oldToken));
-        ASSERT_TRUE(WaitUntil([&] { return current.gate.entered.load(); }));
-        // Term owns the accepted request even when the caller never cancels.
-        EXPECT_EQ(VN_OK, Vn_Term());
-        EXPECT_EQ(1u, current.releases.load());
-    }
-}
-
-TEST(StreamRegister, SourceShortReadsAndIndependentReadyResults) {
-    using Manager = harken::StreamManager;
-    harken::EngineConfig config{};
-    config.maxStreams = 2;
-    config.streamRingFrames = 64;
-    Manager streams(config);
-    auto first = std::make_shared<ControlledSource>();
-    auto second = std::make_shared<ControlledSource>();
-    const auto id = harkentest::ObjectId(17300);
-    first->bytes = MakeValidImage(id);
-    first->maxRead = 3;
-    second->bytes = MakeValidImage(harkentest::ObjectId(17301));
-    Manager::SourceToken a, b, refused;
-    ASSERT_EQ(VN_OK, streams.BeginSource(id, first, false, 0, &a));
-    EXPECT_EQ(VN_IN_USE, streams.BeginSource(id, first, false, 0, &refused));
-    ASSERT_EQ(VN_OK, streams.BeginSource(harkentest::ObjectId(17301), second, false, 0, &b));
-    ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(a) == Manager::PreparationState::Ready &&
-        streams.QuerySource(b) == Manager::PreparationState::Ready; }));
-    const auto thirdId = harkentest::ObjectId(17302);
-    const auto path = TempPath("stream_source_while_ready.stream");
-    WriteFileBytes(path, MakeValidImage(thirdId));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(thirdId, path.c_str()));
-    Manager::StreamFacts facts;
-    ASSERT_EQ(VN_OK, streams.TakeSource(a, &facts));
-    EXPECT_EQ(VN_STALE_HANDLE, streams.TakeSource(a));
-    EXPECT_EQ(Manager::PreparationState::Invalid, streams.QuerySource(a));
-    EXPECT_TRUE(streams.CancelSource(b));
-    EXPECT_TRUE(WaitUntil([&] { return streams.QuerySource(b) == Manager::PreparationState::Invalid; }));
-    EXPECT_FALSE(streams.HasPendingSource(harkentest::ObjectId(17301)));
-    EXPECT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
-    std::uint64_t ringToken;
-    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, facts.frameCount, 1, &ringToken));
-    EXPECT_EQ(64u, streams.RingOf(0)->ReadAvailable());
-    EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), ringToken));
-    streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
-}
-
-TEST(StreamRegister, SourceReadAndReleaseDoNotBlockRegisteredSlotActivation) {
-    using Manager = harken::StreamManager;
-    class ReleaseSource final : public ControlledSource {
-    public:
-        std::shared_ptr<ReadGate> releaseGate;
-        ~ReleaseSource() override {
-            if (!releaseGate) return;
-            releaseGate->entered.store(true, std::memory_order_release);
-            while (!releaseGate->release.load(std::memory_order_acquire))
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    };
-    for (const bool blockRelease : {false, true}) {
-        SCOPED_TRACE(blockRelease);
-        harken::EngineConfig config{};
-        config.maxStreams = 2;
-        config.streamRingFrames = 64;
-        Manager streams(config);
-        auto healthy = std::make_shared<ControlledSource>();
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(17336);
-        spec.chunkFrames = 16;
-        healthy->maxRead = 16 * sizeof(float);
-        const auto samples = ServiceSamples(4096, 0);
-        healthy->bytes = BuildStreamBytes(spec, samples);
-        Manager::SourceToken ready;
-        ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, healthy, false, 0, &ready));
-        ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(ready) == Manager::PreparationState::Ready; }));
-        Manager::StreamFacts facts;
-        ASSERT_EQ(VN_OK, streams.TakeSource(ready, &facts));
-        std::uint64_t tokens[2]{};
-        ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
-        ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, 4096, 1, &tokens[0]));
-
-        auto blocked = std::make_shared<ReleaseSource>();
-        const auto blockedId = harkentest::ObjectId(17337);
-        blocked->bytes = MakeValidImage(blockedId);
-        auto gate = blockRelease ? std::make_shared<ReadGate>() : blocked->gate;
-        auto destroyed = blocked->destroyed;
-        ReleaseReadGate release{*gate};
-        if (blockRelease) blocked->releaseGate = gate;
-        else gate->offset.store(0, std::memory_order_release);
-        Manager::SourceToken pending;
-        ASSERT_EQ(VN_OK, streams.BeginSource(blockedId, blocked, false, 0, &pending));
-        if (blockRelease) {
-            ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(pending) == Manager::PreparationState::Ready; }));
-            ASSERT_EQ(VN_OK, streams.TakeSource(pending));
-            blocked.reset();
-            ASSERT_EQ(VN_OK, streams.UnregisterFile(blockedId));
-        } else blocked.reset();
-        ASSERT_TRUE(WaitUntil([&] { return gate->entered.load(std::memory_order_acquire); }));
-        EXPECT_EQ(0u, destroyed->load());
-
-        ASSERT_TRUE(streams.PrepareSlotWorkingSet(1, 1));
-        std::atomic<bool> activated{false};
-        VnResult result = VN_DEVICE_ERROR;
-        std::thread caller([&] {
-            result = streams.ActivateSlot(1, facts.fileIndex, 1024, 0, 4096, 1, &tokens[1]);
-            activated.store(true, std::memory_order_release);
-        });
-        streams.RingOf(0)->AdvanceRead(64);
-        const bool refill = WaitUntil([&] { return streams.RingOf(0)->ReadAvailable() == 64; });
-        const bool independent = WaitUntil([&] { return activated.load(std::memory_order_acquire); });
-        // Release the deliberately blocked callback before joining on failure.
-        if (!independent) gate->release.store(true, std::memory_order_release);
-        caller.join();
-        EXPECT_TRUE(refill);
-        EXPECT_TRUE(independent);
-        ASSERT_EQ(VN_OK, result);
-        std::size_t position = 1024;
-        ExpectAndConsume(*streams.RingOf(1), samples, position, 64);
-        if (!blockRelease) EXPECT_TRUE(streams.CancelSource(pending));
-        gate->release.store(true, std::memory_order_release);
-        EXPECT_TRUE(WaitUntil([&] { return destroyed->load() == 1; }));
-        for (unsigned i = 0; i < 2; ++i)
-            EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(i), tokens[i]));
-        // An in-flight refill releases its file reference when both retired slots detach.
-        ASSERT_TRUE(WaitUntil([&] {
-            streams.SyncServe();
-            return streams.RingOf(0)->state.load(std::memory_order_acquire) == harken::StreamSlotState::Free &&
-                streams.RingOf(1)->state.load(std::memory_order_acquire) == harken::StreamSlotState::Free;
-        }));
-        EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
-    }
-}
-
 TEST(StreamRegister, SixtyFourStreamsRecoverTheirOwnOutputAndReleaseEverySlot) {
     auto config = MakeNullConfig(64, 64, 48000);
     config.renderWorkerCount = 0;
@@ -623,21 +295,11 @@ TEST(StreamRegister, SixtyFourStreamsRecoverTheirOwnOutputAndReleaseEverySlot) {
     std::vector<VnVoiceHandle> voices;
     float expectedMix = 0;
     for (unsigned index = 0; index < 64; ++index) {
-        harkentest::StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(18000 + index);
-        spec.chunkFrames = 128;
-        spec.loopable = true; spec.loopStartFrame = 128; spec.loopEndFrame = 512;
         const float value = 0.0001f * (index + 1);
         expectedMix += value;
-        auto source = std::make_shared<ControlledSource>();
-        source->bytes = BuildStreamBytes(spec, std::vector<float>(1024, value));
-        harken::StreamManager::SourceToken prepared;
-        ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, source, false, 0, &prepared));
-        ASSERT_TRUE(WaitUntil([&] {
-            return streams.QuerySource(prepared) == harken::StreamManager::PreparationState::Ready;
-        }));
+        const auto range = PcmRange(std::vector<float>(1024, value), 128);
         harken::StreamManager::StreamFacts facts;
-        ASSERT_EQ(VN_OK, streams.TakeSource(prepared, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         std::uint32_t slot = UINT32_MAX;
         ASSERT_TRUE(streams.PeekFreeSlot(&slot));
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(slot, 1));
@@ -698,8 +360,6 @@ TEST(StreamRegister, SixtyFourStreamsRecoverTheirOwnOutputAndReleaseEverySlot) {
         engine.voices.ApplyStop(voice, 0, 0, engine.notifications, engine.mixer.BlocksRendered());
     streams.SyncServe();
     ASSERT_TRUE(WaitUntil([&] { return streams.FreeSlotCount() == initialFree; }));
-    for (unsigned index = 0; index < 64; ++index)
-        EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(18000 + index)));
     EXPECT_EQ(0u, engine.voices.ActiveCount());
 }
 
@@ -734,24 +394,17 @@ TEST(StreamRegister, SlowSameSourceActiveReadDoesNotBlockHealthyInstanceOrReleas
     config.streamRingFrames = 64;
     Manager streams(config);
     auto source = std::make_shared<ControlledSource>();
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(17303);
-    spec.chunkFrames = 16;
     source->maxRead = 16 * sizeof(float);
     const auto samples = ServiceSamples(4096, 0);
-    source->bytes = BuildStreamBytes(spec, samples);
-    const auto toc = harken::ParseStreamTocEntry(source->bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-    Manager::SourceToken prepared;
-    ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, source, false, 0, &prepared));
-    ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(prepared) == Manager::PreparationState::Ready; }));
+    const auto range = PcmRange(samples, 16, source);
     Manager::StreamFacts facts;
-    ASSERT_EQ(VN_OK, streams.TakeSource(prepared, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     std::uint64_t tokens[3]{};
     for (unsigned i = 0; i < 2; ++i) {
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(i, 1));
         ASSERT_EQ(VN_OK, streams.ActivateSlot(i, facts.fileIndex, i * 1024, 0, 4096, 1, &tokens[i]));
     }
-    source->gate->offset.store(toc.payloadOffset + 1088 * sizeof(float));
+    source->gate->offset.store(1088 * sizeof(float));
     ReleaseReadGate release{*source->gate};
     streams.RingOf(1)->AdvanceRead(64);
     ASSERT_TRUE(WaitUntil([&] { return source->gate->entered.load(); }));
@@ -785,10 +438,8 @@ TEST(StreamRegister, SlowSameSourceActiveReadDoesNotBlockHealthyInstanceOrReleas
     streams.SyncServe();
     streams.ReclaimAfterWorkerFailure();
     EXPECT_LT(streams.FreeSlotCount(), 3u);
-    EXPECT_EQ(failWorker ? VN_DEVICE_ERROR : VN_IN_USE, streams.UnregisterFile(spec.soundId));
     source->gate->release.store(true);
     ASSERT_TRUE(WaitUntil([&] { streams.ReclaimAfterWorkerFailure(); return streams.FreeSlotCount() == 3; }));
-    if (!failWorker) EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
     }
 }
 
@@ -808,15 +459,9 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     std::uint64_t tokens[2]{};
     for (unsigned i = 0; i < 2; ++i) {
         sources[i] = std::make_shared<ControlledSource>();
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(17320 + i);
-        spec.chunkFrames = 64;
         samples[i] = ServiceSamples(totalFrames, i * 16384);
-        sources[i]->bytes = BuildStreamBytes(spec, samples[i]);
-        Manager::SourceToken sourceToken;
-        ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, sources[i], false, 0, &sourceToken));
-        ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(sourceToken) == Manager::PreparationState::Ready; }));
-        ASSERT_EQ(VN_OK, streams.TakeSource(sourceToken, &facts[i]));
+        const auto range = PcmRange(samples[i], 64, sources[i]);
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts[i]));
         sources[i]->reads.store(0);
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(i, 1));
         ASSERT_EQ(VN_OK, streams.ActivateSlot(i, facts[i].fileIndex, 0, 0, facts[i].frameCount, 1, &tokens[i]));
@@ -831,15 +476,9 @@ TEST(StreamRegister, PrivateReadWindowsReduceReadsAndDiscardReboundSourceBytes) 
     ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), tokens[0]));
     streams.SyncServe();
     auto replacement = std::make_shared<ControlledSource>();
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(17320);
-    spec.chunkFrames = 64;
     auto changed = ServiceSamples(totalFrames, 32768);
-    replacement->bytes = BuildStreamBytes(spec, changed);
-    Manager::SourceToken sourceToken;
-    ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, replacement, true, facts[0].sourceGeneration, &sourceToken));
-    ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(sourceToken) == Manager::PreparationState::Ready; }));
-    ASSERT_EQ(VN_OK, streams.TakeSource(sourceToken, &facts[0]));
+    const auto changedRange = PcmRange(changed, 64, replacement);
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(changedRange, &facts[0]));
     ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts[0].fileIndex, 0, 0, facts[0].frameCount, 1, &tokens[0]));
     std::size_t changedPosition = 0;
     ExpectAndConsume(*streams.RingOf(0), changed, changedPosition, ringFrames);
@@ -1100,41 +739,23 @@ TEST(StreamRegister, DirectMonoRefillReturnsToWindowForUnalignedLoop) {
     EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
 }
 
-TEST(StreamRegister, ExternalStereoRoundtripKeepsPlanesAndRejectsDamagedReplacement) {
-    constexpr unsigned chunk = harken::kPackMediaRangeChunkFrames;
+TEST(StreamRegister, ExternalStereoRoundtripKeepsPlanes) {
+    constexpr unsigned chunk = HK_SMF_PCM_CHUNK_FRAMES;
     constexpr unsigned frames = 3 * chunk + 13;
-    const auto id = harkentest::ObjectId(17347);
     const auto samples = ServiceSamples(2 * frames, 17);
-    constexpr auto offset = harken::kExternalMediaHeaderBytes;
-    const auto size = samples.size() * sizeof(float);
-    std::vector<std::uint8_t> bytes(offset + size);
-    std::memcpy(bytes.data(), harken::kExternalMediaMagic, 8);
-    std::memcpy(bytes.data() + offset, samples.data(), size);
-    harken::PackTocEntry entry{id, kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR,
-        frames, offset, size, harken::Fnv1a64(bytes.data() + offset, size)};
-    harken::SerializePackRow<HkPackMedia>(entry, bytes.data() + 8);
-    harken::StoreLE64(bytes.data() + 88, harken::Fnv1a64(bytes.data(), 88));
-    const auto valid = TempPath("stream_stereo_planes.vcm");
-    WriteFileBytes(valid, bytes);
+    StreamSpec spec;
+    spec.channelCount = 2;
+    auto source = std::make_shared<ControlledSource>();
+    source->bytes = harkentest::BuildSmfBytes(spec, samples);
+    std::shared_ptr<const harken::PackMediaRange> range;
+    ASSERT_EQ(VN_OK, harkentest::OpenSmfRange(source, range));
     harken::EngineConfig config{};
     config.maxStreams = 1;
     config.streamRingFrames = 2 * chunk;
     harken::StreamManager streams(config);
-    ASSERT_EQ(VN_OK, streams.RegisterFile(id, valid.c_str()));
-    harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(streams.FindFile(id, &facts));
-    const float* channels[] = {samples.data(), samples.data() + frames};
-    std::uint64_t revision = 0;
-    ASSERT_TRUE(harken::ComputeMediaPcmContentRevisionV1(kRate, 2, frames, channels, 1, &revision));
-    EXPECT_EQ(revision, facts.contentRevision);
-
-    const auto damaged = TempPath("stream_stereo_damaged.vcm");
-    bytes.back() ^= 1;
-    WriteFileBytes(damaged, bytes);
-    EXPECT_EQ(VN_BAD_STREAM_FILE, streams.ReplaceFile(id, damaged.c_str()));
     harken::StreamManager::StreamFacts current{};
-    ASSERT_TRUE(streams.FindFile(id, &current));
-    EXPECT_EQ(facts.sourceGeneration, current.sourceGeneration);
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &current));
+    const float* channels[] = {samples.data(), samples.data() + frames};
     ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 2));
     std::uint64_t token = 0;
     constexpr unsigned start = chunk - 7;
@@ -1155,7 +776,6 @@ TEST(StreamRegister, ExternalStereoRoundtripKeepsPlanesAndRejectsDamagedReplacem
     EXPECT_EQ(harken::StreamTerminalReason::NaturalEnd, ring.TerminalReason());
     ASSERT_TRUE(streams.RetirePreparedSlot(&ring, token));
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
 }
 
 TEST(StreamRegister, PlanarPackReadAheadPreservesChannelsAndVerifiedPrefixOnTruncation) {
@@ -1250,22 +870,15 @@ TEST(StreamRegister, OptionalReadAheadNeverRequiresFutureBytesOrRetriesCancellat
         config.streamRingFrames = 64;
         harken::StreamManager streams(config);
         auto source = std::make_shared<OptionalSource>();
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(17322);
-        spec.chunkFrames = 64;
         auto samples = ServiceSamples(4096, 0);
-        source->bytes = BuildStreamBytes(spec, samples);
-        source->payload = harken::ParseStreamTocEntry(source->bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES).payloadOffset;
+        const auto range = PcmRange(samples, 64, source);
         source->behavior = behavior;
-        harken::StreamManager::SourceToken sourceToken;
-        ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, source, false, 0, &sourceToken));
-        ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(sourceToken) == harken::StreamManager::PreparationState::Ready; }));
         harken::StreamManager::StreamFacts facts;
-        ASSERT_EQ(VN_OK, streams.TakeSource(sourceToken, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
         std::uint64_t token;
         ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, facts.frameCount, 1, &token));
-        EXPECT_EQ(behavior == Behavior::Short || behavior == Behavior::Cancel ? 1u : 2u,
+        EXPECT_EQ(behavior == Behavior::Cancel ? 1u : 2u,
                   source->payloadCalls.load());
         if (behavior == Behavior::Cancel || behavior == Behavior::RequiredFailure) {
             EXPECT_EQ(0u, streams.RingOf(0)->ReadAvailable());
@@ -1277,48 +890,6 @@ TEST(StreamRegister, OptionalReadAheadNeverRequiresFutureBytesOrRetriesCancellat
         EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), token));
         streams.SyncServe();
     }
-}
-
-TEST(StreamRegister, CancelledSourceValidationRetainsLeaseUntilReadReturns) {
-    using Manager = harken::StreamManager;
-    harken::EngineConfig config{};
-    config.maxStreams = 1;
-    config.streamRingFrames = 64;
-    Manager streams(config);
-    const auto healthyId = harkentest::ObjectId(17305);
-    const auto healthyPath = TempPath("stream_source_metadata_neighbor.stream");
-    WriteFileBytes(healthyPath, MakeValidImage(healthyId));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(healthyId, healthyPath.c_str()));
-    Manager::StreamFacts healthy;
-    ASSERT_TRUE(streams.FindFile(healthyId, &healthy));
-    ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
-    std::uint64_t ringToken;
-    ASSERT_EQ(VN_OK, streams.ActivateSlot(0, healthy.fileIndex, 0, 0, healthy.frameCount, 1, &ringToken));
-    auto source = std::make_shared<ControlledSource>();
-    const auto id = harkentest::ObjectId(17304);
-    source->bytes = MakeValidImage(id);
-    auto gate = source->gate;
-    auto destroyed = source->destroyed;
-    gate->offset.store(0);
-    ReleaseReadGate release{*gate};
-    Manager::SourceToken token;
-    ASSERT_EQ(VN_OK, streams.BeginSource(id, source, false, 0, &token));
-    source.reset();
-    ASSERT_TRUE(WaitUntil([&] { return gate->entered.load(); }));
-    streams.RingOf(0)->AdvanceRead(64);
-    EXPECT_TRUE(WaitUntil([&] { return streams.RingOf(0)->ReadAvailable() == 64; }));
-    EXPECT_TRUE(streams.CancelSource(token));
-    EXPECT_FALSE(streams.CancelSource(token));
-    EXPECT_EQ(Manager::PreparationState::Cancelled, streams.QuerySource(token));
-    EXPECT_EQ(VN_STALE_HANDLE, streams.TakeSource(token));
-    EXPECT_EQ(0u, destroyed->load());
-    gate->release.store(true);
-    ASSERT_TRUE(WaitUntil([&] { return destroyed->load() == 1; }));
-    EXPECT_EQ(Manager::PreparationState::Invalid, streams.QuerySource(token));
-    EXPECT_FALSE(streams.HasPendingSource(id));
-    EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), ringToken));
-    streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(healthyId));
 }
 
 TEST(StreamRegister, ReadAtUses64BitOffsetsAndRejectsPrematureZero) {
@@ -1340,52 +911,6 @@ TEST(StreamRegister, ReadAtUses64BitOffsetsAndRejectsPrematureZero) {
         output.data(), output.size(), {}));
     EXPECT_EQ(harken::StreamReadStatus::IoError, harken::ReadStreamBytes(source, UINT64_MAX,
         output.data(), output.size(), {}));
-}
-
-TEST(StreamRegister, SourceFailureAndTermBalanceOwnershipAndNeverReuseRequestIdentity) {
-    using Manager = harken::StreamManager;
-    harken::EngineConfig config{};
-    config.maxStreams = 1;
-    config.streamRingFrames = 64;
-    const auto id = harkentest::ObjectId(17306);
-    Manager::SourceToken cancelled;
-    auto source = std::make_shared<ControlledSource>();
-    source->bytes = MakeValidImage(id);
-    source->maxRead = 0;
-    auto destroyed = source->destroyed;
-    {
-        Manager streams(config);
-        Manager::SourceToken failed;
-        ASSERT_EQ(VN_OK, streams.BeginSource(id, source, false, 0, &failed));
-        source.reset();
-        ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(failed) == Manager::PreparationState::Failed; }));
-        VnResult error = VN_OK;
-        EXPECT_EQ(Manager::PreparationState::Failed, streams.QuerySource(failed, &error));
-        EXPECT_EQ(VN_BAD_STREAM_FILE, error);
-        EXPECT_EQ(0u, destroyed->load());
-        EXPECT_TRUE(streams.CancelSource(failed));
-        ASSERT_TRUE(WaitUntil([&] { return destroyed->load() == 1; }));
-        source = std::make_shared<ControlledSource>();
-        source->bytes = MakeValidImage(id);
-        source->cooperate = true;
-        source->gate->offset.store(0);
-        destroyed = source->destroyed;
-        auto gate = source->gate;
-        ASSERT_EQ(VN_OK, streams.BeginSource(id, source, false, 0, &cancelled));
-        source.reset();
-        ASSERT_TRUE(WaitUntil([&] { return gate->entered.load(); }));
-        // Term must request cancellation and join before releasing the source.
-    }
-    EXPECT_EQ(1u, destroyed->load());
-    Manager streams(config);
-    source = std::make_shared<ControlledSource>();
-    source->bytes = MakeValidImage(id);
-    Manager::SourceToken current;
-    ASSERT_EQ(VN_OK, streams.BeginSource(id, source, false, 0, &current));
-    EXPECT_NE(cancelled.value, current.value);
-    EXPECT_EQ(Manager::PreparationState::Invalid, streams.QuerySource(cancelled));
-    EXPECT_FALSE(streams.CancelSource(cancelled));
-    EXPECT_TRUE(streams.CancelSource(current));
 }
 
 TEST(StreamRegister, FileSourceRetainsOpenedIdentityAndReadsSparse64BitRange) {
@@ -1442,15 +967,10 @@ TEST(StreamRegister, ReplacementWaitsForPrebufferAndTransfersOwnershipOnce) {
     config.streamRingFrames = 16;
     Manager streams(config);
     streams.SetThrottled(true);
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(17200);
-    spec.chunkFrames = 8;
     const auto samples = ServiceSamples(64, 0);
-    const auto path = TempPath("stream_replacement_ready.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+    const auto range = PcmRange(samples, 8);
     Manager::StreamFacts facts{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     auto request = ReplacementAt(facts, 3);
     request.prebufferTargetFrames = 12;
     request.pendingSlotReservations = 2;
@@ -1481,7 +1001,7 @@ TEST(StreamRegister, ReplacementWaitsForPrebufferAndTransfersOwnershipOnce) {
     EXPECT_EQ(VN_STALE_HANDLE, streams.TakeReplacement(token, &duplicate));
     std::size_t position = 3;
     ExpectAndConsume(*taken.ring, samples, position, 12);
-    EXPECT_EQ(VN_IN_USE, streams.UnregisterFile(spec.soundId));
+
     ASSERT_TRUE(streams.RetirePreparedSlot(taken.ring, taken.ringToken));
     streams.SyncServe();
 
@@ -1495,7 +1015,7 @@ TEST(StreamRegister, ReplacementWaitsForPrebufferAndTransfersOwnershipOnce) {
     EXPECT_EQ(State::Cancelled, streams.QueryReplacement(token));
     EXPECT_FALSE(streams.CancelReplacement(token));
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
+
 }
 
 TEST(StreamRegister, PrivateTransferKeepsMediaPendingAndRejectsOldOwnershipAfterReuse) {
@@ -1507,15 +1027,10 @@ TEST(StreamRegister, PrivateTransferKeepsMediaPendingAndRejectsOldOwnershipAfter
     config.streamRingFrames = 16;
     Manager streams(config);
     streams.SetThrottled(true);
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(17208);
-    spec.chunkFrames = 8;
     const auto samples = ServiceSamples(64, 0);
-    const auto path = TempPath("stream_private_transfer.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+    const auto range = PcmRange(samples, 8);
     Manager::StreamFacts facts{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     auto request = ReplacementAt(facts, 3);
     request.prebufferTargetFrames = 12;
     Manager::PreparedToken token{};
@@ -1528,7 +1043,7 @@ TEST(StreamRegister, PrivateTransferKeepsMediaPendingAndRejectsOldOwnershipAfter
     Manager::PreparedStream duplicate{};
     EXPECT_EQ(VN_STALE_HANDLE, streams.TransferReplacement(token, &duplicate));
     EXPECT_EQ(State::Preparing, streams.PromoteTransferredStream(owned));
-    EXPECT_EQ(VN_IN_USE, streams.UnregisterFile(spec.soundId));
+
     streams.SetMaxServeFramesForTest(4);
     streams.SyncServe();
     Access::ServeSlots(streams);
@@ -1553,7 +1068,7 @@ TEST(StreamRegister, PrivateTransferKeepsMediaPendingAndRejectsOldOwnershipAfter
     EXPECT_EQ(State::Preparing, streams.PromoteTransferredStream(replacement));
     ASSERT_TRUE(streams.RetirePreparedSlot(replacement.ring, replacement.ringToken));
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
+
 }
 
 TEST(StreamRegister, ReplacementPreservesSourcePositionLoopCountAndOutro) {
@@ -1564,15 +1079,10 @@ TEST(StreamRegister, ReplacementPreservesSourcePositionLoopCountAndOutro) {
     config.streamRingFrames = 64;
     Manager streams(config);
     streams.SetThrottled(true);
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(17201);
-    spec.chunkFrames = 4;
     const auto samples = ServiceSamples(11, 0);
-    const auto path = TempPath("stream_replacement_loops.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+    const auto range = PcmRange(samples, 4);
     Manager::StreamFacts facts{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     for (const auto count : {1u, 3u, 0u}) {
         SCOPED_TRACE(count);
         auto request = ReplacementAt(facts, 3);
@@ -1637,7 +1147,7 @@ TEST(StreamRegister, ReplacementPreservesSourcePositionLoopCountAndOutro) {
     EXPECT_EQ(Manager::PreparationState::Ready, streams.QueryReplacement(token));
     EXPECT_TRUE(streams.CancelReplacement(token));
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
+
 }
 
 TEST(StreamRegister, ReplacementPinsRetiringSourceAndRejectsSourceAndRingReuse) {
@@ -1646,31 +1156,29 @@ TEST(StreamRegister, ReplacementPinsRetiringSourceAndRejectsSourceAndRingReuse) 
     config.maxStreams = 2;
     config.streamRingFrames = 64;
     Manager streams(config);
-    streams.SetThrottled(true);
-    const auto id = harkentest::ObjectId(17202);
-    const auto path = TempPath("stream_replacement_generations.stream");
-    WriteFileBytes(path, MakeValidImage(id));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(id, path.c_str()));
+    const auto samples = ServiceSamples(1024, 0);
+    auto range = PcmRange(samples, 64);
     Manager::StreamFacts original{}, current{};
-    ASSERT_TRUE(streams.FindFile(id, &original));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &original));
     auto request = ReplacementAt(original);
     Manager::PreparedToken first{}, retiring{}, reused{};
     ASSERT_EQ(VN_OK, streams.BeginReplacement(request, &first));
-    ASSERT_EQ(VN_OK, streams.ReplaceFile(id, path.c_str()));
-    ASSERT_TRUE(streams.FindFile(id, &current));
+    auto other = PcmRange(samples, 64);
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(other, &current));
+    std::weak_ptr<const harken::PackMediaRange> previous = range;
+    range.reset();
     EXPECT_EQ(original.contentRevision, current.contentRevision);
     EXPECT_NE(original.sourceGeneration, current.sourceGeneration);
     ASSERT_EQ(VN_OK, streams.BeginReplacement(request, &retiring));
-    EXPECT_EQ(1u, streams.RetiringFileCount());
+    EXPECT_FALSE(previous.expired());
     ASSERT_TRUE(streams.CancelReplacement(first));
     streams.SyncServe();
-    EXPECT_EQ(1u, streams.RetiringFileCount());
+    EXPECT_FALSE(previous.expired());
     ASSERT_TRUE(streams.CancelReplacement(retiring));
     streams.SyncServe();
-    EXPECT_EQ(0u, streams.RetiringFileCount());
-    ASSERT_EQ(VN_OK, streams.UnregisterFile(id));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(id, path.c_str()));
-    ASSERT_TRUE(streams.FindFile(id, &current));
+    ASSERT_TRUE(WaitUntil([&] { return previous.expired(); }));
+    auto next = PcmRange(samples, 64);
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(next, &current));
     ASSERT_EQ(original.fileIndex, current.fileIndex);
     ASSERT_EQ(original.contentRevision, current.contentRevision);
     EXPECT_EQ(VN_STALE_HANDLE, streams.BeginReplacement(request, &reused));
@@ -1685,7 +1193,6 @@ TEST(StreamRegister, ReplacementPinsRetiringSourceAndRejectsSourceAndRingReuse) 
     EXPECT_EQ(Manager::PreparationState::Preparing, streams.QueryReplacement(reused));
     EXPECT_TRUE(streams.CancelReplacement(reused));
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
 }
 
 TEST(StreamRegister, ReplacementIntegrityFailureWinsOverBufferedFrames) {
@@ -1696,17 +1203,11 @@ TEST(StreamRegister, ReplacementIntegrityFailureWinsOverBufferedFrames) {
     config.streamRingFrames = 64;
     Manager streams(config);
     streams.SetThrottled(true);
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(17203);
-    spec.chunkFrames = 8;
-    auto bytes = BuildStreamBytes(spec, ServiceSamples(64, 0));
-    const auto toc = harken::ParseStreamTocEntry(bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-    bytes[static_cast<std::size_t>(toc.payloadOffset + hkPackStreamFileChunkBytes(8, 1))] ^= 1u;
-    const auto path = TempPath("stream_replacement_bad_chunk.stream");
-    WriteFileBytes(path, bytes);
-    ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+    auto source = std::make_shared<ControlledSource>();
+    const auto range = PcmRange(ServiceSamples(64, 0), 8, source);
+    source->bytes[8 * sizeof(float)] ^= 1;
     Manager::StreamFacts facts{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     auto request = ReplacementAt(facts);
     request.prebufferTargetFrames = 1;
     Manager::PreparedToken token{};
@@ -1719,7 +1220,7 @@ TEST(StreamRegister, ReplacementIntegrityFailureWinsOverBufferedFrames) {
     EXPECT_EQ(VN_DEVICE_ERROR, streams.TakeReplacement(token, &taken));
     EXPECT_TRUE(streams.CancelReplacement(token));
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
+
 }
 
 TEST(StreamRegister, ReplacementPrivateFailureRollsBackSourcePin) {
@@ -1729,25 +1230,20 @@ TEST(StreamRegister, ReplacementPrivateFailureRollsBackSourcePin) {
     config.maxStreams = 1;
     config.streamRingFrames = 1024;
     Manager streams(config);
-    const auto id = harkentest::ObjectId(17204);
-    const auto path = TempPath("stream_replacement_capacity.stream");
-    WriteFileBytes(path, MakeValidImage(id));
-    ASSERT_EQ(VN_OK, streams.RegisterFile(id, path.c_str()));
+    const auto samples = ServiceSamples(1024, 0);
+    const auto range = PcmRange(samples, 64);
     Manager::StreamFacts facts{};
-    ASSERT_TRUE(streams.FindFile(id, &facts));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
     Access::SetCommitPageLimit(streams, 0);
     Manager::PreparedToken token{};
     EXPECT_EQ(VN_BACKPRESSURE, streams.BeginReplacement(ReplacementAt(facts), &token));
     EXPECT_EQ(Manager::PreparationState::Invalid, streams.QueryReplacement(token));
     EXPECT_EQ(1u, streams.FreeSlotCount());
     Access::ExhaustSourceGenerations(streams);
-    EXPECT_EQ(VN_BACKPRESSURE, streams.ReplaceFile(id, path.c_str()));
     Manager::StreamFacts unchanged{};
-    ASSERT_TRUE(streams.FindFile(id, &unchanged));
+    EXPECT_EQ(VN_BACKPRESSURE, streams.ResolvePackSource(PcmRange(samples, 64), &unchanged));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &unchanged));
     EXPECT_EQ(facts.sourceGeneration, unchanged.sourceGeneration);
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(id));
-    EXPECT_EQ(VN_BACKPRESSURE, streams.RegisterFile(id, path.c_str()));
-    EXPECT_FALSE(streams.FindFile(id, &unchanged));
 }
 
 TEST(StreamRegister, ContinuousConsumptionDoesNotStarveAnotherStream) {
@@ -1762,16 +1258,9 @@ TEST(StreamRegister, ContinuousConsumptionDoesNotStarveAnotherStream) {
     std::uint32_t files[2]{};
     std::uint64_t tokens[2]{};
     for (std::uint32_t i = 0; i < 2; ++i) {
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(7090 + i);
-        spec.sampleRate = kRate;
-        spec.channelCount = 1;
-        spec.chunkFrames = 1;
-        const auto path = TempPath("stream_service_fairness_" + std::to_string(i) + ".stream");
-        WriteFileBytes(path, BuildStreamBytes(spec, {0.25f, 0.25f}));
-        ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+        const auto range = PcmRange({0.25f, 0.25f}, 1);
         harken::StreamManager::StreamFacts facts;
-        ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         files[i] = facts.fileIndex;
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(i, 1));
         ASSERT_EQ(VN_OK, streams.ActivateSlot(i, files[i], 0, 0, 2, 0, &tokens[i]));
@@ -1804,8 +1293,6 @@ TEST(StreamRegister, ContinuousConsumptionDoesNotStarveAnotherStream) {
     streams.SyncServe();
     EXPECT_EQ(2u, streams.FreeSlotCount());
     EXPECT_EQ(0u, streams.PendingRequestCountForTest());
-    for (std::uint32_t i = 0; i < 2; ++i)
-        EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(7090 + i)));
 }
 
 TEST(StreamRegister, AdjacentStreamServicePreservesSamplesAcrossTailAndLoop) {
@@ -1825,22 +1312,14 @@ TEST(StreamRegister, AdjacentStreamServicePreservesSamplesAcrossTailAndLoop) {
         const unsigned lengths[] = {sharedFile ? 253u : 237u,
                                     sharedFile ? 229u : 251u, 229u};
         std::array<std::vector<float>, 3> sources;
+        std::array<std::shared_ptr<harken::PackMediaRange>, 3> ranges;
         std::uint32_t files[3]{};
         std::uint64_t tokens[3]{};
         for (unsigned asset = 0; asset < assetCount; ++asset) {
-            StreamSpec spec;
-            spec.soundId = harkentest::ObjectId(17090 + asset);
-            spec.chunkFrames = asset == 1 ? 32 : 16;
-            spec.loopable = sharedFile && asset == 0;
-            spec.loopStartFrame = spec.loopable ? 48 : 0;
-            spec.loopEndFrame = spec.loopable ? 176 : 0;
             sources[asset] = ServiceSamples(lengths[asset], asset * 256);
-            const auto path = TempPath("stream_service_samples_" +
-                std::to_string(sharedFile) + "_" + std::to_string(asset) + ".stream");
-            WriteFileBytes(path, BuildStreamBytes(spec, sources[asset]));
-            ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+            ranges[asset] = PcmRange(sources[asset], asset == 1 ? 32 : 16);
             harken::StreamManager::StreamFacts facts;
-            ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+            ASSERT_EQ(VN_OK, streams.ResolvePackSource(ranges[asset], &facts));
             files[asset] = facts.fileIndex;
         }
         std::array<std::vector<float>, 3> expected;
@@ -1887,8 +1366,6 @@ TEST(StreamRegister, AdjacentStreamServicePreservesSamplesAcrossTailAndLoop) {
             ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(slot), tokens[slot]));
         }
         streams.SyncServe();
-        for (unsigned asset = 0; asset < assetCount; ++asset)
-            EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(17090 + asset)));
     }
 }
 
@@ -1912,34 +1389,20 @@ TEST(StreamRegister, AdjacentStreamIntegrityFailureDoesNotStopHealthyNeighbor) {
         std::uint32_t files[2]{};
         std::uint64_t tokens[2]{};
         for (unsigned slot = 0; slot < 2; ++slot) {
-            StreamSpec spec;
-            spec.soundId = harkentest::ObjectId(17100 + slot);
-            spec.chunkFrames = slot == 0 ? 16 : 32;
+            const unsigned chunkFrames = slot == 0 ? 16 : 32;
             sources[slot] = ServiceSamples(512, slot * 512);
-            auto bytes = BuildStreamBytes(spec, sources[slot]);
-            if (slot == badSlot && fault != Fault::ShortRead) {
-                const auto toc = harken::ParseStreamTocEntry(bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-                const auto chunkIndex = 128 / spec.chunkFrames;
-                const auto chunkBytes = hkPackStreamFileChunkBytes(spec.chunkFrames, 1);
-                auto* chunk = bytes.data() + hkPackStreamFileChunkOffset(
-                    toc.payloadOffset, chunkIndex, chunkBytes);
-                if (fault == Fault::Checksum) {
-                    chunk[0] ^= 1u;
-                } else {
-                    const std::uint32_t nonfinite = 0x7fc12345u;
-                    std::memcpy(chunk, &nonfinite, sizeof(nonfinite));
-                    harken::StoreLE64(bytes.data() + toc.chunkChecksumOffset +
-                        chunkIndex * HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES,
-                        harken::Fnv1a64(chunk, static_cast<std::size_t>(chunkBytes)));
-                    FixTocChecksum(&bytes);
-                    ASSERT_FALSE(::testing::Test::HasFatalFailure());
-                }
+            const auto input = std::make_shared<ControlledSource>();
+            const auto range = PcmRange(sources[slot], chunkFrames, input);
+            if (slot == badSlot && fault == Fault::Checksum) input->bytes[128 * sizeof(float)] ^= 1;
+            if (slot == badSlot && fault == Fault::NonFinite) {
+                const float nonfinite = std::numeric_limits<float>::quiet_NaN();
+                std::memcpy(input->bytes.data() + 128 * sizeof(float), &nonfinite, sizeof(float));
+                auto changed = sources[slot];
+                changed[128] = nonfinite;
+                range->chunkChecksums[128 / chunkFrames] = harken::PackPcmChunkFingerprint(changed.data() + 128, chunkFrames);
             }
-            const auto path = TempPath("stream_service_fault_" + std::to_string(slot) + ".stream");
-            WriteFileBytes(path, bytes);
-            ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
             harken::StreamManager::StreamFacts facts;
-            ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+            ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
             files[slot] = facts.fileIndex;
             ASSERT_TRUE(streams.PrepareSlotWorkingSet(slot, 1));
             ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, files[slot], 0, 0, 512, 1, &tokens[slot]));
@@ -1978,8 +1441,6 @@ TEST(StreamRegister, AdjacentStreamIntegrityFailureDoesNotStopHealthyNeighbor) {
             ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(slot), tokens[slot]));
         streams.SyncServe();
         observer.Restore();
-        for (unsigned slot = 0; slot < 2; ++slot)
-            EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(17100 + slot)));
 
     }
 }
@@ -1999,15 +1460,10 @@ TEST(StreamRegister, StreamReadExceptionFailsServeAndRetriesVerifiedData) {
     std::uint32_t files[2]{};
     std::uint64_t tokens[2]{};
     for (unsigned slot = 0; slot < 2; ++slot) {
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(17110 + slot);
-        spec.chunkFrames = slot == 0 ? 16 : 32;
         sources[slot] = ServiceSamples(512, slot * 512);
-        const auto path = TempPath("stream_service_throw_" + std::to_string(slot) + ".stream");
-        WriteFileBytes(path, BuildStreamBytes(spec, sources[slot]));
-        ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+        const auto range = PcmRange(sources[slot], slot == 0 ? 16 : 32);
         harken::StreamManager::StreamFacts facts;
-        ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         files[slot] = facts.fileIndex;
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(slot, 1));
         ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, files[slot], 0, 0, 512, 1, &tokens[slot]));
@@ -2055,8 +1511,6 @@ TEST(StreamRegister, StreamReadExceptionFailsServeAndRetriesVerifiedData) {
     }
     streams.SyncServe();
     observer.Restore();
-    for (unsigned slot = 0; slot < 2; ++slot)
-        EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(17110 + slot)));
 
 }
 
@@ -2075,15 +1529,10 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
     std::uint32_t files[2]{};
     std::uint64_t tokens[2]{};
     for (unsigned slot = 0; slot < 2; ++slot) {
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(17120 + slot);
-        spec.chunkFrames = slot == 0 ? 16 : 32;
         sources[slot] = ServiceSamples(512, slot * 512);
-        const auto path = TempPath("stream_service_budget_" + std::to_string(slot) + ".stream");
-        WriteFileBytes(path, BuildStreamBytes(spec, sources[slot]));
-        ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, path.c_str()));
+        const auto range = PcmRange(sources[slot], slot == 0 ? 16 : 32);
         harken::StreamManager::StreamFacts facts;
-        ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         files[slot] = facts.fileIndex;
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(slot, 1));
         ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, files[slot], 0, 0, 512, 1, &tokens[slot]));
@@ -2124,8 +1573,6 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
     }
     streams.SyncServe();
     observer.Restore();
-    for (unsigned slot = 0; slot < 2; ++slot)
-        EXPECT_EQ(VN_OK, streams.UnregisterFile(harkentest::ObjectId(17120 + slot)));
 
 }
 
@@ -2165,79 +1612,6 @@ TEST(StreamRegister, VorbisSeekUsesPacketRingWithoutCommittingPcmPlanes) {
     EXPECT_TRUE(engine.streams.RetirePreparedSlot(ring, token));
 }
 
-TEST(StreamRegister, RegisterExposesTocFactsThroughFindFile) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    auto& streams = session.Engine()->streams;
-    using RingAccess = harken::detail::StreamManagerTestAccess;
-    EXPECT_EQ(0u, RingAccess::CommittedBytes(streams));
-
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(7001);
-    spec.sampleRate = 44100;
-    spec.channelCount = 2;
-    spec.chunkFrames = 128;
-    spec.loopable = true;
-    spec.loopStartFrame = 100;
-    spec.loopEndFrame = 700;
-    std::vector<float> planar(800 * 2);
-    const std::vector<float> tone =
-        harkentest::MakeSine(800, 500.0, 44100.0, 0.5f);
-    for (std::size_t n = 0; n < 800; ++n) {
-        planar[n] = tone[n];
-        planar[800 + n] = -tone[n];
-    }
-    const std::string path = TempPath("stream_reg_facts.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, planar));
-
-    harken::StreamManager::StreamFacts facts;
-    RingAccess::SetCommitPageLimit(streams, 1);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, path.c_str()));
-    EXPECT_EQ(0u, RingAccess::CommittedBytes(streams));
-    auto play = harkentest::MakePlayDesc(spec.soundId);
-    VnVoiceHandle voice = 0;
-    const auto freeSlots = streams.FreeSlotCount();
-    RingAccess::SetSlotCommitPageLimit(streams, 0);
-    const auto headBefore = session.Engine()->commands.PublishedHead();
-    EXPECT_EQ(VN_NO_STREAM, harkentest::PlayRaw(&play, &voice));
-    EXPECT_EQ(0u, voice);
-    EXPECT_EQ(headBefore, session.Engine()->commands.PublishedHead());
-    EXPECT_EQ(freeSlots, streams.FreeSlotCount());
-    EXPECT_EQ(0u, RingAccess::CommittedBytes(streams));
-    EXPECT_EQ(0u, session.Engine()->voices.ActiveCount());
-    RingAccess::SetSlotCommitPageLimit(streams, SIZE_MAX);
-    EXPECT_EQ(VN_NO_STREAM, harkentest::PlayRaw(&play, &voice));
-    EXPECT_EQ(headBefore, session.Engine()->commands.PublishedHead());
-    EXPECT_EQ(0u, voice);
-    EXPECT_EQ(freeSlots, streams.FreeSlotCount());
-    EXPECT_EQ(0u, session.Engine()->voices.ActiveCount());
-    EXPECT_GT(RingAccess::CommittedBytes(streams), 0u);
-    RingAccess::SetCommitPageLimit(streams, SIZE_MAX);
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
-
-    ASSERT_TRUE(session.Engine()->streams.FindFile(harkentest::ObjectId(7001), &facts));
-    EXPECT_EQ(44100u, facts.sampleRate);
-    EXPECT_EQ(2u, facts.channelCount);
-    EXPECT_EQ(800u, facts.frameCount);
-    EXPECT_EQ(HK_PACK_MEDIA_FLAG_LOOPABLE, facts.flags);
-    EXPECT_EQ(100u, facts.loopStartFrame);
-    EXPECT_EQ(700u, facts.loopEndFrame);
-    EXPECT_NE(0u, facts.contentRevision);
-
-    const auto originalRevision = facts.contentRevision;
-    spec.channelCount = 3;
-    planar.resize(800 * 3, 0.125f);
-    const auto widerPath = TempPath("stream_reg_wider.stream");
-    WriteFileBytes(widerPath, BuildStreamBytes(spec, planar));
-    const auto ringBytes = RingAccess::CommittedBytes(streams);
-    RingAccess::SetCommitPageLimit(streams, 0);
-    ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(spec.soundId, widerPath.c_str()));
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &facts));
-    EXPECT_EQ(3u, facts.channelCount);
-    EXPECT_NE(originalRevision, facts.contentRevision);
-    EXPECT_EQ(ringBytes, RingAccess::CommittedBytes(streams));
-}
-
 TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndRollback) {
     auto config = MakeNullConfig(4, 256, kRate);
     config.maxStreams = 4;
@@ -2246,25 +1620,13 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& streams = session.Engine()->streams;
     using RingAccess = harken::detail::StreamManagerTestAccess;
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(7011);
-    spec.sampleRate = kRate;
-    spec.channelCount = 2;
-    spec.chunkFrames = 256;
-    const auto widePath = TempPath("stream_pending_wide.stream");
-    WriteFileBytes(widePath, BuildStreamBytes(spec, std::vector<float>(8192, 0.25f)));
+    const auto wideRange = PcmRange(std::vector<float>(8192, 0.25f), 256, std::make_shared<ControlledSource>(), 2);
     auto monoSource = std::make_shared<ControlledSource>();
-    monoSource->bytes = MakeValidImage(harkentest::ObjectId(7012), 4096);
     monoSource->maxRead = 256 * sizeof(float);
-    const auto monoToc = harken::ParseStreamTocEntry(monoSource->bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-    ASSERT_EQ(VN_OK, streams.RegisterFile(spec.soundId, widePath.c_str()));
-    harken::StreamManager::SourceToken prepared;
-    ASSERT_EQ(VN_OK, streams.BeginSource(harkentest::ObjectId(7012), monoSource, false, 0, &prepared));
-    ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(prepared) == harken::StreamManager::PreparationState::Ready; }));
-    ASSERT_EQ(VN_OK, streams.TakeSource(prepared));
+    const auto monoRange = PcmRange(ServiceSamples(4096, 0), 256, monoSource);
     harken::StreamManager::StreamFacts wide{}, mono{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &wide));
-    ASSERT_TRUE(streams.FindFile(harkentest::ObjectId(7012), &mono));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(wideRange, &wide));
+    ASSERT_EQ(VN_OK, streams.ResolvePackSource(monoRange, &mono));
     ASSERT_TRUE(streams.AcquirePendingRef(wide.fileIndex));
     std::array<std::uint64_t, 2> monoTokens{};
     for (std::uint32_t slot = 0; slot < 2; ++slot) {
@@ -2287,7 +1649,7 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
     ASSERT_EQ(2u, rollbackSlot);
     std::uint64_t rollbackToken = 0;
     ASSERT_EQ(VN_OK, streams.ActivateSlot(rollbackSlot, wide.fileIndex, 0, 0, 4096, 1, &rollbackToken));
-    monoSource->gate->offset.store(monoToc.payloadOffset + 1024 * sizeof(float));
+    monoSource->gate->offset.store(1024 * sizeof(float));
     ReleaseReadGate release{*monoSource->gate};
     streams.RingOf(0)->AdvanceRead(1024);
     ASSERT_TRUE(WaitUntil([&] { return monoSource->gate->entered.load(); }));
@@ -2333,398 +1695,10 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
     ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(readySlot), reusedToken));
     streams.ReleasePendingRef(wide.fileIndex);
     streams.SyncServe();
-    EXPECT_EQ(VN_OK, streams.UnregisterFile(spec.soundId));
-}
 
-TEST(StreamRegister, ContentRevisionUsesSemanticHeaderAndChunkChecksums) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(7201);
-    spec.sampleRate = 44100;
-    spec.channelCount = 1;
-    spec.chunkFrames = 128;
-    std::vector<float> samples =
-        harkentest::MakeSine(600, 500.0, 44100.0, 0.5f);
-
-    const std::string firstPath =
-        TempPath("stream_content_revision_first.stream");
-    WriteFileBytes(firstPath, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, firstPath.c_str()));
-    harken::StreamManager::StreamFacts first;
-    ASSERT_TRUE(session.Engine()->streams.FindFile(spec.soundId, &first));
-    ASSERT_NE(0u, first.contentRevision);
-
-    spec.soundId = harkentest::ObjectId(7202);
-    const std::string samePath =
-        TempPath("stream_content_revision_same.stream");
-    WriteFileBytes(samePath, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, samePath.c_str()));
-    harken::StreamManager::StreamFacts same;
-    ASSERT_TRUE(session.Engine()->streams.FindFile(spec.soundId, &same));
-    EXPECT_EQ(first.contentRevision, same.contentRevision);
-
-    spec.soundId = harkentest::ObjectId(7203);
-    samples[257] += 0.001f;
-    const std::string changedPath =
-        TempPath("stream_content_revision_changed.stream");
-    WriteFileBytes(changedPath, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK,
-              Vn_RegisterStreamFile(spec.soundId, changedPath.c_str()));
-    harken::StreamManager::StreamFacts changed;
-    ASSERT_TRUE(session.Engine()->streams.FindFile(spec.soundId, &changed));
-    EXPECT_NE(first.contentRevision, changed.contentRevision);
-
-    spec.soundId = harkentest::ObjectId(7204);
-    spec.chunkFrames = 256;
-    const std::string rechunkedPath =
-        TempPath("stream_content_revision_rechunked.stream");
-    WriteFileBytes(rechunkedPath, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK,
-              Vn_RegisterStreamFile(spec.soundId, rechunkedPath.c_str()));
-    harken::StreamManager::StreamFacts rechunked;
-    ASSERT_TRUE(session.Engine()->streams.FindFile(spec.soundId, &rechunked));
-    EXPECT_NE(changed.contentRevision, rechunked.contentRevision);
-}
-
-TEST(StreamRegister, LoopReplacementChangesRevisionAndPreservesPinnedGeneration) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    auto& streams = session.Engine()->streams;
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(7205);
-    spec.sampleRate = kRate;
-    spec.channelCount = 1;
-    spec.chunkFrames = 128;
-    const auto samples = harkentest::MakeSine(600, 500.0, kRate, 0.5f);
-    const auto firstPath = TempPath("stream_loop_revision_first.stream");
-    WriteFileBytes(firstPath, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, firstPath.c_str()));
-    harken::StreamManager::StreamFacts original{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &original));
-    ASSERT_TRUE(streams.AcquirePendingRef(original.fileIndex));
-
-    spec.loopable = true;
-    spec.loopStartFrame = 128;
-    spec.loopEndFrame = 512;
-    const auto replacementPath = TempPath("stream_loop_revision_next.stream");
-    WriteFileBytes(replacementPath, BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(spec.soundId, replacementPath.c_str()));
-    harken::StreamManager::StreamFacts current{}, pinned{};
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &current));
-    EXPECT_NE(original.contentRevision, current.contentRevision);
-    ASSERT_TRUE(streams.FactsForFileIndex(original.fileIndex, &pinned));
-    EXPECT_EQ(original.contentRevision, pinned.contentRevision);
-    EXPECT_EQ(original.flags, pinned.flags);
-    EXPECT_EQ(original.loopStartFrame, pinned.loopStartFrame);
-    EXPECT_EQ(original.loopEndFrame, pinned.loopEndFrame);
-    streams.ReleasePendingRef(original.fileIndex);
-    streams.SyncServe();
-    EXPECT_EQ(0u, streams.RetiringFileCount());
-
-    auto previousRevision = current.contentRevision;
-    for (const auto region : {std::pair{192u, 512u}, std::pair{192u, 576u},
-                              std::pair{0u, 600u}, std::pair{0u, 0u}}) {
-        spec.loopStartFrame = region.first;
-        spec.loopEndFrame = region.second;
-        const auto path = TempPath("stream_loop_revision_" +
-            std::to_string(region.first) + "_" + std::to_string(region.second) + ".stream");
-        WriteFileBytes(path, BuildStreamBytes(spec, samples));
-        ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(spec.soundId, path.c_str()));
-        ASSERT_TRUE(streams.FindFile(spec.soundId, &current));
-        if (region.second == 0) EXPECT_EQ(previousRevision, current.contentRevision);
-        else EXPECT_NE(previousRevision, current.contentRevision);
-        previousRevision = current.contentRevision;
-        streams.SyncServe();
-    }
-    EXPECT_EQ(VN_BAD_STREAM_FILE,
-              Vn_ReplaceStreamFile(spec.soundId, "missing_loop_revision.stream"));
-    ASSERT_TRUE(streams.FindFile(spec.soundId, &current));
-    EXPECT_EQ(previousRevision, current.contentRevision);
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(spec.soundId));
-    EXPECT_EQ(0u, streams.RetiringFileCount());
-}
-
-TEST(StreamRegister, EnqueueFailureReturnsBadFileAndCanRetry) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    const std::string path = TempPath("stream_reg_enqueue_fault.stream");
-    WriteFileBytes(path, MakeValidImage(harkentest::ObjectId(7001)));
-
-    {
-        StreamRequestFaultGuard fault(harken::StreamRequestFault::Enqueue);
-        EXPECT_EQ(VN_BAD_STREAM_FILE,
-                  Vn_RegisterStreamFile(harkentest::ObjectId(7001), path.c_str()));
-    }
-
-    harken::StreamManager::StreamFacts facts;
-    EXPECT_FALSE(session.Engine()->streams.FindFile(harkentest::ObjectId(7001), &facts));
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7001), path.c_str()));
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(harkentest::ObjectId(7001)));
-}
-
-TEST(StreamRegister, ChunkFramesAcceptanceMatchesSharedCeiling) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    const std::vector<float> oneFrame = {0.25f};
-    StreamSpec spec;
-    spec.soundId = harkentest::ObjectId(7010);
-    spec.sampleRate = kRate;
-    spec.channelCount = 1;
-    spec.chunkFrames = HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES;
-    const std::string acceptedPath =
-        TempPath("stream_reg_chunk_ceiling.stream");
-    WriteFileBytes(acceptedPath, BuildStreamBytes(spec, oneFrame));
-    EXPECT_EQ(VN_OK,
-              Vn_RegisterStreamFile(spec.soundId, acceptedPath.c_str()));
-
-    spec.soundId = harkentest::ObjectId(7011);
-    spec.chunkFrames = HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES + 1;
-    const std::string refusedPath =
-        TempPath("stream_reg_chunk_over_ceiling.stream");
-    WriteFileBytes(refusedPath, BuildStreamBytes(spec, oneFrame));
-    EXPECT_EQ(VN_BAD_STREAM_FILE,
-              Vn_RegisterStreamFile(spec.soundId, refusedPath.c_str()));
-}
-
-TEST(StreamRegister, ArgumentAndLifecycleRefusals) {
-    // No engine: shape checks cannot even run.
-    EXPECT_EQ(VN_NOT_INITIALIZED,
-              Vn_RegisterStreamFile(harkentest::ObjectId(7002), "irrelevant"));
-    EXPECT_EQ(VN_NOT_INITIALIZED, Vn_UnregisterStreamFile(harkentest::ObjectId(7002)));
-
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    EXPECT_EQ(VN_INVALID_ARG, Vn_RegisterStreamFile(harkentest::ObjectId(7002), nullptr));
-
-    // A missing file is a bad stream file, not a bad argument.
-    const std::string missing = TempPath("stream_reg_missing.stream");
-    std::filesystem::remove(missing);
-    EXPECT_EQ(VN_BAD_STREAM_FILE,
-              Vn_RegisterStreamFile(harkentest::ObjectId(7002), missing.c_str()));
-
-    // Unregistering an id that names no stream.
-    EXPECT_EQ(VN_UNKNOWN_ID, Vn_UnregisterStreamFile(harkentest::ObjectId(7002)));
-}
-
-TEST(StreamRegister, CorruptContainersRefusedWithoutSideEffects) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    const std::vector<std::uint8_t> valid = MakeValidImage(harkentest::ObjectId(7003));
-    const std::string path = TempPath("stream_reg_corrupt.stream");
-
-    struct Corruption {
-        const char* name;
-        void (*mutate)(std::vector<std::uint8_t>*);
-    };
-    const Corruption corruptions[] = {
-        {"wrong magic",
-         [](std::vector<std::uint8_t>* b) { (*b)[0] = 'X'; }},
-        {"unknown format version",
-         [](std::vector<std::uint8_t>* b) {
-             harken::StoreLE32(b->data() + 4, 999);
-         }},
-        {"entry count not one",
-         [](std::vector<std::uint8_t>* b) {
-             harken::StoreLE32(b->data() + 20, 2);
-         }},
-        {"TOC entry byte flipped (tocChecksum mismatch)",
-         [](std::vector<std::uint8_t>* b) {
-             (*b)[HK_PACK_STREAM_FILE_HEADER_BYTES + 16] ^= 0x01;
-         }},
-        {"chunk-checksum table byte flipped (tocChecksum mismatch)",
-         [](std::vector<std::uint8_t>* b) {
-             (*b)[HK_PACK_STREAM_FILE_HEADER_BYTES +
-                  HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES] ^= 0x01;
-         }},
-        {"file truncated mid-payload",
-         [](std::vector<std::uint8_t>* b) { b->resize(b->size() / 2); }},
-        {"chunk count off by one (validated field, checksum refit)",
-         [](std::vector<std::uint8_t>* b) {
-             harken::StreamTocEntry entry = harken::ParseStreamTocEntry(
-                 b->data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-             entry.chunkCount += 1;
-             harken::SerializeStreamTocEntry(
-                 entry, b->data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-             FixTocChecksum(b);
-         }},
-        {"loop fields on a non-loopable entry (checksum refit)",
-         [](std::vector<std::uint8_t>* b) {
-             harken::StreamTocEntry entry = harken::ParseStreamTocEntry(
-                 b->data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-             entry.loopStartFrame = 10;
-             entry.loopEndFrame = 20;
-             harken::SerializeStreamTocEntry(
-                 entry, b->data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-             FixTocChecksum(b);
-         }},
-    };
-
-    for (const Corruption& corruption : corruptions) {
-        std::vector<std::uint8_t> bytes = valid;
-        corruption.mutate(&bytes);
-        WriteFileBytes(path, bytes);
-        EXPECT_EQ(VN_BAD_STREAM_FILE,
-                  Vn_RegisterStreamFile(harkentest::ObjectId(7003), path.c_str()))
-            << corruption.name;
-        harken::StreamManager::StreamFacts facts;
-        EXPECT_FALSE(session.Engine()->streams.FindFile(harkentest::ObjectId(7003), &facts))
-            << corruption.name << ": refusal must leave no registration";
-    }
-
-    // The untouched image proves the fixture itself is valid — the
-    // refusals above measured the corruption, not the builder.
-    WriteFileBytes(path, valid);
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7003), path.c_str()));
-}
-
-TEST(StreamRegister, TocSoundIdMustMatchRegisteredId) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    // The file's TOC names the id it was compiled for; registering it
-    // under a different id is a packaging error and must refuse instead
-    // of silently serving the wrong content at playback.
-    const std::string path = TempPath("stream_reg_id_mismatch.stream");
-    WriteFileBytes(path, MakeValidImage(harkentest::ObjectId(7006)));
-
-    EXPECT_EQ(VN_BAD_STREAM_FILE, Vn_RegisterStreamFile(harkentest::ObjectId(7007), path.c_str()));
-    harken::StreamManager::StreamFacts facts;
-    EXPECT_FALSE(session.Engine()->streams.FindFile(harkentest::ObjectId(7007), &facts));
-
-    // The identical file under its own id registers normally, proving the
-    // refusal measured the mismatch and not the fixture.
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7006), path.c_str()));
-}
-
-TEST(StreamRegister, SoundIdNamespaceIsSharedWithPCM) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    const std::string path = TempPath("stream_reg_shared.stream");
-    WriteFileBytes(path, MakeValidImage(harkentest::ObjectId(7004)));
-
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7004), path.c_str()));
-    // Same id again as a stream: taken.
-    EXPECT_EQ(VN_IN_USE, Vn_RegisterStreamFile(harkentest::ObjectId(7004), path.c_str()));
-    // Same id as resident PCM: also taken — one namespace.
-    const std::vector<float> tone = harkentest::MakeSine(64, 500.0, kRate,
-                                                        0.5f);
-    VnPCMDesc desc = harkentest::MonoDesc(tone, kRate);
-    EXPECT_EQ(VN_IN_USE, Vn_RegisterPCM(harkentest::ObjectId(7004), &desc));
-
-    // And the mirror image: a PCM-registered id refuses stream
-    // registration.
-    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(7005), &desc));
-    EXPECT_EQ(VN_IN_USE, Vn_RegisterStreamFile(harkentest::ObjectId(7005), path.c_str()));
-
-    // Unregistration frees the name for either namespace.
-    ASSERT_EQ(VN_OK, Vn_UnregisterStreamFile(harkentest::ObjectId(7004)));
-    harken::StreamManager::StreamFacts facts;
-    EXPECT_FALSE(session.Engine()->streams.FindFile(harkentest::ObjectId(7004), &facts));
-    EXPECT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(7004), &desc));
-}
-
-// Illegal UTF-8 in the path is refused end to end, never undefined
-// behavior: the streaming thread converts the path during the blocking
-// register, so a byte sequence that is not valid UTF-8 must surface as
-// VN_BAD_STREAM_FILE rather than escaping the conversion — the thread must
-// not terminate and PostAndWait must not hang. Each literal terminates its
-// hex escape at the quote so the following ASCII is a separate token.
-constexpr const char* kIllegalUtf8Paths[] = {
-    "\xFF\xFE\x80" "stream",  // bytes that are never UTF-8 lead bytes
-    "\x80" "orphan",          // an isolated continuation byte, no lead
-    "\xC0\xAF" "overlong",    // overlong two-byte encoding of '/'
-};
-
-TEST(StreamRegister, IllegalUtf8PathRefusedAndStreamThreadSurvives) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    for (const char* illegal : kIllegalUtf8Paths) {
-        EXPECT_EQ(VN_BAD_STREAM_FILE,
-                  Vn_RegisterStreamFile(harkentest::ObjectId(7101), illegal)) << illegal;
-        harken::StreamManager::StreamFacts facts;
-        EXPECT_FALSE(session.Engine()->streams.FindFile(harkentest::ObjectId(7101), &facts))
-            << illegal << ": refusal must leave no registration";
-    }
-
-    // Proof the streaming thread outlived every refusal and PostAndWait was
-    // signalled each time: a well-formed file still registers on the same
-    // session and the update pump completes.
-    const std::string path = TempPath("stream_reg_after_illegal.stream");
-    WriteFileBytes(path, MakeValidImage(harkentest::ObjectId(7101)));
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7101), path.c_str()));
-    EXPECT_EQ(VN_OK, Vn_Update());
-}
-
-TEST(StreamRegister, IllegalUtf8ReplacePathRefusedOldFileKept) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    const std::string path = TempPath("stream_reg_replace_base.stream");
-    WriteFileBytes(path, MakeValidImage(harkentest::ObjectId(7102)));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7102), path.c_str()));
-
-    // An illegal-UTF-8 replacement path is a bad stream file with the old
-    // registration untouched, never an escaping conversion.
-    EXPECT_EQ(VN_BAD_STREAM_FILE,
-              Vn_ReplaceStreamFile(harkentest::ObjectId(7102), kIllegalUtf8Paths[0]));
-
-    // The original file is still registered and serving its own facts.
-    harken::StreamManager::StreamFacts facts;
-    ASSERT_TRUE(session.Engine()->streams.FindFile(harkentest::ObjectId(7102), &facts));
-    EXPECT_EQ(1000u, facts.frameCount);
-    EXPECT_EQ(kRate, facts.sampleRate);
-}
-
-// A well-formed multibyte UTF-8 path registers end to end. The UTF-8 funnel
-// wrapped around the streaming thread's open must accept legal non-ASCII, not
-// reject everything past 7-bit — the mirror of the refusals above, proving
-// they measured ill-formed bytes rather than the mere presence of multibyte
-// ones. The filename carries Chinese plus an emoji. The file is created
-// through a path decoded from the same UTF-8 bytes the API is handed, so the
-// test's write and the engine's UTF-8 -> native transcode resolve to one file;
-// a narrow WriteFileBytes would decode those bytes in the ANSI codepage on
-// Windows and name a different file. The hex escapes seal at the quote so the
-// ASCII tail is a separate token.
-TEST(StreamRegister, LegalUtf8PathRegistersEndToEnd) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-
-    // The filename contains two CJK code points and a musical-note emoji.
-    const std::string utf8Path = TempPath(
-        "stream_reg_" "\xE6\xB5\x8B\xE8\xAF\x95" "\xF0\x9F\x8E\xB5" ".stream");
-    const std::filesystem::path filePath(
-        reinterpret_cast<const char8_t*>(utf8Path.c_str()));
-
-    std::filesystem::create_directories(filePath.parent_path());
-    {
-        const std::vector<std::uint8_t> image = MakeValidImage(harkentest::ObjectId(7103));
-        std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
-        ASSERT_TRUE(out.good()) << "cannot create UTF-8-named stream file";
-        out.write(reinterpret_cast<const char*>(image.data()),
-                  static_cast<std::streamsize>(image.size()));
-        ASSERT_TRUE(out.good());
-    }
-
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7103), utf8Path.c_str()));
-    harken::StreamManager::StreamFacts facts;
-    EXPECT_TRUE(session.Engine()->streams.FindFile(harkentest::ObjectId(7103), &facts));
-
-    // Leave nothing behind: drop the registration, then the file.
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(harkentest::ObjectId(7103)));
-    std::error_code ec;
-    std::filesystem::remove(filePath, ec);
 }
 
 } // namespace
-
 
 TEST(StreamRegister, StereoSmfObservationsCountPhysicalProviderShortReads) {
     using namespace harken;
@@ -2797,20 +1771,13 @@ TEST(StreamRegister, StreamObservationsMeasureProviderCallsCacheFailuresAndReuse
         auto& streams = session.Engine()->streams;
         streams.SetThrottled(true);
         auto source = std::make_shared<ObservedSource>();
-        StreamSpec spec;
-        spec.soundId = harkentest::ObjectId(17901);
-        spec.chunkFrames = 64;
-        source->bytes = BuildStreamBytes(spec, ServiceSamples(8192, 0));
+        const auto range = PcmRange(ServiceSamples(8192, 0), 64, source);
         source->maxRead = failure == 0 ? SIZE_MAX : 17;
-        Manager::SourceToken request;
-        ASSERT_EQ(VN_OK, streams.BeginSource(spec.soundId, source, false, 0, &request));
-        ASSERT_TRUE(WaitUntil([&] { return streams.QuerySource(request) == Manager::PreparationState::Ready; }));
         Manager::StreamFacts facts{};
-        ASSERT_EQ(VN_OK, streams.TakeSource(request, &facts));
+        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         source->reads = 0; source->totalBytes = 0; source->failure = failure;
         if (failure == 3) {
-            const auto toc = harken::ParseStreamTocEntry(source->bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-            source->bytes[static_cast<std::size_t>(toc.payloadOffset)] ^= 1;
+            source->bytes.front() ^= 1;
         }
         ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 1));
         std::uint64_t token = 0;

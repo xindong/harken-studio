@@ -18,6 +18,7 @@ struct SmfReferenceFixture {
     VnObjectId secondAction{};
     std::string_view language{};
     VnObjectId secondExternalMediaId{};
+    bool spatialized = false;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -48,12 +49,17 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     property.payload.presentMask = kResolvedSectionGroupPropertyMaskV1 | 1u;
     property.payload.values[3].bits = 1;
     property.payload.values[6].objectId = VN_BUS_MASTER;
+    property.payload.values[HK_PACK_PROPERTY_SPATIAL_IS3D_ENABLED - 1].bits = smf && smf->spatialized;
     property.payload.values[11].bits = std::bit_cast<std::uint32_t>(1.0f);
     property.payload.values[16].bits = std::bit_cast<std::uint32_t>(1.0f);
-    if (streamed) {
-        constexpr auto slot = static_cast<std::size_t>(playableproperties::PlayablePropertyIdV1::StreamingMode) - 1;
-        property.payload.presentMask |= UINT64_C(1) << slot;
-        property.payload.values[slot].bits = 1;
+    std::vector<std::uint8_t> streamBytes;
+    SmfReferenceFixture streamRef{sound, false, true, streamBytes};
+    if (streamed && !smf) {
+        const SmfInfo info{48000, 2, encoded ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT : HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
+        const auto source = encoded ? std::span<const std::uint8_t>(*encoded)
+            : std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        EXPECT_EQ(VN_OK, BuildSmfMedia(info, source, streamBytes));
+        smf = &streamRef;
     }
     property.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(property);
     ActionStepProgramViewV1 step{};

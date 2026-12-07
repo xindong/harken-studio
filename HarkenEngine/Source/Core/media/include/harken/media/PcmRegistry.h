@@ -214,27 +214,6 @@ public:
         bool m_reservationUnavailable = false;
     };
 
-    // Resident storage built privately from a range-only entry's own range.
-    // Commit installs it into that entry; dropping it changes nothing.
-    class PreparedResidentUpgrade {
-    public:
-        PreparedResidentUpgrade() = default;
-        PreparedResidentUpgrade(const PreparedResidentUpgrade&) = delete;
-        PreparedResidentUpgrade& operator=(const PreparedResidentUpgrade&) = delete;
-        PreparedResidentUpgrade(PreparedResidentUpgrade&&) noexcept = default;
-        PreparedResidentUpgrade& operator=(PreparedResidentUpgrade&&) noexcept = default;
-        bool IsPrepared() const noexcept { return m_target != nullptr; }
-        bool Targets(const PackReference& reference) const noexcept {
-            return MakeReference(m_target).SharesEntry(reference);
-        }
-
-    private:
-        friend class PCMRegistry;
-        std::shared_ptr<Entry> m_target;
-        detail::PcmSampleBuffer m_samples;
-        std::shared_ptr<VorbisResident> m_encoded;
-    };
-
     struct PackReferenceRegistration {
         VnSoundId soundId{};
         VnPCMDesc desc{};
@@ -394,14 +373,6 @@ public:
     VnResult PreparePackRangeSamples(VnSoundId soundId,
         std::shared_ptr<const PackMediaRange> range, PreparedPackSamples* out,
         const PreparedPackSamples* provenEqual = nullptr);
-
-    // Reads and verifies a range-only entry into private resident storage.
-    // Refuses an entry that already has resident samples or has no range.
-    VnResult PrepareResidentUpgrade(VnSoundId soundId, const PackReference& reference,
-                                    PreparedResidentUpgrade* out, detail::PackDecodeCharge& charge);
-    // Logic thread. Render readers capture PCMView by value, so publishing
-    // the planes here cannot race a reader of the entry.
-    void CommitResidentUpgrade(PreparedResidentUpgrade* prepared) noexcept;
 
     // A completed record is consumed when its staged map entry is inserted.
     // Later refusal destroys consumed entries; unconsumed records stay owned

@@ -109,6 +109,7 @@ public:
         qint64  fileSize  = 0;
         int     objectCount = 0;
         int     mediaCount  = 0;
+        int     residentMediaCount = 0;
         int     actionCount  = 0;
         QString error;
         QStringList warnings;

@@ -30,13 +30,14 @@ PRODUCTS = (
 )
 
 PACK_FORMAT_INCLUDE_PREFIX = "harken_pack/"
+PACK_FORMAT_PUBLIC_INCLUDE = "HarkenEngine/Source/PackFormat/include/"
 CROSSPRODUCT_ROOT = ".scripts/crossproduct-test/"
 ENGINE_PUBLIC_HEADER_NAMES = ("Harken.h", "HarkenDevelopment.h")
 
 ALLOWED_EDGES = {
     ("HarkenStudio", "HarkenEngine"): {
         "targets": {"Harken::EngineDev", "Harken::PackFormat"},
-        "paths": ("HarkenEngine/Schema/Pack/",),
+        "paths": ("HarkenEngine/Schema/Pack/", PACK_FORMAT_PUBLIC_INCLUDE),
         "public_headers": True,
     },
     ("HarkenIntegration", "HarkenEngine"): {
@@ -305,7 +306,7 @@ class Checker:
             return [local]
         if include.startswith(PACK_FORMAT_INCLUDE_PREFIX):
             staged = "HarkenEngine/Schema/Pack/current/" + include[len(PACK_FORMAT_INCLUDE_PREFIX):]
-            return [staged] if staged in self.file_set else []
+            return [path for path in (staged, PACK_FORMAT_PUBLIC_INCLUDE + include) if path in self.file_set]
         suffix = "/" + include.lstrip("./")
         candidates = self.header_index.get(PurePosixPath(include).name, [])
         return [c for c in candidates if ("/" + c).endswith(suffix)]

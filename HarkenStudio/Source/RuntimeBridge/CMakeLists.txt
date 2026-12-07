@@ -46,7 +46,7 @@ target_include_directories(harken_runtime_bridge PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
 
-target_link_libraries(harken_runtime_bridge PRIVATE Harken::EngineDev harkenizer_resource_compiler)
+target_link_libraries(harken_runtime_bridge PRIVATE Harken::EngineDev Harken::PackFormat harkenizer_resource_compiler)
 target_include_directories(harken_runtime_bridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Core)
 
 if(WIN32)

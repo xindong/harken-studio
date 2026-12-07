@@ -50,6 +50,15 @@ namespace Harken
             return result;
         }
 
+        [DllImport(LibraryName, EntryPoint = "Vn_InspectMediaFileRevisionV1", CallingConvention = CallingConvention.Cdecl)]
+        private static extern VnResult Vn_InspectMediaFileRevisionV1Native(byte* utf8Path, ulong maxMetadataBytes, out ulong outRevision);
+        public static VnResult Vn_InspectMediaFileRevisionV1(byte* utf8Path, ulong maxMetadataBytes, out ulong outRevision)
+        {
+            VnResult result = Vn_InspectMediaFileRevisionV1Native(utf8Path, maxMetadataBytes, out outRevision);
+            RuntimeFaultDiagnostics.ObserveResult(result);
+            return result;
+        }
+
         [DllImport(LibraryName, EntryPoint = "Vn_InspectPackExternalMediaV1", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_InspectPackExternalMediaV1Native(in VnPackExternalMediaInspectDescV1 desc, ref VnPackExternalMediaInspectReportV1 outReport);
         public static VnResult Vn_InspectPackExternalMediaV1(in VnPackExternalMediaInspectDescV1 desc, ref VnPackExternalMediaInspectReportV1 outReport)
@@ -414,24 +423,6 @@ namespace Harken
             return result;
         }
 
-        [DllImport(LibraryName, EntryPoint = "Vn_RegisterStreamFile", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_RegisterStreamFileNative(VnObjectId soundId, byte* utf8Path);
-        public static VnResult Vn_RegisterStreamFile(VnObjectId soundId, byte* utf8Path)
-        {
-            VnResult result = Vn_RegisterStreamFileNative(soundId, utf8Path);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_UnregisterStreamFile", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_UnregisterStreamFileNative(VnObjectId soundId);
-        public static VnResult Vn_UnregisterStreamFile(VnObjectId soundId)
-        {
-            VnResult result = Vn_UnregisterStreamFileNative(soundId);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
         [DllImport(LibraryName, EntryPoint = "Vn_CreateEmitter", CallingConvention = CallingConvention.Cdecl)]
         private static extern VnResult Vn_CreateEmitterNative(out ulong outHandle);
         public static VnResult Vn_CreateEmitter(out ulong outHandle)
@@ -590,15 +581,6 @@ namespace Harken
         public static VnResult Vn_ReplacePCM(VnObjectId soundId, in VnPCMDesc desc)
         {
             VnResult result = Vn_ReplacePCMNative(soundId, in desc);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_ReplaceStreamFile", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_ReplaceStreamFileNative(VnObjectId soundId, byte* utf8Path);
-        public static VnResult Vn_ReplaceStreamFile(VnObjectId soundId, byte* utf8Path)
-        {
-            VnResult result = Vn_ReplaceStreamFileNative(soundId, utf8Path);
             RuntimeFaultDiagnostics.ObserveResult(result);
             return result;
         }
@@ -1331,51 +1313,6 @@ namespace Harken
         public static VnResult Vn_UnregisterMediaFile(VnObjectId soundId, uint loadMode)
         {
             VnResult result = Vn_UnregisterMediaFileNative(soundId, loadMode);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_BeginStreamSource", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_BeginStreamSourceNative(VnObjectId soundId, uint mode, in VnByteSourceDescV1 source, out ulong outRequest);
-        public static VnResult Vn_BeginStreamSource(VnObjectId soundId, uint mode, in VnByteSourceDescV1 source, out ulong outRequest)
-        {
-            VnResult result = Vn_BeginStreamSourceNative(soundId, mode, in source, out outRequest);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_BeginStreamFile", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_BeginStreamFileNative(VnObjectId soundId, uint mode, byte* utf8Path, out ulong outRequest);
-        public static VnResult Vn_BeginStreamFile(VnObjectId soundId, uint mode, byte* utf8Path, out ulong outRequest)
-        {
-            VnResult result = Vn_BeginStreamFileNative(soundId, mode, utf8Path, out outRequest);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_QueryStreamSource", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_QueryStreamSourceNative(ulong request, ref VnStreamSourceInfoV1 outInfo);
-        public static VnResult Vn_QueryStreamSource(ulong request, ref VnStreamSourceInfoV1 outInfo)
-        {
-            VnResult result = Vn_QueryStreamSourceNative(request, ref outInfo);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_CancelStreamSource", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_CancelStreamSourceNative(ulong request);
-        public static VnResult Vn_CancelStreamSource(ulong request)
-        {
-            VnResult result = Vn_CancelStreamSourceNative(request);
-            RuntimeFaultDiagnostics.ObserveResult(result);
-            return result;
-        }
-
-        [DllImport(LibraryName, EntryPoint = "Vn_CommitStreamSource", CallingConvention = CallingConvention.Cdecl)]
-        private static extern VnResult Vn_CommitStreamSourceNative(ulong request);
-        public static VnResult Vn_CommitStreamSource(ulong request)
-        {
-            VnResult result = Vn_CommitStreamSourceNative(request);
             RuntimeFaultDiagnostics.ObserveResult(result);
             return result;
         }

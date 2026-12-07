@@ -4,8 +4,7 @@ namespace Harken
 {
     public enum MediaLoadMode : uint
     {
-        Resident = VnConstants.VN_MEDIA_LOAD_RESIDENT,
-        Stream = VnConstants.VN_MEDIA_LOAD_STREAM
+        Resident = VnConstants.VN_MEDIA_LOAD_RESIDENT
     }
 
     /// <summary>Registers standalone media on the control thread under its playable sound id.</summary>
@@ -16,7 +15,7 @@ namespace Harken
         {
             if (string.IsNullOrEmpty(directory) || directory.IndexOf('\0') >= 0)
                 return VnResult.VN_INVALID_ARG;
-            if (!HarkenEngine.TryGetAbi(out var abi) || abi.minor < 9)
+            if (!HarkenEngine.TryGetAbi(out var abi) || !abi.IsAtLeast(1, 9))
                 return VnResult.VN_CAPABILITY_UNAVAILABLE;
             try
             {
@@ -28,7 +27,7 @@ namespace Harken
         }
 
         private static bool IsSupported()
-            => HarkenEngine.TryGetAbi(out var abi) && abi.minor >= 7;
+            => HarkenEngine.TryGetAbi(out var abi) && abi.IsAtLeast(1, 7);
 
         public static unsafe VnResult Register(VnObjectId soundId, string path, MediaLoadMode loadMode)
         {

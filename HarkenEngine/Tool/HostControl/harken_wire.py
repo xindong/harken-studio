@@ -7453,26 +7453,6 @@ TABLE_JSON = r'''
         ]
       ]
     },
-    "VnStreamSourceInfoV1": {
-      "fields": [
-        [
-          "structSize",
-          "u32"
-        ],
-        [
-          "state",
-          "u32"
-        ],
-        [
-          "result",
-          "i32"
-        ],
-        [
-          "reserved0",
-          "u32"
-        ]
-      ]
-    },
     "VnPlaybackReadinessMemberV1": {
       "fields": [
         [
@@ -8909,6 +8889,27 @@ TABLE_JSON = r'''
       ]
     },
     {
+      "name": "Vn_InspectMediaFileRevisionV1",
+      "note": "Local inspection of media content revision.",
+      "params": [
+        {
+          "name": "utf8Path",
+          "ctype": "const char*",
+          "wire": "string"
+        },
+        {
+          "name": "maxMetadataBytes",
+          "ctype": "uint64_t",
+          "wire": "u64"
+        },
+        {
+          "name": "outRevision",
+          "ctype": "uint64_t*",
+          "wire": "out"
+        }
+      ]
+    },
+    {
       "name": "Vn_InspectPackExternalMediaV1",
       "note": "Local inspection of external media IDs and language strings.",
       "params": [
@@ -9598,35 +9599,6 @@ TABLE_JSON = r'''
       ]
     },
     {
-      "opcode": 25,
-      "name": "Vn_RegisterStreamFile",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "utf8Path",
-          "ctype": "const char*",
-          "wire": "string"
-        }
-      ]
-    },
-    {
-      "opcode": 26,
-      "name": "Vn_UnregisterStreamFile",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        }
-      ]
-    },
-    {
       "opcode": 27,
       "name": "Vn_CreateEmitter",
       "policy": "mirror",
@@ -10050,23 +10022,6 @@ TABLE_JSON = r'''
           "ctype": "const VnPCMDesc*",
           "wire": "desc",
           "type": "VnPCMDesc"
-        }
-      ]
-    },
-    {
-      "opcode": 53,
-      "name": "Vn_ReplaceStreamFile",
-      "policy": "mirror",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "utf8Path",
-          "ctype": "const char*",
-          "wire": "string"
         }
       ]
     },
@@ -11954,98 +11909,6 @@ TABLE_JSON = r'''
       "note": "Local host API for external media registration."
     },
     {
-      "name": "Vn_BeginStreamSource",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "mode",
-          "ctype": "uint32_t",
-          "wire": "u32"
-        },
-        {
-          "name": "source",
-          "ctype": "const VnByteSourceDescV1*",
-          "wire": "desc",
-          "type": "VnByteSourceDescV1"
-        },
-        {
-          "name": "outRequest",
-          "ctype": "VnStreamSourceRequest*",
-          "wire": "out"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_BeginStreamFile",
-      "params": [
-        {
-          "name": "soundId",
-          "ctype": "VnSoundId",
-          "wire": "objectid"
-        },
-        {
-          "name": "mode",
-          "ctype": "uint32_t",
-          "wire": "u32"
-        },
-        {
-          "name": "utf8Path",
-          "ctype": "const char*",
-          "wire": "string"
-        },
-        {
-          "name": "outRequest",
-          "ctype": "VnStreamSourceRequest*",
-          "wire": "out"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_QueryStreamSource",
-      "params": [
-        {
-          "name": "request",
-          "ctype": "VnStreamSourceRequest",
-          "wire": "u64"
-        },
-        {
-          "name": "outInfo",
-          "ctype": "VnStreamSourceInfoV1*",
-          "wire": "outstruct",
-          "type": "VnStreamSourceInfoV1"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_CancelStreamSource",
-      "params": [
-        {
-          "name": "request",
-          "ctype": "VnStreamSourceRequest",
-          "wire": "u64"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
-      "name": "Vn_CommitStreamSource",
-      "params": [
-        {
-          "name": "request",
-          "ctype": "VnStreamSourceRequest",
-          "wire": "u64"
-        }
-      ],
-      "note": "Local native host API; process-local source/request lifetime. No remote opcode."
-    },
-    {
       "name": "Vn_QueryActionPlaybackReadiness",
       "params": [
         {
@@ -12956,7 +12819,6 @@ TABLE_JSON = r'''
       "VnMonitorValidityFlags": "u32",
       "VnMonitorRemoteOpcode": "u32",
       "VnMonitorChannelMode": "u32",
-      "VnStreamSourceRequest": "u64",
       "VnPlaybackReadinessState": "u32",
       "VnRemoteClient": "u64",
       "VnPreviewResult": "i32",
@@ -14135,11 +13997,11 @@ TABLE_JSON = r'''
     "defines": {
       "VN_ABI_VERSION_MAJOR": {
         "type": "u32",
-        "value": 1
+        "value": 2
       },
       "VN_ABI_VERSION_MINOR": {
         "type": "u32",
-        "value": 11
+        "value": 0
       },
       "VN_EMITTER_CREATE_STATE_ONLY": {
         "type": "u32",
@@ -14439,30 +14301,6 @@ TABLE_JSON = r'''
       "VN_MEDIA_LOAD_RESIDENT": {
         "type": "u32",
         "value": 0
-      },
-      "VN_MEDIA_LOAD_STREAM": {
-        "type": "u32",
-        "value": 1
-      },
-      "VN_STREAM_SOURCE_REGISTER": {
-        "type": "u32",
-        "value": 0
-      },
-      "VN_STREAM_SOURCE_REPLACE": {
-        "type": "u32",
-        "value": 1
-      },
-      "VN_STREAM_SOURCE_PREPARING": {
-        "type": "u32",
-        "value": 1
-      },
-      "VN_STREAM_SOURCE_READY": {
-        "type": "u32",
-        "value": 2
-      },
-      "VN_STREAM_SOURCE_FAILED": {
-        "type": "u32",
-        "value": 3
       },
       "VN_BYTE_READ_OK": {
         "type": "i32",

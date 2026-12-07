@@ -1,3 +1,4 @@
+#include <harken_pack/RuntimeMediaImage.h>
 #include "UnitTest/StudioObjectIdTestSupport.h"
 
 #include "AssetPipeline/AssetRegistry.h"
@@ -1766,11 +1767,12 @@ TEST(ProjectPackExport, ProductionPackPairGoldenIsRepeatable)
             const auto row = value.toObject();
             const QString path = output.filePath(row.value(QStringLiteral("path")).toString());
             const auto bytes = readFileBytes(path);
-            EXPECT_EQ(row.value(QStringLiteral("contentHash")).toString().toULongLong(),
-                harken::studio::build::Fnv1a64(bytes.constData(), bytes.size()));
             harken::studio::build::PackFileHeader header;
             ASSERT_GE(bytes.size(), harken::studio::build::kPackBytes<HkPackFileHeader>);
             ASSERT_TRUE(harken::studio::build::ReadPackFileHeader(reinterpret_cast<const uint8_t*>(bytes.constData()), &header));
+            const auto hashBytes = header.packKind == HK_PACK_KIND_INIT ? bytes.size() : sizeof(HkPackFileHeader);
+            EXPECT_EQ(row.value(QStringLiteral("contentHash")).toString().toULongLong(),
+                harken::studio::build::Fnv1a64(bytes.constData(), hashBytes));
             EXPECT_EQ(header.formatVersion, HK_PACK_FORMAT_VERSION);
             ASSERT_NO_FATAL_FAILURE(expectCanonicalPackParsesWithPartition(path));
         }
@@ -2083,10 +2085,12 @@ TEST(ProjectPackExport, RuntimeBundlePreservesLanguagePathsThroughDeploy)
             const auto& media = image.media.front();
             ASSERT_EQ(media.channelCount, 1u);
             ASSERT_EQ(media.sampleFormat, HK_PACK_SAMPLE_FORMAT_F32_PLANAR);
-            ASSERT_LE(media.blobOffset + 2 * sizeof(float),
-                      static_cast<std::uint64_t>(contents.size()));
+            HkSmfHeader header;
+            std::memcpy(&header, contents.constData() + media.blobOffset, sizeof(header));
+            const auto pcmOffset = media.blobOffset + header.payloadOffset;
+            ASSERT_LE(pcmOffset + 2 * sizeof(float), static_cast<std::uint64_t>(contents.size()));
             float sample = 0.0f;
-            std::memcpy(&sample, contents.constData() + media.blobOffset + sizeof(float),
+            std::memcpy(&sample, contents.constData() + pcmOffset + sizeof(float),
                         sizeof(sample));
             EXPECT_FLOAT_EQ(sample, (language == QStringLiteral("English") ? 0.5f : 0.875f) / 16.0f);
         }
@@ -2207,7 +2211,7 @@ TEST(ProjectPackExport, LocalizedSinglePackRequiresExplicitLanguage)
     ASSERT_TRUE(result.success) << result.error.toStdString();
     EXPECT_EQ(result.mediaCount, 1);
     EXPECT_TRUE(std::any_of(entries.begin(), entries.end(), [](const auto& entry) {
-        return entry.kind == HK_PACK_ENTRY_KIND_MEDIA;
+        return entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE;
     }));
     harken::studio::AssetRegistry::instance().clear();
 }
@@ -2376,7 +2380,7 @@ void verifyIncrementalPublication(const QString& directory)
     for (const auto& value : initial.outputs) {
         const auto path = value.toObject().value(QStringLiteral("path")).toString();
         EXPECT_EQ(reportedMediaCounts.value(path),
-            packKindCount(live.filePath(path), HK_PACK_ENTRY_KIND_MEDIA));
+            packKindCount(live.filePath(path), HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE));
     }
     QMap<QString, QDateTime> timestamps;
     for (const auto& name : publicationFiles(live.path()))
@@ -3557,7 +3561,7 @@ TEST(ProjectPackExport, ProjectBuildMediaCacheTracksCurrentSourceVersions)
         EXPECT_GT(platform.result.skippedPackCount, 0);
     }
     const QDir media(context.directory.filePath(QStringLiteral(".cache/pack/media")));
-    ASSERT_EQ(media.entryList({QStringLiteral("*.pcm")}, QDir::Files).size(), 1);
+    ASSERT_EQ(media.entryList({harken::studio::mediaArtifactFileName(QStringLiteral("*"))}, QDir::Files).size(), 1);
     const QString sourcePath = QDir(harken::studio::PathUtils::getAudioSourcesDir(context.directory.path()))
         .filePath(QStringLiteral("tone.wav"));
     auto bytes = readFileBytes(sourcePath);
@@ -3568,11 +3572,11 @@ TEST(ProjectPackExport, ProjectBuildMediaCacheTracksCurrentSourceVersions)
     const auto windows = build({platforms.front()}, true);
     ASSERT_TRUE(windows.allPlatformsSucceeded) << windows.preflightError.toStdString();
     ASSERT_TRUE(windows.finalizationResult.success) << windows.finalizationResult.error.toStdString();
-    EXPECT_EQ(media.entryList({QStringLiteral("*.pcm")}, QDir::Files).size(), 1);
+    EXPECT_EQ(media.entryList({harken::studio::mediaArtifactFileName(QStringLiteral("*"))}, QDir::Files).size(), 1);
     const auto android = build({platforms.back()}, true);
     ASSERT_TRUE(android.allPlatformsSucceeded) << android.preflightError.toStdString();
     ASSERT_TRUE(android.finalizationResult.success) << android.finalizationResult.error.toStdString();
-    EXPECT_EQ(media.entryList({QStringLiteral("*.pcm")}, QDir::Files).size(), 1);
+    EXPECT_EQ(media.entryList({harken::studio::mediaArtifactFileName(QStringLiteral("*"))}, QDir::Files).size(), 1);
     const auto reused = build(platforms, true);
     ASSERT_TRUE(reused.allPlatformsSucceeded) << reused.preflightError.toStdString();
     ASSERT_TRUE(reused.finalizationResult.success) << reused.finalizationResult.error.toStdString();
@@ -3796,10 +3800,10 @@ TEST(ResidentVorbisPackPlayback, ConvertedSampleRatesPreserveSupportedSourceLayo
                 EXPECT_TRUE(error.contains(QStringLiteral("1, 2, 4, 6 or 8"))) << error.toStdString();
                 continue;
             }
-            ASSERT_TRUE(artifact && artifact->encodedMedia) << error.toStdString();
+            ASSERT_TRUE(artifact && artifact->residentVorbis) << error.toStdString();
             EXPECT_EQ(artifact->channels, channels);
             EXPECT_EQ(artifact->sampleRate, rate);
-            EXPECT_EQ(artifact->encodedMedia->frameCount, rate / 10);
+            EXPECT_EQ(artifact->frameCount, rate / 10);
             EXPECT_EQ(artifact->loopStartFrame, rate / 200);
             EXPECT_EQ(artifact->loopEndFrame, rate / 20);
             const auto preview = bridge::preparePreviewMedia(*artifact, &error);
@@ -3867,10 +3871,12 @@ TEST(ResidentVorbisPackPlayback, EnginePlaysSeeksAndLoopsStudioExport)
     const auto preview = bridge::preparePreviewMedia(*derivative, &error);
     ASSERT_TRUE(preview && preview->vorbis) << error.toStdString();
     const auto& packedMedia = image.media.front();
-    ASSERT_EQ(preview->vorbis->bytes.size(), packedMedia.blobBytes);
+    EXPECT_EQ(derivative->cacheImage, content.sliced(packedMedia.blobOffset, packedMedia.blobBytes));
+    HkSmfHeader header;
+    std::memcpy(&header, derivative->cacheImage.constData(), sizeof(header));
+    ASSERT_EQ(preview->vorbis->bytes.size(), header.payloadBytes);
     EXPECT_EQ(0, std::memcmp(preview->vorbis->bytes.data(),
-        content.constData() + packedMedia.blobOffset, preview->vorbis->bytes.size()));
-    EXPECT_EQ(preview->contentRevision, packedMedia.blobChecksum ? packedMedia.blobChecksum : 1);
+        derivative->cacheImage.constData() + header.payloadOffset, header.payloadBytes));
     const auto packs = readPublication(output.path());
     const QByteArray paths[] = {output.filePath("Init.bytes").toUtf8(), output.filePath("Play.bytes").toUtf8()};
     VnCanonicalPackSetMemberV1 members[2]{};
@@ -4144,17 +4150,16 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
         QFileInfo(asset->absolutePath).size());
     const QDir cache(QDir(PathUtils::getDotCacheDir(context.directory.path()))
         .filePath(QStringLiteral("pack/media")));
-    const auto encodedFiles = cache.entryInfoList({QStringLiteral("*.vcm")}, QDir::Files);
+    const auto files = cache.entryInfoList({harken::studio::mediaArtifactFileName(QStringLiteral("*"))}, QDir::Files);
+    QVector<CachedMediaProperties> encodedFiles;
+    for (const auto& file : files) {
+        const auto media = SoundSourceDerivative::inspectCachedArtifact(file.completeBaseName(),
+            cache.path(), ConversionFormat::Vorbis);
+        if (media) encodedFiles.push_back(*media);
+    }
     ASSERT_EQ(encodedFiles.size(), 1);
-    VorbisEncoder::EncodedMedia encoded;
-    uint64_t revision = 0;
-    uint64_t payloadBytes = 0;
-    ASSERT_TRUE(readVorbisCacheArtifact(encodedFiles.front().absoluteFilePath(),
-        encoded, revision, nullptr, &error, &payloadBytes)) << error.toStdString();
-    EXPECT_GT(payloadBytes, 0u);
-    EXPECT_LT(payloadBytes, static_cast<uint64_t>(encodedFiles.front().size()));
     EXPECT_EQ(encodedReport.value(QStringLiteral("outputBytes")).toInteger(),
-        static_cast<qint64>(payloadBytes));
+        static_cast<qint64>(encodedFiles.front().outputBytes));
     for (bool force : {false, true}) {
         const auto rebuilt = build(force);
         ASSERT_TRUE(rebuilt.allPlatformsSucceeded) << rebuilt.preflightError.toStdString();
@@ -4191,6 +4196,15 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
     const auto external = build();
     ASSERT_TRUE(external.allPlatformsSucceeded);
     const auto reference = mediaReport(external).value(QStringLiteral("One.bytes"));
+    const auto externalPath = context.live.filePath(reference.value(QStringLiteral("externalPath")).toString());
+    const auto cacheFile = [&](const QJsonObject& row) {
+        return readFileBytes(cache.filePath(harken::studio::mediaArtifactFileName(row.value(QStringLiteral("conversionKey")).toString())));
+    };
+    const auto externalVorbis = readFileBytes(externalPath);
+    ASSERT_FALSE(externalVorbis.isEmpty());
+    EXPECT_EQ(externalVorbis, cacheFile(reference));
+    const auto packState = packFileState(context.live.filePath(QStringLiteral("One.bytes")));
+    const auto initState = packFileState(context.live.filePath(QStringLiteral("Init.bytes")));
     firstConfig->rules.front().setFormat(ConversionFormat::PCM);
     const auto newRecipe = build();
     ASSERT_TRUE(newRecipe.allPlatformsSucceeded);
@@ -4204,6 +4218,21 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
     const auto media = publication.value(QStringLiteral("externalMedia")).toObject();
     EXPECT_TRUE(media.value(updated.value(QStringLiteral("mediaId")).toString()).toObject()
                     .value(QStringLiteral("needsWrite")).toBool());
+    const auto externalPcm = cacheFile(updated);
+    EXPECT_NE(externalPcm, externalVorbis);
+    EXPECT_EQ(readFileBytes(externalPath), externalPcm);
+    EXPECT_EQ(packFileState(context.live.filePath(QStringLiteral("One.bytes"))), packState);
+    EXPECT_EQ(packFileState(context.live.filePath(QStringLiteral("Init.bytes"))), initState);
+    ASSERT_TRUE(QFile::remove(externalPath));
+    const auto repaired = build();
+    ASSERT_TRUE(repaired.allPlatformsSucceeded);
+    EXPECT_EQ(readFileBytes(externalPath), externalPcm);
+    EXPECT_EQ(packFileState(context.live.filePath(QStringLiteral("One.bytes"))), packState);
+    EXPECT_EQ(mediaReport(repaired), mediaReport(newRecipe));
+    const auto restored = build();
+    ASSERT_TRUE(restored.allPlatformsSucceeded);
+    EXPECT_FALSE(compiled);
+    EXPECT_EQ(mediaReport(restored), mediaReport(newRecipe));
 }
 
 TEST(ProjectPackExport, BuildCapturesSourceChangesOnTheFollowingRequest)

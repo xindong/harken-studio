@@ -24488,7 +24488,7 @@ void validatePackV5Node2717(const QJsonValue& value, ValidationContext& context,
 void validateNode2718(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^Media/(?:[A-Za-z0-9_]{1,32}/)?(?!00000000-0000-0000-0000-000000000000\\.)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.smf$"), path);
+    context.requirePattern(value, QStringLiteral("^Media/(?:[A-Za-z0-9_]{1,32}/)?(?!00000000-0000-0000-0000-000000000000(?:\\.|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.[A-Za-z0-9_-]+)?$"), path);
 }
 
 void validatePackV5Node2719(const QJsonValue& value, ValidationContext& context, const QString& path)

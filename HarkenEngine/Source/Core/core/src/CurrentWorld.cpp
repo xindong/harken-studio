@@ -257,7 +257,7 @@ void HashPayloadHeader(Fnv64& hash,
     hash.U32(static_cast<std::uint32_t>(payload.values[0].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[1].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[5].bits));
-    hash.U32(static_cast<std::uint32_t>(payload.values[4].bits));
+    hash.U32(0);
     hash.U32(static_cast<std::uint32_t>(payload.values[3].bits));
     hash.Byte(static_cast<std::uint8_t>(payload.values[10].bits));
     hash.U16(0);
@@ -387,6 +387,7 @@ bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::Pa
     if ((payload.presentMask &
          ~playableproperties::kPlayablePropertyKnownMaskV1) != 0 ||
         !PointerMatches(payload.sendCount, payload.sends) ||
+        payload.values[4].bits != 0 || payload.values[4].objectId != VnObjectId{} ||
         payload.values[12].bits != 0 || payload.values[14].bits != 0 ||
         !PointerMatches(payload.effectNodeCount, payload.effectNodes) ||
         !PointerMatches(payload.effectEdgeCount, payload.effectEdges)) {
@@ -443,10 +444,6 @@ bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::Pa
             !InPublishedPropertyRange(meta.id, bits)) {
             return false;
         }
-    }
-    if ((payload.presentMask & (UINT64_C(1) << 4)) != 0 &&
-        payload.values[4].bits > 1) {
-        return false;
     }
     for (std::uint32_t i = 0; i < payload.sendCount; ++i) {
         const SendV1& row = payload.sends[i];

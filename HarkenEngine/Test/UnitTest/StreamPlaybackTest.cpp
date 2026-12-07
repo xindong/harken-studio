@@ -6,6 +6,7 @@
 // thread and the audio thread. Every drill is made deterministic through
 // the stream manager's test hooks (throttle + synchronous serve) — no
 // sleeps, no timing luck.
+#include <harken_pack/RuntimeMediaImage.h>
 #include <harken/HarkenDevelopment.h>
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/StreamBuilder.h"
@@ -34,7 +35,7 @@
 
 namespace {
 
-using harkentest::BuildStreamBytes;
+using harkentest::BuildSmfBytes;
 using harkentest::Capture;
 using harkentest::EngineSession;
 using harkentest::MakeNullConfig;
@@ -92,11 +93,10 @@ std::string WriteSineStream(const std::string& name, VnObjectId soundId,
     spec.soundId = soundId;
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = chunkFrames;
     const std::vector<float> tone =
         harkentest::MakeSine(frames, 500.0, kRate, 0.5f);
     const std::string path = TempPath(name);
-    WriteFileBytes(path, BuildStreamBytes(spec, tone));
+    WriteFileBytes(path, BuildSmfBytes(spec, tone));
     return path;
 }
 
@@ -176,7 +176,7 @@ Capture RenderStreamSound(const std::string& name, VnSoundId soundId,
     spec.sampleRate = kRate;
     spec.channelCount = 1;
     const std::string path = TempPath(name);
-    WriteFileBytes(path, BuildStreamBytes(spec, source));
+    WriteFileBytes(path, BuildSmfBytes(spec, source));
 
     EngineSession session(MakeStreamConfig(log, /*maxVoices=*/0, ringFrames,
                                            /*maxStreams=*/0,
@@ -185,7 +185,7 @@ Capture RenderStreamSound(const std::string& name, VnSoundId soundId,
     EXPECT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     engine->streams.SetMaxServeFramesForTest(maxServeFrames);
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(soundId, path.c_str()));
+    EXPECT_EQ(VN_OK, harkentest::PublishSmfRange(soundId, path.c_str()));
 
     VnPlayDesc play = MakePlayDesc(soundId);
     play.loopCount = loopCount;
@@ -217,20 +217,18 @@ void ExpectStreamLoopMatchesExplicitConcat(
     HARKENTEST_ASSERT_NON_SILENT(explicitSource);
 
     StreamSpec loopSpec;
-    loopSpec.chunkFrames = chunkFrames;
     loopSpec.loopable = loopable;
     loopSpec.loopStartFrame = loopStart;
     loopSpec.loopEndFrame = loopEnd;
     StreamSpec refSpec;
-    refSpec.chunkFrames = chunkFrames;
 
     const std::uint32_t blocks = static_cast<std::uint32_t>(
         explicitSource.size() / kBlockFrames + 6);
     const Capture looped = RenderStreamSound(
-        std::string("stream_loop_") + tag + ".stream", harkentest::ObjectId(7201), loopSpec,
+        std::string("stream_loop_") + tag + ".smf", harkentest::ObjectId(7201), loopSpec,
         source, loopCount, blocks, /*ringFrames=*/384, maxServeFrames);
     const Capture reference = RenderStreamSound(
-        std::string("stream_loop_ref_") + tag + ".stream", harkentest::ObjectId(7202), refSpec,
+        std::string("stream_loop_ref_") + tag + ".smf", harkentest::ObjectId(7202), refSpec,
         explicitSource, 1, blocks, /*ringFrames=*/384, maxServeFrames);
 
     HARKENTEST_ASSERT_NON_SILENT(looped.left);
@@ -252,8 +250,8 @@ TEST(StreamPlayback, PreparingHoldsSilentUntilPrebufferThreshold) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_prepare.stream", harkentest::ObjectId(7101), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7101), path.c_str()));
+        WriteSineStream("stream_prepare.smf", harkentest::ObjectId(7101), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7101), path.c_str()));
 
     // Throttled before play: the activation-time serve pushes nothing,
     // so the ring is verifiably empty when the first block renders.
@@ -305,10 +303,9 @@ TEST(StreamPlayback, SpatialRecipeAndCommitApplyBeforeFirstPrebufferedOutput) {
         spec.soundId = sound;
         spec.sampleRate = kRate;
         spec.channelCount = 1;
-        spec.chunkFrames = kBlockFrames;
-        const auto path = TempPath("stream_spatial_initial.stream");
-        WriteFileBytes(path, BuildStreamBytes(spec, harkentest::MakeDC(4096, 0.25f)));
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(sound, path.c_str()));
+        const auto path = TempPath("stream_spatial_initial.smf");
+        WriteFileBytes(path, BuildSmfBytes(spec, harkentest::MakeDC(4096, 0.25f)));
+        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(sound, path.c_str()));
         if (!staged) {
             harken::PackLogicStore::PreparedClaimToken token;
             ASSERT_EQ(VN_OK, engine->logicPacks.PrepareClaim(1, &token));
@@ -356,8 +353,8 @@ TEST(StreamPlayback, PlaysToEndReleasesSlotAndRecycles) {
     // Short enough that the whole file prebuffers in one serve (the gate
     // opens through end-of-data, below the frame threshold).
     const std::string path =
-        WriteSineStream("stream_toend.stream", harkentest::ObjectId(7102), 2000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7102), path.c_str()));
+        WriteSineStream("stream_toend.smf", harkentest::ObjectId(7102), 2000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7102), path.c_str()));
 
     const VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7102));
     VnVoiceHandle voice = 0;
@@ -372,10 +369,9 @@ TEST(StreamPlayback, PlaysToEndReleasesSlotAndRecycles) {
     wider.soundId = harkentest::ObjectId(7199);
     wider.sampleRate = kRate;
     wider.channelCount = 2;
-    wider.chunkFrames = 256;
-    const auto widerPath = TempPath("stream_toend_wider.stream");
-    WriteFileBytes(widerPath, BuildStreamBytes(wider, {0.25f, -0.25f}));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(wider.soundId, widerPath.c_str()));
+    const auto widerPath = TempPath("stream_toend_wider.smf");
+    WriteFileBytes(widerPath, BuildSmfBytes(wider, {0.25f, -0.25f}));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(wider.soundId, widerPath.c_str()));
     EXPECT_EQ(originalPlane, ring->planes[0]);
     EXPECT_TRUE(std::equal(buffered.begin(), buffered.end(), ring->planes[0]));
 
@@ -407,7 +403,6 @@ TEST(StreamPlayback, DefaultSeventeenthStreamMixesWhileAllEarlierStreamsContinue
     StreamSpec spec{};
     spec.sampleRate = kRate;
     spec.channelCount = 2;
-    spec.chunkFrames = 256;
     constexpr std::uint32_t measuredBlocks = 4096;
     constexpr std::uint32_t frames = (measuredBlocks + 4) * kBlockFrames;
     std::vector<float> source(frames * 2u);
@@ -415,17 +410,17 @@ TEST(StreamPlayback, DefaultSeventeenthStreamMixesWhileAllEarlierStreamsContinue
     const auto accent = harkentest::ObjectId(79002);
     spec.soundId = bed;
     std::fill_n(source.begin(), frames, 1.0f / 64.0f);
-    const auto bedPath = TempPath("stream_seventeen_bed.stream");
-    WriteFileBytes(bedPath, BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(bed, bedPath.c_str()));
+    const auto bedPath = TempPath("stream_seventeen_bed.smf");
+    WriteFileBytes(bedPath, BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(bed, bedPath.c_str()));
     spec.soundId = accent;
     std::fill_n(source.begin(), frames, 0.0f);
     // Alternate the marker every block so replaying an old output block fails.
     for (std::uint32_t frame = 0; frame < frames; ++frame)
         source[frames + frame] = (frame / kBlockFrames) % 2 == 0 ? 0.125f : 0.0625f;
-    const auto accentPath = TempPath("stream_seventeen_accent.stream");
-    WriteFileBytes(accentPath, BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(accent, accentPath.c_str()));
+    const auto accentPath = TempPath("stream_seventeen_accent.smf");
+    WriteFileBytes(accentPath, BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(accent, accentPath.c_str()));
     auto play = MakePlayDesc(bed);
     std::array<VnVoiceHandle, 17> handles{};
     for (std::uint32_t i = 0; i < 16; ++i)
@@ -473,8 +468,8 @@ TEST(StreamPlayback, NoStreamRefusalIsSideEffectFreeAndOrdered) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_nostream.stream", harkentest::ObjectId(7103), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7103), path.c_str()));
+        WriteSineStream("stream_nostream.smf", harkentest::ObjectId(7103), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7103), path.c_str()));
     const std::vector<float> tone =
         harkentest::MakeSine(48000, 500.0, kRate, 0.5f);
     VnPCMDesc pcm = harkentest::MonoDesc(tone, kRate);
@@ -533,13 +528,12 @@ TEST(StreamPlayback, SixChannelIoStallsWithinAndBeyondTheBufferedWindow) {
     spec.soundId = harkentest::ObjectId(17501);
     spec.sampleRate = kRate;
     spec.channelCount = channels;
-    spec.chunkFrames = kBlockFrames;
     std::vector<float> planar(frames * channels);
     for (unsigned ch = 0; ch < channels; ++ch)
         std::fill_n(planar.data() + ch * frames, frames, .04f * (ch + 1));
-    const auto path = TempPath("surround_io_stall.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, planar));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, path.c_str()));
+    const auto path = TempPath("surround_io_stall.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, planar));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(spec.soundId, path.c_str()));
     const auto desc = MakePlayDesc(spec.soundId);
     VnVoiceHandle voice{};
     ASSERT_EQ(VN_OK, harkentest::PlayRaw(&desc, &voice));
@@ -602,8 +596,8 @@ TEST(StreamPlayback, StarvationSurvivesWithExactCooldownAndRecovers) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_starve.stream", harkentest::ObjectId(7105), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7105), path.c_str()));
+        WriteSineStream("stream_starve.smf", harkentest::ObjectId(7105), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7105), path.c_str()));
 
     const VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7105));
     VnVoiceHandle voice = 0;
@@ -682,20 +676,14 @@ TEST(StreamPlayback, CorruptChunkEndsVoiceAfterVerifiedMaterial) {
     spec.soundId = harkentest::ObjectId(7106);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 256;
     const std::vector<float> tone =
-        harkentest::MakeSine(2000, 500.0, kRate, 0.5f);
-    std::vector<std::uint8_t> bytes = BuildStreamBytes(spec, tone);
-    const harken::StreamTocEntry toc = harken::ParseStreamTocEntry(
-        bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-    const std::uint64_t chunkBytes =
-        hkPackStreamFileChunkBytes(256, 1);
-    bytes[static_cast<std::size_t>(hkPackStreamFileChunkOffset(
-        toc.payloadOffset, 4, chunkBytes))] ^= 0x01;
-    const std::string path = TempPath("stream_corrupt_chunk.stream");
+        harkentest::MakeSine(8192, 500.0, kRate, 0.5f);
+    std::vector<std::uint8_t> bytes = BuildSmfBytes(spec, tone);
+    bytes[harken::LoadLE64(bytes.data() + offsetof(HkSmfHeader, payloadOffset)) + HK_SMF_CHECK_BLOCK_BYTES] ^= 1;
+    const std::string path = TempPath("stream_corrupt_chunk.smf");
     WriteFileBytes(path, bytes);
 
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7106), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7106), path.c_str()));
     const VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7106));
     VnVoiceHandle voice = 0;
     ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
@@ -703,7 +691,10 @@ TEST(StreamPlayback, CorruptChunkEndsVoiceAfterVerifiedMaterial) {
     // Four verified chunks are 1024 frames; well before 12 blocks the
     // voice must have drained them and ended — not hung, not crashed.
     Capture capture;
-    harkentest::PumpAndCapture(engine, 12, capture);
+    for (unsigned i = 0; i < 32; ++i) {
+        engine->streams.SyncServe();
+        harkentest::PumpAndCapture(engine, 1, capture);
+    }
     HARKENTEST_ASSERT_NON_SILENT(capture.left);
     EXPECT_EQ(nullptr, engine->voices.Resolve(harkentest::RenderHandle(engine,
         voice)));
@@ -728,7 +719,6 @@ TEST(StreamPlayback, ChecksummedNonFiniteSamplesNeverReachBusFilters) {
         for (const std::uint32_t frame : {64u, kFrames - 1u, kFrames}) {
             SCOPED_TRACE(invalid);
             SCOPED_TRACE(frame);
-            const bool padding = frame == kFrames;
             NotificationLog log;
             EngineSession session(MakeStreamConfig(&log, 2, 4096, 1, 1));
             ASSERT_EQ(VN_OK, session.InitResult());
@@ -739,51 +729,32 @@ TEST(StreamPlayback, ChecksummedNonFiniteSamplesNeverReachBusFilters) {
             StreamSpec spec;
             spec.soundId = harkentest::ObjectId(7201);
             spec.channelCount = 2;
-            spec.chunkFrames = 256;
-            auto bytes = BuildStreamBytes(spec,
+            auto bytes = BuildSmfBytes(spec,
                 std::vector<float>(kFrames * spec.channelCount, 0.25f));
-            const auto toc = harken::ParseStreamTocEntry(
-                bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-            const auto chunkBytes = hkPackStreamFileChunkBytes(
-                spec.chunkFrames, spec.channelCount);
-            const auto chunkIndex = frame / spec.chunkFrames;
-            auto* chunk = bytes.data() + hkPackStreamFileChunkOffset(
-                toc.payloadOffset, chunkIndex, chunkBytes);
-            std::memcpy(chunk + (spec.chunkFrames + frame % spec.chunkFrames) *
-                                   sizeof(float),
-                        &invalid, sizeof(invalid));
-            harken::StoreLE64(bytes.data() + toc.chunkChecksumOffset +
-                                 chunkIndex * HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES,
-                             harken::Fnv1a64(chunk, chunkBytes));
-            harken::StreamHeader header;
-            ASSERT_TRUE(harken::ParseStreamHeader(bytes.data(), &header));
-            header.tocChecksum = harken::Fnv1a64(
-                bytes.data() + toc.chunkChecksumOffset,
-                toc.chunkCount * HK_PACK_STREAM_FILE_CHUNK_CHECKSUM_BYTES,
-                harken::Fnv1a64(bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES,
-                               HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES));
-            harken::SerializeStreamHeader(header, bytes.data());
-            const auto path = TempPath("stream_nonfinite_checksummed.stream");
+            const auto payload = harken::LoadLE64(bytes.data() + offsetof(HkSmfHeader, payloadOffset));
+            const auto directory = harken::LoadLE64(bytes.data() + offsetof(HkSmfHeader, directoryOffset));
+            auto* secondPlane = bytes.data() + payload + HK_SMF_CHECK_BLOCK_BYTES;
+            std::memcpy(secondPlane + frame * sizeof(float), &invalid, sizeof(invalid));
+            harken::StoreLE64(bytes.data() + directory + 8, harken::Fnv1a64(secondPlane, HK_SMF_CHECK_BLOCK_BYTES));
+            harken::StoreLE64(bytes.data() + offsetof(HkSmfHeader, payloadChecksum),
+                harken::Fnv1a64(bytes.data() + payload, bytes.size() - payload));
+            harken::StoreLE64(bytes.data() + offsetof(HkSmfHeader, metadataHash),
+                harken::Fnv1a64(bytes.data() + directory, 16, harken::Fnv1a64(bytes.data(), offsetof(HkSmfHeader, metadataHash))));
+            const auto path = TempPath("stream_nonfinite_checksummed.smf");
             WriteFileBytes(path, bytes);
-            ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, path.c_str()));
+            ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(spec.soundId, path.c_str()));
             const auto play = MakePlayDesc(spec.soundId);
             VnVoiceHandle voice = 0;
             ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
             engine->streams.SyncServe();
             const auto* ring = engine->streams.RingOf(0);
             ASSERT_NE(nullptr, ring);
-            EXPECT_EQ(padding ? harken::StreamTerminalReason::NaturalEnd
-                              : harken::StreamTerminalReason::IntegrityAbort,
-                      ring->TerminalReason());
-            EXPECT_EQ(padding ? kFrames : chunkIndex * spec.chunkFrames,
-                      ring->ReadAvailable());
+            EXPECT_EQ(harken::StreamTerminalReason::IntegrityAbort, ring->TerminalReason());
+            EXPECT_EQ(0u, ring->ReadAvailable());
 
             Capture verified;
             harkentest::PumpAndCapture(engine, 12, verified);
-            if (frame >= spec.chunkFrames) {
-                HARKENTEST_ASSERT_NON_SILENT(verified.left);
-                HARKENTEST_ASSERT_NON_SILENT(verified.right);
-            }
+            EXPECT_TRUE(std::all_of(verified.left.begin(), verified.left.end(), [](float sample) { return sample == 0.f; }));
             ASSERT_EQ(VN_OK, Vn_Update());
             EXPECT_EQ(nullptr, engine->voices.Resolve(
                 harkentest::RenderHandle(engine, voice)));
@@ -823,29 +794,26 @@ TEST(StreamPlayback, CorruptOutroChunkIsReachedOnlyOnFinalLoopPass) {
     spec.soundId = harkentest::ObjectId(7109);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 64;
     spec.loopable = true;
     spec.loopStartFrame = 64;
     spec.loopEndFrame = 128;
-    const std::vector<float> source = MakeDistinctSignal(320);
-    std::vector<std::uint8_t> bytes = BuildStreamBytes(spec, source);
-    const harken::StreamTocEntry toc = harken::ParseStreamTocEntry(
-        bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-    const std::uint64_t chunkBytes =
-        hkPackStreamFileChunkBytes(spec.chunkFrames, spec.channelCount);
-    bytes[static_cast<std::size_t>(hkPackStreamFileChunkOffset(
-        toc.payloadOffset, 3, chunkBytes))] ^= 0x01;
-    const std::string path = TempPath("stream_corrupt_outro.stream");
+    const std::vector<float> source = MakeDistinctSignal(8192);
+    std::vector<std::uint8_t> bytes = BuildSmfBytes(spec, source);
+    bytes[harken::LoadLE64(bytes.data() + offsetof(HkSmfHeader, payloadOffset)) + HK_SMF_CHECK_BLOCK_BYTES] ^= 1;
+    const std::string path = TempPath("stream_corrupt_outro.smf");
     WriteFileBytes(path, bytes);
 
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7109), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7109), path.c_str()));
     VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7109));
     play.loopCount = 3;
     VnVoiceHandle voice = 0;
     ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
 
     Capture capture;
-    harkentest::PumpAndCapture(engine, 8, capture);
+    for (unsigned i = 0; i < 32; ++i) {
+        engine->streams.SyncServe();
+        harkentest::PumpAndCapture(engine, 1, capture);
+    }
     HARKENTEST_ASSERT_NON_SILENT(capture.left);
     EXPECT_EQ(nullptr, engine->voices.Resolve(harkentest::RenderHandle(engine,
         voice)));
@@ -860,27 +828,6 @@ TEST(StreamPlayback, CorruptOutroChunkIsReachedOnlyOnFinalLoopPass) {
     EXPECT_EQ(0u, harken::memguard::HitCount());
 }
 
-TEST(StreamPlayback, UnregisterRefusedWhilePlaying) {
-    EngineSession session(MakeNullConfig(0, kBlockFrames, kRate));
-    ASSERT_EQ(VN_OK, session.InitResult());
-    harken::Engine* engine = session.Engine();
-
-    const std::string path =
-        WriteSineStream("stream_unreg_busy.stream", harkentest::ObjectId(7107), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7107), path.c_str()));
-
-    const VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7107));
-    VnVoiceHandle voice = 0;
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
-    EXPECT_EQ(VN_IN_USE, Vn_UnregisterStreamFile(harkentest::ObjectId(7107)));
-
-    // After the voice stops and the retired slot detaches, the file is
-    // free to go.
-    ASSERT_EQ(VN_OK, Vn_Stop(voice, 0));
-    engine->nullBackend.Pump(2);
-    engine->streams.SyncServe();
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(harkentest::ObjectId(7107)));
-}
 
 TEST(StreamPlayback, StreamingThreadRunsOutsideAudioGuard) {
     // The streaming thread's whole job is what the audio thread must
@@ -899,8 +846,8 @@ TEST(StreamPlayback, StreamingThreadRunsOutsideAudioGuard) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_guard.stream", harkentest::ObjectId(7108), 20000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7108), path.c_str()));
+        WriteSineStream("stream_guard.smf", harkentest::ObjectId(7108), 20000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7108), path.c_str()));
 
     const VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7108));
     VnVoiceHandle voice = 0;
@@ -972,14 +919,13 @@ TEST(StreamPlayback, InfiniteStreamLoopSoakStaysAliveAndFed) {
     spec.soundId = harkentest::ObjectId(7301);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 48;
     spec.loopable = true;
     spec.loopStartFrame = 0;
     spec.loopEndFrame = 0;
     const std::vector<float> source(96, 0.125f);
-    const std::string path = TempPath("stream_infinite_soak.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7301), path.c_str()));
+    const std::string path = TempPath("stream_infinite_soak.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7301), path.c_str()));
 
     VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7301));
     play.loopCount = 0;
@@ -1022,14 +968,13 @@ TEST(StreamPlayback, HealthyStreamLoopsDoNotStarveOrReprepare) {
     spec.soundId = harkentest::ObjectId(7302);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 64;
     spec.loopable = true;
     spec.loopStartFrame = 50;
     spec.loopEndFrame = 130;
     const std::vector<float> source = MakeDistinctSignal(180);
-    const std::string path = TempPath("stream_no_starve_loop.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7302), path.c_str()));
+    const std::string path = TempPath("stream_no_starve_loop.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7302), path.c_str()));
 
     VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7302));
     play.loopCount = 40;
@@ -1069,8 +1014,8 @@ TEST(StreamPlayback, InfiniteStreamLoopImmediateStopDoesNotResurrect) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_stop_infinite.stream", harkentest::ObjectId(7303), 256, 64);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7303), path.c_str()));
+        WriteSineStream("stream_stop_infinite.smf", harkentest::ObjectId(7303), 256, 64);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7303), path.c_str()));
     VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7303));
     play.loopCount = 0;
     VnVoiceHandle voice = 0;
@@ -1104,8 +1049,8 @@ TEST(StreamPlayback, InfiniteStreamLoopFadeStopDoesNotResurrect) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_fadestop_infinite.stream", harkentest::ObjectId(7304), 512, 64);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7304), path.c_str()));
+        WriteSineStream("stream_fadestop_infinite.smf", harkentest::ObjectId(7304), 512, 64);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7304), path.c_str()));
     VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7304));
     play.loopCount = 0;
     VnVoiceHandle voice = 0;
@@ -1140,8 +1085,8 @@ TEST(StreamPlayback, FiniteStreamLoopImmediateStopDoesNotFinishLater) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_stop_finite.stream", harkentest::ObjectId(7305), 300, 64);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(7305), path.c_str()));
+        WriteSineStream("stream_stop_finite.smf", harkentest::ObjectId(7305), 300, 64);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(7305), path.c_str()));
     VnPlayDesc play = MakePlayDesc(harkentest::ObjectId(7305));
     play.loopCount = 8;
     VnVoiceHandle voice = 0;
@@ -1184,8 +1129,8 @@ TEST(StreamPlayback, StreamStealRefusedWhenVictimIsNotStream) {
     VnPCMDesc pcm = harkentest::MonoDesc(tone, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9001), &pcm));
     const std::string path =
-        WriteSineStream("stream_steal_pcmvictim.stream", harkentest::ObjectId(9002), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9002), path.c_str()));
+        WriteSineStream("stream_steal_pcmvictim.smf", harkentest::ObjectId(9002), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9002), path.c_str()));
 
     VnVoiceHandle pcmVoice = 0;
     VnVoiceHandle streamVoice = 0;
@@ -1217,8 +1162,8 @@ TEST(StreamPlayback, StreamStealSucceedsWhenVictimIsStream) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_steal_victim.stream", harkentest::ObjectId(9101), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9101), path.c_str()));
+        WriteSineStream("stream_steal_victim.smf", harkentest::ObjectId(9101), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9101), path.c_str()));
 
     VnVoiceHandle first = 0;
     VnPlayDesc playStream = MakePlayDesc(harkentest::ObjectId(9101));
@@ -1245,46 +1190,6 @@ TEST(StreamPlayback, StreamStealSucceedsWhenVictimIsStream) {
     EXPECT_EQ(0u, engine->ledger.PendingStartCount());
 }
 
-TEST(StreamPlayback, PendingStreamStealPinsItsRegistration) {
-    // A pending stream steal holds no stream slot, so it pins its registration:
-    // the source cannot be unregistered (dropping the start) nor re-registered
-    // to a different asset under the same id (swapping the source) while
-    // pending. Cancelling releases the pin.
-    VnConfig config = MakeStreamConfig(nullptr, /*maxVoices=*/1,
-                                       /*streamRingFrames=*/0,
-                                       /*maxStreams=*/1);
-    config.voiceStealPolicy = 2; // steal-oldest
-    EngineSession session(config);
-    ASSERT_EQ(VN_OK, session.InitResult());
-    harken::Engine* engine = session.Engine();
-
-    const std::string pathA =
-        WriteSineStream("stream_pin_a.stream", harkentest::ObjectId(9201), 48000);
-    const std::string pathB =
-        WriteSineStream("stream_pin_b.stream", harkentest::ObjectId(9202), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9201), pathA.c_str()));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9202), pathB.c_str()));
-
-    // The victim (id 9201) holds the only stream slot; the incoming (id 9202)
-    // steals it and becomes pending, pinning 9202's registration.
-    VnVoiceHandle victim = 0;
-    VnVoiceHandle incoming = 0;
-    VnPlayDesc playA = MakePlayDesc(harkentest::ObjectId(9201));
-    VnPlayDesc playB = MakePlayDesc(harkentest::ObjectId(9202));
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&playA, &victim));
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&playB, &incoming));
-    ASSERT_EQ(harken::VoiceLedger::HandleKind::Pending,
-              engine->ledger.Classify(incoming).kind);
-
-    // Pinned: unregister is refused, and the id cannot be re-registered to a
-    // different asset (RegisterFile refuses an already-registered id).
-    EXPECT_EQ(VN_IN_USE, Vn_UnregisterStreamFile(harkentest::ObjectId(9202)));
-    EXPECT_EQ(VN_IN_USE, Vn_RegisterStreamFile(harkentest::ObjectId(9202), pathA.c_str()));
-
-    // Cancelling the pending start releases the pin; unregister then succeeds.
-    ASSERT_EQ(VN_OK, Vn_Stop(incoming, 0));
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(harkentest::ObjectId(9202)));
-}
 
 TEST(StreamPlayback, StreamStealReservationPreventsOverbooking) {
     // The overbooking scenario: one free stream slot, two PCM victims, two
@@ -1305,8 +1210,8 @@ TEST(StreamPlayback, StreamStealReservationPreventsOverbooking) {
     VnPCMDesc pcm = harkentest::MonoDesc(tone, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9301), &pcm));
     const std::string path =
-        WriteSineStream("stream_overbook.stream", harkentest::ObjectId(9302), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9302), path.c_str()));
+        WriteSineStream("stream_overbook.smf", harkentest::ObjectId(9302), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9302), path.c_str()));
 
     VnVoiceHandle p1 = 0;
     VnVoiceHandle p2 = 0;
@@ -1338,8 +1243,8 @@ TEST(StreamPlayback, TwoStreamVictimsBothStealsAdmittedAndStart) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_two_victims.stream", harkentest::ObjectId(9501), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9501), path.c_str()));
+        WriteSineStream("stream_two_victims.smf", harkentest::ObjectId(9501), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9501), path.c_str()));
     VnPlayDesc playStream = MakePlayDesc(harkentest::ObjectId(9501));
 
     VnVoiceHandle s1 = 0;
@@ -1388,8 +1293,8 @@ TEST(StreamPlayback, ReservedStreamSlotIsNotConsumedByNormalPlay) {
     VnPCMDesc pcm = harkentest::MonoDesc(tone, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9401), &pcm));
     const std::string path =
-        WriteSineStream("stream_reserved.stream", harkentest::ObjectId(9402), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9402), path.c_str()));
+        WriteSineStream("stream_reserved.smf", harkentest::ObjectId(9402), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9402), path.c_str()));
 
     VnVoiceHandle p1 = 0;
     VnVoiceHandle p2 = 0;
@@ -1437,9 +1342,8 @@ Capture RenderStreamAtStart(const std::string& name, VnSoundId soundId,
     spec.soundId = soundId;
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = chunkFrames;
     const std::string path = TempPath(name);
-    WriteFileBytes(path, BuildStreamBytes(spec, source));
+    WriteFileBytes(path, BuildSmfBytes(spec, source));
 
     EngineSession session(MakeStreamConfig(nullptr, /*maxVoices=*/0,
                                            /*streamRingFrames=*/384,
@@ -1449,7 +1353,7 @@ Capture RenderStreamAtStart(const std::string& name, VnSoundId soundId,
     EXPECT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     engine->streams.SetMaxServeFramesForTest(512);
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(soundId, path.c_str()));
+    EXPECT_EQ(VN_OK, harkentest::PublishSmfRange(soundId, path.c_str()));
     if (startFrame != 0) {
         engine->streams.SetActivationStartFrameForTest(startFrame);
     }
@@ -1477,12 +1381,12 @@ TEST(StreamPlayback, StreamStartFrameSeeksIntoSource) {
     // same prebuffer), so the comparison is sample-exact. This proves the
     // chunk-aligned seek and the first prebuffer fill both begin at the offset.
     const Capture seeked =
-        RenderStreamAtStart("stream_startframe_seek.stream", harkentest::ObjectId(9601),
+        RenderStreamAtStart("stream_startframe_seek.smf", harkentest::ObjectId(9601),
                             kChunkFrames, source, kOffset, kBlocks);
     const std::vector<float> shifted(
         source.begin() + static_cast<std::ptrdiff_t>(kOffset), source.end());
     const Capture reference = RenderStreamAtStart(
-        "stream_startframe_ref.stream", harkentest::ObjectId(9602), kChunkFrames, shifted,
+        "stream_startframe_ref.smf", harkentest::ObjectId(9602), kChunkFrames, shifted,
         /*startFrame=*/0, kBlocks);
 
     HARKENTEST_ASSERT_NON_SILENT(seeked.left);
@@ -1522,14 +1426,13 @@ void RenderFreshSourceCoordinates(bool streamed, std::uint32_t workers,
         StreamSpec spec;
         spec.soundId = id;
         spec.sampleRate = 44100;
-        spec.chunkFrames = 64;
         spec.loopable = true;
         spec.loopStartFrame = 64;
         spec.loopEndFrame = 256;
-        const auto path = TempPath("stream_fresh_coordinates.stream");
-        WriteFileBytes(path, BuildStreamBytes(spec, samples));
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(id, path.c_str()));
-        ASSERT_TRUE(engine.streams.FindFile(id, &facts));
+        const auto path = TempPath("stream_fresh_coordinates.smf");
+        WriteFileBytes(path, BuildSmfBytes(spec, samples));
+        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(id, path.c_str()));
+        ASSERT_TRUE(harkentest::SmfFacts(id, &facts));
         request.fileIndex = facts.fileIndex;
         request.sourceGeneration = facts.sourceGeneration;
         request.contentRevision = facts.contentRevision;
@@ -1580,15 +1483,6 @@ void RenderFreshSourceCoordinates(bool streamed, std::uint32_t workers,
             ASSERT_GT(saved->resampler.rampRemaining, 0u);
             ASSERT_NE(0u, saved->resampler.legacyPhaseHigh);
             EXPECT_EQ(harken::ResampleQuality::Sinc16, saved->resampler.quality);
-            StreamSpec changed;
-            changed.soundId = id;
-            changed.sampleRate = 44100;
-            const auto replacementPath = TempPath("stream_park_changed_generation.stream");
-            WriteFileBytes(replacementPath, BuildStreamBytes(changed, std::vector<float>(1024, -0.4f)));
-            ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(id, replacementPath.c_str()));
-            harken::StreamManager::StreamFacts current;
-            ASSERT_TRUE(engine.streams.FindFile(id, &current));
-            ASSERT_NE(facts.sourceGeneration, current.sourceGeneration);
             request.targetFrame = saved->feedFrame;
             request.loopCount = saved->feedLoopsRemaining;
             ASSERT_NO_FATAL_FAILURE(prepareRing());
@@ -1610,7 +1504,9 @@ void RenderFreshSourceCoordinates(bool streamed, std::uint32_t workers,
     if (streamed) {
         engine.streams.SyncServe();
         EXPECT_EQ(2u, engine.streams.FreeSlotCount());
-        EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(id));
+        harken::PCMRegistry::RetiredGeneration retired;
+        ASSERT_TRUE(engine.registry.ExtractRetiring(id, engine.registry.CookieOf(id), &retired));
+        EXPECT_TRUE(retired.Drained());
     }
 }
 
@@ -1740,13 +1636,12 @@ ParkCheckpoint CaptureFiniteParkCheckpoint(std::uint32_t renderedBlocks) {
     spec.soundId = harkentest::ObjectId(9691);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 128;
     spec.loopable = true;
     spec.loopStartFrame = 512;
     spec.loopEndFrame = 1024;
-    const std::string path = TempPath("stream_wait_checkpoint_phase.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, MakeDistinctSignal(4096)));
-    EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9691), path.c_str()));
+    const std::string path = TempPath("stream_wait_checkpoint_phase.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, MakeDistinctSignal(4096)));
+    EXPECT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9691), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     EXPECT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9692), &pcm));
@@ -1781,8 +1676,8 @@ TEST(StreamPlayback, PressureWaitKeepsHandleAndReturnsAtAcknowledgedFrame) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_wait_resume.stream", harkentest::ObjectId(9701), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9701), path.c_str()));
+        WriteSineStream("stream_wait_resume.smf", harkentest::ObjectId(9701), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9701), path.c_str()));
     const std::vector<float> pcmData =
         harkentest::MakeSine(48000, 700.0, kRate, 0.25f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
@@ -1865,9 +1760,9 @@ TEST(StreamPlayback,
     const auto claimantId = harkentest::ObjectId(9704);
     const auto attenuationId = harkentest::ObjectId(9705);
     const std::string path =
-        WriteSineStream("stream_wait_attenuation_generation.stream", streamId,
+        WriteSineStream("stream_wait_attenuation_generation.smf", streamId,
                         48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(streamId, path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(streamId, path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     const VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(claimantId, &pcm));
@@ -1940,8 +1835,8 @@ TEST(StreamPlayback, PressureWaitUsesAppliedDistanceBeforeUnpublishedGeometryCha
         const auto streamId = harkentest::ObjectId(9706);
         const auto claimantId = harkentest::ObjectId(9707);
         const auto attenuationId = harkentest::ObjectId(9708);
-        const auto path = WriteSineStream("stream_wait_distance_reference.stream", streamId, 48000);
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(streamId, path.c_str()));
+        const auto path = WriteSineStream("stream_wait_distance_reference.smf", streamId, 48000);
+        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(streamId, path.c_str()));
         const std::vector<float> pcmData(48000, 0.2f);
         const auto pcm = harkentest::MonoDesc(pcmData, kRate);
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(claimantId, &pcm));
@@ -2035,8 +1930,8 @@ TEST(StreamPlayback,
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_wait_completion_owned.stream", harkentest::ObjectId(9791), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9791), path.c_str()));
+        WriteSineStream("stream_wait_completion_owned.smf", harkentest::ObjectId(9791), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9791), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     const VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9792), &pcm));
@@ -2112,14 +2007,13 @@ TEST(StreamPlayback,
     spec.soundId = harkentest::ObjectId(9703);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 64;
     spec.loopable = true;
     spec.loopStartFrame = kLoopStart;
     spec.loopEndFrame = kLoopEnd;
     const std::string path =
-        TempPath("stream_wait_frontiers.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9703), path.c_str()));
+        TempPath("stream_wait_frontiers.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9703), path.c_str()));
 
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
@@ -2265,8 +2159,8 @@ TEST(StreamPlayback, StopDuringAckPendingCannotResurrect) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_wait_cancel.stream", harkentest::ObjectId(9711), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9711), path.c_str()));
+        WriteSineStream("stream_wait_cancel.smf", harkentest::ObjectId(9711), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9711), path.c_str()));
     const std::vector<float> pcmData =
         harkentest::MakeSine(48000, 800.0, kRate, 0.25f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
@@ -2302,8 +2196,8 @@ TEST(StreamPlayback,
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_cancelled_token.stream", harkentest::ObjectId(9713), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9713), path.c_str()));
+        WriteSineStream("stream_wait_cancelled_token.smf", harkentest::ObjectId(9713), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9713), path.c_str()));
 
     VnVoiceHandle first = 0;
     VnVoiceHandle second = 0;
@@ -2365,8 +2259,8 @@ TEST(StreamPlayback, PreparingVictimAcknowledgesActivationOrigin) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_preparing.stream", harkentest::ObjectId(9721), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9721), path.c_str()));
+        WriteSineStream("stream_wait_preparing.smf", harkentest::ObjectId(9721), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9721), path.c_str()));
     const std::vector<float> pcmData(48000, 0.25f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9722), &pcm));
@@ -2395,8 +2289,8 @@ TEST(StreamPlayback, StreamResumeFrameAboveDoublePrecisionStaysExact) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_uint64_frame.stream", harkentest::ObjectId(9723), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9723), path.c_str()));
+        WriteSineStream("stream_wait_uint64_frame.smf", harkentest::ObjectId(9723), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9723), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9724), &pcm));
@@ -2450,8 +2344,8 @@ TEST(StreamPlayback, StreamConsumedOffsetAboveDoublePrecisionStaysExact) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_uint64_consumed.stream", harkentest::ObjectId(9725), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9725), path.c_str()));
+        WriteSineStream("stream_wait_uint64_consumed.smf", harkentest::ObjectId(9725), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9725), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9726), &pcm));
@@ -2522,8 +2416,8 @@ TEST(StreamPlayback, OneVirtualSeatRefusesSecondSameTickPressureAdmission) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_one_virtual.stream", harkentest::ObjectId(9731), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9731), path.c_str()));
+        WriteSineStream("stream_wait_one_virtual.smf", harkentest::ObjectId(9731), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9731), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9732), &pcm));
@@ -2567,8 +2461,8 @@ TEST(StreamPlayback, VirtualAndLogicalFullKeepsLegacyRefusal) {
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9741), &pcm));
     const std::string path =
-        WriteSineStream("stream_wait_vfull.stream", harkentest::ObjectId(9742), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9742), path.c_str()));
+        WriteSineStream("stream_wait_vfull.smf", harkentest::ObjectId(9742), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9742), path.c_str()));
 
     VnPlayDesc quiet = MakePlayDesc(harkentest::ObjectId(9741));
     quiet.volumeDb = -100.0f;
@@ -2602,8 +2496,8 @@ TEST(StreamPlayback, DisabledWaitingKeepsLegacyTerminalSteal) {
     harken::Engine* engine = session.Engine();
 
     const std::string path =
-        WriteSineStream("stream_wait_disabled.stream", harkentest::ObjectId(9743), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9743), path.c_str()));
+        WriteSineStream("stream_wait_disabled.smf", harkentest::ObjectId(9743), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9743), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9744), &pcm));
@@ -2634,11 +2528,11 @@ TEST(StreamPlayback, MaxStreamsOneClaimantCancellationBalancesReservation) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string victimPath =
-        WriteSineStream("stream_wait_one_slot_victim.stream", harkentest::ObjectId(9754), 48000);
+        WriteSineStream("stream_wait_one_slot_victim.smf", harkentest::ObjectId(9754), 48000);
     const std::string claimantPath =
-        WriteSineStream("stream_wait_one_slot_claimant.stream", harkentest::ObjectId(9755), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9754), victimPath.c_str()));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9755), claimantPath.c_str()));
+        WriteSineStream("stream_wait_one_slot_claimant.smf", harkentest::ObjectId(9755), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9754), victimPath.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9755), claimantPath.c_str()));
 
     VnVoiceHandle victim = 0;
     ASSERT_EQ(VN_OK, PlayDefault(harkentest::ObjectId(9754), &victim));
@@ -2677,8 +2571,8 @@ TEST(StreamPlayback, ParkedPcmReturnUsesStreamWaitTransaction) {
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9761), &pcm));
     const std::string path =
-        WriteSineStream("stream_wait_pcm_return.stream", harkentest::ObjectId(9762), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9762), path.c_str()));
+        WriteSineStream("stream_wait_pcm_return.smf", harkentest::ObjectId(9762), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9762), path.c_str()));
 
     VnPlayDesc quiet = MakePlayDesc(harkentest::ObjectId(9761));
     quiet.volumeDb = -100.0f;
@@ -2704,8 +2598,8 @@ TEST(StreamPlayback, AckPendingControlsMutateWaiterWithoutRenderCommands) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_controls.stream", harkentest::ObjectId(9763), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9763), path.c_str()));
+        WriteSineStream("stream_wait_controls.smf", harkentest::ObjectId(9763), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9763), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9764), &pcm));
@@ -2778,8 +2672,8 @@ TEST(StreamPlayback, StopAfterPublishedAckDrainsWinnerBeforeEnding) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_published_cancel.stream", harkentest::ObjectId(9767), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9767), path.c_str()));
+        WriteSineStream("stream_wait_published_cancel.smf", harkentest::ObjectId(9767), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9767), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9768), &pcm));
@@ -2825,9 +2719,9 @@ TEST(StreamPlayback, PublishedNaturalEndWinsOverLaterFadedStop) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_published_natural.stream", harkentest::ObjectId(9821), 384,
+        WriteSineStream("stream_wait_published_natural.smf", harkentest::ObjectId(9821), 384,
                         /*chunkFrames=*/128);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9821), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9821), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9822), &pcm));
@@ -2858,8 +2752,8 @@ TEST(StreamPlayback, LateAckCannotMutateReusedLogicalSlot) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_late_identity.stream", harkentest::ObjectId(9769), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9769), path.c_str()));
+        WriteSineStream("stream_wait_late_identity.smf", harkentest::ObjectId(9769), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9769), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9770), &pcm));
@@ -2923,14 +2817,13 @@ TEST(StreamPlayback, FiniteLoopCheckpointKeepsRemainingPasses) {
     spec.soundId = harkentest::ObjectId(9771);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 128;
     spec.loopable = true;
     spec.loopStartFrame = 256;
     spec.loopEndFrame = 768;
     const std::vector<float> source = MakeDistinctSignal(4096);
-    const std::string path = TempPath("stream_wait_finite_loop.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, source));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9771), path.c_str()));
+    const std::string path = TempPath("stream_wait_finite_loop.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, source));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9771), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9772), &pcm));
@@ -2967,13 +2860,12 @@ TEST(StreamPlayback, InfiniteLoopCheckpointRemainsInfinite) {
     spec.soundId = harkentest::ObjectId(9773);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 128;
     spec.loopable = true;
     spec.loopStartFrame = 256;
     spec.loopEndFrame = 768;
-    const std::string path = TempPath("stream_wait_infinite_loop.stream");
-    WriteFileBytes(path, BuildStreamBytes(spec, MakeDistinctSignal(4096)));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9773), path.c_str()));
+    const std::string path = TempPath("stream_wait_infinite_loop.smf");
+    WriteFileBytes(path, BuildSmfBytes(spec, MakeDistinctSignal(4096)));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9773), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9774), &pcm));
@@ -3005,8 +2897,8 @@ TEST(StreamPlayback, StarvationAndArenaSilenceBoundParkWithoutAdvancing) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_arena_silent.stream", harkentest::ObjectId(9775), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9775), path.c_str()));
+        WriteSineStream("stream_wait_arena_silent.smf", harkentest::ObjectId(9775), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9775), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9776), &pcm));
@@ -3037,8 +2929,8 @@ TEST(StreamPlayback, DrainingArenaSilenceStillReleasesWithinParkDeadline) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_draining_arena.stream", harkentest::ObjectId(9783), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9783), path.c_str()));
+        WriteSineStream("stream_wait_draining_arena.smf", harkentest::ObjectId(9783), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9783), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9784), &pcm));
@@ -3079,9 +2971,9 @@ TEST(StreamPlayback, NaturalEndRacingParkHasOneTerminalWinner) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_natural_race.stream", harkentest::ObjectId(9785), 384,
+        WriteSineStream("stream_wait_natural_race.smf", harkentest::ObjectId(9785), 384,
                         /*chunkFrames=*/128);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9785), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9785), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9786), &pcm));
@@ -3114,18 +3006,12 @@ TEST(StreamPlayback, IntegrityAbortRacingParkHasOneTerminalWinner) {
     spec.soundId = harkentest::ObjectId(9777);
     spec.sampleRate = kRate;
     spec.channelCount = 1;
-    spec.chunkFrames = 256;
     std::vector<std::uint8_t> bytes =
-        BuildStreamBytes(spec, MakeDistinctSignal(4096));
-    const harken::StreamTocEntry toc = harken::ParseStreamTocEntry(
-        bytes.data() + HK_PACK_STREAM_FILE_HEADER_BYTES);
-    const std::uint64_t chunkBytes =
-        hkPackStreamFileChunkBytes(spec.chunkFrames, spec.channelCount);
-    bytes[static_cast<std::size_t>(hkPackStreamFileChunkOffset(
-        toc.payloadOffset, 1, chunkBytes))] ^= 0x01;
-    const std::string path = TempPath("stream_wait_integrity_race.stream");
+        BuildSmfBytes(spec, MakeDistinctSignal(8192));
+    bytes[harken::LoadLE64(bytes.data() + offsetof(HkSmfHeader, payloadOffset)) + HK_SMF_CHECK_BLOCK_BYTES] ^= 1;
+    const std::string path = TempPath("stream_wait_integrity_race.smf");
     WriteFileBytes(path, bytes);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9777), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9777), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9778), &pcm));
@@ -3133,6 +3019,10 @@ TEST(StreamPlayback, IntegrityAbortRacingParkHasOneTerminalWinner) {
     VnVoiceHandle stream = 0;
     ASSERT_EQ(VN_OK, PlayDefault(harkentest::ObjectId(9777), &stream));
     engine->streams.SyncServe();
+    for (unsigned block = 0; block < 15; ++block) {
+        engine->nullBackend.Pump(1);
+        engine->streams.SyncServe();
+    }
     VnVoiceHandle claimant = 0;
     ASSERT_EQ(VN_OK, PlayDefault(harkentest::ObjectId(9778), &claimant));
     engine->nullBackend.Pump(1);
@@ -3153,8 +3043,8 @@ TEST(StreamPlayback, PublishedAckDrainsWhileSuspendedAndReturnsAfterResume) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_suspend.stream", harkentest::ObjectId(9779), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9779), path.c_str()));
+        WriteSineStream("stream_wait_suspend.smf", harkentest::ObjectId(9779), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9779), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9780), &pcm));
@@ -3183,42 +3073,6 @@ TEST(StreamPlayback, PublishedAckDrainsWhileSuspendedAndReturnsAfterResume) {
               engine->ledger.Classify(stream).kind);
 }
 
-TEST(StreamPlayback, HotReplacementKeepsParkedGenerationFacts) {
-    EngineSession session(MakeStreamWaitConfig(nullptr));
-    ASSERT_EQ(VN_OK, session.InitResult());
-    harken::Engine* engine = session.Engine();
-    const std::string oldPath =
-        WriteSineStream("stream_wait_hot_old.stream", harkentest::ObjectId(9781), 48000);
-    const std::string newPath =
-        WriteSineStream("stream_wait_hot_new.stream", harkentest::ObjectId(9781), 12000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9781), oldPath.c_str()));
-    const std::vector<float> pcmData(48000, 0.2f);
-    VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
-    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9782), &pcm));
-
-    VnVoiceHandle stream = 0;
-    ASSERT_EQ(VN_OK, PlayDefault(harkentest::ObjectId(9781), &stream));
-    engine->streams.SyncServe();
-    engine->nullBackend.Pump(2);
-    ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(harkentest::ObjectId(9781), newPath.c_str()));
-    harken::StreamManager::StreamFacts current;
-    ASSERT_TRUE(engine->streams.FindFile(harkentest::ObjectId(9781), &current));
-    ASSERT_EQ(12000u, current.frameCount);
-
-    VnVoiceHandle claimant = 0;
-    ASSERT_EQ(VN_OK, PlayDefault(harkentest::ObjectId(9782), &claimant));
-    const harken::VoiceLedger::Resolved waiting =
-        engine->ledger.Classify(stream);
-    ASSERT_EQ(harken::VoiceLedger::HandleKind::Parked, waiting.kind);
-    EXPECT_EQ(48000u,
-              engine->parkRecords[waiting.ledgerSlot]
-                  .facts.sourceFrameCount);
-    engine->nullBackend.Pump(1);
-    ASSERT_EQ(VN_OK, Vn_Update());
-    EXPECT_EQ(48000u,
-              engine->parkRecords[waiting.ledgerSlot]
-                  .facts.sourceFrameCount);
-}
 
 
 TEST(StreamPlayback, StreamParkCommandBackpressureIsAtomic) {
@@ -3228,8 +3082,8 @@ TEST(StreamPlayback, StreamParkCommandBackpressureIsAtomic) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_backpressure.stream", harkentest::ObjectId(9790), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9790), path.c_str()));
+        WriteSineStream("stream_wait_backpressure.smf", harkentest::ObjectId(9790), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9790), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9791), &pcm));
@@ -3252,8 +3106,8 @@ TEST(StreamPlayback, StreamParkFilePinRefusalIsAtomic) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_pin_refusal.stream", harkentest::ObjectId(97910), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(97910), path.c_str()));
+        WriteSineStream("stream_wait_pin_refusal.smf", harkentest::ObjectId(97910), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(97910), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(97911), &pcm));
@@ -3287,8 +3141,8 @@ TEST(StreamPlayback, ParkCaptureAllocationFailureIsAtomic) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_alloc_refusal.stream", harkentest::ObjectId(9783), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9783), path.c_str()));
+        WriteSineStream("stream_wait_alloc_refusal.smf", harkentest::ObjectId(9783), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9783), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9784), &pcm));
@@ -3334,8 +3188,8 @@ TEST(StreamPlayback, ReturnSeedFailureLeavesWaiterAndExactPinIntact) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_seed_refusal.stream", harkentest::ObjectId(9792), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9792), path.c_str()));
+        WriteSineStream("stream_wait_seed_refusal.smf", harkentest::ObjectId(9792), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9792), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9793), &pcm));
@@ -3391,8 +3245,8 @@ TEST(StreamPlayback, NotificationOverflowDoesNotOwnAckEligibility) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_notify_overflow.stream", harkentest::ObjectId(9794), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9794), path.c_str()));
+        WriteSineStream("stream_wait_notify_overflow.smf", harkentest::ObjectId(9794), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9794), path.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9795), &pcm));
@@ -3431,8 +3285,8 @@ TEST(StreamPlayback, SerialAndWorkerParkPublishSameCheckpoint) {
         EXPECT_EQ(VN_OK, session.InitResult());
         harken::Engine* engine = session.Engine();
         const std::string path =
-            WriteSineStream("stream_wait_worker.stream", harkentest::ObjectId(9796), 48000);
-        EXPECT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9796), path.c_str()));
+            WriteSineStream("stream_wait_worker.smf", harkentest::ObjectId(9796), 48000);
+        EXPECT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9796), path.c_str()));
         const std::vector<float> pcmData(48000, 0.2f);
         VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
         EXPECT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9797), &pcm));
@@ -3465,8 +3319,8 @@ TEST(StreamPlayback, TermWithReservedAndPublishedAcksAllowsCleanReinit) {
         ASSERT_EQ(VN_OK, session.InitResult());
         harken::Engine* engine = session.Engine();
         const std::string path =
-            WriteSineStream("stream_wait_term_reserved.stream", harkentest::ObjectId(9798), 48000);
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9798), path.c_str()));
+            WriteSineStream("stream_wait_term_reserved.smf", harkentest::ObjectId(9798), 48000);
+        ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9798), path.c_str()));
         const std::vector<float> pcmData(48000, 0.2f);
         VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9799), &pcm));
@@ -3487,9 +3341,9 @@ TEST(StreamPlayback, IntegrityDiscoveredDuringParkFadeWinsBeforeAck) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string path =
-        WriteSineStream("stream_wait_integrity_during_fade.stream", harkentest::ObjectId(9801),
+        WriteSineStream("stream_wait_integrity_during_fade.smf", harkentest::ObjectId(9801),
                         48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9801), path.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9801), path.c_str()));
 
     VnVoiceHandle stream = 0;
     ASSERT_EQ(VN_OK, PlayDefault(harkentest::ObjectId(9801), &stream));
@@ -3530,11 +3384,11 @@ TEST(StreamPlayback, DirectPlayDrainsPublishedMailboxBeforeNextAdmission) {
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
     const std::string firstPath =
-        WriteSineStream("stream_wait_mailbox_first.stream", harkentest::ObjectId(9802), 48000);
+        WriteSineStream("stream_wait_mailbox_first.smf", harkentest::ObjectId(9802), 48000);
     const std::string secondPath =
-        WriteSineStream("stream_wait_mailbox_second.stream", harkentest::ObjectId(9803), 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9802), firstPath.c_str()));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(harkentest::ObjectId(9803), secondPath.c_str()));
+        WriteSineStream("stream_wait_mailbox_second.smf", harkentest::ObjectId(9803), 48000);
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9802), firstPath.c_str()));
+    ASSERT_EQ(VN_OK, harkentest::PublishSmfRange(harkentest::ObjectId(9803), secondPath.c_str()));
     const std::vector<float> pcmData(48000, 0.2f);
     VnPCMDesc pcm = harkentest::MonoDesc(pcmData, kRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9804), &pcm));

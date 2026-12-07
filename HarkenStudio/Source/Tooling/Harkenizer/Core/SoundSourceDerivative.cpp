@@ -6,7 +6,11 @@
 #include "AssetPipeline/CacheArtifactWriter.h"
 #include "Core/Build/PackagingBridge.h"
 #include "Core/SoundSourceSemantics.h"
-#include "Utils/ObjectId.h"
+#include "Tooling/Harkenizer/ResourceCompiler/ResidentVorbis.h"
+#include <harken/HarkenDevelopment.h>
+#include <harken_studio_build/PackFormat.h>
+#include <harken_pack/RuntimeMediaImage.h>
+#include <bit>
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -15,6 +19,7 @@
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <QScopeGuard>
+#include <QSet>
 
 #include <vorbis/codec.h>
 
@@ -26,10 +31,6 @@
 namespace harken::studio::SoundSourceDerivative {
 namespace {
 
-constexpr quint32 kArtifactMagic = 0x4d435048;
-constexpr quint32 kArtifactVersion = 3;
-constexpr qint64 kHeaderBytes = 40;
-constexpr qint64 kDigestBytes = 32;
 
 float encoderQuality(int level)
 {
@@ -92,7 +93,7 @@ QByteArray requestKey(const QString& inputFingerprint, const SoundSourceDef& sou
     QByteArray request;
     QDataStream stream(&request, QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_6_0);
-    stream << kArtifactVersion << static_cast<quint32>(kMediaCacheArtifactVersion)
+    stream << static_cast<quint32>(HK_SMF_VERSION) << static_cast<quint32>(kMediaCacheArtifactVersion)
            << inputFingerprint << static_cast<quint64>(range->start) << static_cast<quint64>(range->end)
            << static_cast<quint64>(loop ? loop->start : 0) << static_cast<quint64>(loop ? loop->end : 0)
            << static_cast<quint64>(*offset)
@@ -110,55 +111,55 @@ QByteArray requestKey(const QString& inputFingerprint, const SoundSourceDef& sou
     return longId(request);
 }
 
-QByteArray artifactHeader(const MaterializedArtifact& artifact)
+static_assert(std::endian::native == std::endian::little);
+
+QString artifactPath(const QString& outputDir, const QString& key)
 {
-    QByteArray header;
-    QDataStream stream(&header, QIODevice::WriteOnly);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    stream << kArtifactMagic << kArtifactVersion << static_cast<quint32>(artifact.sampleRate)
-           << static_cast<quint32>(artifact.channels)
-           << static_cast<quint64>(artifact.loopStartFrame)
-           << static_cast<quint64>(artifact.loopEndFrame) << static_cast<quint64>(artifact.revision);
-    return header;
+    return QDir(outputDir).filePath(mediaArtifactFileName(key));
 }
 
-QByteArray artifactDigest(const QByteArray& header, const std::vector<float>& samples)
+bool readHeader(QFile& file, ConversionFormat format, HkSmfHeader& header, QByteArray& directory)
 {
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    hash.addData(header);
-    hash.addData(QByteArrayView(reinterpret_cast<const char*>(samples.data()),
-        static_cast<qsizetype>(samples.size() * sizeof(float))));
-    return hash.result();
+    if (file.read(reinterpret_cast<char*>(&header), sizeof(header)) != sizeof(header) ||
+        !runtime_media::ValidHeader(header, static_cast<uint64_t>(file.size())) ||
+        header.sampleFormat != (format == ConversionFormat::PCM ? HK_PACK_SAMPLE_FORMAT_F32_PLANAR :
+            HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT)) return false;
+    const auto bytes = header.payloadOffset - sizeof(header);
+    directory = file.read(static_cast<qint64>(bytes));
+    return uint64_t(directory.size()) == bytes && header.metadataHash == runtime_media::MetadataHash(header, directory.constData());
 }
 
-QString artifactPath(const QString& outputDir, const QString& key, ConversionFormat format)
+bool pcmRevision(MaterializedArtifact& artifact)
 {
-    return QDir(outputDir).filePath(key
-        + (format == ConversionFormat::Vorbis ? QStringLiteral(".vcm") : QStringLiteral(".pcm")));
+    bridge::PackMediaDesc desc;
+    desc.interleavedSamples = artifact.samples;
+    desc.sampleRate = artifact.sampleRate;
+    desc.channels = artifact.channels;
+    desc.format = bridge::PackMediaFormat::PcmFloat;
+    desc.loopable = artifact.loopable;
+    desc.loopStartFrame = artifact.loopStartFrame;
+    desc.loopEndFrame = artifact.loopEndFrame;
+    return bridge::computePackMediaContentRevision(desc, &artifact.revision);
 }
 
-bool readPcmHeader(const QByteArray& header, qint64 fileSize, MaterializedArtifact& artifact)
+bool encodeArtifact(MaterializedArtifact& artifact)
 {
-    QDataStream stream(header);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    quint32 magic = 0, version = 0, sampleRate = 0, channels = 0;
-    quint64 loopStart = 0, loopEnd = 0, revision = 0;
-    stream >> magic >> version >> sampleRate >> channels >> loopStart >> loopEnd >> revision;
-    const auto payloadBytes = fileSize - kHeaderBytes - kDigestBytes;
-    if (stream.status() != QDataStream::Ok || magic != kArtifactMagic || version != kArtifactVersion
-        || sampleRate == 0 || channels == 0 || channels > 8 || payloadBytes <= 0
-        || payloadBytes % (channels * sizeof(float)) != 0)
+    const bool pcm = artifact.format == ConversionFormat::PCM;
+    const runtime_media::Info info{artifact.sampleRate, artifact.channels,
+        pcm ? HK_PACK_SAMPLE_FORMAT_F32_PLANAR : HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT,
+        artifact.frameCount, artifact.loopStartFrame, artifact.loopEndFrame};
+    const std::span<const uint8_t> input = pcm
+        ? std::span(reinterpret_cast<const uint8_t*>(artifact.samples->data()), artifact.samples->size() * sizeof(float))
+        : std::span<const uint8_t>(artifact.residentVorbis->bytes);
+    HkSmfHeader header;
+    if (!runtime_media::MakeHeader(info, input.size(), header) ||
+        header.payloadOffset + header.payloadBytes > uint64_t(std::numeric_limits<qsizetype>::max())) return false;
+    artifact.cacheImage.resize(static_cast<qsizetype>(header.payloadOffset + header.payloadBytes));
+    if (!runtime_media::WriteImage(header, input, runtime_media::PcmOrder::Interleaved,
+            {reinterpret_cast<uint8_t*>(artifact.cacheImage.data()), static_cast<size_t>(artifact.cacheImage.size())}))
         return false;
-    const auto frames = static_cast<quint64>(payloadBytes / (channels * sizeof(float)));
-    if (loopEnd == 0 ? loopStart != 0 : loopStart >= loopEnd || loopEnd > frames)
-        return false;
-    artifact.sampleRate = sampleRate;
-    artifact.channels = static_cast<uint16_t>(channels);
-    artifact.loopStartFrame = loopStart;
-    artifact.loopEndFrame = loopEnd;
-    artifact.loopable = loopEnd != 0;
-    artifact.revision = revision;
-    artifact.outputBytes = static_cast<uint64_t>(payloadBytes);
+    artifact.outputBytes = artifact.cacheImage.size();
+    artifact.contentHash = QString::fromLatin1(QCryptographicHash::hash(artifact.cacheImage, QCryptographicHash::Sha256).toHex());
     return true;
 }
 
@@ -169,70 +170,105 @@ std::optional<MaterializedArtifact> loadArtifact(const QString& outputDir, const
     MaterializedArtifact artifact;
     artifact.format = format;
     artifact.cacheKey = QString::fromLatin1(key);
-    artifact.path = artifactPath(outputDir, artifact.cacheKey, format);
-    if (format == ConversionFormat::Vorbis) {
-        auto encoded = std::make_shared<VorbisEncoder::EncodedMedia>();
-        if (!readVorbisCacheArtifact(artifact.path, *encoded, artifact.revision,
-                                    &artifact.contentHash, nullptr, &artifact.outputBytes))
-            return std::nullopt;
-        artifact.sampleRate = encoded->sampleRate;
-        artifact.channels = encoded->channels;
-        artifact.loopStartFrame = encoded->loopStartFrame;
-        artifact.loopEndFrame = encoded->loopEndFrame;
-        artifact.loopable = encoded->loopEndFrame != 0;
-        artifact.cacheHit = true;
-        artifact.encodedMedia = std::move(encoded);
-        return artifact;
-    }
+    artifact.path = artifactPath(outputDir, artifact.cacheKey);
     QFile file(artifact.path);
-    if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
-    const auto header = file.read(kHeaderBytes);
-    const auto digest = file.read(kDigestBytes);
-    if (header.size() != kHeaderBytes || digest.size() != kDigestBytes) return std::nullopt;
-    if (!readPcmHeader(header, file.size(), artifact)) return std::nullopt;
-    const auto payloadBytes = static_cast<qint64>(artifact.outputBytes);
-    auto samples = std::make_shared<std::vector<float>>(payloadBytes / sizeof(float));
-    if (file.read(reinterpret_cast<char*>(samples->data()), payloadBytes) != payloadBytes
-        || artifactDigest(header, *samples) != digest)
-        return std::nullopt;
+    HkSmfHeader header;
+    QByteArray directory;
+    if (!file.open(QIODevice::ReadOnly) || !readHeader(file, format, header, directory)) return std::nullopt;
+    const auto imageBytes = header.payloadOffset + header.payloadBytes;
+    if (imageBytes > uint64_t(std::numeric_limits<qsizetype>::max())) return std::nullopt;
+    artifact.cacheImage.resize(static_cast<qsizetype>(imageBytes));
+    auto* base = artifact.cacheImage.data();
+    std::memcpy(base, &header, sizeof(header));
+    std::memcpy(base + sizeof(header), directory.constData(), directory.size());
+    auto* payload = base + header.payloadOffset;
+    if (file.read(payload, header.payloadBytes) != static_cast<qint64>(header.payloadBytes) ||
+        build::Fnv1a64(payload, header.payloadBytes) != header.payloadChecksum) return std::nullopt;
+    for (uint64_t i = 0; i < header.checkBlockCount; ++i) {
+        const auto offset = i * header.checkBlockBytes;
+        const auto size = std::min<uint64_t>(header.checkBlockBytes, header.payloadBytes - offset);
+        if (build::Fnv1a64(payload + offset, size) != build::LoadLE64(
+                reinterpret_cast<const uint8_t*>(directory.constData()) + i * sizeof(uint64_t))) return std::nullopt;
+    }
+    artifact.sampleRate = header.sampleRate;
+    artifact.channels = static_cast<uint16_t>(header.channelCount);
+    artifact.frameCount = header.frameCount;
+    artifact.loopStartFrame = header.loopStartFrame;
+    artifact.loopEndFrame = header.loopEndFrame;
+    artifact.loopable = header.loopEndFrame != 0;
+    if (format == ConversionFormat::PCM) {
+        auto samples = std::make_shared<std::vector<float>>(header.frameCount * header.channelCount);
+        for (uint64_t start = 0; start < header.frameCount; start += HK_SMF_PCM_CHUNK_FRAMES) {
+            const auto count = std::min<uint64_t>(HK_SMF_PCM_CHUNK_FRAMES, header.frameCount - start);
+            for (uint32_t ch = 0; ch < header.channelCount; ++ch) {
+                for (uint64_t i = 0; i < HK_SMF_PCM_CHUNK_FRAMES; ++i) {
+                    uint32_t bits = build::LoadLE32(reinterpret_cast<const uint8_t*>(payload));
+                    payload += sizeof(float);
+                    if (i < count) {
+                        (*samples)[(start + i) * header.channelCount + ch] = std::bit_cast<float>(bits);
+                    } else if (bits != 0) {
+                        return std::nullopt;
+                    }
+                }
+            }
+        }
+        artifact.samples = std::move(samples);
+        if (!pcmRevision(artifact)) return std::nullopt;
+    } else {
+        const auto* data = reinterpret_cast<const uint8_t*>(payload);
+        if (header.payloadBytes < sizeof(HkPackVorbisHeader)) return std::nullopt;
+        HkPackVorbisHeader vorbis;
+        std::memcpy(&vorbis, data, sizeof(vorbis));
+        if (vorbis.sampleRate != header.sampleRate || vorbis.channels != header.channelCount ||
+            vorbis.frameCount != header.frameCount || vorbis.loopStartFrame != header.loopStartFrame ||
+            vorbis.loopEndFrame != header.loopEndFrame) return std::nullopt;
+        const VnPackByteSpan blob{sizeof(blob), 0, data, header.payloadBytes};
+        if (VnPreview_ValidateResidentVorbis(&blob) != VN_OK) return std::nullopt;
+        auto resident = std::make_shared<VorbisEncoder::ResidentVorbisBlob>();
+        resident->bytes.assign(data, data + header.payloadBytes);
+        resident->checksum = header.payloadChecksum;
+        artifact.revision = resident->revision();
+        artifact.residentVorbis = std::move(resident);
+    }
     artifact.cacheHit = true;
-    artifact.contentHash = QString::fromLatin1(digest.toHex());
-    artifact.samples = std::move(samples);
+    artifact.outputBytes = artifact.cacheImage.size();
+    artifact.contentHash = QString::fromLatin1(QCryptographicHash::hash(artifact.cacheImage, QCryptographicHash::Sha256).toHex());
     return artifact;
 }
 
-bool publishArtifact(MaterializedArtifact& artifact, const QString& outputDir, QString* error)
+bool publishArtifact(MaterializedArtifact& artifact, const QString& outputDir, bool& published, QString* error)
 {
     if (outputDir.isEmpty()) {
         artifact.path.clear();
         return true;
     }
-    const auto path = artifactPath(outputDir, artifact.cacheKey, artifact.format);
+    const auto path = artifactPath(outputDir, artifact.cacheKey);
     if (artifact.path == path && QFileInfo(path).isFile()) return true;
-    bool written = false;
-    if (artifact.format == ConversionFormat::Vorbis) {
-        if (artifact.cacheImage.isEmpty())
-            artifact.cacheImage = encodeVorbisCacheArtifact(*artifact.encodedMedia,
-                artifact.revision, &artifact.contentHash, error, &artifact.outputBytes);
-        if (artifact.cacheImage.isEmpty()) return false;
-        written = writeCacheArtifact(path, [&](QIODevice& file) {
-            return file.write(artifact.cacheImage) == artifact.cacheImage.size();
-        });
-    } else {
-        const auto header = artifactHeader(artifact);
-        const auto digest = QByteArray::fromHex(artifact.contentHash.toLatin1());
-        const auto payloadBytes = static_cast<qint64>(artifact.samples->size() * sizeof(float));
-        written = writeCacheArtifact(path, [&](QIODevice& file) {
-            return file.write(header) == header.size() && file.write(digest) == digest.size()
-                && file.write(reinterpret_cast<const char*>(artifact.samples->data()), payloadBytes) == payloadBytes;
-        });
+    const auto matchesPublished = [&] {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly) || file.size() != artifact.cacheImage.size()) return false;
+        qsizetype offset = 0;
+        while (offset < artifact.cacheImage.size()) {
+            const auto block = file.read(std::min<qsizetype>(65536, artifact.cacheImage.size() - offset));
+            if (block.isEmpty() || std::memcmp(block.constData(), artifact.cacheImage.constData() + offset,
+                                               block.size()) != 0) return false;
+            offset += block.size();
+        }
+        return true;
+    };
+    if (matchesPublished()) {
+        artifact.path = path;
+        return true;
     }
-    if (!written) {
+    if (writeCacheArtifact(path, [&](QIODevice& file) {
+        return file.write(artifact.cacheImage) == artifact.cacheImage.size();
+    })) {
+        published = true;
+    } else if (!matchesPublished()) {
         fail(error, QStringLiteral("Failed to write converted media cache: %1").arg(path));
         return false;
     }
     artifact.path = path;
-    emit MaterializationEvents::instance().artifactReady(path);
     return true;
 }
 
@@ -248,15 +284,13 @@ std::optional<CachedMediaProperties> inspectCachedArtifact(const QString& key,
     const QString& outputDir, ConversionFormat format)
 {
     if (key.isEmpty() || outputDir.isEmpty()) return std::nullopt;
-    const auto path = artifactPath(outputDir, key, format);
-    if (format == ConversionFormat::Vorbis) return inspectVorbisCacheArtifact(path);
+    const auto path = artifactPath(outputDir, key);
     QFile file(path);
-    MaterializedArtifact metadata;
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Unbuffered)
-        || !readPcmHeader(file.read(kHeaderBytes), file.size(), metadata))
-        return std::nullopt;
-    return CachedMediaProperties{path, metadata.sampleRate, metadata.channels,
-        metadata.outputBytes / sizeof(float) / metadata.channels, metadata.outputBytes};
+    HkSmfHeader header;
+    QByteArray directory;
+    if (!file.open(QIODevice::ReadOnly) || !readHeader(file, format, header, directory)) return std::nullopt;
+    return CachedMediaProperties{path, header.sampleRate, static_cast<uint16_t>(header.channelCount),
+        header.frameCount, static_cast<uint64_t>(file.size())};
 }
 
 QString mediaId(const SoundSourceDef& source, const QString& language, double scheduleOffsetSec,
@@ -314,6 +348,8 @@ std::optional<MaterializedArtifact> MaterializationCache::getOrCreate(const QByt
     {
         std::shared_future<Result> result;
         size_t clients = 0;
+        QMutex publication;
+        QSet<QString> publishedPaths;
     };
     static QMutex pendingMutex;
     static QHash<QByteArray, std::shared_ptr<Task>> pending;
@@ -357,8 +393,19 @@ std::optional<MaterializedArtifact> MaterializationCache::getOrCreate(const QByt
         insert(request, *artifact);
     }
     if (artifact) {
-        if (!publishArtifact(*artifact, outputDir, error)) return std::nullopt;
+        bool published = false;
+        {
+            QMutexLocker lock(&task->publication);
+            const auto path = outputDir.isEmpty() ? QString{} : artifactPath(outputDir, artifact->cacheKey);
+            if (task->publishedPaths.contains(path)) {
+                artifact->path = path;
+            } else {
+                if (!publishArtifact(*artifact, outputDir, published, error)) return std::nullopt;
+                task->publishedPaths.insert(artifact->path);
+            }
+        }
         insert(request, *artifact);
+        if (published) emit MaterializationEvents::instance().artifactReady(artifact->path);
     }
     return artifact;
 }
@@ -371,7 +418,7 @@ void MaterializationCache::clear()
 
 std::optional<uint64_t> MaterializationCache::contentRevision(const MaterializedArtifact& artifact)
 {
-    return artifact.samples || artifact.encodedMedia
+    return artifact.samples || artifact.residentVorbis
         ? std::optional<uint64_t>(artifact.revision) : std::nullopt;
 }
 
@@ -533,33 +580,24 @@ std::optional<MaterializedArtifact> materialize(const QString& inputPath,
         artifact.loopStartFrame = media->loopStartFrame;
         artifact.loopEndFrame = media->loopEndFrame;
         artifact.loopable = media->loopEndFrame != 0;
+        artifact.frameCount = media->samples.size() / artifact.channels;
         if (format == ConversionFormat::Vorbis) {
             auto encoded = VorbisEncoder::encode(media->samples, media->sampleRate, media->channels,
                 encoderQuality(*conversion->vorbisQuality), media->loopStartFrame, media->loopEndFrame, creationError);
             if (!encoded) return std::nullopt;
-            artifact.revision = runtimeObjectId(QUuid(artifact.cacheKey)).high;
-            artifact.cacheImage = encodeVorbisCacheArtifact(*encoded, artifact.revision,
-                &artifact.contentHash, creationError, &artifact.outputBytes);
-            if (artifact.cacheImage.isEmpty()) return std::nullopt;
-            artifact.encodedMedia = std::make_shared<const VorbisEncoder::EncodedMedia>(std::move(*encoded));
+            artifact.residentVorbis = VorbisEncoder::prepareResidentVorbis(*encoded, creationError);
+            if (!artifact.residentVorbis) return std::nullopt;
+            artifact.revision = artifact.residentVorbis->revision();
         } else {
             artifact.samples = std::make_shared<const std::vector<float>>(std::move(media->samples));
-            artifact.outputBytes = static_cast<uint64_t>(artifact.samples->size()) * sizeof(float);
-            harken::studio::bridge::PackMediaDesc description;
-            description.interleavedSamples = artifact.samples;
-            description.sampleRate = artifact.sampleRate;
-            description.channels = artifact.channels;
-            description.format = harken::studio::bridge::PackMediaFormat::PcmFloat;
-            description.loopable = artifact.loopable;
-            description.loopStartFrame = artifact.loopStartFrame;
-            description.loopEndFrame = artifact.loopEndFrame;
-            if (!harken::studio::bridge::computePackMediaContentRevision(description, &artifact.revision)) {
+            if (!pcmRevision(artifact)) {
                 fail(creationError, QStringLiteral("Cannot compute converted media revision"));
                 return std::nullopt;
             }
-            const auto header = artifactHeader(artifact);
-            const auto digest = artifactDigest(header, *artifact.samples);
-            artifact.contentHash = QString::fromLatin1(digest.toHex());
+        }
+        if (!encodeArtifact(artifact)) {
+            fail(creationError, QStringLiteral("Cannot encode SMF media"));
+            return std::nullopt;
         }
         return artifact;
     };

@@ -2145,7 +2145,6 @@ struct EngineScheduleAggregateChild {
     EnginePlayableServiceReference sourceCohortFailureOwner{};
     std::uint32_t sourceCohortSide = UINT32_MAX;
     std::uint16_t sourceCohortMember = UINT16_MAX;
-    bool registeredStream = false;
     std::unique_ptr<EngineScheduleAggregateState> preparedOrdinary;
 };
 
@@ -14097,8 +14096,8 @@ public:
     // only.
     PackLogicStore logicPacks;
     PackComposition packComposition;
-    std::shared_ptr<class SmfMediaRoot> mediaRoot;
-    std::shared_ptr<SmfMediaRoot> activeMediaRoot;
+    std::shared_ptr<class ExternalMediaRoot> mediaRoot;
+    std::shared_ptr<ExternalMediaRoot> activeMediaRoot;
     PackTable packs; // registry entries of loaded packs reference the
                           // pack buffers; both live for the engine's life,
                           // and teardown never dereferences sample data

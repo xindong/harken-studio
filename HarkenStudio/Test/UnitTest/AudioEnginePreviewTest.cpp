@@ -7,6 +7,7 @@
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/MediaPool.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
+#include "Tooling/Harkenizer/Core/SoundSourceDerivative.h"
 #include "Components/VAction.h"
 #include "Components/VTrack.h"
 #include "Components/VEffect.h"
@@ -804,7 +805,14 @@ TEST_F(AuditionLifecycleTest, ConvertedMediaIsPreparedOnlyForRequestedPlaybackAn
     const auto restoreMode = qScopeGuard([&] { modes.setMode(previousMode); });
     modes.setMode(harken::studio::PreviewMediaMode::Converted);
     const QDir artifacts(QFileInfo(project->projectPath).dir().filePath(QStringLiteral(".cache/pack/media")));
-    const auto encodedFiles = [&] { return artifacts.entryList({QStringLiteral("*.vcm")}, QDir::Files); };
+    const auto encodedFiles = [&] {
+        QStringList files;
+        for (const auto& file : artifacts.entryInfoList({harken::studio::mediaArtifactFileName(QStringLiteral("*"))}, QDir::Files)) {
+            if (harken::studio::SoundSourceDerivative::inspectCachedArtifact(file.completeBaseName(),
+                    artifacts.path(), harken::studio::ConversionFormat::Vorbis)) files.push_back(file.fileName());
+        }
+        return files;
+    };
     QString error;
     harken::studio::bridge::CurrentWorldSoundPreparation preparation;
     ASSERT_TRUE(harken::studio::ProjectManager::prepareRuntimeSounds(*project, preparation, &error));

@@ -25,7 +25,7 @@ def workload(description, folder):
         arguments.extend([str(path), str(int(stable_id))])
     platform = Path(packs[0]["path"]).parent
     media = [{"path": path.relative_to(platform).as_posix(), "sha256": digest(path)}
-             for path in sorted((platform / "Media").rglob("*.smf")) if path.is_file()]
+             for path in sorted((platform / "Media").rglob("*")) if path.is_file()]
     actions = [tuple(int(part) for part in pair) for pair in description["actions"]]
     if (len(actions) != 16 or len(set(actions)) != 16 or any(len(pair) != 2 for pair in actions)):
         raise ValueError("Each workload needs 16 distinct action ID pairs")

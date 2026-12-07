@@ -60,7 +60,7 @@ The input can be moved between machines. Keep the four Pack files, the JSON
 with paths relative to itself, and the optional LLVM decoder profile together.
 For each platform that uses external audio, also copy its complete `Media`
 directory beside its Init Pack, preserving language subdirectories. The build
-records every `.smf` in that directory, including sounds outside the selected
+records every file in that directory, including sounds outside the selected
 Actions. Each workload's `media` list in `identity.json` gives the path relative
 to the Init Pack's directory and the SHA-256 of each file. Workloads with
 embedded audio need only their Packs and can have an empty media list.

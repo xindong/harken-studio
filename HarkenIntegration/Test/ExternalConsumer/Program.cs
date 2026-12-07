@@ -35,8 +35,8 @@ internal static class Program
         try
         {
             foreach (var (path, id) in new[] { (pcmPath, pcmId), (vorbisPath, vorbisId) })
-            foreach (MediaLoadMode mode in new[] { MediaLoadMode.Resident, MediaLoadMode.Stream })
             {
+                const MediaLoadMode mode = MediaLoadMode.Resident;
                 Expect(MediaFiles.Register(id, path, mode), VnResult.VN_OK, "Register " + path + " " + mode);
                 Expect(MediaFiles.Register(id, path, mode), VnResult.VN_IN_USE, "Reject duplicate");
                 Expect(MediaFiles.Unregister(id, mode), VnResult.VN_OK, "Unregister");

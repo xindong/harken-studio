@@ -30,7 +30,7 @@ Build the `harken_extract_media` target with `HARKEN_BUILD_TOOLS=ON`. Run it on 
 Studio Content pack using the sound UUID and a new output path.
 
 ```text
-harken_extract_media <content.pack> <sound-uuid> <output.smf>
+harken_extract_media <content.pack> <sound-uuid> <output-path>
 ```
 
 For an embedded SMF reference the tool copies its exact bytes. For older Pack

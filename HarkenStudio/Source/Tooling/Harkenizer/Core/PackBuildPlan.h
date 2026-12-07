@@ -4,6 +4,7 @@
 
 #include "ActionClosureSemantics.h"
 #include "PlaybackReferenceValidation.h"
+#include <harken_studio/PackMediaReference.h>
 
 #include <QHash>
 #include <QJsonObject>
@@ -19,9 +20,6 @@ struct BindingRuntimeLowering;
 struct MediaBuildSnapshot;
 struct MediaConversionRequest;
 struct SoundSourceDef;
-
-enum class PackMediaLocation { Embedded, SeparateMediaFile };
-enum class PackMediaReadMode { Resident, Stream };
 
 struct PackMediaReference
 {

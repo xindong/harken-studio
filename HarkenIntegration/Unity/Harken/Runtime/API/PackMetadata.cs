@@ -261,7 +261,7 @@ namespace Harken
                         member.source.providerUserData = descriptorPin.AddrOfPinnedObject() + i * sizeof(VnByteSourceDescV1);
                         continue;
                     }
-                    if (source.Input?.PlainFilePath != null && HarkenEngine.NativeAbiMinor >= 7)
+                    if (source.Input?.PlainFilePath != null && HarkenEngine.NativeAbi.IsAtLeast(1, 7))
                     {
                         paths ??= new GCHandle[checked(members.Length * 2)];
                         fileHashes ??= new ulong[members.Length];
@@ -309,7 +309,7 @@ namespace Harken
             {
                 var desc = new VnCanonicalPackSetActivationDescV2
                 {
-                    structSize = HarkenEngine.NativeAbiMinor >= 7 ? (uint)sizeof(VnCanonicalPackSetActivationDescV2)
+                    structSize = HarkenEngine.NativeAbi.IsAtLeast(1, 7) ? (uint)sizeof(VnCanonicalPackSetActivationDescV2)
                         : (uint)Marshal.OffsetOf<VnCanonicalPackSetActivationDescV2>(nameof(VnCanonicalPackSetActivationDescV2.expectedFileHashes)),
                     expectedFileHashes = (IntPtr)hashes,
                     expectedCurrentInitHandle = init.Handle, baseSetRevision = revision, setRevision = revision + 1,

@@ -79,10 +79,10 @@ public:
     }
 
     void AddEmbeddedSmf(VnObjectId id, std::vector<std::uint8_t> blob, std::uint64_t hash) {
-        std::vector<std::uint8_t> locator(sizeof(HkPackEmbeddedSmf));
-        harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedSmf, byteCount), blob.size());
-        harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedSmf, metadataHash), hash);
-        AddEntry(HK_PACK_ENTRY_KIND_EMBEDDED_SMF, id, std::move(locator));
+        std::vector<std::uint8_t> locator(sizeof(HkPackEmbeddedMedia));
+        harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedMedia, byteCount), blob.size());
+        harken::StoreLE64(locator.data() + offsetof(HkPackEmbeddedMedia, metadataHash), hash);
+        AddEntry(HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA, id, std::move(locator));
         entries_.back().encoded = std::move(blob);
     }
 
@@ -114,7 +114,7 @@ public:
         std::vector<std::uint8_t> bytes(
             static_cast<std::size_t>(contentEnd), 0);
         for (std::size_t i = 0; i < entries_.size(); ++i) {
-            if (entries_[i].kind == HK_PACK_ENTRY_KIND_EMBEDDED_SMF) {
+            if (entries_[i].kind == HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA) {
                 harken::StoreLE64(entries_[i].payload.data(), mediaOffsets[i]);
                 const auto& blob = entries_[i].encoded;
                 std::memcpy(bytes.data() + mediaOffsets[i], blob.data(), blob.size());

@@ -137,7 +137,7 @@ VnResult DecodeFile(const std::shared_ptr<const StreamByteSource>& file, PackCan
     std::uint64_t size = 0;
     bool retryWithBytes = false;
     auto result = ReadPackCanonicalSource(file, registry, &image, &unused, &size,
-        &hash, 0, {}, &retryWithBytes, {}, nullptr, nullptr, true);
+        &hash, 0, {}, &retryWithBytes, {}, nullptr, true);
     if (result == VN_OK && !image.soundMediaReferences.empty()) return DecodeBody(image, body);
     if (result != VN_OK && !retryWithBytes) return result;
     // Legacy identity and integrity cover the whole artifact, including sample bytes.
@@ -291,6 +291,20 @@ void PreviewFacts(const ContainerWorldInstallViewV1& view, const PackCanonicalIm
 }
 } // namespace
 
+VnResult Vn_InspectMediaFileRevisionV1(const char* utf8Path, uint64_t maxMetadataBytes,
+                                      uint64_t* outRevision) {
+    return harken::detail::InvokeApi([&]() -> VnResult {
+        if (!utf8Path || !*utf8Path || !maxMetadataBytes || !outRevision) return VN_INVALID_ARG;
+        auto source = OpenStreamByteSource(utf8Path);
+        if (!source) return VN_CONTENT_NOT_LOADED;
+        SmfMedia media;
+        const auto result = OpenSmfMedia(source, 0, source->ByteCount(),
+            static_cast<std::size_t>(std::min<uint64_t>(maxMetadataBytes, SIZE_MAX)), media);
+        if (result == VN_OK) *outRevision = media.metadataHash;
+        return result;
+    });
+}
+
 VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* desc,
                                       VnPackExternalMediaInspectReportV1* report) {
     return harken::detail::InvokeApi([&]() -> VnResult {
@@ -427,7 +441,7 @@ static VnResult InspectCanonicalPack(const char* path, const VnPackInspectDescV1
                 rooted |= view.actions[i].actionStableId == desc->rootActionId;
             if (!rooted) return VN_BAD_PACK;
         }
-        if (!pack.embeddedSmf.empty()) {
+        if (!pack.embeddedMedia.empty()) {
             if (!file) file = MakePackSpanSource({desc->pack.bytes, static_cast<std::size_t>(packBytes)});
             result = ReadEmbeddedMediaFacts(file, pack);
             if (result != VN_OK) return result;

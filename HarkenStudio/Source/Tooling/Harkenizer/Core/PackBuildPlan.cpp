@@ -21,7 +21,7 @@ namespace harken::studio {
 QString PackMediaReference::externalPath() const
 {
     if (location != PackMediaLocation::SeparateMediaFile) return {};
-    return QStringLiteral("Media/") + PackBuildPlanning::packFileName(language, mediaId, QStringLiteral(".smf"));
+    return QStringLiteral("Media/") + PackBuildPlanning::packFileName(language, mediaArtifactFileName(mediaId), {});
 }
 
 QJsonObject PackMediaReference::toJson() const

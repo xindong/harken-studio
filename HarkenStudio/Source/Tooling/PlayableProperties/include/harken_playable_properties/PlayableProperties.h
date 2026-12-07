@@ -89,7 +89,7 @@ enum class PlayablePropertyDefaultV1 : std::uint8_t {
 };
 
 inline constexpr std::uint64_t kPlayablePropertyKnownMaskV1 = HK_PACK_PROPERTY_KNOWN_MASK
-    & ~(HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_MAKE_UP_GAIN) | HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_STREAMING_MODE));
+    & ~HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_MAKE_UP_GAIN);
 
 struct ChassisPresenceV1 {
     std::uint64_t bits = 0;

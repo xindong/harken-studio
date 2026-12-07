@@ -33,6 +33,7 @@
 #include "RuntimeBridge/CurrentWorldSyncBridgeInternal.h"
 #include "Core/Build/PackagingBridge.h"
 
+#include <harken_pack/RuntimeMediaImage.h>
 #include <harken_studio_build/WorldCodec.h>
 #include <harken_studio_build/MediaContentRevision.h>
 #include <harken_studio_build/VariableExecutionFingerprint.h>
@@ -170,7 +171,7 @@ bool appendEntry(bridge::PackBuildSession::CanonicalPackEntry entry, const QStri
                 && std::equal(entry.payload.begin() + offsetof(HkPackMedia, blobBytes), entry.payload.end(),
                               existing->payload.begin() + offsetof(HkPackMedia, blobBytes))
                 && sameMedia(*existing, entry)
-            : existing->payload == entry.payload;
+            : existing->payload == entry.payload && sameMedia(*existing, entry);
         if (existing->vintage != entry.vintage || !samePayload) {
             if (error)
                 *error = QStringLiteral("Conflicting Pack entry %1 in '%2'")
@@ -210,7 +211,8 @@ bool collectEntries(const QByteArray& bytes, const QString& path,
             && record.kind != HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE
             && record.kind != HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY
             && record.kind != HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS) continue;
-        if (resourcesOnly && record.kind != HK_PACK_ENTRY_KIND_MEDIA
+        if (resourcesOnly && record.kind != HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE
+            && record.kind != HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA && record.kind != HK_PACK_ENTRY_KIND_MEDIA
             && record.kind != HK_PACK_ENTRY_KIND_BUS
             && record.kind != HK_PACK_ENTRY_KIND_BUS_SEND
             && record.kind != HK_PACK_ENTRY_KIND_ATTENUATION
@@ -222,7 +224,14 @@ bool collectEntries(const QByteArray& bytes, const QString& path,
         entry.vintage = record.vintage;
         entry.id = record.id;
         entry.relationOrdinal = record.relationOrdinal;
-        if (record.kind == HK_PACK_ENTRY_KIND_MEDIA) {
+        if (record.kind == HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA) {
+            const auto* payload = reinterpret_cast<const std::uint8_t*>(bytes.constData()) + record.offset;
+            entry.payload.assign(payload, payload + sizeof(HkPackEmbeddedMedia));
+            const auto offset = build::LoadLE64(payload);
+            const auto size = build::LoadLE64(payload + offsetof(HkPackEmbeddedMedia, byteCount));
+            entry.embeddedBytes = bytes.sliced(offset, size);
+            build::StoreLE64(entry.payload.data(), 0);
+        } else if (record.kind == HK_PACK_ENTRY_KIND_MEDIA) {
             const harken::studio::build::PackTocEntry toc = harken::studio::build::ReadPackMedia(
                 reinterpret_cast<const std::uint8_t*>(bytes.constData()) + record.offset);
             entry.payload.resize(harken::studio::build::kPackBytes<HkPackMedia>);
@@ -342,6 +351,40 @@ bool preserveBusyWaveformOutputs(const QDir& root, const QStringList& liveNames,
     return true;
 }
 
+bool isPublishedMediaPath(const QString& path)
+{
+    if (!path.startsWith(QStringLiteral("Media/"))) return false;
+    const auto stem = QFileInfo(path).completeBaseName();
+    const auto id = QUuid::fromString(stem);
+    return !id.isNull() && id.toString(QUuid::WithoutBraces) == stem;
+}
+
+bool checkUnrecordedMedia(const QFileInfo& target, const QString& id,
+                         QHash<QString, QMultiHash<QString, QString>>& names, QString* error)
+{
+    const auto directory = target.dir();
+    auto cached = names.find(directory.path());
+    if (cached == names.end()) {
+        cached = names.insert(directory.path(), {});
+        for (const auto& file : directory.entryInfoList(QDir::Files | QDir::NoSymLinks))
+            cached->insert(file.completeBaseName(), file.fileName());
+    }
+    for (const auto& name : cached->values(id)) {
+        const QFileInfo candidate(directory, name);
+        if (candidate == target) continue;
+        QFile file(candidate.filePath());
+        if (!file.open(QIODevice::ReadOnly)) {
+            *error = QStringLiteral("Cannot inspect existing media '%1'").arg(file.fileName());
+            return false;
+        }
+        if (file.read(sizeof(HkSmfHeader::magic)) == QByteArrayView(HK_SMF_MAGIC, sizeof(HkSmfHeader::magic))) {
+            *error = QStringLiteral("Unrecorded media '%1' already has the ID needed for '%2'").arg(file.fileName(), target.filePath());
+            return false;
+        }
+    }
+    return true;
+}
+
 bool scanOutputFiles(const QDir& dir, QStringList* names, QStringList* packs, QString* error,
                      const std::function<bool()>& cancelCheck = {},
                      QStringList* directoryNames = nullptr)
@@ -369,7 +412,7 @@ bool scanOutputFiles(const QDir& dir, QStringList* names, QStringList* packs, QS
                 continue;
             }
             names->append(relative);
-            if (!packs || isWaveformOutputFile(entry)) continue;
+            if (!packs || isWaveformOutputFile(entry) || isPublishedMediaPath(relative)) continue;
             QFile file(entry.absoluteFilePath());
             if (!file.open(QIODevice::ReadOnly)) {
                 *error = QStringLiteral("Cannot inspect export output: %1").arg(entry.absoluteFilePath());
@@ -460,6 +503,8 @@ struct PackMeta
     QString previousResourceFingerprint;
     bool previousValid = false;
     harken::studio::build::WorldCapacitySummaryV1 previousCapacity;
+    QMap<QString, PackMediaReference> externalMedia;
+    int residentMediaCount = 0;
     bool retained = false;
     bool metadataUpdated = false;
     bool skipped = false;
@@ -714,7 +759,7 @@ bool appendCanonicalBindingEntries(
     const bool initPack = meta.packKind == HK_PACK_KIND_INIT;
     std::set<harken::studio::types::ObjectId> localObjectIds;
     for (const auto& entry : *entries) {
-        if (entry.kind == HK_PACK_ENTRY_KIND_MEDIA
+        if (entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE || entry.kind == HK_PACK_ENTRY_KIND_MEDIA
             || entry.kind == HK_PACK_ENTRY_KIND_BUS)
             localObjectIds.insert(entry.id);
     }
@@ -1035,7 +1080,7 @@ bool fillWaveformPackMetadata(const CanonicalPackSetExportRequest& request,
     QJsonArray waveforms;
     std::set<harken::studio::types::ObjectId> mediaIds;
     for (const auto& entry : pack.resourceEntries)
-        if (entry.kind == HK_PACK_ENTRY_KIND_MEDIA)
+        if (entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE || entry.kind == HK_PACK_ENTRY_KIND_MEDIA)
             mediaIds.insert(entry.id);
     const auto& snapshot = *request.options.snapshot;
     const auto& project = *request.project;
@@ -2229,7 +2274,8 @@ bool inspectPackPublication(const QString& directory, const QString& projectId,
                     return reject(QStringLiteral("Pack publication contains another platform's content: %1").arg(path));
         }
         if (!hasPackMetadata) continue;
-        const auto hash = harken::studio::build::Fnv1a64(bytes.constData(), bytes.size());
+        const auto hash = harken::studio::build::Fnv1a64(bytes.constData(),
+            image.hasMediaReferences ? sizeof(HkPackFileHeader) : bytes.size());
         QJsonObject row;
         QString pairError;
         const auto inspectPair = [&] {
@@ -2693,12 +2739,23 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         packs.push_back(std::move(content));
     }
     for (PackMeta& content : packs) {
+        std::set<std::pair<QString, PackMediaLocation>> resident;
         for (const PackBuildVariant& variant : request.plan->variants) {
             if (std::find(content.actionStableIds.begin(), content.actionStableIds.end(),
                           variant.actionStableId) == content.actionStableIds.end()
                 || variant.variant.platform != content.platform
                 || variant.variant.language != content.language)
                 continue;
+            for (const auto& media : variant.closure.media) {
+                const auto ref = variant.mediaReferences.constFind(media.soundStableId);
+                if (ref == variant.mediaReferences.cend()) continue;
+                if (ref->readMode == PackMediaReadMode::Resident) resident.emplace(ref->mediaId, ref->location);
+                if (ref->location == PackMediaLocation::SeparateMediaFile) {
+                    const auto path = request.options.packBuildState
+                        ? request.options.packBuildState->externalMediaPath(*ref) : ref->externalPath();
+                    content.externalMedia.insert(path, *ref);
+                }
+            }
             for (const ActionClosureDiagnostic& diagnostic : variant.closure.diagnostics) {
                 if (diagnostic.code != ActionClosureDiagnosticCode::AmbiguousSourceSelection)
                     continue;
@@ -2709,6 +2766,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                         .arg(content.name, content.platform, content.language, diagnostic.message));
             }
         }
+        content.residentMediaCount = static_cast<int>(resident.size());
     }
 
     QStringList previousPaths;
@@ -2717,7 +2775,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         QString scanError;
         if (!scanOutputFiles(liveDir, &files, nullptr, &scanError, request.options.cancelCheck)) return fail(scanError);
         for (const auto& path : files)
-            if (path.endsWith(bridge::packArtifactExtension())) previousPaths.append(path);
+            if (path.endsWith(bridge::packArtifactExtension()) && !isPublishedMediaPath(path)) previousPaths.append(path);
     } else if (!request.options.forceReexport) {
         for (const auto& pack : packs)
             if (request.options.packBuildState
@@ -2811,8 +2869,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             }
             if (resource.reusedResources) {
                 for (const auto& entry : meta.previousEntries)
-                    if (entry.kind == HK_PACK_ENTRY_KIND_MEDIA
-                        || entry.kind == HK_PACK_ENTRY_KIND_BUS
+                    if (entry.kind == HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA || entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE
+                        || entry.kind == HK_PACK_ENTRY_KIND_MEDIA || entry.kind == HK_PACK_ENTRY_KIND_BUS
                         || entry.kind == HK_PACK_ENTRY_KIND_BUS_SEND
                         || entry.kind == HK_PACK_ENTRY_KIND_ATTENUATION
                         || entry.kind == HK_PACK_ENTRY_KIND_EFFECT_PRESET
@@ -2838,7 +2896,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             if (!appendResources(unit, {})) unit.success = false;
             meta.resourceFingerprint = meta.previousResourceFingerprint;
             for (const auto& entry : meta.resourceEntries)
-                if (entry.kind == HK_PACK_ENTRY_KIND_MEDIA) ++meta.ownedResources;
+                if (entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE || entry.kind == HK_PACK_ENTRY_KIND_MEDIA) ++meta.ownedResources;
             unit.mediaCount = static_cast<int>(meta.ownedResources);
             unit.actionCount = static_cast<int>(meta.actionStableIds.size());
             return unit;
@@ -2924,53 +2982,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                                  .arg(meta.fileName);
                 return unit;
             }
-            if (entry.kind != HK_PACK_ENTRY_KIND_MEDIA)
-                continue;
-            unit.success = false;
-            unit.error = QStringLiteral("Pack '%1' contains invalid media %2")
-                .arg(meta.fileName).arg(harken::studio::objectIdString(entry.id));
-            if (entry.payload.size() != sizeof(HkPackMedia)) return unit;
-            const auto media = harken::studio::build::ReadPackMedia(entry.payload.data());
-            std::uint64_t revision = 0;
-            if (media.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
-                if (!entry.encodedBytes || entry.mediaBytes() != media.blobBytes) return unit;
-                revision = media.blobChecksum ? media.blobChecksum : 1;
-            } else if (meta.soundContentRevisions.count(entry.id) != 0) {
-                ++meta.ownedResources;
-                unit.success = true;
-                unit.error.clear();
-                continue;
-            } else {
-                const auto pcmBytes = entry.mediaBytes();
-                if (media.sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR
-                    || media.blobBytes != pcmBytes || pcmBytes % sizeof(float) != 0
-                    || media.channelCount == 0 || media.frameCount == 0)
-                    return unit;
-                const auto sampleCount = pcmBytes / sizeof(float);
-                if (sampleCount % media.channelCount != 0
-                    || sampleCount / media.channelCount != media.frameCount)
-                    return unit;
-                std::vector<const float*> channels(media.channelCount);
-                for (std::uint16_t channel = 0; channel < media.channelCount; ++channel)
-                    channels[channel] = entry.media->data() + channel * media.frameCount;
-                const bool loopable =
-                    (media.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) != 0;
-                if (!harken::studio::build::ComputeMediaPcmContentRevisionV1(
-                        media.sampleRate, media.channelCount, media.frameCount,
-                        channels.data(), 1, &revision,
-                        loopable ? media.loopStartFrame : 0,
-                        loopable ? media.loopEndFrame : 0))
-                    return unit;
-            }
-            const auto [found, inserted] = meta.soundContentRevisions.emplace(media.soundId, revision);
-            if (!inserted && found->second != revision) {
-                unit.error = QStringLiteral("Control and packed media revisions disagree for Sound %1")
-                    .arg(harken::studio::objectIdString(media.soundId));
-                return unit;
-            }
-            ++meta.ownedResources;
-            unit.success = true;
-            unit.error.clear();
+            if (entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE) ++meta.ownedResources;
         }
         unit.mediaCount = static_cast<int>(meta.ownedResources);
         return unit;
@@ -2981,16 +2993,13 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             buildOptions.mediaPreparation = nullptr;
             if (request.options.snapshot && request.options.snapshot->derivativeCache)
                 request.options.snapshot->derivativeCache->clear();
-            if (request.options.snapshot && request.options.snapshot->mediaCache)
-                request.options.snapshot->mediaCache->clear();
         });
         std::unique_ptr<PackMediaPreparation> mediaPreparation;
         if (request.options.snapshot && request.options.buildContext) {
             mediaPreparation = std::make_unique<PackMediaPreparation>(request.options.snapshot->media,
                 request.options.snapshot->derivativeCache, QUuid(request.options.platform),
-                request.options.packBuildState
-                    ? QDir(PathUtils::getDotCacheDir(QFileInfo(project.projectPath).absolutePath()))
-                        .filePath(QStringLiteral("pack/media")) : QString());
+                QDir(PathUtils::getDotCacheDir(QFileInfo(project.projectPath).absolutePath()))
+                    .filePath(QStringLiteral("pack/media")));
             const auto& sourceIndex = *request.options.buildContext->capabilities->sourceIndex();
             for (const PackMeta& pack : packs) {
                 if (pack.current || pack.failed) continue;
@@ -3807,8 +3816,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 && first.id == second.id && first.relationOrdinal == second.relationOrdinal
                 && first.payload == second.payload && sameMedia(first, second);
         };
-        if ((meta.current || (meta.previousValid && !request.options.forceReexport
-                && meta.packKind == HK_PACK_KIND_INIT))
+        if (meta.previousValid && !request.options.forceReexport
             && entries.size() == meta.previousEntries.size()
             && std::all_of(entries.begin(), entries.end(), [&](const auto& entry) {
                 return std::any_of(meta.previousEntries.begin(), meta.previousEntries.end(),
@@ -3864,6 +3872,78 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         }
     }
     observeStage(PackBuildObservationStage::WritingPacks);
+    QSet<QString> publishedMedia;
+    QHash<QString, QMultiHash<QString, QString>> existingMediaNames;
+    const QDir conversionCache(QDir(PathUtils::getDotCacheDir(QFileInfo(project.projectPath).absolutePath()))
+        .filePath(QStringLiteral("pack/media")));
+    const auto publishMedia = [&](const PackMeta& pack, QString* error) {
+        for (auto it = pack.externalMedia.cbegin(); it != pack.externalMedia.cend(); ++it) {
+            const auto& relative = it.key();
+            const auto& ref = it.value();
+            if (publishedMedia.contains(relative)) continue;
+            const auto target = liveDir.filePath(relative);
+            if (!safePublicationPath(liveDir, relative)) {
+                *error = QStringLiteral("Invalid external media path '%1'").arg(target);
+                return false;
+            }
+            const auto& state = request.options.packBuildState;
+            bool current = state && state->isExternalMediaCurrent(ref.mediaId, relative, ref.conversionKey);
+            if (!current) {
+                const auto previous = state ? state->previousExternalMedia(ref.mediaId) : QJsonObject{};
+                const auto oldPath = previous.value(QStringLiteral("path")).toString();
+                const auto oldTarget = liveDir.filePath(oldPath);
+                if (oldPath.isEmpty() && !checkUnrecordedMedia(QFileInfo(target), ref.mediaId, existingMediaNames, error))
+                    return false;
+                if (!oldPath.isEmpty() && oldPath != relative && QFileInfo::exists(oldTarget)) {
+                    const auto oldKey = previous.value(QStringLiteral("conversionKey")).toString();
+                    if (QFileInfo(oldPath).path() != QFileInfo(relative).path()
+                        || QFileInfo(oldPath).completeBaseName() != ref.mediaId
+                        || !safePublicationPath(liveDir, oldPath)
+                        || !state->isExternalMediaCurrent(ref.mediaId, oldPath, oldKey)) {
+                        *error = QStringLiteral("Cannot identify previously published media '%1'").arg(oldTarget);
+                        return false;
+                    }
+                    if (QFileInfo(oldTarget) == QFileInfo(target)) {
+                        if (!preserveOutputFileSpelling(target, error)) return false;
+                    } else if (!QFile::rename(oldTarget, target)) {
+                        *error = QStringLiteral("Cannot rename published media '%1' to '%2'").arg(oldTarget, target);
+                        return false;
+                    }
+                    current = oldKey == ref.conversionKey;
+                }
+            }
+            if (!current) {
+                QFile source(conversionCache.filePath(mediaArtifactFileName(ref.conversionKey)));
+                if (!source.open(QIODevice::ReadOnly)) {
+                    *error = QStringLiteral("Cannot read converted media '%1' for '%2': %3")
+                        .arg(source.fileName(), target, source.errorString());
+                    return false;
+                }
+                QSaveFile output(target);
+                if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !output.open(QIODevice::WriteOnly)) {
+                    *error = QStringLiteral("Cannot create external media '%1': %2").arg(target, output.errorString());
+                    return false;
+                }
+                QByteArray buffer(64 * 1024, Qt::Uninitialized);
+                for (;;) {
+                    if (exportCanceled(request.options.cancelCheck, error)) return false;
+                    const auto count = source.read(buffer.data(), buffer.size());
+                    if (count == 0) break;
+                    if (count < 0 || output.write(buffer.constData(), count) != count) {
+                        *error = QStringLiteral("Cannot copy converted media '%1' to '%2': %3")
+                            .arg(source.fileName(), target, count < 0 ? source.errorString() : output.errorString());
+                        return false;
+                    }
+                }
+                if (!output.commit()) {
+                    *error = QStringLiteral("Cannot replace external media '%1': %2").arg(target, output.errorString());
+                    return false;
+                }
+            }
+            publishedMedia.insert(relative);
+        }
+        return true;
+    };
     QSet<qulonglong> completed;
     for (PackMeta& pack : packs) {
         if (exportCanceled(request.options.cancelCheck, &result.error)) return fail(result.error);
@@ -3883,7 +3963,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             observeUnit(pack, PackBuildObservationStage::Writing);
             QElapsedTimer timer;
             timer.start();
-            unit = writeUnit(pack);
+            if (publishMedia(pack, &unit.error)) unit = writeUnit(pack);
             pack.elapsedNanoseconds += timer.nsecsElapsed();
         }
         if (unit.success && !pack.retained) {
@@ -3897,6 +3977,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                         {QStringLiteral("name"), action->name}, {QStringLiteral("guid"), objectIdString(action->runtimeId())}};
                 }
             }
+            if (unit.success && project.buildExportPackMetadata && !pack.externalMedia.isEmpty())
+                pack.packMetadata.insert(QStringLiteral("media"), QJsonArray::fromStringList(pack.externalMedia.keys()));
             if (unit.success && project.buildExportWaveforms) {
                 QString error = waveformOutputError;
                 if (!error.isEmpty() || !fillWaveformPackMetadata(request, pack, waveformOutputRoot,
@@ -3917,7 +3999,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 } else {
                     auto ids = worldMetadataObjectIds(*body.ProductionView());
                     for (const auto& entry : pack.resourceEntries) {
-                        if (entry.kind == HK_PACK_ENTRY_KIND_MEDIA
+                        if (entry.kind == HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE || entry.kind == HK_PACK_ENTRY_KIND_MEDIA
                             || entry.kind == HK_PACK_ENTRY_KIND_ATTENUATION) ids.insert(entry.id);
                         if (entry.kind == HK_PACK_ENTRY_KIND_BINDING_DEFINITION) {
                             harken::studio::types::ObjectId id;
@@ -3994,6 +4076,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         if (!pack.retained || pack.packKind == HK_PACK_KIND_INIT) {
             result.fileSize += unit.fileSize;
             result.mediaCount += unit.mediaCount;
+            result.residentMediaCount += pack.residentMediaCount;
             result.objectCount += unit.objectCount;
             result.actionCount += unit.actionCount;
             const auto path = liveDir.filePath(pack.fileName);
@@ -4006,6 +4089,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         }
         QJsonObject output{{QStringLiteral("key"), pack.unitKey},
                            {QStringLiteral("path"), pack.fileName}};
+        if (!pack.externalMedia.isEmpty())
+            output.insert(QStringLiteral("externalMedia"), QJsonArray::fromStringList(pack.externalMedia.keys()));
         if (!pack.retained)
             output.insert(QStringLiteral("media"), unit.media);
         else if (retainedMedia)
@@ -4059,6 +4144,8 @@ ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
                 keep.append(root.relativeFilePath(directory.filePath(path)));
                 keep.append(root.relativeFilePath(directory.filePath(QDir::cleanPath(
                     QDir(file.path()).filePath(file.completeBaseName() + QStringLiteral(".json"))))));
+                for (const auto& media : row.value(QStringLiteral("externalMedia")).toArray())
+                    keep.append(root.relativeFilePath(directory.filePath(media.toString())));
                 keep.append(packMetadataWaveformFiles(row.value(QStringLiteral("packMetadata")).toObject(),
                     directory.filePath(path), root));
             }
@@ -4112,7 +4199,8 @@ ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
                 errors.append(QStringLiteral("Cannot remove obsolete output '%1'").arg(path));
                 continue;
             }
-            if (relative.endsWith(bridge::packArtifactExtension())) ++result.removedPackCount;
+            if (relative.endsWith(bridge::packArtifactExtension()) && !isPublishedMediaPath(relative.section(QLatin1Char('/'), 1)))
+                ++result.removedPackCount;
         }
         std::sort(directories.begin(), directories.end(), [](const auto& a, const auto& b) {
             const auto aDepth = a.count(QLatin1Char('/'));

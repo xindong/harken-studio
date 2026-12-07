@@ -232,7 +232,7 @@ namespace Harken
 
         private bool CanAcquireNamedDirectory(int count)
         {
-            return HarkenEngine.NativeAbiMinor >= 3 && !namedEntryMissing && !directEntryMissing &&
+            return HarkenEngine.NativeAbi.IsAtLeast(1, 3) && !namedEntryMissing && !directEntryMissing &&
                 initSelection != null && Language.Length == 0 && !HasActionLanguageOverrides && count > 0 && count <= SmallBatchLimit &&
                 (directoryLease == null ? KnownOwnerCount == 0 :
                     directoryLease.Scope == null && directoryLease.Names.Length == count);

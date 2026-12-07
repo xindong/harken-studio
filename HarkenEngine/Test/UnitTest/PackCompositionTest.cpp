@@ -518,7 +518,7 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     VnObjectId actionId, VnObjectId soundId, std::uint64_t contentRevision,
     std::int64_t delayNanoseconds, float authoredSpread = 0.0f,
     std::uint32_t authoredStableOrder = 0, VnObjectId parentAction = {},
-    std::int64_t parentDelay = 0, std::uint32_t loops = 1, VnObjectId project = {}, bool streaming = false) {
+    std::int64_t parentDelay = 0, std::uint32_t loops = 1, VnObjectId project = {}) {
     PlayablePropertyProgramViewV1 property{};
     property.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
     property.authoredStableOrder = authoredStableOrder;
@@ -528,7 +528,6 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     property.compatibilityFingerprint = 1;
     property.payload = DelayedPlayPayload();
     property.payload.values[3].bits = loops;
-    if (streaming) { property.payload.presentMask |= UINT64_C(1) << 4; property.payload.values[4].bits = 1; }
     if (loops != 1) property.payload.presentMask |= UINT64_C(1) << 3;
     property.payload.values[9].bits =
         std::bit_cast<std::uint32_t>(authoredSpread);
@@ -10100,7 +10099,7 @@ TEST(PackCompositionContract, IndependentCompressedOwnersMatchPcmDuringReplaceme
             builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, rev, rev));
             builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
                 DelayedPlayPartitionPayload(packId, rev, action, sound, prepared[0].Facts().contentRevision,
-                    0, 0, 0, {}, 0, scenario == 1 ? 1 : 2, {}, false));
+                    0, 0, 0, {}, 0, scenario == 1 ? 1 : 2));
             builder.AddMedia(sound, std::vector<float>(media.frames * media.channels), media.channels,
                 media.sampleRate, media.loopStart, media.loopEnd);
             const auto bytes = builder.Build();

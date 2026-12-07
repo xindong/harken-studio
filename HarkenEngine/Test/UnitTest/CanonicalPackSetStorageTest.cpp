@@ -708,10 +708,10 @@ TEST(CanonicalPackSetStorage, IndependentContentSurvivesRawReaderWithoutReferenc
         ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({next.Input(handleB)}, {}, registry, &replacement));
         const auto bytes = packs.Entries(handleB)->front().registration.Cost().privateBytes;
         ASSERT_GT(bytes, 0u);
-        EXPECT_FALSE(packs.FitsResidentMediaBudget(replacement, 2 * bytes, 0));
-        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 3 * bytes, 0));
+        EXPECT_FALSE(packs.FitsResidentMediaBudget(replacement, 2 * bytes));
+        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 3 * bytes));
         raw.useCount->fetch_sub(1, std::memory_order_acq_rel);
-        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 2 * bytes, 0));
+        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 2 * bytes));
         raw.useCount->fetch_add(1, std::memory_order_acq_rel);
         packs.CommitPreparedSet(&replacement, registry);
     }

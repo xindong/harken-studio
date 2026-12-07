@@ -774,8 +774,8 @@ namespace Harken
     /// <summary>Harken.h #define constants.</summary>
     public static class VnConstants
     {
-        public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 11u;
+        public const uint VN_ABI_VERSION_MAJOR = 2u;
+        public const uint VN_ABI_VERSION_MINOR = 0u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -808,12 +808,6 @@ namespace Harken
         internal const uint VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES = 316u;
         internal const uint VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN = 1u;
         internal const uint VN_MEDIA_LOAD_RESIDENT = 0u;
-        internal const uint VN_MEDIA_LOAD_STREAM = 1u;
-        public const uint VN_STREAM_SOURCE_REGISTER = 0u;
-        public const uint VN_STREAM_SOURCE_REPLACE = 1u;
-        public const uint VN_STREAM_SOURCE_PREPARING = 1u;
-        public const uint VN_STREAM_SOURCE_READY = 2u;
-        public const uint VN_STREAM_SOURCE_FAILED = 3u;
         public const int VN_BYTE_READ_OK = 0;
         public const int VN_BYTE_READ_CANCELLED = 1;
         public const int VN_BYTE_READ_IO_ERROR = 2;
@@ -2452,15 +2446,6 @@ namespace Harken
     public IntPtr userData;
     public IntPtr readAt;
     public IntPtr release;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct VnStreamSourceInfoV1
-    {
-    public uint structSize;
-    public uint state;
-    public int result;
-    public uint reserved0;
     }
 
     [StructLayout(LayoutKind.Sequential)]

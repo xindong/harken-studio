@@ -8,216 +8,8 @@
 #include <new>
 
 namespace harken {
-namespace {
-std::atomic<std::uint64_t> g_sourceRequestIdentity{0};
-std::uint64_t NextSourceRequestIdentity() noexcept {
-    auto previous = g_sourceRequestIdentity.load(std::memory_order_relaxed);
-    while (previous != UINT64_MAX) {
-        if (g_sourceRequestIdentity.compare_exchange_weak(previous, previous + 1,
-                std::memory_order_relaxed)) return previous + 1;
-    }
-    return 0;
-}
-constexpr auto kIoPoll = std::chrono::milliseconds(2);
-}
-
-VnResult StreamManager::BeginSource(VnSoundId id,
-    std::shared_ptr<const StreamByteSource> source, bool replace,
-    std::uint64_t expected, SourceToken* out) {
-    if (!source) return VN_INVALID_ARG;
-    return BeginSourceImpl(id, std::move(source), nullptr, replace, expected, out);
-}
-
-VnResult StreamManager::BeginFileSource(VnSoundId id, const char* path,
-    bool replace, std::uint64_t expected, SourceToken* out) {
-    if (path == nullptr) return VN_INVALID_ARG;
-    return BeginSourceImpl(id, {}, path, replace, expected, out);
-}
-
-VnResult StreamManager::BeginSourceImpl(VnSoundId id,
-    std::shared_ptr<const StreamByteSource> source, const char* path,
-    bool replace, std::uint64_t expected, SourceToken* out) {
-    if (out == nullptr) return VN_INVALID_ARG;
-    *out = {};
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
-    for (const auto& pending : m_sourceRequests)
-        if (pending && !pending->discard && pending->soundId == id) return VN_IN_USE;
-    StreamFile* current = nullptr;
-    for (const auto& file : m_files) {
-        if (!file || file->packRange) continue;
-        if (!file->retiring && file->soundId == id) current = file.get();
-        if (replace && file->retiring && file->retiredFromId == id) return VN_IN_USE;
-    }
-    if (!replace && current) return VN_IN_USE;
-    if (replace && !current) return VN_UNKNOWN_ID;
-    if (replace && expected != current->sourceGeneration) return VN_STALE_HANDLE;
-    try {
-        if (StreamRequestFaultForTests() == StreamRequestFault::Enqueue) return VN_BAD_STREAM_FILE;
-        auto pending = std::make_unique<SourceRequest>();
-        pending->candidate = std::make_unique<StreamFile>();
-        pending->soundId = id;
-        pending->candidate->soundId = id;
-        pending->replace = replace;
-        pending->expectedOldGeneration = expected;
-        if (path) pending->path = path;
-        auto position = std::find_if(m_sourceRequests.begin(), m_sourceRequests.end(),
-                                    [](const auto& item) { return !item; });
-        if (position == m_sourceRequests.end()) {
-            m_sourceRequests.emplace_back();
-            position = m_sourceRequests.end() - 1;
-        }
-        pending->generation = NextSourceRequestIdentity();
-        if (pending->generation == 0) return VN_BACKPRESSURE;
-        // No potentially failing operation follows this ownership transfer.
-        pending->candidate->source = std::move(source);
-        out->value = pending->generation;
-        *position = std::move(pending);
-        m_serviceWake.Signal();
-        return VN_OK;
-    } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::StreamStorage); return VN_BACKPRESSURE; }
-}
-
-StreamManager::PreparationState StreamManager::QuerySource(SourceToken token, VnResult* error,
-    VnSoundId* soundId, bool* replace) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (error) *error = VN_STALE_HANDLE;
-    for (const auto& request : m_sourceRequests) {
-        if (!request || request->generation != token.value) continue;
-        if (soundId) *soundId = request->soundId;
-        if (replace) *replace = request->replace;
-        if (error) *error = WorkerState() == StreamWorkerState::Failed ? VN_DEVICE_ERROR
-            : (request->ioLane < 0 ? request->result : VN_OK);
-        return request->state;
-    }
-    return PreparationState::Invalid;
-}
-
-bool StreamManager::HasPendingSource(VnSoundId id) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return std::any_of(m_sourceRequests.begin(), m_sourceRequests.end(), [&](const auto& request) {
-        return request && !request->discard && request->soundId == id;
-    });
-}
-
-std::uint64_t StreamManager::SourcePreparationBytes() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    std::uint64_t bytes = m_sourceRequests.capacity() * sizeof(std::unique_ptr<SourceRequest>);
-    for (const auto& request : m_sourceRequests) {
-        if (!request) continue;
-        bytes += sizeof(SourceRequest) + request->path.capacity();
-        bytes += request->metadataBytes.load(std::memory_order_acquire);
-    }
-    return bytes;
-}
-
-bool StreamManager::CancelSource(SourceToken token) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (auto& request : m_sourceRequests) {
-        if (!request || request->generation != token.value || request->discard) continue;
-        request->discard = true;
-        request->state = PreparationState::Cancelled;
-        request->cancelled.store(true, std::memory_order_release);
-        m_serviceWake.Signal();
-        return true;
-    }
-    return false;
-}
-
-VnResult StreamManager::TakeSource(SourceToken token, StreamFacts* out, VnResult authority) {
-    if (out) *out = {};
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (WorkerState() != StreamWorkerState::Ready || m_shutdown) return VN_DEVICE_ERROR;
-    for (auto& request : m_sourceRequests) {
-        if (!request || request->generation != token.value) continue;
-        if (request->state == PreparationState::Preparing) return VN_BACKPRESSURE;
-        if (request->state == PreparationState::Failed) return request->result;
-        if (request->state != PreparationState::Ready) return VN_STALE_HANDLE;
-        VnResult refusal = VN_OK;
-        bool retryable = false;
-        StreamFile* previous = nullptr;
-        for (auto& file : m_files) {
-            if (!file || file->packRange) continue;
-            if (!file->retiring && file->soundId == request->soundId) previous = file.get();
-            if (request->replace && file->retiring && file->retiredFromId == request->soundId) {
-                refusal = VN_IN_USE;
-                retryable = true;
-            }
-        }
-        if (WorkerState() != StreamWorkerState::Ready || m_shutdown) refusal = VN_DEVICE_ERROR;
-        else if (request->replace && (!previous || previous->sourceGeneration != request->expectedOldGeneration))
-            refusal = VN_STALE_HANDLE;
-        else if (!request->replace && previous) refusal = VN_IN_USE;
-        else if (m_lastSourceGeneration == UINT64_MAX) refusal = VN_BACKPRESSURE;
-        if (authority != VN_OK) { refusal = authority; retryable = false; }
-        if (refusal == VN_OK) {
-            try {
-                if (request->candidate->vorbis && !m_codec->PrepareWorkspaces()) return VN_BACKPRESSURE;
-                auto empty = std::find_if(m_files.begin(), m_files.end(), [](const auto& file) { return !file; });
-                if (empty == m_files.end()) {
-                    if (m_files.size() == UINT32_MAX) throw std::bad_alloc{};
-                    m_files.emplace_back();
-                    empty = m_files.end() - 1;
-                }
-                auto& record = *request->candidate;
-                record.sourceGeneration = ++m_lastSourceGeneration;
-                if (previous) {
-                    previous->retiring = true;
-                    m_retiringFileCount.fetch_add(1, std::memory_order_relaxed);
-                    previous->retiredFromId = previous->soundId;
-                    previous->soundId = {};
-                }
-                if (out) {
-                    out->fileIndex = static_cast<std::uint32_t>(empty - m_files.begin());
-                    out->sourceGeneration = record.sourceGeneration;
-                    out->contentRevision = record.contentRevision;
-                    out->sampleRate = record.toc.sampleRate;
-                    out->channelCount = record.toc.channelCount;
-                    out->frameCount = record.toc.frameCount;
-                    out->flags = record.toc.flags;
-                    out->loopStartFrame = record.toc.loopStartFrame;
-                    out->loopEndFrame = record.toc.loopEndFrame;
-                }
-                *empty = std::move(request->candidate);
-                request.reset();
-                m_serviceWake.Signal();
-                return VN_OK;
-            } catch (const std::bad_alloc&) { refusal = VN_BACKPRESSURE; }
-        }
-        if (refusal == VN_BACKPRESSURE || (retryable && refusal == VN_IN_USE)) return refusal;
-        request->state = PreparationState::Failed;
-        request->result = refusal;
-        return refusal;
-    }
-    return VN_STALE_HANDLE;
-}
-
-VnResult StreamManager::RegisterSourceAndWait(VnSoundId id, const char* path, bool replace) {
-    StreamFacts current;
-    if (replace && !FindFile(id, &current))
-        return WorkerState() == StreamWorkerState::Ready ? VN_UNKNOWN_ID : VN_DEVICE_ERROR;
-    SourceToken token;
-    const auto accepted = BeginFileSource(id, path, replace, current.sourceGeneration, &token);
-    if (accepted != VN_OK) return accepted;
-    {
-        std::unique_lock<std::mutex> lock(m_mutex);
-        for (;;) {
-            bool preparing = false;
-            for (const auto& request : m_sourceRequests)
-                if (request && request->generation == token.value)
-                    preparing = request->state == PreparationState::Preparing;
-            if (!preparing || WorkerState() != StreamWorkerState::Ready || m_shutdown) break;
-            m_done.wait_for(lock, kIoPoll);
-        }
-    }
-    const auto result = WorkerState() == StreamWorkerState::Ready ? TakeSource(token) : VN_DEVICE_ERROR;
-    if (result != VN_OK) CancelSource(token);
-    return result;
-}
-
 void StreamManager::QueueCleanup(std::unique_ptr<StreamFile> file) noexcept {
     if (!file) return;
-    if (file->retiring) m_retiringFileCount.fetch_sub(1, std::memory_order_relaxed);
     file->nextCleanup = std::move(m_cleanup);
     m_cleanup = std::move(file);
 }
@@ -253,14 +45,11 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
     // All other lanes and the manager have joined before this final owner runs.
     decltype(m_adoptedSources) adopted;
     decltype(m_files) files;
-    decltype(m_sourceRequests) requests;
     std::unique_ptr<StreamFile> cleanup;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         adopted.swap(m_adoptedSources);
         files.swap(m_files);
-        m_retiringFileCount.store(0, std::memory_order_relaxed);
-        requests.swap(m_sourceRequests);
         cleanup = std::move(m_cleanup);
     }
     while (cleanup) {
@@ -276,8 +65,6 @@ void StreamManager::DrainCleanupAfterStop() noexcept {
 void StreamManager::StopIo() noexcept {
     for (auto& lane : m_ioLanes) lane->cancelled.store(true, std::memory_order_release);
     for (auto& slot : m_slots) slot.io.cancelled.store(true, std::memory_order_release);
-    for (auto& request : m_sourceRequests)
-        if (request) request->cancelled.store(true, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(m_ioMutex);
         m_ioStop.store(true, std::memory_order_release);
@@ -317,20 +104,11 @@ void StreamManager::IoMain(std::size_t index) {
                 lane.valid = RunChunkJob(lane.chunk, lane.slot->window);
 #endif
                 break;
-            case IoLane::Kind::Source:
-                ValidateSourceSlice(*lane.request);
-                break;
             case IoLane::Kind::Cleanup:
                 lane.cleanup.reset();
                 break;
             }
-        } catch (const std::bad_alloc&) {
-            lane.exception = true;
-            if (lane.kind == IoLane::Kind::Source) lane.request->result = VN_BACKPRESSURE;
-        } catch (...) {
-            lane.exception = true;
-            if (lane.kind == IoLane::Kind::Source) lane.request->result = VN_BAD_STREAM_FILE;
-        }
+        } catch (...) { lane.exception = true; }
         lane.state.store(3, std::memory_order_release);
         m_serviceWake.Signal();
     }
@@ -406,16 +184,6 @@ void StreamManager::SettleIo() {
             }
             slot.ioLane = -1;
             lane.slot = nullptr;
-        } else if (lane.kind == IoLane::Kind::Source) {
-            auto& request = *lane.request;
-            request.ioLane = -1;
-            if (WorkerState() == StreamWorkerState::Failed) request.result = VN_DEVICE_ERROR;
-            if (!request.discard && request.state == PreparationState::Preparing) {
-                if (request.result != VN_OK) request.state = PreparationState::Failed;
-                else if (request.phase == 3) request.state = PreparationState::Ready;
-            }
-            lane.request = nullptr;
-            m_done.notify_all();
         }
         lane.state.store(0, std::memory_order_release);
     }
@@ -434,21 +202,12 @@ void StreamManager::SettleIo() {
         slot.ioLane = -1;
         slot.io.state.store(0, std::memory_order_release);
     }
-    for (auto& request : m_sourceRequests) {
-        if (request && request->discard && request->ioLane < 0) {
-            QueueCleanup(std::move(request->candidate));
-            request.reset();
-        }
-    }
 }
 
 void StreamManager::ServiceRequests() {
     for (auto iterator = m_batch.begin(); iterator != m_batch.end();) {
         auto& request = **iterator;
-        if (request.kind == Request::Kind::Unregister) {
-            HandleUnregister(request);
-            request.done = true;
-        } else if (request.kind == Request::Kind::Reap) {
+        if (request.kind == Request::Kind::Reap) {
             // Settle/detach/close already ran before request processing.
             request.done = true;
         } else {
@@ -569,31 +328,14 @@ void StreamManager::DispatchIo() {
         m_ioWake.notify_all();
     };
     QueueDrainedAdoptedSources();
-    auto& sourceLane = *m_ioLanes[kSourceIoLane];
-    if (sourceLane.state.load(std::memory_order_acquire) == 0 && m_cleanup) {
-        sourceLane.kind = IoLane::Kind::Cleanup;
-        sourceLane.cleanup = std::move(m_cleanup);
-        m_cleanup = std::move(sourceLane.cleanup->nextCleanup);
-        dispatch(sourceLane);
+    auto& cleanupLane = *m_ioLanes[kCleanupIoLane];
+    if (cleanupLane.state.load(std::memory_order_acquire) == 0 && m_cleanup) {
+        cleanupLane.kind = IoLane::Kind::Cleanup;
+        cleanupLane.cleanup = std::move(m_cleanup);
+        m_cleanup = std::move(cleanupLane.cleanup->nextCleanup);
+        dispatch(cleanupLane);
     }
     if (WorkerState() != StreamWorkerState::Ready) return;
-    auto source = [&] {
-        if (sourceLane.state.load(std::memory_order_acquire) != 0) return false;
-        for (std::size_t n = 0; n < m_sourceRequests.size(); ++n) {
-            const auto i = (m_sourceCursor + n) % m_sourceRequests.size();
-            auto& request = m_sourceRequests[i];
-            if (!request || request->discard || request->ioLane >= 0 ||
-                request->state != PreparationState::Preparing) continue;
-            request->ioLane = kSourceIoLane;
-            sourceLane.kind = IoLane::Kind::Source;
-            sourceLane.request = request.get();
-            m_sourceCursor = i + 1;
-            dispatch(sourceLane);
-            return true;
-        }
-        return false;
-    };
-    (void)source();
     if (m_slots.size() == 0) return;
     auto& prepare = *m_ioLanes[kPreparationIoLane];
     std::size_t queuedSteady = 0;
@@ -605,7 +347,7 @@ void StreamManager::DispatchIo() {
         if (slot.ioLane >= 0 || slot.feedStopped || slot.packetCapacityLimited ||
             slot.ring.state.load(std::memory_order_acquire) != StreamSlotState::Active ||
             slot.passGoal <= slot.ring.writeIndex.load(std::memory_order_relaxed)) continue;
-        const double time = static_cast<double>(slot.ring.ReadAvailable()) / m_files[slot.fileIndex]->toc.sampleRate;
+        const double time = static_cast<double>(slot.ring.ReadAvailable()) / m_files[slot.fileIndex]->packRange->sampleRate;
         if (slot.ring.startPromoted.load(std::memory_order_acquire)) {
             m_refillCandidates.push_back({&slot, time});
         } else if (time < leastTime) {

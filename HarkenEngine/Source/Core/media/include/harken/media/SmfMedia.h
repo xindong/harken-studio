@@ -2,15 +2,12 @@
 #define HARKEN_MEDIA_SMF_MEDIA_H
 #include "harken/media/StreamByteSource.h"
 #include <harken/Harken.h>
-#include <harken_pack/PackMedia.h>
+#include <harken_pack/RuntimeMediaImage.h>
 #include <span>
 #include <vector>
 
 namespace harken {
-struct SmfInfo {
-    std::uint32_t sampleRate = 0, channelCount = 0, sampleFormat = 0;
-    std::uint64_t frameCount = 0, loopStartFrame = 0, loopEndFrame = 0;
-};
+using SmfInfo = runtime_media::Info;
 struct SmfMedia {
     SmfInfo info;
     std::uint32_t pcmChunkFrames = 0;

@@ -10,6 +10,7 @@ namespace Harken
     internal sealed class ApkPackSource
     {
         private readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Entry> media = new Dictionary<string, Entry>(StringComparer.Ordinal);
         internal sealed class Entry
         {
             internal string Path;
@@ -93,13 +94,32 @@ namespace Harken
                 string relative = name.Substring(prefix.Length);
                 if (!PackPaths.IsSafeRelativePath(relative) || (flags & 1) != 0 || (method == 0 && compressed != length))
                     throw new InvalidDataException();
-                entries.Add(relative, new Entry { Path = path, Name = name, Method = method,
-                    Length = length, Header = header, Directory = directory });
+                var entry = new Entry { Path = path, Name = name, Method = method,
+                    Length = length, Header = header, Directory = directory };
+                entries.Add(relative, entry);
             }
             if (file.Position != limit) throw new InvalidDataException();
+            foreach (var asset in entries)
+            {
+                string relative = asset.Key;
+                if (!relative.StartsWith("Media/", StringComparison.Ordinal)) continue;
+                int fileName = relative.LastIndexOf('/') + 1;
+                string id = PackPaths.MediaFileId(relative.Substring(fileName));
+                if (id == null) continue;
+                string key = relative.Substring(0, fileName) + id;
+                if (relative.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) && entries.ContainsKey(key)) continue;
+                media[key] = media.ContainsKey(key) ? null : asset.Value;
+            }
         }
 
         internal Entry Find(string relative) => entries.TryGetValue(relative, out var entry) ? entry : null;
+
+        internal VnResult FindMedia(VnObjectId id, string language, out Entry entry)
+        {
+            string key = string.IsNullOrEmpty(language) ? "Media/" + id : "Media/" + language + "/" + id;
+            if (!media.TryGetValue(key, out entry)) return VnResult.VN_CONTENT_NOT_LOADED;
+            return entry == null ? VnResult.VN_BAD_PACK : VnResult.VN_OK;
+        }
 
         private static readonly VnResolveMediaSourceFn ResolveFn = Resolve;
         private static readonly VnByteSourceReleaseFn ReleaseFn = Release;
@@ -127,8 +147,8 @@ namespace Harken
             {
                 string lang = Marshal.PtrToStringUTF8(language);
                 var apk = (ApkPackSource)GCHandle.FromIntPtr(context).Target;
-                var entry = apk.Find("Media/" + (string.IsNullOrEmpty(lang) ? "" : lang + "/") + id + ".smf");
-                if (entry == null) return VnResult.VN_CONTENT_NOT_LOADED;
+                var result = apk.FindMedia(id, lang, out var entry);
+                if (result != VnResult.VN_OK) return result;
                 if (entry.Method != 0) return VnResult.VN_BAD_STREAM_FILE;
                 if (output != IntPtr.Zero)
                 {

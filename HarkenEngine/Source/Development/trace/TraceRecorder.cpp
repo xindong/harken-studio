@@ -856,11 +856,11 @@ void TraceRecorder::EmitBarrier(std::uint16_t type,
     CommitRecord(start);
 }
 
-std::uint64_t TraceRecorder::ObserveSmfOpens(const SmfExternalLocator& locator) noexcept {
+std::uint64_t TraceRecorder::ObserveSmfOpens(const ExternalMediaLocator& locator) noexcept {
     if (!m_active) return 0;
     try {
         if (!m_smfObserver) {
-            auto observer = std::make_shared<SmfExternalLocator::Observer>();
+            auto observer = std::make_shared<ExternalMediaLocator::Observer>();
             observer->onOpen = [this](std::uint64_t token, VnResult result, auto& source) {
                 RecordSmfOpen(token, result, source);
             };
@@ -1631,7 +1631,7 @@ void Stop(TraceRecorder* recorder) noexcept { recorder->Stop(); }
 void UpdateBegin(TraceRecorder* recorder) noexcept { recorder->UpdateBegin(); }
 void UpdateEnd(TraceRecorder* recorder) noexcept { recorder->UpdateEnd(); }
 
-std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const SmfExternalLocator& locator) noexcept {
+std::uint64_t ObserveSmfOpens(TraceRecorder* recorder, const ExternalMediaLocator& locator) noexcept {
     return recorder->ObserveSmfOpens(locator);
 }
 

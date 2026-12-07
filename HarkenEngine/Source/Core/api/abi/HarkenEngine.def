@@ -14,17 +14,13 @@ EXPORTS
     Vn_ApplyVoiceBinding
     Vn_AttachBinding
     Vn_BeginOutputPreparation
-    Vn_BeginStreamFile
-    Vn_BeginStreamSource
     Vn_BindVoiceAttenuation
     Vn_CancelOutputPreparation
-    Vn_CancelStreamSource
     Vn_ClearBusEffect
     Vn_ClearBusEffectDynamicRoute
     Vn_ClearVoiceBinding
     Vn_ClearVoiceEffect
     Vn_ClearVoiceSend
-    Vn_CommitStreamSource
     Vn_CommitVoiceStart
     Vn_ConnectBusSend
     Vn_CreateBus
@@ -41,6 +37,7 @@ EXPORTS
     Vn_InspectCanonicalPackSourceV1
     Vn_InspectCanonicalPackV1
     Vn_InspectInitPack
+    Vn_InspectMediaFileRevisionV1
     Vn_InspectPackExternalMediaV1
     Vn_LoadCurrentWorld
     Vn_LoadPack
@@ -53,7 +50,6 @@ EXPORTS
     Vn_QueryActionStep
     Vn_QueryHostOutputFormat
     Vn_QueryPackFormatVersion
-    Vn_QueryStreamSource
     Vn_QueryVariable
     Vn_QueryVariableCatalog
     Vn_QueryVariableTicket
@@ -61,7 +57,6 @@ EXPORTS
     Vn_RegisterBinding
     Vn_RegisterMediaFile
     Vn_RegisterPCM
-    Vn_RegisterStreamFile
     Vn_ReleaseActionFiring
     Vn_ReleaseActionSeek
     Vn_RenderHostOutput
@@ -70,7 +65,6 @@ EXPORTS
     Vn_ReplaceBinding
     Vn_ReplacePCM
     Vn_ReplacePack
-    Vn_ReplaceStreamFile
     Vn_ResetBusDownmixMatrix
     Vn_ResetBusEffect
     Vn_ResetValues
@@ -131,6 +125,5 @@ EXPORTS
     Vn_UnregisterBinding
     Vn_UnregisterMediaFile
     Vn_UnregisterPCM
-    Vn_UnregisterStreamFile
     Vn_Update
     Vn_VisitResidentPackDirectoryV1

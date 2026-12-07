@@ -18,8 +18,7 @@
 #include "Core/RuntimeContentBundleBuilderInternal.h"
 #include "Core/UndoCommands.h"
 
-#include "harken_studio_build/PackFormat.h"
-#include "harken_studio_build/PackFormatV2.h"
+#include "harken_studio_build/PackImage.h"
 
 #include <gtest/gtest.h>
 #include <QApplication>
@@ -87,23 +86,6 @@ StudioCliResult runStudioCli(const QStringList& arguments)
     }
     return {finished && process.exitStatus() == QProcess::NormalExit, process.exitCode(),
         process.readAllStandardOutput(), process.readAllStandardError()};
-}
-
-QVector<harken::studio::build::PackTocEntry> mediaEntries(const QString& path)
-{
-    QVector<harken::studio::build::PackTocEntry> result;
-    const auto content = bytes(path);
-    if (content.size() < static_cast<qsizetype>(harken::studio::build::kPackBytes<HkPackFileHeader>)) return result;
-    const auto* data = reinterpret_cast<const uint8_t*>(content.constData());
-    harken::studio::build::PackFileHeader header;
-    if (!harken::studio::build::ReadPackFileHeader(data, &header)) return result;
-    for (uint32_t i = 0; i < header.entryCount; ++i) {
-        const auto entry = harken::studio::build::ReadPackDirectoryEntry(
-            data + header.directoryOffset + i * harken::studio::build::kPackBytes<HkPackDirectoryEntry>);
-        if (entry.kind == HK_PACK_ENTRY_KIND_MEDIA)
-            result.append(harken::studio::build::ReadPackMedia(data + entry.offset));
-    }
-    return result;
 }
 
 #ifdef Q_OS_WIN
@@ -292,7 +274,11 @@ TEST_F(ProjectPlatformBuild, LeasedProjectBuildsAfterTheActiveProjectCloses)
         return value.objectID == oldActionId;
     });
     ASSERT_NE(record, records.end());
-    EXPECT_FALSE(mediaEntries(record->outputPath).empty());
+    const auto content = bytes(record->outputPath);
+    harken::studio::build::PackCanonicalImage image;
+    ASSERT_EQ(harken::studio::build::kPackOk, harken::studio::build::ParsePackCanonicalImage(
+        reinterpret_cast<const uint8_t*>(content.constData()), content.size(), &image));
+    EXPECT_FALSE(image.media.empty());
     QCoreApplication::processEvents();
 }
 

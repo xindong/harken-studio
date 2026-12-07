@@ -22,6 +22,8 @@ if(NOT HARKEN_PACK_FORMAT_VERSION MATCHES "^[1-9][0-9]*$")
 endif()
 file(GLOB HARKEN_PACK_FORMAT_HEADERS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/Schema/Pack/current/*.h)
+list(APPEND HARKEN_PACK_FORMAT_HEADERS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h)
 foreach(_header IN LISTS HARKEN_PACK_FORMAT_HEADERS)
     get_filename_component(_name ${_header} NAME)
     configure_file(${_header} ${HARKEN_PACK_FORMAT_INCLUDE_DIR}/harken_pack/${_name} COPYONLY)
@@ -147,7 +149,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
     ${HARKEN_CORE_DIR}/media/src/SmfPlayback.cpp
-    ${HARKEN_CORE_DIR}/media/src/SmfMediaRoot.cpp
+    ${HARKEN_CORE_DIR}/media/src/ExternalMediaRoot.cpp
     ${HARKEN_CORE_DIR}/media/src/ExternalMediaFile.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
     ${HARKEN_CORE_DIR}/core/src/WindowsEvent.cpp

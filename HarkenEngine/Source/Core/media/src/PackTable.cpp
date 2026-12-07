@@ -1493,10 +1493,7 @@ VnResult PackTable::PrepareCanonicalSet(
     }
 }
 
-bool PackTable::FitsResidentMediaBudget(const PreparedSetMutation& prepared, std::uint64_t limit,
-                                       std::uint64_t newResidentPcmBytes) const {
-    if (newResidentPcmBytes > limit) return false;
-    std::uint64_t available = limit - newResidentPcmBytes;
+bool PackTable::FitsResidentMediaBudget(const PreparedSetMutation& prepared, std::uint64_t available) const {
     std::unordered_set<const void*> counted;
     const auto admit = [&](const void* owner, std::uint64_t bytes) {
         if (!owner || !counted.insert(owner).second) return true;

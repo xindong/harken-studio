@@ -14,17 +14,23 @@ namespace Harken.Test
             string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".apk");
             try
             {
+                var id = new VnObjectId(0, 1);
                 using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
                 {
-                    foreach (var name in new[] { "en/track.smf", "track.smf" })
+                    foreach (string name in new[] { "en/" + id + ".audio", id.ToString(), id + ".meta",
+                                                     "de/" + id + ".first", "de/" + id + ".second", "ja/" + id + ".meta" })
                     {
                         using var stream = archive.CreateEntry("assets/packs/Media/" + name, CompressionLevel.NoCompression).Open();
                         stream.Write(new byte[] { 1, 2, 3, 4 });
                     }
                 }
                 var apk = ApkPackSource.FromUri("jar:" + new Uri(path).AbsoluteUri + "!/assets/packs");
-                if (apk.Find("Media/fr/track.smf") != null) return false;
-                using var range = apk.Find("Media/en/track.smf").Open();
+                if (apk.FindMedia(id, "fr", out _) != VnResult.VN_CONTENT_NOT_LOADED ||
+                    apk.FindMedia(id, "de", out _) != VnResult.VN_BAD_PACK ||
+                    apk.FindMedia(id, "", out _) != VnResult.VN_OK ||
+                    apk.FindMedia(id, "ja", out _) != VnResult.VN_OK ||
+                    apk.FindMedia(id, "en", out var localized) != VnResult.VN_OK) return false;
+                using var range = localized.Open();
                 var desc = range.Descriptor;
                 var read = Marshal.GetDelegateForFunctionPointer<VnByteSourceReadAtFn>(desc.readAt);
                 VnReadIsCancelledFn cancel = state => state == IntPtr.Zero ? 0u : 1u;
