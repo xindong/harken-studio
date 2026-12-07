@@ -758,7 +758,7 @@ TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThem
     const QString backgroundKey = QStringLiteral("global.background.workspace");
     const QString contentKey = QStringLiteral("global.background.container.content");
     const QString fieldsKey = QStringLiteral("global.background.container.fields");
-    const QString stopKey = QStringLiteral("local.toolbar.stop");
+    const QString stopKey = QStringLiteral("global.state.stop");
     const QString oldHeaderKey = QStringLiteral("header.background");
     const QString tertiaryKey = QStringLiteral("header.tertiary");
     const QString tableHeaderKey = QStringLiteral("tableHeader.background");
@@ -1376,7 +1376,7 @@ TEST(ThemeManager, PaletteRolesRespectAlphaAcrossColorBindings)
         for (const auto& role : manager.colorRoles())
             preview.colors[preview.themeId][preview.paletteId][role.key] = QColor(48, 112, 160);
         preview.colors[preview.themeId][preview.paletteId][QStringLiteral("global.background.workspace")] = QColor(12, 34, 56);
-        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("global.component.control.background")] = QColor(67, 89, 102);
+        preview.colors[preview.themeId][preview.paletteId][QStringLiteral("global.component.input.background")] = QColor(67, 89, 102);
         ASSERT_TRUE(manager.previewAppearance(preview).ok());
         const auto opaque = manager.snapshot();
         for (int alpha : {0, 64, 128, 255}) {

@@ -277,7 +277,7 @@ void paintBranches(QPainter* painter, const QRect& rect, const QModelIndex& inde
         return;
 
     const auto& tc = ThemeManager::instance().colors();
-    const QColor guideColor = tc.componentBorder;
+    const QColor guideColor = tc.tableBorder;
     const QColor chevronColor = tc.textPrimary;
 
     int depth = rootIsDecorated ? 1 : 0;

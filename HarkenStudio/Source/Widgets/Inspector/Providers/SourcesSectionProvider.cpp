@@ -97,7 +97,7 @@ public:
         });
         v->addWidget(box_);
         buildHeader();
-        marker_ = new PlatformLocalMarker(this);
+        marker_ = new PlatformLocalMarker(this, PlatformLocalMarker::Surface::TableHeader);
         marker_->setEdges(Qt::LeftEdge);
         box_->setHeaderTrailingWidget(kActiveColumn, marker_);
         rows_ = box_->rowsWidget();
@@ -1042,7 +1042,7 @@ private:
             auto* header = box_->createGroupHeader(language);
             header->setObjectName(QStringLiteral("sourceLanguageGroup"));
             header->setProperty("groupLanguage", language);
-            auto* marker = new PlatformLocalMarker(header);
+            auto* marker = new PlatformLocalMarker(header, PlatformLocalMarker::Surface::TableHeader);
             marker->setEdges(Qt::LeftEdge);
             header->setTrailingWidget(marker);
             groupMarkers_.insert(language, marker);

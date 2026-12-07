@@ -61,12 +61,15 @@ FilterEditorWidget::FilterEditorWidget(QWidget* parent) : QWidget(parent)
     fields_->setItemType(ProjectItem::Type::Sound);
     fields_->setSchema(schema, ComponentType::MixNode);
     fieldsPage_ = fields_->buildPage(this);
+    fieldsPage_->setProperty("surfaceRole", QVariant());
     fieldsPage_->layout()->setContentsMargins(0, 0, 0, 0);
     auto* scroll = new QScrollArea(splitter);
+    scroll->setProperty("surfaceRole", QStringLiteral("fields"));
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidget(fieldsPage_);
+    fieldsPage_->setAutoFillBackground(false);
     splitter->addWidget(scroll);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 1);

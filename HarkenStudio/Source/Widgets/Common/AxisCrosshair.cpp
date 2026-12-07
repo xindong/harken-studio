@@ -48,7 +48,7 @@ void AxisIndicatorButton::paintEvent(QPaintEvent*)
     painter.setBrush(colors.popupBackground);
     painter.drawEllipse(circle);
     painter.setBrush(isEnabled() && underMouse() ? QBrush(colors.hoverOverlay) : QBrush(Qt::NoBrush));
-    painter.setPen(QPen(colors.componentBorder, borderWidth));
+    painter.setPen(QPen(colors.buttonBorder, borderWidth));
     painter.drawEllipse(circle);
     const int extent = theme->ui.metrics.iconExtent;
     icon().paint(&painter, (width() - extent) / 2, (height() - extent) / 2, extent, extent);

@@ -5,7 +5,11 @@
 #include "Core/ThemeLayout.h"
 #include "Core/FontManager.h"
 #include "Dialogs/StartupLoadingWindow.h"
+#include "Dialogs/Settings/PreferencesPanel.h"
+#include "Dialogs/Settings/ProjectSettingsPanel.h"
 #include "Widgets/Assistant/AssistantPanel.h"
+#include "Widgets/Blueprint/BlueprintPanel.h"
+#include "Widgets/Common/InspectorTabContainer.h"
 #include "Widgets/Common/LinearSliderPresenter.h"
 #include "Widgets/Common/VerticalFaderPresenter.h"
 #include "Widgets/Common/ParameterBinding.h"
@@ -13,8 +17,12 @@
 #include "Widgets/Timeline/TimelineRenderer.h"
 #include "Widgets/Common/ProportionalTreeWidget.h"
 #include "Widgets/Common/TableWidget.h"
+#include "Widgets/Common/ToolBarComboBox.h"
 #include "Widgets/Common/MatrixTableWidget.h"
 #include "Widgets/ControlPanel/ControlPanel.h"
+#include "Widgets/Inspector/Providers/EffectsSectionProvider.h"
+#include "Widgets/Inspector/Providers/SourcesSectionProvider.h"
+#include "Widgets/Shared/PlatformLocalMarker.h"
 #include "Widgets/Shared/TreeExpansionWidget.h"
 #include "Widgets/TitleBar/DialogTitleBar.h"
 #include "Widgets/TitleBar/FloatingTitleBar.h"
@@ -45,10 +53,12 @@
 #include <QProgressBar>
 #include <QPointer>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QTextDocument>
 #include <QTextCursor>
 #include <QSlider>
+#include <QStackedWidget>
 #include <QPainter>
 #include <QPushButton>
 #include <QTableWidget>
@@ -60,6 +70,7 @@
 #include <QStyleOptionMenuItem>
 #include <QStylePainter>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -369,18 +380,22 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     const QColor title(QStringLiteral("#ff73b493"));
     const QColor panelBackground(QStringLiteral("#ff263040"));
     const QColor contentBackground(QStringLiteral("#ff413550"));
-    const QColor componentBackground(QStringLiteral("#ff354152"));
+    const QColor buttonBackground(QStringLiteral("#ff533224"));
+    const QColor inputBackground(QStringLiteral("#ff354152"));
+    const QColor dropdownBackground(QStringLiteral("#ff315249"));
     const QColor raisedBackground(QStringLiteral("#ff465668"));
-    const QColor componentBorder(QStringLiteral("#ff5a6b7c"));
+    const QColor inputBorder(QStringLiteral("#ff5a6b7c"));
     auto preview = manager->appearance();
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.foreground.primary"), primary);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.foreground.secondary"), secondary);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.foreground.title"), title);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.panel"), panelBackground);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.container.content"), contentBackground);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.control.background"), componentBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.button.background"), buttonBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.input.background"), inputBackground);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.dropdown.background"), dropdownBackground);
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.raised"), raisedBackground);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.control.border"), componentBorder);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.input.border"), inputBorder);
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     QCoreApplication::processEvents();
     EXPECT_EQ(label->palette().color(QPalette::WindowText), primary);
@@ -390,13 +405,15 @@ TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePal
     EXPECT_EQ(qApp->palette().color(QPalette::Base), contentBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::ToolTipBase), raisedBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::AlternateBase), contentBackground);
-    EXPECT_EQ(qApp->palette().color(QPalette::Button), componentBackground);
+    EXPECT_EQ(qApp->palette().color(QPalette::Button), buttonBackground);
+    EXPECT_EQ(manager->widgetAppearance().visual(editor, QStyle::State_Enabled).background, inputBackground);
+    EXPECT_EQ(manager->widgetAppearance().visual(fixedCombo, QStyle::State_Enabled).background, dropdownBackground);
     EXPECT_EQ(qApp->palette().color(QPalette::Text), primary);
     EXPECT_EQ(qApp->palette().color(QPalette::PlaceholderText), secondary);
     EXPECT_EQ(editor->palette().color(QPalette::PlaceholderText), secondary);
     EXPECT_EQ(qApp->palette().color(QPalette::ToolTipText), primary);
-    EXPECT_EQ(qApp->palette().color(QPalette::Mid), componentBorder);
-    EXPECT_EQ(qApp->palette().color(QPalette::Dark), componentBorder);
+    EXPECT_EQ(qApp->palette().color(QPalette::Mid), inputBorder);
+    EXPECT_EQ(qApp->palette().color(QPalette::Dark), inputBorder);
     EXPECT_EQ(editor->geometry(), geometry);
     EXPECT_EQ(editor->font(), font);
     EXPECT_EQ(editor->selectedText(), QStringLiteral("finish"));
@@ -667,7 +684,7 @@ TEST(ThemeMetricsMigration, BorderPreviewRepaintsOpaqueDescendantsWithoutRepolis
         EXPECT_EQ(editor->text(), QStringLiteral("unfinished input"));
         EXPECT_EQ(manager->appearance(), committed);
     };
-    for (const QString role : {QStringLiteral("global.background.border.panel"), QStringLiteral("global.component.control.border"),
+    for (const QString role : {QStringLiteral("global.background.border.panel"), QStringLiteral("global.component.input.border"),
                                QStringLiteral("global.component.grid")}) {
         SCOPED_TRACE(role.toStdString());
         for (const QColor color : {QColor("#e74f31"), QColor("#358bd4")}) {
@@ -1009,6 +1026,213 @@ TEST(ThemeMetricsMigration, ToolbarSurfaceAndBorderSurviveNativeStyleWrapping)
         EXPECT_EQ(image.pixelColor(x, toolbar.height() / 2), manager->snapshot()->qtPalette.window);
         EXPECT_EQ(image.pixelColor(x, 0), manager->colors().borderPanel);
     }
+
+    harken::studio::ToolBarComboBox selector;
+    QToolBar toolbar;
+    QComboBox field;
+    const QColor panelBackground("#312535");
+    const QColor toolbarBackground("#284958");
+    const QColor buttonBackground("#344862");
+    const QColor buttonBorder("#576c83");
+    const QColor toolbarBorder("#396a96");
+    auto preview = manager->appearance();
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    EXPECT_EQ(manager->colors().buttonBackground, QColor("#242A3A"));
+    EXPECT_EQ(manager->colors().buttonBorder, QColor("#3D4554"));
+    colors.insert(QStringLiteral("global.background.panel"), panelBackground);
+    colors.insert(QStringLiteral("global.component.button.background"), buttonBackground);
+    colors.insert(QStringLiteral("global.component.button.border"), buttonBorder);
+    ASSERT_TRUE(manager->previewAppearance(preview).ok());
+    const auto toolbarVisual = [&] {
+        return manager->widgetAppearance().visual(&selector, QStyle::State_Enabled);
+    };
+    EXPECT_EQ(toolbarVisual().background, buttonBackground);
+    EXPECT_EQ(toolbarVisual().borderColors[0], buttonBorder);
+    EXPECT_EQ(manager->widgetAppearance().visual(&toolbar, QStyle::State_Enabled).background, panelBackground);
+    colors.insert(QStringLiteral("local.toolbar.background"), toolbarBackground);
+    colors.insert(QStringLiteral("local.toolbar.control.border"), toolbarBorder);
+    ASSERT_TRUE(manager->previewAppearance(preview).ok());
+    EXPECT_EQ(toolbarVisual().borderColors[0], toolbarBorder);
+    EXPECT_EQ(manager->widgetAppearance().visual(&toolbar, QStyle::State_Enabled).background, toolbarBackground);
+    EXPECT_EQ(manager->colors().panelBackground, panelBackground);
+    EXPECT_EQ(manager->widgetAppearance().visual(&field, QStyle::State_Enabled).borderColors[0],
+              manager->colors().dropdownBorder);
+    manager->cancelAppearancePreview();
+}
+
+TEST(ThemeMetricsMigration, CategorySurfacesStayJoinedAndFieldEditorsKeepTheirOwnBackground)
+{
+    ensureApp();
+    using namespace harken::studio;
+    QTemporaryDir root;
+    auto manager = makeManager(root.path());
+    HarkenStyle style(QStyleFactory::create(QStringLiteral("Fusion")), manager.get());
+    QFrame inspector;
+    auto* layout = new QVBoxLayout(&inspector);
+    auto* inspectorTabs = new InspectorTabContainer(&inspector);
+    inspectorTabs->addTab(new QWidget, QStringLiteral("Basic"), QStringLiteral("basic"));
+    inspectorTabs->addTab(new QWidget, QStringLiteral("Advanced"), QStringLiteral("advanced"));
+    layout->addWidget(inspectorTabs);
+    ProjectSettingsPanel settings;
+    PreferencesPanel preferences(PreferencesPanel::SecretStoreAccess{}, *manager);
+    ASSERT_TRUE(preferences.showPage(QStringLiteral("appearance")));
+    for (auto* panel : QList<QWidget*>{&inspector, &settings, &preferences}) {
+        panel->setAttribute(Qt::WA_DontShowOnScreen);
+        panel->setStyle(&style);
+        for (auto* child : panel->findChildren<QWidget*>()) child->setStyle(&style);
+        panel->resize(900, 600);
+        panel->show();
+    }
+    QCoreApplication::processEvents();
+    auto* preferencesTabs = preferences.findChild<InspectorTabContainer*>();
+    ASSERT_NE(preferencesTabs, nullptr);
+
+    const QColor contentBackground("#283e55");
+    const QColor fields("#394e39");
+    const QColor zone("#b8875a");
+    auto preview = manager->appearance();
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    colors.insert(QStringLiteral("global.background.container.content"), contentBackground);
+    colors.insert(QStringLiteral("global.background.container.fields"), fields);
+    colors.insert(QStringLiteral("global.background.border.zone"), zone);
+    const auto checkTabs = [&](InspectorTabContainer& tabs, QWidget& panel, const QImage& image, const QColor& background) {
+        auto* bar = tabs.findChild<QWidget*>(QStringLiteral("inspectorTabBar"));
+        auto* content = tabs.findChild<QWidget*>(QStringLiteral("inspectorTabContent"));
+        ASSERT_TRUE(bar && content);
+        const auto buttons = bar->findChildren<QToolButton*>(QString(), Qt::FindDirectChildrenOnly);
+        const auto active = std::find_if(buttons.cbegin(), buttons.cend(), [](auto* button) { return button->isChecked(); });
+        ASSERT_NE(active, buttons.cend());
+        EXPECT_EQ(image.pixelColor((*active)->mapTo(&panel, QPoint(5, (*active)->height() - 2))), background);
+        EXPECT_EQ(image.pixelColor(content->mapTo(&panel, QPoint(2, 2))), background);
+    };
+    for (const QColor shell : {QColor("#782742"), QColor("#2a4269")}) {
+        colors.insert(QStringLiteral("global.background.panel"), shell);
+        ASSERT_TRUE(manager->previewAppearance(preview).ok());
+        QCoreApplication::processEvents();
+        const auto inspectorImage = renderWidget(inspector);
+        EXPECT_EQ(inspectorImage.pixelColor(QPoint(2, 2)), shell);
+        checkTabs(*inspectorTabs, inspector, inspectorImage, contentBackground);
+        auto* page = inspectorTabs->tabWidget(0);
+        EXPECT_EQ(inspectorImage.pixelColor(page->mapTo(&inspector, page->rect().center())), fields);
+        for (auto* panel : QList<SettingsPanel*>{&settings, &preferences}) {
+            SCOPED_TRACE(panel->objectName().toStdString());
+            auto* categories = panel->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
+            auto* searchBar = panel->findChild<QWidget*>(QStringLiteral("settingsSearchBar"));
+            auto* stack = panel->findChild<QStackedWidget*>(QStringLiteral("settingsContentStack"));
+            ASSERT_TRUE(categories && categories->currentItem() && searchBar && stack);
+            const auto image = renderWidget(*panel);
+            const QRect category = categories->visualItemRect(categories->currentItem());
+            EXPECT_EQ(image.pixelColor(categories->viewport()->mapTo(panel,
+                QPoint(category.right() - 6, category.center().y()))), contentBackground);
+            EXPECT_EQ(image.pixelColor(stack->mapTo(panel, QPoint(2, 2))), contentBackground);
+            if (panel == &settings) {
+                auto* scroll = stack->currentWidget()->findChild<QScrollArea*>(QString(), Qt::FindDirectChildrenOnly);
+                auto* languageEditor = panel->findChild<QWidget*>(QStringLiteral("targetLanguageEditor"));
+                ASSERT_TRUE(scroll && scroll->widget() && languageEditor);
+                EXPECT_EQ(image.pixelColor(scroll->widget()->mapTo(panel, QPoint(2, 2))), contentBackground);
+                EXPECT_EQ(manager->widgetAppearance().visual(languageEditor, QStyle::State_Enabled).background, fields);
+            }
+            EXPECT_EQ(image.pixelColor(searchBar->mapTo(panel, QPoint(2, 2))), shell);
+            if (panel == &preferences) {
+                auto* appearanceField = panel->findChild<QComboBox*>(QStringLiteral("appearanceThemeCombo"));
+                auto* shortcuts = panel->findChild<QWidget*>(QStringLiteral("settingsPage_shortcuts"));
+                ASSERT_TRUE(appearanceField && shortcuts);
+                auto* appearance = appearanceField->parentWidget();
+                EXPECT_EQ(image.pixelColor(appearance->mapTo(panel, QPoint(appearance->width() - 4, 2))), contentBackground);
+                EXPECT_EQ(manager->widgetAppearance().visual(shortcuts, QStyle::State_Enabled).background,
+                          contentBackground);
+                for (int index = 0; index < preferencesTabs->tabCount(); ++index) {
+                    preferencesTabs->setCurrentTab(index);
+                    QCoreApplication::processEvents();
+                    const auto tabImage = renderWidget(*panel);
+                    checkTabs(*preferencesTabs, *panel, tabImage, fields);
+                    const QPoint edge(0, preferencesTabs->rect().center().y());
+                    EXPECT_EQ(tabImage.pixelColor(preferencesTabs->mapTo(panel, edge)), zone);
+                }
+                preferencesTabs->setCurrentTab(0);
+            }
+        }
+    }
+    manager->cancelAppearancePreview();
+}
+
+TEST(ThemeMetricsMigration, BlueprintPanelUsesTheHostOutlineAndKeepsItsInternalSeparator)
+{
+    ensureApp();
+    using namespace harken::studio;
+    QTemporaryDir root;
+    auto manager = makeManager(root.path());
+    HarkenStyle style(QStyleFactory::create(QStringLiteral("Fusion")), manager.get());
+    BlueprintPanel panel;
+    panel.setStyle(&style);
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    for (auto* child : panel.findChildren<QWidget*>()) child->setStyle(&style);
+    panel.resize(800, 480);
+    panel.show();
+    const QColor zone("#bc4082");
+    auto preview = manager->appearance();
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.border.zone"), zone);
+    ASSERT_TRUE(manager->previewAppearance(preview).ok());
+    QCoreApplication::processEvents();
+
+    auto* status = panel.findChild<QWidget*>(QStringLiteral("BlueprintStatusBar"));
+    ASSERT_NE(status, nullptr);
+    EXPECT_EQ(status->geometry().bottomLeft(), panel.rect().bottomLeft());
+    EXPECT_EQ(status->geometry().bottomRight(), panel.rect().bottomRight());
+    const auto image = renderWidget(panel);
+    const int x = status->geometry().center().x();
+    EXPECT_EQ(image.pixelColor(x, status->geometry().top()), zone);
+    EXPECT_NE(image.pixelColor(x, panel.rect().bottom()), zone);
+    manager->cancelAppearancePreview();
+}
+
+TEST(ThemeMetricsMigration, InspectorTableMarkersFollowTheirTableChromeDuringColorPreview)
+{
+    ensureApp();
+    using namespace harken::studio;
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    HarkenStyle style(QStyleFactory::create(QStringLiteral("Fusion")), &theme);
+    QWidget panel;
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    panel.setStyle(&style);
+    auto* layout = new QVBoxLayout(&panel);
+    auto* source = SourcesSectionProvider().build(&panel);
+    auto* effects = EffectsSectionProvider().build(&panel);
+    layout->addWidget(source);
+    layout->addWidget(effects);
+    for (auto* widget : panel.findChildren<QWidget*>())
+        widget->setStyle(&style);
+    panel.resize(480, 240);
+    panel.show();
+    QCoreApplication::processEvents();
+    auto* sourceMarker = source->findChild<PlatformLocalMarker*>();
+    auto* effectMarker = effects->findChild<PlatformLocalMarker*>();
+    ASSERT_TRUE(sourceMarker && sourceMarker->isVisible());
+    ASSERT_TRUE(effectMarker && effectMarker->isVisible());
+
+    const QColor shell("#28374a");
+    auto preview = theme.appearance();
+    preview.themeId = builtinThemeId();
+    preview.paletteId = QStringLiteral("dark");
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    colors.insert(QStringLiteral("global.component.input.background"), QColor("#85303b"));
+    colors.insert(QStringLiteral("global.component.input.border"), QColor("#187ce0"));
+    colors.insert(QStringLiteral("global.component.table.background.shell"), shell);
+    for (const QColor border : {QColor("#b8875a"), QColor("#548c66")}) {
+        colors.insert(QStringLiteral("global.component.table.border"), border);
+        ASSERT_TRUE(theme.previewAppearance(preview).ok());
+        QCoreApplication::processEvents();
+        const auto image = renderWidget(panel);
+        const auto sourceRect = sourceMarker->rect();
+        const auto effectRect = effectMarker->rect();
+        const int sourceMidY = sourceRect.center().y();
+        const int effectMidY = effectRect.center().y();
+        EXPECT_EQ(image.pixelColor(sourceMarker->mapTo(&panel, sourceRect.center())), shell);
+        EXPECT_EQ(image.pixelColor(sourceMarker->mapTo(&panel, QPoint(0, sourceMidY))), border);
+        EXPECT_EQ(image.pixelColor(effectMarker->mapTo(&panel, effectRect.center())), shell);
+        EXPECT_EQ(image.pixelColor(effectMarker->mapTo(&panel, QPoint(effectRect.right(), effectMidY))), border);
+    }
 }
 
 TEST(ThemeMetricsMigration, OwnedPanelSurfaceSurvivesVisibilityAndColorPreview)
@@ -1087,7 +1311,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
                     EXPECT_EQ(image.pixelColor(0, center.y()), border);
                     EXPECT_EQ(image.pixelColor(image.width() - 1, center.y()), border);
                     if (value == 0)
-                        EXPECT_EQ(image.pixelColor(center), manager->colors().componentBackground);
+                        EXPECT_EQ(image.pixelColor(center), manager->colors().inputBackground);
                     if (value == 100)
                         EXPECT_EQ(image.pixelColor(center), manager->colors().activated);
                     EXPECT_EQ(progress.geometry(), geometry);
@@ -1097,7 +1321,7 @@ TEST(ThemeMetricsMigration, ProgressContentsPreserveOuterBorderAcrossDirectionsA
     };
     checkBoundary();
     auto preview = manager->appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.control.border"), QColor(QStringLiteral("#ffb68442")));
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.component.input.border"), QColor(QStringLiteral("#ffb68442")));
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.state.activated"), QColor(QStringLiteral("#ff327f95")));
     ASSERT_TRUE(manager->previewAppearance(preview).ok());
     QCoreApplication::processEvents();

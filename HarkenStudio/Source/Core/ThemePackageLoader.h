@@ -77,7 +77,7 @@ struct ThemePackageDiscoveryResult
 
 QString builtinThemeId();
 
-const QList<std::pair<QString, QStringList>>& legacyStudioLocalColorRoles();
+const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles();
 
 bool applyThemeColor(ThemeSnapshot& theme, const QString& key, const QColor& color);
 QColor readThemeColor(const ThemeSnapshot& theme, const QString& key);

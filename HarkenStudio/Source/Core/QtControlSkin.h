@@ -77,10 +77,10 @@ private:
 
     QString accent() const { return colors().activated.name(QColor::HexArgb); }
     QString workspaceBackground() const { return colors().workspaceBackground.name(QColor::HexArgb); }
-    QString componentBackground() const { return colors().componentBackground.name(QColor::HexArgb); }
+    QString inputBackground() const { return colors().inputBackground.name(QColor::HexArgb); }
     QString popupBackground() const { return colors().popupBackground.name(QColor::HexArgb); }
     QString borderZone() const { return colors().borderZone.name(QColor::HexArgb); }
-    QString componentBorder() const { return colors().componentBorder.name(QColor::HexArgb); }
+    QString inputBorder() const { return colors().inputBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }
 

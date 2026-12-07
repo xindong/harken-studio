@@ -68,7 +68,6 @@ void MonitorCursorMark::paintEvent(QPaintEvent*)
     QPainter painter(this);
     const auto snapshot = ThemeManager::instance().snapshot();
     const auto& ui = snapshot->ui.colors;
-    painter.fillRect(rect(), ui.panelBackground);
     if (showsLine())
     {
         painter.setPen(QPen(uncertaintyColor(), snapshot->ui.metrics.accentBorderWidth));

@@ -30,8 +30,9 @@ class PlatformLocalMarker final : public QWidget
 
 public:
     enum class State { None, OtherPlatform, CurrentPlatform };
+    enum class Surface { Field, TableFrame, TableHeader };
 
-    explicit PlatformLocalMarker(QWidget* parent = nullptr);
+    explicit PlatformLocalMarker(QWidget* parent = nullptr, Surface surface = Surface::Field);
 
     void setValueFormatter(std::function<QString(const QVariant&)> formatter);
     void setValuesView(PlatformValuesView view);
@@ -65,6 +66,7 @@ private:
     std::optional<PlatformLocalAddress> address_;
     std::function<QString(const QVariant&)> formatter_;
     PlatformValuesView valuesView_;
+    Surface surface_;
     State state_ = State::None;
     bool editable_ = true;
     bool hovered_ = false;

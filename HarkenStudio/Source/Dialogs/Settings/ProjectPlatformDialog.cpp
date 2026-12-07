@@ -21,9 +21,11 @@ ProjectPlatformDialog::ProjectPlatformDialog(QWidget* parent)
     resize(metrics.preferredWidth, metrics.preferredHeight);
     auto* layout = new QVBoxLayout(this);
     auto* scroll = new PanelScrollArea(this);
+    scroll->setProperty("surfaceRole", QStringLiteral("fields"));
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     auto* body = new QWidget(scroll);
     scroll->setWidget(body);
+    body->setAutoFillBackground(false);
     auto* content = new QHBoxLayout(body);
     content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(0);

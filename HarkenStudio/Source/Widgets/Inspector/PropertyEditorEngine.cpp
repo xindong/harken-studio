@@ -749,11 +749,13 @@ QWidget* PropertyEditorEngine::buildPage(QWidget* parent)
     sectionBindings_.clear();
     groupBindings_.clear();
 
-    auto* page = new QWidget(parent);
-    page->setProperty("surfaceRole", QStringLiteral("fields"));
-    page->setAttribute(Qt::WA_StyledBackground);
-    setInspectorFormSlotCount(page, 2);
     const bool tabbed = custom_ && custom_->tabbedLayout;
+    auto* page = new QWidget(parent);
+    if (!tabbed) {
+        page->setProperty("surfaceRole", QStringLiteral("fields"));
+        page->setAttribute(Qt::WA_StyledBackground);
+    }
+    setInspectorFormSlotCount(page, 2);
     auto* layout = new QVBoxLayout(page);
     ThemeManager::instance().bindMetrics(layout, [layout, tabbed](const ThemeMetrics& metrics) {
         const int margin = tabbed ? 0 : metrics.inspector.pageMargin;

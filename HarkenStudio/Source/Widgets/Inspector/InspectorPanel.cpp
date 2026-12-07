@@ -409,6 +409,7 @@ bool InspectorPanel::eventFilter(QObject* watched, QEvent* event)
 
 void InspectorPanelPrivate::setupUI()
 {
+    q_ptr->setAttribute(Qt::WA_StyledBackground);
     QVBoxLayout* mainLayout = new QVBoxLayout(q_ptr);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
@@ -442,6 +443,7 @@ void InspectorPanelPrivate::setupUI()
 
     scrollArea_ = new QScrollArea();
     scrollArea_->setWidgetResizable(true);
+    scrollArea_->viewport()->setAutoFillBackground(false);
     scrollArea_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
     stack_ = new QStackedWidget();
@@ -449,6 +451,7 @@ void InspectorPanelPrivate::setupUI()
     registerPages();
 
     scrollArea_->setWidget(stack_);
+    stack_->setAutoFillBackground(false);
     inspectorLayout->addWidget(scrollArea_);
 
     stack_->setCurrentIndex(PageEmpty);

@@ -11,6 +11,7 @@
 #include "Widgets/Common/TableWidget.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -20,6 +21,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegion>
 #include <QScreen>
 #include <QtMath>
 
@@ -28,8 +30,8 @@
 
 namespace harken::studio {
 
-PlatformLocalMarker::PlatformLocalMarker(QWidget* parent)
-    : QWidget(parent)
+PlatformLocalMarker::PlatformLocalMarker(QWidget* parent, Surface surface)
+    : QWidget(parent), surface_(surface)
 {
     setObjectName(QStringLiteral("platformLocalMarker"));
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -236,17 +238,30 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
     const auto& colors = snapshot->ui.colors;
     const bool available = isEnabled() && !(field_ && QtControlSkin::isUnavailable(field_));
     const auto shown = [&](const QColor& color) { return available ? color : colors.disabled(color); };
-    QPainter painter(this);
-    painter.fillRect(rect(), shown(colors.componentBackground));
-    if (state_ != State::None)
-        painter.fillRect(rect(), shown(state_ == State::OtherPlatform ? colors.marked : colors.activated));
-    if (hovered_ && interactive()) painter.fillRect(rect(), colors.hoverOverlay);
+    QColor background = surface_ == Surface::TableFrame ? colors.tableShellBackground : QColor(Qt::transparent);
+    QColor edge = colors.tableBorder;
+    if (surface_ == Surface::Field) {
+        const bool dropdown = qobject_cast<QComboBox*>(field_.data());
+        const bool segmented = field_ && field_->property("segmentedControl").toBool();
+        background = shown(dropdown ? colors.dropdownBackground
+            : segmented ? colors.buttonBackground : colors.inputBackground);
+        edge = shown(dropdown ? colors.dropdownBorder
+            : segmented ? colors.buttonBorder : colors.inputBorder);
+    }
     const int border = snapshot->ui.metrics.borderWidth;
-    const QColor edge = shown(colors.componentBorder);
-    if (edges_ & Qt::TopEdge) painter.fillRect(0, 0, width(), border, edge);
-    if (edges_ & Qt::BottomEdge) painter.fillRect(0, height() - border, width(), border, edge);
-    if (edges_ & Qt::RightEdge) painter.fillRect(width() - border, 0, border, height(), edge);
-    if (edges_ & Qt::LeftEdge) painter.fillRect(0, 0, border, height(), edge);
+    const QMargins margins(edges_.testFlag(Qt::LeftEdge) ? border : 0,
+                           edges_.testFlag(Qt::TopEdge) ? border : 0,
+                           edges_.testFlag(Qt::RightEdge) ? border : 0,
+                           edges_.testFlag(Qt::BottomEdge) ? border : 0);
+    const QRect interior = rect().marginsRemoved(margins);
+    const QRect fillRect = surface_ == Surface::Field ? rect() : interior;
+    QPainter painter(this);
+    painter.fillRect(fillRect, background);
+    if (state_ != State::None)
+        painter.fillRect(fillRect, shown(state_ == State::OtherPlatform ? colors.marked : colors.activated));
+    if (hovered_ && interactive()) painter.fillRect(fillRect, colors.hoverOverlay);
+    painter.setClipRegion(QRegion(rect()).subtracted(interior));
+    painter.fillRect(rect(), edge);
 }
 
 std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const PropertyDescriptor& descriptor)

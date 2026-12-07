@@ -45,7 +45,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     }};
 
     colors.workspaceBackground = QColor("#06080D");
-    colors.componentBackground = QColor("#171C28");
+    colors.inputBackground = QColor("#171C28");
+    colors.dropdownBackground = colors.inputBackground;
     colors.popupBackground = QColor("#222836");
     colors.panelBackground = QColor("#10151F");
     colors.contentBackground = QColor("#0D111A");
@@ -65,16 +66,20 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     colors.borderPanel = QColor("#313848");
     colors.borderZone = colors.borderPanel;
-    colors.componentBorder = QColor("#3D4554");
-    colors.tableBorder = colors.componentBorder;
+    colors.inputBorder = QColor("#3D4554");
+    colors.dropdownBorder = colors.inputBorder;
+    colors.tableBorder = colors.inputBorder;
     colors.borderTick = QColor("#272E3C");
     colors.scrollbarThumb = colors.borderPanel;
     colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#2A3140");
     colors.sliderFill = QColor("#378191");
     colors.sliderThumb = QColor("#A9B4C2");
-    colors.buttonBackground = colors.componentBackground;
-    colors.buttonBorder = Qt::transparent;
+    colors.buttonBackground = QColor("#242A3A");
+    colors.buttonBorder = QColor("#3D4554");
+    colors.toolbarBackground = colors.panelBackground;
+    colors.toolbarControlBackground = colors.buttonBackground;
+    colors.toolbarControlBorder = colors.buttonBorder;
 
     colors.textPrimary = QColor("#E0E0E0");
     colors.textSecondary = QColor("#AAAAAA");
@@ -87,8 +92,9 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.info = QColor("#2196F3");
     colors.play = colors.success;
     colors.stop = colors.error;
+    colors.assistantStop = colors.stop;
 
-    colors.toolStop = colors.error;
+    colors.toolStop = colors.stop;
     colors.toolReset = colors.warning;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
@@ -298,7 +304,8 @@ ThemeSnapshot createBuiltinLightTheme()
         QColor("#C05A48"), QColor("#2B8352"), QColor("#AD4D86"),
     }};
     colors.workspaceBackground = QColor("#BCC7D3");
-    colors.componentBackground = QColor("#E8EDF3");
+    colors.inputBackground = QColor("#E8EDF3");
+    colors.dropdownBackground = colors.inputBackground;
     colors.popupBackground = QColor("#FAFCFE");
     colors.panelBackground = QColor("#EEF2F6");
     colors.contentBackground = QColor("#FFFFFF");
@@ -317,16 +324,20 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.dropTargetOverlay = QColor("#24007B8B");
     colors.borderPanel = QColor("#BCC7D3");
     colors.borderZone = colors.borderPanel;
-    colors.componentBorder = QColor("#8D9EAF");
-    colors.tableBorder = colors.componentBorder;
+    colors.inputBorder = QColor("#8D9EAF");
+    colors.dropdownBorder = colors.inputBorder;
+    colors.tableBorder = colors.inputBorder;
     colors.borderTick = QColor("#B9C5D1");
     colors.scrollbarThumb = colors.borderPanel;
     colors.scrollbarTrack = Qt::transparent;
     colors.sliderTrack = QColor("#D3DBE4");
     colors.sliderFill = QColor("#4A95A6");
     colors.sliderThumb = QColor("#5C6B7D");
-    colors.buttonBackground = colors.componentBackground;
+    colors.buttonBackground = colors.inputBackground;
     colors.buttonBorder = Qt::transparent;
+    colors.toolbarBackground = colors.panelBackground;
+    colors.toolbarControlBackground = colors.buttonBackground;
+    colors.toolbarControlBorder = colors.buttonBorder;
     colors.textPrimary = QColor("#202B38");
     colors.textSecondary = QColor("#506174");
     colors.textTitle = colors.textPrimary;
@@ -337,8 +348,9 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.info = QColor("#176DB0");
     colors.play = colors.success;
     colors.stop = colors.error;
+    colors.assistantStop = colors.stop;
 
-    colors.toolStop = colors.error;
+    colors.toolStop = colors.stop;
     colors.toolReset = colors.warning;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;

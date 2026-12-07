@@ -151,6 +151,7 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
         layout->addWidget(header);
     }
     auto* scroll = new QScrollArea(this);
+    scroll->setProperty("surfaceRole", QStringLiteral("fields"));
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -188,6 +189,7 @@ EffectEditorPanel::EffectEditorPanel(QWidget* parent, Presentation presentation)
     }
     fieldsLayout->addStretch();
     scroll->setWidget(fields_);
+    fields_->setAutoFillBackground(false);
     layout->addWidget(scroll);
 
     auto& project = ProjectManager::instance();

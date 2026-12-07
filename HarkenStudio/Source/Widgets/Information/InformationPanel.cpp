@@ -99,6 +99,7 @@ void InformationPanel::setupUI()
 
     QScrollArea* scrollArea = new QScrollArea(this);
     scrollArea->setObjectName(QStringLiteral("informationScrollArea"));
+    scrollArea->setProperty("surfaceRole", QStringLiteral("content"));
     scrollArea->setWidgetResizable(true);
     scrollArea->setFrameShape(QFrame::NoFrame);
 
@@ -109,6 +110,7 @@ void InformationPanel::setupUI()
     bodyLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     bodyLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     scrollArea->setWidget(bodyLabel_);
+    bodyLabel_->setAutoFillBackground(false);
 
     mainLayout->addWidget(scrollArea, 1);
 }
