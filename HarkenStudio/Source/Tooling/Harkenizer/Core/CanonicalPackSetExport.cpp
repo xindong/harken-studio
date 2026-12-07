@@ -290,16 +290,6 @@ bool safePublicationPath(const QDir& dir, const QString& relative)
     return true;
 }
 
-bool containsPublicationFile(const QDir& dir, const QStringList& names, const QString& relative)
-{
-    if (names.contains(relative)) return true;
-    const QFileInfo target(dir.filePath(relative));
-    if (!target.exists()) return false;
-    return std::any_of(names.cbegin(), names.cend(), [&](const QString& name) {
-        return QFileInfo(dir.filePath(name)) == target;
-    });
-}
-
 bool exportCanceled(const std::function<bool()>& cancelCheck, QString* error)
 {
     if (!cancelCheck || !cancelCheck()) return false;
@@ -315,40 +305,6 @@ bool isWaveformOutputFile(const QFileInfo& file)
             return (ch >= QLatin1Char('0') && ch <= QLatin1Char('9'))
                 || (ch >= QLatin1Char('a') && ch <= QLatin1Char('f'));
         });
-}
-
-bool preserveBusyWaveformOutputs(const QDir& root, const QStringList& liveNames,
-                                 QStringList* publishedNames, QStringList* preservedNames,
-                                 std::vector<std::unique_ptr<QLockFile>>* locks,
-                                 QStringList* warnings, QString* error,
-                                 const std::function<bool()>& cancelCheck,
-                                 const QString& lockedWaveformRoot = {})
-{
-    QSet<QString> checkedDirectories;
-    QSet<QString> busyDirectories;
-    for (const auto& name : liveNames) {
-        if (exportCanceled(cancelCheck, error)) return false;
-        if (publishedNames->contains(name) || !isWaveformOutputFile(QFileInfo(name))) continue;
-        const QString directory = QFileInfo(root.filePath(name)).absolutePath();
-        if (!lockedWaveformRoot.isEmpty() && QFileInfo(directory) == QFileInfo(lockedWaveformRoot)) continue;
-        if (!checkedDirectories.contains(directory)) {
-            checkedDirectories.insert(directory);
-            auto lock = std::make_unique<QLockFile>(QDir(directory).filePath(QString::fromLatin1(kWaveformLock)));
-            lock->setStaleLockTime(0);
-            if (lock->tryLock()) {
-                locks->push_back(std::move(lock));
-            } else {
-                busyDirectories.insert(directory);
-                warnings->append(QStringLiteral("Waveform cleanup skipped because the output is being used by another build or cannot be locked: %1")
-                    .arg(directory));
-            }
-        }
-        if (busyDirectories.contains(directory)) {
-            publishedNames->append(name);
-            preservedNames->append(name);
-        }
-    }
-    return true;
 }
 
 bool isPublishedMediaPath(const QString& path)
@@ -386,8 +342,7 @@ bool checkUnrecordedMedia(const QFileInfo& target, const QString& id,
 }
 
 bool scanOutputFiles(const QDir& dir, QStringList* names, QStringList* packs, QString* error,
-                     const std::function<bool()>& cancelCheck = {},
-                     QStringList* directoryNames = nullptr)
+                     const std::function<bool()>& cancelCheck = {})
 {
     if (exportCanceled(cancelCheck, error)) return false;
     if (QFileInfo(dir.absolutePath()).isSymLink()) {
@@ -407,7 +362,6 @@ bool scanOutputFiles(const QDir& dir, QStringList* names, QStringList* packs, QS
             }
             if (!safePublicationPath(dir, relative)) continue;
             if (entry.isDir()) {
-                if (directoryNames) directoryNames->append(relative);
                 directories.append(relative);
                 continue;
             }
@@ -952,19 +906,14 @@ bool fillInitPackMetadata(const harken::studio::build::ContainerWorldInstallView
     return true;
 }
 
-QStringList packMetadataWaveformFiles(const QJsonObject& packMetadata,
-                                    const QString& packMetadataPath, const QDir& root)
+QStringList packMetadataWaveformFiles(const QJsonObject& packMetadata, const QString& packPath)
 {
     QStringList files;
-    const QDir packMetadataDir(QFileInfo(packMetadataPath).absolutePath());
+    const QDir directory(QFileInfo(packPath).absolutePath());
     for (const auto& value : packMetadata.value(QStringLiteral("waveforms")).toArray()) {
-        const QString absolute = QDir::cleanPath(packMetadataDir.absoluteFilePath(
-            value.toObject().value(QStringLiteral("file")).toString()));
-        const QString relative = root.relativeFilePath(absolute);
-        if (safePublicationPath(root, relative) && QFileInfo(absolute).isFile())
-            files.append(relative);
+        const auto file = value.toObject().value(QStringLiteral("file")).toString();
+        if (!file.isEmpty()) files.append(QDir::cleanPath(directory.absoluteFilePath(file)));
     }
-    files.removeDuplicates();
     return files;
 }
 
@@ -2542,7 +2491,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     ProjectPackExporter::ExportResult result;
     ProjectData& project = const_cast<ProjectData&>(*request.project);
     if (PathUtils::isProtectedPackOutputPath(request.outputDir, project.projectPath)
-        && (request.options.selfCleaning
+        && (request.options.cleanRedundantExports
             || !PathUtils::isProjectRootDirectory(request.outputDir, project.projectPath))) {
         result.error = PathUtils::packBuildOutputLocationError();
         return result;
@@ -4111,11 +4060,300 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
     return result;
 }
 
+namespace {
+
+class ExportPathSet
+{
+public:
+    void insert(const QString& path)
+    {
+        const auto normalized = QDir::cleanPath(path);
+        const auto folded = normalized.toCaseFolded();
+        if (!paths_.contains(folded, normalized))
+            paths_.insert(folded, normalized);
+    }
+
+    bool contains(const QString& path) const
+    {
+        const auto normalized = QDir::cleanPath(path);
+        const auto [begin, end] = paths_.equal_range(normalized.toCaseFolded());
+        return std::any_of(begin, end, [&](const auto& recorded) {
+            return PathUtils::isSamePath(normalized, recorded);
+        });
+    }
+
+private:
+    QMultiHash<QString, QString> paths_;
+};
+
+QString directoryPrefix(const QString& directory)
+{
+    return directory.endsWith(QLatin1Char('/')) ? directory : directory + QLatin1Char('/');
+}
+
+bool isInsideDirectory(const QString& path, const QString& directory)
+{
+    return path.size() > directory.size()
+        && path.startsWith(directoryPrefix(directory), Qt::CaseInsensitive)
+        && PathUtils::isSamePath(path.left(directory.size()), directory);
+}
+
+QString packSidecarPath(const QString& path)
+{
+    const QFileInfo file(path);
+    return file.dir().filePath(file.completeBaseName() + QStringLiteral(".json"));
+}
+
+bool scanHarkenPacks(const QDir& root, const QString& directory, const ExportPathSet& kept,
+                     const std::function<bool()>& cancelCheck, QString* error, QStringList* paths,
+                     const ExportPathSet& excludedDirectories = {})
+{
+    const QStringList packNames{QStringLiteral("*") + bridge::packArtifactExtension(), QStringLiteral("*.pack")};
+    QStringList pending{directory};
+    while (!pending.isEmpty()) {
+        if (exportCanceled(cancelCheck, error)) return false;
+        const auto path = pending.takeLast();
+        if (excludedDirectories.contains(path)
+            || !safePublicationPath(root, root.relativeFilePath(path))) continue;
+        for (const auto& entry : QDir(path).entryInfoList(packNames,
+                QDir::Files | QDir::AllDirs | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot | QDir::NoSymLinks,
+                QDir::NoSort)) {
+            if (exportCanceled(cancelCheck, error)) return false;
+            const auto absolute = entry.absoluteFilePath();
+            if (entry.isDir()) {
+                pending.append(absolute);
+                continue;
+            }
+            if (!entry.isFile() || kept.contains(absolute)
+                || !safePublicationPath(root, root.relativeFilePath(absolute))) continue;
+            QFile file(absolute);
+            if (!file.open(QIODevice::ReadOnly)) continue;
+            const auto magic = file.read(sizeof(HkPackFilePrefix::magic));
+            if (magic.size() == sizeof(HkPackFilePrefix::magic)
+                && std::memcmp(magic.constData(), HK_PACK_MAGIC, magic.size()) == 0)
+                paths->append(absolute);
+        }
+    }
+    return true;
+}
+
+bool scanRedundantMedia(const QDir& root, const QDir& platform, const ExportPathSet& kept,
+                        const std::function<bool()>& cancelCheck, QString* error, QMap<QString, bool>& candidates)
+{
+    const auto mediaRoot = platform.absoluteFilePath(QStringLiteral("Media"));
+    QStringList directories{mediaRoot};
+    while (!directories.isEmpty()) {
+        if (exportCanceled(cancelCheck, error)) return false;
+        const auto path = directories.takeLast();
+        if (!safePublicationPath(root, root.relativeFilePath(path))) continue;
+        for (const auto& entry : QDir(path).entryInfoList(
+                 QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::NoSort)) {
+            if (exportCanceled(cancelCheck, error)) return false;
+            const auto absolute = entry.absoluteFilePath();
+            if (entry.isDir()) {
+                if (path == mediaRoot) directories.append(absolute);
+                continue;
+            }
+            if (!isPublishedMediaPath(platform.relativeFilePath(absolute)) || kept.contains(absolute)
+                || !safePublicationPath(root, root.relativeFilePath(absolute))) continue;
+            QFile file(absolute);
+            if (file.open(QIODevice::ReadOnly)
+                && file.read(sizeof(HkSmfHeader::magic)) == QByteArrayView(HK_SMF_MAGIC, sizeof(HkSmfHeader::magic)))
+                candidates.insert(absolute, false);
+        }
+    }
+    return true;
+}
+
+bool cleanPackExports(const QDir& root, const ProjectData& project,
+                      const ProjectPackExporter::RedundantExportScope& scope,
+                      const QMap<QString, QJsonArray>& outputs,
+                      const std::function<bool()>& cancelCheck,
+                      ProjectPackExporter::ExportResult* result, QStringList* errors)
+{
+    ExportPathSet neededPacks;
+    ExportPathSet neededMedia;
+    ExportPathSet neededWaveforms;
+    QStringList platformDirectories = scope.obsoleteTargets.values();
+    for (auto platform = outputs.cbegin(); platform != outputs.cend(); ++platform) {
+        const auto* definition = ProjectPlatformSemantics::find(project.platforms, QUuid(platform.key()));
+        if (!definition) continue;
+        const QDir directory(ProjectPackExporter::platformOutputDir(root.absolutePath(), *definition));
+        platformDirectories.append(directory.absolutePath());
+        for (const auto& row : platform.value()) {
+            const auto output = row.toObject();
+            const auto pack = directory.absoluteFilePath(output.value(QStringLiteral("path")).toString());
+            neededPacks.insert(pack);
+            neededPacks.insert(packSidecarPath(pack));
+            for (const auto& media : output.value(QStringLiteral("externalMedia")).toArray())
+                neededMedia.insert(directory.absoluteFilePath(media.toString()));
+            for (const auto& path : packMetadataWaveformFiles(
+                     output.value(QStringLiteral("packMetadata")).toObject(), pack))
+                neededWaveforms.insert(path);
+        }
+    }
+
+    const auto rootPath = root.absolutePath();
+    const auto rootPrefix = directoryPrefix(rootPath);
+    ExportPathSet unselectedDirectories;
+    for (const auto& path : scope.unselectedPlatformDirectories)
+        unselectedDirectories.insert(path);
+    const auto inUnselectedDirectory = [&](const QString& path) {
+        return unselectedDirectories.contains(path)
+            || std::any_of(scope.unselectedPlatformDirectories.cbegin(), scope.unselectedPlatformDirectories.cend(),
+                [&](const auto& directory) { return isInsideDirectory(path, directory); });
+    };
+    const auto recordedPacks = [&](const QString& directory) {
+        const QDir target(directory);
+        QStringList paths;
+        for (const auto& relative : scope.recordedPackPaths.value(target.absolutePath()))
+            if (safePublicationPath(target, relative)) paths.append(target.absoluteFilePath(relative));
+        return paths;
+    };
+
+    QMap<QString, bool> candidates;
+    for (const auto& directory : platformDirectories) {
+        if (inUnselectedDirectory(directory)) continue;
+        QStringList packs;
+        if (!scanHarkenPacks(root, directory, neededPacks, cancelCheck, &result->error, &packs, unselectedDirectories))
+            return false;
+        if (!scanRedundantMedia(root, QDir(directory), neededMedia, cancelCheck, &result->error, candidates))
+            return false;
+        for (const auto& path : packs) candidates.insert(path, true);
+        packs.append(recordedPacks(directory));
+        for (const auto& path : packs) {
+            const auto sidecar = packSidecarPath(path);
+            if (!neededPacks.contains(sidecar) && !inUnselectedDirectory(sidecar))
+                candidates.insert(sidecar, false);
+        }
+    }
+
+    const auto isSafeWaveform = [&](const QString& path) {
+        const QFileInfo file(path);
+        const QDir directory = file.absoluteDir();
+        return QDir::isAbsolutePath(path) && isWaveformOutputFile(file) && !inUnselectedDirectory(path)
+            && !PathUtils::isProtectedPackOutputPath(directory.absolutePath(), project.projectPath)
+            && safePublicationPath(directory, file.fileName())
+            && (!isInsideDirectory(path, rootPath) || safePublicationPath(root, path.mid(rootPrefix.size())));
+    };
+    QStringList waveforms = scope.recordedWaveformPaths;
+    const QDir waveformDirectory(scope.waveformDirectory);
+    if (!scope.waveformDirectory.isEmpty() && !QFileInfo(waveformDirectory.absolutePath()).isSymLink()
+        && !PathUtils::isProtectedPackOutputPath(waveformDirectory.absolutePath(), project.projectPath)
+        && !inUnselectedDirectory(waveformDirectory.absolutePath())) {
+        for (const auto& file : waveformDirectory.entryInfoList({QStringLiteral("*.vkd")},
+                QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDir::NoSort))
+            waveforms.append(file.absoluteFilePath());
+    }
+    waveforms.removeDuplicates();
+    ExportPathSet waveformDirectories;
+    QStringList redundantWaveforms;
+    for (const auto& path : waveforms) {
+        if (exportCanceled(cancelCheck, &result->error)) return false;
+        if (!neededWaveforms.contains(path) && QFileInfo(path).isFile() && isSafeWaveform(path))
+            redundantWaveforms.append(path);
+    }
+    if (!redundantWaveforms.isEmpty()) {
+        for (const auto& directory : scope.unselectedPlatformDirectories) {
+            QStringList packs;
+            if (!scanHarkenPacks(root, directory, {}, cancelCheck, &result->error, &packs)) return false;
+            packs.append(recordedPacks(directory));
+            packs.removeDuplicates();
+            for (const auto& pack : packs) {
+                if (exportCanceled(cancelCheck, &result->error)) return false;
+                const auto sidecar = packSidecarPath(pack);
+                if (!safePublicationPath(root, root.relativeFilePath(sidecar))) continue;
+                QFile metadata(sidecar);
+                if (!metadata.open(QIODevice::ReadOnly)) continue;
+                for (const auto& path : packMetadataWaveformFiles(QJsonDocument::fromJson(metadata.readAll()).object(), sidecar))
+                    neededWaveforms.insert(path);
+            }
+        }
+    }
+
+    ExportPathSet checkedWaveformDirectories;
+    ExportPathSet busyWaveformDirectories;
+    std::vector<std::unique_ptr<QLockFile>> waveformLocks;
+    if (!scope.waveformDirectory.isEmpty()) waveformDirectories.insert(scope.waveformDirectory);
+    for (const auto& path : redundantWaveforms) {
+        if (exportCanceled(cancelCheck, &result->error)) return false;
+        if (neededWaveforms.contains(path)) continue;
+        const auto directory = QFileInfo(path).absolutePath();
+        if (!checkedWaveformDirectories.contains(directory)) {
+            checkedWaveformDirectories.insert(directory);
+            waveformDirectories.insert(directory);
+            auto lock = std::make_unique<QLockFile>(QDir(directory).filePath(QString::fromLatin1(kWaveformLock)));
+            lock->setStaleLockTime(0);
+            if (lock->tryLock()) {
+                waveformLocks.push_back(std::move(lock));
+            } else {
+                busyWaveformDirectories.insert(directory);
+                result->addGlobalWarnings({QStringLiteral("Waveform cleanup skipped because the output is being used by another build or cannot be locked: %1")
+                    .arg(directory)});
+            }
+        }
+        if (!busyWaveformDirectories.contains(directory)) candidates.insert(path, false);
+    }
+
+    QSet<QString> changedDirectories;
+    for (auto candidate = candidates.cbegin(); candidate != candidates.cend(); ++candidate) {
+        if (exportCanceled(cancelCheck, &result->error)) return false;
+        const auto& path = candidate.key();
+        const QFileInfo file(path);
+        const bool waveform = isWaveformOutputFile(file);
+        if (!(waveform ? isSafeWaveform(path) : safePublicationPath(root, root.relativeFilePath(path)))
+            || !file.isFile()) continue;
+        if (!QFile::remove(path)) {
+            errors->append(QStringLiteral("Cannot remove redundant export '%1'").arg(path));
+            continue;
+        }
+        if (candidate.value()) {
+            ++result->removedPackCount;
+            result->removedPackPaths.append(path);
+        }
+        QString directory = file.absolutePath();
+        while (isInsideDirectory(directory, rootPath)) {
+            if (changedDirectories.contains(directory)) break;
+            changedDirectories.insert(directory);
+            directory = QFileInfo(directory).absolutePath();
+        }
+    }
+    waveformLocks.clear();
+    auto directories = changedDirectories.values();
+    std::sort(directories.begin(), directories.end(), [](const auto& a, const auto& b) {
+        return a.count(QLatin1Char('/')) > b.count(QLatin1Char('/'));
+    });
+    for (const auto& directory : directories) {
+        if (exportCanceled(cancelCheck, &result->error)) return false;
+        const auto relative = directory.mid(rootPrefix.size());
+        if (waveformDirectories.contains(directory) || !safePublicationPath(root, relative)
+            || !QDir(directory).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
+            continue;
+        if (!root.rmdir(relative))
+            errors->append(QStringLiteral("Cannot remove empty output directory '%1'").arg(directory));
+    }
+    return true;
+}
+
+}
+
+ProjectPackExporter::RedundantExportScope ProjectPackExporter::redundantExportScope(
+    const QString& baseDir, const ProjectData& project, const QStringList& selectedPlatformIds)
+{
+    RedundantExportScope scope;
+    for (const auto& platform : project.platforms)
+        if (!selectedPlatformIds.contains(ProjectPlatformSemantics::idString(platform.id)))
+            scope.unselectedPlatformDirectories.append(platformOutputDir(QDir(baseDir).absolutePath(), platform));
+    scope.waveformDirectory = PathUtils::waveformBuildOutputRoot(project.projectPath, project.buildWaveformOutputDir);
+    return scope;
+}
+
 ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
     const QString& baseDir, const ProjectData& project,
-    const QStringList& selectedPlatformIds, bool selfCleaning,
+    const QStringList& selectedPlatformIds, bool cleanRedundantExports,
     const QMap<QString, QJsonArray>& outputs,
-    const std::function<bool()>& cancelCheck)
+    const std::function<bool()>& cancelCheck,
+    const std::optional<RedundantExportScope>& cleanupScope)
 {
     ExportResult result;
     if (exportCanceled(cancelCheck, &result.error)) {
@@ -4127,29 +4365,6 @@ ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
     if (PathUtils::isProtectedPackOutputPath(baseDir, project.projectPath)) {
         result.error = PathUtils::packBuildOutputLocationError();
         return result;
-    }
-    QStringList keep;
-    if (selfCleaning) {
-        for (const auto& id : selectedPlatformIds) {
-            const auto* platform = ProjectPlatformSemantics::find(project.platforms, QUuid(id));
-            if (!platform) {
-                result.error = QStringLiteral("Unknown project platform ID: %1").arg(id);
-                return result;
-            }
-            const QDir directory(platformOutputDir(baseDir, *platform));
-            for (const auto& value : outputs.value(id)) {
-                const auto row = value.toObject();
-                const QString path = row.value(QStringLiteral("path")).toString();
-                const QFileInfo file(path);
-                keep.append(root.relativeFilePath(directory.filePath(path)));
-                keep.append(root.relativeFilePath(directory.filePath(QDir::cleanPath(
-                    QDir(file.path()).filePath(file.completeBaseName() + QStringLiteral(".json"))))));
-                for (const auto& media : row.value(QStringLiteral("externalMedia")).toArray())
-                    keep.append(root.relativeFilePath(directory.filePath(media.toString())));
-                keep.append(packMetadataWaveformFiles(row.value(QStringLiteral("packMetadata")).toObject(),
-                    directory.filePath(path), root));
-            }
-        }
     }
     const QString metadataName = QStringLiteral("Project.json");
     if (project.buildExportProjectData) {
@@ -4172,58 +4387,18 @@ ProjectPackExporter::ExportResult ProjectPackExporter::FinalizePackExport(
             && current.readAll() == QJsonDocument(metadata).toJson(QJsonDocument::Indented);
         current.close();
         if (!unchanged && !writeJson(root.filePath(metadataName), metadata, &result.error)) return result;
-        keep.append(metadataName);
     }
-    if (selfCleaning) {
-        QStringList files;
-        QStringList directories;
-        if (!scanOutputFiles(root, &files, nullptr, &result.error, cancelCheck, &directories)) {
-            result.canceled = cancelCheck && cancelCheck();
-            return result;
-        }
-        QStringList preserved = keep;
-        std::vector<std::unique_ptr<QLockFile>> waveformLocks;
-        QStringList warnings;
-        const bool waveformOutputsPreserved = preserveBusyWaveformOutputs(
-            root, files, &keep, &preserved, &waveformLocks, &warnings, &result.error, cancelCheck);
-        result.addGlobalWarnings(warnings);
-        if (!waveformOutputsPreserved) return result;
-        for (const auto& relative : files) {
-            if (exportCanceled(cancelCheck, &result.error)) {
-                result.canceled = true;
-                return result;
-            }
-            if (containsPublicationFile(root, keep, relative)) continue;
-            const auto path = root.filePath(relative);
-            if (!QFile::remove(path)) {
-                errors.append(QStringLiteral("Cannot remove obsolete output '%1'").arg(path));
-                continue;
-            }
-            if (relative.endsWith(bridge::packArtifactExtension()) && !isPublishedMediaPath(relative.section(QLatin1Char('/'), 1)))
-                ++result.removedPackCount;
-        }
-        std::sort(directories.begin(), directories.end(), [](const auto& a, const auto& b) {
-            const auto aDepth = a.count(QLatin1Char('/'));
-            const auto bDepth = b.count(QLatin1Char('/'));
-            return aDepth != bDepth ? aDepth > bDepth : a < b;
-        });
-        for (const auto& relative : directories) {
-            if (exportCanceled(cancelCheck, &result.error)) {
-                result.canceled = true;
-                return result;
-            }
-            const auto path = root.filePath(relative);
-            if (!QDir(path).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
-                continue;
-            if (!root.rmdir(relative))
-                errors.append(QStringLiteral("Cannot remove empty output directory '%1'").arg(path));
-        }
-    } else {
-        for (const auto& name : {metadataName, QStringLiteral("ProjectData.json")}) {
-            if (keep.contains(name) || !QFileInfo::exists(root.filePath(name))) continue;
-            if (!QFile::remove(root.filePath(name)))
-                errors.append(QStringLiteral("Cannot remove obsolete output '%1'").arg(root.filePath(name)));
-        }
+    QStringList obsoleteMetadata{QStringLiteral("ProjectData.json")};
+    if (!project.buildExportProjectData) obsoleteMetadata.append(metadataName);
+    for (const auto& name : obsoleteMetadata) {
+        if (QFileInfo::exists(root.filePath(name)) && !QFile::remove(root.filePath(name)))
+            errors.append(QStringLiteral("Cannot remove obsolete output '%1'").arg(root.filePath(name)));
+    }
+    if (cleanRedundantExports && !cleanPackExports(root, project,
+            cleanupScope ? *cleanupScope : redundantExportScope(baseDir, project, selectedPlatformIds),
+            outputs, cancelCheck, &result, &errors)) {
+        result.canceled = true;
+        return result;
     }
     result.outputPath = baseDir;
     result.success = errors.isEmpty();

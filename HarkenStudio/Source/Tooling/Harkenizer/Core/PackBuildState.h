@@ -29,7 +29,9 @@ public:
     void save(const ProjectPackExporter::ExportResult& result,
               const std::vector<ProjectPackExporter::PackBuildRecord>& records);
     bool flush();
-    void retainOutputs(const QString& outputRoot, const QMap<QString, QJsonArray>& outputs);
+    ProjectPackExporter::RedundantExportScope redundantExportScope(
+        const QString& outputRoot, const QStringList& selectedPlatformIds) const;
+    void retainOutputs(const QStringList& obsoleteTargets, const QMap<QString, QJsonArray>& outputs);
     QString resourceFingerprint(const QString& relativePackPath) const;
     std::optional<QJsonArray> mediaResults(const QString& relativePackPath) const;
     void setResourceFingerprint(const QString& relativePackPath, const QString& fingerprint);

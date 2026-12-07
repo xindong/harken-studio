@@ -429,7 +429,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
 {
     if (!outputDir.isEmpty()
         && PathUtils::isProtectedPackOutputPath(outputDir, project.projectPath)
-        && (options.selfCleaning || !PathUtils::isProjectRootDirectory(outputDir, project.projectPath))) {
+        && (options.cleanRedundantExports || !PathUtils::isProjectRootDirectory(outputDir, project.projectPath))) {
         ExportResult failure;
         failure.error = PathUtils::packBuildOutputLocationError();
         return failure;
@@ -553,7 +553,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
     if (!dir.exists())
         dir.mkpath(".");
     if (effectiveOpts.updateSelectedOnly)
-        effectiveOpts.selfCleaning = false;
+        effectiveOpts.cleanRedundantExports = false;
     std::map<std::pair<harken::studio::types::ObjectId, QString>, QString> actionErrors;
     for (const auto& diagnostic : buildPlan.diagnostics) {
         if (diagnostic.code != ActionClosureDiagnosticCode::LocalizedWithoutLanguages

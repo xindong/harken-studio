@@ -73,7 +73,7 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     const QStringList allowed = listing
         ? QStringList{QStringLiteral("project"), QStringLiteral("json"), QStringLiteral("verbose")}
         : QStringList{QStringLiteral("project"), QStringLiteral("json"), QStringLiteral("verbose"),
-            QStringLiteral("all"), QStringLiteral("platform-id"), QStringLiteral("self-clean"),
+            QStringLiteral("all"), QStringLiteral("platform-id"), QStringLiteral("clean-redundant"),
             QStringLiteral("output"), QStringLiteral("force")};
     for (const auto& option : parser.optionNames()) {
         if (!allowed.contains(option))
@@ -83,15 +83,16 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     if (parser.positionalArguments().size() != 1 || parser.values(QStringLiteral("project")).size() != 1
         || parser.value(QStringLiteral("project")).trimmed().isEmpty())
         return failure(QStringLiteral("USAGE"), QStringLiteral("Specify exactly one saved project with --project <project.hsp>."));
+    const auto cleanRedundant = parser.value(QStringLiteral("clean-redundant"));
     if (!listing && (!parser.isSet(QStringLiteral("all"))
         || parser.values(QStringLiteral("platform-id")).isEmpty()
-        || parser.values(QStringLiteral("self-clean")).size() != 1
-        || (parser.value(QStringLiteral("self-clean")) != QStringLiteral("on")
-            && parser.value(QStringLiteral("self-clean")) != QStringLiteral("off"))
+        || parser.values(QStringLiteral("clean-redundant")).size() > 1
+        || (parser.isSet(QStringLiteral("clean-redundant"))
+            && cleanRedundant != QStringLiteral("on") && cleanRedundant != QStringLiteral("off"))
         || parser.values(QStringLiteral("output")).size() > 1
         || (parser.isSet(QStringLiteral("output")) && parser.value(QStringLiteral("output")).trimmed().isEmpty())))
         return failure(QStringLiteral("USAGE"), QStringLiteral(
-            "Use build --project <project.hsp> --all --platform-id <UUID> --self-clean <on|off> [--output <directory>] [--force] [--json]."));
+            "Use build --project <project.hsp> --all --platform-id <UUID> [--clean-redundant <on|off>] [--output <directory>] [--force] [--json]."));
 
     QStringList platforms;
     for (const QString& value : parser.values(QStringLiteral("platform-id"))) {
@@ -154,7 +155,8 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     request.options.selection.selectedPlatformIds = platforms;
     request.options.selection.currentPlatformId = platforms.front();
     request.options.forceReexport = parser.isSet(QStringLiteral("force"));
-    request.options.selfCleaning = parser.value(QStringLiteral("self-clean")) == QStringLiteral("on");
+    request.options.cleanRedundantExports = parser.isSet(QStringLiteral("clean-redundant"))
+        ? cleanRedundant == QStringLiteral("on") : project.buildAutoCleanRedundantExports;
     request.options.cancelCheck = canceled;
     QString lockError;
     request.outputLock = harken::studio::ProjectPackExporter::LockPackOutputRoot(outputRoot, &lockError);

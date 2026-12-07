@@ -18,7 +18,7 @@
 | `run --project <path> --input <file> --save --json` | 在同一会话顺序执行请求数组，全部成功后保存 |
 | `shell --project <path> [--json]` | 持续工程、运行时和撤销会话，显式保存和退出 |
 | `list-targets --project <project.hsp> --json` | 只读加载已保存工程，查询工程、平台、语言和 Action 身份 |
-| `build --project <project.hsp> --all --platform-id <UUID> --self-clean <on\|off> [--output <directory>] [--force] [--json]` | 只读加载已保存工程并构建；`--platform-id` 可重复 |
+| `build --project <project.hsp> --all --platform-id <UUID> [--clean-redundant <on\|off>] [--output <directory>] [--force] [--json]` | 只读加载已保存工程并构建，`--platform-id` 可重复 |
 
 顶层负责发现、会话执行和离线构建，业务命令沿用统一的 `动词_对象` 标识。`init <directory>` 是创建工程；运行时初始化使用 `exec init_engine` 或会话中的 `init_engine`。
 
@@ -260,11 +260,11 @@ harken> save_project
 | 输入 | 当前内存工程，含未保存编辑 | 磁盘上完整已保存工程 |
 | 平台 | 默认工程导出选择；可传 `platform_id` 或 `platform_ids` | 显式一个或多个 `--platform-id` |
 | 范围 | 导出选择、指定 Action 或 `all:true` | 要求 `--all` |
-| 清理 | `self_clean` 默认 false，所有平台成功后才清理 | 显式 `--self-clean on/off` |
+| 清理 | 可选 `clean_redundant` 覆盖工程设置，所有选中平台成功后才清理。`output_path` 等同于改工程导出目录后导出 | 可选 `--clean-redundant on/off` 覆盖工程设置。`--output` 等同于改工程导出目录后导出 |
 | 保存 | `--save` 或 `save_project` 决定是否保存创作文件 | 不接受编辑输入、`--save` 或 `--timeout` |
 | 共同服务 | 同一工程格式、包体格式、校验与 `ProjectPackBuildService` | 同左 |
 
-`export_pack` 的单个平台与平台数组互斥，平台数组须非空且无重复；`all:true/self_clean:true` 不能与非空 `action_name` 同用。支持 `output_path/language/force`。两种构建均会写出包体、缓存及临时锁；只读指创作文件。已被 Studio 或其他进程占用的工程返回 `PROJECT_IN_USE`。
+`export_pack` 的单个平台与平台数组互斥，平台数组须非空且无重复。`all:true` 和 `clean_redundant:true` 均不能与非空 `action_name` 同用。支持 `output_path/language/force`。两种构建均会写出包体、缓存及临时锁，只读指创作文件。已被 Studio 或其他进程占用的工程返回 `PROJECT_IN_USE`。
 
 `export_pack` 继续使用共享异步作业协议：IPC 按响应中的 `operation.status_command/status_args` 查询 `get_pack_build_status`，按 `cancel_command/cancel_args` 调用 `cancel_pack_build`。CLI 自动等待终态；成功接收请求不等于构建完成。
 

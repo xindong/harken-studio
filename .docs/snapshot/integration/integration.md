@@ -27,7 +27,7 @@
 | 容量 | 运行期存储按需增长 | Pack、Action、firing、Emitter 与 Variable 不再有可配置上限；Max Voices 默认 0，按需增长至 16384；旧设置属性标记废弃且无效 | 已实现 |
 | Pack 读取形式 | 同一套启动与准备入口覆盖各交付形式 | 支持目录、StreamingAssets（含 Android）、自定义同步与异步 reader、TextAsset；目录来源识别逐包压缩和 Windows 常驻发布形式 | 已实现 |
 | Pack 元数据 | 每个包版本只读取一个元数据版本 | 当前为 5，其他版本返回 `VN_BAD_PACK`，Pack 二进制版本由引擎校验 | 一致 |
-| 语言切换 | 会话内切换且不产生混合状态 | `SetLanguageAsync` 成组替换已装载的 Action，失败不改变任何内容；已在播放的声音保持原语言 | 已实现 |
+| 语言切换 | 会话内切换且不产生混合状态 | `SetLanguageAsync` 成组替换已装载的 Action，失败不改变任何内容；`SetActionLanguageAsync` 按单个 Action 独立选语言（全局切换后恢复会话语言）；已在播放的声音保持原语言与路由 | 已实现 |
 | 首关启动 | 启动与首关准备可并行 | `StartLevelAsync` 启动会话并准备首关 Action；Windows 在装载期间后台打开设备，默认组件启动同样提前打开设备 | 已实现 |
 | 故障恢复 | 首次故障可观察，恢复由宿主决定 | `RuntimeRecreationRequired` 与 `QueryRuntimeFault` 提供首次故障；`VN_OUT_OF_MEMORY` 单独出现时会话可继续 | 已实现 |
 | 编辑器静音 | Game 视图静音对 Harken 生效 | Mute Audio 以短淡变静音设备输出，混音与计时不受影响；代码可调用 `SetHostOutputMute` | 已实现 |
@@ -35,7 +35,7 @@
 | 远程通信可用范围 | 公开方法在两个原生库版本下都可编译 | 正式版返回 `VN_CAPABILITY_UNAVAILABLE`，开发版可用 | 已实现 |
 | 示例交付 | 随包不附示例 | 示例与离线文档已移出集成包 | 已实现 |
 | 集成安装校验 | 安装位置、身份和所有权可检查 | Hub 以 Unity 包清单识别来源，支持 Packages 与允许的 Assets 子目录；`harken-integration.json` 已移除 | 已实现 |
-| 宿主生命周期 | 暂停、恢复、关闭结果可观察，失败可显式重试 | `Suspend/Resume`、`SetSuspended` 与 `RuntimeEnded` 区分阶段结果；缺 Content 时保留可恢复会话，provider 异常返回 `VN_PACK_PROVIDER_FAILED` | 已实现 |
+| 宿主生命周期 | 暂停、恢复、关闭结果可观察，失败可显式重试 | `Suspend/Resume`、`SetSuspended` 与 `RuntimeEnded` 区分阶段结果；Windows 前台默认播放设备切换时自动重开输出并保留会话，关闭参与者异常隔离后继续清理；缺 Content 时保留可恢复会话，provider 异常返回 `VN_PACK_PROVIDER_FAILED` | 已实现 |
 
 表注：零 GC 结论限于被测调用线程热路径，不覆盖资源准备、全部字符串入口或音频线程安全。示例与合同验证不等同于生产接入或移动设备验收。
 
@@ -44,14 +44,14 @@
 | 项目 | 当前状态 |
 |---|---|
 | 产品范围 | 仅维护 Unity Integration，历史 Unreal 集成产品已移除 |
-| 产品版本 | Unity Integration 0.10.0 随 Studio 0.10.0 发布，版本以 Unity 包的 `package.json` 为准 |
+| 产品版本 | Unity Integration 0.10.1 随 Studio 0.10.1 发布，版本以 Unity 包的 `package.json` 为准 |
 | 制品名称 | 内部制品为 `harken-integration-bundle`，独立下载为 `HarkenIntegrationBundle` |
 | 发布与门禁 | 集成包由 `Integration Artifact` 工作流组装交付，`PR Gate Integration` 执行质量门禁 |
 | 发布证据 | 新证据使用 `product=integration`，SBOM 组件名与核验记录产品名一致；既有证据保留原身份，不重写或迁移 |
 | Studio 随附布局 | 主目录为 `HarkenIntegration`，同时提供 `HarkenSDK/Unity/Harken` 实体副本供旧 Hub 发现与安装集成包；两份内容逐文件校验一致 |
 | Unity 身份 | 外层分发命名不改变 Unity 包标识、程序集、GUID 或工程安装位置 |
 | 运行库升级 | 游戏工程需更新集成包才能获得原生运行库修正，单独升级 Studio 不会替换游戏工程运行库 |
-| Schema 兼容 | Studio 0.10.0 写出 Pack 5 与 PackMetadata 5。升级游戏项目时，用 Studio 0.10.0 重新导出旧 Pack，并与 0.10.0 集成包一起交付 |
+| Schema 兼容 | Studio 0.10.1 写出 Pack 5 与 PackMetadata 5（与 0.10.0 一致，0.10.0 导出的 Pack 与绑定可直接沿用）。早于 0.10.0 的工程升级时，用 Studio 0.10.x 重新导出旧 Pack 并与配套集成包一起交付 |
 | 发布工具 | 仓内 `HarkenIntegration/Test/PackPublishing` 的 Python 工具调用 StudioCLI 后直接交付导出目录，或生成 Windows 常驻发布物。两种形式均按原路径交付平台 `Media/` 下的文件。Unity 集成包只分发 `Unity/Harken` 下的内容 |
 
 ## 命名与兼容边界

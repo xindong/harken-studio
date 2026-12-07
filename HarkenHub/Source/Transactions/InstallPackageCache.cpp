@@ -70,10 +70,13 @@ bool InstallPackageCache::store(const QString& buildId,
         return false;
     }
     if (!copyAtomically(packageSource, packagePath(buildId), error) ||
-        !copyAtomically(manifestSource, manifestPath(buildId), error)) {
+        (!manifestSource.isEmpty() &&
+         !copyAtomically(manifestSource, manifestPath(buildId), error))) {
         QDir(dir).removeRecursively();
         return false;
     }
+    if (manifestSource.isEmpty())
+        QFile::remove(manifestPath(buildId));
     return true;
 }
 

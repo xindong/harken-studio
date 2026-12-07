@@ -27,7 +27,7 @@ ProjectPublishPage::ProjectPublishPage(QWidget* parent)
 
     auto* outputGroup = makeSection(QString());
     auto* form = makeForm();
-    auto* dirLabel = new QLabel(tr("Publish Directory:"));
+    auto* dirLabel = new QLabel(tr("Export Directory:"));
 
     auto* rowWidget = new QWidget();
     auto* row = new QHBoxLayout(rowWidget);
@@ -45,6 +45,14 @@ ProjectPublishPage::ProjectPublishPage(QWidget* parent)
     const auto outputTopic = ContextTopic::forPanel(QStringLiteral("settings.publish.output"));
     ContextInfo::tag(dirLabel, outputTopic);
     ContextInfo::tag(rowWidget, outputTopic);
+    buildAutoCleanRedundantExportsCheckBox_ = new QCheckBox();
+    buildAutoCleanRedundantExportsCheckBox_->setObjectName(QStringLiteral("buildAutoCleanRedundantExportsCheckBox"));
+    auto* autoCleanLabel = new QLabel(tr("Auto-clean Redundant Exports"));
+    buildAutoCleanRedundantExportsCheckBox_->setAccessibleName(autoCleanLabel->text());
+    form->addRow(autoCleanLabel, buildAutoCleanRedundantExportsCheckBox_);
+    const auto autoCleanTopic = ContextTopic::forPanel(QStringLiteral("settings.publish.auto_clean_redundant_exports"));
+    ContextInfo::tag(autoCleanLabel, autoCleanTopic);
+    ContextInfo::tag(buildAutoCleanRedundantExportsCheckBox_, autoCleanTopic);
     static_cast<QVBoxLayout*>(outputGroup->layout())->addLayout(form);
     body->addWidget(outputGroup);
 
@@ -77,6 +85,9 @@ ProjectPublishPage::ProjectPublishPage(QWidget* parent)
             this, &ProjectPublishPage::onPackBuildOutputDirEditingFinished);
     connect(packBuildOutputDirBrowseBtn_, &QPushButton::clicked,
             this, &ProjectPublishPage::onPackBuildOutputDirBrowseClicked);
+    connect(buildAutoCleanRedundantExportsCheckBox_, &QCheckBox::toggled, this, [this](bool enabled) {
+        commit(QStringLiteral("set_build_auto_clean_redundant_exports"), {{QStringLiteral("enabled"), enabled}});
+    });
     connect(buildExportProjectDataCheckBox_, &QCheckBox::toggled, this, [this](bool enabled) {
         commit(QStringLiteral("set_build_project_data_export"), {{QStringLiteral("enabled"), enabled}});
     });
@@ -196,9 +207,11 @@ void ProjectPublishPage::sync()
         waveformOutputDirEdit_->setToolTip(QString());
         QtControlSkin::setSemanticProperty(waveformOutputDirEdit_, "inputInvalid", false);
     }
+    const QSignalBlocker autoCleanBlocker(buildAutoCleanRedundantExportsCheckBox_);
     const QSignalBlocker projectDataBlocker(buildExportProjectDataCheckBox_);
     const QSignalBlocker metadataBlocker(buildExportPackMetadataCheckBox_);
     const QSignalBlocker waveformBlocker(buildExportWaveformsCheckBox_);
+    buildAutoCleanRedundantExportsCheckBox_->setChecked(available && project->buildAutoCleanRedundantExports);
     buildExportProjectDataCheckBox_->setChecked(available && project->buildExportProjectData);
     buildExportPackMetadataCheckBox_->setChecked(available && project->buildExportPackMetadata);
     buildExportWaveformsCheckBox_->setChecked(available && project->buildExportWaveforms);
@@ -228,7 +241,7 @@ void ProjectPublishPage::onPackBuildOutputDirEditingFinished()
     if (text == baselinePackBuildOutputDir_) { sync(); return; }
     if (project->packBuildOutputDir != baselinePackBuildOutputDir_) {
         sync();
-        showError(tr("The publish directory changed while you were editing. The current setting was restored."));
+        showError(tr("The export directory changed while you were editing. The current setting was restored."));
         return;
     }
     if (!PathUtils::isValidPackBuildOutputDir(text, project->projectPath)) { sync(); return; }
@@ -257,7 +270,7 @@ void ProjectPublishPage::onPackBuildOutputDirBrowseClicked()
 {
     const auto project = projectLease_.lock();
     if (!hasCurrentProject()) return;
-    const auto directory = QFileDialog::getExistingDirectory(this, tr("Select Publish Directory"),
+    const auto directory = QFileDialog::getExistingDirectory(this, tr("Select Export Directory"),
         PathUtils::packBuildOutputRoot(project->projectPath, project->packBuildOutputDir));
     if (directory.isEmpty() || !hasCurrentProject() || project != projectLease_.lock()) return;
     packBuildOutputDirEdit_->setText(directory);

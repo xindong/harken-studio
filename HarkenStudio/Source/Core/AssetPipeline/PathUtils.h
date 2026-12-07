@@ -47,6 +47,7 @@ public:
 
 
     static bool isWithinProject(const QString& path, const QString& projectRoot);
+    static bool isSamePath(const QString& first, const QString& second);
 
     static bool hasUnsafeCharacters(const QString& path);
 

@@ -90,6 +90,7 @@ constexpr int kPathButtonMinimumWidth = 126;
 constexpr int kProjectFolderRole = Qt::UserRole + 1;
 constexpr int kIntegrationVersionRole = Qt::UserRole + 1;
 constexpr int kIntegrationPackageNameRole = Qt::UserRole + 2;
+constexpr int kIntegrationLabelRole = Qt::UserRole + 3;
 
 QString integrationPackageName(EngineKind kind)
 {
@@ -119,9 +120,13 @@ protected:
     void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
     {
         QStyledItemDelegate::initStyleOption(option, index);
-        option->text = QCoreApplication::translate("HarkenHub", "%1 %2 | %3")
-            .arg(index.data(kIntegrationPackageNameRole).toString(),
-                 index.data(kIntegrationVersionRole).toString(), option->text);
+        const QString label = index.data(kIntegrationLabelRole).toString();
+        option->text = label.isEmpty()
+            ? QCoreApplication::translate("HarkenHub", "%1 %2 | %3")
+                  .arg(index.data(kIntegrationPackageNameRole).toString(),
+                       index.data(kIntegrationVersionRole).toString(), option->text)
+            : QCoreApplication::translate("HarkenHub", "%1 — %2")
+                  .arg(label, QDir::toNativeSeparators(option->text));
         option->textElideMode = Qt::ElideRight;
     }
 };
@@ -258,14 +263,16 @@ struct LocalIntegrationSource
 QVector<LocalIntegrationSource> localIntegrationSources(
     EngineKind kind, const std::vector<InstalledVersion>& versions)
 {
+    const QHash<QString, QString> suffixes = VersionScanner::disambiguationSuffixes(versions);
     QVector<LocalIntegrationSource> sources;
     for (const auto& studio : versions) {
         const QString path = studioIntegrationPath(studio, kind);
         const QString version = integrationVersion(path, kind);
         if (version.isEmpty()) continue;
+        const QString studioDisplay = studio.semanticVersion + suffixes.value(studio.buildId);
         sources.push_back({path, version,
             QCoreApplication::translate("HarkenHub", "%1 %2 | Studio %3")
-                .arg(integrationPackageName(kind), version, studio.semanticVersion), studio.semanticVersion});
+                .arg(integrationPackageName(kind), version, studioDisplay), studio.semanticVersion});
     }
     return sources;
 }
@@ -1230,10 +1237,16 @@ void EngineIntegrationsPage::populateList()
                 return samePath(value.canonicalPath,
                                 integration.harkenProjectPath);
             });
-        const QString harkenName = project == projects.end()
+        const bool harkenMissing = !integration.harkenProjectPath.isEmpty()
+            && !QFileInfo::exists(integration.harkenProjectPath);
+        QString harkenName = project == projects.end()
             ? QFileInfo(integration.harkenProjectPath).completeBaseName()
             : project->displayName;
+        if (harkenMissing)
+            harkenName = QCoreApplication::translate("HarkenHub", "%1 (File not found)").arg(harkenName);
         auto* harkenItem = new SortableTableItem(harkenName);
+        if (harkenMissing)
+            harkenItem->setForeground(QApplication::palette().color(QPalette::Disabled, QPalette::Text));
         harkenItem->setToolTip(integration.harkenProjectPath);
         harkenItem->setData(Qt::UserRole, integration.integrationId);
         const QString harkenRoot = QFileInfo(integration.harkenProjectPath).absolutePath();
@@ -2117,10 +2130,12 @@ void EngineIntegrationsPage::refreshLocalIntegrationSources()
     });
     for (const auto& source : sources) {
         integrationSourceCombo_->addItem(source.path, source.path);
-        integrationSourceCombo_->setItemData(integrationSourceCombo_->count() - 1, source.version, kIntegrationVersionRole);
-        integrationSourceCombo_->setItemData(integrationSourceCombo_->count() - 1,
+        const int itemIndex = integrationSourceCombo_->count() - 1;
+        integrationSourceCombo_->setItemData(itemIndex, source.version, kIntegrationVersionRole);
+        integrationSourceCombo_->setItemData(itemIndex,
             integrationPackageName(target->engineKind), kIntegrationPackageNameRole);
-        integrationSourceCombo_->setItemData(integrationSourceCombo_->count() - 1,
+        integrationSourceCombo_->setItemData(itemIndex, source.label, kIntegrationLabelRole);
+        integrationSourceCombo_->setItemData(itemIndex,
             source.label + QLatin1Char('\n') + QDir::toNativeSeparators(source.path), Qt::ToolTipRole);
     }
     integrationSourceCombo_->setEditText(selectedPath);

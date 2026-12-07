@@ -60,15 +60,17 @@ QJsonObject versionJson(const InstalledVersion& version)
 {
     return {{"buildId", version.buildId}, {"version", version.semanticVersion}, {"channel", version.channel},
         {"path", version.installPath}, {"executable", version.executablePath}, {"localBuild", version.isLocalBuild()},
+        {"standalonePackage", version.isStandalonePackage()},
         {"available", version.available}, {"error", version.availabilityError}};
 }
 
-QJsonObject packageReview(const QString& path, const ReleaseManifest& manifest)
+QJsonObject reviewPackageContents(const QString& path, const PackageVerifyResult& verified, const ReleaseManifest& manifest)
 {
-    const auto verified = PackageVerifier::verify(path,
-        {manifest.buildId, manifest.version, manifest.sha256Hex, manifest.packageSize});
-    require(verified.ok, verified.error);
-    require(verified.channel == manifest.channel, "Package channel does not match its signed release");
+    const auto index = InstallIndex::snapshot();
+    require(index.ok, index.error);
+    require(std::none_of(index.records.begin(), index.records.end(), [&](const auto& record) {
+        return record.buildId == manifest.buildId;
+    }), "Studio build is already installed: " + manifest.buildId);
     QJsonObject files;
     for (auto it = verified.fileSha256ByPath.cbegin(); it != verified.fileSha256ByPath.cend(); ++it)
         files[it.key()] = it.value();
@@ -80,10 +82,8 @@ QJsonObject packageReview(const QString& path, const ReleaseManifest& manifest)
     }
     const QString base = QDir(studioVersionsRoot()).filePath(QStringLiteral("%1-%2-%3-%4")
         .arg(manifest.version, manifest.channel, manifest.platform.toLower(), manifest.architecture.toLower()));
-    const auto index = InstallIndex::snapshot();
-    require(index.ok, index.error);
-    const auto occupied = [&](const QString& path) {
-        const QFileInfo candidate(path);
+    const auto occupied = [&](const QString& candidatePath) {
+        const QFileInfo candidate(candidatePath);
         return candidate.exists() || candidate.isSymbolicLink() || candidate.isJunction()
             || std::any_of(index.records.begin(), index.records.end(), [&](const auto& record) {
                 return QFileInfo(record.installPath).absoluteFilePath().compare(candidate.absoluteFilePath(), Qt::CaseInsensitive) == 0;
@@ -92,6 +92,15 @@ QJsonObject packageReview(const QString& path, const ReleaseManifest& manifest)
     QString destination = base;
     for (int suffix = 2; occupied(destination); ++suffix) destination = base + QStringLiteral("-%1").arg(suffix);
     return {{"destination", destination}, {"files", files}, {"index", fileHash(InstallIndex::filePath())}};
+}
+
+QJsonObject packageReview(const QString& path, const ReleaseManifest& manifest)
+{
+    const auto verified = PackageVerifier::verify(path,
+        {manifest.buildId, manifest.version, manifest.sha256Hex, manifest.packageSize});
+    require(verified.ok, verified.error);
+    require(verified.channel == manifest.channel, "Package channel does not match its signed release");
+    return reviewPackageContents(path, verified, manifest);
 }
 
 QJsonArray affectedProjects(const QString& build)
@@ -199,11 +208,20 @@ UpdateCheckResult checkUpdate(const QString& product)
 }
 
 QJsonObject installPackage(const QString& package, const QString& manifest, bool allowExpired, const QJsonObject& review,
-                           const QString& manifestHash)
+                           const QString& manifestHash, const QString& packageHash, bool standalone = false)
 {
-    const auto preparation = InstallRequest::prepare(package, manifest, TrustAnchors::manifestPublicKey(), QDateTime::currentDateTimeUtc(), allowExpired);
+    const auto preparation = standalone
+        ? InstallRequest::prepareStandalone(package)
+        : InstallRequest::prepare(package, manifest, TrustAnchors::manifestPublicKey(), QDateTime::currentDateTimeUtc(), allowExpired);
     require(preparation.ok, preparation.error);
-    const auto launch = launchElevatedInstall(preparation.transactionId, true, review["destination"].toString(), review["index"].toString(), manifestHash);
+    if (preparation.packageSha256.compare(packageHash, Qt::CaseInsensitive) != 0) {
+        HandoffArea::discard(preparation.transactionId);
+        require(false, "The installation package changed; review the installation again", "ReviewChanged");
+    }
+    const auto launch = launchElevatedInstall(
+        preparation.transactionId, true, review["destination"].toString(),
+        review["index"].toString(), standalone ? QString() : manifestHash,
+        packageHash, standalone);
     if (!launch.ok) HandoffArea::discard(preparation.transactionId);
     waitForElevated(launch, preparation.transactionId);
     return {{"buildId", preparation.buildId}, {"version", preparation.version}, {"transactionId", preparation.transactionId}};
@@ -254,6 +272,7 @@ Reply versions(const Arguments& args)
             row["buildId"] = record.buildId;
             row["version"] = record.semanticVersion;
             row["path"] = record.installPath;
+            row["standalonePackage"] = record.standalonePackage;
             row["available"] = available;
             row["healthState"] = record.healthState;
             row["error"] = issue;
@@ -265,6 +284,9 @@ Reply versions(const Arguments& args)
         const QString path = QFileInfo(args.required("path")).absoluteFilePath();
         QString error;
         if (args.operation == "remove-local") {
+            const bool registered = LocalBuildRegistry::contains(path, &error);
+            require(error.isEmpty(), error);
+            require(registered, "The local build is not registered");
             confirm(args, {{"executable", path}, {"registry", fileHash(LocalBuildRegistry::filePath())}, {"deleteFiles", false}});
             require(LocalBuildRegistry::remove(path, &error), error);
         } else {
@@ -276,20 +298,47 @@ Reply versions(const Arguments& args)
     }
     if (args.operation == "install") {
         const QString package = QFileInfo(args.required("package")).absoluteFilePath();
-        const QString manifest = args.value("manifest", InstallRequest::manifestPathForPackage(package));
+        require(QFileInfo(package).isFile(), "Package file does not exist: " + package);
         const bool allowExpired = args.flag("allow-expired");
-        const auto envelope = readFile(manifest);
-        const auto manifestHash = QString::fromLatin1(QCryptographicHash::hash(envelope, QCryptographicHash::Sha256).toHex());
-        const auto verified = ManifestVerifier::verify(envelope, key, now, allowExpired);
+        const bool explicitManifest = args.options.contains("manifest");
+        const QString defaultManifest = InstallRequest::manifestPathForPackage(package);
+        const QString manifest = explicitManifest
+            ? QFileInfo(args.required("manifest")).absoluteFilePath()
+            : (!defaultManifest.isEmpty() && QFileInfo::exists(defaultManifest) ? defaultManifest : QString());
+        if (!manifest.isEmpty()) {
+            const auto envelope = readFile(manifest);
+            const auto manifestHash = QString::fromLatin1(QCryptographicHash::hash(envelope, QCryptographicHash::Sha256).toHex());
+            const auto verified = ManifestVerifier::verify(envelope, key, now, allowExpired);
+            require(verified.ok, verified.error);
+            require(verified.manifest.product == "HarkenStudio", "Use updates apply for a Hub update");
+            const auto hash = fileHash(package);
+            require(hash.compare(verified.manifest.sha256Hex, Qt::CaseInsensitive) == 0, "Package hash does not match the signed manifest");
+            const auto installation = packageReview(package, verified.manifest);
+            confirm(args, {{"release", manifestJson(verified.manifest)}, {"package", package}, {"sha256", hash},
+                {"manifestSha256", manifestHash}, {"installation", installation}});
+            requireConsent("studio");
+            return success(installPackage(package, manifest, allowExpired, installation, manifestHash, hash, false));
+        }
+        require(!allowExpired, "--allow-expired requires a signed manifest", "InvalidArguments");
+        const auto verified = PackageVerifier::verifyStandalone(package);
         require(verified.ok, verified.error);
-        require(verified.manifest.product == "HarkenStudio", "Use updates apply for a Hub update");
-        const auto hash = fileHash(package);
-        require(hash.compare(verified.manifest.sha256Hex, Qt::CaseInsensitive) == 0, "Package hash does not match the signed manifest");
-        const auto installation = packageReview(package, verified.manifest);
-        confirm(args, {{"release", manifestJson(verified.manifest)}, {"package", package}, {"sha256", hash},
-            {"manifestSha256", manifestHash}, {"installation", installation}});
+        ReleaseManifest standaloneManifest;
+        standaloneManifest.product = QStringLiteral("HarkenStudio");
+        standaloneManifest.buildId = verified.buildId;
+        standaloneManifest.version = verified.semanticVersion;
+        standaloneManifest.channel = verified.channel;
+        standaloneManifest.platform = ManifestVerifier::hostPlatform();
+        standaloneManifest.architecture = ManifestVerifier::hostArchitecture();
+        standaloneManifest.sha256Hex = verified.sha256Hex;
+        standaloneManifest.packageSize = verified.sizeBytes;
+        standaloneManifest.releaseSequence = 0;
+        const auto installation = reviewPackageContents(package, verified, standaloneManifest);
+        confirm(args, {{"release", QJsonObject{{"product", standaloneManifest.product}, {"version", standaloneManifest.version},
+            {"buildId", standaloneManifest.buildId}, {"channel", standaloneManifest.channel}, {"sha256", standaloneManifest.sha256Hex},
+            {"size", standaloneManifest.packageSize}, {"standalonePackage", true}}},
+            {"package", package}, {"sha256", verified.sha256Hex}, {"installation", installation}});
         requireConsent("studio");
-        return success(installPackage(package, manifest, allowExpired, installation, manifestHash));
+        return success(installPackage(package, {}, false, installation, {}, verified.sha256Hex, true));
     }
     const QString build = args.required("build");
     const auto available = VersionScanner::scanAvailable();
@@ -340,16 +389,29 @@ Reply versions(const Arguments& args)
         waitForElevated(args.operation == "repair" ? launchElevatedRepair(build, transaction, snapshot.hash, source.manifestHash) : launchElevatedUninstall(build, snapshot.hash), args.operation == "repair" ? transaction : QString());
         return success({{"buildId", build}, {"operation", args.operation}});
     }
-    require(version != available.end(), "Unknown build id");
-    require(!version->isLocalBuild() && ManifestVerifier::isSafeFileToken(version->semanticVersion)
-        && version->semanticVersion.size() <= 128, "Release notes are available only for published Studio versions");
+    QString semanticVersion;
+    bool localOrUnlisted = false;
+    if (version != available.end()) {
+        semanticVersion = version->semanticVersion;
+        localOrUnlisted = version->isLocalBuild() || version->isStandalonePackage();
+    } else {
+        const auto index = InstallIndex::snapshot();
+        require(index.ok, index.error);
+        const auto record = std::find_if(index.records.begin(), index.records.end(),
+            [&](const auto& value) { return value.buildId == build; });
+        require(record != index.records.end(), "Unknown build id");
+        semanticVersion = record->semanticVersion;
+        localOrUnlisted = record->standalonePackage;
+    }
+    require(!localOrUnlisted && ManifestVerifier::isSafeFileToken(semanticVersion)
+        && semanticVersion.size() <= 128, "Release notes are available only for published Studio versions");
     VersionReleaseNotes notes;
     QEventLoop loop;
     QObject::connect(&notes, &VersionReleaseNotes::finished, &loop, &QEventLoop::quit);
-    notes.fetch(version->semanticVersion);
+    notes.fetch(semanticVersion);
     loop.exec();
-    return success({{"studio", notes.url(version->semanticVersion, VersionReleaseNotes::Product::Studio).toString()},
-        {"unity", notes.url(version->semanticVersion, VersionReleaseNotes::Product::UnityIntegration).toString()}});
+    return success({{"studio", notes.url(semanticVersion, VersionReleaseNotes::Product::Studio).toString()},
+        {"unity", notes.url(semanticVersion, VersionReleaseNotes::Product::UnityIntegration).toString()}});
 }
 
 Reply updates(const Arguments& args)
@@ -402,7 +464,7 @@ Reply updates(const Arguments& args)
             }
             try {
                 const auto installation = plan["installation"].toObject();
-                const auto launch = launchElevatedInstall(prepared.transactionId, false, installation["destination"].toString(), installation["index"].toString(), manifestHash);
+                const auto launch = launchElevatedInstall(prepared.transactionId, false, installation["destination"].toString(), installation["index"].toString(), manifestHash, hash, false);
                 if (!launch.ok) HandoffArea::discard(prepared.transactionId);
                 waitForElevated(launch, prepared.transactionId);
             } catch (const Reply& failure) {
@@ -428,7 +490,7 @@ Reply updates(const Arguments& args)
         bool dispatched = false;
         const auto resumeOnFailure = qScopeGuard([&] {
             if (!dispatched && stoppingBackground > 0
-                && !QProcess::startDetached(QCoreApplication::applicationFilePath(),
+                && !startDetachedUninherited(QCoreApplication::applicationFilePath(),
                     {"--background", "--resume-after-pid", QString::number(stoppingBackground)}))
                 qWarning() << "Could not restart the Hub background service after the update failed";
         });

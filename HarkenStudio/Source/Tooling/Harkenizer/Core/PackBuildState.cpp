@@ -108,10 +108,6 @@ PackBuildState::PackBuildState(std::shared_ptr<const ProjectBuildSnapshot> snaps
     }
     persisted_ = targets_;
     persistedWaveforms_ = waveforms_;
-    for (const auto& path : targets_.keys()) {
-        const auto platform = targets_.value(path).toObject().value(QStringLiteral("platform")).toString();
-        if (!ProjectPlatformSemantics::find(snapshot_->project.platforms, QUuid(platform))) targets_.remove(path);
-    }
 }
 
 void PackBuildState::select(const ProjectPackExporter::ExportOptions& options, const QString& outputDirectory)
@@ -673,13 +669,13 @@ void PackBuildState::save(const ExportResult& result, const std::vector<BuildRec
         packs_.insert(path, row);
     }
     for (const auto& record : records) {
+        if (record.success && !record.omitted) continue;
         const auto path = directory.relativeFilePath(record.outputPath);
-        if (record.omitted) packs_.remove(path);
-        else if (!record.success) {
-            const auto external = packs_.value(path).toObject().value(QStringLiteral("externalMedia")).toArray();
-            if (external.isEmpty()) packs_.remove(path);
-            else packs_.insert(path, QJsonObject{{QStringLiteral("externalMedia"), external}});
-        }
+        if (!packs_.contains(path)) continue;
+        const auto external = packs_.value(path).toObject().value(QStringLiteral("externalMedia")).toArray();
+        QJsonObject row;
+        if (!external.isEmpty()) row.insert(QStringLiteral("externalMedia"), external);
+        packs_.insert(path, row);
     }
     auto target = targets_.value(outputDirectory_).toObject();
     target.insert(QStringLiteral("platform"), options_.platform);
@@ -690,14 +686,42 @@ void PackBuildState::save(const ExportResult& result, const std::vector<BuildRec
     targets_.insert(outputDirectory_, target);
 }
 
-void PackBuildState::retainOutputs(const QString& outputRoot, const QMap<QString, QJsonArray>& outputs)
+ProjectPackExporter::RedundantExportScope PackBuildState::redundantExportScope(
+    const QString& outputRoot, const QStringList& selectedPlatformIds) const
 {
+    const auto& project = snapshot_->project;
+    auto scope = ProjectPackExporter::redundantExportScope(outputRoot, project, selectedPlatformIds);
     const QDir root(outputRoot);
-    for (const auto& target : targets_.keys()) {
-        const auto relative = root.relativeFilePath(target);
-        if (!relative.startsWith(QStringLiteral("../")) && !QDir::isAbsolutePath(relative)
-            && !outputs.contains(target)) targets_.remove(target);
+    const auto rootPath = root.absolutePath();
+    QStringList currentDirectories;
+    for (const auto& platform : project.platforms)
+        currentDirectories.append(ProjectPackExporter::platformOutputDir(rootPath, platform));
+    for (auto target = targets_.constBegin(); target != targets_.constEnd(); ++target) {
+        if (!QDir::isAbsolutePath(target.key())) continue;
+        const QFileInfo recorded(QDir::cleanPath(target.key()));
+        const auto parent = recorded.absolutePath();
+        if (parent.compare(rootPath, Qt::CaseInsensitive) != 0 || !PathUtils::isSamePath(parent, rootPath)
+            || recorded.isSymLink())
+            continue;
+        auto directory = root.filePath(recorded.fileName());
+        const auto current = std::find_if(currentDirectories.cbegin(), currentDirectories.cend(), [&](const auto& path) {
+            return path.compare(directory, Qt::CaseInsensitive) == 0 && PathUtils::isSamePath(path, directory);
+        });
+        if (current == currentDirectories.cend())
+            scope.obsoleteTargets.insert(target.key(), directory);
+        else
+            directory = *current;
+        scope.recordedPackPaths[directory].append(target.value().toObject().value(QStringLiteral("packs")).toObject().keys());
     }
+    scope.recordedWaveformPaths = waveforms_.keys();
+    return scope;
+}
+
+void PackBuildState::retainOutputs(const QStringList& obsoleteTargets,
+                                   const QMap<QString, QJsonArray>& outputs)
+{
+    for (const auto& target : obsoleteTargets)
+        targets_.remove(target);
     for (auto target = outputs.cbegin(); target != outputs.cend(); ++target) {
         auto state = targets_.value(target.key()).toObject();
         auto packs = state.value(QStringLiteral("packs")).toObject();
@@ -720,18 +744,8 @@ bool PackBuildState::flush()
     if (targets_ == persisted_ && waveforms_ == persistedWaveforms_) return true;
     for (const auto& path : targets_.keys())
         if (!QDir(path).exists()) targets_.remove(path);
-    if (!waveforms_.isEmpty()) {
-        QSet<QString> referenced;
-        for (auto target = targets_.begin(); target != targets_.end(); ++target) {
-            const auto packs = target.value().toObject().value(QStringLiteral("packs")).toObject();
-            for (auto pack = packs.begin(); pack != packs.end(); ++pack)
-                for (const auto& file : pack.value().toObject().value(QStringLiteral("waveforms")).toArray())
-                    referenced.insert(QDir::cleanPath(QFileInfo(QDir(target.key()).filePath(pack.key()))
-                        .dir().filePath(file.toString())));
-        }
-        for (const auto& path : waveforms_.keys())
-            if (!referenced.contains(path)) waveforms_.remove(path);
-    }
+    for (const auto& path : waveforms_.keys())
+        if (!QFileInfo::exists(path)) waveforms_.remove(path);
     if (!QDir().mkpath(QFileInfo(cachePath_).absolutePath())) return false;
     QJsonObject state{{QStringLiteral("version"), kPackBuildStateVersion}, {QStringLiteral("targets"), targets_}};
     if (!waveforms_.isEmpty()) state.insert(QStringLiteral("waveforms"), waveforms_);

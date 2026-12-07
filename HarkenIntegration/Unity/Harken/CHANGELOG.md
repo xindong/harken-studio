@@ -19,6 +19,22 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
 
+## [0.10.1] - 2026-12-03
+
+Paired with Harken Studio 0.10.1. Projects using 0.10.0 can keep their existing Packs and Action bindings.
+
+### Added
+
+- `PackBootstrapSession.SetActionLanguageAsync` selects the language of an individual Action within a running session, including when multiple Actions share the same Sound. Active firings finish in their original language and keep their Ducking send route; `SetLanguageAsync` returns all Actions to the session language.
+
+### Fixed
+
+- On Windows, `HarkenAudioSystem` reopens the audio output when the default playback device changes while the Editor or standalone Player is in the foreground, retrying if the endpoint is temporarily unavailable while preserving active sounds and gameplay Variables without raising `BecameReady` again.
+- Exceptions thrown while reading `IHarkenRuntimeParticipant.ShutdownOrder` or calling `BeforeRuntimeShutdown` are logged without skipping remaining shutdown participants or session cleanup.
+- `Sequence + Queue` containers start, advance, loop, reset and resume in the Child order authored in the Selection Editor.
+- Quad mixes sent to a 7.1 playback device route the two rear channels to the rear speakers, and changing Feedback Delay time on a Voice or Bus during playback crossfades echoes smoothly.
+- Under explicit processing limits, `StopAll` stops all affected voices in the same audio block, and active spatial voices continue updating their position after emitter churn.
+
 ## [0.10.0] - 2026-11-26
 
 Paired with Harken Studio 0.10.0. Export Packs again with Studio 0.10.0 and ship them with this package. Both the Pack binary format and Pack metadata use generation 5.
@@ -137,7 +153,8 @@ First public release, paired with Harken Studio 0.9.2.
 
 - Editor Action browsing, selection and preview are unavailable; enter Action Name and Project Id manually in the Inspector.
 
-[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.0...HEAD
+[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.1...HEAD
+[0.10.1]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.1
 [0.10.0]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.0
 [0.9.4]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.9.4
 [0.9.3]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.9.3

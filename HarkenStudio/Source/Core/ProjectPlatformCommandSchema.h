@@ -46,14 +46,14 @@ inline QJsonObject projectPlatformCommandSchema(const QString& command)
                 {"description", "Export every Action for the requested platforms, including unchecked packs. Cannot be true with action_name."}}},
             {"force", QJsonObject{{"type", "boolean"}, {"default", false},
                 {"description", "Force re-export even when pack inputs are unchanged."}}},
-            {"self_clean", QJsonObject{{"type", "boolean"}, {"default", false},
-                {"description", "Remove outputs outside this export after all requested platforms succeed. Cannot be true with action_name."}}}});
+            {"clean_redundant", QJsonObject{{"type", "boolean"},
+                {"description", "Remove redundant Harken exports after all requested platforms succeed. Omit to use the project setting. Cannot be true with action_name."}}}});
         schema.insert("allOf", QJsonArray{
             QJsonObject{{"not", QJsonObject{{"required", QJsonArray{"platform_id", "platform_ids"}}}}},
             QJsonObject{{"not", QJsonObject{{"required", QJsonArray{"action_name", "all"}},
                 {"properties", QJsonObject{{"action_name", QJsonObject{{"minLength", 1}}}, {"all", QJsonObject{{"const", true}}}}}}}},
-            QJsonObject{{"not", QJsonObject{{"required", QJsonArray{"action_name", "self_clean"}},
-                {"properties", QJsonObject{{"action_name", QJsonObject{{"minLength", 1}}}, {"self_clean", QJsonObject{{"const", true}}}}}}}}});
+            QJsonObject{{"not", QJsonObject{{"required", QJsonArray{"action_name", "clean_redundant"}},
+                {"properties", QJsonObject{{"action_name", QJsonObject{{"minLength", 1}}}, {"clean_redundant", QJsonObject{{"const", true}}}}}}}}});
         return schema;
     }
     if (command == "get_action_pack_plan")
