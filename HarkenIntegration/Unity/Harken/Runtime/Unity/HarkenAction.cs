@@ -140,7 +140,7 @@ namespace Harken.Unity
             try
             {
                 prepared = await owner.PrepareActionsAsync(new[] { name }, project, request.Token);
-                while (prepared.Result == VnResult.VN_OK && !request.IsCancellationRequested && host &&
+                while (!request.IsCancellationRequested && host &&
                        host.State == HarkenRuntimeState.Suspended && ReferenceEquals(host.Session, owner))
                 {
                     var resumed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

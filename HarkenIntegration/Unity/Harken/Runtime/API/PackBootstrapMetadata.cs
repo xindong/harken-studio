@@ -75,7 +75,8 @@ namespace Harken
             return PrepareActionPacks(new[] { name }, projectId, true, out preparation);
         }
 
-        internal VnResult PrepareActionPacks(string[] names, string project, bool refresh, out ActionPreparation preparation)
+        internal VnResult PrepareActionPacks(string[] names, string project, bool refresh, out ActionPreparation preparation,
+            HashSet<string> refreshedNames = null)
         {
             preparation = null;
             VnResult allowed = PackMutationAllowed();
@@ -86,7 +87,7 @@ namespace Harken
             {
                 string[] requested = UniqueNames(names);
                 if (requested == null) return VnResult.VN_INVALID_ARG;
-                var candidate = new ActionPreparation(this, requested, refresh);
+                var candidate = new ActionPreparation(this, requested, refresh, refreshedNames);
                 VnResult result = candidate.Prepare();
                 preparation = candidate;
                 return result;
@@ -175,16 +176,19 @@ namespace Harken
                 ? VnResult.VN_OK : VnResult.VN_IN_USE;
         }
 
-        internal VnResult AcquireActionPacks(string[] names, SharedPack[] acquired, bool refresh, ulong expectedId = 0)
-            => AcquireActionPacks(names, acquired, refresh, expectedId, null);
+        internal VnResult AcquireActionPacks(string[] names, SharedPack[] acquired, bool refresh, ulong expectedId = 0,
+            HashSet<string> refreshedNames = null)
+            => AcquireActionPacks(names, acquired, refresh, expectedId, null, default, refreshedNames);
 
         private VnResult AcquireActionPacks(string[] names, SharedPack[] acquired, bool refresh, ulong expectedId,
-            Dictionary<string, PackMetadataInput> captured, CancellationToken cancellation = default)
+            Dictionary<string, PackMetadataInput> captured, CancellationToken cancellation = default,
+            HashSet<string> refreshedNames = null)
         {
             VnResult allowed = PackMutationAllowed();
             if (allowed != VnResult.VN_OK) return allowed;
+            bool hasRefresh = refresh || (refreshedNames != null && refreshedNames.Count != 0);
             bool resident = captured == null && initSelection != null && Language.Length == 0 && !HasActionLanguageOverrides && expectedId == 0 &&
-                !refresh && names.Length != 0;
+                !hasRefresh && names.Length != 0;
             if (resident && HarkenEngine.NativeAbiMinor >= 2 && !directEntryMissing && !cancellation.CanBeCanceled &&
                 names.Length <= SmallBatchLimit && (directoryLease == null ? KnownOwnerCount == 0 :
                     directoryLease.Scope == null && directoryLease.Names.Length == names.Length))
@@ -208,12 +212,13 @@ namespace Harken
                     if (!legacyReadFailure && (consumed || batch != VnResult.VN_CAPABILITY_UNAVAILABLE)) return batch;
                 }
             }
-            return AcquirePackInputs(names, acquired, refresh, expectedId, captured, cancellation);
+            return AcquirePackInputs(names, acquired, refresh, expectedId, captured, cancellation, refreshedNames);
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private VnResult AcquirePackInputs(string[] names, SharedPack[] acquired, bool refresh, ulong expectedId,
-            Dictionary<string, PackMetadataInput> captured, CancellationToken cancellation)
+            Dictionary<string, PackMetadataInput> captured, CancellationToken cancellation,
+            HashSet<string> refreshedNames)
         {
             VnResult allowed = PackMutationAllowed();
             if (allowed != VnResult.VN_OK) return allowed;
@@ -227,7 +232,7 @@ namespace Harken
                         if (!active) return VnResult.VN_NOT_INITIALIZED;
                         if (current != VnResult.VN_OK) return current;
                     }
-                bool warm = !refresh;
+                bool warm = !refresh && (refreshedNames == null || refreshedNames.Count == 0);
                 for (int i = 0; warm && i < names.Length; ++i)
                 {
                     warm = FindOwner(names[i], out SharedPack known) && known.Handle.IsValid;
@@ -252,8 +257,9 @@ namespace Harken
                 for (int i = 0; i < names.Length; ++i)
                 {
                     string name = names[i];
+                    bool refreshName = refresh || (refreshedNames != null && refreshedNames.Contains(name));
                     nextNames.TryGetValue(name, out SharedPack existing);
-                    if (existing != null && existing.Handle.IsValid && !refresh)
+                    if (existing != null && existing.Handle.IsValid && !refreshName)
                     {
                         if (existing.Requests == int.MaxValue) return VnResult.VN_BACKPRESSURE;
                         acquired[i] = existing;

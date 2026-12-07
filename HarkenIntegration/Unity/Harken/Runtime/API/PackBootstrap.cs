@@ -13,16 +13,19 @@ namespace Harken
         private readonly string[] names;
         private readonly PackBootstrapSession.SharedPack[] owners;
         private bool refresh;
+        private HashSet<string> refreshedNames;
         private int count;
         private bool prepared;
         private bool preparing;
 
-        internal ActionPreparation(PackBootstrapSession owner, string[] names, bool refresh = false)
+        internal ActionPreparation(PackBootstrapSession owner, string[] names, bool refresh = false,
+            HashSet<string> refreshedNames = null)
         {
             this.owner = owner;
             this.names = names;
             owners = new PackBootstrapSession.SharedPack[names.Length];
             this.refresh = refresh;
+            this.refreshedNames = refreshedNames;
         }
 
         internal VnResult PrepareNamedDirectory()
@@ -51,12 +54,13 @@ namespace Harken
             preparing = true;
             try
             {
-                VnResult result = owner.AcquireActionPacks(names, owners, refresh);
+                VnResult result = owner.AcquireActionPacks(names, owners, refresh, 0, refreshedNames);
                 if (result == VnResult.VN_OK)
                 {
                     count = owners.Length;
                     prepared = true;
                     refresh = false;
+                    refreshedNames = null;
                 }
                 return result;
             }
@@ -78,12 +82,13 @@ namespace Harken
             preparing = true;
             try
             {
-                VnResult result = await owner.AcquireActionPacksAsync(names, owners, refresh, cancellation);
+                VnResult result = await owner.AcquireActionPacksAsync(names, owners, refresh, cancellation, refreshedNames);
                 if (result == VnResult.VN_OK)
                 {
                     count = owners.Length;
                     prepared = true;
                     refresh = false;
+                    refreshedNames = null;
                 }
                 return result;
             }
