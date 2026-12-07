@@ -5,17 +5,9 @@
 #include "AllocationProbe.h"
 #include <gtest/gtest.h>
 #include <algorithm>
-#include <chrono>
-#include <cstdlib>
 #include <cstdio>
 #include <memory>
 #include <vector>
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace {
 struct Memory {
@@ -196,7 +188,7 @@ TEST(VorbisDecoder, RateAndQualityMatrixMatchesIndependentReferenceAcrossSeekAnd
         SCOPED_TRACE(name);
         const auto frames = rate + 137u;
         const auto loopStart = frames / 3 + 17, loopEnd = frames * 2 / 3 + 29;
-        const auto fixture = harken::test::MakeVorbisFixture(name, false, loopStart, loopEnd);
+        const auto fixture = harken::test::MakeVorbisRateQualityFixture(rate, quality, false, loopStart, loopEnd);
         harken::VorbisPrepareResult result;
         auto source = harken::VorbisResident::Prepare(codec, fixture.media, kSetupBudget, result);
         ASSERT_NE(source, nullptr);
@@ -223,90 +215,6 @@ TEST(VorbisDecoder, RateAndQualityMatrixMatchesIndependentReferenceAcrossSeekAnd
         decoder->Retire(); codec.states.Collect();
         EXPECT_EQ(0u, codec.states.Bytes());
         EXPECT_GT(*std::max_element(fixture.reference.begin(), fixture.reference.end()), 0.01f);
-    }
-}
-
-TEST(VorbisDecoder, DISABLED_DesktopDecodeTiming) {
-    const bool memoryOnly = std::getenv("HARKEN_DECODER_MEMORY_ONLY") != nullptr;
-    const auto threadMicros = []() -> double {
-#if defined(_WIN32)
-        FILETIME creation{}, exit{}, kernel{}, user{};
-        if (!GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user)) return -1;
-        const auto ticks = [](FILETIME time) { return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
-        return static_cast<double>(ticks(kernel) + ticks(user)) / 10;
-#else
-        return -1;
-#endif
-    };
-    for (unsigned channels : {1u, 2u, 6u, 8u}) {
-        SCOPED_TRACE(channels);
-        const auto fixture = harken::test::MakeVorbisFixture(channels);
-        harken::VorbisMedia media;
-        ASSERT_TRUE(harken::ParseVorbisTestMedia(fixture.media.data(), fixture.media.size(), media));
-        harken::VorbisSettingsCache cache; ASSERT_TRUE(cache.Initialize(kSetupBudget));
-        harken::VorbisWorkspace workspace; ASSERT_TRUE(workspace.Initialize());
-        harken::VorbisPrepareResult status;
-        auto settings = cache.Prepare(media, kSetupBudget, status); ASSERT_NE(settings, nullptr);
-        const auto stateBytes = harken::VorbisStatePool::RequiredBytes(*settings);
-        std::printf("decoder_asset channels=%u rate=%u frames=%llu compressed_bytes=%zu pcm_float_bytes=%llu state_bytes=%zu setup_bytes=%zu tables_bytes=%zu workspace_bytes=%zu\n",
-            channels, media.sampleRate, static_cast<unsigned long long>(media.frames), fixture.media.size(),
-            static_cast<unsigned long long>(media.frames * channels * sizeof(float)), stateBytes, settings->Bytes(), cache.TableBytes(), workspace.Bytes());
-        for (unsigned voices : {1u, 128u, 256u}) {
-            harken::VorbisStatePool pool;
-            std::vector<harken::VorbisStatePool::State*> states;
-            states.reserve(voices);
-            const auto acquireBegin = std::chrono::steady_clock::now();
-            for (unsigned i = 0; i < voices; ++i) { states.push_back(pool.Acquire(settings)); ASSERT_NE(states.back(), nullptr); }
-            const auto acquireUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - acquireBegin).count();
-            EXPECT_EQ(pool.ActiveBytes(), stateBytes * voices);
-            if (!memoryOnly) {
-                std::vector<double> timings, periodShares;
-                timings.reserve(media.packetBytes / 2 * 10); periodShares.reserve(timings.capacity());
-                bool ok = true; std::uint64_t produced = 0;
-                double cpuBegin = 0, cpuEnd = 0;
-                for (unsigned repeat = 0; repeat < 12; ++repeat) {
-                    if (repeat == 2) cpuBegin = threadMicros();
-                    for (auto* state : states) state->Restart();
-                    for (std::uint64_t at = 0; at < media.packetBytes;) {
-                        const std::uint8_t* packet; std::uint32_t bytes; ASSERT_TRUE(media.Packet(at, packet, bytes));
-                        unsigned count = 0;
-                        const auto begin = std::chrono::steady_clock::now();
-                        for (auto* state : states) {
-                            const float* pcm[8]{};
-                            if (!state->Decode(workspace, packet, bytes, pcm, count)) ok = false;
-                            if (repeat >= 2) produced += count;
-                        }
-                        const auto us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count();
-                        if (repeat >= 2) {
-                            timings.push_back(us);
-                            if (count != 0) periodShares.push_back(us * media.sampleRate / (count * 1000000.0));
-                        }
-                        at += bytes + 2;
-                    }
-                }
-                cpuEnd = threadMicros();
-                const auto cpuUs = cpuBegin >= 0 && cpuEnd >= cpuBegin ? cpuEnd - cpuBegin : -1;
-                ASSERT_TRUE(ok); ASSERT_GT(produced, 0u); ASSERT_FALSE(periodShares.empty());
-                double total = 0; for (auto time : timings) total += time;
-                std::sort(timings.begin(), timings.end()); std::sort(periodShares.begin(), periodShares.end());
-                std::printf("decoder_timing voices=%u channels=%u rate=%u batches=%zu mean_us=%.3f p50_us=%.3f p99_us=%.3f max_us=%.3f ns_per_source_frame=%.3f thread_cpu_us=%.3f packet_period_share_p50=%.6f packet_period_share_p99=%.6f packet_period_share_max=%.6f cold_acquire_us=%.3f workspace_peak=%zu\n",
-                    voices, channels, media.sampleRate, timings.size(), total / timings.size(), timings[timings.size()/2], timings[timings.size()*99/100], timings.back(),
-                    total * 1000 / produced, cpuUs, periodShares[periodShares.size()/2], periodShares[periodShares.size()*99/100], periodShares.back(), acquireUs, workspace.HighWater());
-            }
-            auto* prepared = pool.Acquire(settings); ASSERT_NE(nullptr, prepared);
-            const auto preparedTotal = pool.Bytes();
-            const auto retired = voices / 2;
-            for (unsigned i = 0; i < retired; ++i) states[i]->Retire();
-            const auto beforeCollect = pool.Bytes();
-            pool.Collect();
-            std::printf("decoder_lifecycle channels=%u voices=%u active_bytes=%zu prepared_bytes=%zu retired_before_collect_bytes=%zu pool_before_collect_bytes=%zu free_after_collect_bytes=%zu pool_high_water=%zu\n",
-                channels, voices, (voices-retired)*stateBytes, stateBytes, retired*stateBytes, beforeCollect, pool.Bytes()-pool.ActiveBytes(), pool.HighWater());
-            EXPECT_EQ(beforeCollect, preparedTotal);
-            for (unsigned i = retired; i < voices; ++i) states[i]->Retire();
-            prepared->Retire(); pool.Collect();
-            EXPECT_EQ(0u, pool.ActiveBytes()); EXPECT_EQ(0u, pool.Bytes());
-            std::printf("decoder_reclaimed channels=%u voices=%u pool_bytes=%zu active_bytes=%zu\n", channels, voices, pool.Bytes(), pool.ActiveBytes());
-        }
     }
 }
 

@@ -84,7 +84,7 @@ TEST(VorbisPlayback, NonMixRateCompressedAudioMatchesPcmResampling) {
         SCOPED_TRACE(mixRate);
         for (unsigned rate : {22050u, 32000u, 44100u}) {
             SCOPED_TRACE(rate);
-            const auto fixture = harken::test::MakeVorbisFixture("stereo-" + std::to_string(rate) + "-q4.ogg");
+            const auto fixture = harken::test::MakeVorbisRateQualityFixture(rate, 4);
             auto config = harkentest::MakeNullConfig(2, 64, mixRate);
             config.renderWorkerCount = 0;
             harkentest::EngineSession session(config);

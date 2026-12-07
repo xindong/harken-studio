@@ -6,10 +6,11 @@ extern "C" int harken_test_vorbis_floor_supported(const vorbis_info* info);
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <stdexcept>
+#include <tuple>
 
 namespace harken::test {
 namespace {
@@ -183,26 +184,10 @@ VorbisFixture BuildFixture(const std::vector<std::uint8_t>& ogg, bool streaming,
     return result;
 }
 
-} // namespace
-
-VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
-    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
-    return MakeVorbisFixture("signal-" + std::to_string(channels) + ".ogg", streaming, loopStart,
-                             loopEnd, granularity, packFormat, leadingTrim);
-}
-
-VorbisFixture MakeVorbisFixture(const std::string& filename, bool streaming,
-    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
-    const auto path = std::filesystem::path(u8"" __FILE__).parent_path().parent_path() /
-        "Fixtures" / "Vorbis" / filename;
-    std::ifstream file(path, std::ios::binary);
-    std::vector<std::uint8_t> ogg(std::istreambuf_iterator<char>(file), {});
-    return BuildFixture(ogg, streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
-}
-
-VorbisFixture EncodeStereoLoopFixture(int rate, float quality, unsigned loopStart, unsigned loopEnd) {
+std::vector<std::uint8_t> EncodeSyntheticOgg(unsigned channels, unsigned rate, float quality,
+    unsigned frames, bool withTransients) {
     Headers headers;
-    Require(vorbis_encode_init_vbr(&headers.info, 2, rate, quality) == 0);
+    Require(vorbis_encode_init_vbr(&headers.info, static_cast<long>(channels), static_cast<long>(rate), quality) == 0);
     vorbis_dsp_state dsp{};
     Require(vorbis_analysis_init(&dsp, &headers.info) == 0);
     struct ClearDsp { vorbis_dsp_state* dsp; ~ClearDsp() { vorbis_dsp_clear(dsp); } } clearDsp{&dsp};
@@ -216,33 +201,91 @@ VorbisFixture EncodeStereoLoopFixture(int rate, float quality, unsigned loopStar
     Require(vorbis_analysis_headerout(&dsp, &headers.comment, &ident, &comment, &setup) == 0);
     for (auto* packet : {&ident, &comment, &setup}) Require(ogg_stream_packetin(&stream.stream, packet) == 0);
     std::vector<std::uint8_t> ogg;
-    const auto flush = [&] {
+    const auto flushPages = [&](bool force) {
         ogg_page page{};
-        while (ogg_stream_flush(&stream.stream, &page)) {
+        while (force ? ogg_stream_flush(&stream.stream, &page) : ogg_stream_pageout(&stream.stream, &page)) {
             ogg.insert(ogg.end(), page.header, page.header + page.header_len);
             ogg.insert(ogg.end(), page.body, page.body + page.body_len);
         }
     };
-    flush();
+    const auto drainBlocks = [&] {
+        while (vorbis_analysis_blockout(&dsp, &block) == 1) {
+            Require(vorbis_analysis(&block, nullptr) == 0);
+            Require(vorbis_bitrate_addblock(&block) == 0);
+            ogg_packet data{};
+            while (vorbis_bitrate_flushpacket(&dsp, &data) == 1) {
+                Require(ogg_stream_packetin(&stream.stream, &data) == 0);
+                flushPages(false);
+            }
+        }
+    };
+    flushPages(true);
 
-    const int frames = rate + 137;
-    auto** pcm = vorbis_analysis_buffer(&dsp, frames);
-    for (int channel = 0; channel < 2; ++channel) {
-        for (int i = 0; i < frames; ++i) {
-            pcm[channel][i] = static_cast<float>(0.12 * std::sin((213 + 97 * channel) * 6.283185307179586 * i / rate));
+    constexpr unsigned kChunk = 4096;
+    constexpr double kTwoPi = 6.283185307179586;
+    const unsigned transientPeriod = rate / 8;
+    for (unsigned offset = 0; offset < frames; offset += kChunk) {
+        const unsigned count = std::min(kChunk, frames - offset);
+        auto** pcm = vorbis_analysis_buffer(&dsp, static_cast<int>(count));
+        for (unsigned ch = 0; ch < channels; ++ch) {
+            const double freq = 213.0 + 97.0 * ch;
+            for (unsigned i = 0; i < count; ++i) {
+                const unsigned frame = offset + i;
+                double value = 0.12 * std::sin(kTwoPi * freq * frame / rate);
+                if (withTransients && transientPeriod != 0 && (frame % transientPeriod) < 40)
+                    value += 0.16 * (static_cast<double>((frame * 73 + ch * 19) % 101) / 50.0 - 1.0);
+                pcm[ch][i] = static_cast<float>(value);
+            }
+        }
+        Require(vorbis_analysis_wrote(&dsp, static_cast<int>(count)) == 0);
+        drainBlocks();
+    }
+    Require(vorbis_analysis_wrote(&dsp, 0) == 0);
+    drainBlocks();
+    flushPages(true);
+    return ogg;
+}
+
+const std::vector<std::uint8_t>& CachedSyntheticOgg(unsigned channels, unsigned rate, int qualityPercent,
+    unsigned frames, bool withTransients) {
+    using Key = std::tuple<unsigned, unsigned, int, unsigned, bool>;
+    static std::mutex mutex;
+    static std::map<Key, std::vector<std::uint8_t>> cache;
+    const Key key{channels, rate, qualityPercent, frames, withTransients};
+    std::lock_guard<std::mutex> lock(mutex);
+    auto [it, inserted] = cache.try_emplace(key);
+    if (inserted) {
+        try {
+            it->second = EncodeSyntheticOgg(channels, rate, static_cast<float>(qualityPercent) / 100.0f,
+                frames, withTransients);
+        } catch (...) {
+            cache.erase(it);
+            throw;
         }
     }
-    Require(vorbis_analysis_wrote(&dsp, frames) == 0);
-    Require(vorbis_analysis_wrote(&dsp, 0) == 0);
-    while (vorbis_analysis_blockout(&dsp, &block) == 1) {
-        Require(vorbis_analysis(&block, nullptr) == 0);
-        Require(vorbis_bitrate_addblock(&block) == 0);
-        ogg_packet data{};
-        while (vorbis_bitrate_flushpacket(&dsp, &data) == 1)
-            Require(ogg_stream_packetin(&stream.stream, &data) == 0);
-    }
-    flush();
-    return BuildFixture(ogg, true, loopStart, loopEnd, 4096, false, 0);
+    return it->second;
+}
+
+} // namespace
+
+VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming,
+    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
+    return BuildFixture(CachedSyntheticOgg(channels, 48000, 30, 144137, true),
+        streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
+}
+
+VorbisFixture MakeVorbisRateQualityFixture(unsigned sampleRate, unsigned quality, bool streaming,
+    std::uint64_t loopStart, std::uint64_t loopEnd, std::uint32_t granularity, bool packFormat, std::uint32_t leadingTrim) {
+    Require(quality <= 10);
+    return BuildFixture(CachedSyntheticOgg(2, sampleRate, static_cast<int>(quality) * 10, sampleRate + 137, true),
+        streaming, loopStart, loopEnd, granularity, packFormat, leadingTrim);
+}
+
+VorbisFixture EncodeStereoLoopFixture(int rate, float quality, unsigned loopStart, unsigned loopEnd) {
+    Require(rate > 0);
+    const int qualityPercent = static_cast<int>(std::lround(quality * 100.0f));
+    return BuildFixture(CachedSyntheticOgg(2, static_cast<unsigned>(rate), qualityPercent,
+        static_cast<unsigned>(rate) + 137, false), true, loopStart, loopEnd, 4096, false, 0);
 }
 
 void ValidateVorbisFixtureSetup(const std::uint8_t* ident, std::size_t identBytes,

@@ -13,7 +13,7 @@ struct VorbisFixture {
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming = false,
     std::uint64_t loopStart = 0, std::uint64_t loopEnd = 0,
     std::uint32_t granularity = 4096, bool packFormat = false, std::uint32_t leadingTrim = 0);
-VorbisFixture MakeVorbisFixture(const std::string& filename, bool streaming = false,
+VorbisFixture MakeVorbisRateQualityFixture(unsigned sampleRate, unsigned quality, bool streaming = false,
     std::uint64_t loopStart = 0, std::uint64_t loopEnd = 0,
     std::uint32_t granularity = 4096, bool packFormat = false, std::uint32_t leadingTrim = 0);
 VorbisFixture EncodeStereoLoopFixture(int rate, float quality, unsigned loopStart, unsigned loopEnd);
