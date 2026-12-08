@@ -298,6 +298,7 @@ struct ThemeMetrics
         float pinSpacing = 0;
         float pinRadius = 0;
         float pinHitRadius = 0;
+        float portShellThickness = 0;
         float columnSpacing = 0;
         float rowSpacing = 0;
         float pathColumnSpacing = 0;
@@ -835,6 +836,7 @@ struct DomainColors
         QColor canvasBackground;
         QColor gridDot;
         QColor nodeBorder;
+        QColor nodeShellBackground;
         QColor nodePortBackground;
         QColor nodePortForeground;
         QColor edgeLabelText;

@@ -204,6 +204,7 @@ void deriveNodeMetrics(ThemeMetrics::Node& node, const ThemeMetrics& w, const Sc
     node.pinSpacing = len(largeHeight);
     node.pinRadius = len(w.spacingXSmall);
     node.pinHitRadius = len(w.spacingSmall);
+    node.portShellThickness = len(12);
     node.columnSpacing = len(56);
     node.rowSpacing = len(w.spacingLarge);
     node.pathColumnSpacing = len(96);

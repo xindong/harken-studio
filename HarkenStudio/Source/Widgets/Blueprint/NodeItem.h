@@ -64,8 +64,6 @@ public:
     void setChainVisibility(std::optional<Qt::CheckState> state, bool toggleEnabled = true);
     std::optional<Qt::CheckState> chainVisibility() const { return chainVisibility_; }
     void setConnectionDragging(bool dragging);
-    void setPlaybackActive(bool active) { if (playbackActive_ != active) { playbackActive_ = active; update(); } }
-    bool playbackActive() const { return playbackActive_; }
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -83,7 +81,6 @@ private:
     QList<ConnectionPath*> connections_;
     ConnectState connectState_ = ConnectState::None;
     bool         hovered_      = false;
-    bool playbackActive_ = false;
     std::optional<Qt::CheckState> chainVisibility_;
     bool chainToggleEnabled_ = true;
     bool connectionDragging_ = false;
@@ -225,6 +222,7 @@ private:
     QGraphicsProxyWidget* titleProxy_ = nullptr;
     float width_;
     float paintMargin_ = 0;
+    qreal portShellThickness_;
     float height_ = 100.0f;
     QPointF pressPos_;
     bool    blueprintGridSnap_ = false;
@@ -256,9 +254,10 @@ private:
     void refreshContentVisibility_();
     void retireContentProxy_();
     QRectF titleEditorRect() const;
+    QRectF portShellRect(NodePin::Type type) const;
+    QRectF nodeRectWithShells() const;
 
     void paintContentBody(QPainter* painter, float bodyTop) const;
-    QPainterPath routeGainShape(qreal inset) const;
     void paintWaveform(QPainter* painter, const QRectF& rect) const;
 
     CanvasFlowDirection flowDir_ = CanvasFlowDirection::LR;

@@ -244,6 +244,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.nodeGraphNode.bodyNormal = QColor("#222836");
 
     domains.blueprint.nodeBorder = colors.borderZone;
+    domains.blueprint.nodeShellBackground = QColor("#151B27");
     domains.blueprint.nodePortBackground = colors.activated;
     domains.blueprint.nodePortForeground = colors.activatedText;
     domains.blueprint.connection = QColor("#646464");
@@ -400,6 +401,7 @@ ThemeSnapshot createBuiltinLightTheme()
 
     auto& blueprint = domains.blueprint;
     blueprint.nodeBorder = colors.borderZone;
+    blueprint.nodeShellBackground = QColor("#C8D3E1");
     blueprint.nodePortBackground = colors.activated;
     blueprint.nodePortForeground = colors.activatedText;
     blueprint.connection = QColor("#74859A");
