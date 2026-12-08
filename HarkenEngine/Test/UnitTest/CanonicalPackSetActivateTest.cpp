@@ -4862,6 +4862,8 @@ void CheckCapturedRuntimeMediaPlayback(bool external) {
                 post.actionId = action;
                 VnActionFiringHandle firing{};
                 ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+                ASSERT_EQ(VN_OK, Vn_Update());
+                ASSERT_EQ(VN_OK, session.Engine()->streams.SyncServe());
             } else {
                 ASSERT_EQ(VN_OK, Vn_TraceStop());
             }
