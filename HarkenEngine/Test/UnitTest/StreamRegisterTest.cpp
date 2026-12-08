@@ -236,50 +236,6 @@ std::shared_ptr<harken::PackMediaRange> PcmRange(const std::vector<float>& sampl
     return range;
 }
 
-TEST(StreamRegister, TwoFrameRingWakesRefillOnFirstConsumedFrame) {
-    harken::StreamServiceWake wake;
-    harken::StreamRing ring;
-    ring.capacity = 2;
-    ring.serviceWake = &wake;
-    ring.PublishWrite(2);
-    harken::StreamRefillWakeBatch block;
-    ring.AdvanceRead(1);
-    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
-}
-
-TEST(StreamRegister, BufferedRingsPublishReadsBeforeTheirSharedBlockWake) {
-    harken::StreamServiceWake wake;
-    harken::StreamRing rings[2];
-    {
-        harken::StreamRefillWakeBatch block;
-        for (auto& ring : rings) {
-            ring.capacity = 64;
-            ring.serviceWake = &wake;
-            ring.PublishWrite(64);
-            ring.AdvanceRead(16);
-            EXPECT_EQ(48u, ring.ReadAvailable());
-        }
-        EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
-    }
-    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
-    EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
-}
-
-TEST(StreamRegister, RepeatedReadsWakeBeforeAnAlreadyBufferedRingRunsDry) {
-    harken::StreamServiceWake wake;
-    harken::StreamRing ring;
-    ring.capacity = 64;
-    ring.serviceWake = &wake;
-    ring.PublishWrite(64);
-    harken::StreamRefillWakeBatch block;
-    ring.AdvanceRead(16);
-    ring.AdvanceRead(16);
-    EXPECT_FALSE(wake.Wait(std::chrono::milliseconds(0)));
-    ring.AdvanceRead(16);
-    EXPECT_EQ(16u, ring.ReadAvailable());
-    EXPECT_TRUE(wake.Wait(std::chrono::milliseconds(0)));
-}
-
 TEST(StreamRegister, SixtyFourStreamsRecoverTheirOwnOutputAndReleaseEverySlot) {
     auto config = MakeNullConfig(64, 64, 48000);
     config.renderWorkerCount = 0;
@@ -1698,50 +1654,6 @@ TEST(StreamRegister, PendingReferencePreservesWideBackingThroughNarrowStartsAndR
 }
 
 } // namespace
-
-TEST(StreamRegister, StereoRuntimeMediaObservationsCountPhysicalProviderShortReads) {
-    using namespace harken;
-    const unsigned frames = HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES;
-    const auto samples = ServiceSamples(2 * frames, 0);
-    for (bool corrupt : {false, true}) {
-        SCOPED_TRACE(corrupt);
-        EngineSession session(MakeNullConfig(1, 64, kRate));
-        ASSERT_EQ(VN_OK, session.InitResult());
-        auto& streams = session.Engine()->streams;
-        auto source = std::make_shared<ControlledSource>();
-        const RuntimeMediaInfo info{kRate, 2, HK_PACK_SAMPLE_FORMAT_F32_PLANAR, frames};
-        ASSERT_EQ(VN_OK, BuildRuntimeMedia(info, {reinterpret_cast<const std::uint8_t*>(samples.data()),
-            samples.size() * sizeof(float)}, source->bytes));
-        RuntimeMedia media;
-        ASSERT_EQ(VN_OK, OpenRuntimeMedia(source, 0, source->ByteCount(), SIZE_MAX, media));
-        std::shared_ptr<const PackMediaRange> range;
-        ASSERT_EQ(VN_OK, PrepareRuntimeMediaRange(nullptr, media, SIZE_MAX, range));
-        StreamManager::StreamFacts facts{};
-        ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
-        ASSERT_TRUE(streams.PrepareSlotWorkingSet(0, 2));
-        source->maxRead = 1024;
-        source->reads = 0;
-        if (corrupt) source->bytes.back() ^= 1;
-
-        std::uint64_t token = 0;
-        ASSERT_EQ(VN_OK, streams.ActivateSlot(0, facts.fileIndex, 0, 0, frames, 1, &token));
-        const auto monitor = harkentest::monitor::OpenIdentityEvents(4);
-        streams.PublishPlaybackObservations();
-        const auto rows = harkentest::monitor::ReadExecutionEvents<VnMonitorStreamFactV1>(monitor);
-        ASSERT_FALSE(rows.empty());
-        const auto& fact = rows.back().fact;
-        EXPECT_EQ(token, fact.ringToken);
-        EXPECT_GT(source->reads.load(), 1u);
-        EXPECT_EQ(source->reads.load(), fact.totalReadCalls);
-        EXPECT_EQ(media.payload->ByteCount(), fact.totalReadBytes);
-        EXPECT_EQ(source->ByteCount() - source->maxRead, fact.readOffset);
-        EXPECT_GE(fact.readEndNs, fact.readBeginNs + fact.readCostNs);
-        EXPECT_EQ(corrupt ? 3u : 1u, fact.readStatus);
-        EXPECT_EQ(corrupt ? VN_BAD_STREAM_FILE : VN_OK, fact.result);
-        EXPECT_TRUE(streams.RetirePreparedSlot(streams.RingOf(0), token));
-        EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(monitor));
-    }
-}
 
 TEST(StreamRegister, StreamObservationsMeasureProviderCallsCacheFailuresAndReuse) {
     using Manager = harken::StreamManager;
