@@ -32,8 +32,6 @@ void SpectrogramMeterRenderer::render(
 
     if (!frame.waterfallImage.isNull())
         painter.drawImage(frame.plotBounds, frame.waterfallImage);
-    else
-        painter.fillRect(frame.plotBounds, colors.emptyHistory);
 
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics font(painter.font());

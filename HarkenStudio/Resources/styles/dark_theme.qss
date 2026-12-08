@@ -1798,8 +1798,8 @@ harken--studio--ObjectRefWidget[inputInvalid="true"][dimmed="false"]:enabled {
     max-height: 16777215px;
     color: @textPrimary@;
 }
-#AssistantPanel QPushButton#assistantSend[turnActive="true"] { background-color: @assistantStop@; }
-#AssistantPanel QPushButton#assistantSend[turnActive="true"]:pressed { background-color: @assistantStop@; }
+#AssistantPanel QPushButton#assistantSend[turnActive="true"] { background-color: @stop@; }
+#AssistantPanel QPushButton#assistantSend[turnActive="true"]:pressed { background-color: @stop@; }
 #inspectorSectionSeparator,
 #informationSeparator { background-color: @borderZone@; border: none; }
 QWidget#inspectorTabBar[dockPageTabs="true"] {

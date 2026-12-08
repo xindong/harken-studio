@@ -547,7 +547,7 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("toolRemote"), colors().toolRemote);
     replace(QStringLiteral("@warningSoft@"), soft(colors().warning));
     colorToken(QStringLiteral("error"), colors().error);
-    colorToken(QStringLiteral("assistantStop"), colors().assistantStop);
+    colorToken(QStringLiteral("stop"), colors().stop);
     colorToken(QStringLiteral("toolCapture"), colors().toolCapture);
     colorToken(QStringLiteral("errorText"), contrastTextColor(colors().error));
     colorToken(QStringLiteral("shellCloseHover"), colors().shellCloseHover);

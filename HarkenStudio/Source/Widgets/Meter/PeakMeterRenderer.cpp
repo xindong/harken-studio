@@ -43,23 +43,12 @@ void renderBar(QPainter& painter,
         };
         gradient.setColorAt(gradientStop(metrics.gradientErrorStop), colors.gradientError);
         gradient.setColorAt(gradientStop(metrics.gradientWarningStop), colors.gradientWarning);
-        gradient.setColorAt(gradientStop(metrics.gradientYellowStop), colors.gradientYellow);
         gradient.setColorAt(gradientStop(metrics.gradientAccentStop), colors.gradientAccent);
 
         painter.save();
         painter.setClipRect(barRect.toAlignedRect(), Qt::IntersectClip);
         painter.fillRect(area, gradient);
         painter.restore();
-    }
-
-    if (frame.showRms) {
-        const qreal rmsX = barX + barWidth * metrics.rmsLeftInsetRatio;
-        const qreal rmsWidth = barWidth * metrics.rmsWidthRatio;
-        painter.fillRect(QRectF(rmsX,
-                                frame.rmsTop,
-                                rmsWidth,
-                                area.bottom() - frame.rmsTop),
-                         colors.rmsOverlay);
     }
 
     if (frame.showHold) {
