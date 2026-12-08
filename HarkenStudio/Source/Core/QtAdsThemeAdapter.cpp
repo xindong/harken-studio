@@ -194,8 +194,14 @@ ads--CDockSplitter::handle {
     width: @SPLITTER_EXTENT@px;
 }
 
-ads--CDockSplitter::handle:hover {
-    background-color: @ACTIVATED@;
+ads--CDockSplitter::handle:horizontal:hover {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, @HIGHLIGHT_STOPS@);
+    margin: 0 @SPLITTER_LINE_INSET@px;
+}
+
+ads--CDockSplitter::handle:vertical:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, @HIGHLIGHT_STOPS@);
+    margin: @SPLITTER_LINE_INSET@px 0;
 }
 
 /* --- Auto-Hide Tabs ----------------------------------------------------- */
@@ -260,6 +266,10 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.shellCloseHover));
     result.replace(QStringLiteral("@CLOSE_BUTTON_PRESSED@"), colorValue(colors.shellClosePressed));
     result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.activated, style.dropOverlayOpacity));
+    result.replace(QStringLiteral("@HIGHLIGHT_STOPS@"),
+        QStringLiteral("stop:0 %1, stop:0.14 %2, stop:0.86 %3, stop:1 %4")
+            .arg(rgba(colors.highlightFirst, 0.0), colorValue(colors.highlightFirst),
+                 colorValue(colors.highlightSecond), rgba(colors.highlightSecond, 0.0)));
 
     const auto number = [&result](const char* token, int value) {
         result.replace(QLatin1String(token), QString::number(value));
@@ -278,6 +288,7 @@ ads--CResizeHandle {
     number("@SMALL_ICON_EXTENT@", metrics.control.smallIconExtent);
     number("@CLOSE_BUTTON_EXTENT@", metrics.iconExtent + metrics.spacingCompact);
     number("@SPLITTER_EXTENT@", metrics.control.splitterExtent);
+    number("@SPLITTER_LINE_INSET@", (metrics.control.splitterExtent - metrics.borderWidth) / 2);
     result.replace(QStringLiteral("@TAB_FONT@"), FontManager::instance().styleSheet(snapshot_, FontRole::Body));
     return result;
 }

@@ -528,6 +528,7 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("sliderTrack"), colors().sliderTrack);
     colorToken(QStringLiteral("scrollbarThumb"), colors().scrollbarThumb);
     colorToken(QStringLiteral("scrollbarTrack"), colors().scrollbarTrack);
+    colorToken(QStringLiteral("sliderFillStart"), colors().sliderFillStart);
     colorToken(QStringLiteral("sliderFill"), colors().sliderFill);
     colorToken(QStringLiteral("sliderThumb"), colors().sliderThumb);
     colorToken(QStringLiteral("buttonBackground"), colors().buttonBackground);

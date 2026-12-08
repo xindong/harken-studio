@@ -290,11 +290,6 @@ QToolButton:hover {
     border-color: @buttonBorder@;
 }
 
-QToolButton:pressed {
-    background-color: @activated@;
-    color: @activatedText@;
-}
-
 QWidget[segmentedControl="true"] { background: transparent; }
 QToolButton[segmentedControl="true"] {
     background: @buttonBackground@;
@@ -574,13 +569,6 @@ QComboBox[fieldRole="toolBar"]:on:enabled,
 QToolButton[splitButtonPart="dropdown"]:hover:enabled,
 QToolButton[menuActionButtonPart="dropdown"]:hover:enabled {
     background-overlay: @hoverOverlay@;
-}
-
-QPushButton:pressed,
-QToolButton[splitButtonPart="dropdown"]:pressed:enabled,
-QToolButton[menuActionButtonPart="dropdown"]:pressed:enabled {
-    background-color: @activated@;
-    color: @activatedText@;
 }
 
 harken--studio--SplitButton,
@@ -1118,7 +1106,7 @@ QSlider::handle:horizontal:hover:enabled {
 }
 
 QSlider::sub-page:horizontal {
-    background-color: @sliderFill@;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @sliderFillStart@, stop:1 @sliderFill@);
     border-radius: @radiusCompact@px;
 }
 

@@ -681,6 +681,9 @@ void BlueprintCanvasWidget::materializeFromSource_()
         item->setSubtitle(d.subtitle);
 
         item->setItemType(d.itemType);
+        const auto* object = d.kind == BlueprintNodeKind::ProjectItem ? objects.value(d.id) : nullptr;
+        item->setIconLogicalId(QString::fromLatin1(
+            object ? iconLogicalIdForItem(*object) : ItemTypeCatalog::iconSpecOf(d.itemType).logicalId));
         for (int pair = 0; created && pair < inputCount; ++pair)
             item->addInputPin();
         for (int pair = 0; created && pair < outputCount; ++pair)

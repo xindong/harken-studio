@@ -5,6 +5,7 @@
 #include "Core/FontManager.h"
 #include "Widgets/Common/ChartBackground.h"
 
+#include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
@@ -116,44 +117,44 @@ void SpectrumMeterRenderer::render(QPainter& painter,
     fillPath.lineTo(frame.plotBounds.left(), frame.plotBounds.bottom());
     fillPath.closeSubpath();
 
-    QLinearGradient fillGradient(0,
-                                 frame.plotBounds.top(),
-                                 0,
-                                 frame.plotBounds.bottom());
-    fillGradient.setColorAt(metrics.fillTopStop, colors.fillTop);
-    fillGradient.setColorAt(metrics.fillUpperMiddleStop, colors.fillUpperMiddle);
-    fillGradient.setColorAt(metrics.fillLowerMiddleStop, colors.fillLowerMiddle);
-    fillGradient.setColorAt(metrics.fillBottomStop, colors.fillBottom);
-    painter.fillPath(fillPath, fillGradient);
-
-    const auto glow = [&colors](const QColor& color, int opacity) {
-        if (color.isValid())
-            return color;
-        QColor derived = colors.lineHighlight;
-        derived.setAlphaF(derived.alphaF() * opacity / 255.0);
-        return derived;
-    };
-    painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(glow(colors.lineGlowWide, 12), metrics.lineGlowWideWidth));
-    painter.drawPath(linePath);
-    painter.setPen(QPen(glow(colors.lineGlowMedium, 28), metrics.lineGlowMediumWidth));
-    painter.drawPath(linePath);
-    painter.setPen(QPen(glow(colors.lineGlowNarrow, 70), metrics.lineGlowNarrowWidth));
-    painter.drawPath(linePath);
-    QBrush trace(colors.lineHighlight);
-    if (const auto& stops = colors.traceAccentStops) {
-        const auto tint = [&colors](QColor color) {
-            color.setAlphaF(color.alphaF() * colors.lineHighlight.alphaF());
+    const auto band = [&](qreal opacity) {
+        const auto scaled = [opacity](QColor color) {
+            color.setAlphaF(color.alphaF() * opacity);
             return color;
         };
         QLinearGradient gradient(frame.plotBounds.left(), 0, frame.plotBounds.right(), 0);
-        gradient.setColorAt(0, tint(stops->at(0)));
-        gradient.setColorAt(0.33, tint(stops->at(1)));
-        gradient.setColorAt(0.67, colors.lineHighlight);
-        gradient.setColorAt(1, tint(stops->at(2)));
-        trace = QBrush(gradient);
+        gradient.setColorAt(0, scaled(colors.gradientLow));
+        gradient.setColorAt(1, scaled(colors.gradientHigh));
+        return QBrush(gradient);
+    };
+
+    QLinearGradient fade(0, frame.plotBounds.top(), 0, frame.plotBounds.bottom());
+    fade.setColorAt(metrics.fillTopStop, QColor(0, 0, 0, 210));
+    fade.setColorAt(metrics.fillUpperMiddleStop, QColor(0, 0, 0, 160));
+    fade.setColorAt(metrics.fillLowerMiddleStop, QColor(0, 0, 0, 105));
+    fade.setColorAt(metrics.fillBottomStop, QColor(0, 0, 0, 34));
+    const qreal dpr = painter.device()->devicePixelRatioF();
+    QImage fill((QSizeF(frame.plotBounds.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+    fill.setDevicePixelRatio(dpr);
+    fill.fill(Qt::transparent);
+    {
+        QPainter layer(&fill);
+        layer.setRenderHint(QPainter::Antialiasing);
+        layer.translate(-frame.plotBounds.topLeft());
+        layer.fillPath(fillPath, band(1.0));
+        layer.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        layer.fillRect(frame.plotBounds, fade);
     }
-    painter.setPen(QPen(trace, metrics.lineHighlightWidth));
+    painter.drawImage(frame.plotBounds.topLeft(), fill);
+
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(band(12 / 255.0), metrics.lineGlowWideWidth));
+    painter.drawPath(linePath);
+    painter.setPen(QPen(band(28 / 255.0), metrics.lineGlowMediumWidth));
+    painter.drawPath(linePath);
+    painter.setPen(QPen(band(70 / 255.0), metrics.lineGlowNarrowWidth));
+    painter.drawPath(linePath);
+    painter.setPen(QPen(band(1.0), metrics.lineHighlightWidth));
     painter.drawPath(linePath);
 
     QPainterPath peakPath;

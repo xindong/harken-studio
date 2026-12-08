@@ -944,6 +944,8 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("interaction.hover", ui.colors.hoverOverlay);
     COLOR_SLOT("interaction.selected", ui.colors.selectedBackground);
     COLOR_SLOT("interaction.dropTarget", ui.colors.dropTargetOverlay);
+    COLOR_SLOT("interaction.highlightFirst", ui.colors.highlightFirst);
+    COLOR_SLOT("interaction.highlightSecond", ui.colors.highlightSecond);
     COLOR_SLOT("border.layout", ui.colors.borderPanel);
     COLOR_SLOT("border.container", ui.colors.borderZone);
     COLOR_SLOT("component.border", ui.colors.inputBorder);
@@ -965,6 +967,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("component.sliderTrack", ui.colors.sliderTrack);
     COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
     COLOR_SLOT("component.scrollbarTrack", ui.colors.scrollbarTrack);
+    COLOR_SLOT("component.sliderFillStart", ui.colors.sliderFillStart);
     COLOR_SLOT("component.sliderFill", ui.colors.sliderFill);
     COLOR_SLOT("component.sliderThumb", ui.colors.sliderThumb);
     COLOR_SLOT("button.background", ui.colors.buttonBackground);
@@ -979,6 +982,8 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("toolbar.background", ui.colors.toolbarBackground);
     COLOR_SLOT("toolbar.control.background", ui.colors.toolbarControlBackground);
     COLOR_SLOT("toolbar.control.border", ui.colors.toolbarControlBorder);
+    COLOR_SLOT("toolbar.overlineFirst", ui.colors.toolbarOverlineFirst);
+    COLOR_SLOT("toolbar.overlineSecond", ui.colors.toolbarOverlineSecond);
     COLOR_SLOT("shell.footerBackground", ui.colors.shellFooterBackground);
     COLOR_SLOT("header.primary", ui.colors.primaryHeaderBackground);
     COLOR_SLOT("header.secondary", ui.colors.secondaryHeaderBackground);
@@ -1152,14 +1157,8 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("meter.peakMeter.holdHalo", domains.meter.peakMeter.colors.holdHalo);
     COLOR_SLOT("meter.peakMeter.holdLine", domains.meter.peakMeter.colors.holdLine);
     COLOR_SLOT("meter.peakMeter.clipText", domains.meter.peakMeter.colors.clipText);
-    COLOR_SLOT("meter.spectrum.fillTop", domains.meter.spectrumMeter.colors.fillTop);
-    COLOR_SLOT("meter.spectrum.fillUpperMiddle", domains.meter.spectrumMeter.colors.fillUpperMiddle);
-    COLOR_SLOT("meter.spectrum.fillLowerMiddle", domains.meter.spectrumMeter.colors.fillLowerMiddle);
-    COLOR_SLOT("meter.spectrum.fillBottom", domains.meter.spectrumMeter.colors.fillBottom);
-    COLOR_SLOT("meter.spectrum.lineGlowWide", domains.meter.spectrumMeter.colors.lineGlowWide);
-    COLOR_SLOT("meter.spectrum.lineGlowMedium", domains.meter.spectrumMeter.colors.lineGlowMedium);
-    COLOR_SLOT("meter.spectrum.lineGlowNarrow", domains.meter.spectrumMeter.colors.lineGlowNarrow);
-    COLOR_SLOT("meter.spectrum.lineHighlight", domains.meter.spectrumMeter.colors.lineHighlight);
+    COLOR_SLOT("meter.spectrum.gradientLow", domains.meter.spectrumMeter.colors.gradientLow);
+    COLOR_SLOT("meter.spectrum.gradientHigh", domains.meter.spectrumMeter.colors.gradientHigh);
     COLOR_SLOT("meter.spectrum.peakLine", domains.meter.spectrumMeter.colors.peakLine);
     COLOR_SLOT("meter.spectrogram.gradientLow", domains.meter.spectrogramMeter.colors.gradientLow);
     COLOR_SLOT("meter.spectrogram.gradientLowerMiddle", domains.meter.spectrogramMeter.colors.gradientLowerMiddle);
@@ -1214,6 +1213,8 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("blueprint.canvasBackground", domains.blueprint.canvasBackground);
     COLOR_SLOT("blueprint.gridDot", domains.blueprint.gridDot);
     COLOR_SLOT("blueprint.nodeBorder", domains.blueprint.nodeBorder);
+    COLOR_SLOT("blueprint.nodeSelectedFirst", domains.blueprint.nodeSelectedFirst);
+    COLOR_SLOT("blueprint.nodeSelectedSecond", domains.blueprint.nodeSelectedSecond);
     COLOR_SLOT("blueprint.nodeShellBackground", domains.blueprint.nodeShellBackground);
     COLOR_SLOT("blueprint.nodePort", domains.blueprint.nodePortBackground);
     COLOR_SLOT("blueprint.nodePortBackground", domains.blueprint.nodePortBackground);
@@ -1765,6 +1766,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("table.border"), QStringLiteral("component.border"));
     inherit(QStringLiteral("container.fieldsBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("component.sliderFill"), QStringLiteral("state.activated"));
+    inherit(QStringLiteral("component.sliderFillStart"), QStringLiteral("component.sliderFill"));
     inherit(QStringLiteral("component.sliderThumb"), QStringLiteral("component.scrollbarThumb"));
     inherit(QStringLiteral("button.background"), QStringLiteral("input.background"));
     inherit(QStringLiteral("button.background"), QStringLiteral("component.background"));
@@ -1776,7 +1778,6 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     if (!declared(QStringLiteral("status.stop")))
         inherit(QStringLiteral("state.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
-    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.marked"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("qtPalette.accent"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
@@ -1787,6 +1788,10 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("toolbar.control.background"), QStringLiteral("input.background"));
     inherit(QStringLiteral("toolbar.control.background"), QStringLiteral("component.background"));
     inherit(QStringLiteral("toolbar.control.border"), QStringLiteral("button.border"));
+    inherit(QStringLiteral("toolbar.overlineFirst"), QStringLiteral("interaction.highlightFirst"));
+    inherit(QStringLiteral("toolbar.overlineSecond"), QStringLiteral("interaction.highlightSecond"));
+    inherit(QStringLiteral("meter.spectrum.gradientLow"), QStringLiteral("interaction.highlightFirst"));
+    inherit(QStringLiteral("meter.spectrum.gradientHigh"), QStringLiteral("interaction.highlightSecond"));
     for (const auto& [target, source] : chartFrameSources().asKeyValueRange())
         inherit(target, source);
     inherit(QStringLiteral("blueprint.canvasBackground"), QStringLiteral("container.canvasBackground"));
@@ -1798,6 +1803,8 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
         inherit(QStringLiteral("blueprint.nodePortBackground"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("blueprint.nodePortForeground"), QStringLiteral("state.activatedText"));
     inherit(QStringLiteral("blueprint.selected"), QStringLiteral("interaction.selected"));
+    inherit(QStringLiteral("blueprint.nodeSelectedFirst"), QStringLiteral("interaction.highlightFirst"));
+    inherit(QStringLiteral("blueprint.nodeSelectedSecond"), QStringLiteral("interaction.highlightSecond"));
     if (!declared(QStringLiteral("track.background")))
         inherit(QStringLiteral("timeline.trackBackground"), QStringLiteral("container.canvasBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("container.fieldsBackground"));

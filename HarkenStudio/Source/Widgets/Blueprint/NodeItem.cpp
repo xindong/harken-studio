@@ -6,12 +6,12 @@
 #include "Core/FontManager.h"
 #include "Core/HarkenStyle.h"
 #include "Core/Components/VMixNode.h"
-#include "Core/ItemTypeIcons.h"
 #include "Core/NumericFormat.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
 #include <QObject>
 #include <QApplication>
+#include <QConicalGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleOptionGraphicsItem>
@@ -894,15 +894,12 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         painter->setPen(QPen(strokeColor, strokeWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         painter->drawRect(nodeRect);
         if (isSelected()) {
-            const qreal width = nodeSelectionWidth(metrics, overview ? borderWidth : 0.0);
-            const qreal inset = strokeWidth * 0.5 + inverseZoom;
-            const qreal outset = inset + width;
-            const QRectF outer = nodeRect.adjusted(-outset, -outset, outset, outset);
-            QPainterPath outline;
-            outline.addRect(outer);
-            outline.addRect(nodeRect.adjusted(-inset, -inset, inset, inset));
+            const qreal edge = borderWidth * 0.5;
+            const qreal halo = nodeSelectionWidth(metrics, overview ? borderWidth : 0.0);
+            QPainterPath connections;
+            connections.setFillRule(Qt::WindingFill);
             if (auto* graphScene = scene()) {
-                const QRectF sceneOutline = mapRectToScene(outer);
+                const QRectF sceneOutline = mapRectToScene(nodeRect.adjusted(-edge - halo, -edge - halo, edge + halo, edge + halo));
                 for (const auto* item : graphScene->items()) {
                     const auto* connection = dynamic_cast<const ConnectionPath*>(item);
                     if (!connection || !connection->isVisible() || connection->effectiveOpacity() == 0.0
@@ -910,10 +907,34 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
                         continue;
                     const QTransform toNode = connection->itemTransform(this);
                     const QTransform toPainter = toNode * painter->worldTransform();
-                    outline = outline.subtracted(toNode.map(connection->strokeArea(toPainter)));
+                    connections.addPath(toNode.map(connection->strokeArea(toPainter)));
                 }
             }
-            painter->fillPath(outline, theme->domains.blueprint.selected);
+            const auto band = [&](qreal inner, qreal outer) {
+                QPainterPath path;
+                path.addRect(nodeRect.adjusted(-outer, -outer, outer, outer));
+                path.addRect(nodeRect.adjusted(-inner, -inner, inner, inner));
+                return path.subtracted(connections);
+            };
+            const auto& blueprint = theme->domains.blueprint;
+            const auto ring = [&](qreal opacity) {
+                const auto tone = [opacity](QColor color, qreal strength) {
+                    color.setAlphaF(color.alphaF() * opacity * strength);
+                    return color;
+                };
+                QConicalGradient gradient(nodeRect.center(), 135.0);
+                gradient.setColorAt(0.0, tone(blueprint.nodeSelectedFirst, 1.0));
+                gradient.setColorAt(0.22, tone(blueprint.nodeSelectedFirst, 0.0));
+                gradient.setColorAt(0.28, tone(blueprint.nodeSelectedSecond, 0.0));
+                gradient.setColorAt(0.5, tone(blueprint.nodeSelectedSecond, 1.0));
+                gradient.setColorAt(0.72, tone(blueprint.nodeSelectedSecond, 0.0));
+                gradient.setColorAt(0.78, tone(blueprint.nodeSelectedFirst, 0.0));
+                gradient.setColorAt(1.0, tone(blueprint.nodeSelectedFirst, 1.0));
+                return gradient;
+            };
+            painter->fillPath(band(edge, edge + halo), ring(0.12));
+            painter->fillPath(band(edge, edge + halo * 0.5), ring(0.2));
+            painter->fillPath(band(-edge, edge), ring(1.0));
         }
     };
     const QColor titleColor = titleColor_.isValid() ? titleColor_ : ngn.titleText;
@@ -946,11 +967,12 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         const qreal titleScale = overviewTitleScale(nameFont);
         nameFont.setPointSizeF(nameFont.pointSizeF() * titleScale);
         qreal textX = padding;
-        if (itemType_) {
+        if (!iconLogicalId_.isEmpty()) {
             const qreal side = metrics.iconExtent * titleScale;
             const QRectF iconRect(padding, (height_ - side) * 0.5, side, side);
             const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
-            const QPixmap icon = iconForItemType(*itemType_, titleColor)
+            const QPixmap icon = ThemeManager::instance()
+                .resolveIcon(iconLogicalId_, ThemeAssetVariant{QSize(), 1.0, 0, titleColor}).icon
                 .pixmap(iconRect.size().toSize(), scale * dpr);
             const bool smooth = painter->testRenderHint(QPainter::SmoothPixmapTransform);
             painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -983,13 +1005,14 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
 
     const float headPad  = nodeMetrics().bodyPadding;
     const float iconSize = theme->ui.metrics.iconExtent;
-    if (itemType_.has_value()) {
+    if (!iconLogicalId_.isEmpty()) {
         const int iconY = static_cast<int>((nodeHeaderHeight() - iconSize) * 0.5f);
         const QRect iconRect(static_cast<int>(headPad), iconY,
                              static_cast<int>(iconSize), static_cast<int>(iconSize));
         const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
         const qreal effectiveScale = painter->worldTransform().m11() * dpr;
-        const QPixmap iconPx = iconForItemType(*itemType_, titleColor)
+        const QPixmap iconPx = ThemeManager::instance()
+                                   .resolveIcon(iconLogicalId_, ThemeAssetVariant{QSize(), 1.0, 0, titleColor}).icon
                                    .pixmap(iconRect.size(), effectiveScale);
         if (!iconPx.isNull()) {
             const bool smooth = painter->testRenderHint(QPainter::SmoothPixmapTransform);
