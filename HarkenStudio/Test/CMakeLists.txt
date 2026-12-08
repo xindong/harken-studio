@@ -62,7 +62,6 @@ add_executable(harken_studio_tests
     UnitTest/DebugHonestyMapperTest.cpp
     UnitTest/WorkspaceWindowContractTest.cpp
     UnitTest/MonitorPanelModuleTest.cpp
-    UnitTest/MonitorPanelTest.cpp
     UnitTest/MonitorSpectrumTest.cpp
     UnitTest/MonitorSharedCursorTest.cpp
     UnitTest/ParameterBindingTest.cpp

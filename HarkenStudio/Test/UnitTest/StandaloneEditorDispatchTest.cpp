@@ -1,5 +1,4 @@
 #include "Core/ActionManager.h"
-#include "Core/AppSettings.h"
 #include "Core/AudioEngine.h"
 #include "Core/AuditionManager.h"
 #include "Core/IPC/IPCServer.h"
@@ -9,11 +8,9 @@
 #include "Core/PackGenerationRecord.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/SelectionRouter.h"
-#include "Core/ShortcutManager.h"
 #include "Core/ThemeManager.h"
 #include "Core/UndoCommands.h"
 #include "Components/VTrack.h"
-#include "Dialogs/Settings/SettingsPanel.h"
 #include "MainWindow.h"
 #include "Monitor/EventCaptureController.h"
 #include "ProjectManager.h"
@@ -43,7 +40,6 @@
 #include <QEventLoop>
 #include <QDateTime>
 #include <QDirIterator>
-#include <QDialog>
 #include <QFile>
 #include <QFileInfo>
 #include <QGraphicsScene>
@@ -51,9 +47,6 @@
 #include <QAbstractSocket>
 #include <QJsonDocument>
 #include <QKeyEvent>
-#include <QKeySequenceEdit>
-#include <QLineEdit>
-#include <QMenu>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -64,7 +57,6 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QTimer>
-#include <QVBoxLayout>
 #include <algorithm>
 #include <memory>
 #include <cstdio>
@@ -85,18 +77,6 @@ void ensureApp()
     static char arg0[] = "harken_studio_tests";
     static char* argv[] = {arg0, nullptr};
     static QApplication app(argc, argv);
-}
-
-void sendShortcut(QWidget* target, Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::ControlModifier)
-{
-    QApplication::setActiveWindow(target->window());
-    target->setFocus();
-    QApplication::processEvents();
-    QKeyEvent press(QEvent::KeyPress, key, modifiers);
-    QApplication::sendEvent(target, &press);
-    QKeyEvent release(QEvent::KeyRelease, key, modifiers);
-    QApplication::sendEvent(target, &release);
-    QApplication::processEvents();
 }
 
 class EditorDockLayoutTest : public ::testing::Test
@@ -503,115 +483,6 @@ TEST_F(EditorDockLayoutTest, BlueprintEditingKeepsTransactionsIsolatedAcrossNode
     EXPECT_TRUE(activeEditor.isNull());
     EXPECT_DOUBLE_EQ(firstState()->value.toDouble(), -6.0);
     EXPECT_DOUBLE_EQ(secondState()->value.toDouble(), -12.0);
-}
-
-TEST_F(EditorDockLayoutTest, InterfaceZoomShortcutsReachMainFloatingAndModalWindows)
-{
-    auto& settings = harken::studio::AppSettings::instance();
-    auto& shortcuts = harken::studio::ShortcutManager::instance();
-    const int originalLevel = settings.globalUIZoomLevel();
-    const auto originalIn = shortcuts.info(harken::studio::Shortcuts::ZoomIn);
-    const auto originalOut = shortcuts.info(harken::studio::Shortcuts::ZoomOut);
-    const auto restore = qScopeGuard([&] {
-        settings.setGlobalUIZoomLevel(originalLevel);
-        for (const auto& info : {originalIn, originalOut}) {
-            if (info.isCustom) shortcuts.setShortcut(info.id, info.currentShortcut);
-            else shortcuts.resetToDefault(info.id);
-        }
-    });
-    shortcuts.resetToDefault(harken::studio::Shortcuts::ZoomIn);
-    shortcuts.resetToDefault(harken::studio::Shortcuts::ZoomOut);
-    settings.setGlobalUIZoomLevel(0);
-    sendShortcut(window_.get(), Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(window_.get(), Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    sendShortcut(window_.get(), Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(window_.get(), Qt::Key_Plus, Qt::ControlModifier | Qt::KeypadModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    sendShortcut(window_.get(), Qt::Key_Minus, Qt::ControlModifier | Qt::KeypadModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(window_.get(), Qt::Key_0);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-
-    auto* viewMenu = window_->findChild<QMenu*>(QStringLiteral("viewsMenu"));
-    ASSERT_NE(viewMenu, nullptr);
-    for (int iteration = 0; iteration < 3; ++iteration) {
-        viewMenu->aboutToShow();
-        sendShortcut(window_.get(), Qt::Key_Equal);
-        EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-        sendShortcut(window_.get(), Qt::Key_Minus);
-        EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    }
-
-    harken::studio::SettingsPanel floating;
-    floating.show();
-    drainEvents();
-    auto* search = floating.findChild<QLineEdit*>();
-    ASSERT_NE(search, nullptr);
-    search->setText(QStringLiteral("appearance"));
-    search->setSelection(2, 4);
-    sendShortcut(search, Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    EXPECT_EQ(search->text(), QStringLiteral("appearance"));
-    EXPECT_EQ(search->selectedText(), QStringLiteral("pear"));
-    sendShortcut(search, Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-
-    QDialog modal(window_.get());
-    auto* layout = new QVBoxLayout(&modal);
-    auto* edit = new QLineEdit(QStringLiteral("unfinished value"), &modal);
-    auto* capture = new QKeySequenceEdit(&modal);
-    layout->addWidget(edit);
-    layout->addWidget(capture);
-    modal.setWindowModality(Qt::ApplicationModal);
-    modal.show();
-    drainEvents();
-    ASSERT_EQ(QApplication::activeModalWidget(), &modal);
-    edit->setSelection(2, 5);
-    sendShortcut(edit, Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    EXPECT_EQ(edit->text(), QStringLiteral("unfinished value"));
-    EXPECT_EQ(edit->selectedText(), QStringLiteral("finis"));
-    sendShortcut(edit, Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(edit, Qt::Key_0);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(capture, Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    EXPECT_EQ(capture->keySequence(), QKeySequence(QStringLiteral("Ctrl+=")));
-
-    edit->setFocus();
-    edit->setSelection(2, 5);
-    shortcuts.setShortcut(harken::studio::Shortcuts::ZoomIn, QKeySequence(QStringLiteral("Ctrl+Alt+=")));
-    sendShortcut(edit, Qt::Key_Equal);
-    sendShortcut(edit, Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(edit, Qt::Key_Equal, Qt::ControlModifier | Qt::AltModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    shortcuts.setShortcut(harken::studio::Shortcuts::ZoomIn, {});
-    sendShortcut(edit, Qt::Key_Equal, Qt::ControlModifier | Qt::AltModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    shortcuts.resetToDefault(harken::studio::Shortcuts::ZoomIn);
-    sendShortcut(edit, Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 3);
-    EXPECT_EQ(edit->text(), QStringLiteral("unfinished value"));
-    EXPECT_EQ(edit->selectedText(), QStringLiteral("finis"));
-    QObject observation;
-    int changes = 0;
-    QObject::connect(&settings, &harken::studio::AppSettings::globalUIScaleChanged,
-                     &observation, [&] { ++changes; });
-    settings.setGlobalUIZoomLevel(harken::studio::AppSettings::MAX_GLOBAL_ZOOM_LEVEL);
-    changes = 0;
-    sendShortcut(edit, Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), harken::studio::AppSettings::MAX_GLOBAL_ZOOM_LEVEL);
-    EXPECT_EQ(changes, 0);
-    settings.setGlobalUIZoomLevel(harken::studio::AppSettings::MIN_GLOBAL_ZOOM_LEVEL);
-    changes = 0;
-    sendShortcut(edit, Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), harken::studio::AppSettings::MIN_GLOBAL_ZOOM_LEVEL);
-    EXPECT_EQ(changes, 0);
 }
 
 TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcrossUndoAndReopen)

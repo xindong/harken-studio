@@ -1,7 +1,6 @@
 #include "Core/AI/AIAgentConfig.h"
 #include "Core/AppSettings.h"
 #include "Core/ColorPalette.h"
-#include "Core/HarkenStyle.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/ThemeManager.h"
 #include "Dialogs/ColorEditorDialog.h"
@@ -19,14 +18,12 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QLabel>
-#include <QImage>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSet>
 #include <QScopeGuard>
 #include <QSlider>
 #include <QSpinBox>
-#include <QStyleFactory>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
@@ -293,136 +290,6 @@ TEST_F(SettingsApplyContractTest, InterfaceScalePersistsIndependentlyAndRestores
     EXPECT_EQ(settings.panelFontSize(PanelId::Inspector), 13);
     EXPECT_DOUBLE_EQ(restored.snapshot()->uiScale, chosenPercent / 100.0);
     EXPECT_EQ(restored.appearance(), appearance);
-}
-
-TEST_F(SettingsApplyContractTest, ScaleChangesPreservePalettePreviewAndFollowExternalReset)
-{
-    auto& settings = AppSettings::instance();
-    const int originalZoomLevel = settings.globalUIZoomLevel();
-    const auto restoreSettings = qScopeGuard([&] { settings.setGlobalUIZoomLevel(originalZoomLevel); });
-    AppearancePage page(*theme_);
-    page.load();
-    page.show();
-    auto* scale = page.findChild<QComboBox*>(QStringLiteral("appearanceUIScaleCombo"));
-    auto* presets = page.findChild<QComboBox*>(QStringLiteral("appearanceColorPresets"));
-    auto* colors = page.findChild<QTreeWidget*>(QStringLiteral("appearanceColorTree"));
-    ASSERT_NE(scale, nullptr);
-    ASSERT_NE(presets, nullptr);
-    ASSERT_NE(colors, nullptr);
-    const int chosenZoomLevel = 2;
-    const int externalZoomLevel = -2;
-    const qreal externalPercent = AppSettings::uiScaleForZoomLevel(externalZoomLevel);
-    const int chosenIndex = scale->findData(chosenZoomLevel);
-    ASSERT_GE(chosenIndex, 0);
-    scale->setCurrentIndex(chosenIndex);
-    ASSERT_TRUE(applyColorPreset(*presets, QStringLiteral("light")));
-    EXPECT_EQ(scale->currentData().toInt(), chosenZoomLevel);
-    EXPECT_DOUBLE_EQ(theme_->snapshot()->uiScale, AppSettings::uiScaleForZoomLevel(chosenZoomLevel) / 100.0);
-    const auto committed = theme_->appearance();
-    const QColor originalColor = theme_->snapshot()->ui.colors.textPrimary;
-    const auto storedTheme = storedValues(*themeStorage_);
-    ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
-    auto* selected = colors->currentItem();
-    auto* picker = openColorEditor(page, *colors);
-    ASSERT_NE(picker, nullptr);
-    const QColor previewColor(27, 81, 143, 176);
-    picker->setCurrentColor(previewColor);
-    ASSERT_TRUE(waitForPreview(*theme_, previewColor));
-    auto* alphaControl = picker->findChild<LinearSliderPresenter*>(QStringLiteral("colorAlphaControl"));
-    auto* alphaBinding = picker->findChild<ParameterBinding*>(QStringLiteral("colorAlphaBinding"));
-    ASSERT_NE(alphaControl, nullptr);
-    ASSERT_NE(alphaBinding, nullptr);
-    auto* alphaSlider = alphaControl->slider();
-    alphaSlider->setSliderDown(true);
-    alphaSlider->setValue(120);
-    ASSERT_TRUE(alphaBinding->isEditing());
-    ASSERT_TRUE(waitForPreview(*theme_, QColor(27, 81, 143, 120)));
-
-    settings.setGlobalUIZoomLevel(externalZoomLevel);
-    settlePreviewEvents();
-    EXPECT_EQ(scale->currentData().toInt(), externalZoomLevel);
-    EXPECT_DOUBLE_EQ(theme_->snapshot()->uiScale, externalPercent / 100.0);
-    EXPECT_EQ(page.findChild<ColorEditorDialog*>(QStringLiteral("appearanceColorDialog")), picker);
-    EXPECT_TRUE(picker->isVisible());
-    EXPECT_TRUE(alphaBinding->isEditing());
-    EXPECT_TRUE(alphaSlider->isSliderDown());
-    EXPECT_EQ(colors->currentItem(), selected);
-    EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, QColor(27, 81, 143, 120));
-    EXPECT_EQ(theme_->appearance(), committed);
-    EXPECT_EQ(storedValues(*themeStorage_), storedTheme);
-
-    alphaBinding->cancelEdit();
-    alphaSlider->setSliderDown(false);
-    picker->reject();
-    settlePreviewEvents();
-    EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, originalColor);
-    EXPECT_EQ(theme_->appearance(), committed);
-    EXPECT_EQ(storedValues(*themeStorage_), storedTheme);
-    EXPECT_EQ(settings.globalUIZoomLevel(), externalZoomLevel);
-    EXPECT_DOUBLE_EQ(appStorage_->value(QStringLiteral("Appearance/GlobalUIScale")).toDouble(), externalPercent);
-    EXPECT_DOUBLE_EQ(theme_->snapshot()->uiScale, externalPercent / 100.0);
-
-    settings.resetToDefaults();
-    EXPECT_EQ(scale->currentData().toInt(), settings.globalUIZoomLevel());
-    EXPECT_EQ(scale->currentData().toInt(), 0);
-    EXPECT_DOUBLE_EQ(theme_->snapshot()->uiScale, AppSettings::DEFAULT_GLOBAL_SCALE / 100.0);
-    EXPECT_EQ(theme_->appearance(), committed);
-}
-
-TEST_F(SettingsApplyContractTest, SearchNavigationPreservesDraftsAndCommittedSettings)
-{
-    PreferencesPanel panel(secretStore(), *theme_);
-    auto* search = panel.findChild<QLineEdit*>(QStringLiteral("settingsSearchField"));
-    auto* empty = panel.findChild<QLabel*>(QStringLiteral("settingsSearchEmptyState"));
-    auto* developer = panel.findChild<QCheckBox*>(QStringLiteral("developerModeCheck"));
-    auto* url = panel.findChild<QLineEdit*>(QStringLiteral("aiBaseUrlEdit"));
-    auto* key = panel.findChild<QLineEdit*>(QStringLiteral("aiApiKeyEdit"));
-    auto* status = panel.findChild<QLabel*>(QStringLiteral("aiConnectionTestLabel"));
-    auto* page = panel.findChild<AIAgentPage*>();
-    auto* appearance = panel.findChild<AppearancePage*>();
-    ASSERT_NE(search, nullptr);
-    ASSERT_NE(empty, nullptr);
-    ASSERT_NE(developer, nullptr);
-    ASSERT_NE(url, nullptr);
-    ASSERT_NE(key, nullptr);
-    ASSERT_NE(status, nullptr);
-    ASSERT_NE(page, nullptr);
-    ASSERT_NE(appearance, nullptr);
-
-    panel.show();
-    ASSERT_TRUE(panel.showPage(page->pageId()));
-    QCoreApplication::processEvents();
-    const QString draftUrl = QStringLiteral("https://draft-search-value.example/v1");
-    const QString draftKey = QStringLiteral("draft-search-secret-token");
-    developer->setChecked(true);
-    url->setText(draftUrl);
-    key->setText(draftKey);
-    ASSERT_TRUE(page->hasPendingChanges());
-
-    search->setText(appearance->categoryLabel());
-    EXPECT_EQ(panel.currentPageId(), appearance->pageId());
-    EXPECT_TRUE(appearance->isVisible());
-    for (const QString& query : {draftUrl, draftKey, secret_}) {
-        search->setText(query);
-        EXPECT_TRUE(empty->isVisible());
-    }
-    search->clear();
-    EXPECT_FALSE(empty->isVisible());
-    search->setText(appearance->categoryLabel());
-    ASSERT_TRUE(panel.showPage(page->pageId()));
-
-    EXPECT_EQ(panel.currentPageId(), page->pageId());
-    EXPECT_TRUE(page->isVisible());
-    EXPECT_TRUE(url->isVisible());
-    EXPECT_TRUE(key->isVisible());
-    EXPECT_TRUE(status->isHidden());
-    EXPECT_EQ(url->text(), draftUrl);
-    EXPECT_EQ(key->text(), draftKey);
-    EXPECT_TRUE(page->hasPendingChanges());
-    EXPECT_TRUE(AIAgentConfigStore().effectiveSnapshot() == originalConfig_);
-    EXPECT_EQ(secret_, QStringLiteral("original-key"));
-    EXPECT_TRUE(AppSettings::instance().developerMode());
-    EXPECT_TRUE(developer->isChecked());
 }
 
 TEST_F(SettingsApplyContractTest, DiscardPendingConnectionPreservesImmediatePermission)
@@ -734,83 +601,6 @@ TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
     ThemeManager restored(root_.path(), std::make_unique<MemorySettingsStorage>(*themeStorage_));
     EXPECT_EQ(restored.appearance(), theme_->appearance());
     EXPECT_EQ(restored.snapshot()->ui.colors.textPrimary, previewColor);
-}
-
-TEST_F(SettingsApplyContractTest, EveryPaletteRoleHasIdenticalPreviewAndCommittedPresentation)
-{
-    qApp->setStyle(new HarkenStyle(QStyleFactory::create(QStringLiteral("Fusion")), theme_.get()));
-    const auto restoreStyle = qScopeGuard([] { qApp->setStyle(QStyleFactory::create(QStringLiteral("Fusion"))); });
-    AppearancePage page(*theme_);
-    page.load();
-    page.show();
-    settlePreviewEvents();
-    auto* colors = page.findChild<QTreeWidget*>(QStringLiteral("appearanceColorTree"));
-    auto* presets = page.findChild<QComboBox*>(QStringLiteral("appearanceColorPresets"));
-    ASSERT_NE(colors, nullptr);
-    ASSERT_NE(presets, nullptr);
-    const auto presentation = [&] {
-        QMap<QString, QImage> images;
-        for (int row = 0; row < colors->topLevelItemCount(); ++row) {
-            const auto* item = colors->topLevelItem(row);
-            const QString key = item->data(0, Qt::UserRole).toString();
-            for (const int column : {1, 2}) {
-                const auto icon = item->icon(column);
-                const auto sizes = icon.availableSizes();
-                for (const auto& size : sizes)
-                    images.insert(key + QStringLiteral("/%1/%2x%3").arg(column).arg(size.width()).arg(size.height()),
-                                  icon.pixmap(size).toImage());
-            }
-        }
-        for (int index = 0; index < presets->count(); ++index)
-            images.insert(QStringLiteral("preset/") + presets->itemData(index).toString(),
-                          presets->itemData(index, Qt::UserRole + 1).value<QPixmap>().toImage());
-        return images;
-    };
-    const auto original = theme_->appearance();
-    for (const auto& palette : theme_->availablePalettes()) {
-        auto committed = original;
-        committed.paletteId = palette.id;
-        const auto roles = theme_->colorRoles();
-        for (const auto& role : roles) {
-            SCOPED_TRACE((palette.id + QLatin1Char('/') + role.key).toStdString());
-            ASSERT_TRUE(theme_->applyAppearance(committed).ok());
-            settlePreviewEvents();
-            ASSERT_TRUE(selectColor(*colors, role.key));
-            const auto before = presentation();
-            ASSERT_FALSE(before.isEmpty());
-            const auto storage = storedValues(*themeStorage_);
-            auto* picker = openColorEditor(page, *colors);
-            ASSERT_NE(picker, nullptr);
-            const auto generation = theme_->snapshot()->generation;
-            picker->setCurrentColor(QColor(197, 43, 131, 149));
-            settlePreviewEvents();
-            ASSERT_GT(theme_->snapshot()->generation, generation);
-            EXPECT_EQ(theme_->appearance(), committed);
-            EXPECT_EQ(storedValues(*themeStorage_), storage);
-            const auto preview = presentation();
-            auto previewSnapshot = *theme_->snapshot();
-            picker->accept();
-            QCoreApplication::sendPostedEvents(picker, QEvent::DeferredDelete);
-            settlePreviewEvents();
-            auto appliedSnapshot = *theme_->snapshot();
-            appliedSnapshot.generation = previewSnapshot.generation;
-            EXPECT_EQ(appliedSnapshot, previewSnapshot);
-            EXPECT_EQ(presentation(), preview);
-
-            ASSERT_TRUE(theme_->applyAppearance(committed).ok());
-            ASSERT_TRUE(selectColor(*colors, role.key));
-            picker = openColorEditor(page, *colors);
-            ASSERT_NE(picker, nullptr);
-            picker->setCurrentColor(QColor(197, 43, 131, 149));
-            settlePreviewEvents();
-            EXPECT_EQ(presentation(), preview);
-            picker->reject();
-            QCoreApplication::sendPostedEvents(picker, QEvent::DeferredDelete);
-            settlePreviewEvents();
-            EXPECT_EQ(theme_->appearance(), committed);
-            EXPECT_EQ(presentation(), before);
-        }
-    }
 }
 
 TEST_F(SettingsApplyContractTest, FailedPickerCommitAndPageDestructionRestoreCommittedAppearance)

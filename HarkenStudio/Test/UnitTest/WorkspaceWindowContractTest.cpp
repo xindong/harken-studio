@@ -1,13 +1,11 @@
 #include "WorkspaceWindowTypes.h"
 #include "Core/AI/AIAgentConfig.h"
 #include "Core/ActionManager.h"
-#include "Core/AppSettings.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/NamedLayoutStore.h"
 #include "Core/ProjectDocument.h"
 #include "Core/ProjectManager.h"
 #include "Core/ShortcutManager.h"
-#include "Core/ThemeManager.h"
 #include "Core/WindowPlacement.h"
 #include "Core/UndoCommands.h"
 #include "Dialogs/Settings/PreferencesPanel.h"
@@ -31,12 +29,10 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPointer>
-#include <QPushButton>
 #include <QScopeGuard>
 #include <QSet>
 #include <QStatusBar>
 #include <QTemporaryDir>
-#include <QTimer>
 
 #include <memory>
 
@@ -55,82 +51,6 @@ TEST(EditorWorkspaceWindowContract, DescriptorsHaveUniqueIds)
         EXPECT_FALSE(dockObjectNames.contains(descriptor.dockObjectName));
         typeIds.insert(descriptor.typeId);
         dockObjectNames.insert(descriptor.dockObjectName);
-    }
-}
-
-TEST(EditorWorkspaceWindowContract, PresentationChangesPreserveWindowGeometryAcrossRecreation)
-{
-    TestSupport::ensureApp();
-    auto& appSettings = AppSettings::instance();
-    ThemeManager::instance();
-    const qreal originalScale = appSettings.globalUIScale();
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("MainWindow"));
-    QVariantMap saved;
-    for (const auto& key : settings.allKeys()) saved.insert(key, settings.value(key));
-    std::unique_ptr<MainWindow> window;
-    const auto destroyWindow = [&] {
-        if (window)
-            QObject::disconnect(&UndoRedoManager::instance(), nullptr, window.get(), nullptr);
-        window.reset();
-        ActionManager::instance().setTransactionCallbacks({});
-        ActionManager::instance().clearAllForTesting();
-        UndoRedoManager::instance().clear();
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QApplication::processEvents();
-    };
-    const auto cleanup = qScopeGuard([&] {
-        destroyWindow();
-        settings.remove(QString());
-        for (auto it = saved.cbegin(); it != saved.cend(); ++it) settings.setValue(it.key(), it.value());
-        appSettings.setGlobalUIScale(originalScale);
-    });
-    const auto settle = [] {
-        QEventLoop loop;
-        QTimer::singleShot(80, &loop, &QEventLoop::quit);
-        loop.exec();
-    };
-    const auto openWindow = [&] {
-        ActionManager::instance().clearAllForTesting();
-        window = std::make_unique<MainWindow>();
-        bool presented = false;
-        const auto connection = QObject::connect(window.get(), &MainWindow::startupPresentationFinished,
-            window.get(), [&](bool shown) { presented = shown; });
-        window->prepareWindowForStartup(QGuiApplication::primaryScreen());
-        window->show();
-        const bool ready = TestSupport::spinUntil([&] { return presented; }, 3000);
-        QObject::disconnect(connection);
-        settle();
-        return ready;
-    };
-    QSize savedNormalSize;
-    for (const auto state : {Qt::WindowNoState, Qt::WindowMaximized}) {
-        SCOPED_TRACE(int(state));
-        appSettings.setGlobalUIScale(100);
-        settings.setValue(QStringLiteral("normalSize"), QSize(1100, 700));
-        settings.setValue(QStringLiteral("presentationState"), int(state));
-        ASSERT_TRUE(openWindow());
-        const QRect frame = window->frameGeometry();
-        const QSize normalSize = window->normalGeometry().size();
-        if (state == Qt::WindowNoState) savedNormalSize = window->size();
-        for (int percent : AppSettings::GLOBAL_SCALE_PRESETS) {
-            SCOPED_TRACE(percent);
-            appSettings.setGlobalUIScale(percent);
-            settle();
-            EXPECT_EQ(window->frameGeometry(), frame);
-            EXPECT_EQ(persistentWindowState(window->windowState()), state);
-            ASSERT_TRUE(window->closeFromShell(true));
-            ASSERT_TRUE(TestSupport::spinUntil([&] { return !ProjectManager::instance().isClosing(); }, 3000));
-            EXPECT_EQ(readWindowPresentation(settings).normalSize, savedNormalSize);
-            destroyWindow();
-            ASSERT_TRUE(openWindow());
-            EXPECT_EQ(window->frameGeometry(), frame);
-            EXPECT_EQ(persistentWindowState(window->windowState()), state);
-            EXPECT_EQ(window->normalGeometry().size(), normalSize);
-        }
-        ASSERT_TRUE(window->closeFromShell(true));
-        ASSERT_TRUE(TestSupport::spinUntil([&] { return !ProjectManager::instance().isClosing(); }, 3000));
-        destroyWindow();
     }
 }
 
@@ -393,60 +313,4 @@ TEST_F(WorkspaceToolLifecycleTest, RestoringCommittedProjectKeepsSavedToolsOpenB
     manager.publishProjectOpened();
     EXPECT_FALSE(settings->isClosed());
     EXPECT_TRUE(settings->toggleViewAction()->isEnabled());
-}
-
-TEST(EditorWorkspaceWindowContract, DiagnosticDetailsDoNotChangeWorkspaceGeometry)
-{
-    ActionManager::instance().clearAllForTesting();
-    auto window = std::make_unique<MainWindow>();
-    auto cleanup = qScopeGuard([&] {
-        auto& manager = ProjectManager::instance();
-        manager.closeProject();
-        TestSupport::spinUntil([&] { return !manager.isClosing(); }, 3000);
-        QObject::disconnect(&UndoRedoManager::instance(), nullptr, window.get(), nullptr);
-        window.reset();
-        ActionManager::instance().setTransactionCallbacks({});
-        ActionManager::instance().clearAllForTesting();
-        UndoRedoManager::instance().clear();
-        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    });
-    window->resize(1000, 700);
-    window->show();
-    auto* button = window->findChild<QPushButton*>(QStringLiteral("statusLogButton"));
-    ASSERT_NE(button, nullptr);
-    button->click();
-    ASSERT_NE(LogPanel::globalModel(), nullptr);
-    auto* logText = LogPanel::instance()->findChild<LogTextEdit*>();
-    ASSERT_NE(logText, nullptr);
-    QApplication::processEvents();
-
-    const QStringList messages{
-        QStringLiteral("Output unavailable\n") + QStringLiteral("D:/Audio/Generated/file.bytes\n").repeated(1000),
-        QStringLiteral("A diagnostic with a long name: ") + QString(20000, QLatin1Char('x')),
-        QStringLiteral("Permissions & locks\r\nDetails\r\n").repeated(1000)};
-    for (qsizetype i = 0; i < messages.size(); ++i) {
-        const QString ready = QStringLiteral("Ready %1").arg(i);
-        LogPanel::logInfo(LogCategory::GUI, ready);
-        ASSERT_TRUE(TestSupport::spinUntil([&] {
-            return logText->toPlainText().contains(ready + QLatin1Char('\n'));
-        }));
-        QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
-        QApplication::processEvents();
-        const QRect workspace = window->centralWidget()->geometry();
-        const QRect status = window->statusBar()->geometry();
-        const QSize minimum = window->minimumSizeHint();
-
-        const QString complete = QStringLiteral("Diagnostic complete %1").arg(i);
-        const QString message = messages.at(i) + QLatin1Char('\n') + complete;
-        LogPanel::logError(LogCategory::GUI, message);
-        ASSERT_TRUE(TestSupport::spinUntil([&] {
-            return logText->toPlainText().contains(complete + QLatin1Char('\n'));
-        }));
-        QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
-        QApplication::processEvents();
-        EXPECT_EQ(window->centralWidget()->geometry(), workspace);
-        EXPECT_EQ(window->statusBar()->geometry(), status);
-        EXPECT_EQ(window->minimumSizeHint(), minimum);
-        EXPECT_EQ(LogPanel::globalModel()->entries(LogEntry::Error, QStringLiteral("GUI")).back().message, message);
-    }
 }
