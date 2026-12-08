@@ -3,6 +3,7 @@
 #include "InlineRenameEdit.h"
 #include "RenameClickHandler.h"
 
+#include "Core/HarkenStyle.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
@@ -21,12 +22,26 @@
 #include <QTreeWidget>
 
 #include <algorithm>
+#include <utility>
 
 namespace harken::studio::TreeRowStyle {
 
 namespace {
 
 int iconTextGap() { return ThemeManager::instance().metrics().layout.controlGap; }
+
+int trailingIconWidth(const QStyleOptionViewItem& option)
+{
+    return option.decorationSize.width() + iconTextGap();
+}
+
+QRect auditionIconRect(const QStyleOptionViewItem& option)
+{
+    const auto& r = option.rect;
+    const auto size = option.decorationSize;
+    return {r.right() + 1 - trailingIconWidth(option), r.top() + (r.height() - size.height()) / 2,
+            size.width(), size.height()};
+}
 
 // Painter-side tint for delegate-drawn tree rows, where the stylesheet-based
 // appliers never reach.
@@ -142,17 +157,21 @@ void ItemRowDelegate::paint(QPainter* p, const QStyleOptionViewItem& option,
     bg.features &= ~(QStyleOptionViewItem::HasDecoration | QStyleOptionViewItem::HasDisplay);
     st->drawControl(QStyle::CE_ItemViewItem, &bg, p, opt.widget);
 
-    paintItemContents(p, opt, activeRow_ && !index.data(Qt::ForegroundRole).isValid() && activeRow_(index));
+    const auto marker = auditionMarker_ ? auditionMarker_(index) : AuditionMarker::None;
+    const bool markerHovered = marker != AuditionMarker::None
+        && auditionMarkerPointer_ && auditionIconRect(opt).contains(*auditionMarkerPointer_);
+    paintItemContents(p, opt, marker, markerHovered);
 }
 
-void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt, bool active)
+void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt, AuditionMarker marker, bool markerHovered)
 {
     const QRect r = opt.rect;
     const QSize ds = opt.decorationSize;
     const QRect iconCell(r.left(), r.top(), ds.width(), r.height());
     const QRect textCell(iconCell.right() + 1, r.top(),
                          r.right() - iconCell.right(), r.height());
-    const QRect textInner = textCell.adjusted(iconTextGap(), 0, -iconTextGap(), 0);
+    const int trailingSpace = marker != AuditionMarker::None ? trailingIconWidth(opt) : 0;
+    const QRect textInner = textCell.adjusted(iconTextGap(), 0, -iconTextGap() - trailingSpace, 0);
     const bool enabled = opt.state & QStyle::State_Enabled;
 
     dbgFill(p, textCell, DebugTint::Role::Flex, 90);
@@ -162,24 +181,53 @@ void paintItemContents(QPainter* p, const QStyleOptionViewItem& opt, bool active
         const QRect iconRect(iconCell.left(),
                              iconCell.top() + (iconCell.height() - ds.height()) / 2,
                              ds.width(), ds.height());
-        const QIcon::Mode mode = !enabled ? QIcon::Disabled : active ? QIcon::Active : QIcon::Normal;
+        const QIcon::Mode mode = enabled ? QIcon::Normal : QIcon::Disabled;
         opt.icon.paint(p, iconRect, Qt::AlignCenter, mode,
                        (opt.state & QStyle::State_Open) ? QIcon::On : QIcon::Off);
     }
 
     p->save();
     p->setFont(opt.font);
-    const auto& colors = ThemeManager::instance().colors();
-    const QColor normal = active ? colors.activated : opt.palette.color(QPalette::Active, QPalette::Text);
+    const auto theme = ThemeManager::instance().snapshot();
+    const auto& colors = theme->ui.colors;
+    if (marker != AuditionMarker::None) {
+        p->save();
+        p->setClipRect(r, Qt::IntersectClip);
+        const auto badge = auditionIconRect(opt);
+        const bool locked = marker == AuditionMarker::Locked;
+        const QColor background = locked
+            ? (enabled ? colors.toolLockAudition : colors.disabled(colors.toolLockAudition)) : QColor();
+        HarkenStyle::paintFlatIconButtonBackground(*p, badge, *theme, background, enabled && markerHovered);
+        const auto& tint = locked ? colors.activatedText : colors.textPrimary;
+        ThemeManager::instance().resolveIcon(QString::fromLatin1(ThemeAssetIds::AuditionTarget),
+            ThemeAssetVariant{ds, p->device()->devicePixelRatioF(), 0, tint})
+            .icon.paint(p, badge, Qt::AlignCenter, enabled ? QIcon::Normal : QIcon::Disabled);
+        p->restore();
+    }
+    const QColor normal = opt.palette.color(QPalette::Active, QPalette::Text);
     p->setPen(enabled ? normal : colors.disabled(normal));
     p->drawText(textInner, Qt::AlignVCenter | Qt::AlignLeft,
                 opt.fontMetrics.elidedText(opt.text, opt.textElideMode, textInner.width()));
     p->restore();
 }
 
-void ItemRowDelegate::setActiveRowPredicate(ActiveRowPredicate predicate)
+QRect ItemRowDelegate::auditionMarkerRect(const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
-    activeRow_ = std::move(predicate);
+    if (!auditionMarker_ || auditionMarker_(index) == AuditionMarker::None)
+        return {};
+    QStyleOptionViewItem opt = option;
+    initStyleOption(&opt, index);
+    return auditionIconRect(opt).intersected(opt.rect);
+}
+
+void ItemRowDelegate::setAuditionMarkerProvider(AuditionMarkerProvider provider)
+{
+    auditionMarker_ = std::move(provider);
+}
+
+std::optional<QPoint> ItemRowDelegate::setAuditionMarkerPointer(std::optional<QPoint> position)
+{
+    return std::exchange(auditionMarkerPointer_, position);
 }
 
 void ItemRowDelegate::setRenameEditorFactory(RenameEditorFactory factory)
@@ -201,6 +249,8 @@ void ItemRowDelegate::setRenameEditorFactory(RenameEditorFactory factory)
         initStyleOption(&option, index);
         QRect label = option.rect.adjusted(option.decorationSize.width() + iconTextGap(),
                                            0, -iconTextGap(), 0);
+        if (auditionMarker_ && auditionMarker_(index) != AuditionMarker::None)
+            label.adjust(0, 0, -trailingIconWidth(option), 0);
         label.setWidth(qMin(label.width(), option.fontMetrics.horizontalAdvance(option.text)));
         if (!label.contains(point)) return {};
         const QPersistentModelIndex persistent(index);
@@ -259,8 +309,9 @@ void ItemRowDelegate::updateEditorGeometry(QWidget* editor, const QStyleOptionVi
     const int height = QtControlSkin::current().fieldHeight();
     const int textLeft = opt.rect.left() + opt.decorationSize.width() + iconTextGap();
     const int left = textLeft - metrics.borderWidth - QtControlSkin::LineEditTextMargin;
+    const int right = opt.rect.right() + 1 - (auditionMarker_ ? trailingIconWidth(opt) : 0);
     editor->setGeometry(left, opt.rect.top() + (opt.rect.height() - height) / 2,
-                        opt.rect.right() + 1 - left, height);
+                        std::max(0, right - left), height);
 }
 
 bool ItemRowDelegate::eventFilter(QObject* watched, QEvent* event)

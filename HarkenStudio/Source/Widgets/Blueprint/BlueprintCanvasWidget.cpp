@@ -2118,6 +2118,41 @@ bool BlueprintCanvasWidget::canCollapseChain(uint32_t objectId) const
     return inputVisibility_.contains(objectId);
 }
 
+const NodeItem* BlueprintCanvasWidget::auditionMarkerNodeAt_(const QPoint& pos) const
+{
+    if (auditionTarget_.isNull() || dragSourcePin_) return nullptr;
+    auto* hit = itemAt(pos);
+    auto* node = findOwningNodeItem(hit);
+    if (!node || dynamic_cast<NodePin*>(hit)) return nullptr;
+    return node->auditionIconRect().contains(node->mapFromScene(mapToScene(pos))) ? node : nullptr;
+}
+
+QRect BlueprintCanvasWidget::auditionMarkerAt_(const QPoint& pos) const
+{
+    if (const auto* node = auditionMarkerNodeAt_(pos))
+        return mapFromScene(node->mapRectToScene(node->auditionIconRect())).boundingRect();
+    return {};
+}
+
+void BlueprintCanvasWidget::updateAuditionMarkerPointer_(std::optional<QPoint> position)
+{
+    if (auditionMarkerPointer_ == position) return;
+    const auto before = auditionMarkerPointer_ ? auditionMarkerAt_(*auditionMarkerPointer_) : QRect();
+    auditionMarkerPointer_ = position;
+    const auto after = position ? auditionMarkerAt_(*position) : QRect();
+    if (before == after) return;
+    if (!before.isEmpty()) viewport()->update(before);
+    if (!after.isEmpty()) viewport()->update(after);
+}
+
+void BlueprintCanvasWidget::scrollContentsBy(int dx, int dy)
+{
+    const bool hovered = auditionMarkerPointer_ && !auditionMarkerAt_(*auditionMarkerPointer_).isEmpty();
+    BlueprintCanvasView::scrollContentsBy(dx, dy);
+    if (hovered || (auditionMarkerPointer_ && !auditionMarkerAt_(*auditionMarkerPointer_).isEmpty()))
+        viewport()->update();
+}
+
 bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
 {
     switch (event->type()) {
@@ -2129,18 +2164,34 @@ bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
     case QEvent::DevicePixelRatioChange:
         scheduleContentPresentationRefresh_();
         break;
+    case QEvent::Enter:
+        updateAuditionMarkerPointer_(static_cast<QEnterEvent*>(event)->position().toPoint());
+        break;
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
-    case QEvent::MouseButtonDblClick:
-        activateNodeEditorAt_(static_cast<QMouseEvent*>(event)->position().toPoint());
+    case QEvent::MouseButtonDblClick: {
+        const auto pos = static_cast<QMouseEvent*>(event)->position().toPoint();
+        updateAuditionMarkerPointer_(pos);
+        activateNodeEditorAt_(pos);
         scheduleContentRetirement_();
         break;
+    }
     case QEvent::Wheel:
         activateNodeEditorAt_(static_cast<QWheelEvent*>(event)->position().toPoint());
         break;
     case QEvent::ToolTip: {
         auto* help = static_cast<QHelpEvent*>(event);
         activateNodeEditorAt_(help->pos());
+        if (!dragSourcePin_) {
+            const auto marker = auditionMarkerAt_(help->pos());
+            if (!marker.isEmpty()) {
+                ToolTip::showText(help->globalPos(), auditionTargetLocked_
+                    ? tr("Unlock current audition target") : tr("Lock current audition target"),
+                    viewport(), marker);
+                event->accept();
+                return true;
+            }
+        }
         auto* hit = itemAt(help->pos());
         auto* node = findOwningNodeItem(hit);
         if (!dragSourcePin_ && node && !dynamic_cast<NodePin*>(hit)
@@ -2159,8 +2210,12 @@ bool BlueprintCanvasWidget::viewportEvent(QEvent* event)
         break;
     }
     case QEvent::MouseButtonRelease:
+        updateAuditionMarkerPointer_(static_cast<QMouseEvent*>(event)->position().toPoint());
+        scheduleContentRetirement_();
+        break;
     case QEvent::Leave:
     case QEvent::Hide:
+        updateAuditionMarkerPointer_(std::nullopt);
         scheduleContentRetirement_();
         break;
     default: break;
@@ -2185,6 +2240,14 @@ void BlueprintCanvasWidget::mousePressEvent(QMouseEvent* event)
         if (event->button() == Qt::RightButton) cancelConnection_();
         event->accept();
         return;
+    }
+    if (event->button() == Qt::LeftButton) {
+        auditionMarkerPressed_ = QUuid();
+        if (!auditionMarkerAt_(event->pos()).isEmpty()) {
+            auditionMarkerPressed_ = auditionTarget_;
+            event->accept();
+            return;
+        }
     }
     if (interactionMode() == InteractionMode::Pan) {
         BlueprintCanvasView::mousePressEvent(event);
@@ -2256,6 +2319,10 @@ void BlueprintCanvasWidget::mousePressEvent(QMouseEvent* event)
 
 void BlueprintCanvasWidget::mouseMoveEvent(QMouseEvent* event)
 {
+    if (!auditionMarkerPressed_.isNull()) {
+        event->accept();
+        return;
+    }
     if (selectionClickObjectID_
         && (event->pos() - selectionClickStart_).manhattanLength() >= QApplication::startDragDistance())
         selectionClickObjectID_ = 0;
@@ -2283,6 +2350,14 @@ void BlueprintCanvasWidget::mouseMoveEvent(QMouseEvent* event)
 
 void BlueprintCanvasWidget::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && !auditionMarkerPressed_.isNull()) {
+        const auto target = auditionMarkerPressed_;
+        auditionMarkerPressed_ = QUuid();
+        if (target == auditionTarget_ && !auditionMarkerAt_(event->pos()).isEmpty())
+            emit auditionTargetLockRequested(target);
+        event->accept();
+        return;
+    }
     if (dragSourcePin_ && !tempPath_ && event->button() == Qt::LeftButton
         && (event->pos() - connectStartPosition_).manhattanLength() >= QApplication::startDragDistance())
         beginConnectionDrag_(event->pos());
@@ -3434,6 +3509,10 @@ void BlueprintCanvasWidget::applyProjectItemSelection_()
 
 void BlueprintCanvasWidget::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (!dragSourcePin_ && event->button() == Qt::LeftButton && !auditionMarkerAt_(event->pos()).isEmpty()) {
+        mousePressEvent(event);
+        return;
+    }
     if (interactionMode() == InteractionMode::Pan) {
         event->accept();
         return;

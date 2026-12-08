@@ -1,11 +1,14 @@
 
 #include "NodeItem.h"
+#include "BlueprintCanvasWidget.h"
 #include "NodeContentEditor.h"
 #include "ConnectionPath.h"
 #include "Core/FontManager.h"
+#include "Core/HarkenStyle.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/NumericFormat.h"
+#include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
 #include <QObject>
 #include <QApplication>
@@ -370,18 +373,55 @@ QRectF NodeItem::titleRect() const
     QFont font = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
     font.setItalic(titleDirty_);
     const QFontMetricsF metrics(font);
-    const qreal x = nodeMetrics().bodyPadding + ThemeManager::instance().metrics().iconExtent + ThemeManager::instance().metrics().spacingSmall;
-    const qreal available = width_ - x - nodeMetrics().bodyPadding;
-    const auto text = metrics.elidedText(displayTitle(), Qt::ElideMiddle, available);
-    return {x, (nodeHeaderHeight() - metrics.height()) * 0.5,
+    const auto content = titleContentRect();
+    const auto text = metrics.elidedText(displayTitle(), Qt::ElideMiddle, content.width());
+    return {content.left(), (content.height() - metrics.height()) * 0.5,
         metrics.horizontalAdvance(text), metrics.height()};
+}
+
+void NodeItem::setAuditionTarget(bool target, bool locked)
+{
+    if (auditionTarget_ == target && auditionTargetLocked_ == locked) return;
+    auditionTarget_ = target;
+    auditionTargetLocked_ = locked;
+    if (titleEditing_) titleProxy_->setGeometry(titleEditorRect());
+    update();
+}
+
+qreal NodeItem::overviewTitleScale(const QFont& font) const
+{
+    const auto& metrics = ThemeManager::instance().metrics();
+    return std::min(2.0, (height_ - nodeMetrics().bodyPadding * 2.0)
+        / std::max(qreal(metrics.iconExtent), QFontMetricsF(font).height()));
+}
+
+QRectF NodeItem::auditionIconRect() const
+{
+    if (!auditionTarget_ || routeGainMode_) return {};
+    const bool overview = effectiveDetailLevel() == BlueprintDetailLevel::Overview;
+    qreal extent = ThemeManager::instance().metrics().iconExtent;
+    if (overview) {
+        QFont font = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+        font.setItalic(titleDirty_);
+        extent *= overviewTitleScale(font);
+    }
+    const qreal rowHeight = overview ? height_ : nodeHeaderHeight();
+    return {width_ - nodeMetrics().bodyPadding - extent, (rowHeight - extent) * 0.5, extent, extent};
+}
+
+QRectF NodeItem::titleContentRect() const
+{
+    const auto& metrics = ThemeManager::instance().metrics();
+    const qreal x = nodeMetrics().bodyPadding + metrics.iconExtent + metrics.spacingSmall;
+    const qreal right = width_ - nodeMetrics().bodyPadding
+        - (auditionTarget_ ? metrics.iconExtent + metrics.spacingSmall : 0);
+    return {x, 0.0, std::max(0.0, right - x), nodeHeaderHeight()};
 }
 
 QRectF NodeItem::titleEditorRect() const
 {
-    const qreal x = nodeMetrics().bodyPadding + ThemeManager::instance().metrics().iconExtent + ThemeManager::instance().metrics().spacingSmall;
     const qreal padding = ThemeManager::instance().metrics().spacingXSmall;
-    return {x - padding, padding, width_ - x - nodeMetrics().bodyPadding + padding * 2, nodeHeaderHeight() - padding * 2};
+    return titleContentRect().adjusted(-padding, padding, padding, -padding);
 }
 
 QLineEdit* NodeItem::titleEditor() const
@@ -823,8 +863,6 @@ QRectF NodeItem::nodeRectWithShells() const
 
 void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
-    Q_UNUSED(widget)
-
     const auto theme = ThemeManager::instance().snapshot();
     const auto& ngn = theme->domains.nodeGraphNode;
     const auto& metrics = theme->ui.metrics;
@@ -879,14 +917,33 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         }
     };
     const QColor titleColor = titleColor_.isValid() ? titleColor_ : ngn.titleText;
+    const QRectF auditionIcon = auditionIconRect();
+    const auto paintAuditionIcon = [&] {
+        if (auditionIcon.isEmpty()) return;
+        const auto size = auditionIcon.size().toSize();
+        const auto dpr = scale * painter->device()->devicePixelRatioF();
+        const auto& colors = theme->ui.colors;
+        const auto* canvas = widget ? qobject_cast<const BlueprintCanvasWidget*>(widget->parentWidget()) : nullptr;
+        const bool hovered = canvas && canvas->auditionMarkerPointer_
+            && canvas->auditionMarkerNodeAt_(*canvas->auditionMarkerPointer_) == this;
+        HarkenStyle::paintFlatIconButtonBackground(*painter, auditionIcon, *theme,
+            auditionTargetLocked_ ? colors.toolLockAudition : QColor(), hovered);
+        const auto& tint = auditionTargetLocked_ ? colors.activatedText : colors.textPrimary;
+        const auto icon = ThemeManager::instance().resolveIcon(QString::fromLatin1(ThemeAssetIds::AuditionTarget),
+            ThemeAssetVariant{size, dpr, 0, tint}).icon;
+        const auto pixmap = icon.pixmap(size, dpr);
+        const bool smooth = painter->testRenderHint(QPainter::SmoothPixmapTransform);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter->drawPixmap(auditionIcon, pixmap, QRectF(pixmap.rect()));
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth);
+    };
     if (overview) {
         painter->fillRect(nodeRect, ngn.headerBackground);
         paintBorders();
         const qreal padding = nodeMetrics().bodyPadding;
         QFont nameFont = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
         nameFont.setItalic(titleDirty_);
-        const qreal titleScale = std::min(2.0, (height_ - padding * 2.0)
-            / std::max(qreal(metrics.iconExtent), QFontMetricsF(nameFont).height()));
+        const qreal titleScale = overviewTitleScale(nameFont);
         nameFont.setPointSizeF(nameFont.pointSizeF() * titleScale);
         qreal textX = padding;
         if (itemType_) {
@@ -901,11 +958,14 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
             painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth);
             textX += side + metrics.spacingSmall * titleScale;
         }
-        const qreal textWidth = width_ - textX - padding;
+        const qreal textRight = auditionIcon.isEmpty() ? width_ - padding
+            : auditionIcon.left() - metrics.spacingSmall * titleScale;
+        const qreal textWidth = std::max(0.0, textRight - textX);
         const QString elidedName = QFontMetricsF(nameFont).elidedText(displayTitle(), Qt::ElideMiddle, textWidth);
         painter->setFont(nameFont);
         painter->setPen(titleColor);
         painter->drawText(QRectF(textX, 0.0, textWidth, height_), Qt::AlignVCenter | Qt::AlignLeft, elidedName);
+        paintAuditionIcon();
         return;
     }
 
@@ -939,18 +999,16 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         }
     }
 
-    const float textX = headPad + iconSize + theme->ui.metrics.spacingSmall;
-    const float textW = width_ - textX - headPad;
-
+    const auto titleContent = titleContentRect();
     painter->setPen(titleColor);
     QFont nameFont = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
     nameFont.setItalic(titleDirty_);
     painter->setFont(nameFont);
     QFontMetricsF nameFm(nameFont);
-    const QString elidedName = nameFm.elidedText(displayTitle(), Qt::ElideMiddle, textW);
+    const QString elidedName = nameFm.elidedText(displayTitle(), Qt::ElideMiddle, titleContent.width());
     if (!titleEditing_)
-        painter->drawText(QRectF(textX, 0, textW, nodeHeaderHeight()),
-                          Qt::AlignVCenter | Qt::AlignLeft, elidedName);
+        painter->drawText(titleContent, Qt::AlignVCenter | Qt::AlignLeft, elidedName);
+    paintAuditionIcon();
 
     float bodyTop = nodeHeaderHeight();
     if (!subtitle_.isEmpty()) {

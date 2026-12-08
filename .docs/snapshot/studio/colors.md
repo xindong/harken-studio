@@ -162,7 +162,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 时间线标记 | `local.timeline.marker.entry`、`local.timeline.marker.exit` | Segment 的标记栏可添加 Entry 与 Exit。已有工程的 Custom 标记仍会绘制，缺省使用主要前景色 |
 | 浮层 | `global.background.raised` | 菜单、下拉选项列表、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `global.overlay.hover` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
-| 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#233C5F`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 对象树中，试听目标所在行的文字与图标一起使用激活色，与是否选中无关，并随试听目标实时切换 |
+| 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#233C5F`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 的对象树在试听目标行右侧显示使用主要前景色的耳朵图标。点击可切换试听锁定，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色 |
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区、普通画布与蓝图内部的工具栏、状态栏和嵌入仪表分隔线。蓝图面板的外框由 Dock 绘制 |
 | 时间线边框 | `global.component.table.border` | 控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
@@ -297,7 +297,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `global.overlay` | 3 | 悬停、禁用、拖放叠色 |
 | `global.state` | 7 | 激活、标记、播放中、停止、成功、警告、错误 |
 | `global.series` | 7 | 从 first 到 seventh 的分类色 |
-| `local.toolbar` | 8 | 工具栏底色、控件底色、控件边框、播放、停止、复位、远程连接、数据采集 |
+| `local.toolbar` | 9 | 工具栏底色、控件底色、控件边框、播放、停止、复位、锁定试听、远程连接、数据采集 |
 | `local.waveform` | 3 | `level.quiet`、`level.peak`、`trim` |
 | `local.curve` | 3 | Volume、Pitch 和 Fade 曲线。Fade 用于音源波形的淡入淡出曲线及手柄，以及 Grid Editor 中 Selection → Transition 表内 Fade Out、Fade In 单元格的缩略线和点开后的编辑曲线。Mixing 中的曲线按条目使用分类色 |
 | `local.meter` | 12 | 共用网格、Peak 的三个渐变色和保持线、Spectrum 的实时曲线和保持线、Spectrogram 的五个热力色阶 |
@@ -330,6 +330,7 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 | `local.toolbar.control.border` | `global.component.button.border` |
 | `local.toolbar.play`、`local.timeline.cursor` | `global.state.playing` |
 | `local.toolbar.stop` | `global.state.stop` |
+| `local.toolbar.lockAudition` | `global.state.activated` |
 | `local.meter.grid` | `global.component.grid` |
 | `local.meter.peak.gradient.normal` | `global.state.activated` |
 | `local.meter.peak.gradient.warning` | `global.state.warning` |
@@ -342,7 +343,7 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 | `local.blueprint.grid` | `global.component.grid` |
 | `local.blueprint.selected` | `global.component.selected` |
 
-Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中的节点描边和连线共用 `local.blueprint.selected`。节点选中描边画在节点边界外侧，与边界隔开 1 个视口逻辑像素，在常规视图下默认宽 4 个逻辑像素。连线经过外圈描边时保持可见。试听目标的标题文字和图标与对象树一样使用 `global.state.activated`，已有媒体诊断色优先。
+Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中的节点描边和连线共用 `local.blueprint.selected`。节点选中描边画在节点边界外侧，与边界隔开 1 个视口逻辑像素，在常规视图下默认宽 4 个逻辑像素。连线经过外圈描边时保持可见。试听目标在蓝图节点标题右侧显示使用主要前景色的耳朵图标，简约节点同样显示。点击耳朵可锁定或解锁试听目标，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色。标题文字和对象图标保留各自的正常前景或媒体诊断色。
 
 节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.background.node.shell.background`，Dark 为 `#151B27`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
 

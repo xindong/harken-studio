@@ -10,6 +10,7 @@
 #include "Core/SelectionRouter.h"
 #include "Core/ShortcutManager.h"
 #include "Core/ThemeManager.h"
+#include "Core/ToolTip.h"
 #include "Core/UndoCommands.h"
 #include "Components/VTrack.h"
 #include "Dialogs/Settings/SettingsPanel.h"
@@ -47,6 +48,7 @@
 #include <QFileInfo>
 #include <QGraphicsScene>
 #include <QGraphicsSceneMouseEvent>
+#include <QHelpEvent>
 #include <QAbstractSocket>
 #include <QJsonDocument>
 #include <QKeyEvent>
@@ -55,6 +57,7 @@
 #include <QMenu>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QStyleOptionGraphicsItem>
 #include <QTemporaryDir>
 #include <QTableWidget>
 #include <QTcpSocket>
@@ -719,9 +722,11 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     auto* parent = manager.createItem(nullptr, QStringLiteral("AuditionRoot"), harken::studio::ProjectItem::Type::Container);
     auto* nested = manager.createItem(parent, QStringLiteral("NestedAudition"), harken::studio::ProjectItem::Type::Container);
     auto* child = manager.createItem(nested, QStringLiteral("NestedChild"), harken::studio::ProjectItem::Type::Sound);
+    auto* otherChild = manager.createItem(nested, QStringLiteral("OtherChild"), harken::studio::ProjectItem::Type::Sound);
     ASSERT_NE(parent, nullptr);
     ASSERT_NE(nested, nullptr);
     ASSERT_NE(child, nullptr);
+    ASSERT_NE(otherChild, nullptr);
     auto* router = window_->findChild<harken::studio::SelectionRouter*>();
     ASSERT_NE(router, nullptr);
     router->onProjectItemDoubleClicked(parent);
@@ -733,6 +738,14 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     drainEvents();
     selectChildRow(panel, 0);
     ASSERT_EQ(window_->auditionTarget(), child);
+    auto* hierarchy = window_->createHierarchyPanel();
+    ASSERT_NE(hierarchy, nullptr);
+    emit hierarchy->auditionTargetLockRequested(child->guid);
+    selectChildRow(panel, 1);
+    ASSERT_EQ(window_->auditionTarget(), child);
+    emit hierarchy->auditionTargetLockRequested(child->guid);
+    ASSERT_EQ(window_->auditionTarget(), otherChild);
+    emit hierarchy->auditionTargetLockRequested(otherChild->guid);
     ASSERT_TRUE(manager.deleteItem(nested));
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
@@ -748,12 +761,160 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
         return node && node->objectID() == parent->objectID;
     });
     ASSERT_NE(auditioned, items.end());
-    EXPECT_EQ(static_cast<const harken::studio::NodeItem*>(*auditioned)->titleColor(),
-              harken::studio::ThemeManager::instance().colors().activated);
+    EXPECT_FALSE(static_cast<const harken::studio::NodeItem*>(*auditioned)->auditionIconRect().isEmpty());
+    EXPECT_FALSE(static_cast<const harken::studio::NodeItem*>(*auditioned)->titleColor().isValid());
     ASSERT_TRUE(manager.closeProject());
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(window_->findChild<ControlPanel*>()->boundItem(), nullptr);
+}
+
+TEST_F(EditorDockLayoutTest, AuditionTargetMarkerLocksAndResumesFollowingAcrossViews)
+{
+    using namespace harken::studio;
+    ToolTip::initialize();
+    const auto hideTip = qScopeGuard([] { ToolTip::hideText(); });
+    auto& manager = ProjectManager::instance();
+    auto* hierarchy = window_->createHierarchyPanel();
+    auto* explorer = window_->findChild<ProjectExplorer*>();
+    auto* blueprint = window_->findChild<BlueprintCanvasWidget*>();
+    auto* router = window_->findChild<SelectionRouter*>();
+    ASSERT_TRUE(hierarchy && explorer && blueprint && router);
+    auto* first = manager.createItem(nullptr, QStringLiteral("Footstep"), ProjectItem::Type::Sound);
+    auto* second = manager.createItem(nullptr, QStringLiteral("Ambience"), ProjectItem::Type::Sound);
+    ASSERT_TRUE(first && second);
+    blueprint->setSoundsFiltered(false);
+    blueprint->rebuildFromProject();
+    const auto sendHelp = [](QWidget* viewport, const QPoint& pos) {
+        QHelpEvent event(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
+        QApplication::sendEvent(viewport, &event);
+    };
+    const auto movePointer = [](QWidget* viewport, const QPoint& pos) {
+        QMouseEvent move(QEvent::MouseMove, pos, viewport->mapToGlobal(pos),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
+        drainEvents();
+    };
+    const int gap = ThemeManager::instance().metrics().layout.controlGap;
+    for (auto* panel : {static_cast<ProjectTreePanel*>(hierarchy), static_cast<ProjectTreePanel*>(explorer)}) {
+        SCOPED_TRACE(panel->metaObject()->className());
+        window_->dockOfPanel(panel)->setAsCurrentTab();
+        auto* tree = panel->treeWidget();
+        tree->expandAll();
+        drainEvents();
+        ASSERT_TRUE(panel->selectProjectItem(first));
+        auto* firstRow = tree->currentItem();
+        ASSERT_NE(firstRow, nullptr);
+        router->selectItem(second, false);
+        panel->setSelectedProjectItems({first});
+        tree->scrollToItem(firstRow);
+        drainEvents();
+
+        const auto row = tree->visualItemRect(firstRow);
+        const int side = tree->iconSize().width();
+        const QRect treeBadge(row.right() + 1 - gap - side, row.y() + (row.height() - side) / 2, side, side);
+        const QPoint namePos(row.left() + side + gap + 1, row.center().y());
+        ASSERT_TRUE(tree->viewport()->rect().contains(treeBadge));
+        const auto unmarkedBadge = tree->viewport()->grab(treeBadge).toImage();
+        router->selectItem(first, false);
+        movePointer(tree->viewport(), namePos);
+        const auto followingBadge = tree->viewport()->grab(treeBadge).toImage();
+        EXPECT_NE(followingBadge, unmarkedBadge);
+        movePointer(tree->viewport(), treeBadge.center());
+        EXPECT_NE(tree->viewport()->grab(treeBadge).toImage(), followingBadge);
+        sendHelp(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(ToolTip::text(), QStringLiteral("Lock current audition target"));
+        movePointer(tree->viewport(), namePos);
+        EXPECT_EQ(tree->viewport()->grab(treeBadge).toImage(), followingBadge);
+        sendHelp(tree->viewport(), namePos);
+        EXPECT_TRUE(ToolTip::text().contains(first->name));
+
+        const auto selection = panel->selectedItems();
+        clickWidget(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(panel->selectedItems(), selection);
+        const auto lockedHover = tree->viewport()->grab(treeBadge).toImage();
+        movePointer(tree->viewport(), namePos);
+        const auto lockedBadge = tree->viewport()->grab(treeBadge).toImage();
+        EXPECT_NE(lockedBadge, lockedHover);
+        EXPECT_NE(lockedBadge, followingBadge);
+        EXPECT_NE(lockedBadge.pixelColor(0, 0), ThemeManager::instance().colors().toolLockAudition);
+        EXPECT_EQ(lockedBadge.pixelColor(1, lockedBadge.height() / 2),
+                  ThemeManager::instance().colors().toolLockAudition);
+        sendHelp(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(ToolTip::text(), QStringLiteral("Unlock current audition target"));
+        router->selectItem(second, false);
+        drainEvents();
+        EXPECT_EQ(router->activeItem(), second);
+        EXPECT_EQ(window_->auditionTarget(), first);
+        clickWidget(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(router->activeItem(), second);
+        EXPECT_EQ(window_->auditionTarget(), second);
+        sendHelp(tree->viewport(), treeBadge.center());
+        EXPECT_TRUE(ToolTip::text().contains(first->name));
+    }
+    router->selectItem(first, false);
+    drainEvents();
+
+    const auto findNode = [&](const ProjectItem* target) -> NodeItem* {
+        for (auto* item : blueprint->scene()->items())
+            if (auto* node = dynamic_cast<NodeItem*>(item); node && node->objectID() == target->objectID)
+                return node;
+        return nullptr;
+    };
+    auto* node = findNode(first);
+    ASSERT_NE(node, nullptr);
+    blueprint->centerOn(node);
+    drainEvents();
+    const auto badge = node->auditionIconRect();
+    ASSERT_FALSE(badge.isEmpty());
+    const auto badgePos = blueprint->mapFromScene(node->mapToScene(badge.center()));
+    ASSERT_TRUE(blueprint->viewport()->rect().contains(badgePos));
+    const auto viewBadge = blueprint->mapFromScene(node->mapRectToScene(badge)).boundingRect();
+    movePointer(blueprint->viewport(), QPoint(0, 0));
+    const auto followingBadge = blueprint->viewport()->grab(viewBadge).toImage();
+    movePointer(blueprint->viewport(), badgePos);
+    EXPECT_NE(blueprint->viewport()->grab(viewBadge).toImage(), followingBadge);
+    movePointer(blueprint->viewport(), QPoint(0, 0));
+    EXPECT_EQ(blueprint->viewport()->grab(viewBadge).toImage(), followingBadge);
+    sendHelp(blueprint->viewport(), badgePos);
+    EXPECT_EQ(ToolTip::text(), QStringLiteral("Lock current audition target"));
+    EXPECT_FALSE(node->titleColor().isValid());
+    const auto paintBadge = [&](const QRectF& rect) {
+        QImage image(rect.size().toSize(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.translate(-rect.topLeft());
+        QStyleOptionGraphicsItem option;
+        node->paint(&painter, &option, nullptr);
+        painter.end();
+        return image;
+    };
+    for (const auto detail : {BlueprintDetailLevel::Full, BlueprintDetailLevel::Overview}) {
+        node->setDetailLevel(detail);
+        const auto area = node->auditionIconRect();
+        EXPECT_FALSE(area.isEmpty());
+        const auto marked = paintBadge(area);
+        node->setAuditionTarget(false);
+        EXPECT_NE(marked, paintBadge(area));
+        node->setAuditionTarget(true);
+    }
+    const auto lockPos = blueprint->mapFromScene(node->mapToScene(node->auditionIconRect().center()));
+    clickWidget(blueprint->viewport(), lockPos);
+    const auto lockedBadge = paintBadge(node->auditionIconRect());
+    EXPECT_NE(lockedBadge.pixelColor(0, 0), ThemeManager::instance().colors().toolLockAudition);
+    EXPECT_EQ(lockedBadge.pixelColor(1, lockedBadge.height() / 2),
+              ThemeManager::instance().colors().toolLockAudition);
+    router->selectItem(second, false);
+    drainEvents();
+    EXPECT_EQ(window_->auditionTarget(), first);
+    const auto unlockPos = blueprint->mapFromScene(node->mapToScene(node->auditionIconRect().center()));
+    sendHelp(blueprint->viewport(), unlockPos);
+    EXPECT_EQ(ToolTip::text(), QStringLiteral("Unlock current audition target"));
+    clickWidget(blueprint->viewport(), unlockPos);
+    EXPECT_EQ(window_->auditionTarget(), second);
+    EXPECT_TRUE(node->auditionIconRect().isEmpty());
+    ASSERT_NE(findNode(second), nullptr);
+    EXPECT_FALSE(findNode(second)->auditionIconRect().isEmpty());
 }
 
 TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjectChanges)
