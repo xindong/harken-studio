@@ -4,6 +4,7 @@
 
 #include "ActionClosureSemantics.h"
 #include "PlaybackReferenceValidation.h"
+#include <harken_studio/PackMediaReference.h>
 
 #include <QHash>
 #include <QJsonObject>
@@ -16,6 +17,23 @@
 namespace harken::studio {
 
 struct BindingRuntimeLowering;
+struct MediaBuildSnapshot;
+struct MediaConversionRequest;
+struct SoundSourceDef;
+
+struct PackMediaReference
+{
+    QString mediaId;
+    QString conversionKey;
+    QString language;
+    PackMediaLocation location = PackMediaLocation::Embedded;
+    PackMediaReadMode readMode = PackMediaReadMode::Resident;
+
+    QString externalPath() const;
+    QJsonObject toJson() const;
+};
+
+using PackResidentMedia = std::set<std::pair<QString, PackMediaLocation>>;
 
 struct PackBuildVariant
 {
@@ -27,6 +45,9 @@ struct PackBuildVariant
     ActionClosurePlan closure;
     RuntimeCapabilityAssessment capability;
     std::vector<harken::studio::types::ObjectId> dependencyOrder;
+    QMap<harken::studio::types::ObjectId, PackMediaReference> mediaReferences;
+
+    QJsonArray mediaReferencesJson() const;
 };
 
 struct PackBuildUnit
@@ -90,6 +111,13 @@ private:
 };
 
 namespace PackBuildPlanning {
+
+qint64 residentMediaBytes(const QJsonArray& media, PackResidentMedia resident);
+PackMediaReference mediaReference(const SoundSourceDef& source, const QString& language,
+                                  double scheduleOffsetSec, const MediaConversionRequest& input,
+                                  const QString& conversionKey);
+void resolveMediaReferences(PackBuildPlan& plan, const MediaBuildSnapshot& snapshot,
+                            const ActionClosureBuildContext& closures);
 
 QHash<harken::studio::types::ObjectId, QStringList> artifactLanguages(
     const ProjectData& project, const QStringList& platforms = {});

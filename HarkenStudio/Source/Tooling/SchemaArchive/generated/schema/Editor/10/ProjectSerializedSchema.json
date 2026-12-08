@@ -170,11 +170,6 @@
           "maximum": 65535,
           "minimum": 0,
           "type": "integer"
-        },
-        "streamingMode": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         }
       },
       "type": "object"
@@ -220,7 +215,7 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[0-38-b][014589cd][0-9a-f][0-38-b]$",
+          "pattern": "^000000000000[0-38-b][014589cd][02468ace][0-38-b]$",
           "type": "string"
         },
         "signalGraph": {
@@ -249,15 +244,6 @@
         },
         "spatial.panning": {
           "type": "number"
-        },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -293,7 +279,7 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[0-38-b][014589cd][0-9a-f][0-38-b]$",
+          "pattern": "^000000000000[0-38-b][014589cd][02468ace][0-38-b]$",
           "type": "string"
         },
         "sends": {
@@ -328,15 +314,6 @@
         },
         "spatial.panning": {
           "type": "number"
-        },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         },
         "volume": {
           "type": "number"
@@ -561,11 +538,6 @@
           "maximum": 4294967295,
           "minimum": 0,
           "type": "integer"
-        },
-        "streamingMode": {
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
         }
       },
       "type": "object"
@@ -764,6 +736,22 @@
       "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
       "type": "string"
     },
+    "fieldGroupMediaLoadingPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "separateMediaFile": {
+          "type": "boolean"
+        },
+        "stream": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "separateMediaFile",
+        "stream"
+      ],
+      "type": "object"
+    },
     "fieldGroupOutputFields": {
       "additionalProperties": false,
       "minProperties": 1,
@@ -817,6 +805,9 @@
         "effect": {
           "$ref": "#/$defs/fieldGroupPlatformEffect"
         },
+        "mediaLoading": {
+          "$ref": "#/$defs/fieldGroupPlatformMediaLoading"
+        },
         "output": {
           "$ref": "#/$defs/fieldGroupPlatformOutput"
         },
@@ -825,6 +816,18 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "fieldGroupPlatformMediaLoading": {
+      "additionalProperties": false,
+      "properties": {
+        "values": {
+          "$ref": "#/$defs/fieldGroupMediaLoadingPayload"
+        }
+      },
+      "required": [
+        "values"
+      ],
       "type": "object"
     },
     "fieldGroupPlatformOutput": {
@@ -969,6 +972,9 @@
         "effect": {
           "$ref": "#/$defs/fieldGroupSharedEffect"
         },
+        "mediaLoading": {
+          "$ref": "#/$defs/fieldGroupSharedMediaLoading"
+        },
         "output": {
           "$ref": "#/$defs/fieldGroupSharedOutput"
         },
@@ -988,8 +994,39 @@
         "sidechain",
         "spatialRating",
         "effect",
-        "conversion"
+        "conversion",
+        "mediaLoading"
       ],
+      "type": "object"
+    },
+    "fieldGroupSharedMediaLoading": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "inherit": {
+            "const": false
+          }
+        },
+        "required": [
+          "inherit"
+        ]
+      },
+      "properties": {
+        "inherit": {
+          "type": "boolean"
+        },
+        "values": {
+          "$ref": "#/$defs/fieldGroupMediaLoadingPayload"
+        }
+      },
+      "required": [
+        "inherit"
+      ],
+      "then": {
+        "required": [
+          "values"
+        ]
+      },
       "type": "object"
     },
     "fieldGroupSharedOutput": {
@@ -1827,7 +1864,7 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[0189]0[01][0-38-b]$",
+          "pattern": "^000000000000[0189]00[0-38-b]$",
           "type": "string"
         },
         "signalGraph": {
@@ -1840,15 +1877,6 @@
             0,
             1,
             2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
           ],
           "maximum": 4294967295,
           "minimum": 0,
@@ -1882,7 +1910,7 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[0189]0[01][0-38-b]$",
+          "pattern": "^000000000000[0189]00[0-38-b]$",
           "type": "string"
         },
         "signalGraph": {
@@ -1895,15 +1923,6 @@
             0,
             1,
             2
-          ],
-          "maximum": 4294967295,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "streamingMode": {
-          "enum": [
-            0,
-            1
           ],
           "maximum": 4294967295,
           "minimum": 0,

@@ -7,9 +7,22 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Packs can stream PCM and Vorbis from embedded ranges or external `Media/` files. Directory startup passes plain Packs by path and discovers the adjacent media directory.
+- On Android, Harken reads Pack and media assets directly from uncompressed APK entries by offset. The Gradle build hook marks the discovered Harken asset paths for uncompressed delivery.
+
 ### Changed
 
 - `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
+
+### Removed
+
+- Removed selected-Action resource copying and platform ZIP publication and loading. Publish and load the platform directory instead.
+
+- Native ABI 2.0 removes standalone stream registration. Export a Sound with a streamed media reference and load its Pack.
+
+- Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
 
 ## [0.10.1] - 2026-12-03
 

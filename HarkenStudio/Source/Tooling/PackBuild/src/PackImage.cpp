@@ -1,4 +1,5 @@
 #include <harken_studio_build/BindingTransition.h>
+#include <harken_pack/RuntimeMediaImage.h>
 #include <harken_studio_build/AuthoredParameters.h>
 #include "harken_studio_build/PackImage.h"
 
@@ -950,6 +951,8 @@ bool CanonicalKindLegal(std::uint32_t entryKind, std::uint32_t packKind,
                         bool sharedResidentOwner) {
     switch (entryKind) {
     case HK_PACK_ENTRY_KIND_MEDIA:
+    case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE:
+    case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA:
         return packKind == HK_PACK_KIND_CANONICAL_CONTENT;
     case HK_PACK_ENTRY_KIND_BUS:
     case HK_PACK_ENTRY_KIND_BUS_SEND:
@@ -1044,6 +1047,9 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
     std::uint64_t busEffectOrdinal = 0;
     std::uint64_t dynamicRouteOrdinal = 0;
     std::uint64_t dependencyOrdinal = 0;
+    using ObjectId = harken::studio::types::ObjectId;
+    std::map<ObjectId, PackTocEntry> embedded;
+    std::map<ObjectId, ObjectId> references;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
     ranges.reserve(static_cast<std::size_t>(header.entryCount) * 2);
 
@@ -1204,6 +1210,45 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
             image.hasVariableRequirements = true;
             break;
         }
+        case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE: {
+            if (entry.id == ObjectId{} || entry.relationOrdinal || entry.size < sizeof(HkPackSoundMediaReference))
+                return kPackInvalid;
+            const auto id = LoadObjectId(payload);
+            const auto location = LoadLE32(payload + offsetof(HkPackSoundMediaReference, location));
+            if (id == ObjectId{} || location > HK_PACK_MEDIA_LOCATION_EXTERNAL ||
+                LoadLE32(payload + offsetof(HkPackSoundMediaReference, loadMode)) > HK_PACK_MEDIA_LOAD_STREAM ||
+                LoadLE32(payload + offsetof(HkPackSoundMediaReference, reserved)) != 0 ||
+                LoadLE32(payload + offsetof(HkPackSoundMediaReference, languageBytes)) != entry.size - sizeof(HkPackSoundMediaReference) ||
+                !references.emplace(entry.id, location == HK_PACK_MEDIA_LOCATION_EMBEDDED ? id : ObjectId{}).second)
+                return kPackInvalid;
+            break;
+        }
+        case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA: {
+            if (entry.id == ObjectId{} || entry.relationOrdinal || entry.size != sizeof(HkPackEmbeddedMedia))
+                return kPackInvalid;
+            PackTocEntry row{};
+            row.blobOffset = LoadLE64(payload + offsetof(HkPackEmbeddedMedia, offset));
+            row.blobBytes = LoadLE64(payload + offsetof(HkPackEmbeddedMedia, byteCount));
+            row.blobChecksum = LoadLE64(payload + offsetof(HkPackEmbeddedMedia, metadataHash));
+            if (row.blobOffset < dirEnd || row.blobOffset % HK_PACK_BLOB_ALIGN || row.blobOffset > fileBytes ||
+                !row.blobBytes || row.blobBytes > fileBytes - row.blobOffset)
+                return kPackInvalid;
+            harken::runtime_media::Info info;
+            std::uint64_t metadataHash;
+            if (!harken::runtime_media::ReadMetadata({bytes + row.blobOffset, static_cast<std::size_t>(row.blobBytes)},
+                    info, metadataHash) || metadataHash != row.blobChecksum)
+                return kPackInvalid;
+            row.sampleFormat = static_cast<std::uint16_t>(info.sampleFormat);
+            row.sampleRate = info.sampleRate;
+            row.channelCount = static_cast<std::uint16_t>(info.channelCount);
+            row.frameCount = info.frameCount;
+            row.loopStartFrame = info.loopStartFrame;
+            row.loopEndFrame = info.loopEndFrame;
+            row.flags = row.loopEndFrame ? HK_PACK_MEDIA_FLAG_LOOPABLE : 0;
+            if (!embedded.emplace(entry.id, row).second) return kPackInvalid;
+            ranges.emplace_back(row.blobOffset, row.blobBytes);
+            break;
+        }
         case HK_PACK_ENTRY_KIND_MEDIA: {
             if (entry.size != kPackBytes<HkPackMedia>) {
                 return harken::studio::build::kPackInvalid;
@@ -1353,6 +1398,29 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
         }
     }
 
+    if (!embedded.empty() || !references.empty()) {
+        if (!image.media.empty() || references.empty()) return kPackInvalid;
+        image.hasMediaReferences = true;
+        std::set<ObjectId> used;
+        for (const auto& [sound, id] : references) {
+            PackTocEntry row{};
+            if (id != ObjectId{}) {
+                const auto it = embedded.find(id);
+                if (it == embedded.end()) return kPackInvalid;
+                row = it->second;
+                used.insert(id);
+            }
+            row.soundId = sound;
+            image.media.push_back(row);
+        }
+        if (used.size() != embedded.size()) return kPackInvalid;
+        std::sort(ranges.begin(), ranges.end());
+        auto end = dirEnd;
+        for (const auto& [offset, size] : ranges) {
+            if (offset < end) return kPackInvalid;
+            end = offset + size;
+        }
+    }
     if (!image.hasRequirement) {
         return harken::studio::build::kPackInvalid;
     }

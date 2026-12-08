@@ -26,6 +26,13 @@
         "guid"
       ]
     },
+    "mediaFiles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^Media/(?:[A-Za-z0-9_]{1,32}/)?(?!00000000-0000-0000-0000-000000000000(?:\\.|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.[A-Za-z0-9_-]+)?$"
+      }
+    },
     "waveform": {
       "type": "object",
       "additionalProperties": false,
@@ -233,6 +240,9 @@
         "guid": {
           "$ref": "#/$defs/guid"
         },
+        "media": {
+          "$ref": "#/$defs/mediaFiles"
+        },
         "waveforms": {
           "type": "array",
           "items": {
@@ -261,6 +271,9 @@
           "items": {
             "$ref": "#/$defs/variable"
           }
+        },
+        "media": {
+          "$ref": "#/$defs/mediaFiles"
         },
         "waveforms": {
           "type": "array",

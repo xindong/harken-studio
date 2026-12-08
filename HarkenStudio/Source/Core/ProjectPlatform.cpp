@@ -368,6 +368,7 @@ bool validateProject(const ProjectData& project, QString* error)
         addGroups(item->fieldGroups.spatialRating);
         addGroups(item->fieldGroups.effects);
         addGroups(item->fieldGroups.conversion);
+        addGroups(item->fieldGroups.mediaLoading);
         json.insert(QStringLiteral("fieldGroups"), QJsonObject{{QStringLiteral("platforms"), fieldGroupPlatforms}});
         if (const auto* mix = item->comp<VMixNode>()) {
             QJsonObject platforms;

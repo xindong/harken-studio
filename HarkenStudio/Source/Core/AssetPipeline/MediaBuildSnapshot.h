@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../ConversionResolution.h"
+#include "../FieldGroups.h"
 #include "BuildSourceInputs.h"
 
 namespace harken::studio {
@@ -11,6 +12,7 @@ struct MediaConversionRequest
     AssetInfo asset;
     std::optional<ResolvedConversion> conversion;
     std::shared_ptr<const BuildSourceInput> sourceInput;
+    MediaLoadingValues mediaLoading;
 
     QString inputPath() const;
 };
@@ -34,7 +36,12 @@ private:
     std::optional<MediaConversionRequest> buildRequest(
         const QUuid& soundGuid, uint32_t sourceID, ProjectPlatformId platformId,
         bool capture, QString* error) const;
-    std::shared_ptr<const QHash<ProjectPlatformId, QHash<QUuid, ConversionPresetSnapshot>>> conversions_;
+    struct SoundSettings
+    {
+        ConversionPresetSnapshot conversion;
+        MediaLoadingValues mediaLoading;
+    };
+    std::shared_ptr<const QHash<ProjectPlatformId, QHash<QUuid, SoundSettings>>> settings_;
 };
 
 }

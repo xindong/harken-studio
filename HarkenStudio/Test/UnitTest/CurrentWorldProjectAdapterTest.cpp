@@ -288,6 +288,34 @@ TEST(CurrentWorldProjectAdapter, UnsupportedTransitionTimingIsNeverSilentlyDisca
     }
 }
 
+TEST(CurrentWorldProjectAdapter, PublicationSettingsPreservePreviewWorld)
+{
+    std::shared_ptr<ProjectItem> container;
+    std::shared_ptr<ProjectItem> sound;
+    auto project = makeRandomProject(&container, &sound);
+    std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
+    for (const auto& child : container->children)
+        revisions.emplace(child->runtimeId(), 100 + child->objectID);
+    CurrentWorldBuildOptions options;
+    options.soundContentRevisions = &revisions;
+    const auto scope = HarkenTest::PlatformIds::Windows;
+    QString error;
+    const auto request = buildCurrentWorldSyncRequest(project, scope, &error, nullptr, &options, 1);
+    ASSERT_NE(request, nullptr) << error.toStdString();
+    const auto baseline = build::compileCurrentWorldRequest(*request, true);
+    ASSERT_TRUE(baseline.ok()) << static_cast<int>(baseline.status);
+    for (const bool separate : {false, true}) {
+        for (const bool stream : {false, true}) {
+            sound->fieldGroups.mediaLoading.shared = {FieldGroupMode::Local, MediaLoadingValues{separate, stream}};
+            const auto preview = buildCurrentWorldSyncRequest(project, scope, &error, nullptr, &options, 1);
+            ASSERT_NE(preview, nullptr) << error.toStdString();
+            const auto compiled = build::compileCurrentWorldRequest(*preview, true);
+            ASSERT_TRUE(compiled.ok()) << static_cast<int>(compiled.status);
+            EXPECT_EQ(compiled.body, baseline.body);
+        }
+    }
+}
+
 TEST(CurrentWorldProjectAdapter, ScalarUpdatesMatchFullCompilationAcrossPlatformsAndRestoration)
 {
     namespace bridge = harken::studio::bridge;

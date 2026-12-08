@@ -1,7 +1,6 @@
 #pragma once
 
 #include "JsonReader.h"
-#include "StreamImage.h"
 #include "WavLoader.h"
 #include "harken/media/PackFormat.h"
 #include "harken/media/PackFormatV2.h"
@@ -268,7 +267,10 @@ inline bool LoadMedia(const std::filesystem::path& base, const JsonValue& item, 
         }
     } else {
         media->channels = static_cast<std::uint16_t>(wav.channels);
-        media->planar = harkenhost::DeinterleaveFrames(wav.samples, wav.channels);
+        media->planar.resize(wav.samples.size());
+        for (std::uint32_t channel = 0; channel < wav.channels; ++channel)
+            for (std::size_t frame = 0; frame < media->frames; ++frame)
+                media->planar[channel * media->frames + frame] = wav.samples[frame * wav.channels + channel];
     }
     const std::uint64_t loopEnd = media->loopEndFrame == 0 ? media->frames : media->loopEndFrame;
     return !media->loopable || (loopEnd <= media->frames && media->loopStartFrame < loopEnd);
@@ -673,20 +675,9 @@ inline bool WriteBytes(const std::filesystem::path& path, const std::vector<std:
 
 } // namespace testpack
 
-// Writes the .pack (or, with "--stream", the .stream) a JSON description of
-// Pack entries names. The description mirrors the Engine's Pack entry kinds
-// one to one; this writer produces test inputs from the Engine's own format
-// definitions and performs no authoring-side validation.
 inline int BuildTestPack(const std::vector<std::string>& args) {
-    bool stream = false;
-    std::string descriptionPath;
-    for (const std::string& arg : args) {
-        if (arg == "--stream") {
-            stream = true;
-        } else {
-            descriptionPath = arg;
-        }
-    }
+    if (args.size() != 1) return 1;
+    const auto& descriptionPath = args.front();
     std::ifstream in(testpack::Utf8Path(descriptionPath), std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     harkenhost::JsonValue root;
@@ -716,23 +707,6 @@ inline int BuildTestPack(const std::vector<std::string>& args) {
             return 1;
         }
         media.push_back(std::move(entry));
-    }
-    if (stream) {
-        if (media.size() != 1) {
-            return 1;
-        }
-        harkenhost::StreamSpec spec;
-        spec.soundId = media[0].id;
-        spec.sampleRate = media[0].sampleRate;
-        spec.channelCount = media[0].channels;
-        spec.chunkFrames = read.U32(root, "chunkFrames", 4096);
-        spec.loopable = media[0].loopable;
-        spec.loopStartFrame = media[0].loopStartFrame;
-        spec.loopEndFrame = media[0].loopEndFrame;
-        return read.ok && testpack::WriteBytes(
-                              outputPath, harkenhost::BuildStreamBytes(spec, media[0].planar))
-                   ? 0
-                   : 1;
     }
     const harkenhost::JsonValue* packKind = root.Find("packKind");
     if (packKind == nullptr) {

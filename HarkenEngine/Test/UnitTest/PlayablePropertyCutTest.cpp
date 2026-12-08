@@ -167,7 +167,6 @@ struct WorldFixture {
         SetF32(properties[5].payload, PropertyId::Volume, 7.0f);
         SetF32(properties[5].payload, PropertyId::Pitch, 6000.0f);
         SetF32(properties[5].payload, PropertyId::SpatialPanning, 0.0f);
-        SetU32(properties[5].payload, PropertyId::StreamingMode, 1);
         SetU64(properties[5].payload, PropertyId::OutputBusRef, 200);
 
         occurrences[0].parentKind =
@@ -246,7 +245,6 @@ TEST(PlayablePropertyCut, FoldsTheActualPathAndAppliesRootLayersOnce) {
     EXPECT_FLOAT_EQ(7200.0f, cut.pitchCents);
     EXPECT_FLOAT_EQ(0.0f, cut.makeUpGainDb);
     EXPECT_EQ(cut.loopCount, 1u);
-    EXPECT_EQ(1u, cut.streamingMode);
     EXPECT_EQ(harkentest::ObjectId(200u), cut.outputBusRef);
     EXPECT_FLOAT_EQ(0.0f, cut.spatial.panning);
     EXPECT_FLOAT_EQ(0.75f, cut.spatial.spread);
@@ -403,7 +401,7 @@ TEST(PlayablePropertyCut, StructuralAncestorsApplyOnceAndOccurrenceOnlyOnPlaceme
     EXPECT_FLOAT_EQ(1500.0f, storage.View().pitchCents);
 }
 
-TEST(PlayablePropertyCut, GroupsStreamingAndEffectsUseOnlyTheLeafDefinition) {
+TEST(PlayablePropertyCut, GroupsAndEffectsUseOnlyTheLeafDefinition) {
     using Kind = harken::playableproperties::ContentPropertyKindV1;
     const auto parentRef = Ref(harken::PlayableKindV1::Container, 2, 102);
     const auto childRef = Ref(harken::PlayableKindV1::Sound, 3, 103);
@@ -411,7 +409,6 @@ TEST(PlayablePropertyCut, GroupsStreamingAndEffectsUseOnlyTheLeafDefinition) {
     auto child = Property(Kind::Sound, childRef);
     SetF32(parent.payload, PropertyId::Volume, -6.0f);
     SetU32(parent.payload, PropertyId::LoopCount, 4);
-    SetU32(parent.payload, PropertyId::StreamingMode, 1);
     SetU64(parent.payload, PropertyId::OutputBusRef, 20);
     SetF32(parent.payload, PropertyId::SpatialPanning, 0.5f);
     SetF32(parent.payload, PropertyId::SpatialSpread, 25.0f);
@@ -443,10 +440,8 @@ TEST(PlayablePropertyCut, GroupsStreamingAndEffectsUseOnlyTheLeafDefinition) {
     EXPECT_EQ(harkentest::ObjectId(0u), storage.View().spatial.attenuationRef);
     EXPECT_EQ(0u, storage.View().effectNodeCount);
     EXPECT_EQ(1u, storage.View().loopCount);
-    EXPECT_EQ(0u, storage.View().streamingMode);
 
     SetF32(child.payload, PropertyId::Volume, -3.0f);
-    SetU32(child.payload, PropertyId::StreamingMode, 0);
     SetU64(child.payload, PropertyId::OutputBusRef, 1);
     SetF32(child.payload, PropertyId::SpatialPanning, 0.0f);
     SetF32(child.payload, PropertyId::SpatialSpread, 0.0f);
@@ -459,7 +454,6 @@ TEST(PlayablePropertyCut, GroupsStreamingAndEffectsUseOnlyTheLeafDefinition) {
     ASSERT_EQ(harken::ResolvedPlayablePropertyCutStatusV1::Ok,
               storage.Resolve(world, childRef, nullptr, 0));
     EXPECT_FLOAT_EQ(-9.0f, storage.View().volumeDb);
-    EXPECT_EQ(0u, storage.View().streamingMode);
     EXPECT_EQ(VN_BUS_MASTER, storage.View().outputBusRef);
     EXPECT_FLOAT_EQ(0.0f, storage.View().spatial.panning);
     EXPECT_FLOAT_EQ(0.0f, storage.View().spatial.spread);

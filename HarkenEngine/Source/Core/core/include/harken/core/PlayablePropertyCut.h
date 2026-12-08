@@ -85,7 +85,6 @@ struct ResolvedPlayablePropertyCutViewV1 {
     float makeUpGainDb = 0.0f;
     float outputBusVolumeDb = 0.0f;
     std::uint32_t loopCount = 1;
-    std::uint32_t streamingMode = 0;
     VnObjectId outputBusRef{};
     ResolvedPlayableSpatialV1 spatial{};
     std::uint32_t pathCount = 0;

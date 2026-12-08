@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "Editor/10/ProjectSerializedSchema.json",
-      "sha256": "dbe81bdca69c2996b47291d25ce12ecc7d2d6794517b29ec4f9050945d1839b6",
-      "size": 89638
+      "sha256": "6e10c8fdf50abe17613722d5055f672b298964751389f27d0789083b19c4fcbd",
+      "size": 90055
     },
     {
       "path": "Editor/7/ProjectSerializedSchema.json",
@@ -32,8 +32,8 @@
     },
     {
       "path": "Pack/5/PackMetadataSchema.json",
-      "sha256": "61dbf0d124773fd51a24d570aaa49f97de2d892429d67188001db261eb2db799",
-      "size": 6851
+      "sha256": "f35a5cbf4b3467caf8150425fa49783818a3afe392d8c7cf331d6e031801f4f8",
+      "size": 7275
     }
   ],
   "generated": [
@@ -44,8 +44,8 @@
     },
     {
       "path": "ProjectSchemaValidator.generated.cpp",
-      "sha256": "26f2ca3fd84f540952be3be0b7619fbcea8dae158c06aaca847c8c749e762821",
-      "size": 1386889
+      "sha256": "9825cd77c5390605a24bd739f9ada5b771e1721b1705cc4f18cb7dfce56c51a7",
+      "size": 1391027
     },
     {
       "path": "ProjectSchemaValidator.generated.h",
@@ -71,8 +71,8 @@
     },
     {
       "path": "Editor/current/ProjectSerializedSchema.json",
-      "sha256": "dbe81bdca69c2996b47291d25ce12ecc7d2d6794517b29ec4f9050945d1839b6",
-      "size": 89638
+      "sha256": "6e10c8fdf50abe17613722d5055f672b298964751389f27d0789083b19c4fcbd",
+      "size": 90055
     },
     {
       "path": "Editor/manifest.json",
@@ -91,8 +91,8 @@
     },
     {
       "path": "Pack/current/PackMetadataSchema.json",
-      "sha256": "61dbf0d124773fd51a24d570aaa49f97de2d892429d67188001db261eb2db799",
-      "size": 6851
+      "sha256": "f35a5cbf4b3467caf8150425fa49783818a3afe392d8c7cf331d6e031801f4f8",
+      "size": 7275
     },
     {
       "path": "Pack/manifest.json",
@@ -101,7 +101,7 @@
     }
   ],
   "manifestVersion": 1,
-  "snapshotHash": "df5baf3b65d9e123330ad38ab3276c59f282f9f010124d72599ac7633e766bad",
+  "snapshotHash": "e6fb5bbeac9e5260ef4e0c4a438241c81e7a495d9718ccf6b5ab01a6aaaf90d3",
   "trees": {
     "Editor": {
       "currentVersion": 10,

@@ -30,21 +30,17 @@ public:
     VAudio& operator=(const VAudio&) = default;
 
     uint32_t loopCount = 1;
-    uint32_t streamingMode = 0;
     uint8_t priority = 50;
     uint16_t overrideBits = 0;
 
     void toJsonExtra(QJsonObject& json) const override
     {
-        json[QStringLiteral("streamingMode")] = static_cast<qint64>(streamingMode);
         json[QStringLiteral("overrideBits")] = overrideBits;
         json[QStringLiteral("outputBusOverride")] = false;
     }
 
     void fromJsonExtra(const QJsonObject& json) override
     {
-        const int raw = json[QStringLiteral("streamingMode")].toInt();
-        streamingMode = raw >= 2 ? 1u : 0u;
         overrideBits = static_cast<uint16_t>(
             json[QStringLiteral("overrideBits")].toInt());
         if (!json.contains(QStringLiteral("outputBusOverride")))
@@ -78,10 +74,6 @@ inline const PropertySchema& VAudio::schema()
               static_cast<VAudio*>(c)->loopCount = static_cast<uint32_t>(raw);
               return true;
           } },
-
-        { .field="streamingMode", .type=PropType::Enum, .label="Streaming", .section=PropertySection::Playback,
-          .flags={.serialize=false}, .options={{"In Memory",0},{"Streaming",1}}, .aliases={"streamingmode"},
-          .get=VNX_PROP_GET(VAudio, streamingMode), .set=VNX_PROP_SET_U32(VAudio, streamingMode) },
 
         { .field="priority", .jsonKey="Priority", .type=PropType::Int, .label="Priority",
           .section=PropertySection::PlaybackPriority, .min=0.0, .max=100.0, .def=50.0,

@@ -18,9 +18,13 @@
 #ifndef HARKEN_CORE_STREAM_RING_H
 #define HARKEN_CORE_STREAM_RING_H
 
+#include "harken/core/StreamServiceWake.h"
 #include "harken/core/EngineConfig.h"
 
 #include <atomic>
+#include <algorithm>
+#include <cstring>
+#include <vector>
 #include <cstdint>
 
 namespace harken {
@@ -105,7 +109,31 @@ inline StreamLifecycleWinner LifecycleWinnerForTerminalReason(
     return StreamLifecycleWinner::NaturalEnd;
 }
 
+class MediaDecoder;
 struct StreamRing {
+    StreamServiceWake* serviceWake = nullptr;
+    // Byte cursors describe compressed records. The normal frame cursors count
+    // their playable output, including samples still held in the decoder.
+    MediaDecoder* packetDecoder = nullptr;
+    std::vector<std::uint8_t> packetStorage, packetScratch;
+    std::atomic<std::uint32_t> filledFrameLimit{UINT32_MAX};
+    std::uint32_t PrebufferTarget(std::uint32_t requested) const noexcept {
+        return std::min(requested, filledFrameLimit.load(std::memory_order_acquire));
+    }
+    std::atomic<std::uint64_t> packetWrite{0}, packetRead{0};
+    void CopyIn(std::uint64_t at, const void* data, std::size_t bytes) {
+        const auto pos = static_cast<std::size_t>(at % packetStorage.size());
+        const auto first = std::min(bytes, packetStorage.size() - pos);
+        std::memcpy(packetStorage.data() + pos, data, first);
+        std::memcpy(packetStorage.data(), static_cast<const std::uint8_t*>(data) + first, bytes - first);
+    }
+    void CopyOut(std::uint64_t at, void* data, std::size_t bytes) const {
+        const auto pos = static_cast<std::size_t>(at % packetStorage.size());
+        const auto first = std::min(bytes, packetStorage.size() - pos);
+        std::memcpy(data, packetStorage.data() + pos, first);
+        std::memcpy(static_cast<std::uint8_t*>(data) + first, packetStorage.data(), bytes - first);
+    }
+
     // One plane per channel, `capacity` floats each, wired once at init
     // into pool-owned storage. Only the first channelCount planes carry
     // data for the current stream.
@@ -113,6 +141,8 @@ struct StreamRing {
     std::uint32_t capacity = 0; // power of two
     std::uint32_t mask = 0;
     std::uint32_t channelCount = 0;
+    // Absolute producer position where ordinary refill must resume for a loop boundary.
+    std::atomic<std::uint64_t> pcmHalfRefillUntil{0};
 
     // Absolute frame counts; at 48 kHz a uint64 cannot wrap in practice.
     // writeIndex is producer-owned (consumer acquires), readIndex is
@@ -162,12 +192,14 @@ struct StreamRing {
             next = 1;
         }
         generation.store(next, std::memory_order_relaxed);
+        filledFrameLimit.store(UINT32_MAX, std::memory_order_relaxed);
         startPromoted.store(false, std::memory_order_relaxed);
         appliedFrame.store(UINT64_MAX, std::memory_order_relaxed);
         appliedAudioBlock.store(0, std::memory_order_relaxed);
         appliedReplacementSerial.store(0, std::memory_order_relaxed);
         observationRender.store(0, std::memory_order_relaxed);
         channelCount = channels;
+        pcmHalfRefillUntil.store(0, std::memory_order_relaxed);
         writeIndex.store(0, std::memory_order_relaxed);
         readIndex.store(0, std::memory_order_relaxed);
         winnerGeneration.store(next, std::memory_order_relaxed);
@@ -180,7 +212,7 @@ struct StreamRing {
     std::uint32_t WriteAvailable() const {
         const std::uint64_t w = writeIndex.load(std::memory_order_relaxed);
         const std::uint64_t r = readIndex.load(std::memory_order_acquire);
-        return capacity - static_cast<std::uint32_t>(w - r);
+        return capacity - static_cast<std::uint32_t>(std::min<std::uint64_t>(capacity, w - r));
     }
 
     // Largest contiguous span writable from the current write position:
@@ -248,9 +280,37 @@ struct StreamRing {
         return span;
     }
 
+    // Leave three quarters of the usable frame coverage for refill latency.
+    // For compressed media the byte ring may be full before the frame ring.
+    bool UsesPcmHalfRefill() const noexcept {
+        const auto until = pcmHalfRefillUntil.load(std::memory_order_relaxed);
+        return until != 0 && writeIndex.load(std::memory_order_relaxed) < until;
+    }
+
+    std::uint32_t RefillWatermark() const noexcept {
+        if (UsesPcmHalfRefill()) return capacity / 2u;
+        const auto usable = packetDecoder ? PrebufferTarget(capacity) : capacity;
+        if (usable < 4u) return usable == 0u ? 0u : usable - 1u;
+        return usable - usable / 4u;
+    }
+
     void AdvanceRead(std::uint32_t frames) {
-        readIndex.store(readIndex.load(std::memory_order_relaxed) + frames,
-                        std::memory_order_release);
+        const auto before = readIndex.load(std::memory_order_relaxed);
+        const auto after = before + frames;
+        readIndex.store(after, std::memory_order_release);
+        if (!serviceWake || !frames) return;
+        const auto left = writeIndex.load(std::memory_order_acquire) - after;
+        const auto watermark = RefillWatermark();
+        if (left > watermark) return;
+        // A later read in this block can use up the headroom that allowed
+        // the watermark crossing to be deferred.
+        if (left <= frames) serviceWake->Signal();
+        else if (left + frames > watermark) StreamRefillWakeBatch::Request(*serviceWake);
+    }
+
+    void Retire() noexcept {
+        state.store(StreamSlotState::Retired, std::memory_order_release);
+        if (serviceWake) serviceWake->Signal();
     }
 
     bool SourceEnded() const {

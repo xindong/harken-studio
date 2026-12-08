@@ -77,6 +77,15 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
     conversion.flags.serialize = false;
     conversion.refFilter = static_cast<int>(ProjectItem::Type::Conversion);
     out.push_back(std::move(conversion));
+    for (const auto [field, label] : {std::pair{"stream", "Stream"}, {"separateMediaFile", "Separate Media File"}}) {
+        PropertyDescriptor mediaLoading;
+        mediaLoading.field = QLatin1String(field);
+        mediaLoading.type = PropType::Bool;
+        mediaLoading.label = QLatin1String(label);
+        mediaLoading.section = PropertySection::MediaLoading;
+        mediaLoading.flags.serialize = false;
+        out.push_back(std::move(mediaLoading));
+    }
     out.push_back(notesInspectorDescriptor());
     return out;
 }

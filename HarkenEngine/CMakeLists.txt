@@ -22,6 +22,8 @@ if(NOT HARKEN_PACK_FORMAT_VERSION MATCHES "^[1-9][0-9]*$")
 endif()
 file(GLOB HARKEN_PACK_FORMAT_HEADERS CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/Schema/Pack/current/*.h)
+list(APPEND HARKEN_PACK_FORMAT_HEADERS
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h)
 foreach(_header IN LISTS HARKEN_PACK_FORMAT_HEADERS)
     get_filename_component(_name ${_header} NAME)
     configure_file(${_header} ${HARKEN_PACK_FORMAT_INCLUDE_DIR}/harken_pack/${_name} COPYONLY)
@@ -137,6 +139,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp
     ${HARKEN_CORE_DIR}/dsp/src/ResamplerAvx2.cpp
     ${HARKEN_CORE_DIR}/media/src/PackMediaRange.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisMedia.cpp
     ${HARKEN_CORE_DIR}/media/src/VorbisDecoder.cpp
     ${HARKEN_CORE_DIR}/media/src/PcmRegistry.cpp
@@ -145,7 +148,10 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/media/src/PackLogicImage.cpp
     ${HARKEN_CORE_DIR}/media/src/PackTable.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManager.cpp
+    ${HARKEN_CORE_DIR}/media/src/RuntimeMediaPlayback.cpp
+    ${HARKEN_CORE_DIR}/media/src/ExternalMediaRoot.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamByteSource.cpp
+    ${HARKEN_CORE_DIR}/core/src/WindowsEvent.cpp
     ${HARKEN_CORE_DIR}/media/src/StreamManagerIo.cpp
     ${HARKEN_CORE_DIR}/param/src/BindingTable.cpp
     ${HARKEN_CORE_DIR}/param/src/BusTargetStore.cpp
@@ -607,4 +613,12 @@ endif()
 
 if(TARGET harken_runtime_ci_tests AND TARGET harken_host_selection_copy_test)
     add_dependencies(harken_runtime_ci_tests harken_host_selection_copy_test)
+endif()
+
+if(HARKEN_PGO_TRAIN OR HARKEN_PGO_PROFILE)
+    include(Tool/Profile/Profile.cmake)
+endif()
+
+if(HARKEN_MSVC_PGO_PHASE)
+    include(Tool/Profile/NativeProfile.cmake)
 endif()

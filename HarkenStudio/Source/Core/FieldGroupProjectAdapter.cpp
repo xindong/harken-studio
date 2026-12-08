@@ -254,6 +254,7 @@ FieldGroupProjectView buildFieldGroupProjectView(
         validatePlatforms(groups->spatialRating);
         validatePlatforms(groups->effects);
         validatePlatforms(groups->conversion);
+        validatePlatforms(groups->mediaLoading);
         auto definition = fieldGroupDefinitionView(*item);
         definition.guid = identity->second;
         definition.parentGuid = parentGuid;
@@ -359,14 +360,15 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
         const auto spatial = resolver.Resolve(definition.guid, scope, FieldGroupId::SpatialRating);
         const auto effects = resolver.Resolve(definition.guid, scope, FieldGroupId::Effect);
         const auto conversion = resolver.Resolve(definition.guid, scope, FieldGroupId::Conversion);
-        for (const auto* resolved : {&output, &send, &sidechain, &spatial, &effects, &conversion}) {
+        const auto mediaLoading = resolver.Resolve(definition.guid, scope, FieldGroupId::MediaLoading);
+        for (const auto* resolved : {&output, &send, &sidechain, &spatial, &effects, &conversion, &mediaLoading}) {
             append(resolved->diagnostics, definition.guid);
             if (resolved->value)
                 append(references.Validate(resolved->value->group,
                     resolved->value->payload), definition.guid);
         }
         if (!output.ok() || !send.ok() || !sidechain.ok() || !spatial.ok() || !effects.ok()
-            || !conversion.ok()) continue;
+            || !conversion.ok() || !mediaLoading.ok()) continue;
         EffectiveDefinitionFieldGroups groups{
             std::get<OutputFieldGroup>(output.value->payload),
             std::get<SendFieldGroup>(send.value->payload),
@@ -374,7 +376,8 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
             output.value->source, send.value->source, spatial.value->source,
             std::get<EffectFieldGroup>(effects.value->payload), effects.value->source,
             std::get<ConversionFieldGroup>(conversion.value->payload), conversion.value->source,
-            std::get<SidechainFieldGroup>(sidechain.value->payload), sidechain.value->source};
+            std::get<SidechainFieldGroup>(sidechain.value->payload), sidechain.value->source,
+            std::get<MediaLoadingValues>(mediaLoading.value->payload), mediaLoading.value->source};
         for (const auto& row : groups.send.sends)
             if (row.targetBusID == groups.output.outputBusRef)
                 fail(QStringLiteral("A Send cannot target the effective Output"),

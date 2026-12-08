@@ -68,7 +68,7 @@ enum {
     VN_BAD_PACK = -401,
 
     VN_NO_STREAM = -310,      /* the stream slot table is exhausted */
-    VN_BAD_STREAM_FILE = -402, /* a .stream file is unreadable, malformed,
+    VN_BAD_STREAM_FILE = -402, /* media is unreadable, malformed,
                                 * or fails its checksums */
 
     /* Capacity/state codes for the playback-management surfaces, each
@@ -1438,8 +1438,8 @@ typedef void (*VnPackByteReleaseFn)(
     uint64_t packStableId,
     VnPackByteSpan span);
 
-#define VN_ABI_VERSION_MAJOR 1u
-#define VN_ABI_VERSION_MINOR 6u
+#define VN_ABI_VERSION_MAJOR 2u
+#define VN_ABI_VERSION_MINOR 0u
 
 typedef struct VnAbiVersionInfo {
     uint32_t structSize;
@@ -1491,7 +1491,7 @@ typedef struct VnPackLoadDesc {
  * source while the pack is loaded, from engine I/O threads, under the
  * VnByteSourceReadAtFn rules. When the activation returns VN_OK the engine owns
  * every byte source of the call and invokes its release exactly once after the
- * last reader is gone. As with Vn_BeginStreamSource, release runs outside locks
+ * last reader is gone. Release runs outside locks
  * off the control and render stacks: on an engine I/O thread, possibly before
  * the activation returns, or during Vn_Term. On any other result release is not
  * invoked and the caller keeps the source. A call that repeats an already
@@ -1598,6 +1598,10 @@ typedef struct VnCanonicalPackSetActivationDescV2 {
     uint32_t outputMemberCapacity;
     uint32_t outputMemberStructSize;
     VnCanonicalPackSetMemberResultV1* outputMembers;
+    /* Optional ABI 1.7 tail. One hash per member from VnPackInspectReportV1.
+     * File Content entries must match before publication. Keep and provider rows
+     * ignore their entry. A null array or an older prefix does not check hashes. */
+    const uint64_t* expectedFileHashes;
 } VnCanonicalPackSetActivationDescV2;
 
 VnResult Vn_ActivateCanonicalPackSetV2(
@@ -1693,6 +1697,10 @@ typedef struct VnPackInspectDescV1 {
     VnPackLabelFactV1* labels;
     VnPackOccurrenceFactV1* occurrences;
     VnPackMediaFactV1* media;
+    /* Optional for file inspection. The path must identify a regular file directly
+     * under this absolute root or one of its language directories. */
+    const char* utf8ContainmentRoot;
+    uint64_t expectedFileBytes; /* With a root, require the opened file to match this length. */
 } VnPackInspectDescV1;
 
 typedef struct VnPackInspectReportV1 {
@@ -1723,6 +1731,47 @@ typedef struct VnPackInspectReportV1 {
  * Only flagged duration/gain fields are known. No decoder pointers escape. */
 VnResult Vn_InspectCanonicalPackV1(const VnPackInspectDescV1* desc,
                                   VnPackInspectReportV1* outReport);
+
+/* Same inspection contract as Vn_InspectCanonicalPackV1. Supply the Pack path
+ * instead of desc.pack. runtime media payloads are not read during inspection. */
+VnResult Vn_InspectCanonicalPackFileV1(const char* utf8PackPath, const VnPackInspectDescV1* desc,
+                                      VnPackInspectReportV1* outReport);
+
+typedef struct VnPackExternalMediaRowV1 {
+    VnObjectId mediaId;
+    uint32_t languageOffset;
+    uint32_t languageBytes; /* UTF-8 byte length excluding the terminating zero. */
+} VnPackExternalMediaRowV1;
+
+typedef struct VnPackExternalMediaInspectDescV1 {
+    uint32_t structSize;
+    uint32_t flags;
+    const char* utf8Path;
+    VnPackByteSpan pack;
+    uint64_t maxMetadataBytes;
+    uint32_t rowCapacity;
+    uint32_t languageCapacity;
+    VnPackExternalMediaRowV1* rows;
+    char* languages;
+} VnPackExternalMediaInspectDescV1;
+
+typedef struct VnPackExternalMediaInspectReportV1 {
+    uint32_t structSize;
+    uint32_t rowCount;
+    uint32_t languageBytes;
+    uint32_t reserved0;
+} VnPackExternalMediaInspectReportV1;
+
+/* Legal before Init. Supply exactly one source: a path or a borrowed Pack span.
+ * Reads Pack metadata only. Rows are sorted and unique by mediaId and language.
+ * Each language is a terminated UTF-8 string; an empty string denotes the default.
+ * Zero capacities and null buffers query the counts. Insufficient capacities write
+ * only the report and return VN_PACK_RESIDENT_CAPACITY. */
+VnResult Vn_InspectPackExternalMediaV1(const VnPackExternalMediaInspectDescV1* desc,
+                                      VnPackExternalMediaInspectReportV1* outReport);
+
+VnResult Vn_InspectMediaFileRevisionV1(const char* utf8Path, uint64_t maxMetadataBytes,
+                                      uint64_t* outRevision);
 
 /* The directory visitor pins independently published Windows resident Packs
  * during one synchronous game-thread callback. Only activation of CONTENT
@@ -1880,6 +1929,11 @@ VnResult Vn_LoadCurrentWorld(const VnCurrentWorldLoadDesc* desc,
  * A canonical pack whose playback-program
  * bodyVintage is not the current write table refuses with VN_PACK_INCOMPATIBLE;
  * payload damage is VN_BAD_PACK. */
+/* Set the absolute UTF-8 Media directory for subsequent Pack activations.
+ * A file-based activation defaults to Media beside the Init Pack.
+ * Already active Packs keep their original external media location. */
+VnResult Vn_SetMediaRoot(const char* utf8MediaDirectory);
+
 VnResult Vn_LoadPack(const VnPackDesc* desc,
                           VnPackHandle* outHandle);
 
@@ -2206,16 +2260,6 @@ VnResult Vn_ClearVoiceEffect(VnVoiceHandle handle, uint32_t slot);
 VnResult Vn_SetVoiceEffectParam(VnVoiceHandle handle, uint32_t slot,
                                 uint32_t paramIndex, float value);
 
-/* Nonblocking source preparation. All entry points use the externally
- * synchronized engine control thread; callbacks must not call Runtime or host
- * main-thread APIs. Ready is validated but unpublished, not playback prebuffer.
- * Descriptor/info/view structSize must equal the exact V1 size. */
-typedef uint64_t VnStreamSourceRequest;
-#define VN_STREAM_SOURCE_REGISTER 0u
-#define VN_STREAM_SOURCE_REPLACE 1u
-#define VN_STREAM_SOURCE_PREPARING 1u
-#define VN_STREAM_SOURCE_READY 2u
-#define VN_STREAM_SOURCE_FAILED 3u
 #define VN_BYTE_READ_OK 0
 #define VN_BYTE_READ_CANCELLED 1
 #define VN_BYTE_READ_IO_ERROR 2
@@ -2244,57 +2288,36 @@ typedef struct VnByteSourceDescV1 {
     VnByteSourceReadAtFn readAt;
     VnByteSourceReleaseFn release;
 } VnByteSourceDescV1;
-typedef struct VnStreamSourceInfoV1 {
+
+/* Inspect a borrowed random-access source. Its lease remains with the caller. */
+VnResult Vn_InspectCanonicalPackSourceV1(const VnByteSourceDescV1* source,
+    const VnPackInspectDescV1* desc, VnPackInspectReportV1* report);
+
+/* Resolve the exact media ID and UTF-8 language (empty for the default).
+ * A null outSource probes existence only; do not acquire a lease for a probe.
+ * Return VN_CONTENT_NOT_LOADED for a missing entry. For an open, return
+ * VN_OK with a fresh immutable byte source, its length, readAt and release.
+ * The engine transfers no ownership on callback failure. On callback success
+ * it releases the returned source once, even if the runtime media or Pack is rejected.
+ * The language and output descriptor are borrowed for this call only.
+ * Resolve runs during control-side activation or preparation, never rendering.
+ * Do not reenter the engine or throw from these callbacks. */
+typedef VnResult (*VnResolveMediaSourceFn)(void* userData, VnObjectId mediaId,
+    const char* utf8Language, VnByteSourceDescV1* outSource);
+typedef struct VnMediaSourceResolverV1 {
     uint32_t structSize;
-    uint32_t state;
-    VnResult result;
-    uint32_t reserved0;
-} VnStreamSourceInfoV1;
+    uint32_t flags;
+    void* userData;
+    VnResolveMediaSourceFn resolve;
+    VnByteSourceReleaseFn release;
+} VnMediaSourceResolverV1;
 
-/* Begin zeroes outRequest on refusal and invokes no provider callback,
- * including Release. VN_OK transfers one immutable lease to native; native
- * owes exactly one Release after all reads/owners drain, including failure,
- * Cancel and Term. Release runs outside locks off the control/render stack.
- * Callbacks may run before Begin returns. Flags must be zero, readAt/release
- * required. BeginFile copies the UTF-8 path and opens it on the I/O executor.
- * These calls do not wait for I/O, validation or cleanup. */
-VnResult Vn_BeginStreamSource(VnSoundId soundId, uint32_t mode,
-    const VnByteSourceDescV1* source, VnStreamSourceRequest* outRequest);
-VnResult Vn_BeginStreamFile(VnSoundId soundId, uint32_t mode,
-    const char* utf8Path, VnStreamSourceRequest* outRequest);
-/* Query/Cancel remain usable after stream-worker failure. Failed requests
- * retain their error and lease until Cancel. Successful Commit consumes the
- * request; Preparing returns VN_BACKPRESSURE. Transient Commit refusal keeps
- * Ready for retry; identity conflicts become Failed without changing old data.
- * Cancel discards the handle immediately, but does not prove physical release.
- * Repeated/old-engine handles return VN_STALE_HANDLE. Term drains all leases;
- * a nonreturning callback can delay shutdown and cannot be forcibly reclaimed. */
-VnResult Vn_QueryStreamSource(VnStreamSourceRequest request, VnStreamSourceInfoV1* outInfo);
-VnResult Vn_CancelStreamSource(VnStreamSourceRequest request);
-VnResult Vn_CommitStreamSource(VnStreamSourceRequest request);
-
-/* Registers a .stream file for streamed playback under a sound id. The
- * path is UTF-8 regardless of the process codepage. The file is opened and
- * validated (header sanity, TOC + chunk-checksum-table checksum) by the
- * streaming thread during this call — the call blocks until that check
- * completes, and the file stays open until unregistration. Entries play
- * through the internal raw-Voice start seam: starting a streamed id claims
- * a voice slot and a stream slot, holds the voice silent (PREPARING) until
- * the prebuffer threshold is met, then sounds. Refusals: a null path is
- * VN_INVALID_ARG; an id already registered (PCM or stream) is VN_IN_USE;
- * an unreadable, malformed, or checksum-failing file is VN_BAD_STREAM_FILE.
- * A refused call has no side effects. VN_DEVICE_ERROR means the streaming
- * thread itself has stopped, so no stream request can be served: the condition
- * is the subsystem, not this file, and retrying another path will not clear it.
- * Voices that were streaming end, and further stream calls keep returning it
- * for the life of the engine. */
-VnResult Vn_RegisterStreamFile(VnSoundId soundId, const char* utf8Path);
-
-/* Removes a registered stream file and closes it. Refused with VN_IN_USE
- * while any voice is playing it; VN_UNKNOWN_ID when the id names no
- * registered stream; VN_DEVICE_ERROR when the streaming thread has stopped
- * (see Vn_RegisterStreamFile). */
-VnResult Vn_UnregisterStreamFile(VnSoundId soundId);
+/* ABI 1.10. Selects the resolver for subsequent Pack activations. On VN_OK
+ * the engine owns one resolver lease and calls release after the last root
+ * and opened source let go, including at Term. Active Packs keep their root.
+ * A refused registration leaves the caller in charge of its resolver.
+ * SetMediaRoot selects a directory again. Flags must be zero. */
+VnResult Vn_SetMediaSourceResolverV1(const VnMediaSourceResolverV1* resolver);
 
 /* Creates an emitter — a game object whose position and orientation many
  * voices can follow, and which carries a small local Variable table. The
@@ -2824,17 +2847,6 @@ VnResult Vn_SetBusFaderPoint(VnBusId busId, uint32_t faderAfterSlot);
  * same window in which unregister would have been refused VN_IN_USE), and the
  * NEW memory from this call until its own unregister or replace. */
 VnResult Vn_ReplacePCM(VnSoundId soundId, const VnPCMDesc* desc);
-
-/* Replaces a registered streamed sound's backing .stream file. The new file
- * is opened and validated end to end by the streaming thread during this call
- * (the Vn_RegisterStreamFile contract, including the TOC-carries-this-id
- * check); any failure is VN_BAD_STREAM_FILE with the old registration
- * untouched. VN_UNKNOWN_ID when the id names no registered stream; VN_IN_USE
- * while a previous replace of this id is still draining; VN_DEVICE_ERROR when
- * the streaming thread has stopped (see Vn_RegisterStreamFile). Voices already
- * playing (or pending) keep streaming from the old file, which closes when
- * the last of them drains. */
-VnResult Vn_ReplaceStreamFile(VnSoundId soundId, const char* utf8Path);
 
 /* Replaces a loaded pack wholesale with the container at desc->utf8Path. The
  * new file loads and validates fully first (any failure is VN_BAD_PACK — or

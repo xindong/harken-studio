@@ -1,4 +1,4 @@
-// StreamManager owns registration, slot cursors and ring publication.
+// StreamManager owns Pack media sources, slot cursors and ring publication.
 // I/O lanes read immutable sources into private staging; retired slots remain
 // pinned until physical completion. Audio touches StreamRing only.
 #ifndef HARKEN_MEDIA_STREAM_MANAGER_H
@@ -11,8 +11,6 @@
 #endif
 
 #include "harken/core/EngineConfig.h"
-#include "harken/core/MediaContentRevision.h"
-#include "harken/core/StableRowStorage.h"
 #include "harken/core/StreamRing.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/media/PackFormatV2.h"
@@ -23,22 +21,16 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
-#include <string>
-#include <optional>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 #include "harken/core/GrowingRowStorage.h"
 
-// The Windows SDK aliases ReplaceFile to its encoding-specific entry point.
-#ifdef ReplaceFile
-#undef ReplaceFile
-#endif
-
 namespace harken {
 
 namespace detail { struct StreamManagerTestAccess; }
+class VorbisCodec;
 
 // Deterministic streaming-thread failures for internal boundary tests.
 // Enqueue fails the request handoff itself; WorkerStartup makes the streaming
@@ -84,45 +76,15 @@ enum class StreamWorkerState : std::uint32_t {
     Stopped = 4
 };
 
+class VorbisStreamMedia;
 class StreamManager {
 public:
-    explicit StreamManager(const EngineConfig& config);
+    explicit StreamManager(const EngineConfig& config, VorbisCodec* codec = nullptr);
     ~StreamManager();
 
     StreamManager(const StreamManager&) = delete;
     StreamManager& operator=(const StreamManager&) = delete;
 
-    // Registers a .stream file under soundId. Blocks while the
-    // preparation lane opens the file and verifies the header, TOC, and
-    // chunk-checksum table (the table's own bytes are covered by the TOC
-    // checksum; per-chunk payload verification happens later, as chunks
-    // are read). The file stays open until unregistration. VN_IN_USE for
-    // an id already registered here; VN_BAD_STREAM_FILE for an
-    // unreadable, malformed, or checksum-failing file. Logic thread only.
-    VnResult RegisterFile(VnSoundId soundId, const char* utf8Path);
-
-    // Removes a registration and closes the file (served by the streaming
-    // thread; blocks like RegisterFile). VN_UNKNOWN_ID when the id names
-    // no registered stream; VN_IN_USE while any stream slot still plays
-    // it. Logic thread only.
-    VnResult UnregisterFile(VnSoundId soundId);
-
-    // Hot reload: rebinds a registered stream id to a new .stream file. The
-    // new file opens and validates end to end on the preparation lane (the
-    // RegisterFile contract, including entry.soundId == soundId); any
-    // failure is VN_BAD_STREAM_FILE with the old registration untouched.
-    // VN_UNKNOWN_ID when the id names no registered stream; VN_IN_USE while
-    // a previous replace of this id still has a retiring file open (one
-    // retiring generation per asset). On success the id resolves to the new
-    // file immediately, while the old file stays open as a retiring
-    // generation: slots already active on it (and pending-start pins) keep
-    // reading it by file index, and the streaming thread closes it once its
-    // active and pending counts both drain. Logic thread only.
-    VnResult ReplaceFile(VnSoundId soundId, const char* utf8Path);
-
-    // Play-time facts of a registered stream, resolved on the logic side
-    // exactly like pack loop metadata — the audio thread never looks
-    // anything up.
     struct StreamFacts {
         std::uint32_t fileIndex = 0;
         std::uint32_t sampleRate = 0;
@@ -135,20 +97,8 @@ public:
         std::uint64_t loopEndFrame = 0;
     };
 
-    // Logic thread. False when the id names no registered stream. A
-    // retiring file (replaced, still draining) is not registered under any
-    // id and never matches here.
-    bool FindFile(VnSoundId soundId, StreamFacts* out) const;
-
-    // Pack media resolved through an exact closure: returns the private file
-    // record for this range identity, creating it on first use. Private
-    // records are never registered under a sound id and are invisible to the
-    // public registration queries. The caller's closure keeps the range alive
-    // until an active stream or pending reference pins the record; the record
-    // is reclaimed once the range has expired and both counts drained.
-    // Logic thread only.
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
-                               StreamFacts* out);
+                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr);
 
     // Facts by file index rather than id — the generation-pinned lookup a
     // deferred stream start uses so it begins on the file it was admitted
@@ -157,25 +107,6 @@ public:
     // only.
     bool FactsForFileIndex(std::uint32_t fileIndex, StreamFacts* out) const;
 
-    // Retiring files still open (the stream share of the snapshot's
-    // pinnedGenerationCount). Logic thread.
-    std::uint32_t RetiringFileCount() const;
-
-    // Whether a retiring file that was replaced away from this id is still
-    // open. Logic thread.
-    bool HasRetiringFor(VnSoundId soundId) const;
-
-    // Pins a registered stream against unregistration while a steal's pending-
-    // start voice waits for a render slot. A pending stream voice holds no
-    // stream slot, so without a reference the source could be unregistered
-    // (dropping the deferred start) or unregistered and re-registered to a
-    // different asset under the same id (starting the wrong source). While any
-    // pending reference is held, UnregisterFile refuses VN_IN_USE, which also
-    // blocks re-registration of the id — so both the source and its exact
-    // registration survive the pending window. fileIndex comes from
-    // StreamFacts. Balanced by ReleasePendingRef at start (handed off to the
-    // active stream's own count) or cancel. False if the index no longer names
-    // a registered file. Logic thread only.
     bool AcquirePendingRef(std::uint32_t fileIndex);
     void ReleasePendingRef(std::uint32_t fileIndex);
 
@@ -294,7 +225,6 @@ public:
     PreparationState PromoteTransferredStream(const PreparedStream& stream) noexcept;
     void ServiceTransferredPreparations() noexcept;
 
-    struct SourceToken { std::uint64_t value = 0; };
     // Logic thread. Keeps an engine-owned host byte source until the manager
     // holds the only reference, then destroys it on the source I/O lane, so the
     // host's Release never runs on a control or render stack. Sources still
@@ -302,20 +232,8 @@ public:
     // join. False only when the list cannot grow.
     bool AdoptByteSource(std::shared_ptr<const StreamByteSource> source) noexcept;
 
-    // Ready sources are validated but unpublished. Take installs exactly once.
-    // A lease is retained only when Begin succeeds. Callbacks run on I/O lanes.
-    VnResult BeginSource(VnSoundId soundId, std::shared_ptr<const StreamByteSource> source,
-                         bool replace, std::uint64_t expectedOldGeneration, SourceToken* out);
-    VnResult BeginFileSource(VnSoundId soundId, const char* path, bool replace,
-                             std::uint64_t expectedOldGeneration, SourceToken* out);
-    PreparationState QuerySource(SourceToken token, VnResult* error = nullptr,
-        VnSoundId* soundId = nullptr, bool* replace = nullptr) const;
-    bool CancelSource(SourceToken token);
-    VnResult TakeSource(SourceToken token, StreamFacts* out = nullptr, VnResult authority = VN_OK);
-    std::uint64_t SourcePreparationBytes() const;
-    // Actual private read-window capacity, separate from staging and metadata.
+    // Actual private storage for prefetch and the selected verified chunk.
     std::uint64_t ReadWindowBytes() const noexcept;
-    bool HasPendingSource(VnSoundId soundId) const;
 
     static std::uint64_t RingToken(std::uint32_t slot,
                                    std::uint32_t generation) noexcept {
@@ -351,9 +269,9 @@ public:
         m_testActivationStartFrame.store(frame, std::memory_order_relaxed);
         m_testActivationStartFrameSet.store(true, std::memory_order_relaxed);
     }
-    void SyncServe();
+    VnResult SyncServe();
 
-    // Unclaimed control requests and pending source validation records. Tests
+    // Unclaimed control requests. Tests
     // use this to verify admission and removal when callers fail or shutdown.
     std::size_t PendingRequestCountForTest() const;
 
@@ -375,26 +293,17 @@ public:
 
 private:
     struct StreamFile {
-        VnSoundId soundId{};
-        // A replaced-away old generation: no longer registered under its id
-        // (FindFile, register-duplicate, and unregister all skip it), kept
-        // open only for the slots and pending pins still reading it by file
-        // index. retiredFromId keys the one-retiring-generation-per-asset
-        // refusal. Cleanup is dispatched off the manager once both counts
-        // drain and every bound slot has settled its last I/O job.
-        bool retiring = false;
-        VnSoundId retiredFromId{};
-        // Pack media read through an exact closure. The weak range is identity
-        // only; source, blob location and checksums are owned copies so
-        // in-flight reads outlive the Pack entry.
-        bool packPrivate = false;
-        std::weak_ptr<const PackMediaRange> packRange;
+        // A Pack record shares its sealed checksums through the range. The
+        // final owner is released off the manager after all reads drain.
+        std::shared_ptr<const PackMediaRange> packRange;
+        std::shared_ptr<const ExternalMediaLocator> externalLocator;
+        std::shared_ptr<const VorbisStreamMedia> vorbis;
+        bool planar = false;
         std::uint64_t packBlobOffset = 0;
         std::shared_ptr<const StreamByteSource> source;
         std::unique_ptr<StreamFile> nextCleanup;
-        StreamTocEntry toc;
+        std::uint32_t PcmPlaneCount() const noexcept { return vorbis ? 0u : packRange->channelCount; }
         std::uint32_t chunkFrames = 0;
-        std::vector<std::uint64_t> chunkChecksums;
         std::uint64_t contentRevision = 0;
         std::uint64_t sourceGeneration = 0;
         // Slots currently bound to this file: incremented by the logic
@@ -425,6 +334,12 @@ private:
         std::uint32_t channels = 0;
         std::uint64_t chunkBytes = 0;
         StreamReadCancellation cancellation;
+        // The manager reserves unpublished space until this job settles.
+        float* directMono = nullptr;
+        std::uint32_t directFrames = 0;
+        std::uint32_t verifiedFrames = 0;
+
+        std::uint64_t WindowOffset() const noexcept;
     };
     struct SlotIoJob {
         ChunkJob input;
@@ -438,13 +353,27 @@ private:
 
     struct ReadWindow {
         static constexpr std::size_t kCapacityBytes = 16 * 1024;
-        std::vector<std::uint8_t> bytes;
+        // PCM storage is aligned. Compressed packet segments may begin at any byte.
+        std::vector<float> storage;
+        std::size_t selectedOffset = 0;
+        std::size_t planeStride = 0;
+        std::uint8_t* Bytes() noexcept { return reinterpret_cast<std::uint8_t*>(storage.data()); }
+        const std::uint8_t* Selected() const noexcept {
+            return reinterpret_cast<const std::uint8_t*>(storage.data()) + selectedOffset;
+        }
+        const float* Plane(std::uint32_t ch) const noexcept {
+            return storage.data() + selectedOffset / sizeof(float) + ch * planeStride;
+        }
         std::uint64_t offset = 0;
         std::size_t validBytes = 0;
+        std::uint64_t nextPlanarFrame = 0;
+        bool slowPacketSource = false;
+        bool Resize(std::size_t size);
+        void Release() noexcept;
         std::atomic<std::uint64_t> capacityBytes{0};
     };
 
-    static constexpr int kSourceIoLane = 0;
+    static constexpr int kCleanupIoLane = 0;
     static constexpr int kPreparationIoLane = 1;
     static constexpr int kSteadyIoOwner = 2;
 
@@ -456,6 +385,9 @@ private:
         SlotIoJob io;
         ReadWindow window;
         std::uint64_t passGoal = 0;
+        std::uint64_t packetOffset = 0, packetDiscard = 0;
+        std::uint32_t packetPreviousBlock = 0;
+        bool packetCapacityLimited = false;
         std::uint64_t exceptionSerial = 0;
 #if HARKEN_ENGINE_DEV
         VnMonitorStreamFactV1 observation{};
@@ -480,36 +412,14 @@ private:
         std::uint32_t loopPassesRemaining = 1;
         std::uint32_t stagedChunk = kNoChunk;
         bool feedStopped = false;        // end reached or integrity abort
-        std::vector<float> staging;      // one verified chunk, planar
     };
 
-    struct SourceRequest {
-        std::uint64_t generation = 0;
-        VnSoundId soundId{};
-        bool replace = false;
-        std::uint64_t expectedOldGeneration = 0;
-        std::string path;
-        std::unique_ptr<StreamFile> candidate;
-        PreparationState state = PreparationState::Preparing;
-        VnResult result = VN_OK;
-        bool discard = false;
-        int ioLane = -1;
-        std::atomic<bool> cancelled{false};
-        std::atomic<std::uint64_t> metadataBytes{sizeof(StreamFile)};
-        unsigned phase = 0;
-        StreamHeader header{};
-        std::uint64_t checksum = 0;
-        std::uint32_t checksumsRead = 0;
-        MediaStreamSemanticHeaderV1 semantic;
-        std::optional<MediaContentRevisionHasherV1> revision;
-    };
     struct ServeTarget {
         std::uint32_t slot = 0, generation = 0;
         std::uint64_t writeIndex = 0, exceptionSerial = 0;
     };
     struct Request {
-        enum class Kind { Unregister, Serve, Reap } kind;
-        VnSoundId soundId{};
+        enum class Kind { Serve, Reap } kind;
         VnResult result = VN_OK;
         bool done = false, started = false, forceServe = false;
         std::uint32_t onlySlot = UINT32_MAX, onlyGeneration = 0;
@@ -517,8 +427,9 @@ private:
     };
 
     void ThreadMain();
+    std::chrono::milliseconds ServiceWaitInterval() const noexcept;
     VnResult PostAndWait(Request& request);
-    void HandleUnregister(Request& request);
+    static void SetPcmRefillInterval(StreamSlot& slot, const StreamFile& file) noexcept;
     // Caller holds m_mutex and has acquired the source's active reference.
     // The slot is private and its storage is already prepared; cannot fail.
     std::uint64_t InitializeSlot(std::uint32_t slot, std::uint32_t fileIndex,
@@ -528,10 +439,6 @@ private:
                                 std::uint32_t loopCount);
     // Source validation and I/O are split into bounded execution steps.
     // Manager methods hold m_mutex; executors touch private job data only.
-    VnResult BeginSourceImpl(VnSoundId soundId, std::shared_ptr<const StreamByteSource> source,
-        const char* path, bool replace, std::uint64_t expected, SourceToken* out);
-    VnResult RegisterSourceAndWait(VnSoundId soundId, const char* path, bool replace);
-    static void ValidateSourceSlice(SourceRequest& request);
     void SettleIo();
 #if HARKEN_ENGINE_DEV
     void CompleteReadObservation(StreamSlot& slot, const ChunkJob& job,
@@ -570,16 +477,17 @@ private:
     void DetachRetiredSlots();
     // Closes retiring files whose active and pending counts both drained.
     // Streaming thread, under the mutex (m_files mutation).
+    VnResult ResolveOpenedPackSource(const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
+                                   const std::shared_ptr<const ExternalMediaLocator>& locator);
     void CloseDrainedRetiringFiles();
     void ServeSlots();
 
     struct IoLane {
-        enum class Kind { Chunk, Source, Cleanup } kind = Kind::Chunk;
+        enum class Kind { Chunk, Cleanup } kind = Kind::Chunk;
         std::atomic<unsigned> state{0}; // idle, queued, running, completed
         std::atomic<bool> cancelled{false};
         ChunkJob chunk;
         StreamSlot* slot = nullptr;
-        SourceRequest* request = nullptr;
         std::unique_ptr<StreamFile> cleanup;
         bool valid = false, exception = false;
 #if HARKEN_ENGINE_DEV
@@ -587,24 +495,23 @@ private:
 #endif
         std::thread thread;
     };
-    // Stages one whole verified chunk into `staging`. False on a short read or a
+    // Selects and verifies one whole chunk in the slot-owned window. False on a short read or a
     // checksum mismatch; the caller decides what that means for the slot, since
     // only the caller knows the slot. Static: the job depends on nothing but its
     // arguments, which is what makes it relocatable.
 #if HARKEN_ENGINE_DEV
-    static bool RunChunkJob(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
+    static bool RunChunkJob(ChunkJob& job, ReadWindow& window,
                             VnMonitorStreamFactV1& readFacts);
 #else
-    static bool RunChunkJob(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window);
+    static bool RunChunkJob(ChunkJob& job, ReadWindow& window);
 #endif
-    static bool ReadChunk(const ChunkJob& job, std::vector<float>& staging, ReadWindow& window,
+    static bool ReadDirectMono(ChunkJob& job, const StreamByteSource& source, StreamReadStatus& readStatus);
+    static bool ReadChunk(const ChunkJob& job, ReadWindow& window,
                           const StreamByteSource& source);
-    static bool TryCopyReadWindow(const ChunkJob& job, std::vector<float>& staging,
-                                  const ReadWindow& window) noexcept;
-    static bool ValidateChunk(const ChunkJob& job,
-                              const std::vector<float>& staging,
-                              std::uint64_t checksum);
-    static void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
+    static bool SelectWindowChunk(const ChunkJob& job, ReadWindow& window) noexcept;
+    static bool ValidateChunk(const ChunkJob& job, const ReadWindow& window);
+    void RecordRingHighWater(const StreamRing& ring) noexcept;
+    void CompleteChunk(StreamSlot& slot, const ChunkJob& job,
                               bool valid);
 
     struct ServiceCursor {
@@ -614,8 +521,12 @@ private:
         bool scalarOnly = false;
     };
     ServiceCursor BeginSlotService(StreamSlot& slot) const;
+    static void ResetPacketCursor(StreamSlot&, const StreamFile&);
+    bool AdvancePacketSlot(ServiceCursor&, ChunkJob*);
     bool AdvanceSlot(ServiceCursor& cursor, ChunkJob* job);
 
+    VorbisCodec* const m_codec;
+    const std::size_t m_externalDecodeBudget;
     std::uint32_t m_ringFrames = 0; // per-slot capacity, power of two
     const std::uint32_t m_prebufferMs;
 
@@ -629,7 +540,6 @@ private:
     const std::uint32_t m_slotLimit;
     GrowingRowStorage<StreamSlot> m_slots;
     std::uint32_t m_pendingPromotionCount = 0;
-    std::vector<std::unique_ptr<SourceRequest>> m_sourceRequests;
     std::vector<std::unique_ptr<IoLane>> m_ioLanes;
     std::atomic<bool> m_ioStop{false};
     std::atomic<bool> m_ioShutdownReady{false};
@@ -638,8 +548,13 @@ private:
     std::condition_variable m_steadyWake;
     std::deque<StreamSlot*> m_readySteady; // one entry per outstanding steady slot
     std::unique_ptr<StreamFile> m_cleanup;
+    struct RefillCandidate {
+        StreamSlot* slot;
+        double remainingSeconds;
+    };
+    std::vector<RefillCandidate> m_refillCandidates;
     std::vector<std::shared_ptr<const StreamByteSource>> m_adoptedSources;
-    std::size_t m_sourceCursor = 0, m_slotCursor = 0;
+    std::size_t m_slotCursor = 0;
     friend struct detail::StreamManagerTestAccess;
     std::array<GrowingRowStorage<float>, kMaxChannels> m_ringStorage;
     // Logic-owned backing demand follows the existing file pending references.
@@ -648,11 +563,10 @@ private:
     // Request transport between the logic and streaming threads. The
     // audio thread never touches any of this.
     mutable std::mutex m_mutex;
-    std::condition_variable m_wake;  // streaming thread waits here
+    StreamServiceWake m_serviceWake;
     std::condition_variable m_done;  // requesters wait here
     std::deque<Request*> m_requests;
     bool m_shutdown = false;
-    bool m_serviceRequested = false; // under m_mutex
 
     // Active finite service barriers. Callers own them until completion;
     // asynchronous I/O jobs never borrow the callers' stack storage.

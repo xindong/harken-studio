@@ -1449,7 +1449,7 @@ TEST(VoicePool, OriginalOwnerRequiresGenuinePreparationAndRejectsDuplicateIssuan
     const auto desc = MonoDesc(samples, kSampleRate);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &desc));
     auto& engine = *session.Engine();
-    harken::VoicePool foreign(engine.config, &engine.tables, &engine.multirateTables,
+    harken::VoicePool foreign(engine.config, &engine.tables, nullptr,
         &engine.biquadTrig, engine.effectBank, engine.dynamicRoutes);
     harken::VoicePool::PreparedCommitProof proof;
     harken::VoicePool::OriginalVoiceOwner owner, other;

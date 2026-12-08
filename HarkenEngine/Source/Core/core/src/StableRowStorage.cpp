@@ -129,6 +129,30 @@ bool StablePageReservation::CommitThrough(std::size_t bytes) noexcept {
     return committed == requested;
 }
 
+bool StablePageReservation::PrechargeControlPrefix(std::size_t bytes) noexcept {
+#if defined(_WIN32)
+    if (memguard::IsAudioTagged() || committedPages_ || suffixCommittedBytes_ || bytes > reservedBytes_) return false;
+    if (bytes <= committedBytes_) return true;
+    std::size_t target = 0;
+    if (!RoundUp(bytes, pageBytes_, &target)) return false;
+    const auto pages = (target - committedBytes_) / pageBytes_;
+    if (pages > remainingPagesForTests_) {
+        if (ScopedPageCommitFaultForTests::Active()) RecordLogicAllocFailure(LogicAllocSite::EngineStorage);
+        return false;
+    }
+    auto* first = static_cast<std::byte*>(address_) + committedBytes_;
+    if (!VirtualAlloc(first, target - committedBytes_, MEM_COMMIT, PAGE_READWRITE)) {
+        RecordLogicAllocFailure(LogicAllocSite::EngineStorage);
+        return false;
+    }
+    if (remainingPagesForTests_ != SIZE_MAX) remainingPagesForTests_ -= pages;
+    committedBytes_ = target;
+    return true;
+#else
+    return CommitThrough(bytes);
+#endif
+}
+
 bool StablePageReservation::CommitSuffixFrom(std::size_t offset) noexcept {
     if (memguard::IsAudioTagged() || committedPages_ != nullptr || offset > suffixEndBytes_)
         return false;

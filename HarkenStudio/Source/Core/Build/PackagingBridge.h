@@ -4,6 +4,7 @@
 #include "RuntimeBridge/MediaRegistry.h"
 #include "RuntimeBridge/ProjectSyncBridge.h"
 #include "RuntimeBridge/MediaServices.h"
+#include <harken_studio/PackMediaReference.h>
 
 // PackagingBridge -- packaging / asset-pipeline cluster of the runtime bridge.
 //
@@ -204,13 +205,8 @@ struct PackBindingAttachment
 
 struct PackMediaDesc
 {
-    harken::studio::types::ObjectId sourceId = {}; // new .pack entry id (runtime stable sound id)
-    uint32_t authoringSourceId = 0; // editor source row, for diagnostics/UI only
     QString sourcePath;
     std::shared_ptr<const std::vector<float>> interleavedSamples;
-    std::shared_ptr<const VorbisEncoder::ResidentVorbisBlob> residentVorbis;
-    uint64_t encodedFrameCount = 0;
-    QString contentHash;
     bool downmixToMono = false;
     bool loopable = false;
     uint64_t loopStartFrame = 0;
@@ -233,7 +229,6 @@ public:
     PackBuildSession& operator=(const PackBuildSession&) = delete;
 
     void setInitPack(bool enable);
-    void setMediaCache(std::shared_ptr<harkenizer::resourcecompiler::MediaCache> cache);
 
     void addBus(const PackBus& bus);
     void addBusSend(const PackBusSend& send);
@@ -244,7 +239,8 @@ public:
     void addMeterWiring(const PackMeterWiring& wiring);
     void addBinding(const PackParameterBinding& binding);
     void addBindingAttachment(const PackBindingAttachment& attachment);
-    void addMedia(const PackMediaDesc& media);
+    void addMediaReference(const PackSoundMediaReference& reference);
+    bool addEmbeddedMedia(types::ObjectId mediaId, const QByteArray& image);
     void addWarning(const QString& warning);
 
     QString inputFingerprint();
@@ -261,14 +257,18 @@ public:
         std::shared_ptr<const std::vector<float>> media;
         std::shared_ptr<const std::vector<uint8_t>> encodedBytes;
 
+        QByteArray embeddedBytes;
+
         const uint8_t* mediaData() const
         {
+            if (!embeddedBytes.isEmpty()) return reinterpret_cast<const uint8_t*>(embeddedBytes.constData());
             if (encodedBytes) return encodedBytes->data();
             return media ? reinterpret_cast<const uint8_t*>(media->data()) : nullptr;
         }
 
         std::size_t mediaBytes() const
         {
+            if (!embeddedBytes.isEmpty()) return static_cast<std::size_t>(embeddedBytes.size());
             if (encodedBytes) return encodedBytes->size();
             return media ? media->size() * sizeof(float) : 0;
         }

@@ -6,6 +6,8 @@
 #include "ProjectPlatform.h"
 #include "Tooling/Harkenizer/Core/VorbisEncoder.h"
 
+#include "Tooling/Harkenizer/ResourceCompiler/ResidentVorbis.h"
+
 #include <QByteArray>
 #include <QHash>
 #include <QMutex>
@@ -49,6 +51,7 @@ struct MaterializedArtifact
     QString path;
     QString cacheKey;
     uint32_t sampleRate = 0;
+    uint64_t frameCount = 0;
     uint16_t channels = 0;
     uint64_t loopStartFrame = 0;
     uint64_t loopEndFrame = 0;
@@ -56,7 +59,7 @@ struct MaterializedArtifact
     bool cacheHit = false;
     QString contentHash;
     std::shared_ptr<const std::vector<float>> samples;
-    std::shared_ptr<const VorbisEncoder::EncodedMedia> encodedMedia;
+    std::shared_ptr<const VorbisEncoder::ResidentVorbisBlob> residentVorbis;
     QByteArray cacheImage;
     uint64_t revision = 0;
     uint64_t outputBytes = 0;
@@ -88,6 +91,8 @@ struct PreparedMedia
     uint64_t loopEndFrame = 0;
 };
 
+QString mediaId(const SoundSourceDef& source, const QString& language, double scheduleOffsetSec,
+                const QUuid& conversionPreset);
 QString cacheKey(const QString& inputFingerprint, const SoundSourceDef& source,
                  double scheduleOffsetSec, const std::optional<ResolvedConversion>& conversion,
                  const AudioMetadata& metadata);

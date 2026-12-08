@@ -180,36 +180,6 @@ TEST(ObjectId, PackDirectoryKeepsUuidSeparateFromRelationOrdinal)
     EXPECT_EQ(bytes.back(), 0xa5);
 }
 
-TEST(ObjectId, StreamTocPreservesUuidAndFollowingFields)
-{
-    harken::StreamTocEntry entry{};
-    entry.soundId = {0xcacc73dc2e344d29, 0x894f3ed9db63e6fa};
-    entry.sampleRate = 48000;
-    entry.channelCount = 2;
-    entry.frameCount = 1000;
-    entry.payloadOffset = 512;
-    entry.payloadBytes = 8000;
-    entry.chunkChecksumOffset = 9000;
-    entry.chunkCount = 10;
-    entry.loopStartFrame = 3;
-    entry.loopEndFrame = 999;
-    std::array<uint8_t, HK_PACK_STREAM_FILE_TOC_ENTRY_BYTES + 2> bytes{};
-    bytes.front() = bytes.back() = 0xa5;
-    harken::SerializeStreamTocEntry(entry, bytes.data() + 1);
-    const auto decoded = harken::ParseStreamTocEntry(bytes.data() + 1);
-    EXPECT_EQ(decoded.soundId, entry.soundId);
-    EXPECT_EQ(decoded.sampleRate, entry.sampleRate);
-    EXPECT_EQ(decoded.channelCount, entry.channelCount);
-    EXPECT_EQ(decoded.frameCount, entry.frameCount);
-    EXPECT_EQ(decoded.payloadOffset, entry.payloadOffset);
-    EXPECT_EQ(decoded.payloadBytes, entry.payloadBytes);
-    EXPECT_EQ(decoded.chunkChecksumOffset, entry.chunkChecksumOffset);
-    EXPECT_EQ(decoded.chunkCount, entry.chunkCount);
-    EXPECT_EQ(decoded.loopStartFrame, entry.loopStartFrame);
-    EXPECT_EQ(decoded.loopEndFrame, entry.loopEndFrame);
-    EXPECT_EQ(bytes.front(), 0xa5);
-    EXPECT_EQ(bytes.back(), 0xa5);
-}
 
 TEST(ObjectId, RemoteCommandsDistinguishObjectIdentityFromInstanceHandles)
 {

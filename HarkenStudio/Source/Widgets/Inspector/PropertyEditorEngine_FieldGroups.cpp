@@ -3,7 +3,7 @@
 
 #include "Core/ActionManager.h"
 #include "Core/Components/VMixNode.h"
-#include "Core/ConversionEditing.h"
+#include "Core/UndoCommands.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/PropertyEditSession.h"
@@ -41,6 +41,11 @@ protected:
         setChecked(inherit);
     }
 };
+
+bool supportsSelection(FieldGroupId group)
+{
+    return group == FieldGroupId::Conversion || group == FieldGroupId::MediaLoading;
+}
 
 QString groupName(FieldGroupId group)
 {
@@ -189,10 +194,10 @@ bool PropertyEditorEngine::supportsPlatformLocal(const QString& field) const
 std::optional<PlatformLocalAddress> PropertyEditorEngine::platformLocalAddress(const QString& field) const
 {
     using Kind = PlatformLocalAddress::Kind;
-    if (!currentItem_ || !supportsPlatformLocal(field) || (conversionViews_.size() > 1 && fieldGroup(field) == FieldGroupId::Conversion)) return {};
+    if (!currentItem_ || !supportsPlatformLocal(field)) return {};
     if (const auto group = fieldGroup(field)) {
         const auto found = groupBindings_.find(*group);
-        if (found == groupBindings_.end() || !found->second.view.valid) return {};
+        if (found == groupBindings_.end() || !found->second.view.valid || !found->second.selection.empty()) return {};
         return PlatformLocalAddress{Kind::GroupField, field, *group, found->second.view.canInherit};
     }
     if (FilterAuthoring::isField(field)) return PlatformLocalAddress{Kind::Filter, field};
@@ -266,6 +271,7 @@ void PropertyEditorEngine::buildGroupHeader(FieldGroupId group, CollapsibleSecti
         case FieldGroupId::Effect: label = tr("Inherit Effects"); break;
         case FieldGroupId::SpatialRating: label = tr("Inherit Spatial Rating"); break;
         case FieldGroupId::Conversion: label = tr("Inherit Conversion"); break;
+        case FieldGroupId::MediaLoading: label = tr("Inherit Media Loading"); break;
         }
     }
     auto* inherit = new InheritCheckBox(label, header);
@@ -305,22 +311,21 @@ bool PropertyEditorEngine::groupContextMatches(
     const auto& manager = ProjectManager::instance();
     const auto* item = manager.findItemByGuid(view.definition);
     if (item != currentItem_ || item->fieldGroups != view.expectedBefore) return false;
-    if (view.group == FieldGroupId::Conversion)
-        for (const auto& selected : conversionViews_) {
-            const auto* target = manager.findItemByGuid(selected.definition);
-            if (!target || target->fieldGroups != selected.expectedBefore) return false;
-        }
+    for (const auto& selected : groupBindings_.at(view.group).selection) {
+        const auto* target = manager.findItemByGuid(selected.definition);
+        if (!target || target->fieldGroups != selected.expectedBefore) return false;
+    }
     return true;
 }
 
-void PropertyEditorEngine::setConversionSelection(const QList<ProjectItem*>& items)
+void PropertyEditorEngine::setFieldGroupSelection(const QList<ProjectItem*>& items)
 {
     QVector<QUuid> selected;
     for (const auto* item : items)
         if (item && !selected.contains(item->guid)) selected.append(item->guid);
     if (!currentItem_ || !selected.contains(currentItem_->guid)) selected.clear();
-    if (selected == conversionSelection_) return;
-    conversionSelection_ = std::move(selected);
+    if (selected == fieldGroupSelection_) return;
+    fieldGroupSelection_ = std::move(selected);
     refreshFieldGroups();
 }
 
@@ -445,17 +450,17 @@ void PropertyEditorEngine::refreshFieldGroups()
     const bool wasUpdating = updating_;
     updating_ = true;
     const auto* project = ProjectManager::instance().currentProject();
-    conversionViews_.clear();
     std::optional<FieldGroupInspectorRead> reader;
     if (project && currentItem_ && !groupBindings_.empty()) reader.emplace(*project);
     for (auto& [group, binding] : groupBindings_) {
         binding.view = reader
             ? reader->read(currentItem_->guid, group, context)
             : FieldGroupInspectorView{};
-        if (group == FieldGroupId::Conversion && project && currentItem_
-            && conversionSelection_.size() > 1) {
+        binding.selection.clear();
+        if (supportsSelection(group) && project && currentItem_
+            && fieldGroupSelection_.size() > 1) {
             auto& aggregate = binding.view;
-            for (const auto& guid : conversionSelection_) {
+            for (const auto& guid : fieldGroupSelection_) {
                 auto selected = reader->read(guid, group, context);
                 aggregate.valid &= selected.valid;
                 aggregate.canInherit &= selected.canInherit;
@@ -463,7 +468,7 @@ void PropertyEditorEngine::refreshFieldGroups()
                 aggregate.inheritanceMixed |= selected.inheritanceMixed
                     || selected.effectiveInherit != aggregate.effectiveInherit;
                 aggregate.diagnostics.append(selected.diagnostics);
-                conversionViews_.push_back(std::move(selected));
+                binding.selection.push_back(std::move(selected));
             }
         }
         const auto& view = binding.view;
@@ -473,7 +478,7 @@ void PropertyEditorEngine::refreshFieldGroups()
         for (const auto& inherit : binding.inheritControls) {
             if (!inherit) continue;
             QSignalBlocker blocker(inherit);
-            inherit->setVisible(group != FieldGroupId::Conversion || view.canInherit);
+            inherit->setVisible(!supportsSelection(group) || view.canInherit);
             inherit->setEnabled(view.valid && view.canInherit);
             inherit->setTristate(view.inheritanceMixed);
             inherit->setCheckState(view.inheritanceMixed ? Qt::PartiallyChecked
@@ -572,11 +577,10 @@ QVariant PropertyEditorEngine::groupFieldValue(
     if (found == groupBindings_.end()) return {};
     const auto& view = preview ? *preview : found->second.view;
     auto value = view.field(field);
-    if (*group == FieldGroupId::Conversion && conversionViews_.size() > 1)
-        for (const auto& selected : conversionViews_) {
-            const auto other = selected.field(field);
-            if (!selected.valid || !other.valid || other.value != value.value) return {};
-        }
+    for (const auto& selected : found->second.selection) {
+        const auto other = selected.field(field);
+        if (!selected.valid || !other.valid || other.value != value.value) return {};
+    }
     if (!view.valid || !value.valid) return {};
     if (value.value.metaType().id() == QMetaType::QUuid)
         return referenceEditorValue(value.value);
@@ -667,10 +671,16 @@ bool PropertyEditorEngine::applyGroupFieldView(FieldBinding& binding, const Fiel
         binding.drawer->bind(binding.widget, value, currentItem_);
     } else if (value.isValid()) {
         setGroupFieldWidgetValue(binding, value);
+    } else if (*group == FieldGroupId::MediaLoading && !found->second.selection.empty()) {
+        if (auto* check = qobject_cast<QCheckBox*>(binding.widget.data())) {
+            QSignalBlocker blocker(check);
+            check->setTristate(true);
+            check->setCheckState(Qt::PartiallyChecked);
+        }
     }
     if (ProjectManager::instance().currentProject()) {
         QString tooltip = reader ? reader->sourceTooltip(view, binding.field) : QString();
-        if (!value.isValid() && conversionViews_.size() > 1)
+        if (!value.isValid() && !found->second.selection.empty())
             tooltip.prepend(tr("Mixed values across selected objects.\n"));
         binding.groupTooltip = tooltip;
         binding.widget->setToolTip(tooltip);
@@ -739,6 +749,12 @@ void PropertyEditorEngine::commitFieldChange(
         return;
     }
     auto args = groupArgs.value_or(groupBindings_.at(*group).view.actionArgs(!supportsPlatformLocal(field)));
+    if (*group == FieldGroupId::MediaLoading) {
+        args.insert(QStringLiteral("field"), field);
+        args.insert(QStringLiteral("value"), value.toBool());
+        executeGroupAction(*group, QStringLiteral("set_field_group_field"), std::move(args));
+        return;
+    }
     if (*group == FieldGroupId::Conversion) {
         const auto ref = referenceActionValue(value);
         if (!ref) return;
@@ -763,29 +779,48 @@ void PropertyEditorEngine::commitFieldChange(
 
 void PropertyEditorEngine::executeGroupAction(FieldGroupId group, const QString& action, QJsonObject args)
 {
-    if (group == FieldGroupId::Conversion && conversionViews_.size() > 1) {
-        const auto& view = groupBindings_.at(group).view;
-        if (!groupContextMatches(view, groupEditRevision_)) return;
-        QVector<QUuid> definitions;
-        QVector<FieldGroupDefinitionSnapshot> expected;
-        for (const auto& selected : conversionViews_) {
-            definitions.append(selected.definition);
-            expected.append({selected.definition, selected.expectedBefore});
+    auto& binding = groupBindings_.at(group);
+    if (!binding.selection.empty()) {
+        if (!groupContextMatches(binding.view, groupEditRevision_)) return;
+        FieldGroupEditRequest request;
+        request.group = group;
+        request.scopes = binding.view.editScopes;
+        if (action == QLatin1String("set_field_group_mode")) {
+            request.scopes = {true, {}};
+            request.operation = SetFieldGroupMode{args.value(QStringLiteral("mode")) == QLatin1String("Inherit")
+                ? FieldGroupMode::Inherit : FieldGroupMode::Local};
+        } else if (group == FieldGroupId::MediaLoading) {
+            const auto field = args.value(QStringLiteral("field")) == QLatin1String("stream")
+                ? MediaLoadingField::Stream : MediaLoadingField::SeparateMediaFile;
+            request.operation = SetMediaLoadingField{field, args.value(QStringLiteral("value")).toBool()};
+        } else {
+            const auto settings = QUuid(args.value(QStringLiteral("value")).toString());
+            request.operation = SetConversionFieldGroup{ConversionFieldGroup{toFieldGroupGuid(settings)}};
         }
-        const auto inherit = action == QLatin1String("set_field_group_mode")
-            ? std::optional<bool>(args.value(QStringLiteral("mode")) == QJsonValue(QStringLiteral("Inherit")))
-            : std::nullopt;
-        const auto settings = action == QLatin1String("set_field_group_field")
-            ? std::optional<QUuid>(QUuid(args.value(QStringLiteral("value")).toString())) : std::nullopt;
-        const auto platform = inherit || view.editScopes.shared ? PlatformScope{}
-            : PlatformScope{fromFieldGroupGuid(view.editScopes.platforms.front())};
+        const auto selection = binding.selection;
         cancelGroupEdits();
-        QString error;
-        const bool changed = ConversionEditing::setObjects(ProjectManager::instance(),
-            definitions, inherit, settings, platform, expected, this, &error);
-        groupBindings_.at(group).error = error;
+        PropertyEditSession::finishAllActive(true);
+        auto& manager = ProjectManager::instance();
+        QVector<FieldGroupDefinitionSnapshot> before, after;
+        for (const auto& selected : selection) {
+            request.definition = selected.definition;
+            request.expectedBefore = selected.expectedBefore;
+            const auto prepared = prepareFieldGroupEdit(*manager.currentProject(), request);
+            if (!prepared.ok()) {
+                groupBindings_.at(group).error = prepared.diagnostics.front().message;
+                refreshFieldGroups();
+                return;
+            }
+            if (prepared.changed) {
+                before.append({selected.definition, *prepared.before});
+                after.append({selected.definition, *prepared.after});
+            }
+        }
+        const auto text = group == FieldGroupId::Conversion ? tr("Set Object Conversion") : tr("Set Media Loading");
+        const bool success = commitFieldGroupSnapshots(manager, text, std::move(before), std::move(after), this);
+        groupBindings_.at(group).error = success ? QString() : tr("Selected objects changed before commit");
         refreshFieldGroups();
-        if (changed) emit fieldGroupChanged();
+        if (success) emit fieldGroupChanged();
         return;
     }
     cancelGroupEdits(action == QStringLiteral("set_field_group_field")
@@ -809,7 +844,7 @@ void PropertyEditorEngine::executeGroupAction(FieldGroupId group, const QString&
 
 void PropertyEditorEngine::showGroupMenu(FieldGroupId group, QWidget* parent, const QPoint& globalPosition)
 {
-    if (group == FieldGroupId::Conversion && conversionViews_.size() > 1) return;
+    if (!groupBindings_.at(group).selection.empty()) return;
     refreshFieldGroups();
     auto& binding = groupBindings_.at(group);
     if (!binding.view.valid) return;

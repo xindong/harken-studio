@@ -1,8 +1,12 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "harken/media/PackTable.h"
+#include "harken/media/PackLogicImage.h"
+#include "harken/media/RuntimeMedia.h"
+#include "harken/media/PackMediaRange.h"
 #include "harken/media/PackFormatV2.h"
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <new>
 #include <limits>
@@ -14,6 +18,107 @@
 namespace {
 
 static_assert(std::is_nothrow_destructible_v<harken::PackTable::PreparedSetMutation>);
+
+TEST(CanonicalPackSetStorage, StreamReferenceReadsOnlyMetadataAndRejectsCorruptionOnFirstAccess) {
+    class Counted final : public harken::StreamByteSource {
+    public:
+        std::vector<std::uint8_t> bytes;
+        std::size_t payload = 0;
+        mutable std::size_t payloadReads = 0;
+        std::uint64_t ByteCount() const noexcept override { return bytes.size(); }
+        harken::StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
+                                       harken::StreamReadCancellation) const override {
+            if (offset > bytes.size() || count > bytes.size() - offset) return {};
+            if (offset + count > payload) ++payloadReads;
+            std::memcpy(out, bytes.data() + offset, count);
+            return {harken::StreamReadStatus::Ok, count};
+        }
+    };
+    constexpr auto sound = VN_OBJECT_ID(1, 129);
+    constexpr auto media = VN_OBJECT_ID(2, 812);
+    constexpr std::size_t frames = 8193;
+    std::vector<float> pcm(frames, 0.125f);
+    auto file = std::make_shared<Counted>();
+    harken::RuntimeMediaInfo info{};
+    info.sampleRate = 48000;
+    info.channelCount = 1;
+    info.frameCount = frames;
+    info.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
+    ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info,
+        {reinterpret_cast<const std::uint8_t*>(pcm.data()), pcm.size() * sizeof(float)}, file->bytes));
+    file->payload = harken::LoadLE64(file->bytes.data() + offsetof(HkRuntimeMediaHeader, payloadOffset));
+    harken::PackCanonicalImage image;
+    image.soundMediaReferences.push_back({sound, media, HK_PACK_MEDIA_LOCATION_EMBEDDED, HK_PACK_MEDIA_LOAD_STREAM});
+    harken::PackTocEntry row{};
+    row.soundId = sound;
+    row.blobBytes = file->bytes.size();
+    row.blobChecksum = harken::LoadLE64(file->bytes.data() + offsetof(HkRuntimeMediaHeader, metadataHash));
+    image.media.push_back(row);
+    harken::PCMRegistry registry;
+    harken::detail::PackDecodeCharge charge;
+    std::vector<harken::PCMRegistry::PreparedPackSamples> owners;
+    ASSERT_EQ(VN_CAPABILITY_UNAVAILABLE, harken::PreparePackRuntimeMediaSpan(image, file->bytes,
+        registry, nullptr, owners, charge, SIZE_MAX));
+    ASSERT_TRUE(owners.empty());
+    ASSERT_EQ(VN_OK, harken::PreparePackRuntimeMedia(image, file, registry, nullptr, owners, charge, 0));
+    EXPECT_EQ(0u, file->payloadReads);
+    ASSERT_EQ(1u, owners.size());
+    const auto* range = owners.front().Range();
+    ASSERT_NE(nullptr, range);
+    std::vector<float> block;
+    ASSERT_TRUE(harken::ReadVerifiedPackMediaChunk(*range, 0, block));
+    ASSERT_FALSE(block.empty());
+    EXPECT_EQ(0.125f, block.front());
+    ASSERT_GT(file->payloadReads, 0u);
+    image.soundMediaReferences.front().loadMode = HK_PACK_MEDIA_LOAD_RESIDENT;
+    std::vector<harken::PCMRegistry::PreparedPackSamples> resident;
+    ASSERT_GT(file->bytes.size(), pcm.size() * sizeof(float));
+    ASSERT_EQ(VN_OK, harken::PreparePackRuntimeMediaSpan(image, file->bytes, registry, nullptr, resident, charge,
+                                                pcm.size() * sizeof(float)));
+    ASSERT_EQ(1u, resident.size());
+    EXPECT_EQ(pcm.back(), resident.front().View().ReadSample(0, pcm.size() - 1));
+    file->bytes[file->payload] ^= 1;
+    EXPECT_FALSE(harken::ReadVerifiedPackMediaChunk(*range, 0, block));
+    const auto originalOwner = range;
+    EXPECT_NE(VN_OK, harken::PreparePackRuntimeMediaSpan(image, file->bytes, registry, nullptr, owners, charge, SIZE_MAX));
+    ASSERT_EQ(1u, owners.size());
+    EXPECT_EQ(originalOwner, owners.front().Range());
+}
+
+TEST(CanonicalPackSetStorage, TwoSoundsSharingRuntimeMediaKeepIndependentRegistrationAndOneAllocation) {
+    constexpr auto first = VN_OBJECT_ID(10, 1);
+    constexpr auto second = VN_OBJECT_ID(10, 2);
+    std::vector<float> pcm(256, 0.375f);
+    const float* plane = pcm.data();
+    VnPCMDesc shape{};
+    shape.structSize = sizeof(shape);
+    shape.channels = 1;
+    shape.frames = pcm.size();
+    shape.sampleRate = 48000;
+    shape.layout = VN_PCM_LAYOUT_PLANAR;
+    shape.samplesPlanar = &plane;
+    shape.policy = VN_PCM_POLICY_COPY;
+    harken::PCMRegistry registry;
+    harken::PCMRegistry::PreparedPackSamples source;
+    ASSERT_EQ(VN_OK, registry.PreparePackSamples(first, &shape, &source));
+    auto alias = source.ShareForSound(second);
+    std::array<harken::PCMRegistry::PackReferenceRegistration, 2> rows{};
+    rows[0].soundId = first;
+    rows[0].samples = &source;
+    rows[1].soundId = second;
+    rows[1].samples = &alias;
+    harken::PCMRegistry::PreparedPackMutation txn;
+    ASSERT_EQ(VN_OK, registry.PreparePackMutation(rows.data(), rows.size(), 0, &txn));
+    registry.CommitPreparedPackMutation(&txn);
+    const auto a = registry.ReferenceOf(first, registry.CookieOf(first));
+    const auto b = registry.ReferenceOf(second, registry.CookieOf(second));
+    ASSERT_TRUE(a.Valid() && b.Valid());
+    EXPECT_NE(a.Cookie(), b.Cookie());
+    EXPECT_NE(a.View().useCount, b.View().useCount);
+    ASSERT_NE(nullptr, a.Cost().resource);
+    EXPECT_EQ(a.Cost().resource, b.Cost().resource);
+    EXPECT_EQ(pcm.back(), b.View().ReadSample(0, pcm.size() - 1));
+}
 
 struct SetStorageMember {
     harken::PackTable::AlignedBuffer bytes;
@@ -603,10 +708,10 @@ TEST(CanonicalPackSetStorage, IndependentContentSurvivesRawReaderWithoutReferenc
         ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({next.Input(handleB)}, {}, registry, &replacement));
         const auto bytes = packs.Entries(handleB)->front().registration.Cost().privateBytes;
         ASSERT_GT(bytes, 0u);
-        EXPECT_FALSE(packs.FitsResidentMediaBudget(replacement, 2 * bytes, 0));
-        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 3 * bytes, 0));
+        EXPECT_FALSE(packs.FitsResidentMediaBudget(replacement, 2 * bytes));
+        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 3 * bytes));
         raw.useCount->fetch_sub(1, std::memory_order_acq_rel);
-        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 2 * bytes, 0));
+        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 2 * bytes));
         raw.useCount->fetch_add(1, std::memory_order_acq_rel);
         packs.CommitPreparedSet(&replacement, registry);
     }

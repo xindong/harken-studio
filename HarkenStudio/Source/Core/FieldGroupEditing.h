@@ -57,10 +57,18 @@ struct ClearFieldGroupFieldOverride {
 
 struct ClearConversionFieldGroupOverride {};
 
+struct SetMediaLoadingField {
+    MediaLoadingField field;
+    bool value;
+};
+
+struct ClearMediaLoadingOverride {};
+
 using FieldGroupEditOperation = std::variant<
     SetFieldGroupMode, RebuildLocalFieldGroup,
     SetFieldGroupField, ReplaceFieldGroupSends, ReplaceFieldGroupSidechains, ReplaceFieldGroupEffects,
-    SetConversionFieldGroup, ClearFieldGroupFieldOverride, ClearConversionFieldGroupOverride>;
+    SetConversionFieldGroup, ClearFieldGroupFieldOverride, ClearConversionFieldGroupOverride,
+    SetMediaLoadingField, ClearMediaLoadingOverride>;
 
 struct FieldGroupEditRequest {
     QUuid definition;

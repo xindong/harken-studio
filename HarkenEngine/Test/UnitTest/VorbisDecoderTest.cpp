@@ -5,8 +5,6 @@
 #include "AllocationProbe.h"
 #include <gtest/gtest.h>
 #include <algorithm>
-#include <chrono>
-#include <cstdlib>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -180,41 +178,43 @@ TEST(VorbisDecoder, PoolReordersCanonicalChannelsWithoutAllocatingOnRenderRetire
     }
 }
 
-TEST(VorbisDecoder, DISABLED_DesktopDecodeTiming) {
-    const auto fixture = harken::test::MakeVorbisFixture(2);
-    harken::VorbisMedia media;
-    ASSERT_TRUE(harken::ParseVorbisTestMedia(fixture.media.data(), fixture.media.size(), media));
-    harken::VorbisSettingsCache cache; ASSERT_TRUE(cache.Initialize(kSetupBudget));
-    harken::VorbisWorkspace workspace; ASSERT_TRUE(workspace.Initialize());
-    harken::VorbisPrepareResult status;
-    auto settings = cache.Prepare(media, kSetupBudget, status); ASSERT_NE(settings, nullptr);
-    for (unsigned voices : {1u, 128u}) {
-        const auto stateBytes = harken::VorbisStatePool::RequiredBytes(*settings);
-        harken::VorbisStatePool pool;
-        std::vector<harken::VorbisStatePool::State*> states;
-        for (unsigned i = 0; i < voices; ++i) { states.push_back(pool.Acquire(settings)); ASSERT_NE(states.back(), nullptr); }
-        std::vector<double> timings; timings.reserve(media.packetBytes / 2 * 10);
-        bool ok = true; std::uint64_t produced = 0;
-        for (unsigned repeat = 0; repeat < 10; ++repeat) {
-            for (auto* state : states) state->Restart();
-            for (std::uint64_t at = 0; at < media.packetBytes;) {
-                const std::uint8_t* packet; std::uint32_t bytes; ASSERT_TRUE(media.Packet(at, packet, bytes));
-                const auto begin = std::chrono::steady_clock::now();
-                for (auto* state : states) {
-                    const float* pcm[8]{}; unsigned count = 0;
-                    if (!state->Decode(workspace, packet, bytes, pcm, count)) ok = false;
-                    produced += count;
-                }
-                const auto end = std::chrono::steady_clock::now();
-                timings.push_back(std::chrono::duration<double, std::micro>(end - begin).count());
-                at += bytes + 2;
+TEST(VorbisDecoder, RateAndQualityMatrixMatchesIndependentReferenceAcrossSeekAndLoop) {
+    harken::VorbisCodec codec(0);
+    std::vector<std::pair<unsigned, unsigned>> specs;
+    for (unsigned quality = 0; quality <= 10; ++quality) specs.emplace_back(48000, quality);
+    for (unsigned rate : {22050u, 32000u, 44100u}) specs.emplace_back(rate, 4);
+    for (const auto& [rate, quality] : specs) {
+        const auto name = "stereo-" + std::to_string(rate) + "-q" + std::to_string(quality) + ".ogg";
+        SCOPED_TRACE(name);
+        const auto frames = rate + 137u;
+        const auto loopStart = frames / 3 + 17, loopEnd = frames * 2 / 3 + 29;
+        const auto fixture = harken::test::MakeVorbisRateQualityFixture(rate, quality, false, loopStart, loopEnd);
+        harken::VorbisPrepareResult result;
+        auto source = harken::VorbisResident::Prepare(codec, fixture.media, kSetupBudget, result);
+        ASSERT_NE(source, nullptr);
+        ASSERT_EQ(rate, source->View().sampleRate);
+        ASSERT_EQ(frames, source->View().frames);
+        ASSERT_EQ(frames * 2u, fixture.reference.size());
+        auto* decoder = source->Acquire(); ASSERT_NE(decoder, nullptr);
+        const auto check = [&](std::uint64_t first, std::uint64_t end) {
+            for (auto frame = first; frame < end;) {
+                harken::PCMView output;
+                ASSERT_TRUE(decoder->Read(frame, static_cast<unsigned>(std::min<std::uint64_t>(127, end - frame)), 0, output));
+                ASSERT_GT(output.frames, 0u);
+                for (unsigned i = 0; i < output.frames; ++i)
+                    for (unsigned channel = 0; channel < 2; ++channel)
+                        ASSERT_EQ(fixture.reference[(frame + i) * 2 + channel], static_cast<const float*>(output.channels[channel])[i * output.stride]) << frame + i;
+                frame += output.frames;
             }
-        }
-        ASSERT_TRUE(ok); double total = 0; for (auto time : timings) total += time;
-        std::sort(timings.begin(), timings.end());
-        std::printf("decoder_timing voices=%u channels=2 rate=48000 packets=%zu mean_us=%.3f p99_us=%.3f max_us=%.3f ns_per_source_frame=%.3f state_pool_bytes=%zu setup_bytes=%zu tables_bytes=%zu workspace_bytes=%zu workspace_peak=%zu\n",
-            voices, timings.size(), total / timings.size(), timings[timings.size() * 99 / 100], timings.back(),
-            total * 1000 / produced, pool.Bytes(), settings->Bytes(), cache.TableBytes(), workspace.Bytes(), workspace.HighWater());
+        };
+        ASSERT_NO_FATAL_FAILURE(check(0, frames));
+        for (auto first : {frames / 2 + 1, frames - 31, 1u, loopStart})
+            ASSERT_NO_FATAL_FAILURE(check(first, std::min(frames, first + 511)));
+        for (unsigned repeat = 0; repeat < 3; ++repeat)
+            ASSERT_NO_FATAL_FAILURE(check(loopStart, loopEnd));
+        decoder->Retire(); codec.states.Collect();
+        EXPECT_EQ(0u, codec.states.Bytes());
+        EXPECT_GT(*std::max_element(fixture.reference.begin(), fixture.reference.end()), 0.01f);
     }
 }
 
@@ -242,8 +242,8 @@ TEST(VorbisDecoder, ExactAcrossLayoutsSeeksRestartsAndSharedSettings) {
                 SCOPED_TRACE(target);
                 hv_state_restart(state);
                 const auto* point = media.Seek(target);
-                auto skip = point->discardFrames + target - point->frame;
-                auto offset = point->packetOffset;
+                auto skip = point->discardFrames + target % media.seekGranularity;
+                auto offset = point->PacketOffset();
                 std::uint64_t frame = target;
                 while (frame < media.frames) {
                     const std::uint8_t* packet; std::uint32_t bytes;

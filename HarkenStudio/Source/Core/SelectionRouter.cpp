@@ -178,7 +178,7 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
             if (ip) {
                 if (placement) ip->showItemInspector(item, *placement);
                 else ip->showItemInspector(item);
-                ip->setConversionSelection(items);
+                ip->setFieldGroupSelection(items);
             }
 
             for (GridEditorPanel* panel : host_->allGridEditorPanels()) {

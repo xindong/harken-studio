@@ -15,6 +15,7 @@
 
 #include <harken/Harken.h>
 #include <harken/HarkenDevelopment.h>
+#include <harken_pack/PackMedia.h>
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -1162,14 +1163,14 @@ std::optional<PreparedPreviewMedia> runtimePreparePreviewMedia(
     };
     PreparedPreviewMedia prepared;
     if (artifact.format == ConversionFormat::Vorbis) {
-        if (!artifact.encodedMedia)
+        if (!artifact.residentVorbis || artifact.residentVorbis->bytes.size() < sizeof(HkPackVorbisHeader))
             return fail(QStringLiteral("Vorbis preview has no encoded media"));
-        const auto& encoded = *artifact.encodedMedia;
-        if (encoded.channels != artifact.channels || encoded.sampleRate != artifact.sampleRate
-            || encoded.loopStartFrame != artifact.loopStartFrame || encoded.loopEndFrame != artifact.loopEndFrame)
+        HkPackVorbisHeader header;
+        std::memcpy(&header, artifact.residentVorbis->bytes.data(), sizeof(header));
+        if (header.channels != artifact.channels || header.sampleRate != artifact.sampleRate ||
+            header.loopStartFrame != artifact.loopStartFrame || header.loopEndFrame != artifact.loopEndFrame)
             return fail(QStringLiteral("Vorbis preview metadata does not match the artifact"));
-        prepared.vorbis = VorbisEncoder::prepareResidentVorbis(encoded, error);
-        if (!prepared.vorbis) return std::nullopt;
+        prepared.vorbis = artifact.residentVorbis;
         prepared.contentRevision = prepared.vorbis->revision();
         return prepared;
     }

@@ -21,6 +21,13 @@
       ],
       "type": "object"
     },
+    "mediaFiles": {
+      "items": {
+        "pattern": "^Media/(?:[A-Za-z0-9_]{1,32}/)?(?!00000000-0000-0000-0000-000000000000(?:\\.|$))[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\\.[A-Za-z0-9_-]+)?$",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "packMetadata": {
       "additionalProperties": false,
       "properties": {
@@ -225,6 +232,9 @@
         "guid": {
           "$ref": "#/$defs/guid"
         },
+        "media": {
+          "$ref": "#/$defs/mediaFiles"
+        },
         "metadata": {
           "$ref": "#/$defs/packMetadata"
         },
@@ -252,6 +262,9 @@
     {
       "additionalProperties": false,
       "properties": {
+        "media": {
+          "$ref": "#/$defs/mediaFiles"
+        },
         "metadata": {
           "$ref": "#/$defs/packMetadata"
         },

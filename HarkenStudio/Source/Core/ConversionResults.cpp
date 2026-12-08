@@ -217,8 +217,7 @@ bool hasCachedSource(const ProjectData& project, const ResolvedConversion& conve
     const auto key = SoundSourceDerivative::cacheKey(asset.contentHash,
         SoundSourceSemantics::authoredView(source, &asset), scheduleOffsetSec, conversion, asset.metadata);
     if (key.isEmpty()) return false;
-    return QFileInfo::exists(QDir(cacheDirectory(project)).filePath(key
-        + (conversion.format == ConversionFormat::Vorbis ? QStringLiteral(".vcm") : QStringLiteral(".pcm"))));
+    return QFileInfo::exists(QDir(cacheDirectory(project)).filePath(mediaArtifactFileName(key)));
 }
 
 QJsonArray toJson(const QVector<SourceResult>& results)

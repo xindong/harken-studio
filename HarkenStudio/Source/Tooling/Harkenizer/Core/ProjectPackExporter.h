@@ -109,6 +109,8 @@ public:
         qint64  fileSize  = 0;
         int     objectCount = 0;
         int     mediaCount  = 0;
+        int     residentMediaCount = 0;
+        qint64  residentMediaBytes = 0;
         int     actionCount  = 0;
         QString error;
         QStringList warnings;
@@ -116,6 +118,7 @@ public:
         int     mediaCacheHits = 0;
         int     mediaConversions = 0;
         QJsonArray media;
+        QJsonObject publicationPlan;
         uint64_t currentWorldSemanticFingerprint = 0;
         std::map<harken::studio::types::ObjectId, uint64_t> soundContentRevisions;
         QString resourceFingerprint;

@@ -136,6 +136,7 @@ constexpr std::uint32_t kMaxDeferredMaterializationsPerQuantumCeiling = 1 << 16;
 // every slot owns a preallocated ring and can grow one whole-chunk staging
 // buffer when active. The two count ceilings alone would still admit a
 // multi-gigabyte request.
+constexpr std::uint64_t kStreamStagingBudgetPerSlot = 8ull * 1024ull * 1024ull;
 constexpr std::uint64_t kMaxStreamMemoryBytes = 256ull * 1024ull * 1024ull;
 constexpr std::uint64_t kMaxDynamicRouteMemoryBytes =
     256ull * 1024ull * 1024ull;
@@ -847,11 +848,8 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         static_cast<std::uint64_t>(kMaxChannels) * sizeof(float);
     const std::uint64_t ringBytesPerStream =
         ringFramesPow2 * bytesPerStreamFrame;
-    const std::uint64_t stagingBytesPerStream =
-        static_cast<std::uint64_t>(HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES) *
-        bytesPerStreamFrame;
     const std::uint64_t bytesPerStream =
-        ringBytesPerStream + stagingBytesPerStream;
+        ringBytesPerStream + kStreamStagingBudgetPerSlot;
     std::uint64_t streamBytes = 0;
     std::uint64_t parkTokenBytes = 0;
     std::uint64_t streamingAggregateBytes = 0;

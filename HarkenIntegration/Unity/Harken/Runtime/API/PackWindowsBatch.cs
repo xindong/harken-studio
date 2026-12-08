@@ -134,7 +134,7 @@ namespace Harken
                     owner.Handle = new Pack(packKeepResults[i + 1].handle);
                     owner.StableId = row.facts.packStableId;
                     owner.ContentHash = row.facts.contentHash;
-                    owner.ByteCount = (int)row.byteCount;
+                    owner.ByteCount = (long)row.byteCount;
                     owner.Names = metadata[index];
                     owner.NameRevision = nameRevision + (ulong)index + 1;
                     owner.CallableFingerprint = row.facts.executionFingerprint;
@@ -232,7 +232,7 @@ namespace Harken
 
         private bool CanAcquireNamedDirectory(int count)
         {
-            return HarkenEngine.NativeAbiMinor >= 3 && !namedEntryMissing && !directEntryMissing &&
+            return HarkenEngine.NativeAbi.IsAtLeast(1, 3) && !namedEntryMissing && !directEntryMissing &&
                 initSelection != null && Language.Length == 0 && !HasActionLanguageOverrides && count > 0 && count <= SmallBatchLimit &&
                 (directoryLease == null ? KnownOwnerCount == 0 :
                     directoryLease.Scope == null && directoryLease.Names.Length == count);

@@ -2,6 +2,7 @@
 #include "harken/media/VorbisMedia.h"
 #include <cstdint>
 #include <vector>
+#include <string>
 
 namespace harken::test {
 struct VorbisFixture {
@@ -10,6 +11,9 @@ struct VorbisFixture {
     std::vector<float> reference;
 };
 VorbisFixture MakeVorbisFixture(unsigned channels, bool streaming = false,
+    std::uint64_t loopStart = 0, std::uint64_t loopEnd = 0,
+    std::uint32_t granularity = 4096, bool packFormat = false, std::uint32_t leadingTrim = 0);
+VorbisFixture MakeVorbisRateQualityFixture(unsigned sampleRate, unsigned quality, bool streaming = false,
     std::uint64_t loopStart = 0, std::uint64_t loopEnd = 0,
     std::uint32_t granularity = 4096, bool packFormat = false, std::uint32_t leadingTrim = 0);
 VorbisFixture EncodeStereoLoopFixture(int rate, float quality, unsigned loopStart, unsigned loopEnd);

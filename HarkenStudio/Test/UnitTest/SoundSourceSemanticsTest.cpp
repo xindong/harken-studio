@@ -186,6 +186,46 @@ TEST(SoundSourceSemanticsTest, FrameLedgerSurvivesTheSerializedDocument)
     EXPECT_EQ(*reloaded, sources);
 }
 
+TEST(SoundSourceSemanticsTest, PublicationIdentityAndConversionRecipeTrackIndependentChanges)
+{
+    auto row = source(17);
+    AudioMetadata metadata;
+    metadata.sampleRate = 48000;
+    metadata.totalSamples = 48000;
+    ResolvedConversion first;
+    first.presetGuid = QUuid::createUuid();
+    auto second = first;
+    second.presetGuid = QUuid::createUuid();
+    const auto identity = [&](const QUuid& preset) {
+        return SoundSourceDerivative::mediaId(row, {}, 0.0, preset);
+    };
+    const auto recipe = [&](const ResolvedConversion& preset) {
+        return SoundSourceDerivative::cacheKey(QStringLiteral("asset-content"), row, 0.0, preset, metadata);
+    };
+    const auto originalId = identity(first.presetGuid);
+    const auto originalKey = recipe(first);
+    EXPECT_FALSE(QUuid(originalId).isNull());
+    EXPECT_FALSE(QUuid(originalKey).isNull());
+    EXPECT_NE(identity(second.presetGuid), originalId);
+    EXPECT_EQ(recipe(second), originalKey);
+    const auto defaultFade = row.fadeIn;
+    row.fadeIn.handles = {{0.1f, 0.8f, 0.6f, 1.0f}};
+    EXPECT_NE(identity(first.presetGuid), originalId);
+    EXPECT_EQ(recipe(first), originalKey);
+    row.fadeIn = defaultFade;
+    first.sampleRate = 24000;
+    row.entryId = QUuid::createUuid();
+    row.name = QStringLiteral("renamed");
+    EXPECT_EQ(identity(first.presetGuid), originalId);
+    EXPECT_NE(recipe(first), originalKey);
+    row.loopProvenance = SoundLoopProvenance::File;
+    row.loopRegion = SoundLoopRegion{100, 200};
+    EXPECT_EQ(identity(first.presetGuid), originalId);
+    row.loopProvenance = SoundLoopProvenance::Authored;
+    EXPECT_NE(identity(first.presetGuid), originalId);
+    EXPECT_NE(SoundSourceDerivative::mediaId(row, QStringLiteral("fr"), 0.0, first.presetGuid), identity(first.presetGuid));
+}
+
 TEST(SoundSourceSemanticsTest, DerivativeCachePreservesMediaAcrossInputChanges)
 {
     QTemporaryDir directory;
@@ -822,7 +862,7 @@ TEST(SoundSourceSemanticsTest, CacheIdentityTracksEffectiveMediaParameters)
         QUuid::createUuid(), outputDir, vorbis, &error, &cache);
     ASSERT_TRUE(encodedMedia) << error.toStdString();
     EXPECT_EQ(encodedMedia->format, ConversionFormat::Vorbis);
-    EXPECT_TRUE(encodedMedia->encodedMedia);
+    EXPECT_TRUE(encodedMedia->residentVorbis);
     EXPECT_FALSE(encodedMedia->samples);
     EXPECT_NE(encodedMedia->cacheKey, originalMedia->cacheKey);
     EXPECT_EQ(QDir(outputDir).entryList(QDir::Files).size(), 2);
@@ -978,16 +1018,20 @@ TEST(SoundSourceSemanticsTest, EncodedDerivativeCacheRoundTripsAndRepairsCorrupt
     const auto initial = SoundSourceDerivative::materialize(inputPath, definition, 0.001,
         platform, outputDir, conversion, &error, &cache);
     ASSERT_TRUE(initial) << error.toStdString();
-    ASSERT_TRUE(initial->encodedMedia);
+    ASSERT_TRUE(initial->residentVorbis);
+    const auto withNewOffset = SoundSourceDerivative::materialize(inputPath, definition, 0.01,
+        platform, outputDir, conversion, &error, &cache);
+    ASSERT_TRUE(withNewOffset) << error.toStdString();
+    EXPECT_NE(withNewOffset->revision, initial->revision);
     EXPECT_FALSE(initial->samples);
     const auto prepared = SoundSourceDerivative::prepare(inputPath, definition, 0.001, conversion, &error);
     ASSERT_TRUE(prepared) << error.toStdString();
-    EXPECT_EQ(initial->encodedMedia->frameCount, prepared->samples.size() / prepared->channels);
+    EXPECT_EQ(initial->frameCount, prepared->samples.size() / prepared->channels);
     EXPECT_EQ(initial->loopStartFrame, prepared->loopStartFrame);
     EXPECT_EQ(initial->loopEndFrame, prepared->loopEndFrame);
-    const auto linear = decodeVorbisReference(*initial->encodedMedia);
-    ASSERT_TRUE(linear);
-    ASSERT_EQ(linear->size(), prepared->samples.size());
+    const auto& payload = initial->residentVorbis->bytes;
+    const VnPackByteSpan span{sizeof(span), 0, payload.data(), payload.size()};
+    ASSERT_EQ(VnPreview_ValidateResidentVorbis(&span), VN_OK);
     QFile artifact(initial->path);
     ASSERT_TRUE(artifact.open(QIODevice::ReadOnly));
     const auto expectedBytes = artifact.readAll();
@@ -1006,9 +1050,9 @@ TEST(SoundSourceSemanticsTest, EncodedDerivativeCacheRoundTripsAndRepairsCorrupt
     const auto restarted = SoundSourceDerivative::materialize(inputPath, definition, 0.001,
         platform, outputDir, conversion, &error, &cache);
     ASSERT_TRUE(restarted) << error.toStdString();
-    ASSERT_TRUE(restarted->encodedMedia);
+    ASSERT_TRUE(restarted->residentVorbis);
     EXPECT_TRUE(restarted->cacheHit);
-    EXPECT_EQ(decodeVorbisReference(*restarted->encodedMedia), linear);
+    EXPECT_EQ(restarted->residentVorbis->bytes, payload);
     EXPECT_EQ(cache.contentRevision(*restarted), cache.contentRevision(*initial));
     for (int corruption = 0; corruption < 3; ++corruption) {
         SCOPED_TRACE(corruption);
@@ -1028,11 +1072,11 @@ TEST(SoundSourceSemanticsTest, EncodedDerivativeCacheRoundTripsAndRepairsCorrupt
         const auto recovered = SoundSourceDerivative::materialize(inputPath, definition, 0.001,
             platform, outputDir, conversion, &error, &cache);
         ASSERT_TRUE(recovered) << error.toStdString();
-        ASSERT_TRUE(recovered->encodedMedia);
+        ASSERT_TRUE(recovered->residentVorbis);
         EXPECT_FALSE(recovered->cacheHit);
         EXPECT_EQ(recovered->contentHash, initial->contentHash);
         EXPECT_EQ(recovered->revision, initial->revision);
-        EXPECT_EQ(decodeVorbisReference(*recovered->encodedMedia), linear);
+        EXPECT_EQ(recovered->residentVorbis->bytes, payload);
         ASSERT_TRUE(artifact.open(QIODevice::ReadOnly));
         EXPECT_EQ(artifact.readAll(), expectedBytes);
         artifact.close();
@@ -1077,7 +1121,7 @@ TEST(SoundSourceSemanticsTest, ConcurrentMediaRequestsShareOneMaterialization)
             ASSERT_TRUE(shared);
             EXPECT_EQ(shared->contentHash, first->contentHash);
             EXPECT_EQ(shared->samples, first->samples);
-            EXPECT_EQ(shared->encodedMedia, first->encodedMedia);
+            EXPECT_EQ(shared->residentVorbis, first->residentVorbis);
         }
         EXPECT_EQ(captures.load(), 1);
     }
@@ -1172,7 +1216,7 @@ TEST(SoundSourceSemanticsTest, SharedMediaCanBePublishedToIndependentDestination
             EXPECT_TRUE(published->cacheHit);
             EXPECT_EQ(QFileInfo(published->path).absolutePath(), QFileInfo(outputDir).absoluteFilePath());
             EXPECT_EQ(published->samples, resident->samples);
-            EXPECT_EQ(published->encodedMedia, resident->encodedMedia);
+            EXPECT_EQ(published->residentVorbis, resident->residentVorbis);
             EXPECT_EQ(published->revision, resident->revision);
             EXPECT_EQ(published->contentHash, resident->contentHash);
             QFile output(published->path);
@@ -1212,13 +1256,13 @@ TEST(SoundSourceSemanticsTest, ConvertedPreviewRendersLikeTheIndependentReferenc
         ASSERT_TRUE(reference);
         artifact.format = ConversionFormat::Vorbis;
         artifact.samples.reset();
-        artifact.encodedMedia = std::make_shared<const VorbisEncoder::EncodedMedia>(std::move(*encoded));
+        artifact.residentVorbis = VorbisEncoder::prepareResidentVorbis(*encoded, &error);
         const auto preview = Bridge::preparePreviewMedia(artifact, &error);
         ASSERT_TRUE(preview) << error.toStdString();
         ASSERT_EQ(reference->size(), item.frames * item.channels);
         artifact.loopEndFrame = item.frames + 1;
         EXPECT_FALSE(Bridge::preparePreviewMedia(artifact, &error));
-        artifact.loopEndFrame = artifact.encodedMedia->loopEndFrame;
+        artifact.loopEndFrame = encoded->loopEndFrame;
 
         const int surround[]{0, 2, 1, 4, 5, 3};
         const int surround71[]{0, 2, 1, 6, 7, 4, 5, 3};
@@ -1230,7 +1274,7 @@ TEST(SoundSourceSemanticsTest, ConvertedPreviewRendersLikeTheIndependentReferenc
                 referencePcm[frame * item.channels + outputChannel] = (*reference)[frame * item.channels + channel];
         }
         artifact.format = ConversionFormat::PCM;
-        artifact.encodedMedia.reset();
+        artifact.residentVorbis.reset();
         artifact.samples = std::make_shared<const std::vector<float>>(std::move(referencePcm));
         const auto pcm = Bridge::preparePreviewMedia(artifact, &error);
         ASSERT_TRUE(pcm) << error.toStdString();

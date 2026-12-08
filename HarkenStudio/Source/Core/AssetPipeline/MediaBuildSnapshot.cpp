@@ -14,7 +14,7 @@ QString MediaConversionRequest::inputPath() const
 bool MediaBuildSnapshot::captureConversions(const ProjectData& project, QString* error)
 {
     if (error) error->clear();
-    QHash<ProjectPlatformId, QHash<QUuid, ConversionPresetSnapshot>> captured;
+    QHash<ProjectPlatformId, QHash<QUuid, SoundSettings>> captured;
     for (const auto& platform : project.platforms) {
         auto effective = std::make_shared<const FieldGroupEffectiveSnapshot>(
             buildFieldGroupEffectiveSnapshot(project, toFieldGroupGuid(platform.id)));
@@ -28,11 +28,11 @@ bool MediaBuildSnapshot::captureConversions(const ProjectData& project, QString*
             const auto preset = captureConversionPreset(
                 ReferenceSlotResolution::buildResolutionScope(item, effective), error);
             if (!preset) return false;
-            sounds.insert(fromFieldGroupGuid(guid), *preset);
+            sounds.insert(fromFieldGroupGuid(guid), {*preset, effective->definitions.at(guid).mediaLoading});
         }
     }
     platforms = project.platforms;
-    conversions_ = std::make_shared<const QHash<ProjectPlatformId, QHash<QUuid, ConversionPresetSnapshot>>>(
+    settings_ = std::make_shared<const QHash<ProjectPlatformId, QHash<QUuid, SoundSettings>>>(
         std::move(captured));
     return true;
 }
@@ -51,10 +51,11 @@ std::optional<MediaConversionRequest> MediaBuildSnapshot::buildRequest(
         if (error) *error = QStringLiteral("Sound has no captured Conversion settings in this media snapshot");
         return std::nullopt;
     };
-    if (!conversions_) return missing();
-    const auto platformConversions = conversions_->constFind(platformId);
-    if (platformConversions == conversions_->cend() || !platformConversions->contains(soundGuid))
+    if (!settings_) return missing();
+    const auto platformSettings = settings_->constFind(platformId);
+    if (platformSettings == settings_->cend() || !platformSettings->contains(soundGuid))
         return missing();
+    const auto& settings = *platformSettings->constFind(soundGuid);
     const auto asset = assets.constFind(sourceID);
     if (asset == assets.cend()) {
         if (error) *error = QStringLiteral("Asset not found in media snapshot");
@@ -70,12 +71,12 @@ std::optional<MediaConversionRequest> MediaBuildSnapshot::buildRequest(
         current.metadata = input->metadata;
     }
     QString conversionError;
-    const auto conversion = resolveConversion(*platformConversions->constFind(soundGuid), current, &conversionError);
+    const auto conversion = resolveConversion(settings.conversion, current, &conversionError);
     if (!conversionError.isEmpty()) {
         if (error) *error = conversionError;
         return std::nullopt;
     }
-    return MediaConversionRequest{*definition, std::move(current), conversion, std::move(input)};
+    return MediaConversionRequest{*definition, std::move(current), conversion, std::move(input), settings.mediaLoading};
 }
 
 std::optional<MediaConversionRequest> MediaBuildSnapshot::inspectRequest(

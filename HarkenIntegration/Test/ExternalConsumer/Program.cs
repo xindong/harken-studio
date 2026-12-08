@@ -15,8 +15,9 @@ internal static class Program
         try
         {
             Require(typeof(HarkenEngine).Assembly != typeof(Program).Assembly, "Integration must be a separate assembly.");
-            if (args.Length == 2 && args[0] == "--surface") CheckSurface(args[1]);
-            else throw new ArgumentException("Expected --surface policy.json.");
+            if (args.Length != 2 || args[0] != "--surface")
+                throw new ArgumentException("Expected --surface policy.json.");
+            CheckSurface(args[1]);
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -29,6 +30,8 @@ internal static class Program
         string[] trusted = { "Harken.Unity", "Harken.Unity.Editor" };
         Require(friends.OrderBy(x => x).SequenceEqual(trusted.OrderBy(x => x)), "Unexpected friend assembly.");
         Require(!friends.Contains(typeof(Program).Assembly.GetName().Name), "Consumer cannot be a friend.");
+        Require(integration.GetType("Harken.MediaFiles")?.IsVisible != true &&
+            integration.GetType("Harken.MediaLoadMode")?.IsVisible != true, "Standalone media must not be a public managed API.");
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(policyPath));
         JsonElement policy = document.RootElement;
         bool ExpectedPublic(JsonProperty symbol) =>
@@ -87,8 +90,6 @@ internal static class Program
         HarkenEngine.SetBusVolume(id, 0, 0); HarkenEngine.SetBusOutputVolume(id, 0, 0); HarkenEngine.SetBusMute(id, 0, 0);
     }
 
-    private static void Expect(VnResult actual, VnResult expected, string operation)
-        => Require(actual == expected, operation + ": " + actual + " != " + expected);
     private static void Require(bool condition, string message)
     { if (!condition) throw new InvalidOperationException(message); }
 }

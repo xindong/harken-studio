@@ -1,5 +1,6 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/PcmRegistry.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/media/VorbisDecoder.h"
 
 #include "harken/core/MediaContentRevision.h"
@@ -512,7 +513,17 @@ PCMRegistry::PackReference::ResidentCost PCMRegistry::PackReference::Cost() cons
     if (const auto& media = entry_->encoded) {
         const auto& settings = media->Settings();
         const auto shared = settings.Bytes();
-        return {media.get(), media->ResidentBytes() - shared, &settings, shared};
+        const auto& range = entry_->range;
+        const auto rangeBytes = range && range->vorbis
+            ? sizeof(PackMediaRange) + range->vorbis->MetadataBytes() -
+                (&settings == &range->vorbis->Settings() ? shared : 0)
+            : 0;
+        return {media.get(), media->ResidentBytes() - shared + rangeBytes, &settings, shared};
+    }
+    if (const auto& range = entry_->range; range && range->vorbis) {
+        const auto& settings = range->vorbis->Settings();
+        return {range.get(), sizeof(PackMediaRange) + range->vorbis->MetadataBytes() - settings.Bytes(),
+                &settings, settings.Bytes()};
     }
     // A new registration cookie can keep the original PCM allocation alive.
     const Entry* pcm = entry_->ownedSamples ? entry_.get() : entry_->contentOwner.get();
@@ -525,6 +536,23 @@ PCMRegistry::PackReference::ResidentCost PCMRegistry::PackReference::Cost() cons
         return {pcm->ownedSamples.get(), bytes, nullptr, 0};
     }
     return {};
+}
+
+VnResult PCMRegistry::PrepareStreamVorbis(VnSoundId id, std::shared_ptr<PackMediaRange> range,
+    std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, PreparedPackSamples* out,
+    std::uint64_t* artifactHash) {
+    if (!codec_) return VN_CAPABILITY_UNAVAILABLE;
+    VorbisPrepareResult result;
+    auto stream = VorbisStreamMedia::Prepare(*codec_, *range->source, range->blobOffset, bytes, checksum, budget, result, artifactHash);
+    if (!stream) return result == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
+    const auto& media = stream->Media();
+    if (media.frames != range->frameCount || media.channels != range->channelCount ||
+        media.sampleRate != range->sampleRate || media.loopStart != range->loop.startFrame ||
+        media.loopEnd != range->loop.endFrame) return VN_BAD_PACK;
+    range->chunkFrames = media.seekGranularity;
+    range->contentRevision = media.revision;
+    range->vorbis = std::move(stream);
+    return PreparePackRangeSamples(id, std::move(range), out);
 }
 
 VnResult PCMRegistry::PrepareResidentVorbis(VnSoundId soundId, std::vector<std::uint8_t> bytes,
@@ -573,10 +601,10 @@ VnResult PCMRegistry::PublishResidentVorbis(PreparedPackSamples& samples) {
 VnResult PCMRegistry::PreparePackRangeSamples(VnSoundId soundId,
     std::shared_ptr<const PackMediaRange> range, PreparedPackSamples* out,
     const PreparedPackSamples* provenEqual) {
-    if (out == nullptr || out->IsPrepared() || range == nullptr || range->source == nullptr ||
-        range->channelCount == 0 || range->channelCount > kMaxChannels || range->frameCount == 0 ||
-        range->sampleRate == 0 ||
-        range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames))
+    if (!out || out->IsPrepared() || !range) return VN_INVALID_ARG;
+    if (!range->external && (!range->source || !range->channelCount || range->channelCount > kMaxChannels ||
+        !range->frameCount || !range->sampleRate || (!range->vorbis && !range->runtimeMedia &&
+        range->chunkChecksums.size() != PackMediaChunkCount(range->frameCount, range->chunkFrames))))
         return VN_INVALID_ARG;
     if (provenEqual != nullptr) {
         if (!provenEqual->IsPrepared() || provenEqual->m_soundId != soundId ||
@@ -594,52 +622,13 @@ VnResult PCMRegistry::PreparePackRangeSamples(VnSoundId soundId,
     return VN_OK;
 }
 
-VnResult PCMRegistry::PrepareResidentUpgrade(const PackReference& reference,
-                                             PreparedResidentUpgrade* out) {
-    if (out == nullptr || out->IsPrepared() || !reference.Valid()) return VN_INVALID_ARG;
-    const auto& target = reference.entry_;
-    const auto range = target->range;
-    if (target->view.Valid() || range == nullptr) return VN_INVALID_ARG;
-    const auto count = static_cast<std::size_t>(range->frameCount) * range->channelCount;
-    if (PcmRegisterFaultForTests() == PcmRegisterFault::SampleBacking) throw std::bad_alloc{};
-    detail::PcmSampleBuffer samples;
-    samples.get_deleter().format = PcmSampleFormat::Float32;
-    samples.reset(new float[count]);
-    std::vector<float> staging;
-    auto* destination = static_cast<float*>(samples.get());
-    for (std::uint32_t chunk = 0; chunk < range->chunkChecksums.size(); ++chunk) {
-        if (!ReadVerifiedPackMediaChunk(*range, chunk, staging)) return VN_BAD_PACK;
-        const std::uint64_t first = static_cast<std::uint64_t>(chunk) * range->chunkFrames;
-        const auto valid = static_cast<std::size_t>(
-            std::min<std::uint64_t>(range->chunkFrames, range->frameCount - first));
-        for (std::uint32_t ch = 0; ch < range->channelCount; ++ch)
-            std::memcpy(destination + static_cast<std::size_t>(ch) * range->frameCount + first,
-                        staging.data() + static_cast<std::size_t>(ch) * range->chunkFrames,
-                        valid * sizeof(float));
-    }
-    out->m_target = target;
-    out->m_samples = std::move(samples);
-    return VN_OK;
-}
-
-void PCMRegistry::CommitResidentUpgrade(PreparedResidentUpgrade* prepared) noexcept {
-    assert(prepared != nullptr && prepared->IsPrepared());
-    if (prepared == nullptr || !prepared->IsPrepared()) return;
-    Entry& entry = *prepared->m_target;
-    const PackMediaRange& range = *entry.range;
-    entry.ownedSamples = std::move(prepared->m_samples);
-    PCMView& view = entry.view;
-    view.channelCount = range.channelCount;
-    view.sampleRate = range.sampleRate;
-    view.frames = range.frameCount;
-    view.contentRevision = range.contentRevision;
-    view.loop = range.loop;
-    view.stride = 1;
-    view.sampleFormat = PcmSampleFormat::Float32;
-    for (std::uint32_t ch = 0; ch < range.channelCount; ++ch)
-        view.channels[ch] = static_cast<const float*>(entry.ownedSamples.get()) +
-                            static_cast<std::size_t>(ch) * range.frameCount;
-    *prepared = PreparedResidentUpgrade{};
+VnResult PCMRegistry::BeginChargedPackSamples(VnSoundId id, const VnPCMDesc& shape,
+    PackSampleBuilder& builder, PcmLoopRegion loop, detail::PackDecodeCharge& storage) {
+    const auto bytes = detail::DecodeBytes(shape.frames, shape.channels * sizeof(float));
+    if (bytes > SIZE_MAX) return VN_PACK_RESIDENT_CAPACITY;
+    if (!CanStoreCompactSamples(static_cast<std::size_t>(bytes) / sizeof(float),
+                                detail::StablePageReservation::SystemPageBytes())) storage.Add(bytes);
+    return BeginPackSamples(id, &shape, &builder, loop);
 }
 
 VnResult PCMRegistry::BeginPackSamples(

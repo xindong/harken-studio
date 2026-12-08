@@ -1,5 +1,6 @@
 
 #include "AssetGarbageCollector.h"
+#include "CacheArtifactWriter.h"
 #include "../ProjectPlatform.h"
 #include "../ProjectPlatformActivity.h"
 #include "PathUtils.h"
@@ -25,11 +26,9 @@ bool isCurrentMediaCacheFile(const QFileInfo& info, const QString& packMediaDir)
 {
     if (info.absolutePath() == packMediaDir) {
         const auto key = info.completeBaseName();
-        return (info.suffix() == QStringLiteral("pcm") || info.suffix() == QStringLiteral("vcm"))
-            && key.size() == 64 && std::all_of(key.cbegin(), key.cend(), [](QChar c) {
-                return (c >= QLatin1Char('0') && c <= QLatin1Char('9'))
-                    || (c >= QLatin1Char('a') && c <= QLatin1Char('f'));
-            });
+        const auto id = QUuid::fromString(key);
+        return !id.isNull() && id.toString(QUuid::WithoutBraces) == key
+            && info.fileName() == mediaArtifactFileName(key);
     }
     if (info.suffix().compare(QStringLiteral("wav"), Qt::CaseInsensitive) != 0)
         return false;

@@ -157,7 +157,7 @@ InspectorPanel::InspectorPanel(QWidget* parent)
             this, [this](QStringList) {
         ProjectItem* current = currentContextItem();
         const std::optional<PlacementContext> placement = placementContext_;
-        const auto selection = conversionSelection_;
+        const auto selection = fieldGroupSelection_;
         d->invalidateBuiltPages();
         if (!current)
             return;
@@ -168,7 +168,7 @@ InspectorPanel::InspectorPanel(QWidget* parent)
         QList<ProjectItem*> items;
         for (const auto& guid : selection)
             if (auto* item = ProjectManager::instance().findItemByGuid(guid)) items.append(item);
-        setConversionSelection(items);
+        setFieldGroupSelection(items);
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::itemCreated,
@@ -534,7 +534,7 @@ void InspectorPanelPrivate::setupEmptyPage()
 
 void InspectorPanel::showEmpty()
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     placementContext_.reset();
     d->clearItemBindings();
     d->updateContext(QString(), QString());
@@ -562,7 +562,7 @@ InspectorPanelPrivate::Page pageForItemType(ProjectItem::Type type)
 
 void InspectorPanel::showItemInspector(ProjectItem* item)
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     placementContext_.reset();
     showItemInspectorImpl(item);
 }
@@ -570,19 +570,19 @@ void InspectorPanel::showItemInspector(ProjectItem* item)
 void InspectorPanel::showItemInspector(ProjectItem* item,
                                        const PlacementContext& placement)
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     placementContext_ = placement;
     showItemInspectorImpl(item);
 }
 
-void InspectorPanel::setConversionSelection(const QList<ProjectItem*>& items)
+void InspectorPanel::setFieldGroupSelection(const QList<ProjectItem*>& items)
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     for (const auto* item : items)
-        if (item) conversionSelection_.append(item->guid);
+        if (item) fieldGroupSelection_.append(item->guid);
     for (auto* engine : {d->soundEngine_, d->layerEngine_, d->containerEngine_,
                         d->trackEngine_, d->segmentEngine_})
-        if (engine && engine->currentItem()) engine->setConversionSelection(items);
+        if (engine && engine->currentItem()) engine->setFieldGroupSelection(items);
 }
 
 void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
