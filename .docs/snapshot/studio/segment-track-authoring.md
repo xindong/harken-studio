@@ -21,7 +21,6 @@
 | 时钟域转换 | 同时转换 Track 片段边界与 Marker；尽量保持实际秒数，音乐坐标按整数 tick 舍入；一次撤销恢复原数据 |
 | Queue Container | 2026-12-08 移除 Splice by Marker，按 Marker 拼接改由默认 Transition 规则 `* → *`（Exit Marker + Entry Marker，Tail 与 Lead-In 开启）表达 |
 | Transition | Selection Editor 的 Transition 分区（与 Content 分区采用 Explorer 的面板分区方案：标题居中、分区间可拖动调高、可收起，两张表均铺满分区并预留滚动条区域），仅在过渡表生效时显示（Queue，或 Live 响应的 Match）；一行一条规则，列为 # / Source / Exit / Tail / Target / Entry / Lead-In / Fade（Tail、Lead-In 为复选框列，表头悬停显示全称 Source Tail、Target Lead-In）；Source／Target 左侧 chevron 菜单可选 `* (Any)` 或 Select Child...（任意端显示弱化的 `*`），默认规则两端固定为 `*`；Exit 为 Immediate／Natural End／Next Beat／Next Measure／Exit Marker，Entry 为 Initial Position／Entry Marker，新建与默认规则均为 Exit Marker + Entry Marker；所有选项与开关始终可选，端点无法满足时显示警告样式，tooltip 与 Information 说明兜底（无音乐时钟按 Immediate、无 Exit Marker 按 Natural End、无 Entry Marker 按 Initial Position、无限循环时 Natural End 不会发生，Any 端取决于实际子对象）；Source Tail、Target Lead-In（默认开启，仅在 Exit Marker／Entry Marker 实际生效时播放，否则视为 0 秒并警告）及 Fade 预览（锚点居中，宽度取淡变最远端的两倍、无淡变时左右各 1 秒，并以颜色标出 Tail／Lead-In 覆盖段）；点击 Fade 在 External Editor 打开过渡时间轴：外框与滚动缩放条沿用 Timeline，中央锚点为交接点，上轨 Source、下轨 Target，Sound 显示波形，可拖动淡出／淡入的起点、时长与曲线，未播放部分以灰幕表示；Fade 默认关闭，非默认即视为开启；Tail／Lead-In 与淡变偏移目前仅 Studio 存储，打包与引擎尚未消费；Bridge 已停用，Studio 不再存储或打包 |
-| Transition 规则 | 端点、匹配、Exit／Entry 组合、能力判定与退化链见 [transition-rules.md](transition-rules.md)；2026-12-08 起允许 A→A 规则，Marker 只取端点自身时间轴，时钟可从外层 Segment 继承 |
 | Transition 时钟引用 | 按 source、组织层级与 Clip placement 查找时钟和标记；Blueprint 显示引用路径，适配概览缩放 |
 | 自动化入口 | `set_item_property` 支持 `segmentTime`、`markers`、`clips`、`transitions`，与 GUI 共用校验及撤销 |
 
