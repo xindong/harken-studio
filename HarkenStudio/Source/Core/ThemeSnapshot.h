@@ -93,7 +93,6 @@ struct ThemeColors
     QColor info;
     QColor play;
     QColor stop;
-    QColor assistantStop;
 
     QColor toolPlay;
     QColor toolStop;
@@ -706,9 +705,7 @@ struct MeterStyle
             QColor trackBackground;
             QColor gradientError;
             QColor gradientWarning;
-            QColor gradientYellow;
             QColor gradientAccent;
-            QColor rmsOverlay;
             QColor holdHalo;
             QColor holdLine;
             QColor grid;
@@ -728,10 +725,7 @@ struct MeterStyle
             qreal barHorizontalInset = 0.0;
             qreal gradientErrorStop = 0.0;
             qreal gradientWarningStop = 0.0;
-            qreal gradientYellowStop = 0.0;
             qreal gradientAccentStop = 0.0;
-            qreal rmsLeftInsetRatio = 0.0;
-            qreal rmsWidthRatio = 0.0;
             qreal holdHaloTopOffset = 0.0;
             qreal holdHaloHeight = 0.0;
             qreal holdLineTopOffset = 0.0;
@@ -800,7 +794,11 @@ struct MeterStyle
     struct Spectrogram {
         struct Colors {
             QColor canvasBackground;
-            QColor emptyHistory;
+            QColor gradientLow;
+            QColor gradientLowerMiddle;
+            QColor gradientMiddle;
+            QColor gradientUpperMiddle;
+            QColor gradientHigh;
             QColor grid;
             QColor axisText;
             bool operator==(const Colors&) const = default;

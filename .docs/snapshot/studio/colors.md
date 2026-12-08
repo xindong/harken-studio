@@ -169,7 +169,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线和 Meter 的刻度短线与坐标网格也使用此色。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
 | 标记 | `global.state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
 | 结果与诊断 | `global.state.success`、`global.state.warning`、`global.state.error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
-| 播放状态与停止操作 | `global.state.playing`、`global.state.stop` | Playing 用于预览播放头和蓝图中正在播放的节点、端口及连线。Toolbar 的停止播放和 Assistant 的停止生成默认继承 Stop，各自可覆盖 |
+| 播放状态与停止操作 | `global.state.playing`、`global.state.stop` | Playing 用于预览播放头和蓝图中正在播放的节点、端口及连线。Assistant 的停止生成直接使用全局 Stop，Toolbar 的停止播放默认继承全局 Stop，可在 Toolbar 局部覆盖 |
 | 滚动条 | `global.component.scrollbar.thumb`、`global.component.scrollbar.track` | 面板、画布和控件内的滚动条滑块与轨道。轨道默认透明，显示下层底色 |
 | 分段开关当前项 | `global.component.selected` | Loop 等分段开关的当前项直接使用选中底色。数字、箭头和段文字使用主要前景。旧主题包显式指定的 `component.switchTargetBackground` 仍按包内配色绘制 |
 | 滑杆填充 | `global.component.slider.track.fill` | global.component，Slider fill track。滑杆和推子从 0 到当前值的填充段，不区分是否改动过。Dark 默认 `#378191`，Light 默认 `#4A95A6`；外部主题未声明时继承 `global.state.activated` |
@@ -287,7 +287,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 
 ## 用户颜色定制
 
-内置目录将颜色职责分在 `global` 与 `local` 两个根下。每项包含完整职责键、用途说明和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节、启动动画和声谱图固定热力色阶由各自的绘制器管理。
+内置目录将颜色职责分在 `global` 与 `local` 两个根下。每项包含完整职责键、用途说明和绘制绑定。外部主题可声明自己的目录，Appearance 按当前主题生成分类与颜色行。窗口壳层按钮细节和启动动画由各自的绘制器管理。
 
 | 分类 | 数量 | 开放范围 |
 |---|---|---|
@@ -298,10 +298,9 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `global.state` | 7 | 激活、标记、播放中、停止、成功、警告、错误 |
 | `global.series` | 7 | 从 first 到 seventh 的分类色 |
 | `local.toolbar` | 8 | 工具栏底色、控件底色、控件边框、播放、停止、复位、远程连接、数据采集 |
-| `local.assistant` | 1 | 停止生成 |
 | `local.waveform` | 3 | `level.quiet`、`level.peak`、`trim` |
 | `local.curve` | 3 | Volume、Pitch 和 Fade 曲线。Fade 用于音源波形的淡入淡出曲线及手柄，以及 Grid Editor 中 Selection → Transition 表内 Fade Out、Fade In 单元格的缩略线和点开后的编辑曲线。Mixing 中的曲线按条目使用分类色 |
-| `local.meter` | 8 | Peak 四段渐变、RMS、峰值保持、频谱主线与峰值线 |
+| `local.meter` | 11 | Peak 的三个渐变色和保持线、Spectrum 的实时曲线和保持线、Spectrogram 的五个热力色阶 |
 | `local.timeline` | 7 | 网格、轨道表头、轨道正文、Clip 底色、Entry 标记、Exit 标记、游标 |
 | `local.blueprint` | 11 | 画布、节点标题与主体、网格点、三类端口、三类关系连线、节点波形 |
 
@@ -329,7 +328,8 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 | `local.toolbar.control.background` | `global.component.button.background` |
 | `local.toolbar.control.border` | `global.component.button.border` |
 | `local.toolbar.play`、`local.timeline.cursor` | `global.state.playing` |
-| `local.toolbar.stop`、`local.assistant.stop` | `global.state.stop` |
+| `local.toolbar.stop` | `global.state.stop` |
+| `local.meter.peak.gradient.normal` | `global.state.activated` |
 | `local.meter.peak.gradient.warning` | `global.state.warning` |
 | `local.meter.peak.gradient.overload` | `global.state.error` |
 | `local.blueprint.canvas.background`、`local.timeline.track.background.body` | `global.background.container.canvas` |
@@ -460,7 +460,7 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `meter.interaction.crosshair` | 色卡预设值，不绑定边界职责 |
 | `meter.interaction.readoutBackground` | `popup.background` |
 | `meter.interaction.readoutText` | `text.primary` |
-| `meter.peakMeter.canvasBackground`、`meter.spectrum.canvasBackground`、`meter.spectrogram.canvasBackground`、`meter.spectrogram.emptyHistory` | `content.background` |
+| `meter.peakMeter.canvasBackground`、`meter.spectrum.canvasBackground`、`meter.spectrogram.canvasBackground` | `global.background.container.canvas` |
 | `meter.peakMeter.trackBackground` | `content.background` |
 | `meter.peakMeter.grid`、`meter.spectrum.horizontalGrid`、`meter.spectrum.verticalGrid`、`meter.spectrogram.grid` | `border.tick` |
 | `meter.peakMeter.tickText`、`meter.spectrum.axisText`、`meter.spectrogram.axisText` | `text.secondary` |
@@ -468,7 +468,11 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 
 2026-11-01 的 Meter 调整取消零刻度与普通刻度的网格强度差异。Peak 和 Loudness 共用的电平柱在展开时，刻度、读数与网格按源 RGBA 的 100% 绘制；收起时统一乘 50%。柱体与峰值保持标记保留原有绘制。Spectrum 和 Spectrogram 的网格按 100% 绘制。相关职责的 Dark / Light 默认 Alpha 均为 255，用户自定义 Alpha 仍与业务比例相乘。
 
-声谱图历史图像使用保留 Alpha 的 ARGB32 格式，与色表的 RGBA 数据一致。存在历史图像时直接合成到画布，只有图像不存在时才单独填充空历史色，避免半透明 `meter.spectrogram.emptyHistory` 叠加两次。回归覆盖色表 Alpha 0/64/128/255 的连续变化、未采样及已采样像素，以及图像存在与不存在时的单次合成结果；修复前两项新增检查失败，修复后相关 17 项主题与仪表测试通过。编辑器与全部 CI 测试目标构建通过，记录位于 `.temp/pr208-spectrogram-alpha/`。
+Peak 和 Loudness 共用 Normal、Warning 和 Overload 三个渐变色。Loudness 的 RMS 模式把读数绘制为主电平柱。`local.meter.peak.holdline` 控制 Peak 左右声道和 Loudness（RMS、LUFS）的峰值保持横线，位于柱顶或其上方。保留值高于 −96 时绘制，峰值约保持 1 秒后回落。`local.meter.spectrum.peak` 控制 Spectrum 的实时曲线，`local.meter.spectrum.holdline` 控制频率峰值保持曲线。
+
+Spectrogram 热力图使用五个数据色阶，依次是 `Spectrogram.Gradient.Low`（−78 dBFS）、`Lower.Middle`（−60）、`Middle`（−36）、`Upper.Middle`（−12）、`High`（0）。低于 −78 dBFS 的采样像素使用 Low，达到及超过 0 dBFS 的采样像素使用 High。旧 Peak 的外观自定义迁入 High，已有 High 自定义优先。
+
+Spectrogram 先绘制全局 Canvas，再叠加 ARGB32 热力图。没有历史数据的像素透明，已采样的像素按热力色阶绘制，并保留色卡所设的 Alpha。旧 Floor 覆盖随职责退役清理。
 
 当前 Meter、曲线和音源编辑器使用共用的 `AxisCrosshair` 绘制交错虚线。前景保留原 Dark `#272E3C` / Light `#B9C5D1` 预设色，对比底线继承 `content.background`，不新增可编辑职责，默认 Alpha 为 255，业务按 100% 绘制；浮动读数的文字继承 `text.primary`，底色继承 `popup.background`，同样不额外衰减。旧 `meter.interaction` 渲染位置也保留完整源 RGBA。
 

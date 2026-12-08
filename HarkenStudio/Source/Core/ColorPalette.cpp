@@ -46,9 +46,9 @@ static const ThemeColorSources& studioDefaultColorSources()
         {QStringLiteral("local.toolbar.control.border"), QStringLiteral("global.component.button.border")},
         {QStringLiteral("local.toolbar.play"), QStringLiteral("global.state.playing")},
         {QStringLiteral("local.toolbar.stop"), QStringLiteral("global.state.stop")},
-        {QStringLiteral("local.assistant.stop"), QStringLiteral("global.state.stop")},
         {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("global.background.container.fields")},
         {QStringLiteral("local.timeline.track.background.body"), QStringLiteral("global.background.container.canvas")},
+        {QStringLiteral("local.meter.peak.gradient.normal"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.meter.peak.gradient.warning"), QStringLiteral("global.state.warning")},
         {QStringLiteral("local.meter.peak.gradient.overload"), QStringLiteral("global.state.error")},
         {QStringLiteral("local.timeline.cursor"), QStringLiteral("global.state.playing")},
@@ -120,7 +120,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     meter.spectrogramMeter.colors = sourceMeter.spectrogramMeter.colors;
     meter.peakMeter.metrics.gradientErrorStop = sourceMeter.peakMeter.metrics.gradientErrorStop;
     meter.peakMeter.metrics.gradientWarningStop = sourceMeter.peakMeter.metrics.gradientWarningStop;
-    meter.peakMeter.metrics.gradientYellowStop = sourceMeter.peakMeter.metrics.gradientYellowStop;
     meter.peakMeter.metrics.gradientAccentStop = sourceMeter.peakMeter.metrics.gradientAccentStop;
     meter.spectrumMeter.metrics.fillTopStop = sourceMeter.spectrumMeter.metrics.fillTopStop;
     meter.spectrumMeter.metrics.fillUpperMiddleStop = sourceMeter.spectrumMeter.metrics.fillUpperMiddleStop;

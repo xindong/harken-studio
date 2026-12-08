@@ -181,8 +181,6 @@ TEST(ThemeManager, ScalingPreservesNonSpatialThemeValuesAndAutomaticRecipeBounds
     EXPECT_EQ(scaled.domains.curve.metrics.discreteGuideAlpha, base.domains.curve.metrics.discreteGuideAlpha);
     EXPECT_EQ(scaled.domains.meter.peakMeter.metrics.gradientErrorStop,
               base.domains.meter.peakMeter.metrics.gradientErrorStop);
-    EXPECT_EQ(scaled.domains.meter.peakMeter.metrics.rmsWidthRatio,
-              base.domains.meter.peakMeter.metrics.rmsWidthRatio);
     EXPECT_EQ(scaled.domains.waveform.amplitudeScale, base.domains.waveform.amplitudeScale);
     EXPECT_EQ(scaled.domains.waveform.staticMode, base.domains.waveform.staticMode);
     EXPECT_EQ(scaled.thirdParty.qtAds.dropOverlayOpacity, base.thirdParty.qtAds.dropOverlayOpacity);

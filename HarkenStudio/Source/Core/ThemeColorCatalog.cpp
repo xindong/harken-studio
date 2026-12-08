@@ -97,7 +97,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("meter.peakMeter.trackBackground"), std::nullopt},
              {QStringLiteral("meter.spectrum.canvasBackground"), std::nullopt},
              {QStringLiteral("meter.spectrogram.canvasBackground"), std::nullopt},
-             {QStringLiteral("meter.spectrogram.emptyHistory"), std::nullopt},
              {QStringLiteral("curve.canvasBackground"), std::nullopt},
              {QStringLiteral("curve.plotBackground"), std::nullopt},
          }},
@@ -271,7 +270,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("status.play"), std::nullopt},
          }},
         {QStringLiteral("global.state.stop"),
-         QStringLiteral("Default color for controls that stop playback or Assistant generation."),
+         QStringLiteral("Color of the Assistant stop button and default color of playback stop controls."),
          {
              {QStringLiteral("state.stop"), std::nullopt},
          }},
@@ -365,11 +364,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("tool.capture"), std::nullopt},
          }},
-        {QStringLiteral("local.assistant.stop"),
-         QStringLiteral("Stop button while the Assistant is generating a reply."),
-         {
-             {QStringLiteral("status.stop"), std::nullopt},
-         }},
         {QStringLiteral("local.waveform.level.quiet"),
          QStringLiteral("Low-amplitude portions of level-colored waveforms."),
          {
@@ -406,11 +400,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("meter.peakMeter.gradientAccent"), std::nullopt},
          }},
-        {QStringLiteral("local.meter.peak.gradient.upper"),
-         QStringLiteral("The upper range of the peak meter gradient."),
-         {
-             {QStringLiteral("meter.peakMeter.gradientYellow"), std::nullopt},
-         }},
         {QStringLiteral("local.meter.peak.gradient.warning"),
          QStringLiteral("The warning range of the peak meter gradient."),
          {
@@ -421,25 +410,45 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("meter.peakMeter.gradientError"), std::nullopt},
          }},
-        {QStringLiteral("local.meter.peak.rms.overlay"),
-         QStringLiteral("RMS level displayed over peak meters."),
-         {
-             {QStringLiteral("meter.peakMeter.rmsOverlay"), std::nullopt},
-         }},
-        {QStringLiteral("local.meter.peak.hold.line"),
-         QStringLiteral("The retained peak level indicator."),
+        {QStringLiteral("local.meter.peak.holdline"),
+         QStringLiteral("Horizontal peak-hold marker on the Peak and Loudness bars, including RMS and LUFS."),
          {
              {QStringLiteral("meter.peakMeter.holdLine"), std::nullopt},
          }},
-        {QStringLiteral("local.meter.spectrum.line"),
-         QStringLiteral("The foreground line of the frequency spectrum."),
+        {QStringLiteral("local.meter.spectrum.peak"),
+         QStringLiteral("The live level trace of the frequency spectrum."),
          {
              {QStringLiteral("meter.spectrum.lineHighlight"), std::nullopt},
          }},
-        {QStringLiteral("local.meter.spectrum.peak.line"),
+        {QStringLiteral("local.meter.spectrum.holdline"),
          QStringLiteral("Retained peak levels in the frequency spectrum."),
          {
              {QStringLiteral("meter.spectrum.peakLine"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.spectrogram.gradient.low"),
+         QStringLiteral("Low levels in the spectrogram heatmap."),
+         {
+             {QStringLiteral("meter.spectrogram.gradientLow"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.spectrogram.gradient.lower.middle"),
+         QStringLiteral("Lower-middle levels in the spectrogram heatmap."),
+         {
+             {QStringLiteral("meter.spectrogram.gradientLowerMiddle"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.spectrogram.gradient.middle"),
+         QStringLiteral("Middle levels in the spectrogram heatmap."),
+         {
+             {QStringLiteral("meter.spectrogram.gradientMiddle"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.spectrogram.gradient.upper.middle"),
+         QStringLiteral("Upper-middle levels in the spectrogram heatmap."),
+         {
+             {QStringLiteral("meter.spectrogram.gradientUpperMiddle"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.spectrogram.gradient.high"),
+         QStringLiteral("The high end of the spectrogram heatmap, reached at 0 dBFS."),
+         {
+             {QStringLiteral("meter.spectrogram.gradientHigh"), std::nullopt},
          }},
         {QStringLiteral("local.timeline.track.background.header"),
          QStringLiteral("Timeline track header rows."),

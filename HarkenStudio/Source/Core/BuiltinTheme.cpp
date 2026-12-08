@@ -92,7 +92,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.info = QColor("#2196F3");
     colors.play = colors.success;
     colors.stop = colors.error;
-    colors.assistantStop = colors.stop;
 
     colors.toolStop = colors.stop;
     colors.toolReset = colors.warning;
@@ -177,9 +176,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     meterInteractionColors.accentGuide = QColor(0xFF, 0x88, 0x00);
 
     auto& peakColors = domains.meter.peakMeter.colors;
-    peakColors.gradientYellow = QColor(0xFF, 0xD6, 0x00);
-    peakColors.gradientAccent = colors.activated;
-    peakColors.rmsOverlay = QColor(0xFF, 0xFF, 0xFF, 0x3C);
     peakColors.holdHalo = QColor(0xE0, 0xE0, 0xE0, 0x19);
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
     peakColors.clipText = QColor(0xFF, 0xFF, 0xFF);
@@ -187,7 +183,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     auto& peakMetrics = domains.meter.peakMeter.metrics;
     peakMetrics.gradientErrorStop = 6.0 / 102.0;
     peakMetrics.gradientWarningStop = 12.0 / 102.0;
-    peakMetrics.gradientYellowStop = 18.0 / 102.0;
     peakMetrics.gradientAccentStop = 30.0 / 102.0;
 
     auto& spectrumColors = domains.meter.spectrumMeter.colors;
@@ -213,6 +208,13 @@ ThemeSnapshot createBuiltinDarkTheme()
     spectrumMetrics.fillUpperMiddleStop = 0.3;
     spectrumMetrics.fillLowerMiddleStop = 0.6;
     spectrumMetrics.fillBottomStop = 1.0;
+
+    auto& spectrogramColors = domains.meter.spectrogramMeter.colors;
+    spectrogramColors.gradientLow = QColor("#1A0A2E");
+    spectrogramColors.gradientLowerMiddle = QColor("#4A1A6E");
+    spectrogramColors.gradientMiddle = QColor("#CC4422");
+    spectrogramColors.gradientUpperMiddle = QColor("#EE8833");
+    spectrogramColors.gradientHigh = QColor("#FFCC44");
 
     domains.waveform.trimHandle = QColor(0x3E, 0x8E, 0xF7);
     domains.waveform.loopHandle = QColor(0x4A, 0xBD, 0x80);
@@ -348,7 +350,6 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.info = QColor("#176DB0");
     colors.play = colors.success;
     colors.stop = colors.error;
-    colors.assistantStop = colors.stop;
 
     colors.toolStop = colors.stop;
     colors.toolReset = colors.warning;
@@ -374,9 +375,6 @@ ThemeSnapshot createBuiltinLightTheme()
     meter.interaction.colors.accentGuide = QColor("#A76400");
 
     auto& peak = meter.peakMeter.colors;
-    peak.gradientAccent = QColor("#008E94");
-    peak.gradientYellow = QColor("#A99216");
-    peak.rmsOverlay = QColor("#60203040");
     peak.holdHalo = QColor("#30334557");
     peak.holdLine = QColor("#E0334557");
     peak.clipText = QColor("#FFFFFF");

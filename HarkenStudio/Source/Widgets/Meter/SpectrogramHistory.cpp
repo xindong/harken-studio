@@ -138,6 +138,10 @@ const QImage& SpectrogramHistory::image(QSize physicalPixels, double columnsPerP
         }
         auto* pixels = reinterpret_cast<QRgb*>(image_.scanLine(y));
         for (int x = 0; x < width; ++x) {
+            if (timeSamples[x].first < 0) {
+                pixels[x] = 0;
+                continue;
+            }
             const float power = row[x];
             const float db = power > 0.0f ? 10.0f * std::log10(power) : MeterScale::kMinDb;
             const int color = qRound(MeterScale::dbToPosition(db, MeterScale::kSpectrogramMaxDb)

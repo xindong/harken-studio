@@ -172,6 +172,7 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
                 QString::fromLatin1(ThemeAssetIds::NavigationChevronRight)).icon);
             detachButton_->setIcon(theme.resolveIcon(QString::fromLatin1(ThemeAssetIds::InspectorDetach)).icon);
         }
+        canvas_->update();
         update();
     });
     connect(&FontManager::instance(), &FontManager::fontChanged, this, &MeterPanel::updatePresentation);

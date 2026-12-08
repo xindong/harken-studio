@@ -35,6 +35,8 @@ const QStringList retiredColorTargets{
     QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
     QStringLiteral("waveform.multiBand.color2"),
     QStringLiteral("curve.parameterBinding"),
+    QStringLiteral("meter.peakMeter.gradientYellow"), QStringLiteral("meter.peakMeter.rmsOverlay"),
+    QStringLiteral("meter.spectrogram.gradientPeak"), QStringLiteral("meter.spectrogram.emptyHistory"),
     QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"), QStringLiteral("startup.wave.high"),
     QStringLiteral("startup.wave.highlight"), QStringLiteral("startup.logo.base"), QStringLiteral("startup.logo.mid"),
     QStringLiteral("startup.logo.highlight")};
@@ -785,10 +787,12 @@ std::optional<SemanticDocuments> loadDocuments(
         documents.curve.colors.remove(key);
         documents.timeline.colors.remove(key);
         documents.waveform.colors.remove(key);
+        documents.meter.colors.remove(key);
     }
     for (const auto& key : {QStringLiteral("waveform.multiBand.alpha"), QStringLiteral("waveform.multiBand.gain0"),
                             QStringLiteral("waveform.multiBand.gain1"), QStringLiteral("waveform.multiBand.gain2")})
         documents.waveform.metrics.remove(key);
+    documents.meter.metrics.remove(QStringLiteral("meter.peakMeter.gradientYellowStop"));
     const QString rulerColor = documents.tokens.colors.take(legacyRuler);
     const bool defaultRoles = usesStudioRoles && !documents.colors;
     if (defaultRoles)
@@ -938,7 +942,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("status.error", ui.colors.error);
     COLOR_SLOT("status.info", ui.colors.info);
     COLOR_SLOT("status.play", ui.colors.play);
-    COLOR_SLOT("status.stop", ui.colors.assistantStop);
+    COLOR_SLOT("status.stop", ui.colors.stop);
     COLOR_SLOT("tool.play", ui.colors.toolPlay);
     COLOR_SLOT("tool.stop", ui.colors.toolStop);
     COLOR_SLOT("tool.reset", ui.colors.toolReset);
@@ -1132,9 +1136,7 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("meter.interaction.accentGuide", domains.meter.interaction.colors.accentGuide);
     COLOR_SLOT("meter.peakMeter.gradientError", domains.meter.peakMeter.colors.gradientError);
     COLOR_SLOT("meter.peakMeter.gradientWarning", domains.meter.peakMeter.colors.gradientWarning);
-    COLOR_SLOT("meter.peakMeter.gradientYellow", domains.meter.peakMeter.colors.gradientYellow);
     COLOR_SLOT("meter.peakMeter.gradientAccent", domains.meter.peakMeter.colors.gradientAccent);
-    COLOR_SLOT("meter.peakMeter.rmsOverlay", domains.meter.peakMeter.colors.rmsOverlay);
     COLOR_SLOT("meter.peakMeter.holdHalo", domains.meter.peakMeter.colors.holdHalo);
     COLOR_SLOT("meter.peakMeter.holdLine", domains.meter.peakMeter.colors.holdLine);
     COLOR_SLOT("meter.peakMeter.clipText", domains.meter.peakMeter.colors.clipText);
@@ -1147,7 +1149,11 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("meter.spectrum.lineGlowNarrow", domains.meter.spectrumMeter.colors.lineGlowNarrow);
     COLOR_SLOT("meter.spectrum.lineHighlight", domains.meter.spectrumMeter.colors.lineHighlight);
     COLOR_SLOT("meter.spectrum.peakLine", domains.meter.spectrumMeter.colors.peakLine);
-    COLOR_SLOT("meter.spectrogram.emptyHistory", domains.meter.spectrogramMeter.colors.emptyHistory);
+    COLOR_SLOT("meter.spectrogram.gradientLow", domains.meter.spectrogramMeter.colors.gradientLow);
+    COLOR_SLOT("meter.spectrogram.gradientLowerMiddle", domains.meter.spectrogramMeter.colors.gradientLowerMiddle);
+    COLOR_SLOT("meter.spectrogram.gradientMiddle", domains.meter.spectrogramMeter.colors.gradientMiddle);
+    COLOR_SLOT("meter.spectrogram.gradientUpperMiddle", domains.meter.spectrogramMeter.colors.gradientUpperMiddle);
+    COLOR_SLOT("meter.spectrogram.gradientHigh", domains.meter.spectrogramMeter.colors.gradientHigh);
 #undef COLOR_SLOT
     return nullptr;
 }
@@ -1170,7 +1176,6 @@ bool applyMeterMetric(const QString& key, double value, ThemeSnapshot& theme)
         return assignNumber(meter.field, value)
     METER_METRIC("peakMeter.gradientErrorStop", peakMeter.metrics.gradientErrorStop);
     METER_METRIC("peakMeter.gradientWarningStop", peakMeter.metrics.gradientWarningStop);
-    METER_METRIC("peakMeter.gradientYellowStop", peakMeter.metrics.gradientYellowStop);
     METER_METRIC("peakMeter.gradientAccentStop", peakMeter.metrics.gradientAccentStop);
     METER_METRIC("spectrum.fillTopStop", spectrumMeter.metrics.fillTopStop);
     METER_METRIC("spectrum.fillUpperMiddleStop", spectrumMeter.metrics.fillUpperMiddleStop);
@@ -1766,8 +1771,8 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("dropdown.border"), QStringLiteral("input.border"));
     inherit(QStringLiteral("dropdown.border"), QStringLiteral("component.border"));
     inherit(QStringLiteral("status.play"), QStringLiteral("status.success"));
-    inherit(QStringLiteral("status.stop"), QStringLiteral("state.stop"));
-    inherit(QStringLiteral("status.stop"), QStringLiteral("status.error"));
+    if (!declared(QStringLiteral("status.stop")))
+        inherit(QStringLiteral("state.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("dock.headerBackground"), QStringLiteral("shell.headerBackground"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.marked"));
     inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("state.activated"));
@@ -1790,6 +1795,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("timeline.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("state.stop"));
+    inherit(QStringLiteral("tool.stop"), QStringLiteral("status.stop"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.capture"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.reset"), QStringLiteral("status.warning"));
@@ -1910,6 +1916,21 @@ const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles()
         {QStringLiteral("curve.rulerBackground"), {}},
         {QStringLiteral("local.meter.shell.background"), {}},
         {QStringLiteral("local.meter.canvas.background"), {}},
+        {QStringLiteral("local.meter.peak.normal"), {QStringLiteral("local.meter.peak.gradient.normal")}},
+        {QStringLiteral("local.meter.peak.warning"), {QStringLiteral("local.meter.peak.gradient.warning")}},
+        {QStringLiteral("local.meter.peak.overload"), {QStringLiteral("local.meter.peak.gradient.overload")}},
+        {QStringLiteral("local.meter.peak.gradient.upper"), {}},
+        {QStringLiteral("local.meter.peak.upper"), {}},
+        {QStringLiteral("local.meter.peak.rms.overlay"), {}},
+        {QStringLiteral("meter.peakMeter.gradientYellow"), {}},
+        {QStringLiteral("meter.peakMeter.rmsOverlay"), {}},
+        {QStringLiteral("local.meter.peak.hold.line"), {QStringLiteral("local.meter.peak.holdline")}},
+        {QStringLiteral("local.meter.spectrum.line"), {QStringLiteral("local.meter.spectrum.peak")}},
+        {QStringLiteral("local.meter.spectrum.peak.line"), {QStringLiteral("local.meter.spectrum.holdline")}},
+        {QStringLiteral("local.meter.spectrogram.gradient.floor"), {}},
+        {QStringLiteral("local.meter.spectrogram.gradient.peak"), {QStringLiteral("local.meter.spectrogram.gradient.high")}},
+        {QStringLiteral("meter.spectrogram.gradientPeak"), {}},
+        {QStringLiteral("meter.spectrogram.emptyHistory"), {}},
         {QStringLiteral("meter.peakMeter.canvasBackground"), {}},
         {QStringLiteral("local.curve.attenuation.volume"), {QStringLiteral("local.curve.volume")}},
         {QStringLiteral("local.curve.attenuation.pitch"), {QStringLiteral("local.curve.pitch")}},
@@ -1923,6 +1944,7 @@ const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles()
         {QStringLiteral("state.stop"), {QStringLiteral("global.state.stop")}},
         {QStringLiteral("tool.stop"), {QStringLiteral("global.state.stop")}},
         {QStringLiteral("status.stop"), {QStringLiteral("global.state.stop")}},
+        {QStringLiteral("local.assistant.stop"), {}},
         {QStringLiteral("local.tools.play"), {QStringLiteral("local.toolbar.play")}},
         {QStringLiteral("local.tools.stop"), {QStringLiteral("local.toolbar.stop")}},
         {QStringLiteral("local.tools.reset"), {QStringLiteral("local.toolbar.reset")}},

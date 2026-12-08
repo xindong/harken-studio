@@ -53,21 +53,39 @@ TEST(SpectrogramHistory, PaletteUpdatesPreserveRgbaForEmptyAndSampledPixels)
         const QList<QRgb> palette{qRgba(42, 86, 130, alpha), qRgba(170, 110, 50, 255 - alpha)};
         const auto& image = history.image(QSize(3, 8), 1.0, palette);
         for (int y = 0; y < image.height(); ++y) {
-            EXPECT_EQ(image.pixelColor(0, y), QColor::fromRgba(palette.front()));
+            EXPECT_EQ(image.pixelColor(0, y), QColor(Qt::transparent));
             EXPECT_EQ(image.pixelColor(1, y), QColor::fromRgba(palette.front()));
             EXPECT_EQ(image.pixelColor(2, y), QColor::fromRgba(palette.back()));
         }
     }
 }
 
+TEST(SpectrogramHistory, HighColorAppliesAtFullScaleAndAbove)
+{
+    using namespace harken::studio;
+    auto colors = createBuiltinDarkTheme().domains.meter.spectrogramMeter.colors;
+    SpectrogramHistory history(48000, 2048, 3);
+    for (float db : {-36.0f, 0.0f, MeterScale::kSpectrogramMaxDb})
+        history.append(std::vector<float>(1025, db));
+
+    const QImage original = history.image(QSize(3, 8), 1.0, MeterColorMap::colorTable(colors));
+    EXPECT_EQ(original.pixelColor(1, 4), colors.gradientHigh);
+    EXPECT_EQ(original.pixelColor(2, 4), colors.gradientHigh);
+
+    colors.gradientHigh = QColor(20, 220, 35, 160);
+    const auto& recolored = history.image(QSize(3, 8), 1.0, MeterColorMap::colorTable(colors));
+    EXPECT_EQ(recolored.pixelColor(0, 4), original.pixelColor(0, 4));
+    EXPECT_EQ(recolored.pixelColor(1, 4), colors.gradientHigh);
+    EXPECT_EQ(recolored.pixelColor(2, 4), colors.gradientHigh);
+}
+
 TEST(SpectrogramMeterRenderer, HistoryColorsComposeOnceOverCanvas)
 {
     auto style = harken::studio::createBuiltinDarkTheme().domains.meter;
     auto& colors = style.spectrogramMeter.colors;
-    colors.canvasBackground = QColor(24, 48, 72);
     style.rulerBackground = QColor(80, 60, 40);
     colors.grid = Qt::transparent;
-    harken::studio::SpectrogramHistory history(48000, 2048, 4);
+    colors.gradientLow = QColor(180, 90, 30, 128);
     harken::studio::SpectrogramMeterRenderFrame frame;
     frame.canvasBounds = QRect(0, 0, 8, 10);
     frame.plotBounds = QRect(1, 1, 6, 8);
@@ -81,21 +99,27 @@ TEST(SpectrogramMeterRenderer, HistoryColorsComposeOnceOverCanvas)
     };
     for (int alpha : {255, 0, 64, 128, 255}) {
         SCOPED_TRACE(alpha);
-        colors.emptyHistory = QColor(180, 90, 30, alpha);
+        harken::studio::SpectrogramHistory history(48000, 2048, 4);
+        colors.canvasBackground = QColor(24, 48, 72, alpha);
         const auto palette = harken::studio::MeterColorMap::colorTable(colors);
         frame.waterfallImage = {};
         QImage expected(frame.canvasBounds.size(), QImage::Format_ARGB32_Premultiplied);
         expected.fill(style.rulerBackground);
         {
             QPainter painter(&expected);
+            painter.setCompositionMode(QPainter::CompositionMode_Source);
             painter.fillRect(frame.plotBounds, colors.canvasBackground);
-            painter.fillRect(frame.plotBounds, colors.emptyHistory);
         }
         EXPECT_EQ(render(), expected);
         frame.waterfallImage = history.image(frame.plotBounds.size(), 1.0, palette);
         EXPECT_EQ(render(), expected);
         history.append(std::vector<float>(1025, harken::studio::MeterScale::kMinDb));
         frame.waterfallImage = history.image(frame.plotBounds.size(), 1.0, palette);
+        {
+            QPainter painter(&expected);
+            painter.fillRect(frame.plotBounds.right(), frame.plotBounds.top(), 1, frame.plotBounds.height(),
+                             colors.gradientLow);
+        }
         EXPECT_EQ(render(), expected);
     }
 }

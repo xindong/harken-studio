@@ -236,7 +236,7 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     EXPECT_EQ(childSnapshot->ui.colors.toolRemote, childAccent);
     EXPECT_EQ(parentSnapshot->ui.colors.sliderTrack, track);
     EXPECT_EQ(childSnapshot->ui.colors.sliderTrack, track);
-    EXPECT_EQ(parentSnapshot->ui.colors.assistantStop, QColor("#d84932"));
+    EXPECT_EQ(parentSnapshot->ui.colors.stop, QColor("#d84932"));
     EXPECT_EQ(childSnapshot->ui.colors.toolStop, QColor("#e74943"));
     EXPECT_EQ(childSnapshot->ui.colors.fieldsBackground, QColor("#303942"));
     EXPECT_EQ(childSnapshot->domains.timeline.trackHeaderBackground, childSnapshot->ui.colors.fieldsBackground);
@@ -267,7 +267,7 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
         {QStringLiteral("state.activated"), reloadedAccent.name()}}));
     const auto reloaded = harken::studio::loadThemePackageCandidate(root.path(), childId);
     ASSERT_TRUE(reloaded.ok());
-    EXPECT_EQ(reloaded.candidate->snapshot->ui.colors.assistantStop, QColor("#344599"));
+    EXPECT_EQ(reloaded.candidate->snapshot->ui.colors.stop, QColor("#344599"));
     EXPECT_EQ(reloaded.candidate->snapshot->ui.colors.toolStop, QColor("#653789"));
     EXPECT_EQ(reloaded.candidate->snapshot->domains.nodeGraphNode.contentValue,
               reloadedText);
