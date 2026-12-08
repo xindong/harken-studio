@@ -114,7 +114,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("border.layout"), std::nullopt},
          }},
         {QStringLiteral("global.background.border.zone"),
-         QStringLiteral("Frames and dividers of content zones within a panel, including trees, field areas and the blueprint with its embedded meter."),
+         QStringLiteral("Frames and dividers of content zones within a panel, including trees, field areas and Blueprint with its embedded meter. Default source for Blueprint node borders."),
          {
              {QStringLiteral("border.container"), std::nullopt},
          }},
@@ -130,7 +130,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("button.border"), std::nullopt},
          }},
         {QStringLiteral("global.component.input.background"),
-         QStringLiteral("Input fields, checkboxes, switches, draggable curve handles and task progress tracks."),
+         QStringLiteral("Input fields, checkboxes, switches, Blueprint waveform previews, draggable curve handles and task progress tracks."),
          {
              {QStringLiteral("input.background"), std::nullopt},
              {QStringLiteral("curve.handleFill"), std::nullopt},
@@ -163,16 +163,12 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("header.secondary"), std::nullopt},
          }},
         {QStringLiteral("global.component.grid"),
-         QStringLiteral("Scale ticks and coordinate grids in meters, timelines, curves and waveform views."),
+         QStringLiteral("Scale ticks and coordinate grids in timelines, curves and waveform views, and the default grid color in meters."),
          {
              {QStringLiteral("border.tick"), std::nullopt},
              {QStringLiteral("curve.grid"), 100},
              {QStringLiteral("waveform.grid"), std::nullopt},
              {QStringLiteral("waveform.dbScale.grid"), 100},
-             {QStringLiteral("meter.peakMeter.grid"), std::nullopt},
-             {QStringLiteral("meter.spectrum.horizontalGrid"), std::nullopt},
-             {QStringLiteral("meter.spectrum.verticalGrid"), std::nullopt},
-             {QStringLiteral("meter.spectrogram.grid"), std::nullopt},
              {QStringLiteral("timeline.grid"), std::nullopt},
              {QStringLiteral("music.beatGridMajor"), 48},
              {QStringLiteral("music.beatGridMinor"), 18},
@@ -227,13 +223,13 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("component.sliderTrack"), std::nullopt},
          }},
         {QStringLiteral("global.component.selected"),
-         QStringLiteral("Selected segments, data rows, cells and text, open menu bar items, and the current command in popup menus and dropdown lists."),
+         QStringLiteral("Selected segments, data rows, cells and text, and current items in menus and dropdown lists. Default source for Blueprint selection."),
          {
              {QStringLiteral("interaction.selected"), std::nullopt},
              {QStringLiteral("qtPalette.highlight"), std::nullopt},
          }},
         {QStringLiteral("global.overlay.hover"),
-         QStringLiteral("Tint over controls, including accent-filled buttons, menu bar items, section headers, tabs and rows on hover. Alpha controls the strength."),
+         QStringLiteral("Hover tint for controls, menu items, section headers, tabs and rows. Alpha controls the strength."),
          {
              {QStringLiteral("interaction.hover"), std::nullopt},
          }},
@@ -248,7 +244,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("interaction.dropTarget"), std::nullopt},
          }},
         {QStringLiteral("global.state.activated"),
-         QStringLiteral("Active and focused states: focus and hover borders, curve editing handles, and the current dock tab."),
+         QStringLiteral("Active and focused states, including focus borders, curve editing handles, the current dock tab and audition target names and icons."),
          {
              {QStringLiteral("state.activated"), std::nullopt},
              {QStringLiteral("qtPalette.link"), std::nullopt},
@@ -365,12 +361,12 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("tool.capture"), std::nullopt},
          }},
         {QStringLiteral("local.waveform.level.quiet"),
-         QStringLiteral("Low-amplitude portions of level-colored waveforms."),
+         QStringLiteral("Low-amplitude portions of level-colored waveforms, including Blueprint node previews."),
          {
              {QStringLiteral("waveform.static.quiet"), std::nullopt},
          }},
         {QStringLiteral("local.waveform.level.peak"),
-         QStringLiteral("High-amplitude portions of level-colored waveforms."),
+         QStringLiteral("High-amplitude portions of level-colored waveforms, including Blueprint node previews."),
          {
              {QStringLiteral("waveform.static.peak"), std::nullopt},
          }},
@@ -394,6 +390,14 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("waveform.fadeHandle"), std::nullopt},
              {QStringLiteral("curve.gridFade"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.grid"),
+         QStringLiteral("Grid and plot-edge lines in Peak, Loudness, Spectrum and Spectrogram."),
+         {
+             {QStringLiteral("meter.peakMeter.grid"), std::nullopt},
+             {QStringLiteral("meter.spectrum.horizontalGrid"), std::nullopt},
+             {QStringLiteral("meter.spectrum.verticalGrid"), std::nullopt},
+             {QStringLiteral("meter.spectrogram.grid"), std::nullopt},
          }},
         {QStringLiteral("local.meter.peak.gradient.normal"),
          QStringLiteral("The lower range of the peak meter gradient."),
@@ -486,7 +490,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("blueprint.canvasBackground"), std::nullopt},
          }},
         {QStringLiteral("local.blueprint.node.header.background"),
-         QStringLiteral("Title strip of a Blueprint node."),
+         QStringLiteral("Title strip of a Blueprint node and the fill of its zoomed-out representation."),
          {
              {QStringLiteral("nodeGraph.node.headerBackground"), std::nullopt},
          }},
@@ -495,45 +499,40 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("nodeGraph.node.bodyNormal"), std::nullopt},
          }},
-        {QStringLiteral("local.blueprint.grid.dot"),
+        {QStringLiteral("local.blueprint.node.border"),
+         QStringLiteral("Thin border along the edge of a Blueprint node."),
+         {
+             {QStringLiteral("blueprint.nodeBorder"), std::nullopt},
+         }},
+        {QStringLiteral("local.blueprint.node.port.background"),
+         QStringLiteral("Blueprint port outlines and the fill of expand and collapse controls."),
+         {
+             {QStringLiteral("blueprint.nodePortBackground"), std::nullopt},
+         }},
+        {QStringLiteral("local.blueprint.node.port.foreground"),
+         QStringLiteral("Symbols on Blueprint port expand and collapse controls."),
+         {
+             {QStringLiteral("blueprint.nodePortForeground"), std::nullopt},
+         }},
+        {QStringLiteral("local.blueprint.grid"),
          QStringLiteral("The Blueprint positioning grid."),
          {
              {QStringLiteral("blueprint.gridDot"), std::nullopt},
          }},
-        {QStringLiteral("local.blueprint.port.audio"),
-         QStringLiteral("Audio connection ports."),
+        {QStringLiteral("local.blueprint.connection"),
+         QStringLiteral("Default stroke for Blueprint connections."),
          {
-             {QStringLiteral("nodeGraph.pin.audio"), std::nullopt},
+             {QStringLiteral("blueprint.connection"), std::nullopt},
          }},
-        {QStringLiteral("local.blueprint.port.control"),
-         QStringLiteral("Control connection ports."),
+        {QStringLiteral("local.blueprint.selected"),
+         QStringLiteral("Outlines of selected Blueprint nodes and strokes of selected connections."),
          {
-             {QStringLiteral("nodeGraph.pin.control"), std::nullopt},
+             {QStringLiteral("blueprint.selected"), std::nullopt},
          }},
-        {QStringLiteral("local.blueprint.port.value"),
-         QStringLiteral("Value connection ports."),
+        {QStringLiteral("local.blueprint.shadow"),
+         QStringLiteral("Shadows behind Blueprint nodes and connection label text."),
          {
-             {QStringLiteral("nodeGraph.pin.value"), std::nullopt},
-         }},
-        {QStringLiteral("local.blueprint.connection.placement"),
-         QStringLiteral("Connections representing placement relationships."),
-         {
-             {QStringLiteral("blueprint.placementChain"), std::nullopt},
-         }},
-        {QStringLiteral("local.blueprint.connection.organization"),
-         QStringLiteral("Connections representing organization relationships."),
-         {
-             {QStringLiteral("blueprint.organizationChain"), std::nullopt},
-         }},
-        {QStringLiteral("local.blueprint.connection.containment"),
-         QStringLiteral("Connections representing containment relationships."),
-         {
-             {QStringLiteral("blueprint.containment"), std::nullopt},
-         }},
-        {QStringLiteral("local.blueprint.node.waveform"),
-         QStringLiteral("Waveform previews inside Blueprint nodes."),
-         {
-             {QStringLiteral("nodeGraph.node.blueprintWaveform"), std::nullopt},
+             {QStringLiteral("blueprint.shadow"), std::nullopt},
          }},
     };
     return roles;

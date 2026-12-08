@@ -1,3 +1,4 @@
+#include "Core/AssetPipeline/WaveformCache.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/HarkenStyle.h"
 #include "Core/QtControlSkin.h"
@@ -9,6 +10,8 @@
 #include "Dialogs/Settings/ProjectSettingsPanel.h"
 #include "Widgets/Assistant/AssistantPanel.h"
 #include "Widgets/Blueprint/BlueprintPanel.h"
+#include "Widgets/Blueprint/ConnectionPath.h"
+#include "Widgets/Blueprint/NodeItem.h"
 #include "Widgets/Common/InspectorTabContainer.h"
 #include "Widgets/Common/LinearSliderPresenter.h"
 #include "Widgets/Common/VerticalFaderPresenter.h"
@@ -41,6 +44,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFocusEvent>
+#include <QGraphicsScene>
+#include <QGraphicsSceneHoverEvent>
 #include <QLabel>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -67,6 +72,7 @@
 #include <QStyleFactory>
 #include <QStyledItemDelegate>
 #include <QStyleOptionButton>
+#include <QStyleOptionGraphicsItem>
 #include <QStyleOptionMenuItem>
 #include <QStylePainter>
 #include <QToolBar>
@@ -77,6 +83,7 @@
 #include <QTreeView>
 #include <QTreeWidget>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -1154,6 +1161,235 @@ TEST(ThemeMetricsMigration, CategorySurfacesStayJoinedAndFieldEditorsKeepTheirOw
         }
     }
     manager->cancelAppearancePreview();
+}
+
+TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
+{
+    ensureApp();
+    using namespace harken::studio;
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    auto preview = theme.appearance();
+    preview.themeId = builtinThemeId();
+    preview.paletteId = QStringLiteral("dark");
+    auto& edits = preview.colors[preview.themeId][preview.paletteId];
+    const QColor hover("#ad485c");
+    const QColor selected("#427bb8");
+    const QColor border("#704394");
+    const QColor header("#304e61");
+    const QColor body("#302b42");
+    edits.insert(QStringLiteral("global.overlay.hover"), hover);
+    edits.insert(QStringLiteral("global.component.selected"), selected);
+    edits.insert(QStringLiteral("global.background.border.zone"), border);
+    edits.insert(QStringLiteral("local.blueprint.node.header.background"), header);
+    edits.insert(QStringLiteral("local.blueprint.node.body.background"), body);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+
+    QGraphicsScene scene;
+    auto* node = new NodeItem(QStringLiteral("Node"), nullptr);
+    scene.addItem(node);
+    const auto render = [&](qreal zoom = 1.0) {
+        const QSize contentSize = (node->shape().boundingRect().size() * zoom).toSize();
+        QImage image(contentSize + QSize(16, 16), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QStyleOptionGraphicsItem option;
+        QPainter painter(&image);
+        painter.translate(8.5, 8.5);
+        painter.scale(zoom, zoom);
+        node->paint(&painter, &option, nullptr);
+        painter.end();
+        return image;
+    };
+    const QImage idle = render();
+    EXPECT_EQ(idle.pixelColor(8, 16), border);
+    QGraphicsSceneHoverEvent enter(QEvent::GraphicsSceneHoverEnter);
+    scene.sendEvent(node, &enter);
+    EXPECT_TRUE(render() == idle);
+    node->setSelected(true);
+    const QImage selection = render();
+    EXPECT_EQ(selection.pixelColor(3, 16), selected);
+    EXPECT_EQ(selection.pixelColor(6, 16), selected);
+    EXPECT_EQ(selection.pixelColor(7, 16), idle.pixelColor(7, 16));
+    EXPECT_EQ(selection.pixelColor(8, 16), idle.pixelColor(8, 16));
+
+    node->setSelected(false);
+    node->setDetailLevel(BlueprintDetailLevel::Overview);
+    const QImage overview = render(0.35);
+    const int midY = overview.height() / 2;
+    EXPECT_EQ(overview.pixelColor(8, midY), border);
+    EXPECT_EQ(overview.pixelColor(overview.width() - 12, midY), header);
+    node->setSelected(true);
+    const QImage overviewSelection = render(0.35);
+    EXPECT_EQ(overviewSelection.pixelColor(6, midY), selected);
+    EXPECT_EQ(overviewSelection.pixelColor(7, midY), overview.pixelColor(7, midY));
+    EXPECT_EQ(overviewSelection.pixelColor(8, midY), overview.pixelColor(8, midY));
+
+    const QColor localBorder("#836951");
+    edits.insert(QStringLiteral("local.blueprint.node.border"), localBorder);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+    EXPECT_EQ(render(0.35).pixelColor(8, midY), localBorder);
+    EXPECT_EQ(theme.colors().borderZone, border);
+
+    auto* edge = new ConnectionPath(nullptr, nullptr);
+    scene.addItem(edge);
+    EXPECT_EQ(edge->displayColor(), theme.snapshot()->domains.blueprint.connection);
+    edge->setSelected(true);
+    edge->setPlaybackActive(true);
+    EXPECT_EQ(edge->displayColor(), selected);
+
+    const QColor localSelected("#b74f85");
+    edits.insert(QStringLiteral("local.blueprint.selected"), localSelected);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+    EXPECT_EQ(render(0.35).pixelColor(6, midY), localSelected);
+    EXPECT_EQ(edge->displayColor(), localSelected);
+    EXPECT_EQ(theme.colors().selectedBackground, selected);
+}
+
+TEST(ThemeMetricsMigration, BlueprintSelectionOutlineKeepsConnectionsVisible)
+{
+    ensureApp();
+    using namespace harken::studio;
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    auto preview = theme.appearance();
+    preview.themeId = builtinThemeId();
+    preview.paletteId = QStringLiteral("dark");
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    const QColor wire("#39cc59");
+    const QColor selected("#b13978");
+    colors.insert(QStringLiteral("local.blueprint.shadow"), Qt::transparent);
+    colors.insert(QStringLiteral("local.blueprint.connection"), wire);
+    colors.insert(QStringLiteral("global.component.selected"), selected);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+
+    QGraphicsScene scene;
+    auto* node = new NodeItem(QStringLiteral("Node"));
+    scene.addItem(node);
+    auto* connection = new ConnectionPath(nullptr, nullptr);
+    QPainterPath path(QPointF(-25, 20));
+    path.lineTo(20, 20);
+    connection->setPath(path);
+    scene.addItem(connection);
+
+    const QRectF source(-16, -12, 64, 80);
+    const auto render = [&](qreal zoom) {
+        QImage image((source.size() * zoom).toSize(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::black);
+        QPainter painter(&image);
+        painter.scale(zoom, zoom);
+        scene.render(&painter, QRectF(QPointF(), source.size()), source, Qt::IgnoreAspectRatio);
+        painter.end();
+        return image;
+    };
+    for (const qreal zoom : {1.0, 0.35}) {
+        SCOPED_TRACE(zoom);
+        const auto detail = zoom < 1.0 ? BlueprintDetailLevel::Overview : BlueprintDetailLevel::Full;
+        node->setDetailLevel(detail);
+        connection->setDetailLevel(detail);
+        const int borderX = int(-source.left() * zoom - 3.0);
+        const int wireY = int((20.0 - source.top()) * zoom);
+        node->setSelected(false);
+        const QImage idle = render(zoom);
+        const QColor wirePixel = idle.pixelColor(borderX, wireY);
+        EXPECT_GT(wirePixel.green(), wirePixel.red());
+
+        node->setSelected(true);
+        const QImage selection = render(zoom);
+        EXPECT_EQ(selection.pixelColor(borderX, wireY), wirePixel);
+        EXPECT_EQ(selection.pixelColor(borderX, wireY - 3), selected);
+        EXPECT_EQ(selection.pixelColor(borderX + 8, wireY), idle.pixelColor(borderX + 8, wireY));
+    }
+}
+
+TEST(ThemeMetricsMigration, BlueprintPortForegroundOnlyColorsToggleSymbols)
+{
+    ensureApp();
+    using namespace harken::studio;
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    auto preview = theme.appearance();
+    preview.themeId = builtinThemeId();
+    preview.paletteId = QStringLiteral("dark");
+    const QColor foreground("#f22232");
+    preview.colors[preview.themeId][preview.paletteId]
+        .insert(QStringLiteral("local.blueprint.node.port.foreground"), foreground);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+
+    NodePin pin(NodePin::Output);
+    const ConnectionPath edge(&pin, nullptr);
+    const QColor surface("#253e53");
+    const auto render = [&] {
+        QImage image(32, 32, QImage::Format_ARGB32_Premultiplied);
+        image.fill(surface);
+        QPainter painter(&image);
+        painter.translate(16.5, 16.5);
+        QStyleOptionGraphicsItem option;
+        pin.paint(&painter, &option, nullptr);
+        painter.end();
+        return image;
+    };
+    const QImage socket = render();
+    EXPECT_EQ(socket.pixelColor(14, 14), surface);
+    EXPECT_EQ(socket.pixelColor(14, 16), edge.displayColor());
+
+    pin.setChainVisibility(Qt::Unchecked);
+    EXPECT_EQ(render().pixelColor(14, 16), foreground);
+}
+
+TEST(ThemeMetricsMigration, BlueprintWaveformPreviewsFollowSharedColors)
+{
+    ensureApp();
+    using namespace harken::studio;
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    auto data = std::make_shared<WaveformPeakData>();
+    data->numPeaks = 2;
+    data->samplesPerPeak = 24000;
+    data->numChannels = 1;
+    data->sampleRate = 48000;
+    data->durationSec = 1.0;
+    data->peaks = {-0.1f, 0.1f, -1.0f, 1.0f};
+
+    NodeItem node(QStringLiteral("Sound"), nullptr);
+    node.setContentFields(NodeContentField::Waveform);
+    node.setBlueprintWaveformMode(true);
+    const auto render = [&] {
+        QImage image(node.sceneBodySize().toSize(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QStyleOptionGraphicsItem option;
+        QPainter painter(&image);
+        node.paint(&painter, &option, nullptr);
+        painter.end();
+        return image;
+    };
+
+    node.setWaveformPeakData(data);
+    auto preview = theme.appearance();
+    preview.themeId = builtinThemeId();
+    preview.paletteId = QStringLiteral("dark");
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    const auto quiet = QStringLiteral("local.waveform.level.quiet");
+    const auto peak = QStringLiteral("local.waveform.level.peak");
+    const QColor background("#2d687a");
+    colors.insert(quiet, QColor("#6a5181"));
+    colors.insert(peak, QColor("#6cb712"));
+    colors.insert(QStringLiteral("global.component.input.background"), background);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+    const auto initial = render();
+    bool backgroundVisible = false;
+    for (int y = 0; y < initial.height() && !backgroundVisible; ++y) {
+        const auto* pixels = reinterpret_cast<const QRgb*>(initial.constScanLine(y));
+        const auto* end = pixels + initial.width();
+        backgroundVisible = std::find(pixels, end, background.rgb()) != end;
+    }
+    EXPECT_TRUE(backgroundVisible);
+    colors.insert(quiet, QColor("#ae4270"));
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+    const auto quietChanged = render();
+    EXPECT_NE(quietChanged, initial);
+    colors.insert(peak, QColor("#8a141a"));
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+    EXPECT_NE(render(), quietChanged);
 }
 
 TEST(ThemeMetricsMigration, BlueprintPanelUsesTheHostOutlineAndKeepsItsInternalSeparator)

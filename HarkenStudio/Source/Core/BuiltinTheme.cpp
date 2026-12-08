@@ -225,8 +225,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     domains.waveform.staticMode.accentPeakAlpha = 255;
     domains.waveform.colorMapMode.offset = {0.4f, 0.0f, 0.67f, 0.10f};
     domains.waveform.colorMapMode.slope = {0.6f, 0.27f, -0.34f, 0.75f};
-    domains.waveform.rawPeaks.background = QColor(11, 14, 20, 120);
-    domains.waveform.rawPeaks.centerLine = QColor(60, 60, 60, 100);
 
     auto& curveColors = domains.curve.colors;
     curveColors.attenuationVolume = QColor("#E8B568");
@@ -241,31 +239,16 @@ ThemeSnapshot createBuiltinDarkTheme()
     auto& curveMetrics = domains.curve.metrics;
     curveMetrics.discreteGuideAlpha = 75;
 
-    domains.pinDomain.audio = QColor(0x00, 0xF0, 0xFF);
-    domains.pinDomain.control = QColor(0x9B, 0x6E, 0xFF);
-    domains.pinDomain.value = QColor(0xFF, 0xB8, 0x00);
-    domains.pinDomain.ring = QColor(0x0B, 0x0E, 0x14);
-    domains.pinDomain.targetOk = QColor(0x3D, 0xBA, 0x6E);
-    domains.pinDomain.targetBad = QColor(0xDC, 0x3C, 0x3C);
 
+    domains.nodeGraphNode.headerBackground = QColor("#1B2130");
     domains.nodeGraphNode.bodyNormal = QColor("#222836");
-    domains.nodeGraphNode.bodySelected = colors.legacyBgHover;
-    domains.nodeGraphNode.borderNormal = QColor(0x10, 0x11, 0x14);
-    domains.nodeGraphNode.borderHoverMix = QColor(0xFF, 0xFF, 0xFF);
-    domains.nodeGraphNode.shadow = QColor(0x00, 0x00, 0x00, 0x3C);
-    domains.nodeGraphNode.sandboxBadgeBg = QColor(0xDC, 0x3C, 0x3C, 0xC8);
-    domains.nodeGraphNode.sandboxBadgeText = QColor(0xFF, 0xFF, 0xFF);
-    domains.nodeGraphNode.badgeOverride = QColor(0xFF, 0x98, 0x00);
-    domains.nodeGraphNode.badgeReceive = QColor(0xFF, 0x4D, 0x8F);
-    domains.nodeGraphNode.waveformBg = QColor(0x16, 0x17, 0x1B);
-    domains.nodeGraphNode.waveformCenter = QColor(0x3C, 0x3C, 0x3C, 0x64);
-    domains.nodeGraphNode.blueprintWaveform = QColor(0x0F, 0xB5, 0xA8, 0xCC);
 
-    domains.blueprint.edgeLabelBg = QColor(0x0B, 0x0E, 0x14, 0xE6);
-    domains.blueprint.placementChain = QColor(0x00, 0xF0, 0xFF);
-    domains.blueprint.organizationChain = QColor(0x9B, 0x6E, 0xFF);
-    domains.blueprint.containment = QColor(0x64, 0x64, 0x64);
-    domains.blueprint.send = QColor(0xFF, 0x4D, 0x8F);
+    domains.blueprint.nodeBorder = colors.borderZone;
+    domains.blueprint.nodePortBackground = colors.activated;
+    domains.blueprint.nodePortForeground = colors.activatedText;
+    domains.blueprint.connection = QColor("#646464");
+    domains.blueprint.selected = colors.selectedBackground;
+    domains.blueprint.shadow = QColor("#3C000000");
 
     domains.timeline.entry = QColor(0xFF, 0xCA, 0x28);
     domains.timeline.exit = colors.error;
@@ -399,8 +382,6 @@ ThemeSnapshot createBuiltinLightTheme()
     waveform.colorMapMode.offset = {0.05f, 0.25f, 0.50f, 0.18f};
     waveform.colorMapMode.slope = {0.0f, 0.35f, 0.15f, 0.75f};
     waveform.splitStereo.divider = QColor("#AEBCCA");
-    waveform.rawPeaks.background = QColor("#90E1E8F0");
-    waveform.rawPeaks.centerLine = QColor("#60607488");
 
     auto& curve = domains.curve.colors;
     curve.attenuationVolume = QColor("#915A18");
@@ -412,33 +393,18 @@ ThemeSnapshot createBuiltinLightTheme()
     curve.lassoFill = QColor("#20326EB4");
     curve.playhead = QColor("#80202B38");
 
-    domains.pinDomain.audio = colors.activated;
-    domains.pinDomain.control = QColor("#7753B8");
-    domains.pinDomain.value = QColor("#A87312");
-    domains.pinDomain.ring = QColor("#F8FAFC");
-    domains.pinDomain.targetOk = colors.success;
-    domains.pinDomain.targetBad = colors.error;
 
     auto& node = domains.nodeGraphNode;
+    node.headerBackground = QColor("#DCE4EC");
     node.bodyNormal = QColor("#E8EDF3");
-    node.bodySelected = colors.legacyBgHover;
-    node.borderNormal = QColor("#A9B7C6");
-    node.borderHoverMix = QColor("#34485C");
-    node.shadow = QColor("#22304458");
-    node.sandboxBadgeBg = QColor("#E0C53642");
-    node.sandboxBadgeText = QColor("#FFFFFF");
-    node.badgeOverride = QColor("#B36C00");
-    node.badgeReceive = QColor("#B54C80");
-    node.waveformBg = QColor("#F8FAFC");
-    node.waveformCenter = QColor("#60A0AFBE");
-    node.blueprintWaveform = QColor("#D0007B80");
 
     auto& blueprint = domains.blueprint;
-    blueprint.edgeLabelBg = QColor("#EBF5F8FB");
-    blueprint.placementChain = colors.activated;
-    blueprint.organizationChain = QColor("#7753B8");
-    blueprint.containment = QColor("#74859A");
-    blueprint.send = QColor("#B54C80");
+    blueprint.nodeBorder = colors.borderZone;
+    blueprint.nodePortBackground = colors.activated;
+    blueprint.nodePortForeground = colors.activatedText;
+    blueprint.connection = QColor("#74859A");
+    blueprint.selected = colors.selectedBackground;
+    blueprint.shadow = QColor("#22304458");
 
     auto& timeline = domains.timeline;
     timeline.entry = QColor("#A88214");

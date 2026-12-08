@@ -47,7 +47,6 @@ class NodePin : public QGraphicsItem
 public:
     enum Type { Input, Output };
 
-    enum class Domain : uint8_t { Audio, Control, Value };
     enum class ConnectState : uint8_t { None, Ok, Bad };
 
     NodePin(Type type, QGraphicsItem* parent = nullptr);
@@ -59,8 +58,6 @@ public:
     QPointF scenePos() const;
     void refreshMetrics();
 
-    void    setDomain(Domain domain);
-    Domain  domain() const { return domain_; }
 
     void         setConnectState(ConnectState state);
     ConnectState connectState() const { return connectState_; }
@@ -84,7 +81,6 @@ private:
     qreal radius_ = 0;
     qreal hitRadius_ = 0;
     QList<ConnectionPath*> connections_;
-    Domain       domain_       = Domain::Audio;
     ConnectState connectState_ = ConnectState::None;
     bool         hovered_      = false;
     bool playbackActive_ = false;
@@ -140,13 +136,7 @@ public:
     uint32_t objectID() const { return objectID_; }
     void setObjectID(uint32_t id) { objectID_ = id; }
 
-    void setSandboxBypassed(bool bypassed) { sandboxBypassed_ = bypassed; update(); }
-    bool isSandboxBypassed() const { return sandboxBypassed_; }
 
-    void setOverrideBadge(bool on)        { overrideBadge_ = on;  update(); }
-    void setReceiveBadge(int count)       { receiveBadge_ = count; update(); }
-    bool overrideBadge() const            { return overrideBadge_; }
-    int  receiveBadge() const             { return receiveBadge_; }
 
     void setDropFeedback(DropFeedback feedback);
     DropFeedback dropFeedback() const { return dropFeedback_; }
@@ -192,7 +182,6 @@ public:
 
     std::optional<NodeContentField> contentFieldAt(const QPointF& localPos) const;
 
-    void setWaveformPeaks(const std::vector<float>& peaks);
 
     void setWaveformPeakData(std::shared_ptr<const WaveformPeakData> data,
                              std::optional<SourceWaveformView> view = {});
@@ -219,15 +208,12 @@ public:
 protected:
     void mousePressEvent(QGraphicsSceneMouseEvent* event) override;
     void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override;
-    void hoverEnterEvent(QGraphicsSceneHoverEvent* event) override;
-    void hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override;
 
 private:
     QString title_;
     bool titleDirty_ = false;
     QColor titleColor_;
     std::optional<ProjectItem::Type> itemType_;
-    bool    hovered_ = false;
     bool    routeGainMode_ = false;
     QList<NodePin*> inputs_;
     QList<NodePin*> outputs_;
@@ -240,7 +226,6 @@ private:
     float width_;
     float paintMargin_ = 0;
     float height_ = 100.0f;
-    bool sandboxBypassed_ = false;
     QPointF pressPos_;
     bool    blueprintGridSnap_ = false;
     double  blueprintGridCell_ = 20.0;
@@ -249,8 +234,6 @@ private:
     DropFeedback dropFeedback_ = DropFeedback::None;
     QGraphicsRectItem* dropOverlay_ = nullptr;
     bool playbackActive_ = false;
-    bool overrideBadge_ = false;
-    int  receiveBadge_ = 0;
     NodeRole role_ = NodeRole::Self;
     uint32_t objectID_ = 0;
 
@@ -265,7 +248,6 @@ private:
     std::function<NodeContentPresentation()> contentPresentationFactory_;
     std::optional<NodeContentPresentation> contentPresentation_;
 
-    std::vector<float> waveformPeaks_;
 
     std::shared_ptr<const WaveformPeakData> waveformPeakData_;
     std::optional<SourceWaveformView> waveformView_;

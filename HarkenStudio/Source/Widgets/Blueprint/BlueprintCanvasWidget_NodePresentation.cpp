@@ -30,6 +30,13 @@ void BlueprintCanvasWidget::refreshNodeWaveforms_(uint32_t sourceID)
         refresh(nodes.key(), nodes.value());
 }
 
+void BlueprintCanvasWidget::setAuditionTarget(const QUuid& guid)
+{
+    if (auditionTarget_ == guid) return;
+    auditionTarget_ = guid;
+    refreshNodeTitles_();
+}
+
 void BlueprintCanvasWidget::refreshNodeTitles_()
 {
     auto& manager = ProjectManager::instance();
@@ -61,6 +68,8 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
                 }
             }
         }
+        if (!color.isValid() && item->guid == auditionTarget_)
+            color = colors.activated;
         node->setTitleColor(color);
     }
 }

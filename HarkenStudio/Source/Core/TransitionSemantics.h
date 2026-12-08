@@ -150,28 +150,6 @@ TransitionWatchResult resolveWatchReference(
     const PlacementContext* placement,
     const TimelineItemResolver& resolve);
 
-struct TransitionWatchView
-{
-    QUuid containerGuid;
-    bool hasSource = false;
-    TransitionWatchDirection direction = TransitionWatchDirection::None;
-    std::vector<QUuid> path;
-    std::optional<QUuid> referenceSegment;
-    bool placementContextProvided = false;
-    bool placementContextValid = true;
-    QString failureReason;
-    QString caption;
-
-    bool found() const { return referenceSegment.has_value(); }
-    bool operator==(const TransitionWatchView&) const = default;
-};
-
-TransitionWatchView buildTransitionWatchView(
-    const ProjectItem& container,
-    const std::optional<QUuid>& sourceWinner,
-    const PlacementContext* placement,
-    const TimelineItemResolver& resolve);
-
 enum class HandoverKind : uint8_t
 {
     Transition = 0,

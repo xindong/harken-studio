@@ -342,18 +342,6 @@ DownResult resolveDown(const ProjectItem* item,
     return {nullptr, {}, cycle};
 }
 
-QString watchPathNames(const std::vector<QUuid>& path, const TimelineItemResolver& resolve)
-{
-    QString text;
-    for (const QUuid& guid : path) {
-        const ProjectItem* item = resolve ? resolve(guid) : nullptr;
-        const QString label = item ? item->name : guid.toString(QUuid::WithoutBraces);
-        if (!text.isEmpty()) text += QStringLiteral(" -> ");
-        text += label;
-    }
-    return text;
-}
-
 }
 
 bool TransitionFadeDef::operator==(const TransitionFadeDef& other) const
@@ -636,48 +624,6 @@ TransitionWatchResult resolveWatchReference(
             ? QStringLiteral("No Segment exists in placement or organization scope")
             : QStringLiteral("No placement context; organization scope has no Segment");
     return result;
-}
-
-TransitionWatchView buildTransitionWatchView(
-    const ProjectItem& container,
-    const std::optional<QUuid>& sourceWinner,
-    const PlacementContext* placement,
-    const TimelineItemResolver& resolve)
-{
-    TransitionWatchView view;
-    view.containerGuid = container.guid;
-    view.placementContextProvided = placement != nullptr;
-
-    if (!sourceWinner) {
-        view.caption = QStringLiteral("no source — no clock lookup");
-        return view;
-    }
-    view.hasSource = true;
-
-    const ProjectItem* source = resolve ? resolve(*sourceWinner) : nullptr;
-    const TransitionWatchResult result = resolveWatchReference(source, container, placement, resolve);
-    view.direction = result.direction;
-    view.path = result.path;
-    view.placementContextValid = result.placementContextValid;
-    view.failureReason = result.failureReason;
-
-    if (result.found()) {
-        view.referenceSegment = result.referenceSegment->guid;
-        view.caption = watchPathNames(result.path, resolve);
-    } else {
-        view.caption = QStringLiteral("no reference — immediate + fade");
-    }
-
-    if (result.direction != TransitionWatchDirection::Down) {
-        if (!view.placementContextProvided) {
-            view.caption += QStringLiteral(" (no placement context; organization scope only)");
-        } else if (!view.placementContextValid) {
-            view.caption += QStringLiteral(" (placement context invalid: %1; fell back to organization scope)")
-                .arg(view.failureReason);
-        }
-    }
-
-    return view;
 }
 
 HandoverResult deriveHandover(const TransitionTableDef& table,

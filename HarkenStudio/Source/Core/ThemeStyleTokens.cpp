@@ -66,7 +66,7 @@ const std::array<ThemeMetricToken, 18>& themeMetricTokens()
          QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Sets the size of dock-tab icons and toolbar icons."),
          1, &Metrics::iconExtent},
         {"icon.large", icon, QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Large"),
-         QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Sets the size of Blueprint node badges and the icon column in popup menus."),
+         QT_TRANSLATE_NOOP("harken::studio::AppearancePage", "Sets the size of the icon column in popup menus."),
          1, &Control::largeIconExtent},
     }};
     return tokens;

@@ -298,7 +298,6 @@ struct ThemeMetrics
         float pinSpacing = 0;
         float pinRadius = 0;
         float pinHitRadius = 0;
-        float badgeExtent = 0;
         float columnSpacing = 0;
         float rowSpacing = 0;
         float pathColumnSpacing = 0;
@@ -548,14 +547,6 @@ struct WaveformStyle
         int labelBaselineOffset = 0;
         bool operator==(const SplitStereo&) const = default;
     } splitStereo;
-
-    struct RawPeaks {
-        QColor background;
-        QColor centerLine;
-        qreal cornerRadius = 0.0;
-        qreal centerLineWidth = 0.0;
-        bool operator==(const RawPeaks&) const = default;
-    } rawPeaks;
 
     struct DbScale {
         QColor grid;
@@ -829,49 +820,27 @@ struct DomainColors
     WaveformStyle waveform;
     CurveStyle curve;
 
-    struct PinDomain {
-        QColor audio;
-        QColor control;
-        QColor value;
-        QColor ring;
-        QColor targetOk;
-        QColor targetBad;
-        bool operator==(const PinDomain&) const = default;
-    } pinDomain;
-
     struct NodeGraphNode {
         QColor bodyNormal;
         QColor headerBackground;
-        QColor bodySelected;
-        QColor borderNormal;
-        QColor borderHoverMix;
-
-        QColor shadow;
 
         QColor titleText;
         QColor contentLabel;
         QColor contentValue;
 
-        QColor sandboxBadgeBg;
-        QColor sandboxBadgeText;
-        QColor badgeOverride;
-        QColor badgeReceive;
-
-        QColor waveformBg;
-        QColor waveformCenter;
-        QColor blueprintWaveform;
         bool operator==(const NodeGraphNode&) const = default;
     } nodeGraphNode;
 
     struct Blueprint {
         QColor canvasBackground;
         QColor gridDot;
-        QColor edgeLabelBg;
+        QColor nodeBorder;
+        QColor nodePortBackground;
+        QColor nodePortForeground;
         QColor edgeLabelText;
-        QColor placementChain;
-        QColor organizationChain;
-        QColor containment;
-        QColor send;
+        QColor connection;
+        QColor selected;
+        QColor shadow;
         bool operator==(const Blueprint&) const = default;
     } blueprint;
 

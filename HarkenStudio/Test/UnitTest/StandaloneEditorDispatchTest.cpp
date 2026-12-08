@@ -737,8 +737,19 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
 
+    auto* blueprint = window_->findChild<harken::studio::BlueprintCanvasWidget*>();
+    ASSERT_NE(blueprint, nullptr);
+    blueprint->rebuildFromProject();
     router->selectItem(parent, false);
     ASSERT_EQ(window_->auditionTarget(), parent);
+    const auto items = blueprint->scene()->items();
+    const auto auditioned = std::find_if(items.begin(), items.end(), [parent](const QGraphicsItem* item) {
+        const auto* node = dynamic_cast<const harken::studio::NodeItem*>(item);
+        return node && node->objectID() == parent->objectID;
+    });
+    ASSERT_NE(auditioned, items.end());
+    EXPECT_EQ(static_cast<const harken::studio::NodeItem*>(*auditioned)->titleColor(),
+              harken::studio::ThemeManager::instance().colors().activated);
     ASSERT_TRUE(manager.closeProject());
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);

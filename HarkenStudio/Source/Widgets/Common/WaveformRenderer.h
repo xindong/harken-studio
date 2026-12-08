@@ -64,14 +64,6 @@ public:
                                   WaveColorMode colorMode = WaveColorMode::Static,
                                   double amplitudeExponent = 1.0);
 
-    static void renderRawPeaks(QPainter& painter,
-                               const QRectF& rect,
-                               const float* peaks,
-                               int numPeaks,
-                               const WaveformStyle& style,
-                               const QColor& accentColor,
-                               double amplitudeExponent = 1.0);
-
     static void drawDbScale(QPainter& painter, const QRect& rect,
                             const WaveformStyle& style, double amplitudeExponent = 1.0);
 

@@ -48,13 +48,17 @@ static const ThemeColorSources& studioDefaultColorSources()
         {QStringLiteral("local.toolbar.stop"), QStringLiteral("global.state.stop")},
         {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("global.background.container.fields")},
         {QStringLiteral("local.timeline.track.background.body"), QStringLiteral("global.background.container.canvas")},
+        {QStringLiteral("local.meter.grid"), QStringLiteral("global.component.grid")},
         {QStringLiteral("local.meter.peak.gradient.normal"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.meter.peak.gradient.warning"), QStringLiteral("global.state.warning")},
         {QStringLiteral("local.meter.peak.gradient.overload"), QStringLiteral("global.state.error")},
         {QStringLiteral("local.timeline.cursor"), QStringLiteral("global.state.playing")},
         {QStringLiteral("local.blueprint.canvas.background"), QStringLiteral("global.background.container.canvas")},
-        {QStringLiteral("local.blueprint.node.header.background"), QStringLiteral("global.component.header.primary.background")},
-        {QStringLiteral("local.blueprint.grid.dot"), QStringLiteral("global.component.grid")},
+        {QStringLiteral("local.blueprint.node.border"), QStringLiteral("global.background.border.zone")},
+        {QStringLiteral("local.blueprint.node.port.background"), QStringLiteral("global.state.activated")},
+        {QStringLiteral("local.blueprint.node.port.foreground"), QStringLiteral("global.foreground.opposite")},
+        {QStringLiteral("local.blueprint.grid"), QStringLiteral("global.component.grid")},
+        {QStringLiteral("local.blueprint.selected"), QStringLiteral("global.component.selected")},
     };
     return sources;
 }
@@ -106,8 +110,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
     waveform.colorMapMode = sourceWaveform.colorMapMode;
     waveform.splitStereo.divider = sourceWaveform.splitStereo.divider;
     waveform.splitStereo.label = sourceWaveform.splitStereo.label;
-    waveform.rawPeaks.background = sourceWaveform.rawPeaks.background;
-    waveform.rawPeaks.centerLine = sourceWaveform.rawPeaks.centerLine;
     waveform.dbScale.grid = sourceWaveform.dbScale.grid;
     waveform.dbScale.label = sourceWaveform.dbScale.label;
 
@@ -128,7 +130,6 @@ void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)
 
     target.domains.curve.colors = source.domains.curve.colors;
     target.domains.curve.metrics.discreteGuideAlpha = source.domains.curve.metrics.discreteGuideAlpha;
-    target.domains.pinDomain = source.domains.pinDomain;
     target.domains.nodeGraphNode = source.domains.nodeGraphNode;
     target.domains.blueprint = source.domains.blueprint;
     target.domains.timeline = source.domains.timeline;

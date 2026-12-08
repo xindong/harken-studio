@@ -204,7 +204,6 @@ void deriveNodeMetrics(ThemeMetrics::Node& node, const ThemeMetrics& w, const Sc
     node.pinSpacing = len(largeHeight);
     node.pinRadius = len(w.spacingXSmall);
     node.pinHitRadius = len(w.spacingSmall);
-    node.badgeExtent = len(w.control.largeIconExtent);
     node.columnSpacing = len(56);
     node.rowSpacing = len(w.spacingLarge);
     node.pathColumnSpacing = len(96);
@@ -345,8 +344,6 @@ void deriveWaveformMetrics(WaveformStyle& waveform, const ThemeMetrics& m, const
     waveform.splitStereo.dividerWidth = m.borderWidth;
     waveform.splitStereo.labelRightInset = s.px(18);
     waveform.splitStereo.labelBaselineOffset = m.spacingMedium;
-    waveform.rawPeaks.cornerRadius = m.radiusCompact;
-    waveform.rawPeaks.centerLineWidth = s.len(0.5);
     waveform.dbScale.gridWidth = m.borderWidth;
     waveform.dbScale.amplitudeScale = 0.9;
     waveform.dbScale.labelLeftInset = m.spacingCompact;
