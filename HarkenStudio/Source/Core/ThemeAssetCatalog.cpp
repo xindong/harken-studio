@@ -1,6 +1,6 @@
 #include "ThemeAssetCatalog.h"
 
-namespace VNX {
+namespace harken::studio {
 
 const QVector<ThemeAssetCatalogEntry>& themeAssetCatalog()
 {
@@ -58,6 +58,20 @@ const QVector<ThemeAssetCatalogEntry>& themeAssetCatalog()
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/refresh.svg")},
         {QString::fromLatin1(AuditionLoop), ThemeAssetKind::Image,
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/loop.svg")},
+        {QString::fromLatin1(CurveBezierSCurve), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-s.svg")},
+        {QString::fromLatin1(CurveCubicEaseOut), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-cubic-ease-out.svg")},
+        {QString::fromLatin1(CurveQuadraticEaseOut), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-quadratic-ease-out.svg")},
+        {QString::fromLatin1(CurveLinear), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-linear.svg")},
+        {QString::fromLatin1(CurveQuadraticEaseIn), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-quadratic-ease-in.svg")},
+        {QString::fromLatin1(CurveCubicEaseIn), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-cubic-ease-in.svg")},
+        {QString::fromLatin1(CurveInverseBezierSCurve), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/curve-inverse-s.svg")},
         {QString::fromLatin1(BlueprintSelect), ThemeAssetKind::Image,
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/mouse-pointer.svg")},
         {QString::fromLatin1(BlueprintPan), ThemeAssetKind::Image,
@@ -160,6 +174,8 @@ const QVector<ThemeAssetCatalogEntry>& themeAssetCatalog()
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/attenuation.svg")},
         {QString::fromLatin1(ProjectItemEffect), ThemeAssetKind::Image,
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/effect.svg")},
+        {QString::fromLatin1(ProjectItemConversion), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/conversion.svg")},
         {QString::fromLatin1(MeterPeakCap), ThemeAssetKind::Image,
          ThemeBuiltinAssetFallback::TransparentPixel, QString()}
     };

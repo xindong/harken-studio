@@ -8,7 +8,7 @@
 #include "Core/ProjectManager.h"
 #include "Shared/SchemaFieldPick.h"
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -54,9 +54,10 @@ PropertyDescriptor receivesDescriptor()
         .type=PropType::List, .label="Receives", .section=PropertySection::Receive,
         .flags={.readOnly=true, .serialize=false, .settableByName=false},
         .elementSchema={
-            *pickSchemaField(sendColumns, QLatin1String("mode")),
             { .field="source", .type=PropType::ObjectRef, .label="Source" },
             level,
+            { .field="type", .type=PropType::String, .label="Type", .def="Send" },
+            { .field="duckTarget", .type=PropType::Bool, .label="Ducking" },
         },
         .listPresentation=ListPresentation::Display,
         .get=[](const IComponent* c) -> QVariant {
@@ -65,7 +66,8 @@ PropertyDescriptor receivesDescriptor()
             QVariantList out;
             for (const auto& in : ProjectManager::instance().collectIncomingSends(host->objectID))
                 out.push_back(QVariantMap{
-                    { QStringLiteral("mode"), static_cast<int>(in.mode) },
+                    { QStringLiteral("type"), sendTypeName(in.type) },
+                    { QStringLiteral("duckTarget"), in.type == SendType::Sidechain ? QVariant(in.duckTarget) : QVariant{} },
                     { QStringLiteral("source"), in.fromBusID },
                     { QStringLiteral("level"),  VMixNode::linearToDb(in.level) } });
             return QVariant(out);
@@ -100,7 +102,8 @@ const PropertySchema& busInspectorSchema()
                 d.flags.readOnly = true;
         out.push_back(effectsInspectorDescriptor());
         out.push_back(inputsDescriptor());
-        out.push_back(sendsInspectorDescriptor());
+        out.push_back(routesInspectorDescriptor(SendType::Send));
+        out.push_back(routesInspectorDescriptor(SendType::Sidechain));
         out.push_back(receivesDescriptor());
         out.push_back(notesInspectorDescriptor());
         return out;

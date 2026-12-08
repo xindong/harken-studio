@@ -5,6 +5,7 @@
 #include <QString>
 #include <QStringList>
 #include <QList>
+#include <QMap>
 #include <QSet>
 #include <QUuid>
 #include <QVariantMap>
@@ -33,12 +34,12 @@
 #include "ProjectFormatVersion.h"
 #include "Timeline/TimelineTypes.h"
 #include "TransitionSemantics.h"
-#include "harken_playable_properties.g.h"
+#include "harken_playable_properties/PlayableProperties.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "FieldGroups.h"
 #include "Utils/ObjectId.h"
 
-namespace VNX {
+namespace harken::studio {
 
 
 struct MediaFileRef
@@ -92,51 +93,51 @@ enum class ProjectItemType {
     Action = 7,
     Variable = 8,
     Attenuation = 9,
-    Effect = 10
+    Effect = 10,
+    Conversion = 11
 };
 
-using SendMode = harkenprojectschema::SendMode;
+using SendType = harken::studio::project_schema::SendType;
 
-inline QJsonObject sendModeVolumesJson(const std::map<SendMode, float>& volumes)
+inline QString sendTypeName(SendType type)
 {
-    QJsonObject result;
-    for (const auto& [mode, volume] : volumes)
-        result.insert(QString::number(static_cast<int>(mode)), volume);
-    return result;
+    return type == SendType::Sidechain ? QStringLiteral("Sidechain") : QStringLiteral("Send");
 }
 
-inline bool readSendModeVolumes(const QJsonValue& value, SendMode activeMode,
-                                std::map<SendMode, float>& volumes)
+inline bool readSendRoute(const QJsonObject& row, SendType& type, bool& duckTarget)
 {
-    if (!value.isUndefined() && !value.isObject()) return false;
-    std::map<SendMode, float> parsed;
-    const auto object = value.toObject();
-    for (auto it = object.begin(); it != object.end(); ++it) {
-        if (it.key() != QLatin1String("0") && it.key() != QLatin1String("1")
-            && it.key() != QLatin1String("2")) return false;
-        const auto mode = static_cast<SendMode>(it.key().toInt());
-        const double volume = it.value().toDouble();
-        if (mode == activeMode || !it.value().isDouble() || !std::isfinite(volume)
-            || volume < -96.0 || volume > 24.0) return false;
-        parsed.emplace(mode, static_cast<float>(volume));
-    }
-    volumes = std::move(parsed);
-    return true;
+    const auto typeValue = row.value(QStringLiteral("type"));
+    const auto duckValue = row.value(QStringLiteral("duckTarget"));
+    if (row.contains(QStringLiteral("mode")) || row.contains(QStringLiteral("modeVolumes"))
+        || (!duckValue.isUndefined() && !duckValue.isBool())) return false;
+    if (typeValue.isUndefined() || typeValue == QStringLiteral("Send"))
+        type = SendType::Send;
+    else if (typeValue == QStringLiteral("Sidechain"))
+        type = SendType::Sidechain;
+    else
+        return false;
+    duckTarget = duckValue.toBool();
+    return harken::studio::project_schema::IsValidSendRoute(type, duckTarget);
+}
+
+inline void writeSendRoute(QJsonObject& row, SendType type, bool duckTarget)
+{
+    row[QStringLiteral("type")] = sendTypeName(type);
+    row[QStringLiteral("duckTarget")] = duckTarget;
 }
 
 struct Send
 {
     uint32_t targetBusID = 0;
     float sendLevel = 0.0f;
-    SendMode mode = SendMode::Mix;
-    std::map<SendMode, float> modeVolumesDb{};
+    SendType type = SendType::Send;
+    bool duckTarget = false;
 
     QJsonObject toJson() const {
         QJsonObject obj;
         obj["targetBusID"] = static_cast<qint64>(targetBusID);
         obj["sendLevel"] = sendLevel;
-        obj["mode"] = static_cast<int>(mode);
-        if (!modeVolumesDb.empty()) obj["modeVolumes"] = sendModeVolumesJson(modeVolumesDb);
+        writeSendRoute(obj, type, duckTarget);
         return obj;
     }
 
@@ -144,10 +145,106 @@ struct Send
         Send send;
         send.targetBusID = static_cast<uint32_t>(obj["targetBusID"].toInteger());
         send.sendLevel = static_cast<float>(obj["sendLevel"].toDouble());
-        send.mode = static_cast<SendMode>(obj["mode"].toInt());
-        if (!readSendModeVolumes(obj.value(QStringLiteral("modeVolumes")), send.mode, send.modeVolumesDb))
+        if (!readSendRoute(obj, send.type, send.duckTarget))
             return std::nullopt;
         return send;
+    }
+};
+
+struct BusRouteCells
+{
+    std::optional<float> sendLevelDb;
+    std::optional<bool> duckTarget;
+
+    bool operator==(const BusRouteCells&) const = default;
+};
+
+struct BusRoute
+{
+    QUuid id;
+    uint32_t targetBusID = 0;
+    float sendLevelDb = 0.0f;
+    bool duckTarget = false;
+    std::map<QUuid, BusRouteCells> platforms;
+
+    bool operator==(const BusRoute&) const = default;
+
+    BusRoute forPlatform(PlatformScope scope) const
+    {
+        BusRoute result = *this;
+        result.platforms.clear();
+        if (!scope) return result;
+        const auto found = platforms.find(*scope);
+        if (found == platforms.end()) return result;
+        if (found->second.sendLevelDb) result.sendLevelDb = *found->second.sendLevelDb;
+        if (found->second.duckTarget) result.duckTarget = *found->second.duckTarget;
+        return result;
+    }
+
+    QJsonObject toJson(bool sidechain) const
+    {
+        QJsonObject row{{QStringLiteral("id"), id.toString(QUuid::WithoutBraces)},
+                        {QStringLiteral("targetBusID"), static_cast<qint64>(targetBusID)},
+                        {QStringLiteral("sendLevel"), sendLevelDb}};
+        if (sidechain) row[QStringLiteral("duckTarget")] = duckTarget;
+        if (platforms.empty()) return row;
+        QJsonObject cellsByPlatform;
+        for (const auto& [platform, cells] : platforms) {
+            QJsonObject values;
+            if (cells.sendLevelDb) values[QStringLiteral("sendLevel")] = *cells.sendLevelDb;
+            if (cells.duckTarget) values[QStringLiteral("duckTarget")] = *cells.duckTarget;
+            cellsByPlatform.insert(platform.toString(QUuid::WithoutBraces), values);
+        }
+        row[QStringLiteral("platforms")] = cellsByPlatform;
+        return row;
+    }
+
+    static std::optional<BusRoute> fromJson(const QJsonObject& row, bool sidechain)
+    {
+        const auto readTarget = [](const QJsonValue& value) -> std::optional<uint32_t> {
+            const double number = value.toDouble(-1.0);
+            if (!value.isDouble() || !std::isfinite(number) || std::trunc(number) != number || number <= 0.0
+                || number > static_cast<double>(std::numeric_limits<uint32_t>::max())) return std::nullopt;
+            return static_cast<uint32_t>(number);
+        };
+        const auto readLevel = [](const QJsonValue& value) -> std::optional<float> {
+            if (!value.isDouble() || !std::isfinite(value.toDouble())
+                || value.toDouble() < -96.0 || value.toDouble() > 24.0) return std::nullopt;
+            return static_cast<float>(value.toDouble());
+        };
+        for (auto it = row.begin(); it != row.end(); ++it)
+            if (it.key() != QLatin1String("id") && it.key() != QLatin1String("targetBusID")
+                && it.key() != QLatin1String("sendLevel") && it.key() != QLatin1String("platforms")
+                && !(sidechain && it.key() == QLatin1String("duckTarget"))) return std::nullopt;
+        BusRoute route;
+        route.id = QUuid(row.value(QStringLiteral("id")).toString());
+        const auto target = readTarget(row.value(QStringLiteral("targetBusID")));
+        const auto level = readLevel(row.value(QStringLiteral("sendLevel")));
+        const auto duck = row.value(QStringLiteral("duckTarget"));
+        if (route.id.isNull() || !target || !level || (!duck.isUndefined() && !duck.isBool())) return std::nullopt;
+        route.targetBusID = *target;
+        route.sendLevelDb = *level;
+        route.duckTarget = duck.toBool();
+        const auto platforms = row.value(QStringLiteral("platforms"));
+        if (!platforms.isUndefined() && !platforms.isObject()) return std::nullopt;
+        const auto cellsByPlatform = platforms.toObject();
+        for (auto it = cellsByPlatform.begin(); it != cellsByPlatform.end(); ++it) {
+            const QUuid platform(it.key());
+            const auto values = it.value().toObject();
+            if (platform.isNull() || !it.value().isObject() || values.isEmpty()) return std::nullopt;
+            BusRouteCells cells;
+            for (auto cell = values.begin(); cell != values.end(); ++cell) {
+                if (cell.key() == QLatin1String("sendLevel")) {
+                    if (!(cells.sendLevelDb = readLevel(cell.value()))) return std::nullopt;
+                } else if (sidechain && cell.key() == QLatin1String("duckTarget") && cell.value().isBool()) {
+                    cells.duckTarget = cell.value().toBool();
+                } else {
+                    return std::nullopt;
+                }
+            }
+            route.platforms.emplace(platform, cells);
+        }
+        return route;
     }
 };
 
@@ -179,9 +276,10 @@ struct DeletedSubtreeRefLog {
     };
     struct SendRef {
         uint32_t ownerObjectID = 0;
-        PlatformScope scope;
-        PlayablePropertyStateV1 before;
-        PlayablePropertyStateV1 after;
+        std::vector<BusRoute> sendsBefore;
+        std::vector<BusRoute> sidechainsBefore;
+        std::vector<BusRoute> sendsAfter;
+        std::vector<BusRoute> sidechainsAfter;
     };
     struct OutputBusRef {
         uint32_t itemObjectID = 0;
@@ -248,14 +346,15 @@ struct SendViewInfo
     uint32_t targetBusID = 0;
     QString  targetBusName;
     float    sendLevel = 0.0f;
-    SendMode mode = SendMode::Mix;
+    SendType type = SendType::Send;
+    bool duckTarget = false;
 
     QJsonObject toJson() const {
         QJsonObject obj;
         obj["targetBusID"] = static_cast<qint64>(targetBusID);
         obj["targetBusName"] = targetBusName;
         obj["sendLevel"] = sendLevel;
-        obj["mode"] = static_cast<int>(mode);
+        writeSendRoute(obj, type, duckTarget);
         return obj;
     }
 };
@@ -264,14 +363,18 @@ struct MainInputInfo
 {
     uint32_t sourceID = 0;
     float levelDb = 0.0f;
+    QUuid sourceGuid;
+    QString sourceName;
 };
 
 struct IncomingSendInfo
 {
     uint32_t fromBusID = 0;
+    QUuid sourceGuid;
     QString  fromName;
     float    level = 0.0f;
-    SendMode mode = SendMode::Mix;
+    SendType type = SendType::Send;
+    bool duckTarget = false;
 };
 
 struct BusChainNode
@@ -532,7 +635,7 @@ struct ProjectItem
     QString sourcePath;
     uint32_t sourceID = 0;
     uint32_t objectID = 0;
-    harkenstudio::ObjectId runtimeId() const { return runtimeObjectId(guid); }
+    harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid); }
 
     QUuid    guid;
     QJsonObject documentHeader;
@@ -829,6 +932,7 @@ struct ProjectData
     std::vector<ProjectFileBinding> actions;
     std::vector<ProjectFileBinding> attenuationItems;
     std::vector<ProjectFileBinding> effectItems;
+    std::vector<ProjectFileBinding> conversionItems;
     std::vector<ProjectFileBinding> busses;
     std::vector<ProjectFileBinding> variables;
     std::vector<ProjectFolderBinding> folders;
@@ -881,8 +985,11 @@ struct ProjectData
     QStringList platformIds() const { return ProjectPlatformSemantics::ids(platforms); }
     int                sampleRate         = 48000;
     AudioChannelConfig channelConfig      = AudioChannelConfig::Stereo_2_0;
+    QMap<ProjectPlatformId, QUuid> defaultConversionRefs;
+    QUuid defaultConversionFor(const ProjectPlatformId& platform) const { return defaultConversionRefs.value(platform); }
 
     QString packBuildOutputDir;
+    bool buildAutoCleanRedundantExports = true;
     bool buildExportProjectData = false;
     bool buildExportPackMetadata = false;
     bool buildExportWaveforms = false;
@@ -992,7 +1099,7 @@ inline ObjectIdRepairResult ensureUniqueObjectIds(ProjectData& project)
         if (project.root) fn(project.root.get());
         std::vector<ProjectFileBinding>* buckets[] = {
             &project.busses, &project.actions,
-            &project.attenuationItems, &project.effectItems, &project.variables,
+            &project.attenuationItems, &project.effectItems, &project.conversionItems, &project.variables,
             &project.layers };
         for (auto* bucket : buckets)
             for (auto& binding : *bucket) {

@@ -8,7 +8,7 @@
 #include <memory>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 namespace Monitor {
 
 enum class MonitorSubscriptionProjectionState
@@ -41,7 +41,7 @@ struct MonitorWorldObject
 {
     MonitorObjectKey key {};
     uint32_t entityKind = 0;
-    harkenstudio::ObjectId stableId = {};
+    harken::studio::types::ObjectId stableId = {};
     uint64_t stateCutId = 0;
     bool tombstoned = false;
 };
@@ -76,28 +76,6 @@ struct MonitorStateCutProjection
     bool mandatoryResync = false;
 };
 
-enum class MonitorGenerationStatus
-{
-    Unbounded = 0,
-    Bounded,
-    ActivationMissing,
-};
-
-struct MonitorGenerationBound
-{
-    uint64_t epoch = 0;
-    uint64_t streamId = 0;
-    uint64_t capturePlanGeneration = 0;
-    uint64_t executeFrame = 0;
-};
-
-struct MonitorGenerationProjection
-{
-    MonitorGenerationStatus status = MonitorGenerationStatus::Unbounded;
-    std::vector<MonitorGenerationBound> bounds;
-    const char* reason = nullptr;
-};
-
 enum class MonitorDropReasonKind
 {
     StageGap = 0,
@@ -126,4 +104,4 @@ struct MonitorDropProjection
 };
 
 } // namespace Monitor
-} // namespace VNX
+} // namespace harken::studio

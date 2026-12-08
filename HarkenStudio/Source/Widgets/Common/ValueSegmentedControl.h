@@ -9,10 +9,11 @@
 
 #include <vector>
 
+class QLabel;
 class QLineEdit;
 class QToolButton;
 
-namespace VNX {
+namespace harken::studio {
 
 // Segmented row whose segments are not all constants: one of them owns a
 // numeric sub-range of the field's domain and edits in place (double-click, or
@@ -60,17 +61,21 @@ private:
     };
 
     void onSegmentClicked(int index);
+    void pickNumeric(int step);
     void beginNumericEdit();
     void endNumericEdit(bool committed);
 
     int      numericIndex() const;
     bool     holdsNumeric(const QVariant& value) const;
-    QVariant numericFallback() const;
+    QVariant displayedNumeric() const;
     QVariant clampNumeric(const QVariant& value) const;
     void     rememberNumeric(const QVariant& value);
     void     refreshSegments();
 
     std::vector<Segment> segments_;
+    QLabel* countLabel_ = nullptr;
+    QToolButton* decrementButton_ = nullptr;
+    QToolButton* incrementButton_ = nullptr;
     QLineEdit* editor_ = nullptr;
     QString context_;
     QVariant value_;

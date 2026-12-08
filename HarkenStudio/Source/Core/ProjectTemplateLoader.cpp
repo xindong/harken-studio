@@ -21,7 +21,7 @@
 #include <cmath>
 #include <set>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -514,18 +514,6 @@ QJsonDocument readJsonFile(const QString& path, QString* parseErrOut) {
     return doc;
 }
 
-QString uniqueIdInDir(const QString& dir, const QString& baseStem) {
-    QDir d(dir);
-    if (!d.exists(baseStem + QStringLiteral(".json")))
-        return baseStem;
-    for (int i = 2; i < 1000; ++i) {
-        const QString candidate = QStringLiteral("%1_%2").arg(baseStem).arg(i);
-        if (!d.exists(candidate + QStringLiteral(".json")))
-            return candidate;
-    }
-    return baseStem + QStringLiteral("_uniq");
-}
-
 void removeRetiredBuiltInTemplates(const QString& directory)
 {
     const QString path =
@@ -560,17 +548,15 @@ void removeRetiredBuiltInTemplates(const QString& directory)
 QString ProjectTemplateLoader::runtimeDir() {
     const auto root = QStandardPaths::writableLocation(
         QStandardPaths::AppDataLocation);
+    if (QCoreApplication::applicationName() == QStringLiteral("HarkenStudioCLI"))
+        return QDir::cleanPath(QDir(root).filePath(QStringLiteral("../HarkenStudio/Templates")));
     return QDir(root).filePath(QStringLiteral("Templates"));
 }
 
 void ProjectTemplateLoader::ensureUserTemplatesSeeded() {
     const QString target = runtimeDir();
     removeRetiredBuiltInTemplates(target);
-    if (QFileInfo::exists(target)) {
-        return;
-    }
-    if (!QDir().mkpath(target)) {
-        qWarning() << "[ProjectTemplate] failed to mkpath" << target;
+    if (QDir(target).exists() && !QDir(target).isEmpty()) {
         return;
     }
 
@@ -595,6 +581,10 @@ void ProjectTemplateLoader::ensureUserTemplatesSeeded() {
                     << vr.summary;
             continue;
         }
+        if (!QDir().mkpath(target)) {
+            qWarning() << "[ProjectTemplate] failed to mkpath" << target;
+            return;
+        }
         const QString dst = QDir(target).filePath(fi.fileName());
         if (!QFile::copy(fi.absoluteFilePath(), dst)) {
             qWarning() << "[ProjectTemplate] seed copy failed"
@@ -603,6 +593,7 @@ void ProjectTemplateLoader::ensureUserTemplatesSeeded() {
         }
         ++seeded;
     }
+    if (seeded > 0) removeRetiredBuiltInTemplates(target);
     qInfo() << "[ProjectTemplate] seed complete:" << seeded << "file(s) into"
             << target;
 }
@@ -640,7 +631,20 @@ std::vector<TemplateLocation> ProjectTemplateLoader::listAvailable() {
     return out;
 }
 
+QJsonArray ProjectTemplateLoader::catalog() {
+    ensureUserTemplatesSeeded();
+    QJsonArray templates;
+    for (const auto& location : listAvailable()) {
+        if (load(location.id))
+            templates.append(QJsonObject{{"id", location.id}, {"displayName", location.displayName},
+                                         {"description", location.description}});
+    }
+    return templates;
+}
+
 std::optional<ProjectTemplateData> ProjectTemplateLoader::load(const QString& id) {
+    if (id.isEmpty() || id.contains('/') || id.contains('\\') || id.contains(':'))
+        return std::nullopt;
     const QString path = QDir(runtimeDir()).filePath(id + QStringLiteral(".json"));
     if (!QFileInfo::exists(path)) {
         qWarning() << "[ProjectTemplate] load: file missing" << path;
@@ -659,66 +663,6 @@ std::optional<ProjectTemplateData> ProjectTemplateLoader::load(const QString& id
         return std::nullopt;
     }
     return parseTemplate(doc, id);
-}
-
-std::optional<ProjectTemplateData> ProjectTemplateLoader::loadFile(
-    const QString& path, ValidationResult* result) {
-    QString parseErr;
-    const auto doc = readJsonFile(path, &parseErr);
-    if (doc.isNull()) {
-        if (result) {
-            result->valid = false;
-            result->summary = QStringLiteral("Template could not be read.");
-            result->errors = {{path, parseErr}};
-        }
-        return std::nullopt;
-    }
-    const ValidationResult validation = validate(doc, path);
-    if (result)
-        *result = validation;
-    if (!validation.valid)
-        return std::nullopt;
-    return parseTemplate(doc, QFileInfo(path).completeBaseName());
-}
-
-std::optional<QString> ProjectTemplateLoader::importFromFile(
-    const QString& srcPath, ValidationResult& outResult) {
-
-    QString parseErr;
-    const auto doc = readJsonFile(srcPath, &parseErr);
-    if (doc.isNull()) {
-        outResult.valid   = false;
-        outResult.summary = QStringLiteral("JSON parse error in '%1'").arg(srcPath);
-        outResult.errors.clear();
-        outResult.errors.push_back({QFileInfo(srcPath).fileName(), parseErr});
-        return std::nullopt;
-    }
-    outResult = validate(doc, QFileInfo(srcPath).fileName());
-    if (!outResult.valid)
-        return std::nullopt;
-
-    const QString destDir = runtimeDir();
-    if (!QDir().mkpath(destDir)) {
-        outResult.valid   = false;
-        outResult.summary = QStringLiteral("Cannot create runtime templates dir");
-        outResult.errors.clear();
-        outResult.errors.push_back({destDir,
-                                    QStringLiteral("mkpath failed")});
-        return std::nullopt;
-    }
-    const QString baseStem = QFileInfo(srcPath).completeBaseName();
-    const QString id       = uniqueIdInDir(destDir, baseStem);
-    const QString destPath = QDir(destDir).filePath(id + QStringLiteral(".json"));
-    if (!QFile::copy(srcPath, destPath)) {
-        outResult.valid   = false;
-        outResult.summary = QStringLiteral("Failed to copy template into '%1'")
-                                .arg(destDir);
-        outResult.errors.clear();
-        outResult.errors.push_back({destPath,
-                                    QStringLiteral("QFile::copy failed")});
-        return std::nullopt;
-    }
-    return id;
 }
 
 }

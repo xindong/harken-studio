@@ -33,16 +33,23 @@
 namespace {
 
 int popupTextMargin(const QStyleOptionMenuItem& item, const QWidget* widget,
-                    const VNX::ThemeMetrics& metrics)
+                    const harken::studio::ThemeMetrics& metrics)
 {
     QVariant mode;
     for (auto* owner = widget; owner && !mode.isValid(); owner = owner->parentWidget())
         mode = owner->property("popupIconColumn");
     const bool reserved = mode.isValid()
-        ? mode.toInt() == static_cast<int>(VNX::PopupIconColumn::Reserved)
+        ? mode.toInt() == static_cast<int>(harken::studio::PopupIconColumn::Reserved)
         : qobject_cast<const QMenu*>(widget) != nullptr;
     return reserved || item.menuHasCheckableItems
         ? qMax(metrics.popup.iconColumnWidth, item.maxIconWidth) : metrics.control.textPaddingX;
+}
+
+int popupCheckColumnWidth(const QStyleOptionMenuItem& item, const QWidget* widget,
+                          const harken::studio::ThemeMetrics& metrics)
+{
+    return qobject_cast<const QMenu*>(widget) && item.menuHasCheckableItems && item.maxIconWidth > 0
+        ? metrics.popup.iconColumnWidth : 0;
 }
 
 class PopupItemDelegate final : public QStyledItemDelegate
@@ -54,7 +61,7 @@ public:
                const QModelIndex& index) const override
     {
         const QVariant alignment = index.data(Qt::TextAlignmentRole);
-        VNX::QtControlSkin::current().paintPopupItem(*painter, menuOption(option, index), combo_,
+        harken::studio::QtControlSkin::current().paintPopupItem(*painter, menuOption(option, index), combo_,
             alignment.isValid() ? Qt::Alignment(alignment.toInt()) : Qt::AlignLeft);
     }
 
@@ -63,7 +70,7 @@ public:
         const auto menu = menuOption(option, index);
         const QSize contents = menu.fontMetrics.size(Qt::TextSingleLine | Qt::TextShowMnemonic,
                                                      menu.text);
-        return VNX::QtControlSkin::current().popupItemSize(menu, contents, combo_);
+        return harken::studio::QtControlSkin::current().popupItemSize(menu, contents, combo_);
     }
 
 private:
@@ -128,21 +135,29 @@ private:
     QIcon icon_;
 };
 
-QColor contrastTextColor(const QColor& background)
+qreal relativeLuminance(const QColor& color)
 {
     const auto linear = [](qreal channel) {
         return channel <= 0.04045
             ? channel / 12.92
             : std::pow((channel + 0.055) / 1.055, 2.4);
     };
-    const qreal luminance = 0.2126 * linear(background.redF())
-        + 0.7152 * linear(background.greenF())
-        + 0.0722 * linear(background.blueF());
-    const qreal foreground = luminance > 0.179 ? 0.0 : 1.0;
-    return QColor::fromRgbF(foreground, foreground, foreground);
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) + 0.0722 * linear(color.blueF());
 }
 
-QString styleSheetImagePath(const VNX::ThemeImageResource& resource)
+QColor contrastTextColor(const QColor& background)
+{
+    return relativeLuminance(background) > 0.179 ? Qt::black : Qt::white;
+}
+
+QColor blendRgb(const QColor& base, const QColor& tint, qreal amount)
+{
+    return QColor(qRound(std::lerp(base.red(), tint.red(), amount)),
+                  qRound(std::lerp(base.green(), tint.green(), amount)),
+                  qRound(std::lerp(base.blue(), tint.blue(), amount)));
+}
+
+QString styleSheetImagePath(const harken::studio::ThemeImageResource& resource)
 {
     static QTemporaryDir directory(
         QDir::tempPath() + QStringLiteral("/harken-theme-icons-XXXXXX"));
@@ -170,7 +185,7 @@ QString styleSheetImagePath(const VNX::ThemeImageResource& resource)
 
 }
 
-namespace VNX {
+namespace harken::studio {
 
 QtControlSkin::QtControlSkin(ThemeSnapshotPtr snapshot,
                              ThemeAssetResolver* assetResolver)
@@ -225,7 +240,8 @@ QSize QtControlSkin::popupItemSize(const QStyleOptionMenuItem& item,
         ? qMax(margin, metrics().iconExtent + metrics().spacingXSmall) : margin;
     const int contentWidth = qobject_cast<const QMenu*>(widget)
         ? qMax(metrics().popup.minimumWidth, contentsSize.width() + spacing) : contentsSize.width() + spacing;
-    return QSize(contentWidth + margin + trailingMargin, popupRowHeight(item.fontMetrics));
+    return QSize(contentWidth + margin + popupCheckColumnWidth(item, widget, metrics()) + trailingMargin,
+                 popupRowHeight(item.fontMetrics));
 }
 
 void QtControlSkin::paintPopupItem(QPainter& painter, const QStyleOptionMenuItem& item,
@@ -244,9 +260,10 @@ void QtControlSkin::paintPopupItem(QPainter& painter, const QStyleOptionMenuItem
     painter.setPen(textColor);
 
     const int margin = popupTextMargin(item, widget, metrics());
+    const int checkColumnWidth = popupCheckColumnWidth(item, widget, metrics());
     const int trailingMargin = item.menuItemType == QStyleOptionMenuItem::SubMenu
         ? qMax(margin, metrics().iconExtent + metrics().spacingXSmall) : margin;
-    QRect textRect = item.rect.adjusted(margin, 0, -trailingMargin, 0);
+    QRect textRect = item.rect.adjusted(margin + checkColumnWidth, 0, -trailingMargin, 0);
     const QStringView text(item.text);
     const qsizetype tab = text.indexOf(QLatin1Char('\t'));
     const int textFlags = Qt::AlignVCenter | Qt::TextSingleLine | Qt::TextHideMnemonic;
@@ -267,7 +284,7 @@ void QtControlSkin::paintPopupItem(QPainter& painter, const QStyleOptionMenuItem
 
     if (margin >= metrics().popup.iconColumnWidth && !item.icon.isNull()) {
         const int extent = qMin(metrics().iconExtent, item.rect.height());
-        const QRect iconRect(item.rect.left(), item.rect.top(), margin, item.rect.height());
+        const QRect iconRect(item.rect.left() + checkColumnWidth, item.rect.top(), margin, item.rect.height());
         const auto state = item.checked ? QIcon::On : QIcon::Off;
         QPixmap glyph = item.icon.pixmap(QSize(extent, extent),
             painter.device()->devicePixelRatioF(), QIcon::Normal, state);
@@ -280,12 +297,14 @@ void QtControlSkin::paintPopupItem(QPainter& painter, const QStyleOptionMenuItem
                 QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter,
                                     glyph.deviceIndependentSize().toSize(), iconRect)), glyph);
         }
-    } else if (margin >= metrics().popup.iconColumnWidth
-               && item.checkType != QStyleOptionMenuItem::NotCheckable && item.checked) {
+    }
+    if (margin >= metrics().popup.iconColumnWidth && (checkColumnWidth > 0 || item.icon.isNull())
+        && item.checkType != QStyleOptionMenuItem::NotCheckable && item.checked) {
         QStyleOptionMenuItem check = item;
         check.rect = QStyle::visualRect(item.direction, item.rect,
             QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, QSize(metrics().control.smallIconExtent, metrics().control.smallIconExtent),
-                                QRect(item.rect.topLeft(), QSize(margin, item.rect.height()))));
+                                QRect(item.rect.topLeft(), QSize(checkColumnWidth > 0 ? checkColumnWidth : margin,
+                                                               item.rect.height()))));
         check.state |= QStyle::State_On;
         check.palette.setColor(QPalette::Text, textColor);
         check.palette.setColor(QPalette::HighlightedText, textColor);
@@ -311,6 +330,12 @@ int QtControlSkin::fieldHeight() const
     return std::max({metrics().layout.fieldHeight,
                      metrics().control.smallIconExtent + metrics().borderWidth * 2,
                      QFontMetrics(font).height() + metrics().borderWidth * 2});
+}
+
+int QtControlSkin::toolBarControlHeight() const
+{
+    const auto& layout = metrics().layout;
+    return std::max({layout.fieldHeight + layout.controlGap, fieldHeight(), metrics().iconExtent});
 }
 
 QMargins QtControlSkin::fieldTextMargins() const
@@ -419,7 +444,6 @@ void QtControlSkin::paintDragHandle(QPainter& painter, const QRect& rect, bool e
 void QtControlSkin::paintTableCellSelection(QPainter& painter, const QRect& rect) const
 {
     painter.fillRect(rect, colors().bgSelected);
-    painter.fillRect(QRect(rect.left(), rect.top(), 2, rect.height()), colors().accent);
 }
 
 void QtControlSkin::paintFieldFrame(QPainter& painter, const QWidget* widget)
@@ -471,17 +495,13 @@ QString QtControlSkin::applicationStyleSheet() const
     };
 
     const auto soft = [](const QColor& value) { return rgba(value, ThemeSoftTintAlpha); };
-    const auto hover = [&](const QColor& value) {
-        return color(colors().stateColor(value, ThemeStateLayer::Hover));
-    };
 
     replace(QStringLiteral("@accent@"), color(colors().accent));
-    replace(QStringLiteral("@accentHover@"), color(colors().accentHover));
     replace(QStringLiteral("@accentText@"), color(colors().accentText));
     replace(QStringLiteral("@bgPrimary@"), color(colors().bgPrimary));
     replace(QStringLiteral("@bgSecondary@"), color(colors().bgSecondary));
     replace(QStringLiteral("@bgTertiary@"), color(colors().bgTertiary));
-    replace(QStringLiteral("@bgHover@"), color(colors().bgHover));
+    replace(QStringLiteral("@hoverOverlay@"), color(colors().hoverOverlay));
     replace(QStringLiteral("@bgSelected@"), color(colors().bgSelected));
     replace(QStringLiteral("@bgDropTarget@"), color(colors().bgDropTarget));
     replace(QStringLiteral("@panelBackground@"), color(colors().panelBackground));
@@ -493,16 +513,14 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@textTitle@"), color(colors().textTitle));
     replace(QStringLiteral("@textDisabled@"), color(colors().textDisabled));
     replace(QStringLiteral("@sliderTrack@"), color(colors().sliderTrack));
-    replace(QStringLiteral("@hoverOverlay@"),
-            rgba(colors().textPrimary, qRound(255 * 0.08)));
     replace(QStringLiteral("@success@"), color(colors().success));
-    replace(QStringLiteral("@successHover@"), hover(colors().success));
-    replace(QStringLiteral("@successSoft@"), soft(colors().success));
+    replace(QStringLiteral("@toolAll@"), color(colors().toolAll));
+    replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
     replace(QStringLiteral("@warning@"), color(colors().warning));
-    replace(QStringLiteral("@warningHover@"), hover(colors().warning));
+    replace(QStringLiteral("@toolRemote@"), color(colors().toolRemote));
     replace(QStringLiteral("@warningSoft@"), soft(colors().warning));
     replace(QStringLiteral("@error@"), color(colors().error));
-    replace(QStringLiteral("@errorHover@"), hover(colors().error));
+    replace(QStringLiteral("@toolCapture@"), color(colors().toolCapture));
     replace(QStringLiteral("@errorText@"), color(contrastTextColor(colors().error)));
     replace(QStringLiteral("@info@"), color(colors().info));
     replace(QStringLiteral("@compactSliderFill@"), rgba(colors().accent, 85));
@@ -514,8 +532,6 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@base@"), color(palette.base));
     replace(QStringLiteral("@alternateBase@"), color(palette.alternateBase));
     replace(QStringLiteral("@button@"), color(palette.button));
-    replace(QStringLiteral("@brightText@"), color(palette.brightText));
-    replace(QStringLiteral("@disabledHighlight@"), color(palette.disabledHighlight));
     replace(QStringLiteral("@nodeContentLabel@"), color(snapshot_->domains.nodeGraphNode.contentLabel));
     replace(QStringLiteral("@nodeContentValue@"), color(snapshot_->domains.nodeGraphNode.contentValue));
     replace(QStringLiteral("@logDebug@"), color(snapshot_->domains.log.debug));
@@ -539,8 +555,6 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@startupProgressHeight@"), QString::number(metrics().startup.progressHeight));
     replace(QStringLiteral("@scrollbarMinimumLength@"), QString::number(metrics().control.scrollbarMinimumLength));
     replace(QStringLiteral("@splitterExtent@"), QString::number(metrics().control.splitterExtent));
-    replace(QStringLiteral("@windowButtonWidth@"), QString::number(metrics().chrome.windowButtonWidth));
-    replace(QStringLiteral("@titleBarHeight@"), QString::number(metrics().chrome.titleBarHeight));
     replace(QStringLiteral("@compactSliderHeight@"), QString::number(metrics().parameter.compactSliderHeight));
     replace(QStringLiteral("@compactSliderHandleWidth@"), QString::number(metrics().parameter.compactSliderHandleWidth));
     replace(QStringLiteral("@buttonMinimumWidth@"), QString::number(metrics().control.buttonMinimumWidth));
@@ -551,6 +565,7 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@radiusLarge@"), QString::number(metrics().radiusLarge));
     replace(QStringLiteral("@popupPaddingY@"), QString::number(metrics().popup.rowPadding));
     replace(QStringLiteral("@fieldHeight@"), QString::number(fieldHeight()));
+    replace(QStringLiteral("@toolBarControlHeight@"), QString::number(toolBarControlHeight()));
     const auto& layout = metrics().layout;
     replace(QStringLiteral("@panelPadding@"), QString::number(layout.panelPadding));
     replace(QStringLiteral("@sectionGap@"), QString::number(layout.sectionGap));
@@ -560,12 +575,12 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@rowInset@"), QString::number(metrics().layout.rowInset));
     replace(QStringLiteral("@controlGap@"), QString::number(metrics().layout.controlGap));
     replace(QStringLiteral("@fieldContentHeight@"), QString::number(fieldHeight() - metrics().borderWidth * 2));
-    replace(QStringLiteral("@singleLineContentHeight@"), QString::number(fieldHeight() - metrics().borderWidth * 3));
+    replace(QStringLiteral("@singleLineContentHeight@"), QString::number(std::max(0, fieldHeight() - metrics().borderWidth * 3)));
     const QMargins fieldMargins = fieldTextMargins();
     replace(QStringLiteral("@fieldTextPaddingX@"), QString::number(fieldMargins.left()));
     replace(QStringLiteral("@fieldTextPaddingY@"), QString::number(fieldMargins.top()));
     replace(QStringLiteral("@lineEditPaddingX@"),
-            QString::number(std::max(0, fieldMargins.left() - VNX::QtControlSkin::LineEditTextMargin)));
+            QString::number(std::max(0, fieldMargins.left() - harken::studio::QtControlSkin::LineEditTextMargin)));
     replace(QStringLiteral("@tableCellPaddingX@"), QString::number(metrics().table.cellPaddingX));
     replace(QStringLiteral("@tableCellPaddingY@"), QString::number(metrics().table.cellPaddingY));
     const auto& parameterMetrics = metrics().parameter;
@@ -592,6 +607,35 @@ QString QtControlSkin::colorSwatchStyle(const QColor& color)
         .arg(color.name(QColor::HexArgb), foreground.name(QColor::HexArgb));
 }
 
+QColor QtControlSkin::customValueTextColor(const QStyleOptionViewItem& item, const ControlVisual& visual) const
+{
+    if (!(item.state & QStyle::State_Enabled)) return colors().textDisabled;
+    QColor background = colors().bgPrimary;
+    QColor surface = visual.background;
+    if (!surface.isValid()) {
+        if (item.state & QStyle::State_Selected) surface = item.palette.color(QPalette::Highlight);
+        else if (item.backgroundBrush.style() != Qt::NoBrush) surface = item.backgroundBrush.color();
+        else if (item.features & QStyleOptionViewItem::Alternate) surface = item.palette.color(QPalette::AlternateBase);
+    }
+    if (surface.isValid()) background = blendRgb(background, surface, surface.alphaF());
+    if (visual.backgroundOverlay.isValid())
+        background = blendRgb(background, visual.backgroundOverlay, visual.backgroundOverlay.alphaF());
+    const qreal backgroundLevel = relativeLuminance(background) + 0.05;
+    const auto readable = [backgroundLevel](const QColor& color) {
+        const qreal level = relativeLuminance(color) + 0.05;
+        return std::max(level, backgroundLevel) >= 4.5 * std::min(level, backgroundLevel);
+    };
+    const QColor preferred = colors().accentSecondary;
+    const QColor visible = blendRgb(background, preferred, preferred.alphaF());
+    if (readable(visible)) return preferred;
+    const QColor target = contrastTextColor(background);
+    for (int step = 1; step < 8; ++step) {
+        const QColor adjusted = blendRgb(visible, target, step / 8.0);
+        if (readable(adjusted)) return adjusted;
+    }
+    return target;
+}
+
 QString QtControlSkin::collapsibleIndicatorStyle(const QColor& color, int alpha,
                                                   bool rail) const
 {
@@ -607,7 +651,7 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
 
     const QString titleColor = colors().textTitle.name(QColor::HexArgb);
     const QString font = FontManager::instance().styleSheet(snapshot_, FontRole::Body, FontEmphasis::Strong);
-    QString bg, border, hoverBg;
+    QString bg, border;
     int verticalBorder = 0;
     if (level <= 0)
     {
@@ -621,7 +665,6 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
             border += QStringLiteral(" border-top: %1px solid %2;").arg(metrics().borderWidth).arg(borderPrimary());
             verticalBorder += metrics().borderWidth;
         }
-        hoverBg  = bgTertiary();
     }
     else if (level == 1)
     {
@@ -631,17 +674,15 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
         verticalBorder = metrics().borderWidth;
         if (custom)
             border += QString(" border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor);
-        hoverBg  = bgTertiary();
     }
     else
     {
         bg       = custom ? rgba(indicator, 16) : QStringLiteral("transparent");
         border   = custom ? QString("border: none; border-left: %1px solid %2;").arg(metrics().accentBorderWidth).arg(indicatorColor)
                           : QStringLiteral("border: none;");
-        hoverBg  = QStringLiteral("transparent");
     }
     const QString pad = QString("padding: 0px %1px 0px 0px;").arg(metrics().layout.panelPadding);
-    const int contentHeight = metrics().layout.sectionHeaderHeight - verticalBorder;
+    const int contentHeight = std::max(0, metrics().layout.sectionHeaderHeight - verticalBorder);
 
     if (backgroundTint.isValid()) {
         bg = rgba(backgroundTint, level >= 2 ? 16 : 20);
@@ -659,11 +700,10 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
             max-height: %5px;
         }
         QToolButton:hover {
-            background-color: %6;
-            color: %7;
+            background-overlay: %6;
         }
         QToolButton:disabled {
-            color: %8;
+            color: %7;
         }
     )")
         .arg(bg)
@@ -671,8 +711,7 @@ QString QtControlSkin::collapsibleHeaderStyle(const QColor& indicator, bool cust
         .arg(font + pad)
         .arg(titleColor)
         .arg(contentHeight)
-        .arg(hoverBg)
-        .arg(titleColor)
+        .arg(colors().hoverOverlay.name(QColor::HexArgb))
         .arg(textDisabled());
 }
 

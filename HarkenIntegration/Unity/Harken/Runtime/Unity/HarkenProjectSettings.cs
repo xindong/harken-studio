@@ -5,36 +5,26 @@ using UnityEngine;
 using Harken;
 
 [assembly: InternalsVisibleTo("Harken.Unity.Editor")]
-[assembly: InternalsVisibleTo("Harken.Unity.EditModeTests")]
-[assembly: InternalsVisibleTo("Harken.Unity.PlayModeTests")]
 
 namespace Harken.Unity
 {
     public sealed class HarkenProjectSettings : ScriptableObject
     {
         public const string ResourceName = "HarkenProjectSettings";
-        public const uint DefaultMaxVoices = 256;
-        public const uint DefaultMaxPacks = 256;
-        public const uint DefaultMaxActions = 256;
-        public const uint DefaultMaxActionFirings = 256;
-        public const uint UnlimitedActionFirings = 256;
+        public const uint DefaultMaxVoices = 0;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint DefaultMaxPacks = 256;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint DefaultMaxActions = 256;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint DefaultMaxActionFirings = 256;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public const uint UnlimitedActionFirings = 256;
         internal const string ObsoleteRelativePackRoot = "Audio/GeneratedPacks";
 
         [SerializeField] private bool enableCommunicationInBuilds = true;
-        // [SerializeField] private string remoteBindAddress = "0.0.0.0";
-        [SerializeField] private string remoteBindAddress = "127.0.0.1";
         [SerializeField, Min(0)] private int remotePort;
         [SerializeField] private bool enableRemoteDiscovery = true;
         [SerializeField, Min(0)] private int remoteDiscoveryPort;
         [SerializeField] private string remoteApplicationName = string.Empty;
         [SerializeField] private uint maxVoices = DefaultMaxVoices;
-        [SerializeField] private uint maxPacks = DefaultMaxPacks;
-        [SerializeField] private uint maxActions = DefaultMaxActions;
-        [SerializeField] private uint maxActionFirings = DefaultMaxActionFirings;
-        [SerializeField] private uint maxEmitters;
-        [SerializeField] private uint emitterVariableSlots;
         [SerializeField] private string language = string.Empty;
-        [SerializeField] private string packPlatformId = string.Empty;
         [SerializeField] private string packPlatform = string.Empty;
         [SerializeField] private string initPack = "Init.bytes";
         [SerializeField] private bool suppressUnityAudio;
@@ -44,17 +34,17 @@ namespace Harken.Unity
         private static HarkenProjectSettings transient;
 
         public bool EnableCommunicationInBuilds => enableCommunicationInBuilds;
-        public uint MaxVoices => NonZero(maxVoices, DefaultMaxVoices);
-        public uint MaxPacks => NonZero(maxPacks, DefaultMaxPacks);
-        public uint MaxActions => NonZero(maxActions, DefaultMaxActions);
-        public uint MaxActionFirings => maxActionFirings != 0 ? maxActionFirings : UnlimitedActionFirings;
-        public uint MaxEmitters => maxEmitters;
-        public uint EmitterVariableSlots => emitterVariableSlots;
+        public uint MaxVoices => maxVoices;
         public string Language => language ?? string.Empty;
-        public string PlatformId => packPlatformId ?? string.Empty;
         public string PlatformName => packPlatform ?? string.Empty;
         public string InitPack => string.IsNullOrEmpty(initPack) ? "Init.bytes" : initPack;
         public string PackDirectory => packDirectory ?? string.Empty;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public uint MaxPacks => 256;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public uint MaxActions => 256;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public uint MaxActionFirings => 256;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public uint MaxEmitters => 0;
+        [Obsolete("Capacities grow on demand; this value has no effect.")] public uint EmitterVariableSlots => 0;
+        [Obsolete("Platforms are selected by name; use PlatformName.")] public string PlatformId => string.Empty;
         public bool SuppressUnityAudio => suppressUnityAudio;
         public string[] PlayerExports => playerExports ?? Array.Empty<string>();
 
@@ -74,54 +64,27 @@ namespace Harken.Unity
             return transient;
         }
 
-        internal static string CaptureStartupState() => JsonUtility.ToJson(ActiveForStartup());
-
-        internal static void RestoreStartupState(string snapshot)
+        internal static void ApplyStartupCapacity(ref VnConfig config, HarkenProjectSettings settings = null)
         {
-            if (!string.IsNullOrEmpty(snapshot))
-                JsonUtility.FromJsonOverwrite(snapshot, ActiveForStartup());
-        }
-
-        internal void SetPackDirectory(string value) => packDirectory = value ?? string.Empty;
-        internal void SetMaxVoices(uint value) => maxVoices = value;
-        internal void SetMaxPacks(uint value) => maxPacks = value;
-        internal void SetMaxActionFirings(uint value) => maxActionFirings = value;
-        internal void SetSuppressUnityAudio(bool value) => suppressUnityAudio = value;
-        internal void SetLanguage(string value) => language = value ?? string.Empty;
-        internal void SetInitPack(string value) => initPack = value ?? string.Empty;
-        internal void SetPlayerExports(string[] value) => playerExports = value ?? Array.Empty<string>();
-
-        internal void SetPlatform(string id, string name)
-        {
-            packPlatformId = id ?? string.Empty;
-            packPlatform = name ?? string.Empty;
-        }
-
-        internal static void ApplyStartupCapacity(ref VnConfig config)
-        {
-            HarkenProjectSettings settings = ActiveForStartup();
+            settings = settings != null ? settings : ActiveForStartup();
             config.maxVoices = settings.MaxVoices;
             // A single emitter stop can address every render voice atomically.
-            if (config.maxVoices > DefaultMaxVoices)
+            if (config.maxVoices > 256u)
             {
                 config.commandQueueDepth = Math.Max(config.commandQueueDepth, config.maxVoices);
                 config.maxControlCommandsPerQuantum = Math.Max(config.maxControlCommandsPerQuantum, config.maxVoices);
             }
-            config.maxPacks = settings.MaxPacks;
-            config.maxActions = settings.MaxActions;
-            config.maxActionFirings = settings.MaxActionFirings;
-            config.maxEmitters = settings.maxEmitters;
-            config.emitterVariableSlots = settings.emitterVariableSlots;
         }
 
-        internal static bool TryResolvePackDirectory(out string fullPath, out string error)
+        internal static bool TryResolvePackDirectory(out string fullPath, out string error, HarkenProjectSettings settings = null)
         {
+            settings = settings != null ? settings : ActiveForStartup();
             fullPath = null;
 #if !UNITY_EDITOR
-            return TryResolvePlayerPackDirectory(ActiveForStartup().PackDirectory,
+            return TryResolvePlayerPackDirectory(settings.PackDirectory,
                 Application.streamingAssetsPath, ProjectRoot(), out fullPath, out error);
 #else
-            string raw = ActiveForStartup().PackDirectory.Trim();
+            string raw = settings.PackDirectory.Trim();
             if (string.IsNullOrEmpty(raw) || IsObsoletePackRoot(raw))
             {
                 error = "Select a GeneratedPacks directory in Harken Project Settings.";
@@ -206,13 +169,13 @@ namespace Harken.Unity
             return true;
         }
 
-        internal static bool PlayerIncludesExport(string platformDirectory, out string error)
+        internal static bool PlayerIncludesExport(string platformDirectory, out string error, HarkenProjectSettings settings = null)
         {
             error = null;
             string name = string.IsNullOrEmpty(platformDirectory)
                 ? string.Empty
                 : Path.GetFileName(platformDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            string[] exports = ActiveForStartup().PlayerExports;
+            string[] exports = (settings != null ? settings : ActiveForStartup()).PlayerExports;
             if (exports == null || exports.Length == 0)
             {
                 error = "Select which exports are included in the player.";
@@ -277,15 +240,12 @@ namespace Harken.Unity
             string name = settings == null || string.IsNullOrEmpty(settings.remoteApplicationName)
                 ? Application.productName : settings.remoteApplicationName;
             return RemoteCommunication.Start(name,
-                // settings != null ? settings.remoteBindAddress : "0.0.0.0",
-                settings != null ? settings.remoteBindAddress : "127.0.0.1",
-                settings != null ? settings.remotePort : 0,
-                settings == null || settings.enableRemoteDiscovery,
-                settings != null ? settings.remoteDiscoveryPort : 0,
-                projectName);
+                port: settings != null ? settings.remotePort : 0,
+                enableDiscovery: settings == null || settings.enableRemoteDiscovery,
+                discoveryPort: settings != null ? settings.remoteDiscoveryPort : 0,
+                projectName: projectName);
         }
 
-        private static uint NonZero(uint value, uint fallback) => value != 0 ? value : fallback;
 
         private static bool PathsEqual(string left, string right)
         {
@@ -313,19 +273,5 @@ namespace Harken.Unity
             catch (UnauthorizedAccessException) { return false; }
             catch (ArgumentException) { return false; }
         }
-    }
-
-    internal struct HarkenProjectSettingsLease : IDisposable
-    {
-        private readonly string snapshot;
-
-        private HarkenProjectSettingsLease(string snapshot) => this.snapshot = snapshot;
-
-        public HarkenProjectSettings Settings => HarkenProjectSettings.ActiveForStartup();
-
-        public static HarkenProjectSettingsLease Acquire() =>
-            new HarkenProjectSettingsLease(HarkenProjectSettings.CaptureStartupState());
-
-        public void Dispose() => HarkenProjectSettings.RestoreStartupState(snapshot);
     }
 }

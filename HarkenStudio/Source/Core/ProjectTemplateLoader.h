@@ -10,7 +10,7 @@
 #include <optional>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 
 struct TemplateBusNode {
@@ -69,11 +69,9 @@ struct ValidationResult {
 class ProjectTemplateLoader {
 public:
     static std::vector<TemplateLocation> listAvailable();
+    static QJsonArray catalog();
 
     static std::optional<ProjectTemplateData> load(const QString& id);
-
-    static std::optional<ProjectTemplateData> loadFile(
-        const QString& path, ValidationResult* result = nullptr);
 
     static ValidationResult validate(const QJsonDocument& doc,
                                      const QString& sourceLabel = QString());
@@ -82,9 +80,6 @@ public:
         const QJsonObject& object,
         ValidationResult* result = nullptr,
         const QString& id = QString());
-
-    static std::optional<QString> importFromFile(const QString& srcPath,
-                                                 ValidationResult& outResult);
 
     static QString runtimeDir();
 

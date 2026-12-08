@@ -1,7 +1,7 @@
 #pragma once
 #include "Utils/ObjectId.h"
 
-#include "harken_playable_property_studio.g.h"
+#include "harken_playable_properties/PlayablePropertyStudio.h"
 #include "PlatformContext.h"
 #include "SelectionData.h"
 
@@ -21,14 +21,14 @@
 #include <variant>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 struct ProjectItem;
 enum class ProjectItemType;
 class PlayablePropertyAuthoringV1;
 
 using PlayablePropertyOccurrenceValueV1 =
-    std::variant<float, bool, uint32_t, harkenstudio::ObjectId, QJsonArray>;
+    std::variant<float, bool, uint32_t, harken::studio::types::ObjectId, QJsonArray>;
 
 struct PlayablePropertyOccurrenceV1
 {
@@ -312,20 +312,9 @@ public:
         const QUuid& childGuid,
         const std::optional<SelectionEntry>& restored = std::nullopt,
         SelectionEntry* installed = nullptr);
-    static std::optional<SelectionEntry>
-        removeContainerChildOccurrence(ProjectItem& container,
-                                       const QUuid& childGuid);
     static std::vector<SelectionEntry>
         removeContainerChildOccurrences(ProjectItem& container,
                                         const QUuid& childGuid);
-    static std::optional<SelectionEntry>
-        removeContainerChildOccurrence(ProjectItem& container,
-                                       uint32_t stableOccurrenceOrdinal);
-    static bool replaceContainerChildOccurrence(
-        ProjectItem& container,
-        uint32_t stableOccurrenceOrdinal,
-        const QUuid& childGuid,
-        SelectionEntry* previous = nullptr);
     static bool replaceContainerChildOccurrence(
         const ProjectItem& container, SelectionTable& ledger,
         uint32_t stableOccurrenceOrdinal, const QUuid& childGuid,

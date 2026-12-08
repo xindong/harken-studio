@@ -1,16 +1,18 @@
 #include "ValueSegmentedControl.h"
 
 #include <QEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QToolButton>
 
 #include <cmath>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -92,8 +94,31 @@ void ValueSegmentedControl::setSegments(const std::vector<SegmentSpec>& segments
             menu.exec(host->mapToGlobal(pos));
         });
 
-        auto* hostLayout = new QHBoxLayout(host);
+        auto* hostLayout = new QGridLayout(host);
         hostLayout->setContentsMargins(0, 0, 0, 0);
+        hostLayout->setColumnStretch(0, 1);
+        hostLayout->setColumnStretch(4, 1);
+
+        const auto stepButton = [this, host](Qt::ArrowType arrow, int step, const QString& name) {
+            auto* button = new QToolButton(host);
+            button->setAutoRaise(true);
+            button->setArrowType(arrow);
+            button->setProperty("flatIconButton", true);
+            button->setProperty("navigationRole", QStringLiteral("chevron"));
+            button->setAccessibleName(name);
+            button->setToolTip(name);
+            connect(button, &QToolButton::clicked, this, [this, step] { pickNumeric(step); });
+            return button;
+        };
+        decrementButton_ = stepButton(Qt::LeftArrow, -1, tr("Decrease value"));
+        incrementButton_ = stepButton(Qt::RightArrow, 1, tr("Increase value"));
+        countLabel_ = new QLabel(host);
+        countLabel_->setProperty("textRole", QStringLiteral("secondary"));
+        countLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
+        hostLayout->addWidget(decrementButton_, 0, 1);
+        hostLayout->addWidget(countLabel_, 0, 2, Qt::AlignCenter);
+        hostLayout->addWidget(incrementButton_, 0, 3);
+
         editor_ = new QLineEdit(host);
         editor_->setProperty("fieldRole", QStringLiteral("segmentInline"));
         editor_->setAlignment(Qt::AlignCenter);
@@ -106,7 +131,7 @@ void ValueSegmentedControl::setSegments(const std::vector<SegmentSpec>& segments
             if (editing_)
                 emit numericPreviewed(clampNumeric(text));
         });
-        hostLayout->addWidget(editor_);
+        hostLayout->addWidget(editor_, 0, 0, 1, 5);
     }
 
     refreshSegments();
@@ -167,18 +192,17 @@ bool ValueSegmentedControl::holdsNumeric(const QVariant& value) const
     return true;
 }
 
-QVariant ValueSegmentedControl::numericFallback() const
+QVariant ValueSegmentedControl::displayedNumeric() const
 {
-    const int index = numericIndex();
-    if (index < 0)
-        return {};
+    if (holdsNumeric(value_))
+        return value_;
     if (!context_.isEmpty())
     {
         const auto it = sessionMemory().constFind(context_);
         if (it != sessionMemory().constEnd())
             return *it;
     }
-    return segments_[static_cast<size_t>(index)].spec.value;
+    return segments_[static_cast<size_t>(numericIndex())].spec.value;
 }
 
 QVariant ValueSegmentedControl::clampNumeric(const QVariant& value) const
@@ -222,11 +246,25 @@ void ValueSegmentedControl::refreshSegments()
     }
 
     const int index = numericIndex();
-    if (index < 0 || editing_)
+    if (index < 0)
         return;
-    const QVariant shown = onNumeric ? value_ : numericFallback();
-    segments_[static_cast<size_t>(index)].button->setText(
-        QString::number(shown.toLongLong()));
+    countLabel_->setVisible(!editing_);
+    decrementButton_->setVisible(!editing_);
+    incrementButton_->setVisible(!editing_);
+    if (editing_)
+        return;
+    const qlonglong shown = displayedNumeric().toLongLong();
+    countLabel_->setText(QString::number(shown));
+    segments_[static_cast<size_t>(index)].button->setAccessibleName(countLabel_->text());
+    decrementButton_->setEnabled(clampNumeric(shown - 1).toLongLong() < shown);
+    incrementButton_->setEnabled(clampNumeric(shown + 1).toLongLong() > shown);
+}
+
+void ValueSegmentedControl::pickNumeric(int step)
+{
+    numericSelection_ = clampNumeric(displayedNumeric().toLongLong() + step);
+    refreshSegments();
+    emit segmentPicked(numericSelection_);
 }
 
 void ValueSegmentedControl::onSegmentClicked(int index)
@@ -245,9 +283,7 @@ void ValueSegmentedControl::onSegmentClicked(int index)
             refreshSegments();
             return;
         }
-        numericSelection_ = clampNumeric(numericFallback());
-        refreshSegments();
-        emit segmentPicked(numericSelection_);
+        pickNumeric(0);
         return;
     }
 
@@ -264,10 +300,9 @@ void ValueSegmentedControl::beginNumericEdit()
     if (editing_ || index < 0 || !editor_)
         return;
 
-    QToolButton* host = segments_[static_cast<size_t>(index)].button;
-    const QVariant shown = holdsNumeric(value_) ? value_ : numericFallback();
+    const QVariant shown = displayedNumeric();
     editing_ = true;
-    host->setText(QString());
+    refreshSegments();
     editor_->setText(QString::number(shown.toLongLong()));
     editor_->show();
     // The session must exist before focus moves: taking focus can end another

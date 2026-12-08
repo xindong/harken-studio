@@ -1,6 +1,6 @@
 #include "DiscreteGridWidget.h"
 #include "GridEditorWidget.h"
-#include "SelectionWaveform.h"
+#include "ActiveSourcePreview.h"
 
 #include "Core/ActionManager.h"
 #include "Core/Components/VSelection.h"
@@ -37,7 +37,7 @@
 #include <cmath>
 #include <functional>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -47,6 +47,21 @@ constexpr int GridBaseToolTipRole = Qt::UserRole + 1;
 QString variableKindName(VariableKind kind)
 {
     return kind == VariableKind::Step ? QObject::tr("Step") : QObject::tr("Smooth");
+}
+
+int defaultMatchValue(const VVariable& variable)
+{
+    return VariableSemantics::discreteRead(VariableSemantics::currentValue(
+        std::nullopt, variable.kind, variable.rangeMin, variable.rangeMax, variable.defaultValue));
+}
+
+QString matchValueText(int value, const VVariable& variable)
+{
+    const QString text = VariableSemantics::labelTextForValue(value, variable.labels)
+                             .value_or(QString::number(value));
+    return value >= variable.rangeMin && value <= variable.rangeMax
+            && value == defaultMatchValue(variable)
+        ? QObject::tr("%1 (Default)").arg(text) : text;
 }
 
 QString invalidCellMessage(int value, const ProjectItem& variableItem,
@@ -86,12 +101,18 @@ public:
                                        std::floor(static_cast<double>(variable->rangeMax)));
             if (begin <= end && end - begin < VariableSemantics::kStepComboMaxInclusiveCount) {
                 for (int value = static_cast<int>(begin); value <= static_cast<int>(end); ++value)
-                    edit->addItem(VariableSemantics::labelTextForValue(value, variable->labels)
-                                      .value_or(QString::number(value)), value);
+                    edit->addItem(matchValueText(value, *variable), value);
             } else {
                 for (const auto& label : VariableSemantics::effectiveLabels(*variable))
-                    edit->addItem(label.name.isEmpty() ? QString::number(label.anchor) : label.name,
-                                  label.anchor);
+                    edit->addItem(matchValueText(label.anchor, *variable), label.anchor);
+                const int defaultValue = defaultMatchValue(*variable);
+                if (defaultValue >= begin && defaultValue <= end
+                    && edit->findData(defaultValue) < 0) {
+                    int index = 1;
+                    while (index < edit->count() && edit->itemData(index).toInt() < defaultValue)
+                        ++index;
+                    edit->insertItem(index, matchValueText(defaultValue, *variable), defaultValue);
+                }
             }
         }
         auto* self = const_cast<GridCellDelegate*>(this);
@@ -164,7 +185,7 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, [this] {
         if (winner_ >= 0 && winner_ < table_->rowCount()) {
             const QSignalBlocker blocker(table_->model());
-            const QBrush highlight(ThemeManager::instance().colors().bgHover);
+            const QBrush highlight(ThemeManager::instance().colors().accentSecondary);
             for (int axis = 0; axis < static_cast<int>(grid_.axes.size()); ++axis)
                 table_->item(winner_, axis + kFirstAxisColumn)->setBackground(highlight);
         }
@@ -179,7 +200,6 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
             this, [this](const PlatformContext&) {
         const QSignalBlocker blocker(table_);
         axisAdder_->cancelPendingSelection();
-        rowAdder_->cancelPendingSelection();
         requestedSelection_.reset();
         matrix_->clearSelection();
         reload();
@@ -228,7 +248,7 @@ bool DiscreteGridWidget::eventFilter(QObject* watched, QEvent* event)
         if (mouse->button() == Qt::LeftButton && !(mouse->modifiers() & Qt::ControlModifier)
             && row >= 0 && row < static_cast<int>(grid_.rows.size())
             && table_->selectionModel()->isRowSelected(row, {}))
-            emit auditionTargetRequested(grid_.rows[row].target);
+            requestAudition(grid_.rows[row].target);
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -255,23 +275,6 @@ void DiscreteGridWidget::buildUi()
         axisAdder_->setCurrentObjectID(0);
     });
     axisAdder_->hide();
-
-    rowAdder_ = new ObjectRefWidget(this);
-    rowAdder_->setRequired(false);
-    rowAdder_->setObjectName(QStringLiteral("gridAddRowRef"));
-    rowAdder_->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));
-    rowAdder_->setSelectorTitle(tr("Add Child"));
-    rowAdder_->setIsSelectable([this](uint32_t id) {
-        if (!boundItem_) return false;
-        return std::any_of(boundItem_->children.begin(), boundItem_->children.end(),
-            [id](const auto& child) { return child && child->objectID == id; });
-    });
-    connect(rowAdder_, &ObjectRefWidget::objectChanged, this, [this](uint32_t id) {
-        if (ProjectItem* item = ProjectManager::instance().findItemByObjectID(id))
-            commitAddRow(item->guid);
-        rowAdder_->setCurrentObjectID(0);
-    });
-    rowAdder_->hide();
 
     matrix_ = new MatrixTableWidget(this);
     table_ = matrix_->table();
@@ -301,13 +304,13 @@ void DiscreteGridWidget::buildUi()
     removeBtn_ = footer->removeButton();
     removeBtn_->setObjectName(QStringLiteral("gridRemoveBtn"));
     auto* addMenu = new QMenu(addBtn_);
-    addRowAction_ = addMenu->addAction(tr("Add Child"));
+    auto* addRow = addMenu->addAction(tr("Add Row"));
     auto* addVariable = addMenu->addAction(tr("Add Variable"));
-    connect(addBtn_, &QToolButton::clicked, this, [this, addMenu, addVariable] {
+    connect(addBtn_, &QToolButton::clicked, this, [this, addMenu, addRow, addVariable] {
         const QPointer<DiscreteGridWidget> self(this);
         const auto* chosen = addMenu->exec(addBtn_->mapToGlobal(QPoint(0, addBtn_->height())));
         if (!self) return;
-        if (chosen == addRowAction_) openAddRowSelector();
+        if (chosen == addRow) commitAddRow();
         else if (chosen == addVariable) openAddAxisSelector();
     });
     connect(removeBtn_, &QToolButton::clicked, this, [this] {
@@ -324,7 +327,7 @@ void DiscreteGridWidget::buildUi()
             if (rows.isEmpty())
                 emit auditionTargetRequested(boundItem_->guid);
             else if (rows.front().row() < static_cast<int>(grid_.rows.size()))
-                emit auditionTargetRequested(grid_.rows[rows.front().row()].target);
+                requestAudition(grid_.rows[rows.front().row()].target);
         });
     connect(matrix_, &MatrixTableWidget::columnMoveRequested, this,
         [this](int from, int to) { moveAxis(from - kFirstAxisColumn, to - kFirstAxisColumn); });
@@ -339,11 +342,9 @@ void DiscreteGridWidget::setBoundItem(ProjectItem* item)
         matrix_->clearSelection();
         requestedSelection_.reset();
         axisAdder_->cancelPendingSelection();
-        rowAdder_->cancelPendingSelection();
         grid_ = {};
     }
     boundItem_ = item;
-    rowAdder_->setDirectChildParentGuid(item ? item->guid : QUuid{});
     reload();
 }
 
@@ -351,8 +352,8 @@ void DiscreteGridWidget::reload()
 {
     const QSignalBlocker blocker(table_);
     const auto* sel = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
-    const auto next = sel ? sel->selections.table(currentWorldPlatformScope(
-        PlatformContextService::instance().context())).matchGrid() : DiscreteGridDef{};
+    const auto next = sel ? sel->matchGrid(currentWorldPlatformScope(
+        PlatformContextService::instance().context())) : DiscreteGridDef{};
     const int selectedColumn = matrix_->selectedColumn();
     bool columnSelected = selectedColumn >= 0;
     const int oldAxis = selectedColumn >= 0 ? selectedColumn - kFirstAxisColumn : table_->currentColumn() - kFirstAxisColumn;
@@ -438,9 +439,9 @@ void DiscreteGridWidget::rebuildTable()
         auto* target = new QTableWidgetItem();
         target->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         table_->setItem(r, 1, target);
-        auto* waveform = new QTableWidgetItem();
-        waveform->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        table_->setItem(r, 2, waveform);
+        auto* activeSource = new QTableWidgetItem();
+        activeSource->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        table_->setItem(r, 2, activeSource);
         if (axisCount == 0) {
             auto* cell = new QTableWidgetItem();
             cell->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
@@ -470,7 +471,7 @@ void DiscreteGridWidget::rebuildTable()
                     ? VariableSemantics::labelTextForValue(
                           static_cast<float>(*cell), var->labels)
                     : std::nullopt;
-                item->setText(label ? *label : QString::number(*cell));
+                item->setText(var ? matchValueText(*cell, *var) : QString::number(*cell));
                 if (label)
                     item->setToolTip(QStringLiteral("= %1").arg(*cell));
                 if (var && (*cell < var->rangeMin || *cell > var->rangeMax)) {
@@ -518,18 +519,26 @@ void DiscreteGridWidget::refreshDerived()
 
     const auto findings = GridSemantics::lintDiscreteGrid(grid_);
     const auto& colors = ThemeManager::instance().colors();
-    const QBrush highlight(colors.bgHover);
+    const QBrush highlight(colors.accentSecondary);
     const QSignalBlocker blocker(table_->model());
     for (int r = 0; r < static_cast<int>(grid_.rows.size()); ++r) {
         QString warning;
         const auto finding = std::find_if(findings.begin(), findings.end(),
             [r](const auto& value) { return value.row == r; });
         if (finding != findings.end()) {
-            warning = finding->kind == GridSemantics::GridLintKind::DuplicateRow
-                ? tr("Duplicate row: same conditions and target as row %1. The earlier row always wins.")
-                      .arg(finding->blockingRow + 1)
-                : tr("Unreachable row: same conditions as row %1 with a different target. The earlier row always wins.")
-                      .arg(finding->blockingRow + 1);
+            switch (finding->kind) {
+            case GridSemantics::GridLintKind::DuplicateRow:
+                warning = tr("Duplicate row: same conditions and target as row %1. The earlier row always wins.")
+                    .arg(finding->blockingRow + 1);
+                break;
+            case GridSemantics::GridLintKind::UnreachableRow:
+                warning = tr("Unreachable row: same conditions as row %1 with a different target. The earlier row always wins.")
+                    .arg(finding->blockingRow + 1);
+                break;
+            case GridSemantics::GridLintKind::UnassignedRow:
+                warning = tr("No Child assigned. The row is skipped at playback.");
+                break;
+            }
         }
         table_->item(r, 0)->setData(TableTextRole, static_cast<int>(
             warning.isEmpty() ? TableTextState::Normal : TableTextState::Warning));
@@ -577,6 +586,11 @@ bool DiscreteGridWidget::isNestedGridTarget(const QUuid& target) const
     return GridEditorWidget::acceptsItem(item);
 }
 
+void DiscreteGridWidget::requestAudition(const QUuid& target)
+{
+    emit auditionTargetRequested(target.isNull() && boundItem_ ? boundItem_->guid : target);
+}
+
 bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& undoText)
 {
     const auto* sel = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
@@ -584,18 +598,9 @@ bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& 
         return false;
     const auto& context = PlatformContextService::instance().context();
     SelectionData candidate = sel->selections;
-    if (context.all || context.selected.isEmpty()) {
-        if (!candidate.shared.setMatchGrid(next)) return false;
-        for (auto& table : candidate.platforms)
-            if (!table.setMatchGrid(next)) return false;
-    } else {
-        for (const auto& platform : context.selected)
-            if (!candidate.editTable(platform).setMatchGrid(next)) return false;
-    }
-    for (auto it = candidate.platforms.begin(); it != candidate.platforms.end();) {
-        if (it.value() == candidate.shared) it = candidate.platforms.erase(it);
-        else ++it;
-    }
+    if (!candidate.canEdit(SelectionMode::Match, currentWorldPlatformScope(context), platformEditScope(context))
+        || !candidate.setMatchGrid(next, platformEditScope(context)))
+        return false;
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
         QJsonObject{
@@ -673,11 +678,10 @@ bool DiscreteGridWidget::commitReplaceAxis(int axis, const QUuid& variableId)
     return true;
 }
 
-bool DiscreteGridWidget::commitAddRow(const QUuid& target)
+bool DiscreteGridWidget::commitAddRow()
 {
     DiscreteGridDef next = grid_;
-    if (!next.addRow(target))
-        return false;
+    next.addRow();
     if (!commitGrid(next, tr("Add Match Row"))) return false;
     requestedSelection_ = std::pair{static_cast<int>(next.rows.size()) - 1, (table_->currentColumn() - kFirstAxisColumn)};
     return true;
@@ -712,14 +716,14 @@ bool DiscreteGridWidget::commitMoveRow(int from, int to)
 bool DiscreteGridWidget::commitReplaceRow(int row, const QUuid& target)
 {
     if (!boundItem_ || row < 0 || row >= static_cast<int>(grid_.rows.size())
-        || !GridSemantics::isGridTargetCandidate(*boundItem_, target)) return false;
+        || (!target.isNull() && !GridSemantics::isGridTargetCandidate(*boundItem_, target))) return false;
     if (grid_.rows[row].target == target) return true;
     DiscreteGridDef next = grid_;
     next.rows[row].target = target;
     const bool updateAudition = table_->selectionModel()->isRowSelected(row, {});
-    if (!commitGrid(next, tr("Replace Match Child"))) return false;
+    if (!commitGrid(next, target.isNull() ? tr("Clear Match Child") : tr("Replace Match Child"))) return false;
     requestedSelection_ = std::pair{row, (table_->currentColumn() - kFirstAxisColumn)};
-    if (updateAudition) emit auditionTargetRequested(target);
+    if (updateAudition) requestAudition(target);
     return true;
 }
 
@@ -728,19 +732,11 @@ void DiscreteGridWidget::openAddAxisSelector(QWidget* anchor)
     axisAdder_->openSelector(anchor ? anchor : addBtn_);
 }
 
-void DiscreteGridWidget::openAddRowSelector()
-{
-    rowAdder_->openSelector(addBtn_);
-}
-
 void DiscreteGridWidget::refreshActions()
 {
     const bool bound = boundItem_ && boundItem_->comp<VSelection>();
-    const bool hasChildren = bound && !boundItem_->children.empty();
     axisAdder_->setEnabled(bound);
     addBtn_->setEnabled(bound);
-    rowAdder_->setEnabled(hasChildren);
-    addRowAction_->setEnabled(hasChildren);
     const int axis = matrix_->selectedColumn() - kFirstAxisColumn;
     const bool columnSelected = axis >= 0 && axis < static_cast<int>(grid_.axes.size());
     const bool rowSelected = table_->currentRow() >= 0
@@ -794,6 +790,8 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
     for (int row = 0; row < static_cast<int>(grid_.rows.size()); ++row) {
         auto* ref = new ObjectRefWidget(matrix_);
         ref->setObjectName(QStringLiteral("gridTargetRef"));
+        ref->setRequired(false);
+        ref->setClearSupport(true);
         ref->setCompact(true);
         ref->setCompactPickable(true);
         ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));
@@ -810,23 +808,25 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
         const auto* item = ProjectManager::instance().findItemByGuid(target);
         if (item)
             ref->setCurrentObjectID(item->objectID);
-        else
+        else if (!target.isNull())
             ref->setUnresolvedReference(target.toString(QUuid::WithoutBraces));
         connect(ref, &ObjectRefWidget::objectChanged, this, [this, ref, row, target](uint32_t id) {
             const auto* child = ProjectManager::instance().findItemByObjectID(id);
-            if (child && commitReplaceRow(row, child->guid)) return;
+            if ((id == 0 || child) && commitReplaceRow(row, child ? child->guid : QUuid{})) return;
             if (auto* original = ProjectManager::instance().findItemByGuid(target))
                 ref->setCurrentObjectID(original->objectID);
-            else
+            else if (!target.isNull())
                 ref->setUnresolvedReference(target.toString(QUuid::WithoutBraces));
+            else
+                ref->setCurrentObjectID(0);
         });
         table_->setCellWidget(row, 1, ref);
         targetRefs_.push_back(ref);
         if (!item || item->type != ProjectItem::Type::Sound) continue;
-        auto* waveform = new SelectionWaveform(target, table_);
-        connect(waveform, &SelectionWaveform::sourceEditorRequested,
+        auto* activeSource = new ActiveSourcePreview(target, table_);
+        connect(activeSource, &ActiveSourcePreview::sourceEditorRequested,
                 this, &DiscreteGridWidget::sourceEditorRequested);
-        table_->setCellWidget(row, 2, waveform);
+        table_->setCellWidget(row, 2, activeSource);
     }
 }
 

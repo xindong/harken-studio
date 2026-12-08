@@ -13,7 +13,7 @@
 #include <QMetaObject>
 #include <QThread>
 
-namespace VNX {
+namespace harken::studio {
 
 static BlueprintCanvasWidget* findBlueprintCanvas()
 {
@@ -30,6 +30,14 @@ static BlueprintCanvasWidget* findBlueprintCanvas()
 static ActionResult mainWindowNotAvailable()
 {
     return {false, {}, "MAIN_WINDOW_NOT_AVAILABLE", "MainWindow is not available"};
+}
+
+static bool readBlueprintSendRoute(const QJsonObject& args, SendType& type, bool& duckTarget)
+{
+    QJsonObject route = args;
+    route.insert(QStringLiteral("type"), args.value(QStringLiteral("send_type")));
+    route.insert(QStringLiteral("duckTarget"), args.value(QStringLiteral("duck_target")));
+    return readSendRoute(route, type, duckTarget);
 }
 
 void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
@@ -127,9 +135,13 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
                     if (fromIsBlueprint && toIsBlueprint) {
                         QString edgeType = args.value("edge_type").toString();
+                        SendType sendType;
+                        bool duckTarget;
+                        if (!readBlueprintSendRoute(args, sendType, duckTarget))
+                            return {false, {}, "INVALID_ARGS", "Invalid send_type or duck_target"};
                         auto r = bp->connectNodes(static_cast<uint32_t>(outputNode),
                                                   static_cast<uint32_t>(inputNode),
-                                                  edgeType, outputKind, inputKind);
+                                                  edgeType, outputKind, inputKind, sendType, duckTarget);
                         if (!r.success) {
                             return {false, {}, "BLUEPRINT_CONNECT_FAILED", r.error};
                         }
@@ -185,9 +197,13 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                     if (resolves(static_cast<uint32_t>(outputNode), outputKind) &&
                         resolves(static_cast<uint32_t>(inputNode),  inputKind)) {
                         QString edgeType = args.value("edge_type").toString();
+                        SendType sendType;
+                        bool duckTarget;
+                        if (!readBlueprintSendRoute(args, sendType, duckTarget))
+                            return {false, {}, "INVALID_ARGS", "Invalid send_type or duck_target"};
                         if (!bp->disconnectNodes(static_cast<uint32_t>(outputNode),
                                                   static_cast<uint32_t>(inputNode),
-                                                  edgeType, outputKind, inputKind)) {
+                                                  edgeType, outputKind, inputKind, sendType, duckTarget)) {
                             return {false, {}, "BLUEPRINT_DISCONNECT_FAILED",
                                     QString("No Blueprint edge for %1 -> %2").arg(outputNode).arg(inputNode)};
                         }
@@ -296,13 +312,13 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             QString layoutName = args["layout"].toString();
             {
-                auto sel = VNX::resolveSelector(layoutName);
+                auto sel = harken::studio::resolveSelector(layoutName);
                 if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
                 layoutName = sel.name;
             }
             if (layoutName.isEmpty())
                 return {false, {}, "INVALID_ARGS", "Layout name is required"};
-            const auto* builtin = VNX::BuiltinLayouts::findByToken(layoutName);
+            const auto* builtin = harken::studio::BuiltinLayouts::findByToken(layoutName);
             if (!builtin)
                 return {false, {}, "INVALID_LAYOUT", QString("Unknown layout: %1").arg(layoutName)};
             bool success = mainWindow->switchToView(builtin->id);
@@ -316,16 +332,16 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             QString target = args["layout"].toString();
             {
-                auto sel = VNX::resolveSelector(target);
+                auto sel = harken::studio::resolveSelector(target);
                 if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
                 target = sel.name;
             }
-            const auto resolved = VNX::BuiltinLayouts::resolveResetTarget(
+            const auto resolved = harken::studio::BuiltinLayouts::resolveResetTarget(
                 target, mainWindow->currentView());
-            if (resolved.kind == VNX::BuiltinLayouts::ResetTargetKind::Invalid)
+            if (resolved.kind == harken::studio::BuiltinLayouts::ResetTargetKind::Invalid)
                 return {false, {}, "INVALID_LAYOUT",
                         QString("Unknown layout: %1").arg(resolved.canonical)};
-            if (resolved.kind == VNX::BuiltinLayouts::ResetTargetKind::Builtin
+            if (resolved.kind == harken::studio::BuiltinLayouts::ResetTargetKind::Builtin
                 && resolved.canonical != mainWindow->currentView())
                 mainWindow->switchToView(resolved.canonical);
             if (!mainWindow->resetCurrentLayout())
@@ -338,7 +354,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             QString panelName = args["name"].toString().trimmed();
             {
-                auto sel = VNX::resolveSelector(panelName);
+                auto sel = harken::studio::resolveSelector(panelName);
                 if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
                 panelName = sel.name;
             }
@@ -418,7 +434,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             QString name = args["name"].toString().trimmed();
             {
-                auto sel = VNX::resolveSelector(name);
+                auto sel = harken::studio::resolveSelector(name);
                 if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
                 name = sel.name;
             }
@@ -434,7 +450,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             QString name = args["name"].toString().trimmed();
             {
-                auto sel = VNX::resolveSelector(name);
+                auto sel = harken::studio::resolveSelector(name);
                 if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
                 name = sel.name;
             }
@@ -449,7 +465,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!mainWindow) return mainWindowNotAvailable();
             QString name = args["name"].toString().trimmed();
             {
-                auto sel = VNX::resolveSelector(name);
+                auto sel = harken::studio::resolveSelector(name);
                 if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
                 name = sel.name;
             }

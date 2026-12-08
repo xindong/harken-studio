@@ -2,7 +2,7 @@
 
 ## 分支状态
 
-2026-11-09，Container Transition 开发成果固定到独立分支 `dev/feat/container-transition`，承接 `feat/transition-fade-timeline` 的提交 `4543ee97a8693cfef629b40b170d74958b113450` 及当时全部未提交改动。当前阶段单独保留，暂不合并 `main`；本分支的 Transition 创作能力与执行边界以本文为准。
+2026-11-09，Container Transition 开发成果固定到独立分支 `dev/feat/container-transition`，承接 `feat/transition-fade-timeline` 的提交 `4543ee97a8693cfef629b40b170d74958b113450` 及当时全部未提交改动。2026-12-08，`dev/music-container-transition` 同步至主干 `13e6e0e2`，沿用该分支的 Transition 创作规则。
 
 ## 恢复来源与命名
 

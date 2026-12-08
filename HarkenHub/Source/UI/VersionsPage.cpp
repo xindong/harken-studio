@@ -24,11 +24,9 @@
 #include "Update/HubSelfUpdate.h"
 #include "Update/ServerEndpoints.h"
 #include "Update/UpdateStateStore.h"
-#include "Versions/LaunchDiagnostics.h"
 #include "Versions/LocalBuildRegistry.h"
-#include "Versions/SelfTestRunner.h"
 #include "Versions/StudioLaunchTarget.h"
-#include "Versions/StudioCapabilities.h"
+#include "Versions/StudioInterface.h"
 
 #include <QCoreApplication>
 #include <QComboBox>
@@ -66,7 +64,7 @@
 
 #include <algorithm>
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
@@ -167,10 +165,7 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
         updateGetFromServerButton();
     });
 
-    catalog_ = new ServerVersionCatalog(this);
     releaseNotes_ = new VersionReleaseNotes(this);
-    connect(catalog_, &ServerVersionCatalog::finished, this,
-            &VersionsPage::onCatalogFinished);
 
     versionsWatcher_ = new QFileSystemWatcher(this);
     watchDebounceTimer_ = new QTimer(this);
@@ -189,7 +184,7 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
     repairBanner_ = new QFrame(this);
     repairBanner_->setObjectName(QStringLiteral("installationIssueBanner"));
     repairBanner_->setStyleSheet(QStringLiteral(
-        "QFrame { background-color: #2A1420; border: 1px solid #FF0055; "
+        "QFrame { background-color: palette(alternate-base); border: 1px solid #FF0055; "
         "border-radius: 0; }"));
     auto* bannerLayout = new QHBoxLayout(repairBanner_);
     bannerLayout->setContentsMargins(14, 8, 14, 8);
@@ -205,7 +200,7 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
     repairLabel_->setMinimumWidth(0);
     repairLabel_->setTextFormat(Qt::PlainText);
     repairLabel_->setStyleSheet(
-        QStringLiteral("background: transparent; border: none; color: #E0E0E0;"));
+        QStringLiteral("background: transparent; border: none; color: palette(window-text);"));
     bannerLayout->addWidget(repairLabel_, 1);
     repairButton_ = new QPushButton(QCoreApplication::translate("HarkenHub", "Repair"), repairBanner_);
     repairButton_->setObjectName(QStringLiteral("installationRepairButton"));
@@ -228,13 +223,13 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
 
     hubUpdateBanner_ = new QFrame(this);
     hubUpdateBanner_->setStyleSheet(QStringLiteral(
-        "QFrame { background-color: #0F2A30; border: 1px solid #00F0FF; "
+        "QFrame { background-color: palette(alternate-base); border: 1px solid palette(highlight); "
         "border-radius: 0; }"));
     auto* updateBannerLayout = new QHBoxLayout(hubUpdateBanner_);
     updateBannerLayout->setContentsMargins(14, 8, 14, 8);
     hubUpdateLabel_ = new QLabel(hubUpdateBanner_);
     hubUpdateLabel_->setStyleSheet(
-        QStringLiteral("background: transparent; border: none; color: #E0E0E0;"));
+        QStringLiteral("background: transparent; border: none; color: palette(window-text);"));
     updateBannerLayout->addWidget(hubUpdateLabel_, 1);
     hubUpdateButton_ = new QPushButton(
         QCoreApplication::translate("HarkenHub", "Install and Restart"), hubUpdateBanner_);
@@ -245,13 +240,13 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
 
     studioUpdateBanner_ = new QFrame(this);
     studioUpdateBanner_->setStyleSheet(QStringLiteral(
-        "QFrame { background-color: #0F2A30; border: 1px solid #00F0FF; "
+        "QFrame { background-color: palette(alternate-base); border: 1px solid palette(highlight); "
         "border-radius: 0; }"));
     auto* studioBannerLayout = new QHBoxLayout(studioUpdateBanner_);
     studioBannerLayout->setContentsMargins(14, 8, 14, 8);
     studioUpdateLabel_ = new QLabel(studioUpdateBanner_);
     studioUpdateLabel_->setStyleSheet(
-        QStringLiteral("background: transparent; border: none; color: #E0E0E0;"));
+        QStringLiteral("background: transparent; border: none; color: palette(window-text);"));
     studioBannerLayout->addWidget(studioUpdateLabel_, 1);
     studioUpdateButton_ =
         new QPushButton(QCoreApplication::translate("HarkenHub", "Install"), studioUpdateBanner_);
@@ -262,13 +257,13 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
 
     autoProgressFrame_ = new QFrame(this);
     autoProgressFrame_->setStyleSheet(QStringLiteral(
-        "QFrame { background-color: #0D111A; border: 1px solid #313848; "
+        "QFrame { background-color: palette(window); border: 1px solid palette(mid); "
         "border-radius: 0; }"));
     auto* progressLayout = new QHBoxLayout(autoProgressFrame_);
     progressLayout->setContentsMargins(14, 8, 14, 8);
     autoProgressLabel_ = new QLabel(autoProgressFrame_);
     autoProgressLabel_->setStyleSheet(
-        QStringLiteral("background: transparent; border: none; color: #E0E0E0;"));
+        QStringLiteral("background: transparent; border: none; color: palette(window-text);"));
     progressLayout->addWidget(autoProgressLabel_, 1);
     autoProgressBar_ = new QProgressBar(autoProgressFrame_);
     autoProgressBar_->setFixedSize(180, 10);
@@ -355,8 +350,8 @@ VersionsPage::VersionsPage(ProjectStore* store, QWidget* parent)
         this);
     launchHint->setWordWrap(true);
     launchHint->setStyleSheet(QStringLiteral(
-        "background-color: #111722; border: 1px solid #3D4554; "
-        "border-radius: 0; color: #AAB3C2; padding: 8px 11px;"));
+        "background-color: palette(window); border: 1px solid palette(mid); "
+        "border-radius: 0; color: palette(placeholder-text); padding: 8px 11px;"));
     layout->addWidget(launchHint);
     layout->addWidget(hubUpdateBanner_);
     layout->addWidget(studioUpdateBanner_);
@@ -397,6 +392,13 @@ void VersionsPage::sortForDisplay(std::vector<InstalledVersion>& versions)
                 return comparison > 0;
             if (left.semanticVersion != right.semanticVersion)
                 return left.semanticVersion > right.semanticVersion;
+            const auto sourceRank = [](const InstalledVersion& item) {
+                return item.isLocalBuild() ? 2 : (item.isStandalonePackage() ? 1 : 0);
+            };
+            const int leftRank = sourceRank(left);
+            const int rightRank = sourceRank(right);
+            if (leftRank != rightRank)
+                return leftRank < rightRank;
             return left.buildId > right.buildId;
         });
 }
@@ -472,10 +474,12 @@ void VersionsPage::refresh()
     table_->clearSpans();
     table_->setRowCount(0);
     table_->setRowCount(totalCount);
+    const auto suffixes = VersionScanner::disambiguationSuffixes(versions_);
     for (int index = 0; index < totalCount; ++index) {
         const auto& version = versions_[static_cast<size_t>(index)];
-        addVersionRow(index, version, linkedCount(version.buildId));
-        if (!version.isLocalBuild())
+        addVersionRow(index, version, linkedCount(version.buildId),
+                      suffixes.value(version.buildId));
+        if (!version.isLocalBuild() && !version.isStandalonePackage())
             releaseNotes_->fetch(version.semanticVersion);
     }
     tryStartVersionHighlight();
@@ -608,14 +612,16 @@ void VersionsPage::updateGetFromServerButton()
 }
 
 void VersionsPage::addVersionRow(int row, const InstalledVersion& version,
-                                 int linkedProjects)
+                                 int linkedProjects,
+                                 const QString& disambiguationSuffix)
 {
     QString displayName =
         QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(version.semanticVersion);
-    if (version.isLocalBuild())
-        displayName += version.available ? QCoreApplication::translate("HarkenHub", " (Standalone)")
-                                         : QCoreApplication::translate("HarkenHub", " (Standalone, Unavailable)");
-    if (version.available && version.capabilitiesVersion < kStudioCapabilitiesVersion)
+    if (version.isLocalBuild() && !version.available)
+        displayName += QCoreApplication::translate("HarkenHub", " (Standalone, Unavailable)");
+    else
+        displayName += disambiguationSuffix;
+    if (version.available && !StudioInterface::canCreateProjects(version.semanticVersion))
         displayName += QCoreApplication::translate("HarkenHub", " (Legacy)");
     auto* versionItem = new QTableWidgetItem(displayName);
     versionItem->setData(kVersionBuildIdRole, version.buildId);
@@ -627,11 +633,9 @@ void VersionsPage::addVersionRow(int row, const InstalledVersion& version,
             ? QCoreApplication::translate("HarkenHub", "Build: %1\nChannel: %2")
                   .arg(version.launchBuildId(), version.channel)
             : version.availabilityError);
-    if (version.available && version.capabilitiesVersion != kStudioCapabilitiesVersion)
+    if (version.available && !StudioInterface::canCreateProjects(version.semanticVersion))
         versionItem->setToolTip(versionItem->toolTip() + QLatin1Char('\n')
-            + (version.capabilitiesVersion > kStudioCapabilitiesVersion
-                ? QCoreApplication::translate("HarkenHub", "This Studio uses a newer protocol than Hub supports. Hub can request project opening but cannot report its result or preview upgrades.")
-                : QCoreApplication::translate("HarkenHub", "Projects open in this Studio version. Hub upgrade previews are unavailable.")));
+            + QCoreApplication::translate("HarkenHub", "Projects open in this Studio version. Creating projects from Hub is unavailable."));
     table_->setItem(row, kColumnVersion, versionItem);
 
     const QString installPath = QDir::toNativeSeparators(
@@ -711,7 +715,8 @@ void VersionsPage::updateSelectedIssue()
             ? QCoreApplication::translate("HarkenHub", "Installation was interrupted. Choose Repair to verify and finish recovery. Administrator permission may be required.")
             : QCoreApplication::translate("HarkenHub", "The previous operation requires an integrity check.");
     const bool sourceAvailable = QFileInfo(InstallPackageCache::packagePath(buildId)).isFile()
-        && QFileInfo(InstallPackageCache::manifestPath(buildId)).isFile();
+        && (QFileInfo(InstallPackageCache::manifestPath(buildId)).isFile()
+            || !record->packageHash.isEmpty());
     const bool repairable = issue != InstallationIssue::IdentityMismatch
         && issue != InstallationIssue::Unreadable;
     if (repairable && issue != InstallationIssue::None && !sourceAvailable)
@@ -929,11 +934,7 @@ void VersionsPage::beginAddVersion()
 
     const QString manifestPath =
         InstallRequest::manifestPathForPackage(packagePath);
-    if (!manifestPath.isEmpty()) {
-        beginInstallFromFiles(packagePath, manifestPath, true);
-        return;
-    }
-    fetchManifestForPackage(packagePath);
+    beginInstallFromFiles(packagePath, manifestPath, true);
 }
 
 void VersionsPage::beginAddLocalBuild()
@@ -1041,8 +1042,8 @@ void VersionsPage::showAddVersionMenu()
         button->setStyleSheet(QStringLiteral(
             "QPushButton { background: transparent; border: none; "
             "border-radius: 0; padding: 8px 14px; text-align: left; }"
-            "QPushButton:hover { background: #333B4D; }"
-            "QPushButton:pressed { background: #252C3A; }"));
+            "QPushButton:hover { background: palette(light); }"
+            "QPushButton:pressed { background: palette(midlight); }"));
 
         auto* layout = new QVBoxLayout(button);
         layout->setContentsMargins(14, 7, 14, 7);
@@ -1050,13 +1051,13 @@ void VersionsPage::showAddVersionMenu()
         auto* titleLabel = new QLabel(title, button);
         titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
         titleLabel->setStyleSheet(QStringLiteral(
-            "background: transparent; border: none; color: #F2F4F8; "
+            "background: transparent; border: none; color: palette(window-text); "
             "font-weight: 600;"));
         layout->addWidget(titleLabel);
         auto* descriptionLabel = new QLabel(description, button);
         descriptionLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
         descriptionLabel->setStyleSheet(QStringLiteral(
-            "background: transparent; border: none; color: #9AA6BD;"));
+            "background: transparent; border: none; color: palette(placeholder-text);"));
         layout->addWidget(descriptionLabel);
 
         action->setDefaultWidget(button);
@@ -1078,112 +1079,6 @@ void VersionsPage::showAddVersionMenu()
     menu.exec(addButton_->mapToGlobal(QPoint(0, addButton_->height() + 4)));
 }
 
-void VersionsPage::fetchManifestForPackage(const QString& packagePath)
-{
-    QByteArray metadataBytes;
-    QString readError;
-    if (!PackageReader::readEntry(packagePath,
-                                  QStringLiteral("package-manifest.json"),
-                                  &metadataBytes, &readError)) {
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the package metadata cannot be read.\n%1")
-                .arg(readError));
-        return;
-    }
-    const QString buildId = QJsonDocument::fromJson(metadataBytes)
-                                .object()[QStringLiteral("buildId")]
-                                .toString();
-    if (!isSafeFileToken(buildId)) {
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the package metadata has no usable build "
-                           "id."));
-        return;
-    }
-    if (catalog_->isFetching())
-        return;
-
-    pendingManifestPackagePath_ = packagePath;
-    pendingManifestBuildId_ = buildId;
-    preparing_ = true;
-    setManagementButtonsEnabled(false);
-    busyBar_->show();
-    installStatusLabel_->setText(
-        QCoreApplication::translate("HarkenHub", "Fetching the release manifest from the server..."));
-    if (!catalog_->fetch(ServerEndpoints::manifestUrls(
-            ServerEndpoints::resolvedBaseUrl(), QStringLiteral("harken"),
-            ServerEndpoints::hostChannel()), QStringLiteral("harken"),
-            ServerEndpoints::hostChannel())) {
-        pendingManifestPackagePath_.clear();
-        pendingManifestBuildId_.clear();
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the update server is not configured."));
-    }
-}
-
-void VersionsPage::onCatalogFinished(const ServerVersionList& result)
-{
-    if (pendingManifestPackagePath_.isEmpty())
-        return;
-    const QString packagePath = pendingManifestPackagePath_;
-    const QString buildId = pendingManifestBuildId_;
-    pendingManifestPackagePath_.clear();
-    pendingManifestBuildId_.clear();
-    preparing_ = false;
-
-    if (!result.ok) {
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "No release manifest found next to this package, "
-                           "and the server lookup failed.\n%1")
-                .arg(result.error));
-        return;
-    }
-
-    const QByteArray envelope = ServerVersionCatalog::matchEnvelopeForBuild(
-        result.entries, TrustAnchors::manifestPublicKey(), buildId,
-        QDateTime::currentDateTimeUtc());
-    if (envelope.isEmpty()) {
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "The server has no release manifest for this "
-                           "package (build %1).")
-                .arg(buildId));
-        return;
-    }
-
-    const QString downloadDir = userDataDir() + QStringLiteral("/downloads/manual");
-    const QString envelopePath =
-        downloadDir + QStringLiteral("/") + buildId +
-        QStringLiteral(".manifest");
-    QString leaseError;
-    const auto manifestLease = DownloadLease::acquire(envelopePath, &leaseError);
-    if (!manifestLease) {
-        finishElevatedFlow(leaseError);
-        return;
-    }
-    QSaveFile envelopeFile(envelopePath);
-    if (!envelopeFile.open(QIODevice::WriteOnly) ||
-        envelopeFile.write(envelope) != envelope.size() ||
-        !envelopeFile.commit()) {
-        finishElevatedFlow(QString());
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
-            QCoreApplication::translate("HarkenHub", "The release manifest could not be stored."));
-        return;
-    }
-
-    beginInstallFromFiles(packagePath, envelopePath, true, manifestLease);
-}
-
 void VersionsPage::beginGetFromServer()
 {
     if (operationBusy())
@@ -1196,13 +1091,15 @@ void VersionsPage::beginGetFromServer()
     QSet<QString> installedVersionNames;
     for (const auto& version : VersionScanner::scanInstalled()) {
         installedBuildIds.insert(version.buildId);
-        installedVersionNames.insert(version.semanticVersion);
+        if (!version.isStandalonePackage())
+            installedVersionNames.insert(version.semanticVersion);
     }
     const InstallIndexSnapshot index = InstallIndex::snapshot();
     if (index.ok) {
         for (const auto& record : index.records) {
             installedBuildIds.insert(record.buildId);
-            installedVersionNames.insert(record.semanticVersion);
+            if (!record.standalonePackage)
+                installedVersionNames.insert(record.semanticVersion);
         }
     }
 
@@ -1234,10 +1131,10 @@ void VersionsPage::beginInstallFromFiles(const QString& packagePath,
             return;
         }
     }
-    auto manifestLease = lease && lease->covers(manifestPath) ? lease
-                         : packageLease && packageLease->covers(manifestPath)
+    auto manifestLease = !manifestPath.isEmpty() && lease && lease->covers(manifestPath) ? lease
+                         : !manifestPath.isEmpty() && packageLease && packageLease->covers(manifestPath)
                              ? packageLease : std::shared_ptr<DownloadLease>();
-    if (!manifestLease && DownloadLease::isCachePath(manifestPath)) {
+    if (!manifestLease && !manifestPath.isEmpty() && DownloadLease::isCachePath(manifestPath)) {
         QString error;
         manifestLease = DownloadLease::acquire(manifestPath, &error);
         if (!manifestLease) {
@@ -1259,8 +1156,10 @@ void VersionsPage::beginInstallFromFiles(const QString& packagePath,
          packageLease = std::move(packageLease),
          manifestLease = std::move(manifestLease)]() {
             const InstallPreparation preparation =
-                InstallRequest::prepare(packagePath, manifestPath, publicKey,
-                                        now, explicitInstall);
+                (explicitInstall && manifestPath.isEmpty())
+                    ? InstallRequest::prepareStandalone(packagePath)
+                    : InstallRequest::prepare(packagePath, manifestPath, publicKey,
+                                              now, explicitInstall);
             QMetaObject::invokeMethod(
                 QCoreApplication::instance(),
                 [self, preparation]() {
@@ -1289,7 +1188,9 @@ void VersionsPage::onPrepared(const InstallPreparation& preparation)
         QCoreApplication::translate("HarkenHub", "Installing HarkenStudio %1...").arg(preparation.version));
 
     const ElevationLaunchResult launch = launchElevatedInstall(
-        preparation.transactionId, activeExplicitInstall_);
+        preparation.transactionId, activeExplicitInstall_, {}, {},
+        preparation.manifestSha256, preparation.packageSha256,
+        preparation.standalonePackage);
     if (!launch.ok) {
         HandoffArea::discard(preparation.transactionId);
         TransactionJournal::append(preparation.transactionId,
@@ -1446,7 +1347,6 @@ void VersionsPage::onElevatedPoll()
                 pendingUpdate.buildId == activeBuildId_)
                 UpdateStateStore::clear(pendingUpdate);
             finishElevatedFlow(QCoreApplication::translate("HarkenHub", "Install finished"));
-            runSelfTest(activeBuildId_);
             break;
         }
         case ElevatedMode::Uninstall:
@@ -1488,46 +1388,6 @@ void VersionsPage::onElevatedPoll()
     emit launchTargetChanged();
 }
 
-void VersionsPage::runSelfTest(const QString& buildId)
-{
-    if (buildId.isEmpty())
-        return;
-    QString installPath;
-    for (const auto& version : VersionScanner::scanInstalled()) {
-        if (version.buildId == buildId) {
-            if (version.capabilitiesVersion != kStudioCapabilitiesVersion)
-                return;
-            installPath = version.installPath;
-            break;
-        }
-    }
-    if (installPath.isEmpty())
-        return;
-
-    LaunchDiagnostics::record(buildId, QStringLiteral("SelfTesting"),
-                              QString(), QDateTime::currentDateTimeUtc());
-    const QPointer<VersionsPage> self(this);
-    QThreadPool::globalInstance()->start([self, buildId, installPath]() {
-        const SelfTestResult result =
-            SelfTestRunner::runForInstall(installPath, buildId);
-        LaunchDiagnostics::record(
-            buildId,
-            result.ok ? QStringLiteral("Ready") : QStringLiteral("LaunchIssue"),
-            result.ok ? QString() : result.error,
-            QDateTime::currentDateTimeUtc());
-        QMetaObject::invokeMethod(
-            QCoreApplication::instance(),
-            [self, result]() {
-                if (self)
-                    self->installStatusLabel_->setText(
-                        result.ok
-                            ? QCoreApplication::translate("HarkenHub", "Install finished · self-test OK")
-                            : QCoreApplication::translate("HarkenHub", "Install finished · self-test issue"));
-            },
-            Qt::QueuedConnection);
-    });
-}
-
 void VersionsPage::finishElevatedFlow(const QString& status)
 {
     preparing_ = false;
@@ -1545,7 +1405,7 @@ void VersionsPage::showRowMenu(const InstalledVersion& version,
     menu.setToolTipsVisible(true);
     const auto addNotesAction = [&](VersionReleaseNotes::Product product, const QString& text) {
         QAction* viewNotes = menu.addAction(text);
-        if (version.isLocalBuild()) {
+        if (version.isLocalBuild() || version.isStandalonePackage()) {
             viewNotes->setEnabled(false);
             viewNotes->setToolTip(QCoreApplication::translate(
                 "HarkenHub", "Web links do not apply to local builds."));
@@ -1575,7 +1435,7 @@ void VersionsPage::showRowMenu(const InstalledVersion& version,
                    QCoreApplication::translate("HarkenHub", "View Changelog: Studio"));
     addNotesAction(VersionReleaseNotes::Product::UnityIntegration,
                    QCoreApplication::translate("HarkenHub", "View Changelog: Unity Integration Package"));
-    if (!version.isLocalBuild())
+    if (!version.isLocalBuild() && !version.isStandalonePackage())
         releaseNotes_->fetch(version.semanticVersion);
 
     QAction* openFolder = menu.addAction(QCoreApplication::translate("HarkenHub", "Open Folder"));

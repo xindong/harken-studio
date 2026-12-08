@@ -4,12 +4,12 @@
 
 #include "AppSettings.h"
 #include "AssetPipeline/AssetRegistry.h"
-#include "AssetPipeline/PathUtils.h"
 #include "BuiltinLayouts.h"
 #include "NamedLayoutStore.h"
+#include "ProjectUserData.h"
 #include "WorkspaceDockFactory.h"
 #include "../Widgets/LogPanel/LogPanel.h"
-#include "../Widgets/Monitor/MonitorPanelKeys.h"
+#include "WorkspaceWindowTypes.h"
 
 #include <DockManager.h>
 #include <DockWidget.h>
@@ -25,11 +25,8 @@
 #include <QActionGroup>
 #include <QInputDialog>
 #include <QMessageBox>
+#include "Core/MessageBox.h"
 #include <QLineEdit>
-#include <QFile>
-#include <QFileInfo>
-#include <QSaveFile>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QDateTime>
@@ -43,7 +40,7 @@
 #include <QScreen>
 #include <algorithm>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 int sidebarWidth() { return ThemeManager::instance().metrics().panel.preferredWidth; }
@@ -62,6 +59,8 @@ const QList<QPair<QByteArray, QByteArray>> kDockRenames = {
 
 QString migrateDockName(const QString& name)
 {
+    if (name.startsWith(QLatin1String("SourceEditorDock_")))
+        return QStringLiteral("FileViewerDock_") + name.mid(17);
     for (const auto& rename : kDockRenames)
         if (name == QLatin1String(rename.first))
             return QString::fromLatin1(rename.second);
@@ -194,12 +193,12 @@ void LayoutController::setWindowDockResolver(WindowDockResolver resolver)
     windowDockResolver_ = std::move(resolver);
 }
 
-void LayoutController::setInstanceSnapshotProvider(std::function<QList<VNX::DockInstanceSpec>()> provider)
+void LayoutController::setInstanceSnapshotProvider(std::function<QList<harken::studio::DockInstanceSpec>()> provider)
 {
     instanceSnapshotProvider_ = std::move(provider);
 }
 
-void LayoutController::setInstanceRestoreFactory(std::function<bool(const VNX::DockInstanceSpec&)> factory)
+void LayoutController::setInstanceRestoreFactory(std::function<bool(const harken::studio::DockInstanceSpec&)> factory)
 {
     instanceRestoreFactory_ = std::move(factory);
 }
@@ -284,36 +283,62 @@ void LayoutController::revealDock(ads::CDockWidget* dock)
             const bool wasFloating = dock->isInFloatingContainer();
             dock->toggleView(true);
             const bool createFloating = wasClosed && (!wasFloating || !dock->isFloating());
-            if (createFloating) {
+            if (createFloating)
                 dock->setFloating();
-                if (auto* fc = dock->floatingDockContainer()) {
-                    const QSize hint = dock->widget() ? dock->widget()->sizeHint() : QSize();
-                    const int w = std::max(hint.width(), ThemeManager::instance().metrics().dialog.wideWidth);
-                    const int h = std::max(hint.height(), ThemeManager::instance().metrics().dialog.wideHeight);
-                    fc->resize(w, h);
-                }
-            }
-            if (auto* fc = dock->floatingDockContainer()) {
-                const QRect available = (createFloating && host_ ? host_->screen() : fc->screen())->availableGeometry();
-                if (createFloating || !available.contains(fc->frameGeometry())) {
-                    const QSize frameSize = fc->frameGeometry().size() - fc->size();
-                    fc->resize(fc->size().boundedTo(available.size() - frameSize));
-                    const QSize size = fc->frameGeometry().size();
-                    const QPoint center = host_ ? host_->frameGeometry().center() : available.center();
-                    QPoint position = createFloating
-                        ? center - QPoint(size.width() / 2, size.height() / 2)
-                        : fc->frameGeometry().topLeft();
-                    position.setX(qMax(available.left(), qMin(position.x(), available.right() - size.width() + 1)));
-                    position.setY(qMax(available.top(), qMin(position.y(), available.bottom() - size.height() + 1)));
-                    fc->move(position);
-                }
-            }
+            updateFloatingDockGeometry(dock, createFloating);
             break;
         }
         case PreferredOpenArea::RestoreSaved:
             reanchorFloatingZoneDock(dock);
             dock->toggleView(true);
             break;
+    }
+}
+
+void LayoutController::detachDock(ads::CDockWidget* dock)
+{
+    if (!dock || isDockLocked(dock))
+        return;
+    const bool createFloating = !dock->isInFloatingContainer();
+    dock->toggleView(true);
+    if (createFloating)
+        dock->setFloating();
+    if (auto* area = dock->dockAreaWidget())
+        area->setCurrentDockWidget(dock);
+    dock->setAsCurrentTab();
+    if (auto* floating = dock->floatingDockContainer()) {
+        floating->setWindowState(floating->windowState() & ~Qt::WindowMinimized);
+        updateFloatingDockGeometry(dock, createFloating);
+        floating->raise();
+        floating->activateWindow();
+    }
+    if (auto* content = dock->widget())
+        content->setFocus(Qt::OtherFocusReason);
+}
+
+void LayoutController::updateFloatingDockGeometry(ads::CDockWidget* dock, bool initialize)
+{
+    auto* floating = dock->floatingDockContainer();
+    if (!floating)
+        return;
+    if (initialize) {
+        const QSize hint = dock->widget() ? dock->widget()->sizeHint() : QSize();
+        const auto& metrics = ThemeManager::instance().metrics();
+        floating->resize(std::max(hint.width(), metrics.dialog.wideWidth),
+                         std::max(hint.height(), metrics.dialog.wideHeight));
+    }
+    const QRect available = (initialize && host_ ? host_->screen() : floating->screen())->availableGeometry();
+    if (initialize || !available.contains(floating->frameGeometry())) {
+        const QSize frameSize = floating->frameGeometry().size() - floating->size();
+        floating->resize(floating->size().boundedTo(available.size() - frameSize));
+        const QSize size = floating->frameGeometry().size();
+        const QPoint center = host_ ? host_->frameGeometry().center() : available.center();
+        QPoint position = initialize
+            ? center - QPoint(size.width() / 2, size.height() / 2)
+            : floating->frameGeometry().topLeft();
+        position.setX(qMax(available.left(), qMin(position.x(), available.right() - size.width() + 1)));
+        position.setY(qMax(available.top(), qMin(position.y(), available.bottom() - size.height() + 1)));
+        floating->move(position);
     }
 }
 
@@ -337,6 +362,7 @@ QByteArray migrateDockNames(const QByteArray& state)
     QByteArray migrated = state;
     for (const auto& rename : kDockRenames)
         migrated.replace('"' + rename.first + '"', '"' + rename.second + '"');
+    migrated.replace("\"SourceEditorDock_", "\"FileViewerDock_");
     return migrated;
 }
 
@@ -363,10 +389,10 @@ ads::CDockWidget* LayoutController::dockForWindow(const QString& typeId) const
 
 void LayoutController::hideMonitorDocks()
 {
-    const QStringList typeIds = monitorPanelTypeIds();
-    for (const QString& typeId : typeIds) {
-        if (typeId == QLatin1String("Monitor")) continue;
-        if (ads::CDockWidget* dock = dockForWindow(typeId))
+    for (const auto& descriptor : defaultWorkspaceWindowDescriptors()) {
+        if (!descriptor.isMonitorPanel() || descriptor.typeId == QLatin1String("Monitor"))
+            continue;
+        if (ads::CDockWidget* dock = dockForWindow(descriptor.typeId))
             dock->toggleView(false);
     }
 }
@@ -840,14 +866,6 @@ void LayoutController::enforceDisabledDocks()
 }
 
 
-static QString projectLayoutCacheFile()
-{
-    const QString root = AssetRegistry::instance().projectRoot();
-    if (root.isEmpty())
-        return QString();
-    return PathUtils::getDotCacheDir(root) + "/editor_layout.json";
-}
-
 static bool validLayoutState(const QJsonObject& json)
 {
     return json.value(QLatin1String("instances")).isArray()
@@ -861,27 +879,20 @@ void LayoutController::loadProjectLayout()
     QJsonObject current;
     QString name;
 
-    const QString path = projectLayoutCacheFile();
-    if (!path.isEmpty()) {
-        QFile file(path);
-        if (file.open(QIODevice::ReadOnly)) {
-            QJsonParseError parseError;
-            const QJsonDocument document = QJsonDocument::fromJson(
-                file.readAll(), &parseError);
-            QJsonObject obj = document.object();
-            file.close();
+    const QString root = AssetRegistry::instance().projectRoot();
+    if (!root.isEmpty()) {
+        ProjectUserData::load(root, QLatin1String(ProjectUserData::kEditorLayout), [&](QJsonObject obj) {
             obj["dockState"] = obj.take(QLatin1String("state"));
-            if (parseError.error == QJsonParseError::NoError && validLayoutState(obj)
-                && obj.value(QLatin1String("baseLayout")).isString()) {
-                workingLayouts_ = obj.take(QLatin1String("workingLayouts")).toObject();
-                for (const QString& key : workingLayouts_.keys()) {
-                    if (!validLayoutState(workingLayouts_.value(key).toObject()))
-                        workingLayouts_.remove(key);
-                }
-                name = obj.take(QLatin1String("baseLayout")).toString();
-                current = obj;
+            if (!validLayoutState(obj) || !obj.value(QLatin1String("baseLayout")).isString()) return false;
+            workingLayouts_ = obj.take(QLatin1String("workingLayouts")).toObject();
+            for (const QString& key : workingLayouts_.keys()) {
+                if (!validLayoutState(workingLayouts_.value(key).toObject()))
+                    workingLayouts_.remove(key);
             }
-        }
+            name = obj.take(QLatin1String("baseLayout")).toString();
+            current = obj;
+            return true;
+        });
     }
 
     if (!name.isEmpty() && !NamedLayoutStore::read(name, nullptr)) {
@@ -909,37 +920,25 @@ void LayoutController::saveProjectLayout()
 {
     QJsonObject obj = captureLayoutState();
     workingLayouts_.insert(currentLayoutName_, obj);
-    const QString path = projectLayoutCacheFile();
-    if (path.isEmpty())
+    const QString root = AssetRegistry::instance().projectRoot();
+    if (root.isEmpty())
         return;
-    if (!PathUtils::ensureDirectory(QFileInfo(path).absolutePath())) {
-        LogPanel::logError(LogCategory::Layout,
-                           tr("Failed to prepare the project layout folder."));
-        return;
-    }
 
     obj["state"] = obj.take(QLatin1String("dockState"));
     obj["baseLayout"] = currentLayoutName_;
     obj["workingLayouts"] = workingLayouts_;
 
-    QSaveFile file(path);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Indented);
-        if (file.write(bytes) != bytes.size() || !file.commit())
-            LogPanel::logError(LogCategory::Layout,
-                               tr("Failed to commit project layout cache: %1").arg(path));
-    } else {
-        LogPanel::logError(LogCategory::Layout, tr("Failed to write project layout cache: %1").arg(path));
-    }
+    if (!ProjectUserData::write(root, QLatin1String(ProjectUserData::kEditorLayout), obj))
+        LogPanel::logError(LogCategory::Layout, tr("Failed to save the project layout: %1").arg(root));
 }
 
-void LayoutController::ensureDocksForSpecs(const QList<VNX::DockInstanceSpec>& specs)
+void LayoutController::ensureDocksForSpecs(const QList<harken::studio::DockInstanceSpec>& specs)
 {
     if (!instanceRestoreFactory_)
         return;
 
     QStringList dropped;
-    for (const VNX::DockInstanceSpec& spec : specs) {
+    for (const harken::studio::DockInstanceSpec& spec : specs) {
         const bool ok = instanceRestoreFactory_(spec);
         if (!ok)
             dropped.append(QStringLiteral("%1_%2").arg(spec.typeId).arg(spec.instanceId));
@@ -1026,8 +1025,8 @@ QString LayoutController::saveCurrentLayout(QWidget* dialogParent)
     name = name.trimmed();
 
     if (NamedLayoutStore::isReservedName(name)) {
-        QMessageBox::warning(dialogParent, tr("Save Layout"),
-                             tr("Layout name '%1' is reserved").arg(name));
+        showWarningMessage(dialogParent, tr("Save Layout"),
+                           tr("Layout name '%1' is reserved").arg(name));
         return {};
     }
 
@@ -1037,8 +1036,8 @@ QString LayoutController::saveCurrentLayout(QWidget* dialogParent)
         emit statusMessage(tr("Layout '%1' saved").arg(name));
         return name;
     }
-    QMessageBox::warning(dialogParent, tr("Save Layout"),
-                         tr("Layout '%1' could not be saved").arg(name));
+    showWarningMessage(dialogParent, tr("Save Layout"),
+                       tr("Layout '%1' could not be saved").arg(name));
     return {};
 }
 
@@ -1075,7 +1074,7 @@ QJsonObject LayoutController::captureLayoutState() const
         json["dockState"] = QString::fromLatin1(dockManager_->saveState().toBase64());
     json["instances"] = workspaceWindowInstanceSpecsToJson(instanceSnapshotProvider_
                                         ? instanceSnapshotProvider_()
-                                        : QList<VNX::DockInstanceSpec>());
+                                        : QList<harken::studio::DockInstanceSpec>());
     if (singletonSnapshotProvider_)
         json["singletons"] = QJsonObject::fromVariantMap(singletonSnapshotProvider_());
     json["collapsedZones"] = collapsedZonesToJson();

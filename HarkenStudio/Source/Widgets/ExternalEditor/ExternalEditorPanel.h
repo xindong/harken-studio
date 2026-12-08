@@ -6,11 +6,13 @@
 #include <QWidget>
 
 class QScrollArea;
+class QSplitter;
 
-namespace VNX {
+namespace harken::studio {
 
 class BindingFieldEditor;
 class CurveEditorWidget;
+class SourceFilePropertiesView;
 class SourceRangeEditor;
 class FilterEditorWidget;
 class TransitionFadeEditor;
@@ -33,6 +35,7 @@ public:
     void bindSelection(const ExternalEditorSelection& selection);
     void bindSelection(const CurveSelection& selection);
     void clearEditor();
+    QStringList sourceTitlePath() const;
     void showBindingAddMenu();
     QVariantMap snapshotState() const;
     void restoreState(const QVariantMap& state);
@@ -40,6 +43,7 @@ public:
 signals:
     void panelFocused(int panelId);
     void pinToggled(bool pinned);
+    void titleChanged();
     void navigateRequested(const QUuid& guid);
     void externalEditorRequested(const ExternalEditorSelection& selection);
 
@@ -48,6 +52,10 @@ protected:
     void focusInEvent(QFocusEvent* event) override;
 
 private:
+    void ensureCurveEditor();
+    void ensureBindingEditor();
+    void ensureSourceEditor();
+    void ensureFilterEditor();
     void installFocusFilterRecursively(QObject* root);
     void showContent(QWidget* content);
     void refreshSource();
@@ -58,11 +66,12 @@ private:
     int panelId_ = 0;
     bool pinned_ = false;
     ExternalEditorSelection selection_;
-    QWidget* curves_ = nullptr;
     QScrollArea* curvesScroll_ = nullptr;
     BindingFieldEditor* bindings_ = nullptr;
     CurveEditorWidget* curve_ = nullptr;
+    QSplitter* sourceView_ = nullptr;
     SourceRangeEditor* source_ = nullptr;
+    SourceFilePropertiesView* sourceProperties_ = nullptr;
     FilterEditorWidget* filter_ = nullptr;
     TransitionFadeEditor* transition_ = nullptr;
 };

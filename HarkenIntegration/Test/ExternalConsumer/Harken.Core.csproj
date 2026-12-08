@@ -5,6 +5,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AssemblyName>Harken.Core</AssemblyName>
+    <HarkenNativeEdition Condition="'$(HarkenNativeEdition)' == ''">DEVELOPMENT</HarkenNativeEdition>
+    <DefineConstants>$(DefineConstants);HARKEN_NATIVE_$(HarkenNativeEdition)</DefineConstants>
     <HarkenIntegrationRoot Condition="'$(HarkenIntegrationRoot)' == ''">$(HarkenSdkRoot)</HarkenIntegrationRoot>
   </PropertyGroup>
   <ItemGroup>

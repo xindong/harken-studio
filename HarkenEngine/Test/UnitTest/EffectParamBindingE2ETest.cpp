@@ -13,6 +13,7 @@
 #include <harken/Harken.h>
 
 #include "Common/TestUtil.h"
+#include "PlayableRuntime.h"
 #include "harken/param/EffectParamLocator.h"
 #include "harken/render/BuiltinEffects.h"
 
@@ -193,12 +194,12 @@ void InstallGainRecipe(harken::Engine* engine, VnSoundId playable,
     install.slot = 0;
     install.effectType = VN_EFFECT_GAIN;
     install.descriptorVintage =
-        harken::kPackEffectDescriptorVintage;
+        HK_PACK_EFFECT_DESCRIPTOR_VINTAGE;
     install.paramCount = 1;
     install.params[0] = gainDb;
     recipe.installs.push_back(install);
     if (binding != harkentest::ObjectId(0)) {
-        recipe.bindings.push_back(binding);
+        recipe.bindingStorage = std::make_shared<const std::vector<VnBindingId>>(std::initializer_list<VnBindingId>{binding});
     }
     record->voiceRecipes.push_back(std::move(recipe));
 }
@@ -213,7 +214,7 @@ void InstallCompressorRecipe(harken::Engine* engine, VnSoundId playable) {
     harken::PackVoiceRecipeInstall install;
     install.slot = 0;
     install.effectType = VN_EFFECT_COMPRESSOR;
-    install.descriptorVintage = harken::kPackEffectDescriptorVintage;
+    install.descriptorVintage = HK_PACK_EFFECT_DESCRIPTOR_VINTAGE;
     install.paramCount = harken::kCompressorParamCount;
     install.params[harken::kCompressorParamThresholdDb] = -18.0f;
     install.params[harken::kCompressorParamRatio] = 4.0f;
@@ -239,7 +240,7 @@ void InstallTwoGainRecipe(harken::Engine* engine, VnSoundId playable,
         harken::PackVoiceRecipeInstall install;
         install.slot = slot;
         install.effectType = VN_EFFECT_GAIN;
-        install.descriptorVintage = harken::kPackEffectDescriptorVintage;
+        install.descriptorVintage = HK_PACK_EFFECT_DESCRIPTOR_VINTAGE;
         install.paramCount = 1;
         install.params[0] = gainDb;
         recipe.installs.push_back(install);
@@ -296,7 +297,7 @@ static void CheckOrderedRecipeFirstPcm(std::uint32_t type, bool refuseArena) {
     recipe.header.installCount = 1;
     harken::PackVoiceRecipeInstall install;
     install.effectType = type;
-    install.descriptorVintage = harken::kPackEffectDescriptorVintage;
+    install.descriptorVintage = HK_PACK_EFFECT_DESCRIPTOR_VINTAGE;
     struct Input { std::uint32_t param; float a; float b; };
     std::vector<Input> inputs;
     if (type == VN_EFFECT_GAIN) {
@@ -322,14 +323,16 @@ static void CheckOrderedRecipeFirstPcm(std::uint32_t type, bool refuseArena) {
                   {harken::kCompressorParamMakeupDb, 0, -6}};
     }
     recipe.installs.push_back(install);
+    std::vector<VnBindingId> bindings;
     for (std::uint32_t i = 0; i < inputs.size(); ++i) {
         const auto id = harkentest::ObjectId(172 + i);
         const auto binding = EffectParamBinding(VN_TARGET_SCOPE_VOICE_EFFECT_PARAM,
             type, inputs[i].param, inputs[i].a, inputs[i].b);
         ASSERT_EQ(VN_OK, Vn_RegisterBinding(id, &binding));
-        recipe.bindings.push_back(id);
+        bindings.push_back(id);
     }
-    recipe.header.bindingCount = static_cast<std::uint32_t>(recipe.bindings.size());
+    recipe.header.bindingCount = static_cast<std::uint32_t>(bindings.size());
+    recipe.bindingStorage = std::make_shared<const std::vector<VnBindingId>>(std::move(bindings));
     auto* record = ClaimTestLogicRecord(&engine);
     ASSERT_NE(nullptr, record);
     record->voiceRecipes.push_back(std::move(recipe));
@@ -685,12 +688,44 @@ TEST(EffectParamBindingE2E, VoiceGainBindingComposesBasePlusContribution) {
     // base -6 dB + contribution +6 dB = 0 dB -> output == input amplitude.
     EXPECT_NEAR(kDc, SteadyLevel(out), 2e-3f);
 
+    const auto render = harkentest::RenderHandle(session.Engine(), handle);
+    ASSERT_NE(0u, render);
+    const auto capacity = session.Engine()->bindings.AttachmentCapacity();
+    const auto other = harkentest::ObjectId(9200);
+    const auto pcm = harkentest::MakeDC(kRate, .125f);
+    const auto desc = MonoDesc(pcm, kRate);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(other, &desc));
+    const auto otherPlay = harkentest::MakePlayDesc(other);
+    VnVoiceHandle otherVoice{};
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&otherPlay, &otherVoice));
+    const auto sentinel = GainDesc(-12.f);
+    ASSERT_EQ(VN_OK, Vn_SetVoiceEffect(otherVoice, kSlot, VN_EFFECT_GAIN, AsBase(&sentinel)));
+    const float sentinelLevel = .125f * std::pow(10.f, -12.f / 20.f);
+    VnBindingAttachDesc attach{};
+    attach.structSize = sizeof(attach);
+    attach.scopeKind = VN_TARGET_SCOPE_VOICE;
+    attach.objectId = other;
+    auto property = bind;
+    property.targetScopeKind = VN_TARGET_SCOPE_VOICE;
+    property.targetId = harken::kTargetVoiceVolume;
+    for (unsigned i = 0; i <= capacity; ++i) {
+        const auto id = harkentest::ObjectId(10000 + i);
+        ASSERT_EQ(VN_OK, Vn_RegisterBinding(id, &property));
+        ASSERT_EQ(VN_OK, Vn_AttachBinding(id, &attach));
+    }
+    ASSERT_GT(session.Engine()->bindings.AttachmentCapacity(), capacity);
+    ASSERT_EQ(render, harkentest::RenderHandle(session.Engine(), handle));
+
     // Drive the variable to 0 -> contribution 0 dB -> resolved back to base -6.
     ASSERT_EQ(VN_OK, Vn_SetValue(kVar, 0.0f));
     harkentest::AdvanceVariableWrite(session.Engine());
     Capture out2;
     harkentest::PumpAndCapture(session.Engine(), 4, out2);
-    EXPECT_NEAR(kDc * std::pow(10.0f, -6.0f / 20.0f), SteadyLevel(out2), 2e-3f);
+    EXPECT_NEAR(sentinelLevel + kDc * std::pow(10.0f, -6.0f / 20.0f), SteadyLevel(out2), 2e-3f);
+    ASSERT_EQ(VN_OK, Vn_Stop(handle, 0));
+    Capture isolated;
+    harkentest::PumpAndCapture(session.Engine(), 4, isolated);
+    EXPECT_NEAR(sentinelLevel, SteadyLevel(isolated), 2e-3f);
 }
 
 // --- detach returns to base (explicit clear) ---
@@ -908,6 +943,103 @@ TEST(EffectParamBindingE2E, BusGainBindingComposesAndDetaches) {
     Capture based;
     harkentest::PumpAndCapture(session.Engine(), 4, based);
     EXPECT_NEAR(kDc * std::pow(10.0f, -6.0f / 20.0f), SteadyLevel(based), 3e-3f);
+}
+
+TEST(EffectParamBindingE2E, PreviewBusParameterVectorPreservesBindingsAcrossDirectEdits) {
+    EngineSession session(EffectBindConfig());
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    InstallBindingVariable(&engine);
+    const auto busId = harkentest::ObjectId(190);
+    const auto effectId = harkentest::ObjectId(191);
+    const auto bindingId = harkentest::ObjectId(192);
+    const auto soundId = harkentest::ObjectId(193);
+    constexpr std::uint64_t ownerId = 194;
+    ASSERT_EQ(VN_OK, Vn_CreateBus(busId, VN_BUS_MASTER));
+    auto compressor = CompressorDesc();
+    compressor.effectId = effectId;
+    compressor.releaseMs = 5.0f;
+    ASSERT_EQ(VN_OK, Vn_SetBusEffect(busId, kSlot, VN_EFFECT_COMPRESSOR, AsBase(&compressor)));
+    const auto bus = engine.buses.FindIndex(busId);
+    engine.busTopologyOwnerIds[bus] = ownerId;
+    auto ownedSetting = engine.busEffects.Get(bus, kSlot);
+    ownedSetting.owner = ownerId;
+    const harken::BusEffectSettings::Write ownedWrite{bus, kSlot, ownedSetting};
+    ASSERT_TRUE(engine.busEffects.Prepare({&ownedWrite, 1}));
+    engine.busEffects.Set(bus, kSlot, ownedSetting);
+    const auto binding = EffectParamBinding(VN_TARGET_SCOPE_BUS_EFFECT_PARAM,
+        VN_EFFECT_COMPRESSOR, harken::kCompressorParamThresholdDb, -12.0f, -12.0f);
+    ASSERT_EQ(VN_OK, Vn_RegisterBinding(bindingId, &binding));
+    VnBindingAttachDesc attach{};
+    attach.structSize = sizeof(attach);
+    attach.scopeKind = VN_TARGET_SCOPE_BUS_EFFECT_PARAM;
+    attach.objectId = busId;
+    ASSERT_EQ(VN_OK, Vn_AttachBinding(bindingId, &attach));
+    ASSERT_EQ(VN_OK, Vn_Update());
+    engine.nullBackend.Pump(2);
+    std::vector<float> dc(kRate, kDc);
+    const auto pcm = MonoDesc(dc, kRate);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(soundId, &pcm));
+    auto play = MakePlayDesc(soundId);
+    play.busId = busId;
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    const auto expectedLevel = [](float threshold, float ratio, float makeup) {
+        const auto inputDb = 20.0f * std::log10(kDc);
+        return std::pow(10.0f, (threshold + (inputDb - threshold) / ratio + makeup) / 20.0f);
+    };
+    const auto checkLevel = [&](float threshold, float ratio, float makeup) {
+        Capture output;
+        harkentest::PumpAndCapture(&engine, 16, output);
+        HARKENTEST_ASSERT_NON_SILENT(output.left);
+        EXPECT_NEAR(expectedLevel(threshold, ratio, makeup), SteadyLevel(output), 3e-3f);
+    };
+    checkLevel(-30.0f, 1.0f, 0.0f);
+    std::array<float, harken::kCompressorParamCount> parameters{-18.0f, 4.0f, 0.1f, 5.0f, 0.0f, 6.0f};
+    ASSERT_EQ(VN_OK, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 0));
+    checkLevel(-30.0f, 4.0f, 6.0f);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    checkLevel(-30.0f, 4.0f, 6.0f);
+    parameters[harken::kCompressorParamThresholdDb] = -30.0f;
+    parameters[harken::kCompressorParamRatio] = 2.0f;
+    parameters[harken::kCompressorParamMakeupDb] = 3.0f;
+    ASSERT_EQ(VN_OK, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 0));
+    checkLevel(-30.0f, 2.0f, 3.0f);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    checkLevel(-42.0f, 2.0f, 3.0f);
+    ASSERT_EQ(VN_OK, Vn_DetachBinding(bindingId, &attach));
+    parameters[harken::kCompressorParamRatio] = 4.0f;
+    parameters[harken::kCompressorParamMakeupDb] = 0.0f;
+    ASSERT_EQ(VN_OK, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 0));
+    checkLevel(-42.0f, 4.0f, 0.0f);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    checkLevel(-30.0f, 4.0f, 0.0f);
+    using Scope = harken::EffectParamTargetStore::Scope;
+    const auto generation = engine.buses.GenerationAt(bus);
+    const auto revision = engine.effectParamTargets.TargetRevision(
+        Scope::Bus, bus, generation, kSlot, harken::kCompressorParamThresholdDb);
+    harken::VariableSliceRef claim{};
+    ASSERT_TRUE(engine.variableSlices.Reserve(engine.variables.CurrentWorldGeneration(),
+        engine.variables.CurrentTransportEpoch(), 0, 0, 0, 1, &claim));
+    ASSERT_TRUE(engine.effectParamTargets.TryClaim(Scope::Bus, bus, generation,
+        kSlot, harken::kCompressorParamThresholdDb, claim, revision));
+    ASSERT_EQ(VN_OK, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 1));
+    ASSERT_EQ(VN_OK, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 0));
+    parameters[harken::kCompressorParamRatio] = 2.0f;
+    EXPECT_EQ(VN_BACKPRESSURE, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 0));
+    checkLevel(-30.0f, 4.0f, 0.0f);
+    engine.effectParamTargets.ReleaseClaim(Scope::Bus, bus, generation,
+        kSlot, harken::kCompressorParamThresholdDb, claim);
+    ASSERT_TRUE(engine.variableSlices.AbandonPrepared(claim));
+    ASSERT_EQ(VN_OK, harken::SetPreviewBusEffect(ownerId, busId, effectId,
+        VN_EFFECT_COMPRESSOR, parameters.data(), parameters.size(), 0));
+    checkLevel(-30.0f, 2.0f, 0.0f);
 }
 
 // --- bus attach enforces CanBind: empty slot / type mismatch refused ---
@@ -1332,7 +1464,7 @@ TEST(EffectParamBindingE2E, ParkedBoundVoiceReturnsAndBindingStillDrives) {
 
 // --- park reservation: a parked voice's binding slot stays booked ---
 
-TEST(EffectParamBindingE2E, ParkedVoiceEffectBindingReservationRefusesNewApply) {
+TEST(EffectParamBindingE2E, ParkedVoiceEffectBindingSurvivesPoolGrowth) {
     // Instance pool of exactly one: voice A applies the only slot then parks, so
     // the slot must stay RESERVED while parked. A second live voice's apply must
     // then be refused for want of capacity, and A's binding must still drive
@@ -1387,8 +1519,8 @@ TEST(EffectParamBindingE2E, ParkedVoiceEffectBindingReservationRefusesNewApply) 
     ASSERT_EQ(harken::VoiceLedger::HandleKind::Parked,
               engine->ledger.Classify(a).kind);
 
-    // The reservation holds: B's apply is refused for want of capacity.
-    EXPECT_EQ(VN_NO_BINDING, Vn_ApplyVoiceBinding(b, harkentest::ObjectId(1)));
+    // Grow for B without borrowing A's parked reservation.
+    EXPECT_EQ(VN_OK, Vn_ApplyVoiceBinding(b, harkentest::ObjectId(1)));
 
     // Stop B so only A renders for the drive check below.
     ASSERT_EQ(VN_OK, Vn_Stop(b, 0));

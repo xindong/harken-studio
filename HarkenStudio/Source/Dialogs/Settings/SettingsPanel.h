@@ -11,7 +11,7 @@
 class QLabel;
 class QResizeEvent;
 
-namespace VNX {
+namespace harken::studio {
 
 class SearchField;
 
@@ -37,6 +37,7 @@ private:
     void updateCategoryWidth();
 
     SearchField* searchField_ = nullptr;
+    QWidget* categorySidebar_ = nullptr;
     QListWidget* categoryList_ = nullptr;
     QStackedWidget* contentStack_ = nullptr;
     QLabel* emptyState_ = nullptr;

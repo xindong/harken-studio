@@ -13,7 +13,7 @@
 
 #include <utility>
 
-namespace VNX::ProjectPackBuildService {
+namespace harken::studio::ProjectPackBuildService {
 
 Result run(const Request& request)
 {
@@ -58,7 +58,10 @@ Result run(const Request& request)
     options.buildContext = ProjectPackExporter::createBuildContext(project);
     options.packBuildState = std::make_shared<PackBuildState>(
         options.snapshot, QByteArray(Harkenizer::projectBuildIdentity()));
-    options.selfCleaning = false;
+    std::optional<ProjectPackExporter::RedundantExportScope> cleanupScope;
+    if (options.cleanRedundantExports && !options.updateSelectedOnly)
+        cleanupScope = options.packBuildState->redundantExportScope(request.outputRoot, request.platforms);
+    options.cleanRedundantExports = false;
     result.preflightSucceeded = true;
     result.allPlatformsSucceeded = true;
     if (request.preflightFinished) request.preflightFinished();
@@ -129,25 +132,25 @@ Result run(const Request& request)
     if (!result.canceled) {
         if (request.options.observationCallback)
             request.options.observationCallback({{}, {}, {}, PackBuildObservationStage::Finalizing});
-        const bool selfCleaning = request.options.selfCleaning
+        const bool cleanRedundantExports = request.options.cleanRedundantExports
             && !request.options.updateSelectedOnly && result.allPlatformsSucceeded;
         result.finalization = Finalization::Complete;
         result.finalizationResult = ProjectPackExporter::FinalizePackExport(
-            request.outputRoot, project, knownPlatforms, selfCleaning,
-            outputs, request.options.cancelCheck);
-        if (selfCleaning && result.finalizationResult.success) {
+            request.outputRoot, project, knownPlatforms, cleanRedundantExports,
+            outputs, request.options.cancelCheck, cleanupScope);
+        if (cleanRedundantExports && result.finalizationResult.success) {
             QMap<QString, QJsonArray> retained;
             for (const auto& built : result.platforms)
                 retained.insert(QDir(built.outputDir).absolutePath(), built.result.outputs);
-            options.packBuildState->retainOutputs(request.outputRoot, retained);
+            options.packBuildState->retainOutputs(cleanupScope->obsoleteTargets.keys(), retained);
         }
         result.canceled = result.finalizationResult.canceled || canceled();
     }
     if (cacheUsed) options.packBuildState->prune();
     if (!options.packBuildState->flush())
-        result.finalizationResult.warnings.append(QStringLiteral("Could not save Pack build state"));
+        result.finalizationResult.addGlobalWarnings({QStringLiteral("Could not save Pack build state")});
     if (options.snapshot->media.sourceInputs && !options.snapshot->media.sourceInputs->save())
-        result.finalizationResult.warnings.append(QStringLiteral("Could not save source build state"));
+        result.finalizationResult.addGlobalWarnings({QStringLiteral("Could not save source build state")});
     return result;
 }
 

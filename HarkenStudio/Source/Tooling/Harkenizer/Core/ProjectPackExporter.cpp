@@ -21,19 +21,16 @@
 #include "Components/VAudio.h"
 #include "Components/VMixNode.h"
 #include "Components/VAction.h"
-#include "AssetPipeline/AssetConverter.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/PathUtils.h"
-#include "AssetPipeline/PlatformProfile.h"
-#include "AssetPipeline/WaveformCache.h"
 
 #include "PlayablePropertyAuthoringV1.h"
 #include "ProjectPlatformActivity.h"
 #include <harken_studio_build/PackFormat.h>
+#include "Tooling/Harkenizer/ResourceCompiler/ResourceCompiler.h"
 #include "Components/VBus.h"
-#include "RuntimeBridge/PackagingBridge.h"
+#include "Core/Build/PackagingBridge.h"
 #include "ActionStepUtils.h"
-#include <QFile>
 #include <QFileInfo>
 #include <QDir>
 #include <QDebug>
@@ -44,7 +41,6 @@
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QSet>
-#include <QDataStream>
 
 #include <algorithm>
 #include <limits>
@@ -57,14 +53,13 @@
 #include <map>
 #include <unordered_map>
 
-namespace VNX {
+namespace harken::studio {
 
-namespace Bridge = HarkenEditor::Bridge;
 
-static bool buildPackResources(Bridge::PackBuildSession& builder, const QString& outputPath,
+static bool buildPackResources(bridge::PackBuildSession& builder, const QString& outputPath,
                                const ProjectPackExporter::ExportOptions& options,
                                ProjectPackExporter::ExportResult& result,
-                               std::vector<Bridge::PackBuildSession::CanonicalPackEntry>* resourceEntries = nullptr)
+                               std::vector<bridge::PackBuildSession::CanonicalPackEntry>& resourceEntries)
 {
     if (options.snapshot) builder.setMediaCache(options.snapshot->mediaCache);
     if (options.resourceReuse) {
@@ -76,17 +71,14 @@ static bool buildPackResources(Bridge::PackBuildSession& builder, const QString&
         result.reusedResources = !options.forceReexport && !options.resourceReuse->path.isEmpty()
             && result.resourceFingerprint == options.resourceReuse->fingerprint;
     }
-    if (!result.reusedResources) {
-        const bool built = resourceEntries ? builder.buildEntries(resourceEntries) : builder.buildToFile(outputPath);
-        if (!built) {
-            result.error = builder.lastError();
-            return false;
-        }
+    if (!result.reusedResources && !builder.buildEntries(&resourceEntries)) {
+        result.error = builder.lastError();
+        return false;
     }
     result.warnings += builder.warnings();
     result.success = true;
     result.outputPath = result.reusedResources ? options.resourceReuse->path : outputPath;
-    result.fileSize = resourceEntries && !result.reusedResources ? 0 : QFileInfo(result.outputPath).size();
+    result.fileSize = result.reusedResources ? QFileInfo(result.outputPath).size() : 0;
     return true;
 }
 
@@ -103,7 +95,7 @@ static QString exportLanguageOf(const ProjectPackExporter::ExportOptions& option
 static uint32_t fnvOfName(const QString& name)
 {
     QByteArray utf8 = name.toUtf8();
-    return HarkenEditor::hashString(utf8.constData());
+    return harken::studio::hashString(utf8.constData());
 }
 
 static uint32_t counterToFNV(const ProjectData& project, uint32_t counter)
@@ -115,14 +107,14 @@ static uint32_t counterToFNV(const ProjectData& project, uint32_t counter)
     return 0u;
 }
 
-static harkenstudio::ObjectId busIdentityForHandle(const ProjectData& project, uint32_t counter)
+static harken::studio::types::ObjectId busIdentityForHandle(const ProjectData& project, uint32_t counter)
 {
     if (counter == kMasterBusID)
         return project.busses.empty() || !project.busses.front().rootItem
-            ? harkenstudio::ObjectId{} : project.busses.front().rootItem->runtimeId();
+            ? harken::studio::types::ObjectId{} : project.busses.front().rootItem->runtimeId();
     const auto* item = findItemByAuthoringHandleInProject(
         const_cast<ProjectData*>(&project), counter);
-    return item && item->type == ProjectItem::Type::Bus ? item->runtimeId() : harkenstudio::ObjectId{};
+    return item && item->type == ProjectItem::Type::Bus ? item->runtimeId() : harken::studio::types::ObjectId{};
 }
 
 static void forEachBusItem(const ProjectData& project,
@@ -167,14 +159,14 @@ static bool actionHasSteps(const ProjectItem* item)
     return actionComp && !actionComp->steps.empty();
 }
 
-static harkenstudio::ObjectId stableIdForItem(const ProjectItem* item,
+static harken::studio::types::ObjectId stableIdForItem(const ProjectItem* item,
                                 ProjectPlatformId platform,
                                 const QString& language)
 {
-    return item ? item->runtimeId() : harkenstudio::ObjectId{};
+    return item ? item->runtimeId() : harken::studio::types::ObjectId{};
 }
 
-static harkenstudio::ObjectId actionIdentity(const ProjectItem* item)
+static harken::studio::types::ObjectId actionIdentity(const ProjectItem* item)
 {
     return stableIdForItem(item, ProjectPlatformId{}, {});
 }
@@ -222,9 +214,9 @@ ObjectIndex buildProjectObjectIndex(const ProjectData& project);
 
 }
 
-std::set<harkenstudio::ObjectId> ProjectPackExporter::CollectActionStableIds(const ProjectData& project)
+std::set<harken::studio::types::ObjectId> ProjectPackExporter::CollectActionStableIds(const ProjectData& project)
 {
-    std::set<harkenstudio::ObjectId> ids;
+    std::set<harken::studio::types::ObjectId> ids;
     for (const ProjectItem* action : collectAllActionItems(project))
         ids.insert(actionIdentity(action));
     return ids;
@@ -288,7 +280,7 @@ bool ProjectPackExporter::hasBackgroundExportInFlight()
 uint32_t ProjectPackExporter::FNVHash(const QString& str)
 {
     QByteArray utf8 = str.toUtf8();
-    return HarkenEditor::hashString(utf8.constData());
+    return harken::studio::hashString(utf8.constData());
 }
 
 void ProjectPackExporter::ApplyMediaCollectionStats(ExportResult& result,
@@ -296,6 +288,7 @@ void ProjectPackExporter::ApplyMediaCollectionStats(ExportResult& result,
 {
     result.mediaCacheHits += stats.cacheHits;
     result.mediaConversions += stats.conversions;
+    for (const auto& media : stats.media) result.media.append(media);
     result.warnings.append(stats.warnings);
     result.soundContentRevisions.insert(
         stats.soundContentRevisions.begin(), stats.soundContentRevisions.end());
@@ -365,7 +358,7 @@ QStringList ProjectPackExporter::resolveExportPlatforms(const ProjectData& proje
 
 static bool actionRequested(const ProjectData& project,
                             const ProjectPackExporter::ExportOptions& options,
-                            harkenstudio::ObjectId id, const QString& name)
+                            harken::studio::types::ObjectId id, const QString& name)
 {
     if (!options.onlyActionStableIds.empty())
         return options.onlyActionStableIds.count(id) != 0;
@@ -405,7 +398,7 @@ std::shared_ptr<const PackBuildPlan> ProjectPackExporter::createBuildPlan(
     PackBuildPlan buildPlan = PackBuildPlanning::build(project, {options.platform}, languages,
         options.updateSelectedOnly || options.includeUnchecked, options.selection, context,
         options.buildContext ? options.buildContext->closures.get() : nullptr);
-    using VariantKey = std::pair<harkenstudio::ObjectId, QString>;
+    using VariantKey = std::pair<harken::studio::types::ObjectId, QString>;
     std::set<VariantKey> selectedVariants;
     for (const auto& variant : buildPlan.variants) {
         if (actionRequested(project, options, variant.actionStableId, variant.artifactName)
@@ -435,7 +428,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
 {
     if (!outputDir.isEmpty()
         && PathUtils::isProtectedPackOutputPath(outputDir, project.projectPath)
-        && (options.selfCleaning || !PathUtils::isProjectRootDirectory(outputDir, project.projectPath))) {
+        && (options.cleanRedundantExports || !PathUtils::isProjectRootDirectory(outputDir, project.projectPath))) {
         ExportResult failure;
         failure.error = PathUtils::packBuildOutputLocationError();
         return failure;
@@ -453,7 +446,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
         if (outputDir.isEmpty()) {
             const auto& captured = prepared.snapshot->project;
             if (!isSupportedExportPlatform(captured, prepared.platform, &failure.error)) return failure;
-            const auto unsupported = Bridge::validateBusPublicationSupport(
+            const auto unsupported = bridge::validateBusPublicationSupport(
                 captured, QUuid(prepared.platform));
             if (!unsupported.empty()) {
                 failure.error = unsupported.front().message;
@@ -475,7 +468,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
             result.success = publication.success;
             result.canceled = publication.canceled;
             result.error = publication.error;
-            result.warnings.append(publication.warnings);
+            result.addGlobalWarnings(publication.warnings);
             return result;
         }
         return ExportAllPacks(prepared.snapshot->project, outputDir, prepared, outRecords);
@@ -487,11 +480,11 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
         return result;
 
     QDir dir(outputDir);
-    const QString packExt = Bridge::packArtifactExtension();
+    const QString packExt = bridge::packArtifactExtension();
 
     ExportOptions effectiveOpts = options;
     const auto& allActions = options.buildContext->capabilities->sourceIndex()->actions;
-    std::unordered_map<harkenstudio::ObjectId, const ProjectItem*> actionsByStableId;
+    std::unordered_map<harken::studio::types::ObjectId, const ProjectItem*> actionsByStableId;
     for (const ProjectItem* evt : allActions)
         actionsByStableId.emplace(actionIdentity(evt), evt);
 
@@ -550,7 +543,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
         queueUnit(unit.variant.language, unit.grouped ? QStringLiteral("g:") + unit.artifactKey
             : QStringLiteral("a:") + objectIdString(unit.actionStableIds.front()));
     }
-    const auto unsupported = Bridge::validateBusPublicationSupport(
+    const auto unsupported = bridge::validateBusPublicationSupport(
         project, QUuid(options.platform));
     if (!unsupported.empty()) {
         result.error = unsupported.front().message;
@@ -559,8 +552,8 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
     if (!dir.exists())
         dir.mkpath(".");
     if (effectiveOpts.updateSelectedOnly)
-        effectiveOpts.selfCleaning = false;
-    std::map<std::pair<harkenstudio::ObjectId, QString>, QString> actionErrors;
+        effectiveOpts.cleanRedundantExports = false;
+    std::map<std::pair<harken::studio::types::ObjectId, QString>, QString> actionErrors;
     for (const auto& diagnostic : buildPlan.diagnostics) {
         if (diagnostic.code != ActionClosureDiagnosticCode::LocalizedWithoutLanguages
             && diagnostic.code != ActionClosureDiagnosticCode::InvalidBuildLanguage
@@ -578,7 +571,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
                 actionErrors.emplace(std::make_pair(action->first, QString()), diagnostic.message);
         }
     }
-    std::set<harkenstudio::ObjectId> buildActionIds;
+    std::set<harken::studio::types::ObjectId> buildActionIds;
     for (const auto& variant : buildPlan.variants) {
         const auto action = actionsByStableId.find(variant.actionStableId);
         if (action == actionsByStableId.end()) continue;
@@ -595,7 +588,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
             const auto dependency = actionsByStableId.find(dependencyId);
             if (dependency == actionsByStableId.end())
                 reject(QStringLiteral("PostAction dependency %1 for '%2' does not resolve to an Action")
-                    .arg(VNX::objectIdString(dependencyId), action->second->name));
+                    .arg(harken::studio::objectIdString(dependencyId), action->second->name));
             else if (dependencyId != variant.actionStableId && !actionHasSteps(dependency->second))
                 reject(QStringLiteral("PostAction dependency '%1' for '%2' has no steps")
                     .arg(dependency->second->name, action->second->name));
@@ -635,9 +628,9 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
             platform.toJson(), false, key, false});
     }
 
-    std::set<harkenstudio::ObjectId> packableActionIds = buildActionIds;
-    std::set<harkenstudio::ObjectId> emptyActionIds;
-    for (harkenstudio::ObjectId stableId : buildActionIds) {
+    std::set<harken::studio::types::ObjectId> packableActionIds = buildActionIds;
+    std::set<harken::studio::types::ObjectId> emptyActionIds;
+    for (harken::studio::types::ObjectId stableId : buildActionIds) {
         const auto action = actionsByStableId.find(stableId);
         if (action == actionsByStableId.end() || actionHasSteps(action->second))
             continue;
@@ -656,10 +649,11 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
         if (effectiveOpts.progressCallback)
             effectiveOpts.progressCallback({effectiveOpts.platform, unit.variant.language,
                 unitKey, 100, PackGenerationStage::Skipped});
-        if (!outRecords) continue;
         const QString warning = unit.grouped
             ? QStringLiteral("Pack group has no Actions with steps; nothing to pack")
             : QStringLiteral("Action has no steps; nothing to pack");
+        result.warnings.append(warning);
+        if (!outRecords) continue;
         outRecords->push_back({
             unit.name, unit.grouped ? 0 : actionsByStableId.at(*empty)->objectID,
             unit.grouped ? PackBuildRecord::Source::Group : PackBuildRecord::Source::Action, true,
@@ -671,11 +665,6 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
             unit.platformDefinition.toJson(), false,
             unitKey, true});
     }
-    if (!emptyActionIds.empty())
-        result.warnings.append(
-            QStringLiteral("%1 action(s) have no steps and were not packed")
-                .arg(emptyActionIds.size()));
-
     CanonicalPackSetExportRequest setRequest;
     setRequest.project = &project;
     setRequest.outputDir = outputDir;
@@ -702,7 +691,7 @@ ProjectPackExporter::ExportResult
 ProjectPackExporter::ExportInitPack(const ProjectData& project,
                                      const QString& outputPath,
                                      const ExportOptions& options,
-                                     std::vector<Bridge::PackBuildSession::CanonicalPackEntry>* resourceEntries)
+                                     std::vector<bridge::PackBuildSession::CanonicalPackEntry>& resourceEntries)
 {
     if (PathUtils::isProtectedPackOutputPath(outputPath, project.projectPath)) {
         ExportResult failure;
@@ -728,20 +717,21 @@ ProjectPackExporter::ExportInitPack(const ProjectData& project,
         return result;
 
     const PlatformScope exportScope = QUuid::fromString(options.platform);
-    const auto unsupportedBusProperties = Bridge::validateBusPublicationSupport(
+    const auto unsupportedBusProperties = bridge::validateBusPublicationSupport(
         project, *exportScope);
     if (!unsupportedBusProperties.empty()) {
         result.error = unsupportedBusProperties.front().message;
         return result;
     }
 
-    Bridge::PackBuildSession builder;
+    bridge::PackBuildSession builder;
     builder.setInitPack(true);
 
     emit progressChanged(10, "Collecting bus hierarchy...");
     if (!CollectBuses(project, builder, exportScope, &result.error)) return result;
     if (!CollectSends(project, builder, exportScope, &result.error)) return result;
     CollectAttenuations(project, builder);
+    if (!CollectEffectPresets(project, builder, &result.error)) return result;
     if (!options.deferBindings
         && !CollectTypedBindings(project, builder, nullptr, &result.error, options.buildContext.get()))
         return result;
@@ -760,9 +750,9 @@ ProjectPackExporter::ExportActionPack(const ProjectData& project,
                                       const QString& actionName,
                                       const QString& outputPath,
                                       const ExportOptions& options,
+                                      std::vector<bridge::PackBuildSession::CanonicalPackEntry>& resourceEntries,
                                       const std::set<uint32_t>* sharedMediaIds,
-                                      const std::set<uint32_t>* sharedObjectIds,
-                                      std::vector<Bridge::PackBuildSession::CanonicalPackEntry>* resourceEntries)
+                                      const std::set<uint32_t>* sharedObjectIds)
 {
     if (PathUtils::isProtectedPackOutputPath(outputPath, project.projectPath)) {
         ExportResult failure;
@@ -779,7 +769,7 @@ ProjectPackExporter::ExportActionPack(const ProjectData& project,
             prepared.buildContext = createBuildContext(prepared.snapshot->project);
             prepared.buildPlan.reset();
         }
-        return ExportActionPack(prepared.snapshot->project, actionName, outputPath, prepared, sharedMediaIds, sharedObjectIds, resourceEntries);
+        return ExportActionPack(prepared.snapshot->project, actionName, outputPath, prepared, resourceEntries, sharedMediaIds, sharedObjectIds);
     }
 
     const auto platformActivity = ProjectPlatformActivity::acquire();
@@ -828,7 +818,7 @@ ProjectPackExporter::ExportActionPack(const ProjectData& project,
     }
 
     return exportSingleActionPack(project, *matches.front(), outputPath, options,
-                                  sharedMediaIds, sharedObjectIds, resourceEntries);
+                                  resourceEntries, sharedMediaIds, sharedObjectIds);
 }
 
 
@@ -838,9 +828,9 @@ ProjectPackExporter::exportSingleActionPack(
     const ProjectItem& action,
     const QString& outputPath,
     const ExportOptions& options,
+    std::vector<bridge::PackBuildSession::CanonicalPackEntry>& resourceEntries,
     const std::set<uint32_t>* sharedMediaIds,
-    const std::set<uint32_t>* sharedObjectIds,
-    std::vector<Bridge::PackBuildSession::CanonicalPackEntry>* resourceEntries)
+    const std::set<uint32_t>* sharedObjectIds)
 {
     emit progressChanged(10, QStringLiteral("Collecting Action dependencies..."));
     ExportResult result;
@@ -852,7 +842,7 @@ ProjectPackExporter::exportSingleActionPack(
         result.error = effectiveGroups->diagnostics.front().message;
         return result;
     }
-    Bridge::PackBuildSession builder;
+    bridge::PackBuildSession builder;
 
     const auto& globalIndex = options.buildContext->capabilities->sourceIndex()->byObjectId;
     const QString language = options.language.trimmed();
@@ -914,9 +904,9 @@ ProjectPackExporter::exportSingleActionPack(
                                      exportLanguageOf(variantOptions), sharedObjectIds);
     }
     if (!options.deferBindings) {
-        std::set<harkenstudio::ObjectId> closureObjectIds;
+        std::set<harken::studio::types::ObjectId> closureObjectIds;
         for (const auto& member : closure.objects)
-            if (!harkenstudio::IsNull(member.stableId) && visitedObjects.count(member.objectId) != 0)
+            if (!harken::studio::types::IsNull(member.stableId) && visitedObjects.count(member.objectId) != 0)
                 closureObjectIds.insert(member.stableId);
         if (!CollectTypedBindings(project, builder, &closureObjectIds, &result.error, options.buildContext.get()))
             return result;
@@ -954,106 +944,6 @@ ProjectPackExporter::exportSingleActionPack(
 }
 
 
-ProjectPackExporter::ExportResult
-ProjectPackExporter::ExportSharedPack(const ProjectData& project,
-                                      const QString& outputPath,
-                                      const ExportOptions& options,
-                                      const std::set<uint32_t>& sharedMedia,
-                                      const std::set<uint32_t>& sharedObjects)
-{
-    if (PathUtils::isProtectedPackOutputPath(outputPath, project.projectPath)) {
-        ExportResult failure;
-        failure.error = PathUtils::packBuildOutputLocationError();
-        return failure;
-    }
-    if (!options.snapshot || &project != &options.snapshot->project || !options.buildContext
-        || options.buildContext->project != &project) {
-        ExportOptions prepared = options;
-        ExportResult failure;
-        if (!prepared.snapshot) prepared.snapshot = ProjectBuildSnapshot::capture(project, &failure.error);
-        if (!prepared.snapshot) return failure;
-        if (!prepared.buildContext || prepared.buildContext->project != &prepared.snapshot->project) {
-            prepared.buildContext = createBuildContext(prepared.snapshot->project);
-            prepared.buildPlan.reset();
-        }
-        return ExportSharedPack(prepared.snapshot->project, outputPath, prepared, sharedMedia, sharedObjects);
-    }
-
-    const auto platformActivity = ProjectPlatformActivity::acquire();
-    ExportResult result;
-    if (!options.buildContext->validatePlayback(&result.error)) return result;
-    if (!isSupportedExportPlatform(project, options.platform, &result.error))
-        return result;
-
-    const auto effectiveGroups = buildFieldGroupEffectiveSnapshot(
-        project, toFieldGroupScope(exportPlatformOf(options)));
-    if (!effectiveGroups.ok()) {
-        result.error = effectiveGroups.diagnostics.front().message;
-        return result;
-    }
-    Bridge::PackBuildSession builder;
-
-    std::set<uint32_t> visitedObjects;
-    std::set<uint32_t> requiredMedia = sharedMedia;
-    std::function<void(const ProjectItem*)> collectSharedRoots =
-        [&](const ProjectItem* item) {
-            if (!item)
-                return;
-            if (sharedObjects.count(item->objectID))
-            {
-                CollectContentInputsFromItem(item, builder, visitedObjects, requiredMedia,
-                                             project, exportPlatformOf(options),
-                                             exportLanguageOf(options));
-                return;
-            }
-            for (const auto& child : item->children)
-                collectSharedRoots(child.get());
-        };
-    for (const auto* binding : project.allFileBindings())
-        if (binding && binding->rootItem)
-            collectSharedRoots(binding->rootItem.get());
-    std::set<harkenstudio::ObjectId> sharedObjectRuntimeIds;
-    for (uint32_t objectId : visitedObjects) {
-        const ProjectItem* item = findItemByAuthoringHandleInProject(
-            const_cast<ProjectData*>(&project), objectId);
-        if (item && !harkenstudio::IsNull(item->runtimeId()))
-            sharedObjectRuntimeIds.insert(item->runtimeId());
-    }
-    if (!CollectTypedBindings(project, builder, &sharedObjectRuntimeIds, &result.error, options.buildContext.get()))
-        return result;
-
-    emit progressChanged(10, "Collecting shared content...");
-    MediaCollectionStats mediaStats;
-    if (!CollectMedia(project, builder, requiredMedia, nullptr,
-                      options, &mediaStats, &result.error))
-    {
-        ApplyMediaCollectionStats(result, mediaStats);
-        result.canceled = result.error == QStringLiteral("Export canceled");
-        return result;
-    }
-    ApplyMediaCollectionStats(result, mediaStats);
-    result.objectCount = static_cast<int>(visitedObjects.size());
-    result.mediaCount = static_cast<int>(requiredMedia.size());
-
-    emit progressChanged(90, "Writing shared pack...");
-
-    if (!builder.buildToFile(outputPath))
-    {
-        result.error = builder.lastError();
-        return result;
-    }
-    result.warnings += builder.warnings();
-
-    QFileInfo fi(outputPath);
-    result.success    = true;
-    result.outputPath = outputPath;
-    result.fileSize   = fi.size();
-
-    emit progressChanged(100, "Shared pack exported.");
-    return result;
-}
-
-
 namespace {
 
 void buildObjectIndex(const ProjectItem* item, ObjectIndex& outIndex)
@@ -1081,7 +971,7 @@ ObjectIndex buildProjectObjectIndex(const ProjectData& project)
 ProjectPackExporter::SharedOwnership
 ProjectPackExporter::computeSharedOwnership(const ProjectData& project,
                                             const PackBuildPlan& plan,
-                                            const std::set<harkenstudio::ObjectId>& includedActionIds) const
+                                            const std::set<harken::studio::types::ObjectId>& includedActionIds) const
 {
     const ObjectIndex index = buildProjectObjectIndex(project);
     std::unordered_map<uint32_t, int> unitRefCounts;
@@ -1090,17 +980,17 @@ ProjectPackExporter::computeSharedOwnership(const ProjectData& project,
         if (includedActionIds.count(variant.actionStableId) == 0)
             continue;
 
-        std::set<harkenstudio::ObjectId> dependencyActionIds;
+        std::set<harken::studio::types::ObjectId> dependencyActionIds;
         for (const ActionClosureMember& action : variant.closure.actions)
             if (action.stableId != variant.actionStableId)
                 dependencyActionIds.insert(action.stableId);
 
         std::set<uint32_t> unitMediaIds;
         std::set<uint32_t> unitObjectIds;
-        std::map<harkenstudio::ObjectId, uint32_t> unitSoundObjects;
+        std::map<harken::studio::types::ObjectId, uint32_t> unitSoundObjects;
         for (const ActionClosureMember& member : variant.closure.objects) {
             if (std::any_of(member.referencePath.begin(), member.referencePath.end(),
-                            [&](harkenstudio::ObjectId id) {
+                            [&](harken::studio::types::ObjectId id) {
                                 return dependencyActionIds.count(id) != 0;
                             }))
                 continue;
@@ -1110,7 +1000,7 @@ ProjectPackExporter::computeSharedOwnership(const ProjectData& project,
                 continue;
             unitSoundObjects.emplace(member.stableId, member.objectId);
         }
-        std::set<harkenstudio::ObjectId> resolvedSoundIds;
+        std::set<harken::studio::types::ObjectId> resolvedSoundIds;
         for (const ActionClosureMedia& media : variant.closure.media) {
             if (unitSoundObjects.count(media.soundStableId) != 0
                 && media.authoringSourceId != 0) {
@@ -1148,7 +1038,7 @@ ProjectPackExporter::computeSharedOwnership(const ProjectData& project,
 
 
 void ProjectPackExporter::CollectContentInputsFromItem(const ProjectItem* item,
-                                                       Bridge::PackBuildSession& builder,
+                                                       bridge::PackBuildSession& builder,
                                                        std::set<uint32_t>& visitedObjects,
                                                        std::set<uint32_t>& requiredMedia,
                                                        const ProjectData& project,
@@ -1193,7 +1083,7 @@ void ProjectPackExporter::CollectContentInputsFromItem(const ProjectItem* item,
             if (authoredBinding.typed) continue;
             const QJsonValue val(authoredBinding.toJson());
             QJsonObject mj = val.toObject();
-            Bridge::PackModulator mod;
+            bridge::PackModulator mod;
             mod.id           = counterToFNV(project,
                                             static_cast<uint32_t>(mj["id"].toInt()));
             mod.subtype      = static_cast<uint8_t>(mj["subtype"].toInt());
@@ -1225,7 +1115,7 @@ void ProjectPackExporter::CollectContentInputsFromItem(const ProjectItem* item,
             for (const QJsonValue& bv : bindings)
             {
                 QJsonObject bj = bv.toObject();
-                Bridge::PackModulator::Binding be;
+                bridge::PackModulator::Binding be;
                 be.targetParam = static_cast<uint8_t>(bj["targetParam"].toInt());
                 be.curveType   = static_cast<uint8_t>(bj["curveType"].toInt());
                 be.enabled     = static_cast<uint8_t>(bj["enabled"].toInt(1));
@@ -1244,8 +1134,8 @@ void ProjectPackExporter::CollectContentInputsFromItem(const ProjectItem* item,
 }
 
 bool ProjectPackExporter::CollectTypedBindings(const ProjectData& project,
-                                               Bridge::PackBuildSession& builder,
-                                               const std::set<harkenstudio::ObjectId>* allowedRuntimeObjectIds,
+                                               bridge::PackBuildSession& builder,
+                                               const std::set<harken::studio::types::ObjectId>* allowedRuntimeObjectIds,
                                                QString* errorOut,
                                                PackBuildContext* buildContext)
 {
@@ -1257,15 +1147,15 @@ bool ProjectPackExporter::CollectTypedBindings(const ProjectData& project,
             *errorOut = lowering.error;
         return false;
     }
-    std::set<harkenstudio::ObjectId> keptBindingIds;
+    std::set<harken::studio::types::ObjectId> keptBindingIds;
     for (const BindingRuntimeAttachment& attachment : lowering.attachments) {
-        const bool global = attachment.scopeKind == harkenstudio::kTargetScopeBus ||
-            attachment.scopeKind == harkenstudio::kTargetScopeBusEffectParam;
+        const bool global = attachment.scopeKind == harken::studio::types::kTargetScopeBus ||
+            attachment.scopeKind == harken::studio::types::kTargetScopeBusEffectParam;
         if (global != (allowedRuntimeObjectIds == nullptr))
             continue;
         if (allowedRuntimeObjectIds && allowedRuntimeObjectIds->count(attachment.objectId) == 0)
             continue;
-        Bridge::PackBindingAttachment row;
+        bridge::PackBindingAttachment row;
         row.bindingId = attachment.bindingId;
         row.scope = static_cast<uint8_t>(attachment.scopeKind);
         row.objectId = attachment.objectId;
@@ -1275,7 +1165,7 @@ bool ProjectPackExporter::CollectTypedBindings(const ProjectData& project,
     for (const BindingRuntimeProgram& program : lowering.programs) {
         if (keptBindingIds.count(program.bindingId) == 0)
             continue;
-        Bridge::PackParameterBinding binding;
+        bridge::PackParameterBinding binding;
         binding.id = program.bindingId;
         binding.variableId = program.variableId;
         binding.scope = static_cast<uint8_t>(program.targetScopeKind);
@@ -1291,7 +1181,7 @@ bool ProjectPackExporter::CollectTypedBindings(const ProjectData& project,
 }
 
 bool ProjectPackExporter::CollectMedia(const ProjectData& project,
-                                         Bridge::PackBuildSession& builder,
+                                         bridge::PackBuildSession& builder,
                                          const std::set<uint32_t>& requiredMedia,
                                          const std::set<uint32_t>* includedObjectIds,
                                          const ExportOptions& options,
@@ -1306,15 +1196,67 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
         return true;
     };
     if (canceled()) return false;
-    QString projectDir = QFileInfo(project.projectPath).absolutePath();
-    QString AudioSourcesDir = PathUtils::getAudioSourcesDir(projectDir);
+    const QString projectDir = QFileInfo(project.projectPath).absolutePath();
+    const QString derivativeDir = options.packBuildState
+        ? QDir(PathUtils::getDotCacheDir(projectDir)).filePath(QStringLiteral("pack/media"))
+        : QString();
     const ProjectPlatformId platform = QUuid::fromString(options.platform);
     const auto& mediaSnapshot = options.snapshot->media;
-    AssetConverter converter;
-    converter.setBuildSnapshot(mediaSnapshot);
 
-    std::set<uint32_t> processedMedia;
-    std::set<harkenstudio::ObjectId> processedSounds;
+    std::set<harken::studio::types::ObjectId> processedSounds;
+    const auto collectPrepared = [&](harken::studio::types::ObjectId soundId,
+                                     const PackMediaPreparation::Result& result, bool publish) {
+        if (!result.error.isEmpty()) {
+            if (errorOut) *errorOut = result.error;
+            return false;
+        }
+        const auto& artifact = result.artifact;
+        if (stats) {
+            if (artifact->cacheHit) ++stats->cacheHits;
+            else ++stats->conversions;
+            stats->media.append(QJsonObject{
+                {QStringLiteral("soundId"), harken::studio::objectIdString(soundId)},
+                {QStringLiteral("sourceId"), static_cast<qint64>(result.source.sourceId)},
+                {QStringLiteral("sourceEntryId"), result.source.entryId.toString(QUuid::WithoutBraces)},
+                {QStringLiteral("language"), options.language},
+                {QStringLiteral("format"), artifact->format == ConversionFormat::Vorbis
+                    ? QStringLiteral("Vorbis") : QStringLiteral("PCM")},
+                {QStringLiteral("originalBytes"), static_cast<qint64>(result.conversion->asset.metadata.fileSize)},
+                {QStringLiteral("outputBytes"), static_cast<qint64>(artifact->outputBytes)}});
+        }
+        bridge::PackMediaDesc desc;
+        desc.sourceId = soundId;
+        desc.authoringSourceId = result.source.sourceId;
+        desc.sourcePath = result.conversion->asset.absolutePath;
+        desc.interleavedSamples = artifact->samples;
+        if (artifact->encodedMedia) {
+            desc.residentVorbis = options.snapshot->mediaCache->prepareVorbis(
+                artifact->cacheKey.toStdString(), *artifact->encodedMedia, errorOut);
+            if (!desc.residentVorbis) return false;
+            desc.encodedFrameCount = artifact->encodedMedia->frameCount;
+        }
+        desc.contentHash = artifact->contentHash;
+        desc.sampleRate = artifact->sampleRate;
+        desc.channels = artifact->channels;
+        desc.loopable = artifact->loopable;
+        desc.loopStartFrame = artifact->loopStartFrame;
+        desc.loopEndFrame = artifact->loopEndFrame;
+        desc.format = artifact->format == ConversionFormat::Vorbis
+            ? bridge::PackMediaFormat::Vorbis : bridge::PackMediaFormat::PcmFloat;
+        if (publish) builder.addMedia(desc);
+        if (!publish || options.buildPlan) {
+            const auto revision = desc.residentVorbis ? std::optional<uint64_t>(desc.residentVorbis->revision())
+                : options.snapshot->derivativeCache->contentRevision(*artifact);
+            if (!stats || !revision) {
+                if (errorOut) *errorOut = QStringLiteral("Cannot compute converted media revision for Sound %1")
+                    .arg(harken::studio::objectIdString(soundId));
+                return false;
+            }
+            stats->soundContentRevisions.emplace(soundId, *revision);
+        }
+        processedSounds.insert(soundId);
+        return true;
+    };
 
     if (closure && (!closure->media.empty() || !closure->controlMedia.empty())) {
         const auto& sourceIndex = *options.buildContext->capabilities->sourceIndex();
@@ -1322,23 +1264,20 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
         auto* preparation = options.mediaPreparation;
         if (!preparation) {
             localPreparation = std::make_unique<PackMediaPreparation>(mediaSnapshot,
-                options.snapshot->derivativeCache, platform,
-                options.packBuildState
-                    ? QDir(PathUtils::getDotCacheDir(projectDir)).filePath(QStringLiteral("pack/media"))
-                    : QString());
+                options.snapshot->derivativeCache, platform, derivativeDir);
             preparation = localPreparation.get();
         }
         auto inputs = closure->media;
         inputs.insert(inputs.end(), closure->controlMedia.begin(), closure->controlMedia.end());
         struct PlannedSound
         {
-            harkenstudio::ObjectId soundId;
+            harken::studio::types::ObjectId soundId;
             QUuid entryId;
             bool publish = false;
         };
         std::vector<PlannedSound> planned;
         std::optional<QString> planningError;
-        std::set<harkenstudio::ObjectId> plannedSounds;
+        std::set<harken::studio::types::ObjectId> plannedSounds;
         for (const auto& media : inputs) {
             if (canceled()) return false;
             if (plannedSounds.count(media.soundStableId) != 0) continue;
@@ -1352,7 +1291,7 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
             const auto* sound = soundItem ? soundItem->comp<VSound>() : nullptr;
             if (!sound) {
                 planningError = QStringLiteral("Closure media owner %1 is missing")
-                    .arg(VNX::objectIdString(media.soundStableId));
+                    .arg(harken::studio::objectIdString(media.soundStableId));
                 break;
             }
             const bool publish = std::any_of(closure->media.begin(), closure->media.end(), matchesSound)
@@ -1362,7 +1301,7 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
             const auto* source = SoundSourceSemantics::findEntry(*sound, media.sourceEntryId);
             if (!source) {
                 planningError = QStringLiteral("Closure source entry is missing for Sound %1")
-                    .arg(VNX::objectIdString(media.soundStableId));
+                    .arg(harken::studio::objectIdString(media.soundStableId));
                 break;
             }
             if (localPreparation)
@@ -1374,39 +1313,7 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
         for (const auto& input : planned) {
             if (canceled()) return false;
             auto result = preparation->take(input.soundId, input.entryId, options.cancelCheck);
-            if (!result.error.isEmpty()) {
-                if (errorOut) *errorOut = result.error;
-                return false;
-            }
-            const auto& artifact = result.artifact;
-            if (stats) {
-                if (artifact->cacheHit) ++stats->cacheHits;
-                else ++stats->conversions;
-            }
-            Bridge::PackMediaDesc desc;
-            desc.sourceId = input.soundId;
-            desc.authoringSourceId = result.source.sourceId;
-            desc.sourcePath = result.conversion->asset.absolutePath;
-            desc.interleavedSamples = artifact->samples;
-            desc.contentHash = artifact->contentHash;
-            desc.sampleRate = artifact->sampleRate;
-            desc.channels = artifact->channels;
-            desc.loopable = artifact->loopable;
-            desc.loopStartFrame = artifact->loopStartFrame;
-            desc.loopEndFrame = artifact->loopEndFrame;
-            desc.format = Bridge::PackMediaFormat::PcmFloat;
-            if (input.publish)
-                builder.addMedia(desc);
-            if (!input.publish || options.buildPlan) {
-                const auto revision = options.snapshot->derivativeCache->contentRevision(*artifact);
-                if (!stats || !revision) {
-                    if (errorOut) *errorOut = QStringLiteral("Cannot compute converted media revision for Sound %1")
-                        .arg(VNX::objectIdString(input.soundId));
-                    return false;
-                }
-                stats->soundContentRevisions.emplace(input.soundId, *revision);
-            }
-            processedSounds.insert(input.soundId);
+            if (!collectPrepared(input.soundId, result, input.publish)) return false;
         }
         if (planningError) {
             if (errorOut) *errorOut = *planningError;
@@ -1415,7 +1322,7 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
     }
 
     auto stableSoundsForSource = [&](uint32_t sourceID) {
-        std::set<harkenstudio::ObjectId> sounds;
+        std::map<harken::studio::types::ObjectId, const ProjectItem*> sounds;
         std::function<void(const ProjectItem*)> scan = [&](const ProjectItem* item) {
             if (!item)
                 return;
@@ -1426,11 +1333,11 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
                 (!includedObjectIds ||
                  includedObjectIds->count(item->objectID) != 0))
             {
-                const harkenstudio::ObjectId soundId = stableIdForItem(
+                const harken::studio::types::ObjectId soundId = stableIdForItem(
                     item, exportPlatformOf(options),
                     SoundSourceEditing::exportLanguage(*item, exportLanguageOf(options)));
-                if (!harkenstudio::IsNull(soundId) && processedSounds.count(soundId) == 0)
-                    sounds.insert(soundId);
+                if (!harken::studio::types::IsNull(soundId) && processedSounds.count(soundId) == 0)
+                    sounds.emplace(soundId, item);
             }
             for (const auto& child : item->children)
                 scan(child.get());
@@ -1443,115 +1350,40 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
         return sounds;
     };
 
-    for (uint32_t sourceID : requiredMedia)
-    {
+    PackMediaPreparation preparation(mediaSnapshot, options.snapshot->derivativeCache, platform, derivativeDir);
+    std::vector<std::pair<harken::studio::types::ObjectId, QUuid>> planned;
+    for (uint32_t sourceID : requiredMedia) {
         if (canceled()) return false;
-        if (processedMedia.count(sourceID)) continue;
-        processedMedia.insert(sourceID);
         const auto sounds = stableSoundsForSource(sourceID);
-        if (sounds.empty()) continue;
-        const auto assetIt = mediaSnapshot.assets.constFind(sourceID);
-        const AssetInfo* assetInfo = assetIt == mediaSnapshot.assets.cend() ? nullptr : &*assetIt;
-        std::optional<MediaConversionRequest> inputRequest;
-        QString filePath;
-
-        if (assetInfo && mediaSnapshot.sourceInputs) {
-            inputRequest = mediaSnapshot.request(sourceID, platform, errorOut);
-            if (!inputRequest) return false;
-            assetInfo = &inputRequest->asset;
-            filePath = inputRequest->inputPath();
-        } else if (assetInfo && !assetInfo->absolutePath.isEmpty()) {
-            filePath = assetInfo->absolutePath;
-        } else if (assetInfo && !assetInfo->relativePath.isEmpty()) {
-            filePath = AudioSourcesDir + "/" + assetInfo->relativePath;
-        } else {
-            const AudioSourceData* srcPtr = nullptr;
-            for (const auto& as : project.audioSources) {
-                if (as.sourceID == sourceID) { srcPtr = &as; break; }
-            }
-            if (!srcPtr) continue;
-            filePath = AudioSourcesDir + "/" + srcPtr->relativePath;
+        for (const auto& [soundId, item] : sounds) {
+            const auto* sound = item->comp<VSound>();
+            const auto* source = SoundSourceEditing::activeSource(*item, platform,
+                SoundSourceEditing::exportLanguage(*item, exportLanguageOf(options)));
+            preparation.add(soundId, *source, sound->scheduleOffsetSec);
+            planned.emplace_back(soundId, source->entryId);
         }
-
-        filePath = QFileInfo(filePath).absoluteFilePath();
-        if (!QFileInfo::exists(filePath)) {
-            if (errorOut) {
-                *errorOut = QStringLiteral("Pack source file does not exist for sourceID %1: %2")
-                                .arg(sourceID)
-                                .arg(filePath);
-            }
-            return false;
-        }
-
-        QString packInputPath;
-        LoopInfo loopInfo;
-        bool loopEndExclusive = false;
-
-        if (assetInfo) {
-            const ConversionResult conversion = inputRequest
-                ? converter.convert(*inputRequest) : converter.convert(sourceID, platform);
-            if (canceled()) return false;
-            if (conversion.success) {
-                packInputPath = conversion.absolutePath;
-                loopInfo = conversion.cacheEntry.loopInfo;
-                loopEndExclusive = true;
-                if (stats) {
-                    if (conversion.cacheHit) ++stats->cacheHits;
-                    else ++stats->conversions;
-                }
-            } else {
-                if (errorOut) *errorOut = conversion.errorMessage;
-                return false;
-            }
-        } else {
-            if (errorOut) *errorOut = QStringLiteral("No registered source for sourceID %1").arg(sourceID);
-            return false;
-        }
-
-        packInputPath = QFileInfo(packInputPath).absoluteFilePath();
-        if (!QFileInfo::exists(packInputPath)) {
-            if (errorOut) {
-                *errorOut = QStringLiteral("Pack input file does not exist for sourceID %1: %2")
-                                .arg(sourceID)
-                                .arg(packInputPath);
-            }
-            return false;
-        }
-
-        for (const auto& soundId : sounds) {
-            if (canceled()) return false;
-            Bridge::PackMediaDesc desc;
-            desc.sourceId = soundId;
-            desc.authoringSourceId = sourceID;
-            desc.sourcePath = packInputPath;
-            desc.loopable = loopInfo.enabled
-                && (loopEndExclusive
-                        ? loopInfo.loopEnd > loopInfo.loopStart
-                        : loopInfo.loopEnd >= loopInfo.loopStart)
-                && (loopEndExclusive
-                        || loopInfo.loopEnd != std::numeric_limits<uint64_t>::max());
-            desc.loopStartFrame = loopInfo.loopStart;
-            desc.loopEndFrame = desc.loopable
-                ? loopInfo.loopEnd + (loopEndExclusive ? 0 : 1) : 0;
-            desc.format = Bridge::PackMediaFormat::PcmFloat;
-            builder.addMedia(desc);
-        }
+    }
+    preparation.start();
+    for (const auto& [soundId, entryId] : planned) {
+        if (canceled()) return false;
+        const auto result = preparation.take(soundId, entryId, options.cancelCheck);
+        if (!collectPrepared(soundId, result, true)) return false;
     }
     return true;
 }
 
 
 bool ProjectPackExporter::CollectBuses(const ProjectData& project,
-                                       Bridge::PackBuildSession& builder,
+                                       bridge::PackBuildSession& builder,
                                        PlatformScope scope, QString* errorOut)
 {
     bool valid = true;
     forEachBusItem(project, [&](const ProjectItem* item) {
         if (!valid) return;
-        Bridge::PackBus bd;
+        bridge::PackBus bd;
         bd.id = item->runtimeId();
         bd.parentId = (item->parent && item->parent->type == ProjectItem::Type::Bus)
-                          ? item->parent->runtimeId() : harkenstudio::kMasterBusObjectId;
+                          ? item->parent->runtimeId() : harken::studio::types::kMasterBusObjectId;
         bd.name     = item->name;
         if (const auto* mix = item->comp<VMixNode>()) {
             for (const auto& effect : mix->effectsForPlatform(scope).entries()) {
@@ -1607,7 +1439,7 @@ bool ProjectPackExporter::CollectBuses(const ProjectData& project,
 }
 
 bool ProjectPackExporter::CollectSends(const ProjectData& project,
-                                       Bridge::PackBuildSession& builder,
+                                       bridge::PackBuildSession& builder,
                                        PlatformScope scope, QString* errorOut)
 {
     bool valid = true;
@@ -1631,14 +1463,14 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
             valid = false;
             return;
         }
-        const harkenstudio::ObjectId from = item->runtimeId();
+        const harken::studio::types::ObjectId from = item->runtimeId();
         for (qsizetype index = 0; index < state->value.toArray().size(); ++index) {
             const QJsonValue rowValue = state->value.toArray().at(index);
             const QJsonObject row = rowValue.toObject();
             const auto targetValue = row.value(QStringLiteral("targetBusID"));
             const auto levelValue = row.value(QStringLiteral("sendLevel"));
-            const auto modeValue = row.value(QStringLiteral("mode"));
-            std::map<SendMode, float> modeVolumes;
+            SendType type;
+            bool duckTarget;
             const double targetNumber = targetValue.toDouble(-1.0);
             const double levelNumber = levelValue.toDouble(
                 std::numeric_limits<double>::quiet_NaN());
@@ -1649,24 +1481,18 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
                 std::isfinite(levelNumber) && std::isfinite(levelDb) &&
                 levelDb >= -96.0f && levelDb <= 24.0f &&
                 std::isfinite(VMixNode::dbToLinear(levelDb)) &&
-                (modeValue.isUndefined() || (modeValue.isDouble() &&
-                 modeValue.toDouble() == modeValue.toInt(-1) &&
-                 (modeValue.toInt(-1) == static_cast<int>(SendMode::Mix) ||
-                  modeValue.toInt(-1) == static_cast<int>(SendMode::Ducking) ||
-                  modeValue.toInt(-1) == static_cast<int>(SendMode::Sidechain)))) &&
-                readSendModeVolumes(row.value(QStringLiteral("modeVolumes")),
-                                    static_cast<SendMode>(modeValue.toInt()), modeVolumes);
-            const harkenstudio::ObjectId to = wellFormed
+                readSendRoute(row, type, duckTarget);
+            const harken::studio::types::ObjectId to = wellFormed
                 ? busIdentityForHandle(project, static_cast<uint32_t>(targetNumber))
-                : harkenstudio::ObjectId{};
-            if (!wellFormed || harkenstudio::IsNull(to) || to == from) {
+                : harken::studio::types::ObjectId{};
+            if (!wellFormed || harken::studio::types::IsNull(to) || to == from) {
                 if (errorOut) *errorOut = QStringLiteral("Bus '%1' send row %2 is invalid")
                     .arg(item->name).arg(index);
                 valid = false;
                 return;
             }
-            if (static_cast<SendMode>(modeValue.toInt()) != SendMode::Mix) continue;
-            Bridge::PackBusSend edge;
+            if (type != SendType::Send) continue;
+            bridge::PackBusSend edge;
             edge.fromBusId = from;
             edge.toBusId = to;
             edge.levelDb = levelDb == 0.0f ? 0.0f : levelDb;
@@ -1676,14 +1502,42 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
     return valid;
 }
 
+bool ProjectPackExporter::CollectEffectPresets(const ProjectData& project,
+                                              bridge::PackBuildSession& builder,
+                                              QString* errorOut)
+{
+    const auto collect = [&](const auto& self, const ProjectItem* item) -> bool {
+        if (!item) return true;
+        if (item->type == ProjectItem::Type::Effect) {
+            const auto* effect = item->comp<VEffect>();
+            QString diagnostic;
+            if (!effect || harken::studio::types::IsNull(item->runtimeId())
+                || !EffectChainSemantics::validate(effect->definition, &diagnostic)) {
+                if (errorOut) *errorOut = QStringLiteral("Effect preset '%1': %2").arg(item->name,
+                    diagnostic.isEmpty() ? QStringLiteral("Effect definition or identity is invalid")
+                                         : diagnostic);
+                return false;
+            }
+            builder.addEffectPreset({item->runtimeId(),
+                static_cast<uint32_t>(effect->definition.type), effect->definition.parameters});
+        }
+        for (const auto& child : item->children)
+            if (!self(self, child.get())) return false;
+        return true;
+    };
+    for (const auto& binding : project.effectItems)
+        if (!collect(collect, binding.rootItem.get())) return false;
+    return true;
+}
+
 void ProjectPackExporter::CollectAttenuations(const ProjectData& project,
-                                                      Bridge::PackBuildSession& builder)
+                                                      bridge::PackBuildSession& builder)
 {
     for (const auto* def : AttenuationStore::all(project))
     {
         if (def->hostItem()->name.isEmpty()) continue;
 
-        Bridge::PackAttenuation att;
+        bridge::PackAttenuation att;
         att.id = AttenuationStore::runtimeId(project, *def);
         att.maxDistance = def->maxDistance;
 
@@ -1694,7 +1548,7 @@ void ProjectPackExporter::CollectAttenuations(const ProjectData& project,
         {
             if (dimension.curve.isEmpty()) continue;
             if (dimension.type != AttenuationDimension::Volume) continue;
-            Bridge::PackAttenuation::Slot s;
+            bridge::PackAttenuation::Slot s;
             s.slot = static_cast<uint8_t>(dimension.type);
             s.points.reserve(static_cast<size_t>(dimension.curve.size()));
             for (const auto& p : dimension.curve)
@@ -1879,9 +1733,9 @@ ProjectPackExporter::ValidatePackBuildReadiness(const ProjectData& project,
     }
 
     const auto sourceIndex = buildContext ? buildContext->capabilities->sourceIndex()
-        : Bridge::canonicalRuntimeProjectSourceIndex(project);
+        : bridge::canonicalRuntimeProjectSourceIndex(project);
     for (const auto& platform : project.platforms) {
-        for (const auto& diagnostic : Bridge::validateBusPublicationSupport(project, platform.id)) {
+        for (const auto& diagnostic : bridge::validateBusPublicationSupport(project, platform.id)) {
             const auto item = sourceIndex->byQtGuid.find(diagnostic.itemGuid);
             result.issues.push_back({ValidationIssue::Error,
                 QStringLiteral("%1 [platform: %2]").arg(diagnostic.message, platform.name),
@@ -2023,183 +1877,6 @@ QJsonArray ProjectPackExporter::FindUnusedAssetsJson(const ProjectData& project)
         arr.append(obj);
     }
     return arr;
-}
-
-
-QString ProjectPackExporter::ResolveAudioFilePath(const ProjectData& project,
-                                                   uint32_t sourceID,
-                                                   const QString& AudioSourcesDir,
-                                                   const MediaBuildSnapshot* media)
-{
-    const auto captured = media ? MediaBuildSnapshot{} : AssetRegistry::instance().buildSnapshot(
-        QFileInfo(project.projectPath).absolutePath(), project.platforms);
-    if (!media) media = &captured;
-    const auto asset = media->assets.constFind(sourceID);
-    const AssetInfo* assetInfo = asset == media->assets.cend() ? nullptr : &*asset;
-    if (assetInfo && !assetInfo->absolutePath.isEmpty())
-        return assetInfo->absolutePath;
-    if (assetInfo && !assetInfo->relativePath.isEmpty())
-        return AudioSourcesDir + "/" + assetInfo->relativePath;
-
-    for (const auto& as : project.audioSources) {
-        if (as.sourceID == sourceID)
-            return AudioSourcesDir + "/" + as.relativePath;
-    }
-
-    return {};
-}
-
-bool ProjectPackExporter::WriteHarkenPeakFile(const QString& outputPath,
-                                              const WaveformPeakData& data)
-{
-    if (!data.isValid())
-        return false;
-
-    QFile file(outputPath);
-    if (!file.open(QIODevice::WriteOnly)) {
-        qWarning() << "[PackExporter] Failed to create .harkenpeak file:" << outputPath;
-        return false;
-    }
-
-    QDataStream out(&file);
-    out.setByteOrder(QDataStream::LittleEndian);
-    out.setFloatingPointPrecision(QDataStream::SinglePrecision);
-
-    out.writeRawData("VPEK", 4);
-    out << static_cast<uint16_t>(2);
-    out << static_cast<uint16_t>(1);
-    out << static_cast<uint32_t>(data.sampleRate);
-    out << static_cast<uint32_t>(data.numPeaks);
-
-    double durationSec = data.durationSec;
-    if (durationSec <= 0.0 && data.sampleRate > 0)
-        durationSec = static_cast<double>(data.numPeaks) * data.samplesPerPeak / data.sampleRate;
-    out.setFloatingPointPrecision(QDataStream::DoublePrecision);
-    out << durationSec;
-    out.setFloatingPointPrecision(QDataStream::SinglePrecision);
-
-    uint32_t ch0Floats = data.numPeaks * 2;
-    for (uint32_t i = 0; i < ch0Floats && i < data.peaks.size(); ++i)
-        out << data.peaks[i];
-
-    file.close();
-    return true;
-}
-
-int ProjectPackExporter::GenerateHarkenPeakFiles(const ProjectData& project,
-                                                 const QString& outputDir)
-{
-    QString projectDir = QFileInfo(project.projectPath).absolutePath();
-    QString AudioSourcesDir = PathUtils::getAudioSourcesDir(projectDir);
-    int filesWritten = 0;
-
-    struct ActionPeakInfo {
-        QString actionName;
-        std::vector<uint32_t> sourceIDs;
-    };
-    std::vector<ActionPeakInfo> actionPeaks;
-
-    QHash<uint32_t, const ProjectItem*> objectLookup;
-    std::function<void(const ProjectItem*)> buildLookup = [&](const ProjectItem* item) {
-        if (!item) return;
-        if (item->objectID != 0)
-            objectLookup[item->objectID] = item;
-        for (const auto& child : item->children)
-            buildLookup(child.get());
-    };
-    for (const auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem)
-            buildLookup(binding->rootItem.get());
-    }
-
-    std::function<void(const ProjectItem*, std::vector<uint32_t>&)> collectSourceIDs;
-    collectSourceIDs = [&](const ProjectItem* item, std::vector<uint32_t>& ids) {
-        if (!item) return;
-        if (item->type == ProjectItem::Type::Sound) {
-            const uint32_t sourceId = SoundSourceEditing::activeSourceId(
-                *item, ProjectPlatformId{}, {});
-            if (sourceId != 0)
-                ids.push_back(sourceId);
-        }
-        for (const auto& child : item->children)
-            collectSourceIDs(child.get(), ids);
-    };
-
-    for (const auto* binding : project.allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        const auto* wu = binding;
-        std::function<void(const ProjectItem*)> scanActions = [&](const ProjectItem* item) {
-            if (!item) return;
-            auto* actionComp = item->comp<VAction>();
-            if (item->type == ProjectItem::Type::Action && actionComp &&
-                !actionComp->steps.empty())
-            {
-                ActionPeakInfo info;
-                info.actionName = item->name;
-
-                for (const auto& action : actionComp->steps) {
-                    if (action.type != VActionStep::Type::Play &&
-                        action.type != VActionStep::Type::PostAction)
-                        continue;
-
-                    auto it = objectLookup.find(action.targetObjectID);
-                    if (it != objectLookup.end())
-                        collectSourceIDs(it.value(), info.sourceIDs);
-                }
-
-                if (!info.sourceIDs.empty())
-                    actionPeaks.push_back(std::move(info));
-            }
-            for (const auto& child : item->children)
-                scanActions(child.get());
-        };
-        scanActions(wu->rootItem.get());
-    }
-
-    QDir dir(outputDir);
-    if (!dir.exists())
-        dir.mkpath(".");
-
-    for (const auto& ep : actionPeaks) {
-        bool written = false;
-        for (uint32_t sourceID : ep.sourceIDs) {
-            QString audioPath = ResolveAudioFilePath(project, sourceID, AudioSourcesDir);
-            if (audioPath.isEmpty() || !QFileInfo::exists(audioPath))
-                continue;
-
-            WaveformPeakData peakData;
-
-            if (!WaveformCache::load(audioPath, peakData)) {
-                if (!WaveformCache::generate(audioPath)) {
-                    qDebug() << "[PackExporter] HarkenPeak: failed to generate .vkd for"
-                             << audioPath;
-                    continue;
-                }
-                if (!WaveformCache::load(audioPath, peakData)) {
-                    qDebug() << "[PackExporter] HarkenPeak: failed to load .vkd after generate for"
-                             << audioPath;
-                    continue;
-                }
-            }
-
-            if (!peakData.isValid())
-                continue;
-
-            QString peakPath = dir.filePath(ep.actionName + ".harkenpeak");
-            if (WriteHarkenPeakFile(peakPath, peakData)) {
-                ++filesWritten;
-                written = true;
-                break;
-            }
-        }
-
-        if (!written) {
-            qDebug() << "[PackExporter] HarkenPeak: no valid waveform data for action"
-                     << ep.actionName;
-        }
-    }
-
-    return filesWritten;
 }
 
 }

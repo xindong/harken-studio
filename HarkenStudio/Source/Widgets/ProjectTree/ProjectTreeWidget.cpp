@@ -8,7 +8,7 @@
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/ThemeManager.h"
 
-#include <QMessageBox>
+#include "Core/MessageBox.h"
 #include <QDrag>
 #include <QDropEvent>
 #include <QDragMoveEvent>
@@ -26,7 +26,7 @@
 
 #include <algorithm>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 constexpr int kBucketRole = TreeRowStyle::kBucketRole;
@@ -168,6 +168,9 @@ void ProjectTreeWidget::startDrag(Qt::DropActions)
     drag.setMimeData(mimeData(items));
     drag.setPixmap(items.first()->icon(0).pixmap(iconSize()));
     drag.exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
+    stopDragNavigation();
+    clearDropHighlight();
+    unsetCursor();
     mousePressSelection_ = selectedItems();
     mousePressCurrent_ = currentItem();
 }
@@ -326,20 +329,7 @@ void ProjectTreeWidget::clearExternalDropHighlight()
 void ProjectTreeWidget::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
                                 const QModelIndex& index) const
 {
-    if (index.data(kBucketRole).toBool())
-    {
-        QStyleOptionViewItem opt = option;
-        opt.font = qvariant_cast<QFont>(index.data(Qt::FontRole)).resolve(option.font);
-        opt.fontMetrics = QFontMetrics(opt.font);
-        TreeRowStyle::paintBucketRow(painter, opt, index, isExpanded(index));
-    }
-    else
-    {
-        QTreeWidget::drawRow(painter, option, index);
-        if (selectionModel()->isSelected(index))
-            TreeRowStyle::paintRowAccent(painter, option.rect);
-    }
-
+    QTreeWidget::drawRow(painter, option, index);
     if (highlightedItem_ && itemFromIndex(index) == highlightedItem_)
         TreeRowStyle::paintDropHighlight(painter, option.rect);
 }
@@ -692,9 +682,9 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
     }
 
     if (!rejected.isEmpty()) {
-        QMessageBox::warning(this, tr("Cannot Move Item"),
+        showWarningMessage(this, tr("Cannot Move Item"),
             tr("The following moves were rejected by the hierarchy nesting rules:\n\n%1")
-                .arg(rejected.join("\n")));
+                .arg(rejected.join(QLatin1Char('\n'))));
     }
 
     if (acceptable.isEmpty() && acceptableFolders.isEmpty()) {

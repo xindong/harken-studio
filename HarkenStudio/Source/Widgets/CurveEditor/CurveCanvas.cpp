@@ -1,4 +1,5 @@
 #include "CurveCanvas.h"
+#include "CurvePresetMenu.h"
 #include "Core/ThemeLayout.h"
 #include "CurveRenderer.h"
 #include "Core/BindingSemantics.h"
@@ -36,7 +37,7 @@
 #include <functional>
 #include <limits>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 constexpr const char* kCurveClipboardFormat = "Harken.Curve.v3";
@@ -529,6 +530,17 @@ void CurveCanvas::contextMenuEvent(QContextMenuEvent* event)
         return;
     }
 
+    if (pointIndex >= 0) {
+        if (!selectedPoints_.contains(pointIndex))
+            setSingleSelection(pointIndex);
+        else
+            selectedPoint_ = pointIndex;
+    } else {
+        setSingleSelection(segmentIndex);
+    }
+    emit selectionChanged();
+    update();
+
     QMenu menu(this);
     if (pointIndex >= 0) {
         QAction* enterCoordinates = menu.addAction(tr("Enter Coordinates..."));
@@ -563,25 +575,11 @@ void CurveCanvas::contextMenuEvent(QContextMenuEvent* event)
     connect(deleteAction, &QAction::triggered, this,
             [this]() { deleteSelectedPoint(); });
 
-    if (segmentIndex >= 0 && segmentIndex < handles_.size()) {
+    if (selectedPoint_ >= 0 && selectedPoint_ < handles_.size()) {
         menu.addSeparator();
-        QMenu* presetMenu = menu.addMenu(tr("Presets"));
-        struct PresetTemplate {
-            const char* name;
-            float u1, v1, u2, v2;
-        };
-        static constexpr PresetTemplate kPresets[] = {
-            {QT_TR_NOOP("Linear"),   0.0f,  0.0f, 1.0f,  1.0f},
-            {QT_TR_NOOP("Ease-In"),  0.42f, 0.0f, 1.0f,  1.0f},
-            {QT_TR_NOOP("Ease-Out"), 0.0f,  0.0f, 0.58f, 1.0f},
-            {QT_TR_NOOP("S-Curve"),  0.42f, 0.0f, 0.58f, 1.0f},
-        };
-        for (const PresetTemplate& preset : kPresets) {
-            QAction* action = presetMenu->addAction(tr(preset.name));
-            connect(action, &QAction::triggered, this, [this, segmentIndex, preset]() {
-                applyCurvePreset(segmentIndex, preset.u1, preset.v1, preset.u2, preset.v2);
-            });
-        }
+        addCurvePresetMenu(&menu, points_.at(selectedPoint_), points_.at(selectedPoint_ + 1),
+            handles_.at(selectedPoint_), axisScale(),
+            [this](CurvePreset preset) { applySelectedCurvePreset(preset); });
     }
 
     menu.exec(event->globalPos());
@@ -1602,35 +1600,20 @@ int CurveCanvas::insertPointBySplit(float x)
     return seg + 1;
 }
 
-void CurveCanvas::applyCurvePreset(int segment, float u1, float v1, float u2, float v2)
+bool CurveCanvas::applySelectedCurvePreset(CurvePreset preset)
 {
+    const int segment = selectedPoint_;
     if (segment < 0 || segment >= handles_.size() || segment + 1 >= points_.size())
-        return;
+        return false;
 
-    const CurvePointDef& a = points_.at(segment);
-    const CurvePointDef& b = points_.at(segment + 1);
-    const auto vToValue = [&](float v) -> float {
-        if (v == 0.0f)
-            return a.value;
-        if (v == 1.0f)
-            return b.value;
-        const double ya = curveAxisNormalizedY(axisScale(), yMin(), yMax(), a.value);
-        const double yb = curveAxisNormalizedY(axisScale(), yMin(), yMax(), b.value);
-        return curveAxisValueFromNormalizedY(axisScale(), yMin(), yMax(), ya + v * (yb - ya));
-    };
-
-    CurveHandlePairDef next;
-    next.h1x = a.x + u1 * (b.x - a.x);
-    next.h1y = std::clamp(vToValue(v1), valueMin(), valueMax());
-    next.h2x = a.x + u2 * (b.x - a.x);
-    next.h2y = std::clamp(vToValue(v2), valueMin(), valueMax());
+    const auto next = curvePresetHandles(preset, points_.at(segment), points_.at(segment + 1), axisScale());
     if (sameHandlePair(handles_.at(segment), next))
-        return;
+        return false;
 
     handles_[segment] = next;
-    normalizeCurve();
     emit curveEdited(points_, handles_, tr("Apply Curve Preset"));
     update();
+    return true;
 }
 
 // Removing an interior anchor merges its two segments: the merged pair keeps
@@ -1953,48 +1936,11 @@ CurveRenderData CurveCanvas::renderData() const
     const double xStep = axes.xStep;
     const double yStep = axes.yStep;
 
+    const auto toScreen = [this](const CurvePointDef& point) { return pointToScreen(point); };
     const auto discretePath = [&](const QVector<CurvePointDef>& points,
                                   const QVector<CurveHandlePairDef>& handles) {
-        const auto valueAt = [&](float x) {
-            if (!profile_.endpointsFollowDomain && (x < points.front().x || x > points.back().x))
-                return 0.0f;
-            return curveBezierValueAt(points, handles, x, axisScale());
-        };
-        QPainterPath steps;
-        const float start = profile_.endpointsFollowDomain ? xMin_ : std::max(xMin_, points.front().x);
-        const float end = profile_.endpointsFollowDomain ? xMax_ : std::min(xMax_, points.back().x);
-        if (start >= end) return steps;
-        int sample = VariableSemantics::discreteRead(start);
-        steps.moveTo(pointToScreen(
-            {start, valueAt(static_cast<float>(sample))}));
-        const double firstBoundary = static_cast<double>(sample) + 0.5;
-        const double boundaryCount = std::max(0.0,
-            std::ceil(static_cast<double>(end) - firstBoundary));
-        if (boundaryCount <= graph.width() * 2.0) {
-            for (int index = 0; index < static_cast<int>(boundaryCount); ++index) {
-                const float boundary = static_cast<float>(firstBoundary + index);
-                const float before = valueAt(static_cast<float>(sample));
-                const float after = valueAt(static_cast<float>(sample + 1));
-                steps.lineTo(pointToScreen({boundary, before}));
-                steps.lineTo(pointToScreen({boundary, after}));
-                ++sample;
-            }
-            steps.lineTo(pointToScreen(
-                {end, valueAt(static_cast<float>(sample))}));
-        } else {
-            const int samples = std::max(1, static_cast<int>(graph.width()));
-            float previousValue = valueAt(static_cast<float>(sample));
-            for (int i = 1; i <= samples; ++i) {
-                const float x = start + (end - start)
-                    * static_cast<float>(i) / static_cast<float>(samples);
-                const int pointSample = VariableSemantics::discreteRead(x);
-                const float value = valueAt(static_cast<float>(pointSample));
-                steps.lineTo(pointToScreen({x, previousValue}));
-                steps.lineTo(pointToScreen({x, value}));
-                previousValue = value;
-            }
-        }
-        return steps;
+        return curveStepPath(points, handles, axisScale(), xMin_, xMax_, profile_.endpointsFollowDomain,
+                             graph.width(), toScreen);
     };
 
     if (points_.size() >= 2) {
@@ -2018,27 +1964,8 @@ CurveRenderData CurveCanvas::renderData() const
             drawn.colorRole = overlay.colorRole;
             drawn.color = overlay.color;
             drawn.selectable = overlay.selectable;
-            drawn.path.moveTo(pointToScreen({profile_.endpointsFollowDomain
-                ? std::min(xMin_, overlay.points.front().x) : overlay.points.front().x, overlay.points.front().value}));
-            drawn.path.lineTo(pointToScreen(overlay.points.front()));
-            for (int i = 0; i + 1 < overlay.points.size(); ++i) {
-                const CurvePointDef& left = overlay.points.at(i);
-                const CurvePointDef& right = overlay.points.at(i + 1);
-                const double screenWidth =
-                    std::abs(pointToScreen(right).x() - pointToScreen(left).x())
-                    * devicePixelRatioF();
-                const int samples = std::clamp(
-                    static_cast<int>(std::ceil(screenWidth)), 16, 512);
-                for (int step = 1; step < samples; ++step) {
-                    const float t = static_cast<float>(step) / samples;
-                    const float x = left.x + (right.x - left.x) * t;
-                    const float value = curveBezierValueAt(overlay.points, overlay.handles, x, axisScale());
-                    drawn.path.lineTo(pointToScreen({x, value}));
-                }
-                drawn.path.lineTo(pointToScreen(right));
-            }
-            if (profile_.endpointsFollowDomain)
-                drawn.path.lineTo(pointToScreen({std::max(xMax_, overlay.points.back().x), overlay.points.back().value}));
+            drawn.path = curveSampledPath(overlay.points, overlay.handles, axisScale(), xMin_, xMax_,
+                                          profile_.endpointsFollowDomain, devicePixelRatioF(), toScreen);
             if (profile_.discretePreview) drawn.discretePath = discretePath(overlay.points, overlay.handles);
             data.overlays.append(drawn);
         }

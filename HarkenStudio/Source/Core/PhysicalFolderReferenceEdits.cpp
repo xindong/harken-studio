@@ -5,7 +5,7 @@
 
 #include <functional>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 bool deleted(const QJsonValue& value, const QSet<QUuid>& guids)
@@ -87,35 +87,38 @@ void cleanPlayable(QJsonObject& properties, const QSet<QUuid>& guids)
 
 void cleanSelectionTable(QJsonObject& table, const QSet<QUuid>& guids)
 {
-    const auto axes = table.value(QStringLiteral("matchAxes")).toArray();
-    QList<int> removedAxes;
-    for (int i = 0; i < axes.size(); ++i)
-        if (deleted(axes.at(i), guids)) removedAxes.append(i);
-    if (!removedAxes.isEmpty())
-        table.insert(QStringLiteral("matchAxes"), filtered(axes, [&](const auto& row) {
-            return deleted(row, guids);
-        }));
-    editArray(table, QStringLiteral("blendAxes"), [&](QJsonObject& axis) {
+    const auto entries = filtered(table.value(QStringLiteral("entries")).toArray(), [&](const auto& row) {
+        return deleted(row.toObject().value(QStringLiteral("childGuid")), guids);
+    });
+    editArray(table, QStringLiteral("matchRows"), [&](QJsonObject& row) {
+        if (deleted(row.value(QStringLiteral("target")), guids))
+            row.insert(QStringLiteral("target"), QJsonValue::Null);
+        auto cells = row.value(QStringLiteral("cells")).toObject();
+        for (const auto& axis : cells.keys())
+            if (deleted(axis, guids)) cells.remove(axis);
+        row.insert(QStringLiteral("cells"), cells);
+    });
+    if (table.contains(QStringLiteral("entries")))
+        table.insert(QStringLiteral("entries"), entries);
+}
+
+void cleanSelections(QJsonObject& selections, const QSet<QUuid>& guids)
+{
+    if (selections.contains(QStringLiteral("matchAxes")))
+        selections.insert(QStringLiteral("matchAxes"), filtered(selections.value(QStringLiteral("matchAxes")).toArray(),
+            [&](const auto& row) { return deleted(row, guids); }));
+    editArray(selections, QStringLiteral("blendAxes"), [&](QJsonObject& axis) {
         if (deleted(axis.value(QStringLiteral("variable")), guids))
             axis.insert(QStringLiteral("variable"), QJsonValue::Null);
     });
-    auto entries = filtered(table.value(QStringLiteral("entries")).toArray(), [&](const auto& row) {
-        return deleted(row.toObject().value(QStringLiteral("childGuid")), guids);
-    });
-    for (int i = 0; i < entries.size(); ++i) {
-        auto entry = entries.at(i).toObject();
-        if (!removedAxes.isEmpty()) {
-            editArray(entry, QStringLiteral("conditions"), [&](QJsonObject& condition) {
-                auto cells = condition.value(QStringLiteral("cells")).toArray();
-                for (auto it = removedAxes.crbegin(); it != removedAxes.crend(); ++it)
-                    if (*it < cells.size()) cells.removeAt(*it);
-                condition.insert(QStringLiteral("cells"), cells);
+    for (const auto* mode : {"random", "sequence", "match", "blend"})
+        editObject(selections, QLatin1String(mode), [&](QJsonObject& tables) {
+            editObject(tables, QStringLiteral("shared"), [&](QJsonObject& table) { cleanSelectionTable(table, guids); });
+            editObject(tables, QStringLiteral("platforms"), [&](QJsonObject& platforms) {
+                for (const auto& platform : platforms.keys())
+                    editObject(platforms, platform, [&](QJsonObject& table) { cleanSelectionTable(table, guids); });
             });
-        }
-        entries.replace(i, entry);
-    }
-    if (table.contains(QStringLiteral("entries")))
-        table.insert(QStringLiteral("entries"), entries);
+        });
 }
 
 QJsonValue rowIdentity(const QJsonValue& value)
@@ -255,8 +258,27 @@ QJsonObject PhysicalFolderReferenceEdits::removeReferences(QJsonObject content,
                                                           const QSet<QUuid>& guids)
 {
     cleanActions(content, QStringLiteral("actions"), guids);
+    editObject(content, QStringLiteral("audio"), [&](QJsonObject& audio) {
+        editObject(audio, QStringLiteral("defaultConversions"), [&](QJsonObject& defaults) {
+            for (const auto& key : defaults.keys())
+                if (deleted(defaults.value(key), guids)) defaults.remove(key);
+        });
+    });
     editObject(content, QStringLiteral("playableProperties"), [&](auto& properties) { cleanPlayable(properties, guids); });
     editObject(content, QStringLiteral("fieldGroups"), [&](QJsonObject& groups) {
+        const auto cleanConversion = [&](QJsonObject& scoped) {
+            editObject(scoped, QStringLiteral("conversion"), [&](QJsonObject& state) {
+                editObject(state, QStringLiteral("values"), [&](QJsonObject& values) {
+                    if (deleted(values.value(QStringLiteral("settingsRef")), guids))
+                        values.insert(QStringLiteral("settingsRef"), QUuid{}.toString(QUuid::WithoutBraces));
+                });
+            });
+        };
+        editObject(groups, QStringLiteral("shared"), cleanConversion);
+        editObject(groups, QStringLiteral("platforms"), [&](QJsonObject& platforms) {
+            for (const auto& key : platforms.keys())
+                editObject(platforms, key, cleanConversion);
+        });
         const auto cleanEffectGroup = [&](QJsonObject& scoped) {
             editObject(scoped, QStringLiteral("effect"), [&](QJsonObject& state) {
                 editObject(state, QStringLiteral("values"), [&](QJsonObject& values) {
@@ -316,11 +338,7 @@ QJsonObject PhysicalFolderReferenceEdits::removeReferences(QJsonObject content,
         });
         editObject(components, QStringLiteral("selection"), [&](QJsonObject& selection) {
             editObject(selection, QStringLiteral("selections"), [&](QJsonObject& selections) {
-                editObject(selections, QStringLiteral("shared"), [&](auto& table) { cleanSelectionTable(table, guids); });
-                editObject(selections, QStringLiteral("platforms"), [&](QJsonObject& platforms) {
-                    for (const auto& key : platforms.keys())
-                        editObject(platforms, key, [&](auto& table) { cleanSelectionTable(table, guids); });
-                });
+                cleanSelections(selections, guids);
             });
             editObject(selection, QStringLiteral("transitions"), [&](QJsonObject& transitions) {
                 transitions.insert(QStringLiteral("rules"), filtered(transitions.value(QStringLiteral("rules")).toArray(), [&](const auto& row) {

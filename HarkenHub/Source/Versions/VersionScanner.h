@@ -1,9 +1,10 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <vector>
 
-namespace VNH {
+namespace harken::hub {
 
 struct InstalledVersionRecord;
 
@@ -32,13 +33,14 @@ struct InstalledVersion
     QString channel;
     QString runtimeBuildId;
     QString executableFingerprint;
-    int capabilitiesVersion = 0;
     qint64 releaseSequence = 0;
     VersionSource source = VersionSource::InstalledPackage;
+    bool standalonePackage = false;
     bool available = true;
     QString availabilityError;
 
     bool isLocalBuild() const { return source == VersionSource::LocalBuild; }
+    bool isStandalonePackage() const { return source == VersionSource::InstalledPackage && standalonePackage; }
     QString launchBuildId() const
     {
         return runtimeBuildId.isEmpty() ? buildId : runtimeBuildId;
@@ -60,6 +62,8 @@ public:
     static std::vector<InstalledVersion> scanLocalBuilds();
     static std::vector<InstalledVersion> scanManaged();
     static std::vector<InstalledVersion> scanAvailable();
+    static QHash<QString, QString> disambiguationSuffixes(
+        const std::vector<InstalledVersion>& versions);
 };
 
 }

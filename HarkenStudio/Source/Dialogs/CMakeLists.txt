@@ -12,10 +12,6 @@ add_library(harken_editor_dialogs STATIC
     ColorEditorDialog.h
     RemoteConnectPanel.cpp
     RemoteConnectPanel.h
-    NewProjectDialog.cpp
-    NewProjectDialog.h
-    TemplateChooserWidget.cpp
-    TemplateChooserWidget.h
     Settings/SettingsPage.cpp
     Settings/SettingsPage.h
     Settings/SettingsPanel.cpp
@@ -26,6 +22,9 @@ add_library(harken_editor_dialogs STATIC
     Settings/ProjectSettingsPanel.h
     Settings/Pages/AppearancePage.cpp
     Settings/Pages/AppearancePage.h
+    Settings/Pages/AppearanceTypography.cpp
+    Settings/Pages/AppearanceSystemFont.cpp
+    Settings/Pages/AppearanceMetrics.cpp
     Settings/Pages/ExtensionPage.cpp
     Settings/Pages/ExtensionPage.h
     Settings/Pages/ShortcutsPage.cpp
@@ -58,6 +57,7 @@ target_include_directories(harken_editor_dialogs PUBLIC ${CMAKE_CURRENT_SOURCE_D
 
 target_link_libraries(harken_editor_dialogs
     PUBLIC harken_editor_foundation harken_editor_common
+    PRIVATE harken_editor_shared
     PRIVATE Qt6::Network Qt6::OpenGLWidgets
 )
 

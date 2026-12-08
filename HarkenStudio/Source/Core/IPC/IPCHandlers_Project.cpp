@@ -1,6 +1,7 @@
 #include "IPCServerInternal.h"
 #include "ComponentCatalog.h"
 #include "ItemTypeCatalog.h"
+#include "../FieldGroupJson.h"
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "../PackGenerationRecord.h"
 #include "../ProjectLanguageSemantics.h"
@@ -9,8 +10,9 @@
 #include "../RuntimeCapabilityMatrix.h"
 
 #include <QDir>
+#include <QJsonDocument>
 
-namespace VNX {
+namespace harken::studio {
 
 void IPCServer::registerProjectHandlers()
 {
@@ -36,12 +38,12 @@ void setRuntimeStableIdField(QJsonObject& object, const ProjectItem* item)
 {
     object.insert(
         QStringLiteral("runtime_stable_id"),
-        objectIdString(item ? item->runtimeId() : harkenstudio::ObjectId{}));
+        objectIdString(item ? item->runtimeId() : harken::studio::types::ObjectId{}));
 }
 
-ProjectItem* findStable(ProjectData* project, harkenstudio::ObjectId stableId)
+ProjectItem* findStable(ProjectData* project, harken::studio::types::ObjectId stableId)
 {
-    if (!project || harkenstudio::IsNull(stableId)) return nullptr;
+    if (!project || harken::studio::types::IsNull(stableId)) return nullptr;
     for (auto* binding : project->allFileBindings()) {
         if (!binding || !binding->rootItem) continue;
         std::function<ProjectItem*(ProjectItem*)> visit = [&](ProjectItem* item) -> ProjectItem* {
@@ -92,8 +94,8 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
     if (!projectManager_ || !projectManager_->isProjectOpen())
         return errorResponse(QStringLiteral("NO_PROJECT_OPEN"), QStringLiteral("No project is currently open"));
     auto* project = projectManager_->currentProject();
-    harkenstudio::ObjectId stableId{};
-    if (!parseObjectIdJson(args.value(QStringLiteral("actionStableId")), &stableId) || harkenstudio::IsNull(stableId))
+    harken::studio::types::ObjectId stableId{};
+    if (!parseObjectIdJson(args.value(QStringLiteral("actionStableId")), &stableId) || harken::studio::types::IsNull(stableId))
         return errorResponse(QStringLiteral("INVALID_ARGS"),
                              QStringLiteral("actionStableId must be an object UUID"));
     const ProjectItem* action = findStable(project, stableId);
@@ -155,12 +157,12 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
 
 QJsonObject IPCServer::handleGetRuntimeCapabilityMatrix(const QJsonObject& args)
 {
-    harkenstudio::ObjectId stableId{};
+    harken::studio::types::ObjectId stableId{};
     const auto value = args.contains(QStringLiteral("rootStableId"))
         ? args.value(QStringLiteral("rootStableId")) : args.value(QStringLiteral("actionStableId"));
     if (!value.isUndefined() && !parseObjectIdJson(value, &stableId))
         return errorResponse(QStringLiteral("INVALID_ARGS"), QStringLiteral("Expected an object UUID"));
-    if (!harkenstudio::IsNull(stableId)) {
+    if (!harken::studio::types::IsNull(stableId)) {
         if (!projectManager_ || !projectManager_->isProjectOpen())
             return errorResponse(QStringLiteral("NO_PROJECT_OPEN"), QStringLiteral("No project is currently open"));
         auto* project = projectManager_->currentProject();
@@ -395,6 +397,9 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
     }
 
     const QJsonArray platformsArr = ProjectPlatformSemantics::platformsToJson(project->platforms);
+    QJsonObject defaultConversions;
+    for (auto it = project->defaultConversionRefs.cbegin(); it != project->defaultConversionRefs.cend(); ++it)
+        defaultConversions.insert(ProjectPlatformSemantics::idString(it.key()), it.value().toString(QUuid::WithoutBraces));
 
     return successResponse(QJsonObject{
         {"project_open", true},
@@ -404,6 +409,7 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
         {"packs", packs},
         {"actions", actions},
         {"platforms", platformsArr},
+        {"default_conversions", defaultConversions},
         {"sample_rate", project->sampleRate},
         {"channel_config", static_cast<int>(project->channelConfig)}
     });
@@ -824,6 +830,7 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
 
     QJsonObject info{
         {"name", item->name},
+        {"notes", item->notes},
         {"type", itemTypeToString(item->type)},
         {"path", buildItemFullPath(project, item)},
         {"asset_path", item->type == ProjectItem::Type::Sound
@@ -842,6 +849,20 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
     });
     if (!components.isEmpty())
         info.insert("components", components);
+
+    if (PlayablePropertyAuthoringV1::isDefinitionType(item->type))
+        info.insert(QLatin1String(harkenplayableproperties::studio::kEnvelopeJsonKeyV1),
+                    PlayablePropertyAuthoringV1::definitionToJson(*item));
+
+    if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
+        std::string fieldGroups;
+        std::string error;
+        if (!WriteFieldGroupsJson(item->fieldGroups, fieldGroups, error))
+            return errorResponse("INVALID_FIELD_GROUPS", QString::fromStdString(error));
+        const auto groups = QJsonDocument::fromJson(QByteArray::fromStdString(fieldGroups)).object();
+        info.insert("fieldGroups", groups);
+        info.insert("conversion", groups.value(QStringLiteral("shared")).toObject().value(QStringLiteral("conversion")));
+    }
 
     return successResponse(info);
 }

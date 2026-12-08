@@ -37,8 +37,8 @@ add_library(harken_editor_shared STATIC
     ProjectObjectLabels.h
     InspectorFormRow.cpp
     InspectorFormRow.h
-    PlatformFieldMerge.cpp
-    PlatformFieldMerge.h
+    PlatformLocalMarker.cpp
+    PlatformLocalMarker.h
 )
 
 set_target_properties(harken_editor_shared PROPERTIES
@@ -56,6 +56,10 @@ target_include_directories(harken_editor_shared PUBLIC
 target_link_libraries(harken_editor_shared PUBLIC
     harken_editor_foundation
 )
+
+if(WIN32)
+    target_link_libraries(harken_editor_shared PRIVATE user32)
+endif()
 
 if(MSVC)
     target_compile_options(harken_editor_shared PRIVATE /W4 /wd4100 /wd4189 /utf-8)

@@ -9,7 +9,7 @@
 #include <memory>
 #include <vector>
 
-namespace harkenstudiobuild {
+namespace harken::studio::build {
 
 
 enum class CurrentWorldBodyDecodeResult : std::uint8_t {
@@ -17,8 +17,10 @@ enum class CurrentWorldBodyDecodeResult : std::uint8_t {
     Invalid = 1,
     Capacity = 2,
 };
-// Preview alone can publish V20 signal tables; shipping remains V18.
 bool EncodeCurrentWorldPreviewBody(
+    const ContainerWorldInstallViewV1& world, std::vector<std::uint8_t>& out) noexcept;
+
+bool EncodeCurrentWorldPartitionBody(
     const ContainerWorldInstallViewV1& world, std::vector<std::uint8_t>& out) noexcept;
 
 bool EncodeCurrentWorldShippingBody(
@@ -45,6 +47,6 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace harkenstudiobuild
+} // namespace harken::studio::build
 
 #endif // HARKEN_STUDIO_BUILD_CURRENT_WORLD_CODEC_H

@@ -12,7 +12,7 @@
 
 #include <algorithm>
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
@@ -51,7 +51,6 @@ InstallIndexSnapshot parseIndex(const QJsonObject& root)
             {"installPath", &InstalledVersionRecord::installPath, false},
             {"packageHash", &InstalledVersionRecord::packageHash, false},
             {"packageManifestHash", &InstalledVersionRecord::packageManifestHash, true},
-            {"capabilitiesHash", &InstalledVersionRecord::capabilitiesHash, true},
             {"installedAt", &InstalledVersionRecord::installedAt, false},
             {"healthState", &InstalledVersionRecord::healthState, false},
         };
@@ -75,6 +74,12 @@ InstallIndexSnapshot parseIndex(const QJsonObject& root)
             && record.healthState != QStringLiteral("Installed")
             && record.healthState != QStringLiteral("NeedsRepair"))
             return invalid(prefix + QStringLiteral(".healthState"), QStringLiteral("Unknown installation state"));
+        const auto standaloneValue = object.value(QStringLiteral("standalonePackage"));
+        if (!standaloneValue.isUndefined()) {
+            if (!standaloneValue.isBool())
+                return invalid(prefix + QStringLiteral(".standalonePackage"), QStringLiteral("Expected a boolean"));
+            record.standalonePackage = standaloneValue.toBool();
+        }
         buildIds.insert(record.buildId);
         data.records.push_back(std::move(record));
     }
@@ -128,9 +133,10 @@ bool saveIndex(const InstallIndexSnapshot& data, QString* error)
         object[QStringLiteral("packageHash")] = record.packageHash;
         object[QStringLiteral("packageManifestHash")] =
             record.packageManifestHash;
-        object[QStringLiteral("capabilitiesHash")] = record.capabilitiesHash;
         object[QStringLiteral("installedAt")] = record.installedAt;
         object[QStringLiteral("healthState")] = record.healthState;
+        if (record.standalonePackage)
+            object[QStringLiteral("standalonePackage")] = true;
         installed.append(object);
     }
     QJsonObject root;

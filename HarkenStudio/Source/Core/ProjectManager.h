@@ -28,17 +28,19 @@
 #include "ProjectContract.h"
 #include "FileWatcher.h"
 #include "StartupProgress.h"
+#include "ConversionResolution.h"
 
 
-namespace harkenbuscompiler {
+namespace harken::studio::bus_compiler {
 struct CompiledBusResultV1;
 }
 
-namespace HarkenEditor::Bridge {
+namespace harken::studio::bridge {
 struct CurrentWorldSoundPreparation;
+struct PreparedPreviewMedia;
 }
 
-namespace VNX {
+namespace harken::studio {
 
 class UndoCommand;
 
@@ -104,6 +106,9 @@ public:
     friend ActionResult handlePlayableItemProperty(ProjectManager*, ProjectItem*,
                                                    const QString&, const QJsonObject&,
                                                    const QObject*);
+    friend ActionResult handleBusRoutesItemProperty(ProjectManager*, ProjectItem*,
+                                                    const QString&, const QJsonObject&,
+                                                    const QObject*);
     friend ActionResult handleNotesItemProperty(ProjectManager*, ProjectItem*,
                                                 const QString&, const QJsonObject&,
                                                 const QObject*);
@@ -119,11 +124,13 @@ public:
     static void syncActionNameForPreview(ProjectItem* actionItem);
     static void syncProjectToRuntime(ProjectData* project);
     static bool prepareRuntimeSounds(const ProjectData& project,
-        HarkenEditor::Bridge::CurrentWorldSoundPreparation& preparation,
+        harken::studio::bridge::CurrentWorldSoundPreparation& preparation,
         QString* error = nullptr);
     static bool prepareRuntimeSounds(const FieldGroupEffectiveSnapshot& snapshot,
-        HarkenEditor::Bridge::CurrentWorldSoundPreparation& preparation,
-        QString* error = nullptr);
+        harken::studio::bridge::CurrentWorldSoundPreparation& preparation,
+        QString* error = nullptr,
+        const QSet<harken::studio::types::ObjectId>* requested = nullptr);
+    QSet<harken::studio::types::ObjectId> prepareRuntimePreview(const ProjectItem& root);
     static void syncProjectToRuntimeAsync(ProjectData* project,
                                           QObject* context,
                                           std::function<void()> finished);
@@ -189,6 +196,7 @@ public:
     void setStartupProgressCallback(
         std::function<void(StartupPhase)> callback);
     bool saveProject();
+    bool saveProjectAs(const QString& path, QString* error = nullptr, bool* forwarded = nullptr);
     bool closeProject();
 
     ProjectData* currentProject() const { return m_currentProject.get(); }
@@ -387,9 +395,9 @@ public:
 
     ProjectItem* getMasterBusItem() const;
 
-    harkenstudio::ObjectId busRuntimeHandle(const ProjectItem* item) const;
+    harken::studio::types::ObjectId busRuntimeHandle(const ProjectItem* item) const;
 
-    harkenstudio::ObjectId busRuntimeHandleForId(uint32_t objectID) const;
+    harken::studio::types::ObjectId busRuntimeHandleForId(uint32_t objectID) const;
 
     ProjectItem* findBusItem(uint32_t busID) const;
 
@@ -398,10 +406,10 @@ public:
     ProjectItem* findItemByObjectID(uint32_t objectID) const;
     std::vector<ProjectItem*> findItemsByObjectID(std::span<const uint32_t> objectIDs) const;
 
-    ProjectItem* findItemByRuntimeStableId(harkenstudio::ObjectId runtimeStableId) const;
+    ProjectItem* findItemByRuntimeStableId(harken::studio::types::ObjectId runtimeStableId) const;
 
-    VNX::VBus*       findVBus(uint32_t busID);
-    const VNX::VBus* findVBus(uint32_t busID) const;
+    harken::studio::VBus*       findVBus(uint32_t busID);
+    const harken::studio::VBus* findVBus(uint32_t busID) const;
 
     std::vector<ProjectItem*> collectBusItems() const;
 
@@ -417,9 +425,9 @@ public:
     // Cycle checks on the merged bus flow graph (parent chain + send edges).
     bool sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const;
     bool sendTargetStructurallySelectable(uint32_t srcObjectID,
-                                         uint32_t targetBusID, SendMode mode = SendMode::Mix) const;
+                                         uint32_t targetBusID, SendType type = SendType::Send, bool duckTarget = false) const;
     bool sendTargetSelectable(uint32_t srcObjectID, uint32_t targetBusID,
-                              SendMode mode = SendMode::Mix) const;
+                              SendType type = SendType::Send, bool duckTarget = false) const;
     bool outputBusSelectable(uint32_t srcObjectID, uint32_t candidateBusID) const;
     bool busMoveWouldCycle(const ProjectItem* moved, const ProjectItem* newParent) const;
     bool validateMoveConstraints(const ProjectItem* item, const ProjectItem* newParent,
@@ -491,21 +499,17 @@ private:
     bool setItemOutputBusRefInternal(ProjectItem* item, uint32_t busID, const QObject* originator = nullptr);
     bool reorderItemChildrenInternal(ProjectItem* parent, const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
 
-    // Open-time asset reconciliation: drops registry records no tree references,
-    // then removes AudioSources files no record maps to.
-    void reconcileAssetsOnOpen(int bindingLoadFailures);
-
     // Extension point ④: per-type runtime lifecycle dispatch. The shared
     // create/delete/move flow drives these; buses mirror into the engine
     // BusTree, other types into the runtime object registry.
-    void materializeRuntime(ProjectItem* item, harkenstudio::ObjectId parentRuntimeId);
+    void materializeRuntime(ProjectItem* item, harken::studio::types::ObjectId parentRuntimeId);
     void dematerializeRuntime(ProjectItem* item);
-    bool reparentRuntime(ProjectItem* item, harkenstudio::ObjectId newParentRuntimeId);
-    void materializeBusSubtree(ProjectItem* item, harkenstudio::ObjectId parentRuntimeId);
+    bool reparentRuntime(ProjectItem* item, harken::studio::types::ObjectId newParentRuntimeId);
+    void materializeBusSubtree(ProjectItem* item, harken::studio::types::ObjectId parentRuntimeId);
     void applyBusRuntimeState(ProjectItem* item);
     void syncBusTreeToRuntime(
         ProjectData* project,
-        std::shared_ptr<const harkenbuscompiler::CompiledBusResultV1>
+        std::shared_ptr<const harken::studio::bus_compiler::CompiledBusResultV1>
             compiledBus = {});
 
     bool writeBusPropertySilent(ProjectItem* busItem, const QString& propertyName, const QVariant& value);
@@ -521,9 +525,9 @@ private:
     bool setBusOutputBusVolumeInternal(uint32_t busID, float outputBusVolumeDb, const QObject* originator = nullptr);
 
     bool upsertSendInternal(uint32_t srcObjectID, uint32_t targetBusID, float sendLevel,
-                            SendMode mode = SendMode::Mix);
+                            SendType type = SendType::Send, bool duckTarget = false);
     bool removeSendInternal(uint32_t srcObjectID, uint32_t targetBusID,
-                            SendMode mode = SendMode::Mix);
+                            SendType type = SendType::Send, bool duckTarget = false);
     ProjectItem* findSendOwnerItem(uint32_t objectID) const;
     void forEachMixNodeItem(const std::function<void(ProjectItem*, VMixNode*)>& fn) const;
 
@@ -542,9 +546,11 @@ public:
     QString packBuildOutputDir() const;
     bool setPackBuildOutputDir(const QString& value);
     void setPackBuildOutputDirInternal(const QString& value);
+    void setBuildAutoCleanRedundantExportsInternal(bool enabled);
     void setBuildProjectDataExportInternal(bool enabled);
     void setBuildPackMetadataExportInternal(bool enabled);
     void setBuildWaveformSettingsInternal(bool enabled, const QString& directory);
+    bool setDefaultConversion(const ProjectPlatformId& platform, const QUuid& guid);
 
     PackExportSelection packExportSelection() const;
     void setPackExportSelectionInternal(PackExportSelection selection);
@@ -571,6 +577,7 @@ signals:
     void folderMoved(PhysicalFolder* folder);
     void activePropertyEditsFinishing(bool commitChanges);
     void projectPlatformEdited(const QString& platformId);
+    void projectSessionOpened();
     void projectOpened(ProjectData* project);
     void projectClosed();
     void projectSaved();
@@ -578,13 +585,14 @@ signals:
     void itemCreated(ProjectItem* item);
     void itemRenamed(ProjectItem* item, const QString& oldName);
     void itemDeleted(ProjectItem* item);
+    void propertyEditsCancelling(ProjectItem* item, const QString& field);
     void itemMoved(ProjectItem* item, ProjectItem* oldParent, ProjectItem* newParent);
     void itemPropertyChanged(ProjectItem* item, const QString& propertyName,
                              const QObject* originator = nullptr);
     void itemPropertyPreviewed(ProjectItem* item, const QString& propertyName,
                               const QObject* originator = nullptr);
     void fieldGroupsPreviewed(ProjectItem* item, const DefinitionFieldGroups& groups);
-    void bindingCurvePreviewed(ProjectItem* item, harkenstudio::ObjectId bindingId,
+    void bindingCurvePreviewed(ProjectItem* item, harken::studio::types::ObjectId bindingId,
                               const QUuid& previewId,
                               const std::optional<ParameterBindingDef>& binding);
     void attenuationCurvePreviewed(const QUuid& guid,
@@ -594,6 +602,8 @@ signals:
                     const QObject* originator = nullptr);
     void packBuildOutputDirChanged(QString newValue);
     void projectPublishSettingsChanged();
+    void defaultConversionChanged(const QUuid& platform, const QUuid& guid);
+    void previewMediaInvalidated(const QUuid& soundGuid);
     void packExportCurrentPlatformChanged(QString newValue);
     void packExportSelectedPlatformsChanged(QStringList newValue);
     void actionPackTargetingChanged();
@@ -607,11 +617,15 @@ signals:
 
 private:
     explicit ProjectManager(QObject* parent = nullptr);
+    bool saveProjectInternal(bool relocateSources, QString* error);
     ~ProjectManager() override;
     void initializeRuntimeSync();
+    void bindPreviewMediaContext();
+    void refreshPreviewConversions();
+    void invalidatePreviewMedia(const QVector<ProjectItem*>& sounds);
 
     bool createDirectoryStructure(const QString& projectRoot);
-    bool createMainProjectFile(const ProjectConfig& config, const QString& projectRoot);
+    static bool createMainProjectFile(const ProjectConfig& config, const QString& projectRoot, QString& error);
     ProjectItem* createItemImpl(ProjectItem* parent, const QString& name,
                                 ProjectItem::Type type, const QString& path,
                                 const QString& bucketFolderHint, UndoCommand* undoParent,
@@ -619,7 +633,8 @@ private:
                                 VariableKind variableKind = VariableKind::Smooth);
     static std::unique_ptr<ProjectSaveBaseline> captureSaveBaseline(
         ProjectData& project, ProjectItemSaveState& itemSaveState,
-        const QHash<QString, QByteArray>& loadedDocuments, QString* error);
+        const QHash<QString, QByteArray>& loadedDocuments,
+        ProjectContractReadContext validationContext, bool upgraded, QString* error);
 
     std::shared_ptr<ProjectInstance> m_projectInstance;
     std::shared_ptr<ProjectData> m_currentProject;
@@ -640,8 +655,8 @@ private:
     std::unique_ptr<ProjectSerializer> m_clipboardSerializer;
 
     bool isMonoRootBucketRoot(const ProjectItem* item) const;
-    std::unique_ptr<VNX::ProjectIndex> m_projectIndex;
-    std::unique_ptr<VNX::IntegrityScanner> m_integrityScanner;
+    std::unique_ptr<harken::studio::ProjectIndex> m_projectIndex;
+    std::unique_ptr<harken::studio::IntegrityScanner> m_integrityScanner;
     FileWatcher m_fileWatcher;
     AuditionOverlay m_auditionOverlay;
     VariableRehearsal m_variableRehearsal;
@@ -656,14 +671,28 @@ private:
         qint64 modifiedMs = 0;
         SoundSourceDef source;
         double scheduleOffsetSec = 0;
+        std::optional<ResolvedConversion> conversion;
 
         bool operator==(const RuntimeSoundPreparationKey&) const = default;
     };
     struct RuntimeSoundPreparationEntry {
         RuntimeSoundPreparationKey key;
         uint64_t revision = 0;
+        std::shared_ptr<const harken::studio::bridge::PreparedPreviewMedia> media = {};
     };
-    QHash<harkenstudio::ObjectId, RuntimeSoundPreparationEntry> m_runtimeSoundPreparation;
+    QHash<harken::studio::types::ObjectId, RuntimeSoundPreparationEntry> m_runtimeSoundPreparation;
+    struct PreviewConversionState {
+        bool converted = false;
+        ProjectPlatformId platform;
+        QUuid presetGuid;
+        std::optional<ConversionConfig> config;
+        QString error;
+
+        bool operator==(const PreviewConversionState&) const = default;
+    };
+    QHash<harken::studio::types::ObjectId, PreviewConversionState> m_previewConversions;
+    bool m_previewMediaContextBound = false;
+    bool m_refreshingPreviewConversions = false;
 
     std::shared_ptr<ProjectData> m_pendingDestruction;
     void drainPendingDestruction();

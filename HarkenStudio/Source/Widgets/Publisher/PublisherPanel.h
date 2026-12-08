@@ -20,7 +20,7 @@
 class QAction;
 class QToolButton;
 
-namespace VNX {
+namespace harken::studio {
 
 struct ProjectData;
 class MultiSelectComboBox;
@@ -53,7 +53,7 @@ public:
 
 signals:
     void exportRequested(const QStringList& platforms, const QStringList& packPaths,
-                         bool includeUnchecked, bool forceReexport, bool selfCleaning);
+                         bool includeUnchecked, bool forceReexport);
     void revealActionRequested(uint32_t objectID);
     void publishSettingsRequested();
 
@@ -81,7 +81,7 @@ private:
     void commitSelectedPlatforms(const QStringList& platforms);
 
     void requestExport(const QStringList& packPaths, bool includeUnchecked = false,
-                       bool forceReexport = false, bool selfCleaning = false);
+                       bool forceReexport = false);
     void toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, bool include);
 
     static QString platformName(const QString& id);
@@ -101,7 +101,6 @@ private:
     SplitButton*  exportBtn_ = nullptr;
     QAction*      exportAllAction_ = nullptr;
     QCheckBox*    forceReexportBox_ = nullptr;
-    QCheckBox*    selfCleaningBox_ = nullptr;
     MultiSelectComboBox* platformCombo_ = nullptr;
     QToolButton* publishSettingsButton_ = nullptr;
     QLineEdit*    searchEdit_ = nullptr;

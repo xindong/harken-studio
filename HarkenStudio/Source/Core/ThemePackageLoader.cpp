@@ -21,7 +21,7 @@
 #include <limits>
 #include <type_traits>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -393,9 +393,12 @@ void overlay(SemanticDocuments& destination, const SemanticDocuments& source)
     for (auto it = source.tokens.fonts.constBegin();
          it != source.tokens.fonts.constEnd(); ++it)
     {
-        ThemeTokenDto::FontRole role = destination.tokens.fonts.value(it.key());
-        if (it->family)
+        ThemeFontRoleDto role = destination.tokens.fonts.value(it.key());
+        if (it->family) {
             role.family = it->family;
+            role.source = it->source;
+            role.fallbackFamilies = it->fallbackFamilies;
+        }
         if (it->pointSize)
             role.pointSize = it->pointSize;
         if (it->weight)
@@ -795,8 +798,10 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("qtPalette.disabledButtonText", qtPalette.disabledButtonText);
     COLOR_SLOT("qtPalette.disabledHighlight", qtPalette.disabledHighlight);
     COLOR_SLOT("qtAds.chromeBackground", thirdParty.qtAds.chromeBackground);
+    COLOR_SLOT("qtAds.activeTabAccent", thirdParty.qtAds.activeTabAccent);
     COLOR_SLOT("accent.primary", ui.colors.accent);
-    COLOR_SLOT("accent.hover", ui.colors.accentHover);
+    COLOR_SLOT("accent.secondary", ui.colors.accentSecondary);
+    COLOR_SLOT("accent.hover", ui.colors.legacyAccentHover);
     COLOR_SLOT("accent.text", ui.colors.accentText);
     COLOR_SLOT("text.primary", ui.colors.textPrimary);
     COLOR_SLOT("text.disabled", ui.colors.textDisabled);
@@ -807,7 +812,8 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("palette.categorical4", ui.colors.categoricalPalette[4]);
     COLOR_SLOT("palette.categorical5", ui.colors.categoricalPalette[5]);
     COLOR_SLOT("palette.categorical6", ui.colors.categoricalPalette[6]);
-    COLOR_SLOT("background.hover", ui.colors.bgHover);
+    COLOR_SLOT("background.hover", ui.colors.legacyBgHover);
+    COLOR_SLOT("background.hoverOverlay", ui.colors.hoverOverlay);
     COLOR_SLOT("background.selected", ui.colors.bgSelected);
     COLOR_SLOT("background.dropTarget", ui.colors.bgDropTarget);
     COLOR_SLOT("border.primary", ui.colors.borderPrimary);
@@ -817,6 +823,12 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("status.warning", ui.colors.warning);
     COLOR_SLOT("status.error", ui.colors.error);
     COLOR_SLOT("status.info", ui.colors.info);
+    COLOR_SLOT("tool.play", ui.colors.toolPlay);
+    COLOR_SLOT("tool.stop", ui.colors.toolStop);
+    COLOR_SLOT("tool.reset", ui.colors.toolReset);
+    COLOR_SLOT("tool.all", ui.colors.toolAll);
+    COLOR_SLOT("tool.remote", ui.colors.toolRemote);
+    COLOR_SLOT("tool.capture", ui.colors.toolCapture);
     COLOR_SLOT("track.background", ui.colors.trackBackground);
     COLOR_SLOT("track.backgroundAlternate", ui.colors.trackBackgroundAlt);
     COLOR_SLOT("slider.track", ui.colors.sliderTrack);
@@ -836,52 +848,6 @@ bool applyTokenColor(const QString& key, const QColor& value, ThemeSnapshot& the
         return true;
     }
     return false;
-}
-
-bool applyTokenMetric(const QString& key, double value, ThemeSnapshot& theme)
-{
-    auto& metrics = theme.ui.metrics;
-#define TOKEN_METRIC(name, field)                                               \
-    if (key == QStringLiteral(name))                                            \
-        return value >= 0.0 && assignNumber(metrics.field, value)
-    TOKEN_METRIC("spacing.compact", spacingCompact);
-    TOKEN_METRIC("spacing.xSmall", spacingXSmall);
-    TOKEN_METRIC("spacing.small", spacingSmall);
-    TOKEN_METRIC("spacing.medium", spacingMedium);
-    TOKEN_METRIC("spacing.large", spacingLarge);
-    TOKEN_METRIC("spacing.xLarge", spacingXLarge);
-    TOKEN_METRIC("radius.compact", radiusCompact);
-    TOKEN_METRIC("radius.small", radiusSmall);
-    TOKEN_METRIC("radius.medium", radiusMedium);
-    TOKEN_METRIC("radius.large", radiusLarge);
-    TOKEN_METRIC("border.width", borderWidth);
-    TOKEN_METRIC("border.accentWidth", accentBorderWidth);
-#undef TOKEN_METRIC
-#define EXTENT_METRIC(name, field)                                              \
-    if (key == QStringLiteral(name))                                            \
-        return value >= 1.0 && assignNumber(metrics.field, value)
-    EXTENT_METRIC("control.compactHeight", control.compactHeight);
-    EXTENT_METRIC("control.height", controlHeight);
-    EXTENT_METRIC("control.largeHeight", control.largeHeight);
-    EXTENT_METRIC("icon.small", control.smallIconExtent);
-    EXTENT_METRIC("icon.regular", iconExtent);
-    EXTENT_METRIC("icon.large", control.largeIconExtent);
-#undef EXTENT_METRIC
-    return false;
-}
-
-ThemeFontStyle* fontRole(const QString& key, ThemeSnapshot& theme)
-{
-    auto& typography = theme.ui.typography;
-    if (key == QStringLiteral("title"))
-        return &typography.title;
-    if (key == QStringLiteral("body"))
-        return &typography.body;
-    if (key == QStringLiteral("caption"))
-        return &typography.caption;
-    if (key == QStringLiteral("mono"))
-        return &typography.mono;
-    return nullptr;
 }
 
 template<typename Snapshot>
@@ -1133,6 +1099,7 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("music.beatGridMajor", domains.music.beatGridMajor);
     COLOR_SLOT("music.beatGridMinor", domains.music.beatGridMinor);
     COLOR_SLOT("music.cursor", domains.music.cursor);
+    COLOR_SLOT("log.category", domains.log.category);
     COLOR_SLOT("log.debug", domains.log.debug);
     COLOR_SLOT("log.info", domains.log.info);
     COLOR_SLOT("log.warning", domains.log.warning);
@@ -1516,22 +1483,22 @@ bool applySemantics(const SemanticDocuments& documents,
          it != documents.tokens.metrics.constEnd(); ++it)
     {
         const QString path = QStringLiteral("$.metrics.") + it.key();
-        ThemeSnapshot probe = theme;
-        if (!applyTokenMetric(it.key(), 1.0, probe))
+        const auto* token = findThemeMetricToken(it.key());
+        if (!token)
         {
             diagnostics.append(diagnostic(
                 ThemePackageErrorCode::UnknownSemanticKey, tokenFile, path,
                 QStringLiteral("Unknown token metric key.")));
             return false;
         }
-        if (!metricValueWithinBounds(it.key(), it.value())
-            || !applyTokenMetric(it.key(), it.value(), theme))
+        if (!token->accepts(it.value()))
         {
             diagnostics.append(diagnostic(
                 ThemePackageErrorCode::MetricOutOfRange, tokenFile, path,
                 QStringLiteral("Token metric value is out of range.")));
             return false;
         }
+        token->setValue(theme.ui.metrics, static_cast<int>(it.value()));
     }
 
     ThemeVisualDto curve = documents.curve;
@@ -1582,51 +1549,24 @@ bool applySemantics(const SemanticDocuments& documents,
     for (auto it = documents.tokens.fonts.constBegin();
          it != documents.tokens.fonts.constEnd(); ++it)
     {
-        ThemeFontStyle* role = fontRole(it.key(), theme);
+        const auto* token = findThemeFontToken(it.key());
         const QString path = QStringLiteral("$.fonts.") + it.key();
-        if (!role)
+        if (!token)
         {
             diagnostics.append(diagnostic(
                 ThemePackageErrorCode::UnknownSemanticKey, tokenFile, path,
                 QStringLiteral("Unknown font role.")));
             return false;
         }
-        if (it->family)
+        if (const char* field = it->invalidField())
         {
-            if (it->family->size() > 128)
-            {
-                diagnostics.append(diagnostic(
-                    ThemePackageErrorCode::InvalidValue, tokenFile,
-                    path + QStringLiteral(".family"),
-                    QStringLiteral("Font family is too long.")));
-                return false;
-            }
-            role->family = *it->family;
+            const auto code = QLatin1StringView(field) == QLatin1StringView("family")
+                ? ThemePackageErrorCode::InvalidValue : ThemePackageErrorCode::MetricOutOfRange;
+            diagnostics.append(diagnostic(code, tokenFile, path + QLatin1Char('.') + QLatin1StringView(field),
+                                          QStringLiteral("Font role field is out of range.")));
+            return false;
         }
-        if (it->pointSize)
-        {
-            if (*it->pointSize < 6 || *it->pointSize > 72)
-            {
-                diagnostics.append(diagnostic(
-                    ThemePackageErrorCode::MetricOutOfRange, tokenFile,
-                    path + QStringLiteral(".pointSize"),
-                    QStringLiteral("Font point size is out of range.")));
-                return false;
-            }
-            role->pointSize = *it->pointSize;
-        }
-        if (it->weight)
-        {
-            if (*it->weight < 1 || *it->weight > 1000)
-            {
-                diagnostics.append(diagnostic(
-                    ThemePackageErrorCode::MetricOutOfRange, tokenFile,
-                    path + QStringLiteral(".weight"),
-                    QStringLiteral("Font weight is out of range.")));
-                return false;
-            }
-            role->weight = *it->weight;
-        }
+        it->applyTo(theme.ui.typography.*token->member, it->fallbackFamilies);
     }
     deriveThemeMetrics(theme);
     return true;
@@ -1663,6 +1603,37 @@ bool validateColorBindings(const QVector<ThemeColorRole>& roles,
         }
     }
     return true;
+}
+
+QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
+                                            const QVector<ThemeColorRole>& roles)
+{
+    QSet<QString> bound;
+    for (const auto& role : roles)
+        for (const auto& binding : role.bindings)
+            bound.insert(binding.target);
+    const auto declared = [&](const QString& key) {
+        return bound.contains(key) || documents.tokens.colors.contains(key)
+            || documents.log.colors.contains(key);
+    };
+    QMap<QString, QString> sources;
+    const auto inherit = [&](const QString& target, const QString& source) {
+        if (!declared(target) && !sources.contains(target) && declared(source))
+            sources.insert(target, source);
+    };
+    inherit(QStringLiteral("accent.secondary"), QStringLiteral("status.info"));
+    inherit(QStringLiteral("slider.track"), QStringLiteral("background.tertiary"));
+    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.secondary"));
+    inherit(QStringLiteral("qtAds.activeTabAccent"), QStringLiteral("accent.primary"));
+    inherit(QStringLiteral("log.category"), QStringLiteral("status.info"));
+    inherit(QStringLiteral("log.category"), QStringLiteral("text.secondary"));
+    inherit(QStringLiteral("tool.play"), QStringLiteral("status.success"));
+    inherit(QStringLiteral("tool.all"), QStringLiteral("status.success"));
+    inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
+    inherit(QStringLiteral("tool.capture"), QStringLiteral("status.error"));
+    inherit(QStringLiteral("tool.reset"), QStringLiteral("status.warning"));
+    inherit(QStringLiteral("tool.remote"), QStringLiteral("status.warning"));
+    return sources;
 }
 
 bool collectRoleOverrides(const SemanticDocuments& documents,
@@ -2047,6 +2018,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
         totalBytes += package->manifestBytes;
     }
     SemanticDocuments merged;
+    ThemePackageCandidate candidate;
     QVector<ThemeColorRole> colorRoles = studioDefaultColorRoles();
     QList<ColorPalette> palettes = createStudioDefaultPalettes();
     QString defaultPaletteId = QStringLiteral("dark");
@@ -2063,6 +2035,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
         overlay(effective, *documents);
         if (documents->colors)
         {
+            candidate.usesStudioDefaultColorRoles = false;
             colorRoles = documents->colors->roles;
             if (!validateColorBindings(colorRoles, snapshot,
                     package->displayRoot + QLatin1Char('/') + *package->manifest.entries.colors,
@@ -2073,6 +2046,11 @@ ThemePackageLoadResult loadThemePackageCandidate(
         if (!collectRoleOverrides(*documents, *package, colorRoles, snapshot,
                                   roleOverrides, result.diagnostics))
             return result;
+        const auto legacyInfo = documents->tokens.colors.constFind(QStringLiteral("status.info"));
+        if (candidate.usesStudioDefaultColorRoles && legacyInfo != documents->tokens.colors.cend()
+            && !roleOverrides.contains(QStringLiteral("accent.secondary")))
+            roleOverrides.insert(QStringLiteral("accent.secondary"), QColor(*legacyInfo));
+        const auto sources = inheritedColorSources(effective, colorRoles);
         if (documents->colors)
         {
             if (!applySemantics(*documents, *package, effective.assets, snapshot,
@@ -2083,6 +2061,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
             for (const auto& definition : documents->colors->palettes)
             {
                 ThemeSnapshot paletteSnapshot = snapshot;
+                paletteSnapshot.inheritedColorSources = sources;
                 paletteSnapshot.colorScheme = definition.colorScheme;
                 if (!resolveThemeColors(paletteSnapshot, colorRoles, definition.colors))
                 {
@@ -2100,10 +2079,12 @@ ThemePackageLoadResult loadThemePackageCandidate(
             for (auto& palette : palettes)
             {
                 ThemeSnapshot paletteSnapshot = *palette.snapshot;
+                paletteSnapshot.inheritedColorSources = sources;
                 if (!applySemantics(*documents, *package, effective.assets,
                                     paletteSnapshot, result.diagnostics))
                     return result;
                 overlayMap(palette.colors, roleOverrides);
+                normalizeOpaqueThemeColors(colorRoles, palette.colors, palette.snapshot->ui.colors.bgPrimary);
                 if (!resolveThemeColors(paletteSnapshot, colorRoles, palette.colors))
                 {
                     result.diagnostics.append(diagnostic(ThemePackageErrorCode::InvalidColor,
@@ -2120,7 +2101,6 @@ ThemePackageLoadResult loadThemePackageCandidate(
         merged = std::move(effective);
     }
 
-    ThemePackageCandidate candidate;
     if (packages.value(themeId).manifest.previewAssetId
         && !merged.assets.assets.contains(
             *packages.value(themeId).manifest.previewAssetId))

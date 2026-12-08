@@ -45,7 +45,7 @@
 #include <QToolButton>
 #include <QWidget>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -59,6 +59,26 @@ QStringList appearanceStates(const QStyleOption* option)
         if (header->position == QStyleOptionHeader::Beginning) states.append(QStringLiteral("first"));
         if (header->position == QStyleOptionHeader::End) states.append(QStringLiteral("last"));
         if (header->position == QStyleOptionHeader::OnlyOneSection) states.append(QStringLiteral("only-one"));
+    }
+    if (const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option)) {
+        switch (tab->shape) {
+        case QTabBar::RoundedNorth:
+        case QTabBar::TriangularNorth:
+            states.append(QStringLiteral("top"));
+            break;
+        case QTabBar::RoundedSouth:
+        case QTabBar::TriangularSouth:
+            states.append(QStringLiteral("bottom"));
+            break;
+        case QTabBar::RoundedWest:
+        case QTabBar::TriangularWest:
+            states.append(QStringLiteral("left"));
+            break;
+        case QTabBar::RoundedEast:
+        case QTabBar::TriangularEast:
+            states.append(QStringLiteral("right"));
+            break;
+        }
     }
     if (const auto* item = qstyleoption_cast<const QStyleOptionViewItem*>(option))
         if (item->features & QStyleOptionViewItem::Alternate) states.append(QStringLiteral("alternate"));
@@ -129,10 +149,12 @@ void paintVisual(QPainter* painter, QRect rect, const ControlVisual& visual,
     const bool rounded = std::any_of(radii.begin(), radii.end(), [](const QSizeF& radius) { return !radius.isNull(); });
     painter->setRenderHint(QPainter::Antialiasing, rounded);
     const QPainterPath outer = roundedPath(bounds, radii);
-    if (visual.background.isValid()) {
+    if (visual.background.isValid() || visual.backgroundOverlay.isValid()) {
         const QMarginsF inset(visual.borders.left() / 2.0, visual.borders.top() / 2.0,
                               visual.borders.right() / 2.0, visual.borders.bottom() / 2.0);
-        painter->fillPath(rounded ? roundedPath(bounds, radii, inset) : outer, visual.background);
+        const auto fill = rounded ? roundedPath(bounds, radii, inset) : outer;
+        if (visual.background.isValid()) painter->fillPath(fill, visual.background);
+        if (visual.backgroundOverlay.isValid()) painter->fillPath(fill, visual.backgroundOverlay);
     }
     if (!visual.borders.isNull()) {
         painter->setRenderHint(QPainter::Antialiasing);
@@ -300,6 +322,13 @@ void refreshPalette(QWidget* widget, ThemeManager& manager, QStyle::State state)
     if (palette != widget->palette()) widget->setPalette(palette);
 }
 
+void showTextStart(QLineEdit* edit)
+{
+    if (!edit->hasFocus() && !edit->hasSelectedText()
+        && !qobject_cast<QAbstractSpinBox*>(edit->parentWidget()))
+        edit->setCursorPosition(0);
+}
+
 class InputValidation : public QObject
 {
 public:
@@ -334,10 +363,7 @@ private:
             if (auto* combo = qobject_cast<QComboBox*>(editor_->parentWidget()))
                 field = combo;
         }
-        const bool emptyMixedValue = field->property("mixedAcrossPlatforms").toBool()
-            && editor_->text().isEmpty();
-        QtControlSkin::setSemanticProperty(field, "inputInvalid",
-                                           rejected || (!acceptable && !emptyMixedValue));
+        QtControlSkin::setSemanticProperty(field, "inputInvalid", rejected || !acceptable);
     }
 
     QLineEdit* editor_;
@@ -427,6 +453,12 @@ void HarkenStyle::polish(QWidget* widget)
             connect(combo, &QComboBox::currentIndexChanged, this, [this, widget] {
                 refreshWidgetAppearance(widget, theme());
             });
+        if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
+            connect(edit, &QLineEdit::textChanged, this, [edit] {
+                if (!edit->isModified()) showTextStart(edit);
+            });
+            showTextStart(edit);
+        }
         if (auto* tree = qobject_cast<QTreeView*>(widget))
             connect(tree, &QTreeView::collapsed, this, [tree] {
                 QAccessibleTableModelChangeEvent event(tree, QAccessibleTableModelChangeEvent::ModelReset);
@@ -504,6 +536,11 @@ bool HarkenStyle::eventFilter(QObject* watched, QEvent* event)
             refresh = true;
             break;
         case QEvent::FocusOut:
+            if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
+                const auto reason = static_cast<QFocusEvent*>(event)->reason();
+                if (reason != Qt::ActiveWindowFocusReason && reason != Qt::PopupFocusReason)
+                    QTimer::singleShot(0, edit, [edit] { showTextStart(edit); });
+            }
             state &= ~State_HasFocus;
             refresh = true;
             break;
@@ -514,6 +551,9 @@ bool HarkenStyle::eventFilter(QObject* watched, QEvent* event)
             if (qobject_cast<QAbstractButton*>(widget)) { state &= ~State_Sunken; refresh = true; }
             break;
         case QEvent::EnabledChange:
+            if (widget->property("readOnlyNumbers").toBool())
+                scheduleAppearanceRefresh(widget);
+            [[fallthrough]];
         case QEvent::Show:
             refresh = true;
             break;
@@ -576,6 +616,13 @@ int HarkenStyle::styleHint(StyleHint hint, const QStyleOption* option,
 int HarkenStyle::pixelMetric(PixelMetric metric, const QStyleOption* option,
                             const QWidget* widget) const
 {
+    if ((metric == PM_IndicatorWidth || metric == PM_IndicatorHeight) && qobject_cast<const QAbstractItemView*>(widget)) {
+        const auto indicator = theme().widgetAppearance().visual(widget, option ? option->state : widgetState(widget), u"indicator");
+        if (indicator.size.isValid()) {
+            const QSize size = indicator.size.grownBy(indicator.margin + indicator.borders + indicator.padding);
+            return metric == PM_IndicatorWidth ? size.width() : size.height();
+        }
+    }
     if (metric == PM_DefaultFrameWidth && widget) {
         const auto visual = theme().widgetAppearance().visual(widget, option ? option->state : widgetState(widget));
         if (visual.borderSpecified) return 0;
@@ -664,8 +711,14 @@ QRect HarkenStyle::subElementRect(SubElement element, const QStyleOption* option
         const auto visual = theme().widgetAppearance().visual(widget, option->state, u"tab");
         if (const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option)) {
             QStyleOptionTab copy = *tab;
-            copy.rect = option->rect.marginsRemoved(visual.padding + visual.borders + visual.margin);
-            return QProxyStyle::subElementRect(element, &copy, widget);
+            const auto insets = visual.padding + visual.borders + visual.margin;
+            copy.rect = option->rect.marginsRemoved(insets);
+            QRect text = QProxyStyle::subElementRect(element, &copy, widget);
+            if (tab->shape == QTabBar::RoundedEast || tab->shape == QTabBar::TriangularEast)
+                text.translate(insets.top(), insets.right());
+            if (tab->shape == QTabBar::RoundedWest || tab->shape == QTabBar::TriangularWest)
+                text.translate(insets.bottom(), insets.left());
+            return text;
         }
     }
     if (widget && (element == SE_ItemViewItemText || element == SE_ItemViewItemDecoration
@@ -840,6 +893,7 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
             surface = true;
             break;
         case PE_FrameTabWidget:
+            paintVisual(painter, widget->rect(), theme().widgetAppearance().visual(widget, option->state));
             part = u"pane";
             surface = true;
             break;
@@ -862,13 +916,20 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
             break;
         case PE_PanelItemViewItem:
         case PE_PanelItemViewRow: {
-            const auto visual = theme().widgetAppearance().visual(widget, option->state, u"item", appearanceStates(option));
-            if (visual.background.isValid()) paintVisual(painter, option->rect, visual);
-            else if (const auto* item = qstyleoption_cast<const QStyleOptionViewItem*>(option)) {
-                if (item->state & State_Selected) painter->fillRect(item->rect, item->palette.brush(QPalette::Highlight));
-                else if (item->backgroundBrush.style() != Qt::NoBrush) painter->fillRect(item->rect, item->backgroundBrush);
-                else if (item->features & QStyleOptionViewItem::Alternate) painter->fillRect(item->rect, item->palette.brush(QPalette::AlternateBase));
+            auto visual = theme().widgetAppearance().visual(widget, option->state, u"item", appearanceStates(option));
+            if (const auto* item = qstyleoption_cast<const QStyleOptionViewItem*>(option)) {
+                if (element == PE_PanelItemViewRow && visual.backgroundOverlay.isValid()) {
+                    const auto* tree = qobject_cast<const QTreeView*>(widget);
+                    if (!tree || tree->visualRect(tree->indexAt(item->rect.center())).intersects(item->rect))
+                        visual.backgroundOverlay = QColor();
+                }
+                if (!visual.background.isValid()) {
+                    if (item->state & State_Selected) painter->fillRect(item->rect, item->palette.brush(QPalette::Highlight));
+                    else if (item->backgroundBrush.style() != Qt::NoBrush) painter->fillRect(item->rect, item->backgroundBrush);
+                    else if (item->features & QStyleOptionViewItem::Alternate) painter->fillRect(item->rect, item->palette.brush(QPalette::AlternateBase));
+                }
             }
+            if (visual.background.isValid() || visual.backgroundOverlay.isValid()) paintVisual(painter, option->rect, visual);
             return;
         }
         default:
@@ -1056,7 +1117,7 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
         drawControl(CE_TabBarTabLabel, option, painter, widget);
         return;
     case CE_TabBarTabShape:
-        paintVisual(painter, option->rect, theme().widgetAppearance().visual(widget, option->state, u"tab"), true);
+        paintVisual(painter, option->rect, theme().widgetAppearance().visual(widget, option->state, u"tab", appearanceStates(option)), true);
         return;
     case CE_TabBarTabLabel:
         if (const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option)) {

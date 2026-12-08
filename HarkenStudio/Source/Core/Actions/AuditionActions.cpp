@@ -1,5 +1,6 @@
 
 #include "../CommandSchemas.h"
+#include "../CommandArgumentValidator.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
 #include "../AudioEngine.h"
@@ -10,11 +11,14 @@
 #include "../ProjectTypes.h"
 #include "../AuditionManager.h"
 #include "../Components/VSelection.h"
+#include "../LanguageContextService.h"
+#include "../PlatformContextService.h"
+#include "../PreviewMediaModeService.h"
 
 #include <cmath>
 #include <limits>
 
-namespace VNX {
+namespace harken::studio {
 
 
 static ActionResult auditionNotAvailable()
@@ -53,10 +57,63 @@ static bool parseNonNegativeExactInt64(const QJsonValue& value,
 
 
 void registerAuditionActions(ActionManager& mgr,
-                              HarkenEditor::AuditionManager* auditionManager,
+                              harken::studio::AuditionManager* auditionManager,
                               AudioEngine* engine)
 {
-    using namespace HarkenEditor;
+    using namespace harken::studio;
+
+    for (const auto* name : {"get_preview_context", "set_preview_context"}) {
+        ActionDef def;
+        def.id = QLatin1String(name);
+        def.displayName = def.id == "get_preview_context" ? "Get Preview Context" : "Set Preview Context";
+        def.category = "audition";
+        def.paramSchema = commandInputSchema(def.id);
+        def.undoable = false;
+        def.handler = [id = def.id](const QJsonObject& args) -> ActionResult {
+            const auto failure = [](const QString& code, const QString& message) {
+                ActionResult result{};
+                result.errorCode = code;
+                result.errorMessage = message;
+                return result;
+            };
+            QString error;
+            if (!validateCommandArguments(args, commandInputSchema(id), &error))
+                return failure("INVALID_ARGUMENTS", error);
+            const auto* project = ProjectManager::instance().currentProject();
+            if (!project)
+                return failure("NO_PROJECT_OPEN", "No project is currently open");
+
+            auto& platforms = PlatformContextService::instance();
+            auto& languages = LanguageContextService::instance();
+            auto& media = PreviewMediaModeService::instance();
+            const auto platform = ProjectPlatformSemantics::parseId(args.value("platform_id").toString());
+            if (args.contains("platform_id") && (!platform || !ProjectPlatformSemantics::find(project->platforms, *platform)))
+                return failure("INVALID_ARGUMENTS", "platform_id must identify a platform in the open project");
+            const QString language = args.value("language").toString();
+            if (args.contains("language") && !languages.availableLanguages().contains(language))
+                return failure("INVALID_ARGUMENTS", "language must identify a language in the open project");
+
+            const auto& context = platforms.context();
+            if (platform)
+                platforms.setSelected({*platform}, *platform, args.value("all_platforms").toBool(context.all));
+            else if (args.contains("all_platforms"))
+                platforms.setAll(args.value("all_platforms").toBool());
+            if (args.contains("language"))
+                languages.setLanguage(language);
+            if (args.contains("media_mode"))
+                media.setMode(args.value("media_mode").toString() == "Converted"
+                    ? PreviewMediaMode::Converted : PreviewMediaMode::Original);
+
+            ActionResult result{};
+            result.success = true;
+            result.data = {{"platform_id", ProjectPlatformSemantics::idString(context.primary)},
+                           {"all_platforms", context.all},
+                           {"language", languages.language()},
+                           {"media_mode", media.mode() == PreviewMediaMode::Converted ? "Converted" : "Original"}};
+            return result;
+        };
+        mgr.registerAction(def);
+    }
 
     {
         ActionDef def;
@@ -168,10 +225,17 @@ void registerAuditionActions(ActionManager& mgr,
             float fadeMs = static_cast<float>(args["fade_ms"].toDouble(0));
             if (tid == 0) {
                 auditionManager->stopAll(fadeMs);
-                return {true, QJsonObject{{"action", "stop_all"}, {"fade_ms", static_cast<double>(fadeMs)}}};
+            } else {
+                auditionManager->stop(tid, fadeMs);
             }
-            auditionManager->stop(tid, fadeMs);
-            return {true, QJsonObject{{"auditionID", static_cast<int>(tid)}, {"action", "stopped"}}};
+            QJsonObject data = auditionManager->stopIpcSnapshot(tid);
+            data.insert("auditionID", static_cast<qint64>(tid));
+            data.insert("action", tid == 0 ? "stop_all" : "stop");
+            data.insert("fade_ms", static_cast<double>(fadeMs));
+            if (data.value("failed_count").toInt() != 0)
+                return {false, data, "STOP_AUDITION_FAILED",
+                        "The audition could not be stopped. It remains available for another stop request."};
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -202,7 +266,7 @@ void registerAuditionActions(ActionManager& mgr,
             }
             const auto result = auditionManager->setPositionSamples(tid, samplePos);
             const QString state = result.result
-                    == HarkenEditor::Bridge::kEngineOk
+                    == harken::studio::bridge::kEngineOk
                 ? QStringLiteral("accepted")
                 : QStringLiteral("rejected");
             auto response = AdvancedActionDetail::fromEngineResult(
@@ -319,13 +383,24 @@ void registerAuditionActions(ActionManager& mgr,
             const auto* selection = item->comp<VSelection>();
             if (!selection || selection->mode == SelectionMode::Match || selection->mode == SelectionMode::Blend)
                 return {false, {}, "INVALID_PARAM", "Container has no selection memory"};
-            if (harkenstudio::IsNull(item->runtimeId()))
+            if (harken::studio::types::IsNull(item->runtimeId()))
                 return {false, {}, "NOT_READY", "Container has no runtime identity"};
+            const auto barrier = engine->currentWorldPlaybackBarrier();
+            if (barrier.state != RuntimeSyncCoordinator::RevisionBarrierState::Ready) {
+                QJsonObject data{
+                    {"runtime_sync_status", static_cast<int>(barrier.failure)},
+                    {"project_session_id", QString::number(barrier.projectSessionId)},
+                    {"authoring_revision", QString::number(barrier.requiredRevision)}};
+                if (barrier.state == RuntimeSyncCoordinator::RevisionBarrierState::Pending)
+                    return {false, data, "RUNTIME_SYNC_PENDING",
+                        "The current project is still being prepared for reset. The reset has not been applied."};
+                return {false, data, "RUNTIME_SYNC_FAILED", "The current project could not be prepared for reset."};
+            }
             const int32_t status = auditionManager->resetPreviewContainer(
                 item->runtimeId());
-            if (HarkenEditor::AuditionManager::previewResetSucceeded(status))
+            if (harken::studio::AuditionManager::previewResetSucceeded(status))
                 return {true, QJsonObject{{"status", status}}};
-            if (HarkenEditor::AuditionManager::previewResetBackpressured(status))
+            if (harken::studio::AuditionManager::previewResetBackpressured(status))
                 return {false, {}, "BACKPRESSURE", "Preview reset was backpressured"};
             return {false, {}, "RESET_FAILED", "Preview reset refused"};
         };

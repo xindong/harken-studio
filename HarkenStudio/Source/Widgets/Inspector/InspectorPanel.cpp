@@ -12,12 +12,12 @@
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeManager.h"
-#include "Core/AssetPipeline/PlatformProfile.h"
 #include "Core/AssetPipeline/WaveformCache.h"
 #include "Core/AudioEngine.h"
 #include "Core/FontManager.h"
 #include "Widgets/Common/ReferenceImpactDialog.h"
 #include "Widgets/Common/SearchField.h"
+#include "Widgets/EffectEditor/EffectEditorPanel.h"
 
 #include <QVBoxLayout>
 #include <QFormLayout>
@@ -27,7 +27,7 @@
 #include <QDoubleSpinBox>
 #include <QTableWidget>
 #include <QInputDialog>
-#include <QMessageBox>
+#include "Core/MessageBox.h"
 #include <QApplication>
 #include <cmath>
 
@@ -44,7 +44,7 @@
 #include "Core/Components/VAudio.h"
 #include "Core/Components/VBus.h"
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -123,11 +123,17 @@ InspectorPanel::InspectorPanel(QWidget* parent)
     });
     connect(&ProjectManager::instance(), &ProjectManager::busChanged,
             this, [this](uint32_t busID, const QString& prop, const QObject* origin) {
-        if ((prop != QLatin1String("sends") && prop != QLatin1String("send")
-             && prop != QLatin1String("outputBusVolume"))
+        if ((prop != QLatin1String("sends") && prop != QLatin1String("sidechains")
+             && prop != QLatin1String("send") && prop != QLatin1String("outputBusVolume"))
             || (origin && ownsEditorOrigin(origin))) return;
-        if (auto* item = ProjectManager::instance().findBusItem(busID))
-            d->refreshBoundPages(item, prop == QLatin1String("send") ? QStringLiteral("sends") : prop);
+        auto* item = ProjectManager::instance().findBusItem(busID);
+        if (!item) return;
+        if (prop != QLatin1String("send")) {
+            d->refreshBoundPages(item, prop);
+            return;
+        }
+        d->refreshBoundPages(item, QStringLiteral("sends"));
+        d->refreshBoundPages(item, QStringLiteral("sidechains"));
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::itemMoved,
@@ -151,6 +157,7 @@ InspectorPanel::InspectorPanel(QWidget* parent)
             this, [this](QStringList) {
         ProjectItem* current = currentContextItem();
         const std::optional<PlacementContext> placement = placementContext_;
+        const auto selection = conversionSelection_;
         d->invalidateBuiltPages();
         if (!current)
             return;
@@ -158,6 +165,10 @@ InspectorPanel::InspectorPanel(QWidget* parent)
             showItemInspector(current, *placement);
         else
             showItemInspector(current);
+        QList<ProjectItem*> items;
+        for (const auto& guid : selection)
+            if (auto* item = ProjectManager::instance().findItemByGuid(guid)) items.append(item);
+        setConversionSelection(items);
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::itemCreated,
@@ -185,12 +196,13 @@ InspectorPanel::~InspectorPanel()
 
 void InspectorPanelPrivate::refreshBoundPages(ProjectItem* item, const QString& prop)
 {
+    if (prop == QLatin1String("sourceName") || prop == QLatin1String("dirty")) return;
     if (busEngine_ && currentBusItem_) {
         if (prop == QLatin1String("fieldGroups") || prop == QLatin1String("outputBusId")
             || prop == QLatin1String("outputBusVolume"))
             busEngine_->refreshField(QStringLiteral("inputs"));
         if (prop == QLatin1String("fieldGroups") || prop == QLatin1String("sends")
-            || prop == QLatin1String("send"))
+            || prop == QLatin1String("sidechains") || prop == QLatin1String("send"))
             busEngine_->refreshField(QStringLiteral("receives"));
     }
     const auto refreshOrRebind = [&](PropertyEditorEngine* engine, ProjectItem* current) {
@@ -253,8 +265,12 @@ void InspectorPanelPrivate::rebindHierarchyPages(ProjectItem* createdChild)
     rebind(variableEngine_,  currentVariableItem_);
 }
 
-void InspectorPanelPrivate::clearItemBindings()
+void InspectorPanelPrivate::clearItemBindings(ProjectItem* nextItem)
 {
+    if (effectEditor_ && (!nextItem || nextItem->type != ProjectItem::Type::Effect)) {
+        effectEditor_->clearEditor();
+        effectEditor_->hide();
+    }
     const std::array<PropertyEditorEngine*, 10> engines = {
         soundEngine_, layerEngine_, containerEngine_, trackEngine_, segmentEngine_,
         variableEngine_, busEngine_, actionEngine_, attenuationEngine_, effectEngine_};
@@ -333,7 +349,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
             if (!result.success
                 && (result.errorCode == QLatin1String("VARIABLE_RANGE_CURVE_CONFLICT")
                     || result.errorCode == QLatin1String("INVALID_VARIABLE_RANGE")))
-                QMessageBox::warning(q_ptr, QObject::tr("Cannot Change Variable Range"), result.errorMessage);
+                showWarningMessage(q_ptr, QObject::tr("Cannot Change Variable Range"), result.errorMessage);
             if (!result.success || field == QLatin1String("outputBusId")
                 || field == QLatin1String("range")
                 || PlayablePropertyAuthoringV1::fieldByName(field))
@@ -403,6 +419,22 @@ void InspectorPanelPrivate::setupUI()
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
 
+    contentSplitter_ = new QSplitter(Qt::Vertical, q_ptr);
+    contentSplitter_->setObjectName(QStringLiteral("inspectorEffectSplitter"));
+    contentSplitter_->setProperty("splitterRole", QStringLiteral("border"));
+    contentSplitter_->setHandleWidth(1);
+    contentSplitter_->setChildrenCollapsible(false);
+    mainLayout->addWidget(contentSplitter_);
+    auto* inspectorContent = new QWidget(contentSplitter_);
+    auto* inspectorLayout = new QVBoxLayout(inspectorContent);
+    inspectorLayout->setContentsMargins(0, 0, 0, 0);
+    inspectorLayout->setSpacing(0);
+    contentSplitter_->addWidget(inspectorContent);
+    QObject::connect(contentSplitter_, &QSplitter::splitterMoved, q_ptr, [this] {
+        if (effectEditor_ && !effectEditor_->isHidden())
+            effectEditorSizes_ = contentSplitter_->sizes();
+    });
+
     QWidget* searchContainer = new QWidget();
     QHBoxLayout* searchLayout = new QHBoxLayout(searchContainer);
     ThemeLayout::margins(searchLayout, ThemeLayout::Space::Panel);
@@ -412,7 +444,7 @@ void InspectorPanelPrivate::setupUI()
     QObject::connect(searchBox_, &QLineEdit::textChanged, q_ptr, &InspectorPanel::onSearchTextChanged);
     searchLayout->addWidget(searchBox_);
 
-    mainLayout->addWidget(searchContainer);
+    inspectorLayout->addWidget(searchContainer);
 
     scrollArea_ = new QScrollArea();
     scrollArea_->setWidgetResizable(true);
@@ -423,7 +455,7 @@ void InspectorPanelPrivate::setupUI()
     registerPages();
 
     scrollArea_->setWidget(stack_);
-    mainLayout->addWidget(scrollArea_);
+    inspectorLayout->addWidget(scrollArea_);
 
     stack_->setCurrentIndex(PageEmpty);
 }
@@ -502,6 +534,7 @@ void InspectorPanelPrivate::setupEmptyPage()
 
 void InspectorPanel::showEmpty()
 {
+    conversionSelection_.clear();
     placementContext_.reset();
     d->clearItemBindings();
     d->updateContext(QString(), QString());
@@ -529,6 +562,7 @@ InspectorPanelPrivate::Page pageForItemType(ProjectItem::Type type)
 
 void InspectorPanel::showItemInspector(ProjectItem* item)
 {
+    conversionSelection_.clear();
     placementContext_.reset();
     showItemInspectorImpl(item);
 }
@@ -536,8 +570,19 @@ void InspectorPanel::showItemInspector(ProjectItem* item)
 void InspectorPanel::showItemInspector(ProjectItem* item,
                                        const PlacementContext& placement)
 {
+    conversionSelection_.clear();
     placementContext_ = placement;
     showItemInspectorImpl(item);
+}
+
+void InspectorPanel::setConversionSelection(const QList<ProjectItem*>& items)
+{
+    conversionSelection_.clear();
+    for (const auto* item : items)
+        if (item) conversionSelection_.append(item->guid);
+    for (auto* engine : {d->soundEngine_, d->layerEngine_, d->containerEngine_,
+                        d->trackEngine_, d->segmentEngine_})
+        if (engine && engine->currentItem()) engine->setConversionSelection(items);
 }
 
 void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
@@ -549,7 +594,7 @@ void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
         return;
     }
 
-    d->clearItemBindings();
+    d->clearItemBindings(item);
 
     using P = InspectorPanelPrivate;
     const P::Page page = pageForItemType(item->type);
@@ -579,7 +624,8 @@ void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
     if (engine) {
         engine->bindItem(item);
     }
-
+    if (page == P::PageEffect && d->effectEditor_)
+        showEmbeddedEffectEditor();
 }
 
 const PlacementContext* InspectorPanel::placementContext() const
@@ -601,7 +647,7 @@ void InspectorPanel::showCanvasNode(uint32_t anchorId)
     {
         auto& pm = ProjectManager::instance();
         if (auto* busItem = pm.findBusItem(anchorId)) {
-            if (auto* bc = busItem->comp<VNX::VBus>()) {
+            if (auto* bc = busItem->comp<harken::studio::VBus>()) {
                 showBusInspector(busItem->objectID);
                 return;
             }
@@ -682,6 +728,39 @@ void InspectorPanel::requestEditorLaunch(const QString& slot)
 void InspectorPanel::requestEffectEditorSelection(const QUuid& ownerGuid, const QUuid& rowGuid)
 {
     emit effectEditorRequested(ownerGuid, rowGuid);
+}
+
+void InspectorPanel::requestEffectSelection(const QUuid& ownerGuid, const QUuid& rowGuid)
+{
+    emit effectSelectionChanged(ownerGuid, rowGuid);
+}
+
+void InspectorPanel::requestEffectEditorDetach(const QUuid& ownerGuid, const QUuid& rowGuid)
+{
+    emit effectEditorDetachRequested(ownerGuid, rowGuid);
+}
+
+void InspectorPanel::showEmbeddedEffectEditor()
+{
+    auto* item = currentContextItem();
+    if (!item || item->type != ProjectItem::Type::Effect) return;
+    if (!d->effectEditor_) {
+        d->effectEditor_ = new EffectEditorPanel(d->contentSplitter_,
+            EffectEditorPanel::Presentation::Embedded);
+        d->contentSplitter_->addWidget(d->effectEditor_);
+        d->contentSplitter_->setStretchFactor(0, 1);
+        d->contentSplitter_->setStretchFactor(1, 1);
+        connect(d->effectEditor_, &EffectEditorPanel::detachRequested,
+            this, &InspectorPanel::effectEditorDetachRequested);
+        d->effectEditor_->hide();
+    }
+    const bool wasHidden = d->effectEditor_->isHidden();
+    if (d->effectEditor_->ownerGuid() != item->guid)
+        d->effectEditor_->bindEffect(item->guid);
+    d->effectEditor_->show();
+    if (wasHidden)
+        d->contentSplitter_->setSizes(d->effectEditorSizes_.isEmpty()
+            ? QList<int>{height(), height()} : d->effectEditorSizes_);
 }
 
 void InspectorPanel::onSearchTextChanged(const QString& text)

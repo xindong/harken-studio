@@ -1,6 +1,7 @@
 // Log ring: wait-free producer records, drop-oldest overwrite, exact
 // drop accounting at drain time, and the engine-level drain contract
 // (records are consumed and counted even when no sink is configured).
+#include <harken/HarkenDevelopment.h>
 #include "Common/TestUtil.h"
 
 #include "harken/core/LogRing.h"
@@ -146,10 +147,10 @@ TEST(LogRing, DrainWithoutSinkStillConsumesAndCounts) {
     // arena too small for one accumulator plane emits exactly one
     // overflow record per block, so the expected drop count is exact.
     VnConfig config = MakeNullConfig(2, 256, 48000);
-    config.arenaBytes = 64;
     EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
     harken::Engine* engine = session.Engine();
+    engine->mixer.ArenaForTests().SetCapacityForTests(64);
 
     constexpr std::uint32_t kExtra = 44;
     const std::uint32_t blocks = harken::LogRing::kCapacity + kExtra;

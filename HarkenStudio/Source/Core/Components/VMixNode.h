@@ -7,17 +7,20 @@
 #include "../FilterSemantics.h"
 #include "../PropertyDescriptor.h"
 #include "../ProjectTypes.h"
+#include <harken_pack/PackBus.h>
+#include <harken_pack/PackProperties.h>
 
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 class VMixNode : public ReflectedComponent<VMixNode>
 {
@@ -37,6 +40,27 @@ public:
         return std::pow(10.0f, db / 20.0f);
     }
 
+    static QVariant routesToVariant(const std::vector<BusRoute>& routes, bool sidechain)
+    {
+        QVariantList out;
+        for (const auto& route : routes) out.push_back(route.toJson(sidechain).toVariantMap());
+        return out;
+    }
+
+    static bool routesFromVariant(const QVariant& value, bool sidechain, std::vector<BusRoute>& routes)
+    {
+        std::vector<BusRoute> parsed;
+        QSet<QUuid> ids;
+        for (const QVariant& entry : value.toList()) {
+            const auto route = BusRoute::fromJson(QJsonObject::fromVariantMap(entry.toMap()), sidechain);
+            if (!route || ids.contains(route->id)) return false;
+            ids.insert(route->id);
+            parsed.push_back(*route);
+        }
+        routes = std::move(parsed);
+        return true;
+    }
+
     VMixNode() = default;
     ~VMixNode() override = default;
 
@@ -52,9 +76,24 @@ public:
 
     uint32_t outputBusId     = 0;
     float    outputBusVolume = 0.0f;
-    harkenstudio::ObjectId outputBusRef{};
+    harken::studio::types::ObjectId outputBusRef{};
 
-    std::vector<Send> sends;
+    std::vector<BusRoute> sends;
+    std::vector<BusRoute> sidechains;
+
+    std::vector<Send> effectiveSends(PlatformScope scope) const
+    {
+        std::vector<Send> result;
+        for (const auto& row : sends) {
+            const auto route = row.forPlatform(scope);
+            result.push_back({route.targetBusID, dbToLinear(route.sendLevelDb), SendType::Send, false});
+        }
+        for (const auto& row : sidechains) {
+            const auto route = row.forPlatform(scope);
+            result.push_back({route.targetBusID, dbToLinear(route.sendLevelDb), SendType::Sidechain, route.duckTarget});
+        }
+        return result;
+    }
 
     BindingLedger bindings;
     EffectChainLedger effects;
@@ -69,6 +108,7 @@ public:
     void toJsonExtra(QJsonObject& j) const override
     {
         if (!sends.empty()) j[QStringLiteral("sends")] = QJsonArray::fromVariantList(getField(QStringLiteral("sends")).toList());
+        if (!sidechains.empty()) j[QStringLiteral("sidechains")] = QJsonArray::fromVariantList(getField(QStringLiteral("sidechains")).toList());
         if (!bindings.isEmpty()) j[QStringLiteral("bindings")] = bindings.toJson();
         if (!effects.isEmpty())  j[QStringLiteral("effects")]  = effects.toJson();
         if (!effectPlatforms.empty()) {
@@ -85,9 +125,12 @@ public:
         if (!value.isUndefined()
             && (!value.isObject() || !FilterSemantics::fromJson(value.toObject()))) return false;
         if (!ReflectedComponent<VMixNode>::fromJson(j)) return false;
-        return !j.contains(QStringLiteral("sends"))
-            || (j.value(QStringLiteral("sends")).isArray()
-                && setField(QStringLiteral("sends"), j.value(QStringLiteral("sends")).toVariant()));
+        for (const auto* key : {"sends", "sidechains"}) {
+            const auto routes = j.value(QLatin1String(key));
+            if (!routes.isUndefined()
+                && (!routes.isArray() || !setField(QLatin1String(key), routes.toVariant()))) return false;
+        }
+        return true;
     }
 
     void fromJsonExtra(const QJsonObject& j) override
@@ -111,10 +154,18 @@ inline const PropertySchema& VMixNode::schema()
     static const PropertySchema s = [] {
         auto schema = withOwner<VMixNode>({
         { .field="volume", .type=PropType::Float, .label="Volume", .section=PropertySection::Playback,
-          .unit=" dB", .min=-96.0, .max=24.0, .decimals=1, .flags={.sourceIndicator=true},
-          .get=VNX_PROP_GET(VMixNode, volume), .set=VNX_PROP_SET_F(VMixNode, volume) },
+          .unit=" dB", .min=HK_PACK_PROPERTY_VOLUME_MIN, .max=HK_PACK_PROPERTY_VOLUME_MAX, .decimals=1,
+          .flags={.sourceIndicator=true},
+          .get=VNX_PROP_GET(VMixNode, volume), .set=[](IComponent* c, const QVariant& v) {
+              auto* m = static_cast<VMixNode*>(c);
+              const bool bus = m->hostItem() && m->hostItem()->type == ProjectItem::Type::Bus;
+              m->volume = std::clamp(v.toFloat(), bus ? HK_PACK_BUS_VOLUME_MIN : HK_PACK_PROPERTY_VOLUME_MIN,
+                                     bus ? HK_PACK_BUS_VOLUME_MAX : HK_PACK_PROPERTY_VOLUME_MAX);
+              return true;
+          } },
         { .field="pitch", .type=PropType::Float, .label="Pitch", .section=PropertySection::Playback,
-          .unit=" cent", .min=-4800.0, .max=4800.0, .decimals=0, .flags={.sourceIndicator=true},
+          .unit=" cent", .min=HK_PACK_PROPERTY_PITCH_MIN, .max=HK_PACK_PROPERTY_PITCH_MAX, .decimals=0,
+          .flags={.sourceIndicator=true},
           .get=VNX_PROP_GET(VMixNode, pitch), .set=VNX_PROP_SET_F(VMixNode, pitch) },
         { .field="filter", .type=PropType::Struct, .label="Filter", .section=PropertySection::Playback,
           .def=FilterSemantics::toJson(FilterState{}).toVariantMap(),
@@ -131,7 +182,7 @@ inline const PropertySchema& VMixNode::schema()
           } },
         { .field="outputBusId", .type=PropType::ObjectRef, .label="Target", .section=PropertySection::Output,
           .aliases={"outputbusid"}, .refFilter=static_cast<int>(ProjectItem::Type::Bus),
-          .get=[](const VNX::IComponent* c){
+          .get=[](const harken::studio::IComponent* c){
               const auto* m = static_cast<const VMixNode*>(c);
               const ProjectItem* h = m->hostItem();
               if (h && h->type == ProjectItem::Type::Bus)
@@ -141,7 +192,7 @@ inline const PropertySchema& VMixNode::schema()
               }
               return QVariant(static_cast<qint64>(m->outputBusId));
           },
-          .set=[](VNX::IComponent* c, const QVariant& v) -> bool {
+          .set=[](harken::studio::IComponent* c, const QVariant& v) -> bool {
               auto* m = static_cast<VMixNode*>(c);
               const ProjectItem* h = m->hostItem();
               if (h && (h->type == ProjectItem::Type::Bus
@@ -149,72 +200,65 @@ inline const PropertySchema& VMixNode::schema()
               m->outputBusId = v.toUInt();
               return true;
           },
-          .serializeWhen=[](const VNX::IComponent* c){ return static_cast<const VMixNode*>(c)->outputBusId != 0; } },
+          .serializeWhen=[](const harken::studio::IComponent* c){ return static_cast<const VMixNode*>(c)->outputBusId != 0; } },
         { .field="outputBusRef", .type=PropType::ObjectRef, .label="Target", .section=PropertySection::Output,
           .flags={.serialize=false},
-          .get=[](const VNX::IComponent* c) { return QVariant::fromValue(
+          .get=[](const harken::studio::IComponent* c) { return QVariant::fromValue(
               static_cast<const VMixNode*>(c)->outputBusRef); },
           .set=[](IComponent* c, const QVariant& v) {
               auto* m = static_cast<VMixNode*>(c);
               if (m->hostItem() && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(m->hostItem()->type)) return false;
-              if (!v.canConvert<harkenstudio::ObjectId>()) return false;
-              m->outputBusRef = v.value<harkenstudio::ObjectId>();
+              if (!v.canConvert<harken::studio::types::ObjectId>()) return false;
+              m->outputBusRef = v.value<harken::studio::types::ObjectId>();
               return true;
           } },
         { .field="outputBusVolume", .type=PropType::Float, .label="Volume", .section=PropertySection::Output,
-          .unit=" dB", .min=-96.0, .max=24.0, .decimals=1, .aliases={"outputbusvolume"},
+          .unit=" dB", .min=HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME_MIN, .max=HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME_MAX,
+          .decimals=1, .aliases={"outputbusvolume"},
           .get=VNX_PROP_GET(VMixNode, outputBusVolume), .set=[](IComponent* c, const QVariant& v) {
               auto* m = static_cast<VMixNode*>(c);
               if (m->hostItem() && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(m->hostItem()->type)) return false;
               m->outputBusVolume = v.toFloat();
               return true;
           },
-          .serializeWhen=[](const VNX::IComponent* c){ return static_cast<const VMixNode*>(c)->outputBusVolume != 0.0f; } },
+          .serializeWhen=[](const harken::studio::IComponent* c){ return static_cast<const VMixNode*>(c)->outputBusVolume != 0.0f; } },
         { .field="sends", .type=PropType::List, .label="Sends", .section=PropertySection::Send,
           .elementSchema={
               { .field="targetBusID", .type=PropType::ObjectRef, .label="Target", .def=0u,
                 .refFilter=static_cast<int>(ProjectItem::Type::Bus) },
               { .field="sendLevel", .type=PropType::Float, .label="Volume", .unit=" dB",
-                .min=-96.0, .max=24.0, .def=0.0, .decimals=1,
-                .toolTip="Gain applied to the sent signal. In Ducking mode, this controls the detector input level, not the target bus attenuation." },
-              { .field="mode", .type=PropType::Enum, .label="Mode", .def=0,
-                .options={{"Mix", 0}, {"Ducking", 1}, {"Sidechain", 2}},
-                .toolTip="Mix adds audio to the target bus. Ducking drives built-in ducking on the target bus. Sidechain supplies an auxiliary signal to sidechain receivers." },
+                .min=HK_PACK_PROPERTY_SEND_LEVEL_MIN, .max=HK_PACK_PROPERTY_SEND_LEVEL_MAX, .def=0.0, .decimals=1,
+                .toolTip="Gain applied to the sent signal or sidechain detector input." },
           },
-          .get=[](const VNX::IComponent* c){
-              QVariantList out;
-              for (const Send& s : static_cast<const VMixNode*>(c)->sends) {
-                  QVariantMap row{
-                      { QStringLiteral("mode"), static_cast<int>(s.mode) },
-                      { QStringLiteral("targetBusID"), s.targetBusID },
-                      { QStringLiteral("sendLevel"),   linearToDb(s.sendLevel) } };
-                  if (!s.modeVolumesDb.empty())
-                      row.insert(QStringLiteral("modeVolumes"), sendModeVolumesJson(s.modeVolumesDb).toVariantMap());
-                  out.push_back(row);
-              }
-              return QVariant(out);
+          .get=[](const harken::studio::IComponent* c){
+              return routesToVariant(static_cast<const VMixNode*>(c)->sends, false);
           },
-          .set=[](VNX::IComponent* c, const QVariant& v) -> bool {
+          .set=[](harken::studio::IComponent* c, const QVariant& v) -> bool {
               auto* m = static_cast<VMixNode*>(c);
               if (m->hostItem() && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(m->hostItem()->type)) return false;
-              std::vector<Send> sends;
-              for (const QVariant& e : v.toList()) {
-                  const QVariantMap row = e.toMap();
-                  const auto modeValue = QJsonValue::fromVariant(row.value(QStringLiteral("mode")));
-                  const int mode = modeValue.toInt(-1);
-                  if (row.contains(QStringLiteral("mode")) && (!modeValue.isDouble()
-                      || modeValue.toDouble() != mode || mode < 0 || mode > 2)) return false;
-                  Send send{row.value(QStringLiteral("targetBusID")).toUInt(),
-                            dbToLinear(row.value(QStringLiteral("sendLevel")).toFloat()),
-                            static_cast<SendMode>(row.value(QStringLiteral("mode")).toInt())};
-                  if (!readSendModeVolumes(QJsonObject::fromVariantMap(row).value(QStringLiteral("modeVolumes")),
-                                           send.mode, send.modeVolumesDb)) return false;
-                  sends.push_back(std::move(send));
-              }
-              m->sends = std::move(sends);
-              return true;
+              return routesFromVariant(v, false, m->sends);
           },
-          .serializeWhen=[](const VNX::IComponent* c){ return !static_cast<const VMixNode*>(c)->sends.empty(); } },
+          .serializeWhen=[](const harken::studio::IComponent* c){ return !static_cast<const VMixNode*>(c)->sends.empty(); } },
+        { .field="sidechains", .type=PropType::List, .label="Sidechains", .section=PropertySection::Sidechain,
+          .elementSchema={
+              { .field="targetBusID", .type=PropType::ObjectRef, .label="Target", .def=0u,
+                .refFilter=static_cast<int>(ProjectItem::Type::Bus) },
+              { .field="sendLevel", .type=PropType::Float, .label="Volume", .unit=" dB",
+                .min=HK_PACK_PROPERTY_SEND_LEVEL_MIN, .max=HK_PACK_PROPERTY_SEND_LEVEL_MAX, .def=0.0, .decimals=1,
+                .toolTip="Gain applied to the sidechain detector input." },
+              { .field="duckTarget", .type=PropType::Bool, .label="Target Ducking", .def=false,
+                .options={{"Off", false, "Sidechain to..."}, {"On", true, "Sidechain to... (Ducking Enabled)"}},
+                .toolTip="Use this sidechain to drive built-in ducking on the target bus." },
+          },
+          .get=[](const harken::studio::IComponent* c){
+              return routesToVariant(static_cast<const VMixNode*>(c)->sidechains, true);
+          },
+          .set=[](harken::studio::IComponent* c, const QVariant& v) -> bool {
+              auto* m = static_cast<VMixNode*>(c);
+              if (m->hostItem() && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(m->hostItem()->type)) return false;
+              return routesFromVariant(v, true, m->sidechains);
+          },
+          .serializeWhen=[](const harken::studio::IComponent* c){ return !static_cast<const VMixNode*>(c)->sidechains.empty(); } },
         });
         constexpr std::array<PropertySection, 4> sections{
             PropertySection::FilterLowPass, PropertySection::FilterHighPass,

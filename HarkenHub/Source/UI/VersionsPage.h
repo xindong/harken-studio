@@ -5,7 +5,6 @@
 
 #include "Transactions/InstallIndex.h"
 #include "Transactions/InstallRequest.h"
-#include "Update/ServerVersionCatalog.h"
 #include "Versions/VersionScanner.h"
 
 class QFileSystemWatcher;
@@ -17,7 +16,7 @@ class QPushButton;
 class QTableWidget;
 class QTimer;
 
-namespace VNH {
+namespace harken::hub {
 
 class ProjectStore;
 class ButtonPulseAnimator;
@@ -64,13 +63,11 @@ private:
     void showRowMenu(const InstalledVersion& version, const QPoint& globalPos);
     void showAddVersionMenu();
     void addVersionRow(int row, const InstalledVersion& version,
-                       int linkedProjects);
+                       int linkedProjects, const QString& disambiguationSuffix);
     void beginAddVersion();
     void beginAddLocalBuild();
     void removeLocalBuild(const InstalledVersion& version);
     void setManagementButtonsEnabled(bool enabled);
-    void fetchManifestForPackage(const QString& packagePath);
-    void onCatalogFinished(const ServerVersionList& result);
     void beginInstallFromFiles(const QString& packagePath,
                                const QString& manifestPath,
                                bool explicitInstall,
@@ -82,7 +79,6 @@ private:
     void onPrepared(const InstallPreparation& preparation);
     void onElevatedPoll();
     void finishElevatedFlow(const QString& status);
-    void runSelfTest(const QString& buildId);
     void updateRepairBanner(const std::vector<InstalledVersionRecord>& broken);
     void updateSelectedIssue();
     void updateHubUpdateBanner();
@@ -123,7 +119,6 @@ private:
     QTimer* watchDebounceTimer_ = nullptr;
     QTimer* versionHighlightTimer_ = nullptr;
     ButtonPulseAnimator* serverUpdatePulse_ = nullptr;
-    ServerVersionCatalog* catalog_ = nullptr;
     VersionReleaseNotes* releaseNotes_ = nullptr;
     void* elevatedProcessHandle_ = nullptr;
     ElevatedMode elevatedMode_ = ElevatedMode::None;
@@ -132,8 +127,6 @@ private:
     bool autoDownloadStudio_ = true;
     QString activeTransactionId_;
     QString activeBuildId_;
-    QString pendingManifestPackagePath_;
-    QString pendingManifestBuildId_;
     QString highlightedExecutablePath_;
     QString highlightedRuntimeBuildId_;
     qint64 versionHighlightDeadlineMs_ = 0;

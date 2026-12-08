@@ -4,7 +4,7 @@
 #include <QDateTime>
 #include <QString>
 
-namespace VNH {
+namespace harken::hub {
 
 struct InstallPreparation
 {
@@ -13,6 +13,9 @@ struct InstallPreparation
     QString transactionId;
     QString version;
     QString buildId;
+    QString packageSha256;
+    QString manifestSha256;
+    bool standalonePackage = false;
 };
 
 class InstallRequest
@@ -24,6 +27,7 @@ public:
                                       const QByteArray& manifestPublicKey,
                                       const QDateTime& now,
                                       bool allowExpired = false);
+    static InstallPreparation prepareStandalone(const QString& packagePath);
 };
 
 }

@@ -1,5 +1,6 @@
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
+#include <harken/HarkenDevelopment.h>
 
 #include "MonitorCaptureHubTestHooks.h"
 #include "Engine.h"
@@ -18,7 +19,7 @@
 
 #include <gtest/gtest.h>
 
-#include "monitor_fixture_decode.h"
+#include "MonitorFixtureDecode.h"
 
 #include <cstdint>
 #include <cstring>
@@ -553,10 +554,10 @@ TEST(MonitorObserve, ActivatedInitRetainsProjectIdentityWhenOrdinaryUnloadRefuse
     const VnObjectId objectId{0x19, 0x37};
     std::uint64_t bodyBytes = 0;
     auto partition = PartitionPayload(kInitPackStableId, 1, 0, 0, &bodyBytes, 64, projectId);
-    ImageBuilder builder(harken::kPackKindInit);
-    builder.AddEntry(harken::kPackEntryKindPackRequirementBlock, kInitPackStableId,
+    ImageBuilder builder(HK_PACK_KIND_INIT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kInitPackStableId,
         RequirementPayload(kInitPackStableId, 1, 1, 0, bodyBytes));
-    builder.AddEntry(harken::kPackEntryKindCanonicalDefinitionPartition, kInitPackStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kInitPackStableId,
         std::move(partition));
     AppendNeutralMasterSnapshot(&builder);
     auto bytes = builder.Build();
@@ -635,14 +636,14 @@ TEST(MonitorObserve, LegacyResidentMasterEffectRetainsIdentityAndPackOwnership) 
     const VnObjectId effectId{0x19, 0x37};
     const VnObjectId masterId{0x4d4153544552, 1};
     EXPECT_EQ(0u, harken::CanonicalSnapshotPackedBusIdV1(masterId));
-    ImageBuilder builder(harken::kPackKindResident);
+    ImageBuilder builder(HK_PACK_KIND_RESIDENT);
     harken::PackBusEntry master{};
     master.busId = masterId;
     master.parentBusId = VN_BUS_MASTER;
-    std::vector<std::uint8_t> masterBytes(harken::kPackBusBytes);
-    harken::SerializePackBus(master, masterBytes.data());
-    builder.AddEntry(harken::kPackEntryKindBus, masterId, std::move(masterBytes),
-        harken::kPackBusVintage);
+    std::vector<std::uint8_t> masterBytes(harken::kPackBytes<HkPackBus>);
+    harken::SerializePackRow<HkPackBus>(master, masterBytes.data());
+    builder.AddEntry(HK_PACK_ENTRY_KIND_BUS, masterId, std::move(masterBytes),
+        HK_PACK_BUS_VINTAGE);
     harken::PackBusEffectEntry effect{};
     effect.busId = masterId;
     effect.effectId = effectId;
@@ -651,9 +652,9 @@ TEST(MonitorObserve, LegacyResidentMasterEffectRetainsIdentityAndPackOwnership) 
     effect.faderPointGuard = 8;
     effect.paramCount = 1;
     effect.paramBytes = sizeof(float);
-    std::vector<std::uint8_t> effectBytes(harken::kPackBusEffectBytes);
-    harken::SerializePackBusEffect(effect, effectBytes.data());
-    builder.AddEntry(harken::kPackEntryKindBusEffect, 0, std::move(effectBytes));
+    std::vector<std::uint8_t> effectBytes(harken::kPackBytes<HkPackBusEffect>);
+    harken::SerializePackRow<HkPackBusEffect>(effect, effectBytes.data());
+    builder.AddEntry(HK_PACK_ENTRY_KIND_BUS_EFFECT, 0, std::move(effectBytes));
     auto bytes = builder.Build();
     auto config = harkentest::MakeNullConfig();
     config.gainEffectPoolCapacity = 1;
@@ -691,8 +692,8 @@ TEST(MonitorObserve, LegacyResidentMasterEffectRetainsIdentityAndPackOwnership) 
     ASSERT_NE(masterIndex, harken::kInvalidBusIndex);
     EXPECT_NE(masterIndex, engine.Engine()->buses.FindIndex(VN_BUS_MASTER));
     EXPECT_EQ(engine.Engine()->buses.ParentOf(masterIndex), 0u);
-    EXPECT_EQ(engine.Engine()->busEffectOwnerCookies[masterIndex][0], handle);
-    EXPECT_EQ(engine.Engine()->busEffectOwnerCookies[0][0], 0u);
+    EXPECT_EQ(engine.Engine()->busEffects.Get(masterIndex, 0).owner, handle);
+    EXPECT_EQ(engine.Engine()->busEffects.Get(0, 0).owner, 0u);
     harken::monitor::DrainOnceForTests();
     PollArgs poll;
     ASSERT_EQ(VN_OK, Vn_MonitorPoll(session, &poll.desc, &poll.result));
@@ -720,7 +721,7 @@ TEST(MonitorObserve, LegacyResidentMasterEffectRetainsIdentityAndPackOwnership) 
     ASSERT_EQ(VN_OK, Vn_Update());
     EXPECT_EQ(VN_IN_USE, Vn_UnloadPack(handle));
     EXPECT_EQ(masterIndex, engine.Engine()->buses.FindIndex(masterId));
-    EXPECT_EQ(handle, engine.Engine()->busEffectOwnerCookies[masterIndex][0]);
+    EXPECT_EQ(handle, engine.Engine()->busEffects.Get(masterIndex, 0).owner);
     harken::monitor::DrainOnceForTests();
     ASSERT_EQ(VN_OK, Vn_MonitorPoll(session, &poll.desc, &poll.result));
     for (std::uint64_t offset = 0; offset < poll.result.bytesWritten;) {
@@ -740,6 +741,8 @@ TEST(MonitorObserve, LegacyResidentMasterEffectRetainsIdentityAndPackOwnership) 
     ASSERT_EQ(VN_OK, Vn_Update());
     ASSERT_EQ(VN_OK, Vn_UnloadPack(handle));
     engine.Engine()->nullBackend.Pump(4);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    engine.Engine()->nullBackend.Pump(1);
     ASSERT_EQ(VN_OK, Vn_Update());
     harken::monitor::DrainOnceForTests();
     ASSERT_EQ(VN_OK, Vn_MonitorPoll(session, &poll.desc, &poll.result));
@@ -762,9 +765,9 @@ TEST(MonitorObserve, LegacyResidentMasterEffectRetainsIdentityAndPackOwnership) 
     }
     EXPECT_EQ(released, 1u);
     EXPECT_EQ(engine.Engine()->buses.FindIndex(masterId), harken::kInvalidBusIndex);
-    EXPECT_EQ(engine.Engine()->busEffectOwnerCookies[masterIndex][0], 0u);
+    EXPECT_EQ(engine.Engine()->busEffects.Get(masterIndex, 0).owner, 0u);
     EXPECT_EQ(engine.Engine()->buses.FindIndex(VN_BUS_MASTER), 0u);
-    EXPECT_EQ(engine.Engine()->busEffectOwnerCookies[0][0], 0u);
+    EXPECT_EQ(engine.Engine()->busEffects.Get(0, 0).owner, 0u);
     harken::monitor::StartDrainForTests();
     ASSERT_EQ(VN_OK, Vn_MonitorCloseSession(session));
 }
@@ -827,7 +830,7 @@ TEST(MonitorObserve, LifecycleActionQueueTransitionProducerPath) {
     harken::monitor::StopDrainForTests();
 
     harken::ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(3));
+    ASSERT_TRUE(actions.Reset());
     harken::ActionFiringStepResult pending{};
     pending.state = harken::ActionStepState::Pending;
     pending.authoredEventIndex = 0;
@@ -1041,7 +1044,7 @@ TEST(MonitorActionActivity, ChildResultsRetainIndependentIdentityAndTerminalOrde
         MonitorRequestOrigin::NativeAPI, VN_MONITOR_OPERATION_POST_ACTION};
     const auto origin = engine.Engine()->monitorEmitters.CaptureOrigin(emitter);
     ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(2));
+    ASSERT_TRUE(actions.Reset());
     PreparedActionFiring root, child;
     const auto project = harkentest::ObjectId(100);
     const auto owner = ActionFiringOwnerStamp::DirectWorld(7, project);
@@ -1132,7 +1135,7 @@ TEST(MonitorActionActivity, TerminalWaitsForPlayableRetirementAndKeepsOriginalRe
     const auto session = OpenActivityEvents();
     for (const bool stop : {false, true}) {
         ActionFiringTable actions;
-        ASSERT_TRUE(actions.Reset(1));
+        ASSERT_TRUE(actions.Reset());
         const MonitorRequestContext request{{harken::monitor::ExecutionEngineInstance(), stop ? 602u : 601u},
             MonitorRequestOrigin::NativeAPI, VN_MONITOR_OPERATION_POST_ACTION};
         PreparedActionFiring prepared;
@@ -1183,7 +1186,7 @@ TEST(MonitorActionActivity, DeferredExecutionAndActionHaveSeparateCompletionBoun
     ASSERT_EQ(VN_OK, engine.InitResult());
     const auto session = OpenActivityEvents();
     ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(1));
+    ASSERT_TRUE(actions.Reset());
     PreparedActionFiring prepared;
     ASSERT_TRUE(actions.PrepareRoot(harkentest::ObjectId(120), 7, 1, &prepared));
     ActionFiringStepResult step;
@@ -1219,7 +1222,7 @@ TEST(MonitorActionActivity, LargeActionStepsPublishOnceAcrossUpdatesAndRowReuse)
     ASSERT_EQ(VN_OK, engine.InitResult());
     const auto session = OpenActivityEvents();
     ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(1));
+    ASSERT_TRUE(actions.Reset());
     const std::set<std::uint32_t> indices{0, 63, 64, 127, 128, 9999};
     for (std::uint32_t reuse = 0; reuse < 2; ++reuse) {
         PreparedActionFiring prepared;
@@ -1260,7 +1263,7 @@ TEST(MonitorActionActivity, AbandonedPreparationAndUntriggeredCancellationDoNotE
     ASSERT_EQ(VN_OK, engine.InitResult());
     const auto session = OpenActivityEvents();
     ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(1));
+    ASSERT_TRUE(actions.Reset());
     PreparedActionFiring prepared;
     ASSERT_TRUE(actions.PrepareRoot(harkentest::ObjectId(130), 7, 1, &prepared));
     ActionFiringStepResult step;
@@ -1310,7 +1313,7 @@ TEST(MonitorObserve, LifecycleZeroStepActionEmitsAcceptThenResult) {
     harken::monitor::StopDrainForTests();
 
     harken::ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(1));
+    ASSERT_TRUE(actions.Reset());
     harken::PreparedActionFiring prepared{};
     ASSERT_TRUE(actions.PrepareRoot(harkentest::ObjectId(41), 7, 0, &prepared));
     const harken::ActionFiringHandle handle = prepared.Handle();
@@ -1390,7 +1393,7 @@ TEST(MonitorObserve, LifecycleMarkTreeStoppingEmitsActionStop) {
     harken::monitor::StopDrainForTests();
 
     harken::ActionFiringTable actions;
-    ASSERT_TRUE(actions.Reset(1));
+    ASSERT_TRUE(actions.Reset());
     harken::ActionFiringStepResult pending{};
     pending.state = harken::ActionStepState::Pending;
     pending.authoredEventIndex = 0;
@@ -1621,7 +1624,7 @@ TEST(MonitorObserve, EventSessionV2RejectsBadVintagesAndPreservesLegacyConstrain
     ASSERT_EQ(VN_OK, open());
     ASSERT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
     handle = 123;
-    desc.requestedExecutionFactVersion = 4;
+    desc.requestedExecutionFactVersion = 5;
     EXPECT_EQ(VN_MONITOR_UNSUPPORTED, open());
     EXPECT_EQ(123u, handle);
     desc.requestedExecutionFactVersion = 0;

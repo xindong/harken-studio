@@ -34,6 +34,7 @@
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QStyle>
+#include <QStyleOptionButton>
 #include <QToolButton>
 #include "Core/ToolTip.h"
 #include <QVBoxLayout>
@@ -47,7 +48,7 @@
 #include <utility>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -60,6 +61,22 @@ int floatEditorWidth()
 
 constexpr int kLeadColWeight = 220;
 constexpr int kTailColWeight = 200;
+
+class ListCheckBox final : public QCheckBox
+{
+public:
+    explicit ListCheckBox(QWidget* parent) : QCheckBox(parent)
+    {
+        setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    }
+
+    QSize sizeHint() const override
+    {
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        return style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, this).size();
+    }
+};
 
 class ListElementValidator : public QValidator
 {
@@ -146,7 +163,8 @@ public:
                     entries.move(source, target);
                     for (int i = 0; i < positions.size(); ++i) {
                         auto entry = entries[i].toMap();
-                        entry[anchorField()] = value_[positions[i]].toMap().value(anchorField());
+                        if (anchored())
+                            entry[anchorField()] = value_[positions[i]].toMap().value(anchorField());
                         value_[positions[i]] = entry;
                     }
                 } else {
@@ -159,10 +177,6 @@ public:
             }, [this](int, int) {
                 return canEdit();
             });
-
-        mixedLabel_ = box_->bodyMessage();
-        mixedLabel_->setText(tr("Mixed table\nSelect a single platform to edit"));
-        mixedLabel_->setObjectName(QStringLiteral("listMixedValue"));
 
         if (!d.flags.readOnly) {
             footer_ = buildFooter();
@@ -198,7 +212,7 @@ public:
 
     bool isReadOnly() const
     {
-        return desc_.flags.readOnly || runtimeReadOnly_ || mixed_;
+        return desc_.flags.readOnly || runtimeReadOnly_;
     }
 
     bool canEdit() const
@@ -225,19 +239,6 @@ public:
             rebuildRows();
     }
 
-    void setMixed(bool mixed)
-    {
-        if (mixed_ == mixed)
-            return;
-        mixed_ = mixed;
-        setProperty("mixed", mixed);
-        mixedLabel_->setVisible(mixed);
-        rows_->setVisible(!mixed);
-        if (footer_)
-            footer_->setVisible(!isReadOnly());
-        cancelEdits();
-    }
-
     void setValue(const QVariant& v)
     {
         const bool orderedAnchors = hasRowOrder_ && anchorCol_ == 0;
@@ -250,8 +251,7 @@ public:
             });
         bool sameRows = value_.size() == next.size();
         for (int row = 0; sameRows && row < next.size(); ++row) {
-            if (orderedAnchors && value_[row].toMap().value(QStringLiteral("id"))
-                != next[row].toMap().value(QStringLiteral("id")))
+            if (value_[row].toMap().value(QStringLiteral("id")) != next[row].toMap().value(QStringLiteral("id")))
                 sameRows = false;
             for (const auto& field : desc_.elementSchema)
                 if (field.type == PropType::ObjectRef
@@ -301,6 +301,12 @@ public:
         onPreviewFinished_ = std::move(finished);
     }
 
+    void setCellDecorator(std::function<QWidget*(QWidget*, const QVariantMap&, const QString&)> decorator)
+    {
+        cellDecorator_ = std::move(decorator);
+        rebuildRows();
+    }
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
@@ -330,7 +336,7 @@ protected:
                 return true;
             }
         }
-        if (event->type() == QEvent::MouseButtonPress && isEnabled() && !mixed_
+        if (event->type() == QEvent::MouseButtonPress && isEnabled()
             && watched->isWidgetType())
         {
             auto* w = static_cast<QWidget*>(watched);
@@ -384,7 +390,7 @@ private:
                 weight = ((ed.flags.readOnly || desc_.flags.readOnly)
                               ? floatReadOnlyWidth() : floatEditorWidth())
                     + 2 * ThemeManager::instance().metrics().table.cellPaddingX;
-            else if (ed.type == PropType::Enum || ed.type == PropType::ObjectRef)
+            else if (ed.type == PropType::Enum || ed.type == PropType::ObjectRef || ed.type == PropType::String)
                 weight = kTailColWeight;
             defaultShares_[ci] = weight;
             sum += weight;
@@ -515,7 +521,7 @@ private:
                 if (restoreFocus)
                     for (size_t i = 0; i < rowWidgets_.size(); ++i)
                         if (rowWidgets_[i]->property("selected").toBool()) {
-                            rowEditors_[i][0]->setFocus(Qt::OtherFocusReason);
+                            rowEditors_[i][0].editor->setFocus(Qt::OtherFocusReason);
                             break;
                         }
                 if (changed) notify();
@@ -572,14 +578,14 @@ private:
         }
         const auto choice = std::find_if(desc_.elementSchema.begin(), desc_.elementSchema.end(),
             [this](const auto& field) { return field.field == desc_.listAddChoiceField; });
-        if (choice == desc_.elementSchema.end() || choice->type != PropType::Enum) return;
+        if (choice == desc_.elementSchema.end() || choice->options.empty()) return;
         if (addMenu_) addMenu_->close();
         addMenu_ = new QMenu(this);
         addMenu_->setObjectName(QStringLiteral("listAddMenu_") + desc_.field);
         addMenu_->setAttribute(Qt::WA_DeleteOnClose);
         const uint64_t generation = ++selectionGeneration_;
         for (const auto& option : choice->options) {
-            auto* action = addMenu_->addAction(option.text);
+            auto* action = addMenu_->addAction(option.addActionText.isEmpty() ? option.text : option.addActionText);
             action->setData(option.value);
             QObject::connect(action, &QAction::triggered, this,
                 [this, generation, ownerAtOpen = boundObjectID_, field = choice->field, value = option.value] {
@@ -755,12 +761,17 @@ private:
             {
                 if (hasRowOrder_ && ci == 0) {
                     if (anchorCol_ == 0)
-                        static_cast<QLabel*>(rowEditors_[i][ci])->setText(elem.value(anchorField()).toString());
+                        static_cast<QLabel*>(rowEditors_[i][ci].editor)->setText(elem.value(anchorField()).toString());
                     continue;
                 }
                 const auto& ed = desc_.elementSchema[ci];
                 const QVariant v = elem.value(ed.field, ed.def);
-                QWidget* editor = rowEditors_[i][ci];
+                const auto& rowEditor = rowEditors_[i][ci];
+                QWidget* editor = rowEditor.editor;
+                if (ed.type == PropType::Float)
+                    updateReadableNumber(rowEditor.cell, v);
+                if (ed.type == PropType::Bool && desc_.flags.readOnly
+                    && v.isValid() != (qobject_cast<QCheckBox*>(editor) != nullptr)) return false;
                 const QSignalBlocker blocker(editor);
                 IFieldDrawer* drawer = ed.type != PropType::Float && ed.type != PropType::List
                     ? InspectorCustomizationRegistry::instance().fieldDrawer(ed.type) : nullptr;
@@ -773,8 +784,10 @@ private:
                     doubleSpin->setValue(v.toDouble());
                 else if (auto* intSpin = qobject_cast<QSpinBox*>(editor))
                     intSpin->setValue(v.toInt());
-                else if (auto* check = qobject_cast<QCheckBox*>(editor))
+                else if (auto* check = qobject_cast<QCheckBox*>(editor)) {
                     check->setChecked(v.toBool());
+                    refreshBoolean(check, ed, visibleRows[i]);
+                }
                 else if (auto* combo = qobject_cast<QComboBox*>(editor)) {
                     combo->setCurrentIndex(combo->findData(v));
                     refreshEnumOptions(combo, visibleRows[i], ed.field);
@@ -835,9 +848,6 @@ private:
         if (addBtn_)
             addBtn_->setEnabled(canEdit() && (!anchored() || freeAnchor().has_value()));
 
-        if (mixed_)
-            return;
-
         for (int i = 0; i < value_.size(); ++i)
         {
             const QVariantMap elem = value_[i].toMap();
@@ -859,12 +869,12 @@ private:
             const int last = static_cast<int>(desc_.elementSchema.size()) - 1;
             const auto& shares = defaultShares_;
             QList<QWidget*> cells;
-            std::vector<QWidget*> editors;
+            std::vector<RowEditor> editors;
             for (int ci = 0; ci <= last; ++ci)
             {
                 if (hasRowOrder_ && ci == 0) {
                     auto* number = box_->createRowNumber(row, i, anchorCol_ == 0
-                        ? std::optional<int>(elem.value(anchorField()).toInt()) : std::nullopt);
+                        ? elem.value(anchorField()).toInt() : static_cast<int>(rowWidgets_.size()) + 1);
                     number->setEnabled(canEdit() || desc_.flags.readOnly);
                     if (desc_.flags.readOnly) {
                         number->setProperty("dragHandleRow", QVariant());
@@ -876,27 +886,37 @@ private:
                         number->setToolTip(tr("Double-click to edit index; drag to move row"));
                     h->addWidget(number);
                     cells.append(number);
-                    editors.push_back(number);
+                    editors.push_back({number, nullptr});
                     continue;
                 }
                 const auto& ed = desc_.elementSchema[ci];
                 const bool stretch = ci == last;
                 auto* cell = box_->createCell(row);
-                QWidget* editor =
-                    buildElementEditor(ed, i, elem.value(ed.field, ed.def), cell, stretch);
-                editors.push_back(editor);
+                const QVariant value = elem.value(ed.field, ed.def);
+                if (ed.type == PropType::Float)
+                    updateReadableNumber(cell, value);
+                QWidget* editor = buildElementEditor(ed, i, value, cell, stretch);
+                editors.push_back({editor, cell});
+                auto* slider = qobject_cast<ParameterSlider*>(editor);
+                const auto decorate = [&](QWidget* control) {
+                    return cellDecorator_ ? cellDecorator_(control, elem, ed.field) : control;
+                };
+                QWidget* placed = slider ? editor : decorate(editor);
                 // A width-capped editor in the stretch column pins to the right
                 // edge; expanding editors fill the cell instead.
                 DebugTint::tintContainer(cell, columnTintRole(ed, stretch));
-                const bool alignRight = stretch && editor->maximumWidth() < QWIDGETSIZE_MAX;
-                cell->addWidget(editor, alignRight ? 0 : 1,
-                                alignRight ? Qt::AlignRight : Qt::Alignment{});
-                if (auto* slider = qobject_cast<ParameterSlider*>(editor)) {
+                if (ed.type == PropType::Bool)
+                    cell->addWidget(placed, 0, Qt::AlignCenter);
+                else if (stretch && placed->maximumWidth() < QWIDGETSIZE_MAX)
+                    cell->addWidget(placed, 0, Qt::AlignRight);
+                else
+                    cell->addWidget(placed, 1);
+                if (slider) {
                     auto* valueEditor = new ParameterValueEditor(
                         slider->binding(), &ThemeManager::instance(), cell);
                     valueEditor->setCompact(true);
                     valueEditor->setEnabled(slider->isEnabled());
-                    cell->addWidget(valueEditor);
+                    cell->addWidget(decorate(valueEditor));
                 }
                 if (shares[ci] > 0)
                 {
@@ -920,6 +940,14 @@ private:
             rowWidgets_.back()->setProperty("lastRow", true);
     }
 
+    void refreshBoolean(QCheckBox* check, const PropertyDescriptor& field, int row)
+    {
+        if (!desc_.validateElement || field.flags.readOnly || isReadOnly()) return;
+        const auto error = elementError(row, field.field, !check->isChecked());
+        check->setEnabled(error.isEmpty());
+        check->setToolTip(error.isEmpty() ? field.toolTip : error);
+    }
+
     QWidget* buildElementEditor(const PropertyDescriptor& edIn, int row, const QVariant& v,
                                 QWidget* parent, bool stretch)
     {
@@ -927,8 +955,11 @@ private:
         ed.flags.readOnly = ed.flags.readOnly || isReadOnly();
         const uint64_t generation = rowGeneration_;
 
-        if (ed.type == PropType::Float)
-            return buildFloatEditor(ed, row, v, parent, stretch);
+        if (ed.type == PropType::Float) {
+            auto* editor = buildFloatEditor(ed, row, v, parent, stretch, edIn.flags.readOnly || desc_.flags.readOnly);
+            if (ed.flags.readOnly) editor->setEnabled(desc_.flags.readOnly || !runtimeReadOnly_);
+            return editor;
+        }
 
         if (ed.type != PropType::List)
         {
@@ -983,8 +1014,10 @@ private:
             }
             case PropType::Bool:
             {
-                auto* check = new QCheckBox(parent);
+                if (desc_.flags.readOnly && !v.isValid()) return new QLabel(parent);
+                auto* check = new ListCheckBox(parent);
                 check->setChecked(v.toBool());
+                refreshBoolean(check, ed, row);
                 QObject::connect(check, &QCheckBox::toggled, this,
                     [this, generation, row, field = ed.field](bool nv) {
                         applyElementChange(generation, row, field, nv);
@@ -1011,6 +1044,7 @@ private:
             }
             case PropType::String:
             {
+                if (desc_.flags.readOnly) return new QLabel(v.toString(), parent);
                 auto* edit = new QLineEdit(v.toString(), parent);
                 if (desc_.validateElement) {
                     edit->setValidator(new ListElementValidator(
@@ -1033,23 +1067,30 @@ private:
             default:
             {
                 auto* label = new QLabel(v.toString(), parent);
-                label->setEnabled(desc_.flags.readOnly || (!runtimeReadOnly_ && !mixed_));
+                label->setEnabled(desc_.flags.readOnly || !runtimeReadOnly_);
                 return label;
             }
         }
     }
 
+    void updateReadableNumber(TableCell* cell, const QVariant& value)
+    {
+        bool numeric = false;
+        const double number = value.toDouble(&numeric);
+        QtControlSkin::setSemanticProperty(cell, "readableNumber",
+            runtimeReadOnly_ && numeric && !value.isNull() && std::isfinite(number));
+    }
+
     QWidget* buildFloatEditor(const PropertyDescriptor& ed, int row, const QVariant& v,
-                              QWidget* parent, bool stretch)
+                              QWidget* parent, bool stretch, bool staticReadOnly)
     {
         const uint64_t generation = rowGeneration_;
-        if (ed.flags.readOnly)
+        if (staticReadOnly)
         {
             auto* label = new QLabel(formatDecimal(v.toDouble(), ed.decimals), parent);
             label->setToolTip(QStringLiteral("%1 %2").arg(label->text(), ed.unit.trimmed()).trimmed());
             label->setProperty("roValue", true);
             label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-            label->setEnabled(desc_.flags.readOnly || (!runtimeReadOnly_ && !mixed_));
             return label;
         }
 
@@ -1110,13 +1151,16 @@ private:
     PropertyDescriptor desc_;
     TableWidget* box_ = nullptr;
     QWidget* rows_ = nullptr;
-    QLabel* mixedLabel_ = nullptr;
     QWidget* footer_ = nullptr;
     QToolButton* addBtn_ = nullptr;
     QPointer<QMenu> addMenu_;
     QToolButton* removeBtn_ = nullptr;
     std::vector<QWidget*> rowWidgets_;
-    std::vector<std::vector<QWidget*>> rowEditors_;
+    struct RowEditor {
+        QWidget* editor;
+        TableCell* cell;
+    };
+    std::vector<std::vector<RowEditor>> rowEditors_;
     std::vector<int> defaultShares_;
     std::optional<FieldDomain> domain_;
     QPointer<QLineEdit> anchorEdit_;
@@ -1128,12 +1172,12 @@ private:
     uint64_t selectionGeneration_ = 0;
     uint64_t rowGeneration_ = 0;
     bool runtimeReadOnly_ = false;
-    bool mixed_ = false;
     bool previewActive_ = false;
     std::function<bool()> editGuard_;
     std::function<void(const QVariant&)> onChange_;
     std::function<void(const QVariant&)> onPreview_;
     std::function<void()> onPreviewFinished_;
+    std::function<QWidget*(QWidget*, const QVariantMap&, const QString&)> cellDecorator_;
 };
 
 }
@@ -1185,16 +1229,17 @@ void ListFieldDrawer::setWidgetPreviewCallbacks(QWidget* widget,
         w->setPreviewCallbacks(std::move(preview), std::move(finished));
 }
 
+void ListFieldDrawer::setWidgetCellDecorator(QWidget* widget,
+    std::function<QWidget*(QWidget*, const QVariantMap&, const QString&)> decorator)
+{
+    if (auto* w = dynamic_cast<ListFieldWidget*>(widget))
+        w->setCellDecorator(std::move(decorator));
+}
+
 void ListFieldDrawer::cancelWidgetEdits(QWidget* widget, bool preserveRows)
 {
     if (auto* w = dynamic_cast<ListFieldWidget*>(widget))
         w->cancelEdits(preserveRows);
-}
-
-void ListFieldDrawer::setWidgetMixed(QWidget* widget, bool mixed)
-{
-    if (auto* w = dynamic_cast<ListFieldWidget*>(widget))
-        w->setMixed(mixed);
 }
 
 }

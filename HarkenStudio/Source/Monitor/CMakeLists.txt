@@ -13,11 +13,11 @@ add_library(harken_editor_monitor_data STATIC
     MonitorCaptureControl.cpp
     MonitorRemoteStatus.h
     MonitorRemoteStatus.cpp
-    MonitorRemoteAllowlist.h
-    MonitorRemoteAllowlist.cpp
     MonitorRecordingBrowser.h
     MonitorRecordingBrowser.cpp
     MonitorSessionCompareUi.h
+    MonitorSessionCompare.cpp
+    MonitorSessionCompare.h
     MonitorSessionCompareUi.cpp
     MonitorCaptureControlHost.h
     MonitorCaptureControlHost.cpp
@@ -34,14 +34,9 @@ add_library(harken_editor_monitor_data STATIC
     MonitorProjectionTypes.h
     MonitorStateCut.h
     MonitorStateCut.cpp
-    MonitorGeneration.h
-    MonitorGeneration.cpp
     MonitorDrop.h
     MonitorDrop.cpp
 
-    # P2-5 availability
-    MonitorAvailability.h
-    MonitorAvailability.cpp
     # P2-6 session-file
     MonitorSessionFile.h
     MonitorSessionFile.cpp
@@ -78,6 +73,7 @@ target_include_directories(harken_editor_monitor_data PUBLIC
 target_link_libraries(harken_editor_monitor_data PUBLIC
     Qt6::Core
     harken_runtime_bridge
+    harken_buildinfo
 )
 
 if(MSVC)

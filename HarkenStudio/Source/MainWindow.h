@@ -54,14 +54,13 @@
 namespace QWK { class WidgetWindowAgent; }
 #endif
 
-namespace VNX {
-    struct ProjectConfig;
+namespace harken::studio {
     class ProjectExplorer;
     class Hierarchy;
     class InspectorPanel;
     class AudioEngine;
     class ProjectSerializer;
-    class SourceEditorPanel;
+    class FileViewerPanel;
     class ExternalEditorPanel;
     class EffectEditorPanel;
     class TimelineEditorPanel;
@@ -74,7 +73,6 @@ namespace VNX {
     class AIAssistantService;
     class IPCServer;
     class PanelInstanceRegistry;
-    class EditorShellRegistry;
     class LayoutController;
     class SelectionRouter;
     struct CurveSelection;
@@ -95,12 +93,12 @@ namespace VNX {
 class ControlPanel;
 class QPushButton;
 
-namespace HarkenEditor {
+namespace harken::studio {
     class AuditionManager;
-    namespace Bridge { class RemoteConnection; }
+    namespace bridge { class RemoteConnection; }
 }
 
-namespace VNX {
+namespace harken::studio {
 
 namespace Monitor { class EventCaptureController; }
 
@@ -110,9 +108,10 @@ class MainWindow : public QMainWindow
 
 public:
     void showRemoteConnect();
-    HarkenEditor::Bridge::RemoteConnection* remoteConnection() const { return remoteConnection_; }
+    harken::studio::bridge::RemoteConnection* remoteConnection() const { return remoteConnection_; }
     Monitor::EventCaptureController* eventCaptureController() const { return eventCaptureController_; }
     enum class PreferredOpenArea { CentralTab, Float, RestoreSaved };
+    enum class EditorOpenMode { Reuse, NewWindow };
 
     enum class InitializationMode { Immediate, Deferred };
 
@@ -174,17 +173,13 @@ public:
         bool* forwarded = nullptr);
     bool isProjectOpening() const { return projectOpenInProgress_; }
 
-    bool createProjectFromConfig(
-        const ProjectConfig& config,
-        std::function<void(StartupPhase)> startupProgress = {});
-
     void finishPreparedProject(const QString& path,
                                bool created,
                                std::function<void(StartupPhase)> startupProgress = {});
 
     IPCServer* ipcServer() const { return ipcServer_; }
 
-    HarkenEditor::AuditionManager* auditionManager() const { return auditionManager_; }
+    harken::studio::AuditionManager* auditionManager() const { return auditionManager_; }
     ProjectItem* auditionTarget() const;
 
     BlueprintCanvasWidget* blueprintCanvas() const { return blueprintCanvas_; }
@@ -223,13 +218,14 @@ public:
     void openItemInNewInspector(ProjectItem* item, PreferredOpenArea placement,
                                 bool syncSelection = true, const QObject* source = nullptr);
     InspectorPanel* inspectorShowingItem(ProjectItem* item, bool includeClosed = false) const;
-    void openOrFocusInspectorForItem(ProjectItem* item, const PlacementContext* placement = nullptr);
+    InspectorPanel* openOrFocusInspectorForItem(ProjectItem* item, const PlacementContext* placement = nullptr);
 
-    SourceEditorPanel* openSourceEditor(uint32_t sourceId);
+    FileViewerPanel* openFileViewer(uint32_t sourceId);
 
     ExternalEditorPanel* openCurveEditor(const CurveSelection& selection);
     ExternalEditorPanel* openExternalEditor(const ExternalEditorSelection& selection);
-    EffectEditorPanel* openEffectEditor(const QUuid& ownerGuid, const QUuid& rowGuid = {});
+    EffectEditorPanel* openEffectEditor(const QUuid& ownerGuid, const QUuid& rowGuid = {},
+                                       EditorOpenMode mode = EditorOpenMode::Reuse);
 
     Hierarchy* createHierarchyPanel();
     void closeHierarchyPanel(int panelId);
@@ -243,7 +239,7 @@ public:
     QWidget* workspacePanelContent(const QString& typeId, int panelId) const;
     QList<QWidget*> workspacePanelContents(const QString& typeId) const;
     int lastFocusedWorkspacePanelId(const QString& typeId) const;
-    QList<VNX::DockInstanceSpec> workspaceWindowInstanceSpecs() const;
+    QList<harken::studio::DockInstanceSpec> workspaceWindowInstanceSpecs() const;
     QList<QVariantMap> workspaceWindowSummaries() const;
     bool setWorkspaceWindowVisible(const QString& selector, bool visible,
                                    QVariantMap* summary = nullptr);
@@ -272,7 +268,6 @@ public:
     static void addRecentProject(const QString& path);
 
 private slots:
-    void onNewProject();
     void onOpenProject();
     void onNewProjectViaHub();
     void onOpenProjectViaHub();
@@ -336,7 +331,7 @@ private:
     void saveProjectLayout();
     void connectSignals();
     void enforceDisabledDocks();
-    SourceEditorPanel* focusedSourceEditorPanel() const;
+    FileViewerPanel* focusedFileViewerPanel() const;
     void setAuditionTarget(ProjectItem* item);
     
     void initEmptyProject();
@@ -348,7 +343,7 @@ private:
     void generateProjectPacks(const QStringList& platforms = {},
                               const QStringList& packPaths = {},
                                bool includeUnchecked = false,
-                               bool forceReexport = false, bool selfCleaning = false);
+                               bool forceReexport = false);
     void recordPackGenerationResult(const QString& packName, uint32_t objectID,
                                     bool success, const QString& outputPath,
                                     const QString& error, qint64 bytes,
@@ -394,19 +389,21 @@ private:
     ads::CDockWidget* assistantDock_ = nullptr;
 
     QPointer<PanelInstanceRegistry> panelRegistry_;
-    std::unique_ptr<EditorShellRegistry> editorShellRegistry_;
     LayoutController* layoutController_ = nullptr;
     SelectionRouter* selectionRouter_ = nullptr;
     BusController* busController_ = nullptr;
     std::unique_ptr<WorkspaceWindowManager> workspaceWindowManager_;
 
     QHash<QString, StandaloneEditorTypeInfo> standaloneEditorTypes_;
+    QUuid effectSelectionOwnerGuid_;
+    QUuid effectSelectionRowGuid_;
 
     InspectorPanel* createInspectorPanelWithId(int id, PreferredOpenArea placement, bool deferShow);
     Hierarchy* createHierarchyPanelWithId(int id, bool deferShow, bool deleteOnClose = true);
     MeterPanel* createMeterPanelWithId(int id, bool deferShow);
 
-    QWidget* createStandaloneEditorPanelWithId(const QString& type, int id, bool deferShow);
+    QWidget* createStandaloneEditorPanelWithId(const QString& type, int id, bool deferShow,
+                                               PreferredOpenArea placement = PreferredOpenArea::RestoreSaved);
     ads::CDockAreaWidget* inspectorBelowStandaloneEditorArea() const;
     void seedInspectorBelowEditorHeight(ads::CDockAreaWidget* inspectorArea,
                                         ads::CDockWidget* dock);
@@ -414,6 +411,7 @@ private:
     void setStandaloneEditorVisible(QWidget* editor, bool visible);
     void wireStandaloneEditorPin(QWidget* editor);
     ProjectItem* currentStandaloneEditorSelection() const;
+    void pushEffectSelectionToEditors(const QUuid& ownerGuid, const QUuid& rowGuid = {});
     void collapseUnrelatedStandaloneEditor(const QString& type, QWidget* editor,
                                           StandaloneEditorPushReason reason);
     QWidget* workspaceSingletonContent(const QString& typeId, bool materialize) const;
@@ -435,7 +433,8 @@ private:
     void refreshInspectorDockTitles();
     void refreshBoundEditorDockTitles(
         const QString& base, const QList<QWidget*>& panels,
-        const std::function<ProjectItem*(QWidget*)>& boundItem);
+        const std::function<QStringList(QWidget*)>& titlePath);
+    void refreshExternalEditorDockTitles();
     void refreshGridEditorDockTitles();
     void refreshTimelineEditorDockTitles();
 
@@ -448,7 +447,8 @@ private:
     AssistantPanel* assistantPanel_ = nullptr;
     QList<QPointer<QThread>> packExportThreads_;
 
-    HarkenEditor::AuditionManager* auditionManager_ = nullptr;
+    harken::studio::AuditionManager* auditionManager_ = nullptr;
+    bool auditionStopRequested_ = false;
     PlaybackControls* playbackControls_ = nullptr;
     ControlPanel* controlPanel_ = nullptr;
     ads::CDockWidget* controlDock_ = nullptr;
@@ -467,7 +467,7 @@ private:
 
 
     QMenu* panelsSubMenu_ = nullptr;
-    HarkenEditor::Bridge::RemoteConnection* remoteConnection_ = nullptr;
+    harken::studio::bridge::RemoteConnection* remoteConnection_ = nullptr;
     Monitor::EventCaptureController* eventCaptureController_ = nullptr;
 
     MonitorPerformanceChartSource monitorPerformanceChartSource_;
@@ -493,7 +493,7 @@ private:
     qint64 lastInteractionTimeMs_ = 0;
 
 #ifdef HARKEN_HAS_QWINDOWKIT
-    VNX::TitleBarWidget*         m_titleBar{nullptr};
+    harken::studio::TitleBarWidget*         m_titleBar{nullptr};
     QWK::WidgetWindowAgent*      m_windowAgent{nullptr};
 #endif
 };

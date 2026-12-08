@@ -6,28 +6,61 @@
 
 #include <algorithm>
 #include <array>
+#include <numbers>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
-harkenstudiobuild::CurveDomain runtimeDomain(CurveAxisScale scale)
+harken::studio::build::CurveDomain runtimeDomain(CurveAxisScale scale)
 {
-    return scale == CurveAxisScale::LinearValue ? harkenstudiobuild::CurveDomain::LinearValue
-        : scale == CurveAxisScale::AmplitudeDb ? harkenstudiobuild::CurveDomain::AmplitudeDb
-        : harkenstudiobuild::CurveDomain::MirroredAmplitudeDb;
+    return scale == CurveAxisScale::LinearValue ? harken::studio::build::CurveDomain::LinearValue
+        : scale == CurveAxisScale::AmplitudeDb ? harken::studio::build::CurveDomain::AmplitudeDb
+        : harken::studio::build::CurveDomain::MirroredAmplitudeDb;
 }
 
+}
+
+CurveHandlePairDef curvePresetHandles(CurvePreset preset,
+                                     const CurvePointDef& a, const CurvePointDef& b,
+                                     CurveAxisScale scale)
+{
+    constexpr float s = 1.0f - 2.0f / std::numbers::pi_v<float>;
+    constexpr std::array<CurveHandlePairDef, kCurvePresets.size()> shapes{{
+        {1.0f / 3.0f, 1.0f, 2.0f / 3.0f, 1.0f},
+        {1.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f, 1.0f},
+        {s, 0.0f, 1.0f - s, 1.0f},
+        {1.0f / 3.0f, 1.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f},
+        {0.0f, s, 1.0f, 1.0f - s},
+        {1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 1.0f / 3.0f},
+        {1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 0.0f},
+    }};
+    auto shape = shapes[static_cast<std::size_t>(preset)];
+    const double start = curveAxisCoordinate(scale, a.value);
+    const double end = curveAxisCoordinate(scale, b.value);
+    if (start == end)
+        return {a.x + (b.x - a.x) / 3.0f, a.value,
+                a.x + (b.x - a.x) * 2.0f / 3.0f, b.value};
+    if (start > end)
+        shape = {1.0f - shape.h2x, 1.0f - shape.h2y,
+                 1.0f - shape.h1x, 1.0f - shape.h1y};
+    const auto valueAt = [&](float progress) {
+        if (progress == 0.0f) return a.value;
+        if (progress == 1.0f) return b.value;
+        return curveAxisValueFromCoordinate(scale, start + progress * (end - start));
+    };
+    return {a.x + shape.h1x * (b.x - a.x), valueAt(shape.h1y),
+            a.x + shape.h2x * (b.x - a.x), valueAt(shape.h2y)};
 }
 
 double curveAxisCoordinate(CurveAxisScale scale, float value)
 {
-    return harkenstudiobuild::CurveValueToCoordinate(value, runtimeDomain(scale));
+    return harken::studio::build::CurveValueToCoordinate(value, runtimeDomain(scale));
 }
 
 float curveAxisValueFromCoordinate(CurveAxisScale scale, double coordinate)
 {
-    return harkenstudiobuild::CurveValueFromCoordinate(coordinate, runtimeDomain(scale));
+    return harken::studio::build::CurveValueFromCoordinate(coordinate, runtimeDomain(scale));
 }
 
 void curveNormalize(float yMin, float yMax,
@@ -74,7 +107,7 @@ float curveBezierValueAt(const QVector<CurvePointDef>& points,
     const CurvePointDef& a = points.at(seg);
     const CurvePointDef& b = points.at(seg + 1);
     const CurveHandlePairDef& h = handles.at(seg);
-    harkenstudiobuild::Curve curve;
+    harken::studio::build::Curve curve;
     curve.points[0] = {a.x, a.value};
     curve.points[1] = {b.x, b.value};
     curve.handles[0] = {h.h1x, h.h1y, h.h2x, h.h2y};

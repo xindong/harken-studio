@@ -20,7 +20,7 @@
 #include <functional>
 #include <optional>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -298,7 +298,7 @@ void registerMixerActions(ActionManager& mgr,
 
             QString name = args["name"].toString("New Bus");
             uint32_t parentBusId = static_cast<uint32_t>(args["parent_bus_id"].toInteger(
-                static_cast<qint64>(VNX::kMasterBusID)));
+                static_cast<qint64>(harken::studio::kMasterBusID)));
 
             ProjectItem* parent = pm.findBusItem(parentBusId);
             if (!parent)
@@ -452,6 +452,10 @@ void registerMixerActions(ActionManager& mgr,
                         "Use field group commands to edit Send"};
 
             const uint32_t targetBusId = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
+            SendType type;
+            bool duckTarget;
+            if (!readSendRoute(args, type, duckTarget))
+                return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
             auto* targetBus = ProjectManager::instance().findVBus(targetBusId);
             if (!targetBus)
                 return {false, {}, "BUS_NOT_FOUND", QString("Send target bus %1 not found").arg(targetBusId)};
@@ -466,7 +470,7 @@ void registerMixerActions(ActionManager& mgr,
             if (!before)
                 return {false, {}, "INVALID_SEND_STATE", "Unable to read Send configuration"};
 
-            if (!ProjectManager::instance().upsertSendInternal(srcBusId, targetBusId, *level))
+            if (!ProjectManager::instance().upsertSendInternal(srcBusId, targetBusId, *level, type, duckTarget))
                 return {false, {}, "SEND_REJECTED",
                         QString("Send %1 -> %2 rejected: invalid volume, target, output conflict, or routing cycle")
                             .arg(srcBusName).arg(targetBusId)};
@@ -476,6 +480,7 @@ void registerMixerActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"src_bus", srcBusName},
                 {"src_bus_guid", srcBusItem->guid.toString(QUuid::WithoutBraces)},
+                {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
                 {"src_bus_id", static_cast<qint64>(srcBusId)},
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
                 {"level", *level}
@@ -504,31 +509,26 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "INVALID_ARGS", "target_bus_id is required"};
 
             auto* srcBusItem = selected.item;
-            auto* srcMix = srcBusItem->comp<VMixNode>();
-            if (!srcMix)
+            if (!srcBusItem->comp<VMixNode>())
                 return {false, {}, "BUS_NOT_FOUND", QString("Send source '%1' not found").arg(srcBusName)};
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(srcBusItem->type))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Send"};
 
             const uint32_t targetBusId = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
-
-            bool foundSend = false;
-            for (const auto& send : srcMix->sends) {
-                if (send.targetBusID == targetBusId && send.mode == SendMode::Mix) {
-                    foundSend = true;
-                    break;
-                }
-            }
-            if (!foundSend)
-                return {false, {}, "SEND_NOT_FOUND",
-                        QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
+            SendType type;
+            bool duckTarget;
+            if (!readSendRoute(args, type, duckTarget))
+                return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
 
             const uint32_t srcBusId = srcBusItem->objectID;
             const auto before = captureBusSendState(*srcBusItem);
             if (!before)
                 return {false, {}, "INVALID_SEND_STATE", "Unable to read Send configuration"};
-            if (!ProjectManager::instance().removeSendInternal(srcBusId, targetBusId))
+            if (!findBusRoute(*before, targetBusId, type, duckTarget))
+                return {false, {}, "SEND_NOT_FOUND",
+                        QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
+            if (!ProjectManager::instance().removeSendInternal(srcBusId, targetBusId, type, duckTarget))
                 return {false, {}, "SEND_REJECTED", "Unable to remove Send"};
 
             ActionResult r;
@@ -536,6 +536,7 @@ void registerMixerActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"src_bus", srcBusName},
                 {"src_bus_guid", srcBusItem->guid.toString(QUuid::WithoutBraces)},
+                {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
                 {"src_bus_id", static_cast<qint64>(srcBusId)},
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
                 {"removed", true}
@@ -564,42 +565,39 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "INVALID_ARGS", "target_bus_id is required"};
 
             auto* srcBusItem = selected.item;
-            auto* srcMix = srcBusItem->comp<VMixNode>();
-            if (!srcMix)
+            if (!srcBusItem->comp<VMixNode>())
                 return {false, {}, "BUS_NOT_FOUND", QString("Send source '%1' not found").arg(srcBusName)};
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(srcBusItem->type))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Send"};
 
             const uint32_t targetBusId = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
+            SendType type;
+            bool duckTarget;
+            if (!readSendRoute(args, type, duckTarget))
+                return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
             const auto level = readSendLevel(args);
             if (!level)
                 return {false, {}, "INVALID_ARGS", "level must be a finite, non-negative linear gain"};
 
-            float oldLevel = 1.0f;
-            bool foundSend = false;
-            for (const auto& send : srcMix->sends) {
-                if (send.targetBusID == targetBusId && send.mode == SendMode::Mix) {
-                    foundSend = true;
-                    oldLevel = send.sendLevel;
-                    break;
-                }
-            }
-            if (!foundSend)
+            const auto state = captureBusSendState(*srcBusItem);
+            const auto route = state ? findBusRoute(*state, targetBusId, type, duckTarget) : std::nullopt;
+            if (!route)
                 return {false, {}, "SEND_NOT_FOUND",
                         QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
+            const float oldLevel = VMixNode::dbToLinear(route->sendLevelDb);
 
             const uint32_t srcBusId = srcBusItem->objectID;
-            if (!ProjectManager::instance().upsertSendInternal(srcBusId, targetBusId, *level))
+            if (!ProjectManager::instance().upsertSendInternal(srcBusId, targetBusId, *level, type, duckTarget))
                 return {false, {}, "SEND_REJECTED", "Unable to update Send"};
 
             UndoRedoManager::instance().push(
                 new BusPropertyChangeCommand(srcBusId,
-                    QString("sendLevel_%1").arg(targetBusId),
+                    QString("sendLevel_%1_%2_%3").arg(targetBusId).arg(sendTypeName(type)).arg(duckTarget),
                     static_cast<double>(oldLevel), static_cast<double>(*level),
-                    [targetBusId](uint32_t bID, const QVariant& val) {
+                    [targetBusId, type, duckTarget](uint32_t bID, const QVariant& val) {
                         float lvl = val.toFloat();
-                        ProjectManager::instance().upsertSendInternal(bID, targetBusId, lvl);
+                        ProjectManager::instance().upsertSendInternal(bID, targetBusId, lvl, type, duckTarget);
                     },
                     QObject::tr("Set Send Level")));
 
@@ -608,6 +606,7 @@ void registerMixerActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"src_bus", srcBusName},
                 {"src_bus_guid", srcBusItem->guid.toString(QUuid::WithoutBraces)},
+                {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
                 {"src_bus_id", static_cast<qint64>(srcBusId)},
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
                 {"level", *level}
@@ -688,7 +687,7 @@ void registerMixerActions(ActionManager& mgr,
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             r.data = QJsonObject{{"bus", busItem->name}, {"bus_guid", busItem->guid.toString(QUuid::WithoutBraces)},
-                                 {"bus_volume_db", db}};
+                                 {"bus_volume_db", busItem->comp<VMixNode>()->volume}};
             return r;
         };
         mgr.registerAction(def);

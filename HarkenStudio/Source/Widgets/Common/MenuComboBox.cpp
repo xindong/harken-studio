@@ -5,14 +5,12 @@
 #include <QStylePainter>
 #include <QWheelEvent>
 
-namespace VNX {
+namespace harken::studio {
 
 MenuComboBox::MenuComboBox(QWidget* parent)
     : QComboBox(parent)
     , menu_(new QMenu(this))
 {
-    setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     addItem(QString());
     connect(menu_, &QMenu::aboutToHide, this, [this] {
         QComboBox::hidePopup();

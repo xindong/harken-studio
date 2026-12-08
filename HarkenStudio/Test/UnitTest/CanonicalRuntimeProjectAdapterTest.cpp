@@ -14,17 +14,17 @@
 #include <QDir>
 #include <QTemporaryDir>
 
-using namespace VNX;
-using namespace HarkenEditor::Bridge;
+using namespace harken::studio;
+using namespace harken::studio::bridge;
 
 namespace {
 
 std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, uint32_t objectId,
-                                      harkenstudio::ObjectId stableId)
+                                      harken::studio::types::ObjectId stableId)
 {
     auto value = std::make_shared<ProjectItem>(QStringLiteral("Item"), type);
     value->objectID = objectId;
-    value->guid = VNX::authoringUuid(harkentest::StudioObjectId(stableId));
+    value->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(stableId));
     value->attachDefaultComponents();
     return value;
 }
@@ -129,9 +129,9 @@ TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAc
     EffectFieldGroup platformEffects;
     ASSERT_TRUE(platformEffects.effects.replace({platform}));
     layer->fieldGroups.effects.platforms[toFieldGroupGuid(HarkenTest::PlatformIds::Windows)] =
-        {FieldGroupMode::Local, platformEffects};
+        {FieldGroupMode::UseShared, platformEffects};
     layer->fieldGroups.effects.platforms[toFieldGroupGuid(HarkenTest::PlatformIds::Android)] =
-        {FieldGroupMode::Local, EffectFieldGroup{}};
+        {FieldGroupMode::UseShared, EffectFieldGroup{}};
     auto dormant = shared;
     dormant.guid = QUuid::createUuid();
     dormant.bypass = true;
@@ -159,14 +159,17 @@ TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAc
                                     PlatformScope{HarkenTest::PlatformIds::Android}}) {
         const auto groups = buildFieldGroupEffectiveSnapshot(project, toFieldGroupScope(scope));
         ASSERT_TRUE(groups.ok());
-        harkenprojectschema::InputNode node;
+        harken::studio::project_schema::InputNode node;
         QString error;
         ASSERT_TRUE(copyStudioDefinitionPayload(*sound, scope, *source, groups, *identity, &node, &error))
             << error.toStdString();
         EXPECT_EQ(node.outputBusRef, project.busses.front().rootItem->runtimeId());
         EXPECT_EQ(node.signalGraph.nodes.size(), scope == HarkenTest::PlatformIds::Android ? 0u : 1u);
-        if (!node.signalGraph.nodes.empty())
+        if (!node.signalGraph.nodes.empty()) {
             EXPECT_EQ(node.signalGraph.nodes.front().effectId, shared.runtimeId());
+            EXPECT_EQ(node.signalGraph.nodes.front().flags,
+                      scope == HarkenTest::PlatformIds::Windows ? 1u : 0u);
+        }
         const auto runtime = canonicalRuntimeProjectContext(project, 0, {}, scope, source);
         ASSERT_TRUE(runtime.ok()) << (runtime.diagnostics.empty() ? "No runtime context"
             : runtime.diagnostics.front().message.toStdString());
@@ -181,7 +184,6 @@ TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAc
         context.deferCurrentWorldCompilation = true;
         const auto capability = RuntimeCapabilityMatrix::evaluateForContext(*sound, project,
             RuntimeCapabilityOperation::PackBuild, RuntimeCapabilityFeature::TypedEffect, {}, context);
-        EXPECT_EQ(capability.state, scope == HarkenTest::PlatformIds::Windows
-            ? RuntimeCapabilityState::UnavailableEngineContract : RuntimeCapabilityState::Ready);
+        EXPECT_EQ(capability.state, RuntimeCapabilityState::Ready);
     }
 }

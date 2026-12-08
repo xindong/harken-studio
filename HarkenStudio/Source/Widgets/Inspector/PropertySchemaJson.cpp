@@ -1,8 +1,10 @@
 
 #include "PropertySchemaJson.h"
 #include "InspectorLayout.h"
+#include "Core/BindingSemantics.h"
 #include "Core/ComponentCatalog.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/PlayablePropertyAuthoringV1.h"
 #include "SoundInspectorSchema.h"
 #include "ContainerInspectorSchema.h"
 #include "TrackInspectorSchema.h"
@@ -19,7 +21,7 @@
 #include <QSet>
 #include <stdexcept>
 
-namespace VNX {
+namespace harken::studio {
 
 QString inspectorCategoryTitle(PropertyCategory category)
 {
@@ -27,7 +29,7 @@ QString inspectorCategoryTitle(PropertyCategory category)
     case PropertyCategory::Basic: return QStringLiteral("Basic");
     case PropertyCategory::Route: return QStringLiteral("Route");
     case PropertyCategory::Spatial: return QStringLiteral("Spatial");
-    case PropertyCategory::Limitation: return QStringLiteral("Limitation");
+    case PropertyCategory::Performance: return QStringLiteral("Performance");
     }
     throw std::invalid_argument("Unknown Inspector category");
 }
@@ -44,14 +46,16 @@ const std::vector<InspectorSectionInfo>& inspectorSections()
         {PropertySection::Dimension, PropertyCategory::Basic, "dimensions", "Dimension"},
         {PropertySection::Label, PropertyCategory::Basic, "labels", "Label"},
         {PropertySection::Clip, PropertyCategory::Basic, "clips", "Clip"},
-        {PropertySection::Effect, PropertyCategory::Basic, "effects", "FX"},
+        {PropertySection::Effect, PropertyCategory::Basic, "effects", "Effect"},
         {PropertySection::Custom, PropertyCategory::Basic, "custom", "Custom"},
         {PropertySection::Output, PropertyCategory::Route, "output", "Output"},
         {PropertySection::Input, PropertyCategory::Route, "inputs", "Input"},
         {PropertySection::Send, PropertyCategory::Route, "send", "Send"},
+        {PropertySection::Sidechain, PropertyCategory::Route, "sidechain", "Sidechain"},
         {PropertySection::Receive, PropertyCategory::Route, "receive", "Receive"},
         {PropertySection::Rating, PropertyCategory::Spatial, "rating", "Rating"},
-        {PropertySection::PlaybackPriority, PropertyCategory::Limitation, "playback_priority", "Playback Priority"},
+        {PropertySection::PlaybackPriority, PropertyCategory::Performance, "playback_priority", "Playback Priority"},
+        {PropertySection::Conversion, PropertyCategory::Performance, "conversion", "Conversion"},
         {PropertySection::FilterLowPass, PropertyCategory::Basic, "filter_low_pass", "Low Pass"},
         {PropertySection::FilterHighPass, PropertyCategory::Basic, "filter_high_pass", "High Pass"},
         {PropertySection::FilterLowShelf, PropertyCategory::Basic, "filter_low_shelf", "Low Shelf"},
@@ -116,7 +120,7 @@ QString widgetString(const PropertyDescriptor& d)
     return QStringLiteral("text");
 }
 
-QJsonObject rowToJson(const PropertyDescriptor& d)
+QJsonObject rowToJson(const PropertyDescriptor& d, ProjectItemType hostType)
 {
     QJsonObject row;
     row[QStringLiteral("type")]  = widgetString(d);
@@ -124,6 +128,15 @@ QJsonObject rowToJson(const PropertyDescriptor& d)
     row[QStringLiteral("label")] = d.label;
     row[QStringLiteral("showLabel")] = d.type != PropType::List;
     row[QStringLiteral("readOnly")] = d.flags.readOnly;
+    if (PlayablePropertyAuthoringV1::isDefinitionType(hostType)) {
+        const auto address = BindingContractSemantics::addressFromDescriptor(d, hostType);
+        if (address && BindingContractSemantics::isBindable(BindingContractSemantics::derive(*address))) {
+            auto binding = BindingSemantics::defaultBinding(*address, {}).toJson().toObject();
+            binding.remove(QStringLiteral("guid"));
+            binding.remove(QStringLiteral("variable"));
+            row[QStringLiteral("binding")] = binding;
+        }
+    }
     if (d.type == PropType::List)
         row[QStringLiteral("tableKind")] = d.listPresentation == ListPresentation::Display
             ? QStringLiteral("display") : QStringLiteral("config");
@@ -150,7 +163,7 @@ QJsonObject rowToJson(const PropertyDescriptor& d)
     if (!d.elementSchema.empty()) {
         QJsonArray children;
         for (const auto& element : d.elementSchema)
-            children.append(rowToJson(element));
+            children.append(rowToJson(element, d.type == PropType::List ? ProjectItemType::None : hostType));
         row[d.type == PropType::List ? QStringLiteral("columns") : QStringLiteral("children")] = children;
     }
     return row;
@@ -163,12 +176,15 @@ QJsonObject propertySchemaToJson(const PropertySchema& schema,
                                  const QStringList& itemTypes)
 {
     validateInspectorSchema(schema);
+    const auto hostType = itemTypes.size() == 1
+        ? ItemTypeCatalog::parseTypeName(itemTypes.front(), Qt::CaseSensitive, false).value_or(ProjectItemType::None)
+        : ProjectItemType::None;
     QJsonArray sections;
     for (const auto& info : inspectorSections())
     {
         QJsonArray children;
         for (const auto& field : schema)
-            if (field.section == info.section) children.append(rowToJson(field));
+            if (field.section == info.section) children.append(rowToJson(field, hostType));
         if (children.isEmpty()) continue;
         QJsonObject sec;
         sec[QStringLiteral("type")]     = QStringLiteral("collapsible");

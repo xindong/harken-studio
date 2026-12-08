@@ -12,7 +12,7 @@
 
 class QObject;
 
-namespace VNX {
+namespace harken::studio {
 
 struct ProjectItem;
 
@@ -53,12 +53,16 @@ public:
 private:
     bool isBusEdit() const;
     bool applyValue(const QVariant& value, bool live);
+    bool isRouteEdit() const;
     QJsonObject playableActionArgs(const QString& operation,
                                    const QJsonValue& value) const;
     void capturePlayableStart();
     void restorePlayableStart();
     bool previewPlayable(const QJsonValue& json);
     bool playableStateChanged() const;
+    void captureEffectStart();
+    void restoreEffectStart();
+    bool previewEffects(const QVariant& value);
     void captureFilterStart();
     void restoreFilterStart();
     bool previewFilter(const QJsonValue& value);
@@ -72,6 +76,7 @@ private:
     std::optional<PlayablePropertyLocatorV1> playableLocator_;
     std::optional<PlayableStartSnapshot> playableStartState_;
     std::optional<PlayableStartSnapshot> filterStartState_;
+    std::optional<PlayableStartSnapshot> effectStartState_;
     std::optional<QVector<ProjectPlatformId>> platforms_;
     uint8_t playablePropertyId_ = 0;
     enum class State { Active, Committed, Cancelled } state_ = State::Active;

@@ -16,6 +16,7 @@
 
 #include "Common/RecipePackTestUtil.h"
 #include "Common/TestUtil.h"
+#include "Common/VorbisFixture.h"
 #include "TraceCodec.h"
 #include "ActionAdmission.h"
 #include "ProjectGenerationTransaction.h"
@@ -33,7 +34,7 @@
 #include "harken/param/MeterProbe.h"
 #include "harken/param/VariableService.h"
 #include "harken/render/BuiltinEffects.h"
-#include "harken_preview/PreviewAbi.h"
+#include <harken/HarkenDevelopment.h>
 
 #include <gtest/gtest.h>
 
@@ -103,21 +104,27 @@ void CaptureLastBlock(harken::Engine* engine,
 float PeakOfRawF32(const std::vector<std::uint8_t>& bytes);
 
 #if HARKEN_DEVELOPMENT_PREVIEW
-TEST(TraceReplayE2E,
-     CurrentWorldQueueOriginPcmAndTypedPreviewReplayDeterministically) {
+void ExpectTypedPreviewReplay(const harken::test::VorbisFixture* encoded) {
     constexpr VnObjectId kSound = harkentest::ObjectId(0x9501);
     constexpr VnObjectId kContainer = harkentest::ObjectId(0x9502);
-    const std::string tracePath = TempPath("preview_playable_vtrc4.vtrc");
-    const std::string out1 = TempPath("preview_playable_vtrc4_1.f32");
-    const std::string out2 = TempPath("preview_playable_vtrc4_2.f32");
+    const std::string name = encoded ? "preview_vorbis" : "preview_playable_vtrc4";
+    const std::string tracePath = TempPath(name + ".vtrc");
+    const std::string out1 = TempPath(name + "_1.f32");
+    const std::string out2 = TempPath(name + "_2.f32");
     std::filesystem::remove(tracePath);
     std::filesystem::remove(out1);
     std::filesystem::remove(out2);
     std::vector<float> samples(4096, 0.25f);
     const float* channels[1] = {samples.data()};
     std::uint64_t contentRevision = 0;
-    ASSERT_TRUE(harken::ComputeMediaPcmContentRevisionV1(
-        48000, 1, samples.size(), channels, 1, &contentRevision));
+    if (encoded) {
+        harken::VorbisMedia parsed;
+        ASSERT_TRUE(harken::ParseResidentVorbis(encoded->media.data(), encoded->media.size(), parsed));
+        contentRevision = parsed.revision;
+    } else {
+        ASSERT_TRUE(harken::ComputeMediaPcmContentRevisionV1(
+            48000, 1, samples.size(), channels, 1, &contentRevision));
+    }
 
     std::vector<std::uint8_t> original;
     {
@@ -196,8 +203,15 @@ TEST(TraceReplayE2E,
         ASSERT_EQ(harken::InstallContainerWorldV1(*engine, world).status,
                   harken::WorldInstallStatus::Ok);
         ASSERT_EQ(VN_OK, Vn_TraceStart(tracePath.c_str()));
-        const VnPCMDesc pcm = harkentest::MonoDesc(samples, 48000);
-        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &pcm));
+        if (encoded) {
+            const VnPackByteSpan media{sizeof(VnPackByteSpan), 0, encoded->media.data(), encoded->media.size()};
+            std::uint64_t revision = 0;
+            ASSERT_EQ(VN_OK, VnPreview_RegisterResidentVorbis(kSound, &media, &revision));
+            ASSERT_EQ(contentRevision, revision);
+        } else {
+            const VnPCMDesc pcm = harkentest::MonoDesc(samples, 48000);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &pcm));
+        }
 
         VnPreviewPlayPlayableDescV2 desc{};
         desc.structSize = sizeof(desc);
@@ -235,6 +249,15 @@ TEST(TraceReplayE2E,
     ASSERT_FALSE(replay1.empty());
     EXPECT_EQ(replay1, replay2);
     EXPECT_EQ(original, replay1);
+}
+
+TEST(TraceReplayE2E, CurrentWorldQueueOriginPcmAndTypedPreviewReplayDeterministically) {
+    ExpectTypedPreviewReplay(nullptr);
+}
+
+TEST(TraceReplayE2E, ResidentVorbisPreviewReplaysDeterministically) {
+    const auto encoded = harken::test::MakeVorbisFixture(1, false, 0, 0, 4096, true);
+    ExpectTypedPreviewReplay(&encoded);
 }
 
 TEST(TraceReplayE2E,
@@ -1194,7 +1217,7 @@ TEST(TraceReplayE2E,
         desc.utf8Path = worldPath.c_str();
         VnCurrentWorldLoadReport report{};
         report.structSize = sizeof(report);
-        EXPECT_EQ(VN_CURRENT_WORLD_CAPACITY,
+        EXPECT_EQ(VN_OUT_OF_MEMORY,
                   Vn_LoadCurrentWorld(&desc, &report));
         EXPECT_EQ(VN_CURRENT_WORLD_LOAD_CAPACITY, report.status);
         harken::detail::DisarmLogicAllocFaultForTests();
@@ -1250,9 +1273,10 @@ TEST(TraceReplayE2E,
         desc.utf8Path = worldPath.c_str();
         VnCurrentWorldLoadReport report{};
         report.structSize = sizeof(report);
-        EXPECT_EQ(VN_CURRENT_WORLD_CAPACITY,
+        EXPECT_EQ(VN_OUT_OF_MEMORY,
                   Vn_LoadCurrentWorld(&desc, &report));
         EXPECT_EQ(VN_CURRENT_WORLD_LOAD_CAPACITY, report.status);
+        EXPECT_EQ(VN_OUT_OF_MEMORY, report.result);
         EXPECT_EQ(0u, report.resultGeneration);
         EXPECT_EQ(0u, session.Engine()->variables.CurrentWorldGeneration());
         harken::detail::DisarmLogicAllocFaultForTests();
@@ -2682,7 +2706,7 @@ bool RecordPairedCurrentWorldTrace(const std::string& tracePath,
         harken::WorldInstallStatus::Ok) {
         return fail("install");
     }
-    auto recorder = std::make_unique<harken::TraceRecorder>(*engine);
+    harken::TraceRecorderOwner recorder(new harken::TraceRecorder(*engine));
     if (recorder->Start(tracePath.c_str()) != VN_OK) {
         return fail("trace-start");
     }
@@ -2695,6 +2719,20 @@ bool RecordPairedCurrentWorldTrace(const std::string& tracePath,
     view.ownerId = 77;
     view.ownerRevision = 1;
     view.compiledWorld = world;
+    const std::array<VnBusId, 3> busIds{VN_BUS_MASTER, harkentest::ObjectId(900), harkentest::ObjectId(901)};
+    const std::array<std::uint32_t, 3> parents{0, 0, 0}, generations{1, 1, 1};
+    const std::array<std::uint8_t, 3> alive{1, 1, 1};
+    harken::BusSendTable sends;
+    harken::BusSendRecord send;
+    send.source = 1; send.target = 2; send.levelDb = -6;
+    send.preparedGain = std::pow(10.0f, -6.0f / 20.0f); send.applyLevel = true;
+    sends.Add(send);
+    harken::ProspectiveTopologyView topology;
+    topology.busCount = 3; topology.busIds = busIds.data();
+    topology.parents = parents.data(); topology.generations = generations.data(); topology.alive = alive.data();
+    topology.sends = &sends;
+    view.prospective = &topology;
+
     harken::PreparedProjectGenerationV1 prepared;
     if (harken::PrepareProjectGenerationV1(*engine, view, prepared).status !=
         harken::ProjectGenerationPrepareStatusV1::Ok) {
@@ -3191,9 +3229,9 @@ std::vector<std::uint8_t> BuildOneEntryPack(VnSoundId id,
                                             std::size_t frames) {
     const std::vector<float> plane =
         harkentest::MakeSine(frames, 330.0, 48000.0, 0.6f);
-    const std::uint64_t tocOffset = harken::kPackMediaFileHeaderBytes;
-    const std::uint64_t tocBytes = harken::kPackMediaBytes;
-    const std::uint64_t align = harken::kPackBlobAlign;
+    const std::uint64_t tocOffset = harken::kPackBytes<HkPackMediaFileHeader>;
+    const std::uint64_t tocBytes = harken::kPackBytes<HkPackMedia>;
+    const std::uint64_t align = HK_PACK_BLOB_ALIGN;
     const std::uint64_t blobOffset =
         (tocOffset + tocBytes + align - 1) / align * align;
     const std::uint64_t blobBytes = plane.size() * sizeof(float);
@@ -3206,7 +3244,7 @@ std::vector<std::uint8_t> BuildOneEntryPack(VnSoundId id,
     entry.soundId = id;
     entry.sampleRate = 48000;
     entry.channelCount = 1;
-    entry.sampleFormat = harken::kPackSampleFormatF32Planar;
+    entry.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
     entry.frameCount = plane.size();
     entry.blobOffset = blobOffset;
     entry.blobBytes = blobBytes;
@@ -3215,18 +3253,18 @@ std::vector<std::uint8_t> BuildOneEntryPack(VnSoundId id,
     entry.flags = 0;
     entry.loopStartFrame = 0;
     entry.loopEndFrame = 0;
-    std::vector<std::uint8_t> toc(harken::kPackMediaBytes, 0);
-    harken::SerializePackMedia(entry, toc.data());
+    std::vector<std::uint8_t> toc(harken::kPackBytes<HkPackMedia>, 0);
+    harken::SerializePackRow<HkPackMedia>(entry, toc.data());
     std::memcpy(bytes.data() + tocOffset, toc.data(), toc.size());
 
     harken::PackMediaFileHeader header;
-    header.formatVersion = harken::kPackFormatVersion;
-    header.headerBytes = harken::kPackMediaFileHeaderBytes;
+    header.formatVersion = HK_PACK_FORMAT_VERSION;
+    header.headerBytes = harken::kPackBytes<HkPackMediaFileHeader>;
     header.fileBytes = bytes.size();
     header.entryCount = 1;
     header.tocOffset = static_cast<std::uint32_t>(tocOffset);
     header.tocChecksum = harken::Fnv1a64(toc.data(), toc.size());
-    harken::SerializePackMediaFileHeader(header, bytes.data());
+    harken::SerializePackRow<HkPackMediaFileHeader>(header, bytes.data());
     return bytes;
 }
 
@@ -3776,12 +3814,45 @@ TEST(TraceReplayE2E, VersionOneTraceIsExplicitlyRejected) {
     EXPECT_FALSE(std::filesystem::exists(outPath));
 }
 
+TEST(TraceReplayE2E, VersionSevenDenseTopologyIsConvertedAndReplayed) {
+    const auto tracePath = TempPath("v7_dense_topology_source.vtrc");
+    std::string why;
+    ASSERT_TRUE(RecordPairedCurrentWorldTrace(tracePath, &why)) << why;
+    auto bytes = ReadFileBytes(tracePath);
+    RecordLocation plan{};
+    ASSERT_TRUE(FindRecord(bytes, harken::kTraceRecordPreparedTopologyPlan, 0, &plan));
+    const auto read = [&](std::size_t at) { std::uint32_t value; std::memcpy(&value, bytes.data() + at, 4); return value; };
+    const auto buses = read(plan.payloadAt + 4), count = read(plan.payloadAt + 8);
+    ASSERT_EQ(1u, count);
+    constexpr std::uint32_t slots = 4;
+    std::vector<std::uint8_t> dense(16 + buses * 32 + buses * slots * 12, 0);
+    const auto put = [&](std::size_t at, std::uint32_t value) { std::memcpy(dense.data() + at, &value, 4); };
+    put(0, 1); put(4, buses); put(8, slots);
+    std::copy_n(bytes.data() + plan.payloadAt + 16, buses * 32, dense.data() + 16);
+    for (std::uint32_t i = 0; i < buses * slots; ++i) put(16 + buses * 32 + i * 12, UINT32_MAX);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto at = plan.payloadAt + 16 + buses * 32 + i * 24;
+        const auto source = read(at), slot = read(at + 8);
+        ASSERT_LT(source, buses); ASSERT_LT(slot, slots);
+        const auto destination = 16 + buses * 32 + (source * slots + slot) * 12;
+        put(destination, read(at + 4)); put(destination + 4, read(at + 12)); put(destination + 8, read(at + 16));
+    }
+    bytes.erase(bytes.begin() + plan.payloadAt, bytes.begin() + plan.payloadAt + plan.payloadBytes);
+    bytes.insert(bytes.begin() + plan.payloadAt, dense.begin(), dense.end());
+    const auto size = static_cast<std::uint32_t>(dense.size());
+    const auto version = harken::kTraceFormatVersionV7;
+    std::memcpy(bytes.data() + plan.recordAt, &size, 4);
+    std::memcpy(bytes.data() + 4, &version, 4);
+    const auto replay = RunMutatedTrace(bytes, "v7_dense_topology.vtrc");
+    EXPECT_EQ(0, replay.exitCode) << replay.output;
+}
+
 TEST(TraceReplayE2E, RetiredTraceVersionsAreRejectedBeforeRecords) {
     const auto tracePath = TempPath("retired_versions_source.vtrc");
     ASSERT_TRUE(RecordFormatFixture(tracePath));
     const auto source = ReadFileBytes(tracePath);
     ASSERT_GE(source.size(), 8u);
-    for (std::uint32_t version = 1; version < harken::kTraceFormatVersion; ++version) {
+    for (std::uint32_t version = 1; version < harken::kTraceFormatVersionV7; ++version) {
         auto bytes = source;
         std::memcpy(bytes.data() + 4, &version, sizeof(version));
         const auto run = RunMutatedTrace(
@@ -4572,6 +4643,74 @@ TEST(TraceReplayE2E, AuthoredProximityAndToneRecipeReplayByteIdentically) {
     EXPECT_TRUE(original == replay)
         << "authored proximity + tone recipe replay diverged from the "
            "recorded render";
+}
+
+TEST(TraceReplayE2E, UnchangedVoiceAndBusTransitionsReplayTheirRecordedSamples) {
+    constexpr auto sound = harkentest::ObjectId(101);
+    constexpr auto action = harkentest::ObjectId(102);
+    constexpr auto variable = harkentest::ObjectId(103);
+    constexpr auto bus = harkentest::ObjectId(104);
+    for (const auto scenario : {4, 5, 9, 10}) {
+        SCOPED_TRACE(scenario);
+        const std::string name = "gain_transition_" + std::to_string(scenario);
+        const auto trace = TempPath(name + ".vtrc"), output = TempPath(name + ".f32");
+        std::vector<std::uint8_t> samples;
+        {
+            auto config = MakeNullConfig(4, kBlockFrames, 48000);
+            config.randomSeed = 345;
+            EngineSession session(config);
+            ASSERT_EQ(VN_OK, session.InitResult());
+            auto* engine = session.Engine();
+            auto dc = harkentest::MakeDC(48000, .5f);
+            const float* channels[]{dc.data()};
+            std::uint64_t revision{};
+            ASSERT_TRUE(harken::ComputeMediaPcmContentRevisionV1(48000, 1, dc.size(), channels, 1, &revision));
+            const CanonicalSoundActionSpec spec{sound, action, revision, scenario == 4 ? VN_BUS_MASTER : bus};
+            const auto def = harkentest::MakeVariableDefinition(variable, harken::VariableKindV1::Step, 0, 1, 0);
+            ASSERT_TRUE(InstallCanonicalSoundActions(engine, &spec, 1, &def, 1));
+            ASSERT_EQ(VN_OK, Vn_TraceStart(trace.c_str()));
+            const auto pcm = MonoDesc(dc, 48000);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+            const auto pump = [&](unsigned blocks) {
+                for (unsigned i = 0; i < blocks; ++i) {
+                    engine->nullBackend.Pump(1);
+                    CaptureLastBlock(engine, &samples);
+                    ASSERT_EQ(VN_OK, Vn_Update());
+                }
+            };
+            if (scenario == 4) {
+                const auto binding = BindingDesc(variable, VN_TARGET_SCOPE_VOICE, 0, 0.f, -12.f,
+                    200);
+                ASSERT_EQ(VN_OK, Vn_RegisterBinding(harkentest::ObjectId(105), &binding));
+                const auto attach = AttachDesc(VN_TARGET_SCOPE_VOICE, sound);
+                ASSERT_EQ(VN_OK, Vn_AttachBinding(harkentest::ObjectId(105), &attach));
+                ASSERT_NE(0u, PostCanonicalAction(action));
+                ASSERT_NO_FATAL_FAILURE(pump(8));
+                ASSERT_EQ(VN_OK, Vn_SetValue(variable, 1.f));
+            } else {
+                ASSERT_EQ(VN_OK, Vn_CreateBus(bus, VN_BUS_MASTER));
+                if (scenario == 10) {
+                    ASSERT_EQ(VN_OK, Vn_SetBusVolume(bus, -3.f, 0));
+                    ASSERT_NO_FATAL_FAILURE(pump(220));
+                    ASSERT_EQ(nullptr, engine->buses.BusState(engine->buses.FindIndex(bus)));
+                    ASSERT_EQ(VN_OK, Vn_SetBusVolume(bus, -12.f, 0));
+                    ASSERT_NE(0u, PostCanonicalAction(action));
+                } else {
+                    ASSERT_EQ(VN_OK, Vn_SetBusVolume(bus, -3.f, 500));
+                    ASSERT_NE(0u, PostCanonicalAction(action));
+                    if (scenario == 9) ASSERT_NO_FATAL_FAILURE(pump(8));
+                    ASSERT_EQ(VN_OK, Vn_SetBusVolume(bus, -12.f, 200));
+                }
+            }
+            ASSERT_EQ(VN_OK, Vn_Update());
+            ASSERT_NO_FATAL_FAILURE(pump(110));
+            ASSERT_EQ(VN_OK, Vn_TraceStop());
+        }
+        ASSERT_GT(PeakOfRawF32(samples), .05f);
+        const auto replay = RunHost("trace-replay " + trace + " --capture " + output);
+        ASSERT_EQ(0, replay.exitCode) << replay.output;
+        EXPECT_TRUE(samples == ReadFileBytes(output));
+    }
 }
 
 TEST(TraceReplayE2E, BindingVerbsReplayByteIdenticalOnDoubleRun) {

@@ -6,7 +6,9 @@
 #include <QStringList>
 #include <QVector>
 
-namespace VNX {
+namespace harken::studio {
+
+inline constexpr int kPackBuildStateVersion = 3;
 
 struct ProjectData;
 
@@ -33,7 +35,7 @@ public:
     void closeProject();
     void publish(const QString& platform, const QVector<PackArtifactMetadata>& artifacts,
                  bool updateSelectedOnly = false);
-    void removeUnselectedPlatforms(const QString& outputRoot, const QStringList& platforms);
+    void removePaths(const QStringList& paths);
     const PackArtifactMetadata* find(const QString& platform, const QString& language,
                                     const QString& unitKey, const QString& outputPath) const;
 

@@ -3,7 +3,7 @@
 #include "TransitionRuleEditing.h"
 #include "Widgets/Common/PreviewField.h"
 
-namespace VNX {
+namespace harken::studio {
 
 class TransitionFadePreviewField final : public PreviewField
 {

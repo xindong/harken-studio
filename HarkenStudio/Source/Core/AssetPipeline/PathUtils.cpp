@@ -1,12 +1,13 @@
 
 #include "PathUtils.h"
 #include "AudioFormatCatalog.h"
-#include <QDateTime>
-#include <QFile>
+#include "ProjectUserData.h"
 #include <QObject>
 #include <QRegularExpression>
 
-namespace VNX {
+#include <filesystem>
+
+namespace harken::studio {
 
 namespace {
 
@@ -89,7 +90,7 @@ bool PathUtils::isProtectedPackOutputPath(const QString& path, const QString& pr
     if (projectFilePath.isEmpty()) return false;
     const QDir project(QFileInfo(projectFilePath).absolutePath());
     if (directoryContainsPath(path, project.absolutePath())) return true;
-    for (const auto* name : {AUDIO_SOURCES_DIR, "Actions", "Layers", "Busses", "Variables", "Attenuations", "Effects"}) {
+    for (const auto* name : {AUDIO_SOURCES_DIR, ProjectUserData::kDirectory, "Actions", "Layers", "Busses", "Variables", "Attenuations", "Effects", "Conversions"}) {
         const QString bucket = project.filePath(QLatin1String(name));
         if (directoryContainsPath(bucket, path) || directoryContainsPath(path, bucket))
             return true;
@@ -101,7 +102,7 @@ bool PathUtils::isProjectObjectDirectory(const QString& path, const QString& pro
 {
     if (projectFilePath.isEmpty()) return false;
     const QDir project(QFileInfo(projectFilePath).absolutePath());
-    for (const auto* name : {"Actions", "Layers", "Busses", "Variables", "Attenuations", "Effects"}) {
+    for (const auto* name : {"Actions", "Layers", "Busses", "Variables", "Attenuations", "Effects", "Conversions"}) {
         if (directoryContainsPath(project.filePath(QLatin1String(name)), path)) return true;
     }
     return false;
@@ -109,8 +110,8 @@ bool PathUtils::isProjectObjectDirectory(const QString& path, const QString& pro
 
 QString PathUtils::packBuildOutputLocationError()
 {
-    return QObject::tr("Build output cannot use the project root, its parent directories, AudioSources, "
-        "or object bucket directories (Actions, Layers, Busses, Variables, Attenuations, Effects). "
+    return QObject::tr("Build output cannot use the project root, its parent directories, .user, AudioSources, "
+        "or object bucket directories (Actions, Layers, Busses, Variables, Attenuations, Effects, Conversions). "
         "Choose a separate output directory, such as BuildPacks.");
 }
 
@@ -168,6 +169,14 @@ QString PathUtils::toAbsolutePath(const QString& relativePath, const QString& pr
 
     QDir projectDir(projectRoot);
     return QDir::cleanPath(projectDir.absoluteFilePath(normalized));
+}
+
+bool PathUtils::isSamePath(const QString& first, const QString& second)
+{
+    if (first == second) return true;
+    std::error_code error;
+    return std::filesystem::equivalent(std::filesystem::path(first.toStdU16String()),
+        std::filesystem::path(second.toStdU16String()), error);
 }
 
 QString PathUtils::normalizeToUnix(const QString& path)
@@ -228,37 +237,9 @@ QString PathUtils::getDotCacheDir(const QString& projectRoot)
     return QDir(projectRoot).absoluteFilePath(DOT_CACHE_DIR);
 }
 
-QString PathUtils::getTrashDir(const QString& projectRoot)
-{
-    return QDir(projectRoot).absoluteFilePath(TRASH_DIR);
-}
-
 bool PathUtils::ensureDirectory(const QString& path)
 {
     return QDir(path).exists() || QDir().mkpath(path);
-}
-
-bool PathUtils::moveToTrash(const QString& projectRoot,
-                            const QString& absolutePath,
-                            const QString& relativePath)
-{
-    if (!QFile::exists(absolutePath))
-        return false;
-
-    const QString sessionDir = QDir(getTrashDir(projectRoot)).absoluteFilePath(
-        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
-    QString destPath = toAbsolutePath(relativePath, sessionDir);
-    if (!QDir().mkpath(QFileInfo(destPath).absolutePath()))
-        return false;
-
-    const QFileInfo destInfo(destPath);
-    const QString base = destInfo.absolutePath() + '/' + destInfo.completeBaseName();
-    const QString suffix = destInfo.suffix().isEmpty()
-        ? QString() : '.' + destInfo.suffix();
-    for (int i = 1; QFile::exists(destPath); ++i)
-        destPath = base + QStringLiteral("_%1").arg(i) + suffix;
-
-    return QFile::rename(absolutePath, destPath);
 }
 
 QString PathUtils::getProjectIndexCacheDir(const QString& projectRoot)
@@ -269,6 +250,18 @@ QString PathUtils::getProjectIndexCacheDir(const QString& projectRoot)
 QString PathUtils::getAssetRegistryCacheDir(const QString& projectRoot)
 {
     return QDir(getDotCacheDir(projectRoot)).absoluteFilePath(ASSET_REGISTRY_SUBDIR);
+}
+
+QString PathUtils::assetRegistryFilePath(const QString& projectRoot)
+{
+    if (projectRoot.isEmpty()) return {};
+    const auto directory = getAssetRegistryCacheDir(projectRoot);
+    const auto file = QDir(directory).filePath(QStringLiteral("assets.json"));
+    for (const auto& path : {projectRoot, getDotCacheDir(projectRoot), directory, file}) {
+        const QFileInfo info(path);
+        if (info.isSymLink() || info.isJunction()) return {};
+    }
+    return file;
 }
 
 QString PathUtils::calculateImportDestination(const QString& externalPath,

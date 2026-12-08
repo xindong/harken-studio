@@ -4,8 +4,10 @@
 #include "BuiltinTheme.h"
 #include "AppSettings.h"
 #include "ThemeScale.h"
+#include "ThemeMetricsDerivation.h"
 #include "ThemeColorResolver.h"
 #include "FontManager.h"
+#include "ThemeFontAssets.h"
 #include "HarkenStyle.h"
 #include "QtAdsThemeAdapter.h"
 #include "QtControlSkin.h"
@@ -13,6 +15,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QJsonValue>
 #include <QPainter>
 #include <QRect>
 #include <QStandardPaths>
@@ -21,9 +24,160 @@
 #include <QToolTip>
 #include <QWidget>
 
+#include <algorithm>
 #include <utility>
 
-namespace VNX {
+namespace harken::studio {
+namespace {
+
+const QStringList retiredStudioDefaultColorRoles{QStringLiteral("accent.hover"), QStringLiteral("background.hover"),
+                                                QStringLiteral("slider.track")};
+
+void writeStyleOverrides(ISettingsStorage& storage, const ThemeAppearance& appearance)
+{
+    QVariantMap metrics;
+    for (const auto& [owner, values] : appearance.metrics.asKeyValueRange())
+    {
+        QVariantMap entries;
+        for (const auto& [key, value] : values.asKeyValueRange())
+            entries.insert(key, value);
+        if (!entries.isEmpty()) metrics.insert(owner, entries);
+    }
+    QVariantMap fonts;
+    for (const auto& [owner, values] : appearance.fonts.asKeyValueRange())
+    {
+        QVariantMap entries;
+        for (const auto& [key, font] : values.asKeyValueRange())
+        {
+            QVariantMap fields;
+            if (font.family) {
+                fields.insert(QStringLiteral("family"), *font.family);
+                fields.insert(QStringLiteral("source"), font.source == ThemeFontSource::Theme
+                    ? QStringLiteral("theme") : QStringLiteral("system"));
+            }
+            if (font.pointSize) fields.insert(QStringLiteral("pointSize"), *font.pointSize);
+            if (font.weight) fields.insert(QStringLiteral("weight"), *font.weight);
+            if (!fields.isEmpty()) entries.insert(key, fields);
+        }
+        if (!entries.isEmpty()) fonts.insert(owner, entries);
+    }
+    storage.setValue(QStringLiteral("ThemeMetrics"), metrics);
+    storage.setValue(QStringLiteral("ThemeFonts"), fonts);
+}
+
+void readStyleOverrides(ISettingsStorage& storage, ThemeAppearance& appearance)
+{
+    const auto metrics = storage.value(QStringLiteral("ThemeMetrics")).toMap();
+    for (const auto& [owner, values] : metrics.asKeyValueRange())
+    {
+        const auto entries = values.toMap();
+        for (const auto& [key, value] : entries.asKeyValueRange())
+        {
+            const auto* token = findThemeMetricToken(key);
+            const int number = QJsonValue::fromVariant(value).toInt(-1);
+            if (token && token->accepts(number))
+                appearance.metrics[owner].insert(key, number);
+        }
+    }
+    const auto fonts = storage.value(QStringLiteral("ThemeFonts")).toMap();
+    for (const auto& [owner, values] : fonts.asKeyValueRange())
+    {
+        const auto entries = values.toMap();
+        for (const auto& [key, value] : entries.asKeyValueRange())
+        {
+            if (!findThemeFontToken(key))
+                continue;
+            const auto fields = value.toMap();
+            ThemeFontOverride font;
+            const auto family = fields.value(QStringLiteral("family"));
+            const auto source = fields.value(QStringLiteral("source"), QStringLiteral("system")).toString();
+            const auto fontSource = source == QStringLiteral("theme") ? ThemeFontSource::Theme : ThemeFontSource::System;
+            if (family.metaType().id() == QMetaType::QString
+                && (source == QStringLiteral("system") || source == QStringLiteral("theme"))
+                && ThemeFontOverride::acceptsFamily(family.toString(), fontSource)) {
+                font.family = family.toString();
+                font.source = fontSource;
+            }
+            const int size = QJsonValue::fromVariant(fields.value(QStringLiteral("pointSize"))).toInt(-1);
+            if (size >= ThemeFontOverride::minimumPointSize && size <= ThemeFontOverride::maximumPointSize)
+                font.pointSize = size;
+            const int weight = QJsonValue::fromVariant(fields.value(QStringLiteral("weight"))).toInt(-1);
+            if (weight >= ThemeFontOverride::minimumWeight && weight <= ThemeFontOverride::maximumWeight)
+                font.weight = weight;
+            if (!font.empty())
+                appearance.fonts[owner].insert(key, std::move(font));
+        }
+    }
+}
+
+bool applyStyleOverrides(ThemeAppearance& appearance, ThemeSnapshot& snapshot,
+                         QList<ThemePackageDiagnostic>& diagnostics)
+{
+    for (const auto& [owner, values] : std::as_const(appearance.metrics).asKeyValueRange())
+    {
+        for (const auto& [key, value] : values.asKeyValueRange())
+        {
+            const auto* token = findThemeMetricToken(key);
+            if (!token || !token->accepts(value))
+            {
+                diagnostics.append({token ? ThemePackageErrorCode::MetricOutOfRange
+                                          : ThemePackageErrorCode::UnknownSemanticKey,
+                    QStringLiteral("settings"), QStringLiteral("Appearance.ThemeMetrics.%1.%2").arg(owner, key),
+                    QStringLiteral("Invalid theme metric override.")});
+                return false;
+            }
+            if (owner == appearance.themeId)
+                token->setValue(snapshot.ui.metrics, value);
+        }
+    }
+    for (auto& values : appearance.fonts) {
+        values.removeIf([](auto it) { return it.value().empty(); });
+        for (auto& fields : values) {
+            if (fields.family && !fields.source)
+                fields.source = ThemeFontSource::System;
+        }
+    }
+    appearance.fonts.removeIf([](auto it) { return it.value().isEmpty(); });
+    appearance.metrics.removeIf([](auto it) { return it.value().isEmpty(); });
+    std::optional<QStringList> installedFamilies;
+    for (const auto& [owner, values] : std::as_const(appearance.fonts).asKeyValueRange())
+    {
+        for (const auto& [key, font] : values.asKeyValueRange())
+        {
+            const auto* token = findThemeFontToken(key);
+            const char* field = font.invalidField();
+            if (!token || field)
+            {
+                QString path = QStringLiteral("Appearance.ThemeFonts.%1.%2").arg(owner, key);
+                if (field) path += QLatin1Char('.') + QLatin1StringView(field);
+                diagnostics.append({token ? ThemePackageErrorCode::InvalidValue
+                                          : ThemePackageErrorCode::UnknownSemanticKey,
+                    QStringLiteral("settings"), path, QStringLiteral("Invalid font override.")});
+                return false;
+            }
+            if (owner == appearance.themeId) {
+                auto effective = font;
+                if (font.family && !font.family->isEmpty()) {
+                    bool available;
+                    if (font.source == ThemeFontSource::Theme) {
+                        available = std::any_of(snapshot.fontAssets.cbegin(), snapshot.fontAssets.cend(),
+                            [&](const auto& asset) { return asset->name.compare(*font.family, Qt::CaseInsensitive) == 0; });
+                    } else {
+                        if (!installedFamilies) installedFamilies = installedSystemFontFamilies();
+                        available = installedFamilies->contains(*font.family, Qt::CaseInsensitive);
+                    }
+                    if (!available) effective.family.reset();
+                }
+                effective.applyTo(snapshot.ui.typography.*token->member);
+            }
+        }
+    }
+    if (appearance.metrics.contains(appearance.themeId))
+        deriveThemeMetrics(snapshot);
+    return true;
+}
+
+}
 
 ThemeManager& ThemeManager::instance()
 {
@@ -48,16 +202,16 @@ ThemeManager::ThemeManager(QString userThemesRoot,
     : QObject(parent)
     , userThemesRoot_(std::move(userThemesRoot))
     , storage_(std::move(storage))
-    , currentThemeId_(builtinThemeId())
 {
     loadOptions_.harkenVersion = QString::fromUtf8(
         Harken::BuildInfo::Version.data(),
         static_cast<int>(Harken::BuildInfo::Version.size()));
     qRegisterMetaType<ThemeSnapshotPtr>();
-    auto initial = loadBaseTheme(currentThemeId_);
+    committedAppearance_.themeId = builtinThemeId();
+    auto initial = loadBaseTheme(committedAppearance_.themeId);
     Q_ASSERT(initial.ok());
     committedCandidate_ = *initial.candidate;
-    currentPaletteId_ = committedCandidate_.defaultPaletteId;
+    committedAppearance_.paletteId = committedCandidate_.defaultPaletteId;
     snapshot_ = committedCandidate_.snapshot;
     refreshThemes();
 
@@ -78,13 +232,14 @@ ThemeManager::ThemeManager(QString userThemesRoot,
             loaded = customizedCandidate(restored);
         }
     }
-    customizations_ = restored.colors;
     if (loaded.ok())
-    {
-        currentThemeId_ = restored.themeId;
-        currentPaletteId_ = restored.paletteId;
         committedCandidate_ = *loaded.candidate;
+    else
+    {
+        restored.themeId = committedAppearance_.themeId;
+        restored.paletteId = committedAppearance_.paletteId;
     }
+    committedAppearance_ = std::move(restored);
     uiScalePercent_ = AppSettings::instance().globalUIScale();
     publishCandidate(committedCandidate_, false);
     connect(&AppSettings::instance(), &AppSettings::globalUIScaleChanged,
@@ -192,7 +347,7 @@ bool ThemeManager::checkPublicationThread(ThemeManagerOperationResult& result) c
 }
 
 ThemePackageLoadResult ThemeManager::customizedCandidate(
-    ThemeAppearance& appearance, bool reusePreviewBase)
+    ThemeAppearance& appearance, bool reusePreviewBase, const ThemePackageCandidate* previous)
 {
     ThemePackageLoadResult result;
     if (reusePreviewBase && previewBaseCandidate_
@@ -201,6 +356,9 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
     else
         result = loadBaseTheme(appearance.themeId);
     if (!result.ok())
+        return result;
+
+    if (!prepareThemeFonts(*result.candidate, result.diagnostics, previous))
         return result;
 
     if (appearance.paletteId.isEmpty())
@@ -224,6 +382,53 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
         for (auto color = existing.cbegin(); color != existing.cend(); ++color)
             colors.insert(color.key(), color.value());
         themeColors->insert(result.candidate->defaultPaletteId, colors);
+    }
+    for (auto [owner, palettes] : appearance.colors.asKeyValueRange())
+    {
+        const ThemePackageCandidate* base = &*result.candidate;
+        ThemePackageLoadResult other;
+        if (owner != appearance.themeId)
+        {
+            if (palettes == committedAppearance_.colors.value(owner) ||
+                std::none_of(palettes.cbegin(), palettes.cend(), [](const auto& colors) {
+                    const auto color = colors.constFind(QStringLiteral("accent.secondary"));
+                    return color != colors.cend() && color->alphaF() != 1.0f;
+                }))
+                continue;
+            other = loadBaseTheme(owner);
+            if (!other.ok())
+                continue;
+            base = &*other.candidate;
+        }
+        for (const auto& palette : base->palettes)
+        {
+            auto overrides = palettes.find(palette.id);
+            if (overrides == palettes.end())
+                continue;
+            if (base->usesStudioDefaultColorRoles && owner == appearance.themeId)
+            {
+                const QString info = QStringLiteral("status.info");
+                const QString secondary = QStringLiteral("accent.secondary");
+                const auto committed = committedAppearance_.colors.value(owner);
+                auto saved = palette.id == base->defaultPaletteId ? committed.value(QString())
+                                                                 : ThemeColorOverrides{};
+                saved.insert(committed.value(palette.id));
+                for (const auto& key : retiredStudioDefaultColorRoles)
+                    if (saved.contains(key) && overrides->value(key) == saved.value(key))
+                        overrides->remove(key);
+                const auto oldInfo = saved.constFind(info);
+                if (oldInfo != saved.cend() && overrides->value(info) == *oldInfo)
+                {
+                    if (!overrides->contains(secondary))
+                        overrides->insert(secondary, *oldInfo);
+                    overrides->remove(info);
+                }
+                const auto prior = saved.value(secondary, saved.value(info));
+                if (prior.isValid() && prior.alphaF() != 1.0f && overrides->value(secondary) == prior)
+                    normalizeOpaqueThemeColors(base->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
+            }
+            normalizeOpaqueThemeColors(base->colorRoles, *overrides);
+        }
     }
     for (auto theme = appearance.colors.cbegin(); theme != appearance.colors.cend(); ++theme)
     {
@@ -249,10 +454,9 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
     }
     if (!result.diagnostics.isEmpty())
         return result;
-    if (reusePreviewBase)
-        previewBaseCandidate_ = result.candidate;
-
     ThemeSnapshot customized = *selected->snapshot;
+    if (!applyStyleOverrides(appearance, customized, result.diagnostics))
+        return result;
     auto colors = selected->colors;
     const auto overrides = appearance.colors.value(appearance.themeId).value(appearance.paletteId);
     for (auto color = overrides.cbegin(); color != overrides.cend(); ++color)
@@ -264,6 +468,8 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
             QStringLiteral("The theme color bindings could not be resolved.")});
         return result;
     }
+    if (reusePreviewBase)
+        previewBaseCandidate_ = result.candidate;
     result.candidate->snapshot = std::make_shared<const ThemeSnapshot>(std::move(customized));
     return result;
 }
@@ -285,7 +491,7 @@ ThemeManagerOperationResult ThemeManager::updateAppearance(
     if (!checkPublicationThread(result))
         return result;
     auto desired = appearance;
-    if (desired.themeId == currentThemeId_ && desired.paletteId.isEmpty())
+    if (desired.themeId == committedAppearance_.themeId && desired.paletteId.isEmpty())
         desired.paletteId = committedCandidate_.defaultPaletteId;
     if (persist && desired == this->appearance())
     {
@@ -293,7 +499,7 @@ ThemeManagerOperationResult ThemeManager::updateAppearance(
         lastDiagnostics_.clear();
         return result;
     }
-    auto loaded = customizedCandidate(desired, !persist);
+    auto loaded = customizedCandidate(desired, !persist, &publishedCandidate_);
     if (!loaded.ok())
     {
         result.diagnostics = loaded.diagnostics;
@@ -307,9 +513,7 @@ ThemeManagerOperationResult ThemeManager::updateAppearance(
     }
     if (persist)
     {
-        currentThemeId_ = desired.themeId;
-        currentPaletteId_ = desired.paletteId;
-        customizations_ = desired.colors;
+        committedAppearance_ = desired;
         committedCandidate_ = *loaded.candidate;
         previewBaseCandidate_.reset();
     }
@@ -335,6 +539,7 @@ void ThemeManager::publishCandidate(const ThemePackageCandidate& candidate,
 {
     const auto previous = snapshot_;
     const bool assetsChanged = reloadAssets || publishedThemeId_ != candidate.manifest.id
+        || publishedCandidate_.preparedFonts != candidate.preparedFonts
         || publishedAssets_ != candidate.assets || publishedAssetRoots_ != candidate.assetRoots;
     ThemeSnapshot published = scaledThemeSnapshot(*candidate.snapshot, uiScalePercent_ / 100.0);
     ThemeSnapshot structure = published;
@@ -412,22 +617,8 @@ bool ThemeManager::persistAppearance(
     storage_->beginGroup(QStringLiteral("Appearance"));
     storage_->setValue(QStringLiteral("ThemeId"), appearance.themeId);
     storage_->setValue(QStringLiteral("PaletteId"), appearance.paletteId);
-    QVariantMap customizations;
-    for (auto theme = appearance.colors.cbegin(); theme != appearance.colors.cend(); ++theme)
-    {
-        QVariantMap palettes;
-        for (auto palette = theme->cbegin(); palette != theme->cend(); ++palette)
-        {
-            QVariantMap overrides;
-            for (auto color = palette->cbegin(); color != palette->cend(); ++color)
-                overrides.insert(color.key(), color->name(QColor::HexArgb));
-            if (!overrides.isEmpty())
-                palettes.insert(palette.key(), overrides);
-        }
-        if (!palettes.isEmpty())
-            customizations.insert(theme.key(), palettes);
-    }
-    storage_->setValue(QStringLiteral("ThemePaletteColors"), customizations);
+    storage_->setValue(QStringLiteral("ThemePaletteColors"), storedPaletteColors(appearance));
+    writeStyleOverrides(*storage_, appearance);
     storage_->remove(QStringLiteral("Colors"));
     storage_->remove(QStringLiteral("PaletteColors"));
     storage_->endGroup();
@@ -435,9 +626,40 @@ bool ThemeManager::persistAppearance(
     return true;
 }
 
+QVariantMap ThemeManager::storedPaletteColors(const ThemeAppearance& appearance) const
+{
+    QVariantMap customizations;
+    for (auto theme = appearance.colors.cbegin(); theme != appearance.colors.cend(); ++theme)
+    {
+        const QString secondary = QStringLiteral("accent.secondary");
+        bool inherited = theme.key() == builtinThemeId();
+        if (!inherited && std::any_of(theme->cbegin(), theme->cend(), [&](const auto& entries) {
+                return entries.contains(secondary);
+            }))
+        {
+            const auto loaded = loadBaseTheme(theme.key());
+            inherited = loaded.ok() && loaded.candidate->usesStudioDefaultColorRoles;
+        }
+        QVariantMap palettes;
+        for (auto palette = theme->cbegin(); palette != theme->cend(); ++palette)
+        {
+            QVariantMap overrides;
+            for (auto color = palette->cbegin(); color != palette->cend(); ++color)
+                overrides.insert(color.key(), color->name(inherited && color.key() == secondary
+                    && color->alphaF() == 1.0f ? QColor::HexRgb : QColor::HexArgb));
+            if (!overrides.isEmpty())
+                palettes.insert(palette.key(), overrides);
+        }
+        if (!palettes.isEmpty())
+            customizations.insert(theme.key(), palettes);
+    }
+    return customizations;
+}
+
 ThemeAppearance ThemeManager::persistedAppearance() const
 {
-    ThemeAppearance appearance{builtinThemeId(), {}, {}};
+    ThemeAppearance appearance;
+    appearance.themeId = builtinThemeId();
     if (!storage_)
         return appearance;
     const QString oldDefault = QStringLiteral("harken.builtin.dark");
@@ -460,10 +682,12 @@ ThemeAppearance ThemeManager::persistedAppearance() const
     if (!id.isEmpty() && id != oldAmber)
         appearance.themeId = themeId(id);
     appearance.paletteId = storage_->value(QStringLiteral("PaletteId")).toString();
-    if (storage_->contains(QStringLiteral("ThemePaletteColors")))
+    readStyleOverrides(*storage_, appearance);
+    const bool currentFormat = storage_->contains(QStringLiteral("ThemePaletteColors"));
+    const auto storedThemes = storage_->value(QStringLiteral("ThemePaletteColors")).toMap();
+    if (currentFormat)
     {
-        const auto themes = storage_->value(QStringLiteral("ThemePaletteColors")).toMap();
-        for (auto theme = themes.cbegin(); theme != themes.cend(); ++theme)
+        for (auto theme = storedThemes.cbegin(); theme != storedThemes.cend(); ++theme)
         {
             const auto palettes = theme->toMap();
             for (auto palette = palettes.cbegin(); palette != palettes.cend(); ++palette)
@@ -490,6 +714,44 @@ ThemeAppearance ThemeManager::persistedAppearance() const
         appearance.paletteId.clear();
     }
     storage_->endGroup();
+    const QString retiredInfo = QStringLiteral("status.info");
+    const QString secondary = QStringLiteral("accent.secondary");
+    bool normalized = false;
+    for (auto [owner, palettes] : appearance.colors.asKeyValueRange())
+    {
+        if (std::none_of(palettes.cbegin(), palettes.cend(), [&](const auto& colors) {
+                return colors.contains(retiredInfo) || colors.contains(secondary)
+                    || std::any_of(retiredStudioDefaultColorRoles.cbegin(), retiredStudioDefaultColorRoles.cend(),
+                                   [&](const QString& key) { return colors.contains(key); });
+            }))
+            continue;
+        const auto base = loadBaseTheme(owner);
+        if (!base.ok() || !base.candidate->usesStudioDefaultColorRoles)
+            continue;
+        for (auto& colors : palettes)
+        {
+            for (const auto& key : retiredStudioDefaultColorRoles)
+                if (colors.remove(key))
+                    normalized = true;
+            auto info = colors.find(retiredInfo);
+            if (info == colors.end())
+                continue;
+            if (!colors.contains(secondary))
+                colors.insert(secondary, *info);
+            colors.remove(retiredInfo);
+            normalized = true;
+        }
+        for (const auto& palette : base.candidate->palettes)
+        {
+            auto overrides = palettes.find(palette.id);
+            if (overrides == palettes.end() || !overrides->contains(secondary))
+                continue;
+            normalizeOpaqueThemeColors(base.candidate->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
+            const auto stored = storedThemes.value(owner).toMap().value(palette.id).toMap();
+            if (stored.value(secondary).toString() != overrides->value(secondary).name(QColor::HexRgb))
+                normalized = true;
+        }
+    }
     auto studioColors = appearance.colors.find(builtinThemeId());
     if (studioColors != appearance.colors.end())
     {
@@ -517,6 +779,15 @@ ThemeAppearance ThemeManager::persistedAppearance() const
             colors.remove(QStringLiteral("text.muted"));
         }
     }
+    if (normalized && storage_->isWritable())
+    {
+        storage_->setValue(QStringLiteral("Appearance/ThemePaletteColors"), storedPaletteColors(appearance));
+        if (!currentFormat)
+            storage_->remove(QStringLiteral("Appearance/PaletteId"));
+        storage_->remove(QStringLiteral("Appearance/Colors"));
+        storage_->remove(QStringLiteral("Appearance/PaletteColors"));
+        storage_->sync();
+    }
     return appearance;
 }
 
@@ -527,16 +798,12 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
 
     const auto& themeColors = colors();
     const auto& geometry = metrics();
-    QColor fg = !enabled ? themeColors.textDisabled
-                         : (active ? themeColors.accent : themeColors.textPrimary);
-    if (hover && enabled)
-        fg = active ? themeColors.accentHover : themeColors.textPrimary;
+    const QColor fg = !enabled ? themeColors.textDisabled
+                               : (active ? themeColors.accent : themeColors.textPrimary);
 
     if (hover && enabled) {
-        QColor bg = themeColors.accent;
-        bg.setAlphaF(bg.alphaF() * (active ? 46 : 30) / 255.0);
         p.setPen(Qt::NoPen);
-        p.setBrush(bg);
+        p.setBrush(themeColors.hoverOverlay);
         const qreal inset = geometry.borderWidth;
         p.drawRoundedRect(QRectF(rect).adjusted(inset, inset, -inset, -inset),
                           geometry.radiusSmall, geometry.radiusSmall);
@@ -561,7 +828,7 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     p.drawRoundedRect(front, radius, radius);
     if (active) {
         QColor fill = themeColors.accent;
-        fill.setAlphaF(fill.alphaF() * (hover ? 235 : 200) / 255.0);
+        fill.setAlphaF(fill.alphaF() * 200 / 255.0);
         p.setBrush(fill);
         p.drawRoundedRect(front, radius, radius);
     }

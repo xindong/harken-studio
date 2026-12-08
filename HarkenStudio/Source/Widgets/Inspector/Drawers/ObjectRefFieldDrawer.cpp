@@ -7,7 +7,7 @@
 
 #include <QMetaType>
 
-namespace VNX {
+namespace harken::studio {
 
 QWidget* ObjectRefFieldDrawer::build(const PropertyDescriptor& d, QWidget* parent)
 {
@@ -16,9 +16,11 @@ QWidget* ObjectRefFieldDrawer::build(const PropertyDescriptor& d, QWidget* paren
     w->setSelectorTitle(QObject::tr("Select %1").arg(d.label.isEmpty() ? d.field : d.label));
     w->setObjectName(QStringLiteral("prop_") + d.field);
     w->setRequired(d.refFilter != static_cast<int>(ProjectItem::Type::Attenuation)
+        && d.refFilter != static_cast<int>(ProjectItem::Type::Conversion)
         && d.field != QLatin1String("outputBusId")
         && d.field != QLatin1String("outputBusRef"));
     w->setClearSupport(d.refFilter == static_cast<int>(ProjectItem::Type::Attenuation)
+        || d.refFilter == static_cast<int>(ProjectItem::Type::Conversion)
         || d.field == QLatin1String("outputBusRef"));
     if (d.flags.readOnly)
         w->setReadOnly(true);
@@ -42,9 +44,7 @@ void ObjectRefFieldDrawer::bind(QWidget* widget, const QVariant& value, ProjectI
     w->setInheritSupport(false);
     w->setInherited(false);
     w->setSelectorEnabled(!busHost || !busRef);
-    if (!value.isValid())
-        w->setMixedValue();
-    else if (value.metaType().id() == QMetaType::QString
+    if (value.metaType().id() == QMetaType::QString
         && value.toString() != QLatin1String("0"))
         w->setUnresolvedReference(value.toString());
     else

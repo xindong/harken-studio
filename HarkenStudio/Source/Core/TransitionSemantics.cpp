@@ -17,7 +17,7 @@
 #include <cmath>
 #include <limits>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 bool equalPoint(const CurvePointDef& left, const CurvePointDef& right)
@@ -543,7 +543,7 @@ TransitionMountState transitionMountState(const ProjectItem& item, PlatformScope
     if (selection->isQueue())
         return TransitionMountState::Editable;
     if (selection->mode != SelectionMode::Match
-        || selection->selections.table(scope).matchAxes.empty())
+        || selection->selections.matchAxes.empty())
         return TransitionMountState::None;
     return selection->variableResponse() == VariableResponse::Live
         ? TransitionMountState::Editable : TransitionMountState::Idle;

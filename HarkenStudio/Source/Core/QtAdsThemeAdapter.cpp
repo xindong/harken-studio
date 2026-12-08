@@ -10,7 +10,7 @@
 
 #include <utility>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -81,37 +81,26 @@ ads--CDockAreaWidget {
 ads--CDockAreaTitleBar {
     background-color: @BG_SECONDARY@;
     border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
-    min-height: @LARGE_HEIGHT@px;
-    padding: 0;
+    min-height: @TITLE_BAR_HEIGHT@px;
+    padding: 0 0 -@BORDER_WIDTH@px 0;
 }
 
-ads--CDockAreaTitleBar QPushButton {
+ads--CTitleBarButton,
+#tabCloseButton {
     border: none;
-    padding: @SPACING_COMPACT@px;
-}
-
-ads--CTitleBarButton {
-    padding: 0px 0px;
+    padding: 0;
+    min-width: @CONTROL_HEIGHT@px;
+    max-width: @CONTROL_HEIGHT@px;
+    min-height: @CONTROL_HEIGHT@px;
+    max-height: @CONTROL_HEIGHT@px;
     qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
 }
 
-#dockAreaCloseButton,
-#startupLoadingCloseButton,
-#dockPinButton {
+#startupLoadingCloseButton {
     border: none;
     padding: @BORDER_WIDTH@px;
     max-width: @CLOSE_BUTTON_EXTENT@px;
     max-height: @CLOSE_BUTTON_EXTENT@px;
-}
-
-#dockPinButton {
-    qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
-}
-
-#tabsMenuButton {
-    qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
-    min-width: @ICON_EXTENT@px;
-    min-height: @ICON_EXTENT@px;
 }
 
 #tabsMenuButton::menu-indicator {
@@ -124,26 +113,30 @@ ads--CDockAreaTabBar,
 #tabsContainerWidget {
     background-color: @BG_SECONDARY@;
     border: none;
-    min-height: @LARGE_HEIGHT@px;
 }
 
 ads--CDockWidgetTab {
-    background-color: @BG_PRIMARY@;
+    background-color: @BG_SECONDARY@;
     border: none;
-    border-top: @ACCENT_BORDER_WIDTH@px solid @ACTIVE_TAB_ACCENT@;
-    margin-right: @SPACING_COMPACT@px;
-    padding: @SPACING_COMPACT@px @SPACING_XSMALL@px @SPACING_XSMALL@px @SPACING_XSMALL@px;
-    min-height: @CONTROL_HEIGHT@px;
-    qproperty-iconSize: @SMALL_ICON_EXTENT@px @SMALL_ICON_EXTENT@px;
+    border-top: @ACCENT_BORDER_WIDTH@px solid transparent;
+    border-right: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    padding: 0 @SPACING_XSMALL@px @TAB_BOTTOM_PADDING@px @SPACING_XSMALL@px;
+    qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
 }
 
-ads--CDockWidgetTab:hover {
-    background-color: @BG_TERTIARY@;
+ads--CDockWidgetTab[activeTab="false"]:hover {
+    background-overlay: @HOVER_OVERLAY@;
 }
 
-ads--CDockWidgetTab[focused="true"] {
-    background-color: @BG_SELECTED@;
-    border-top: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
+ads--CDockWidgetTab[activeTab="true"] {
+    background-color: @BG_PRIMARY@;
+    border-top-color: @ACTIVE_TAB_ACCENT@;
+    border-bottom-color: transparent;
+}
+
+ads--CDockWidgetTab[activeTab="true"][focused="true"] {
+    border-top-color: @ACCENT@;
 }
 
 /* --- Tab Label (CElidingLabel) — explicit color per state --------------- */
@@ -154,18 +147,17 @@ ads--CDockWidgetTab QLabel {
     background-color: transparent;
 }
 
-ads--CDockWidgetTab[focused="true"] QLabel {
+ads--CDockWidgetTab[activeTab="true"][focused="true"] QLabel {
     color: @ACCENT@;
 }
 
-/* --- Tab Close Button --------------------------------------------------- */
-
-#tabCloseButton {
-    margin-top: @SPACING_COMPACT@px;
-    border: none;
-    padding: 0px -@SPACING_COMPACT@px;
-    qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
+#dockWidgetTabLabel,
+#autoHideTitleLabel {
+    min-height: 1em;
+    padding-bottom: @SPACING_COMPACT@px;
 }
+
+/* --- Tab Close Button --------------------------------------------------- */
 
 #dockAreaCloseButton:hover:enabled,
 #startupLoadingCloseButton:hover:enabled,
@@ -239,7 +231,8 @@ ads--CAutoHideDockContainer {
 ads--CAutoHideDockContainer ads--CDockAreaTitleBar {
     background-color: @BG_SECONDARY@;
     border-bottom: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
-    padding: 0px;
+    min-height: @AUTO_HIDE_TAB_ROW_CONTENT_HEIGHT@px;
+    padding: @ACCENT_BORDER_WIDTH@px 0 0 0;
 }
 
 #autoHideTitleLabel {
@@ -258,9 +251,8 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@BG_PRIMARY@"), colorValue(colors.bgPrimary));
     result.replace(QStringLiteral("@BG_SECONDARY@"), colorValue(colors.bgSecondary));
     result.replace(QStringLiteral("@BORDER_PRIMARY@"), colorValue(colors.borderPrimary));
-    result.replace(QStringLiteral("@BG_TERTIARY@"), colorValue(colors.bgTertiary));
-    result.replace(QStringLiteral("@ACTIVE_TAB_ACCENT@"), rgba(colors.accent, style.activeTabAccentOpacity));
-    result.replace(QStringLiteral("@BG_SELECTED@"), colorValue(colors.bgSelected));
+    result.replace(QStringLiteral("@HOVER_OVERLAY@"), colorValue(colors.hoverOverlay));
+    result.replace(QStringLiteral("@ACTIVE_TAB_ACCENT@"), colorValue(style.activeTabAccent));
     result.replace(QStringLiteral("@ACCENT@"), colorValue(colors.accent));
     result.replace(QStringLiteral("@INACTIVE_TAB_TEXT@"), colorValue(colors.textSecondary));
     result.replace(QStringLiteral("@TEXT_PRIMARY@"), colorValue(colors.textPrimary));
@@ -278,7 +270,9 @@ ads--CResizeHandle {
     number("@SPACING_MEDIUM@", metrics.spacingMedium);
     number("@CONTROL_HEIGHT@", metrics.controlHeight);
     number("@COMPACT_HEIGHT@", metrics.control.compactHeight);
-    number("@LARGE_HEIGHT@", metrics.control.largeHeight);
+    number("@TITLE_BAR_HEIGHT@", metrics.chrome.titleBarHeight);
+    number("@TAB_BOTTOM_PADDING@", metrics.accentBorderWidth - metrics.borderWidth);
+    number("@AUTO_HIDE_TAB_ROW_CONTENT_HEIGHT@", qMax(0, metrics.chrome.titleBarHeight - 2 * metrics.accentBorderWidth));
     number("@ICON_EXTENT@", metrics.iconExtent);
     number("@SMALL_ICON_EXTENT@", metrics.control.smallIconExtent);
     number("@CLOSE_BUTTON_EXTENT@", metrics.iconExtent + metrics.spacingCompact);

@@ -5,7 +5,7 @@
 #include "Core/Components/VSelection.h"
 #include "Core/BusRouteGraph.h"
 
-namespace VNX {
+namespace harken::studio {
 
 enum class SignalPathConnectGesture { Output, Input, Node };
 enum class SignalPathConnectTarget { Body, Input, Output };
@@ -60,7 +60,6 @@ struct SignalPathConnectPlan
     std::vector<FieldGroupParentSnapshot> busOutputResets;
     std::vector<BusSendState> busSendsBefore;
     std::vector<BusSendState> busSendsAfter;
-    std::vector<BusSendState> observedBusSends;
     std::vector<SignalPathClipSnapshot> observedClips;
     std::vector<SignalPathSelectionSnapshot> observedSelections;
     std::vector<FieldGroupDefinitionSnapshot> observedGroups;

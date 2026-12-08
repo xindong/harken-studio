@@ -6,13 +6,34 @@
 #include <QFileInfo>
 #include <QProcess>
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
 QString hubText(const char* source)
 {
     return QCoreApplication::translate("HarkenHub", source);
+}
+
+bool startStudioDetached(const QString& program,
+                         const QStringList& arguments,
+                         const QString& workingDirectory)
+{
+    QProcess process;
+    process.setProgram(program);
+    process.setArguments(arguments);
+    if (!workingDirectory.isEmpty())
+        process.setWorkingDirectory(workingDirectory);
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+#ifdef Q_OS_WIN
+    process.setCreateProcessArgumentsModifier(
+        [](QProcess::CreateProcessArguments* createArgs) {
+            createArgs->inheritHandles = false;
+        });
+#endif
+    return process.startDetached();
 }
 
 }
@@ -29,9 +50,8 @@ QStringList StudioLauncher::argumentsForCreate(const StudioCreateSpec& spec)
         QStringLiteral("--project-name"), spec.projectName,
         QStringLiteral("--project-location"), spec.projectLocation,
     };
-    if (!spec.templatePath.isEmpty()) {
-        arguments << QStringLiteral("--project-template-id") << spec.templateId
-                  << QStringLiteral("--project-template-file") << spec.templatePath;
+    if (!spec.templateId.isEmpty()) {
+        arguments << QStringLiteral("--project-template-id") << spec.templateId;
     }
     return arguments;
 }
@@ -47,8 +67,8 @@ bool StudioLauncher::start(const StudioLaunchSpec& spec, QString* error)
                      .arg(program);
         return false;
     }
-    if (!QProcess::startDetached(program, argumentsFor(spec),
-                                 spec.installPath)) {
+    if (!startStudioDetached(program, argumentsFor(spec),
+                             spec.installPath)) {
         *error = hubText("HarkenStudio did not start");
         return false;
     }
@@ -66,8 +86,8 @@ bool StudioLauncher::startCreate(const StudioCreateSpec& spec, QString* error)
                      .arg(program);
         return false;
     }
-    if (!QProcess::startDetached(program, argumentsForCreate(spec),
-                                 spec.launch.installPath)) {
+    if (!startStudioDetached(program, argumentsForCreate(spec),
+                             spec.launch.installPath)) {
         *error = hubText("HarkenStudio did not start");
         return false;
     }

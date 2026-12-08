@@ -10,12 +10,13 @@
 // thread API journal. The recorder is owned by the Engine, written only
 // from public API entry hooks, Vn_Update, and Vn_TraceStart/Stop — all
 // externally synchronized logic-thread calls. Nothing under
-// Source/Runtime/render includes TraceRecorder.h, and the mixer's render
+// Source/Core/render includes TraceRecorder.h, and the mixer's render
 // path carries no trace branch; the recorder OBSERVES the audio thread only
 // through the snapshot double buffer's reader side, which the audio thread
 // never waits on. Tracing OFF is one null-pointer test per API call.
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
+#include <harken/HarkenDevelopment.h>
 
 #include "Common/TestUtil.h"
 #include "TraceFormat.h"
@@ -51,8 +52,8 @@ static_assert(VN_TRACE_TOO_LATE == -318,
               "trace gate refusal sits in the -3xx state band");
 static_assert(VN_BAD_TRACE_FILE == -403,
               "trace file refusal sits in the -4xx system band");
-static_assert(harken::kTraceFormatVersion == 7,
-              "the portable semantic trace format is VTRC v6");
+static_assert(harken::kTraceFormatVersion == 8,
+              "the portable semantic trace format is VTRC v8");
 static_assert(harken::kTraceCaptureResultFeature == 0x52504356u &&
                   harken::kTraceCaptureResultVintage == 1u &&
                   harken::kTraceCaptureResultTailBytes == 16u &&
@@ -1838,6 +1839,9 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     config.maxTopologyPlanBytes = 17u * 1024u * 1024u;
     config.maxActionFirings = 777;
     config.maxActionCooldownRows = 333;
+    config.scheduleLeadBlocks = 12;
+    config.scheduleHorizonFrames = 32768;
+    config.maxTransactionSpanFrames = 24000;
     config.onNotification = reinterpret_cast<VnNotificationCallback>(
         static_cast<std::uintptr_t>(0x1234u));
     config.notificationUserData = reinterpret_cast<void*>(
@@ -1865,6 +1869,10 @@ TEST(TraceCodec, ConfigWireImageRoundTripsWithoutNativePointers) {
     EXPECT_EQ(config.maxActionFirings, decoded.maxActionFirings);
     EXPECT_EQ(config.maxActionCooldownRows,
               decoded.maxActionCooldownRows);
+    EXPECT_EQ(config.scheduleLeadBlocks, decoded.scheduleLeadBlocks);
+    EXPECT_EQ(config.scheduleHorizonFrames, decoded.scheduleHorizonFrames);
+    EXPECT_EQ(config.maxTransactionSpanFrames,
+              decoded.maxTransactionSpanFrames);
     EXPECT_EQ(nullptr, decoded.onNotification);
     EXPECT_EQ(nullptr, decoded.notificationUserData);
     EXPECT_EQ(nullptr, decoded.logCallback);
@@ -2542,7 +2550,7 @@ TEST(Trace, IllegalUtf8StreamPathDuringActiveTraceRefusedAndSurvives) {
 TEST(Trace, ProjectGenerationInstallAckRecordIsFortyByteLayout) {
     EXPECT_EQ(harken::kTraceRecordProjectGenerationInstallAck, 14);
     EXPECT_EQ(harken::kTraceRecordPreparedTopologyPlan, 15);
-    EXPECT_EQ(harken::kTracePreparedTopologyPlanVintage, 1u);
+    EXPECT_EQ(harken::kTracePreparedTopologyPlanVintage, 2u);
     EXPECT_EQ(harken::kTraceCurrentWorldInstallPairedTailBytes, 52u);
     EXPECT_EQ(harken::kTracePreviewPlayPairedTailBytes, 52u);
     EXPECT_EQ(harken::kTracePostActionPairedTailBytes, 52u);

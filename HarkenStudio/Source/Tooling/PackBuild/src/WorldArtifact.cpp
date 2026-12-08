@@ -6,7 +6,7 @@
 #include <array>
 #include <limits>
 
-namespace harkenstudiobuild {
+namespace harken::studio::build {
 namespace {
 
 void AppendU16(std::vector<std::uint8_t> &out, std::uint16_t value) {
@@ -30,7 +30,7 @@ bool EncodeCurrentWorldArtifactV1(const ContainerWorldInstallViewV1 &world,
                                   std::vector<std::uint8_t> &out) noexcept {
     try {
         std::vector<std::uint8_t> body;
-        if (!EncodeCurrentWorldShippingBody(world, body) ||
+        if (!EncodeCurrentWorldPartitionBody(world, body) ||
             body.size() > kCurrentWorldArtifactMaxBodyBytes ||
             body.size() >
                 std::numeric_limits<std::size_t>::max() - kCurrentWorldArtifactHeaderBytes) {
@@ -45,7 +45,7 @@ bool EncodeCurrentWorldArtifactV1(const ContainerWorldInstallViewV1 &world,
         AppendU16(out, 0);
         AppendU32(out, kCurrentWorldArtifactHeaderBytes);
         AppendU32(out, 1);
-        AppendU32(out, kCurrentWorldShippingBodyVintage);
+        AppendU32(out, world.sourceBodyVintage);
         AppendU64(out, body.size());
         AppendU64(out, Fnv1a64(body.data(), body.size()));
         AppendU64(out, world.identity.runtimeSemanticFingerprint);
@@ -59,4 +59,4 @@ bool EncodeCurrentWorldArtifactV1(const ContainerWorldInstallViewV1 &world,
     }
 }
 
-} // namespace harkenstudiobuild
+} // namespace harken::studio::build

@@ -30,7 +30,7 @@
 #include <unistd.h>
 #endif
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -39,6 +39,11 @@ constexpr qsizetype kParallelVerificationMinimum = 64;
 constexpr qsizetype kParallelFileOperationMinimum = 8;
 
 bool validJournal(const QJsonObject& journal, QString* error);
+
+bool isFileSystemLink(const QFileInfo& info)
+{
+    return info.isSymLink() || info.isJunction();
+}
 
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 constexpr Qt::CaseSensitivity kPathCaseSensitivity = Qt::CaseInsensitive;
@@ -556,7 +561,7 @@ bool validJournal(const QJsonObject& journal, QString* error)
     if (projectDirectory.isEmpty() || backupDirectory.isEmpty()
         || QDir::cleanPath(projectInfo.absoluteFilePath()) != projectDirectory
         || (!adjacentBackup && !managedBackup)
-        || backupInfo.isSymLink()) {
+        || isFileSystemLink(backupInfo)) {
         if (error) *error = QStringLiteral("Project transaction paths are invalid");
         return false;
     }
@@ -832,7 +837,7 @@ bool reconcileDirectories(const QString& projectDirectory, const QJsonArray& dir
     for (const QString& path : remove) {
         const QFileInfo info(path);
         const QString relative = QDir(projectDirectory).relativeFilePath(path);
-        if (info.isSymLink() || (info.isDir()
+        if (isFileSystemLink(info) || (info.isDir()
             && physicalPathSpelling(projectDirectory, relative) == relative
             && !QDir().rmdir(path))) {
             if (error) *error = QStringLiteral("Cannot remove project directory: %1").arg(path);
@@ -840,7 +845,7 @@ bool reconcileDirectories(const QString& projectDirectory, const QJsonArray& dir
         }
     }
     for (const QString& path : create) {
-        if (QFileInfo(path).isSymLink() || !QDir().mkpath(path)) {
+        if (isFileSystemLink(QFileInfo(path)) || !QDir().mkpath(path)) {
             if (error) *error = QStringLiteral("Cannot create project directory: %1").arg(path);
             return false;
         }
@@ -965,7 +970,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginReplacement(
     const QString& projectFilePath, const QStringList& writeSet,
     const QString& stagedDirectory, QString* error)
 {
-    if (!QFileInfo(stagedDirectory).isDir() || QFileInfo(stagedDirectory).isSymLink()) {
+    if (!QFileInfo(stagedDirectory).isDir() || isFileSystemLink(QFileInfo(stagedDirectory))) {
         if (error) *error = QStringLiteral("Project staging directory is invalid");
         return nullptr;
     }
@@ -976,7 +981,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginReplacement(
     const QString& projectFilePath, const QStringList& writeSet,
     const QString& stagedDirectory, const ProjectSaveSnapshot& snapshot, QString* error)
 {
-    if (!QFileInfo(stagedDirectory).isDir() || QFileInfo(stagedDirectory).isSymLink()) {
+    if (!QFileInfo(stagedDirectory).isDir() || isFileSystemLink(QFileInfo(stagedDirectory))) {
         if (error) *error = QStringLiteral("Project staging directory is invalid");
         return nullptr;
     }
@@ -987,17 +992,21 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginDelta(
     const QString& projectFilePath, const DeltaPlan& plan, QString* error)
 {
     const QString projectDirectory = projectDirectoryFor(projectFilePath);
-    const auto validPath = [&](const QString& path) {
+    const QDir projectRoot(projectDirectory);
+    QSet<QString> parents;
+    const auto validLocation = [&](const QString& path) {
         if (ProjectDataPolicy::normalizeRelativePath(path) != path
             || !ProjectDataPolicy::isSafeRelativePath(path))
             return false;
-        QString ancestor = path;
-        while (ancestor != QStringLiteral(".")) {
-            if (QFileInfo(QDir(projectDirectory).filePath(ancestor)).isSymLink())
-                return false;
+        QString ancestor = QFileInfo(path).path();
+        while (ancestor != QStringLiteral(".") && !parents.contains(ancestor)) {
+            parents.insert(ancestor);
             ancestor = QFileInfo(ancestor).path();
         }
         return true;
+    };
+    const auto validPath = [&](const QString& path) {
+        return validLocation(path) && !isFileSystemLink(QFileInfo(projectRoot.filePath(path)));
     };
     QStringList writeSet;
     QSet<QString> mutationKeys;
@@ -1022,15 +1031,28 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginDelta(
     QSet<QString> readKeys;
     for (const ReadDependency& read : plan.readSet) {
         const QString key = retainedFileKey(read.path);
-        valid = validPath(read.path) && !readKeys.contains(key)
-            && !mutationKeys.contains(key)
-            && (read.exists ? read.hash.size() == 32 : read.hash.isEmpty()) && valid;
+        valid = validLocation(read.path) && (read.exists ? read.hash.size() == 32 : read.hash.isEmpty())
+            && !readKeys.contains(key)
+            && !mutationKeys.contains(key) && valid;
         readKeys.insert(key);
     }
     QSet<QString> directoryPaths;
     for (const DirectoryChange& directory : plan.directories) {
         valid = validPath(directory.path) && !directoryPaths.contains(directory.path) && valid;
         directoryPaths.insert(directory.path);
+    }
+    for (const QString& parent : std::as_const(parents))
+        if (isFileSystemLink(QFileInfo(projectRoot.filePath(parent)))) valid = false;
+    if (valid) {
+        const auto linked = [&](const ReadDependency& read) {
+            return isFileSystemLink(QFileInfo(projectRoot.filePath(read.path)));
+        };
+        if (plan.readSet.size() >= kParallelVerificationMinimum) {
+            valid = !QtConcurrent::blockingMapped<QList<bool>>(
+                transactionVerificationPool(), plan.readSet, linked).contains(true);
+        } else {
+            valid = std::none_of(plan.readSet.cbegin(), plan.readSet.cend(), linked);
+        }
     }
     if (!valid) {
         if (error) *error = QStringLiteral("Project transaction delta plan is invalid");
@@ -1044,6 +1066,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginDelta(
         if (directory.present && removedDirectories.contains(retainedFileKey(directory.path)))
             renamedDirectories.insert(directory.path);
     DirectorySpellingSnapshot parentSpellings;
+    QHash<QString, QString> physicalParents;
     const auto preserveParents = [&](const QString& path, bool directory) {
         QString result;
         QString requested;
@@ -1055,8 +1078,14 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginDelta(
             QString segment = segments.at(index);
             if ((directory || index + 1 < segments.size())
                 && !renamedDirectories.contains(requested)) {
-                const QString spelling = physicalPathSpelling(projectDirectory, result + segment, &parentSpellings);
-                if (!spelling.isEmpty()) segment = QFileInfo(spelling).fileName();
+                auto found = physicalParents.constFind(requested);
+                if (found == physicalParents.cend()) {
+                    const QString spelling = physicalPathSpelling(projectDirectory, result + segment, &parentSpellings);
+                    if (!spelling.isEmpty()) segment = QFileInfo(spelling).fileName();
+                    physicalParents.insert(requested, segment);
+                } else {
+                    segment = found.value();
+                }
             }
             result += segment;
         }
@@ -1100,7 +1129,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
     ProjectTransactionProgressCallback progress, const DeltaPlan* delta)
 {
     const QString projectDirectory = projectDirectoryFor(projectFilePath);
-    if (!QDir(projectDirectory).exists() || QFileInfo(projectDirectory).isSymLink()) {
+    if (!QDir(projectDirectory).exists() || isFileSystemLink(QFileInfo(projectDirectory))) {
         if (error) *error = QStringLiteral("Project directory does not exist");
         return nullptr;
     }
@@ -1121,10 +1150,14 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
     if (delta) {
         transaction->delta_ = true;
         transaction->readSet_ = delta->readSet;
-        for (const FileWrite& write : delta->writes)
-            transaction->stagedFiles_.insert(retainedFileKey(write.path), StagedFile{
-                write.bytes, QCryptographicHash::hash(write.bytes, QCryptographicHash::Sha256),
-                write.permissions});
+        for (const FileWrite& write : delta->writes) {
+            const auto key = retainedFileKey(write.path);
+            if (write.copyFrom.isEmpty())
+                transaction->stagedFiles_.insert(key, StagedFile{write.bytes,
+                    QCryptographicHash::hash(write.bytes, QCryptographicHash::Sha256), write.permissions});
+            else
+                transaction->copiedSources_.insert(key, write.copyFrom);
+        }
         if (normalized.size() >= kParallelFileOperationMinimum
             || normalized.size() + delta->readSet.size() >= kParallelVerificationMinimum)
             transaction->verificationPool_ = transactionVerificationPool();
@@ -1171,7 +1204,7 @@ std::unique_ptr<ProjectTransaction> ProjectTransaction::beginImpl(
         for (const FileRename& rename : delta->renames) {
             const QFileInfo source(QDir(projectDirectory).filePath(rename.source));
             const QFileInfo target(QDir(projectDirectory).filePath(rename.target));
-            if (!source.isFile() || source.isSymLink()
+            if (!source.isFile() || isFileSystemLink(source)
                 || (rename.source.compare(rename.target, kPathCaseSensitivity) != 0
                     && target.exists())) {
                 if (error) *error = QStringLiteral("Project transaction rename is invalid: %1 -> %2")
@@ -1455,36 +1488,40 @@ bool ProjectTransaction::verifyReadSet(const QString& projectFilePath,
 {
     if (readSet.isEmpty()) return true;
     const QDir root(projectDirectoryFor(projectFilePath));
-    QList<FileReadRequest> requests;
-    requests.reserve(readSet.size());
-    for (const ReadDependency& read : readSet) {
+    struct CheckedRead {
+        QString pathError;
+        QString contentError;
+    };
+    const auto verify = [&root](const ReadDependency& read) -> CheckedRead {
         if (!ProjectDataPolicy::isSafeRelativePath(read.path)
             || ProjectDataPolicy::normalizeRelativePath(read.path) != read.path
             || (read.exists ? read.hash.size() != 32 : !read.hash.isEmpty())) {
-            if (error) *error = QStringLiteral("Project transaction read set is invalid");
-            return false;
+            return {QStringLiteral("Project transaction read set is invalid"), {}};
         }
         const QString path = root.filePath(read.path);
         const QFileInfo info(path);
-        if (info.isSymLink() || (read.exists ? !info.isFile() : info.exists())) {
-            if (error) *error = QStringLiteral("Project transaction dependency changed: %1").arg(path);
-            return false;
+        if (isFileSystemLink(info) || (read.exists ? !info.isFile() : info.exists()))
+            return {QStringLiteral("Project transaction dependency changed: %1").arg(path), {}};
+        if (read.exists) {
+            QString detail;
+            if (fileHash(path, &detail) != read.hash)
+                return {{}, detail.isEmpty()
+                    ? QStringLiteral("Project transaction dependency changed: %1").arg(path) : detail};
         }
-        requests.append(FileReadRequest{path, QJsonObject{
-            {QStringLiteral("existed"), read.exists},
-            {QStringLiteral("oldHash"), QString::fromLatin1(read.hash.toHex())}},
-            FileReadMode::OldState});
-    }
-    const auto results = readTransactionFiles(transactionVerificationPool(), requests);
-    for (qsizetype index = 0; index < results.size(); ++index) {
-        if (!results.at(index).matches) {
-            if (error) *error = results.at(index).error.isEmpty()
-                ? QStringLiteral("Project transaction dependency changed: %1").arg(requests.at(index).path)
-                : results.at(index).error;
-            return false;
+        return {};
+    };
+    const auto results = QtConcurrent::blockingMapped<QList<CheckedRead>>(
+        transactionVerificationPool(), readSet, verify);
+    QString failure;
+    for (const auto& result : results) {
+        if (!result.pathError.isEmpty()) {
+            failure = result.pathError;
+            break;
         }
+        if (failure.isEmpty()) failure = result.contentError;
     }
-    return true;
+    if (error && !failure.isEmpty()) *error = failure;
+    return failure.isEmpty();
 }
 
 bool ProjectTransaction::applyDelta(QString* error, ProjectTransactionProgressCallback progress)
@@ -1505,7 +1542,7 @@ bool ProjectTransaction::applyDelta(QString* error, ProjectTransactionProgressCa
         const QFileInfo info(QDir(projectDirectory_).filePath(relative));
         const bool exists = info.isDir()
             && physicalPathSpelling(projectDirectory_, relative) == relative;
-        if (info.isSymLink() || exists != directory.value(QStringLiteral("existed")).toBool()) {
+        if (isFileSystemLink(info) || exists != directory.value(QStringLiteral("existed")).toBool()) {
             if (error) *error = QStringLiteral("Project directory changed before transaction write: %1")
                 .arg(info.absoluteFilePath());
             return false;
@@ -1541,14 +1578,14 @@ bool ProjectTransaction::replaceFromDirectory(const QString& stagedDirectory,
                                         const QString& targetRelative,
                                         QSet<QString>& result) {
         const QString path = QDir(root).filePath(sourceRelative);
-        if (QFileInfo(path).isSymLink()) return false;
+        if (isFileSystemLink(QFileInfo(path))) return false;
         if (!QFileInfo(path).isDir()) return true;
         result.insert(targetRelative);
         QDirIterator iterator(path, QDir::Dirs | QDir::Hidden | QDir::System
             | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
         while (iterator.hasNext()) {
             const QFileInfo info(iterator.next());
-            if (info.isSymLink()) return false;
+            if (isFileSystemLink(info)) return false;
             result.insert(targetRelative + QLatin1Char('/')
                 + ProjectDataPolicy::normalizeRelativePath(
                     QDir(path).relativeFilePath(info.absoluteFilePath())));
@@ -1671,7 +1708,7 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
         QString* error = &result.error;
         QJsonObject entry = entries.at(index).toObject();
         const QString relative = entry.value(QStringLiteral("path")).toString();
-        const QString source = QDir(stagedDirectory).filePath(relative);
+        const QString source = copiedSources_.value(retainedFileKey(relative), QDir(stagedDirectory).filePath(relative));
         const QString target = QDir(projectDirectory_).filePath(relative);
         const bool existed = entry.value(QStringLiteral("existed")).toBool();
         const QString displaced = existed
@@ -1722,7 +1759,7 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
             entry.insert(QStringLiteral("operation"), QStringLiteral("write"));
             entry.insert(QStringLiteral("newHash"),
                          QString::fromLatin1(staged->hash.toHex()));
-        } else if (!delta_ && QFileInfo(source).isFile()) {
+        } else if (copiedSources_.contains(retainedFileKey(relative)) || (!delta_ && QFileInfo(source).isFile())) {
             const QString snapshot = QDir(backupDirectory_).filePath(
                 QStringLiteral(".staged/") + relative);
             QByteArray expectedHash;
@@ -1817,7 +1854,7 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
         QByteArray oldHash = QByteArray::fromHex(
             entry.value(QStringLiteral("oldHash")).toString().toLatin1());
         if (delta_ && QFileInfo::exists(target)) {
-            if (!QFileInfo(target).isFile() || QFileInfo(target).isSymLink()) {
+            if (!QFileInfo(target).isFile() || isFileSystemLink(QFileInfo(target))) {
                 if (error) *error = QStringLiteral("Project transaction target changed kind: %1").arg(target);
                 return false;
             }
@@ -1844,7 +1881,7 @@ bool ProjectTransaction::install(QJsonObject journal, const QString& stagedDirec
         const QString target = QDir(projectDirectory_).filePath(relative);
         if (entry.value(QStringLiteral("operation")) == QStringLiteral("write") && !plannedMatches) {
             const bool replaceExisting = delta_
-                ? QFileInfo(target).isFile() && !QFileInfo(target).isSymLink()
+                ? QFileInfo(target).isFile() && !isFileSystemLink(QFileInfo(target))
                 : entry.value(QStringLiteral("existed")).toBool()
                     && !entry.contains(QStringLiteral("oldPath"))
                     && currentMatchesOldState(target, entry);
@@ -1973,7 +2010,7 @@ bool ProjectTransaction::commit(bool keepJournal, QString* error)
         const QString relative = directory.value(QStringLiteral("path")).toString();
         const bool exists = info.isDir()
             && physicalPathSpelling(projectDirectory_, relative) == relative;
-        if (info.isSymLink()
+        if (isFileSystemLink(info)
             || exists != directory.value(QStringLiteral("retained")).toBool()) {
             if (error) *error = QStringLiteral("Project directory changed before transaction commit: %1")
                 .arg(info.absoluteFilePath());

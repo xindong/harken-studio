@@ -8,7 +8,7 @@
 
 #include <unordered_set>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -87,16 +87,18 @@ void appendBusSendEdges(const VMixNode& mix,
     const uint32_t fromId = busObjectID;
     if (fromId == 0) return;
 
-    for (size_t i = 0; i < mix.sends.size(); ++i)
+    const auto sends = mix.effectiveSends({});
+    for (size_t i = 0; i < sends.size(); ++i)
     {
-        const auto& send = mix.sends[i];
+        const auto& send = sends[i];
         if (send.targetBusID == 0) continue;
         BlueprintEdgeView e;
         e.fromItemId = fromId;
         e.toItemId   = send.targetBusID;
         e.kind       = BlueprintEdgeKind::Send;
         e.sendIndex  = static_cast<uint32_t>(i);
-        e.sendMode   = send.mode;
+        e.sendType   = send.type;
+        e.duckTarget = send.duckTarget;
         out.push_back(e);
     }
 }
@@ -116,8 +118,8 @@ std::vector<BlueprintEdgeView> deriveAllEdges(const ProjectData& project)
         std::function<void(const ProjectItem*)> walkBus =
             [&](const ProjectItem* node) {
                 if (node == nullptr) return;
-                if (node->comp<VNX::VBus>())
-                    if (const auto* mix = node->comp<VNX::VMixNode>())
+                if (node->comp<harken::studio::VBus>())
+                    if (const auto* mix = node->comp<harken::studio::VMixNode>())
                         appendBusSendEdges(*mix, node->objectID, out);
                 for (auto const& child : node->children) walkBus(child.get());
             };

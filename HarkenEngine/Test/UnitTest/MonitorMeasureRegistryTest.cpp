@@ -1,5 +1,6 @@
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
+#include <harken/HarkenDevelopment.h>
 
 #include "MonitorCaptureHubTestHooks.h"
 #include "Common/TestUtil.h"
@@ -9,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -106,6 +108,195 @@ bool PollUntilAudioChunk(VnMonitorSessionHandle handle,
 }
 
 } // namespace
+
+TEST(MonitorMeasure, BusStatesPaginateBeyondLegacySnapshotWithoutWakingColdDefinitions) {
+    harkentest::EngineSession session(MeasurementRegistryConfig(2, 256));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    for (std::uint32_t i = 1; i <= 80; ++i) {
+        ASSERT_EQ(VN_OK, Vn_CreateBus(harkentest::ObjectId(20000 + i), VN_BUS_MASTER));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+    }
+    const auto head = engine.commands.PublishedHead();
+    const auto working = engine.buses.WorkingPlaneCount();
+    std::uint32_t count = 99, next = UINT32_MAX;
+    ASSERT_EQ(VN_OK, Vn_CaptureBusStates(0, nullptr, 0, &count, &next));
+    EXPECT_EQ(0u, count);
+    EXPECT_EQ(0u, next);
+    std::array<VnBusState, 7> rows{};
+    std::uint32_t total = 0;
+    do {
+        ASSERT_EQ(VN_OK, Vn_CaptureBusStates(next, rows.data(), rows.size(), &count, &next));
+        for (std::uint32_t i = 0; i < count; ++i) {
+            EXPECT_EQ(total, rows[i].busIndex);
+            EXPECT_NE(0u, rows[i].flags & VN_BUS_STATE_VALID);
+            EXPECT_GT(rows[i].blockSequence, 0u);
+            if (total != 0) {
+                EXPECT_EQ(harkentest::ObjectId(20000 + total), rows[i].busId);
+                EXPECT_EQ(VN_BUS_STATE_VALID, rows[i].flags);
+                EXPECT_EQ(0, rows[i].peakPostEffects);
+            }
+            ++total;
+        }
+    } while (next != UINT32_MAX);
+    EXPECT_EQ(81u, total);
+    EXPECT_EQ(head, engine.commands.PublishedHead());
+    EXPECT_EQ(working, engine.buses.WorkingPlaneCount());
+    EXPECT_EQ(VN_INVALID_ARG, Vn_CaptureBusStates(0, nullptr, 1, &count, &next));
+    EXPECT_EQ(VN_INVALID_ARG, Vn_CaptureBusStates(0, rows.data(), 1, nullptr, &next));
+}
+
+TEST(MonitorMeasure, BusStatesPublishFreshPeaksAndCompletedSleepWakeMembership) {
+    harkentest::EngineSession session(MeasurementRegistryConfig(2, 256));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto busId = harkentest::ObjectId(21001);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(busId, VN_BUS_MASTER));
+    const auto index = engine.buses.FindRef(busId).index;
+    VnBusState row{};
+    std::uint32_t count = 0, next = 0;
+    const auto capture = [&]() {
+        EXPECT_EQ(VN_OK, Vn_CaptureBusStates(index, &row, 1, &count, &next));
+        EXPECT_EQ(1u, count);
+        EXPECT_EQ(busId, row.busId);
+    };
+    capture();
+    EXPECT_EQ(0u, row.flags);
+    engine.nullBackend.Pump(1);
+    capture();
+    ASSERT_EQ(VN_BUS_STATE_VALID, row.flags);
+    const auto coldBlock = row.blockSequence;
+    std::vector<float> samples(512, .125f);
+    std::fill(samples.begin() + 256, samples.end(), .5f);
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    const auto sound = harkentest::ObjectId(21002);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+    auto play = harkentest::MakePlayDesc(sound);
+    play.busId = busId;
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    capture();
+    EXPECT_EQ(VN_BUS_STATE_VALID, row.flags);
+    EXPECT_EQ(coldBlock, row.blockSequence);
+    engine.nullBackend.Pump(1);
+    capture();
+    ASSERT_EQ(VN_BUS_STATE_VALID | VN_BUS_STATE_WORKING | VN_BUS_STATE_RENDERED, row.flags);
+    EXPECT_GT(row.blockSequence, coldBlock);
+    EXPECT_FLOAT_EQ(.125f, row.peakPreFader);
+    EXPECT_FLOAT_EQ(.125f, row.peakPostFader);
+    EXPECT_FLOAT_EQ(.125f, row.peakPostEffects);
+    const auto firstBlock = row.blockSequence;
+    engine.nullBackend.Pump(1);
+    capture();
+    EXPECT_GT(row.blockSequence, firstBlock);
+    EXPECT_FLOAT_EQ(.5f, row.peakPostEffects);
+    engine.nullBackend.Pump(110);
+    capture();
+    const auto beforeSleep = row.blockSequence;
+    ASSERT_NE(0u, row.flags & VN_BUS_STATE_WORKING);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    capture();
+    EXPECT_NE(0u, row.flags & VN_BUS_STATE_WORKING);
+    EXPECT_EQ(beforeSleep, row.blockSequence);
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    capture();
+    EXPECT_GT(row.blockSequence, beforeSleep);
+    EXPECT_EQ(VN_BUS_STATE_VALID, row.flags);
+    EXPECT_EQ(0, row.peakPostEffects);
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    capture();
+    EXPECT_EQ(VN_BUS_STATE_VALID, row.flags);
+    engine.nullBackend.Pump(1);
+    capture();
+    EXPECT_EQ(VN_BUS_STATE_VALID | VN_BUS_STATE_WORKING | VN_BUS_STATE_RENDERED, row.flags);
+    EXPECT_FLOAT_EQ(.125f, row.peakPostEffects);
+}
+
+TEST(MonitorMeasure, BusStatesKeepCompletedReceiptUntilReplacementAndRejectReusedGeneration) {
+    harkentest::EngineSession session(MeasurementRegistryConfig(2, 256));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto id = harkentest::ObjectId(22001);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    VnGainDesc gain{}; gain.structSize = sizeof(gain);
+    ASSERT_EQ(VN_OK, Vn_SetBusEffect(id, 0, VN_EFFECT_GAIN,
+        reinterpret_cast<const VnEffectDesc*>(&gain)));
+    const auto samples = harkentest::MakeDC(256, .25f);
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    const auto sound = harkentest::ObjectId(22002);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+    auto play = harkentest::MakePlayDesc(sound); play.busId = id;
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    const auto old = engine.buses.FindRef(id);
+    harken::SnapshotPayload receipt{};
+    ASSERT_TRUE(engine.mixer.Snapshots().Capture(receipt));
+    ASSERT_EQ(VN_OK, Vn_DestroyBus(id));
+    engine.mixer.DrainQueuedCommands(1);
+    engine.buses.DrainActivities();
+    const auto* retained = engine.buses.ObservedActivity(receipt.busActivityPublication);
+    ASSERT_NE(nullptr, retained);
+    VnBusState state{};
+    engine.buses.CaptureObservedBusState(old, receipt, retained, state);
+    ASSERT_EQ(VN_BUS_STATE_VALID | VN_BUS_STATE_WORKING | VN_BUS_STATE_RENDERED, state.flags);
+    EXPECT_EQ(receipt.blocksRendered, state.blockSequence);
+    EXPECT_FLOAT_EQ(.25f, state.peakPostEffects);
+    EXPECT_EQ(1u, engine.effectBank.InUseOf(VN_EFFECT_GAIN));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_EQ(nullptr, engine.buses.ObservedActivity(receipt.busActivityPublication));
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_Update());
+    EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_GAIN));
+    const auto replacement = harkentest::ObjectId(22003);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(replacement, VN_BUS_MASTER));
+    const auto current = engine.buses.FindRef(replacement);
+    ASSERT_EQ(old.index, current.index);
+    ASSERT_GT(current.generation, old.generation);
+    std::uint32_t count = 0, next = 0;
+    ASSERT_EQ(VN_OK, Vn_CaptureBusStates(current.index, &state, 1, &count, &next));
+    EXPECT_EQ(0u, state.flags);
+    EXPECT_EQ(replacement, state.busId);
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_CaptureBusStates(current.index, &state, 1, &count, &next));
+    EXPECT_EQ(VN_BUS_STATE_VALID, state.flags);
+    EXPECT_GT(state.blockSequence, receipt.blocksRendered);
+    EXPECT_EQ(0, state.peakPostEffects);
+}
+
+TEST(MonitorMeasure, BusStatesDegradedBlockReplacesPositivePeaksWithFreshUnavailableRender) {
+    harkentest::EngineSession session(MeasurementRegistryConfig(2, 256));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto id = harkentest::ObjectId(23001);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(id, VN_BUS_MASTER));
+    const auto index = engine.buses.FindRef(id).index;
+    const auto samples = harkentest::MakeDC(2048, .25f);
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    const auto sound = harkentest::ObjectId(23002);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(sound, &pcm));
+    auto play = harkentest::MakePlayDesc(sound); play.busId = id;
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+    engine.nullBackend.Pump(1);
+    VnBusState state{};
+    std::uint32_t count = 0, next = 0;
+    ASSERT_EQ(VN_OK, Vn_CaptureBusStates(index, &state, 1, &count, &next));
+    ASSERT_FLOAT_EQ(.25f, state.peakPostEffects);
+    const auto before = state.blockSequence;
+    engine.mixer.ArenaForTests().SetCapacityForTests(64);
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_CaptureBusStates(index, &state, 1, &count, &next));
+    EXPECT_GT(state.blockSequence, before);
+    EXPECT_EQ(VN_BUS_STATE_VALID | VN_BUS_STATE_WORKING, state.flags);
+    EXPECT_EQ(0, state.peakPreFader);
+    EXPECT_EQ(0, state.peakPostFader);
+    EXPECT_EQ(0, state.peakPostEffects);
+}
 
 TEST(MonitorMeasure, RegistryListsFirstBatchKinds) {
     harkentest::EngineSession engine(MeasurementRegistryConfig());
@@ -1209,89 +1400,125 @@ TEST(MonitorMeasure, VoiceExactInstanceIgnoresSiblingVoice) {
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
 }
 
-TEST(MonitorMeasure, EffectExactInstanceUsesPackedHandleAndStalesOnClear) {
-    harkentest::EngineSession session(MeasurementRegistryConfig(0, 256));
-    ASSERT_EQ(VN_OK, session.InitResult());
-    VnMonitorSessionHandle handle = 0;
-    VnMonitorSessionDesc desc = MakeControlDesc();
-    ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(&desc, &handle));
-    VnMonitorCaptureControlStatus lease{};
-    ASSERT_EQ(VN_OK, Acquire(handle, &lease));
-    VnGainDesc gain{};
-    gain.structSize = sizeof(gain);
-    gain.gainDb = -6.0f;
-    ASSERT_EQ(VN_OK, Vn_SetBusEffect(VN_BUS_MASTER, 0, VN_EFFECT_GAIN,
-                                     reinterpret_cast<const VnEffectDesc*>(&gain)));
-    session.Engine()->nullBackend.Pump(2);
-    const harken::BusTree::Bus* master = session.Engine()->buses.BusState(0);
-    ASSERT_NE(nullptr, master);
-    ASSERT_NE(harken::kEffectTypeNone, master->fxSlotEffectRef[0].type);
-    const std::uint64_t packed =
-        harken::PackedMonitorEffectHandle(0, 0);
-    const std::uint64_t generation = master->fxSlotEffectRef[0].generation;
-    VnMonitorTapDescriptor tap{};
-    tap.structSize = sizeof(tap);
-    tap.tapKind = VN_MONITOR_TAP_EFFECT_SLOT_INPUT;
-    tap.ownerKind = VN_MONITOR_ENTITY_EFFECT;
-    tap.selectorMode = VN_MONITOR_TAP_SELECTOR_EXACT_INSTANCE;
-    tap.ownerInstanceHandle = packed;
-    tap.ownerGeneration = generation;
-    tap.slotId = 0;
-    VnMonitorCapturePlan plan{};
-    plan.structSize = sizeof(plan);
-    plan.streamKindMask = VN_MONITOR_STREAM_OPTIONAL_AUDIO;
-    plan.tapCount = 1;
-    plan.downsample = 1;
-    plan.taps = &tap;
-    VnMonitorEffectiveCapturePlan accepted{};
-    accepted.structSize = sizeof(accepted);
-    ASSERT_EQ(VN_OK, Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan,
-                                                &accepted));
-    harken::monitor::AdvanceExecuteFrameForTests(1);
-    const std::vector<float> sine =
-        harkentest::MakeSine(256, 750.0, 48000.0, 0.7f);
-    const VnPCMDesc pcm = harkentest::MonoDesc(sine, 48000);
-    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9), &pcm));
-    const VnPlayDesc play = harkentest::MakePlayDesc(harkentest::ObjectId(9));
-    VnVoiceHandle voice = 0;
-    ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
-    harkentest::Capture out;
-    harkentest::PumpAndCapture(session.Engine(), 1, out);
-    std::vector<unsigned char> first;
-    VnMonitorPollResult armed{};
-    ASSERT_TRUE(PollUntilAudioChunk(handle, &first, &armed));
-    ASSERT_EQ(VN_OK, Vn_ClearBusEffect(VN_BUS_MASTER, 0));
-    session.Engine()->nullBackend.Pump(2);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::vector<unsigned char> buffer(1u << 20, 0);
-    VnMonitorPollDesc pollDesc{};
-    pollDesc.structSize = sizeof(pollDesc);
-    pollDesc.buffer = buffer.data();
-    pollDesc.bufferBytes = buffer.size();
-    VnMonitorPollResult result{};
-    result.structSize = sizeof(result);
-    ASSERT_EQ(VN_OK, Vn_MonitorPoll(handle, &pollDesc, &result));
-    bool sawStale = false;
-    bool sawChunk = false;
-    std::uint64_t offset = 0;
-    while (offset + VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES <= result.bytesWritten) {
-        const unsigned char* rec = buffer.data() + offset;
-        const std::uint32_t kind = ReadU32(rec);
-        const std::uint64_t recordBytes = ReadU64(rec + 16);
-        if (kind == VN_MONITOR_RECORD_TAP_BINDING_CHANGED) {
-            EXPECT_EQ(static_cast<std::uint32_t>(VN_MONITOR_STALE_TAP),
-                      ReadU32(rec + 248));
-            sawStale = true;
+TEST(MonitorMeasure, EffectExactInstanceStalesOnDirectClearAndLiveChainChanges) {
+    for (const auto tapKind : {VN_MONITOR_TAP_EFFECT_SLOT_INPUT, VN_MONITOR_TAP_EFFECT_SLOT_OUTPUT})
+    for (const auto change : {0, 1, 2}) {
+        SCOPED_TRACE(tapKind);
+        SCOPED_TRACE(change);
+        harkentest::EngineSession session(MeasurementRegistryConfig(0, 256));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        VnMonitorSessionHandle handle = 0;
+        VnMonitorSessionDesc desc = MakeControlDesc();
+        ASSERT_EQ(VN_OK, Vn_MonitorOpenSession(&desc, &handle));
+        VnMonitorCaptureControlStatus lease{};
+        ASSERT_EQ(VN_OK, Acquire(handle, &lease));
+        VnGainDesc gain{};
+        gain.structSize = sizeof(gain);
+        gain.gainDb = -6.0f;
+        VnLimiterDesc limiter{};
+        limiter.structSize = sizeof(limiter);
+        limiter.ceilingDb = -6.0f;
+        limiter.releaseMs = 100.0f;
+        const auto* effectDesc = change == 0
+            ? reinterpret_cast<const VnEffectDesc*>(&gain)
+            : reinterpret_cast<const VnEffectDesc*>(&limiter);
+        ASSERT_EQ(VN_OK, Vn_SetBusEffect(VN_BUS_MASTER, 0,
+            change == 0 ? VN_EFFECT_GAIN : VN_EFFECT_LIMITER, effectDesc));
+        session.Engine()->nullBackend.Pump(2);
+        const harken::BusTree::Bus* master = session.Engine()->buses.BusState(0);
+        ASSERT_NE(nullptr, master);
+        ASSERT_NE(harken::kEffectTypeNone, master->fxSlotEffectRef[0].type);
+        const std::uint64_t packed =
+            harken::PackedMonitorEffectHandle(0, 0);
+        const std::uint64_t generation = master->fxSlotEffectRef[0].generation;
+        VnMonitorTapDescriptor tap{};
+        tap.structSize = sizeof(tap);
+        tap.tapKind = tapKind;
+        tap.ownerKind = VN_MONITOR_ENTITY_EFFECT;
+        tap.selectorMode = VN_MONITOR_TAP_SELECTOR_EXACT_INSTANCE;
+        tap.ownerInstanceHandle = packed;
+        tap.ownerGeneration = generation;
+        tap.slotId = 0;
+        VnMonitorCapturePlan plan{};
+        plan.structSize = sizeof(plan);
+        plan.streamKindMask = VN_MONITOR_STREAM_OPTIONAL_AUDIO;
+        plan.tapCount = 1;
+        plan.downsample = 1;
+        plan.taps = &tap;
+        VnMonitorEffectiveCapturePlan accepted{};
+        accepted.structSize = sizeof(accepted);
+        ASSERT_EQ(VN_OK, Vn_MonitorApplyCapturePlan(handle, lease.leaseGeneration, &plan,
+                                                    &accepted));
+        harken::monitor::AdvanceExecuteFrameForTests(1);
+        const std::vector<float> sine =
+            harkentest::MakeSine(256, 750.0, 48000.0, 0.7f);
+        const VnPCMDesc pcm = harkentest::MonoDesc(sine, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(9), &pcm));
+        const VnPlayDesc play = harkentest::MakePlayDesc(harkentest::ObjectId(9));
+        VnVoiceHandle voice = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &voice));
+        harkentest::Capture out;
+        harkentest::PumpAndCapture(session.Engine(), 1, out);
+        std::vector<unsigned char> first;
+        VnMonitorPollResult armed{};
+        ASSERT_TRUE(PollUntilAudioChunk(handle, &first, &armed));
+        if (change == 0) {
+            ASSERT_EQ(VN_OK, Vn_ClearBusEffect(VN_BUS_MASTER, 0));
+        } else {
+            auto& buses = session.Engine()->buses;
+            std::array<harken::PreviewEffectChainEntry, harken::kMaxFxSlotsPerBus> targets{};
+            if (change == 2)
+                targets[0] = {harkentest::ObjectId(901), VN_EFFECT_LIMITER, false, -12.0f, 100.0f};
+            harken::PreparedBusEffectChain prepared{};
+            std::array<harken::EffectInstanceRef, harken::kMaxFxSlotsPerBus> current{};
+            std::copy_n(master->fxSlotEffectRef, current.size(), current.begin());
+            ASSERT_EQ(VN_OK, buses.PreparePreviewEffectChain(buses.RefAt(0), 1, targets,
+                current, harkentest::ObjectId(902), prepared));
+            ASSERT_TRUE(prepared.changes);
+            if (change == 2) {
+                // Different rows can carry the same generation; the old exact tap
+                // must stale at adoption, before any new-branch samples are emitted.
+                ASSERT_NE(master->fxSlotEffectRef[0].poolIndex,
+                    prepared.state->update->targetRefs[0].poolIndex);
+                ASSERT_EQ(generation, prepared.state->update->targetRefs[0].generation);
+            }
+            ASSERT_TRUE(buses.CanCommitPreviewEffectChain(prepared));
+            buses.CommitPreviewEffectChain(prepared);
+            buses.ApplyPreviewEffectChain({prepared.state, prepared.host.Packed(), 1,
+                prepared.state->update->targetRevision, false});
         }
-        if (kind == VN_MONITOR_RECORD_AUDIO_CHUNK) {
-            sawChunk = true;
+        session.Engine()->nullBackend.Pump(2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::vector<unsigned char> buffer(1u << 20, 0);
+        VnMonitorPollDesc pollDesc{};
+        pollDesc.structSize = sizeof(pollDesc);
+        pollDesc.buffer = buffer.data();
+        pollDesc.bufferBytes = buffer.size();
+        VnMonitorPollResult result{};
+        result.structSize = sizeof(result);
+        ASSERT_EQ(VN_OK, Vn_MonitorPoll(handle, &pollDesc, &result));
+        bool sawStale = false;
+        bool sawChunk = false;
+        std::uint64_t offset = 0;
+        while (offset + VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES <= result.bytesWritten) {
+            const unsigned char* rec = buffer.data() + offset;
+            const std::uint32_t kind = ReadU32(rec);
+            const std::uint64_t recordBytes = ReadU64(rec + 16);
+            if (kind == VN_MONITOR_RECORD_TAP_BINDING_CHANGED) {
+                EXPECT_EQ(static_cast<std::uint32_t>(VN_MONITOR_STALE_TAP),
+                          ReadU32(rec + 248));
+                sawStale = true;
+            }
+            if (kind == VN_MONITOR_RECORD_AUDIO_CHUNK) {
+                sawChunk = true;
+            }
+            if (recordBytes == 0) {
+                break;
+            }
+            offset += recordBytes;
         }
-        if (recordBytes == 0) {
-            break;
-        }
-        offset += recordBytes;
+        EXPECT_TRUE(sawStale);
+        EXPECT_FALSE(sawChunk);
+        EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
     }
-    EXPECT_TRUE(sawStale);
-    EXPECT_FALSE(sawChunk);
-    EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
 }

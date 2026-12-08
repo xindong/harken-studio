@@ -1,3 +1,5 @@
+#include <harken/HarkenDevelopment.h>
+#include "Common/EffectPoolTestAccess.h"
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 #include "Engine.h"
@@ -85,7 +87,8 @@ void PublishSourceBody(harken::Engine& engine, SourceBody& body,
     bool withEffect, bool crossTargetEffect,
     Registry::OriginalSourceLifetimePin* original = nullptr,
     bool finalSource = false, bool initialSource = false,
-    harken::VoicePool::OriginalSourceBodyLifetimePin* originalBody = nullptr) {
+    harken::VoicePool::OriginalSourceBodyLifetimePin* originalBody = nullptr,
+    harken::CommandQueue::BusActivityAttachment* activity = nullptr) {
     ASSERT_FALSE(initialSource && withEffect);
     const auto pcm = engine.registry.Lookup(kSound);
     ASSERT_TRUE(pcm.Valid());
@@ -185,6 +188,7 @@ void PublishSourceBody(harken::Engine& engine, SourceBody& body,
     harken::CommandQueue::PreparedBatchProof batch;
     ASSERT_TRUE(engine.commands.ProvePreparedBatch(&reservation, commands.data(), body.commandCount, &batch));
     ASSERT_TRUE(engine.originalSourceSubmissions.BindPreparedChild(batch, 0, body.commandCount));
+    if (activity != nullptr) ASSERT_TRUE(engine.commands.BindPreparedBusActivity(batch, *activity));
     if (withEffect) std::move(effectProofs[0]).Consume();
     harken::VoicePool::ConsumePreparedCommit(std::move(voiceProof));
     harken::TimelineArmTable::ConsumePreparedCommit(std::move(armProof));
@@ -193,6 +197,12 @@ void PublishSourceBody(harken::Engine& engine, SourceBody& body,
     if (withEffect) engine.effectBank.PublishInstalled(body.incoming);
     body.acceptedHead = engine.commands.PublishedHead();
     ASSERT_EQ(Registry::Phase::Published, engine.originalSourceSubmissions.Find(body.arm)->State());
+}
+
+// The independent voice was already audible; its metadata setter now ramps.
+float FirstLiveBlockPeak(float baseline, float factor, unsigned elapsed = 0,
+    float initialFactor = 1.f) {
+    return baseline * (initialFactor + (factor - initialFactor) * float(elapsed + 1u) / 240.f);
 }
 
 void CheckCompletedDisposition(harken::Engine& engine, const SourceBody& body,
@@ -210,13 +220,13 @@ void CheckCompletedDisposition(harken::Engine& engine, const SourceBody& body,
     EXPECT_EQ(cancelled ? 0u : before + 1u, row->armedCompletionSequence.load());
     EXPECT_EQ(cancelled ? before + 1u : 0u, row->tombstoneAudioSequence.load());
     EXPECT_EQ(cancelled, engine.voices.ReleaseObserved(body.release));
-    EXPECT_NEAR(body.baseline * factor, CurrentPeak(engine), 0.00001f);
+    EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, factor), CurrentPeak(engine), 0.00001f);
 }
 
 void RecycleExactRetirement(harken::Engine& engine, const SourceBody& body) {
     unsigned exact = 0, others = 0;
     harken::EffectInstanceRef retired{};
-    while (engine.effectBank.RetireQueue().TryPop(retired)) {
+    while (harken::detail::EffectPoolTestAccess::RetireLane(engine.effectBank, body.incoming).TryPop(retired)) {
         if (Registry::SameEffect(retired, body.incoming)) ++exact;
         else ++others;
         engine.effectBank.Recycle(retired);
@@ -224,7 +234,7 @@ void RecycleExactRetirement(harken::Engine& engine, const SourceBody& body) {
     EXPECT_EQ(1u, exact);
     EXPECT_EQ(0u, others);
     EXPECT_EQ(0u, engine.effectBank.InUseOf(VN_EFFECT_GAIN));
-    EXPECT_FALSE(engine.effectBank.RetireQueue().TryPop(retired));
+    EXPECT_FALSE(harken::detail::EffectPoolTestAccess::RetireLane(engine.effectBank, body.incoming).TryPop(retired));
 }
 
 void RetireSource(harken::Engine& engine, const SourceBody& body, bool cancelled,
@@ -602,7 +612,7 @@ TEST(OriginalSourceSubmission, FinalSourcePartialMetadataWaitsForEffectRetiremen
     // Fault-inject retire-channel saturation. Placeholders own no effect instance.
     const harken::EffectInstanceRef placeholder{};
     std::uint32_t filled = 0;
-    while (engine.effectBank.RetireQueue().TryPush(placeholder)) ++filled;
+    while (harken::detail::EffectPoolTestAccess::RetireLane(engine.effectBank, oldEffect).TryPush(placeholder)) ++filled;
     ASSERT_GT(filled, 0u);
     const auto before = engine.mixer.BlocksRendered();
     engine.nullBackend.Pump(1);
@@ -614,9 +624,9 @@ TEST(OriginalSourceSubmission, FinalSourcePartialMetadataWaitsForEffectRetiremen
     EXPECT_FALSE(row->finalSourcePublicationConsumed);
     EXPECT_EQ(Registry::Phase::CleanupPending, engine.originalSourceSubmissions.Find(body.arm)->State());
     EXPECT_FALSE(engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(original, body.source));
-    EXPECT_NEAR(body.baseline * 0.5f, CurrentPeak(engine), 0.00001f);
+    EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, .5f), CurrentPeak(engine), 0.00001f);
     harken::EffectInstanceRef returned{};
-    ASSERT_TRUE(engine.effectBank.RetireQueue().TryPop(returned));
+    ASSERT_TRUE(harken::detail::EffectPoolTestAccess::RetireLane(engine.effectBank, oldEffect).TryPop(returned));
     ASSERT_TRUE(Registry::SameEffect(placeholder, returned));
     engine.nullBackend.Pump(1);
     EXPECT_EQ(body.acceptedHead, engine.commands.ConsumedCount());
@@ -626,7 +636,7 @@ TEST(OriginalSourceSubmission, FinalSourcePartialMetadataWaitsForEffectRetiremen
     EXPECT_TRUE(engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(original, body.source));
     EXPECT_TRUE(Registry::SameEffect(body.incoming, engine.voices.Resolve(body.independent)->fxSlotEffectRef[0]));
     std::uint32_t placeholders = 0, retired = 0;
-    while (engine.effectBank.RetireQueue().TryPop(returned)) {
+    while (harken::detail::EffectPoolTestAccess::RetireLane(engine.effectBank, oldEffect).TryPop(returned)) {
         if (Registry::SameEffect(placeholder, returned)) ++placeholders;
         else {
             EXPECT_TRUE(Registry::SameEffect(oldEffect, returned));
@@ -679,7 +689,7 @@ TEST(OriginalSourceSubmission, CancelTransfersCrossTargetEffectUntilActualTarget
     EXPECT_TRUE(Registry::SameEffect(body.incoming, target->fxSlotEffectRef[0]));
     EXPECT_EQ(1u, engine.effectBank.InUseOf(VN_EFFECT_GAIN));
     harken::EffectInstanceRef premature{};
-    EXPECT_FALSE(engine.effectBank.RetireQueue().TryPop(premature));
+    EXPECT_FALSE(harken::detail::EffectPoolTestAccess::RetireLane(engine.effectBank, body.incoming).TryPop(premature));
     ASSERT_NO_FATAL_FAILURE(RetireSource(engine, body, true));
     ASSERT_EQ(VN_OK, Vn_Stop(body.independentPublic, 0));
     const auto before = engine.mixer.BlocksRendered();
@@ -727,7 +737,7 @@ TEST(OriginalSourceSubmission, NativeOriginalLoanRetainsInstalledBodyWhilePhysic
     EXPECT_FALSE(engine.voices.ReleaseObserved(body.release));
     EXPECT_TRUE(engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(loan, body.source));
     EXPECT_FALSE(engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(loan, body.independent));
-    EXPECT_NEAR(body.baseline * 0.5f, CurrentPeak(engine), 0.00001f);
+    EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, .5f), CurrentPeak(engine), 0.00001f);
     Registry::OriginalSourceLifetimePin descendant;
     ASSERT_TRUE(loan.Borrow(&descendant));
     Registry::OriginalSourceLifetimePin moved(std::move(loan));
@@ -858,7 +868,7 @@ TEST(OriginalSourceSubmission, NativeOriginalCancellationAndInvalidBodyRetainOri
         EXPECT_TRUE(engine.originalSourceSubmissions.IsOriginalSourceLifetimePinFor(original, body.arm));
         EXPECT_FALSE(engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(original, body.source));
         EXPECT_TRUE(engine.timelineArms.RowAt(body.arm.slot)->originalLifetimePinned.load());
-        EXPECT_NEAR(body.baseline * (invalid ? 1.0f : 0.5f), CurrentPeak(engine), 0.00001f);
+        EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, invalid ? 1.0f : 0.5f), CurrentPeak(engine), 0.00001f);
         EXPECT_FALSE(engine.timelineArms.Reclaim(body.arm, engine.mixer.BlocksRendered()));
         original.Release();
         EXPECT_TRUE(engine.timelineArms.RowAt(body.arm.slot)->originalLifetimePinned.load());
@@ -1091,7 +1101,7 @@ VnResult PrepareAtOriginalBodySlot(harken::Engine& engine, const SourceBody& bod
         0, pcm.frames, 1, harken::ResampleProfile::Professional44148,
         out, 1, static_cast<std::uint32_t>(body.source), 0, true);
 }
-void PumpOriginalBodyInstall(harken::Engine& engine, const SourceBody& body) {
+void PumpOriginalBodyInstall(harken::Engine& engine, const SourceBody& body, float expectedPeak = -1.f) {
     const auto before = engine.mixer.BlocksRendered();
     engine.nullBackend.Pump(1);
     ASSERT_EQ(before + 1u, engine.mixer.BlocksRendered());
@@ -1101,7 +1111,8 @@ void PumpOriginalBodyInstall(harken::Engine& engine, const SourceBody& body) {
     EXPECT_EQ(before + 1u, engine.timelineArms.RowAt(body.arm.slot)->armedCompletionSequence.load());
     EXPECT_EQ(0u, engine.timelineArms.RowAt(body.arm.slot)->startedBlockSequence.load());
     EXPECT_FALSE(engine.voices.ReleaseObserved(body.release));
-    EXPECT_NEAR(body.baseline * 0.5f, CurrentPeak(engine), 0.00001f);
+    EXPECT_NEAR(expectedPeak < 0.f ? FirstLiveBlockPeak(body.baseline, .5f) : expectedPeak,
+        CurrentPeak(engine), 0.00001f);
 }
 } // namespace
 
@@ -1219,7 +1230,7 @@ TEST(OriginalSourceSubmission, GenuineBodyEarlySourceAThenFrozenSourceBRefusesBe
     EXPECT_EQ(0u, engine.timelineArms.RowAt(body.arm.slot)->startedBlockSequence.load());
     EXPECT_EQ(before + 1u, engine.timelineArms.RowAt(body.arm.slot)->tombstoneAudioSequence.load());
     // The original independent-target setter is still a valid cancellation metadata tail.
-    EXPECT_NEAR(body.baseline * 0.5f, CurrentPeak(engine), 0.00001f);
+    EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, .5f), CurrentPeak(engine), 0.00001f);
     source.Release();
     original.Release();
     EXPECT_TRUE(engine.timelineArms.RowAt(body.arm.slot)->originalLifetimePinned.load());
@@ -1313,7 +1324,7 @@ TEST(OriginalSourceSubmission, GenuineBodyNativeCancellationAndInvalidWireHaveNo
         EXPECT_FALSE(engine.voices.IsOriginalSourceBodyCurrent(original));
         EXPECT_EQ(0u, engine.timelineArms.RowAt(body.arm.slot)->armedCompletionSequence.load());
         EXPECT_EQ(before + 1u, engine.timelineArms.RowAt(body.arm.slot)->tombstoneAudioSequence.load());
-        EXPECT_NEAR(body.baseline * (cancel ? 0.5f : 1.0f), CurrentPeak(engine), 0.00001f);
+        EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, cancel ? 0.5f : 1.0f), CurrentPeak(engine), 0.00001f);
         source.Release();
         original.Release();
         EXPECT_TRUE(engine.timelineArms.RowAt(body.arm.slot)->originalLifetimePinned.load());
@@ -2556,8 +2567,8 @@ struct GenuineInitialSingleClockHarness {
     harken::ImmediateLaneHandle lane{};
     std::array<harken::DecisionToken, 4> decisions{};
     std::array<harken::ArmGroupToken, 4> armGroups{};
-    std::array<harken::Plan03GroupSliceInput, 4> inputs{};
-    std::array<harken::Plan03GroupSliceIdentity, 4> groups{};
+    std::array<harken::ScheduleGroupSliceInput, 4> inputs{};
+    std::array<harken::ScheduleGroupSliceIdentity, 4> groups{};
     harken::TimelineEventPayload payload{};
     harken::TimelineProgramView program{};
     harken::ImmediateLaneEvent start{};
@@ -2714,6 +2725,7 @@ struct GenuineInitialSingleClockHarness {
         owner.invocation = episode.parent;
         owner.invocationEpoch = root.scheduleEpoch;
         owner.serviceSlot = 0;
+        ASSERT_TRUE(engine.timelinePool.PrepareImmediateLaneOwnerGates(owner.serviceSlot + 1u));
         owner.serviceGeneration = 1;
         payload.kind = harken::TimelineEventKind::Start;
         payload.target.subjectId = kSound;
@@ -2754,9 +2766,9 @@ struct GenuineInitialSingleClockHarness {
             if (index == 1) binding.queueInitial = {queue.slot, queue.generation, 1, fingerprint};
             if (index == 3) binding.queueConditional = {queue.slot, queue.generation,
                 1, version.version, episode.occurrence, episode.occurrence};
-            ASSERT_TRUE(engine.timelinePool.BindPlan03GroupFrontier(groups[index], binding));
-            harken::Plan03PageGroupView actual{};
-            ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(groups[index], &actual));
+            ASSERT_TRUE(engine.timelinePool.BindScheduleGroupFrontier(groups[index], binding));
+            harken::SchedulePageGroupView actual{};
+            ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(groups[index], &actual));
             ASSERT_NE(nullptr, actual.frontier);
             ASSERT_TRUE(engine.armGroups.Reserve(decisions[index], nullptr, 0, &armGroups[index]));
             harken::DecisionParticipantRef participant{};
@@ -2782,9 +2794,9 @@ struct GenuineInitialSingleClockHarness {
         ASSERT_TRUE(engine.timelineArms.BindPendingImmediateStart(episode.source.arm, anchor, anchor));
         ASSERT_TRUE(engine.immediateActionLane.PinArms(lane, engine.timelineArms));
         ASSERT_TRUE(engine.immediateActionLane.PinGroups(lane, engine.timelinePool,
-            engine.decisions, engine.config.maxPlan03GroupHeadersPerPage));
-        harken::Plan03PageGroupView initial{};
-        ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(groups[0], &initial));
+            engine.decisions, engine.config.maxScheduleGroupHeadersPerPage));
+        harken::SchedulePageGroupView initial{};
+        ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(groups[0], &initial));
         ASSERT_TRUE(engine.timelineArms.BindFrontierAdmission(episode.source.arm, *initial.frontier, *initial.lease));
         ASSERT_TRUE(engine.timelinePool.ProvePrivateOriginalQueueGroupClock(Original(1), Original(3),
             &placement, &privateClock));
@@ -2818,7 +2830,7 @@ struct GenuineInitialSingleClockHarness {
         ASSERT_TRUE(engine.immediateActionLane.Cancel(lane));
         ASSERT_TRUE(engine.immediateActionLane.Retire(lane, engine.mixer.BlocksRendered()));
         for (std::uint32_t index = groups.size(); index != 0; --index)
-            ASSERT_TRUE(engine.timelinePool.DetachPlan03GroupFrontier(groups[index - 1],
+            ASSERT_TRUE(engine.timelinePool.DetachScheduleGroupFrontier(groups[index - 1],
                 engine.mixer.BlocksRendered()));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(decisions[1]));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(decisions[3]));
@@ -3022,8 +3034,8 @@ TEST(OriginalSourceSubmission, InitialSingleClockStructuralProofCannotReplaceAnI
     ASSERT_NO_FATAL_FAILURE(state.ReserveUnboundGroups());
     ASSERT_NO_FATAL_FAILURE(state.PublishSourceAndObserveFreshAck());
     ASSERT_NO_FATAL_FAILURE(state.PlaceAndHold());
-    harken::Plan03PageGroupView actual{};
-    ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(state.groups[0], &actual));
+    harken::SchedulePageGroupView actual{};
+    ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(state.groups[0], &actual));
     ASSERT_NE(nullptr, actual.frontier);
     ASSERT_TRUE(engine.timelinePool.InvalidateFrontierOwnerOperations(actual.frontier->operation.owner,
         state.decisions[0], harken::AudioSliceInvalidateReason::Cancel));
@@ -3086,8 +3098,8 @@ TEST(OriginalSourceSubmission, InitialSingleClockRejectsNativeBindingOrderDiffer
     harken::DecisionCommittedSnapshot actual{};
     ASSERT_TRUE(engine.decisions.CaptureCommitted(state.decisions[1], &actual));
     ASSERT_EQ(state.logicSequence, actual.ticket.sequence);
-    harken::Plan03PageGroupView group{};
-    ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(state.groups[1], &group));
+    harken::SchedulePageGroupView group{};
+    ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(state.groups[1], &group));
     ASSERT_NE(nullptr, group.frontier);
     ASSERT_NE(actual.ticket.sequence, group.frontier->operation.order.logicCommitSequence);
     EXPECT_FALSE(state.Bind());
@@ -3154,9 +3166,9 @@ TEST(OriginalSourceSubmission, InitialSingleClockQuiescentEngineReturnsNativeCon
     ASSERT_TRUE(engine.queueInstances.PrepareConditional(queue, conditional, &prepared, parent, &original));
     harken::ConditionalQueueVersionToken version{};
     ASSERT_TRUE(engine.queueInstances.CommitPreparedConditional(&prepared, &version));
-    std::array<harken::Plan03GroupSliceIdentity, 2> groups{};
+    std::array<harken::ScheduleGroupSliceIdentity, 2> groups{};
     for (std::uint32_t index = 0; index < groups.size(); ++index) {
-        harken::Plan03GroupSliceInput input{};
+        harken::ScheduleGroupSliceInput input{};
         input.executeFrame = 100 + index * kFrames;
         input.decision = decisions[index];
         ASSERT_TRUE(engine.ReserveOriginalQueueLaneGroup(47, 100, input,
@@ -3298,7 +3310,7 @@ void HoldActualPendingSource(harken::Engine& engine, const SourceBody& body,
         engine.timelineArms.ProvePendingSourceCommand(body.arm, &held, original));
     ASSERT_TRUE(held.Valid());
 }
-void PumpActualSourceDeferred(harken::Engine& engine, const SourceBody& body) {
+void PumpActualSourceDeferred(harken::Engine& engine, const SourceBody& body, float expectedPeak = -1) {
     const auto before = engine.mixer.BlocksRendered();
     const auto consumed = engine.commands.ConsumedCount();
     engine.nullBackend.Pump(1);
@@ -3312,7 +3324,7 @@ void PumpActualSourceDeferred(harken::Engine& engine, const SourceBody& body) {
     EXPECT_GE(state.count, 1u);
     EXPECT_FALSE(engine.voices.ReleaseObserved(body.release));
     // The metadata prefix has not escaped the real row proof reservation.
-    EXPECT_NEAR(body.baseline, CurrentPeak(engine), 0.00001f);
+    EXPECT_NEAR(expectedPeak < 0 ? body.baseline : expectedPeak, CurrentPeak(engine), 0.00001f);
 }
 void ReturnActualOriginTail(harken::Engine& engine, const SourceBody& body,
     Registry::OriginalSourceLifetimePin& source, BodyPin& original) {
@@ -3449,7 +3461,7 @@ TEST(OriginalSourceSubmission, NormalOriginGenuineCancelAndInvalidWireHaveNoInst
         EXPECT_FALSE(engine.voices.IsOriginalSourceBodyCurrent(original));
         EXPECT_FALSE(engine.originalSourceSubmissions.IsOriginalInstalledSourceCurrent(source, body.source));
         EXPECT_EQ(violations + (cancel ? 0u : 1u), engine.mixer.CommandProtocolViolationCount());
-        EXPECT_NEAR(body.baseline * (cancel ? 0.5f : 1.0f), CurrentPeak(engine), 0.00001f);
+        EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, cancel ? 0.5f : 1.0f), CurrentPeak(engine), 0.00001f);
         EXPECT_TRUE(SourceOriginAccess::Matches(engine.originalSourceSubmissions, retained));
         source.Release(); original.Release();
         EXPECT_FALSE(engine.timelineArms.Reclaim(body.arm, engine.mixer.BlocksRendered()));
@@ -3512,7 +3524,8 @@ TEST(OriginalSourceSubmission, NormalOriginRealActorMoveOverwriteForeignReceiver
     ASSERT_NO_FATAL_FAILURE(PublishOriginalBodyEpisode(engine, second, false, false, &secondSource, &secondBody));
     harken::TimelineArmTable::SourceCommandRowProof secondHeld;
     ASSERT_NO_FATAL_FAILURE(HoldActualPendingSource(engine, second, secondHeld));
-    ASSERT_NO_FATAL_FAILURE(PumpActualSourceDeferred(engine, second));
+    ASSERT_NO_FATAL_FAILURE(PumpActualSourceDeferred(engine, second,
+        FirstLiveBlockPeak(first.baseline, .5f, 64)));
     SourceActor secondActor;
     ASSERT_TRUE(SourceOriginAccess::BorrowExistingNativeFrontActor(engine.originalSourceSubmissions, &secondActor));
     SourceActor moved(std::move(firstActor));
@@ -3886,7 +3899,7 @@ TEST(OriginalSourceSubmission, NativeTimelineCancelUsesActualCallbackHoldAndRetu
         EXPECT_TRUE(probe.before);
         EXPECT_TRUE(probe.after);
         ASSERT_TRUE(engine.voices.ReleaseObserved(body.release));
-        EXPECT_NEAR(body.baseline * 0.5f, CurrentPeak(engine), 0.00001f);
+        EXPECT_NEAR(FirstLiveBlockPeak(body.baseline, .5f, kFrames), CurrentPeak(engine), 0.00001f);
         ASSERT_NO_FATAL_FAILURE(CheckActualNativeCallbackReturned(engine, body));
         if (!returnForeignInCallback) {
             VnVoiceHandle refused = 0;
@@ -4210,8 +4223,8 @@ struct HiddenBoundNativeFuture {
     harken::OccurrenceStatePool::OriginalSingleCompletionOwnerPin successorOwner;
     harken::OccurrenceStatePool::PreparedSingleCompletionCommitProof successorProof;
     harken::CompletionOwnerRef completionOwner{};
-    std::array<harken::Plan03GroupSliceInput, 2> input{};
-    std::array<harken::Plan03GroupSliceIdentity, 2> group{};
+    std::array<harken::ScheduleGroupSliceInput, 2> input{};
+    std::array<harken::ScheduleGroupSliceIdentity, 2> group{};
     std::array<harken::DecisionToken, 2> token{};
     std::array<harken::ArmGroupToken, 2> armGroup{};
     harken::ImmediateLaneHandle lane{};
@@ -4246,6 +4259,7 @@ struct HiddenBoundNativeFuture {
         actualOwner.child = actualOwner.invocation = old.episode.parent;
         actualOwner.childEpoch = actualOwner.invocationEpoch = rootInfo.scheduleEpoch;
         actualOwner.serviceSlot = 0;
+        ASSERT_TRUE(engine.timelinePool.PrepareImmediateLaneOwnerGates(actualOwner.serviceSlot + 1u));
         actualOwner.serviceGeneration = 1;
         std::array<const harken::TimelineProgramView*, 2> controller{};
         for (std::uint32_t i = 0; i < controller.size(); ++i) {
@@ -4332,9 +4346,9 @@ struct HiddenBoundNativeFuture {
                 ASSERT_TRUE(engine.decisions.PrepareFrontierActivation(old.decisions[index],
                     descriptor, engine.timelinePool));
             }
-            ASSERT_TRUE(engine.timelinePool.BindPlan03GroupFrontier(old.groups[index], binding));
-            harken::Plan03PageGroupView actual{};
-            ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(old.groups[index], &actual));
+            ASSERT_TRUE(engine.timelinePool.BindScheduleGroupFrontier(old.groups[index], binding));
+            harken::SchedulePageGroupView actual{};
+            ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(old.groups[index], &actual));
             ASSERT_NE(nullptr, actual.frontier);
             // These actual factories issue empty native groups; no member is invented.
             ASSERT_EQ(0u, actual.memberCount);
@@ -4377,9 +4391,9 @@ struct HiddenBoundNativeFuture {
         ASSERT_TRUE(engine.timelineArms.BindPendingImmediateStart(old.episode.source.arm, old.anchor, old.anchor));
         ASSERT_TRUE(engine.immediateActionLane.PinArms(old.lane, engine.timelineArms));
         ASSERT_TRUE(engine.immediateActionLane.PinGroups(old.lane, engine.timelinePool,
-            engine.decisions, engine.config.maxPlan03GroupHeadersPerPage));
-        harken::Plan03PageGroupView initial{};
-        ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(old.groups[0], &initial));
+            engine.decisions, engine.config.maxScheduleGroupHeadersPerPage));
+        harken::SchedulePageGroupView initial{};
+        ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(old.groups[0], &initial));
         ASSERT_TRUE(engine.timelineArms.BindFrontierAdmission(old.episode.source.arm,
             *initial.frontier, *initial.lease));
         ASSERT_TRUE(engine.timelinePool.ProvePrivateOriginalQueueGroupClock(old.Original(1), old.Original(3),
@@ -4602,6 +4616,7 @@ struct HiddenBoundNativeFuture {
         actualOwner.child = actualOwner.invocation = old.episode.parent;
         actualOwner.childEpoch = actualOwner.invocationEpoch = rootInfo.scheduleEpoch;
         actualOwner.serviceSlot = 0; actualOwner.serviceGeneration = 1;
+        ASSERT_TRUE(engine.timelinePool.PrepareImmediateLaneOwnerGates(actualOwner.serviceSlot + 1u));
         harken::PrivateSelectedQueueFutureSpanPool::ConditionalBacking body;
         ASSERT_TRUE(read.Capture(&body));
         for (std::uint32_t i = 0; i < 2; ++i) {
@@ -4618,7 +4633,7 @@ struct HiddenBoundNativeFuture {
             binding.primary = group[0];
             if (i == 1) binding.queueConditional = {old.queue.slot, old.queue.generation,
                 body.currentState.version, body.version.version, body.current, body.successor};
-            ASSERT_TRUE(engine.timelinePool.BindPlan03GroupFrontier(group[i], binding));
+            ASSERT_TRUE(engine.timelinePool.BindScheduleGroupFrontier(group[i], binding));
             ASSERT_TRUE(engine.armGroups.Reserve(token[i], nullptr, 0, &armGroup[i]));
             harken::DecisionParticipantRef participant{};
             participant.kind = harken::DecisionParticipantKind::QueueInstance;
@@ -4630,7 +4645,7 @@ struct HiddenBoundNativeFuture {
         }
         ASSERT_TRUE(engine.immediateActionLane.PinArms(lane, engine.timelineArms));
         ASSERT_TRUE(engine.immediateActionLane.PinGroups(lane, engine.timelinePool,
-            engine.decisions, engine.config.maxPlan03GroupHeadersPerPage));
+            engine.decisions, engine.config.maxScheduleGroupHeadersPerPage));
         ASSERT_TRUE(engine.timelinePool.PublishImmediateLaneGroups(root));
         // Only Old is published to the actual audio Lane. New backing is native
         // readable but has no Catalog selector or public Queue state effect.
@@ -4651,8 +4666,8 @@ struct HiddenBoundNativeFuture {
         ASSERT_TRUE(engine.queueInstances.Capture(old.queue, &currentQueue));
         ASSERT_EQ(wanted, currentQueue.initialActivationSequence);
         for (const auto index : {0u, 1u}) {
-            harken::Plan03PageGroupView admittedGroup{};
-            ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceRt(old.groups[index], &admittedGroup));
+            harken::SchedulePageGroupView admittedGroup{};
+            ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceRt(old.groups[index], &admittedGroup));
             ASSERT_NE(nullptr, admittedGroup.lease);
             ASSERT_EQ(harken::AudioSliceState::SliceApplied, admittedGroup.lease->Capture().state);
         }
@@ -4680,7 +4695,7 @@ struct HiddenBoundNativeFuture {
         ASSERT_TRUE(engine.immediateActionLane.Cancel(lane));
         ASSERT_TRUE(engine.immediateActionLane.Retire(lane, engine.mixer.BlocksRendered()));
         for (std::uint32_t i = 2; i != 0; --i)
-            ASSERT_TRUE(engine.timelinePool.DetachPlan03GroupFrontier(group[i - 1u], engine.mixer.BlocksRendered()));
+            ASSERT_TRUE(engine.timelinePool.DetachScheduleGroupFrontier(group[i - 1u], engine.mixer.BlocksRendered()));
         ASSERT_TRUE(engine.CancelOriginalQueueLaneGroups(root, engine.mixer.BlocksRendered()));
         if (!retainedCurrent) {
             ASSERT_TRUE(engine.timelineOccurrences.ClearCompletionOwnerExact(successor, completionOwner));
@@ -4719,7 +4734,7 @@ struct HiddenBoundNativeFuture {
         ASSERT_TRUE(engine.immediateActionLane.Cancel(old.lane));
         ASSERT_TRUE(engine.immediateActionLane.Retire(old.lane, engine.mixer.BlocksRendered()));
         for (std::uint32_t i = 4; i != 0; --i)
-            ASSERT_TRUE(engine.timelinePool.DetachPlan03GroupFrontier(old.groups[i - 1], engine.mixer.BlocksRendered()));
+            ASSERT_TRUE(engine.timelinePool.DetachScheduleGroupFrontier(old.groups[i - 1], engine.mixer.BlocksRendered()));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(old.decisions[1]));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(old.decisions[3]));
         engine.ledger.Reap(old.episode.source.source);
@@ -4757,7 +4772,7 @@ void CheckHiddenFutureRetainedCurrent(bool afterOriginalPublication) {
     harken::BlockArena arena(4096);
     harken::NativeTimelineQuantumAdmissionProof admitted;
     ASSERT_TRUE(finalizer.ProveQuantumAdmission(arena, kFrames, &admitted));
-    harken::Plan03PageGroupView native;
+    harken::SchedulePageGroupView native;
     ASSERT_TRUE(future.spans.ResolveNativeConditionalGroup(future.read, &native));
     harken::PrivateSelectedQueueFutureSpanPool::NativeConditionalProof proof;
     ASSERT_EQ(harken::QueueConditionalProofStatus::ReadyToActivate,
@@ -4810,8 +4825,8 @@ TEST(OriginalSourceSubmission, HiddenFutureNativeFirstSReadyRequiresActualScratc
     harken::ImmediateLaneObservation hiddenLane{};
     ASSERT_TRUE(engine.immediateActionLane.Observe(future.lane, &hiddenLane));
     ASSERT_FALSE(hiddenLane.committed);
-    harken::Plan03PageGroupView native;
-    EXPECT_FALSE(engine.timelinePool.ResolvePlan03GroupSliceRt(future.group[1], &native));
+    harken::SchedulePageGroupView native;
+    EXPECT_FALSE(engine.timelinePool.ResolveScheduleGroupSliceRt(future.group[1], &native));
     harken::PrivateSelectedQueueFutureSpanPool foreignSpans(1);
     harken::PrivateSelectedQueueFutureSpanPool::NativeConditionalRead invalidRead;
     native.identity = future.group[0];
@@ -4944,7 +4959,7 @@ struct EngineOriginalConditionalHolderHarness {
     harken::ConditionalQueuePrepareRequest request{};
     harken::PreparedQueueConditionalV1 prepared;
     harken::ConditionalQueueVersionToken version{};
-    std::array<harken::Plan03GroupSliceIdentity, 2> groups{};
+    std::array<harken::ScheduleGroupSliceIdentity, 2> groups{};
     static constexpr std::uint64_t cohort = 47;
     bool initializing = false;
 
@@ -4992,7 +5007,7 @@ struct EngineOriginalConditionalHolderHarness {
     void PrepareAndClock() {
         ASSERT_TRUE(engine.PrepareOriginalQueueConditional(queue, request, &prepared));
         for (std::uint32_t index = 0; index < groups.size(); ++index) {
-            harken::Plan03GroupSliceInput input{};
+            harken::ScheduleGroupSliceInput input{};
             input.executeFrame = 100 + index * kFrames;
             input.decision = decisions[index];
             ASSERT_TRUE(engine.ReserveOriginalQueueLaneGroup(cohort, 100, input,
@@ -5179,7 +5194,7 @@ TEST(OriginalSourceSubmission, EngineConditionalHolderDefaultDisabledKeepsActual
     auto& engine = *owned;
     EngineOriginalConditionalHolderHarness state(engine);
     ASSERT_NO_FATAL_FAILURE(state.Acquire());
-    ASSERT_EQ(nullptr, engine.originalQueueConditionalHolders.data());
+    ASSERT_FALSE(engine.queueInstances.SupportsOriginalConditionals());
     EXPECT_FALSE(engine.PrepareOriginalQueueConditional(state.queue, state.request, &state.prepared));
     EXPECT_FALSE(state.prepared.Valid());
     ASSERT_TRUE(engine.queueInstances.PrepareConditional(state.queue, state.request, &state.prepared));
@@ -5355,7 +5370,7 @@ struct RegisteredVariableWorkerEpisode {
     harken::BankVersionToken bank{};
     harken::DecisionToken decision{};
     harken::ArmGroupToken armGroup{};
-    harken::Plan03PageGroupView group{};
+    harken::SchedulePageGroupView group{};
     std::uint64_t startFrame = 0;
     std::uint64_t startBlock = 0;
 };
@@ -5452,14 +5467,14 @@ void PublishRegisteredVariableWorkerSource(harken::Engine& engine,
     ASSERT_TRUE(engine.timelineArms.ProvePreparedCommit(logical, &armProof));
     ASSERT_TRUE(engine.armGroups.Reserve(episode.decision, &episode.body.arm,
         1, &episode.armGroup));
-    harken::Plan03GroupSliceInput slice{};
+    harken::ScheduleGroupSliceInput slice{};
     slice.executeFrame = episode.startFrame;
     slice.decision = episode.decision;
     slice.members = &episode.body.arm;
     slice.memberCount = 1;
-    ASSERT_EQ(harken::Plan03GroupReserveStatus::Committed,
-        engine.timelinePool.ReservePlan03GroupSlice(slice, engine.timelineArms));
-    ASSERT_EQ(1u, engine.timelinePool.CaptureLivePlan03Groups(&episode.group, 1));
+    ASSERT_EQ(harken::ScheduleGroupReserveStatus::Committed,
+        engine.timelinePool.ReserveScheduleGroupSlice(slice, engine.timelineArms));
+    ASSERT_EQ(1u, engine.timelinePool.CaptureLiveScheduleGroups(&episode.group, 1));
     ASSERT_TRUE(episode.group.identity.Exact());
     ASSERT_EQ(episode.decision.slot, episode.group.identity.decision.slot);
     ASSERT_EQ(episode.decision.generation, episode.group.identity.decision.generation);
@@ -5496,7 +5511,7 @@ void PublishRegisteredVariableWorkerSource(harken::Engine& engine,
         harken::DecisionParticipantKind::Variable, episode.variable.slot,
         episode.variable.generation};
     harken::DecisionCommitPayload commit{};
-    // This is the existing legacy Plan03 carrier marker, not a new capability.
+    // This is the existing legacy Schedule carrier marker, not a new capability.
     // The genuine group, members and lease above come from the pool factory.
     commit.pages = {0, 1};
     commit.armGroup = episode.armGroup;
@@ -5939,7 +5954,7 @@ struct InitialConditionalFactoryOutputHarness : EngineOriginalConditionalHolderH
     }
     void ReserveMembers() {
         for (std::uint32_t index = 0; index < groups.size(); ++index) {
-            harken::Plan03GroupSliceInput input{};
+            harken::ScheduleGroupSliceInput input{};
             input.executeFrame = 100 + index * kFrames;
             input.decision = decisions[index];
             ASSERT_TRUE(engine.ReserveOriginalQueueLaneGroup(cohort, 100, input,
@@ -6244,7 +6259,7 @@ struct GenuineBoundC1ProjectionHarness {
             Engine().mixer.BlocksRendered(), &originalLane));
         ASSERT_FALSE(originalLane.Valid());
         for (std::uint32_t i = 4; i != 0; --i)
-            ASSERT_TRUE(Engine().timelinePool.DetachPlan03GroupFrontier(actual.old.groups[i - 1],
+            ASSERT_TRUE(Engine().timelinePool.DetachScheduleGroupFrontier(actual.old.groups[i - 1],
                 Engine().mixer.BlocksRendered()));
         ASSERT_TRUE(Engine().decisions.ReleaseFrontierDecisionBinding(actual.old.decisions[1]));
         ASSERT_TRUE(Engine().decisions.ReleaseFrontierDecisionBinding(actual.old.decisions[3]));
@@ -6638,6 +6653,7 @@ void CheckAcceptedQueueSelectionKeepsOriginalClock(bool bindBeforeSelection, boo
     currentIdentity.child = currentIdentity.invocation = future.old.episode.parent;
     currentIdentity.childEpoch = currentIdentity.invocationEpoch = rootEpoch;
     currentIdentity.serviceSlot = 0;
+    ASSERT_TRUE(engine.timelinePool.PrepareImmediateLaneOwnerGates(currentIdentity.serviceSlot + 1u));
     currentIdentity.serviceGeneration = 1;
     const harken::FrontierEntryReceiptRef selectedEntry{future.token[0], 7, currentIdentity};
     if (publishSelected) {
@@ -6845,21 +6861,21 @@ void CheckAcceptedQueueSelectionKeepsOriginalClock(bool bindBeforeSelection, boo
             } else binding.queueConditional = {future.old.queue.slot, future.old.queue.generation,
                 before.logicMirror.version, accepted.pendingVersion, future.old.episode.occurrence,
                 installNewSource ? newSource.occurrence : future.old.episode.occurrence};
-            ASSERT_TRUE(engine.timelinePool.BindPlan03GroupFrontier(future.group[i], binding));
+            ASSERT_TRUE(engine.timelinePool.BindScheduleGroupFrontier(future.group[i], binding));
             if (i == 1) {
-                harken::Plan03PageGroupView actual{};
-                ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(future.group[i], &actual));
+                harken::SchedulePageGroupView actual{};
+                ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(future.group[i], &actual));
                 ASSERT_NE(nullptr, actual.frontier);
                 ASSERT_TRUE(engine.queueInstances.BindFrontierConditional(future.old.queue, *actual.frontier, engine.timelinePool));
                 ASSERT_TRUE(engine.decisions.BindFrontierDecision(future.token[1], *actual.frontier, engine.timelinePool));
             }
         }
         ASSERT_TRUE(selectedCalendar.PinPrivate(engine.timelineArms, engine.decisions,
-            engine.config.maxPlan03GroupHeadersPerPage));
+            engine.config.maxScheduleGroupHeadersPerPage));
         if (scheduledStop) ASSERT_NO_FATAL_FAILURE(stop.BindAndPublish(engine, future, newSource, sequence));
         if (installNewSource) {
-            harken::Plan03PageGroupView actual{};
-            ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(future.group[1], &actual));
+            harken::SchedulePageGroupView actual{};
+            ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(future.group[1], &actual));
             ASSERT_TRUE(engine.timelineArms.BindFrontierAdmission(newSource.source.arm, *actual.frontier, *actual.lease));
             ASSERT_TRUE(engine.timelineArms.Publish(newSource.source.arm));
         }
@@ -6948,7 +6964,7 @@ void CheckAcceptedQueueSelectionKeepsOriginalClock(bool bindBeforeSelection, boo
         foreignSelectedLane.Return();
         ASSERT_TRUE(selectedCalendar.RetireSelected(engine.mixer.BlocksRendered()));
         for (std::uint32_t i = 2; i != 0; --i)
-            ASSERT_TRUE(engine.timelinePool.DetachPlan03GroupFrontier(future.group[i - 1], engine.mixer.BlocksRendered()));
+            ASSERT_TRUE(engine.timelinePool.DetachScheduleGroupFrontier(future.group[i - 1], engine.mixer.BlocksRendered()));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(future.token[1]));
     }
     future.owner.Release();
@@ -7416,6 +7432,7 @@ struct GenuineScopedC0SourceFixture : GenuineInitialSingleClockHarness {
         owner.invocation = episode.parent;
         owner.invocationEpoch = root.scheduleEpoch;
         owner.serviceSlot = 0;
+        ASSERT_TRUE(engine.timelinePool.PrepareImmediateLaneOwnerGates(owner.serviceSlot + 1u));
         owner.serviceGeneration = 1;
         auto queueOwner = owner;
         if (independentAdmission) {
@@ -7430,6 +7447,7 @@ struct GenuineScopedC0SourceFixture : GenuineInitialSingleClockHarness {
             queueOwner.invocation = independentAdmissionRoot;
             queueOwner.invocationEpoch = admission.scheduleEpoch;
             queueOwner.serviceSlot = 1;
+            ASSERT_TRUE(engine.timelinePool.PrepareImmediateLaneOwnerGates(queueOwner.serviceSlot + 1u));
         }
         payload.kind = harken::TimelineEventKind::Start;
         payload.target.subjectId = kSound;
@@ -7475,9 +7493,9 @@ struct GenuineScopedC0SourceFixture : GenuineInitialSingleClockHarness {
             if (index == 1) binding.queueInitial = {queue.slot, queue.generation, 1, fingerprint};
             if (index == 3) binding.queueConditional = {queue.slot, queue.generation,
                 1, version.version, episode.occurrence, episode.occurrence};
-            ASSERT_TRUE(engine.timelinePool.BindPlan03GroupFrontier(groups[index], binding));
-            harken::Plan03PageGroupView actual{};
-            ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(groups[index], &actual));
+            ASSERT_TRUE(engine.timelinePool.BindScheduleGroupFrontier(groups[index], binding));
+            harken::SchedulePageGroupView actual{};
+            ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(groups[index], &actual));
             ASSERT_NE(nullptr, actual.frontier);
             ASSERT_TRUE(engine.armGroups.Reserve(decisions[index], nullptr, 0, &armGroups[index]));
             harken::DecisionParticipantRef participant{};
@@ -7503,9 +7521,9 @@ struct GenuineScopedC0SourceFixture : GenuineInitialSingleClockHarness {
         ASSERT_TRUE(engine.timelineArms.BindPendingImmediateStart(episode.source.arm, anchor + sourceRelative, anchor + sourceRelative));
         ASSERT_TRUE(engine.immediateActionLane.PinArms(lane, engine.timelineArms));
         ASSERT_TRUE(engine.immediateActionLane.PinGroups(lane, engine.timelinePool,
-            engine.decisions, engine.config.maxPlan03GroupHeadersPerPage));
-        harken::Plan03PageGroupView initial{};
-        ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(groups[0], &initial));
+            engine.decisions, engine.config.maxScheduleGroupHeadersPerPage));
+        harken::SchedulePageGroupView initial{};
+        ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(groups[0], &initial));
         ASSERT_TRUE(engine.timelineArms.BindFrontierAdmission(episode.source.arm, *initial.frontier, *initial.lease));
         ASSERT_TRUE(Original(0).BorrowLifetime(&primaryOriginal));
         ASSERT_TRUE(Original(1).BorrowLifetime(&initialOriginal));
@@ -7558,7 +7576,7 @@ struct GenuineScopedC0SourceFixture : GenuineInitialSingleClockHarness {
         ASSERT_TRUE(engine.immediateActionLane.Cancel(lane));
         ASSERT_TRUE(engine.immediateActionLane.Retire(lane, engine.mixer.BlocksRendered()));
         for (std::uint32_t index = groups.size(); index != 0; --index)
-            ASSERT_TRUE(engine.timelinePool.DetachPlan03GroupFrontier(groups[index - 1],
+            ASSERT_TRUE(engine.timelinePool.DetachScheduleGroupFrontier(groups[index - 1],
                 engine.mixer.BlocksRendered()));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(decisions[1]));
         ASSERT_TRUE(engine.decisions.ReleaseFrontierDecisionBinding(decisions[3]));
@@ -7912,7 +7930,7 @@ void FinishEngineOriginalLaneAttempt(harken::Engine& engine,
 TEST(OriginalSourceSubmission, EngineOriginalLaneSameReserveForeignBusyKeepsExactOwnerUntilRealReturnAndReuse) {
     auto owned = std::make_unique<harken::Engine>(InitialSingleClockConfig());
     auto& engine = *owned;
-    ASSERT_GT(engine.immediateEntryAttempts.Capacity(), 0u);
+    EXPECT_EQ(0u, engine.immediateEntryAttempts.size());
     ASSERT_TRUE(engine.EnsureImmediateEntryAttempt(0));
     auto& attempt = engine.immediateEntryAttempts[0];
     ASSERT_NO_FATAL_FAILURE(PrepareEngineOriginalLaneAttempt(engine, attempt, 1201, 1));
@@ -8066,8 +8084,8 @@ namespace harken::detail {
 struct OriginalConditionalWithdrawalNegativeTestAccess {
     static bool HasRealCapturedAudioPair(const ImmediateActionLane& lane,
         ImmediateLaneHandle handle, const ScheduledTransactionPool& pool,
-        const DecisionTable& decisions, const Plan03GroupSliceIdentity& primary,
-        const Plan03GroupSliceIdentity& member) noexcept {
+        const DecisionTable& decisions, const ScheduleGroupSliceIdentity& primary,
+        const ScheduleGroupSliceIdentity& member) noexcept {
         if (!handle.Valid() || handle.slot >= lane.config_.attempts) return false;
         const auto& actual = lane.attempts_[handle.slot];
         if (actual.generation != handle.generation ||
@@ -8105,8 +8123,8 @@ struct OriginalConditionalWithdrawalNegativeTestAccess {
     }
     static bool RefusesCapturedPair(const ImmediateActionLane& lane,
         ImmediateLaneHandle handle, const ScheduledTransactionPool& pool,
-        const DecisionTable& decisions, const Plan03GroupSliceIdentity& primary,
-        const Plan03GroupSliceIdentity& member) noexcept {
+        const DecisionTable& decisions, const ScheduleGroupSliceIdentity& primary,
+        const ScheduleGroupSliceIdentity& member) noexcept {
         const ImmediateLaneBucket* bucket = nullptr;
         if (handle.slot < lane.config_.attempts) {
             const auto& actual = lane.attempts_[handle.slot];
@@ -8911,7 +8929,9 @@ TEST(OriginalSourceSubmission, PendingInstalledRetirementSealsFreshTerminalBefor
     EXPECT_EQ(nullptr, engine.originalSourceSubmissions.Find(body.arm));
     EXPECT_TRUE(SourceOriginAccess::RetirementSettled(engine.originalSourceSubmissions, moved, body.arm));
     EXPECT_FALSE(SourceOriginAccess::RetirementSettled(engine.originalSourceSubmissions, moved, next.arm));
-    ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, next));
+    // The reused independent voice has already rendered two fading blocks.
+    ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, next,
+        FirstLiveBlockPeak(body.baseline, .5f, 0, 1.f - .5f * (2u * kFrames) / 240.f)));
     EXPECT_EQ(Result::Refused,
         SourceOriginAccess::RequestRetirementReceipt(engine.originalSourceSubmissions, nextSource, nextBody, &moved));
     EXPECT_TRUE(SourceOriginAccess::RetirementSettled(engine.originalSourceSubmissions, moved, body.arm));
@@ -8940,7 +8960,9 @@ TEST(OriginalSourceSubmission, PendingInstalledRetirementRejectsForeignPairAndBo
     ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, first));
     ASSERT_NO_FATAL_FAILURE(PublishOriginalBodyEpisode(engine, second, false, false,
         &secondSource, &secondBody, false, nullptr, true));
-    ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, second));
+    // The second setter retargets the same voice after one fading block.
+    ASSERT_NO_FATAL_FAILURE(PumpOriginalBodyInstall(engine, second,
+        FirstLiveBlockPeak(first.baseline, .5f, 0, 1.f - .5f * kFrames / 240.f)));
     EXPECT_EQ(Result::Refused,
         SourceOriginAccess::RequestRetirement(engine.originalSourceSubmissions, firstSource, secondBody));
     EXPECT_EQ(Result::Refused,
@@ -9083,9 +9105,9 @@ struct NativeJointCancellation {
     NativeUnpublishedDispositionSource source;
     std::uint64_t startFrame = 0;
     harken::DecisionToken decision{};
-    std::array<harken::CommittedPlan03GroupSlice, 2> groups;
-    std::array<harken::CommittedPlan03GroupSlice*, 2> originals{&groups[0], &groups[1]};
-    std::array<harken::Plan03GroupSliceIdentity, 2> identities{};
+    std::array<harken::CommittedScheduleGroupSlice, 2> groups;
+    std::array<harken::CommittedScheduleGroupSlice*, 2> originals{&groups[0], &groups[1]};
+    std::array<harken::ScheduleGroupSliceIdentity, 2> identities{};
     std::array<harken::UnpublishedGroupCancellationHold, 2> groupStorage;
     std::array<harken::UnpublishedArmCancellationHold, 1> armStorage;
     harken::UnpublishedGroupArmCancellationProof proof;
@@ -9109,16 +9131,16 @@ struct NativeJointCancellation {
         startFrame = pool.PublishCutoffFrame();
         ASSERT_NO_FATAL_FAILURE(source.Prepare(engine, bindRange, true, true, true, {decision}, captureBody, startFrame));
         for (std::uint32_t index = 0; index < count; ++index) {
-            harken::Plan03GroupSliceInput input{};
+            harken::ScheduleGroupSliceInput input{};
             input.executeFrame = startFrame; input.decision = decision; input.sliceIndex = index;
             input.members = &source.arm; input.memberCount = 1;
-            harken::PreparedPlan03GroupSlice prepared;
-            ASSERT_EQ(harken::Plan03GroupReserveStatus::Committed,
-                pool.PreparePlan03GroupSlice(input, engine.timelineArms, &prepared));
-            ASSERT_TRUE(pool.CommitPreparedPlan03GroupSlice(&prepared, &groups[index]));
+            harken::PreparedScheduleGroupSlice prepared;
+            ASSERT_EQ(harken::ScheduleGroupReserveStatus::Committed,
+                pool.PrepareScheduleGroupSlice(input, engine.timelineArms, &prepared));
+            ASSERT_TRUE(pool.CommitPreparedScheduleGroupSlice(&prepared, &groups[index]));
         }
-        std::array<harken::Plan03PageGroupView, 2> actual{};
-        ASSERT_EQ(count, pool.CaptureLivePlan03Groups(actual.data(), actual.size()));
+        std::array<harken::SchedulePageGroupView, 2> actual{};
+        ASSERT_EQ(count, pool.CaptureLiveScheduleGroups(actual.data(), actual.size()));
         for (std::uint32_t index = 0; index < count; ++index) {
             ASSERT_TRUE(actual[index].identity.Exact());
             ASSERT_EQ(decision.slot, actual[index].identity.decision.slot);
@@ -9148,9 +9170,9 @@ harken::ScheduledTransactionPool::Config NativeJointForeignConfig() {
     config.maxTransactionSpanFrames = kFrames * 2; config.maxIngressTransactionsPerQuantum = 4;
     config.maxFrameBatchesPerQuantum = 4; config.maxEventsPerQuantum = 8;
     config.maxTransactionEvents = 4; config.maxCurrentSlicesPerQuantum = 4;
-    config.maxPlan03GroupHeadersPerPage = 4; config.maxArmsPerGroup = 4;
-    config.maxImmediateLaneGroupRows = 2; config.maxImmediateLaneOwnerGates = 4;
-    config.maxImmediateLaneDecisionGates = 4;
+    config.maxScheduleGroupHeadersPerPage = 4; config.maxArmsPerGroup = 4;
+    config.maxImmediateLaneGroupRows = 2; config.initialImmediateLaneOwnerGates = 4;
+    config.initialImmediateLaneDecisionGates = 4;
     return config;
 }
 }
@@ -9162,16 +9184,16 @@ TEST(OriginalSourceSubmission, NativeJointCancellationConsumesTwoRealSlicesAndOn
     NativeJointCancellation actual;
     ASSERT_NO_FATAL_FAILURE(actual.Prepare(engine, engine.timelinePool));
     ASSERT_EQ(JointStatus::Held, actual.Begin(engine, engine.timelinePool));
-    EXPECT_FALSE(engine.timelinePool.RollbackCommittedPlan03GroupSlice(&actual.groups[0]));
-    EXPECT_FALSE(engine.timelinePool.ReleaseCommittedPlan03GroupSliceOwnership(&actual.groups[1]));
+    EXPECT_FALSE(engine.timelinePool.RollbackCommittedScheduleGroupSlice(&actual.groups[0]));
+    EXPECT_FALSE(engine.timelinePool.ReleaseCommittedScheduleGroupSliceOwnership(&actual.groups[1]));
     EXPECT_FALSE(engine.timelineArms.RequestCancel(actual.source.arm));
     ASSERT_NO_FATAL_FAILURE(actual.Dispose(engine));
     ASSERT_EQ(JointStatus::Consumed, actual.Finish(engine, engine.timelinePool));
     EXPECT_FALSE(actual.proof.Valid()); EXPECT_TRUE(actual.proof.ConsumedOriginalArm(actual.source.arm));
     EXPECT_FALSE(actual.groups[0].Valid()); EXPECT_FALSE(actual.groups[1].Valid());
     EXPECT_EQ(free, engine.timelineArms.FreeCount());
-    std::array<harken::Plan03PageGroupView, 2> remaining{};
-    EXPECT_EQ(0u, engine.timelinePool.CaptureLivePlan03Groups(remaining.data(), remaining.size()));
+    std::array<harken::SchedulePageGroupView, 2> remaining{};
+    EXPECT_EQ(0u, engine.timelinePool.CaptureLiveScheduleGroups(remaining.data(), remaining.size()));
     EXPECT_EQ(0u, engine.mixer.BlocksRendered()); EXPECT_EQ(0u, engine.commands.PublishedHead());
     EXPECT_EQ(0u, engine.timelineArms.RowAt(actual.source.arm.slot)->armedCompletionSequence.load());
     EXPECT_EQ(0u, engine.timelineArms.RowAt(actual.source.arm.slot)->tombstoneAudioSequence.load());
@@ -9199,13 +9221,13 @@ TEST(OriginalSourceSubmission, NativeJointCancellationBusyRetainsTruePublication
     ASSERT_EQ(VN_OK, Vn_Update());
     engine.timelinePool.Publish(actual.startFrame + kFrames, nullptr, nullptr, &engine.timelineArms);
     for (const auto& identity : actual.identities) {
-        harken::Plan03ExactGroupSnapshot group{};
-        ASSERT_TRUE(engine.timelinePool.CaptureExactPlan03Group(identity, &group));
+        harken::ScheduleExactGroupSnapshot group{};
+        ASSERT_TRUE(engine.timelinePool.CaptureExactScheduleGroup(identity, &group));
         EXPECT_FALSE(group.page.frozen); EXPECT_TRUE(group.publicationHeld);
         EXPECT_EQ(UINT64_MAX, group.pageStamp); EXPECT_EQ(UINT64_MAX, group.emptyPageStamp);
         EXPECT_EQ(harken::AudioSliceState::Ready, group.effectiveLease.state);
-        harken::Plan03GroupReaderPin forbidden;
-        EXPECT_FALSE(engine.timelinePool.AcquirePlan03GroupReader(identity, &forbidden));
+        harken::ScheduleGroupReaderPin forbidden;
+        EXPECT_FALSE(engine.timelinePool.AcquireScheduleGroupReader(identity, &forbidden));
     }
     EXPECT_EQ(0u, engine.timelinePool.Advance());
     EXPECT_FALSE(engine.timelinePool.CanResetForEpoch(0, engine.timelinePool.Epoch() + 1));
@@ -9225,26 +9247,26 @@ TEST(OriginalSourceSubmission, NativeJointCancellationRequiresEveryActualMemberA
     NativeJointCancellation actual;
     ASSERT_NO_FATAL_FAILURE(actual.Prepare(engine, engine.timelinePool));
     EXPECT_EQ(JointStatus::Busy, actual.Begin(engine, engine.timelinePool, 1));
-    harken::Plan03ExactGroupSnapshot before{};
-    ASSERT_TRUE(engine.timelinePool.CaptureExactPlan03Group(actual.identities[0], &before));
+    harken::ScheduleExactGroupSnapshot before{};
+    ASSERT_TRUE(engine.timelinePool.CaptureExactScheduleGroup(actual.identities[0], &before));
     EXPECT_FALSE(before.publicationHeld); EXPECT_FALSE(actual.groups[0].Held());
     std::array<harken::UnpublishedArmCancellationHold, 0> absent;
     EXPECT_EQ(JointStatus::StorageTooSmall, engine.timelinePool.BeginUnpublishedGroupArmCancellation(
         actual.originals, engine.timelineArms, actual.groupStorage, absent, &actual.proof));
-    harken::Plan03GroupReaderPin reader;
-    ASSERT_TRUE(engine.timelinePool.AcquirePlan03GroupReader(actual.identities[1], &reader));
+    harken::ScheduleGroupReaderPin reader;
+    ASSERT_TRUE(engine.timelinePool.AcquireScheduleGroupReader(actual.identities[1], &reader));
     EXPECT_EQ(JointStatus::Busy, actual.Begin(engine, engine.timelinePool));
     ASSERT_TRUE(reader.Release(0));
     auto* row = engine.timelineArms.RowAt(actual.source.arm.slot);
     ASSERT_FALSE(row->reservation.test_and_set());
     EXPECT_EQ(JointStatus::Busy, actual.Begin(engine, engine.timelinePool));
     row->reservation.clear();
-    ASSERT_TRUE(engine.timelinePool.CaptureExactPlan03Group(actual.identities[0], &before));
+    ASSERT_TRUE(engine.timelinePool.CaptureExactScheduleGroup(actual.identities[0], &before));
     EXPECT_EQ(harken::AudioSliceState::Ready, before.effectiveLease.state); EXPECT_FALSE(before.publicationHeld);
     ASSERT_EQ(JointStatus::Held, actual.Begin(engine, engine.timelinePool));
     actual.proof.Release();
-    ASSERT_TRUE(engine.timelinePool.RollbackCommittedPlan03GroupSlice(&actual.groups[1]));
-    ASSERT_TRUE(engine.timelinePool.RollbackCommittedPlan03GroupSlice(&actual.groups[0]));
+    ASSERT_TRUE(engine.timelinePool.RollbackCommittedScheduleGroupSlice(&actual.groups[1]));
+    ASSERT_TRUE(engine.timelinePool.RollbackCommittedScheduleGroupSlice(&actual.groups[0]));
     ASSERT_NO_FATAL_FAILURE(actual.Dispose(engine));
     ASSERT_TRUE(engine.timelineArms.RequestCancel(actual.source.arm));
     engine.nullBackend.Pump(1);
@@ -9264,16 +9286,16 @@ TEST(OriginalSourceSubmission, NativeJointCancellationForeignPoolObligationPreve
     ASSERT_NO_FATAL_FAILURE(actual.Prepare(engine, engine.timelinePool, 1));
     harken::ScheduledTransactionPool foreign;
     ASSERT_TRUE(foreign.Reset(NativeJointForeignConfig(), 0, engine.timelinePool.Epoch()));
-    harken::Plan03GroupSliceInput input{};
+    harken::ScheduleGroupSliceInput input{};
     input.executeFrame = actual.startFrame; input.decision = actual.decision; input.sliceIndex = 1;
     input.members = &actual.source.arm; input.memberCount = 1;
-    harken::PreparedPlan03GroupSlice prepared; harken::CommittedPlan03GroupSlice committed;
-    ASSERT_EQ(harken::Plan03GroupReserveStatus::Committed,
-        foreign.PreparePlan03GroupSlice(input, engine.timelineArms, &prepared));
-    ASSERT_TRUE(foreign.CommitPreparedPlan03GroupSlice(&prepared, &committed));
+    harken::PreparedScheduleGroupSlice prepared; harken::CommittedScheduleGroupSlice committed;
+    ASSERT_EQ(harken::ScheduleGroupReserveStatus::Committed,
+        foreign.PrepareScheduleGroupSlice(input, engine.timelineArms, &prepared));
+    ASSERT_TRUE(foreign.CommitPreparedScheduleGroupSlice(&prepared, &committed));
     EXPECT_EQ(JointStatus::Busy, actual.Begin(engine, engine.timelinePool, 1));
     EXPECT_FALSE(actual.proof.Valid()); EXPECT_TRUE(committed.Valid());
-    ASSERT_TRUE(foreign.RollbackCommittedPlan03GroupSlice(&committed));
+    ASSERT_TRUE(foreign.RollbackCommittedScheduleGroupSlice(&committed));
     ASSERT_EQ(JointStatus::Held, actual.Begin(engine, engine.timelinePool, 1));
     ASSERT_NO_FATAL_FAILURE(actual.Dispose(engine));
     ASSERT_EQ(JointStatus::Consumed, actual.Finish(engine, engine.timelinePool));
@@ -9406,7 +9428,7 @@ TEST(OriginalSourceSubmission, NativeUnparentedExitNeverPromotesGroupedFactoryAf
     NativeJointCancellation actual;
     ASSERT_NO_FATAL_FAILURE(actual.Prepare(engine, engine.timelinePool));
     for (std::size_t index = actual.groups.size(); index-- > 0;)
-        ASSERT_TRUE(engine.timelinePool.RollbackCommittedPlan03GroupSlice(&actual.groups[index]));
+        ASSERT_TRUE(engine.timelinePool.RollbackCommittedScheduleGroupSlice(&actual.groups[index]));
     ASSERT_NO_FATAL_FAILURE(actual.Dispose(engine));
     const auto* original = engine.originalSourceSubmissions.OriginalUnpublishedDisposition(actual.source.arm);
     ASSERT_NE(nullptr, original);
@@ -9490,4 +9512,83 @@ TEST(OriginalSourceSubmission, NativeUnparentedExitQuarantinesActualLastGenerati
     EXPECT_EQ(free - 1u, engine.timelineArms.FreeCount());
     EXPECT_EQ(harken::ArmState::Quarantined, finalRow->state.load());
     EXPECT_EQ(0u, engine.mixer.BlocksRendered()); EXPECT_EQ(0u, engine.commands.PublishedHead());
+}
+
+TEST(OriginalSourceSubmission, ActivityAdoptionRespectsTransportBarrierAndCancellation) {
+    using Queue = harken::CommandQueue;
+    for (bool initial : {false, true}) for (unsigned disposition : {0u, 1u, 2u}) {
+        SCOPED_TRACE(initial);
+        SCOPED_TRACE(disposition);
+        struct Probe {
+            unsigned queued = 0, adopted = 0, discarded = 0;
+            bool ready = false;
+        } prefix, source;
+        const auto attachment = [](Probe& probe) {
+            return Queue::BusActivityAttachment{&probe,
+                +[](void* p) noexcept { ++static_cast<Probe*>(p)->queued; },
+                +[](void*) noexcept {},
+                +[](void* p) noexcept {
+                    auto& probe = *static_cast<Probe*>(p);
+                    if (!probe.ready) return false;
+                    ++probe.adopted;
+                    return true;
+                },
+                +[](void* p) noexcept { ++static_cast<Probe*>(p)->discarded; }};
+        };
+        auto prefixAttachment = attachment(prefix), sourceAttachment = attachment(source);
+        // Attachments must outlive even a shutdown caused by a fatal assertion.
+        harkentest::EngineSession session(SourceBodyConfig());
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const std::vector<float> samples(kRate, .25f);
+        const auto pcm = harkentest::MonoDesc(samples, kRate);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSound, &pcm));
+        harken::CommandRecord record{};
+        record.opcode = harken::kOpcodeSetVoicePan;
+        Queue::BatchReservation reservation{};
+        Queue::PreparedBatchProof proof;
+        ASSERT_TRUE(engine.commands.ReserveBatch(1, &reservation));
+        ASSERT_TRUE(engine.commands.ProvePreparedBatch(&reservation, &record, 1, &proof));
+        ASSERT_TRUE(engine.commands.BindPreparedBusActivity(proof, prefixAttachment));
+        ASSERT_EQ(1u, engine.commands.ConsumePreparedBatch(std::move(proof)).Count());
+        SourceBody body;
+        ASSERT_NO_FATAL_FAILURE(PublishSourceBody(engine, body, false, false,
+            nullptr, false, initial, nullptr, &sourceAttachment));
+        EXPECT_EQ(1u, prefix.queued); EXPECT_EQ(1u, source.queued);
+        if (disposition == 1) ASSERT_TRUE(engine.timelineArms.RequestCancel(body.arm));
+        source.ready = true;
+        engine.nullBackend.Pump(1);
+        EXPECT_EQ(0u, prefix.adopted); EXPECT_EQ(0u, source.adopted);
+        EXPECT_EQ(0u, engine.commands.ConsumedCount());
+        EXPECT_EQ(0u, engine.commands.InitialSourcesConsumed());
+        if (disposition == 1) {
+            // The Voice cancellation walker can physically finish before its
+            // blocked source command drains. The original range still pins it.
+            EXPECT_TRUE(engine.voices.ReleaseObserved(body.release));
+            EXPECT_FALSE(engine.timelineArms.Reclaim(body.arm, engine.mixer.BlocksRendered()));
+        }
+        if (disposition == 2) {
+            engine.commands.DiscardPublishedAfterQuiescence();
+            EXPECT_EQ(1u, prefix.discarded); EXPECT_EQ(1u, source.discarded);
+            EXPECT_EQ(0u, source.adopted);
+        } else {
+            prefix.ready = true;
+            engine.nullBackend.Pump(1);
+            EXPECT_EQ(1u, prefix.adopted); EXPECT_EQ(1u, source.adopted);
+            EXPECT_EQ(Registry::Phase::Disposed, engine.originalSourceSubmissions.Find(body.arm)->State());
+            if (disposition == 1) {
+                harken::TimelineArmObservation terminal{};
+                ASSERT_TRUE(engine.timelineArms.Observe(body.arm, &terminal));
+                EXPECT_EQ(harken::ArmState::Tombstoned, terminal.state);
+                EXPECT_EQ(0u, terminal.tombstoneAudioSequence);
+                EXPECT_TRUE(engine.voices.ReleaseObserved(body.release));
+                ASSERT_TRUE(engine.timelineArms.Reclaim(body.arm, engine.mixer.BlocksRendered()));
+                EXPECT_EQ(body.armFreeBefore, engine.timelineArms.FreeCount());
+            } else {
+                ASSERT_NO_FATAL_FAILURE(RetireSource(engine, body, false));
+            }
+            engine.nullBackend.Pump(1);
+            EXPECT_EQ(1u, source.adopted);
+        }
+    }
 }

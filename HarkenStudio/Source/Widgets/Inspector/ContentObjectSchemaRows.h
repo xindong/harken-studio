@@ -15,13 +15,13 @@
 #include <iterator>
 #include <utility>
 
-namespace VNX {
+namespace harken::studio {
 
 inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
 {
     PropertySchema out;
-    out.reserve(std::size(VNX::PlayablePropertyAuthoringV1::fields()));
-    for (const auto& field : VNX::PlayablePropertyAuthoringV1::fields()) {
+    out.reserve(std::size(harken::studio::PlayablePropertyAuthoringV1::fields()));
+    for (const auto& field : harken::studio::PlayablePropertyAuthoringV1::fields()) {
         if (!PlayablePropertyAuthoringV1::isInspectorVisible(field.id))
             continue;
         const auto group = FieldGroupForProperty(
@@ -40,7 +40,7 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
         if (!storage) continue;
         PropertyDescriptor descriptor = field.wire
                 == harkenplayableproperties::PlayablePropertyWireV1::RowSpan
-            ? sendsInspectorDescriptor() : *storage;
+            ? routesInspectorDescriptor(SendType::Send) : *storage;
         descriptor.field = QLatin1String(field.fieldName);
         descriptor.jsonKey = QLatin1String(field.jsonKey);
         descriptor.flags.sourceIndicator = false;
@@ -59,6 +59,8 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
             });
         }
         out.insert(position, std::move(descriptor));
+        if (field.wire == harkenplayableproperties::PlayablePropertyWireV1::RowSpan)
+            out.push_back(routesInspectorDescriptor(SendType::Sidechain));
     }
     if (const auto* filter = pickSchemaField(VMixNode::schema(), QLatin1String("filter"))) {
         auto afterPitch = std::find_if(out.begin(), out.end(), [](const PropertyDescriptor& d) {
@@ -67,6 +69,14 @@ inline PropertySchema contentObjectInspectorRows(ProjectItem::Type type)
         out.insert(afterPitch == out.end() ? out.end() : std::next(afterPitch), *filter);
     }
     out.push_back(effectsInspectorDescriptor());
+    PropertyDescriptor conversion;
+    conversion.field = QStringLiteral("settingsRef");
+    conversion.type = PropType::ObjectRef;
+    conversion.label = QStringLiteral("Settings");
+    conversion.section = PropertySection::Conversion;
+    conversion.flags.serialize = false;
+    conversion.refFilter = static_cast<int>(ProjectItem::Type::Conversion);
+    out.push_back(std::move(conversion));
     out.push_back(notesInspectorDescriptor());
     return out;
 }

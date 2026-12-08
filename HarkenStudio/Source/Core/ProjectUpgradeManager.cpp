@@ -1,5 +1,6 @@
 #include "ProjectUpgradeManager.h"
 
+#include "AssetPipeline/PathUtils.h"
 #include "MigrationManager.h"
 #include "ProjectDataPolicy.h"
 #include "ProjectLocator.h"
@@ -19,7 +20,7 @@
 
 #include <limits>
 
-namespace VNX {
+namespace harken::studio {
 
 ProjectUpgradeManager::ProjectUpgradeManager(MigrationManager* migrationManager)
     : migrationManager_(migrationManager ? migrationManager : &MigrationManager::instance())
@@ -211,7 +212,10 @@ QByteArray fileFingerprint(const QString& path)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
-    return QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file) || file.error() != QFileDevice::NoError)
+        return {};
+    return hash.result();
 }
 
 bool isIteratorDotEntry(const QString& relativePath)
@@ -220,6 +224,21 @@ bool isIteratorDotEntry(const QString& relativePath)
         || relativePath == QStringLiteral("..")
         || relativePath.endsWith(QStringLiteral("/."))
         || relativePath.endsWith(QStringLiteral("/.."));
+}
+
+bool migrationInputsUnchanged(const ProjectUpgradeAnalysis& analysis)
+{
+    if (PathUtils::assetRegistryFilePath(analysis.projectDirectory).isEmpty()) return false;
+    for (auto input = analysis.migrationPlan.inputFingerprints.cbegin();
+         input != analysis.migrationPlan.inputFingerprints.cend(); ++input) {
+        const QString path = QDir(analysis.projectDirectory).filePath(input.key());
+        if (input.value().isEmpty()) {
+            if (QFileInfo::exists(path)) return false;
+        } else if (fileFingerprint(path) != input.value()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 QByteArray treeFingerprint(const QString& directory, const ProjectDataPolicy& dataPolicy)
@@ -360,6 +379,12 @@ ProjectUpgradeAnalysis ProjectUpgradeManager::analyze(
     }
     analysis.projectFilePath = location.projectFilePath;
     analysis.projectDirectory = QFileInfo(analysis.projectFilePath).absolutePath();
+    if (PathUtils::assetRegistryFilePath(analysis.projectDirectory).isEmpty()) {
+        analysis.issue = ProjectIssue::ProjectFileDamaged;
+        analysis.detail = QStringLiteral("The asset registry path contains a filesystem link");
+        analysis.blockingErrors.append(analysis.detail);
+        return analysis;
+    }
     analysis.targetSchema = targetSchemaForTesting_ > 0
         ? targetSchemaForTesting_ : MigrationManager::CURRENT_PROJECT_SCHEMA_VERSION;
     analysis.sourceFingerprint = fileFingerprint(analysis.projectFilePath);
@@ -385,7 +410,8 @@ ProjectUpgradeAnalysis ProjectUpgradeManager::analyze(
     if (!analysis.blockingErrors.isEmpty()) {
         analysis.issue = analysis.probe.issue == ProjectIssue::None
             ? ProjectIssue::ProjectFileDamaged : analysis.probe.issue;
-        analysis.detail = analysis.probe.detail;
+        analysis.detail = analysis.probe.detail.isEmpty() || analysis.blockingErrors.size() > 1
+            ? analysis.blockingErrors.join(QLatin1Char('\n')) : analysis.probe.detail;
         return analysis;
     }
     if (analysis.sourceSchema < 1 || analysis.sourceSchema > analysis.targetSchema) {
@@ -527,7 +553,8 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
         result.error = projectIssueCode(result.issue) + QChar(':') + result.detail;
         return result;
     }
-    if (fileFingerprint(analysis.projectFilePath) != analysis.sourceFingerprint
+    if (!migrationInputsUnchanged(analysis)
+        || fileFingerprint(analysis.projectFilePath) != analysis.sourceFingerprint
         || treeFingerprint(analysis.projectDirectory, analysis.dataPolicy)
                != analysis.sourceTreeFingerprint) {
         result.issue = ProjectIssue::ProjectChangedDuringUpgrade;
@@ -628,8 +655,9 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
         }
     }
 
-    if (treeFingerprint(analysis.projectDirectory, analysis.dataPolicy)
-        != analysis.sourceTreeFingerprint) {
+    if (!migrationInputsUnchanged(analysis)
+        || treeFingerprint(analysis.projectDirectory, analysis.dataPolicy)
+               != analysis.sourceTreeFingerprint) {
         result.error = QStringLiteral("Project changed while staging; upgrade was cancelled");
         QDir(stagingDirectory).removeRecursively();
         return result;
@@ -683,8 +711,9 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
         QDir(stagingDirectory).removeRecursively();
         return result;
     };
-    if (treeFingerprint(analysis.projectDirectory, analysis.dataPolicy)
-        != analysis.sourceTreeFingerprint)
+    if (!migrationInputsUnchanged(analysis)
+        || treeFingerprint(analysis.projectDirectory, analysis.dataPolicy)
+               != analysis.sourceTreeFingerprint)
         return failWithRollback(QStringLiteral("Project changed before upgrade commit"));
     if (!transaction->replaceFromDirectory(
             stagingDirectory, &error,
@@ -718,6 +747,8 @@ ProjectUpgradeResult ProjectUpgradeManager::execute(
     QDir(stagingDirectory).removeRecursively();
     result.ok = true;
     result.changed = true;
+    result.migratedAssetRegistry = analysis.migrationPlan.writeSet.contains(
+        QStringLiteral(".cache/asset_registry/assets.json"));
     result.backupPath = transaction->backupDirectory();
     result.transactionPath = transaction->transactionPath();
     result.backupFingerprint = transaction->backupFingerprint();

@@ -13,9 +13,6 @@ add_library(harken_editor_inspector STATIC
     InspectorPanel.cpp
     InspectorPanel.h
     InspectorPanel_p.h
-    # Tabbed Inspector page container (generic tabs vocabulary host).
-    InspectorTabContainer.cpp
-    InspectorTabContainer.h
     # Advanced launch-entry row (status count + Open
     # Editor detach button; replaces inline complex sections in the Advanced tab).
     InspectorLaunchEntry.cpp
@@ -148,6 +145,8 @@ target_link_libraries(harken_editor_inspector PUBLIC
 target_link_libraries(harken_editor_inspector PRIVATE
     harken_editor_source_editor
     harken_editor_curve_editor
+    harken_editor_effect_editor
+    harken_editor_grid_editor
 )
 
 if(MSVC)

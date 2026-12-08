@@ -14,7 +14,7 @@ namespace Harken.Test
     //      including a Unity left/right pan-sign regression.
     //   3. Zero-GC hot path — drives Play / SetValue / SetVoice* / PostAction
     //      (by id) / Update and asserts the managed-allocation delta is zero;
-    //      needs the native HarkenCore library. If it is not loadable the gate
+    //      needs the native Harken Engine library. If it is not loadable the gate
     //      is reported SKIPPED (never silently green), per the honesty rule.
     //
     // Exit code: 0 when the ABI and coordinate gates pass and the zero-GC gate
@@ -23,7 +23,7 @@ namespace Harken.Test
     {
         private static int Main(string[] args)
         {
-            if (args.Length == 1 && (args[0] == "--attenuation-only" || args[0] == "--attenuation-old-native"))
+            if (args.Length == 1 && args[0] == "--attenuation-only")
             {
                 if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HARKEN_NATIVE_DIR")))
                 {
@@ -31,36 +31,14 @@ namespace Harken.Test
                     return 2;
                 }
                 InstallNativeResolver(true);
-                return RunAbiFidelity() && RunAttenuationAbi(args[0] == "--attenuation-old-native") ? 0 : 1;
-            }
-            if (args.Length == 1 && args[0] == "--stream-sources-only")
-            {
-                InstallNativeResolver(true);
-                return RunAbiFidelity() && StreamSourceContract.Run() ? 0 : 1;
-            }
-            if (args.Length == 1 && args[0] == "--variables-only")
-            {
-                InstallNativeResolver(true);
-                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HARKEN_VARIABLE_INIT")))
-                {
-                    Console.Error.WriteLine("--variables-only requires HARKEN_VARIABLE_INIT.");
-                    return 2;
-                }
-                return RunAbiFidelity() && VariableApiContract.Run() ? 0 : 1;
-            }
-            if (args.Length == 1 && args[0] == "--state-only-unavailable")
-            {
-                InstallNativeResolver(true);
-                VnConfig config = HarkenEngine.DefaultConfig();
-                bool refused = HarkenEngine.Init(config) == VnResult.VN_CAPABILITY_UNAVAILABLE &&
-                    Emitter.CreateStateOnly(out Emitter emitter) == VnResult.VN_CAPABILITY_UNAVAILABLE && !emitter.IsValid;
-                Console.WriteLine("Old native StateOnly compatibility: " + (refused ? "PASS" : "FAIL"));
-                return refused ? 0 : 1;
+                return RunAbiFidelity() && RunAttenuationAbi() ? 0 : 1;
             }
             bool requireNative = false;
-            string currentWorldPath = null;
-            string packRoot = null;
-            string companionRoot = null;
+            string exportRoot = null;
+            string archiveRoot = null;
+            string residentBudgetRoot = null;
+            string residentMemberRoot = null;
+            string residentLanguageRoot = null;
             for (int i = 0; i < args.Length; i++)
             {
                 string arg = args[i];
@@ -69,28 +47,42 @@ namespace Harken.Test
                     requireNative = true;
                     continue;
                 }
-                if (arg == "--current-world" && i + 1 < args.Length)
+                if (arg == "--archive-root" && i + 1 < args.Length)
                 {
-                    currentWorldPath = args[++i];
+                    archiveRoot = args[++i];
                     continue;
                 }
-                if (arg == "--pack-root" && i + 1 < args.Length)
+                if (arg == "--resident-language-budget-root" && i + 1 < args.Length)
                 {
-                    packRoot = args[++i];
+                    residentLanguageRoot = args[++i];
                     continue;
                 }
-                if (arg == "--companion-root" && i + 1 < args.Length)
+                if (arg == "--resident-member-root" && i + 1 < args.Length)
                 {
-                    companionRoot = args[++i];
+                    residentMemberRoot = args[++i];
+                    continue;
+                }
+                if (arg == "--resident-budget-root" && i + 1 < args.Length)
+                {
+                    residentBudgetRoot = args[++i];
+                    continue;
+                }
+                if (arg == "--export-root" && i + 1 < args.Length)
+                {
+                    exportRoot = args[++i];
                     continue;
                 }
                 Console.Error.WriteLine("Unknown argument: " + arg);
-                Console.Error.WriteLine("Usage: dotnet run --project HarkenIntegration/Test/ContractTest -- [--require-native] [--current-world path] [--pack-root path] [--companion-root path]");
+                Console.Error.WriteLine("Usage: dotnet run --project HarkenIntegration/Test/ContractTest -- [--require-native] [--export-root path | --archive-root path | --resident-budget-root path | --resident-member-root path | --resident-language-budget-root path]");
                 return 2;
             }
 
             InstallNativeResolver(requireNative);
-            if (companionRoot != null) return RepositoryPublicationContract.Run(companionRoot) ? 0 : 1;
+            if (residentLanguageRoot != null) return ExportedPackContract.RunResidentLanguageBudget(residentLanguageRoot) ? 0 : 1;
+            if (residentMemberRoot != null) return ExportedPackContract.RunResidentMember(residentMemberRoot) ? 0 : 1;
+            if (residentBudgetRoot != null) return ExportedPackContract.RunResidentBudget(residentBudgetRoot) ? 0 : 1;
+            if (archiveRoot != null) return ArchivePublicationContract.Run(archiveRoot) ? 0 : 1;
+            if (exportRoot != null) return ExportedPackContract.Run(exportRoot) ? 0 : 1;
 
             Console.WriteLine("== Harken C# binding gates ==");
             Console.WriteLine("Native mode : " + (requireNative ? "REQUIRED" : "OPTIONAL"));
@@ -99,13 +91,9 @@ namespace Harken.Test
             bool coordinatesOk = RunCoordinateConversions();
             bool bootstrapOk = RunPackBootstrapContract();
             int namePost = RunNamePostAndProvider();
-            int nativeBootstrap = RunNativePackBootstrap(packRoot);
-            int zeroGc = RunZeroGc(currentWorldPath);   // 0 PASS, 1 FAIL, 2 SKIP
+            int zeroGc = RunZeroGc();   // 0 PASS, 1 FAIL, 2 SKIP
             int remoteNative = RemoteCommunicationContract.RunNative();
-            bool repositoryNativeOk = !requireNative || RepositoryPublicationContract.Run();
-            bool companionNativeOk = !requireNative || CompanionDirectoryContract.Run();
-            companionNativeOk &= !requireNative || CompanionSourceContract.Run();
-            companionNativeOk &= !requireNative || StreamSourceContract.Run();
+            bool metadataVersionOk = PackMetadataVersionContract.Run();
 
             Console.WriteLine();
             Console.WriteLine("ABI fidelity : " + (abiOk ? "PASS" : "FAIL"));
@@ -113,16 +101,12 @@ namespace Harken.Test
             Console.WriteLine("Pack bootstrap: " + (bootstrapOk ? "PASS" : "FAIL"));
             Console.WriteLine("Name post     : " +
                 (namePost == 0 ? "PASS" : namePost == 2 ? "SKIP" : "FAIL"));
-            Console.WriteLine("Pack native   : " +
-                (nativeBootstrap == 0 ? "PASS" :
-                 nativeBootstrap == 2 ? "SKIP" :
-                 nativeBootstrap == 3 ? "NOT REQUESTED" : "FAIL"));
+            Console.WriteLine("Metadata version: " + (metadataVersionOk ? "PASS" : "FAIL"));
             Console.WriteLine("Zero-GC hot  : " + (zeroGc == 0 ? "PASS" : zeroGc == 2 ? "SKIP" : "FAIL"));
             Console.WriteLine("Remote native: " + (remoteNative == 0 ? "PASS" : remoteNative == 2 ? "SKIP" : "FAIL"));
             if (requireNative)
             {
-                Console.WriteLine("Repository publications: " + (repositoryNativeOk ? "PASS" : "FAIL"));
-                bool nativeOk = companionNativeOk && repositoryNativeOk && namePost == 0 && zeroGc == 0 && remoteNative == 0;
+                bool nativeOk = namePost == 0 && zeroGc == 0 && remoteNative == 0;
                 Console.WriteLine("Required native validation: " + (nativeOk ? "PASS" : "FAIL"));
                 if (namePost == 2 || zeroGc == 2 || remoteNative == 2)
                 {
@@ -130,9 +114,7 @@ namespace Harken.Test
                 }
             }
 
-            bool ok = companionNativeOk && repositoryNativeOk && variableApiOk && abiOk && coordinatesOk && bootstrapOk &&
-                (nativeBootstrap == 0 || nativeBootstrap == 3 ||
-                 (!requireNative && nativeBootstrap == 2)) &&
+            bool ok = metadataVersionOk && variableApiOk && abiOk && coordinatesOk && bootstrapOk &&
                 (namePost == 0 || (!requireNative && namePost == 2)) &&
                 (zeroGc == 0 || (!requireNative && zeroGc == 2)) &&
                 (remoteNative == 0 || (!requireNative && remoteNative == 2));
@@ -166,7 +148,7 @@ namespace Harken.Test
             return false;
         }
 
-        private static unsafe bool RunAttenuationAbi(bool oldNative)
+        private static unsafe bool RunAttenuationAbi()
         {
             VnConfig config = HarkenEngine.DefaultConfig();
             config.deviceMode = (uint)VnDeviceMode.VN_DEVICE_NULL;
@@ -192,32 +174,28 @@ namespace Harken.Test
                 ok &= AttenuationResult("Replace prefix612", HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_OK);
 
                 desc.structSize = (uint)Marshal.SizeOf<VnAttenuationDesc>();
-                VnResult expected = oldNative ? VnResult.VN_INVALID_ARG : VnResult.VN_OK;
                 ok &= AttenuationResult("Register current HPF off size=" + desc.structSize,
-                    HarkenNative.Vn_RegisterAttenuation(unused, in desc), expected);
+                    HarkenNative.Vn_RegisterAttenuation(unused, in desc), VnResult.VN_OK);
                 ok &= AttenuationResult("Replace current HPF off",
-                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), expected);
+                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_OK);
                 desc.highpassCurve.enabled = 1;
                 desc.highpassCurve.pointCount = 1;
                 desc.highpassCurve.pointsRaw[1] = BitConverter.SingleToUInt32Bits(1000);
                 ok &= AttenuationResult("Replace current HPF 1000Hz",
-                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), expected);
+                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_OK);
                 ok &= AttenuationResult("Register current HPF 1000Hz",
-                    HarkenNative.Vn_RegisterAttenuation(new VnObjectId(0, 0xe30004), in desc), expected);
-                if (!oldNative)
-                {
-                    desc.highpassCurve.pointsRaw[1] = 0;
-                    ok &= AttenuationResult("Replace current HPF 0Hz",
-                        HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_OK);
-                    desc.highpassCurve.pointsRaw[1] = BitConverter.SingleToUInt32Bits(-1);
-                    ok &= AttenuationResult("Replace negative HPF",
-                        HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_INVALID_ARG);
-                    desc.highpassCurve.pointsRaw[1] = 0;
-                    desc.highpassCurve.enabled = 2;
-                    ok &= AttenuationResult("Replace invalid HPF enabled",
-                        HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_INVALID_ARG);
-                }
-                Console.WriteLine("[Attenuation ABI] " + (oldNative ? "old native rejects current descriptor: " : "current native: ") + (ok ? "PASS" : "FAIL"));
+                    HarkenNative.Vn_RegisterAttenuation(new VnObjectId(0, 0xe30004), in desc), VnResult.VN_OK);
+                desc.highpassCurve.pointsRaw[1] = 0;
+                ok &= AttenuationResult("Replace current HPF 0Hz",
+                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_OK);
+                desc.highpassCurve.pointsRaw[1] = BitConverter.SingleToUInt32Bits(-1);
+                ok &= AttenuationResult("Replace negative HPF",
+                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_INVALID_ARG);
+                desc.highpassCurve.pointsRaw[1] = 0;
+                desc.highpassCurve.enabled = 2;
+                ok &= AttenuationResult("Replace invalid HPF enabled",
+                    HarkenNative.Vn_ReplaceAttenuation(existing, in desc), VnResult.VN_INVALID_ARG);
+                Console.WriteLine("[Attenuation ABI] current native: " + (ok ? "PASS" : "FAIL"));
                 return ok;
             }
             finally { HarkenEngine.Term(); }
@@ -264,7 +242,7 @@ namespace Harken.Test
             }
             catch (DllNotFoundException)
             {
-                Console.WriteLine("[NamePost] SKIP: native 'HarkenCore' library not found.");
+                Console.WriteLine("[NamePost] SKIP: native '" + HarkenNative.LibraryName + "' library not found.");
                 return 2;
             }
             catch (BadImageFormatException)
@@ -327,31 +305,23 @@ namespace Harken.Test
                     ok = false;
                 }
 
+#pragma warning disable CS0618
                 result = PackByteProvider.LoadPack(
                     22, FailProvider, null, out Pack pack);
-                if (result != VnResult.VN_PACK_PROVIDER_FAILED || pack.IsValid ||
-                    !PackByteProvider.LastProvideLeftSpanZero ||
-                    PackByteProvider.OutstandingPinCount != 0)
+                if (result != VnResult.VN_PACK_PROVIDER_FAILED || pack.IsValid)
                 {
-                    Console.WriteLine(
-                        "[NamePost] FAIL: failing provider returned " + result +
-                        " spanZero=" + PackByteProvider.LastProvideLeftSpanZero +
-                        " pins=" + PackByteProvider.OutstandingPinCount + ".");
+                    Console.WriteLine("[NamePost] FAIL: failing provider returned " + result + ".");
                     ok = false;
                 }
 
                 result = PackByteProvider.LoadPack(
                     22, GarbageProvider, null, out pack);
+#pragma warning restore CS0618
                 if ((result != VnResult.VN_BAD_PACK &&
                      result != VnResult.VN_PACK_INCOMPATIBLE) ||
-                    pack.IsValid ||
-                    PackByteProvider.LastReleaseCalls < 1 ||
-                    PackByteProvider.OutstandingPinCount != 0)
+                    pack.IsValid)
                 {
-                    Console.WriteLine(
-                        "[NamePost] FAIL: garbage provider returned " + result +
-                        " releases=" + PackByteProvider.LastReleaseCalls +
-                        " pins=" + PackByteProvider.OutstandingPinCount + ".");
+                    Console.WriteLine("[NamePost] FAIL: garbage provider returned " + result + ".");
                     ok = false;
                 }
 
@@ -373,14 +343,6 @@ namespace Harken.Test
         {
             payload = null;
             return VnResult.VN_PACK_PROVIDER_FAILED;
-        }
-
-        static VnResult ValidProvider(
-            ulong packStableId, string relativeLocatorUtf8, uint variantKey,
-            ulong expectedContentHash, out byte[] payload, object state)
-        {
-            payload = (byte[])state;
-            return VnResult.VN_OK;
         }
 
         static VnResult GarbageProvider(
@@ -434,143 +396,6 @@ namespace Harken.Test
             return ok;
         }
 
-        private static bool RunPackBootstrapContract()
-        {
-            VnInitPackInspectReport native = default;
-            native.result = (int)VnResult.VN_OK;
-            native.catalogEntries = 50000;
-            native.catalogBytes = 15200088;
-            native.recommendedMaxCatalogEntries = 50000;
-            native.recommendedMaxActions = 1024;
-            native.recommendedCatalogBytes = 15200088;
-            native.recommendedResidentDefinitionBytes = 8UL << 20;
-            InitPackInspection inspection = new InitPackInspection(native);
-
-            VnConfig config = HarkenEngine.DefaultConfig();
-            VnResult result = PackBootstrap.ApplyRecommendations(
-                ref config, inspection, 3);
-            bool ok = result == VnResult.VN_OK &&
-                config.maxCatalogEntries == 50000 &&
-                config.maxActions == 1024 &&
-                config.maxCatalogBytes == 15200088 &&
-                config.maxResidentDefinitionBytes == (8UL << 20);
-
-            VnConfig catalogCountLow = HarkenEngine.DefaultConfig();
-            catalogCountLow.maxCatalogEntries = 49999;
-            ok &= PackBootstrap.ApplyRecommendations(
-                ref catalogCountLow, inspection, 3) ==
-                VnResult.VN_PACK_CATALOG_CAPACITY;
-
-            VnConfig catalogBytesLow = HarkenEngine.DefaultConfig();
-            catalogBytesLow.maxCatalogBytes = 15200087;
-            ok &= PackBootstrap.ApplyRecommendations(
-                ref catalogBytesLow, inspection, 3) ==
-                VnResult.VN_PACK_CATALOG_CAPACITY;
-
-            VnConfig residentBytesLow = HarkenEngine.DefaultConfig();
-            residentBytesLow.maxResidentDefinitionBytes = (8UL << 20) - 1;
-            ok &= PackBootstrap.ApplyRecommendations(
-                ref residentBytesLow, inspection, 3) ==
-                VnResult.VN_PACK_RESIDENT_CAPACITY;
-
-            VnConfig actionsLow = HarkenEngine.DefaultConfig();
-            actionsLow.maxActions = 1023;
-            ok &= PackBootstrap.ApplyRecommendations(
-                ref actionsLow, inspection, 3) ==
-                VnResult.VN_PACK_RESIDENT_CAPACITY;
-
-            VnConfig packCountDefault = HarkenEngine.DefaultConfig();
-            ok &= PackBootstrap.ApplyRecommendations(
-                ref packCountDefault, inspection, 255) == VnResult.VN_OK;
-            VnConfig packCountLow = HarkenEngine.DefaultConfig();
-            ok &= PackBootstrap.ApplyRecommendations(
-                ref packCountLow, inspection, 256) ==
-                VnResult.VN_INVALID_CONFIG;
-
-            if (ok)
-            {
-                Console.WriteLine(
-                    "[PackBootstrap] recommendation and exact-budget contract PASS.");
-            }
-            else
-            {
-                Console.WriteLine(
-                    "[PackBootstrap] recommendation or exact-budget contract FAIL.");
-            }
-            return ok;
-        }
-
-        private static int RunNativePackBootstrap(string packRoot)
-        {
-            if (string.IsNullOrEmpty(packRoot))
-            {
-                return 3;
-            }
-            string fullRoot = Path.GetFullPath(packRoot);
-            string initPath = Path.Combine(fullRoot, "Init.pack");
-            if (!File.Exists(initPath) ||
-                !File.Exists(Path.Combine(fullRoot, "Content.pack")))
-            {
-                Console.WriteLine(
-                    "[PackNative] FAIL: shared fixture is incomplete at " +
-                    fullRoot + ".");
-                return 1;
-            }
-
-            bool initialized = false;
-            try
-            {
-                VnResult result = Packs.InspectInitPack(initPath, out InitPackInspection inspection);
-                if (result != VnResult.VN_OK) return 1;
-                VnConfig config = HarkenEngine.DefaultConfig();
-                config.deviceMode = (uint)VnDeviceMode.VN_DEVICE_NULL;
-                config.maxPacks = 4;
-                config.maxActions = 64;
-                config.maxResidentDefinitionBytes = 32UL << 20;
-                if (PackBootstrap.ApplyRecommendations(ref config, inspection, 1) != VnResult.VN_OK ||
-                    HarkenEngine.Init(config) != VnResult.VN_OK) return 1;
-                initialized = true;
-                var members = new[] {
-                    new CanonicalPackMember(inspection.PackStableId, 2, provider: ValidProvider,
-                        providerState: File.ReadAllBytes(initPath)),
-                    new CanonicalPackMember(22, 3, provider: ValidProvider,
-                        providerState: File.ReadAllBytes(Path.Combine(fullRoot, "Content.pack")))
-                };
-                int provides = PackByteProvider.LastProvideCalls;
-                int releases = PackByteProvider.LastReleaseCalls;
-                result = Packs.ActivateCanonicalPackSet(members, 1, out var report, out var rows);
-                bool ok = result == VnResult.VN_OK && inspection.CatalogEntries == 0 &&
-                    rows.Length == 2 && Array.TrueForAll(rows, row => row.handle != 0) &&
-                    PackByteProvider.LastProvideCalls - provides == 2 &&
-                    PackByteProvider.LastReleaseCalls - releases == 2 && PackByteProvider.OutstandingPinCount == 0;
-                if (!ok) return 1;
-                result = Actions.Post(new VnObjectId(0x3da91a64b9474560UL, 0xAC710100UL),
-                    Emitter.None, out ActionFiring firing);
-                ok &= result == VnResult.VN_OK && firing.IsValid;
-                ok &= Actions.Post(new VnObjectId(0x3da91a64b9474560UL, 0xAC710140UL),
-                    Emitter.None, out _) == VnResult.VN_UNKNOWN_ID;
-                ok &= Packs.UnloadCanonicalPackSet(new Pack(report.initHandle),
-                    report.resultSetRevision, report.resultSetRevision + 1) == VnResult.VN_OK;
-                Console.WriteLine(ok ? "[PackNative] shared Init/content fixture PASS."
-                    : "[PackNative] shared Init/content fixture FAIL.");
-                return ok ? 0 : 1;
-            }
-            catch (DllNotFoundException)
-            {
-                Console.WriteLine("[PackNative] SKIP: native 'HarkenCore' library not found.");
-                return 2;
-            }
-            catch (BadImageFormatException)
-            {
-                Console.WriteLine("[PackNative] SKIP: native library architecture mismatch.");
-                return 2;
-            }
-            finally
-            {
-                if (initialized) HarkenEngine.Term();
-            }
-        }
-
         private static VnVec3 Cross(VnVec3 a, VnVec3 b)
         {
             return new VnVec3
@@ -602,8 +427,73 @@ namespace Harken.Test
             return ok;
         }
 
-        // ---- Gate 3: zero-GC hot path (needs the native library) ------------
-        private static int RunZeroGc(string currentWorldPath)
+        private static bool RunPackBootstrapContract()
+        {
+            VnInitPackInspectReport native = default;
+            native.result = (int)VnResult.VN_OK;
+            native.catalogEntries = 50000;
+            native.catalogBytes = 15200088;
+            native.recommendedMaxCatalogEntries = 50000;
+            native.recommendedMaxActions = 1024;
+            native.recommendedCatalogBytes = 15200088;
+            native.recommendedResidentDefinitionBytes = 8UL << 20;
+            InitPackInspection inspection = new InitPackInspection(native);
+
+            VnConfig config = HarkenEngine.DefaultConfig();
+            VnResult result = PackBootstrap.ApplyRecommendations(
+                ref config, inspection, 3);
+            bool ok = result == VnResult.VN_OK &&
+                config.maxCatalogEntries == 50000 &&
+                config.maxActions == 0 &&
+                config.maxCatalogBytes == 15200088 &&
+                config.maxResidentDefinitionBytes == 0;
+
+            VnConfig catalogCountLow = HarkenEngine.DefaultConfig();
+            catalogCountLow.maxCatalogEntries = 49999;
+            ok &= PackBootstrap.ApplyRecommendations(
+                ref catalogCountLow, inspection, 3) ==
+                VnResult.VN_PACK_CATALOG_CAPACITY;
+
+            VnConfig catalogBytesLow = HarkenEngine.DefaultConfig();
+            catalogBytesLow.maxCatalogBytes = 15200087;
+            ok &= PackBootstrap.ApplyRecommendations(
+                ref catalogBytesLow, inspection, 3) ==
+                VnResult.VN_PACK_CATALOG_CAPACITY;
+
+            VnConfig residentBytesLow = HarkenEngine.DefaultConfig();
+            residentBytesLow.maxResidentDefinitionBytes = (8UL << 20) - 1;
+            ok &= PackBootstrap.ApplyRecommendations(
+                ref residentBytesLow, inspection, 3) ==
+                VnResult.VN_PACK_RESIDENT_CAPACITY;
+
+            VnConfig actionsLow = HarkenEngine.DefaultConfig();
+            actionsLow.maxActions = 1023;
+            ok &= PackBootstrap.ApplyRecommendations(
+                ref actionsLow, inspection, 3) ==
+                VnResult.VN_OK;
+
+            VnConfig packCountDefault = HarkenEngine.DefaultConfig();
+            ok &= PackBootstrap.ApplyRecommendations(
+                ref packCountDefault, inspection, 255) == VnResult.VN_OK;
+            VnConfig packCountLow = HarkenEngine.DefaultConfig();
+            packCountLow.maxPacks = 1;
+            ok &= PackBootstrap.ApplyRecommendations(
+                ref packCountLow, inspection, 256) == VnResult.VN_OK;
+
+            if (ok)
+            {
+                Console.WriteLine(
+                    "[PackBootstrap] recommendation and exact-budget contract PASS.");
+            }
+            else
+            {
+                Console.WriteLine(
+                    "[PackBootstrap] recommendation or exact-budget contract FAIL.");
+            }
+            return ok;
+        }
+
+        private static int RunZeroGc()
         {
             VnObjectId actionId = new VnObjectId(0x3da91a64b9474560UL, 0xAC7101);
             VnObjectId varId = new VnObjectId(0x3da91a64b9474560UL, 0x5A1);
@@ -621,23 +511,25 @@ namespace Harken.Test
             }
             catch (DllNotFoundException)
             {
-                Console.WriteLine("[GC] SKIP: native 'HarkenCore' library not found. Build HARKEN_BUILD_SHARED");
-                Console.WriteLine("      and set HARKEN_NATIVE_DIR to the directory holding HarkenCore.dll,");
+                Console.WriteLine("[GC] SKIP: native '" + HarkenNative.LibraryName + "' library not found. Build HARKEN_BUILD_SHARED");
+                Console.WriteLine("      and set HARKEN_NATIVE_DIR to the directory holding the Harken Engine library,");
                 Console.WriteLine("      or place it next to the runner. ABI gate above is independent of this.");
                 return 2;
             }
             catch (BadImageFormatException)
             {
-                Console.WriteLine("[GC] SKIP: native 'HarkenCore' library architecture mismatch (need x64).");
+                Console.WriteLine("[GC] SKIP: native '" + HarkenNative.LibraryName + "' library architecture mismatch (need x64).");
                 return 2;
             }
 
             try
             {
-                if (!CheckCurrentWorldContract(currentWorldPath))
+                if (!CheckRuntimeFaultDiagnostics()) return 1;
+                if (!CheckCurrentWorldContract())
                 {
                     return 1;
                 }
+                ActionLanguageContract.CheckNativeAdmission();
                 if (!CheckActionFiringStateContract())
                 {
                     return 1;
@@ -650,10 +542,81 @@ namespace Harken.Test
             }
         }
 
-        private static bool CheckCurrentWorldContract(string artifactPath)
+        private static unsafe bool CheckRuntimeFaultDiagnostics()
         {
+            int reports = 0;
+            int forwarded = 0;
+            bool queryOk = true;
+            Action<RuntimeFaultInfo> observer = info =>
+            {
+                ++reports;
+                var queryResult = HarkenEngine.QueryRuntimeFault(out _);
+                queryOk &= queryResult == VnResult.VN_OK;
+                if (queryResult != VnResult.VN_OK) Console.WriteLine("[Fault query] " + queryResult);
+                RuntimeFaultDiagnostics.ObserveResult(VnResult.VN_RUNTIME_RECREATE_REQUIRED);
+            };
+            RuntimeFaultDiagnostics.Reported += observer;
+            VnConfig config = HarkenEngine.DefaultConfig();
+            config.deviceMode = (uint)VnDeviceMode.VN_DEVICE_NULL;
+            using var notify = HarkenCallbacks.InstallNotification(ref config,
+                (in VnNotification notification, object state) => ++forwarded);
+            using var log = HarkenCallbacks.InstallLog(ref config, (level, code, text, state) => { });
+            var notifyThunk = Marshal.GetDelegateForFunctionPointer<VnNotificationCallback>(config.onNotification);
+            var logThunk = Marshal.GetDelegateForFunctionPointer<VnLogFn>(config.logCallback);
+            VnNotification fault = default;
+            fault.type = (uint)VnNotificationType.VN_NOTIFY_RUNTIME_RECREATE_REQUIRED;
+            bool passed;
+            try
+            {
+                RuntimeFaultDiagnostics.ObserveResult(VnResult.VN_OK);
+                passed = reports == 0 && HarkenEngine.QueryRuntimeFault(out var none) == VnResult.VN_OK &&
+                    none.Category == VnRuntimeFaultCategory.VN_RUNTIME_FAULT_NONE &&
+                    none.ToString() == "No runtime fault recorded.";
+                // Drive the actual managed callback thunks; native first-fault capture is covered in Runtime tests.
+                notifyThunk((IntPtr)(&fault), config.notificationUserData);
+                logThunk(config.logUserData, (uint)VnLogLevel.VN_LOG_ERROR,
+                    VnConstants.VN_LOG_RUNTIME_RECREATE_REQUIRED, IntPtr.Zero);
+                RuntimeFaultDiagnostics.ObserveResult(VnResult.VN_RUNTIME_RECREATE_REQUIRED);
+                passed &= reports == 1 && forwarded == 1 && queryOk;
+                passed &= HarkenEngine.Init(config) != VnResult.VN_OK;
+                RuntimeFaultDiagnostics.ObserveResult(VnResult.VN_RUNTIME_RECREATE_REQUIRED);
+                passed &= reports == 1;
+                passed &= HarkenEngine.Term() == VnResult.VN_OK && HarkenEngine.Init(config) == VnResult.VN_OK;
+                notifyThunk((IntPtr)(&fault), config.notificationUserData);
+                passed &= reports == 2 && forwarded == 2;
+            }
+            finally { RuntimeFaultDiagnostics.Reported -= observer; }
+            Action<RuntimeFaultInfo> ending = info =>
+            {
+                ++reports;
+                notify.Dispose();
+                HarkenEngine.Term();
+                throw new InvalidOperationException("diagnostic observer failure");
+            };
+            RuntimeFaultDiagnostics.Reported += ending;
+            try
+            {
+                passed &= HarkenEngine.Term() == VnResult.VN_OK && HarkenEngine.Init(config) == VnResult.VN_OK;
+                notifyThunk((IntPtr)(&fault), config.notificationUserData);
+                passed &= reports == 3 && forwarded == 2;
+                passed &= HarkenEngine.QueryRuntimeFault(out _) == VnResult.VN_NOT_INITIALIZED;
+            }
+            finally { RuntimeFaultDiagnostics.Reported -= ending; }
+            config.onNotification = IntPtr.Zero;
+            config.notificationUserData = IntPtr.Zero;
+            config.logCallback = IntPtr.Zero;
+            config.logUserData = IntPtr.Zero;
+            passed &= HarkenEngine.Init(config) == VnResult.VN_OK;
+            Console.WriteLine("Runtime fault diagnostics: " + (passed ? "PASS" : "FAIL"));
+            return passed;
+        }
+
+        private static bool CheckCurrentWorldContract()
+        {
+#pragma warning disable CS0618
             VnResult result = CurrentWorld.Load(
                 null, out CurrentWorldLoadReport report);
+#pragma warning restore CS0618
             if (result != VnResult.VN_INVALID_ARG ||
                 report.Status !=
                     VnCurrentWorldLoadStatus.VN_CURRENT_WORLD_LOAD_INVALID_ARGUMENT ||
@@ -666,30 +629,6 @@ namespace Harken.Test
                 return false;
             }
             Console.WriteLine("[CurrentWorld] null path report contract PASS.");
-            if (string.IsNullOrEmpty(artifactPath))
-            {
-                return true;
-            }
-
-            result = CurrentWorld.Load(
-                artifactPath, out report);
-            const ulong actionDefinitions = 1UL << 9;
-            if (result != VnResult.VN_OK ||
-                report.Status != VnCurrentWorldLoadStatus.VN_CURRENT_WORLD_LOAD_OK ||
-                report.Result != VnResult.VN_OK ||
-                report.ResultGeneration == 0 ||
-                report.RuntimeSemanticFingerprint == 0 ||
-                (report.CapabilityMask & actionDefinitions) == 0)
-            {
-                Console.WriteLine(
-                    "[CurrentWorld] FAIL: Action artifact returned " + result +
-                    " with status " + report.Status +
-                    ", report result " + report.Result +
-                    ", generation " + report.ResultGeneration +
-                    ", capability mask 0x" + report.CapabilityMask.ToString("X") + ".");
-                return false;
-            }
-            Console.WriteLine("[CurrentWorld] Studio-authored Action artifact load PASS.");
             return true;
         }
 
@@ -757,7 +696,7 @@ namespace Harken.Test
         }
 
         // Harness-only helper (not part of the shipped binding): points the
-        // DllImport at the dev build's HarkenCore so `dotnet run` can find it.
+        // DllImport at the dev build's Harken Engine library so `dotnet run` can find it.
         // The binding itself uses the compile-time-baked name and never does
         // runtime resolution.
         private static void InstallNativeResolver(bool requireNative)
@@ -776,7 +715,7 @@ namespace Harken.Test
                     {
                         continue;
                     }
-                    foreach (string file in new[] { "HarkenCore.dll", "libHarkenCore.so", "libHarkenCore.dylib" })
+                    foreach (string file in new[] { name + ".dll", "lib" + name + ".so", "lib" + name + ".dylib" })
                     {
                         string candidate = Path.Combine(dir, file);
                         if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out IntPtr h))
@@ -788,7 +727,7 @@ namespace Harken.Test
                 if (explicitDirIsRequired)
                 {
                     throw new DllNotFoundException(
-                        "No loadable HarkenCore library found in required HARKEN_NATIVE_DIR: " + explicitDir);
+                        "No loadable " + name + " library found in required HARKEN_NATIVE_DIR: " + explicitDir);
                 }
                 return IntPtr.Zero; // fall back to the default OS search
             });

@@ -1,3 +1,4 @@
+#include <harken/HarkenDevelopment.h>
 #include "harken/render/SignalRenderPlan.h"
 // Voice pool capacity and handle behavior: VN_NO_VOICE on exhaustion,
 // generational stale-handle detection with its counter, slot recycling,
@@ -111,19 +112,18 @@ VnConfig VoicePoolConfig(std::uint32_t maxVoices = 0,
 void ExpectVoiceSendSlotsEqual(const harken::VoiceRenderContext& expected,
                                const harken::VoiceRenderContext& actual) {
     EXPECT_EQ(expected.voiceSendActiveCount, actual.voiceSendActiveCount);
-    for (std::uint32_t i = 0; i < harken::kMaxVoiceSendSlots; ++i) {
+    ASSERT_EQ(expected.voiceSends.size(), actual.voiceSends.size());
+    for (std::size_t i = 0; i < expected.voiceSends.size(); ++i) {
         const auto& lhs = expected.voiceSends[i];
         const auto& rhs = actual.voiceSends[i];
         EXPECT_EQ(lhs.active, rhs.active) << "send " << i;
         EXPECT_EQ(lhs.targetBusIndex, rhs.targetBusIndex) << "send " << i;
         EXPECT_EQ(lhs.gain.current, rhs.gain.current) << "send " << i;
         EXPECT_EQ(lhs.gain.target, rhs.gain.target) << "send " << i;
-        EXPECT_EQ(lhs.gain.started, rhs.gain.started) << "send " << i;
-        EXPECT_EQ(lhs.ramping, rhs.ramping) << "send " << i;
-        EXPECT_EQ(lhs.rampStartGain, rhs.rampStartGain) << "send " << i;
-        EXPECT_EQ(lhs.rampEndGain, rhs.rampEndGain) << "send " << i;
-        EXPECT_EQ(lhs.rampBlocksTotal, rhs.rampBlocksTotal) << "send " << i;
-        EXPECT_EQ(lhs.rampBlocksDone, rhs.rampBlocksDone) << "send " << i;
+        EXPECT_EQ(lhs.gain.start, rhs.gain.start) << "send " << i;
+        EXPECT_EQ(lhs.gain.step, rhs.gain.step) << "send " << i;
+        EXPECT_EQ(lhs.gain.totalFrames, rhs.gain.totalFrames) << "send " << i;
+        EXPECT_EQ(lhs.gain.remainingFrames, rhs.gain.remainingFrames) << "send " << i;
     }
 }
 
@@ -606,6 +606,172 @@ TEST(VoicePool, SourceTerminalStreamQueuedEndFailureAndStarvationRemainDistinct)
     }
 }
 
+TEST(VoicePool, StreamResyncRetryWaitsForNewTokenPublication) {
+    std::array<float, 2048> storage{};
+    storage.fill(0.25f);
+    float* planes[harken::kMaxChannels] = {storage.data()};
+    std::array<harken::StreamRing, 3> rings;
+    for (auto& ring : rings) {
+        ring.Wire(planes, static_cast<std::uint32_t>(storage.size()));
+        ring.ResetForUse(1);
+        ring.state.store(harken::StreamSlotState::Active);
+    }
+    rings[0].PublishWrite(1024);
+    rings[2].PublishWrite(2048);
+    EngineSession session(VoicePoolConfig(1, kBlockFrames));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const auto tokenFor = [](const harken::StreamRing& ring, std::uint32_t slot) {
+        return (static_cast<std::uint64_t>(ring.generation.load()) << 32u) | slot;
+    };
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, engine.voices.PlayStream(&rings[0], 1, kSampleRate,
+        0, 0.0f, 1.0, 0, false, 0, 0, 0,
+        harken::ResolvePanGains(engine.config.mixChannelLayout, 0),
+        0, 48000, 0, 48000, 1,
+        harken::SelectResampleProfile(kSampleRate, kSampleRate), &voice));
+    ASSERT_TRUE(engine.voices.BindStreamRingToken(voice, &rings[0], tokenFor(rings[0], 1)));
+    ASSERT_TRUE(engine.voices.EnableStreamResync(voice));
+    engine.voices.ApplyPlay(voice, voice, 0, 0);
+    engine.nullBackend.Pump(12);
+    harken::VoicePool::StreamResyncView view{};
+    ASSERT_TRUE(engine.voices.ReadStreamResync(voice, &view));
+    ASSERT_TRUE(view.latched);
+    const auto firstSerial = view.serial;
+    const auto frame = engine.mixer.BlocksRendered() * kBlockFrames;
+    std::uint64_t token = 0;
+    ASSERT_TRUE(engine.streamSeekHandoffs.Prepare(1, voice, tokenFor(rings[0], 1),
+        &rings[1], tokenFor(rings[1], 2), 0, 1, frame, 48000, kSampleRate, 256, &token));
+    ASSERT_TRUE(engine.voices.PostStreamResync(voice, view.serial, 1, token, frame));
+    engine.nullBackend.Pump(1);
+    ASSERT_TRUE(engine.voices.ReadStreamResync(voice, &view));
+    ASSERT_EQ(firstSerial + 1, view.serial);
+    ASSERT_EQ(harken::StreamSlotState::Retired, rings[1].state.load());
+    engine.streamSeekHandoffs.ReleaseTicket(1);
+    const auto retrySerial = view.serial;
+    const auto retryFrame = engine.mixer.BlocksRendered() * kBlockFrames;
+    ASSERT_TRUE(engine.streamSeekHandoffs.Prepare(2, voice, tokenFor(rings[0], 1),
+        &rings[2], tokenFor(rings[2], 3), 0, 1, retryFrame, 48000, kSampleRate, 256, &token));
+    harken::detail::VoicePoolReleaseTestAccess::WriteResyncRequestMetadata(
+        engine.voices, voice, retrySerial, 2, retryFrame);
+    engine.nullBackend.Pump(1);
+    ASSERT_TRUE(engine.voices.ReadStreamResync(voice, &view));
+    EXPECT_EQ(retrySerial, view.serial);
+    // Finish the post at a future boundary after exercising the unpublished window.
+    ASSERT_TRUE(engine.voices.PostStreamResync(voice, retrySerial, 2, token,
+        engine.mixer.BlocksRendered() * kBlockFrames));
+    engine.nullBackend.Pump(1);
+    ASSERT_TRUE(engine.voices.ReadStreamResync(voice, &view));
+    EXPECT_FALSE(view.latched);
+    EXPECT_EQ(&rings[2], engine.voices.Resolve(voice)->streamRing);
+    EXPECT_EQ(harken::StreamSlotState::Retired, rings[0].state.load());
+    engine.streamSeekHandoffs.ReleaseTicket(2);
+    // Reclaim the applied row without retiring its now-playing ring.
+    EXPECT_FALSE(engine.streamSeekHandoffs.Abandon(token));
+    EXPECT_EQ(harken::StreamSlotState::Active, rings[2].state.load());
+    engine.voices.ApplyStop(voice, 0, 0, engine.notifications, engine.mixer.BlocksRendered());
+}
+
+TEST(VoicePool, StreamNaturalEndDuringPreventiveFadePreservesBufferedTail) {
+    constexpr std::uint32_t block = 64;
+    std::array<float, 2048> storage{};
+    storage.fill(0.25f);
+    float* planes[harken::kMaxChannels] = {storage.data()};
+    harken::StreamRing ring;
+    ring.Wire(planes, static_cast<std::uint32_t>(storage.size()));
+    ring.ResetForUse(1);
+    ring.PublishWrite(1024);
+    ring.state.store(harken::StreamSlotState::Active);
+    EngineSession session(VoicePoolConfig(1, block));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VN_OK, engine.voices.PlayStream(&ring, 1, kSampleRate,
+        480, 0.0f, 1.0, 0, false, 0, 0, 0,
+        harken::ResolvePanGains(engine.config.mixChannelLayout, 0),
+        0, storage.size(), 0, storage.size(), 1,
+        harken::SelectResampleProfile(kSampleRate, kSampleRate), &voice));
+    ASSERT_TRUE(engine.voices.EnableStreamResync(voice));
+    engine.voices.ApplyPlay(voice, voice, 0, 0);
+    harkentest::Capture output;
+    bool fading = false;
+    for (unsigned i = 0; i < 24; ++i) {
+        harkentest::PumpAndCapture(&engine, 1, output);
+        const auto* ctx = engine.voices.Resolve(voice);
+        ASSERT_NE(nullptr, ctx);
+        if (ctx->resyncFadeOutTotal != 0) {
+            ASSERT_LT(ctx->resyncFadeOutDone, ctx->resyncFadeOutTotal);
+            fading = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(fading);
+    const auto resumedAt = output.left.size();
+    const float unity = output.left[512];
+    ASSERT_GT(unity, 0.1f);
+    const float lastGain = output.left.back() / unity;
+    ring.PublishWrite(1024);
+    ASSERT_TRUE(ring.MarkEndOfData(harken::StreamTerminalReason::NaturalEnd));
+    harkentest::PumpAndCapture(&engine, 40, output);
+    float previous = lastGain;
+    for (auto i = resumedAt; i < storage.size(); ++i) {
+        const float gain = output.left[i] / unity;
+        ASSERT_GE(gain + 1e-5f, previous) << i;
+        ASSERT_LE(gain - previous, 1.0f / 240.0f + 1e-5f) << i;
+        if (i >= resumedAt + 240) ASSERT_NEAR(1.0f, gain, 1e-5f) << i;
+        previous = gain;
+    }
+    for (auto i = storage.size(); i < output.left.size(); ++i)
+        ASSERT_EQ(0.0f, output.left[i]) << i;
+    EXPECT_EQ(nullptr, engine.voices.Resolve(voice));
+}
+
+TEST(VoicePool, LatchedStreamResyncPreservesProducerFailure) {
+    for (const auto workers : {0u, 2u})
+    for (const auto reason : {harken::StreamTerminalReason::ProducerFailure,
+                             harken::StreamTerminalReason::IntegrityAbort}) {
+        SCOPED_TRACE(workers);
+        SCOPED_TRACE(static_cast<int>(reason));
+        auto config = VoicePoolConfig(1, kBlockFrames);
+        config.renderWorkerCount = workers;
+        std::array<float, 2048> storage{};
+        storage.fill(0.25f);
+        float* planes[harken::kMaxChannels] = {storage.data()};
+        harken::StreamRing ring;
+        ring.Wire(planes, static_cast<std::uint32_t>(storage.size()));
+        ring.ResetForUse(1);
+        ring.PublishWrite(1024);
+        ring.state.store(harken::StreamSlotState::Active);
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        harken::detail::VoicePoolReleaseTestAccess::SetWorkerDeadline(engine.voices, harken::CpuClockTicksPerSecond());
+        VnVoiceHandle voice = 0;
+        const auto pan = harken::ResolvePanGains(engine.config.mixChannelLayout, 0.0f);
+        ASSERT_EQ(VN_OK, engine.voices.PlayStream(&ring, 1, kSampleRate,
+            0, 0.0f, 1.0, 0, false, 0.0f, 0.0f, 0.0f, pan,
+            0, 48000, 0, 48000, 1,
+            harken::SelectResampleProfile(kSampleRate, kSampleRate), &voice));
+        ASSERT_TRUE(engine.voices.EnableStreamResync(voice));
+        HeldSource source{};
+        ASSERT_TRUE(BindHeldSource(engine, voice, &source));
+        engine.voices.ApplyPlay(voice, voice, 0, 0);
+        engine.nullBackend.Pump(12);
+        harken::VoicePool::StreamResyncView view{};
+        ASSERT_TRUE(engine.voices.ReadStreamResync(voice, &view));
+        ASSERT_TRUE(view.latched);
+        const auto failureFrame = engine.mixer.BlocksRendered() * kBlockFrames;
+        ASSERT_TRUE(ring.MarkEndOfData(reason));
+        engine.nullBackend.Pump(1);
+        harken::SourceTerminalPayload result{};
+        ASSERT_TRUE(engine.sourceTerminals.Capture(source.token, engine.mixer.BlocksRendered(), &result));
+        EXPECT_EQ(reason == harken::StreamTerminalReason::ProducerFailure ? harken::SourceTerminalKind::ProducerFailure
+            : harken::SourceTerminalKind::IntegrityAbort, result.kind);
+        EXPECT_EQ(failureFrame, result.frame);
+        EXPECT_TRUE(engine.voices.ReleaseObserved(source.release));
+    }
+}
+
 TEST(VoicePool, SourceTerminalNaturalSurvivesLaterDspTailStop) {
     for (const auto workers : {0u, 2u}) {
         auto config = VoicePoolConfig(1, kBlockFrames);
@@ -678,6 +844,10 @@ TEST(VoicePool, SourceTerminalUnjoinedWorkerRetainsSourceAndLeaf) {
         VnVoiceHandle voice = 0;
         ASSERT_EQ(VN_OK, ClaimObserverVoice(engine, &voice));
         ASSERT_TRUE(BindHeldSource(engine, voice, &source));
+        const harken::VoiceSendDefinition definition{UINT32_MAX, 0, engine.buses.GenerationAt(0), -6, 1};
+        harken::VoiceSendSet* sends = nullptr;
+        ASSERT_EQ(VN_OK, engine.voices.PrepareVoiceSendSet(voice, {&definition, 1}, false, 0, &sends));
+        ASSERT_TRUE(engine.voices.InstallPreparedVoiceSendSet(voice, *sends));
         auto* context = engine.voices.Resolve(voice);
         ASSERT_NE(nullptr, context);
         context->fxSlots[0].state = &gate;
@@ -708,6 +878,8 @@ TEST(VoicePool, SourceTerminalUnjoinedWorkerRetainsSourceAndLeaf) {
         if (!engine.voices.ReleaseObserved(source.release)) unjoined = &source;
     }
     ASSERT_NE(nullptr, unjoined);
+    engine.voices.DrainVoiceSendSets();
+    EXPECT_GE(engine.voices.RetainedVoiceSendCount(), 1u);
     harken::SourceTerminalPayload result{};
     EXPECT_FALSE(engine.sourceTerminals.Capture(unjoined->token, UINT64_MAX, &result));
     EXPECT_TRUE(engine.playableInstances.HasSourceRetirementHold(unjoined->leaf));
@@ -736,6 +908,8 @@ TEST(VoicePool, SourceTerminalUnjoinedWorkerRetainsSourceAndLeaf) {
         EXPECT_EQ(harken::SourceTerminalKind::Natural, result.kind);
         EXPECT_EQ(64u, result.frame);
     }
+    engine.voices.DrainVoiceSendSets();
+    EXPECT_EQ(0u, engine.voices.RetainedVoiceSendCount());
     ASSERT_EQ(VN_OK, ClaimObserverVoice(engine, &following));
     engine.voices.ApplyPlay(following, following, 0, 0);
     engine.nullBackend.Pump(1);
@@ -751,7 +925,10 @@ TEST(VoicePool, SourceTerminalCapacityGenerationReuseAndExhaustionStayBounded) {
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &desc));
     auto& engine = *session.Engine();
     ASSERT_EQ(engine.playableInstances.Capacity(), engine.sourceTerminals.Capacity());
-    std::vector<HeldSource> sources(engine.sourceTerminals.Capacity());
+    ASSERT_TRUE(engine.playableInstances.PrepareStorageForAcquire(2));
+    engine.playableInstances.SetCommitPageLimitForTests(0);
+    while (engine.playableInstances.PrepareStorageForAcquire(engine.playableInstances.Capacity() + 1u)) {}
+    std::vector<HeldSource> sources(engine.playableInstances.Capacity());
     for (auto& source : sources) {
         VnVoiceHandle voice = 0;
         ASSERT_EQ(VN_OK, ClaimObserverVoice(engine, &voice, true));
@@ -826,8 +1003,8 @@ TEST(VoicePool, SourceOwnerCancelFailureRetainsPreparedAndCommittedTree) {
         const auto desc = MonoDesc(samples, kSampleRate);
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &desc));
         auto& engine = *session.Engine();
-        const auto freeBefore = engine.playableInstances.FreeCount();
-        const auto containersBefore = engine.containerPlayback.FreeCount();
+        const auto occupiedBefore = engine.playableInstances.UnavailableRowCount();
+        const auto containersBefore = engine.containerPlayback.OccupiedCount();
         harken::PlayableTreeExecutor executor(2);
         ASSERT_TRUE(executor.PrepareInstance(engine.playableInstances, harken::PlayableKind::Container));
         const auto root = executor.PreparedInstanceHandle(0);
@@ -869,8 +1046,8 @@ TEST(VoicePool, SourceOwnerCancelFailureRetainsPreparedAndCommittedTree) {
         EXPECT_EQ(2u, executor.InstanceReservationCount());
         EXPECT_EQ(1u, executor.ContainerReservationCount());
         EXPECT_EQ(leaf, executor.PreparedInstanceHandle(1));
-        EXPECT_EQ(freeBefore - 2u, engine.playableInstances.FreeCount());
-        EXPECT_EQ(containersBefore - 1u, engine.containerPlayback.FreeCount());
+        EXPECT_EQ(occupiedBefore + 2u, engine.playableInstances.UnavailableRowCount());
+        EXPECT_EQ(containersBefore + 1u, engine.containerPlayback.OccupiedCount());
         EXPECT_TRUE(engine.playableInstances.HasSourceRetirementHold(leaf));
         EXPECT_FALSE(engine.voices.ReleaseObserved(release));
         ASSERT_NE(nullptr, engine.sourceTerminals.Resolve(token));
@@ -885,8 +1062,8 @@ TEST(VoicePool, SourceOwnerCancelFailureRetainsPreparedAndCommittedTree) {
         EXPECT_EQ(0u, executor.OwnerTokenCount());
         EXPECT_EQ(0u, executor.InstanceReservationCount());
         EXPECT_EQ(0u, executor.ContainerReservationCount());
-        EXPECT_EQ(freeBefore, engine.playableInstances.FreeCount());
-        EXPECT_EQ(containersBefore, engine.containerPlayback.FreeCount());
+        EXPECT_EQ(occupiedBefore, engine.playableInstances.UnavailableRowCount());
+        EXPECT_EQ(containersBefore, engine.containerPlayback.OccupiedCount());
         EXPECT_TRUE(engine.voices.ReleaseObserved(release));
         EXPECT_EQ(nullptr, engine.sourceTerminals.Resolve(token));
         EXPECT_EQ(token.generation + 1u, engine.sourceTerminals.At(token.slot)->generation);
@@ -903,6 +1080,12 @@ TEST(VoicePool, PreparedCommitHoldFreezesBindingsAndAbortRetainsOriginalCancel) 
     auto& engine = *session.Engine();
     VnVoiceHandle voice = 0;
     ASSERT_EQ(VN_OK, ClaimObserverVoice(engine, &voice, true));
+    harken::PlaybackPathRow pathRow{};
+    pathRow.stableId = harkentest::ObjectId(99);
+    pathRow.rowKind = harken::ResolvedPlayablePathRowKindV1::Definition;
+    pathRow.contentPropertyKind = harken::playableproperties::ContentPropertyKindV1::Sound;
+    pathRow.propertyFingerprint = 123;
+    ASSERT_TRUE(engine.voices.BindPreparedSignalPath(voice, {&pathRow, 1}));
     HeldSource source{};
     ASSERT_TRUE(BindHeldSource(engine, voice, &source));
     harken::CompletionProgressRow row;
@@ -955,8 +1138,13 @@ TEST(VoicePool, PreparedCommitHoldFreezesBindingsAndAbortRetainsOriginalCancel) 
     EXPECT_FALSE(engine.voices.ReleaseObserved(source.release));
     EXPECT_EQ(1u, engine.registry.Lookup(harkentest::ObjectId(1)).useCount->load());
     harken::VoicePool::PreparedRoutingV1 captured{};
-    ASSERT_TRUE(engine.voices.CapturePreparedRoutingV1(voice, &captured));
+    std::span<const harken::PlaybackPathRow> privatePath;
+    ASSERT_TRUE(engine.voices.CapturePreparedRoutingV1(voice, &captured, &privatePath));
     EXPECT_EQ(input.routing, captured);
+    ASSERT_EQ(privatePath.size(), 1u);
+    EXPECT_EQ(privatePath[0].stableId, pathRow.stableId);
+    EXPECT_EQ(privatePath[0].propertyFingerprint, pathRow.propertyFingerprint);
+    EXPECT_FALSE(engine.voices.CapturePreparedRoutingV1(voice + (std::uint64_t{1} << 32), &captured, &privatePath));
     harken::VoicePool::PreparedCommitProof moved(std::move(proof));
     EXPECT_FALSE(proof.Valid());
     EXPECT_TRUE(moved.Valid());
@@ -1126,7 +1314,8 @@ TEST(VoicePool, PreparedCommitWrongMetadataAndMoveAssignmentRetainActualSlots) {
         case 2: ++bad.originalRelease.targetSequence; break;
         case 3: bad.routing.busIndex = 9; break;
         case 4: ++bad.routing.busGeneration; break;
-        case 5: bad.routing.sends[0] = {true, 9, 1}; break;
+        case 5: bad.routing.sends = std::make_shared<const std::vector<harken::VoiceSendRoute>>(
+            std::initializer_list<harken::VoiceSendRoute>{{true, 9, 1}}); break;
         case 6: bad.sourceTerminalToken = {1, 2}; break;
         case 7: bad.sourceTerminal = &otherSource; bad.sourceTerminalToken = {1, 2}; break;
         case 8: bad.completionOccurrence = {1, 2}; break;
@@ -1593,6 +1782,10 @@ TEST(VoicePool, OriginalOwnerQuarantineRetainsOriginalResourcesAndRefusesDisposa
     auto& engine = *session.Engine();
     VnVoiceHandle handle = 0;
     ASSERT_EQ(VN_OK, ClaimObserverVoice(engine, &handle, true));
+    const harken::VoiceSendDefinition definition{UINT32_MAX, 0, engine.buses.GenerationAt(0), -6, 1};
+    harken::VoiceSendSet* sends = nullptr;
+    ASSERT_EQ(VN_OK, engine.voices.PrepareVoiceSendSet(handle, {&definition, 1}, false, 0, &sends));
+    ASSERT_TRUE(engine.voices.InstallPreparedVoiceSendSet(handle, *sends));
     harken::VoiceReleaseObserver observer{};
     ASSERT_TRUE(engine.voices.CaptureReleaseObserver(handle, &observer));
     harken::VoicePool::PreparedCommitProof proof;
@@ -1605,6 +1798,11 @@ TEST(VoicePool, OriginalOwnerQuarantineRetainsOriginalResourcesAndRefusesDisposa
         engine.voices.TryDisposeOriginalTimelineVoice(owner));
     EXPECT_FALSE(engine.voices.ReleaseObserved(observer));
     EXPECT_FALSE(engine.voices.HasFreeSlot());
+    engine.voices.DrainVoiceSendSets();
+    EXPECT_EQ(1u, engine.voices.RetainedVoiceSendCount());
+    EXPECT_EQ(harken::VoiceSendSet::Phase::Active, sends->phase.load());
+    EXPECT_EQ(UINT32_MAX, sends->definitions[0].slot);
+    EXPECT_TRUE(sends->states[0].active);
     EXPECT_EQ(1u, engine.registry.Lookup(harkentest::ObjectId(1)).useCount->load());
 }
 
@@ -1874,8 +2072,12 @@ TEST(VoicePool, WiderLowSlotPreservesLiveHighSlotsWithBlendAndSends) {
             ASSERT_NE(nullptr, context);
             context->fxSlots[0].process = IdentityTailProcess;
             context->fxBypassMix[0] = 0.5f;
-            for (std::uint32_t send = 0; send < harken::kMaxVoiceSendSlots; ++send)
-                engine.voices.ApplySetVoiceSend(voice, send, 0, 0.0f, 1);
+            std::vector<harken::VoiceSendDefinition> sends;
+            for (std::uint32_t send = 0; send < 8; ++send) sends.push_back({send, 0, 1, 0, send + 1u});
+            harken::VoiceSendSet* set = nullptr;
+            ASSERT_EQ(VN_OK, engine.voices.PrepareVoiceSendSet(voice, sends, false, 0, &set));
+            ASSERT_TRUE(engine.voices.InstallPreparedVoiceSendSet(voice, *set));
+            ASSERT_TRUE(engine.mixer.PreparePreparedChannelBacking(engine.voices.ConstructedSlotCount()));
             engine.voices.ApplyPlay(voice, voice, 0, engine.mixer.BlocksRendered());
         };
         std::array<VnVoiceHandle, voiceCount> voices{};
@@ -1942,6 +2144,7 @@ TEST(VoicePool, ReusedWidthKeepsDirectAudioAtExactArenaBoundaries) {
         ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(3), &wideDesc));
         const auto sendBus = harkentest::ObjectId(7);
         ASSERT_EQ(VN_OK, Vn_CreateBus(sendBus, VN_BUS_MASTER));
+    ASSERT_EQ(VN_OK, Vn_SetBusFaderPoint(sendBus, config.fxSlotsPerBus));
         ASSERT_EQ(VN_OK, Vn_Update());
         const auto pump = [&] {
             const auto before = engine.mixer.BlocksRendered();
@@ -1989,7 +2192,12 @@ TEST(VoicePool, ReusedWidthKeepsDirectAudioAtExactArenaBoundaries) {
         auto* context = engine.voices.Resolve(probe);
         ASSERT_NE(nullptr, context);
         context->fxSlots[0].process = IdentityTailProcess;
-        engine.voices.ApplySetVoiceSend(probe, 0, engine.buses.FindIndex(sendBus), 0.0f, 1);
+        const harken::VoiceSendDefinition send{0, engine.buses.FindIndex(sendBus), 1, 0, 1};
+        harken::VoiceSendSet* set = nullptr;
+        ASSERT_EQ(VN_OK, engine.voices.PrepareVoiceSendSet(probe, {&send, 1}, false, 0, &set));
+        ASSERT_TRUE(engine.mixer.PreparePreparedChannelBacking(engine.voices.ConstructedSlotCount()));
+        set->phase.store(harken::VoiceSendSet::Phase::Queued, std::memory_order_release);
+        engine.voices.ApplyVoiceSendSet(*set, engine.buses);
         ASSERT_EQ(1u, context->voiceSendActiveCount);
         ASSERT_EQ(2u, engine.buses.AudioBusCount());
         ASSERT_EQ(0u, engine.mixer.Arena().QuarantinedHighBytes());
@@ -3591,7 +3799,8 @@ TEST(VoicePool, CollectiveSignalStagesShareActualInstancesAcrossSerialAndWorkerR
                 ASSERT_FALSE(result.signalFailed);
                 ASSERT_TRUE(signals->CommitBlock());
             }
-            const double expected = .4 * (1 - harken::kDuckingBaselineSlope * .1 / 1.2);
+            const double expected = .4 * (1 - harken::kDuckingBaselineSlope *
+                harken::kDuckingSquaredLevelScale * .1 * .1 / 1.2);
             for (std::uint32_t n = 0; n < kBlockFrames; ++n) {
                 EXPECT_NEAR(output[channels][n], expected, 1e-5);
                 EXPECT_FLOAT_EQ(output[channels][n], output[channels * 2][n]);

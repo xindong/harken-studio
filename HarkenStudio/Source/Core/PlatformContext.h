@@ -8,7 +8,7 @@
 
 #include <optional>
 
-namespace VNX {
+namespace harken::studio {
 
 struct PlatformContext {
     QVector<ProjectPlatformId> selected;
@@ -77,6 +77,11 @@ inline PlatformScope currentWorldPlatformScope(const PlatformContext& context)
     if (context.selected.isEmpty() || context.primary == ProjectPlatformId{})
         return std::nullopt;
     return context.primary;
+}
+
+inline PlatformScope platformEditScope(const PlatformContext& context)
+{
+    return context.all || context.selected.isEmpty() ? PlatformScope{} : PlatformScope{context.primary};
 }
 
 inline PlatformContext resolvePlatformContext(const QStringList& persistedSelected,

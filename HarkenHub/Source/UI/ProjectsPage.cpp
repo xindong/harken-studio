@@ -7,19 +7,20 @@
 #include "UI/HubIcons.h"
 #include "Launch/ProjectCreateFlow.h"
 #include "Launch/ProjectOpenFlow.h"
+#include "Launch/StudioLauncher.h"
 #include "Localization/HubLocalization.h"
 #include "Platform/PlatformPaths.h"
 #include "Projects/ProjectProbe.h"
 #include "Projects/ProjectVersionSelection.h"
 #include "Projects/ProjectStore.h"
 #include "Settings/HubSettings.h"
-#include "Templates/ProjectTemplateCatalog.h"
 #include "Transactions/InstallIndex.h"
 #include "Versions/StudioLaunchTarget.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QColor>
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
@@ -37,10 +38,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QPointer>
-#include <QJsonArray>
-#include <QJsonObject>
 #include <QSet>
-#include <QSpacerItem>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStyle>
@@ -49,8 +47,6 @@
 #include <QTimer>
 #include <QThreadPool>
 #include <QToolButton>
-#include <QTreeWidget>
-#include <QTreeWidgetItem>
 #include <QUrl>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
@@ -59,7 +55,7 @@
 #include <algorithm>
 #include <unordered_map>
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
@@ -69,9 +65,7 @@ constexpr int kColumnVersion = 2;
 constexpr int kColumnMenu = 3;
 constexpr int kPathRole = Qt::UserRole + 1;
 constexpr int kBuildIdRole = Qt::UserRole + 2;
-constexpr int kTemplatePathRole = Qt::UserRole;
-constexpr int kTemplateIdRole = Qt::UserRole + 1;
-constexpr int kTemplateDescriptionRole = Qt::UserRole + 2;
+constexpr int kMissingRole = Qt::UserRole + 3;
 
 QPixmap paintVersionMenuCheck(const QColor& color, qreal devicePixelRatio)
 {
@@ -159,25 +153,28 @@ public:
         painter->save();
 
         if (option.state & QStyle::State_Selected)
-            painter->fillRect(option.rect, QColor(0x2A, 0x31, 0x40));
+            painter->fillRect(option.rect, option.palette.color(QPalette::Button));
         else if (option.state & QStyle::State_MouseOver)
-            painter->fillRect(option.rect, QColor(0x22, 0x28, 0x36));
+            painter->fillRect(option.rect, option.palette.color(QPalette::Midlight));
 
-        painter->setPen(QColor(0x1A, 0x20, 0x30));
+        painter->setPen(option.palette.color(QPalette::Shadow));
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
 
         const QRect content = option.rect.adjusted(10, 9, -8, -9);
+        const bool missing = index.data(kMissingRole).toBool();
         QFont nameFont = option.font;
         nameFont.setWeight(QFont::DemiBold);
         painter->setFont(nameFont);
-        painter->setPen(QColor(0xE0, 0xE0, 0xE0));
+        painter->setPen(missing ? option.palette.color(QPalette::Disabled, QPalette::Text)
+                                : option.palette.color(QPalette::Text));
         painter->drawText(content, Qt::AlignLeft | Qt::AlignTop,
                           index.data(Qt::DisplayRole).toString());
 
         QFont pathFont = option.font;
         pathFont.setPixelSize(pathFont.pixelSize() - 1);
         painter->setFont(pathFont);
-        painter->setPen(QColor(0x88, 0x88, 0x88));
+        painter->setPen(missing ? option.palette.color(QPalette::Disabled, QPalette::Text)
+                                : option.palette.color(QPalette::PlaceholderText));
         const QString path = index.data(kPathRole).toString();
         painter->drawText(content, Qt::AlignLeft | Qt::AlignBottom,
                           QFontMetrics(pathFont).elidedText(path, Qt::ElideMiddle,
@@ -215,8 +212,8 @@ QString relativeTime(const QString& isoTimestamp)
 }
 
 QWidget* makeActionCell(
-    QTableWidget* table, const QString& buildId,
-    const std::function<void()>& onLaunch,
+    QTableWidget* table, const QString& buildId, bool missing, bool launching,
+    const std::function<void()>& onPrimaryAction,
     const std::function<void(QToolButton*)>& onMenu)
 {
     auto* holder = new QWidget(table);
@@ -227,12 +224,19 @@ QWidget* makeActionCell(
     layout->setContentsMargins(0, 0, 12, 0);
     layout->addStretch();
 
-    auto* launchButton =
-        new QPushButton(QCoreApplication::translate("HarkenHub", "Open Project"), holder);
+    const QString buttonText = missing
+        ? QCoreApplication::translate("HarkenHub", "Remove")
+        : launching
+            ? QCoreApplication::translate("HarkenHub", "Opening...")
+            : QCoreApplication::translate("HarkenHub", "Open Project");
+    auto* launchButton = new QPushButton(buttonText, holder);
     launchButton->setObjectName(QStringLiteral("rowLaunchButton"));
-    launchButton->setProperty("studioBuildId", buildId);
+    launchButton->setProperty("studioBuildId", missing ? QString() : buildId);
+    launchButton->setProperty("missingProject", missing);
+    launchButton->setProperty("launching", launching);
+    launchButton->setEnabled(!launching);
     launchButton->setFixedSize(110, 26);
-    QObject::connect(launchButton, &QPushButton::clicked, holder, onLaunch);
+    QObject::connect(launchButton, &QPushButton::clicked, holder, onPrimaryAction);
     layout->addWidget(launchButton);
     layout->addSpacing(14);
 
@@ -280,17 +284,6 @@ bool isValidProjectName(const QString& name)
     return true;
 }
 
-void addBusNode(QTreeWidgetItem* parent, const QJsonObject& node)
-{
-    auto* item = new QTreeWidgetItem(parent);
-    item->setText(0, node.value(QStringLiteral("name")).toString());
-    const QJsonArray children = node.value(QStringLiteral("children")).toArray();
-    for (const QJsonValue& child : children) {
-        if (child.isObject())
-            addBusNode(item, child.toObject());
-    }
-}
-
 }
 
 ProjectsPage::ProjectsPage(ProjectStore* store, QWidget* parent)
@@ -307,6 +300,15 @@ ProjectsPage::ProjectsPage(ProjectStore* store, QWidget* parent)
     header->addSpacing(10);
     header->addWidget(countLabel_, 0, Qt::AlignBottom);
     header->addStretch();
+    cleanupMissingButton_ = new QPushButton(
+        QCoreApplication::translate("HarkenHub", "Clean Up Missing Projects"),
+        projectsView_);
+    cleanupMissingButton_->setObjectName(QStringLiteral("cleanupMissingProjectsButton"));
+    cleanupMissingButton_->hide();
+    connect(cleanupMissingButton_, &QPushButton::clicked, this,
+            &ProjectsPage::onCleanupMissingClicked);
+    header->addWidget(cleanupMissingButton_);
+    header->addSpacing(8);
     auto* addButton =
         new QPushButton(QCoreApplication::translate("HarkenHub", "Add Project"), projectsView_);
     connect(addButton, &QPushButton::clicked, this, &ProjectsPage::onAddProjectClicked);
@@ -327,12 +329,6 @@ ProjectsPage::ProjectsPage(ProjectStore* store, QWidget* parent)
     projectLaunchGuidanceAnimation_ = new QVariantAnimation(this);
     projectLaunchGuidanceAnimation_->setDuration(1000);
     projectLaunchGuidanceAnimation_->setLoopCount(3);
-    projectLaunchGuidanceAnimation_->setKeyValueAt(
-        0.0, QColor(QStringLiteral("#00F0FF")));
-    projectLaunchGuidanceAnimation_->setKeyValueAt(
-        0.5, QColor(QStringLiteral("#007D8A")));
-    projectLaunchGuidanceAnimation_->setKeyValueAt(
-        1.0, QColor(QStringLiteral("#00F0FF")));
     projectLaunchGuidanceAnimation_->setEasingCurve(QEasingCurve::InOutSine);
     connect(projectLaunchGuidanceAnimation_, &QVariantAnimation::valueChanged,
             this, [this](const QVariant& value) {
@@ -418,6 +414,10 @@ void ProjectsPage::showProjectLaunchGuidance(const QString& buildId)
     clearProjectLaunchGuidance();
     projectLaunchGuidanceBuildId_ = buildId;
     pendingCreateBuildId_ = buildId;
+    const QColor accent = palette().color(QPalette::Highlight);
+    projectLaunchGuidanceAnimation_->setKeyValueAt(0.0, accent);
+    projectLaunchGuidanceAnimation_->setKeyValueAt(0.5, accent.darker(120));
+    projectLaunchGuidanceAnimation_->setKeyValueAt(1.0, accent);
     projectLaunchGuidanceAnimation_->start();
 }
 
@@ -425,7 +425,7 @@ void ProjectsPage::applyProjectLaunchGuidanceColor(const QColor& color)
 {
     const QString style = QStringLiteral(
         "QPushButton { background-color: %1; border: 1px solid %1; "
-        "color: #000000; font-weight: 600; }")
+        "color: palette(highlighted-text); font-weight: 600; }")
                               .arg(color.name());
     auto updateButton = [&style](QPushButton* button, bool highlighted) {
         if (!button || !highlighted)
@@ -541,64 +541,7 @@ QWidget* ProjectsPage::createNewProjectPage()
     locationRow->addWidget(browseButton);
     form->addWidget(locationRowWidget);
 
-    auto* templateRowWidget = new QWidget(panel);
-    templateRowWidget->setFixedHeight(30);
-    auto* templateRow = new QHBoxLayout(templateRowWidget);
-    templateRow->setContentsMargins(0, 0, 0, 0);
-    templateRow->setSpacing(8);
-    auto* templateLabel = new QLabel(
-        QCoreApplication::translate("HarkenHub", "Template"),
-        templateRowWidget);
-    templateLabel->setFixedWidth(110);
-    templateLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    templateRow->addWidget(templateLabel);
-    projectTemplateCombo_ = new QComboBox(templateRowWidget);
-    projectTemplateCombo_->setObjectName(QStringLiteral("newProjectTemplate"));
-    templateRow->addWidget(projectTemplateCombo_, 1);
-    auto* addTemplateButton = new QPushButton(
-        QCoreApplication::translate("HarkenHub", "Add Template"),
-        templateRowWidget);
-    addTemplateButton->setObjectName(QStringLiteral("newProjectAddTemplate"));
-    addTemplateButton->setFixedHeight(30);
-    addTemplateButton->setMinimumWidth(110);
-    templateRow->addWidget(addTemplateButton);
-    form->addWidget(templateRowWidget);
-    templateRowWidget->hide();
-
-    templateDescription_ = new QLabel(panel);
-    templateDescription_->setObjectName(QStringLiteral("templateDescription"));
-    templateDescription_->setWordWrap(true);
-    templateDescription_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    templateDescription_->setMinimumHeight(48);
-    templateDescription_->setContentsMargins(10, 6, 10, 6);
-    templateDescription_->setStyleSheet(QStringLiteral(
-        "QLabel#templateDescription { background-color: #141A24; "
-        "border: 1px solid #394457; color: #AAB3C2; }"));
-    templateDescription_->hide();
-    form->addWidget(templateDescription_);
-
-    templatePreview_ = new QWidget(panel);
-    auto* previewLayout = new QHBoxLayout(templatePreview_);
-    previewLayout->setContentsMargins(0, 4, 0, 0);
-    previewLayout->setSpacing(8);
-    auto makePreviewTree = [this, previewLayout](const QString& title) {
-        auto* tree = new QTreeWidget(templatePreview_);
-        tree->setObjectName(QStringLiteral("templatePreviewTree"));
-        tree->setColumnCount(1);
-        tree->setHeaderLabel(title);
-        tree->header()->setSectionResizeMode(QHeaderView::Stretch);
-        tree->setMinimumHeight(180);
-        previewLayout->addWidget(tree, 1);
-        return tree;
-    };
-    templateBusTree_ = makePreviewTree(QCoreApplication::translate("HarkenHub", "Bus"));
-    templateAttenuationTree_ =
-        makePreviewTree(QCoreApplication::translate("HarkenHub", "Attenuation"));
-    templatePreview_->hide();
-    form->addWidget(templatePreview_, 1);
-    newProjectSpacer_ = new QSpacerItem(
-        0, 0, QSizePolicy::Minimum, QSizePolicy::Expanding);
-    form->addItem(newProjectSpacer_);
+    form->addStretch(1);
 
     auto* actions = new QHBoxLayout();
     actions->addStretch();
@@ -635,17 +578,8 @@ QWidget* ProjectsPage::createNewProjectPage()
                     createTarget_ =
                         createVersions_[static_cast<size_t>(index)];
                 }
-                loadProjectTemplates();
                 updateNewProjectCreateEnabled();
             });
-    connect(projectTemplateCombo_,
-            QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this]() {
-                validateSelectedTemplate();
-                updateNewProjectCreateEnabled();
-            });
-    connect(addTemplateButton, &QPushButton::clicked, this,
-            &ProjectsPage::onAddTemplateClicked);
     updateNewProjectCreateEnabled();
     return page;
 }
@@ -656,11 +590,11 @@ void ProjectsPage::loadProjectVersions(const QString& preferredBuildId)
                                         : std::vector<InstalledVersion>{};
     projectVersionCombo_->blockSignals(true);
     projectVersionCombo_->clear();
+    const auto suffixes = VersionScanner::disambiguationSuffixes(createVersions_);
     for (const InstalledVersion& version : createVersions_) {
-        QString label =
-            QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(version.semanticVersion);
-        if (version.isLocalBuild())
-            label += QCoreApplication::translate("HarkenHub", " (Standalone)");
+        const QString label =
+            QCoreApplication::translate("HarkenHub", "HarkenStudio %1")
+                .arg(version.semanticVersion + suffixes.value(version.buildId));
         projectVersionCombo_->addItem(label, version.buildId);
         projectVersionCombo_->setItemData(
             projectVersionCombo_->count() - 1,
@@ -688,166 +622,6 @@ void ProjectsPage::loadProjectVersions(const QString& preferredBuildId)
                         ? createVersions_[static_cast<size_t>(selectedIndex)]
                         : InstalledVersion{};
     projectVersionCombo_->blockSignals(false);
-}
-
-void ProjectsPage::loadProjectTemplates(const QString& preferredPath)
-{
-    projectTemplateCombo_->blockSignals(true);
-    projectTemplateCombo_->clear();
-    projectTemplateCombo_->addItem(QCoreApplication::translate(
-        "HarkenHub",
-        "Create a clean empty project without using any template"));
-    projectTemplateCombo_->setItemData(0, QString(), kTemplatePathRole);
-    projectTemplateCombo_->setItemData(0, QString(), kTemplateIdRole);
-    projectTemplateCombo_->setItemData(
-        0,
-        QCoreApplication::translate(
-            "HarkenHub",
-            "Create a clean empty project without using any template."),
-        kTemplateDescriptionRole);
-
-    const QString program = QDir(createTarget_.installPath).filePath(
-        studioBinaryRelativePath());
-    const auto entries = ProjectTemplateCatalog::listAvailable(
-        QFileInfo(program).absolutePath());
-    int selectedIndex = 0;
-    for (const ProjectTemplateEntry& entry : entries) {
-        QString description = entry.description;
-        if (description == QStringLiteral(
-                               "Create a project that can handle an mmorpg "
-                               "genre")) {
-            description = QCoreApplication::translate(
-                "HarkenHub",
-                "Create a project that can handle an mmorpg genre");
-        }
-        projectTemplateCombo_->addItem(entry.displayName);
-        const int index = projectTemplateCombo_->count() - 1;
-        projectTemplateCombo_->setItemData(index, entry.filePath,
-                                           kTemplatePathRole);
-        projectTemplateCombo_->setItemData(index, entry.id, kTemplateIdRole);
-        projectTemplateCombo_->setItemData(index, description,
-                                           kTemplateDescriptionRole);
-        projectTemplateCombo_->setItemData(
-            index, QDir::toNativeSeparators(entry.filePath), Qt::ToolTipRole);
-        if (!preferredPath.isEmpty() &&
-            QFileInfo(entry.filePath).absoluteFilePath() ==
-                QFileInfo(preferredPath).absoluteFilePath())
-            selectedIndex = index;
-    }
-    projectTemplateCombo_->setCurrentIndex(selectedIndex);
-    projectTemplateCombo_->blockSignals(false);
-    validateSelectedTemplate();
-}
-
-void ProjectsPage::showEmptyTemplate()
-{
-    templateBusTree_->clear();
-    templateAttenuationTree_->clear();
-    templateDescription_->clear();
-    templateDescription_->hide();
-    templatePreview_->hide();
-    newProjectSpacer_->changeSize(
-        0, 0, QSizePolicy::Minimum, QSizePolicy::Expanding);
-    templatePreview_->parentWidget()->layout()->invalidate();
-}
-
-void ProjectsPage::showTemplatePreview(const QJsonObject& content,
-                                       const QString& description)
-{
-    templateBusTree_->clear();
-    templateAttenuationTree_->clear();
-    templateDescription_->setText(description);
-    templateDescription_->show();
-    const QJsonObject bus = content.value(QStringLiteral("bus")).toObject();
-    if (!bus.isEmpty()) {
-        auto* root = new QTreeWidgetItem(templateBusTree_);
-        root->setText(0, bus.value(QStringLiteral("name")).toString());
-        const QJsonArray children =
-            bus.value(QStringLiteral("children")).toArray();
-        for (const QJsonValue& child : children) {
-            if (child.isObject())
-                addBusNode(root, child.toObject());
-        }
-    }
-
-    const QJsonArray attenuations =
-        content.value(QStringLiteral("attenuation")).toArray();
-    for (const QJsonValue& value : attenuations) {
-        const QJsonObject attenuation = value.toObject();
-        auto* item = new QTreeWidgetItem(templateAttenuationTree_);
-        item->setText(0, attenuation.value(QStringLiteral("name")).toString());
-        auto* maximum = new QTreeWidgetItem(item);
-        maximum->setText(
-            0, QStringLiteral("max: %1")
-                   .arg(attenuation.value(QStringLiteral("max")).toDouble()));
-    }
-    templateBusTree_->expandAll();
-    templateAttenuationTree_->expandAll();
-    newProjectSpacer_->changeSize(
-        0, 0, QSizePolicy::Minimum, QSizePolicy::Fixed);
-    templatePreview_->show();
-    templatePreview_->parentWidget()->layout()->invalidate();
-}
-
-void ProjectsPage::validateSelectedTemplate()
-{
-    const int index = projectTemplateCombo_->currentIndex();
-    const QString path =
-        projectTemplateCombo_->itemData(index, kTemplatePathRole).toString();
-    if (path.isEmpty()) {
-        showEmptyTemplate();
-        return;
-    }
-
-    TemplateValidationResult validation;
-    const auto entry = ProjectTemplateCatalog::loadFile(
-        path, path.startsWith(ProjectTemplateCatalog::userTemplateDir()),
-        &validation);
-    if (!entry) {
-        MessageDialog::warning(
-            this, QCoreApplication::translate("HarkenHub", "Invalid Template"),
-            QCoreApplication::translate(
-                "HarkenHub",
-                "The selected template failed its validation and health check."
-                "\n\n%1")
-                .arg(validation.toUserText()));
-        projectTemplateCombo_->blockSignals(true);
-        projectTemplateCombo_->setCurrentIndex(0);
-        projectTemplateCombo_->blockSignals(false);
-        showEmptyTemplate();
-        return;
-    }
-    showTemplatePreview(
-        entry->content,
-        projectTemplateCombo_->itemData(index, kTemplateDescriptionRole)
-            .toString());
-}
-
-void ProjectsPage::onAddTemplateClicked()
-{
-    const QString source = QFileDialog::getOpenFileName(
-        this, QCoreApplication::translate("HarkenHub", "Add Template"),
-        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-        QCoreApplication::translate(
-            "HarkenHub", "Template JSON (*.json);;All Files (*)"));
-    if (source.isEmpty())
-        return;
-
-    TemplateValidationResult validation;
-    const auto imported =
-        ProjectTemplateCatalog::importFromFile(source, &validation);
-    if (!imported) {
-        MessageDialog::warning(
-            this,
-            QCoreApplication::translate("HarkenHub", "Template Not Added"),
-            QCoreApplication::translate(
-                "HarkenHub",
-                "The template failed its validation and health check, so it "
-                "was not added.\n\n%1")
-                .arg(validation.toUserText()));
-        return;
-    }
-    loadProjectTemplates(imported->filePath);
 }
 
 void ProjectsPage::updateNewProjectCreateEnabled()
@@ -885,7 +659,6 @@ void ProjectsPage::onNewProjectClicked()
 
     pendingCreateBuildId_.clear();
     projectNameEdit_->clear();
-    loadProjectTemplates();
     updateNewProjectCreateEnabled();
     viewStack_->setCurrentWidget(newProjectView_);
     projectNameEdit_->setFocus();
@@ -930,53 +703,21 @@ void ProjectsPage::onCreateProjectClicked()
         return;
     }
 
-    const int templateIndex = projectTemplateCombo_->currentIndex();
-    const QString templatePath = projectTemplateCombo_
-                                     ->itemData(templateIndex,
-                                                kTemplatePathRole)
-                                     .toString();
-    if (!templatePath.isEmpty()) {
-        TemplateValidationResult validation;
-        if (!ProjectTemplateCatalog::loadFile(
-                templatePath,
-                templatePath.startsWith(
-                    ProjectTemplateCatalog::userTemplateDir()),
-                &validation)) {
-            MessageDialog::warning(
-                this,
-                QCoreApplication::translate("HarkenHub", "Invalid Template"),
-                QCoreApplication::translate(
-                    "HarkenHub",
-                    "The selected template failed its validation and health "
-                    "check.\n\n%1")
-                    .arg(validation.toUserText()));
-            projectTemplateCombo_->setCurrentIndex(0);
-            return;
-        }
-    }
-
     ProjectCreateRequest request;
     request.version = createTarget_;
     request.name = name;
     request.location = location;
-    request.templateId = projectTemplateCombo_
-                             ->itemData(templateIndex, kTemplateIdRole)
-                             .toString();
-    request.templatePath = templatePath;
 
     QString versionName =
         QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(createTarget_.semanticVersion);
     if (createTarget_.isLocalBuild())
         versionName += QCoreApplication::translate("HarkenHub", " (Standalone)");
-    const QString templateName = projectTemplateCombo_->currentText();
     MessageDialog confirm(
         QMessageBox::Question, QCoreApplication::translate("HarkenHub", "Confirm New Project"),
-        QCoreApplication::translate("HarkenHub", "Confirm the HarkenStudio version and template before "
-                       "creating the project."),
+        QCoreApplication::translate("HarkenHub", "Confirm the HarkenStudio version before creating the project."),
         QMessageBox::Cancel, this);
     confirm.setInformativeText(
-        QCoreApplication::translate("HarkenHub", "HarkenStudio: %1\nTemplate: %2")
-            .arg(versionName, templateName));
+        QCoreApplication::translate("HarkenHub", "HarkenStudio: %1").arg(versionName));
     QPushButton* create = confirm.addButton(
         QCoreApplication::translate("HarkenHub", "Create Project"), QMessageBox::AcceptRole);
     confirm.setDefaultButton(create);
@@ -1034,13 +775,13 @@ void ProjectsPage::refreshProjectMetadata()
         for (const auto& record : records) {
             const QFileInfo file(record.canonicalPath);
             auto entry = cached.value(record.canonicalPath);
-            if (!cached.contains(record.canonicalPath) || !entry.probe.ok
+            if (!file.exists() || !cached.contains(record.canonicalPath) || !entry.probe.ok
                 || !entry.probe.metadataWarning.isEmpty()
                 || entry.size != file.size()
                 || entry.modifiedMs != file.lastModified().toMSecsSinceEpoch()) {
                 entry.probe = ProjectProbe::probe(record.canonicalPath);
-                entry.size = file.size();
-                entry.modifiedMs = file.lastModified().toMSecsSinceEpoch();
+                entry.size = file.exists() ? file.size() : -1;
+                entry.modifiedMs = file.exists() ? file.lastModified().toMSecsSinceEpoch() : 0;
             }
             metadata.insert(record.canonicalPath, std::move(entry));
         }
@@ -1071,11 +812,10 @@ void ProjectsPage::renderProjects()
     std::unordered_map<QString, QString> versionPaths;
     QHash<QString, QVersionNumber> versionNumbers;
     if (versionsProvider_) {
+        const auto suffixes = VersionScanner::disambiguationSuffixes(versions);
         for (const auto& version : versions) {
             versionNumbers.insert(version.buildId, QVersionNumber::fromString(version.semanticVersion).normalized());
-            QString name = version.semanticVersion;
-            if (version.isLocalBuild())
-                name += QCoreApplication::translate("HarkenHub", " (Standalone)");
+            const QString name = version.semanticVersion + suffixes.value(version.buildId);
             versionNames.emplace(version.buildId, name);
             versionPaths.emplace(
                 version.buildId,
@@ -1099,23 +839,46 @@ void ProjectsPage::renderProjects()
     table_->setCurrentCell(-1, -1);
     table_->setRowCount(static_cast<int>(records.size()));
     QItemSelection rowSelection;
+    int missingCount = 0;
+    const QColor mutedColor = QApplication::palette().color(QPalette::Disabled, QPalette::Text);
     for (int row = 0; row < static_cast<int>(records.size()); ++row) {
         const auto& record = records[static_cast<size_t>(row)];
+        const bool probed = projectMetadata_.contains(record.canonicalPath);
         const auto probe = projectMetadata_.value(record.canonicalPath).probe;
+        const bool missing = probed && !probe.ok && probe.errorCode == QStringLiteral("PROJECT_NOT_FOUND");
+        if (missing)
+            ++missingCount;
+        if (launchingProjects_.contains(record.canonicalPath) &&
+            record.lastOpenedAt != launchingStartedOpenedAt_.value(record.canonicalPath)) {
+            clearLaunching(record.canonicalPath);
+        }
+        const bool launching = !missing && launchingProjects_.contains(record.canonicalPath);
+
         auto selection = ProjectVersionSelection::resolve(record, probe, versions);
-        if (!projectMetadata_.contains(record.canonicalPath) && record.preferredStudioBuildId.isEmpty())
+        if (!probed && record.preferredStudioBuildId.isEmpty())
             selection = {};
 
-        auto* projectItem = new SortableTableItem(record.displayName);
+        const QString baseName = probe.ok ? probe.displayName
+            : QFileInfo(record.canonicalPath).completeBaseName();
+        const QString displayTitle = missing
+            ? QCoreApplication::translate("HarkenHub", "%1 (File not found)").arg(baseName)
+            : baseName;
+        auto* projectItem = new SortableTableItem(displayTitle);
         projectItem->setData(kPathRole, record.canonicalPath);
+        projectItem->setData(kMissingRole, missing);
         projectItem->setToolTip(
-            QDir::toNativeSeparators(record.canonicalPath));
+            missing
+                ? QCoreApplication::translate("HarkenHub", "%1\n%2")
+                      .arg(QDir::toNativeSeparators(record.canonicalPath), probe.error)
+                : QDir::toNativeSeparators(record.canonicalPath));
         table_->setItem(row, kColumnProject, projectItem);
 
         const auto openedAt = QDateTime::fromString(record.lastOpenedAt, Qt::ISODate);
-        table_->setItem(row, kColumnLastOpened,
-                       new SortableTableItem(relativeTime(record.lastOpenedAt),
-                           openedAt.isValid() ? QVariant(openedAt) : QVariant()));
+        auto* lastOpenedItem = new SortableTableItem(relativeTime(record.lastOpenedAt),
+            openedAt.isValid() ? QVariant(openedAt) : QVariant());
+        if (missing)
+            lastOpenedItem->setForeground(mutedColor);
+        table_->setItem(row, kColumnLastOpened, lastOpenedItem);
         const auto versionNumber = versionNumbers.value(selection.buildId);
         auto* versionItem = new SortableTableItem(
             selection.buildId.isEmpty()
@@ -1123,6 +886,8 @@ void ProjectsPage::renderProjects()
                 : versionLabel(selection.buildId),
             versionNumber.isNull() ? QVariant() : QVariant::fromValue(versionNumber));
         versionItem->setData(kBuildIdRole, selection.buildId);
+        if (missing)
+            versionItem->setForeground(mutedColor);
         QStringList versionTooltip{selection.source, selection.reason, probe.metadataWarning,
             QCoreApplication::translate("HarkenHub", "Build: %1")
                 .arg(selection.buildId)};
@@ -1144,8 +909,13 @@ void ProjectsPage::renderProjects()
         table_->setCellWidget(
             row, kColumnMenu,
             makeActionCell(
-                table_, selection.buildId,
-                [this, canonicalPath]() { openProject(canonicalPath); },
+                table_, selection.buildId, missing, launching,
+                [this, canonicalPath, missing]() {
+                    if (missing)
+                        removeProjectFromList(canonicalPath);
+                    else
+                        openProject(canonicalPath);
+                },
                 [this, canonicalPath](QToolButton* button) {
                     for (int row = 0; row < table_->rowCount(); ++row) {
                         if (table_->item(row, kColumnProject)->data(kPathRole).toString() == canonicalPath) {
@@ -1154,6 +924,15 @@ void ProjectsPage::renderProjects()
                         }
                     }
                 }));
+    }
+
+    if (cleanupMissingButton_) {
+        cleanupMissingButton_->setVisible(missingCount > 0);
+        if (missingCount > 0) {
+            cleanupMissingButton_->setText(
+                QCoreApplication::translate("HarkenHub", "Clean Up Missing Projects (%1)")
+                    .arg(missingCount));
+        }
     }
 
     table_->selectionModel()->select(rowSelection, QItemSelectionModel::ClearAndSelect);
@@ -1167,7 +946,6 @@ void ProjectsPage::refreshVersions()
     if (viewStack_->currentWidget() != newProjectView_)
         return;
     loadProjectVersions(createTarget_.buildId);
-    loadProjectTemplates();
     updateNewProjectCreateEnabled();
 }
 
@@ -1214,16 +992,16 @@ void ProjectsPage::addProjectFromPath(const QString& path)
         return;
     }
     if (store_->contains(probe.canonicalPath)) {
+        projectMetadata_.remove(probe.canonicalPath);
+        refresh();
         MessageDialog::information(this, QCoreApplication::translate("HarkenHub", "Add Project"),
                                  QCoreApplication::translate("HarkenHub", "This project is already in the list."));
         return;
     }
 
     ProjectRecord record;
-    record.projectId = probe.projectId;
     record.canonicalPath = probe.canonicalPath;
     record.displayName = probe.displayName;
-    record.detectedSchema = probe.schemaVersion;
     if (!store_->addProject(record)) {
         MessageDialog::warning(
             this, QCoreApplication::translate("HarkenHub", "Add Project"),
@@ -1263,16 +1041,190 @@ void ProjectsPage::showLaunchError(const QString& error)
     launchError_->setVisible(!error.isEmpty());
 }
 
-void ProjectsPage::openProject(const QString& canonicalPath)
+void ProjectsPage::removeProjectFromList(const QString& canonicalPath)
 {
     if (canonicalPath.isEmpty())
         return;
-    const std::vector<InstalledVersion> versions =
-        versionsProvider_ ? versionsProvider_() : std::vector<InstalledVersion>{};
-    showLaunchError({});
-    const auto result = ProjectOpenFlow::open(store_, canonicalPath, versions, this);
-    showLaunchError(result.error);
+    if (!store_->removeProject(canonicalPath) && !store_->lastError().isEmpty()) {
+        MessageDialog::warning(
+            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
+            QCoreApplication::translate("HarkenHub", "These projects could not be removed from the list:\n%1")
+                .arg(QDir::toNativeSeparators(canonicalPath) + QStringLiteral(": ") + store_->lastError()));
+        return;
+    }
+    projectMetadata_.remove(canonicalPath);
+    clearLaunching(canonicalPath);
     refresh();
+}
+
+void ProjectsPage::onCleanupMissingClicked()
+{
+    QStringList missingPaths;
+    bool restoredAny = false;
+    for (auto it = projectMetadata_.begin(); it != projectMetadata_.end();) {
+        if (!it.value().probe.ok
+            && it.value().probe.errorCode == QStringLiteral("PROJECT_NOT_FOUND")) {
+            if (QFileInfo(it.key()).isFile()) {
+                it = projectMetadata_.erase(it);
+                restoredAny = true;
+                continue;
+            }
+            missingPaths.append(it.key());
+        }
+        ++it;
+    }
+    if (missingPaths.isEmpty()) {
+        if (restoredAny)
+            refresh();
+        return;
+    }
+    QStringList failures;
+    for (const QString& path : missingPaths) {
+        if (!store_->removeProject(path) && !store_->lastError().isEmpty()) {
+            failures.append(QDir::toNativeSeparators(path) + QStringLiteral(": ") + store_->lastError());
+        } else {
+            projectMetadata_.remove(path);
+            clearLaunching(path);
+        }
+    }
+    refresh();
+    if (!failures.isEmpty()) {
+        MessageDialog::warning(
+            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
+            QCoreApplication::translate("HarkenHub", "These projects could not be removed from the list:\n%1")
+                .arg(failures.join(QLatin1Char('\n'))));
+    }
+}
+
+void ProjectsPage::openProject(const QString& canonicalPath)
+{
+    if (canonicalPath.isEmpty() || launchingProjects_.contains(canonicalPath))
+        return;
+    const auto records = store_->listProjects();
+    const auto record = std::find_if(records.begin(), records.end(),
+        [&canonicalPath](const ProjectRecord& value) { return value.canonicalPath == canonicalPath; });
+    if (record == records.end()) {
+        showLaunchError(QCoreApplication::translate("HarkenHub", "The project file could not be found."));
+        refresh();
+        return;
+    }
+
+    showLaunchError({});
+    const quint64 token = ++launchSequence_;
+    launchTokens_.insert(canonicalPath, token);
+    launchingProjects_.insert(canonicalPath);
+    launchingStartedOpenedAt_.insert(canonicalPath, record->lastOpenedAt);
+    renderProjects();
+
+    const ProjectRecord targetRecord = *record;
+    const VersionsProvider provider = versionsProvider_;
+    const QPointer<ProjectsPage> self(this);
+    QThreadPool::globalInstance()->start(
+        [self, canonicalPath, targetRecord, provider, token]() {
+            const std::vector<InstalledVersion> versions =
+                provider ? provider() : std::vector<InstalledVersion>{};
+            const ProjectOpenTarget target =
+                ProjectOpenFlow::resolveTarget(targetRecord, versions);
+            LaunchDecision decision;
+            if (target.result == ProjectOpenTarget::Result::Ready)
+                decision = LaunchPreflight::evaluate(
+                    target.record, versions, InstallIndex::snapshot(), target.buildId);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, canonicalPath, versions, target, decision, token]() {
+                    if (!self || self->launchTokens_.value(canonicalPath) != token)
+                        return;
+                    self->continueLaunch(canonicalPath, versions, target, decision, token);
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void ProjectsPage::continueLaunch(const QString& canonicalPath,
+                                  const std::vector<InstalledVersion>& versions,
+                                  const ProjectOpenTarget& target,
+                                  const LaunchDecision& decision,
+                                  quint64 token)
+{
+    if (target.result == ProjectOpenTarget::Result::Failed) {
+        clearLaunching(canonicalPath);
+        showLaunchError(target.error);
+        refresh();
+        return;
+    }
+    if (target.result != ProjectOpenTarget::Result::Ready) {
+        const ProjectOpenTarget chosen =
+            ProjectOpenFlow::chooseTarget(store_, versions, this, target);
+        if (chosen.result != ProjectOpenTarget::Result::Ready) {
+            clearLaunching(canonicalPath);
+            renderProjects();
+            return;
+        }
+        renderProjects();
+        startPreparedLaunch(chosen.record, versions, chosen.buildId, token);
+        return;
+    }
+    finishLaunch(canonicalPath, decision, token);
+}
+
+void ProjectsPage::startPreparedLaunch(const ProjectRecord& record,
+                                       const std::vector<InstalledVersion>& versions,
+                                       const QString& buildId, quint64 token)
+{
+    const QString canonicalPath = record.canonicalPath;
+    const QPointer<ProjectsPage> self(this);
+    QThreadPool::globalInstance()->start(
+        [self, canonicalPath, record, versions, buildId, token]() {
+            const LaunchDecision decision = LaunchPreflight::evaluate(
+                record, versions, InstallIndex::snapshot(), buildId);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, canonicalPath, decision, token]() {
+                    if (!self || self->launchTokens_.value(canonicalPath) != token)
+                        return;
+                    self->finishLaunch(canonicalPath, decision, token);
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void ProjectsPage::finishLaunch(const QString& canonicalPath,
+                                const LaunchDecision& decision, quint64 token)
+{
+    store_->setLastPreflight(
+        canonicalPath,
+        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+    if (decision.verdict != LaunchVerdict::Ready) {
+        clearLaunching(canonicalPath);
+        showLaunchError(decision.reason);
+        refresh();
+        return;
+    }
+    StudioLaunchSpec spec;
+    spec.installPath = decision.version.installPath;
+    spec.executablePath = decision.version.executablePath;
+    spec.projectPath = canonicalPath;
+    QString error;
+    if (!StudioLauncher::start(spec, &error)) {
+        clearLaunching(canonicalPath);
+        showLaunchError(error);
+        refresh();
+        return;
+    }
+    const QPointer<ProjectsPage> self(this);
+    QTimer::singleShot(3500, this, [self, canonicalPath, token]() {
+        if (!self || self->launchTokens_.value(canonicalPath) != token)
+            return;
+        self->clearLaunching(canonicalPath);
+        self->renderProjects();
+    });
+}
+
+void ProjectsPage::clearLaunching(const QString& canonicalPath)
+{
+    launchingProjects_.remove(canonicalPath);
+    launchingStartedOpenedAt_.remove(canonicalPath);
+    launchTokens_.remove(canonicalPath);
 }
 
 void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
@@ -1290,8 +1242,12 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
     const auto removeSelected = [this, selectedPaths]() {
         QStringList failures;
         for (const auto& path : selectedPaths) {
-            if (!store_->removeProject(path))
+            if (!store_->removeProject(path)) {
                 failures.append(QDir::toNativeSeparators(path) + QStringLiteral(": ") + store_->lastError());
+                continue;
+            }
+            projectMetadata_.remove(path);
+            clearLaunching(path);
         }
         refresh();
         if (!failures.isEmpty())
@@ -1304,10 +1260,10 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
     menu.setAttribute(Qt::WA_TranslucentBackground);
     auto applyMenuPalette = [](QMenu* target) {
         QPalette palette = target->palette();
-        const QColor window(0x1D, 0x23, 0x30);
-        const QColor text(0xE0, 0xE0, 0xE0);
-        const QColor highlight(0x00, 0xF0, 0xFF);
-        const QColor highlightedText(0x00, 0x00, 0x00);
+        const QColor window = QApplication::palette().color(QPalette::Window);
+        const QColor text = QApplication::palette().color(QPalette::WindowText);
+        const QColor highlight = QApplication::palette().color(QPalette::Highlight);
+        const QColor highlightedText = QApplication::palette().color(QPalette::HighlightedText);
         for (const auto group : {QPalette::Active, QPalette::Inactive}) {
             palette.setColor(group, QPalette::Window, window);
             palette.setColor(group, QPalette::WindowText, text);
@@ -1348,11 +1304,11 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
         QAction* none = selectVersion->addAction(QCoreApplication::translate("HarkenHub", "No versions installed"));
         none->setEnabled(false);
     } else {
+        const auto suffixes = VersionScanner::disambiguationSuffixes(versions);
         for (const auto& version : versions) {
-            QString label =
-                QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(version.semanticVersion);
-            if (version.isLocalBuild())
-                label += QCoreApplication::translate("HarkenHub", " (Standalone)");
+            const QString label =
+                QCoreApplication::translate("HarkenHub", "HarkenStudio %1")
+                    .arg(version.semanticVersion + suffixes.value(version.buildId));
             const bool selected = !selectedBuildId.isEmpty() &&
                                   version.buildId == selectedBuildId;
             QAction* action = selectVersion->addAction(label);
@@ -1375,11 +1331,12 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
         refresh();
     });
 
+    const QString folderPath = QFileInfo(canonicalPath).absolutePath();
     QAction* openFolder =
         menu.addAction(QCoreApplication::translate("HarkenHub", "Open Project Folder"));
-    connect(openFolder, &QAction::triggered, this, [canonicalPath]() {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(
-            QFileInfo(canonicalPath).absolutePath()));
+    openFolder->setEnabled(QFileInfo(folderPath).isDir());
+    connect(openFolder, &QAction::triggered, this, [folderPath]() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folderPath));
     });
 
     QAction* remove = menu.addAction(QCoreApplication::translate("HarkenHub", "Remove from List"));

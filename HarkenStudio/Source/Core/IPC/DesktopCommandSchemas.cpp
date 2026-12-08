@@ -5,7 +5,7 @@
 #include <QSet>
 #include <climits>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 QJsonObject text(const QString& description = {})
@@ -76,7 +76,7 @@ const QMap<QString, QJsonObject>& schemas()
         result["get_list_items"] = target({{"max_items", integer(0, 5000)}});
         result["get_tree_data"] = target({{"max_depth", integer(1, 50)}});
         result["click_widget"] = target({{"button", choice({"left", "right", "middle"})},
-            {"double_click", flag(false)}});
+            {"double_click", flag(false)}, {"x", integer()}, {"y", integer()}});
         result["key_press"] = target({{"key", integer(1)}, {"modifiers", integer()}}, {"key"}, true);
         result["set_widget_value"] = target({{"value", QJsonObject{
             {"type", QJsonArray{"string", "number", "boolean"}},
@@ -92,6 +92,7 @@ const QMap<QString, QJsonObject>& schemas()
         const QJsonObject noCoordinates{{"not", anyCoordinate}};
         const QJsonObject coordinatePair{{"anyOf", QJsonArray{bothCoordinates, noCoordinates}}};
         result["open_context_menu"].insert("allOf", QJsonArray{coordinatePair});
+        result["click_widget"].insert("allOf", QJsonArray{coordinatePair});
         result["trigger_menu_action"] = target({{"action_text", text()}}, {"action_text"}, true);
         result["answer_dialog"] = object({{"response", text("Enabled button text, or accept/ok/reject/cancel where supported by the active dialog.")},
             {"text", QJsonObject{{"type", "string"}}}, {"path", text()}});
@@ -122,7 +123,8 @@ const QMap<QString, QJsonObject>& schemas()
         for (const auto* name : {"connect_nodes", "disconnect_nodes"})
             result[name] = object({{"output_node", integer(1, 4294967295.0)}, {"input_node", integer(1, 4294967295.0)},
                 {"output_node_kind", choice({"item", "bus"})}, {"input_node_kind", choice({"item", "bus"})},
-                {"edge_type", text("Connection kind supported by the active Blueprint source.")}}, {"output_node", "input_node"});
+                {"edge_type", text("Connection kind supported by the active Blueprint source.")},
+                {"send_type", choice({"Send", "Sidechain"})}, {"duck_target", flag(false)}}, {"output_node", "input_node"});
         result["set_node_override"] = object({{"node_id", integer(1, 4294967295.0)},
             {"override", QJsonObject{{"type", "boolean"}}}}, {"node_id", "override"});
         result["set_canvas_flow"] = object({{"direction", choice({"LR", "RL", "TB", "BT"})}}, {"direction"});

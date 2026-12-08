@@ -24,7 +24,7 @@ struct SetStorageMember {
                      std::size_t frames = 8) {
         const auto byteCount = std::max(std::size_t{64}, frames * sizeof(float));
         bytes.reset(static_cast<std::uint8_t*>(::operator new[](
-            byteCount, std::align_val_t{harken::kPackBlobAlign})));
+            byteCount, std::align_val_t{HK_PACK_BLOB_ALIGN})));
         std::memset(bytes.get(), 0, byteCount);
         auto* samples = reinterpret_cast<float*>(bytes.get());
         std::fill(samples, samples + frames, value);
@@ -52,7 +52,7 @@ TEST(CanonicalPackSetStorage, CompactMediaSharesExactBitsAndDistinguishesSignedZ
     for (const int path : {0, 1, 2}) {
         SCOPED_TRACE(path);
         harken::PCMRegistry registry;
-        harken::PackTable packs(3, 4);
+        harken::PackTable packs{};
         const auto sound = harkentest::ObjectId(100);
         SetStorageMember a(21, sound, 0.0f, frames), b(22, sound, 0.0f, frames),
                          negative(23, sound, -0.0f, frames);
@@ -78,14 +78,14 @@ TEST(CanonicalPackSetStorage, CompactMediaSharesExactBitsAndDistinguishesSignedZ
                     input.samples = &samples;
                 }
                 harken::PackTable::PreparedSetMutation prepared;
-                const bool alreadyRegistered = registry.CookieOf(sound) != 0;
+                const bool sharesRegistered = registry.CookieOf(sound) != 0 && &member != &negative;
                 const auto result = packs.PrepareCanonicalSet({input}, {}, registry, &prepared);
                 if (result == VN_OK) {
                     *handle = prepared.HandleAt(0);
                     packs.CommitPreparedSet(&prepared, registry);
                     if (path == 2) {
-                        EXPECT_EQ(alreadyRegistered, samples[0].IsPrepared());
-                        if (!alreadyRegistered)
+                        EXPECT_EQ(sharesRegistered, samples[0].IsPrepared());
+                        if (!sharesRegistered && &member != &negative)
                             EXPECT_EQ(preparedAddress, registry.Lookup(sound).channels[0]);
                     }
                 }
@@ -110,16 +110,21 @@ TEST(CanonicalPackSetStorage, CompactMediaSharesExactBitsAndDistinguishesSignedZ
         ASSERT_EQ(VN_OK, load(b, &handles[1]));
         EXPECT_EQ(cookie, registry.CookieOf(sound));
         EXPECT_EQ(original.channels[0], registry.Lookup(sound).channels[0]);
-        EXPECT_EQ(VN_IN_USE, load(negative, &handles[2]));
-        EXPECT_EQ(0u, handles[2]);
+        ASSERT_EQ(VN_OK, load(negative, &handles[2]));
+        EXPECT_NE(0u, handles[2]);
         EXPECT_EQ(cookie, registry.CookieOf(sound));
+        harken::PCMRegistry::PackReference negativeReference;
+        harken::PackResourceRevisionToken negativeToken = 0;
+        harken::PackRevisionKey negativeKey{};
+        ASSERT_TRUE(packs.ActiveRevisionIdentity(handles[2], &negativeKey, &negativeToken));
+        ASSERT_EQ(VN_OK, packs.LookupExactReference(negativeToken, sound,
+                                                    registry, &negativeReference));
+        const auto replaced = negativeReference.View();
+        EXPECT_EQ(harken::PcmSampleFormat::Float32, replaced.sampleFormat);
         ASSERT_EQ(VN_OK, packs.Unload(handles[0], registry));
         EXPECT_EQ(original.channels[0], registry.Lookup(sound).channels[0]);
         ASSERT_EQ(VN_OK, packs.Unload(handles[1], registry));
-        ASSERT_EQ(VN_OK, load(negative, &handles[2]));
-        const auto replaced = registry.Lookup(sound);
-        EXPECT_EQ(harken::PcmSampleFormat::Float32, replaced.sampleFormat);
-        EXPECT_EQ(original.contentRevision, replaced.contentRevision);
+        EXPECT_EQ(0u, registry.CookieOf(sound));
         const float expected = -0.0f;
         const float actual = replaced.ReadSample(0, frames - 1);
         EXPECT_EQ(0, std::memcmp(&expected, &actual, sizeof(float)));
@@ -372,7 +377,7 @@ TEST(CanonicalPackSetStorage, WindowedDuplicateSharesOnlyExactUnpublishedSamples
 
 TEST(CanonicalPackSetStorage, DistinctHandlesAndTokensShareEqualMedia) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation prepared;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &prepared));
@@ -396,7 +401,7 @@ TEST(CanonicalPackSetStorage, DistinctHandlesAndTokensShareEqualMedia) {
 
 TEST(CanonicalPackSetStorage, EqualMediaRevisionsDoNotPinOldRowsForCurrentReaders) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 1, 1);
+    harken::PackTable packs{};
     const auto sound = harkentest::ObjectId(100);
     SetStorageMember member(21, sound, 0.25f);
     harken::PackTable::PreparedSetMutation initial;
@@ -430,7 +435,7 @@ TEST(CanonicalPackSetStorage, EqualMediaRevisionsDoNotPinOldRowsForCurrentReader
 
 TEST(CanonicalPackSetStorage, KeptOwnerSurvivesSharedOwnerRemovalAndOldReaderReplacement) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4, 2);
+    harken::PackTable packs{};
     const auto sound = harkentest::ObjectId(100);
     SetStorageMember a(21, sound, 0.25f), b(22, sound, 0.25f);
     harken::PackTable::PreparedSetMutation first;
@@ -479,7 +484,7 @@ TEST(CanonicalPackSetStorage, KeptOwnerSurvivesSharedOwnerRemovalAndOldReaderRep
 
 TEST(CanonicalPackSetStorage, MixedKeepMutationsPreserveDistinctTokensAndOldReaders) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(3, 8, 4);
+    harken::PackTable packs{};
     const auto soundA = harkentest::ObjectId(100), soundB = harkentest::ObjectId(101);
     SetStorageMember init(20, harkentest::ObjectId(99), 0.0f);
     SetStorageMember a(21, soundA, 0.25f), b(22, soundB, 0.5f);
@@ -528,7 +533,7 @@ TEST(CanonicalPackSetStorage, MixedKeepMutationsPreserveDistinctTokensAndOldRead
 
 TEST(CanonicalPackSetStorage, CancellationPreservesHandleTokenAndCookieFloors) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(101), 0.5f);
     VnPackHandle handle = 0;
     harken::PackResourceRevisionToken token = 0;
@@ -549,24 +554,131 @@ TEST(CanonicalPackSetStorage, CancellationPreservesHandleTokenAndCookieFloors) {
     EXPECT_EQ(2u, registry.CookieOf(harkentest::ObjectId(101)));
 }
 
-TEST(CanonicalPackSetStorage, LaterSharedMismatchPublishesNothing) {
+TEST(CanonicalPackSetStorage, IndependentOwnersKeepDifferentContentForOneSound) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
+    const auto sound = harkentest::ObjectId(100);
+    SetStorageMember a(21, sound, 0.25f), b(22, sound, 0.5f), c(23, sound, 0.5f);
+    harken::PackTable::PreparedSetMutation initial;
+    ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &initial));
+    const auto tokenA = initial.ResourceTokenAt(0), tokenB = initial.ResourceTokenAt(1);
+    packs.CommitPreparedSet(&initial, registry);
+    harken::PCMRegistry::PackReference first, second, shared;
+    ASSERT_EQ(VN_OK, packs.LookupExactReference(tokenA, sound, registry, &first));
+    ASSERT_EQ(VN_OK, packs.LookupExactReference(tokenB, sound, registry, &second));
+    EXPECT_FLOAT_EQ(0.25f, first.View().ReadSample(0, 0));
+    EXPECT_FLOAT_EQ(0.5f, second.View().ReadSample(0, 0));
+    EXPECT_FALSE(first.SharesEntry(second));
+    EXPECT_FLOAT_EQ(0.25f, registry.Lookup(sound).ReadSample(0, 0));
+    harken::PackTable::PreparedSetMutation third;
+    ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({c.Input()}, {}, registry, &third));
+    const auto tokenC = third.ResourceTokenAt(0);
+    packs.CommitPreparedSet(&third, registry);
+    ASSERT_EQ(VN_OK, packs.LookupExactReference(tokenC, sound, registry, &shared));
+    EXPECT_TRUE(second.SharesEntry(shared));
+    EXPECT_FLOAT_EQ(0.25f, registry.Lookup(sound).ReadSample(0, 0));
+}
+
+TEST(CanonicalPackSetStorage, IndependentContentSurvivesRawReaderWithoutReferenceOwners) {
+    harken::PCMRegistry registry;
+    harken::PackTable packs{};
+    const auto sound = harkentest::ObjectId(100);
+    SetStorageMember a(21, sound, 0.25f), b(22, sound, 0.5f), next(22, sound, 0.75f);
+    VnPackHandle handleB = 0;
+    harken::PackResourceRevisionToken tokenB = 0;
+    {
+        harken::PackTable::PreparedSetMutation initial;
+        ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &initial));
+        handleB = initial.HandleAt(1);
+        tokenB = initial.ResourceTokenAt(1);
+        packs.CommitPreparedSet(&initial, registry);
+    }
+    harken::PCMView raw;
+    ASSERT_EQ(VN_OK, packs.LookupExact(tokenB, sound, registry, &raw));
+    ASSERT_NE(nullptr, raw.useCount);
+    raw.useCount->fetch_add(1, std::memory_order_acq_rel);
+    EXPECT_EQ(VN_IN_USE, packs.CanUnload(handleB, registry));
+    {
+        harken::PackTable::PreparedSetMutation replacement;
+        ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({next.Input(handleB)}, {}, registry, &replacement));
+        const auto bytes = packs.Entries(handleB)->front().registration.Cost().privateBytes;
+        ASSERT_GT(bytes, 0u);
+        EXPECT_FALSE(packs.FitsResidentMediaBudget(replacement, 2 * bytes, 0));
+        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 3 * bytes, 0));
+        raw.useCount->fetch_sub(1, std::memory_order_acq_rel);
+        EXPECT_TRUE(packs.FitsResidentMediaBudget(replacement, 2 * bytes, 0));
+        raw.useCount->fetch_add(1, std::memory_order_acq_rel);
+        packs.CommitPreparedSet(&replacement, registry);
+    }
+    packs.SweepRetiring(+[](void*, harken::PackResourceRevisionToken) { return false; });
+    EXPECT_EQ(1u, packs.RetiringCount());
+    EXPECT_FLOAT_EQ(0.5f, raw.ReadSample(0, 7));
+    harken::PCMView held;
+    EXPECT_EQ(VN_OK, packs.LookupExact(tokenB, sound, registry, &held));
+    raw.useCount->fetch_sub(1, std::memory_order_acq_rel);
+    packs.SweepRetiring(+[](void*, harken::PackResourceRevisionToken) { return false; });
+    EXPECT_EQ(0u, packs.RetiringCount());
+    EXPECT_NE(VN_OK, packs.LookupExact(tokenB, sound, registry, &held));
+    EXPECT_FLOAT_EQ(0.25f, registry.Lookup(sound).ReadSample(0, 0));
+}
+
+TEST(CanonicalPackSetStorage, EqualContentReregistrationSharesStorageWithoutRevivingCookie) {
+    harken::PCMRegistry registry;
+    harken::PackTable packs{};
+    const auto sound = harkentest::ObjectId(100);
+    SetStorageMember a(21, sound, 0.25f), b(22, sound, 0.25f);
+    harken::PackTable::PreparedSetMutation first;
+    ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
+    packs.CommitPreparedSet(&first, registry);
+    const auto cookie = registry.CookieOf(sound);
+    const auto old = registry.Lookup(sound);
+    ASSERT_EQ(VN_OK, registry.UnregisterPCM(sound));
+    harken::PackTable::PreparedSetMutation second;
+    ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({b.Input()}, {}, registry, &second));
+    packs.CommitPreparedSet(&second, registry);
+    EXPECT_NE(cookie, registry.CookieOf(sound));
+    std::vector<float> replacement(8, .75f);
+    const float* replacementChannel = replacement.data();
+    VnPCMDesc desc{};
+    desc.structSize = sizeof(desc); desc.sampleRate = 48000; desc.channels = 1;
+    desc.frames = replacement.size(); desc.layout = VN_PCM_LAYOUT_PLANAR;
+    desc.policy = VN_PCM_POLICY_COPY; desc.samplesPlanar = &replacementChannel;
+    harken::PCMRegistry::PreparedReplaceToken replace;
+    ASSERT_EQ(VN_OK, registry.PrepareReplacePCM(sound, &desc, &replace));
+    EXPECT_EQ(old.useCount, replace.GenerationIdentity());
+
+    EXPECT_EQ(old.channels[0], registry.Lookup(sound).channels[0]);
+    old.useCount->fetch_add(1, std::memory_order_acq_rel);
+    EXPECT_EQ(VN_IN_USE, registry.UnregisterPCM(sound));
+    EXPECT_EQ(VN_IN_USE, packs.CanUnload(second.HandleAt(0), registry));
+    old.useCount->fetch_sub(1, std::memory_order_acq_rel);
+    ASSERT_EQ(VN_OK, packs.Unload(second.HandleAt(0), registry));
+    EXPECT_EQ(0u, registry.CookieOf(sound));
+    harken::PCMView stillOwned;
+    ASSERT_EQ(VN_OK, packs.LookupExact(first.ResourceTokenAt(0), sound, registry, &stillOwned));
+    EXPECT_FLOAT_EQ(0.25f, stillOwned.ReadSample(0, 7));
+    ASSERT_EQ(VN_OK, packs.Unload(first.HandleAt(0), registry));
+    EXPECT_EQ(0u, registry.Count());
+}
+
+TEST(CanonicalPackSetStorage, LaterInvalidMediaPublishesNothing) {
+    harken::PCMRegistry registry;
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.5f);
+    b.media[0].sampleRate = 0;
     harken::PackTable::PreparedSetMutation refused;
-    EXPECT_EQ(VN_IN_USE, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &refused));
+    EXPECT_EQ(VN_INVALID_ARG, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &refused));
     EXPECT_FALSE(refused.IsPrepared());
     EXPECT_EQ(0u, packs.LoadedCount());
     EXPECT_EQ(0u, registry.CookieOf(harkentest::ObjectId(100)));
-    EXPECT_EQ(harkentest::ObjectId(100u), packs.ConflictingSoundId());
     harken::PackTable::PreparedSetMutation retry;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &retry));
     EXPECT_EQ(1u, retry.ResourceTokenAt(0));
 }
 
-TEST(CanonicalPackSetStorage, SharedRevisionRequiresAllOwnersAndKeepsOldClosure) {
+TEST(CanonicalPackSetStorage, PartialSharedRevisionKeepsOtherOwnerAndOldClosure) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &first));
@@ -586,7 +698,13 @@ TEST(CanonicalPackSetStorage, SharedRevisionRequiresAllOwnersAndKeepsOldClosure)
     EXPECT_FLOAT_EQ(0.25f, registry.Lookup(harkentest::ObjectId(100)).ReadSample(0, 0));
     packs.SetStorageCommitPageLimitsForTests(0, 0, SIZE_MAX);
     harken::PackTable::PreparedSetMutation partial;
-    EXPECT_EQ(VN_IN_USE, packs.PrepareCanonicalSet({changedA.Input(handleA)}, {}, registry, &partial));
+    ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({changedA.Input(handleA)}, {}, registry, &partial));
+    packs.CommitPreparedSet(&partial, registry);
+    harken::PCMRegistry::PackReference partialA, unchangedB;
+    ASSERT_EQ(VN_OK, packs.LookupExactReference(partial.ResourceTokenAt(0), harkentest::ObjectId(100), registry, &partialA));
+    ASSERT_EQ(VN_OK, packs.LookupExactReference(tokenB, harkentest::ObjectId(100), registry, &unchangedB));
+    EXPECT_FLOAT_EQ(0.75f, partialA.View().ReadSample(0, 0));
+    EXPECT_FLOAT_EQ(0.25f, unchangedB.View().ReadSample(0, 0));
     EXPECT_FLOAT_EQ(0.25f, registry.Lookup(harkentest::ObjectId(100)).ReadSample(0, 0));
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet(
         {changedA.Input(handleA), changedB.Input(handleB)}, {}, registry, &next));
@@ -607,7 +725,7 @@ TEST(CanonicalPackSetStorage, SharedRevisionRequiresAllOwnersAndKeepsOldClosure)
 
 TEST(CanonicalPackSetStorage, FullTableReusesRemovedSlotWithFreshHandle) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(101), 0.5f), c(23, harkentest::ObjectId(102), 0.75f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &first));
@@ -627,9 +745,9 @@ TEST(CanonicalPackSetStorage, FullTableReusesRemovedSlotWithFreshHandle) {
     EXPECT_NE(0u, registry.CookieOf(harkentest::ObjectId(102)));
 }
 
-TEST(CanonicalPackSetStorage, LateRetirementCapacityFailureCancelsAllReservations) {
+TEST(CanonicalPackSetStorage, RetirementGrowthFailureCancelsReservations) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 1);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(101), 0.5f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &first));
@@ -637,19 +755,21 @@ TEST(CanonicalPackSetStorage, LateRetirementCapacityFailureCancelsAllReservation
     const auto handleA = first.HandleAt(0), handleB = first.HandleAt(1);
     const auto cookie = registry.CookieOf(harkentest::ObjectId(100));
     harken::PackTable::PreparedSetMutation refused;
+    packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, 0);
     EXPECT_EQ(VN_BACKPRESSURE, packs.PrepareCanonicalSet(
         {a.Input(handleA), b.Input(handleB)}, {}, registry, &refused));
     EXPECT_FALSE(refused.IsPrepared());
     EXPECT_EQ(2u, packs.LoadedCount());
     EXPECT_EQ(cookie, registry.CookieOf(harkentest::ObjectId(100)));
     harken::PackTable::PreparedSetMutation retry;
+    packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(handleA)}, {}, registry, &retry));
     EXPECT_EQ(3u, retry.ResourceTokenAt(0));
 }
 
 TEST(CanonicalPackSetStorage, PcmAllocationFailureRestoresAllReservations) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &first));
@@ -714,7 +834,7 @@ TEST(CanonicalPackSetStorage, AllocationProbeDetectsNormalArrayAlignedAndNothrow
 
 TEST(CanonicalPackSetStorage, CommitHasNoAllocationsWithReplacementAndSharedFanout) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(3, 6, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f), c(23, harkentest::ObjectId(101), 0.5f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input(), c.Input()}, {}, registry, &first));
@@ -749,9 +869,9 @@ TEST(CanonicalPackSetStorage, LoopViewAndContentIdentityMatchDirectRegistration)
                             harken::PcmLoopRegion{2, 6},
                             harken::PcmLoopRegion{2, 0}}) {
         harken::PCMRegistry registry, direct;
-        harken::PackTable packs(2, 4);
+        harken::PackTable packs{};
         SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f);
-        a.media[0].flags = b.media[0].flags = harken::kPackFlagLoopable;
+        a.media[0].flags = b.media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
         a.media[0].loopStartFrame = b.media[0].loopStartFrame = loop.startFrame;
         a.media[0].loopEndFrame = b.media[0].loopEndFrame = loop.endFrame;
         harken::PackTable::PreparedSetMutation first;
@@ -786,7 +906,7 @@ TEST(CanonicalPackSetStorage, LoopViewAndContentIdentityMatchDirectRegistration)
 
 TEST(CanonicalPackSetStorage, DefaultAndNonLoopableInputsHaveEmptyLoop) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 2);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     a.media[0].loopStartFrame = 2;
     a.media[0].loopEndFrame = 6;
@@ -802,7 +922,7 @@ TEST(CanonicalPackSetStorage, DefaultAndNonLoopableInputsHaveEmptyLoop) {
 
 TEST(CanonicalPackSetStorage, SinglePackEofLoopLoadsSharesAndReplaces) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4, 4);
+    harken::PackTable packs{};
     const auto sound = harkentest::ObjectId(100);
     const auto entriesFor = [](const SetStorageMember& member) {
         std::vector<harken::PackEntry> entries(1);
@@ -816,7 +936,7 @@ TEST(CanonicalPackSetStorage, SinglePackEofLoopLoadsSharesAndReplaces) {
     };
     SetStorageMember a(21, sound, 0.25f), b(22, sound, 0.25f), next(21, sound, 0.5f);
     for (auto* member : {&a, &b, &next}) {
-        member->media[0].flags = harken::kPackFlagLoopable;
+        member->media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
         member->media[0].loopStartFrame = 2;
         member->media[0].loopEndFrame = 0;
     }
@@ -885,34 +1005,49 @@ TEST(CanonicalPackSetStorage, SinglePackEofLoopLoadsSharesAndReplaces) {
     EXPECT_EQ(0u, registry.Count());
 }
 
-TEST(CanonicalPackSetStorage, MetadataMismatchPublishesNothing) {
+TEST(CanonicalPackSetStorage, IndependentMetadataRemainsBoundToEachOwner) {
     for (int field = 0; field < 6; ++field) {
         harken::PCMRegistry registry;
-        harken::PackTable packs(2, 4);
+        harken::PackTable packs{};
         SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f);
         switch (field) {
         case 0: b.media[0].sampleRate = 44100; break;
         case 1: b.media[0].frameCount = 4; break;
         case 2: b.media[0].channelCount = 2; b.media[0].frameCount = 4; break;
-        case 3: b.media[0].flags = harken::kPackFlagLoopable; break;
-        case 4: a.media[0].flags = b.media[0].flags = harken::kPackFlagLoopable;
+        case 3: b.media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE; break;
+        case 4: a.media[0].flags = b.media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
                 b.media[0].loopStartFrame = 2; b.media[0].loopEndFrame = a.media[0].loopEndFrame = 6; break;
-        case 5: a.media[0].flags = b.media[0].flags = harken::kPackFlagLoopable;
+        case 5: a.media[0].flags = b.media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
                 a.media[0].loopEndFrame = 6; b.media[0].loopEndFrame = 7; break;
         }
-        harken::PackTable::PreparedSetMutation refused;
-        EXPECT_EQ(VN_IN_USE, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &refused));
-        EXPECT_FALSE(refused.IsPrepared());
-        EXPECT_EQ(0u, packs.LoadedCount());
-        EXPECT_EQ(0u, registry.CookieOf(harkentest::ObjectId(100)));
+        harken::PackTable::PreparedSetMutation prepared;
+        ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &prepared));
+        packs.CommitPreparedSet(&prepared, registry);
+        harken::PCMRegistry::PackReference refs[2];
+        for (std::size_t i = 0; i < 2; ++i) {
+            ASSERT_EQ(VN_OK, packs.LookupExactReference(prepared.ResourceTokenAt(i), a.media[0].soundId, registry, &refs[i]));
+            const auto& media = i == 0 ? a.media[0] : b.media[0];
+            const auto facts = refs[i].Facts();
+            EXPECT_EQ(media.sampleRate, facts.sampleRate);
+            EXPECT_EQ(media.channelCount, facts.channelCount);
+            EXPECT_EQ(media.frameCount, facts.frames);
+            const harken::PcmLoopRegion loop = (media.flags & HK_PACK_MEDIA_FLAG_LOOPABLE) != 0
+                ? harken::PcmLoopRegion{media.loopStartFrame, media.loopStartFrame != 0 && media.loopEndFrame == 0 ? media.frameCount : media.loopEndFrame}
+                : harken::PcmLoopRegion{};
+            EXPECT_EQ(loop.startFrame, facts.loop.startFrame);
+            EXPECT_EQ(loop.endFrame, facts.loop.endFrame);
+            EXPECT_FLOAT_EQ(0.25f, refs[i].View().ReadSample(0, 0));
+        }
+        EXPECT_FALSE(refs[0].SharesEntry(refs[1]));
+        EXPECT_EQ(refs[0].Cookie(), registry.CookieOf(a.media[0].soundId));
     }
 }
 
 TEST(CanonicalPackSetStorage, LoopOnlyReplacementChangesIdentityAndKeepsOldClosure) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 2, 2);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
-    a.media[0].flags = harken::kPackFlagLoopable;
+    a.media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
     a.media[0].loopEndFrame = 6;
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -938,7 +1073,7 @@ TEST(CanonicalPackSetStorage, LoopOnlyReplacementChangesIdentityAndKeepsOldClosu
 
 TEST(CanonicalPackSetStorage, MoveAndExplicitCancelReleaseReservations) {
     harken::PCMRegistry registry, otherRegistry;
-    harken::PackTable packs(1, 1), otherPacks(1, 1);
+    harken::PackTable packs{}, otherPacks{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -965,7 +1100,7 @@ TEST(CanonicalPackSetStorage, MoveAndExplicitCancelReleaseReservations) {
 
 TEST(CanonicalPackSetStorage, RemovalOnlyPreservesSharedMediaUntilLastOwner) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4, 2);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input(), b.Input()}, {}, registry, &first));
@@ -993,7 +1128,7 @@ TEST(CanonicalPackSetStorage, RemovalOnlyPreservesSharedMediaUntilLastOwner) {
 
 TEST(CanonicalPackSetStorage, SampleBackingFailurePreservesPublishedGeneration) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 1);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(21, harkentest::ObjectId(100), 0.75f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1016,7 +1151,7 @@ TEST(CanonicalPackSetStorage, SampleBackingFailurePreservesPublishedGeneration) 
 
 TEST(CanonicalPackSetStorage, DuplicateIdentityAndInvalidHandlesDoNotPublish) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), duplicate(21, harkentest::ObjectId(101), 0.5f), other(22, harkentest::ObjectId(101), 0.5f);
     harken::PackTable::PreparedSetMutation refused;
     EXPECT_EQ(VN_INVALID_ARG, packs.PrepareCanonicalSet({a.Input(), duplicate.Input()}, {}, registry, &refused));
@@ -1045,7 +1180,7 @@ TEST(CanonicalPackSetStorage, DuplicateIdentityAndInvalidHandlesDoNotPublish) {
 
 TEST(CanonicalPackSetStorage, RetainedTokenListIsValueOnly) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 2);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1067,7 +1202,7 @@ TEST(CanonicalPackSetStorage, RetainedTokenListIsValueOnly) {
 
 TEST(CanonicalPackSetStorage, InvalidCommitCannotMutateOwnersAndRemainsCancelable) {
     harken::PCMRegistry registry, wrongRegistry;
-    harken::PackTable packs(1, 1), wrongOwner(1, 1);
+    harken::PackTable packs{}, wrongOwner{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1099,12 +1234,12 @@ TEST(CanonicalPackSetStorage, InvalidCommitCannotMutateOwnersAndRemainsCancelabl
 
 TEST(CanonicalPackSetStorage, LegacyEmptyLoopRegistrationIsNotReusedForAuthoredLoop) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember legacy(21, harkentest::ObjectId(100), 0.25f), current(21, harkentest::ObjectId(100), 0.25f), shared(22, harkentest::ObjectId(100), 0.25f);
     // The predecessor has no authored loop; do not rely on registration
     // discarding loop facts to construct the different content identity.
     for (auto* member : {&current, &shared}) {
-        member->media[0].flags = harken::kPackFlagLoopable;
+        member->media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
         member->media[0].loopStartFrame = 2;
         member->media[0].loopEndFrame = 6;
     }
@@ -1136,7 +1271,7 @@ TEST(CanonicalPackSetStorage, LegacyEmptyLoopRegistrationIsNotReusedForAuthoredL
 
 TEST(CanonicalPackSetStorage, EqualLegacyReferenceMediaCannotAcquireAnotherPackOwner) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     const auto sound = harkentest::ObjectId(100);
     SetStorageMember legacy(21, sound, 0.25f), shared(22, sound, 0.25f);
     std::vector<harken::PackEntry> entries(1);
@@ -1166,15 +1301,16 @@ TEST(CanonicalPackSetStorage, EqualLegacyReferenceMediaCannotAcquireAnotherPackO
     EXPECT_EQ(0u, registry.Count());
 }
 
-TEST(CanonicalPackSetStorage, FullTableAndInvalidArgumentsKeepCurrentGeneration) {
+TEST(CanonicalPackSetStorage, CancelledGrowthAndInvalidArgumentsKeepCurrentGeneration) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 1);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(101), 0.5f);
     harken::PackTable::PreparedSetMutation first;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
     packs.CommitPreparedSet(&first, registry);
     harken::PackTable::PreparedSetMutation refused;
-    EXPECT_EQ(VN_NO_PACK, packs.PrepareCanonicalSet({b.Input()}, {}, registry, &refused));
+    ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({b.Input()}, {}, registry, &refused));
+    packs.CancelPreparedSet(&refused);
     EXPECT_EQ(VN_INVALID_ARG, packs.PrepareCanonicalSet({b.Input()}, {}, registry, nullptr));
     auto bad = b.Input();
     bad.media = nullptr;
@@ -1190,7 +1326,7 @@ TEST(CanonicalPackSetStorage, FullTableAndInvalidArgumentsKeepCurrentGeneration)
 
 TEST(CanonicalPackSetStorage, OverlappingPairPreparePreservesFirstTransaction) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(101), 0.5f);
     harken::PackTable::PreparedSetMutation first, refused;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1216,7 +1352,7 @@ TEST(CanonicalPackSetStorage, OverlappingPairPreparePreservesFirstTransaction) {
 
 TEST(CanonicalPackSetStorage, SameTableBlocksOtherRegistryUntilCancellation) {
     harken::PCMRegistry registry, otherRegistry;
-    harken::PackTable packs(2, 4);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first, refused;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1233,7 +1369,7 @@ TEST(CanonicalPackSetStorage, SameTableBlocksOtherRegistryUntilCancellation) {
 
 TEST(CanonicalPackSetStorage, SameRegistryBlocksOtherTableUntilCommit) {
     harken::PCMRegistry registry;
-    harken::PackTable packs(1, 2), otherPacks(1, 2);
+    harken::PackTable packs{}, otherPacks{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f), b(22, harkentest::ObjectId(101), 0.5f);
     harken::PackTable::PreparedSetMutation first, refused;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1251,7 +1387,7 @@ TEST(CanonicalPackSetStorage, SameRegistryBlocksOtherTableUntilCommit) {
 
 TEST(CanonicalPackSetStorage, ForeignLiveOutputDoesNotReserveOrCancelEitherPair) {
     harken::PCMRegistry registry, otherRegistry;
-    harken::PackTable packs(1, 2), otherPacks(1, 2);
+    harken::PackTable packs{}, otherPacks{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first, independent;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));
@@ -1266,7 +1402,7 @@ TEST(CanonicalPackSetStorage, ForeignLiveOutputDoesNotReserveOrCancelEitherPair)
 
 TEST(CanonicalPackSetStorage, MovesKeepSourceReservationAndReleaseOldTargetPair) {
     harken::PCMRegistry registry, otherRegistry;
-    harken::PackTable packs(1, 2), otherPacks(1, 2);
+    harken::PackTable packs{}, otherPacks{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     {
         harken::PackTable::PreparedSetMutation source, target;
@@ -1290,7 +1426,7 @@ TEST(CanonicalPackSetStorage, MovesKeepSourceReservationAndReleaseOldTargetPair)
 
 TEST(CanonicalPackSetStorage, InvalidCommitKeepsPendingReservationUntilCorrectCommit) {
     harken::PCMRegistry registry, wrongRegistry;
-    harken::PackTable packs(1, 2);
+    harken::PackTable packs{};
     SetStorageMember a(21, harkentest::ObjectId(100), 0.25f);
     harken::PackTable::PreparedSetMutation first, refused;
     ASSERT_EQ(VN_OK, packs.PrepareCanonicalSet({a.Input()}, {}, registry, &first));

@@ -11,7 +11,7 @@
 #include <algorithm>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 const TransitionOptionEffect& TransitionFieldGating::exit(TransitionExitTiming timing) const
 {

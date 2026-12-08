@@ -5,7 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
@@ -49,14 +49,6 @@ bool registerBackgroundOnLogin()
         return false;
     const QByteArray data = plist.toUtf8();
     return file.write(data) == data.size();
-}
-
-bool unregisterBackgroundOnLogin()
-{
-    const QString path = agentPlistPath();
-    if (!QFile::exists(path))
-        return true;
-    return QFile::remove(path);
 }
 
 bool isBackgroundOnLoginRegistered()

@@ -4,10 +4,11 @@
 #include <DockWidget.h>
 
 #include <QString>
+#include <QSize>
 
 class QWidget;
 
-namespace VNX {
+namespace harken::studio {
 
 struct WorkspaceDockCreateSpec
 {
@@ -21,6 +22,7 @@ struct WorkspaceDockCreateSpec
     QWidget* anchor = nullptr;
     double initialShare = 0.0;
     QWidget* lastAnchor = nullptr;
+    QSize initialFloatingSize = {};
 };
 
 class WorkspaceDockFactory

@@ -13,7 +13,7 @@
 
 #include <algorithm>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -43,7 +43,7 @@ void emitChanged(ProjectItem* item, const QString& propName)
     emit ProjectManager::instance().itemPropertyChanged(item, propName);
 }
 
-harkenprojectschema::AuthoringGuid authoringGuid(const QUuid& guid)
+harken::studio::project_schema::AuthoringGuid authoringGuid(const QUuid& guid)
 {
     const auto bytes = guid.toRfc4122();
     return {qFromBigEndian<quint64>(bytes.constData()),
@@ -57,7 +57,7 @@ FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
     request.group = FieldGroupId::Output;
     request.scopes.shared = true;
     request.expectedBefore = item.fieldGroups;
-    harkenprojectschema::AuthoringGuid target{};
+    harken::studio::project_schema::AuthoringGuid target{};
     if (targetBusId != 0) {
         const auto* bus = ProjectManager::instance().findBusItem(targetBusId);
         if (!bus) {
@@ -74,7 +74,7 @@ FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
 }
 
 FieldGroupEditResult prepareSendEdit(ProjectItem& item, uint32_t targetBusId, bool connect,
-                                    SendMode mode = SendMode::Mix)
+                                     SendType type, bool duckTarget)
 {
     const auto* bus = ProjectManager::instance().findBusItem(targetBusId);
     if (!bus) {
@@ -83,20 +83,39 @@ FieldGroupEditResult prepareSendEdit(ProjectItem& item, uint32_t targetBusId, bo
                                       QStringLiteral("Target Bus does not exist")});
         return result;
     }
-    auto sends = item.fieldGroups.send.shared.localHistory.value_or(SendFieldGroup{});
     const auto target = authoringGuid(bus->guid);
-    const auto existing = std::find_if(sends.sends.begin(), sends.sends.end(),
-        [&](const auto& row) { return row.targetBusID == target && row.mode == mode; });
-    if (connect && existing == sends.sends.end())
-        sends.sends.push_back({target, 0.0f, mode});
-    else if (!connect && existing != sends.sends.end())
-        sends.sends.erase(existing);
+    const auto edit = [&](auto rows) {
+        using Row = typename decltype(rows)::value_type;
+        const auto existing = std::find_if(rows.begin(), rows.end(), [&](const Row& row) {
+            if constexpr (requires { row.duckTarget; }) return row.targetBusID == target && row.duckTarget == duckTarget;
+            else return row.targetBusID == target;
+        });
+        if (connect && existing == rows.end()) {
+            Row row;
+            row.id = authoringGuid(QUuid::createUuid());
+            row.targetBusID = target;
+            if constexpr (requires { row.duckTarget; }) row.duckTarget = duckTarget;
+            rows.push_back(std::move(row));
+        } else if (!connect && existing != rows.end()) {
+            rows.erase(existing);
+        }
+        return rows;
+    };
     FieldGroupEditRequest request;
     request.definition = item.guid;
-    request.group = FieldGroupId::Send;
     request.scopes.shared = true;
     request.expectedBefore = item.fieldGroups;
-    request.operation = ReplaceFieldGroupSends{std::move(sends)};
+    if (type == SendType::Sidechain) {
+        auto sidechains = item.fieldGroups.sidechain.shared.localHistory.value_or(SidechainFieldGroup{});
+        sidechains.sidechains = edit(std::move(sidechains.sidechains));
+        request.group = FieldGroupId::Sidechain;
+        request.operation = ReplaceFieldGroupSidechains{std::move(sidechains)};
+    } else {
+        auto sends = item.fieldGroups.send.shared.localHistory.value_or(SendFieldGroup{});
+        sends.sends = edit(std::move(sends.sends));
+        request.group = FieldGroupId::Send;
+        request.operation = ReplaceFieldGroupSends{std::move(sends)};
+    }
     return prepareFieldGroupEdit(*ProjectManager::instance().currentProject(), request);
 }
 
@@ -136,8 +155,8 @@ bool restoreSendState(const std::optional<BusSendState>& state)
 BlueprintConnectCommand::BlueprintConnectCommand(uint32_t fromItemId,
                                                  uint32_t toId,
                                                  Effective effectiveType,
-                                                 VNX::UndoCommand* parent)
-    : VNX::UndoCommand(QObject::tr("Blueprint Connect"), parent)
+                                                 harken::studio::UndoCommand* parent)
+    : harken::studio::UndoCommand(QObject::tr("Blueprint Connect"), parent)
     , fromItemId_(fromItemId)
     , toId_(toId)
     , effective_(effectiveType)
@@ -218,8 +237,8 @@ QString BlueprintConnectCommand::error() const
 BlueprintDisconnectCommand::BlueprintDisconnectCommand(uint32_t fromItemId,
                                                        uint32_t toId,
                                                        Kind kind,
-                                                       VNX::UndoCommand* parent)
-    : VNX::UndoCommand(QObject::tr("Blueprint Disconnect"), parent)
+                                                       harken::studio::UndoCommand* parent)
+    : harken::studio::UndoCommand(QObject::tr("Blueprint Disconnect"), parent)
     , fromItemId_(fromItemId)
     , toId_(toId)
     , kind_(kind)
@@ -300,8 +319,8 @@ QString BlueprintDisconnectCommand::error() const
 BlueprintOverrideToggleCommand::BlueprintOverrideToggleCommand(uint32_t itemId,
                                                                bool newOverride,
                                                                uint32_t autoRouteToBusId,
-                                                               VNX::UndoCommand* parent)
-    : VNX::UndoCommand(QObject::tr("Blueprint Override Toggle"), parent)
+                                                               harken::studio::UndoCommand* parent)
+    : harken::studio::UndoCommand(QObject::tr("Blueprint Override Toggle"), parent)
     , itemId_(itemId)
     , newOverride_(newOverride)
     , autoRouteToBusId_(autoRouteToBusId)
@@ -355,15 +374,18 @@ void BlueprintOverrideToggleCommand::undo()
 
 BlueprintSendConnectCommand::BlueprintSendConnectCommand(uint32_t fromBusId,
                                                          uint32_t targetBusId,
-                                                         VNX::UndoCommand* parent)
-    : VNX::UndoCommand(QObject::tr("Blueprint Send Connect"), parent)
+                                                         SendType type, bool duckTarget,
+                                                         harken::studio::UndoCommand* parent)
+    : harken::studio::UndoCommand(QObject::tr("Blueprint Send Connect"), parent)
     , fromBusId_(fromBusId)
     , targetBusId_(targetBusId)
+    , type_(type)
+    , duckTarget_(duckTarget)
 {
     auto* item = findItem(fromBusId_);
     if (item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         groupDefinition_ = item->guid;
-        groupEdit_ = prepareSendEdit(*item, targetBusId_, true);
+        groupEdit_ = prepareSendEdit(*item, targetBusId_, true, type_, duckTarget_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;
     }
@@ -384,7 +406,7 @@ void BlueprintSendConnectCommand::redo()
     }
     firstRedo_ = false;
     if (!before_ || !ProjectManager::instance().upsertSendInternal(
-            fromBusId_, targetBusId_, 1.0f)) {
+            fromBusId_, targetBusId_, 1.0f, type_, duckTarget_)) {
         setObsolete(true);
         return;
     }
@@ -403,17 +425,18 @@ void BlueprintSendConnectCommand::undo()
 
 BlueprintSendDisconnectCommand::BlueprintSendDisconnectCommand(uint32_t fromBusId,
                                                                uint32_t targetBusId,
-                                                               VNX::UndoCommand* parent,
-                                                               SendMode mode)
-    : VNX::UndoCommand(QObject::tr("Blueprint Send Disconnect"), parent)
+                                                               SendType type, bool duckTarget,
+                                                               harken::studio::UndoCommand* parent)
+    : harken::studio::UndoCommand(QObject::tr("Blueprint Send Disconnect"), parent)
     , fromBusId_(fromBusId)
     , targetBusId_(targetBusId)
-    , mode_(mode)
+    , type_(type)
+    , duckTarget_(duckTarget)
 {
     auto* item = findItem(fromBusId_);
     if (item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         groupDefinition_ = item->guid;
-        groupEdit_ = prepareSendEdit(*item, targetBusId_, false, mode_);
+        groupEdit_ = prepareSendEdit(*item, targetBusId_, false, type_, duckTarget_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;
     }
@@ -434,7 +457,7 @@ void BlueprintSendDisconnectCommand::redo()
     }
     firstRedo_ = false;
     if (!before_ || !ProjectManager::instance().removeSendInternal(
-            fromBusId_, targetBusId_, mode_)) {
+            fromBusId_, targetBusId_, type_, duckTarget_)) {
         setObsolete(true);
         return;
     }

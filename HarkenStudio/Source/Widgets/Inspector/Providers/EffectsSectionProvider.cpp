@@ -11,9 +11,6 @@
 #include "Core/ThemeManager.h"
 #include "Core/UndoCommands.h"
 #include "Widgets/Common/ListFooter.h"
-#include "Widgets/Common/ParameterBinding.h"
-#include "Widgets/Common/ParameterSlider.h"
-#include "Widgets/Common/ParameterValueEditor.h"
 #include "Widgets/Common/TableWidget.h"
 #include "Widgets/Inspector/EffectsFieldSchema.h"
 #include "Widgets/Inspector/FieldGroupInspectorView.h"
@@ -22,10 +19,14 @@
 #include "Widgets/Selector/ObjectRefWidget.h"
 #include "Widgets/Selector/SelectorWindow.h"
 #include "Widgets/Shared/InspectorFormRow.h"
+#include "Widgets/Shared/PlatformLocalMarker.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSet>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -37,7 +38,7 @@
 #include <iterator>
 #include <memory>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 class EffectsListWidget final : public QWidget
@@ -53,7 +54,6 @@ public:
         table_->setColumns(QStringLiteral("MixNodeEffects"), {
             {QStringLiteral("Number"), {}, 0},
             {QStringLiteral("Effect"), {}, 520},
-            {QStringLiteral("Level"), {}, 360},
             {QStringLiteral("Active"), {}, 120}
         });
         applyInspectorTableDescriptor(table_, effectsInspectorDescriptor());
@@ -63,7 +63,7 @@ public:
         });
         table_->setRowSelectionHandler([this](QWidget* row) {
             selected_ = row->property("effectGuid").toUuid();
-            refreshSelection();
+            refreshSelection(true);
         });
         table_->setRowMoveHandler([this](int from, int to) {
             auto effects = effects_.entries();
@@ -72,14 +72,16 @@ public:
             effects.insert(effects.begin() + to, effect);
             if (commit(std::move(effects))) {
                 selected_ = effect.guid;
-                refreshSelection();
+                refreshSelection(true);
             }
         }, [this](int from, int to) {
             const int count = static_cast<int>(effects_.size());
             return canEdit() && isCurrentContext()
                 && from >= 0 && from < count && to >= 0 && to < count;
         });
-        layout->addWidget(table_);
+        mark_ = new PlatformLocalMarker(this);
+        mark_->setValuesView(showChainDifferences);
+        layout->addWidget(attachPlatformMarker(table_, mark_, this));
         auto* footer = table_->footer();
         add_ = footer->addButton();
         add_->setObjectName(QStringLiteral("listAdd_effects"));
@@ -95,7 +97,7 @@ public:
             queuePresetSelector({});
         });
         connect(add_, &QToolButton::clicked, this, [this] {
-            if (canEdit() && isCurrentContext())
+            if (canEdit() && isCurrentContext() && effects_.size() < EffectChainLedger::kCapacity)
                 addMenu_->popup(add_->mapToGlobal(QPoint(0, add_->height())));
         });
         connect(remove_, &QToolButton::clicked, this, [this] {
@@ -120,23 +122,19 @@ public:
                 this, [this] { bind(nullptr); });
     }
 
-    void bind(ProjectItem* item)
+    void bind(ProjectItem* item, const FieldGroupInspectorView* supplied = nullptr)
     {
         const QUuid guid = item ? item->guid : QUuid{};
         const auto* mix = item ? item->comp<VMixNode>() : nullptr;
         const auto* project = ProjectManager::instance().currentProject();
         const bool grouped = item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type);
-        const auto view = grouped && project ? buildFieldGroupInspectorView(*project, guid,
+        const auto view = supplied ? *supplied : grouped && project ? buildFieldGroupInspectorView(*project, guid,
             FieldGroupId::Effect, PlatformContextService::instance().context()) : FieldGroupInspectorView{};
         const auto& context = PlatformContextService::instance().context();
-        auto effects = mix ? mix->effectsForPlatform(context.all ? std::nullopt
-            : currentWorldPlatformScope(context)) : EffectChainLedger{};
-        bool mixed = false;
+        auto effects = mix ? mix->effectsForPlatform(currentWorldPlatformScope(context)) : EffectChainLedger{};
         QString tooltip;
         if (grouped) {
-            const auto effective = view.effectChain();
-            effects = effective.value_or(EffectChainLedger{});
-            mixed = view.valid && !effective;
+            effects = view.effectChain().value_or(EffectChainLedger{});
             tooltip = project ? view.sourceTooltip(*project) : QString{};
         }
         if (!inspector_) {
@@ -152,7 +150,7 @@ public:
             }
         }
         if (boundGuid_ == guid && effects_ == effects && initialized_
-            && grouped_ == grouped && mixed_ == mixed && toolTip() == tooltip
+            && grouped_ == grouped && toolTip() == tooltip
             && groupView_.context == view.context && groupView_.expectedBefore == view.expectedBefore
             && context_ == context
             && groupView_.valid == view.valid && groupView_.fieldsEditable == view.fieldsEditable) return;
@@ -161,7 +159,6 @@ public:
         effects_ = std::move(effects);
         grouped_ = grouped;
         groupView_ = view;
-        mixed_ = mixed;
         context_ = context;
         setToolTip(tooltip);
         initialized_ = true;
@@ -198,7 +195,7 @@ protected:
         auto* widget = static_cast<QWidget*>(watched);
         if (auto* row = table_->rowForWidget(widget)) {
             selected_ = row->property("effectGuid").toUuid();
-            refreshSelection();
+            refreshSelection(true);
             if (event->type() == QEvent::MouseButtonDblClick
                 && widget->objectName() == QStringLiteral("effectContent")
                 && qobject_cast<QLabel*>(widget) && widget->isEnabled()
@@ -226,7 +223,7 @@ private:
         const auto* item = boundItem();
         if (!item || !isEnabled()) return false;
         if (context_ != PlatformContextService::instance().context()) return false;
-        if (grouped_ && (!groupView_.valid || !groupView_.fieldsEditable || mixed_
+        if (grouped_ && (!groupView_.valid || !groupView_.fieldsEditable
             || groupView_.expectedBefore != item->fieldGroups
             || groupView_.context != PlatformContextService::instance().context())) return false;
         const auto& effects = effects_.entries();
@@ -240,7 +237,7 @@ private:
         return !inspector_ || inspector_->currentContextItem() == boundItem();
     }
 
-    bool commit(std::vector<EffectEntry> effects, VNX::UndoCommand* undoParent = nullptr)
+    bool commit(std::vector<EffectEntry> effects, harken::studio::UndoCommand* undoParent = nullptr)
     {
         if (!canEdit() || !isCurrentContext()) return false;
         EffectChainLedger ledger;
@@ -250,12 +247,8 @@ private:
             {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
             {QStringLiteral("property"), QStringLiteral("effects")}};
         args.insert(grouped_ ? QStringLiteral("effects") : QStringLiteral("value"), ledger.toJson());
-        if (!grouped_ && !context_.all && !context_.selected.isEmpty()) {
-            QJsonArray platforms;
-            for (const auto& platform : context_.selected)
-                platforms.append(ProjectPlatformSemantics::idString(platform));
-            args.insert(QStringLiteral("platform_ids"), platforms);
-        }
+        if (const auto platform = platformEditScope(context_); !grouped_ && platform)
+            args.insert(QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(*platform)});
         const auto result = ActionManager::instance().execute(grouped_
             ? QStringLiteral("replace_field_group_effects") : QStringLiteral("set_item_property"),
             args, ActionSource::GUI, this, undoParent);
@@ -282,6 +275,7 @@ private:
     void showPresetSelector(const QUuid& guid)
     {
         if (!canEdit() || !isCurrentContext()) return;
+        if (guid.isNull() && effects_.size() >= EffectChainLedger::kCapacity) return;
         const QPointer<EffectsListWidget> self(this);
         const uint64_t generation = generation_;
         SelectorRequest request;
@@ -296,6 +290,7 @@ private:
                 self->replaceEffect(guid, objectID);
                 return;
             }
+            if (self->effects_.size() >= EffectChainLedger::kCapacity) return;
             const auto* target = ProjectManager::instance().findItemByObjectID(objectID);
             auto effects = self->effects_.entries();
             EffectEntry effect;
@@ -305,7 +300,7 @@ private:
             effects.push_back(effect);
             if (self->commit(std::move(effects))) {
                 self->selected_ = effect.guid;
-                self->refreshSelection();
+                self->refreshSelection(true);
             }
         };
         SelectorWindow::open(request, guid.isNull() ? static_cast<QWidget*>(add_) : this);
@@ -333,6 +328,7 @@ private:
         auto found = std::find_if(effects.begin(), effects.end(),
             [&guid](const EffectEntry& effect) { return effect.guid == guid; });
         if (guid.isNull()) {
+            if (effects.size() >= EffectChainLedger::kCapacity) return;
             effects.emplace_back();
             found = std::prev(effects.end());
             found->guid = QUuid::createUuid();
@@ -345,7 +341,7 @@ private:
         const QUuid selected = found->guid;
         if (commit(std::move(effects))) {
             selected_ = selected;
-            refreshSelection();
+            refreshSelection(true);
         }
     }
 
@@ -384,7 +380,7 @@ private:
                     [&guid](const EffectEntry& effect) { return effect.guid == guid; });
                 if (found == effects.end() || found->mode != EffectMode::Custom)
                     return tr("The effect slot is no longer available.");
-                auto command = std::make_unique<VNX::UndoCommand>(tr("Save Effect As Preset"));
+                auto command = std::make_unique<harken::studio::UndoCommand>(tr("Save Effect As Preset"));
                 auto& manager = ProjectManager::instance();
                 auto* created = manager.createItem(
                     nullptr, name, ProjectItem::Type::Effect, folderPath, {}, command.get());
@@ -415,14 +411,63 @@ private:
         if (!commit(std::move(effects))) rebuild();
     }
 
-    void setLevel(const QUuid& guid, double value)
+    static const ProjectItem* presetTarget(const EffectEntry& effect)
     {
-        auto effects = effects_.entries();
-        const auto found = std::find_if(effects.begin(), effects.end(),
-            [&guid](const EffectEntry& effect) { return effect.guid == guid; });
-        if (found == effects.end()) return;
-        found->wetDry = static_cast<float>(value / 100.0);
-        if (!commit(std::move(effects))) rebuild();
+        const auto* target = effect.mode == EffectMode::Custom
+            ? nullptr : ProjectManager::instance().findItemByGuid(effect.effectGuid);
+        return target && target->type == ProjectItem::Type::Effect ? target : nullptr;
+    }
+
+    static QString slotName(const EffectEntry& effect)
+    {
+        if (effect.mode == EffectMode::Custom)
+            return tr("%1 (Local)").arg(EffectChainSemantics::displayName(effect.custom.type));
+        const auto* target = presetTarget(effect);
+        return target ? target->name : tr("Missing");
+    }
+
+    static QString parameterText(const EffectDefinition& definition)
+    {
+        QStringList parts;
+        const auto& schema = VEffect::schema();
+        for (size_t index = 0; index < std::min(schema.size(), definition.parameters.size()); ++index)
+            parts.append(QStringLiteral("%1 %2").arg(schema[index].label,
+                PlatformLocalMarker::formatterFor(schema[index])(definition.parameters[index])));
+        return parts.join(QStringLiteral(", "));
+    }
+
+    static void showChainDifferences(QGridLayout* layout, QWidget* popup, const QList<PlatformMarkValue>& values)
+    {
+        std::vector<EffectChainLedger> chains;
+        for (const auto& entry : values)
+            chains.push_back(EffectChainLedger::fromJson(QJsonArray::fromVariantList(entry.value.toList())));
+        const bool identical = std::all_of(chains.begin(), chains.end(),
+            [&chains](const EffectChainLedger& chain) { return chain == chains.front(); });
+        size_t count = 0;
+        for (const auto& chain : chains) count = std::max(count, chain.size());
+        std::vector<QStringList> rows;
+        for (size_t index = 0; !identical && index < count; ++index) {
+            QStringList cells;
+            QSet<QByteArray> entries;
+            for (const auto& chain : chains) {
+                if (index >= chain.size()) {
+                    cells.append(QString{});
+                    entries.insert({});
+                    continue;
+                }
+                const auto& effect = chain.entries()[index];
+                cells.append(effect.bypass ? tr("%1 (Off)").arg(slotName(effect)) : slotName(effect));
+                entries.insert(QJsonDocument(QJsonArray{effect.toJson()}).toJson(QJsonDocument::Compact));
+            }
+            if (entries.size() > 1 && QSet<QString>(cells.begin(), cells.end()).size() == 1)
+                for (size_t column = 0; column < chains.size(); ++column)
+                    if (const auto& effect = chains[column].entries()[index]; effect.mode == EffectMode::Custom)
+                        cells[column] = tr("%1: %2").arg(cells[column], parameterText(effect.custom));
+            cells.prepend(QString::number(index + 1));
+            rows.push_back(cells);
+        }
+        showPlatformComparison(layout, popup, tr("Slot"), values, rows,
+                               tr("All platforms use the same effects"), Qt::AlignLeft);
     }
 
     void cancelPendingEdits()
@@ -432,10 +477,6 @@ private:
                 menu->close();
             for (auto* reference : row->findChildren<ObjectRefWidget*>())
                 reference->cancelPendingSelection();
-            for (auto* value : row->findChildren<ParameterValueEditor*>())
-                value->cancelPendingInput();
-            for (auto* slider : row->findChildren<ParameterSlider*>())
-                slider->cancelPendingInput();
         }
     }
 
@@ -457,12 +498,15 @@ private:
         }
         rows_.clear();
         const bool editable = canEdit();
-        add_->setEnabled(editable);
+        add_->setEnabled(editable && effects_.size() < EffectChainLedger::kCapacity);
         table_->footer()->setVisible(editable);
-        table_->bodyMessage()->setText(mixed_ ? tr("Mixed table\nSelect a single platform to edit")
-            : groupView_.diagnostics.join(QLatin1Char('\n')));
-        table_->bodyMessage()->setVisible(mixed_ || (grouped_ && !groupView_.valid));
+        table_->bodyMessage()->setText(groupView_.diagnostics.join(QLatin1Char('\n')));
+        table_->bodyMessage()->setVisible(grouped_ && !groupView_.valid);
         auto* item = boundItem();
+        mark_->bind(item, PlatformLocalAddress{.kind = PlatformLocalAddress::Kind::EffectChain,
+            .field = QStringLiteral("effects"), .group = FieldGroupId::Effect,
+            .canInherit = grouped_ && groupView_.canInherit});
+        mark_->setEditable(editable);
         if (item) {
             const auto& effects = effects_.entries();
             for (size_t index = 0; index < effects.size(); ++index) {
@@ -470,15 +514,13 @@ private:
                 const QUuid guid = effect.guid;
                 const uint64_t generation = generation_;
                 const bool custom = effect.mode == EffectMode::Custom;
-                auto* target = custom ? nullptr : ProjectManager::instance().findItemByGuid(effect.effectGuid);
-                if (target && target->type != ProjectItem::Type::Effect) target = nullptr;
-                const QString name = custom ? EffectChainSemantics::displayName(effect.custom.type)
-                    : target ? target->name : tr("Missing");
+                const auto* target = presetTarget(effect);
+                const QString name = slotName(effect);
                 auto* row = new QWidget(table_->rowsWidget());
                 row->setObjectName(QStringLiteral("effectRow"));
                 row->setProperty("effectGuid", guid);
                 row->setProperty("lastRow", index + 1 == effects.size());
-                row->setProperty("searchText", tr("FXs Level Active") + QLatin1Char(' ') + name);
+                row->setProperty("searchText", tr("Effects Active") + QLatin1Char(' ') + name);
                 auto* rowLayout = new QHBoxLayout(row);
                 rowLayout->setContentsMargins(0, 0, 0, 0);
                 rowLayout->setSpacing(0);
@@ -516,8 +558,8 @@ private:
                     detach->setAutoRaise(true);
                     detach->setToolButtonStyle(Qt::ToolButtonIconOnly);
                     QtControlSkin::setSemanticProperty(detach, "flatIconButton", true);
-                    detach->setToolTip(tr("Open Effect Editor"));
-                    detach->setAccessibleName(tr("Open Effect Editor"));
+                    detach->setToolTip(tr("Open Effect Editor in New Window"));
+                    detach->setAccessibleName(detach->toolTip());
                     const auto refreshIcon = [detach] {
                         auto& theme = ThemeManager::instance();
                         const int extent = theme.metrics().iconExtent;
@@ -533,7 +575,7 @@ private:
                         if (generation != generation_ || !isCurrentContext() || !inspector_) return;
                         selected_ = guid;
                         refreshSelection();
-                        inspector_->requestEffectEditorSelection(boundGuid_, guid);
+                        inspector_->requestEffectEditorDetach(boundGuid_, guid);
                     });
                     effectCell->addWidget(detach, 0, Qt::AlignRight | Qt::AlignVCenter);
                 } else {
@@ -580,39 +622,6 @@ private:
                 }
                 rowLayout->addWidget(effectCell);
 
-                auto* levelCell = table_->createCell(row);
-                levelCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-                auto* level = new ParameterSlider(QString(), levelCell);
-                level->setObjectName(QStringLiteral("effectLevel"));
-                level->setPresenterOverride(ParameterPresenterId::HorizontalSlider);
-                level->setRange(0.0, 100.0, 1);
-                level->setSuffix(QStringLiteral(" %"));
-                level->binding()->setName(tr("Level"));
-                level->binding()->setDefaultValue(100.0);
-                level->setValue(effect.wetDry * 100.0);
-                level->setEnabled(editable);
-                level->setToolTip(tr("Dry/wet mix. Stored in Studio; not applied to audio processing."));
-                connect(level, &ParameterSlider::valueChanged, this,
-                    [this, generation, guid](double value) {
-                        if (generation == generation_ && canEdit()) setLevel(guid, value);
-                    });
-                connect(level, &ParameterSlider::interactiveEditEnd, this,
-                    [this, generation, guid](double, double value, bool committed) {
-                        if (committed && generation == generation_ && canEdit()) setLevel(guid, value);
-                    });
-                levelCell->addWidget(level);
-                auto* value = new ParameterValueEditor(level->binding(), &ThemeManager::instance(), levelCell);
-                value->setCompact(true);
-                value->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
-                value->setEnabled(editable);
-                value->setToolTip(level->toolTip());
-                levelCell->addWidget(value, 0);
-                ThemeManager::instance().bindMetrics(levelCell,
-                    [this, levelCell](const ThemeMetrics&) {
-                        table_->setColumnMinimumWidth(2, levelCell->minimumSizeHint().width());
-                    });
-                rowLayout->addWidget(levelCell);
-
                 auto* activeCell = table_->createCell(row);
                 auto* active = new QCheckBox(activeCell);
                 active->setObjectName(QStringLiteral("effectActive"));
@@ -625,7 +634,7 @@ private:
                 activeCell->addWidget(active, 0, Qt::AlignCenter);
                 rowLayout->addWidget(activeCell);
                 layout->addWidget(row);
-                table_->registerRow(row, {number, effectCell, levelCell, activeCell});
+                table_->registerRow(row, {number, effectCell, activeCell});
                 rows_.push_back(row);
             }
         }
@@ -635,7 +644,7 @@ private:
         if (inspector_ && !search_.isEmpty()) inspector_->reapplySearchFilter();
     }
 
-    void refreshSelection()
+    void refreshSelection(bool follow = false)
     {
         bool found = false;
         for (auto* row : rows_) {
@@ -645,6 +654,8 @@ private:
         }
         if (!found) selected_ = QUuid{};
         remove_->setEnabled(found && canEdit());
+        if (follow && found && isCurrentContext() && inspector_)
+            inspector_->requestEffectSelection(boundGuid_, selected_);
     }
 
     void applySearch()
@@ -660,10 +671,10 @@ private:
     FieldGroupInspectorView groupView_;
     PlatformContext context_;
     bool grouped_ = false;
-    bool mixed_ = false;
     QString search_;
     QPointer<InspectorPanel> inspector_;
     TableWidget* table_ = nullptr;
+    PlatformLocalMarker* mark_ = nullptr;
     QToolButton* add_ = nullptr;
     QMenu* addMenu_ = nullptr;
     QToolButton* remove_ = nullptr;
@@ -682,6 +693,16 @@ QWidget* EffectsSectionProvider::build(QWidget* parent)
 void EffectsSectionProvider::bind(QWidget* widget, ProjectItem* item)
 {
     static_cast<EffectsListWidget*>(widget)->bind(item);
+}
+
+void EffectsSectionProvider::bindGroups(QWidget* widget, ProjectItem* item, const InspectorGroupLookup& groups)
+{
+    static_cast<EffectsListWidget*>(widget)->bind(item, groups(FieldGroupId::Effect));
+}
+
+void EffectsSectionProvider::refreshGroups(QWidget* widget, ProjectItem* item, const InspectorGroupLookup& groups)
+{
+    bindGroups(widget, item, groups);
 }
 
 bool EffectsSectionProvider::refresh(QWidget* widget, ProjectItem* item, const QString& field)

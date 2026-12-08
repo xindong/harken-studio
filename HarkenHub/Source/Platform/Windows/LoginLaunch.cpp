@@ -4,7 +4,7 @@
 #include <QDir>
 #include <QSettings>
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
@@ -22,14 +22,6 @@ bool registerBackgroundOnLogin()
             .arg(QDir::toNativeSeparators(
                 QCoreApplication::applicationFilePath()));
     run.setValue(kValueName, command);
-    run.sync();
-    return run.status() == QSettings::NoError;
-}
-
-bool unregisterBackgroundOnLogin()
-{
-    QSettings run(kRunKey, QSettings::NativeFormat);
-    run.remove(kValueName);
     run.sync();
     return run.status() == QSettings::NoError;
 }

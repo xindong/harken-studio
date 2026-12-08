@@ -74,7 +74,7 @@ TEST(PackSignalRelation, SourceMustBelongToDeclaredClosureAndMatchDefinition) {
     consumer.signalRelationCount = 1;
     consumer.signalReceivers = &receiver;
     consumer.signalReceiverCount = 1;
-    PackComposition composition(4);
+    PackComposition composition{};
     ASSERT_EQ(composition.Commit({Candidate(1, provider, 0, providerVintage)}, nullptr, 0, 8, 0), VN_OK);
     const auto previous = composition.Published();
     const auto generation = composition.CompositeGeneration();
@@ -105,7 +105,7 @@ TEST(PackSignalRelation, ReceiverConfigurationAlsoRequiresDeclaredClosure) {
     ContainerWorldInstallViewV1 consumer;
     consumer.signalRelations = &relation;
     consumer.signalRelationCount = 1;
-    PackComposition composition(4);
+    PackComposition composition{};
     PackComposition::PreparedCommit prepared;
     EXPECT_EQ(composition.PrepareCommit({Candidate(1, provider), Candidate(2, consumer)},
         nullptr, 0, 8, 0, &prepared), VN_BAD_PACK);
@@ -115,6 +115,99 @@ TEST(PackSignalRelation, ReceiverConfigurationAlsoRequiresDeclaredClosure) {
     consumer.signalReceiverCount = 1;
     EXPECT_EQ(composition.PrepareCommit({Candidate(1, provider), Candidate(2, consumer, 1)},
         nullptr, 0, 8, 0, &prepared), VN_BAD_PACK);
+}
+
+TEST(PackSignalRelation, ReplicatedSoundKeepsOneRouteAndRejectsConflictingOwners) {
+    const auto sound = SoundProperty();
+    SignalReceiverV1 receiver;
+    receiver.target.stableId = VN_BUS_MASTER;
+    ContainerWorldInstallViewV1 init;
+    init.signalReceivers = &receiver;
+    init.signalReceiverCount = 1;
+    SignalRelationV1 relation;
+    relation.stableId = harkentest::ObjectId(200);
+    relation.source = {SignalEndpointKindV1::Sound, 0, sound.stableId, sound.programSemanticFingerprint, 0};
+    relation.target = receiver.target;
+    ContainerWorldInstallViewV1 copy;
+    copy.playableProperties = &sound;
+    copy.playablePropertyCount = 1;
+    copy.signalRelations = &relation;
+    copy.signalRelationCount = 1;
+    const auto receiverOwner = Candidate(1, init);
+    const auto first = Candidate(2, copy, 1);
+    const auto second = Candidate(3, copy, 1);
+    PackComposition composition{};
+    ASSERT_EQ(VN_OK, composition.Commit({receiverOwner, first, second}, nullptr, 0, 8, 0));
+    ASSERT_EQ(1u, composition.Published()->signalRelations.size());
+    EXPECT_EQ(relation.stableId, composition.Published()->signalRelations.front().stableId);
+    ASSERT_EQ(VN_OK, composition.Commit({receiverOwner, second}, nullptr, 0, 8, 0));
+    ASSERT_EQ(1u, composition.Published()->signalRelations.size());
+    const auto previous = composition.Published();
+    ContainerWorldInstallViewV1 external;
+    external.signalRelations = &relation;
+    external.signalRelationCount = 1;
+    EXPECT_EQ(VN_BAD_PACK, composition.Commit(
+        {receiverOwner, first, second, Candidate(4, external, 2)}, nullptr, 0, 8, 0));
+    relation.sendGainDb = -12;
+    EXPECT_EQ(VN_BAD_PACK, composition.Commit({receiverOwner, first, Candidate(3, copy, 1)}, nullptr, 0, 8, 0));
+    copy.signalRelations = nullptr;
+    copy.signalRelationCount = 0;
+    EXPECT_EQ(VN_BAD_PACK, composition.Commit({receiverOwner, first, Candidate(3, copy, 1)}, nullptr, 0, 8, 0));
+    EXPECT_EQ(previous, composition.Published());
+}
+TEST(PackSignalRelation, LanguageVariantsDriveOneDuckingRouteWithExactOwnerProofs) {
+    harkentest::EngineSession session(harkentest::MakeNullConfig(2, 64, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    auto& composition = engine.packComposition;
+    SignalReceiverV1 receiver;
+    receiver.target.stableId = VN_BUS_MASTER;
+    ContainerWorldInstallViewV1 init;
+    init.signalReceivers = &receiver;
+    init.signalReceiverCount = 1;
+    const auto receiverOwner = Candidate(1, init);
+    auto sound = SoundProperty();
+    SignalRelationV1 route;
+    route.stableId = harkentest::ObjectId(200);
+    route.source = {SignalEndpointKindV1::Sound, 0, sound.stableId, sound.programSemanticFingerprint, 0};
+    route.target = receiver.target;
+    ContainerWorldInstallViewV1 world;
+    world.playableProperties = &sound; world.playablePropertyCount = 1;
+    world.signalRelations = &route; world.signalRelationCount = 1;
+    const auto firstFingerprint = sound.programSemanticFingerprint;
+    const auto first = Candidate(2, world, 1);
+    ++sound.contentRevision;
+    sound.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(sound);
+    ASSERT_NE(firstFingerprint, sound.programSemanticFingerprint);
+    route.source.expectedPropertyFingerprint = sound.programSemanticFingerprint;
+    const auto second = Candidate(3, world, 1);
+    ASSERT_EQ(VN_OK, composition.Commit({receiverOwner, first, second}, nullptr, 0, 8, 0));
+    const auto check = [&](const PreparedSignalPublication& plan, std::uint64_t owner, std::uint64_t fingerprint) {
+        PlaybackPathRow row;
+        row.rowKind = ResolvedPlayablePathRowKindV1::Definition;
+        row.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
+        row.stableId = sound.stableId;
+        row.propertyFingerprint = fingerprint;
+        row.source = {composition.CompositeGeneration(), owner, 1, 0, kCurrentWorldBodyVintageV20};
+        std::array<std::uint32_t, 1> matched{};
+        return plan.owner->MatchMember({&row, 1}, matched);
+    };
+    PreparedSignalPublication plan;
+    ASSERT_EQ(WorldInstallStatus::Ok, PreparePackSignals(engine, composition.Published(), nullptr, plan));
+    ASSERT_EQ(1u, plan.owner->RelationCount());
+    EXPECT_EQ(1u, check(plan, 2, firstFingerprint));
+    EXPECT_EQ(1u, check(plan, 3, sound.programSemanticFingerprint));
+    EXPECT_EQ(0u, check(plan, 2, sound.programSemanticFingerprint));
+    const auto live = composition.Lookup(sound.stableId);
+    ASSERT_EQ(VN_OK, live.result);
+    ASSERT_EQ(2u, live.lease.packStableId);
+    ASSERT_EQ(VN_OK, composition.Commit({receiverOwner, second}, nullptr, 0, 8, 0));
+    ASSERT_EQ(WorldInstallStatus::Ok, PreparePackSignals(engine, composition.Published(), nullptr, plan));
+    EXPECT_EQ(1u, check(plan, 2, firstFingerprint));
+    ASSERT_EQ(VN_OK, composition.ReleaseLease(live.lease));
+    ASSERT_EQ(WorldInstallStatus::Ok, PreparePackSignals(engine, composition.Published(), nullptr, plan));
+    EXPECT_EQ(0u, check(plan, 2, firstFingerprint));
+    EXPECT_EQ(1u, check(plan, 3, sound.programSemanticFingerprint));
 }
 } // namespace
 
@@ -150,7 +243,7 @@ std::vector<std::uint8_t> SignalContentPack(std::uint64_t revision, float sendDb
     std::vector<std::uint8_t> body;
     EXPECT_TRUE(EncodeCurrentWorldBodyV20(world, body));
     PackCanonicalPartitionHeader header;
-    header.headerBytes = kPackCanonicalPartitionHeaderBytes;
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
     header.bodyVintage = kCurrentWorldBodyVintageV20;
     header.bodyBytes = body.size();
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
@@ -158,16 +251,16 @@ std::vector<std::uint8_t> SignalContentPack(std::uint64_t revision, float sendDb
     header.partitionRevision = revision;
     ApplyCanonicalBusTriple(&header, bus.triple);
     std::vector<std::uint8_t> partition(header.headerBytes + body.size());
-    SerializePackCanonicalPartitionHeader(header, partition.data());
-    header.headerChecksum = Fnv1a64(partition.data(), kPackCanonicalPartitionHeaderHeaderChecksumOffset);
-    SerializePackCanonicalPartitionHeader(header, partition.data());
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
     std::copy(body.begin(), body.end(), partition.begin() + header.headerBytes);
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, kResidentPackStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kResidentPackStableId,
         RequirementPayload(kResidentPackStableId, revision, revision, 0, body.size(), bus.triple));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, kResidentPackStableId, std::move(partition));
-    builder.AddEntry(kPackEntryKindPackDependencyEdge, VnObjectId{},
-        DependencyPayload(kInitPackStableId, 1, bus.triple), kPackPackDependencyEdgeVintage);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kResidentPackStableId, std::move(partition));
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+        DependencyPayload(kInitPackStableId, 1, bus.triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
     return builder.Build();
 }
 
@@ -200,7 +293,13 @@ TEST(PackSignalRelation, FullSetAndContentOnlyPublicationUseOneCommandAndClearOn
     ASSERT_NE(engine.acceptedSignalPlan, nullptr);
     EXPECT_EQ(engine.commands.FreeSlots(), free - 1);
     engine.nullBackend.Pump(1);
-    EXPECT_EQ(engine.buses.InstalledSignals(), engine.acceptedSignalPlan.get());
+    ASSERT_NE(nullptr, engine.buses.InstalledSignals());
+    EXPECT_EQ(engine.acceptedSignalPlan->ContentIdentity(), engine.buses.InstalledSignals()->ContentIdentity());
+    EXPECT_EQ(0u, engine.buses.InstalledSignals()->RelationCount());
+    ASSERT_EQ(VN_OK, Vn_SetBusVolume(VN_OBJECT_ID(0, 2), 0, 0));
+    engine.nullBackend.Pump(1);
+    EXPECT_EQ(engine.acceptedSignalPlan->RelationCount(), engine.buses.InstalledSignals()->RelationCount());
+    EXPECT_TRUE(engine.buses.InstalledSignals()->SameMembership(*engine.acceptedSignalPlan));
     const auto identity = engine.acceptedSignalPlan->WorldIdentity();
     for (unsigned i = 0; i < 2; ++i) members[i].expectedHandle = rows[i].handle;
     content.bytes = SignalContentPack(2, -6);
@@ -210,7 +309,27 @@ TEST(PackSignalRelation, FullSetAndContentOnlyPublicationUseOneCommandAndClearOn
     EXPECT_EQ(engine.commands.FreeSlots(), free - 1);
     EXPECT_EQ(engine.acceptedSignalPlan->WorldIdentity(), identity);
     engine.nullBackend.Pump(1);
-    EXPECT_EQ(engine.buses.InstalledSignals(), engine.acceptedSignalPlan.get());
+    ASSERT_NE(nullptr, engine.buses.InstalledSignals());
+    EXPECT_EQ(engine.acceptedSignalPlan->ContentIdentity(), engine.buses.InstalledSignals()->ContentIdentity());
+    EXPECT_EQ(engine.acceptedSignalPlan->RelationCount(), engine.buses.InstalledSignals()->RelationCount());
+    EXPECT_TRUE(engine.buses.InstalledSignals()->SameMembership(*engine.acceptedSignalPlan));
+    for (const auto& expected : engine.acceptedSignalPlan->Relations()) {
+        const auto relations = engine.buses.InstalledSignals()->Relations();
+        const auto found = std::find_if(relations.begin(), relations.end(),
+            [&](const auto& relation) { return relation.stableId == expected.stableId; });
+        ASSERT_NE(found, relations.end());
+        EXPECT_FLOAT_EQ(found->level, expected.level);
+        const auto source = engine.buses.InstalledSignals()->NodeDefinition(found->source);
+        const auto target = engine.buses.InstalledSignals()->NodeDefinition(found->target);
+        EXPECT_EQ(source.stableId, engine.acceptedSignalPlan->NodeDefinition(expected.source).stableId);
+        EXPECT_EQ(source.kind, engine.acceptedSignalPlan->NodeDefinition(expected.source).kind);
+        const auto receiver = engine.acceptedSignalPlan->NodeDefinition(expected.target);
+        EXPECT_EQ(target.stableId, receiver.stableId);
+        EXPECT_EQ(target.kind, receiver.kind);
+        EXPECT_EQ(target.receiver, receiver.receiver);
+        EXPECT_FLOAT_EQ(target.attackMs, receiver.attackMs);
+        EXPECT_FLOAT_EQ(target.releaseMs, receiver.releaseMs);
+    }
     VnCanonicalPackSetUnloadDescV1 unload{};
     unload.structSize = sizeof(unload);
     unload.expectedInitHandle = report.initHandle;
@@ -272,6 +391,14 @@ TEST(PackSignalRelation, RetainedPreparedAndLiveLeasesKeepExactProofUntilLastRel
     row.source.ownerRevision = 2;
     EXPECT_EQ(engine.acceptedSignalPlan->MatchMember({&row, 1}, matched), 1u);
     engine.nullBackend.Pump(1);
-    EXPECT_EQ(engine.buses.InstalledSignals(), engine.acceptedSignalPlan.get());
+    ASSERT_NE(nullptr, engine.buses.InstalledSignals());
+    EXPECT_EQ(engine.acceptedSignalPlan->ContentIdentity(), engine.buses.InstalledSignals()->ContentIdentity());
+    EXPECT_EQ(0u, engine.buses.InstalledSignals()->RelationCount());
+    ASSERT_EQ(VN_OK, Vn_SetBusVolume(VN_BUS_MASTER, 0, 0));
+    engine.nullBackend.Pump(1);
+    EXPECT_EQ(engine.acceptedSignalPlan->RelationCount(), engine.buses.InstalledSignals()->RelationCount());
+    EXPECT_EQ(engine.buses.InstalledSignals()->MatchMember({&row, 1}, matched), 1u);
+    row.source.ownerRevision = 1;
+    EXPECT_EQ(engine.buses.InstalledSignals()->MatchMember({&row, 1}, matched), 0u);
 }
 } // namespace

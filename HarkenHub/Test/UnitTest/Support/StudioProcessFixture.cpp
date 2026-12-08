@@ -24,8 +24,22 @@ int main(int argc, char* argv[])
         QTextStream(stdout) << "locked" << Qt::endl;
         return app.exec();
     }
-    if (arguments.contains(QStringLiteral("--self-test"))) {
-        QTextStream(stdout) << QJsonDocument(HarkenHubTest::studioSelfTest()).toJson(QJsonDocument::Compact);
+    const auto selfTestOutput = qgetenv("HARKEN_TEST_STUDIO_SELF_TEST_OUTPUT");
+    if (!selfTestOutput.isNull()) {
+        if (!arguments.contains(QStringLiteral("--self-test")) || !arguments.contains(QStringLiteral("--json")))
+            return 2;
+        QTextStream(stdout) << QString::fromUtf8(selfTestOutput) << Qt::endl;
+        return qEnvironmentVariableIntValue("HARKEN_TEST_STUDIO_SELF_TEST_EXIT_CODE");
+    }
+    if (arguments.contains(QStringLiteral("--version"))) {
+        QTextStream(stdout) << QJsonDocument(HarkenHubTest::studioVersionReport()).toJson(QJsonDocument::Compact);
+        return 0;
+    }
+    if (arguments.contains(QStringLiteral("--list-templates"))) {
+        const QJsonArray templates{QJsonObject{{QStringLiteral("id"), QStringLiteral("audio")},
+                                               {QStringLiteral("displayName"), QStringLiteral("Audio")},
+                                               {QStringLiteral("description"), QStringLiteral("Test template")}}};
+        QTextStream(stdout) << QJsonDocument(QJsonObject{{QStringLiteral("templates"), templates}}).toJson(QJsonDocument::Compact);
         return 0;
     }
     const bool create = arguments.contains(QStringLiteral("--create-project"));

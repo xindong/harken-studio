@@ -10,7 +10,6 @@
 #include "AuthoringPolicy.h"
 #include "ProjectLanguageSemantics.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapter.h"
-#include "AssetPipeline/AssetGarbageCollector.h"
 #include "AssetPipeline/AssetImporter.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/MediaPool.h"
@@ -39,6 +38,7 @@
 #include "ProjectSavePlan.h"
 #include "ProjectTransaction.h"
 #include "ProjectUpgradeMessages.h"
+#include "ProjectUserData.h"
 #include "NameValidator.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "PlaybackReferenceValidation.h"
@@ -52,6 +52,8 @@
 #include "Core/LogService.h"
 #include "UndoCommands.h"
 #include "Components/VAttenuation.h"
+#include "Components/VConversion.h"
+#include "ConversionDefaults.h"
 #include "Components/VAudio.h"
 #include "Components/VMixNode.h"
 #include "Components/VSpatial.h"
@@ -100,7 +102,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace VNX {
+namespace harken::studio {
 
 ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
 std::vector<ProjectItem*> findItemsByObjectIDInProject(
@@ -290,6 +292,33 @@ void migrateAudioSourceLayout(const QString& projectRoot)
     }
 }
 
+void resetUpgradedProjectCache(const QString& projectRoot, const QList<AssetInfo>& assets,
+                               bool migratedAssetRegistry, ProjectSaveBaseline* baseline)
+{
+    if (!ProjectUserData::prepareCacheReset(projectRoot)) {
+        qWarning() << "Retaining the project cache because its user settings could not be imported:" << projectRoot;
+        return;
+    }
+    const QDir cache(PathUtils::getDotCacheDir(projectRoot));
+    const auto entries = cache.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const auto& entry : entries) {
+        if (entry.fileName() == QLatin1String(PathUtils::ASSET_REGISTRY_SUBDIR)) continue;
+        const bool removed = entry.isDir() && !entry.isSymLink() && !entry.isJunction()
+            ? QDir(entry.absoluteFilePath()).removeRecursively() : QFile::remove(entry.absoluteFilePath());
+        if (!removed) qWarning() << "Could not clear upgraded project cache entry:" << entry.absoluteFilePath();
+    }
+    if (migratedAssetRegistry) return;
+    if (!AssetRegistry::saveSnapshotToFile(projectRoot, assets)) {
+        qWarning() << "Could not write the rebuilt project asset registry:" << projectRoot;
+        return;
+    }
+    if (baseline) {
+        const QString path = QStringLiteral(".cache/asset_registry/assets.json");
+        baseline->files.remove(path);
+        baseline->hashes.remove(path);
+    }
+}
+
 bool saveOneAction(const QString& targetDirPath, const QString& projectId,
                   const ProjectItem& ev,
                   ProjectSerializer& serializer, ProjectSaveSnapshot* snapshot)
@@ -407,6 +436,7 @@ QJsonObject writeS3PayloadByType(const ProjectItem& top, ProjectSerializer& seri
 {
     switch (top.type) {
     case ProjectItem::Type::Attenuation: return serializer.attenuationPackToJson(top);
+    case ProjectItem::Type::Conversion: return serializer.conversionPackToJson(top);
     case ProjectItem::Type::Effect:      return serializer.effectPackToJson(top);
     case ProjectItem::Type::Variable:    return serializer.variablePackToJson(top);
     default:
@@ -531,12 +561,6 @@ bool saveS3HierarchyBucket(const QString& projectRoot,
     return allOk;
 }
 
-const ProjectLoaderInternal::SingleObjHierarchySpec* findS3Spec(const QString& folder)
-{
-    for (const auto& s : ProjectLoaderInternal::s3Specs()) if (s.folderName == folder) return &s;
-    return nullptr;
-}
-
 }
 
 
@@ -643,14 +667,6 @@ bool saveBussesPacksImpl(const QString& projectRoot,
              << "Bus files (allOk=" << allOk << ")";
     if (!allOk && errOut) *errOut = QStringLiteral("One or more bus Pack files failed to save");
     return allOk;
-}
-
-int countRootBuses(const ProjectData& project)
-{
-    if (!project.busses.empty() && project.busses[0].rootItem) {
-        return 1;
-    }
-    return 0;
 }
 
 }
@@ -834,6 +850,25 @@ bool saveLayersBucket(const QString& projectRoot,
              << "Layer files (allOk=" << allOk << ")";
     if (!allOk && errOut) *errOut = QStringLiteral("One or more Layer Pack files failed to save");
     return allOk;
+}
+
+bool saveProjectBuckets(const QString& root, ProjectData& project, ProjectSerializer& serializer,
+                       QString& error, ProjectSaveSnapshot* snapshot = nullptr,
+                       QHash<QUuid, QJsonObject>* serializedItems = nullptr)
+{
+    if (!saveActionsBucket(root, project.projectId, project, project.actions, serializer, snapshot)) {
+        error = QStringLiteral("Cannot save Action documents");
+        return false;
+    }
+    for (const auto& spec : ProjectLoaderInternal::s3Specs()) {
+        auto* bucket = project.getBucketForFolder(spec.folderName);
+        if (bucket && !saveS3HierarchyBucket(root, project.projectId, project, spec, *bucket, serializer, snapshot)) {
+            error = QStringLiteral("Cannot save %1 documents").arg(spec.folderName);
+            return false;
+        }
+    }
+    return saveLayersBucket(root, project.projectId, project, project.layers, serializer, &error, snapshot, serializedItems)
+        && saveBussesPacksImpl(root, project, serializer, &error, snapshot);
 }
 
 }
@@ -1036,6 +1071,7 @@ QString ProjectManager::suggestUniqueName(ProjectItem::Type type,
     if (ns == NameNamespace::None) return baseName;
     const bool bucketUnique = ns == NameNamespace::Action || ns == NameNamespace::Variable;
     const auto sensitivity = ns == NameNamespace::Attenuation || ns == NameNamespace::Effect
+        || ns == NameNamespace::Conversion
         ? Qt::CaseInsensitive : Qt::CaseSensitive;
     const auto siblingConflict = [&](const QString& candidate) {
         const auto conflicts = [&](const ProjectItem* item) {
@@ -1196,6 +1232,13 @@ void ProjectManager::setPackBuildOutputDirInternal(const QString& value)
     emit projectPublishSettingsChanged();
 }
 
+void ProjectManager::setBuildAutoCleanRedundantExportsInternal(bool enabled)
+{
+    if (!m_currentProject || m_currentProject->buildAutoCleanRedundantExports == enabled) return;
+    m_currentProject->buildAutoCleanRedundantExports = enabled;
+    emit projectPublishSettingsChanged();
+}
+
 void ProjectManager::setBuildProjectDataExportInternal(bool enabled)
 {
     if (!m_currentProject || m_currentProject->buildExportProjectData == enabled) return;
@@ -1278,6 +1321,31 @@ QStringList ProjectManager::getTargetPlatforms() const
 {
     if (!m_currentProject) return QStringList();
     return m_currentProject->platformIds();
+}
+
+bool ProjectManager::setDefaultConversion(const ProjectPlatformId& platform, const QUuid& guid)
+{
+    if (!m_currentProject || !ProjectPlatformSemantics::find(m_currentProject->platforms, platform)) return false;
+    if (!guid.isNull()) {
+        const auto* item = findItemByGuid(guid);
+        if (!item || item->type != ProjectItem::Type::Conversion) return false;
+    }
+    const auto before = m_currentProject->defaultConversionFor(platform);
+    if (before == guid) return true;
+    const std::weak_ptr<ProjectData> lease = m_currentProject;
+    const auto apply = [this, lease, platform](const QUuid& value) {
+        const auto project = lease.lock();
+        if (!project || project != m_currentProject) return;
+        if (value.isNull()) project->defaultConversionRefs.remove(platform);
+        else project->defaultConversionRefs.insert(platform, value);
+        emit defaultConversionChanged(platform, value);
+    };
+    apply(guid);
+    UndoRedoManager::instance().push(new RuntimeActionCommand(
+        tr("Set Default Conversion"), [apply, before] { apply(before); },
+        [apply, guid] { apply(guid); }, 0, nullptr,
+        [this, lease] { return lease.lock() == m_currentProject; }));
+    return true;
 }
 
 void ProjectManager::setProjectPlatformsInternal(const QVector<ProjectPlatform>& value)
@@ -1450,6 +1518,7 @@ bool validateProjectTemplate(const ProjectConfig& config, QString* error)
     ProjectData candidate;
     candidate.platforms = config.platforms;
     ensureDefaultMasterBus(candidate);
+    ConversionDefaults::createProjectPresets(candidate);
     return TemplateApplyService::seedTemplateInto(candidate, config.templateData, error);
 }
 
@@ -1505,6 +1574,10 @@ bool ProjectManager::createProject(const ProjectConfig& config)
                                : acquisition.error);
         return false;
     }
+    if (!QDir(projectRoot).entryList({QStringLiteral("*.hsp")}, QDir::Files).isEmpty()) {
+        emit errorOccurred(tr("The directory already contains a project."));
+        return false;
+    }
 
     if (!createDirectoryStructure(projectRoot))
     {
@@ -1517,9 +1590,9 @@ bool ProjectManager::createProject(const ProjectConfig& config)
     AssetRegistry::instance().setProjectRoot(projectRoot);
     qDebug() << "[ProjectManager] New project root set to:" << projectRoot;
 
-    if (!createMainProjectFile(config, projectRoot))
-    {
-        emit errorOccurred("Failed to create main project file.");
+    QString writeError;
+    if (!createMainProjectFile(config, projectRoot, writeError)) {
+        emit errorOccurred(writeError);
         return false;
     }
 
@@ -1545,82 +1618,43 @@ bool ProjectManager::createDirectoryStructure(const QString& projectRoot)
     return true;
 }
 
-bool ProjectManager::createMainProjectFile(const ProjectConfig& config, const QString& projectRoot)
+bool ProjectManager::createMainProjectFile(const ProjectConfig& config, const QString& projectRoot, QString& error)
 {
-    QString platformError;
-    if (!ProjectPlatformSemantics::validatePlatforms(config.platforms, &platformError)) {
-        emit errorOccurred(platformError);
-        return false;
-    }
+    ProjectSerializer serializer;
     ProjectData project;
     project.name = config.name;
-    project.projectPath = QDir(projectRoot).filePath(config.name + ".hsp");
-
+    project.projectPath = QDir(projectRoot).filePath(config.name + QStringLiteral(".hsp"));
     project.platforms = config.platforms;
-    project.sampleRate        = config.sampleRate;
-    project.channelConfig     = config.channelConfig;
+    project.sampleRate = config.sampleRate;
+    project.channelConfig = config.channelConfig;
 
-    m_projectIndex = std::make_unique<VNX::ProjectIndex>();
-    if (!m_projectIndex->loadFromCache(projectRoot)) {
-        qDebug() << "[ProjectManager] ProjectIndex cache miss/stale -- rebuilding from disk";
-    }
-    const auto scanResult = m_projectIndex->scanProjectRoot(projectRoot);
-    if (scanResult != VNX::ProjectIndex::ScanResult::Ok) {
-        qWarning() << "[ProjectManager] ProjectIndex scan returned non-Ok:" << static_cast<int>(scanResult);
-    }
-    m_projectIndex->saveToCache(projectRoot);
-    qDebug() << "[ProjectManager] ProjectIndex entries:" << m_projectIndex->entryCount();
-
-    {
-        QString busErr;
-        ProjectLoaderInternal::loadBussesPacksImpl(projectRoot, project, m_serializer, &busErr);
-        if (countRootBuses(project) == 0) {
-            ensureDefaultMasterBus(project);
-            saveBussesPacksImpl(projectRoot, project, m_serializer, nullptr);
-        }
-    }
-
-    ProjectLoaderInternal::loadActions(projectRoot, project, m_serializer);
-
+    const QDir buses(ProjectLoaderInternal::busFolderAbs(projectRoot));
+    if (!buses.entryList({QStringLiteral("*.vp")}, QDir::Files).isEmpty()
+        && !ProjectLoaderInternal::loadBussesPacksImpl(projectRoot, project, serializer, &error))
+        return false;
+    ensureDefaultMasterBus(project);
+    if (!ProjectLoaderInternal::loadActions(projectRoot, project, serializer, &error)) return false;
     for (const auto& spec : ProjectLoaderInternal::s3Specs()) {
-        ProjectLoaderInternal::loadS3Hierarchy(projectRoot, spec, project, m_serializer);
+        if (!ProjectLoaderInternal::loadS3Hierarchy(projectRoot, spec, project, serializer, &error)) return false;
     }
-
-    ProjectLoaderInternal::loadLayersPacksImpl(projectRoot, project, m_serializer, nullptr);
-
-    if (!config.templateId.isEmpty() && !config.templateData.isEmpty()) {
-        QString tmplErr;
-        if (!TemplateApplyService::seedTemplateInto(
-                project, config.templateData, &tmplErr)) {
-            qWarning() << "[createMainProjectFile] template seed failed:" << tmplErr;
-            emit errorOccurred(QStringLiteral("Template seed failed: %1").arg(tmplErr));
-        } else {
-            saveBussesPacksImpl(projectRoot, project, m_serializer, nullptr);
-            for (const auto& spec : ProjectLoaderInternal::s3Specs()) {
-                auto* bucket = project.getBucketForFolder(spec.folderName);
-                if (!bucket || bucket->empty()) continue;
-                if (!saveS3HierarchyBucket(
-                        projectRoot, project.projectId, project, spec, *bucket,
-
-                        m_serializer)) {
-                    qWarning() << "[createMainProjectFile] saveS3HierarchyBucket failed for"
-                               << spec.folderName;
-                }
-            }
-        }
-    }
+    if (!ProjectLoaderInternal::loadLayersPacksImpl(projectRoot, project, serializer, &error)) return false;
+    ConversionDefaults::createProjectPresets(project);
+    if (!config.templateId.isEmpty() && !config.templateData.isEmpty()
+        && !TemplateApplyService::seedTemplateInto(project, config.templateData, &error))
+        return false;
 
     ensureUniqueObjectIds(project);
-    QString identityError;
-    if (!validateProjectObjectIdentities(project, &identityError)) {
-        emit errorOccurred(identityError);
+    if (!validateProjectObjectIdentities(project, &error)) return false;
+    if (!serializer.prepareReferenceWrite(project)) {
+        error = serializer.lastError();
         return false;
     }
-    if (project.projectId.isEmpty())
-        project.projectId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    if (!m_serializer.prepareReferenceWrite(project))
+    if (!saveProjectBuckets(projectRoot, project, serializer, error)) return false;
+    if (!serializer.saveProject(project.projectPath, project)) {
+        error = serializer.lastError();
         return false;
-    return m_serializer.saveProject(project.projectPath, project);
+    }
+    return true;
 }
 
 void ProjectManager::drainPendingDestruction()
@@ -1774,44 +1808,9 @@ PreparedProject ProjectManager::prepareProject(const ProjectConfig& config,
         }
     }
 
-    ProjectSerializer serializer;
-    ProjectData project;
-    project.name = config.name;
-    project.projectPath = root.filePath(config.name + QStringLiteral(".hsp"));
-    project.projectId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    project.platforms = config.platforms;
-    project.sampleRate = config.sampleRate;
-    project.channelConfig = config.channelConfig;
-    ensureDefaultMasterBus(project);
-
-    if (!config.templateId.isEmpty() && !config.templateData.isEmpty()) {
-        QString templateError;
-        if (!TemplateApplyService::seedTemplateInto(
-                project, config.templateData, &templateError)) {
-            failed.error = templateError;
-            return failed;
-        }
-    }
-
-    QString busError;
-    if (!serializer.prepareReferenceWrite(project)
-        || !saveBussesPacksImpl(projectRoot, project, serializer, &busError)
-        || !serializer.saveProject(project.projectPath, project)) {
-        failed.error = !serializer.lastError().isEmpty()
-                           ? serializer.lastError()
-                           : busError.isEmpty()
-                           ? QStringLiteral("Failed to create project files")
-                           : busError;
-        return failed;
-    }
-    for (const auto& spec : ProjectLoaderInternal::s3Specs()) {
-        auto* bucket = project.getBucketForFolder(spec.folderName);
-        if (bucket && !bucket->empty())
-            saveS3HierarchyBucket(projectRoot, project.projectId, project, spec, *bucket,
-
-                                  serializer);
-    }
-    return prepareProject(project.projectPath, false, {}, {}, std::move(cancelled));
+    if (!createMainProjectFile(config, projectRoot, failed.error)) return failed;
+    return prepareProject(root.filePath(config.name + QStringLiteral(".hsp")),
+                          false, {}, {}, std::move(cancelled));
 }
 
 PreparedProject ProjectManager::prepareProject(const QString& filePath,
@@ -1854,7 +1853,8 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
     } else {
         QString baselineError;
         saveBaseline = captureSaveBaseline(*prepared.project, *itemSaveState,
-                                           prepared.loadedDocuments, &baselineError);
+            prepared.loadedDocuments, std::move(prepared.validationContext),
+            prepared.upgrade.changed, &baselineError);
         if (!saveBaseline) {
             emit errorOccurred(baselineError);
             return false;
@@ -1910,6 +1910,9 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
     m_closing = false;
     m_runtimePrepared = false;
     PackExportSelectionStore::instance().openProject(*m_currentProject);
+    if (prepared.upgrade.changed)
+        resetUpgradedProjectCache(projectRoot, prepared.assets, prepared.upgrade.migratedAssetRegistry,
+                                  m_saveBaseline.get());
     PackArtifactCache::instance().openProject(*m_currentProject);
     PackGenerationRecordStore::instance().clear();
 
@@ -1927,6 +1930,7 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
 
     for (const QString& diagnostic : prepared.diagnostics)
         emit warningOccurred(ProjectUpgradeMessages::userMessage(diagnostic));
+    emit projectSessionOpened();
     return true;
 }
 
@@ -1987,89 +1991,13 @@ bool ProjectManager::loadProject(const QString& filePath, bool allowUpgrade,
     return true;
 }
 
-void ProjectManager::reconcileAssetsOnOpen(int bindingLoadFailures)
-{
-    if (!m_currentProject) return;
-
-    // A failed .vp load would make that binding's assets look unreferenced;
-    // destroying them here would be wrong, so skip the whole pass.
-    if (bindingLoadFailures > 0) {
-        qWarning() << "[ProjectManager] Skipping asset reconcile:"
-                   << bindingLoadFailures << "binding file(s) failed to load.";
-        return;
-    }
-
-    const QString projectRoot = AssetRegistry::instance().projectRoot();
-    if (projectRoot.isEmpty()) return;
-
-    QSet<uint32_t> referenced;
-    QSet<QString> referencedPaths;
-    for (auto* binding : m_currentProject->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        for (const MediaFileRef& ref : collectMediaFiles(binding->rootItem.get())) {
-            if (!ProjectDataPolicy::isSafeRelativePath(ref.relativePath)) {
-                qWarning() << "[ProjectManager] Skipping asset reconcile: unresolved audio source"
-                           << ref.sourceID;
-                return;
-            }
-            referenced.insert(ref.sourceID);
-            referencedPaths.insert(PathUtils::normalizeToUnix(ref.relativePath));
-        }
-    }
-
-    QList<QString> reclaim;
-    for (uint32_t id : AssetRegistry::instance().getAllSourceIDs()) {
-        if (referenced.contains(id)) continue;
-        if (const AssetInfo* info = AssetRegistry::instance().getAsset(id)) {
-            reclaim.append(info->relativePath);
-        }
-    }
-    if (!reclaim.isEmpty()) {
-        AssetRegistry::instance().cleanupOrphaned(reclaim);
-        qInfo() << "[ProjectManager] Reconcile: dropped" << reclaim.size()
-                << "unreferenced asset record(s).";
-    }
-
-    AssetGarbageCollector gc;
-    gc.setProjectRoot(projectRoot);
-    const QString audioSourcesDir = PathUtils::getAudioSourcesDir(projectRoot);
-    int trashedFiles = 0;
-    for (const QString& relativePath : gc.scanForOrphans()) {
-        // A file a tree node still points to, but whose record was lost (e.g. a
-        // crash between writing the project and assets.json), must survive as an
-        // honest Missing rather than be quarantined here.
-        if (referencedPaths.contains(PathUtils::normalizeToUnix(relativePath))) continue;
-        const QString absPath = PathUtils::toAbsolutePath(relativePath, audioSourcesDir);
-        if (PathUtils::moveToTrash(projectRoot, absPath, relativePath)) ++trashedFiles;
-    }
-    if (trashedFiles > 0) {
-        qInfo() << "[ProjectManager] Reconcile: quarantined" << trashedFiles
-                << "orphaned AudioSources file(s) into" << PathUtils::TRASH_DIR;
-    }
-
-    if (!reclaim.isEmpty() || trashedFiles > 0) {
-        LogService::logInfo(LogCategory::File,
-            tr("Asset cleanup: %1 unused asset(s) and %2 orphaned file(s) moved to %3/")
-                .arg(reclaim.size()).arg(trashedFiles)
-                .arg(QLatin1String(PathUtils::TRASH_DIR)));
-    }
-
-    if (!reclaim.isEmpty()) {
-        AssetRegistry::instance().saveToFile();
-    }
-
-    const int purged = gc.purgeTrash();
-    if (purged > 0) {
-        qInfo() << "[ProjectManager] Reconcile: purged" << purged
-                << "expired trash entries.";
-    }
-}
-
 std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
     ProjectData& project, ProjectItemSaveState& itemSaveState,
-    const QHash<QString, QByteArray>& loadedDocuments, QString* error)
+    const QHash<QString, QByteArray>& loadedDocuments,
+    ProjectContractReadContext validationContext, bool upgraded, QString* error)
 {
     auto baseline = std::make_unique<ProjectSaveBaseline>();
+    baseline->context = std::move(validationContext);
     baseline->projectPath = project.projectPath;
     const QDir root(QFileInfo(baseline->projectPath).absolutePath());
     const auto captureBytes = [&](const QString& path, const QByteArray& bytes) {
@@ -2137,14 +2065,25 @@ std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
         return {};
     }
     if (!itemSaveState.ensurePrepared(project)) return {};
+    if (!upgraded) baseline->omissionSources.insert(project.projectId, projectDocument);
     auto& serializer = itemSaveState.serializer();
     bool missingDocument = false;
     const auto checkItem = [&](auto&& self, ProjectItem& item, int order) -> bool {
         const QString path = root.relativeFilePath(project.objectFilePath(&item));
-        const auto document = serializer.itemDocument(item, project.projectId, order);
+        auto document = serializer.itemDocument(item, project.projectId, order,
+                                                itemSaveState.savedItem(item.guid));
         if (document.isEmpty()) {
             if (error) *error = serializer.lastError();
             return {};
+        }
+        if (!upgraded) {
+            const auto id = item.guid.toString(QUuid::WithoutBraces);
+            const auto source = baseline->validation.documentById(id);
+            const auto preserved = ProjectSerializer::preserveOmittedDefaults(document, source);
+            if (preserved != document) {
+                baseline->omissionSources.insert(id, source);
+                document = preserved;
+            }
         }
         if (!documents.contains(path)) missingDocument = true;
         else if (documents.value(path) != document) baseline->normalizedDocuments.insert(item.guid);
@@ -2165,13 +2104,67 @@ std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
 
 bool ProjectManager::saveProject()
 {
-    if (PackGenerationRecordStore::instance().isExporting()) return false;
-    if (!m_currentProject || !m_itemSaveState) return false;
+    return saveProjectInternal(false, nullptr);
+}
+
+bool ProjectManager::saveProjectAs(const QString& path, QString* error, bool* forwarded)
+{
+    if (error) error->clear();
+    if (forwarded) *forwarded = false;
+    if (!m_currentProject || path.trimmed().isEmpty()) {
+        if (error) *error = tr("An open project and a destination file are required.");
+        return false;
+    }
+    const QFileInfo destination(path);
+    if (destination.suffix().compare(QStringLiteral("hsp"), Qt::CaseInsensitive) != 0
+        || destination.isDir() || destination.isSymLink()) {
+        if (error) *error = tr("Choose a .hsp project file as the destination.");
+        return false;
+    }
+    const auto file = QDir::cleanPath(destination.absoluteFilePath());
+    auto acquisition = ProjectInstance::acquire(file, forwarded ? ProjectInstance::ActivationPolicy::Allow
+                                                               : ProjectInstance::ActivationPolicy::Deny);
+    if (acquisition.status != ProjectInstance::Status::Acquired) {
+        if (forwarded) *forwarded = acquisition.status == ProjectInstance::Status::Forwarded;
+        if (error) *error = acquisition.error;
+        return false;
+    }
+    const QString previousPath = m_currentProject->projectPath;
+    if (destination == QFileInfo(previousPath))
+        return saveProjectInternal(false, error);
+    const QDir directory = destination.absoluteDir();
+    if (directory.exists() && (!directory.isReadable()
+        || !directory.entryList({QStringLiteral("*.hsp")}, QDir::Files | QDir::Hidden | QDir::System).isEmpty())) {
+        if (error) *error = tr("Choose a new project directory. The destination must be readable and contain no .hsp project.");
+        return false;
+    }
+    const QString previousName = m_currentProject->name;
+    const bool relocateSources = ProjectInstance::identityForProject(file)
+        != ProjectInstance::identityForProject(previousPath);
+    const bool wasWatching = m_fileWatcher.isWatching();
+    m_currentProject->projectPath = file;
+    m_currentProject->name = destination.baseName();
+    if (!saveProjectInternal(relocateSources, error)) {
+        m_currentProject->projectPath = previousPath;
+        m_currentProject->name = previousName;
+        if (wasWatching) startWatchingCurrentProject();
+        return false;
+    }
+    m_projectInstance = std::move(acquisition.instance);
+    return true;
+}
+
+bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
+{
     QString saveError;
-    const auto fail = [&](const QString& error) {
-        emit errorOccurred(error);
+    const auto fail = [&](const QString& message) {
+        if (error) *error = message;
+        emit errorOccurred(message);
         return false;
     };
+    if (PackGenerationRecordStore::instance().isExporting())
+        return fail(tr("A pack build is in progress."));
+    if (!m_currentProject || !m_itemSaveState) return fail(tr("No project is ready to save."));
     if (!SourceFileSystem::recoverDiscard(&saveError)) return fail(saveError);
     PropertyEditSession::finishAllActive(true);
     m_fileWatcher.refreshSources();
@@ -2181,6 +2174,8 @@ bool ProjectManager::saveProject()
         return fail(QStringLiteral("Cannot prepare project document references"));
 
     const QDir projectRoot(QFileInfo(m_currentProject->projectPath).absolutePath());
+    if (PathUtils::assetRegistryFilePath(projectRoot.absolutePath()).isEmpty())
+        return fail(QStringLiteral("The asset registry path contains a filesystem link"));
     const QString projectFileName = QFileInfo(m_currentProject->projectPath).fileName();
     const QString registryDirectory = QStringLiteral(".cache/asset_registry");
     const QString registryPath = registryDirectory + QStringLiteral("/assets.json");
@@ -2196,6 +2191,12 @@ bool ProjectManager::saveProject()
         stagedProject.sourceAssets.insert(asset.sourceID, asset.relativePath);
     plan.projectDocument = serializer.projectDocument(m_currentProject->projectPath, stagedProject);
     if (plan.projectDocument.isEmpty()) return fail(serializer.lastError());
+    if (m_saveBaseline) plan.projectDocument = m_saveBaseline->preserveDocument(plan.projectDocument);
+
+    const auto addDocument = [&](const QString& path, const QJsonObject& document) {
+        plan.addDocument(path, m_saveBaseline ? m_saveBaseline->preserveDocument(document) : document,
+                         baseline, m_externalSavePaths.contains(path));
+    };
 
     std::unique_ptr<QTemporaryDir> stagedDirectory;
     QHash<QString, QByteArray> completeFiles;
@@ -2218,19 +2219,8 @@ bool ProjectManager::saveProject()
             return fail(QStringLiteral("Cannot prepare the asset registry for saving"));
         ProjectSaveSnapshot snapshot(stagedRoot.path());
         snapshot.prepareDirectoryLayout();
-        bool generated = saveActionsBucket(stagedRoot.path(), stagedProject.projectId,
-            stagedProject, stagedProject.actions, serializer, &snapshot);
-        for (const auto& spec : ProjectLoaderInternal::s3Specs()) {
-            auto* bucket = stagedProject.getBucketForFolder(spec.folderName);
-            if (bucket && !saveS3HierarchyBucket(stagedRoot.path(), stagedProject.projectId,
-                    stagedProject, spec, *bucket, serializer, &snapshot)) generated = false;
-        }
-        if (!saveLayersBucket(stagedRoot.path(), stagedProject.projectId, stagedProject,
-                stagedProject.layers, serializer, &saveError, &snapshot, &plan.serializedItems)
-            || !saveBussesPacksImpl(stagedRoot.path(), stagedProject, serializer, &saveError, &snapshot))
-            generated = false;
-        if (!generated) return fail(saveError.isEmpty()
-            ? QStringLiteral("Cannot generate project documents") : saveError);
+        if (!saveProjectBuckets(stagedRoot.path(), stagedProject, serializer, saveError, &snapshot, &plan.serializedItems))
+            return fail(saveError);
         QDirIterator entries(stagedRoot.path(),
             QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
             QDirIterator::Subdirectories);
@@ -2245,14 +2235,15 @@ bool ProjectManager::saveProject()
                     return fail(QStringLiteral("Cannot read staged file: %1").arg(relative));
                 const auto bytes = file.readAll();
                 completeFiles.insert(relative, bytes);
-                plan.addFile(relative, bytes, baseline, m_externalSavePaths.contains(relative));
                 if (relative.endsWith(QStringLiteral(".vp")))
-                    plan.documents.insert(relative, QJsonDocument::fromJson(bytes).object());
+                    addDocument(relative, QJsonDocument::fromJson(bytes).object());
+                else
+                    plan.addFile(relative, bytes, baseline, m_externalSavePaths.contains(relative));
                 plan.permissions.insert(relative, file.permissions());
             }
         }
         for (auto it = snapshot.documents().cbegin(); it != snapshot.documents().cend(); ++it) {
-            plan.addDocument(it.key(), it.value(), baseline, m_externalSavePaths.contains(it.key()));
+            addDocument(it.key(), it.value());
             completeFiles.insert(it.key(), snapshot.files().value(it.key()));
             plan.permissions.insert(it.key(), snapshot.permissions(it.key()));
         }
@@ -2311,9 +2302,10 @@ bool ProjectManager::saveProject()
             const auto previous = baseline->validation.documents().value(path);
             const int order = previous.value(QStringLiteral("content")).toObject()
                 .value(QStringLiteral("order")).toInt();
-            const auto document = serializer.itemDocument(*item, stagedProject.projectId, order);
+            const auto document = serializer.itemDocument(*item, stagedProject.projectId, order,
+                                                          plan.serializedItems.value(guid));
             if (document.isEmpty()) return fail(serializer.lastError());
-            plan.addDocument(path, document, baseline, m_externalSavePaths.contains(path));
+            addDocument(path, document);
         }
     }
     const QJsonObject assetRegistry = AssetRegistry::instance().toJson();
@@ -2349,6 +2341,32 @@ bool ProjectManager::saveProject()
     }
 
     ProjectTransaction::DeltaPlan transactionPlan;
+    if (relocateSources) {
+        const QString mediaDirectory = QString::fromLatin1(PathUtils::AUDIO_SOURCES_DIR);
+        const QDir sourceRoot(AssetRegistry::instance().projectRoot());
+        QStringList directories{mediaDirectory};
+        while (!directories.isEmpty()) {
+            const QString path = directories.takeLast();
+            const QFileInfo directory(sourceRoot.filePath(path));
+            if (!directory.isDir() || directory.isSymLink() || directory.isJunction()) continue;
+            if (!directory.isReadable()) return fail(tr("Cannot read audio source folder: %1").arg(path));
+            transactionPlan.directories.append({path, true});
+            const auto children = QDir(directory.absoluteFilePath()).entryInfoList(
+                QDir::Dirs | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+            for (const auto& child : children)
+                directories.append(path + QLatin1Char('/') + child.fileName());
+        }
+        for (const auto& asset : AssetRegistry::instance().snapshot()) {
+            const auto source = SourceFileSystem::absolutePath(asset.relativePath);
+            if (source.isEmpty())
+                return fail(tr("Invalid audio source path: %1").arg(asset.relativePath));
+            const QString target = mediaDirectory + QLatin1Char('/') + asset.relativePath;
+            if (QFileInfo::exists(source))
+                transactionPlan.writes.append({target, {}, {}, source});
+            else
+                transactionPlan.readSet.append({target, {}, false});
+        }
+    }
     QSet<QString> writeKeys;
     QHash<QString, QByteArray> committedHashes;
     for (auto it = plan.files.cbegin(); it != plan.files.cend(); ++it) {
@@ -2399,9 +2417,12 @@ bool ProjectManager::saveProject()
         const auto restoreWatcher = qScopeGuard([&] {
             if (resumeWatcher) m_fileWatcher.endProjectWrite(committed ? committedHashes : QHash<QString, QByteArray>{});
         });
-        if (!transaction->applyDelta(&saveError) || !transaction->commit(false, &saveError)) {
+        if (!transaction->applyDelta(&saveError)
+            || (relocateSources && !SourceFileSystem::discardChanges(&saveError, nullptr, true))
+            || !transaction->commit(false, &saveError)) {
             QString rollbackError;
             if (!transaction->rollback(&rollbackError)) emit errorOccurred(rollbackError);
+            if (relocateSources && !SourceFileSystem::recoverDiscard(&rollbackError)) emit errorOccurred(rollbackError);
             return fail(saveError);
         }
         committed = true;
@@ -2430,7 +2451,11 @@ bool ProjectManager::saveProject()
         for (const auto& guid : plan.acceptedItems)
             if (auto* item = m_itemSaveState->findItem(guid)) item->dirtyBit = false;
     }
-    if (!sameProject) m_saveBaseline = std::make_unique<ProjectSaveBaseline>();
+    if (!sameProject) {
+        auto next = std::make_unique<ProjectSaveBaseline>();
+        if (m_saveBaseline) next->omissionSources = std::move(m_saveBaseline->omissionSources);
+        m_saveBaseline = std::move(next);
+    }
     m_saveBaseline->projectPath = m_currentProject->projectPath;
     for (const auto& path : plan.removed) {
         m_saveBaseline->files.remove(path);
@@ -2445,8 +2470,14 @@ bool ProjectManager::saveProject()
     m_saveBaseline->validation = std::move(plan.validation);
     m_saveBaseline->normalizedDocuments.clear();
     m_externalSavePaths.clear();
-    AssetRegistry::instance().markAllCommitted();
     SourceFileSystem::commitChanges();
+    auto& registry = AssetRegistry::instance();
+    if (relocateSources) {
+        registry.replaceSnapshot(projectRoot.path(), registry.snapshot());
+        PackExportSelectionStore::instance().relocateProject(*m_currentProject);
+        PackArtifactCache::instance().openProject(*m_currentProject);
+    }
+    registry.markAllCommitted();
     UndoRedoManager::instance().setClean();
     emit projectSaved();
     return true;
@@ -2503,7 +2534,6 @@ bool ProjectManager::closeProject()
             emit errorOccurred(discardError);
             return false;
         }
-        AssetRegistry::instance().discardUncommittedCaches();
         m_closing = true;
         m_runtimePrepared = false;
         m_itemSaveState.reset();
@@ -2602,6 +2632,7 @@ bool initializeRootFieldGroups(ProjectData& project, ProjectItem& item)
     if (!master || master->type != ProjectItem::Type::Bus || master->guid.isNull())
         return false;
     item.fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
+    ConversionDefaults::applyRootDefaults(project, item.fieldGroups.conversion);
     return true;
 }
 
@@ -2664,7 +2695,8 @@ bool ProjectManager::hasUnsavedChanges()
     project.sourceAssets.clear();
     for (const auto& asset : AssetRegistry::instance().snapshot())
         project.sourceAssets.insert(asset.sourceID, asset.relativePath);
-    return m_itemSaveState->serializer().projectDocument(project.projectPath, project)
+    const auto document = m_itemSaveState->serializer().projectDocument(project.projectPath, project);
+    return m_saveBaseline->preserveDocument(document)
             != m_saveBaseline->validation.projectRoot()
         || AssetRegistry::instance().toJson() != m_saveBaseline->assetRegistry;
 }
@@ -2863,6 +2895,8 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
 
     auto newItem = std::make_shared<ProjectItem>(createName, type);
     newItem->attachDefaultComponents();
+    if (auto* conversion = newItem->comp<VConversion>())
+        conversion->config = ConversionDefaults::newPreset();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
     if (auto* segment = newItem->comp<VSegment>()) {
@@ -3003,9 +3037,7 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
     }
     auto identityGuard = guardFieldGroupIdentities(m_currentProject, ProjectItem::Type::Sound);
     if (auto* sound = newItem->comp<VSound>(); sound && sourceID != 0) {
-        SoundSourceDef source;
-        source.entryId = QUuid::createUuid();
-        source.sourceId = sourceID;
+        const auto source = SoundSourceSemantics::createEntry(sourceID, relativePath);
         sound->sources.plain.entries.push_back(source);
         sound->sources.plain.active = source.entryId;
         SoundSourceEditing::syncActiveProjection(
@@ -3067,9 +3099,7 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
         return nullptr;
     auto identityGuard = guardFieldGroupIdentities(m_currentProject, ProjectItem::Type::Sound);
     if (auto* sound = newItem->comp<VSound>(); sound && sourceID != 0) {
-        SoundSourceDef source;
-        source.entryId = QUuid::createUuid();
-        source.sourceId = sourceID;
+        const auto source = SoundSourceSemantics::createEntry(sourceID, relativePath);
         sound->sources.plain.entries.push_back(source);
         sound->sources.plain.active = source.entryId;
         SoundSourceEditing::syncActiveProjection(
@@ -3141,7 +3171,7 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
                     collectClaimants(binding->rootItem.get());
             auto nameStillResolvesFor = [&](VActionStep::Type stepType) {
                 for (ProjectItem::Type ct : residualClaimants)
-                    if (VNX::EditorUtils::canActionStepReferenceObject(stepType, ct))
+                    if (harken::studio::EditorUtils::canActionStepReferenceObject(stepType, ct))
                         return true;
                 return false;
             };
@@ -3151,7 +3181,7 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
                     bool changed = false;
                     for (auto& action : ec->steps) {
                         const auto* stepCatalog =
-                            VNX::EditorUtils::actionStepCatalogEntry(action.type);
+                            harken::studio::EditorUtils::actionStepCatalogEntry(action.type);
                         if (stepCatalog && stepCatalog->supportsQuantize
                             && ItemTypeCatalog::isContentObject(item->type)
                             && action.quantize.referenceObjectID == item->objectID
@@ -3159,7 +3189,7 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
                             action.quantize.referenceName = toName;
                             changed = true;
                         }
-                        if (!VNX::EditorUtils::canActionStepReferenceObject(
+                        if (!harken::studio::EditorUtils::canActionStepReferenceObject(
                                 action.type, item->type, item->objectID,
                                 pi->objectID))
                             continue;
@@ -3808,10 +3838,10 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
         }
     }
 
-    if (!VNX::EditorUtils::canActionStepReferenceObject(
+    if (!harken::studio::EditorUtils::canActionStepReferenceObject(
             actionType, target->type, target->objectID)) {
         VActionStep::Type defaultType = VActionStep::Type::Play;
-        if (!VNX::EditorUtils::defaultActionStepTypeForTarget(target->type, defaultType)) {
+        if (!harken::studio::EditorUtils::defaultActionStepTypeForTarget(target->type, defaultType)) {
             emit errorOccurred("Selected object cannot be targeted by a new Action.");
             return nullptr;
         }
@@ -3854,7 +3884,7 @@ bool ProjectManager::canCreateActionsTargeting(const QList<ProjectItem*>& target
             return false;
         if (!ItemTypeCatalog::isUserFacingType(target->type))
             return false;
-        if (!VNX::EditorUtils::canActionStepReferenceObject(
+        if (!harken::studio::EditorUtils::canActionStepReferenceObject(
                 actionType, target->type, target->objectID)) {
             return false;
         }
@@ -4092,9 +4122,9 @@ std::vector<ProjectItem*> ProjectManager::findItemsByObjectID(
     return findItemsByObjectIDInProject(m_currentProject.get(), objectIDs);
 }
 
-ProjectItem* ProjectManager::findItemByRuntimeStableId(harkenstudio::ObjectId runtimeStableId) const
+ProjectItem* ProjectManager::findItemByRuntimeStableId(harken::studio::types::ObjectId runtimeStableId) const
 {
-    if (!m_currentProject || harkenstudio::IsNull(runtimeStableId)) return nullptr;
+    if (!m_currentProject || harken::studio::types::IsNull(runtimeStableId)) return nullptr;
     ProjectItem* found = nullptr;
     bool ambiguous = false;
     std::function<void(ProjectItem*)> walk = [&](ProjectItem* item) {
@@ -4274,24 +4304,25 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             }
         }
         if (node->type == ProjectItem::Type::Container) {
-            for (auto* table : node->comp<VSelection>()->selections.tables())
-            for (auto& row : table->entries) {
-                const auto mapped = guidMap.constFind(row.childGuid);
-                if (mapped != guidMap.cend()) row.childGuid = mapped.value();
+            for (auto* table : node->comp<VSelection>()->selections.tables()) {
+                for (auto& row : table->entries) {
+                    const auto mapped = guidMap.constFind(row.childGuid);
+                    if (mapped != guidMap.cend()) row.childGuid = mapped.value();
+                }
+                for (auto& row : table->matchRows) row.target = guidMap.value(row.target, row.target);
             }
         }
         if (auto* selection = node->comp<VSelection>()) {
             QHash<QUuid, QUuid> rowGuids;
-            for (auto* table : selection->selections.tables()) {
-                for (auto& axis : table->matchAxes) axis = guidMap.value(axis, axis);
-                for (auto& row : table->mixingRows) {
-                    if (!rowGuids.contains(row.guid)) rowGuids.insert(row.guid, QUuid::createUuid());
-                    row.guid = rowGuids.value(row.guid);
-                    row.variable = guidMap.value(row.variable, row.variable);
-                }
-                for (auto& entry : table->entries)
-                    for (auto& curve : entry.curves) curve.rowGuid = rowGuids.value(curve.rowGuid);
+            auto& data = selection->selections;
+            data.remapVariables(guidMap);
+            for (auto& row : data.blendAxes) {
+                rowGuids.insert(row.guid, QUuid::createUuid());
+                row.guid = rowGuids.value(row.guid);
             }
+            for (auto* table : data.tables())
+                for (auto& entry : table->entries)
+                    for (auto& curve : entry.curves) curve.rowGuid = rowGuids.value(curve.rowGuid, curve.rowGuid);
             for (TransitionRuleDef& rule : selection->transitions.rules) {
                 for (auto* reference : {&rule.source, &rule.target}) {
                     if (!*reference) continue;
@@ -4743,27 +4774,27 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
         after.shared.localHistory = values[0];
         after.shared.localFields = FieldGroupPropertyMask(Payload::groupId);
         after.platforms.clear();
+        if (IsFieldGroupRowList(group)) return true;
         for (std::size_t i = 1; i < scopes.size(); ++i) {
             const auto platform = *scopes[i];
             const auto original = before.platforms.find(platform);
-            auto mode = original == before.platforms.end()
-                ? FieldGroupMode::UseShared : original->second.mode;
-            if (mode == after.shared.mode) mode = FieldGroupMode::UseShared;
-            const auto fields = FieldGroupDifferenceMask(values[i], values[0]);
+            auto fields = FieldGroupDifferenceMask(values[i], values[0]);
+            if (original != before.platforms.end() && original->second.localHistory)
+                fields |= original->second.localFields;
             if (fields != 0) {
                 Payload payload;
                 CopyFieldGroupFields(payload, values[i], fields);
-                after.platforms.emplace(platform, GroupState<Payload>{mode, std::move(payload), fields});
-            } else if (mode != FieldGroupMode::UseShared) {
-                after.platforms.emplace(platform, GroupState<Payload>{mode, {}});
+                after.platforms.emplace(platform, GroupState<Payload>{FieldGroupMode::UseShared, std::move(payload), fields});
             }
         }
         return true;
     };
     if (!capture(authored.output, result.output, FieldGroupId::Output)
         || !capture(authored.send, result.send, FieldGroupId::Send)
+        || !capture(authored.sidechain, result.sidechain, FieldGroupId::Sidechain)
         || !capture(authored.spatialRating, result.spatialRating, FieldGroupId::SpatialRating)
-        || !capture(authored.effects, result.effects, FieldGroupId::Effect))
+        || !capture(authored.effects, result.effects, FieldGroupId::Effect)
+        || !capture(authored.conversion, result.conversion, FieldGroupId::Conversion))
         return fail(QStringLiteral("Cannot preserve the current field group values"));
     return result;
 }
@@ -4951,17 +4982,17 @@ namespace {
 std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
     ProjectData& project, ProjectItem* deletedRoot)
 {
-    std::set<harkenprojectschema::AuthoringGuid> deleted;
+    std::set<harken::studio::project_schema::AuthoringGuid> deleted;
     std::function<void(ProjectItem*)> collect = [&](ProjectItem* item) {
         if (!item) return;
         deleted.insert(toFieldGroupGuid(item->guid));
         for (const auto& child : item->children) collect(child.get());
     };
     collect(deletedRoot);
-    const auto source = HarkenEditor::Bridge::canonicalRuntimeProjectSourceIndex(project);
+    const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(project);
     const auto* fallback = deletedRoot->parent && deletedRoot->parent->type == ProjectItem::Type::Bus
         ? deletedRoot->parent : (project.busses.empty() ? nullptr : project.busses.front().rootItem.get());
-    const auto fallbackGuid = fallback ? toFieldGroupGuid(fallback->guid) : harkenprojectschema::AuthoringGuid{};
+    const auto fallbackGuid = fallback ? toFieldGroupGuid(fallback->guid) : harken::studio::project_schema::AuthoringGuid{};
     std::vector<DeletedSubtreeRefLog::FieldGroupRef> result;
     const auto editActive = [](auto& group, bool root, const auto& edit) {
         bool sharedActive = root || group.shared.mode == FieldGroupMode::Local;
@@ -4992,6 +5023,13 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
                 state.localHistory->spatialAttenuationRef = {};
         };
         clearSpatialReference(after.spatialRating.shared);
+        const auto clearConversionReference = [&](auto& state) {
+            if (state.localHistory && deleted.contains(state.localHistory->settingsRef))
+                state.localHistory->settingsRef = {};
+        };
+        clearConversionReference(after.conversion.shared);
+        for (auto& [platform, state] : after.conversion.platforms)
+            clearConversionReference(state);
         for (auto& [platform, state] : after.spatialRating.platforms)
             clearSpatialReference(state);
         VisitAuthoredEffectChains(after, [&](EffectChainLedger& ledger, FieldGroupScope) {
@@ -5079,10 +5117,6 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     return true;
 }
 
-namespace {
-bool replaceSends(ProjectItem& owner, VMixNode& mix, std::vector<Send> next);
-}
-
 DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectData* project)
 {
     DeletedSubtreeRefLog log;
@@ -5128,10 +5162,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
         }
         if (auto* selection = owner->comp<VSelection>()) {
             SelectionData next = selection->selections;
-            for (auto* table : next.tables())
-                std::erase_if(table->entries, [&](const auto& entry) {
-                    return gridTargetIllegal(*owner, entry.childGuid);
-                });
+            next.removeMembers([&](const auto& entry) { return gridTargetIllegal(*owner, entry.childGuid); });
             if (next != selection->selections) {
                 log.selections.push_back({owner->objectID, selection->selections});
                 selection->selections = std::move(next);
@@ -5231,9 +5262,15 @@ void applyFolderComponentReferences(ProjectItem& item, const QJsonObject& state)
 
 QJsonObject folderProjectReferences()
 {
+    const auto* project = ProjectManager::instance().currentProject();
+    QJsonObject defaults;
+    if (project)
+        for (auto it = project->defaultConversionRefs.cbegin(); it != project->defaultConversionRefs.cend(); ++it)
+            defaults.insert(ProjectPlatformSemantics::idString(it.key()), it.value().toString(QUuid::WithoutBraces));
     QJsonArray targeting;
     for (const auto& target : ProjectManager::instance().getActionPackTargeting()) targeting.append(target.toJson());
-    return {{QStringLiteral("actionPackTargeting"), targeting}};
+    return {{QStringLiteral("actionPackTargeting"), targeting},
+            {QStringLiteral("audio"), QJsonObject{{QStringLiteral("defaultConversions"), defaults}}}};
 }
 
 void applyFolderProjectReferences(const QJsonObject& state)
@@ -5242,6 +5279,21 @@ void applyFolderProjectReferences(const QJsonObject& state)
     for (const auto& target : state.value(QStringLiteral("actionPackTargeting")).toArray())
         targeting.push_back(ActionPackTargeting::fromJson(target.toObject()));
     ProjectManager::instance().setActionPackTargetingInternal(std::move(targeting));
+    if (auto* project = ProjectManager::instance().currentProject()) {
+        const auto defaults = state.value(QStringLiteral("audio")).toObject()
+            .value(QStringLiteral("defaultConversions")).toObject();
+        QMap<ProjectPlatformId, QUuid> restored;
+        for (auto it = defaults.begin(); it != defaults.end(); ++it) {
+            const QUuid guid(it.value().toString());
+            if (const auto platform = ProjectPlatformSemantics::parseId(it.key()); platform && !guid.isNull())
+                restored.insert(*platform, guid);
+        }
+        const auto previous = project->defaultConversionRefs;
+        project->defaultConversionRefs = restored;
+        for (const auto& platform : project->platforms)
+            if (previous.value(platform.id) != restored.value(platform.id))
+                emit ProjectManager::instance().defaultConversionChanged(platform.id, restored.value(platform.id));
+    }
 }
 
 }
@@ -5268,7 +5320,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
     }
 
     log.fieldGroups = fieldGroupReferenceRemovals(*project, deletedRoot);
-    const auto groupSource = HarkenEditor::Bridge::canonicalRuntimeProjectSourceIndex(*project);
+    const auto groupSource = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
     for (const auto& change : log.fieldGroups) {
         auto* item = groupSource->byQtGuid.at(change.definition);
         item->fieldGroups = change.after;
@@ -5330,6 +5382,8 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
         }
 
         {
+            if (pi->comp<VMixNode>())
+                PropertyEditSession::cancelActiveFor(pi, QStringLiteral("effects"));
             const auto before = folderComponentReferences(*pi);
             const auto after = PhysicalFolderReferenceEdits::removeReferences(before, deletedGuids);
             if (before != after) {
@@ -5369,26 +5423,18 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
         if (deletedObjects.contains(owner->objectID)
             || PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(owner->type)) return;
         if (owner->type != ProjectItem::Type::Bus) return;
-        bool changed = false;
-        for (const auto& scope : busRoutingScopes(*project)) {
-            const auto before = captureBusSendState(*owner, scope);
-            if (!before || !before->value.present) continue;
-            QJsonArray kept;
-            for (const auto& value : before->value.value.toArray()) {
-                const auto target = static_cast<uint32_t>(value.toObject().value(QStringLiteral("targetBusID")).toInteger());
-                if (!deletedObjects.contains(target)) kept.append(value);
-            }
-            if (kept == before->value.value.toArray()) continue;
-            auto after = *before;
-            after.value.value = kept;
-            if (!restoreBusSendState(*owner, after)) continue;
-            log.sends.push_back({owner->objectID, scope, before->value, after.value});
-            changed = true;
-        }
-        if (!changed) return;
+        const auto before = captureBusSendState(*owner);
+        if (!before) return;
+        const auto keep = [&](std::vector<BusRoute> rows) {
+            std::erase_if(rows, [&](const BusRoute& row) { return deletedObjects.contains(row.targetBusID); });
+            return rows;
+        };
+        const BusSendState after{owner->guid, keep(before->sends), keep(before->sidechains)};
+        if (after == *before || !restoreBusSendState(*owner, after)) return;
+        log.sends.push_back({owner->objectID, before->sends, before->sidechains, after.sends, after.sidechains});
         owner->markDirty();
         AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-        emit self.busChanged(owner->objectID, QStringLiteral("sends"));
+        emit self.busChanged(owner->objectID, QStringLiteral("send"));
     });
 
     DeletedSubtreeRefLog playback = cleanupIllegalPlaybackReferences(project);
@@ -5431,13 +5477,14 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
     for (const auto& ref : log.folderComponentRefs) {
         auto* item = findById(ref.ownerObjectID);
         if (!item) continue;
+        PropertyEditSession::cancelActiveFor(item, QStringLiteral("effects"));
         auto current = folderComponentReferences(*item);
         if (PhysicalFolderReferenceEdits::mergeReferences(current, ref.after, ref.before))
             applyFolderComponentReferences(*item, current);
     }
 
     std::vector<FieldGroupDefinitionSnapshot> groups;
-    const auto groupSource = HarkenEditor::Bridge::canonicalRuntimeProjectSourceIndex(*project);
+    const auto groupSource = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
     bool matching = true;
     for (const auto& ref : log.fieldGroups) {
         const auto item = groupSource->byQtGuid.find(ref.definition);
@@ -5463,12 +5510,12 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
 
     for (const auto& ref : log.sends) {
         auto* owner = findById(ref.ownerObjectID);
-        const auto current = owner ? captureBusSendState(*owner, ref.scope) : std::nullopt;
-        if (!current || current->value != ref.after
-            || !restoreBusSendState(*owner, {owner->guid, ref.scope, ref.before})) continue;
+        const auto current = owner ? captureBusSendState(*owner) : std::nullopt;
+        if (!current || current->sends != ref.sendsAfter || current->sidechains != ref.sidechainsAfter
+            || !restoreBusSendState(*owner, {owner->guid, ref.sendsBefore, ref.sidechainsBefore})) continue;
         owner->markDirty();
         self.applyBusRuntimeState(owner);
-        emit self.busChanged(owner->objectID, QStringLiteral("sends"));
+        emit self.busChanged(owner->objectID, QStringLiteral("send"));
     }
 
     for (const auto& ref : log.selections) {
@@ -5543,7 +5590,7 @@ ProjectFileBinding* ProjectManager::findRootBinding(ProjectData* project, const 
     // inferring ownership from the root type.
     std::vector<ProjectFileBinding>* buckets[] = {
         &project->layers, &project->actions, &project->attenuationItems,
-        &project->busses, &project->variables, &project->effectItems };
+        &project->busses, &project->variables, &project->effectItems, &project->conversionItems };
     for (auto* bucket : buckets) {
         for (auto& binding : *bucket) {
             if (binding.rootItem.get() == item) return &binding;
@@ -5557,7 +5604,7 @@ bool ProjectManager::detachRootBinding(ProjectData* project, const ProjectItem* 
     if (!project || !item || !out) return false;
     std::vector<ProjectFileBinding>* buckets[] = {
         &project->layers, &project->actions, &project->attenuationItems,
-        &project->busses, &project->variables, &project->effectItems };
+        &project->busses, &project->variables, &project->effectItems, &project->conversionItems };
     for (auto* bucket : buckets) {
         for (size_t i = 0; i < bucket->size(); ++i) {
             if ((*bucket)[i].rootItem.get() == item) {
@@ -5808,7 +5855,7 @@ bool ProjectManager::restoreFieldGroupsInternal(
     const QObject* originator)
 {
     if (!item || !m_currentProject) return false;
-    const auto source = HarkenEditor::Bridge::canonicalRuntimeProjectSourceIndex(*m_currentProject);
+    const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*m_currentProject);
     const auto found = source->byQtGuid.find(item->guid);
     if (found == source->byQtGuid.end() || found->second != item) return false;
     const auto prepared = prepareFieldGroupRestore(*m_currentProject, item->guid,
@@ -6030,10 +6077,12 @@ std::vector<Send> ProjectManager::aggregateVoiceSendsForItem(
     if (!snapshot.ok() || owner == snapshot.objects.end() || owner->second != item
         || effective == snapshot.definitions.end())
         return out;
-    for (const auto& send : effective->second.send.sends) {
+    for (const auto& send : effective->second.send.sends)
         out.push_back({snapshot.objects.at(send.targetBusID)->objectID,
-                       VMixNode::dbToLinear(send.sendLevel), send.mode, send.modeVolumesDb});
-    }
+                       VMixNode::dbToLinear(send.sendLevel), SendType::Send, false});
+    for (const auto& sidechain : effective->second.sidechain.sidechains)
+        out.push_back({snapshot.objects.at(sidechain.targetBusID)->objectID,
+                       VMixNode::dbToLinear(sidechain.sendLevel), SendType::Sidechain, sidechain.duckTarget});
     return out;
 }
 
@@ -6047,9 +6096,9 @@ void ProjectManager::pushItemSendsLive(
     ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot)
 {
     if (!item || item->type != ProjectItem::Type::Sound) return;
-    std::vector<std::pair<harkenstudio::ObjectId, float>> runtimeSends;
+    std::vector<std::pair<harken::studio::types::ObjectId, float>> runtimeSends;
     for (const Send& s : aggregateVoiceSendsForItem(item, snapshot)) {
-        if (s.mode != SendMode::Mix) continue;
+        if (s.type != SendType::Send) continue;
         if (!findVBus(s.targetBusID)) continue;
         runtimeSends.emplace_back(busRuntimeHandleForId(s.targetBusID),
                                   VMixNode::linearToDb(s.sendLevel));
@@ -6245,14 +6294,14 @@ ProjectItem* ProjectManager::findBusItem(uint32_t objectID) const
     return walk(master);
 }
 
-harkenstudio::ObjectId ProjectManager::busRuntimeHandle(const ProjectItem* item) const
+harken::studio::types::ObjectId ProjectManager::busRuntimeHandle(const ProjectItem* item) const
 {
     if (!item)
         return {};
     return item->runtimeId();
 }
 
-harkenstudio::ObjectId ProjectManager::busRuntimeHandleForId(uint32_t objectID) const
+harken::studio::types::ObjectId ProjectManager::busRuntimeHandleForId(uint32_t objectID) const
 {
     return busRuntimeHandle(findBusItem(objectID));
 }
@@ -6339,19 +6388,23 @@ std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(uint32_t busI
             if (!sends) return;
             for (const auto& send : *sends) {
                 if (send.targetBusID == busId)
-                    out.push_back({item->objectID, item->name, send.sendLevel, send.mode});
+                    out.push_back({item->objectID, item->guid, item->name, send.sendLevel, send.type, send.duckTarget});
             }
             return;
         }
         const auto guid = toFieldGroupGuid(item->guid);
         const auto effective = snapshot.definitions.find(guid);
-        if (effective == snapshot.definitions.end()
-            || effective->second.sendSource.definition != guid)
-            return;
-        for (const auto& send : effective->second.send.sends) {
-            if (snapshot.objects.at(send.targetBusID)->objectID == busId)
-                out.push_back({item->objectID, item->name, VMixNode::dbToLinear(send.sendLevel), send.mode});
-        }
+        if (effective == snapshot.definitions.end()) return;
+        if (effective->second.sendSource.definition == guid)
+            for (const auto& send : effective->second.send.sends)
+                if (snapshot.objects.at(send.targetBusID)->objectID == busId)
+                    out.push_back({item->objectID, item->guid, item->name,
+                                   VMixNode::dbToLinear(send.sendLevel), SendType::Send, false});
+        if (effective->second.sidechainSource.definition == guid)
+            for (const auto& sidechain : effective->second.sidechain.sidechains)
+                if (snapshot.objects.at(sidechain.targetBusID)->objectID == busId)
+                    out.push_back({item->objectID, item->guid, item->name,
+                                   VMixNode::dbToLinear(sidechain.sendLevel), SendType::Sidechain, sidechain.duckTarget});
     });
     return out;
 }
@@ -6360,13 +6413,16 @@ std::vector<MainInputInfo> ProjectManager::collectMainInputs(uint32_t busId) con
 {
     std::vector<MainInputInfo> out;
     if (!m_currentProject) return out;
-    for (const auto* bus : getChildBusItems(busId)) {
-        const auto* mix = bus->comp<VMixNode>();
-        out.push_back({bus->objectID, mix->outputBusVolume});
+    const auto scope = currentWorldPlatformScope(PlatformContextService::instance().context());
+    constexpr auto gain = static_cast<uint8_t>(harkenplayableproperties::PlayablePropertyIdV1::OutputBusVolume);
+    for (auto* bus : getChildBusItems(busId)) {
+        const auto locator = PlayablePropertyAuthoringV1::definitionLocator(*bus);
+        if (!locator) continue;
+        const auto state = PlayablePropertyAuthoringV1::readProperty(*bus, *locator, gain, scope);
+        if (state && state->value.isDouble())
+            out.push_back({bus->objectID, static_cast<float>(state->value.toDouble()), bus->guid, bus->name});
     }
-    const auto snapshot = buildFieldGroupEffectiveSnapshot(
-        *m_currentProject,
-        toFieldGroupScope(currentWorldPlatformScope(PlatformContextService::instance().context())));
+    const auto snapshot = buildFieldGroupEffectiveSnapshot(*m_currentProject, toFieldGroupScope(scope));
     forEachMixNodeItem([&](ProjectItem* item, VMixNode*) {
         const auto guid = toFieldGroupGuid(item->guid);
         const auto effective = snapshot.definitions.find(guid);
@@ -6375,7 +6431,7 @@ std::vector<MainInputInfo> ProjectManager::collectMainInputs(uint32_t busId) con
             return;
         const auto& output = effective->second.output;
         if (snapshot.objects.at(output.outputBusRef)->objectID == busId)
-            out.push_back({item->objectID, output.outputBusVolume});
+            out.push_back({item->objectID, output.outputBusVolume, item->guid, item->name});
     });
     return out;
 }
@@ -6435,6 +6491,14 @@ BusRouteSnapshot buildBusRouteSnapshot(const ProjectManager& pm, PlatformScope s
     return g;
 }
 
+std::vector<PlatformScope> editedRoutingScopes(const ProjectData& project)
+{
+    const auto& context = PlatformContextService::instance().context();
+    return context.all || context.selected.isEmpty()
+        ? busRoutingScopes(project)
+        : std::vector<PlatformScope>(context.selected.begin(), context.selected.end());
+}
+
 }
 
 bool ProjectManager::sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const
@@ -6442,11 +6506,7 @@ bool ProjectManager::sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const
     if (fromBusID == 0 || toBusID == 0) return false;
     if (fromBusID == toBusID) return true;
     if (!m_currentProject) return false;
-    const auto& context = PlatformContextService::instance().context();
-    const auto scopes = context.all || context.selected.isEmpty()
-        ? busRoutingScopes(*m_currentProject)
-        : std::vector<PlatformScope>(context.selected.begin(), context.selected.end());
-    for (const auto& scope : scopes)
+    for (const auto& scope : editedRoutingScopes(*m_currentProject))
         if (busFlowReaches(buildBusRouteSnapshot(*this, scope), toBusID, fromBusID)) return true;
     return false;
 }
@@ -6491,7 +6551,7 @@ bool ProjectManager::validateStructuralPlacement(ProjectItem::Type type,
     return true;
 }
 
-void ProjectManager::materializeRuntime(ProjectItem* item, harkenstudio::ObjectId parentRuntimeId)
+void ProjectManager::materializeRuntime(ProjectItem* item, harken::studio::types::ObjectId parentRuntimeId)
 {
     if (!item) return;
     using T = ProjectItem::Type;
@@ -6510,7 +6570,7 @@ void ProjectManager::materializeRuntime(ProjectItem* item, harkenstudio::ObjectI
     resyncItemToRuntime(item);
 }
 
-void ProjectManager::materializeBusSubtree(ProjectItem* item, harkenstudio::ObjectId parentRuntimeId)
+void ProjectManager::materializeBusSubtree(ProjectItem* item, harken::studio::types::ObjectId parentRuntimeId)
 {
     Q_UNUSED(item);
     Q_UNUSED(parentRuntimeId);
@@ -6528,7 +6588,7 @@ void ProjectManager::dematerializeRuntime(ProjectItem* item)
     unregisterItemFromRuntime(item);
 }
 
-bool ProjectManager::reparentRuntime(ProjectItem* item, harkenstudio::ObjectId newParentRuntimeId)
+bool ProjectManager::reparentRuntime(ProjectItem* item, harken::studio::types::ObjectId newParentRuntimeId)
 {
     if (!item) return false;
     using T = ProjectItem::Type;
@@ -6550,7 +6610,7 @@ void ProjectManager::applyBusRuntimeState(ProjectItem* item)
 
 void ProjectManager::syncBusTreeToRuntime(
     ProjectData* project,
-    std::shared_ptr<const harkenbuscompiler::CompiledBusResultV1> compiledBus)
+    std::shared_ptr<const harken::studio::bus_compiler::CompiledBusResultV1> compiledBus)
 {
     Q_UNUSED(project);
     Q_UNUSED(compiledBus);
@@ -6573,29 +6633,6 @@ bool writePlayableDefinitionOverride(ProjectItem& owner,
     if (!wire) return false;
     return PlayablePropertyAuthoringV1::setOverride(
         owner, *locator, field->id, *wire, std::nullopt);
-}
-
-bool replaceSends(ProjectItem& owner, VMixNode& mix, std::vector<Send> next)
-{
-    if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(owner.type)) return false;
-    const auto id = static_cast<uint8_t>(
-        harkenplayableproperties::PlayablePropertyIdV1::Sends);
-    if (PlayablePropertyAuthoringV1::isDefinitionType(owner.type)) {
-        const auto locator = PlayablePropertyAuthoringV1::definitionLocator(owner);
-        if (!locator
-            || !PlayablePropertyAuthoringV1::isSlotApplicable(owner.type, id))
-            return false;
-        QJsonArray rows;
-        for (const Send& send : next) {
-            auto row = send.toJson();
-            row[QStringLiteral("sendLevel")] = VMixNode::linearToDb(send.sendLevel);
-            rows.append(row);
-        }
-        return PlayablePropertyAuthoringV1::setOverride(
-            owner, *locator, id, rows, std::nullopt);
-    }
-    mix.sends = std::move(next);
-    return true;
 }
 
 }
@@ -6718,7 +6755,7 @@ bool ProjectManager::setBusMuteInternal(uint32_t busID, bool mute, const QObject
 {
     ProjectItem* item = findBusItem(busID);
     if (!item || !item->comp<VBus>()) return false;
-    const harkenstudio::ObjectId busId = busRuntimeHandle(item);
+    const harken::studio::types::ObjectId busId = busRuntimeHandle(item);
     m_auditionOverlay.setMuted(busId, mute);
     (void)AudioEngine::instance().applyInstalledBusMuteOverlay(busId, mute, 0);
     emit busChanged(busID, QStringLiteral("mute"), originator);
@@ -6729,7 +6766,7 @@ bool ProjectManager::setBusSoloInternal(uint32_t busID, bool solo, const QObject
 {
     ProjectItem* item = findBusItem(busID);
     if (!item || !item->comp<VBus>()) return false;
-    const harkenstudio::ObjectId busId = busRuntimeHandle(item);
+    const harken::studio::types::ObjectId busId = busRuntimeHandle(item);
     m_auditionOverlay.setSoloed(busId, solo);
     (void)AudioEngine::instance().applyInstalledBusSoloOverlay(busId, solo, 0);
     emit busChanged(busID, QStringLiteral("solo"), originator);
@@ -6760,21 +6797,23 @@ ProjectItem* ProjectManager::findSendOwnerItem(uint32_t objectID) const
     return findItemByObjectIDInProject(m_currentProject.get(), objectID);
 }
 
-bool ProjectManager::sendTargetSelectable(uint32_t srcObjectID, uint32_t targetBusID, SendMode mode) const
+bool ProjectManager::sendTargetSelectable(uint32_t srcObjectID, uint32_t targetBusID, SendType type, bool duckTarget) const
 {
-    if (!sendTargetStructurallySelectable(srcObjectID, targetBusID, mode)) return false;
-    ProjectItem* src = findSendOwnerItem(srcObjectID);
-    const auto* mix = src ? src->comp<VMixNode>() : nullptr;
-
-    for (const auto& send : mix->sends)
-        if (send.targetBusID == targetBusID && send.mode == mode) return false;
-
+    if (!sendTargetStructurallySelectable(srcObjectID, targetBusID, type, duckTarget)) return false;
+    const auto* mix = findSendOwnerItem(srcObjectID)->comp<VMixNode>();
+    const auto& rows = type == SendType::Sidechain ? mix->sidechains : mix->sends;
+    for (const auto& scope : busRoutingScopes(*m_currentProject))
+        for (const auto& row : rows) {
+            const auto route = row.forPlatform(scope);
+            if (route.targetBusID == targetBusID && route.duckTarget == duckTarget) return false;
+        }
     return true;
 }
 
 bool ProjectManager::sendTargetStructurallySelectable(
-    uint32_t srcObjectID, uint32_t targetBusID, SendMode mode) const
+    uint32_t srcObjectID, uint32_t targetBusID, SendType type, bool duckTarget) const
 {
+    if (!project_schema::IsValidSendRoute(type, duckTarget)) return false;
     if (targetBusID == 0 || targetBusID == srcObjectID) return false;
     if (!findVBus(targetBusID)) return false;
 
@@ -6785,7 +6824,7 @@ bool ProjectManager::sendTargetStructurallySelectable(
     const ProjectItem* mainOut = src->type == ProjectItem::Type::Bus
         ? src->parent
         : findBusItem(resolveEffectiveOutputBusId(src));
-    if (mode != SendMode::Sidechain && mainOut && mainOut->objectID == targetBusID) return false;
+    if ((type == SendType::Send || duckTarget) && mainOut && mainOut->objectID == targetBusID) return false;
 
     if (src->type == ProjectItem::Type::Bus && sendWouldCycle(srcObjectID, targetBusID))
         return false;
@@ -6799,83 +6838,49 @@ bool ProjectManager::outputBusSelectable(uint32_t srcObjectID, uint32_t candidat
 
     ProjectItem* src = findSendOwnerItem(srcObjectID);
     const auto* mix = src ? src->comp<VMixNode>() : nullptr;
-    if (!mix) return true;
+    if (!mix || !m_currentProject) return true;
 
-    for (const auto& send : mix->sends)
-        if (send.mode != SendMode::Sidechain && send.targetBusID == candidateBusID) return false;
+    for (const auto& scope : editedRoutingScopes(*m_currentProject))
+        for (const auto& send : mix->effectiveSends(scope))
+            if ((send.type == SendType::Send || send.duckTarget) && send.targetBusID == candidateBusID) return false;
     return true;
 }
 
 bool ProjectManager::upsertSendInternal(uint32_t srcObjectID, uint32_t targetBusID, float sendLevel,
-                                       SendMode mode)
+                                       SendType type, bool duckTarget)
 {
-    ProjectItem* srcItem = findSendOwnerItem(srcObjectID);
-    auto* srcMix = srcItem ? srcItem->comp<VMixNode>() : nullptr;
-    auto* targetBC = findVBus(targetBusID);
-    if (!srcMix || !targetBC) return false;
-
-    const bool srcIsBus = srcItem->type == ProjectItem::Type::Bus;
-    std::vector<Send> next = srcMix->sends;
-    bool existed = false;
-    for (auto& send : next) {
-        if (send.targetBusID == targetBusID && send.mode == mode) {
-            send.sendLevel = sendLevel;
-            existed = true;
-            break;
-        }
-    }
-
-    if (!existed) next.push_back(Send{targetBusID, sendLevel, mode});
-    if (srcIsBus) {
-        if (!m_currentProject) return false;
-        QJsonArray rows;
-        for (const auto& send : next) {
-            auto row = send.toJson();
-            row[QStringLiteral("sendLevel")] = VMixNode::linearToDb(send.sendLevel);
-            rows.append(row);
-        }
-        if (!validateBusRouting(*m_currentProject, {{srcItem->guid, {}, {true, rows}}}).isEmpty())
-            return false;
-    }
-
-    if (!replaceSends(*srcItem, *srcMix, std::move(next)))
+    if (!project_schema::IsValidSendRoute(type, duckTarget) || !m_currentProject) return false;
+    ProjectItem* srcItem = findBusItem(srcObjectID);
+    if (!srcItem || !findVBus(targetBusID)) return false;
+    auto next = captureBusSendState(*srcItem);
+    if (!next) return false;
+    auto& rows = type == SendType::Sidechain ? next->sidechains : next->sends;
+    const auto found = std::find_if(rows.begin(), rows.end(), [&](const BusRoute& row) {
+        return row.targetBusID == targetBusID && row.duckTarget == duckTarget;
+    });
+    if (found != rows.end())
+        found->sendLevelDb = VMixNode::linearToDb(sendLevel);
+    else
+        rows.push_back({QUuid::createUuid(), targetBusID, VMixNode::linearToDb(sendLevel), duckTarget, {}});
+    if (!validateBusRouting(*m_currentProject, {*next}).isEmpty() || !restoreBusSendState(*srcItem, *next))
         return false;
-
-    if (srcIsBus) {
-        AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-        emit busChanged(srcObjectID, QStringLiteral("send"));
-    } else {
-        propagateItemSendsLive(srcItem);
-        srcItem->markDirty();
-        emit itemPropertyChanged(srcItem, QStringLiteral("send"));
-    }
+    AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
+    emit busChanged(srcObjectID, QStringLiteral("send"));
     return true;
 }
 
-bool ProjectManager::removeSendInternal(uint32_t srcObjectID, uint32_t targetBusID, SendMode mode)
+bool ProjectManager::removeSendInternal(uint32_t srcObjectID, uint32_t targetBusID, SendType type, bool duckTarget)
 {
-    ProjectItem* srcItem = findSendOwnerItem(srcObjectID);
-    auto* srcMix = srcItem ? srcItem->comp<VMixNode>() : nullptr;
-    if (!srcMix) return false;
-
-    std::vector<Send> next = srcMix->sends;
-    const auto erased = std::remove_if(
-        next.begin(), next.end(),
-        [targetBusID, mode](const Send& s) { return s.targetBusID == targetBusID && s.mode == mode; });
-    if (erased == next.end()) return false;
-    next.erase(erased, next.end());
-
-    if (!replaceSends(*srcItem, *srcMix, std::move(next)))
+    ProjectItem* srcItem = findBusItem(srcObjectID);
+    auto next = srcItem ? captureBusSendState(*srcItem) : std::nullopt;
+    if (!next) return false;
+    auto& rows = type == SendType::Sidechain ? next->sidechains : next->sends;
+    if (!std::erase_if(rows, [&](const BusRoute& row) {
+            return row.targetBusID == targetBusID && row.duckTarget == duckTarget;
+        }) || !restoreBusSendState(*srcItem, *next))
         return false;
-
-    if (srcItem->type == ProjectItem::Type::Bus) {
-        AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-        emit busChanged(srcObjectID, QStringLiteral("send"));
-    } else {
-        propagateItemSendsLive(srcItem);
-        srcItem->markDirty();
-        emit itemPropertyChanged(srcItem, QStringLiteral("send"));
-    }
+    AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
+    emit busChanged(srcObjectID, QStringLiteral("send"));
     return true;
 }
 
@@ -6977,7 +6982,8 @@ void appendBusChain(const ProjectData* project, const ProjectItem* busItem,
             SendViewInfo info;
             info.targetBusID = send.targetBusID;
             info.sendLevel   = send.sendLevel;
-            info.mode        = send.mode;
+            info.type = send.type;
+            info.duckTarget = send.duckTarget;
             const ProjectItem* targetItem = findBusItemInProject(project, send.targetBusID);
             info.targetBusName = targetItem ? targetItem->name : QStringLiteral("(unknown)");
             bNode.sends.push_back(info);

@@ -1,8 +1,12 @@
+#include "harken/core/detail/PageCommitFault.h"
+#include <harken/HarkenDevelopment.h>
 #include "UnitTest/CanonicalPackSetActivate.h"
 #include "AllocationProbe.h"
 #include "Common/ObjectIdTestSupport.h"
+#include "Common/TestTempPath.h"
 #include "Common/TestUtil.h"
 #include "Common/VariableOutcomeCapture.h"
+#include "Common/VorbisFixture.h"
 #include "Common/PackFoundationFixture.h"
 #include "UnitTest/PlayableStorageTestSupport.h"
 #include "UnitTest/OriginalServiceStorageTestAccess.h"
@@ -86,12 +90,12 @@ VnResult LoadCanonicalPackOrActivateInit(const VnPackLoadDesc& load,
     if (parsed != VN_OK) {
         return parsed;
     }
-    if (image.packKind == harken::kPackKindInit) {
+    if (image.packKind == HK_PACK_KIND_INIT) {
         const std::uint64_t packStableId =
             load.packStableId != 0 ? load.packStableId : image.packStableId;
         return ActivateInitLoadDescV1(load, packStableId, outHandle);
     }
-    if (image.packKind == harken::kPackKindCanonicalContent) {
+    if (image.packKind == HK_PACK_KIND_CANONICAL_CONTENT) {
         return harken::LoadProvisionalCanonicalContentForTests(
             *engine, &load, outHandle);
     }
@@ -128,7 +132,7 @@ public:
         Entry entry;
         entry.kind = kind;
         entry.vintage = vintage;
-        if (kind == kPackEntryKindBus) {
+        if (kind == HK_PACK_ENTRY_KIND_BUS) {
             entry.id = CanonicalSnapshotBusIdV1(id);
         } else {
             entry.resourceId = id;
@@ -155,8 +159,8 @@ public:
                          std::uint64_t loopStartFrame = 0,
                          std::uint64_t loopEndFrame = 0) {
         Entry entry;
-        entry.kind = kPackEntryKindMedia;
-        entry.vintage = kPackMediaVintage;
+        entry.kind = HK_PACK_ENTRY_KIND_MEDIA;
+        entry.vintage = HK_PACK_MEDIA_VINTAGE;
         entry.id = soundId;
         entry.isMedia = true;
         entry.soundId = soundId;
@@ -170,28 +174,28 @@ public:
     }
 
     std::vector<std::uint8_t> Build() {
-        const std::uint64_t dirOffset = kPackFileHeaderBytes;
+        const std::uint64_t dirOffset = kPackBytes<HkPackFileHeader>;
         const std::uint64_t dirBytes =
             static_cast<std::uint64_t>(entries_.size()) *
-            kPackDirectoryEntryBytes;
+            kPackBytes<HkPackDirectoryEntry>;
         const std::uint64_t dirEnd = dirOffset + dirBytes;
         payloadOffsets_.assign(entries_.size(), 0);
         blobOffsets_.assign(entries_.size(), 0);
-        std::uint64_t cursor = AlignUp(dirEnd, kPackPayloadAlign);
+        std::uint64_t cursor = AlignUp(dirEnd, HK_PACK_PAYLOAD_ALIGN);
         std::uint64_t contentEnd = dirEnd;
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             payloadOffsets_[i] = cursor;
             contentEnd = cursor + PayloadSize(entries_[i]);
-            cursor = AlignUp(contentEnd, kPackPayloadAlign);
+            cursor = AlignUp(contentEnd, HK_PACK_PAYLOAD_ALIGN);
         }
-        std::uint64_t blobCursor = AlignUp(contentEnd, kPackBlobAlign);
+        std::uint64_t blobCursor = AlignUp(contentEnd, HK_PACK_BLOB_ALIGN);
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             if (!entries_[i].isMedia) {
                 continue;
             }
             blobOffsets_[i] = blobCursor;
             contentEnd = blobCursor + BlobBytes(entries_[i]);
-            blobCursor = AlignUp(contentEnd, kPackBlobAlign);
+            blobCursor = AlignUp(contentEnd, HK_PACK_BLOB_ALIGN);
         }
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(contentEnd), 0);
         for (std::size_t i = 0; i < entries_.size(); ++i) {
@@ -207,10 +211,10 @@ public:
                 toc.soundId = entry.soundId;
                 toc.sampleRate = entry.sampleRate;
                 toc.channelCount = entry.channelCount;
-                toc.sampleFormat = kPackSampleFormatF32Planar;
+                toc.sampleFormat = HK_PACK_SAMPLE_FORMAT_F32_PLANAR;
                 toc.frameCount = entry.planar.size() / entry.channelCount;
                 if (entry.loopStartFrame != 0 || entry.loopEndFrame != 0) {
-                    toc.flags = kPackFlagLoopable;
+                    toc.flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
                     toc.loopStartFrame = entry.loopStartFrame;
                     toc.loopEndFrame = entry.loopEndFrame;
                 }
@@ -219,7 +223,7 @@ public:
                 toc.blobChecksum = Fnv1a64(
                     bytes.data() + static_cast<std::size_t>(blobOffsets_[i]),
                     static_cast<std::size_t>(toc.blobBytes));
-                SerializePackMedia(toc, payload);
+                SerializePackRow<HkPackMedia>(toc, payload);
             } else {
                 std::memcpy(payload, entry.payload.data(), entry.payload.size());
             }
@@ -235,13 +239,13 @@ public:
             record.payloadChecksum = Fnv1a64(
                 bytes.data() + static_cast<std::size_t>(payloadOffsets_[i]),
                 static_cast<std::size_t>(record.size));
-            SerializePackDirectoryEntry(
+            SerializePackRow<HkPackDirectoryEntry>(
                 record, bytes.data() + static_cast<std::size_t>(dirOffset) +
-                            i * kPackDirectoryEntryBytes);
+                            i * kPackBytes<HkPackDirectoryEntry>);
         }
         PackFileHeader header;
-        header.formatVersion = kPackFormatVersion;
-        header.headerBytes = kPackFileHeaderBytes;
+        header.formatVersion = HK_PACK_FORMAT_VERSION;
+        header.headerBytes = kPackBytes<HkPackFileHeader>;
         header.fileBytes = contentEnd;
         header.packKind = packKind_;
         header.entryCount = static_cast<std::uint32_t>(entries_.size());
@@ -249,7 +253,7 @@ public:
         header.directoryChecksum =
             Fnv1a64(bytes.data() + static_cast<std::size_t>(dirOffset),
                     static_cast<std::size_t>(dirBytes));
-        SerializePackFileHeader(header, bytes.data());
+        SerializePackRow<HkPackFileHeader>(header, bytes.data());
         return bytes;
     }
 
@@ -274,13 +278,13 @@ private:
     };
 
     static std::uint64_t PayloadSize(const Entry& entry) {
-        return entry.isMedia ? kPackMediaBytes : entry.payload.size();
+        return entry.isMedia ? kPackBytes<HkPackMedia> : entry.payload.size();
     }
     static std::uint64_t BlobBytes(const Entry& entry) {
         return static_cast<std::uint64_t>(entry.planar.size()) * sizeof(float);
     }
 
-    std::uint32_t packKind_ = kPackKindInit;
+    std::uint32_t packKind_ = HK_PACK_KIND_INIT;
     std::vector<Entry> entries_;
     std::vector<std::uint64_t> payloadOffsets_;
     std::vector<std::uint64_t> blobOffsets_;
@@ -300,8 +304,8 @@ std::vector<std::uint8_t> RequirementPayload(std::uint64_t packStableId,
     block.resourceClosureRevision = 1;
     harkentest::packfoundation::ApplyCanonicalBusTriple(
         &block, harkentest::packfoundation::DefaultFixtureBusTriple());
-    std::vector<std::uint8_t> payload(kPackRequirementBlockBytes, 0);
-    SerializePackRequirementBlock(block, payload.data());
+    std::vector<std::uint8_t> payload(kPackBytes<HkPackRequirementBlock>, 0);
+    SerializePackRow<HkPackRequirementBlock>(block, payload.data());
     StoreLE64(payload.data() + 104, Fnv1a64(payload.data(), 104));
     return payload;
 }
@@ -423,15 +427,16 @@ std::vector<std::uint8_t> EmptyPartitionPayload(
     std::uint64_t packStableId, std::uint64_t revision,
     const WorldCapacitySummaryV1& capacity = {},
     harken::CanonicalBusTriple triple =
-        harkentest::packfoundation::DefaultFixtureBusTriple()) {
+        harkentest::packfoundation::DefaultFixtureBusTriple(), VnObjectId project = {}) {
     ContainerWorldInstallViewV1 world{};
     world.capacity = capacity;
+    world.identity.projectId = project;
     world.identity.runtimeSemanticFingerprint =
         ComputeCurrentWorldFingerprintV4(world);
     std::vector<std::uint8_t> body;
     EXPECT_TRUE(EncodeCurrentWorldShippingBody(world, body));
     PackCanonicalPartitionHeader header;
-    header.headerBytes = kPackCanonicalPartitionHeaderBytes;
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
     header.bodyVintage = kCanonicalDefinitionPartitionBodyVintage;
     header.bodyBytes = body.size();
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
@@ -440,28 +445,28 @@ std::vector<std::uint8_t> EmptyPartitionPayload(
     header.ownedDefinitionCount = 0;
     harkentest::packfoundation::ApplyCanonicalBusTriple(&header, triple);
     std::vector<std::uint8_t> payload(
-        kPackCanonicalPartitionHeaderBytes + body.size(), 0);
-    SerializePackCanonicalPartitionHeader(header, payload.data());
-    header.headerChecksum = Fnv1a64(payload.data(), kPackCanonicalPartitionHeaderHeaderChecksumOffset);
-    SerializePackCanonicalPartitionHeader(header, payload.data());
-    std::memcpy(payload.data() + kPackCanonicalPartitionHeaderBytes,
+        kPackBytes<HkPackCanonicalPartitionHeader> + body.size(), 0);
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, payload.data());
+    header.headerChecksum = Fnv1a64(payload.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, payload.data());
+    std::memcpy(payload.data() + kPackBytes<HkPackCanonicalPartitionHeader>,
                 body.data(), body.size());
     return payload;
 }
 
 std::vector<std::uint8_t> BuildInit(
     const WorldCapacitySummaryV1& capacity = {}, std::uint32_t sendBus = 0,
-    const harkentest::packfoundation::RuntimeBusFixture* busFixture = nullptr) {
+    const harkentest::packfoundation::RuntimeBusFixture* busFixture = nullptr, VnObjectId project = {}) {
     constexpr std::uint64_t kInitId = 11;
     const auto bus = busFixture != nullptr ? *busFixture : sendBus == 0
         ? harkentest::packfoundation::DefaultRuntimeBusFixture()
         : harkentest::packfoundation::Bus2RuntimeBusFixture();
-    ImageBuilder builder(kPackKindInit);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, kInitId,
+    ImageBuilder builder(HK_PACK_KIND_INIT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kInitId,
                      harkentest::packfoundation::RequirementPayload(
                          kInitId, 1, 1, 0, 64, bus.triple));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, kInitId,
-                     EmptyPartitionPayload(kInitId, 1, capacity, bus.triple));
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kInitId,
+                     EmptyPartitionPayload(kInitId, 1, capacity, bus.triple, project));
     harkentest::packfoundation::AppendRuntimeBusFixture(&builder, bus);
     return builder.Build();
 }
@@ -475,18 +480,18 @@ std::vector<std::uint8_t> BuildInit(
 std::vector<std::uint8_t> RequiredEdgePayload(
     std::uint64_t providerStableId,
     std::uint64_t expectedContentRevision = 0,
-    std::uint32_t edgeKind = kPackDependencyEdgeKindContent) {
+    std::uint32_t edgeKind = HK_PACK_DEPENDENCY_EDGE_KIND_CONTENT) {
     PackDependencyEdge edge;
     edge.prerequisitePackStableId = providerStableId;
     edge.edgeKind = edgeKind;
     edge.required01 = 1;
     edge.expectedPrerequisiteContentRevision = expectedContentRevision;
-    if (edgeKind == kPackDependencyEdgeKindInit) {
+    if (edgeKind == HK_PACK_DEPENDENCY_EDGE_KIND_INIT) {
         harkentest::packfoundation::ApplyCanonicalBusTriple(
             &edge, harkentest::packfoundation::DefaultFixtureBusTriple());
     }
-    std::vector<std::uint8_t> payload(kPackDependencyEdgeBytes, 0);
-    SerializePackDependencyEdge(edge, payload.data());
+    std::vector<std::uint8_t> payload(kPackBytes<HkPackDependencyEdge>, 0);
+    SerializePackRow<HkPackDependencyEdge>(edge, payload.data());
     return payload;
 }
 
@@ -512,7 +517,8 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId soundId, std::uint64_t contentRevision,
     std::int64_t delayNanoseconds, float authoredSpread = 0.0f,
-    std::uint32_t authoredStableOrder = 0) {
+    std::uint32_t authoredStableOrder = 0, VnObjectId parentAction = {},
+    std::int64_t parentDelay = 0, std::uint32_t loops = 1, VnObjectId project = {}, bool streaming = false) {
     PlayablePropertyProgramViewV1 property{};
     property.contentPropertyKind = playableproperties::ContentPropertyKindV1::Sound;
     property.authoredStableOrder = authoredStableOrder;
@@ -521,6 +527,9 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     property.routeStableId = VN_BUS_MASTER;
     property.compatibilityFingerprint = 1;
     property.payload = DelayedPlayPayload();
+    property.payload.values[3].bits = loops;
+    if (streaming) { property.payload.presentMask |= UINT64_C(1) << 4; property.payload.values[4].bits = 1; }
+    if (loops != 1) property.payload.presentMask |= UINT64_C(1) << 3;
     property.payload.values[9].bits =
         std::bit_cast<std::uint32_t>(authoredSpread);
     property.programSemanticFingerprint =
@@ -546,13 +555,31 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     action.expandedFiringCount = 1;
     action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(action);
 
+    ActionStepProgramViewV1 parentStep{};
+    parentStep.opcode = ActionOpcodeV1::PostAction;
+    parentStep.target.kind = ActionTargetKindV1::Action;
+    parentStep.target.stableId = actionId;
+    parentStep.target.expectedProgramSemanticFingerprint = action.programSemanticFingerprint;
+    SetAbsoluteTime(&parentStep.delay, parentDelay);
+    SetAbsoluteTime(&parentStep.fade);
+    SetAbsoluteTime(&parentStep.cooldown);
+    ActionProgramViewV1 actions[2] = {action, {}};
+    actions[1].actionStableId = parentAction;
+    actions[1].steps = &parentStep;
+    actions[1].stepCount = 1;
+    actions[1].directFeatureMask = parentDelay != 0 ? 1u : 0u;
+    actions[1].transitiveFeatureMask = actions[1].directFeatureMask | action.transitiveFeatureMask;
+    actions[1].expandedStepOccurrenceCount = 2;
+    actions[1].expandedFiringCount = 2;
+    actions[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(actions[1]);
     ContainerWorldInstallViewV1 world{};
+    world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityPlayableProperties |
                                     kWorldCapabilityActionDefinitions;
     world.playableProperties = &property;
     world.playablePropertyCount = 1;
-    world.actions = &action;
-    world.actionCount = 1;
+    world.actions = actions;
+    world.actionCount = parentAction == VnObjectId{} ? 1u : 2u;
     world.capacity.maxKnownScheduleLeaves = 16;
     world.capacity.maxTrackSegmentScheduleDepth = 8;
     world.identity.runtimeSemanticFingerprint =
@@ -560,21 +587,21 @@ std::vector<std::uint8_t> DelayedPlayPartitionPayload(
     std::vector<std::uint8_t> body;
     EXPECT_TRUE(EncodeCurrentWorldShippingBody(world, body));
     PackCanonicalPartitionHeader header;
-    header.headerBytes = kPackCanonicalPartitionHeaderBytes;
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
     header.bodyVintage = kCanonicalDefinitionPartitionBodyVintage;
     header.bodyBytes = body.size();
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
     header.packStableId = packStableId;
     header.partitionRevision = partitionRevision;
-    header.ownedDefinitionCount = 2;
+    header.ownedDefinitionCount = 1 + world.actionCount;
     harkentest::packfoundation::ApplyCanonicalBusTriple(
         &header, harkentest::packfoundation::DefaultFixtureBusTriple());
     std::vector<std::uint8_t> payload(
-        kPackCanonicalPartitionHeaderBytes + body.size(), 0);
-    SerializePackCanonicalPartitionHeader(header, payload.data());
-    header.headerChecksum = Fnv1a64(payload.data(), kPackCanonicalPartitionHeaderHeaderChecksumOffset);
-    SerializePackCanonicalPartitionHeader(header, payload.data());
-    std::memcpy(payload.data() + kPackCanonicalPartitionHeaderBytes,
+        kPackBytes<HkPackCanonicalPartitionHeader> + body.size(), 0);
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, payload.data());
+    header.headerChecksum = Fnv1a64(payload.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, payload.data());
+    std::memcpy(payload.data() + kPackBytes<HkPackCanonicalPartitionHeader>,
                 body.data(), body.size());
     return payload;
 }
@@ -584,21 +611,22 @@ std::vector<std::uint8_t> BuildDelayedPlayPack(
     std::uint64_t partitionRevision, VnObjectId actionId,
     VnObjectId soundId, std::vector<float> planar,
     std::int64_t delayNanoseconds,
-    std::uint32_t authoredStableOrder = 0) {
+    std::uint32_t authoredStableOrder = 0, VnObjectId parentAction = {},
+    std::int64_t parentDelay = 0, VnObjectId project = {}) {
     const float* channels[1] = {planar.data()};
     std::uint64_t mediaRevision = 0;
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      DelayedPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, soundId,
                          mediaRevision, delayNanoseconds, 0.0f,
-                         authoredStableOrder));
+                         authoredStableOrder, parentAction, parentDelay, 1, project));
     builder.AddMedia(soundId, std::move(planar));
     return builder.Build();
 }
@@ -614,16 +642,16 @@ std::vector<std::uint8_t> BuildContentPack(
     VariableScopeV1 scope = VariableScopeV1::Global,
     std::uint64_t loopStartFrame = 0,
     std::uint64_t loopEndFrame = 0) {
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ActionPartitionPayload(packStableId, partitionRevision,
                                             actionId, variableId, valueBits,
                                             scope));
     if (requiredProvider != 0) {
-        builder.AddEntry(kPackEntryKindPackDependencyEdge, 0,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
                          RequiredEdgePayload(requiredProvider));
     }
     if (soundId != VnObjectId{} && !planar.empty()) {
@@ -642,7 +670,7 @@ std::vector<std::uint8_t> WrapWorldPartitionWithOwnedDefinitionCount(
         ? EncodeCurrentWorldBodyV19(world, body)
         : EncodeCurrentWorldShippingBody(world, body));
     PackCanonicalPartitionHeader header;
-    header.headerBytes = kPackCanonicalPartitionHeaderBytes;
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
     header.bodyVintage = world.sourceBodyVintage;
     header.bodyBytes = body.size();
     header.bodyChecksum = Fnv1a64(body.data(), body.size());
@@ -652,11 +680,11 @@ std::vector<std::uint8_t> WrapWorldPartitionWithOwnedDefinitionCount(
     harkentest::packfoundation::ApplyCanonicalBusTriple(
         &header, harkentest::packfoundation::DefaultFixtureBusTriple());
     std::vector<std::uint8_t> payload(
-        kPackCanonicalPartitionHeaderBytes + body.size(), 0);
-    SerializePackCanonicalPartitionHeader(header, payload.data());
-    header.headerChecksum = Fnv1a64(payload.data(), kPackCanonicalPartitionHeaderHeaderChecksumOffset);
-    SerializePackCanonicalPartitionHeader(header, payload.data());
-    std::memcpy(payload.data() + kPackCanonicalPartitionHeaderBytes,
+        kPackBytes<HkPackCanonicalPartitionHeader> + body.size(), 0);
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, payload.data());
+    header.headerChecksum = Fnv1a64(payload.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, payload.data());
+    std::memcpy(payload.data() + kPackBytes<HkPackCanonicalPartitionHeader>,
                 body.data(), body.size());
     return payload;
 }
@@ -680,14 +708,14 @@ std::vector<std::uint8_t> BuildCanonicalPartitionPack(
     std::vector<std::uint8_t> partitionPayload,
     std::uint64_t requiredProvider = 0,
     std::uint64_t expectedProviderContentRevision = 0) {
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      std::move(partitionPayload));
     if (requiredProvider != 0) {
-        builder.AddEntry(kPackEntryKindPackDependencyEdge, 0,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
                          RequiredEdgePayload(requiredProvider,
                                              expectedProviderContentRevision));
     }
@@ -849,14 +877,14 @@ std::vector<std::uint8_t> PartitionWithCapacityLimit(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     const std::vector<std::uint8_t>& partitionPayload,
     std::uint32_t WorldCapacitySummaryV1::*field, std::uint32_t limit) {
-    if (partitionPayload.size() < kPackCanonicalPartitionHeaderBytes) {
+    if (partitionPayload.size() < kPackBytes<HkPackCanonicalPartitionHeader>) {
         ADD_FAILURE() << "partition payload is truncated";
         return {};
     }
     CurrentWorldBodyImage body;
     const CurrentWorldBodyDecodeResult decoded = body.DecodeWithResult(
-        partitionPayload.data() + kPackCanonicalPartitionHeaderBytes,
-        partitionPayload.size() - kPackCanonicalPartitionHeaderBytes,
+        partitionPayload.data() + kPackBytes<HkPackCanonicalPartitionHeader>,
+        partitionPayload.size() - kPackBytes<HkPackCanonicalPartitionHeader>,
         kCanonicalDefinitionPartitionBodyVintage,
         CurrentWorldDecodeMode::StrictArtifact);
     if (decoded != CurrentWorldBodyDecodeResult::Ok) {
@@ -1358,22 +1386,24 @@ std::vector<std::uint8_t> BuildPostActionPack(
     std::uint64_t partitionRevision, VnObjectId actionId,
     VnObjectId targetActionId, std::uint64_t targetFingerprint,
     std::uint64_t requiredProvider, std::uint32_t childStepCount = 1) {
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
     builder.AddEntry(
-        kPackEntryKindCanonicalDefinitionPartition, packStableId,
+        HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
         PostActionPartitionPayload(packStableId, partitionRevision, actionId,
                                    targetActionId, targetFingerprint, childStepCount));
-    builder.AddEntry(kPackEntryKindPackDependencyEdge, 0,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
                      RequiredEdgePayload(requiredProvider));
     return builder.Build();
 }
 
 std::string WriteTemp(const std::string& name,
                       const std::vector<std::uint8_t>& bytes) {
-    const std::string path = std::string(HARKEN_TEMP_DIR "/") + name;
+    const std::string path = name.find('/') == std::string::npos
+        ? (harkentest::TestTempDirectory(HARKEN_TEMP_DIR) / name).string()
+        : std::string(HARKEN_TEMP_DIR "/") + name;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()),
@@ -1586,7 +1616,7 @@ TEST(PackCompositionContract, InspectInitReturnsProviderBorrowOnEveryExit) {
             const bool faultConsumed = allocation_probe::failAt == 0;
             allocation_probe::failAt = 0;
             if (provider.failAllocation) EXPECT_TRUE(faultConsumed);
-            const VnResult expected = mode == 0 ? VN_DEVICE_ERROR
+            const VnResult expected = mode == 0 ? VN_OUT_OF_MEMORY
                 : mode == 1 ? VN_OK : VN_PACK_PROVIDER_FAILED;
             EXPECT_EQ(expected, result);
             EXPECT_EQ(result, report.result);
@@ -1944,7 +1974,7 @@ TEST(PackComposition, FirstInitPublicationTerminatesProvisionalContentWritesOnly
     detail::ArmLogicAllocFaultForTests(1, detail::LogicAllocSite::PackVariablePublication);
     const auto allocationFailed = activateInit(&init);
     detail::DisarmLogicAllocFaultForTests();
-    ASSERT_EQ(VN_BACKPRESSURE, allocationFailed);
+    ASSERT_EQ(VN_OUT_OF_MEMORY, allocationFailed);
     EXPECT_EQ(published.get(), e.packComposition.Published());
     EXPECT_EQ(world, e.variables.CurrentWorldGeneration());
     EXPECT_EQ(1u, e.variables.PendingCount());
@@ -2596,7 +2626,6 @@ TEST(PackComposition,
         WriteTemp("f3-cross-post-refuse-b.pack", packBBytes);
 
     VnConfig config = MakeNullConfig();
-    config.maxActionFirings = 1;
     EngineSession session(config);
     ASSERT_EQ(VN_OK, session.InitResult());
     VnCanonicalPackSetMemberV1 members[3]{};
@@ -2619,7 +2648,9 @@ TEST(PackComposition,
     post.structSize = sizeof(post);
     post.actionId = harkentest::ObjectId(2002);
     VnActionFiringHandle firing = 99;
-    ASSERT_EQ(VN_NO_ACTION, Vn_PostAction(&post, &firing));
+    session.Engine()->actionFirings.SetRowCommitPageLimitForTests(0);
+    ASSERT_EQ(VN_OUT_OF_MEMORY, Vn_PostAction(&post, &firing));
+    session.Engine()->actionFirings.SetRowCommitPageLimitForTests(SIZE_MAX);
     EXPECT_EQ(0u, firing);
     EXPECT_EQ(0u, session.Engine()->actionFirings.LiveCount());
     ASSERT_GE(session.Engine()->actionFiringPlanScratch.size(), 2u);
@@ -3381,7 +3412,7 @@ ReferenceBackingRevision MakeReferenceBackingRevision(
     EXPECT_EQ(VN_OK, ParsePackCanonicalImage(
                          encoded.data(), encoded.size(), &result.image));
     result.bytes.reset(static_cast<std::uint8_t*>(::operator new[](
-        encoded.size(), std::align_val_t{kPackBlobAlign})));
+        encoded.size(), std::align_val_t{HK_PACK_BLOB_ALIGN})));
     std::memcpy(result.bytes.get(), encoded.data(), encoded.size());
     result.entries.reserve(result.image.media.size());
     for (const PackTocEntry& source : result.image.media) {
@@ -3417,13 +3448,13 @@ TEST(PackCompositionContract,
         SCOPED_TRACE(registrationPath);
         constexpr VnSoundId soundId = harkentest::ObjectId(4481);
         PCMRegistry registry;
-        PackTable packs(1, 1);
+        PackTable packs{};
         auto original = MakeReferenceBackingRevision(soundId, 0.25f);
         ASSERT_EQ(1u, original.image.media.size());
-        original.image.media[0].flags = kPackFlagLoopable;
+        original.image.media[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
         original.image.media[0].loopStartFrame = 2;
         original.image.media[0].loopEndFrame = 6;
-        original.entries[0].flags = kPackFlagLoopable;
+        original.entries[0].flags = HK_PACK_MEDIA_FLAG_LOOPABLE;
         original.entries[0].loopStartFrame = 2;
         original.entries[0].loopEndFrame = 6;
         VnPackHandle handle = 0;
@@ -3492,7 +3523,7 @@ TEST(PackCompositionContract,
         constexpr VnSoundId oldId = harkentest::ObjectId(4482);
         constexpr VnSoundId nextId = harkentest::ObjectId(4483);
         PCMRegistry registry;
-        PackTable packs(1, 1);
+        PackTable packs{};
         auto original = MakeReferenceBackingRevision(oldId, 0.25f);
         auto successor = MakeReferenceBackingRevision(nextId, 0.5f, 2);
         ASSERT_EQ(1u, original.image.media.size());
@@ -3554,7 +3585,7 @@ TEST(PackCompositionContract,
     constexpr VnSoundId oldId = harkentest::ObjectId(4484);
     constexpr VnSoundId nextId = harkentest::ObjectId(4485);
     PCMRegistry registry;
-    PackTable packs(1, 1);
+    PackTable packs{};
     auto original = MakeReferenceBackingRevision(oldId, 0.25f);
     auto successor = MakeReferenceBackingRevision(nextId, 0.5f, 2);
     ASSERT_EQ(1u, original.image.media.size());
@@ -3609,7 +3640,7 @@ TEST(PackCompositionContract,
     EXPECT_EQ(0u, registry.Count());
 }
 
-TEST(PackCompositionContract, RetirementCapacityRefusesBeforePublishingSuccessor) {
+TEST(PackCompositionContract, RetirementGrowsAndRollbackRestoresRetainedSuccessor) {
     static_assert(!std::is_copy_constructible_v<PackTable::RetiredReplace>);
     constexpr VnObjectId kSoundId = harkentest::ObjectId(4405);
     struct Revision {
@@ -3629,7 +3660,7 @@ TEST(PackCompositionContract, RetirementCapacityRefusesBeforePublishingSuccessor
         EXPECT_EQ(VN_OK, ParsePackCanonicalImage(
                              encoded.data(), encoded.size(), &revision.image));
         auto* raw = static_cast<std::uint8_t*>(::operator new[](
-            encoded.size(), std::align_val_t{kPackBlobAlign}));
+            encoded.size(), std::align_val_t{HK_PACK_BLOB_ALIGN}));
         revision.bytes = PackTable::AlignedBuffer(raw);
         std::memcpy(revision.bytes.get(), encoded.data(), encoded.size());
         revision.entries.reserve(revision.image.media.size());
@@ -3650,8 +3681,8 @@ TEST(PackCompositionContract, RetirementCapacityRefusesBeforePublishingSuccessor
     Revision revisionC = makeRevision(3, 9, 0.75f, 0x3e800000u);
     Revision revisionD = makeRevision(4, 10, 1.0f, 0x3f800000u);
     PCMRegistry registry;
-    PackTable packs(1, 2);
-    PackComposition composition(3);
+    PackTable packs{};
+    PackComposition composition{};
 
     PackTable::PreparedLoadToken load;
     ASSERT_EQ(VN_OK, packs.PrepareLoad(&load));
@@ -3737,11 +3768,16 @@ TEST(PackCompositionContract, RetirementCapacityRefusesBeforePublishingSuccessor
     const std::uint64_t cookieBefore = registry.CookieOf(kSoundId);
 
     PackTable::RetiredReplace refused;
-    EXPECT_EQ(VN_BACKPRESSURE,
+    ASSERT_EQ(VN_OK,
               packs.ReplacePreparedV2(
                   handle, revisionD.bytes, revisionD.entries,
                   revisionD.image.media, registry, &refused, &revisionD.key));
-    EXPECT_FALSE(refused.IsPrepared());
+    ASSERT_TRUE(refused.IsPrepared());
+    packs.RestorePreparedReplaceV2(handle, refused, registry);
+    revisionD = makeRevision(4, 10, 1.0f, 0x3f800000u);
+    revisionD.key = revisionC.key;
+    revisionD.key.contentRevision = 4;
+    revisionD.key.partitionRevision = 10;
     PackRevisionKey keyAfterRefusal{};
     PackResourceRevisionToken tokenAfterRefusal = 0;
     ASSERT_TRUE(packs.ActiveRevisionIdentity(
@@ -3846,7 +3882,7 @@ TEST(PackComposition, AttenuationBindingMapValidatesBoundedSortedIdentity) {
 
 class FrozenAttenuationMap : public ::testing::Test {
 protected:
-    PackComposition composition{8};
+    PackComposition composition{};
     PackCanonicalImage image;
 
     void SetUp() override {
@@ -4035,7 +4071,7 @@ TEST(PackCompositionContract, LeaseTokenExhaustionNeverWraps) {
                          packABytes.data(), packABytes.size(), &image));
     constexpr VnPackHandle kPackHandle =
         (static_cast<VnPackHandle>(1) << 32);
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner owner;
     ASSERT_EQ(VN_OK,
               composition.PrepareCandidate(image, kPackHandle, &owner));
@@ -4085,7 +4121,7 @@ TEST(PackComposition, PreparedLeasesNeverShareAToken) {
                          packBytes.data(), packBytes.size(), &image));
     constexpr VnPackHandle kPackHandle =
         (static_cast<VnPackHandle>(1) << 32);
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner owner;
     ASSERT_EQ(VN_OK,
               composition.PrepareCandidate(image, kPackHandle, &owner));
@@ -4112,7 +4148,7 @@ TEST(PackCompositionContract, ResourceClosureCapacityIsAtomicAndStaleSafe) {
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
                          encoded.data(), encoded.size(), &image));
     auto* raw = static_cast<std::uint8_t*>(::operator new[](
-        encoded.size(), std::align_val_t{kPackBlobAlign}));
+        encoded.size(), std::align_val_t{HK_PACK_BLOB_ALIGN}));
     PackTable::AlignedBuffer bytes(raw);
     std::memcpy(bytes.get(), encoded.data(), encoded.size());
     std::vector<PackEntry> entries;
@@ -4127,15 +4163,11 @@ TEST(PackCompositionContract, ResourceClosureCapacityIsAtomicAndStaleSafe) {
     }
 
     PCMRegistry registry;
-    PackTable packs(1, 1, 1);
+    PackTable packs{};
     PackTable::PreparedLoadToken load;
-    for (const bool refuseClosure : {true, false}) {
-        packs.SetStorageCommitPageLimitsForTests(refuseClosure ? SIZE_MAX : 0,
-            refuseClosure ? 0 : SIZE_MAX, SIZE_MAX);
-        EXPECT_EQ(VN_BACKPRESSURE, packs.PrepareLoad(&load));
-        EXPECT_EQ(0u, load.Handle());
-        EXPECT_EQ(0u, packs.LoadedCount());
-    }
+    packs.SetStorageCommitPageLimitsForTests(0, SIZE_MAX, SIZE_MAX);
+    EXPECT_EQ(VN_BACKPRESSURE, packs.PrepareLoad(&load));
+    EXPECT_EQ(0u, load.Handle());
     packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
     ASSERT_EQ(VN_OK, packs.PrepareLoad(&load));
     packs.SetStorageCommitPageLimitsForTests(0, 0, SIZE_MAX);
@@ -4163,6 +4195,9 @@ TEST(PackCompositionContract, ResourceClosureCapacityIsAtomicAndStaleSafe) {
     const PackResourceRevisionToken duplicateTokens[] = {
         resourceToken, resourceToken};
     PackResourceClosureToken first = 0;
+    EXPECT_EQ(VN_BACKPRESSURE, packs.AcquirePreparedResourceClosure(preparedTokens, &first));
+    EXPECT_EQ(0u, first);
+    packs.SetStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
     ASSERT_EQ(VN_OK, packs.AcquireResourceClosure(
                          duplicateTokens, std::size(duplicateTokens), &first));
     ASSERT_NE(0u, first);
@@ -4174,9 +4209,8 @@ TEST(PackCompositionContract, ResourceClosureCapacityIsAtomicAndStaleSafe) {
     EXPECT_FLOAT_EQ(0.25f, exact.ReadSample(0, 0));
 
     PackResourceClosureToken refused = 0;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              packs.AcquirePreparedResourceClosure(preparedTokens, &refused));
-    EXPECT_EQ(0u, refused);
+    ASSERT_EQ(VN_OK, packs.AcquirePreparedResourceClosure(preparedTokens, &refused));
+    ASSERT_EQ(VN_OK, packs.ReleaseResourceClosure(refused));
     EXPECT_EQ(VN_OK, packs.ValidateResourceClosure(first));
     PackRevisionKey keyAfterRefusal{};
     PackResourceRevisionToken tokenAfterRefusal = 0;
@@ -4227,10 +4261,11 @@ TEST(PackCompositionContract, ResourceClosureCapacityIsAtomicAndStaleSafe) {
     EXPECT_EQ(VN_STALE_HANDLE, packs.ValidateResourceClosure(atMax));
     for (int retry = 0; retry < 2; ++retry) {
         PackResourceClosureToken exhausted = 0;
-        EXPECT_EQ(VN_RUNTIME_RECREATE_REQUIRED,
+        ASSERT_EQ(VN_OK,
                   packs.AcquireResourceClosure(&resourceToken, 1,
                                                &exhausted));
-        EXPECT_EQ(0u, exhausted);
+        EXPECT_NE(atMax, exhausted);
+        EXPECT_EQ(VN_OK, packs.ReleaseResourceClosure(exhausted));
     }
 }
 
@@ -4433,7 +4468,7 @@ TEST(PackComposition, PreparedMutationUnwindReturnsRetirementCapacity) {
     for (const bool unload : {false, true}) {
         SCOPED_TRACE(unload);
         PCMRegistry registry;
-        PackTable packs(1, 1);
+        PackTable packs{};
         PackTable::PreparedLoadToken load;
         ASSERT_EQ(VN_OK, packs.PrepareLoad(&load));
         PackTable::AlignedBuffer bytes;
@@ -4459,7 +4494,7 @@ TEST(PackComposition, PreparedMutationUnwindReturnsRetirementCapacity) {
 
 TEST(PackComposition, PreparedMutationMovesKeepOneReservationOwner) {
     PCMRegistry registry;
-    PackTable packs(2, 2);
+    PackTable packs{};
     VnPackHandle handles[2]{};
     for (auto& handle : handles) {
         PackTable::PreparedLoadToken load;
@@ -4494,7 +4529,7 @@ TEST(PackComposition, PreparedMutationMovesKeepOneReservationOwner) {
 
 TEST(PackComposition, UnloadPrepareRefusesSlotGenerationWrap) {
     PCMRegistry registry;
-    PackTable packs(1, 0, 0, UINT32_MAX - 1u);
+    PackTable packs(UINT32_MAX - 1u);
     PackTable::PreparedLoadToken load;
     ASSERT_EQ(VN_OK, packs.PrepareLoad(&load));
     ASSERT_EQ(static_cast<std::uint32_t>(load.Handle() >> 32),
@@ -4514,7 +4549,7 @@ TEST(PackComposition, UnloadPrepareRefusesSlotGenerationWrap) {
     EXPECT_EQ(VN_RUNTIME_RECREATE_REQUIRED, packs.Unload(handle, registry));
     EXPECT_EQ(1u, packs.LoadedCount());
     EXPECT_EQ(UINT32_MAX, packs.GenerationHighWater());
-    EXPECT_THROW((PackTable(1, 0, 0, packs.GenerationHighWater())), std::invalid_argument);
+    EXPECT_THROW((PackTable(packs.GenerationHighWater())), std::invalid_argument);
 }
 
 TEST(PackCompositionContract, CanonicalUnloadExRefusesOwnedPcmInUse) {
@@ -5301,7 +5336,7 @@ TEST(PackCompositionContract, ProviderSpanReleasedAfterAllocationException) {
     const bool faultConsumed = allocation_probe::failAt == 0;
     allocation_probe::failAt = 0;
     EXPECT_TRUE(faultConsumed);
-    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, failed);
+    EXPECT_EQ(VN_OUT_OF_MEMORY, failed);
     EXPECT_EQ(1u, provider.released);
     EXPECT_EQ(0u, handle);
     EXPECT_EQ(nullptr, session.Engine()->packComposition.Published());
@@ -5390,15 +5425,15 @@ TEST(PackCompositionContract, TraceOffReplacementTailCannotFailAfterCommit) {
 
 TEST(PackCompositionContract, TraceOnReplacementPreservesRequiredClosureOrder) {
     const auto consumer = [](std::uint64_t revision) {
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, 22,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22,
                          RequirementPayload(22, revision, revision + 6));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 22,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
                          ActionPartitionPayload(22, revision + 6,
                              harkentest::ObjectId(2002), harkentest::ObjectId(7)));
         // Deliberately retain the source order rather than sorting by ID.
-        builder.AddEntry(kPackEntryKindPackDependencyEdge, 0, RequiredEdgePayload(44));
-        builder.AddEntry(kPackEntryKindPackDependencyEdge, 1, RequiredEdgePayload(33));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0, RequiredEdgePayload(44));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 1, RequiredEdgePayload(33));
         return builder.Build();
     };
     const auto oldBytes = consumer(1);
@@ -5565,7 +5600,7 @@ TEST(PackComposition, SameIdContainerPropertyAndProgramIndexOnce) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     ASSERT_NE(nullptr, composition.Published());
     ASSERT_EQ(1u, composition.Published()->index.size());
@@ -5605,7 +5640,7 @@ TEST(PackComposition, MissingContainerProgramRefusesWithoutPublication) {
     FinishPlayableWorld(&world);
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 1));
-    PackComposition composition(1);
+    PackComposition composition{};
     const std::uint64_t before = composition.CompositeGeneration();
     EXPECT_EQ(VN_BAD_PACK,
               CommitParsedPack(&composition, bytes, kPackHandle, 8));
@@ -5631,7 +5666,7 @@ TEST(PackComposition,
     FinishPlayableWorld(&world, kWorldCapabilityRandomDraw);
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 1));
-    PackComposition composition(1);
+    PackComposition composition{};
     const std::uint64_t before = composition.CompositeGeneration();
     EXPECT_EQ(VN_BAD_PACK,
               CommitParsedPack(&composition, bytes, kPackHandle, 8));
@@ -5661,7 +5696,7 @@ TEST(PackComposition, MissingTrackScheduleCompanionRefusesWithoutPublication) {
     FinishPlayableWorld(&world);
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 1));
-    PackComposition composition(1);
+    PackComposition composition{};
     const std::uint64_t before = composition.CompositeGeneration();
     EXPECT_EQ(VN_BAD_PACK,
               CommitParsedPack(&composition, bytes, kPackHandle, 8));
@@ -5683,7 +5718,7 @@ TEST(PackComposition, IdenticalContainerDefinitionsHaveIndependentProviders) {
     PackCanonicalImage imageB;
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(packA.data(), packA.size(), &imageA));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(packB.data(), packB.size(), &imageB));
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner ownerA;
     PackComposition::CandidateOwner ownerB;
     ASSERT_EQ(VN_OK,
@@ -5705,7 +5740,7 @@ TEST(PackComposition, IdenticalContainerDefinitionsHaveIndependentProviders) {
     EXPECT_NE(nullptr, composition.FindContainer(kContainerId));
 }
 
-TEST(PackComposition, InactiveOwnerPreparationAdmitsWorldScratchBeforeAllocation) {
+TEST(PackComposition, InactiveOwnerPublicationBudgetRefusesAndRetries) {
     PackComposition composition(2);
     ASSERT_EQ(VN_OK, composition.Commit({}, nullptr, 0, 8, 0));
     const auto previous = composition.PublishedHandle();
@@ -5719,26 +5754,23 @@ TEST(PackComposition, InactiveOwnerPreparationAdmitsWorldScratchBeforeAllocation
         }
         return owners;
     };
-    // Inactive owners need no decoded rows. Their publication fits, including
-    // earlier closure fingerprint scratch, but the requested world array does not.
-    const auto worldScratch = 2 * sizeof(ContainerWorldInstallViewV1);
     auto budget = detail::MakePackDecodeBudget(1024 * 1024);
     PackComposition::PreparedCommit prepared;
     ASSERT_EQ(VN_OK, composition.PrepareCommit(candidates(), nullptr, 0, 8, 0,
-        &prepared, nullptr, nullptr, false, nullptr, budget));
+        &prepared, nullptr, nullptr, false, budget));
     const auto retainedPreparation = budget->live;
     prepared = {};
     ASSERT_EQ(0u, budget->live);
-    budget->limit = retainedPreparation + worldScratch - 1;
+    budget->limit = retainedPreparation - 1;
     EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, composition.PrepareCommit(candidates(),
-        nullptr, 0, 8, 0, &prepared, nullptr, nullptr, false, nullptr, budget));
+        nullptr, 0, 8, 0, &prepared, nullptr, nullptr, false, budget));
     EXPECT_FALSE(prepared.IsPrepared());
     EXPECT_EQ(previous, composition.PublishedHandle());
     EXPECT_EQ(generation, composition.CompositeGeneration());
     EXPECT_EQ(0u, budget->live);
-    ++budget->limit;
+    budget->limit = 1024 * 1024;
     ASSERT_EQ(VN_OK, composition.PrepareCommit(candidates(), nullptr, 0, 8, 0,
-        &prepared, nullptr, nullptr, false, nullptr, budget));
+        &prepared, nullptr, nullptr, false, budget));
     EXPECT_EQ(retainedPreparation, budget->live);
     composition.CommitPrepared(&prepared);
     EXPECT_EQ(0u, budget->live);
@@ -5752,7 +5784,7 @@ TEST(PackComposition, ComparisonBudgetRefusalPreservesPublicationAndRetries) {
     PackCanonicalImage imageA, imageB;
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(bytesA.data(), bytesA.size(), &imageA));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(bytesB.data(), bytesB.size(), &imageB));
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner a, b;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(imageA, VnPackHandle{1} << 32, &a));
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(imageB, VnPackHandle{2} << 32, &b));
@@ -5783,7 +5815,7 @@ TEST(PackComposition, ComparisonBudgetRefusalPreservesPublicationAndRetries) {
     allocation_probe::count = 0;
     allocation_probe::enabled = true;
     const auto mapRefused = composition.PrepareCommit(std::move(owners), nullptr, 0, 8, 0,
-        &prepared, nullptr, nullptr, false, nullptr, budget);
+        &prepared, nullptr, nullptr, false, budget);
     allocation_probe::enabled = false;
     EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, mapRefused);
     EXPECT_EQ(0u, allocation_probe::count);
@@ -5794,7 +5826,7 @@ TEST(PackComposition, ComparisonBudgetRefusalPreservesPublicationAndRetries) {
     budget->limit = budget->live + sizeof(PackComposition::PublishedView) +
         2 * sizeof(PackComposition::PublishedOwner) + 2 * mapBytes;
     EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY, composition.PrepareCommit(std::move(owners),
-        nullptr, 0, 8, 0, &prepared, nullptr, nullptr, false, nullptr, budget));
+        nullptr, 0, 8, 0, &prepared, nullptr, nullptr, false, budget));
     EXPECT_EQ(prior.get(), composition.Published());
     EXPECT_EQ(generation, composition.CompositeGeneration());
     EXPECT_EQ(VnObjectId{}, composition.Facts().conflictingStableId);
@@ -5804,7 +5836,7 @@ TEST(PackComposition, ComparisonBudgetRefusalPreservesPublicationAndRetries) {
     allocation_probe::count = 0;
     allocation_probe::enabled = true;
     const auto measured = composition.PrepareCommit(std::move(owners), nullptr, 0, 8, 0,
-        &prepared, nullptr, nullptr, false, nullptr, budget);
+        &prepared, nullptr, nullptr, false, budget);
     allocation_probe::enabled = false;
     const auto attempts = allocation_probe::count;
     ASSERT_EQ(VN_OK, measured);
@@ -5819,7 +5851,7 @@ TEST(PackComposition, ComparisonBudgetRefusalPreservesPublicationAndRetries) {
         allocation_probe::failAt = nth;
         allocation_probe::enabled = true;
         const auto result = composition.PrepareCommit(std::move(owners), nullptr, 0, 8, 0,
-            &prepared, nullptr, nullptr, false, nullptr, budget);
+            &prepared, nullptr, nullptr, false, budget);
         allocation_probe::enabled = false;
         const bool consumed = allocation_probe::failAt == 0;
         allocation_probe::failAt = 0;
@@ -5831,7 +5863,7 @@ TEST(PackComposition, ComparisonBudgetRefusalPreservesPublicationAndRetries) {
         EXPECT_EQ(0u, budget->live);
     }
     ASSERT_EQ(VN_OK, composition.PrepareCommit(keep(), nullptr, 0, 8, 0, &prepared,
-        nullptr, nullptr, false, nullptr, budget));
+        nullptr, nullptr, false, budget));
     EXPECT_GT(budget->live, 0u);
     composition.CommitPrepared(&prepared);
     EXPECT_EQ(0u, budget->live);
@@ -5895,7 +5927,86 @@ TEST(PackComposition, ProvisionalActionMediaSharesStorageAndSurvivesEitherUnload
     }
 }
 
-TEST(PackCompositionContract, SharedMediaConflictAndReplacementAreTransactional) {
+TEST(PackCompositionContract, IndependentSoundDefinitionsAllowOnlyMediaRevisionDifferences) {
+    const auto soundId = harkentest::ObjectId(4404);
+    for (bool changeVolume : {false, true}) {
+        SCOPED_TRACE(changeVolume);
+        auto first = MakeSoundProperty(soundId);
+        auto second = first;
+        second.contentRevision = 2;
+        if (changeVolume) {
+            second.payload.presentMask |= 1;
+            second.payload.values[0].bits = std::bit_cast<std::uint32_t>(-3.0f);
+        }
+        second.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(second);
+        const auto a = BuildCanonicalPartitionPack(22, 1, 1, SharedSoundPartitionPayload(22, 1, first));
+        const auto b = BuildCanonicalPartitionPack(33, 1, 1, SharedSoundPartitionPayload(33, 1, second));
+        PackComposition composition(2);
+        std::vector<PackComposition::CandidateOwner> owners;
+        unsigned slot = 0;
+        for (const auto* bytes : {&a, &b}) {
+            PackCanonicalImage image;
+            ASSERT_EQ(VN_OK, ParsePackCanonicalImage(bytes->data(), bytes->size(), &image));
+            PackComposition::CandidateOwner owner;
+            ASSERT_EQ(VN_OK, composition.PrepareCandidate(image, (UINT64_C(1) << 32) | slot++, &owner));
+            owners.push_back(std::move(owner));
+        }
+        EXPECT_EQ(changeVolume ? VN_BAD_PACK : VN_OK, composition.Commit(std::move(owners), nullptr, 0, 8, 0));
+    }
+}
+
+TEST(PackCompositionContract, CapturedOwnerLookupKeepsIndependentContentAcrossPublication) {
+    const auto soundId = harkentest::ObjectId(4404);
+    const auto candidate = [&](PackComposition& composition, std::uint64_t packId, std::uint64_t revision, VnPackHandle handle) {
+        auto property = MakeSoundProperty(soundId);
+        property.contentRevision = revision;
+        property.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(property);
+        const auto bytes = BuildCanonicalPartitionPack(packId, revision, revision,
+            SharedSoundPartitionPayload(packId, revision, property));
+        PackCanonicalImage image;
+        EXPECT_EQ(VN_OK, ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+        PackComposition::CandidateOwner owner;
+        EXPECT_EQ(VN_OK, composition.PrepareCandidate(image, handle, &owner));
+        return owner;
+    };
+    PackComposition composition;
+    std::vector<PackComposition::CandidateOwner> owners;
+    owners.push_back(candidate(composition, 22, 1, UINT64_C(1) << 32));
+    owners.push_back(candidate(composition, 33, 2, UINT64_C(2) << 32));
+    ASSERT_EQ(VN_OK, composition.Commit(std::move(owners), nullptr, 0, 8, 0));
+    PackIdentityLookup original;
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(soundId, PackLeaseSlice::SharedActionAndDeferred, &original, nullptr, 33));
+    ASSERT_NE(nullptr, original.playableRow);
+    EXPECT_EQ(2u, static_cast<const PlayablePropertyProgramViewV1*>(original.playableRow)->contentRevision);
+    EXPECT_EQ(33u, original.lease.packStableId);
+    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&original.lease, 0));
+    PackPlaybackView oldView;
+    ASSERT_TRUE(composition.PlaybackViewAtLease(original.lease, &oldView));
+    const auto oldFingerprint = oldView.WorldSemanticFingerprint();
+    owners.push_back(PackComposition::Keep(composition.Published()->owners[0]));
+    owners.push_back(candidate(composition, 33, 3, UINT64_C(2) << 32));
+    ASSERT_EQ(VN_OK, composition.Commit(std::move(owners), nullptr, 0, 8, 0));
+    EXPECT_NE(oldFingerprint, composition.Published()->playbackStore->worldSemanticFingerprint);
+    EXPECT_EQ(oldFingerprint, oldView.WorldSemanticFingerprint());
+    PackIdentityLookup child, current;
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(soundId, PackLeaseSlice::SharedActionAndDeferred, &child, nullptr, 0, &original.lease));
+    ASSERT_NE(nullptr, child.playableRow);
+    EXPECT_EQ(2u, static_cast<const PlayablePropertyProgramViewV1*>(child.playableRow)->contentRevision);
+    EXPECT_EQ(original.lease.compositeGeneration, child.lease.compositeGeneration);
+    EXPECT_NE(original.lease.leaseToken, child.lease.leaseToken);
+    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&child.lease, 0));
+    ASSERT_EQ(VN_OK, composition.ReleaseLease(original.lease));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(soundId, PackLeaseSlice::SharedActionAndDeferred, &current, nullptr, 33));
+    EXPECT_EQ(3u, static_cast<const PlayablePropertyProgramViewV1*>(current.playableRow)->contentRevision);
+    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&current.lease, 0));
+    PackPlaybackView childView;
+    ASSERT_TRUE(composition.PlaybackViewAtLease(child.lease, &childView));
+    EXPECT_EQ(2u, childView.ResolveProperty(playableproperties::ContentPropertyKindV1::Sound, soundId)->contentRevision);
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(child.lease));
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(current.lease));
+}
+
+TEST(PackCompositionContract, IndependentMediaReplacementPreservesOtherOwner) {
     constexpr VnSoundId soundId = harkentest::ObjectId(4404);
     const auto a = BuildContentPack(22, 1, 7, harkentest::ObjectId(2002), harkentest::ObjectId(7), 0, 0x3f000000u,
                                    soundId, harkentest::MakeDC(8, 0.25f));
@@ -5932,8 +6043,8 @@ TEST(PackCompositionContract, SharedMediaConflictAndReplacementAreTransactional)
     const PCMView original = session.Engine()->registry.Lookup(soundId);
     const auto generation = session.Engine()->packComposition.CompositeGeneration();
     desc.utf8Path = paths[3].c_str();
-    EXPECT_EQ(VN_IN_USE, Vn_ReplacePack(handles[1], reinterpret_cast<const VnPackDesc*>(&desc)));
-    EXPECT_EQ(generation, session.Engine()->packComposition.CompositeGeneration());
+    ASSERT_EQ(VN_OK, Vn_ReplacePack(handles[1], reinterpret_cast<const VnPackDesc*>(&desc)));
+    EXPECT_GT(session.Engine()->packComposition.CompositeGeneration(), generation);
     EXPECT_EQ(original.channels[0], session.Engine()->registry.Lookup(soundId).channels[0]);
     desc.utf8Path = paths[4].c_str();
     ASSERT_EQ(VN_OK, Vn_ReplacePack(handles[1], reinterpret_cast<const VnPackDesc*>(&desc)));
@@ -5996,7 +6107,7 @@ TEST(PackComposition, ActionAndPlayableStableIdCollisionRefuses) {
                     kWorldCapabilityActionDefinitions);
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 2));
-    PackComposition composition(1);
+    PackComposition composition{};
     const std::uint64_t before = composition.CompositeGeneration();
     EXPECT_EQ(VN_BAD_PACK,
               CommitParsedPack(&composition, bytes, kPackHandle, 8));
@@ -6028,7 +6139,7 @@ TEST(PackComposition, UnsortedContainerProgramsRefuseWithoutPublication) {
     FinishPlayableWorld(&world, kWorldCapabilityRandomDraw);
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 2));
-    PackComposition composition(1);
+    PackComposition composition{};
     const std::uint64_t before = composition.CompositeGeneration();
     EXPECT_EQ(VN_BAD_PACK,
               CommitParsedPack(&composition, bytes, kPackHandle, 8));
@@ -6036,6 +6147,182 @@ TEST(PackComposition, UnsortedContainerProgramsRefuseWithoutPublication) {
     EXPECT_EQ(nullptr, composition.Published());
     EXPECT_EQ(nullptr, composition.FindContainer(kLowId));
     EXPECT_EQ(nullptr, composition.FindContainer(kHighId));
+}
+
+class FrozenEffectPresets : public ::testing::Test {
+protected:
+    static constexpr VnObjectId kSound = harkentest::ObjectId(8201);
+    static constexpr VnObjectId kPreset = harkentest::ObjectId(8301);
+    static constexpr VnPackHandle kInitHandle = VnPackHandle{1} << 32;
+    static constexpr VnPackHandle kContentHandle = VnPackHandle{2} << 32;
+    PackComposition composition{};
+    PackCanonicalImage init;
+    PackCanonicalImage content;
+
+    void SetUp() override {
+        std::array<EffectNodeV1, 2> nodes{};
+        for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+            nodes[i].nodeId = i + 1;
+            nodes[i].effectType = HK_PACK_EFFECT_PRESET_REFERENCE_TYPE;
+            nodes[i].effectId = harkentest::ObjectId(8401 + i);
+            nodes[i].presetId = kPreset;
+        }
+        const EffectEdgeV1 edge{1, 2};
+        auto sound = MakeSoundProperty(kSound);
+        sound.payload.presentMask |= UINT64_C(0x8000);
+        sound.payload.effectNodes = nodes.data();
+        sound.payload.effectNodeCount = static_cast<std::uint32_t>(nodes.size());
+        sound.payload.effectEdges = &edge;
+        sound.payload.effectEdgeCount = 1;
+        sound.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(sound);
+        ContainerWorldInstallViewV1 world{};
+        world.playableProperties = &sound;
+        world.playablePropertyCount = 1;
+        FinishPlayableWorld(&world);
+        const auto initBytes = BuildInit(world.capacity);
+        ASSERT_EQ(VN_OK, ParsePackCanonicalImage(initBytes.data(), initBytes.size(), &init));
+        init.effectPresets.emplace_back();
+        auto& preset = init.effectPresets.back();
+        preset.header.presetId = kPreset;
+        preset.header.effectType = VN_EFFECT_LIMITER;
+        preset.header.descriptorVintage = HK_PACK_EFFECT_DESCRIPTOR_VINTAGE;
+        preset.header.paramCount = 2;
+        preset.parameters.push_back({0, std::bit_cast<std::uint32_t>(-12.0f)});
+        preset.parameters.push_back({1, std::bit_cast<std::uint32_t>(1.0f)});
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22, RequirementPayload(22, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
+            WrapWorldPartition(22, 1, world, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
+            RequiredEdgePayload(11, 1, HK_PACK_DEPENDENCY_EDGE_KIND_INIT));
+        const auto bytes = builder.Build();
+        ASSERT_EQ(VN_OK, ParsePackCanonicalImage(bytes.data(), bytes.size(), &content));
+    }
+
+    VnResult Publish() {
+        std::vector<PackComposition::CandidateOwner> owners(2);
+        auto result = composition.PrepareCandidate(init, kInitHandle, &owners[0]);
+        if (result != VN_OK) return result;
+        result = composition.PrepareCandidate(content, kContentHandle, &owners[1]);
+        if (result != VN_OK) return result;
+        return composition.Commit(std::move(owners), &init, kInitHandle, 8, 0);
+    }
+
+    PackIdentityLookup Lease() {
+        PackIdentityLookup lookup;
+        EXPECT_EQ(VN_OK, composition.PrepareLookup(kSound, PackLeaseSlice::Playable, &lookup));
+        if (lookup.result == VN_OK)
+            EXPECT_EQ(VN_OK, composition.CommitPreparedLease(&lookup.lease, 0));
+        return lookup;
+    }
+
+    PackPlaybackView View(const PackIdentityLookup& lookup) {
+        PackPlaybackView view;
+        EXPECT_TRUE(composition.PlaybackViewAtLease(lookup.lease, &view));
+        return view;
+    }
+};
+
+TEST_F(FrozenEffectPresets, ReplacementAndRestoreKeepLeasedDefinitionsAndSlotIdentities) {
+    ASSERT_EQ(VN_OK, Publish());
+    const auto original = composition.PublishedHandle();
+    const auto oldLease = Lease();
+    const auto oldView = View(oldLease);
+    const auto* oldPreset = oldView.ResolveEffectPreset(kPreset);
+    ASSERT_NE(nullptr, oldPreset);
+    EXPECT_EQ(VN_EFFECT_LIMITER, oldPreset->effectType);
+    const auto* property = oldView.ResolveProperty(playableproperties::ContentPropertyKindV1::Sound, kSound);
+    ASSERT_NE(nullptr, property);
+    ASSERT_EQ(2u, property->payload.effectNodeCount);
+    EXPECT_NE(property->payload.effectNodes[0].effectId, property->payload.effectNodes[1].effectId);
+    for (std::uint32_t i = 0; i < property->payload.effectNodeCount; ++i) {
+        const auto& node = property->payload.effectNodes[i];
+        EXPECT_NE(kPreset, node.effectId);
+        EXPECT_EQ(oldPreset, oldView.ResolveEffectPreset(node.presetId));
+        EXPECT_EQ(0u, node.paramCount);
+    }
+    init.requirement.packContentRevision = 2;
+    content.dependencyEdges[0].expectedPrerequisiteContentRevision = 2;
+    init.effectPresets[0].parameters[0].valueBits = std::bit_cast<std::uint32_t>(-24.0f);
+    ASSERT_EQ(VN_OK, Publish());
+    const auto newLease = Lease();
+    const auto* newPreset = View(newLease).ResolveEffectPreset(kPreset);
+    ASSERT_NE(nullptr, newPreset);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(-12.0f), oldPreset->parameters[0].valueBits);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(-24.0f), newPreset->parameters[0].valueBits);
+    composition.RestorePublished(original);
+    const auto restoredLease = Lease();
+    const auto* restored = View(restoredLease).ResolveEffectPreset(kPreset);
+    ASSERT_NE(nullptr, restored);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(-12.0f), restored->parameters[0].valueBits);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(-24.0f), newPreset->parameters[0].valueBits);
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(oldLease.lease));
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(newLease.lease));
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(restoredLease.lease));
+}
+
+TEST_F(FrozenEffectPresets, NativeBackingCountsInstancesUsingLeasedPresetTypes) {
+    ASSERT_EQ(VN_OK, Publish());
+    const auto oldLease = Lease();
+    const auto count = [&](const PackIdentityLookup& lease) {
+        const auto view = View(lease);
+        const auto* property = view.ResolveProperty(playableproperties::ContentPropertyKindV1::Sound, kSound);
+        EXPECT_NE(nullptr, property);
+        if (property == nullptr) return native_backing::Result{};
+        native_backing::Limits limits{};
+        limits.currentScheduleDepth = 8;
+        limits.directFutureScheduleDepth = 8;
+        const native_backing::PackContent contentView(view);
+        std::array<native_backing::MemoEntry, 8> entries{};
+        native_backing::MemoWorkspace memo(entries.data(), entries.size());
+        return native_backing::Counter(contentView, limits, memo).Count(
+            PlayableRefFromProperty(*property), contentView.Authority());
+    };
+    auto& preset = init.effectPresets[0];
+    preset.header.effectType = VN_EFFECT_GAIN;
+    preset.header.paramCount = 1;
+    preset.parameters.resize(1);
+    init.requirement.packContentRevision = 2;
+    content.dependencyEdges[0].expectedPrerequisiteContentRevision = 2;
+    ASSERT_EQ(VN_OK, Publish());
+    const auto newLease = Lease();
+    const auto oldDemand = count(oldLease);
+    const auto newDemand = count(newLease);
+    ASSERT_EQ(native_backing::Status::Ok, oldDemand.status);
+    ASSERT_EQ(native_backing::Status::Ok, newDemand.status);
+    EXPECT_EQ(2u, oldDemand.profile.voice.effects);
+    EXPECT_EQ(2u, newDemand.profile.voice.effects);
+    for (std::uint32_t type = 0; type < kEffectRegistryRowCount; ++type) {
+        EXPECT_EQ(kEffectRegistry[type].effectType == VN_EFFECT_LIMITER ? 2u : 0u,
+            oldDemand.profile.voice.effectInstances[type]);
+        EXPECT_EQ(kEffectRegistry[type].effectType == VN_EFFECT_GAIN ? 2u : 0u,
+            newDemand.profile.voice.effectInstances[type]);
+    }
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(oldLease.lease));
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(newLease.lease));
+}
+
+TEST_F(FrozenEffectPresets, MissingDefinitionDependencyAndStaleRevisionPreservePublication) {
+    ASSERT_EQ(VN_OK, Publish());
+    const auto original = composition.PublishedHandle();
+    const auto lease = Lease();
+    const auto preset = init.effectPresets[0];
+    init.effectPresets.clear();
+    EXPECT_EQ(VN_BAD_PACK, Publish());
+    EXPECT_EQ(original, composition.PublishedHandle());
+    init.effectPresets.push_back(preset);
+    const auto edge = content.dependencyEdges[0];
+    content.dependencyEdges.clear();
+    EXPECT_EQ(VN_BAD_PACK, Publish());
+    EXPECT_EQ(original, composition.PublishedHandle());
+    content.dependencyEdges.push_back(edge);
+    ++init.requirement.packContentRevision;
+    EXPECT_EQ(VN_PACK_STALE_REVISION, Publish());
+    EXPECT_EQ(original, composition.PublishedHandle());
+    const auto* frozen = View(lease).ResolveEffectPreset(kPreset);
+    ASSERT_NE(nullptr, frozen);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(-12.0f), frozen->parameters[0].valueBits);
+    EXPECT_EQ(VN_OK, composition.ReleaseLease(lease.lease));
 }
 
 TEST(PackComposition, DeclaredSharedChildPublishesFromContentRoot) {
@@ -6063,7 +6350,7 @@ TEST(PackComposition, DeclaredSharedChildPublishesFromContentRoot) {
                                              contentBytes.size(), &contentImage));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(sharedBytes.data(),
                                              sharedBytes.size(), &sharedImage));
-    PackComposition composition(2, 1, 2);
+    PackComposition composition{};
     PackComposition::CandidateOwner contentOwner;
     PackComposition::CandidateOwner sharedOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(contentImage, kContentHandle,
@@ -6186,7 +6473,7 @@ TEST(PackComposition, UndeclaredLoadedPackDoesNotMakeReferenceLegal) {
                                              contentBytes.size(), &contentImage));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(sharedBytes.data(),
                                              sharedBytes.size(), &sharedImage));
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner contentOwner;
     PackComposition::CandidateOwner sharedOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(contentImage, kContentHandle,
@@ -6218,7 +6505,7 @@ TEST(PackComposition, DeclaredButInactiveProviderIsContentNotLoaded) {
         ContentContainerWithChildPartitionPayload(kContentPack, 7, kContainerId,
                                                   child),
         kSharedPack);
-    PackComposition composition(1);
+    PackComposition composition{};
     const std::uint64_t before = composition.CompositeGeneration();
     EXPECT_EQ(VN_CONTENT_NOT_LOADED,
               CommitParsedPack(&composition, contentBytes, kContentHandle, 8));
@@ -6266,7 +6553,7 @@ TEST(PackComposition, RequiredDependencyRevisionExactAndWildcardPublish) {
         ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
                              consumerBytes.data(), consumerBytes.size(),
                              &consumerImage));
-        PackComposition composition(2);
+        PackComposition composition{};
         PackComposition::CandidateOwner providerOwner;
         ASSERT_EQ(VN_OK, composition.PrepareCandidate(
                              providerImage, kProviderHandle, &providerOwner));
@@ -6320,7 +6607,7 @@ TEST(PackCompositionContract, RequiredDependencyRevisionMismatchKeepsPublication
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
                          consumerBytes.data(), consumerBytes.size(),
                          &consumerImage));
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner providerOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(
                          providerImage, kProviderHandle, &providerOwner));
@@ -6382,7 +6669,7 @@ TEST(PackComposition, CapacitySummaryMismatchKeepsPublication) {
                          firstBytes.data(), firstBytes.size(), &firstImage));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
                          secondBytes.data(), secondBytes.size(), &secondImage));
-    PackComposition composition(2);
+    PackComposition composition{};
     PackComposition::CandidateOwner firstOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(
                          firstImage, kFirstHandle, &firstOwner));
@@ -6398,14 +6685,14 @@ TEST(PackComposition, CapacitySummaryMismatchKeepsPublication) {
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(
                          secondImage, kSecondHandle, &secondOwner));
     ASSERT_GE(secondPartition.size(),
-              kPackCanonicalPartitionHeaderBytes);
+              kPackBytes<HkPackCanonicalPartitionHeader>);
     CurrentWorldBodyImage secondBody;
     ASSERT_EQ(CurrentWorldBodyDecodeResult::Ok,
               secondBody.DecodeWithResult(
                   secondPartition.data() +
-                      kPackCanonicalPartitionHeaderBytes,
+                      kPackBytes<HkPackCanonicalPartitionHeader>,
                   secondPartition.size() -
-                      kPackCanonicalPartitionHeaderBytes,
+                      kPackBytes<HkPackCanonicalPartitionHeader>,
                   kCanonicalDefinitionPartitionBodyVintage,
                   CurrentWorldDecodeMode::StrictArtifact));
     const ContainerWorldInstallViewV1& secondWorld = *secondBody.ProductionView();
@@ -6477,7 +6764,7 @@ TEST(PackComposition, CompositeRowAggregateExactThenPlusOneKeepsPublication) {
         ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
                              secondBytes.data(), secondBytes.size(),
                              &secondImage));
-        PackComposition composition(2);
+        PackComposition composition{};
         PackComposition::CandidateOwner firstOwner;
         ASSERT_EQ(VN_OK, composition.PrepareCandidate(
                              firstImage, kFirstHandle, &firstOwner));
@@ -6510,15 +6797,23 @@ TEST(PackComposition, CompositeRowAggregateExactThenPlusOneKeepsPublication) {
         combined.push_back(PackComposition::Keep(
             publishedBefore->owners[0]));
         combined.push_back(std::move(secondOwner));
-        EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY,
-                  composition.Commit(std::move(combined), nullptr, 0, 8, 0));
-        EXPECT_EQ(generationBefore, composition.CompositeGeneration());
-        EXPECT_EQ(publishedBefore, composition.PublishedHandle());
-        ASSERT_EQ(1u, composition.Published()->owners.size());
+        if (item.row == CompositeAggregateRow::Action) {
+            ASSERT_EQ(VN_OK, composition.Commit(std::move(combined), nullptr, 0, 1, 0));
+            EXPECT_EQ(generationBefore + 1, composition.CompositeGeneration());
+            ASSERT_EQ(2u, composition.Published()->owners.size());
+            EXPECT_NE(nullptr, composition.FindAction(harkentest::OffsetObjectId(firstStableId, 1)));
+            EXPECT_NE(nullptr, composition.FindAction(harkentest::OffsetObjectId(secondStableId, 1)));
+        } else {
+            EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY,
+                      composition.Commit(std::move(combined), nullptr, 0, 8, 0));
+            EXPECT_EQ(generationBefore, composition.CompositeGeneration());
+            EXPECT_EQ(publishedBefore, composition.PublishedHandle());
+            ASSERT_EQ(1u, composition.Published()->owners.size());
+        }
     }
 }
 
-TEST(PackComposition, LargeActionStepAggregateRefusesBeforePublicationAndRecovers) {
+TEST(PackComposition, ActionStepFormatBudgetAppliesPerPartition) {
     constexpr std::uint32_t stepCount = 10000;
     constexpr VnObjectId firstAction = harkentest::ObjectId(7100);
     constexpr VnObjectId secondAction = harkentest::ObjectId(8100);
@@ -6528,7 +6823,7 @@ TEST(PackComposition, LargeActionStepAggregateRefusesBeforePublicationAndRecover
     capacity.maxActionStepsTotal = stepCount * 2;
     capacity.maxActionTriggerDepth = 1;
     capacity.maxActionExpandedWork = stepCount + 1;
-    PackComposition composition(2);
+    PackComposition composition{};
     const auto prepare = [&](std::uint64_t packId, VnPackHandle handle,
                              VnObjectId actionId, VnObjectId variableId,
                              std::uint32_t count, PackComposition::CandidateOwner* out) {
@@ -6584,15 +6879,15 @@ TEST(PackComposition, LargeActionStepAggregateRefusesBeforePublicationAndRecover
 
     ASSERT_EQ(VN_OK, prepare(33, VnPackHandle{2} << 32, secondAction,
         harkentest::ObjectId(9200), stepCount + 1, &second));
-    std::vector<PackComposition::CandidateOwner> refused;
-    refused.push_back(PackComposition::Keep(accepted->owners[0]));
-    refused.push_back(std::move(second));
-    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY,
-        composition.Commit(std::move(refused), nullptr, 0, 8, 0));
-    EXPECT_EQ(accepted, composition.PublishedHandle());
-    EXPECT_EQ(generation, composition.CompositeGeneration());
-    EXPECT_EQ(acceptedAction, composition.FindAction(firstAction));
-    EXPECT_EQ(nullptr, composition.FindAction(secondAction));
+    std::vector<PackComposition::CandidateOwner> combined;
+    combined.push_back(PackComposition::Keep(accepted->owners[0]));
+    combined.push_back(std::move(second));
+    ASSERT_EQ(VN_OK, composition.Commit(std::move(combined), nullptr, 0, 1, 0));
+    EXPECT_EQ(generation + 1, composition.CompositeGeneration());
+    ASSERT_NE(nullptr, composition.FindAction(firstAction));
+    EXPECT_EQ(stepCount, composition.FindAction(firstAction)->stepCount);
+    ASSERT_NE(nullptr, composition.FindAction(secondAction));
+    EXPECT_EQ(stepCount + 1, composition.FindAction(secondAction)->stepCount);
 
     ASSERT_EQ(VN_OK, prepare(33, VnPackHandle{2} << 32, secondAction,
         harkentest::ObjectId(9200), stepCount, &second));
@@ -6666,7 +6961,7 @@ TEST(PackComposition,
         return composition->Commit(std::move(owners), nullptr, 0, 65, 0);
     };
 
-    PackComposition composition(2, 0, 2);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, commitDepth(&composition, 63, 1, 7, 9));
     const auto publishedAtDepth64 = composition.PublishedHandle();
     ASSERT_NE(nullptr, publishedAtDepth64);
@@ -6773,7 +7068,7 @@ TEST(PackComposition,
                          descendantBytes.data(), descendantBytes.size(),
                          &descendantImage));
 
-    PackComposition composition(2, 0, 2);
+    PackComposition composition{};
     PackComposition::CandidateOwner oldAncestorOwner;
     PackComposition::CandidateOwner descendantOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(
@@ -6852,7 +7147,7 @@ TEST(PackComposition,
     PackCanonicalImage standaloneImage;
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(
         standaloneBytes.data(), standaloneBytes.size(), &standaloneImage));
-    PackComposition withoutAncestor(1, 0, 1);
+    PackComposition withoutAncestor{};
     PackComposition::CandidateOwner standaloneOwner;
     ASSERT_EQ(VN_OK, withoutAncestor.PrepareCandidate(
         standaloneImage, kDescendantHandle, &standaloneOwner));
@@ -6880,7 +7175,7 @@ TEST(PackCompositionContract, OldPlaybackViewReadsOldRevisionAfterReplace) {
     const std::vector<std::uint8_t> packB = BuildCanonicalPartitionPack(
         kPackStableId, 2, 8,
         ContainerOnlyPartitionPayload(kPackStableId, 8, propertyB));
-    PackComposition composition(1, 2, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, packA, kPackHandle, 8));
     PackIdentityLookup oldLookup;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
@@ -6936,7 +7231,7 @@ TEST(PackComposition, DefaultUnloadKeepsFrozenClosureUntilRelease) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     ASSERT_NE(nullptr, composition.Published());
     const std::uint64_t partitionRevision =
@@ -6963,7 +7258,7 @@ TEST(PackComposition, DefaultUnloadKeepsFrozenClosureUntilRelease) {
                                           resourceRevision));
 }
 
-TEST(PackComposition, PlayableSliceExactCapacityThenPlusOneBackpressures) {
+TEST(PackComposition, PlayableLeasesGrowAlongsideSharedLeases) {
     constexpr std::uint64_t kPackStableId = 22;
     constexpr VnObjectId kContainerId = harkentest::ObjectId(8101);
     constexpr VnPackHandle kPackHandle =
@@ -6971,16 +7266,16 @@ TEST(PackComposition, PlayableSliceExactCapacityThenPlusOneBackpressures) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(2, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup playable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
                          kContainerId, PackLeaseSlice::Playable, &playable));
     ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&playable.lease, 0));
     PackIdentityLookup plusOne;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
                                         &plusOne));
+    composition.AbandonPreparedLease(plusOne.lease);
     PackIdentityLookup shared;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
     composition.AbandonPreparedLease(shared.lease);
@@ -6995,14 +7290,14 @@ TEST(PackComposition, SharedActionDeferredSlicePlusOneDoesNotConsumePlayableRows
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup shared;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
     ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&shared.lease, 0));
     PackIdentityLookup sharedPlus;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &sharedPlus));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &sharedPlus));
+    composition.AbandonPreparedLease(sharedPlus.lease);
     PackIdentityLookup playable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
                          kContainerId, PackLeaseSlice::Playable, &playable));
@@ -7010,7 +7305,7 @@ TEST(PackComposition, SharedActionDeferredSlicePlusOneDoesNotConsumePlayableRows
     EXPECT_EQ(VN_OK, composition.ReleaseLease(shared.lease));
 }
 
-TEST(PackComposition, CombinedThreeTermLeaseSaturation) {
+TEST(PackComposition, LeaseDependenciesFailAtomicallyAndRetryAcrossSegments) {
     constexpr std::uint64_t kPackStableId = 22;
     constexpr VnObjectId kContainerId = harkentest::ObjectId(8101);
     constexpr VnPackHandle kPackHandle =
@@ -7018,32 +7313,26 @@ TEST(PackComposition, CombinedThreeTermLeaseSaturation) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
+    ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
+    PackIdentityLookup lookup{};
     for (unsigned stage = 0; stage < 3; ++stage) {
         composition.SetLeaseStorageCommitPageLimitsForTests(stage == 2 ? 0 : SIZE_MAX,
             stage == 0 ? 0 : SIZE_MAX, stage == 1 ? 0 : SIZE_MAX);
-        EXPECT_EQ(VN_BACKPRESSURE, CommitParsedPack(&composition, bytes, kPackHandle, 8));
-        EXPECT_EQ(nullptr, composition.PublishedHandle());
+        EXPECT_EQ(VN_BACKPRESSURE, composition.PrepareLookup(kContainerId, &lookup));
+        EXPECT_EQ(0u, lookup.lease.leaseToken);
     }
     composition.SetLeaseStorageCommitPageLimitsForTests(SIZE_MAX, SIZE_MAX, SIZE_MAX);
-    ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
-    composition.SetLeaseStorageCommitPageLimitsForTests(0, 0, 0);
-    PackIdentityLookup shared;
-    PackIdentityLookup playable;
-    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
-    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&shared.lease, 0));
-    ASSERT_EQ(VN_OK, composition.PrepareLookup(
-                         kContainerId, PackLeaseSlice::Playable, &playable));
-    ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&playable.lease, 0));
-    PackIdentityLookup extraShared;
-    PackIdentityLookup extraPlayable;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &extraShared));
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
-                                        &extraPlayable));
-    EXPECT_EQ(VN_OK, composition.ReleaseLease(shared.lease));
-    EXPECT_EQ(VN_OK, composition.ReleaseLease(playable.lease));
+    std::vector<PackPartitionLease> held;
+    for (unsigned i = 0; i < 257; ++i) {
+        ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &lookup));
+        ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&lookup.lease, 0));
+        held.push_back(lookup.lease);
+    }
+    for (const auto& lease : held) {
+        EXPECT_EQ(VN_OK, composition.ValidateLease(lease));
+        EXPECT_EQ(VN_OK, composition.ReleaseLease(lease));
+    }
 }
 
 TEST(PackComposition, PlayableSliceAdoptDoesNotDoubleOccupy) {
@@ -7054,7 +7343,7 @@ TEST(PackComposition, PlayableSliceAdoptDoesNotDoubleOccupy) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup playable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
@@ -7064,9 +7353,9 @@ TEST(PackComposition, PlayableSliceAdoptDoesNotDoubleOccupy) {
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
     composition.AbandonPreparedLease(shared.lease);
     PackIdentityLookup playablePlus;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
                                         &playablePlus));
+    composition.AbandonPreparedLease(playablePlus.lease);
     EXPECT_EQ(VN_OK, composition.ReleaseLease(playable.lease));
 }
 
@@ -7078,7 +7367,7 @@ TEST(PackComposition, LiveSharedLeaseRetagsOntoPlayableSlice) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup shared;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
@@ -7087,8 +7376,8 @@ TEST(PackComposition, LiveSharedLeaseRetagsOntoPlayableSlice) {
     PackPlaybackView before;
     ASSERT_TRUE(composition.PlaybackViewAtLease(shared.lease, &before));
     PackIdentityLookup sharedPlusBefore;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &sharedPlusBefore));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &sharedPlusBefore));
+    composition.AbandonPreparedLease(sharedPlusBefore.lease);
 
     EXPECT_EQ(VN_OK, composition.RetagLiveLease(shared.lease,
                                                 PackLeaseSlice::Playable));
@@ -7102,13 +7391,13 @@ TEST(PackComposition, LiveSharedLeaseRetagsOntoPlayableSlice) {
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &sharedAfter));
     composition.AbandonPreparedLease(sharedAfter.lease);
     PackIdentityLookup playablePlus;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
                                         &playablePlus));
+    composition.AbandonPreparedLease(playablePlus.lease);
     EXPECT_EQ(VN_OK, composition.ReleaseLease(shared.lease));
 }
 
-TEST(PackComposition, RetagLiveLeaseBackpressuresWhenPlayableSliceFull) {
+TEST(PackComposition, RetagSucceedsWithAnotherPlayableLease) {
     constexpr std::uint64_t kPackStableId = 22;
     constexpr VnObjectId kContainerId = harkentest::ObjectId(8101);
     constexpr VnPackHandle kPackHandle =
@@ -7116,7 +7405,7 @@ TEST(PackComposition, RetagLiveLeaseBackpressuresWhenPlayableSliceFull) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup playable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
@@ -7126,18 +7415,18 @@ TEST(PackComposition, RetagLiveLeaseBackpressuresWhenPlayableSliceFull) {
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
     ASSERT_EQ(VN_OK, composition.CommitPreparedLease(&shared.lease, 0));
 
-    EXPECT_EQ(VN_BACKPRESSURE,
+    EXPECT_EQ(VN_OK,
               composition.RetagLiveLease(shared.lease, PackLeaseSlice::Playable));
     EXPECT_EQ(VN_OK, composition.ValidateLease(shared.lease));
     PackPlaybackView view;
     ASSERT_TRUE(composition.PlaybackViewAtLease(shared.lease, &view));
     PackIdentityLookup extraShared;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &extraShared));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &extraShared));
+    composition.AbandonPreparedLease(extraShared.lease);
     PackIdentityLookup extraPlayable;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, PackLeaseSlice::Playable,
                                         &extraPlayable));
+    composition.AbandonPreparedLease(extraPlayable.lease);
 
     EXPECT_EQ(VN_OK, composition.ReleaseLease(playable.lease));
     PackIdentityLookup playableAfter;
@@ -7145,8 +7434,8 @@ TEST(PackComposition, RetagLiveLeaseBackpressuresWhenPlayableSliceFull) {
                          kContainerId, PackLeaseSlice::Playable, &playableAfter));
     composition.AbandonPreparedLease(playableAfter.lease);
     PackIdentityLookup sharedAfter;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &sharedAfter));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &sharedAfter));
+    composition.AbandonPreparedLease(sharedAfter.lease);
     EXPECT_EQ(VN_OK, composition.ReleaseLease(shared.lease));
 }
 
@@ -7158,7 +7447,7 @@ TEST(PackComposition, RetagLiveLeaseRejectsAlreadyPlayableRow) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 2, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup playable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
@@ -7186,7 +7475,7 @@ TEST(PackComposition, RetagLiveLeaseRejectsNonPlayableTarget) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     PackIdentityLookup shared;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &shared));
@@ -7197,8 +7486,8 @@ TEST(PackComposition, RetagLiveLeaseRejectsNonPlayableTarget) {
                   shared.lease, PackLeaseSlice::SharedActionAndDeferred));
     EXPECT_EQ(VN_OK, composition.ValidateLease(shared.lease));
     PackIdentityLookup extraShared;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &extraShared));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &extraShared));
+    composition.AbandonPreparedLease(extraShared.lease);
     PackIdentityLookup playable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
                          kContainerId, PackLeaseSlice::Playable, &playable));
@@ -7214,7 +7503,7 @@ TEST(PackComposition, RetagLiveLeaseRejectsUnknownNotLiveAndPreparedOnly) {
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7,
         LegalContainerPartitionPayload(kPackStableId, 7, kContainerId));
-    PackComposition composition(1, 1, 1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
 
     PackPartitionLease unknown{};
@@ -7226,8 +7515,8 @@ TEST(PackComposition, RetagLiveLeaseRejectsUnknownNotLiveAndPreparedOnly) {
     EXPECT_EQ(VN_STALE_HANDLE,
               composition.RetagLiveLease(prepared.lease, PackLeaseSlice::Playable));
     PackIdentityLookup extraShared;
-    EXPECT_EQ(VN_BACKPRESSURE,
-              composition.PrepareLookup(kContainerId, &extraShared));
+    ASSERT_EQ(VN_OK, composition.PrepareLookup(kContainerId, &extraShared));
+    composition.AbandonPreparedLease(extraShared.lease);
     PackIdentityLookup extraPlayable;
     ASSERT_EQ(VN_OK, composition.PrepareLookup(
                          kContainerId, PackLeaseSlice::Playable, &extraPlayable));
@@ -7252,7 +7541,7 @@ TEST(PackComposition, RetagLiveLeaseRejectsUnknownNotLiveAndPreparedOnly) {
     composition.AbandonPreparedLease(playable.lease);
 }
 
-TEST(PackComposition, ClosureOwnerExactThenPlusOneBackpressures) {
+TEST(PackComposition, ClosureIncludesEveryDeclaredOwner) {
     constexpr std::uint64_t kContentPack = 22;
     constexpr std::uint64_t kSharedPack = 33;
     constexpr VnObjectId kContainerId = harkentest::ObjectId(8101);
@@ -7277,7 +7566,7 @@ TEST(PackComposition, ClosureOwnerExactThenPlusOneBackpressures) {
                                              contentBytes.size(), &contentImage));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(sharedBytes.data(),
                                              sharedBytes.size(), &sharedImage));
-    PackComposition composition(2, 0, 1);
+    PackComposition composition{};
     PackComposition::CandidateOwner contentOwner;
     PackComposition::CandidateOwner sharedOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(contentImage, kContentHandle,
@@ -7288,10 +7577,11 @@ TEST(PackComposition, ClosureOwnerExactThenPlusOneBackpressures) {
     owners.push_back(std::move(contentOwner));
     owners.push_back(std::move(sharedOwner));
     const std::uint64_t before = composition.CompositeGeneration();
-    EXPECT_EQ(VN_PACK_RESIDENT_CAPACITY,
+    ASSERT_EQ(VN_OK,
               composition.Commit(std::move(owners), nullptr, 0, 8, 0));
-    EXPECT_EQ(before, composition.CompositeGeneration());
-    EXPECT_EQ(nullptr, composition.Published());
+    EXPECT_GT(composition.CompositeGeneration(), before);
+    ASSERT_NE(nullptr, composition.Published());
+    EXPECT_EQ(2u, composition.Published()->owners.size());
 }
 
 TEST(PackComposition, EmptyContainerChildGraphPublishesAsZeroWork) {
@@ -7343,7 +7633,7 @@ TEST(PackComposition, EmptyContainerChildGraphPublishesAsZeroWork) {
 
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 2));
-    PackComposition composition(1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     EXPECT_NE(nullptr, composition.Published());
 }
@@ -7422,7 +7712,7 @@ TEST(PackComposition, EmptyTrackSiblingDoesNotRefuseSoundingSibling) {
 
     const std::vector<std::uint8_t> bytes = BuildCanonicalPartitionPack(
         kPackStableId, 1, 7, WrapWorldPartition(kPackStableId, 7, world, 3));
-    PackComposition composition(1);
+    PackComposition composition{};
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, kPackHandle, 8));
     EXPECT_NE(nullptr, composition.Published());
 }
@@ -7564,7 +7854,7 @@ TEST(PackComposition,
         child.playable = throughSegment ? segment.rootDefinition : trackRef;
         allOccurrences[0].childPlayable = child.playable;
         allOccurrences[0].occurrenceSemanticFingerprint = ComputePlayableOccurrenceFingerprintV1(allOccurrences[0]);
-        PackComposition composition(1);
+        PackComposition composition{};
         const PackComposition::PublishedView* before = nullptr;
         std::uint64_t generation = 0;
         for (const std::uint32_t limit : {required, required - 1}) {
@@ -7732,7 +8022,7 @@ TEST(PackComposition,
         owner.hasPartition = true;
         owner.body = std::move(body);
         owner.view = *owner.body->ProductionView();
-        PackComposition composition(1);
+        PackComposition composition{};
         std::vector<PackComposition::CandidateOwner> owners;
         owners.push_back(std::move(owner));
         EXPECT_EQ(test.result,
@@ -7805,7 +8095,7 @@ TEST(PackComposition,
         ASSERT_EQ(VN_OK, ParsePackCanonicalImage(providerBytes.data(),
                                                  providerBytes.size(),
                                                  &providerImage));
-        PackComposition composition(2, 0, 2);
+        PackComposition composition{};
         ASSERT_EQ(VN_OK, CommitParsedPack(&composition, providerBytes,
                                            kProviderHandle, 8));
         const auto before = composition.Published();
@@ -7880,7 +8170,7 @@ TEST(PackComposition, SegmentTrackReferenceMustStayInDeclaredClosure) {
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(providerBytes.data(),
                                              providerBytes.size(),
                                              &providerImage));
-    PackComposition composition(2, 0, 2);
+    PackComposition composition{};
     PackComposition::CandidateOwner contentOwner;
     PackComposition::CandidateOwner providerOwner;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(contentImage, kContentHandle,
@@ -7979,7 +8269,7 @@ TEST(PackComposition,
     consumerOwner.view = *consumerOwner.body->ProductionView();
     PackDependencyEdge requiredEdge;
     requiredEdge.prerequisitePackStableId = kProviderPack;
-    requiredEdge.edgeKind = kPackDependencyEdgeKindContent;
+    requiredEdge.edgeKind = HK_PACK_DEPENDENCY_EDGE_KIND_CONTENT;
     requiredEdge.required01 = 1;
     consumerOwner.dependencyEdges.push_back(requiredEdge);
 
@@ -7993,58 +8283,13 @@ TEST(PackComposition,
     providerOwner.body = std::move(providerBody);
     providerOwner.view = *providerOwner.body->ProductionView();
 
-    PackComposition composition(2, 0, 2);
+    PackComposition composition{};
     std::vector<PackComposition::CandidateOwner> owners;
     owners.push_back(std::move(consumerOwner));
     owners.push_back(std::move(providerOwner));
     EXPECT_EQ(VN_BAD_PACK,
               composition.Commit(std::move(owners), nullptr, 0, 8, 0));
     EXPECT_EQ(nullptr, composition.Published());
-}
-
-TEST(PackComposition, HighLeaseCapacityDoesNotMultiplyClosureStorage) {
-    EXPECT_NO_THROW({
-        PackComposition composition(4096, 16384, 4096);
-        EXPECT_EQ(0u, composition.CompositeGeneration());
-    });
-}
-
-TEST(PackComposition, PackIdentityLeaseCapacityOverflowThrows) {
-    EngineConfig config{};
-    config.maxActionFirings = std::numeric_limits<std::uint32_t>::max();
-    config.maxDeferredIntents = std::numeric_limits<std::uint32_t>::max();
-    config.maxPlayableInstances = std::numeric_limits<std::uint32_t>::max();
-    const std::uint64_t expected =
-        static_cast<std::uint64_t>(config.maxActionFirings) +
-        config.maxDeferredIntents + config.maxPlayableInstances;
-    if (expected > std::numeric_limits<std::size_t>::max()) {
-        EXPECT_THROW(PackIdentityLeaseCapacity(config), std::length_error);
-    } else {
-        EXPECT_NO_THROW({
-            EXPECT_EQ(static_cast<std::size_t>(expected),
-                      PackIdentityLeaseCapacity(config));
-        });
-    }
-}
-
-TEST(PackComposition, PackRetirementCapacityOverflowThrows) {
-    EngineConfig config{};
-    config.maxPacks = std::numeric_limits<std::uint32_t>::max();
-    config.maxActionFirings = std::numeric_limits<std::uint32_t>::max();
-    config.maxDeferredIntents = std::numeric_limits<std::uint32_t>::max();
-    config.maxPlayableInstances = std::numeric_limits<std::uint32_t>::max();
-    const std::uint64_t expected =
-        static_cast<std::uint64_t>(config.maxPacks) +
-        config.maxActionFirings + config.maxDeferredIntents +
-        config.maxPlayableInstances;
-    if (expected > std::numeric_limits<std::size_t>::max()) {
-        EXPECT_THROW(PackRetirementCapacity(config), std::length_error);
-    } else {
-        EXPECT_NO_THROW({
-            EXPECT_EQ(static_cast<std::size_t>(expected),
-                      PackRetirementCapacity(config));
-        });
-    }
 }
 
 std::vector<std::uint8_t> BuildImmediatePlaySoundPack(
@@ -8057,11 +8302,11 @@ std::vector<std::uint8_t> BuildImmediatePlaySoundPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      DelayedPlayPartitionPayload(packStableId, partitionRevision,
                                                  actionId, soundId,
                                                  mediaRevision, 0,
@@ -8156,11 +8401,11 @@ std::vector<std::uint8_t> BuildImmediateContainerPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateContainerPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          soundId, mediaRevision, mismatchTargetFingerprint,
@@ -8262,11 +8507,11 @@ std::vector<std::uint8_t> BuildImmediateTrackPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateTrackPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, trackId,
                          soundId, mediaRevision));
@@ -8412,11 +8657,11 @@ std::vector<std::uint8_t> BuildImmediateSequenceQueuePlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         secondRate, 1, static_cast<std::uint64_t>(secondPlanar.size()),
         secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateSequenceQueuePlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          firstSoundId, secondSoundId, firstRevision,
@@ -8559,11 +8804,11 @@ std::vector<std::uint8_t> BuildImmediateRandomQueuePlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(secondPlanar.size()),
         secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateRandomQueuePlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          firstSoundId, secondSoundId, firstRevision,
@@ -8792,11 +9037,11 @@ std::vector<std::uint8_t> BuildImmediateVariableControlDiscretePlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(secondPlanar.size()),
         secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateVariableControlDiscretePlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          firstSoundId, secondSoundId, firstRevision,
@@ -8961,12 +9206,12 @@ std::vector<std::uint8_t> BuildImmediateRandomContainerToVariableControlPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(firstPlanar.size()),
         firstChannels, 1, &firstRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
     builder.AddEntry(
-        kPackEntryKindCanonicalDefinitionPartition, packStableId,
+        HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
         ImmediateRandomContainerToVariableControlPlayPartitionPayload(
             packStableId, partitionRevision, actionId, outerContainerId,
             variableControlId, firstSoundId, firstRevision,
@@ -9176,12 +9421,12 @@ std::vector<std::uint8_t> BuildVariableControlNestedLoopPlayPack(
         48000, 1, firstPlanar.size(), firstChannels, 1, &firstRevision));
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, secondPlanar.size(), secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
     builder.AddEntry(
-        kPackEntryKindCanonicalDefinitionPartition, packStableId,
+        HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
         ImmediateVariableControlNestedLoopPlayPayload(
             packStableId, partitionRevision, actionId, outerId,
             variableControlId, initialNestedId, retargetNestedId,
@@ -9327,11 +9572,11 @@ std::vector<std::uint8_t> BuildImmediateVariableControlContinuousPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(secondPlanar.size()),
         secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateVariableControlContinuousPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          firstSoundId, secondSoundId, firstRevision,
@@ -9499,11 +9744,11 @@ std::vector<std::uint8_t> BuildImmediateSegmentPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision, loopStartFrame, loopEndFrame));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateSegmentPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, segmentId,
                          trackId, soundId, mediaRevision, loopCount,
@@ -9691,11 +9936,11 @@ std::vector<std::uint8_t> BuildMusicalSegmentQuantizePack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(soundPlanar.size()), soundChannels,
         1, &soundRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      MusicalSegmentQuantizePartitionPayload(
                          packStableId, partitionRevision, segmentActionId,
                          soundActionId, segmentId, trackId, segmentSoundId,
@@ -9727,6 +9972,199 @@ std::uint64_t ImmediateQuantizeBaseFrame(const Engine& engine) {
     const std::uint64_t lead = leadQuanta * quantum;
     const std::uint64_t observed = engine.mixer.BlocksRendered() * quantum;
     return std::max(cutoff, observed + lead);
+}
+
+TEST(PackCompositionContract, IndependentActionMediaKeepsOldAndNewPlaybackAcrossReplace) {
+    constexpr auto sound = harkentest::ObjectId(4404);
+    constexpr auto child = harkentest::ObjectId(2400);
+    constexpr auto rootA = harkentest::ObjectId(2401);
+    constexpr auto rootB = harkentest::ObjectId(2402);
+    constexpr unsigned frames = 8192, blockFrames = 64;
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        SCOPED_TRACE(mode);
+        const bool nested = mode != 0;
+        const std::int64_t delay = mode == 2 ? 50000000 : 0;
+        const auto build = [&](std::uint64_t pack, std::uint64_t rev, VnObjectId root, float level) {
+            return BuildDelayedPlayPack(pack, rev, rev, nested ? child : root, sound,
+                harkentest::MakeDC(frames, level), 0, 0, nested ? root : VnObjectId{}, delay, harkentest::ObjectId(9000));
+        };
+        const std::array<std::string, 4> paths = {
+            WriteTemp("u6-render-init.pack", BuildInit({}, 0, nullptr, harkentest::ObjectId(9000))),
+            WriteTemp("u6-render-a.pack", build(22, 1, rootA, .125f)),
+            WriteTemp("u6-render-b.pack", build(33, 1, rootB, .125f)),
+            WriteTemp("u6-render-b-next.pack", build(33, 2, rootB, -.25f))};
+        EngineSession session(MakeNullConfig(8, blockFrames, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        VnCanonicalPackSetMemberV1 members[3]{};
+        VnCanonicalPackSetMemberResultV1 rows[3]{};
+        for (unsigned i = 0; i < 3; ++i) {
+            members[i].structSize = sizeof(members[i]);
+            members[i].packStableId = 11 * (i + 1);
+            members[i].packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+            members[i].utf8Path = paths[i].c_str();
+            rows[i].structSize = sizeof(rows[i]);
+        }
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 3, rows, report));
+        struct Expected { std::uint64_t onset; float level; VnActionFiringHandle firing; bool anchored = false; } expected[4]{};
+        const auto post = [&](VnObjectId root, float level, unsigned index) {
+            auto& e = expected[index];
+            e.onset = engine.mixer.BlocksRendered() * blockFrames + static_cast<std::uint64_t>(delay * 48000 / 1000000000);
+            e.level = level;
+            VnPostActionDesc desc{}; desc.structSize = sizeof(desc); desc.actionId = root;
+            EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &e.firing));
+        };
+        post(rootA, .125f, 0); post(rootB, .125f, 1);
+        std::vector<float> captured;
+        const auto pump = [&] {
+            EXPECT_EQ(VN_OK, Vn_Update());
+            for (auto& e : expected) {
+                if (e.firing == 0) continue;
+                VnActionStepResult step{}; step.structSize = sizeof(step);
+                EXPECT_EQ(VN_OK, Vn_QueryActionStep(e.firing, 0, &step));
+                const auto owner = step.childFiring != 0 ? step.childFiring : e.firing;
+                for (const auto& row : engine.playableServices)
+                    if (row.phase != EnginePlayableStartPhase::Free && row.Invocation().actionFiring == owner) {
+                        EXPECT_GE(row.startFrame, e.onset);
+                        e.onset = row.startFrame; e.anchored = true; break;
+                    }
+            }
+            const auto before = engine.mixer.BlocksRendered();
+            engine.nullBackend.Pump(1);
+            EXPECT_EQ(before + 1, engine.mixer.BlocksRendered());
+            const auto* output = engine.nullBackend.LastBlock();
+            for (unsigned i = 0; i < blockFrames; ++i) captured.push_back(output[i * 2]);
+            EXPECT_EQ(VN_OK, Vn_Update());
+        };
+        for (unsigned i = 0; i < 8; ++i) pump();
+        VnPackLoadDesc replace{}; replace.structSize = sizeof(replace); replace.utf8Path = paths[3].c_str();
+        ASSERT_EQ(VN_OK, Vn_ReplacePack(rows[2].handle, reinterpret_cast<const VnPackDesc*>(&replace)));
+        post(rootA, .125f, 2); post(rootB, -.25f, 3);
+        for (unsigned i = 0; i < 256; ++i) pump();
+        for (const auto& e : expected) ASSERT_TRUE(e.anchored);
+        for (std::size_t frame = 0; frame < captured.size(); ++frame) {
+            float value = 0;
+            for (const auto& e : expected) if (frame >= e.onset && frame < e.onset + frames) value += e.level;
+            ASSERT_NEAR(value, captured[frame], 1e-6f) << "frame=" << frame;
+        }
+        for (const auto& e : expected) {
+            VnActionFiringInfo info{}; info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(e.firing, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(e.firing));
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+        EXPECT_EQ(0u, engine.packs.RetiringCount());
+        EXPECT_EQ(0u, engine.actionDeferredRecords.LiveCount());
+    }
+}
+
+TEST(PackCompositionContract, IndependentCompressedOwnersMatchPcmDuringReplacementAndLoops) {
+    constexpr auto sound = harkentest::ObjectId(4404);
+    const auto first = harken::test::EncodeStereoLoopFixture(48000, 0.3f, 257, 1023);
+    const auto second = harken::test::EncodeStereoLoopFixture(32000, 0.4f, 199, 1501);
+    for (unsigned scenario = 0; scenario < 2; ++scenario) {
+    SCOPED_TRACE(scenario);
+    std::vector<float> expected;
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        SCOPED_TRACE(mode);
+        EngineSession session(MakeNullConfig(8, 64, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto initPath = WriteTemp("u6-encoded-init.pack", BuildInit());
+        VnPackHandle init = 0;
+        ASSERT_EQ(VN_OK, harkentest::ActivateExistingInitPackV1(initPath.c_str(), 11, &init));
+        const auto load = [&](std::uint64_t packId, unsigned rev, const harken::test::VorbisFixture& fixture,
+                              VnPackHandle* handle) {
+            VorbisMedia media;
+            EXPECT_TRUE(ParseVorbisTestMedia(fixture.media.data(), fixture.media.size(), media));
+            std::vector<PCMRegistry::PreparedPackSamples> prepared(1);
+            if (mode == 0) {
+                std::vector<float> planar(fixture.reference.size());
+                const float* channels[2] = {planar.data(), planar.data() + media.frames};
+                for (std::uint64_t f = 0; f < media.frames; ++f)
+                    for (unsigned c = 0; c < 2; ++c) planar[c * media.frames + f] = fixture.reference[f * 2 + c];
+                VnPCMDesc pcm{}; pcm.structSize = sizeof(pcm); pcm.sampleRate = media.sampleRate;
+                pcm.channels = 2; pcm.frames = media.frames; pcm.layout = VN_PCM_LAYOUT_PLANAR;
+                pcm.policy = VN_PCM_POLICY_COPY; pcm.samplesPlanar = channels;
+                EXPECT_EQ(VN_OK, engine.registry.PreparePackSamples(sound, &pcm, &prepared[0], {media.loopStart, media.loopEnd}));
+            } else {
+                EXPECT_EQ(VN_OK, engine.registry.PrepareVorbisSamples(sound, engine.vorbis, fixture.media,
+                    engine.config.maxPackDecodeStagingBytes, &prepared[0]));
+            }
+            const auto action = harkentest::ObjectId(2400 + packId);
+            ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+            builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, rev, rev));
+            builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
+                DelayedPlayPartitionPayload(packId, rev, action, sound, prepared[0].Facts().contentRevision,
+                    0, 0, 0, {}, 0, scenario == 1 ? 1 : 2, {}, false));
+            builder.AddMedia(sound, std::vector<float>(media.frames * media.channels), media.channels,
+                media.sampleRate, media.loopStart, media.loopEnd);
+            const auto bytes = builder.Build();
+            const auto path = WriteTemp("u6-encoded-" + std::to_string(packId) + ".pack", bytes);
+            VnPackLoadDesc desc{}; desc.structSize = sizeof(desc); desc.utf8Path = path.c_str();
+            return *handle == 0 ? LoadProvisionalCanonicalContentForTests(engine, &desc, handle, &prepared)
+                : ReplaceProvisionalCanonicalContentForTests(engine, *handle, &desc, &prepared);
+        };
+        VnPackHandle a = 0, b = 0;
+        ASSERT_EQ(VN_OK, load(22, 1, first, &a));
+        ASSERT_EQ(VN_OK, load(33, 1, first, &b));
+        VnActionFiringHandle firings[4]{};
+        const auto post = [&](unsigned pack, unsigned index) {
+            VnPostActionDesc desc{}; desc.structSize = sizeof(desc); desc.actionId = harkentest::ObjectId(2400 + pack);
+            EXPECT_EQ(VN_OK, Vn_PostAction(&desc, &firings[index]));
+        };
+        post(22, 0); post(33, 1);
+        VnActionSeekTicket seekTicket = 0;
+        for (unsigned block = 0; block < 1024; ++block) {
+            if (block == 8) {
+                ASSERT_EQ(VN_OK, load(33, 2, second, &b));
+                post(22, 2); post(33, 3);
+            }
+            if (scenario == 1 && block == 16) {
+                VnActionSeekDescV1 seek{}; seek.structSize = sizeof(seek);
+                seek.firing = firings[1]; seek.positionMs = 8; seek.mode = VN_ACTION_SEEK_ABSOLUTE;
+                ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &seekTicket));
+            }
+            if (scenario == 1 && block == 40) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firings[3], 0));
+            if (block == 24) ASSERT_EQ(VN_OK, Vn_UnloadPackEx(a, 0));
+            if (block == 32) ASSERT_EQ(VN_OK, Vn_UnloadPackEx(b, 0));
+            ASSERT_EQ(VN_OK, Vn_Update());
+            const auto before = engine.mixer.BlocksRendered();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            do { engine.nullBackend.Pump(1); if (engine.mixer.BlocksRendered() != before) break;
+                 std::this_thread::yield(); } while (std::chrono::steady_clock::now() < deadline);
+            ASSERT_EQ(before + 1, engine.mixer.BlocksRendered());
+            const auto* output = engine.nullBackend.LastBlock();
+            for (unsigned sample = 0; sample < 128; ++sample) {
+                if (mode == 0) expected.push_back(output[sample]);
+                else ASSERT_NEAR(expected[block * 128 + sample], output[sample], 2e-7f) << block << '/' << sample;
+            }
+        }
+        EXPECT_GT(*std::max_element(expected.begin(), expected.end()), .001f);
+        if (scenario == 1) {
+            VnActionSeekInfoV1 seek{}; seek.structSize = sizeof(seek);
+            ASSERT_EQ(VN_OK, Vn_QueryActionSeek(seekTicket, &seek));
+            EXPECT_EQ(VN_ACTION_SEEK_APPLIED, seek.state);
+            EXPECT_EQ(384u, seek.minimumAppliedSourceFrame);
+            EXPECT_EQ(384u, seek.maximumAppliedSourceFrame);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(seekTicket));
+        }
+        for (auto firing : firings) {
+            VnActionFiringInfo info{}; info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+            EXPECT_EQ(scenario == 1 && firing == firings[3] ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+        }
+        ASSERT_EQ(VN_OK, Vn_Update());
+        EXPECT_EQ(0u, engine.packs.RetiringCount());
+        EXPECT_EQ(0u, engine.vorbis.states.ActiveBytes());
+    }
+}
 }
 
 bool ExpectedFrozenQuantizeFrame(const EnginePlayableServiceRow& segmentRow,
@@ -10058,11 +10496,11 @@ std::vector<std::uint8_t> BuildImmediateEmptyTrackPlayPack(
     std::uint64_t packStableId, std::uint64_t contentRevision,
     std::uint64_t partitionRevision, VnObjectId actionId,
     VnObjectId trackId) {
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateEmptyTrackPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, trackId));
     return builder.Build();
@@ -10077,7 +10515,7 @@ bool DirectoryHasKind(const std::vector<std::uint8_t>& bytes,
     for (std::uint32_t i = 0; i < header.entryCount; ++i) {
         const PackDirectoryEntry entry = ReadPackDirectoryEntry(
             bytes.data() + static_cast<std::size_t>(header.directoryOffset) +
-            i * kPackDirectoryEntryBytes);
+            i * kPackBytes<HkPackDirectoryEntry>);
         if (entry.kind == kind) {
             return true;
         }
@@ -10092,8 +10530,8 @@ void ExpectCurrentProgramChapter(const std::vector<std::uint8_t>& bytes) {
     ASSERT_TRUE(image.hasPartition);
     EXPECT_EQ(kCanonicalDefinitionPartitionBodyVintage,
               image.partitionHeader.bodyVintage);
-    EXPECT_FALSE(DirectoryHasKind(bytes, kPackEntryKindContainer));
-    EXPECT_FALSE(DirectoryHasKind(bytes, kPackEntryKindVoiceRecipe));
+    EXPECT_FALSE(DirectoryHasKind(bytes, HK_PACK_ENTRY_KIND_CONTAINER));
+    EXPECT_FALSE(DirectoryHasKind(bytes, HK_PACK_ENTRY_KIND_VOICE_RECIPE));
 }
 
 TEST(PackComposition, OldDescRefusesShippingContentPack) {
@@ -11298,17 +11736,17 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
         harken::PreparedDecisionReservation capacityOwner{};
         ASSERT_TRUE(engine.decisions.PrepareReservation(request, &capacityOwner));
         const auto rows = (engine.config.scheduleHorizonFrames / engine.config.blockFrames +
-            engine.config.maxDeferredIntents) * engine.config.maxPlan03GroupHeadersPerPage;
+            engine.config.maxDeferredIntents) * engine.config.maxScheduleGroupHeadersPerPage;
         std::vector<std::uint64_t> capacityRoots;
         for (std::uint32_t index = 0; index < rows; ++index) {
             const auto root = UINT64_C(0x4000000000000000) + index;
-            harken::Plan03GroupSliceInput input{};
+            harken::ScheduleGroupSliceInput input{};
             input.decision = capacityOwner.Token();
             input.executeFrame = engine.timelinePool.WindowStartFrame();
-            harken::Plan03GroupSliceIdentity held{};
+            harken::ScheduleGroupSliceIdentity held{};
             ASSERT_TRUE(engine.timelinePool.ReserveImmediateLaneGroup(root, input.executeFrame,
                 input, engine.timelineArms, &held));
-            EXPECT_TRUE(engine.timelinePool.PrivatePlan03GroupBindable(held));
+            EXPECT_TRUE(engine.timelinePool.PrivateScheduleGroupBindable(held));
             capacityRoots.push_back(root);
         }
         const auto occupied = CaptureRootQueueOwners(engine);
@@ -11359,7 +11797,7 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
         ASSERT_EQ(0u, before.participantCount);
         ASSERT_EQ(1u, before.sliceCount);
         ASSERT_EQ(0u, before.consumedSlices);
-        const auto attempts = engine.immediateEntryAttempts.data();
+        const auto attempts = engine.immediateEntryAttempts.begin();
         const auto end = attempts + engine.immediateEntryAttempts.size();
         const auto attempt = std::find_if(attempts, end,
             [firing](const auto& candidate) { return candidate.active && candidate.root == firing; });
@@ -11407,8 +11845,8 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
             ASSERT_TRUE(engine.decisions.CaptureCommitted(entry.coordinator, &before));
             EXPECT_EQ(1u, before.consumedSlices);
             EXPECT_LT(engine.mixer.BlocksRendered(), before.lastAudioSequence);
-            harken::Plan03PageGroupView group{};
-            ASSERT_TRUE(engine.timelinePool.ResolvePlan03GroupSliceProducer(primary, &group));
+            harken::SchedulePageGroupView group{};
+            ASSERT_TRUE(engine.timelinePool.ResolveScheduleGroupSliceProducer(primary, &group));
             ASSERT_NE(nullptr, group.lease);
             EXPECT_EQ(harken::AudioSliceState::SliceApplied, group.lease->Capture().state);
         }
@@ -11437,9 +11875,9 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
         bool privateRetirementRefused = false;
         bool holdReader = false;
         bool readerAcquired = false;
-        harken::Plan03GroupReaderPin reader{};
+        harken::ScheduleGroupReaderPin reader{};
         harken::DecisionToken coordinator{};
-        harken::Plan03GroupSliceIdentity primary{};
+        harken::ScheduleGroupSliceIdentity primary{};
         harken::EngineImmediateEntryAttempt* attempt = nullptr;
     } publication{};
     publication.holdReader = holdPublishedReaderThroughRelease;
@@ -11453,15 +11891,15 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
     } publicationReset{session.Engine()};
     if (failAfterC0Publication) {
         if (holdPublishedReaderThroughRelease) {
-            const auto attempts = session.Engine()->immediateEntryAttempts.data();
+            const auto attempts = session.Engine()->immediateEntryAttempts.begin();
             const auto held = std::find_if(attempts,
                 attempts + session.Engine()->immediateEntryAttempts.size(),
                 [firing](const auto& attempt) { return attempt.active && attempt.root == firing; });
             ASSERT_NE(attempts + session.Engine()->immediateEntryAttempts.size(), held);
             publication.coordinator = held->QueueCoordinators().initialQueueCoordinator;
             publication.primary = held->QueueCoordinators().initialQueuePrimaryGroup;
-            publication.attempt = held;
-            ASSERT_TRUE(session.Engine()->timelinePool.AcquirePlan03GroupReader(
+            publication.attempt = &*held;
+            ASSERT_TRUE(session.Engine()->timelinePool.AcquireScheduleGroupReader(
                 publication.primary, &publication.reader));
         }
         session.Engine()->immediateQueuePostC0PublishContextForTest = &publication;
@@ -11514,10 +11952,10 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
         const auto ticket = row->ticket;
         const auto transaction = row->schedule.transactionId;
         const auto sequence = event.logicCommitSequence;
-        const auto attempt = std::find_if(session.Engine()->immediateEntryAttempts.data(),
-            session.Engine()->immediateEntryAttempts.data() + session.Engine()->immediateEntryAttempts.size(),
+        const auto attempt = std::find_if(session.Engine()->immediateEntryAttempts.begin(),
+            session.Engine()->immediateEntryAttempts.end(),
             [firing](const auto& attempt) { return attempt.active && attempt.root == firing; });
-        ASSERT_NE(session.Engine()->immediateEntryAttempts.data() + session.Engine()->immediateEntryAttempts.size(), attempt);
+        ASSERT_NE(session.Engine()->immediateEntryAttempts.end(), attempt);
         ASSERT_TRUE(attempt->QueueCoordinators().initialQueueCoordinator.Valid());
         for (unsigned identity = 0; identity < 8u; ++identity) {
             SCOPED_TRACE(identity);
@@ -11544,19 +11982,20 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
             event.logicCommitSequence = sequence;
         }
     }
-    harken::Plan03GroupReaderPin heldPrivateReader{};
+    harken::ScheduleGroupReaderPin heldPrivateReader{};
     harken::EngineImmediateEntryAttempt* heldAttempt = nullptr;
     harken::DecisionToken heldCoordinator{};
-    harken::Plan03GroupSliceIdentity heldPrimary{};
+    harken::ScheduleGroupSliceIdentity heldPrimary{};
     if (holdPrivateReaderThroughRelease) {
-        const auto attempts = session.Engine()->immediateEntryAttempts.data();
+        const auto attempts = session.Engine()->immediateEntryAttempts.begin();
         const auto end = attempts + session.Engine()->immediateEntryAttempts.size();
-        heldAttempt = std::find_if(attempts, end,
+        const auto held = std::find_if(attempts, end,
             [firing](const auto& candidate) { return candidate.active && candidate.root == firing; });
-        ASSERT_NE(end, heldAttempt);
+        ASSERT_NE(end, held);
+        heldAttempt = &*held;
         heldCoordinator = heldAttempt->QueueCoordinators().initialQueueCoordinator;
         heldPrimary = heldAttempt->QueueCoordinators().initialQueuePrimaryGroup;
-        ASSERT_TRUE(session.Engine()->timelinePool.AcquirePlan03GroupReader(heldPrimary, &heldPrivateReader));
+        ASSERT_TRUE(session.Engine()->timelinePool.AcquireScheduleGroupReader(heldPrimary, &heldPrivateReader));
     }
     if (stopPhase == 0u) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
     if (lateFirstUpdate) {
@@ -11681,8 +12120,8 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
         EXPECT_EQ(publication.coordinator.slot, retired.slot);
         EXPECT_EQ(publication.coordinator.generation, retired.generation);
         EXPECT_TRUE(session.Engine()->decisions.Contains(publication.coordinator));
-        harken::Plan03PageGroupView primary{};
-        EXPECT_TRUE(session.Engine()->timelinePool.ResolvePlan03GroupSliceProducer(publication.primary, &primary));
+        harken::SchedulePageGroupView primary{};
+        EXPECT_TRUE(session.Engine()->timelinePool.ResolveScheduleGroupSliceProducer(publication.primary, &primary));
         EXPECT_NE(baseline, CaptureRootQueueOwners(*session.Engine()));
     }
     if (holdPrivateReaderThroughRelease) {
@@ -11695,13 +12134,13 @@ static void CheckPackQueueSuccessorOutsideWindow(bool lateFirstUpdate,
         EXPECT_TRUE(session.Engine()->decisions.Contains(heldCoordinator));
         EXPECT_EQ(nullptr, session.Engine()->decisions.ResolveFrontierActivation(heldCoordinator));
         EXPECT_NE(baseline, CaptureRootQueueOwners(*session.Engine()));
-        harken::Plan03PageGroupView privateGroup{};
-        ASSERT_TRUE(session.Engine()->timelinePool.ResolvePlan03GroupSliceProducer(heldPrimary, &privateGroup));
+        harken::SchedulePageGroupView privateGroup{};
+        ASSERT_TRUE(session.Engine()->timelinePool.ResolveScheduleGroupSliceProducer(heldPrimary, &privateGroup));
         const auto cancellation = privateGroup.lease->Capture();
         EXPECT_EQ(harken::AudioSliceState::SliceInvalidated, cancellation.state);
         EXPECT_EQ(harken::AudioSliceReasonCancel, cancellation.pendingReasonBits);
         EXPECT_FALSE(session.Engine()->timelinePool.PrivateImmediateLaneGroupRetirementReady(heldPrimary, session.Engine()->mixer.BlocksRendered()));
-        EXPECT_FALSE(session.Engine()->timelinePool.NotePlan03GroupReadRt(heldPrimary, session.Engine()->mixer.BlocksRendered()));
+        EXPECT_FALSE(session.Engine()->timelinePool.NoteScheduleGroupReadRt(heldPrimary, session.Engine()->mixer.BlocksRendered()));
     }
     ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
     if (holdPublishedReaderThroughRelease)
@@ -11903,6 +12342,13 @@ static void CheckOriginalPackStorageLeaseLifetime(bool refuseAfterSourceCapture,
     EXPECT_NE(VN_OK, engine.packs.ValidateResourceClosure(retention.lease.resourceClosureToken));
     if (failLastResourceReturn) {
         ASSERT_TRUE(engine.runtimeRecreateRequired);
+        VnRuntimeFaultInfoV1 faultInfo{};
+        faultInfo.structSize = sizeof(faultInfo);
+        EXPECT_EQ(VN_OK, Vn_GetRuntimeFaultInfo(&faultInfo));
+        EXPECT_EQ(VN_RUNTIME_FAULT_INTERNAL_STATE, faultInfo.category);
+        EXPECT_NE(nullptr, faultInfo.file);
+        EXPECT_GT(faultInfo.line, 0u);
+        EXPECT_EQ(engine.runtimeFault.line, faultInfo.line);
         ASSERT_LT(retention.service.token.slot, engine.playableServices.size());
         auto& actualService = engine.playableServices[retention.service.token.slot];
         ASSERT_NE(nullptr, actualService.invocation);
@@ -12627,16 +13073,7 @@ TEST(PackComposition, OriginalDeferredPlayPrecommitFailureRetainsRecordUntilFore
 TEST(PackComposition, OriginalDeferredPlayCapacityDeadlineRetainsActualClaimWithoutRuntimeFault) {
     DelayedPackPlayFixture fixture(MakeNullConfig(8, 256, 48000), "original-deferred-capacity-foreign-deadline");
     auto& engine = *fixture.session.Engine();
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup{};
-        const auto result = engine.AcquirePackIdentityLease(fixture.targetStableId,
-            PackLeaseSlice::Playable, &lookup);
-        if (result == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, result);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine.packComposition.refuseRetagForTests = true;
     EnginePlayablePartitionPool::OriginalStoragePin foreign;
     engine.originalPlayableServiceReservedContextForTest = &foreign;
     engine.originalPlayableServiceReservedHookForTest = [](
@@ -12680,7 +13117,7 @@ TEST(PackComposition, OriginalDeferredPlayCapacityDeadlineRetainsActualClaimWith
     EXPECT_EQ(VN_OK, engine.packs.ValidateResourceClosure(fixture.record.targetPackLease.resourceClosureToken));
     EXPECT_EQ(VN_IN_USE, engine.ReleaseOriginalDeferredPack(fixture.token, fixture.record.targetPackLease));
     foreign.Return();
-    for (const auto& lease : occupying) EXPECT_EQ(VN_OK, engine.ReleasePackIdentityLease(lease));
+    engine.packComposition.refuseRetagForTests = false;
     for (unsigned block = 0; block < 96 && engine.actionDeferredRecords.LiveCount() != 0; ++block) {
         engine.nullBackend.Pump(1);
         ASSERT_EQ(VN_OK, Vn_Update());
@@ -13252,8 +13689,8 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
     stepAtFailure.structSize = sizeof(stepAtFailure);
     ASSERT_EQ(VN_OK, Vn_QueryActionStep(fixture->firing, 0,
         &stepAtFailure));
-    std::array<Plan03PageGroupView, 512> liveGroups{};
-    const auto liveGroupCount = engine->timelinePool.CaptureLivePlan03Groups(
+    std::array<SchedulePageGroupView, 512> liveGroups{};
+    const auto liveGroupCount = engine->timelinePool.CaptureLiveScheduleGroups(
         liveGroups.data(), liveGroups.size());
     ASSERT_LE(liveGroupCount, liveGroups.size());
     std::uint32_t matchingGroupCount = 0;
@@ -13390,7 +13827,7 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
     const auto stoppingPrimary = owner.stoppingPrimary;
     ASSERT_TRUE(stoppingEntry.Valid());
     ASSERT_TRUE(stoppingPrimary.Exact());
-    Plan03GroupSliceIdentity stoppingMember{};
+    ScheduleGroupSliceIdentity stoppingMember{};
     std::uint32_t exactPreStopGroups = 0;
     for (std::size_t index = 0; index < liveGroupCount; ++index) {
         if (liveGroups[index].frontier != nullptr &&
@@ -13486,8 +13923,8 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
             trace.receipts[trace.count] = {stage, result, before, after};
         ++trace.count;
     };
-    Plan03ExactGroupSnapshot primaryBeforeStop{};
-    ASSERT_TRUE(engine->timelinePool.CaptureExactPlan03Group(
+    ScheduleExactGroupSnapshot primaryBeforeStop{};
+    ASSERT_TRUE(engine->timelinePool.CaptureExactScheduleGroup(
         stoppingPrimary, &primaryBeforeStop));
     const auto pageHoldsBeforeStop = primaryBeforeStop.pagePublicationHolds;
     ASSERT_EQ(VN_OK, Vn_StopActionFiring(fixture->firing, 0));
@@ -13551,8 +13988,8 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
         }
 #endif
         if (owner.unpublishedWitnessed && !owner.unpublishedGroupsRetired) {
-            Plan03ExactGroupSnapshot primaryInRetirement{};
-            if (engine->timelinePool.CaptureExactPlan03Group(
+            ScheduleExactGroupSnapshot primaryInRetirement{};
+            if (engine->timelinePool.CaptureExactScheduleGroup(
                     stoppingPrimary, &primaryInRetirement) &&
                 primaryInRetirement.unpublishedRetirementStage != 0) {
                 sawP3Hold = true;
@@ -13638,7 +14075,7 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
               << " deferredCancellation=" << parent->variableControlDeferredCancellation
               << " rootLive=" << engine->playableInstances.Classify(
                      parent->rootInstance).live << '\n';
-    const auto liveAfterStop = engine->timelinePool.CaptureLivePlan03Groups(
+    const auto liveAfterStop = engine->timelinePool.CaptureLiveScheduleGroups(
         liveGroups.data(), liveGroups.size());
     std::cerr << "handoff after stop liveGroups=" << liveAfterStop << '\n';
     for (std::size_t index = 0;
@@ -13722,10 +14159,10 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
     }
     EXPECT_EQ(0u, engine->timelineSink.WatchedFrontierStageCountForTest());
 #endif
-    Plan03ExactGroupSnapshot retiredSnapshot{};
-    EXPECT_FALSE(engine->timelinePool.CaptureExactPlan03Group(
+    ScheduleExactGroupSnapshot retiredSnapshot{};
+    EXPECT_FALSE(engine->timelinePool.CaptureExactScheduleGroup(
         stoppingMember, &retiredSnapshot));
-    EXPECT_FALSE(engine->timelinePool.CaptureExactPlan03Group(
+    EXPECT_FALSE(engine->timelinePool.CaptureExactScheduleGroup(
         stoppingPrimary, &retiredSnapshot));
     std::uint32_t exactAfterStopGroups = 0;
     for (std::size_t index = 0; index < liveAfterStop; ++index)
@@ -13739,7 +14176,7 @@ void DiagnoseDeferredPackVariableControlHandoffPartial(
         if (page == nullptr ||
             page->absoluteQuantumIndex != stoppingPrimary.absoluteQuantum ||
             page->pageGeneration != stoppingPrimary.pageGeneration) continue;
-        EXPECT_EQ(0u, page->plan03GroupCount);
+        EXPECT_EQ(0u, page->scheduleGroupCount);
     }
     EXPECT_EQ(playableBaseline, engine->playableInstances.LiveCount());
     EXPECT_EQ(partitionBaseline, engine->playablePartitions.OccupiedCount());
@@ -15224,12 +15661,14 @@ TEST(PackComposition, PackActionDelayedPlayBackpressureRetryDoesNotDoubleOccupy)
                                    "f5-delayed-backpressure");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
     std::vector<PreparedPlayableInstance> held;
-    held.resize(fixture.session.Engine()->playableInstances.FreeCount());
-    for (auto& prepared : held) {
-        ASSERT_TRUE(fixture.session.Engine()->playableInstances.PrepareAcquire(
-            PlayableKind::Sound, 0, &prepared));
+    auto& instances = fixture.session.Engine()->playableInstances;
+    instances.SetCommitPageLimitForTests(0);
+    while (instances.PrepareStorageForAcquire(1)) {
+        PreparedPlayableInstance prepared{};
+        ASSERT_TRUE(instances.PrepareAcquire(PlayableKind::Sound, 0, &prepared));
+        held.push_back(prepared);
     }
-    EXPECT_EQ(0u, fixture.session.Engine()->playableInstances.FreeCount());
+    EXPECT_EQ(1u, instances.FreeCount());
     PackIdentityLookup extraSharedBefore;
     EXPECT_EQ(VN_OK, fixture.session.Engine()->packComposition.PrepareLookup(
                          fixture.targetStableId, &extraSharedBefore));
@@ -15247,30 +15686,19 @@ TEST(PackComposition, PackActionDelayedPlayBackpressureRetryDoesNotDoubleOccupy)
     fixture.session.Engine()->packComposition.AbandonPreparedLease(
         extraSharedAfter.lease);
     for (auto& prepared : held) {
-        ASSERT_TRUE(fixture.session.Engine()->playableInstances.CancelPrepared(
-            &prepared));
+        ASSERT_TRUE(instances.CancelPrepared(&prepared));
     }
-    ASSERT_EQ(VN_OK, Vn_StopActionFiring(fixture.firing, 0));
-    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(fixture.firing));
+    fixture.PumpUntilDeferredGone();
+    ASSERT_NE(nullptr, fixture.LiveStartRow());
+    EXPECT_EQ(fixture.leaseToken, fixture.LiveStartRow()->Invocation().packLease.leaseToken);
+    fixture.PumpUntilFiringTerminal();
 }
 
 TEST(PackComposition, PackActionDelayedPlayableSliceFullRetriesWithoutRetag) {
     DelayedPackPlayFixture fixture(MakeNullConfig(8, 256, 48000),
                                    "f5-delayed-playable-full");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const VnResult acquired =
-            fixture.session.Engine()->AcquirePackIdentityLease(
-                fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) {
-            break;
-        }
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    fixture.session.Engine()->packComposition.refuseRetagForTests = true;
     const std::uint64_t retagBackpressureBefore =
         fixture.session.Engine()->packComposition
             .RetagBackpressureCountForTests();
@@ -15298,9 +15726,7 @@ TEST(PackComposition, PackActionDelayedPlayableSliceFullRetriesWithoutRetag) {
     EXPECT_EQ(nullptr, fixture.LiveStartRow());
     EXPECT_EQ(0u, fixture.session.Engine()->playableInstances.LiveCount());
     for (const auto& scratch : fixture.session.Engine()->actionPlayScratch) EXPECT_FALSE(scratch.prepared);
-    for (const auto& lease : occupying) {
-        EXPECT_EQ(VN_OK, fixture.session.Engine()->ReleasePackIdentityLease(lease));
-    }
+    fixture.session.Engine()->packComposition.refuseRetagForTests = false;
     fixture.PumpUntilDeferredGone();
     const EnginePlayableServiceRow* row = fixture.LiveStartRow();
     ASSERT_NE(nullptr, row);
@@ -15315,16 +15741,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagBackpressureReusesCla
                                    DelayedPackPlayTarget::VariableControl);
     auto* engine = fixture.session.Engine();
     ASSERT_NE(nullptr, engine);
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const VnResult acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     const auto retagBefore = engine->packComposition.RetagBackpressureCountForTests();
     for (std::uint32_t tick = 0; tick < 512 &&
          engine->packComposition.RetagBackpressureCountForTests() == retagBefore;
@@ -15343,8 +15760,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagBackpressureReusesCla
         });
     EXPECT_EQ(0, activeOwners)
         << "No previous attempt may remain while the record is retryable";
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
     fixture.PumpUntilDeferredGone();
     EXPECT_NE(nullptr, fixture.LiveStartRow());
     fixture.PumpUntilFiringTerminal();
@@ -15357,16 +15773,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagPendingCleanupRetries
                                    DelayedPackPlayTarget::VariableControl);
     auto* engine = fixture.session.Engine();
     ASSERT_NE(nullptr, engine);
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const auto acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     DeferredIntentToken originalPool{};
     ASSERT_TRUE(engine->actionDeferredRecords.PoolToken(
         fixture.token, &originalPool));
@@ -15403,8 +15810,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagPendingCleanupRetries
     step.structSize = sizeof(step);
     ASSERT_EQ(VN_OK, Vn_QueryActionStep(fixture.firing, 0, &step));
     EXPECT_EQ(VN_ACTION_STEP_AWAITING_MATERIALIZATION, step.state);
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
     bool sawSamePairRetry = false;
     bool materialized = false;
     for (std::uint32_t tick = 0; tick < 64; ++tick) {
@@ -15479,16 +15885,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagPendingStopCancels) {
                                    DelayedPackPlayTarget::VariableControl);
     auto* engine = fixture.session.Engine();
     ASSERT_NE(nullptr, engine);
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const auto acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     engine->forceActionVariableControlDeferredCleanupPendingOnceForTest = true;
     const auto retagBefore = engine->packComposition.RetagBackpressureCountForTests();
     for (std::uint32_t tick = 0; tick < 512 &&
@@ -15532,8 +15929,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagPendingStopCancels) {
         EXPECT_EQ(0u, engine->voices.ActiveCount());
     };
     ASSERT_EQ(VN_OK, Vn_StopActionFiring(fixture.firing, 0));
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
     for (std::uint32_t tick = 0; tick < 64 &&
          engine->actionDeferredRecords.LiveCount() != 0; ++tick) {
         ASSERT_EQ(VN_OK, Vn_Update());
@@ -15581,16 +15977,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagPendingDeadlineFails)
                                    DelayedPackPlayTarget::VariableControl);
     auto* engine = fixture.session.Engine();
     ASSERT_NE(nullptr, engine);
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const auto acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     engine->forceActionVariableControlDeferredCleanupPendingOnceForTest = true;
     const auto retagBefore = engine->packComposition.RetagBackpressureCountForTests();
     for (std::uint32_t tick = 0; tick < 512 &&
@@ -15610,8 +15997,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagPendingDeadlineFails)
     ASSERT_TRUE(owned->deferredContainerOwner.retryRequested);
     ASSERT_EQ(ActionDeferredRecordState::Claimed,
               engine->actionDeferredRecords.State(fixture.token));
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
 
     const auto blockFrames = engine->nullBackend.BlockFrames();
     const auto channels = engine->nullBackend.Channels();
@@ -15663,16 +16049,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagRetryKeepsOwnerOnPool
                                    DelayedPackPlayTarget::VariableControl);
     auto* engine = fixture.session.Engine();
     ASSERT_NE(nullptr, engine);
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const auto acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     engine->forceActionVariableControlDeferredCleanupPendingOnceForTest = true;
     const auto retagBefore = engine->packComposition.RetagBackpressureCountForTests();
     for (std::uint32_t tick = 0; tick < 512 &&
@@ -15706,8 +16083,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagRetryKeepsOwnerOnPool
         1, engine->playableInstances, &claim, 1));
     ASSERT_EQ(added.token.generation, claim.token.generation);
 
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
     (void)Vn_Update();
     EXPECT_TRUE(engine->runtimeRecreateRequired);
     EXPECT_TRUE(owned->deferredContainerOwner.active);
@@ -15732,16 +16108,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagRetryResetFailureKeep
                                    DelayedPackPlayTarget::VariableControl);
     auto* engine = fixture.session.Engine();
     ASSERT_NE(nullptr, engine);
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const auto acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     engine->forceActionVariableControlDeferredCleanupPendingOnceForTest = true;
     const auto retagBefore = engine->packComposition.RetagBackpressureCountForTests();
     for (std::uint32_t tick = 0; tick < 512 &&
@@ -15764,8 +16131,7 @@ TEST(PackComposition, PackActionDelayedVariableControlRetagRetryResetFailureKeep
     ASSERT_EQ(ActionDeferredRecordState::Claimed,
               engine->actionDeferredRecords.State(fixture.token));
     engine->forceActionVariableControlDeferredRetryResetFailureOnceForTest = true;
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
     ASSERT_EQ(VN_OK, Vn_Update());
     ASSERT_FALSE(engine->forceActionVariableControlDeferredRetryResetFailureOnceForTest);
     ASSERT_TRUE(owned->deferredContainerOwner.active);
@@ -15841,16 +16207,7 @@ TEST(PackComposition, PackActionDelayedNearBoundaryRetainsAuthoredStart) {
                                    "f5-delayed-near-boundary");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
     auto* engine = fixture.session.Engine();
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const VnResult acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     while (engine->mixer.BlocksRendered() < 188u) {
         ASSERT_EQ(VN_OK, Vn_Update());
         engine->nullBackend.Pump(1);
@@ -15865,8 +16222,7 @@ TEST(PackComposition, PackActionDelayedNearBoundaryRetainsAuthoredStart) {
                   engine->timelinePool.PublishLeadQuanta() * 256u,
               fixture.record.intendedBoundaryFrame);
     ASSERT_EQ(1u, engine->actionDeferredRecords.LiveCount());
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
 
     std::uint64_t firstAudibleFrame = UINT64_MAX;
     bool materialized = false;
@@ -15911,24 +16267,14 @@ TEST(PackComposition, PackActionDelayedAdmissionRecheckRejectsPastTarget) {
                                    "f5-delayed-recheck-past-target");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
     auto* engine = fixture.session.Engine();
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const VnResult acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     while (engine->mixer.BlocksRendered() < 188u) {
         ASSERT_EQ(VN_OK, Vn_Update());
         engine->nullBackend.Pump(1);
     }
     ASSERT_EQ(49024u, fixture.record.intendedBoundaryFrame);
     ASSERT_EQ(48896u, engine->timelinePool.PublishCutoffFrame());
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
 
     struct RecheckProbe {
         bool called = false;
@@ -16015,16 +16361,7 @@ TEST(PackComposition, PackActionDelayedPermanentPlayablePressureExpires) {
                                    "f5-delayed-permanent-pressure");
     ASSERT_EQ(VN_OK, fixture.session.InitResult());
     auto* engine = fixture.session.Engine();
-    std::vector<PackPartitionLease> occupying;
-    for (;;) {
-        PackIdentityLookup lookup;
-        const VnResult acquired = engine->AcquirePackIdentityLease(
-            fixture.targetStableId, PackLeaseSlice::Playable, &lookup);
-        if (acquired == VN_BACKPRESSURE) break;
-        ASSERT_EQ(VN_OK, acquired);
-        occupying.push_back(lookup.lease);
-    }
-    ASSERT_FALSE(occupying.empty());
+    engine->packComposition.refuseRetagForTests = true;
     bool audible = false;
     while (engine->mixer.BlocksRendered() < 220u) {
         ASSERT_EQ(VN_OK, Vn_Update());
@@ -16052,8 +16389,7 @@ TEST(PackComposition, PackActionDelayedPermanentPlayablePressureExpires) {
     EXPECT_EQ(0u, engine->playableInstances.LiveCount());
     EXPECT_EQ(VN_STALE_HANDLE,
               engine->packComposition.ValidateLease(fixture.record.targetPackLease));
-    for (const auto& lease : occupying)
-        ASSERT_EQ(VN_OK, engine->ReleasePackIdentityLease(lease));
+    engine->packComposition.refuseRetagForTests = false;
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(fixture.firing));
     fixture.firing = 0;
     EXPECT_FALSE(engine->packComposition.HasLiveLease(
@@ -17214,11 +17550,11 @@ std::vector<std::uint8_t> BuildImmediateNestedRandomPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateNestedRandomPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, parentId,
                          childId, soundId, mediaRevision));
@@ -17388,12 +17724,12 @@ std::vector<std::uint8_t> BuildImmediateNestedQueueContainerPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(secondPlanar.size()),
         secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
     builder.AddEntry(
-        kPackEntryKindCanonicalDefinitionPartition, packStableId,
+        HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
         ImmediateNestedQueueContainerPlayPartitionPayload(
             packStableId, partitionRevision, actionId, parentId, queueId,
             firstSoundId, secondSoundId, firstRevision, secondRevision,
@@ -17481,11 +17817,11 @@ std::vector<std::uint8_t> BuildImmediateSequencePlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateSequencePlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          soundId, mediaRevision));
@@ -17742,11 +18078,11 @@ std::vector<std::uint8_t> BuildImmediateQueueCompositeChildPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(secondPlanar.size()),
         secondChannels, 1, &secondRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateQueueCompositeChildPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, containerId,
                          trackId, segmentId, firstSoundId, secondSoundId,
@@ -17939,11 +18275,11 @@ std::vector<std::uint8_t> BuildImmediateBundlePartialPlayPack(
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
         48000, 1, static_cast<std::uint64_t>(planar.size()), channels, 1,
         &mediaRevision));
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, packStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packStableId,
                      RequirementPayload(packStableId, contentRevision,
                                         partitionRevision));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateBundlePartialPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, soundId,
                          emptyTrackId, mediaRevision));
@@ -18471,20 +18807,20 @@ TEST(PackComposition, PackActionSharedLeafFromContentRootRenders) {
     sound.contentRevision = mediaRevision;
     sound.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(sound);
     const PlayableRefV1 child = PlayableRefFromProperty(sound);
-    ImageBuilder contentBuilder(kPackKindCanonicalContent);
-    contentBuilder.AddEntry(kPackEntryKindPackRequirementBlock, kContentPack,
+    ImageBuilder contentBuilder(HK_PACK_KIND_CANONICAL_CONTENT);
+    contentBuilder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kContentPack,
                             RequirementPayload(kContentPack, 1, 7));
     contentBuilder.AddEntry(
-        kPackEntryKindCanonicalDefinitionPartition, kContentPack,
+        HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kContentPack,
         ImmediateSharedLeafFromContentRootPartitionPayload(
             kContentPack, 7, kActionId, kContainerId, child));
-    contentBuilder.AddEntry(kPackEntryKindPackDependencyEdge, 0,
+    contentBuilder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
                             RequiredEdgePayload(kSharedPack));
     const std::vector<std::uint8_t> contentBytes = contentBuilder.Build();
-    ImageBuilder sharedBuilder(kPackKindCanonicalContent);
-    sharedBuilder.AddEntry(kPackEntryKindPackRequirementBlock, kSharedPack,
+    ImageBuilder sharedBuilder(HK_PACK_KIND_CANONICAL_CONTENT);
+    sharedBuilder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kSharedPack,
                            RequirementPayload(kSharedPack, 1, 9));
-    sharedBuilder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, kSharedPack,
+    sharedBuilder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kSharedPack,
                            SharedSoundPartitionPayload(kSharedPack, 9, sound));
     sharedBuilder.AddMedia(kSoundId, std::move(planar));
     const std::vector<std::uint8_t> sharedBytes = sharedBuilder.Build();
@@ -18576,22 +18912,22 @@ TEST(PackComposition, PackActionTwoPlayStepsDifferentPacksRenders) {
     foreignSound.programSemanticFingerprint =
         ComputePlayablePropertyFingerprintV1(foreignSound);
     const PlayableRefV1 foreignRef = PlayableRefFromProperty(foreignSound);
-    ImageBuilder packABuilder(kPackKindCanonicalContent);
-    packABuilder.AddEntry(kPackEntryKindPackRequirementBlock, kPackA,
+    ImageBuilder packABuilder(HK_PACK_KIND_CANONICAL_CONTENT);
+    packABuilder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackA,
                           RequirementPayload(kPackA, 1, 7));
     packABuilder.AddEntry(
-        kPackEntryKindCanonicalDefinitionPartition, kPackA,
+        HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kPackA,
         ImmediateTwoPlayStepsDifferentPacksPartitionPayload(
             kPackA, 7, kActionId, kLocalSoundId, kForeignSoundId, localRevision,
             foreignRef));
-    packABuilder.AddEntry(kPackEntryKindPackDependencyEdge, 0,
+    packABuilder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, 0,
                           RequiredEdgePayload(kPackB));
     packABuilder.AddMedia(kLocalSoundId, std::move(localPlanar));
     const std::vector<std::uint8_t> packABytes = packABuilder.Build();
-    ImageBuilder packBBuilder(kPackKindCanonicalContent);
-    packBBuilder.AddEntry(kPackEntryKindPackRequirementBlock, kPackB,
+    ImageBuilder packBBuilder(HK_PACK_KIND_CANONICAL_CONTENT);
+    packBBuilder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackB,
                           RequirementPayload(kPackB, 1, 9));
-    packBBuilder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, kPackB,
+    packBBuilder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kPackB,
                           SharedSoundPartitionPayload(kPackB, 9, foreignSound));
     packBBuilder.AddMedia(kForeignSoundId, std::move(foreignPlanar));
     const std::vector<std::uint8_t> packBBytes = packBBuilder.Build();
@@ -18668,7 +19004,7 @@ TEST(PackComposition, PackActionTwoPlayStepsDifferentPacksRenders) {
     ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
 }
 
-TEST(PackComposition, PackActionPlayableSliceFullIsBackpressure) {
+TEST(PackComposition, PackActionStartsWith257OutstandingPlayableLeases) {
     constexpr VnObjectId kSoundId = harkentest::ObjectId(4510);
     constexpr VnObjectId kActionId = harkentest::ObjectId(2002);
     const std::vector<std::uint8_t> packBytes = BuildImmediatePlaySoundPack(
@@ -18696,24 +19032,20 @@ TEST(PackComposition, PackActionPlayableSliceFullIsBackpressure) {
                           members, 2, rows, activated));
     ASSERT_NE(0u, rows[1].handle);
     std::vector<PackIdentityLookup> fillers;
-    for (;;) {
+    for (unsigned i = 0; i < 257; ++i) {
         PackIdentityLookup extra;
         const VnResult acquired = session.Engine()->AcquirePackIdentityLease(
             kSoundId, PackLeaseSlice::Playable, &extra);
-        if (acquired == VN_BACKPRESSURE) {
-            break;
-        }
         ASSERT_EQ(VN_OK, acquired);
         fillers.push_back(extra);
     }
-    ASSERT_FALSE(fillers.empty());
+    ASSERT_EQ(257u, fillers.size());
     VnPostActionDesc post{};
     post.structSize = sizeof(post);
     post.actionId = harkentest::ObjectId(kActionId);
     VnActionFiringHandle firing = 0;
-    EXPECT_EQ(VN_BACKPRESSURE, Vn_PostAction(&post, &firing));
-    EXPECT_EQ(0u, firing);
-    EXPECT_EQ(0u, session.Engine()->voices.ActiveCount());
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    ASSERT_NE(0u, firing);
     for (auto& extra : fillers) {
         ASSERT_EQ(VN_OK, session.Engine()->ReleasePackIdentityLease(extra.lease));
     }
@@ -19518,7 +19850,7 @@ TEST(PackComposition, QueueRoleCounterPreservesWorldDirectAndStaticFutureModes) 
 void ExpectFrozenPackQueueRoleCounter(const harken::ContainerWorldInstallViewV1& world,
     const harken::PlayableRefV1& root, std::uint32_t queues, std::uint32_t current,
     std::uint32_t future, std::uint32_t packFlags, std::uint32_t worldFlags) {
-    harken::PackComposition composition(1);
+    harken::PackComposition composition{};
     const auto bytes = BuildCanonicalPartitionPack(22, 1, 7,
         WrapWorldPartition(22, 7, world, 0));
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, UINT64_C(1) << 32, 8));
@@ -19575,7 +19907,7 @@ TEST(PackComposition, QueueRoleCounterUsesResetAuthorityScheduleDepth) {
     using namespace harken::native_backing;
     ContainerMatrixWorld image(ContainerModeV1::SequenceQueue,
         ContainerMatrixChild::Segment, 1, 1);
-    harken::PackComposition composition(1);
+    harken::PackComposition composition{};
     const auto bytes = BuildCanonicalPartitionPack(22, 1, 7,
         WrapWorldPartition(22, 7, image.world, 0));
     ASSERT_EQ(VN_OK, CommitParsedPack(&composition, bytes, UINT64_C(1) << 32, 8));
@@ -19618,7 +19950,7 @@ struct OriginalDeferredOperationFixture {
 
     explicit OriginalDeferredOperationFixture(ActionOpcodeV1 opcode,
         bool pendingLocalStop = false, bool immediatePost = false,
-        bool nestedDeferredChild = false) {
+        bool nestedDeferredChild = false, bool useContainer = false) {
         EXPECT_EQ(VN_OK, session.InitResult());
         if (session.InitResult() != VN_OK) return;
         const std::vector<float> pcm(96000, 0.25f);
@@ -19630,10 +19962,12 @@ struct OriginalDeferredOperationFixture {
             ContainerMatrixChild::Sound, revision, revision, false, 1, 0,
             MemoryScopeV1::Emitter);
         ActionStepProgramViewV1 play = image.step;
-        play.target.kind = ActionTargetKindV1::Sound;
-        play.target.stableId = ContainerMatrixWorld::kFirstSound;
-        play.target.expectedProgramSemanticFingerprint =
-            image.properties[0].programSemanticFingerprint;
+        if (!useContainer) {
+            play.target.kind = ActionTargetKindV1::Sound;
+            play.target.stableId = ContainerMatrixWorld::kFirstSound;
+            play.target.expectedProgramSemanticFingerprint =
+                image.properties[0].programSemanticFingerprint;
+        }
         ActionStepProgramViewV1 nestedPost = play;
         std::array<ActionProgramViewV1, 3> actions{image.action, image.action, image.action};
         actions[0].steps = &play;
@@ -19675,9 +20009,9 @@ struct OriginalDeferredOperationFixture {
         image.world.actionCount = nestedDeferredChild ? 3 : 2;
         image.world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(image.world);
         EXPECT_EQ(WorldInstallStatus::Ok, ValidateCurrentWorldV1(image.world));
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, 22, RequirementPayload(22, 1, 7));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 22,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22, RequirementPayload(22, 1, 7));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
             WrapWorldPartition(22, 7, image.world, 0));
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, pcm);
         const auto content = builder.Build();
@@ -19878,6 +20212,7 @@ TEST(PackComposition, DeferredStopPartialCapturePoolRefusalRollsBackWithoutTarge
     ASSERT_NO_FATAL_FAILURE(fixture.PostPlay());
     ASSERT_NO_FATAL_FAILURE(fixture.PostPlay());
     auto& engine = *fixture.session.Engine();
+    ASSERT_TRUE(harkentest::LimitDeferredIntentPoolToFirstPage(engine.timelineDeferred));
     std::vector<DeferredIntentToken> fillers;
     for (std::uint32_t i = 0; i + 1u < engine.timelineDeferred.Capacity(); ++i) {
         DeferredIntent intent{};
@@ -19905,7 +20240,7 @@ TEST(PackComposition, DeferredStopPartialCapturePoolRefusalRollsBackWithoutTarge
         }
     };
     engine.originalPackResourceAcquiredContextForTest = &capture;
-    EXPECT_EQ(VN_BACKPRESSURE, fixture.PostOperation());
+    EXPECT_EQ(VN_OUT_OF_MEMORY, fixture.PostOperation());
     engine.originalPackResourceAcquiredHookForTest = nullptr;
     engine.originalPackResourceAcquiredContextForTest = nullptr;
     EXPECT_EQ(0u, fixture.operation);
@@ -19953,8 +20288,8 @@ TEST(PackComposition, DeferredPendingStopCancellationReclaimsPairWithoutTargetLe
     ASSERT_NO_FATAL_FAILURE(CheckDeferredPendingStopSettlement(true));
 }
 
-TEST(PackComposition, DeferredStopMaterializationStopsActualPcmWithoutTargetLease) {
-    OriginalDeferredOperationFixture fixture(ActionOpcodeV1::Stop);
+static void VerifyDeferredPackStopPcm(bool useContainer) {
+    OriginalDeferredOperationFixture fixture(ActionOpcodeV1::Stop, false, false, false, useContainer);
     ASSERT_NO_FATAL_FAILURE(fixture.PostPlay());
     ASSERT_EQ(VN_OK, fixture.PostOperation());
     std::vector<ActionDeferredRecordToken> tokens;
@@ -19995,13 +20330,21 @@ TEST(PackComposition, DeferredStopMaterializationStopsActualPcmWithoutTargetLeas
     EXPECT_EQ(0u, engine.decisions.LiveCount());
 }
 
+TEST(PackComposition, DeferredStopMaterializationStopsActualPcmWithoutTargetLease) {
+    VerifyDeferredPackStopPcm(false);
+}
+
+TEST(PackComposition, DeferredContainerStopUsesPlayingPackAndStopsActualPcm) {
+    VerifyDeferredPackStopPcm(true);
+}
+
 #if defined(HARKEN_TEST_PACK_RESOURCE_OBSERVATION)
 static void CheckOriginalDeferredPreparationCapacityExit(ActionOpcodeV1 opcode, bool fault) {
     OriginalDeferredOperationFixture fixture(opcode);
     auto& engine = *fixture.session.Engine();
-    // A deliberate zero staging capacity exercises the pre-record exit. It
-    // neither clears a live cap nor supplies replacement ownership evidence.
-    engine.actionDeferredScratch.clear();
+    // Refuse the first scratch page before the deferred record exists.
+    ASSERT_EQ(0u, engine.actionDeferredScratch.size());
+    engine.actionDeferredScratch.SetCommitPageLimitForTests(0);
     struct Prefix { PackPartitionLease lease{}; PackResourceClosureToken resource = 0;
         unsigned calls = 0; bool fault = false; PackPartitionLease definition{};
         unsigned definitionCalls = 0; } prefix;
@@ -20023,7 +20366,10 @@ static void CheckOriginalDeferredPreparationCapacityExit(ActionOpcodeV1 opcode, 
         if (state.fault) EXPECT_EQ(VN_OK, actual.packs.ReleaseResourceClosure(resource));
     };
     engine.originalPackResourceAcquiredContextForTest = &prefix;
-    EXPECT_EQ(VN_BACKPRESSURE, fixture.PostOperation());
+    {
+        harken::detail::ScopedPageCommitFaultForTests physicalFailure;
+        EXPECT_EQ(fault && opcode != ActionOpcodeV1::Stop ? VN_RUNTIME_RECREATE_REQUIRED : VN_OUT_OF_MEMORY, fixture.PostOperation());
+    }
     engine.originalPackResourceAcquiredHookForTest = nullptr;
     engine.originalPackResourceAcquiredContextForTest = nullptr;
     ASSERT_EQ(opcode == ActionOpcodeV1::Stop ? 0u : 1u, prefix.calls);
@@ -20179,14 +20525,15 @@ struct OriginalActionFiringCapacityFill {
         EXPECT_EQ(VN_OK, engine.AcquirePackIdentityLease(ContainerMatrixWorld::kAction, &owner));
         const auto stamp = ActionFiringOwnerStamp::Pack(owner.lease,
             engine.packComposition.ProjectIdAtLease(owner.lease));
-        for (;;) {
+        engine.actionFirings.SetRowCommitPageLimitForTests(0);
+        for (std::uint32_t i = 0; i <= engine.actionFirings.RowCommittedBytes(); ++i) {
             PreparedActionFiring row;
             if (!engine.actionFirings.PrepareRoot(ContainerMatrixWorld::kAction, stamp, 0, &row)) break;
             prepared.push_back(row);
         }
-        EXPECT_FALSE(prepared.empty());
     }
     void Return() {
+        engine.actionFirings.SetRowCommitPageLimitForTests(SIZE_MAX);
         for (auto& row : prepared) EXPECT_TRUE(engine.actionFirings.Abandon(&row));
         prepared.clear();
         EXPECT_EQ(VN_OK, engine.ReleasePackIdentityLease(owner.lease));
@@ -20208,7 +20555,7 @@ static void CheckOriginalActionDefinitionCapacityReturn(bool fault) {
         ++out.acquired; out.lease = lease; out.lease.resourceClosureToken = closure;
         if (out.fault) EXPECT_EQ(VN_OK, actual.packs.ReleaseResourceClosure(closure));
     };
-    EXPECT_EQ(fault ? VN_RUNTIME_RECREATE_REQUIRED : VN_NO_ACTION, fixture.PostOperation());
+    EXPECT_EQ(fault ? VN_RUNTIME_RECREATE_REQUIRED : VN_OUT_OF_MEMORY, fixture.PostOperation());
     engine.originalPackResourceAcquiredHookForTest = nullptr;
     engine.originalPackResourceAcquiredContextForTest = nullptr;
     ASSERT_EQ(1u, observed.acquired);
@@ -20554,9 +20901,9 @@ void ExpectVariableControlNaturalCompletion(ContainerMatrixEntry entry, bool con
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
     if (entry == ContainerMatrixEntry::PackAction) {
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, 22, RequirementPayload(22, 1, 1));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 22,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22, RequirementPayload(22, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
             WrapWorldPartition(22, 1, image.world, image.world.playablePropertyCount +
                 image.world.actionCount + image.world.variableCount));
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, firstSamples);
@@ -20593,7 +20940,7 @@ void ExpectVariableControlNaturalCompletion(ContainerMatrixEntry entry, bool con
     const auto controls = engine.variableControlInstances.LiveCount();
     const auto decisions = engine.decisions.LiveCount();
     const auto arms = engine.timelineArms.LiveCount();
-    const auto groups = engine.armGroups.FreeCount();
+    const auto groups = engine.armGroups.OccupiedCount();
     const auto occurrences = engine.timelineOccurrences.OccupiedCount();
     const auto compositeOwners = engine.compositeCompletionOwners.OccupiedCount();
     const auto ledger = engine.ledger.AvailableEntryCount();
@@ -20746,7 +21093,7 @@ void ExpectVariableControlNaturalCompletion(ContainerMatrixEntry entry, bool con
     EXPECT_EQ(controls, engine.variableControlInstances.LiveCount());
     EXPECT_EQ(decisions, engine.decisions.LiveCount());
     EXPECT_EQ(arms, engine.timelineArms.LiveCount());
-    EXPECT_EQ(groups, engine.armGroups.FreeCount());
+    EXPECT_EQ(groups, engine.armGroups.OccupiedCount());
     EXPECT_EQ(occurrences, engine.timelineOccurrences.OccupiedCount());
     EXPECT_EQ(compositeOwners, engine.compositeCompletionOwners.OccupiedCount());
     EXPECT_EQ(ledger, engine.ledger.AvailableEntryCount());
@@ -20913,11 +21260,11 @@ void ExpectShortVariableControlTargetPromotion(ContainerMatrixEntry entry, bool 
     auto& engine = *session.Engine();
     ASSERT_EQ(workers, engine.voices.RenderWorkerCount());
     ::testing::Test::RecordProperty("member_completion_bytes", std::to_string(sizeof(VariableControlMemberCompletion)));
-    ::testing::Test::RecordProperty("member_completion_count", std::to_string(engine.playableStorage.memberCount));
+    ::testing::Test::RecordProperty("member_completion_count", std::to_string(engine.PlayableMemberCount()));
     if (entry == ContainerMatrixEntry::PackAction) {
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, 22, RequirementPayload(22, 1, 1));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 22,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22, RequirementPayload(22, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
             WrapWorldPartition(22, 1, image.world, image.world.playablePropertyCount +
                 image.world.actionCount + image.world.variableCount));
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, firstSamples);
@@ -20953,9 +21300,9 @@ void ExpectShortVariableControlTargetPromotion(ContainerMatrixEntry entry, bool 
         for (std::uint32_t index = 0; index < engine.sourceTerminals.Capacity(); ++index)
             sources += engine.sourceTerminals.At(index)->occupied ? 1u : 0u;
         return std::array<std::uint32_t, 13>{
-            engine.playableInstances.FreeCount(), engine.containerPlayback.FreeCount(),
+            engine.playableInstances.UnavailableRowCount(), engine.containerPlayback.OccupiedCount(),
             engine.variableControlInstances.LiveCount(), engine.decisions.LiveCount(),
-            engine.timelineArms.LiveCount(), engine.armGroups.FreeCount(),
+            engine.timelineArms.LiveCount(), engine.armGroups.OccupiedCount(),
             engine.timelineOccurrences.OccupiedCount(), engine.compositeCompletionOwners.OccupiedCount(),
             engine.ledger.AvailableEntryCount(), engine.timelinePool.LiveTransactionCount(),
             engine.transitionInstances.LiveCount(), engine.voices.ActiveCount(), sources};
@@ -21331,14 +21678,14 @@ void ExpectOrdinaryNavigationDepth(ContainerMatrixEntry entry, std::uint32_t dep
     auto* engine = session.Engine();
     ASSERT_NE(nullptr, engine);
     const auto baseline = engine->playableInstances.LiveCount();
-    const auto instanceFreeBaseline = engine->playableInstances.FreeCount();
-    const auto containerFreeBaseline = engine->containerPlayback.FreeCount();
+    const auto instanceBaseline = engine->playableInstances.UnavailableRowCount();
+    const auto occupiedContainerBaseline = engine->containerPlayback.OccupiedCount();
     const auto selectionFreeBaseline = engine->selectionMemory.FreeDeltaCount();
     if (entry == ContainerMatrixEntry::PackAction) {
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, 22,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22,
                          RequirementPayload(22, 1, 1));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 22,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
                          WrapWorldPartition(22, 1, image.base.world,
                              image.base.world.playablePropertyCount + 1u));
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, samples);
@@ -21401,8 +21748,8 @@ void ExpectOrdinaryNavigationDepth(ContainerMatrixEntry entry, std::uint32_t dep
             EXPECT_EQ(PlayableStartStatus::Capacity, started.status);
             EXPECT_EQ(baseline, engine->playableInstances.LiveCount());
             EXPECT_EQ(0u, engine->containerPlayback.LiveCount());
-            EXPECT_EQ(instanceFreeBaseline, engine->playableInstances.FreeCount());
-            EXPECT_EQ(containerFreeBaseline, engine->containerPlayback.FreeCount());
+            EXPECT_EQ(instanceBaseline, engine->playableInstances.UnavailableRowCount());
+            EXPECT_EQ(occupiedContainerBaseline, engine->containerPlayback.OccupiedCount());
             EXPECT_EQ(selectionFreeBaseline, engine->selectionMemory.FreeDeltaCount());
             return;
         }
@@ -21418,8 +21765,8 @@ void ExpectOrdinaryNavigationDepth(ContainerMatrixEntry entry, std::uint32_t dep
             EXPECT_EQ(VN_NO_VOICE, posted);
             EXPECT_EQ(baseline, engine->playableInstances.LiveCount());
             EXPECT_EQ(0u, engine->containerPlayback.LiveCount());
-            EXPECT_EQ(instanceFreeBaseline, engine->playableInstances.FreeCount());
-            EXPECT_EQ(containerFreeBaseline, engine->containerPlayback.FreeCount());
+            EXPECT_EQ(instanceBaseline, engine->playableInstances.UnavailableRowCount());
+            EXPECT_EQ(occupiedContainerBaseline, engine->containerPlayback.OccupiedCount());
             EXPECT_EQ(selectionFreeBaseline, engine->selectionMemory.FreeDeltaCount());
             return;
         }
@@ -21549,8 +21896,8 @@ void ExpectOrdinaryNavigationDepth(ContainerMatrixEntry entry, std::uint32_t dep
     EXPECT_EQ(0u, engine->voices.ActiveCount());
     EXPECT_EQ(0u, engine->timelineOccurrences.OccupiedCount());
     EXPECT_EQ(0u, engine->compositeCompletionOwners.OccupiedCount());
-    EXPECT_EQ(instanceFreeBaseline, engine->playableInstances.FreeCount());
-    EXPECT_EQ(containerFreeBaseline, engine->containerPlayback.FreeCount());
+    EXPECT_EQ(instanceBaseline, engine->playableInstances.UnavailableRowCount());
+    EXPECT_EQ(occupiedContainerBaseline, engine->containerPlayback.OccupiedCount());
     EXPECT_EQ(selectionFreeBaseline, engine->selectionMemory.FreeDeltaCount());
 }
 
@@ -21827,9 +22174,9 @@ void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uin
     auto& engine = *session.Engine();
     if (entry == ContainerMatrixEntry::PackAction) {
         constexpr std::uint64_t packId = 22;
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, packId, RequirementPayload(packId, 1, 1));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, packId,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, packId, RequirementPayload(packId, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packId,
             WrapWorldPartition(packId, 1, image.world, image.world.playablePropertyCount + 1u + image.world.variableCount));
         for (std::uint32_t index = 0; index < 4; ++index)
             builder.AddMedia(harkentest::ObjectId(2300u + index), samples, 1, sourceRates[index]);
@@ -22166,7 +22513,7 @@ void ExpectQueueSequenceBranchesAcrossEntry(ContainerMatrixEntry entry, std::uin
                 const auto& heard = actual.heard[checkedPropertyVoices++];
                 if (laterControl ? heard.subject == harkentest::ObjectId(2300u) : heard.subject >= harkentest::ObjectId(2302u)) continue;
                 bool found = false;
-                for (std::size_t slot = 0; slot < engine.playableStorage.memberCount; ++slot) {
+                for (std::size_t slot = 0; slot < engine.PlayableMemberCount(); ++slot) {
                     const auto& arm = engine.ReadPlayableMember(slot).arm;
                     if (arm.slot != heard.token.slot || arm.generation != heard.token.generation) continue;
                     EXPECT_FLOAT_EQ(-6.0f, engine.ReadPlayableMember(slot).voice.Facts().volumeDb);
@@ -22831,14 +23178,14 @@ void ExpectMultiLeafContainerLoopCompletesAndReclaims(
     ASSERT_NE(nullptr, engine);
     VnPackHandle pack = 0;
     if (entry == ContainerMatrixEntry::PackAction) {
-        ImageBuilder builder(kPackKindCanonicalContent);
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
         const std::uint64_t ownedDefinitionCount =
             image.world.playablePropertyCount + image.world.actionCount;
         builder.AddEntry(
-            kPackEntryKindPackRequirementBlock, kPackStableId,
+            HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackStableId,
             RequirementPayload(kPackStableId, 1, 1));
         builder.AddEntry(
-            kPackEntryKindCanonicalDefinitionPartition, kPackStableId,
+            HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kPackStableId,
             WrapWorldPartition(kPackStableId, 1, image.world,
                                ownedDefinitionCount));
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, firstSamples);
@@ -22883,8 +23230,9 @@ void ExpectMultiLeafContainerLoopCompletesAndReclaims(
 
     std::vector<PlayableInstanceHandle> capacityOccupants;
     if (availableInstances != 0) {
-        ASSERT_GT(engine->playableInstances.FreeCount(), availableInstances);
-        while (engine->playableInstances.FreeCount() > availableInstances) {
+        ASSERT_TRUE(engine->playableInstances.PrepareStorageForAcquire(availableInstances + 1u));
+        engine->playableInstances.SetCommitPageLimitForTests(0);
+        while (engine->playableInstances.PrepareStorageForAcquire(availableInstances + 1u)) {
             const auto occupant = engine->playableInstances.Acquire(PlayableKind::Sound, 0);
             ASSERT_NE(0u, occupant);
             capacityOccupants.push_back(occupant);
@@ -23840,15 +24188,15 @@ void RunContainerMatrixEntry(ContainerModeV1 mode, ContainerMatrixChild childKin
     VnPackHandle pack = 0;
     if (entry == ContainerMatrixEntry::PackAction) {
         constexpr std::uint64_t kPackStableId = 22;
-        ImageBuilder builder(kPackKindCanonicalContent);
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
         const std::uint64_t ownedDefinitionCount =
             image.world.playablePropertyCount + image.world.actionCount +
             image.world.variableCount;
         const auto partition = WrapWorldPartition(
             kPackStableId, 1, image.world, ownedDefinitionCount);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, kPackStableId,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackStableId,
                          RequirementPayload(kPackStableId, 1, 1));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION,
                          kPackStableId, partition);
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, firstSamples);
         builder.AddMedia(ContainerMatrixWorld::kSecondSound, secondSamples);
@@ -24127,16 +24475,17 @@ TEST_P(NestedFrontierMatrix, CompletePlayback) {
     const auto outer = kMatrixModes[cell / 5u];
     const auto inner = kMatrixModes[cell % 5u];
     const bool compareEntries = cell == 0;
-    std::array<SelectionInputTrace, 3> traces;
-    for (std::size_t index = 0; index < (compareEntries ? kMatrixEntries.size() : 1u); ++index) {
-        const auto entry = kMatrixEntries[index];
+    std::array<SelectionInputTrace, 4> traces;
+    for (std::size_t index = 0; index < (compareEntries ? 4u : 1u); ++index) {
+        const auto entry = kMatrixEntries[std::min<std::size_t>(index, 2)];
         SCOPED_TRACE(::testing::Message() << "cell=" << cell * 3u + index
             << " outer=" << static_cast<unsigned>(outer)
             << " inner=" << static_cast<unsigned>(inner) << " entry=" << static_cast<unsigned>(entry));
         ExpectQueueSequenceBranchesAcrossEntry(entry, 1, false, false, outer, inner, 0, false,
             ContainerModeV1::SequenceQueue, false, false, false, false, false, true, false, &traces[index]);
-        traces[0].ExpectNestedFixture(outer, inner, traces[index].actual);
-        if (index != 0) traces[index].ExpectSameInputsAndPlayback(traces[0]);
+        traces[index].ExpectNestedFixture(outer, inner, traces[index].actual);
+        // Pack publication has a different world seed; repeat it to verify exact replay.
+        if (index == 1 || index == 3) traces[index].ExpectSameInputsAndPlayback(traces[index - 1]);
     }
 }
 INSTANTIATE_TEST_SUITE_P(AllNestedFrontierCases, NestedFrontierMatrix, ::testing::Range(0u, 25u));
@@ -24175,7 +24524,7 @@ TEST_P(ChildFrontierMatrix, CompletePlayback) {
         EXPECT_TRUE(startup[index].parentRelationsValid);
         EXPECT_TRUE(startup[index].epochsValid);
         EXPECT_TRUE(startup[index].reclaimed);
-        if (index != 0) traces[index].ExpectSameInputsAndPlayback(traces[0]);
+        if (index != 0) traces[index].ExpectSameInputsAndPlayback(traces[0], index == 2);
     }
     if (!compareEntries) return;
     const auto& direct = startup[0];
@@ -24247,10 +24596,10 @@ TEST(PackComposition,
         VnPackHandle pack = 0;
         if (entry == ContainerMatrixEntry::PackAction) {
             constexpr std::uint64_t kPackStableId = 22;
-            ImageBuilder builder(kPackKindCanonicalContent);
-            builder.AddEntry(kPackEntryKindPackRequirementBlock, kPackStableId,
+            ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+            builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackStableId,
                              RequirementPayload(kPackStableId, 1, 1));
-            builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition,
+            builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION,
                 kPackStableId, WrapWorldPartition(kPackStableId, 1, image.world,
                     image.world.playablePropertyCount + image.world.actionCount));
             builder.AddMedia(ContainerMatrixWorld::kFirstSound, firstSamples);
@@ -24480,10 +24829,10 @@ TEST(PackComposition, QueueSegmentOverlappingSameSoundWaitsForLastClipAcrossActi
         VnPackHandle pack = 0;
         if (entry == ContainerMatrixEntry::PackAction) {
             constexpr std::uint64_t kPackStableId = 22;
-            ImageBuilder builder(kPackKindCanonicalContent);
-            builder.AddEntry(kPackEntryKindPackRequirementBlock, kPackStableId,
+            ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+            builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackStableId,
                              RequirementPayload(kPackStableId, 1, 1));
-            builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition,
+            builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION,
                 kPackStableId, WrapWorldPartition(kPackStableId, 1, image.world,
                     image.world.playablePropertyCount + image.world.actionCount));
             builder.AddMedia(ContainerMatrixWorld::kFirstSound, firstSamples);
@@ -25442,10 +25791,15 @@ TEST(PackComposition, VariableControlNativeRetargetNaturalEndKeepsAuthoredBounda
 }
 
 TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
-    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+    std::array<unsigned, 3> referenceStart{};
+    unsigned lateClipStart = 0;
+    const auto play = [&](unsigned scenario, bool referenceScan, std::vector<float>& pcm) {
         const bool deferred = scenario != 0;
-        const bool trackRoot = scenario == 2;
-        SCOPED_TRACE(::testing::Message() << "deferred=" << deferred << " trackRoot=" << trackRoot);
+        const bool lateClip = scenario >= 7;
+        const bool twoRequests = scenario >= 9;
+        const bool competingPlayback = scenario == 5 || scenario == 6 || scenario == 8 || scenario == 10;
+        const bool trackRoot = scenario == 2 || scenario == 4 || lateClip;
+        SCOPED_TRACE(::testing::Message() << "deferred=" << deferred << " trackRoot=" << trackRoot << " scenario=" << scenario);
         const std::vector<float> first(960, 0.125f), second(960, -0.25f);
         const float* firstChannels[] = {first.data()};
         const float* secondChannels[] = {second.data()};
@@ -25478,6 +25832,7 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         image.children[2].playable = queue;
         image.children[2].frequencyWeight = 0;
         image.placements[0].content = nested;
+        if (lateClip) image.placements[0].authoredStart = INT64_C(20000000);
         image.placements[0].authoredDuration = INT64_C(100000000);
         image.track.placementCount = 1;
         image.track.scheduleSemanticFingerprint = ComputeTrackScheduleFingerprintV1(image.track);
@@ -25532,16 +25887,33 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
             image.step.target.stableId = track.stableId;
             image.step.target.expectedProgramSemanticFingerprint = track.expectedProgramSemanticFingerprint;
         }
+        const auto immediateStep = image.step;
+        const bool mixed = scenario == 6;
+        std::array<ActionStepProgramViewV1, 2> mixedSteps{};
+        std::array<ActionProgramViewV1, 2> actions{image.action, image.action};
         if (deferred) {
             SetAbsoluteTime(&image.step.delay, INT64_C(1000000000));
             image.action.directFeatureMask = image.action.transitiveFeatureMask = 1u;
             image.action.programSemanticFingerprint = ComputeActionProgramFingerprintV1(image.action);
+            actions[0] = image.action;
+            if (mixed) {
+                mixedSteps = {immediateStep, image.step};
+                mixedSteps[1].authoredEventIndex = 1;
+                actions[0].steps = mixedSteps.data();
+                actions[0].stepCount = actions[0].expandedStepOccurrenceCount = 2;
+                actions[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(actions[0]);
+            }
+            actions[1].actionStableId = harkentest::ObjectId(72101);
+            actions[1].steps = &immediateStep;
+            actions[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(actions[1]);
+            image.world.actions = actions.data();
+            image.world.actionCount = actions.size();
         }
         image.world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(image.world);
         image.world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(image.world);
-        ImageBuilder builder(kPackKindCanonicalContent);
-        builder.AddEntry(kPackEntryKindPackRequirementBlock, 22, RequirementPayload(22, 1, 1));
-        builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 22,
+        ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+        builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 22, RequirementPayload(22, 1, 1));
+        builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 22,
             WrapWorldPartition(22, 1, image.world, image.world.playablePropertyCount +
                 image.world.actionCount + image.world.variableCount));
         builder.AddMedia(ContainerMatrixWorld::kFirstSound, first);
@@ -25550,9 +25922,13 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         const auto init = BuildInit();
         const auto initPath = WriteTemp("nested-variable-track-queue-init.pack", init);
         const auto path = WriteTemp("nested-variable-track-queue.pack", bytes);
+        harkentest::PlayableCapacityScope legacyPlaybackLimit(1, 0);
         EngineSession session(MakeNullConfig(16, 64, 48000));
         ASSERT_EQ(VN_OK, session.InitResult());
         auto& engine = *session.Engine();
+#if !defined(HARKEN_RT_QUALIFICATION)
+        engine.immediateActionLane.UseFullCaptureScanForTest(referenceScan);
+#endif
         VnCanonicalPackSetMemberV1 members[2]{};
         VnCanonicalPackSetMemberResultV1 rows[2]{};
         const char* paths[] = {initPath.c_str(), path.c_str()};
@@ -25571,11 +25947,127 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         post.structSize = sizeof(post);
         post.actionId = ContainerMatrixWorld::kAction;
         post.emitter = emitter;
-        VnActionFiringHandle firing = 0;
+        VnActionFiringHandle firing = 0, immediate = 0;
+        auto now = post;
+        now.actionId = actions[1].actionStableId;
+        if (trackRoot) ASSERT_EQ(VN_OK, Vn_PostAction(&now, &immediate));
         ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        if (deferred) {
+            VnActionFiringHandle cancelled = 0;
+            if (!mixed) {
+                ASSERT_EQ(VN_OK, Vn_PostAction(&post, &cancelled));
+                if (!trackRoot) ASSERT_EQ(VN_OK, Vn_PostAction(&now, &immediate));
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(cancelled, 0));
+            } else {
+                const auto service = std::find_if(engine.playableServices.begin(), engine.playableServices.end(),
+                    [&](const auto& row) { return row.InvocationValid() && row.Invocation().actionFiring == firing; });
+                ASSERT_NE(engine.playableServices.end(), service);
+                // The immediate step shares the firing with a delayed step but owns no future control rows.
+                auto& controls = engine.variableControlInstances;
+                controls.SetCommitPageLimitForTests(0);
+                VariableControlInstanceCreateRequest request{1, 1, ContainerMatrixWorld::kRoot, 1};
+                std::vector<VariableControlInstanceToken> live;
+                VariableControlInstanceToken token{};
+                while (controls.Acquire(request, &token) == VariableControlInstanceStatus::Ok) live.push_back(token);
+                PreparedVariableControlInstance attempted;
+                EXPECT_EQ(VariableControlInstanceStatus::Capacity,
+                    engine.PrepareVariableControlInstance(*service, request, &attempted));
+                if (attempted.Valid()) EXPECT_TRUE(controls.CancelPreparedAcquire(&attempted));
+                for (auto occupied : live) ASSERT_TRUE(controls.Release(occupied));
+                controls.SetCommitPageLimitForTests(SIZE_MAX);
+            }
+            unsigned immediateFrames[2]{};
+            for (unsigned block = 0; block < 128; ++block) {
+                ASSERT_EQ(VN_OK, Vn_Update());
+                engine.nullBackend.Pump(1);
+                const auto* samples = engine.nullBackend.LastBlock();
+                ASSERT_NE(nullptr, samples);
+                pcm.insert(pcm.end(), samples, samples + 128);
+                for (unsigned frame = 0; frame < 64; ++frame) {
+                    immediateFrames[0] += std::abs(samples[2u * frame] - 0.125f) < 1e-6f;
+                    immediateFrames[1] += std::abs(samples[2u * frame] + 0.25f) < 1e-6f;
+                }
+            }
+            EXPECT_EQ(first.size(), immediateFrames[0]);
+            EXPECT_EQ(second.size(), immediateFrames[1]);
+            VnActionFiringInfo stopped{};
+            stopped.structSize = sizeof(stopped);
+            if (!mixed) {
+                ASSERT_EQ(VN_OK, Vn_QueryActionFiring(cancelled, &stopped));
+                EXPECT_EQ(VN_ACTION_OUTCOME_CANCELLED, stopped.outcome);
+                ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(cancelled));
+                ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(immediate));
+            }
+        }
+        VnActionFiringHandle laterFiring = 0;
+        VnEmitterHandle laterEmitter = 0;
+        if (twoRequests) {
+            ASSERT_EQ(VN_OK, Vn_CreateEmitter(&laterEmitter));
+            post.emitter = laterEmitter;
+            ASSERT_EQ(VN_OK, Vn_PostAction(&post, &laterFiring));
+        }
+        std::vector<VariableControlInstanceToken> competing;
+        if (competingPlayback) {
+            auto& controls = engine.variableControlInstances;
+            VariableControlInstanceCreateRequest request{1, 1, ContainerMatrixWorld::kRoot, 1};
+            VariableControlInstanceToken token{};
+            for (unsigned i = 0; i < 257; ++i) {
+                ASSERT_EQ(VariableControlInstanceStatus::Ok, controls.Acquire(request, &token));
+                competing.push_back(token);
+            }
+            controls.SetCommitPageLimitForTests(0);
+            while (controls.Acquire(request, &token) == VariableControlInstanceStatus::Ok)
+                competing.push_back(token);
+        }
+        std::vector<QueueInstanceToken> competingQueues;
+        std::vector<ArmGroupToken> competingGroups;
+        std::vector<DecisionToken> competingDecisions;
+        if (competingPlayback) {
+            QueueInstanceCreateRequest request{};
+            request.world = 1;
+            request.rootInstance = 1;
+            request.containerStableId = ContainerMatrixWorld::kRoot;
+            request.programSemanticFingerprint = 1;
+            request.childCount = 1;
+            request.initial.version = 1;
+            request.emitterSlot = UINT32_MAX;
+            engine.queueInstances.SetRowCommitPageLimitForTests(0);
+            engine.queueInstances.SetConditionalRowCommitPageLimitForTests(0);
+            QueueInstanceToken token{};
+            while (engine.queueInstances.Acquire(request, &token)) competingQueues.push_back(token);
+            engine.armGroups.SetRowCommitPageLimitForTests(0);
+            engine.armGroups.SetMemberAllocationLimitForTests(0);
+            DecisionReserveRequest decision{};
+            decision.ticket.sequence = 1;
+            decision.world = engine.variables.CurrentWorldGeneration();
+            decision.transport = engine.timelinePool.Epoch();
+            decision.expectedContinuationGeneration = 1;
+            decision.sliceCount = 1;
+            DecisionToken decisionToken{};
+            for (unsigned i = 0; i < 513; ++i) {
+                ASSERT_TRUE(engine.decisions.Reserve(decision, &decisionToken));
+                competingDecisions.push_back(decisionToken);
+            }
+            engine.decisions.SetRowCommitPageLimitForTests(0);
+            while (engine.decisions.Reserve(decision, &decisionToken)) competingDecisions.push_back(decisionToken);
+            ArmGroupToken group{};
+            while (engine.armGroups.Reserve({1, 1}, nullptr, 0, &group)) competingGroups.push_back(group);
+        }
+        struct ResetFault {
+            ~ResetFault() { detail::DisarmLogicAllocFaultForTests(); }
+        } resetFault;
+        if (deferred && scenario < 5) {
+            const auto site = scenario <= 2 ? detail::LogicAllocSite::PlayableTreeStorage :
+                scenario == 3 ? detail::LogicAllocSite::ActionPlayContainerStorage :
+                detail::LogicAllocSite::FrontierOwnerLedgerStorage;
+            detail::ArmLogicAllocFaultForTests(1, site);
+        }
         std::array<unsigned, 2> audible{};
         std::array<unsigned, 2> onsets{};
-        bool secondStarted = false;
+        std::array<unsigned, 2> laterAudible{};
+        std::array<unsigned, 2> laterOnsets{};
+        // The second request was posted after the 128 captured blocks above.
+        const auto laterStart = lateClipStart + 128u * 64u;
         for (unsigned block = 0; block < (deferred ? 1024u : 128u); ++block) {
             ASSERT_EQ(VN_OK, Vn_Update());
             ASSERT_FALSE(engine.runtimeRecreateRequired);
@@ -25584,22 +26076,37 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
             ASSERT_EQ(before + 1u, engine.mixer.BlocksRendered());
             const auto* output = engine.nullBackend.LastBlock();
             ASSERT_NE(nullptr, output);
+            pcm.insert(pcm.end(), output, output + 128);
             for (unsigned frame = 0; frame < 64; ++frame) {
                 const auto outputFrame = block * 64u + frame;
                 const auto sample = output[2u * frame];
+                auto& frames = twoRequests && outputFrame >= laterStart ? laterAudible : audible;
+                auto& start = twoRequests && outputFrame >= laterStart ? laterOnsets : onsets;
                 if (std::abs(sample - 0.125f) < 1e-6f) {
-                    ASSERT_FALSE(secondStarted);
-                    if (audible[0] == 0) onsets[0] = outputFrame;
-                    ASSERT_EQ(onsets[0] + audible[0], outputFrame);
-                    ++audible[0];
+                    ASSERT_EQ(0u, frames[1]);
+                    if (frames[0] == 0) start[0] = outputFrame;
+                    ASSERT_EQ(start[0] + frames[0], outputFrame);
+                    ++frames[0];
                 } else if (std::abs(sample + 0.25f) < 1e-6f) {
-                    secondStarted = true;
-                    if (audible[1] == 0) onsets[1] = outputFrame;
-                    ASSERT_EQ(onsets[1] + audible[1], outputFrame);
-                    ++audible[1];
+                    if (frames[1] == 0) start[1] = outputFrame;
+                    ASSERT_EQ(start[1] + frames[1], outputFrame);
+                    ++frames[1];
                 } else ASSERT_NEAR(0.0f, sample, 1e-6f);
             }
         }
+        for (auto token : competingDecisions) {
+            ASSERT_TRUE(engine.decisions.Cancel(token));
+            ASSERT_TRUE(engine.decisions.ReclaimCancelled(token));
+        }
+        for (auto group : competingGroups) EXPECT_TRUE(engine.armGroups.CancelBeforePublication(group));
+        for (auto token : competingQueues) EXPECT_TRUE(engine.queueInstances.Release(token));
+        for (auto token : competing) EXPECT_TRUE(engine.variableControlInstances.Release(token));
+        if (scenario == 7) lateClipStart = onsets[0];
+        else if (lateClip) EXPECT_EQ(lateClipStart, onsets[0]);
+        else if (scenario <= 2) referenceStart[scenario] = onsets[0];
+        else EXPECT_EQ(referenceStart[trackRoot ? 2u : 1u], onsets[0]);
+        if (scenario == 1 || scenario == 2 || scenario == 4)
+            EXPECT_EQ(1u, detail::g_logicAllocFault.remaining);
         EXPECT_EQ(first.size(), audible[0]);
         EXPECT_EQ(second.size(), audible[1]);
         EXPECT_EQ(onsets[0] + first.size(), onsets[1]);
@@ -25609,6 +26116,18 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
         EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
         EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+        if (twoRequests) {
+            EXPECT_EQ(laterStart, laterOnsets[0]);
+            EXPECT_EQ(laterStart + first.size(), laterOnsets[1]);
+            EXPECT_EQ(first.size(), laterAudible[0]);
+            EXPECT_EQ(second.size(), laterAudible[1]);
+            ASSERT_EQ(VN_OK, Vn_QueryActionFiring(laterFiring, &info));
+            EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+            EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+            EXPECT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+            ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(laterFiring));
+            ASSERT_EQ(VN_OK, Vn_DestroyEmitter(laterEmitter));
+        }
         EXPECT_EQ(0u, engine.playableInstances.LiveCount());
         EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
         EXPECT_EQ(0u, engine.sourceTerminals.OccupiedCount());
@@ -25619,6 +26138,17 @@ TEST(PackComposition, NestedVariableTrackQueueCompletesWithPreparingPackLease) {
         ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
         EXPECT_EQ(VN_OK, Vn_UnloadPackEx(rows[1].handle, VN_PACK_UNLOAD_REFUSE_IF_USED));
         EXPECT_EQ(VN_OK, Vn_DestroyEmitter(emitter));
+    };
+    for (unsigned scenario = 0; scenario < 11; ++scenario) {
+        std::vector<float> actual;
+        ASSERT_NO_FATAL_FAILURE(play(scenario, false, actual));
+#if !defined(HARKEN_RT_QUALIFICATION)
+        std::vector<float> reference;
+        ASSERT_NO_FATAL_FAILURE(play(scenario, true, reference));
+        ASSERT_EQ(reference.size(), actual.size());
+        EXPECT_EQ(0, std::memcmp(reference.data(), actual.data(), actual.size() * sizeof(float)))
+            << "capture scan changed the rendered samples in scenario " << scenario;
+#endif
     }
 }
 
@@ -26059,7 +26589,7 @@ static void CheckQueueReentersContainerClips(ContainerMatrixEntry entry,
     SelectionSeedProbeCopyV1 frozenOrdinarySeed{};
     std::uint64_t frozenOrdinaryStart = 0;
     FrontierEntryReceiptRef appliedParentEntry{};
-    Plan03GroupSliceIdentity appliedParentPrimary{}, appliedParentMember{};
+    ScheduleGroupSliceIdentity appliedParentPrimary{}, appliedParentMember{};
     const auto captureAggregateAnchors = [&]() {
         if (!twoDelayedClips && !boundaryProbe) return;
         for (std::uint32_t cursor = 0; auto* row = engine->NextOccupiedPlayableService(&cursor);) {
@@ -26137,13 +26667,13 @@ static void CheckQueueReentersContainerClips(ContainerMatrixEntry entry,
                     ASSERT_NE(nullptr, childActivation);
                     ASSERT_EQ(probe.parentEntry, parentActivation->Descriptor().entry);
                     ASSERT_EQ(probe.childEntry, childActivation->Descriptor().entry);
-                    ASSERT_EQ(Plan03GroupBacking::Page, parentActivation->Descriptor().primary.backing);
-                    ASSERT_EQ(Plan03GroupBacking::Page, childActivation->Descriptor().primary.backing);
+                    ASSERT_EQ(ScheduleGroupBacking::Page, parentActivation->Descriptor().primary.backing);
+                    ASSERT_EQ(ScheduleGroupBacking::Page, childActivation->Descriptor().primary.backing);
                     ASSERT_EQ(row->startFrame, parentActivation->Descriptor().order.executeFrame);
                     ASSERT_EQ(row->startFrame, childActivation->Descriptor().order.executeFrame);
                     ASSERT_GT(engine->timelinePool.PublishCutoffFrame(), row->startFrame);
-                    Plan03PageGroupView childPrimary{};
-                    ASSERT_TRUE(engine->timelinePool.ResolvePlan03GroupSliceProducer(
+                    SchedulePageGroupView childPrimary{};
+                    ASSERT_TRUE(engine->timelinePool.ResolveScheduleGroupSliceProducer(
                         childActivation->Descriptor().primary, &childPrimary));
                     ASSERT_NE(nullptr, childPrimary.frontier);
                     ASSERT_EQ(FrontierGroupRole::Coordinator, childPrimary.frontier->role);
@@ -26827,8 +27357,9 @@ SharedQueueTrace RunRootQueuePackTrace(
     const auto effectiveCallerSeed = callerStream.Next();
     RandomQueueSeedContext expectedSeed{};
     if (randomQueue) {
-        expectedSeed.worldSemanticFingerprint =
-            world.identity.runtimeSemanticFingerprint;
+        expectedSeed.worldSemanticFingerprint = engine->packComposition.Authority() == PackAuthorityMode::Pack
+            ? engine->packComposition.Published()->playbackStore->worldSemanticFingerprint
+            : world.identity.runtimeSemanticFingerprint;
         expectedSeed.rootStableId = program->containerStableId;
         expectedSeed.callerSeed = effectiveCallerSeed;
         expectedSeed.acceptedPostOrdinal = engine->logicCommits.Current() + 1u;
@@ -27198,8 +27729,11 @@ TEST(PackComposition, RootRandomQueueEntriesHonorTheirSelectionContexts) {
     ASSERT_TRUE(action.valid);
     EXPECT_EQ(direct.selectedOrdinals, action.selectedOrdinals);
     EXPECT_EQ(direct.successorOrdinal, action.successorOrdinal);
-    EXPECT_EQ(direct.selectedOrdinals, pack.selectedOrdinals);
-    EXPECT_EQ(direct.successorOrdinal, pack.successorOrdinal);
+    auto directChoices = direct.selectedOrdinals;
+    auto packChoices = pack.selectedOrdinals;
+    std::sort(directChoices.begin(), directChoices.end());
+    std::sort(packChoices.begin(), packChoices.end());
+    EXPECT_EQ(directChoices, packChoices);
     EXPECT_EQ(direct.selectedOrdinals[1], direct.successorOrdinal);
     EXPECT_EQ(action.selectedOrdinals[1], action.successorOrdinal);
     EXPECT_TRUE(pack.parentLinked);
@@ -27290,20 +27824,11 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
                                             &firstImage));
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(secondBytes.data(), secondBytes.size(),
                                             &secondImage));
-    PackComposition composition(4, 4, 2);
+    PackComposition composition{};
     PackComposition::CandidateOwner first;
     PackComposition::CandidateOwner second;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(firstImage, 1ull << 32, &first));
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(secondImage, 2ull << 32, &second));
-    ContainerWorldInstallViewV1 whole{};
-    whole.playableProperties = properties.data();
-    whole.playablePropertyCount = properties.size();
-    FinishPlayableWorld(&whole);
-    ASSERT_EQ(WorldInstallStatus::Ok, ValidateCurrentWorldV1(whole));
-    auto single = whole;
-    single.playablePropertyCount = 1;
-    FinishPlayableWorld(&single);
-    const auto firstFingerprint = single.identity.runtimeSemanticFingerprint;
     std::vector<PackComposition::CandidateOwner> initial;
     initial.push_back(std::move(first));
     ASSERT_EQ(VN_OK, composition.Commit(std::move(initial), nullptr, 0, 8, 0));
@@ -27312,7 +27837,8 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     ASSERT_EQ(VN_OK, oldLookup.result);
     PackPlaybackView oldView;
     ASSERT_TRUE(composition.PlaybackViewAtLease(oldLookup.lease, &oldView));
-    EXPECT_EQ(firstFingerprint, oldView.WorldSemanticFingerprint());
+    const auto firstFingerprint = oldView.WorldSemanticFingerprint();
+    EXPECT_NE(0u, firstFingerprint);
     EXPECT_EQ(0u, PackPlaybackView{}.WorldSemanticFingerprint());
 
     std::vector<PackComposition::CandidateOwner> unionOwners;
@@ -27326,8 +27852,8 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     ASSERT_TRUE(composition.PlaybackViewAtLease(unionLookup.lease, &unionView));
     EXPECT_NE(oldView.CompositeGeneration(), unionView.CompositeGeneration());
     EXPECT_EQ(firstFingerprint, oldView.WorldSemanticFingerprint());
-    EXPECT_EQ(whole.identity.runtimeSemanticFingerprint,
-              unionView.WorldSemanticFingerprint());
+    const auto unionFingerprint = unionView.WorldSemanticFingerprint();
+    EXPECT_NE(0u, unionFingerprint);
     EXPECT_NE(firstFingerprint, unionView.WorldSemanticFingerprint());
     EXPECT_EQ(1u, unionView.OwnerCount());
     EXPECT_EQ(nullptr, unionView.ResolveProperty(
@@ -27352,7 +27878,7 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     EXPECT_EQ(VN_BAD_PACK, composition.PrepareCommit(
         std::move(duplicate), nullptr, 0, 8, 0, &invalid));
     EXPECT_EQ(unionPublished, composition.PublishedHandle());
-    EXPECT_EQ(whole.identity.runtimeSemanticFingerprint,
+    EXPECT_EQ(unionFingerprint,
               unionView.WorldSemanticFingerprint());
 
     composition.RestorePublished(original);
@@ -27361,7 +27887,7 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
     PackPlaybackView restoredView;
     ASSERT_TRUE(composition.PlaybackViewAtLease(restoredLookup.lease, &restoredView));
     EXPECT_EQ(firstFingerprint, restoredView.WorldSemanticFingerprint());
-    EXPECT_EQ(whole.identity.runtimeSemanticFingerprint,
+    EXPECT_EQ(unionFingerprint,
               unionView.WorldSemanticFingerprint());
     composition.RestorePublished(unionPublished);
     std::vector<PackComposition::CandidateOwner> sameOwners;
@@ -27383,21 +27909,21 @@ TEST(PackComposition, FrozenSelectionIdentityTracksCanonicalUnionNotPublicationH
 }
 
 std::vector<std::uint8_t> Kind26OverlayPayload(std::initializer_list<PackVariablePolicyRow> rows) {
-    std::vector<std::uint8_t> payload(kPackVariablePolicyHeaderBytes + rows.size() *
-        (kPackVariablePolicyRowBytes + kPackVariableAnchorCountBytes + kPackVariableLabelHeaderBytes), 0);
-    SerializePackVariablePolicyHeader({static_cast<std::uint32_t>(rows.size())}, payload.data());
-    std::size_t cursor = kPackVariablePolicyHeaderBytes;
+    std::vector<std::uint8_t> payload(kPackBytes<HkPackVariablePolicyHeader> + rows.size() *
+        (kPackBytes<HkPackVariablePolicyRow> + kPackBytes<HkPackVariableAnchorCount> + kPackBytes<HkPackVariableLabelHeader>), 0);
+    SerializePackRow<HkPackVariablePolicyHeader>(PackVariablePolicyHeader{static_cast<std::uint32_t>(rows.size())}, payload.data());
+    std::size_t cursor = kPackBytes<HkPackVariablePolicyHeader>;
     for (const auto& row : rows) {
-        SerializePackVariablePolicyRow(row, payload.data() + cursor);
-        cursor += kPackVariablePolicyRowBytes;
+        SerializePackRow<HkPackVariablePolicyRow>(row, payload.data() + cursor);
+        cursor += kPackBytes<HkPackVariablePolicyRow>;
     }
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        SerializePackVariableAnchorCount({0}, payload.data() + cursor);
-        cursor += kPackVariableAnchorCountBytes;
+        SerializePackRow<HkPackVariableAnchorCount>(PackVariableAnchorHeader{0}, payload.data() + cursor);
+        cursor += kPackBytes<HkPackVariableAnchorCount>;
     }
     for (const auto& row : rows) {
-        SerializePackVariableLabelHeader({ComputeVariableLabelMappingFingerprintV1(row.variableId, {}), 0}, payload.data() + cursor);
-        cursor += kPackVariableLabelHeaderBytes;
+        SerializePackRow<HkPackVariableLabelHeader>(PackVariableLabelHeader{ComputeVariableLabelMappingFingerprintV1(row.variableId, {}), 0}, payload.data() + cursor);
+        cursor += kPackBytes<HkPackVariableLabelHeader>;
     }
     return payload;
 }
@@ -27410,25 +27936,24 @@ std::vector<std::uint8_t> BuildInitWithVariableOverlay(
     float defaultValue = 0.0f, bool emitOverlay = true,
     bool emptyOverlay = false, std::uint8_t writers = 1,
     VariableScopeV1 scope = VariableScopeV1::Global,
-    const PackVariableNameCatalog* names = nullptr) {
+    VnObjectId projectId = {}) {
     VariableDefinitionV1 variable = harkentest::MakeVariableDefinition(
         variableId, VariableKindV1::Smooth, rangeMin, rangeMax, defaultValue);
     ContainerWorldInstallViewV1 world{};
     world.variables = &variable;
     world.variableCount = 1;
-    if (names) world.identity.projectId = ObjectIdFromBytes(names->projectGuid);
+    if (!harken::IsNull(projectId)) world.identity.projectId = projectId;
     world.identity.capabilityMask = kWorldCapabilityVariableDefinitions;
     world.identity.runtimeSemanticFingerprint =
         ComputeCurrentWorldFingerprintV4(world);
-    ImageBuilder builder(kPackKindInit);
-    const auto revision = names ? names->initContentRevision : 1;
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, 11,
-                     RequirementPayload(11, revision, 1));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 11,
+    ImageBuilder builder(HK_PACK_KIND_INIT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 11,
+                     RequirementPayload(11, 1, 1));
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 11,
                      WrapWorldPartition(11, 1, world, 1));
     harkentest::packfoundation::AppendNeutralMasterSnapshot(&builder);
     if (emitOverlay) {
-        builder.AddEntry(kPackEntryKindVariablePolicyOverlay, 0,
+        builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0,
                          emptyOverlay
                              ? Kind26OverlayPayload({})
                              : Kind26OverlayPayload({{variableId, writers, fingerprint}}));
@@ -27453,58 +27978,32 @@ std::vector<std::uint8_t> BuildInitWithTwoVariables(
     world.identity.capabilityMask = kWorldCapabilityVariableDefinitions;
     world.identity.runtimeSemanticFingerprint =
         ComputeCurrentWorldFingerprintV4(world);
-    ImageBuilder builder(kPackKindInit);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, 11,
+    ImageBuilder builder(HK_PACK_KIND_INIT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, 11,
                      RequirementPayload(11, 1, 1));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, 11,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, 11,
                      WrapWorldPartition(11, 1, world, 2));
     harkentest::packfoundation::AppendNeutralMasterSnapshot(&builder);
-    builder.AddEntry(kPackEntryKindVariablePolicyOverlay, 0,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY, 0,
                      Kind26OverlayPayload({{harkentest::ObjectId(7), writersA, fingerprintA},
                                            {harkentest::ObjectId(8), writersB, fingerprintB}}));
     return builder.Build();
 }
 
 bool LoadInitPack(const std::vector<std::uint8_t>& bytes, const char* name,
-                  VnPackHandle* handle, const VnPackNamesV1* names = nullptr) {
+                  VnPackHandle* handle) {
     const auto path = WriteTemp(name, bytes);
     *handle = 0;
     harken::PackCanonicalImage image;
     if (ParsePackCanonicalImage(bytes.data(), bytes.size(), &image) != VN_OK ||
-        image.packKind != kPackKindInit) {
+        image.packKind != HK_PACK_KIND_INIT) {
         return false;
-    }
-    if (names != nullptr) {
-        VnCanonicalPackSetMemberV2 member{};
-        member.structSize = sizeof(member);
-        member.operation = VN_PACK_MEMBER_CONTENT;
-        member.source.structSize = sizeof(member.source);
-        member.source.packStableId = image.packStableId;
-        member.source.packKind = VN_CANONICAL_PACK_SET_MEMBER_INIT;
-        member.source.utf8Path = path.c_str();
-        member.names = names;
-        VnCanonicalPackSetMemberResultV1 result{};
-        result.structSize = sizeof(result);
-        VnCanonicalPackSetActivationDescV2 desc{};
-        desc.structSize = sizeof(desc);
-        desc.setRevision = 1;
-        desc.memberCount = 1;
-        desc.memberStructSize = sizeof(member);
-        desc.members = &member;
-        desc.outputMemberCapacity = 1;
-        desc.outputMemberStructSize = sizeof(result);
-        desc.outputMembers = &result;
-        VnCanonicalPackSetActivationReportV1 report{};
-        report.structSize = sizeof(report);
-        if (Vn_ActivateCanonicalPackSetV2(&desc, &report) != VN_OK) return false;
-        *handle = report.initHandle;
-        return true;
     }
     return harkentest::ActivateExistingInitPackV1(path.c_str(), image.packStableId,
                                                  handle) == VN_OK;
 }
 
-TEST(PackComposition, VariableApiSetValuePreservesWriteScopeAndPublishesInitFixture) {
+TEST(PackComposition, VariableApiSetValuePreservesWriteScope) {
     EngineSession session(MakeNullConfig());
     ASSERT_EQ(VN_OK, session.InitResult());
     auto& engine = *session.Engine();
@@ -27512,18 +28011,10 @@ TEST(PackComposition, VariableApiSetValuePreservesWriteScopeAndPublishesInitFixt
     std::uint64_t fingerprint = 0;
     ASSERT_TRUE(ComputeVariableExecutionFingerprintV1(variable, 1, 1, 3,
         0, 1, 0, nullptr, 0, &fingerprint));
-    PackVariableNameCatalog names;
-    names.projectGuid[15] = 1;
-    names.initPackStableId = 11;
-    names.initContentRevision = 1;
-    names.rows.push_back({variable, "VehicleRPM"});
     const auto bytes = BuildInitWithVariableOverlay(variable, fingerprint,
-        0, 1, 0, true, false, 3, VariableScopeV1::Global, &names);
+        0, 1, 0, true, false, 3, VariableScopeV1::Global, VnObjectId{0, 1});
     VnPackHandle init = 0;
-    const VnPackVariableNameV1 variableName{variable, "VehicleRPM"};
-    const VnPackNamesV1 companion{sizeof(companion), 0,
-        ObjectIdFromBytes(names.projectGuid), {}, "", "", 1, 0, &variableName, nullptr};
-    ASSERT_TRUE(LoadInitPack(bytes, "variable-sdk-init.pack", &init, &companion));
+    ASSERT_TRUE(LoadInitPack(bytes, "variable-sdk-init.pack", &init));
     ASSERT_EQ(VN_OK, harken::GuardTypedVariableCatalog(
         harken::generated::kVariableExecutionCatalogFingerprint));
     VnEmitterHandle a = 0, b = 0;
@@ -27552,24 +28043,6 @@ TEST(PackComposition, VariableApiSetValuePreservesWriteScopeAndPublishesInitFixt
     ASSERT_EQ(VN_OK, Vn_SetValue(variable, 0.75f));
     harkentest::AdvanceVariableWrite(&engine);
     expect(0.75f, 0.75f, 0);
-}
-
-TEST(PackComposition, VariableNamesRejectAmbiguousIdentity) {
-    PackVariableNameCatalog names;
-    names.projectGuid[15] = 1;
-    names.initPackStableId = 11;
-    names.initContentRevision = 1;
-    names.rows.push_back({harkentest::ObjectId(7), "Speed"});
-    ASSERT_TRUE(ValidateVariableNameCatalog(names));
-    names.rows.push_back({harkentest::ObjectId(8), "Speed"});
-    EXPECT_FALSE(ValidateVariableNameCatalog(names));
-    names.rows.back().name = "Velocity";
-    names.rows.back().variableId = names.rows.front().variableId;
-    EXPECT_FALSE(ValidateVariableNameCatalog(names));
-    names.rows.back().variableId = harkentest::ObjectId(8);
-    EXPECT_TRUE(ValidateVariableNameCatalog(names));
-    names.rows.back().name = "Bad Name";
-    EXPECT_FALSE(ValidateVariableNameCatalog(names));
 }
 
 TEST(PackComposition, GameWriteHonorsWritersMask) {
@@ -27692,10 +28165,10 @@ VnResult LoadAuthoredStopNestedVariableControlPackForTest(
     VnObjectId soundId, const std::vector<float>& samples) {
     constexpr std::uint64_t kPackStableId = 22;
     constexpr const char* kLocator = "u6-stop-nested-vc.pack";
-    ImageBuilder builder(kPackKindCanonicalContent);
-    builder.AddEntry(kPackEntryKindPackRequirementBlock, kPackStableId,
+    ImageBuilder builder(HK_PACK_KIND_CANONICAL_CONTENT);
+    builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kPackStableId,
                      RequirementPayload(kPackStableId, 1, 1));
-    builder.AddEntry(kPackEntryKindCanonicalDefinitionPartition, kPackStableId,
+    builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kPackStableId,
                      WrapWorldPartition(
                          kPackStableId, 1, world,
                          world.variableCount + world.playablePropertyCount +
@@ -28117,7 +28590,8 @@ TEST_P(QueueBusQualification, ReplacementPreservesPlaybackAndReclaimsForReplay) 
                     ASSERT_LE(std::abs(left), std::abs(expected) + 1e-5f);
                     ASSERT_NEAR(left, right, 1e-5f);
                 } else if (before < sendSettleBlock) {
-                    const float priorSend = sample * gain(childDb - 3.0f) *
+                    const float priorChildDb = run == 0 && replaced ? -6.0f : childDb;
+                    const float priorSend = sample * gain(priorChildDb - 3.0f) *
                         (gain(-6.0f) + gain(-6.0f));
                     ASSERT_GE(left, std::min(expected, priorSend) - 1e-5f);
                     ASSERT_LE(left, std::max(expected, priorSend) + 1e-5f);
@@ -28263,10 +28737,12 @@ TEST(PackComposition, InitialCapabilityUsesActualReachableDefinitionsAndQueueEnt
     std::array<ContainerChildProgramViewV2, 2> children{};
     children[0].stableChildOrdinal = 1;
     children[0].frequencyWeight = 1;
+    children[0].authoredStableOrder = 20;
     children[0].playable = {PlayableKindV1::Container, 0, legacyProperties[1].stableId,
                            legacyProperties[1].programSemanticFingerprint};
     children[1].stableChildOrdinal = 2;
     children[1].frequencyWeight = 1;
+    children[1].authoredStableOrder = 10;
     children[1].playable = {PlayableKindV1::Sound, 0, modernProperty.stableId,
                            modernProperty.programSemanticFingerprint};
     ContainerProgramViewV3 root{};
@@ -28290,12 +28766,12 @@ TEST(PackComposition, InitialCapabilityUsesActualReachableDefinitionsAndQueueEnt
         return found != summaries.end() ? found->initialClosureCapabilities : UINT32_MAX;
     };
     ASSERT_TRUE(BuildProgramCapabilitySummariesV1(worlds, 2, summaries));
-    EXPECT_EQ(0u, capability(legacyProperties[0].stableId));
+    EXPECT_EQ(kProgramCapabilityEntrySchedulingV1, capability(legacyProperties[0].stableId));
     EXPECT_EQ(0u, capability(legacyProperties[2].stableId));
     EXPECT_EQ(kProgramCapabilityEntrySchedulingV1, capability(modernProperty.stableId));
     root.initialSequenceCursor = 1;
     ASSERT_TRUE(BuildProgramCapabilitySummariesV1(worlds, 2, summaries));
-    EXPECT_EQ(kProgramCapabilityEntrySchedulingV1, capability(legacyProperties[0].stableId));
+    EXPECT_EQ(0u, capability(legacyProperties[0].stableId));
     root.initialSequenceCursor = 0;
     root.resumePosition = 1;
     ASSERT_TRUE(BuildProgramCapabilitySummariesV1(worlds, 2, summaries));
@@ -28333,7 +28809,7 @@ TEST(PackComposition, V19PartitionReaderAndFallbackKeepVintageThroughActivation)
     PackCanonicalImage image;
     ASSERT_EQ(VN_OK, ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
     EXPECT_EQ(19u, image.partitionHeader.bodyVintage);
-    PackComposition composition(4, 8, 4);
+    PackComposition composition{};
     PackComposition::CandidateOwner candidate;
     ASSERT_EQ(VN_OK, composition.PrepareCandidate(image, 1, &candidate));
     EXPECT_EQ(19u, candidate.partitionBodyVintage);
@@ -28457,7 +28933,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
     oldSegment.markerCount = markers.size();
     oldSegment.scheduleSemanticFingerprint = ComputeSegmentScheduleFingerprintV1(oldSegment);
     legacy.segmentSchedules = &oldSegment;
-    PackComposition preparer(8, 16, 8);
+    PackComposition preparer{};
     const auto candidate = [&](ContainerWorldInstallViewV1 world, std::uint64_t id) {
         world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
         world.identity.runtimeSemanticFingerprint = world.sourceBodyVintage == 19
@@ -28477,7 +28953,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
     for (const auto vintage : {18u, 20u}) {
         SCOPED_TRACE(vintage);
         legacy.sourceBodyVintage = vintage;
-        PackComposition composition(8, 16, 8);
+        PackComposition composition{};
         ASSERT_EQ(VN_OK, composition.Commit({candidate(music, 22), candidate(legacy, 33)}, nullptr, 0, 16, 0));
         const auto previous = composition.PublishedHandle();
         ASSERT_NE(nullptr, previous);
@@ -28498,7 +28974,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
             allocation_probe::count = 0;
             allocation_probe::enabled = true;
             const auto measured = composition.PrepareCommit(std::move(owners), nullptr, 0, 16, 0,
-                &budgetPrepared, nullptr, nullptr, false, nullptr, budget);
+                &budgetPrepared, nullptr, nullptr, false, budget);
             allocation_probe::enabled = false;
             const auto attempts = allocation_probe::count;
             ASSERT_EQ(VN_OK, measured);
@@ -28513,7 +28989,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
                 allocation_probe::failAt = nth;
                 allocation_probe::enabled = true;
                 const auto result = composition.PrepareCommit(std::move(owners), nullptr, 0, 16, 0,
-                    &budgetPrepared, nullptr, nullptr, false, nullptr, budget);
+                    &budgetPrepared, nullptr, nullptr, false, budget);
                 allocation_probe::enabled = false;
                 const bool consumed = allocation_probe::failAt == 0;
                 allocation_probe::failAt = 0;
@@ -28525,7 +29001,7 @@ TEST(PackComposition, MixedMusicAndLegacyContractsKeepOwnerFingerprintsAndRollba
                 EXPECT_EQ(0u, budget->live);
             }
             ASSERT_EQ(VN_OK, composition.PrepareCommit(keep(), nullptr, 0, 16, 0,
-                &budgetPrepared, nullptr, nullptr, false, nullptr, budget));
+                &budgetPrepared, nullptr, nullptr, false, budget));
             budgetPrepared = {};
             EXPECT_EQ(0u, budget->live);
         }

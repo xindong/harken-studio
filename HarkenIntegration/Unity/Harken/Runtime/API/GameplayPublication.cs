@@ -4,6 +4,7 @@ using System.Linq;
 
 namespace Harken
 {
+    [Obsolete("Use ActionCatalog.")]
     public readonly struct PackManifestEntry
     {
         public PackManifestEntry(string name, ulong packStableId, string path,
@@ -27,6 +28,7 @@ namespace Harken
         public uint VariantKey { get; }
     }
 
+    [Obsolete("Use ActionCatalog.")]
     public readonly struct PackIndexEntry
     {
         public PackIndexEntry(string id, string name, string basePlatform, string path)
@@ -43,62 +45,69 @@ namespace Harken
         public string Path { get; }
     }
 
+    [Obsolete("Use ActionCatalogEntry.")]
     public sealed class GameplayAction
     {
-        internal GameplayAction(string name, VnObjectId id, ulong revision,
-            ulong callable, ulong owner, ulong closure)
+        internal GameplayAction(ActionCatalogEntry entry)
         {
-            Name = name; ActionStableId = id; NameBindingRevision = revision;
-            CallableFingerprint = callable; OwnerPackStableId = owner; ProviderClosureFingerprint = closure;
+            Name = entry.Name;
+            ActionStableId = entry.ActionId;
+            OwnerPackStableId = entry.PackStableId;
         }
         public string Name { get; }
         public VnObjectId ActionStableId { get; }
-        public ulong NameBindingRevision { get; }
-        public ulong CallableFingerprint { get; }
+        public ulong NameBindingRevision => 0;
+        public ulong CallableFingerprint => 0;
         public ulong OwnerPackStableId { get; }
-        public ulong ProviderClosureFingerprint { get; }
+        public ulong ProviderClosureFingerprint => 0;
     }
 
+    [Obsolete("Use ActionCatalog.")]
     public sealed class RetiredGameplayAction
     {
-        internal RetiredGameplayAction(string name, VnObjectId id, ulong revision, uint reason)
-        {
-            Name = name; LastActionStableId = id;
-            LastNameBindingRevision = revision; Reason = reason;
-        }
-        public string Name { get; }
-        public VnObjectId LastActionStableId { get; }
-        public ulong LastNameBindingRevision { get; }
-        public uint Reason { get; }
+        private RetiredGameplayAction() { }
+        public string Name => null;
+        public VnObjectId LastActionStableId => default;
+        public ulong LastNameBindingRevision => 0;
+        public uint Reason => 0;
     }
 
+    [Obsolete("Use ActionCatalog.")]
     public sealed class GameplayPublication
     {
+        private readonly ActionCatalog catalog;
         private readonly Dictionary<string, GameplayAction> actionsByName;
         private readonly Dictionary<VnObjectId, GameplayAction> actionsById;
         private readonly Dictionary<ulong, PackManifestEntry> packsById;
 
-        internal GameplayPublication(PackIndexEntry platform, string language, PackManifestEntry[] packs,
-            string projectId, ulong initId, ulong revision, ulong digest,
-            GameplayAction[] actions, RetiredGameplayAction[] retired)
+        internal GameplayPublication(ActionCatalogSnapshot snapshot)
         {
-            Platform = platform; Language = language; ProjectId = projectId;
-            InitPackStableId = initId; InitContentRevision = revision; Digest = digest;
-            Actions = Array.AsReadOnly(actions); RetiredActions = Array.AsReadOnly(retired);
-            Packs = Array.AsReadOnly(packs);
+            catalog = snapshot.Catalog;
+            InitContentRevision = snapshot.Init.Facts.contentRevision;
+            GameplayAction[] actions = catalog.Actions.Select(entry => new GameplayAction(entry)).ToArray();
+            var packs = new List<PackManifestEntry>
+            {
+                new PackManifestEntry("Init", snapshot.Init.Facts.packStableId, "Init.bytes", string.Empty,
+                    snapshot.Init.Facts.contentHash, Array.Empty<string>())
+            };
+            packs.AddRange(snapshot.Actions.Select(row => new PackManifestEntry(row.Key,
+                row.Value.Input.Facts.packStableId, row.Value.Path + ".bytes", string.Empty,
+                row.Value.Input.Facts.contentHash, Array.Empty<string>())));
+            Actions = Array.AsReadOnly(actions);
+            Packs = packs.AsReadOnly();
             actionsByName = actions.ToDictionary(row => row.Name, StringComparer.Ordinal);
             actionsById = actions.ToDictionary(row => row.ActionStableId);
             packsById = packs.ToDictionary(row => row.PackStableId);
         }
 
-        public PackIndexEntry Platform { get; }
-        public string Language { get; }
-        public string ProjectId { get; }
-        public ulong InitPackStableId { get; }
+        public PackIndexEntry Platform => default;
+        public string Language => catalog.Language;
+        public string ProjectId => catalog.ProjectId;
+        public ulong InitPackStableId => catalog.InitPackStableId;
         public ulong InitContentRevision { get; }
-        public ulong Digest { get; }
+        public ulong Digest => 0;
         public IReadOnlyList<GameplayAction> Actions { get; }
-        public IReadOnlyList<RetiredGameplayAction> RetiredActions { get; }
+        public IReadOnlyList<RetiredGameplayAction> RetiredActions => Array.Empty<RetiredGameplayAction>();
         public IReadOnlyList<PackManifestEntry> Packs { get; }
         public PackManifestEntry InitPack => packsById[InitPackStableId];
         public bool TryFindAction(string name, out GameplayAction action)
@@ -110,39 +119,6 @@ namespace Harken
         public bool TryFindPack(ulong id, out PackManifestEntry pack) => packsById.TryGetValue(id, out pack);
 
         public VnResult GetActionPreparationOrder(string[] names, string projectId, out ulong[] ids)
-        {
-            ids = Array.Empty<ulong>();
-            if (names == null) return VnResult.VN_INVALID_ARG;
-            if (projectId != ProjectId) return VnResult.VN_GAMEPLAY_WRONG_PROJECT;
-            var found = new List<ulong>();
-            foreach (string name in names)
-            {
-                if (!TryFindAction(name, out GameplayAction action)) return VnResult.VN_UNKNOWN_ID;
-                if (!found.Contains(action.OwnerPackStableId)) found.Add(action.OwnerPackStableId);
-            }
-            ids = found.ToArray();
-            return VnResult.VN_OK;
-        }
-
-        public static VnResult Parse(string inventoryJson, string selectedJson, string language,
-            out GameplayPublication publication, out string error)
-        {
-            publication = null;
-            error = "Legacy Pack manifests are unsupported. Re-export with the current Studio and use PackBootstrap.StartDirectory or PackSource.";
-            return VnResult.VN_PACK_INCOMPATIBLE;
-        }
-
-        public static VnResult Read(string platformDirectory, string language,
-            out GameplayPublication publication, out string error)
-        {
-            return Parse(null, null, language, out publication, out error);
-        }
-
-        public VnResult ValidateInit(byte[] bytes, out string error)
-        {
-            error = "Legacy gameplay publications are unsupported. Re-export with the current Studio.";
-            return VnResult.VN_PACK_INCOMPATIBLE;
-        }
+            => catalog.GetPreparationOrder(names, projectId, out ids);
     }
-
 }

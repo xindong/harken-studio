@@ -1,6 +1,7 @@
 #include "Core/Components/VSelection.h"
 #include "ProjectPlatform.h"
 #include "Components/VMixNode.h"
+#include "Components/VConversion.h"
 #include "FieldGroupProjectAdapter.h"
 
 #include "ProjectTypes.h"
@@ -10,31 +11,7 @@
 #include <QRegularExpression>
 #include <QSet>
 
-#include <cmath>
-
-namespace VNX {
-
-ProjectPlatformProfile ProjectPlatformProfile::fromBasePlatform(BasePlatform platform)
-{
-    PlatformProfile profile;
-    switch (platform) {
-    case BasePlatform::Windows: profile = PlatformProfileManager::createWindowsDefault(); break;
-    case BasePlatform::macOS: profile = PlatformProfileManager::createMacOSDefault(); break;
-    case BasePlatform::Linux: profile = PlatformProfileManager::createLinuxDefault(); break;
-    case BasePlatform::Android: profile = PlatformProfileManager::createAndroidDefault(); break;
-    case BasePlatform::iOS: profile = PlatformProfileManager::createiOSDefault(); break;
-    }
-    return {profile.performResample, profile.sizePolicies};
-}
-
-QJsonObject ProjectPlatformProfile::toJson() const
-{
-    QJsonArray policies;
-    for (const auto& policy : sizePolicies)
-        policies.append(policy.toJson());
-    return {{QStringLiteral("performResample"), performResample},
-            {QStringLiteral("sizePolicies"), policies}};
-}
+namespace harken::studio {
 
 QJsonObject ProjectPlatform::toJson() const
 {
@@ -42,7 +19,6 @@ QJsonObject ProjectPlatform::toJson() const
                      {QStringLiteral("name"), name},
                      {QStringLiteral("basePlatform"),
                       ProjectPlatformSemantics::basePlatformName(basePlatform)}};
-    json.insert(QStringLiteral("profile"), profile.toJson());
     return json;
 }
 
@@ -55,67 +31,10 @@ bool fail(QString* error, const QString& message)
     return false;
 }
 
-bool readConfig(const QJsonValue& value, ConversionParameters* config)
-{
-    if (!value.isObject()) return false;
-    const QJsonObject json = value.toObject();
-    const QJsonObject defaults = ConversionParameters{}.toJson();
-    if (json.keys() != defaults.keys()) return false;
-    for (auto it = defaults.begin(); it != defaults.end(); ++it) {
-        if (json.value(it.key()).type() != it.value().type()) return false;
-    }
-    for (const auto& key : {"format", "vorbisEncodeMode", "targetSampleRate",
-                            "vorbisAverageBitrate", "vorbisMinBitrate", "vorbisMaxBitrate"}) {
-        const double number = json.value(QLatin1String(key)).toDouble();
-        if (number < 0 || number > UINT32_MAX || std::trunc(number) != number)
-            return false;
-    }
-    if (json.value(QStringLiteral("format")).toInteger() > 5
-        || json.value(QStringLiteral("vorbisEncodeMode")).toInteger() > 1
-        || json.value(QStringLiteral("targetSampleRate")).toInteger() == 0
-        || json.value(QStringLiteral("vorbisQuality")).toDouble() < -0.1
-        || json.value(QStringLiteral("vorbisQuality")).toDouble() > 1.0)
-        return false;
-    *config = ConversionParameters::fromJson(json);
-    return true;
-}
-
-bool readProfile(const QJsonValue& value, ProjectPlatformProfile* profile)
-{
-    if (!value.isObject()) return false;
-    const QJsonObject json = value.toObject();
-    ProjectPlatformProfile parsed;
-    parsed.sizePolicies.clear();
-    if (json.keys() != QStringList{QStringLiteral("performResample"), QStringLiteral("sizePolicies")}
-        || !json.value(QStringLiteral("performResample")).isBool()
-        || !json.value(QStringLiteral("sizePolicies")).isArray())
-        return false;
-    parsed.performResample = json.value(QStringLiteral("performResample")).toBool();
-    const auto readBound = [](const QJsonValue& value) {
-        return value.isDouble() && value.toInteger(-1) >= 0
-            && static_cast<double>(value.toInteger()) == value.toDouble();
-    };
-    for (const auto& value : json.value(QStringLiteral("sizePolicies")).toArray()) {
-        if (!value.isObject()) return false;
-        const auto row = value.toObject();
-        const auto maximum = row.value(QStringLiteral("maxBytes"));
-        SizePolicy policy;
-        if (row.keys() != QStringList{QStringLiteral("config"), QStringLiteral("maxBytes")}
-            || (!maximum.isNull() && !readBound(maximum))
-            || !readConfig(row.value(QStringLiteral("config")), &policy.config))
-            return false;
-        if (!maximum.isNull()) policy.maxBytes = static_cast<uint64_t>(maximum.toInteger());
-        parsed.sizePolicies.push_back(std::move(policy));
-    }
-    if (!validateSizePolicies(parsed.sizePolicies)) return false;
-    *profile = std::move(parsed);
-    return true;
-}
-
 class ReferenceValidator
 {
 public:
-    explicit ReferenceValidator(const QVector<ProjectPlatform>& platforms)
+    explicit ReferenceValidator(const QVector<ProjectPlatform>& platforms) : platforms_(platforms)
     {
         for (const auto& platform : platforms) ids_.insert(platform.id);
     }
@@ -142,6 +61,22 @@ public:
             if (id && seen.contains(*id))
                 errors.append(QStringLiteral("Duplicate platform ID at %1").arg(path));
             if (id) seen.insert(*id);
+        }
+    }
+
+    void rowPlatforms(const QJsonValue& rows, const QString& path)
+    {
+        qsizetype index = 0;
+        for (const auto& value : rows.toArray()) {
+            const auto rowPath = path + QStringLiteral("[%1]/platforms").arg(index++);
+            const auto platforms = value.toObject().value(QStringLiteral("platforms"));
+            if (!platforms.isUndefined() && !platforms.isObject()) {
+                errors.append(QStringLiteral("Row platform values must be an object at %1").arg(rowPath));
+                continue;
+            }
+            const auto cells = platforms.toObject();
+            for (auto cell = cells.begin(); cell != cells.end(); ++cell)
+                reference(cell.key(), rowPath + QChar('/') + cell.key());
         }
     }
 
@@ -177,6 +112,11 @@ public:
                         errors.append(QStringLiteral("Duplicate platform scope at %1").arg(rowPath));
                     keys.insert(key);
                 }
+            } else if (it.key() == QStringLiteral("conversion") && childPath.endsWith(QStringLiteral("/components/conversion"))) {
+                QString error;
+                if (!it.value().isObject() || !ConversionConfig::fromJson(it.value().toObject(), &error))
+                    errors.append(QStringLiteral("Invalid Conversion at %1: %2").arg(childPath,
+                        error.isEmpty() ? QStringLiteral("Invalid configuration") : error));
             } else if (it.key() == QStringLiteral("sources")) {
                 QString error;
                 const auto sources = it->isObject()
@@ -195,8 +135,8 @@ public:
                     errors.append(error + QStringLiteral(" at ") + childPath);
                     continue;
                 }
-                for (auto p = selections->platforms.cbegin(); p != selections->platforms.cend(); ++p)
-                    reference(p.key(), childPath + QChar('/') + p.key());
+                for (const auto& platform : selections->platformIds())
+                    reference(idString(platform), childPath + QChar('/') + idString(platform));
             } else if (it.key() == QStringLiteral("effectsPlatforms")) {
                 if (!it.value().isObject()) {
                     errors.append(QStringLiteral("Effect platforms must be an object at %1").arg(childPath));
@@ -205,6 +145,9 @@ public:
                 const auto rows = it.value().toObject();
                 for (auto row = rows.begin(); row != rows.end(); ++row)
                     reference(row.key(), childPath + QChar('/') + row.key());
+            } else if (it.key() == QStringLiteral("sends") || it.key() == QStringLiteral("sidechains")) {
+                rowPlatforms(it.value(), childPath);
+                object(it.value(), childPath);
             } else if (it.key() == QStringLiteral("fieldGroups")) {
                 const auto groups = it.value().toObject();
                 const auto platforms = groups.value(QStringLiteral("platforms"));
@@ -213,6 +156,11 @@ public:
                 const auto rows = platforms.toObject();
                 for (auto row = rows.begin(); row != rows.end(); ++row)
                     reference(row.key(), childPath + QChar('/') + row.key());
+                const auto shared = groups.value(QStringLiteral("shared")).toObject();
+                for (const auto& [group, field] : {std::pair{"send", "sends"}, std::pair{"sidechain", "sidechains"}})
+                    rowPlatforms(shared.value(QLatin1String(group)).toObject().value(QStringLiteral("values"))
+                                     .toObject().value(QLatin1String(field)),
+                                 childPath + QStringLiteral("/shared/%1/values/%2").arg(group, field));
             } else {
                 object(it.value(), childPath);
             }
@@ -222,6 +170,7 @@ public:
     QStringList errors;
 
 private:
+    const QVector<ProjectPlatform>& platforms_;
     QSet<ProjectPlatformId> ids_;
 };
 
@@ -324,10 +273,6 @@ bool validatePlatforms(const QVector<ProjectPlatform>& platforms, QString* error
         names.insert(name);
         if (!parseBasePlatform(basePlatformName(platform.basePlatform)))
             return fail(error, QStringLiteral("Invalid base platform"));
-        if (!validateSizePolicies(platform.profile.sizePolicies, error)) return false;
-        ProjectPlatformProfile profile;
-        if (!readProfile(platform.profile.toJson(), &profile))
-            return fail(error, QStringLiteral("Invalid platform conversion profile"));
     }
     return true;
 }
@@ -344,12 +289,10 @@ bool platformsFromJson(const QJsonValue& value, QVector<ProjectPlatform>* platfo
         if (!value.isObject() || !id || !base || !json.value(QStringLiteral("name")).isString())
             return fail(error, QStringLiteral("Invalid project platform definition"));
         for (const auto& key : json.keys()) {
-            if (!QStringList{"id", "name", "basePlatform", "profile"}.contains(key))
+            if (!QStringList{"id", "name", "basePlatform"}.contains(key))
                 return fail(error, QStringLiteral("Unknown project platform field: %1").arg(key));
         }
         ProjectPlatform platform{*id, json.value(QStringLiteral("name")).toString(), *base};
-        if (!readProfile(json.value(QStringLiteral("profile")), &platform.profile))
-            return fail(error, QStringLiteral("A platform resampling flag and strictly increasing size limits ending with Infinite are required; legacy profiles are unsupported."));
         parsed.append(std::move(platform));
     }
     if (!validatePlatforms(parsed, error)) return false;
@@ -408,6 +351,9 @@ QVector<ProjectItem*> referenceOwners(const ProjectData& project)
 bool validateProject(const ProjectData& project, QString* error)
 {
     if (!validatePlatforms(project.platforms, error)) return false;
+    for (auto it = project.defaultConversionRefs.cbegin(); it != project.defaultConversionRefs.cend(); ++it)
+        if (!find(project.platforms, it.key()))
+            return fail(error, QStringLiteral("Default Conversion references an unknown platform"));
     QJsonObject root{{QStringLiteral("deployPlatforms"), platformsToJson(project.platforms)}};
     QMap<QString, QJsonObject> documents;
     for (const auto* item : referenceOwners(project)) {
@@ -421,6 +367,7 @@ bool validateProject(const ProjectData& project, QString* error)
         addGroups(item->fieldGroups.send);
         addGroups(item->fieldGroups.spatialRating);
         addGroups(item->fieldGroups.effects);
+        addGroups(item->fieldGroups.conversion);
         json.insert(QStringLiteral("fieldGroups"), QJsonObject{{QStringLiteral("platforms"), fieldGroupPlatforms}});
         if (const auto* mix = item->comp<VMixNode>()) {
             QJsonObject platforms;

@@ -19,6 +19,8 @@ add_library(harken_editor_common STATIC
     PaneSectionStack.h
     DialogFormLayout.cpp
     DialogFormLayout.h
+    InspectorTabContainer.cpp
+    InspectorTabContainer.h
     DropZoneWidget.cpp
     DropZoneWidget.h
     FocusFilter.h
@@ -52,6 +54,8 @@ add_library(harken_editor_common STATIC
     ResizableTableView.h
     MatrixTableWidget.cpp
     MatrixTableWidget.h
+    ToolBarComboBox.cpp
+    ToolBarComboBox.h
     MenuComboBox.cpp
     MenuComboBox.h
     MenuActionButton.cpp
@@ -66,8 +70,6 @@ add_library(harken_editor_common STATIC
     NumericToolTip.h
     RehearsalSlider.cpp
     RehearsalSlider.h
-    AxisRehearsalRow.cpp
-    AxisRehearsalRow.h
     RangeField.cpp
     RangeField.h
     ReferenceImpactDialog.cpp
@@ -78,6 +80,7 @@ add_library(harken_editor_common STATIC
     HeaderResizeHighlight.h
     ProportionalTreeWidget.cpp
     ProportionalTreeWidget.h
+    TreeExpansion.h
     SearchField.cpp
     SearchField.h
     SegmentedControl.cpp

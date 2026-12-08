@@ -1,5 +1,6 @@
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
+#include <harken/HarkenDevelopment.h>
 
 #include "MonitorCaptureHubTestHooks.h"
 #include "Common/TestUtil.h"
@@ -278,18 +279,14 @@ TEST(MonitorHubFanout, SlowSessionDropsFanoutOnly) {
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(fast));
 }
 
-TEST(MonitorHubFanout, InternalRecorderAndRemoteAreIndependent) {
+TEST(MonitorHubFanout, InternalRemoteQueuesAreIndependent) {
     harkentest::EngineSession engine(harkentest::MakeNullConfig());
     ASSERT_EQ(VN_OK, engine.InitResult());
-    harken::monitor::EnableInternalConsumersForTests(7);
+    harken::monitor::EnableInternalConsumersForTests(3);
     ASSERT_TRUE(harken::monitor::PublishSyntheticTimeSeriesForTests(2));
     harken::monitor::DrainOnceForTests();
     EXPECT_GE(harken::monitor::InternalQueuedCountForTests(0), 1u);
     EXPECT_GE(harken::monitor::InternalQueuedCountForTests(1), 1u);
-    EXPECT_GE(harken::monitor::InternalQueuedCountForTests(2), 1u);
-    const VnMonitorDropSummary recorder = harken::monitor::InternalDropForTests(0);
-    EXPECT_TRUE(recorder.stage == 0 ||
-                recorder.stage == VN_MONITOR_DROP_RECORDER_QUEUE);
 }
 
 TEST(MonitorHubFanout, AllocationFailureDropsRecordAndPreservesQueueBudget) {
@@ -342,7 +339,6 @@ TEST(MonitorHubFanout, ProducerRingDropUsesSourceStage) {
               producer.firstSourceSequence);
     EXPECT_EQ(producer.firstSourceSequence, producer.lastSourceSequence);
     EXPECT_EQ(harken::monitor::PackedTimeSeriesBytesForTests(), producer.byteCount);
-    harken::monitor::StartDrainForTests();
 
     VnMonitorSessionDesc desc = MakeTimeSeriesDesc(4096);
     VnMonitorSessionHandle handle = 0;
@@ -359,6 +355,8 @@ TEST(MonitorHubFanout, ProducerRingDropUsesSourceStage) {
               one.stage);
     EXPECT_GE(one.recordCount, 1u);
     EXPECT_EQ(VN_OK, Vn_MonitorCloseSession(handle));
+    // Draining into this session while inspecting the producer can also overflow its own queue.
+    harken::monitor::StartDrainForTests();
 }
 
 TEST(MonitorHubFanout, CloseThenOpenSameSlotDoesNotReceiveStaleFanout) {

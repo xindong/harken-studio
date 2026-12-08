@@ -9,7 +9,7 @@
 #include "RuntimeLink.h"
 
 #include <harken/Harken.h>
-#include <harken_preview/PreviewAbi.h>
+#include <harken/HarkenDevelopment.h>
 
 #include <QtGlobal>
 
@@ -19,8 +19,8 @@
 #include <cstdint>
 #include <cstring>
 
-namespace HarkenEditor {
-namespace Bridge {
+namespace harken::studio {
+namespace bridge {
 
 namespace {
 
@@ -100,7 +100,7 @@ void mapSnapshotToDebugBuses(const VnSnapshot& snapshot,
     {
         DebugBusData d;
         const auto rawId = fromNative(snapshot.busIds[i]);
-        if (!harkenstudio::IsNull(rawId))
+        if (!harken::studio::types::IsNull(rawId))
         {
             d.busId = rawId;
             d.busIdAvailable = kAvailable;
@@ -147,6 +147,8 @@ bool getDebugPerformance(DebugPerfData& out)
         return false;
 
     out.audioCpuPercent = blockCpuPercent(snapshot.audioCpuLastUs);
+    out.vorbisDecodeLastUs = snapshot.vorbisDecodeLastUs;
+    out.vorbisDecoderCount = snapshot.vorbisDecoderCount;
     out.activeVoices = snapshot.activeVoiceCount;
     out.virtualVoices = static_cast<uint32_t>(
         std::min<uint64_t>(snapshot.parkedVoiceCount, UINT32_MAX));
@@ -210,7 +212,7 @@ bool mapSnapshotToRenderPlan(const VnSnapshot& snapshot, RenderPlanInfo& out)
     for (uint32_t i = 0; i < count; ++i)
     {
         const auto rawId = fromNative(snapshot.busIds[i]);
-        if (harkenstudio::IsNull(rawId))
+        if (harken::studio::types::IsNull(rawId))
             continue;
         if (live >= 64u)
             return false;
@@ -358,6 +360,7 @@ bool capturePlaybackPaths(std::vector<PlaybackPathObservation>& out)
             const auto& source = paths[index];
             PlaybackPathObservation path;
             path.voiceInstance = source.voiceInstance;
+            path.worldGeneration = Detail::runtimePreviewVoiceWorldGeneration(source.voiceInstance);
             path.soundId = fromNative(source.soundId);
             path.outputBusId = fromNative(source.outputBusId);
             for (uint32_t row = 0; row < source.rowCount; ++row)
@@ -386,5 +389,5 @@ IpcQueryStatus listActiveModulatorChains(std::vector<ActiveModulatorChainInfo>& 
     return unavailableStatus();
 }
 
-} // namespace Bridge
-} // namespace HarkenEditor
+} // namespace bridge
+} // namespace harken::studio

@@ -7,11 +7,16 @@
 // closed-form outputs live in the golden cases.
 #include "Common/ObjectIdTestSupport.h"
 #include <harken/Harken.h>
+#include <harken/HarkenDevelopment.h>
 
 #include "Common/TestUtil.h"
+#include "Common/EffectPoolTestAccess.h"
+#include <thread>
+#include <atomic>
 #include "harken/dsp/Biquad.h"
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/render/BuiltinEffects.h"
+#include "harken/render/BuiltinEffectDormancy.h"
 #include "harken/render/EffectChain.h"
 
 #include <cmath>
@@ -19,20 +24,7 @@
 #include <vector>
 #include <limits>
 #include <utility>
-
-namespace harken::detail {
-struct EffectPoolTestAccess {
-    static bool SeedFreeGeneration(EffectPoolBank& bank, const EffectInstanceRef& disposed,
-                                   std::uint64_t generation) {
-        auto* slot = bank.SlotFor(disposed.type);
-        if (slot == nullptr || disposed.poolIndex >= slot->capacity ||
-            slot->states[disposed.poolIndex].load(std::memory_order_acquire) !=
-                EffectPoolBank::InstanceState::Free) return false;
-        slot->generations[disposed.poolIndex] = generation;
-        return true;
-    }
-};
-}
+#include <bit>
 
 namespace {
 
@@ -339,6 +331,201 @@ TEST(BuiltinEffectValidation, StaleHandleIsBenignAcrossEffectCalls) {
 
 // --- pooling and lifecycle ---
 
+TEST(BuiltinEffectPool, AutomaticGrowthPreservesPublishedRowsProofsAndUndrainedRetirements) {
+    harken::EffectPoolBank bank(harken::EngineConfig{});
+    const auto anchor = bank.Acquire(VN_EFFECT_GAIN);
+    ASSERT_EQ(VN_EFFECT_GAIN, anchor.type);
+    void* const address = bank.LiveStateFor(anchor);
+    const auto prepared = bank.AcquirePrepared(VN_EFFECT_GAIN);
+    harken::EffectPoolBank::PreparedCommitProof proof;
+    ASSERT_TRUE(bank.ProvePreparedCommit(prepared, {}, &proof));
+    std::atomic<bool> done{false}, invalid{false};
+    std::atomic<unsigned> reads{0};
+    std::thread reader([&] {
+        harken::memguard::AudioThreadScope audio;
+        while (!done.load(std::memory_order_acquire)) {
+            if (bank.LiveStateFor(anchor) != address) invalid.store(true);
+            reads.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    while (reads.load(std::memory_order_relaxed) == 0) std::this_thread::yield();
+    std::vector<harken::EffectInstanceRef> refs;
+    refs.reserve(4097);
+    for (unsigned i = 0; i < 4097; ++i) {
+        const auto ref = bank.Acquire(VN_EFFECT_GAIN);
+        if (ref.type != VN_EFFECT_GAIN) break;
+        refs.push_back(ref);
+    }
+    done.store(true, std::memory_order_release);
+    reader.join();
+    ASSERT_EQ(4097u, refs.size());
+    EXPECT_FALSE(invalid.load());
+    EXPECT_EQ(address, bank.LiveStateFor(anchor));
+    harken::EffectInstanceRef original{};
+    ASSERT_TRUE(bank.CaptureOriginalPreparedEffect(proof, &original));
+    EXPECT_EQ(prepared.poolIndex, original.poolIndex);
+    EXPECT_EQ(prepared.generation, original.generation);
+    proof.Release();
+    ASSERT_TRUE(bank.CancelPrepared(prepared));
+    {
+        harken::memguard::AudioThreadScope audio;
+        EXPECT_TRUE(bank.Retire(anchor));
+        for (const auto& ref : refs) EXPECT_TRUE(bank.Retire(ref));
+        for (const auto& ref : refs) EXPECT_TRUE(bank.Retire(ref));
+    }
+    EXPECT_EQ(4098u, bank.InUseOf(VN_EFFECT_GAIN));
+    EXPECT_EQ(4098u, bank.DrainRetire());
+    EXPECT_EQ(0u, bank.DrainRetire());
+    EXPECT_EQ(0u, bank.InUseOf(VN_EFFECT_GAIN));
+}
+
+TEST(BuiltinEffectPool, DelayReuseStartsCleanAfterCancellationAndAudioRetirement) {
+    harken::EffectPoolBank bank(harken::EngineConfig{});
+    for (const bool publish : {false, true}) {
+        SCOPED_TRACE(publish);
+        const auto ref = bank.AcquirePrepared(VN_EFFECT_FEEDBACK_DELAY);
+        ASSERT_EQ(VN_EFFECT_FEEDBACK_DELAY, ref.type);
+        auto* state = static_cast<harken::DelayEffectState*>(bank.StateFor(ref.type, ref.poolIndex));
+        ASSERT_NE(nullptr, state);
+        const auto samples = static_cast<std::size_t>(state->lineFrames) * harken::kMaxChannels;
+        ASSERT_NE(0u, samples);
+        std::fill_n(state->lineBase, samples, 0.5f);
+        state->writeIndex = 17;
+        state->feedback = 0.75f;
+        state->hasRendered = true;
+        if (publish) {
+            ASSERT_TRUE(bank.CommitPrepared(ref));
+            {
+                harken::memguard::AudioThreadScope audio;
+                ASSERT_TRUE(bank.Retire(ref));
+            }
+            // Retirement only transfers ownership; audio must not clear it.
+            EXPECT_EQ(0.5f, state->lineBase[0]);
+            ASSERT_EQ(1u, bank.DrainRetire());
+        } else {
+            ASSERT_TRUE(bank.CancelPrepared(ref));
+        }
+        const auto next = bank.AcquirePrepared(VN_EFFECT_FEEDBACK_DELAY);
+        ASSERT_EQ(ref.poolIndex, next.poolIndex);
+        EXPECT_GT(next.generation, ref.generation);
+        EXPECT_TRUE(std::all_of(state->lineBase, state->lineBase + samples,
+            [](float value) { return value == 0.0f; }));
+        EXPECT_EQ(0u, state->writeIndex);
+        EXPECT_EQ(0.0f, state->feedback);
+        EXPECT_FALSE(state->hasRendered);
+        ASSERT_TRUE(bank.CancelPrepared(next));
+    }
+}
+
+TEST(BuiltinEffectPool, RetiredGenerationSurvivesConcurrentLogicReuse) {
+    harken::EngineConfig config;
+    config.gainEffectPoolCapacity = 1;
+    harken::EffectPoolBank bank(config);
+    const auto old = bank.Acquire(VN_EFFECT_GAIN);
+    ASSERT_EQ(VN_EFFECT_GAIN, old.type);
+    harken::EffectInstanceRef fresh{};
+    std::atomic<unsigned> phase{0};
+    std::atomic<bool> valid{true};
+    std::thread audio([&] {
+        harken::memguard::AudioThreadScope scope;
+        if (!bank.Retire(old)) valid.store(false);
+        phase.store(1, std::memory_order_release);
+        while (phase.load(std::memory_order_acquire) != 2) std::this_thread::yield();
+        for (unsigned i = 0; i < 1000; ++i)
+            if (!bank.Retire(old) || bank.LiveStateFor(fresh) == nullptr) valid.store(false);
+        if (!bank.Retire(fresh)) valid.store(false);
+    });
+    while (phase.load(std::memory_order_acquire) != 1) std::this_thread::yield();
+    EXPECT_EQ(1u, bank.DrainRetire());
+    fresh = bank.Acquire(VN_EFFECT_GAIN);
+    phase.store(2, std::memory_order_release);
+    audio.join();
+    EXPECT_EQ(old.poolIndex, fresh.poolIndex);
+    EXPECT_GT(fresh.generation, old.generation);
+    EXPECT_TRUE(valid.load());
+    EXPECT_EQ(1u, bank.DrainRetire());
+    EXPECT_EQ(0u, bank.InUseOf(VN_EFFECT_GAIN));
+}
+
+TEST(BuiltinEffectPool, ExplicitBackingSaturatesWithoutReservingLogicalIdentities) {
+    harken::EngineConfig config;
+    config.gainEffectPoolCapacity = 2;
+    harken::EffectPoolBank bank(config);
+    const auto live = bank.Acquire(VN_EFFECT_GAIN);
+    ASSERT_EQ(VN_EFFECT_GAIN, live.type);
+    harken::EffectPoolBank::BackingDemand demand{};
+    demand[VN_EFFECT_GAIN] = 100;
+    harken::EffectPoolBank::BackingPreparation first, second;
+    ASSERT_TRUE(bank.PrepareBacking(demand, &first));
+    ASSERT_TRUE(bank.PrepareBacking(demand, &second));
+    harken::detail::ArmLogicAllocFaultForTests(1, harken::detail::LogicAllocSite::None);
+    {
+        auto use = harken::EffectPoolBank::UseBacking(&second);
+        const auto available = bank.AcquirePrepared(VN_EFFECT_GAIN);
+        EXPECT_EQ(VN_EFFECT_GAIN, available.type);
+        EXPECT_EQ(harken::kEffectTypeNone, bank.AcquirePrepared(VN_EFFECT_GAIN).type);
+        EXPECT_TRUE(bank.CancelPrepared(available));
+        const auto retry = bank.AcquirePrepared(VN_EFFECT_GAIN);
+        EXPECT_EQ(available.poolIndex, retry.poolIndex);
+        EXPECT_TRUE(bank.CancelPrepared(retry));
+        harken::EffectPoolBank::BackingPreparation nested;
+        EXPECT_FALSE(bank.PrepareBacking(demand, &nested));
+    }
+    EXPECT_EQ(1u, harken::detail::g_logicAllocFault.remaining);
+    harken::detail::DisarmLogicAllocFaultForTests();
+    bank.Recycle(live);
+}
+
+TEST(BuiltinEffectPool, AutomaticHoldsPrepareEveryTypeAndPreserveOtherHolds) {
+    harken::EffectPoolBank bank(harken::EngineConfig{});
+    harken::EffectPoolBank::BackingDemand demand{};
+    demand.fill(1);
+    harken::EffectPoolBank::BackingPreparation first, second;
+    ASSERT_TRUE(bank.PrepareBacking(demand, &first));
+    ASSERT_TRUE(bank.PrepareBacking(demand, &second));
+    const auto ordinary = bank.Acquire(VN_EFFECT_GAIN);
+    ASSERT_EQ(VN_EFFECT_GAIN, ordinary.type);
+    EXPECT_EQ(3u, bank.CapacityOf(VN_EFFECT_GAIN));
+    harken::detail::ArmLogicAllocFaultForTests(1, harken::detail::LogicAllocSite::None);
+    std::array<harken::EffectInstanceRef, harken::kEffectRegistryRowCount> a{}, b{};
+    {
+        auto use = harken::EffectPoolBank::UseBacking(&first);
+        for (const auto& registry : harken::kEffectRegistry) {
+            a[registry.effectType] = bank.AcquirePrepared(registry.effectType);
+            EXPECT_EQ(registry.effectType, a[registry.effectType].type);
+        }
+    }
+    {
+        auto use = harken::EffectPoolBank::UseBacking(&second);
+        for (const auto& registry : harken::kEffectRegistry) {
+            b[registry.effectType] = bank.AcquirePrepared(registry.effectType);
+            EXPECT_EQ(registry.effectType, b[registry.effectType].type);
+        }
+    }
+    EXPECT_EQ(1u, harken::detail::g_logicAllocFault.remaining);
+    harken::detail::DisarmLogicAllocFaultForTests();
+    for (const auto& ref : a) EXPECT_TRUE(bank.CancelPrepared(ref));
+    for (const auto& ref : b) EXPECT_TRUE(bank.CancelPrepared(ref));
+    bank.Recycle(ordinary);
+}
+
+TEST(BuiltinEffectPool, FailedBackingNeverIssuesIdentityAndRemainsRetryable) {
+    for (auto site : {harken::detail::LogicAllocSite::EffectInstanceStorage,
+                      harken::detail::LogicAllocSite::EffectRetireStorage,
+                      harken::detail::LogicAllocSite::EffectExtraStorage}) {
+        harken::EffectPoolBank bank(harken::EngineConfig{});
+        harken::detail::ArmLogicAllocFaultForTests(1, site);
+        EXPECT_EQ(harken::kEffectTypeNone, bank.AcquirePrepared(VN_EFFECT_FEEDBACK_DELAY).type);
+        EXPECT_EQ(0u, bank.InUseOf(VN_EFFECT_FEEDBACK_DELAY));
+        EXPECT_EQ(0u, bank.HighWaterOf(VN_EFFECT_FEEDBACK_DELAY));
+        harken::detail::DisarmLogicAllocFaultForTests();
+        const auto retry = bank.AcquirePrepared(VN_EFFECT_FEEDBACK_DELAY);
+        ASSERT_EQ(VN_EFFECT_FEEDBACK_DELAY, retry.type);
+        EXPECT_EQ(1u, retry.generation);
+        EXPECT_TRUE(bank.CancelPrepared(retry));
+    }
+}
+
 TEST(BuiltinEffectPool, PreparedCommitHeldBlocksMutationAndAbortRestoresOriginalState) {
     auto config = EffectConfig();
     config.gainEffectPoolCapacity = 1;
@@ -357,7 +544,7 @@ TEST(BuiltinEffectPool, PreparedCommitHeldBlocksMutationAndAbortRestoresOriginal
     EXPECT_FALSE(bank.CancelPrepared(ref));
     bank.Recycle(ref);
     bank.PublishInstalled(ref);
-    ASSERT_TRUE(bank.RetireQueue().TryPush(ref));
+    ASSERT_TRUE(bank.Retire(ref));
     bank.DrainRetire();
     EXPECT_EQ(nullptr, bank.StateFor(ref.type, ref.poolIndex));
     EXPECT_EQ(nullptr, bank.LiveStateFor(ref));
@@ -530,7 +717,7 @@ TEST(BuiltinEffectPool, ExhaustionRefusesWithNoEffect) {
     const auto publishedBefore = session.Engine()->commands.PublishedHead();
     {
         EffectExtraAllocationFault fault;
-        EXPECT_EQ(VN_NO_EFFECT, Vn_SetVoiceEffect(a, 0, VN_EFFECT_FEEDBACK_DELAY, AsBase(&d)));
+        EXPECT_EQ(VN_OUT_OF_MEMORY, Vn_SetVoiceEffect(a, 0, VN_EFFECT_FEEDBACK_DELAY, AsBase(&d)));
     }
     EXPECT_EQ(publishedBefore, session.Engine()->commands.PublishedHead());
     EXPECT_EQ(0u, session.Engine()->effectBank.InUseOf(VN_EFFECT_FEEDBACK_DELAY));
@@ -877,22 +1064,19 @@ TEST(BuiltinEffectPool, HighWaterSurfacesInSnapshot) {
     EXPECT_EQ(0u, harken::memguard::HitCount());
 }
 
-TEST(BuiltinEffectPool, DelayLineByteCeilingRejectsOversizedConfig) {
-    // The instance-count ceiling alone would accept a large delay pool at a
-    // high sample rate; the byte-level ceiling rejects the combination before
-    // Init attempts a multi-gigabyte allocation (which would otherwise throw
-    // bad_alloc out of the C API). A modest pool at a normal rate still Inits,
-    // so the check discriminates rather than blanket-refusing.
-    VnConfig oversized = harkentest::MakeNullConfig(0, kBlock, 384000);
-    oversized.delayEffectPoolCapacity = 64; // 64 * 384000 * 8ch * 4B ~= 786 MB
-    oversized.toneEffectPoolCapacity = 1;
-    EXPECT_EQ(VN_INVALID_CONFIG, Vn_Init(&oversized)); // no engine constructed
-
-    VnConfig ok = harkentest::MakeNullConfig(0, kBlock, kRate);
-    ok.delayEffectPoolCapacity = 4; // 4 * 48000 * 8ch * 4B ~= 6 MB
-    ok.toneEffectPoolCapacity = 1;
-    harkentest::EngineSession session(ok);
-    EXPECT_EQ(VN_OK, session.InitResult());
+TEST(BuiltinEffectPool, LargeExplicitQuotaDoesNotPreallocateDelayLines) {
+    auto config = harkentest::MakeNullConfig(0, kBlock, 384000);
+    config.delayEffectPoolCapacity = 65536;
+    config.gainEffectPoolCapacity = UINT32_MAX;
+    EffectExtraAllocationFault fault;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& bank = session.Engine()->effectBank;
+    EXPECT_EQ(65536u, bank.CapacityOf(VN_EFFECT_FEEDBACK_DELAY));
+    EXPECT_EQ(0u, harken::detail::EffectPoolTestAccess::ReadyCount(bank, VN_EFFECT_FEEDBACK_DELAY));
+    EXPECT_EQ(1u, harken::detail::g_logicAllocFault.remaining);
+    EXPECT_EQ(harken::kEffectTypeNone, bank.Acquire(VN_EFFECT_FEEDBACK_DELAY).type);
+    EXPECT_EQ(0u, bank.InUseOf(VN_EFFECT_FEEDBACK_DELAY));
 }
 
 TEST(BuiltinEffectDrain, ClearingLongTailMidDrainEndsVoiceEarly) {
@@ -1154,4 +1338,182 @@ TEST(BuiltinDelay, InvalidFramesPreserveValidTailAndAutomaticallyRecover) {
                 EXPECT_FLOAT_EQ(referenceLine[i], line[i]);
         }
     }
+}
+
+
+TEST(BuiltinDormancy, PreservesExactLimiterAndCompressorFixedPointsWithoutTelemetry) {
+    using namespace harken;
+    LimiterState limiter;
+    limiter.sampleRate = kRate;
+    limiter.releaseCoeff = limiter.targetReleaseCoeff = .999f;
+    limiter.releaseAdd = 1 - limiter.releaseCoeff;
+    limiter.hasRendered = true;
+    limiter.currentGain = std::nextafter(1.0, 0.0);
+    limiter.gainReduction.renderEpoch = 71;
+    BuiltinEffectDormantState saved;
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_LIMITER, &limiter, 2, saved));
+    EXPECT_EQ(71u, limiter.gainReduction.renderEpoch);
+    LimiterState restored;
+    restored.sampleRate = kRate;
+    restored.releaseCoeff = restored.targetReleaseCoeff = limiter.releaseCoeff;
+    restored.releaseAdd = limiter.releaseAdd;
+    ASSERT_TRUE(RestoreBuiltinEffectDormantState(&restored, saved));
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(limiter.currentGain),
+              std::bit_cast<std::uint64_t>(restored.currentGain));
+    EXPECT_LT(restored.currentGain, 1);
+    EXPECT_TRUE(restored.hasRendered);
+    EXPECT_EQ(0u, restored.gainReduction.renderEpoch);
+    limiter.currentGain = .5;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_LIMITER, &limiter, 2, saved));
+    limiter.currentGain = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_LIMITER, &limiter, 2, saved));
+
+    CompressorState compressor;
+    compressor.sampleRate = kRate;
+    compressor.parameters.releaseCoeff = .999f;
+    compressor.parameters.releaseAdd = 1 - compressor.parameters.releaseCoeff;
+    compressor.targetParameters = compressor.parameters;
+    compressor.hasRendered = true;
+    compressor.currentGain = compressor.lastAppliedWetGain = std::nextafter(1.0, 0.0);
+    compressor.resetBridgeStartGain = .37;
+    compressor.telemetry.detectorNonFiniteCount = 83;
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_COMPRESSOR, &compressor, 2, saved));
+    EXPECT_EQ(83u, compressor.telemetry.detectorNonFiniteCount);
+    CompressorState next;
+    next.sampleRate = kRate;
+    next.parameters = next.targetParameters = compressor.parameters;
+    ASSERT_TRUE(RestoreBuiltinEffectDormantState(&next, saved));
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(compressor.currentGain), std::bit_cast<std::uint64_t>(next.currentGain));
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(compressor.lastAppliedWetGain), std::bit_cast<std::uint64_t>(next.lastAppliedWetGain));
+    EXPECT_DOUBLE_EQ(.37, next.resetBridgeStartGain);
+    EXPECT_TRUE(next.hasRendered);
+    EXPECT_EQ(0u, next.telemetry.detectorNonFiniteCount);
+    compressor.lastAppliedWetGain = .5;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_COMPRESSOR, &compressor, 2, saved));
+    compressor.lastAppliedWetGain = compressor.currentGain;
+    compressor.resetPending = true;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_COMPRESSOR, &compressor, 2, saved));
+    compressor.resetPending = false;
+    compressor.parameterTransitionFramesRemaining = 10;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_COMPRESSOR, &compressor, 2, saved));
+}
+
+TEST(BuiltinDormancy, InterruptedParameterRampsCannotBeRebuiltFromTargets) {
+    using namespace harken;
+    BuiltinEffectDormantState saved;
+    LimiterState limiter;
+    limiter.hasRendered = true;
+    limiter.sampleRate = kRate;
+    float zero = 0; float* planes[]{&zero};
+    LimiterRequestPreparedParam(&limiter, kLimiterParamCeilingDb, .5f, 16);
+    BuildEffect(VN_EFFECT_LIMITER, &limiter).process(&limiter, planes, 1, 0, 1);
+    LimiterApplyPreparedParam(&limiter, kLimiterParamReleaseMs, .99f);
+    ASSERT_EQ(0u, limiter.transitionFramesRemaining);
+    ASSERT_NE(limiter.ceilingLinear, limiter.targetCeilingLinear);
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_LIMITER, &limiter, 1, saved));
+    LimiterApplyPreparedParam(&limiter, kLimiterParamCeilingDb, .5f);
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_LIMITER, &limiter, 1, saved));
+    LimiterRequestPreparedParam(&limiter, kLimiterParamReleaseMs, .9f, 16);
+    BuildEffect(VN_EFFECT_LIMITER, &limiter).process(&limiter, planes, 1, 0, 1);
+    LimiterApplyPreparedParam(&limiter, kLimiterParamCeilingDb, .5f);
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_LIMITER, &limiter, 1, saved));
+
+    std::array<float, 32 * kMaxChannels> line{};
+    DelayEffectState delay;
+    delay.hasRendered = true; delay.sampleRate = kRate;
+    delay.lineBase = line.data(); delay.lineFrames = 32;
+    auto effect = BuildEffect(VN_EFFECT_FEEDBACK_DELAY, &delay);
+    DelayApplyPreparedParam(&delay, kDelayParamWet, .5f, 16);
+    effect.process(&delay, planes, 1, 0, 1);
+    effect.setParam(&delay, kDelayParamDry, .5f);
+    ASSERT_EQ(0u, delay.transitionFramesRemaining);
+    ASSERT_NE(delay.wet, delay.targetWet);
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_FEEDBACK_DELAY, &delay, 1, saved));
+    effect.setParam(&delay, kDelayParamWet, .5f);
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_FEEDBACK_DELAY, &delay, 1, saved));
+    DelayApplyPreparedParam(&delay, kDelayParamDry, 1, 16);
+    effect.process(&delay, planes, 1, 0, 1);
+    effect.setParam(&delay, kDelayParamWet, .5f);
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_FEEDBACK_DELAY, &delay, 1, saved));
+}
+
+TEST(BuiltinDormancy, DelayRequiresTheWholeFutureAddressableRingAndRestoresItsClock) {
+    using namespace harken;
+    constexpr unsigned frames = 32;
+    std::array<float, frames * kMaxChannels> line{}, freshLine{};
+    DelayEffectState delay;
+    delay.sampleRate = kRate;
+    delay.lineBase = line.data(); delay.lineFrames = frames;
+    delay.writeIndex = 17; delay.delaySamples = 1;
+    delay.hasRendered = true;
+    delay.maxFeedbackSinceReset = .8f;
+    BuiltinEffectDormantState saved;
+    // This hidden channel/position is not in the current read window. A later
+    // channel/time change can expose it even when wet and feedback are zero.
+    line.back() = .2f;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_FEEDBACK_DELAY, &delay, 1, saved));
+    line.back() = std::numeric_limits<float>::denorm_min();
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_FEEDBACK_DELAY, &delay, 1, saved));
+    line.back() = 0;
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_FEEDBACK_DELAY, &delay, 1, saved));
+    DelayEffectState restored = delay;
+    restored.lineBase = freshLine.data(); restored.writeIndex = 0;
+    restored.maxFeedbackSinceReset = 0; restored.hasRendered = false;
+    ASSERT_TRUE(RestoreBuiltinEffectDormantState(&restored, saved));
+    EXPECT_EQ(17u, restored.writeIndex);
+    EXPECT_FLOAT_EQ(.8f, restored.maxFeedbackSinceReset);
+    EXPECT_TRUE(restored.hasRendered);
+    delay.delaySamples = restored.delaySamples = frames - 1;
+    delay.wet = restored.wet = 1;
+    std::array<float, frames * 2> expected{}, actual{};
+    expected[0] = actual[0] = .5f;
+    float* referencePlanes[]{expected.data()}; float* planes[]{actual.data()};
+    BuildEffect(VN_EFFECT_FEEDBACK_DELAY, &delay).process(&delay, referencePlanes, 1, 0, expected.size());
+    BuildEffect(VN_EFFECT_FEEDBACK_DELAY, &restored).process(&restored, planes, 1, 0, actual.size());
+    EXPECT_EQ(expected, actual);
+    EXPECT_EQ(line, freshLine);
+}
+
+TEST(BuiltinDormancy, GainAndToneKeepFirstRenderAndReachableHistorySemantics) {
+    using namespace harken;
+    GainState gain;
+    BuiltinEffectDormantState saved;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_GAIN, &gain, 1, saved));
+    gain.hasRendered = true; gain.gainLinear = gain.targetGainLinear = .3f;
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_GAIN, &gain, 1, saved));
+    GainState restoredGain;
+    ASSERT_TRUE(RestoreBuiltinEffectDormantState(&restoredGain, saved));
+    EXPECT_FLOAT_EQ(.3f, restoredGain.gainLinear);
+    EXPECT_TRUE(restoredGain.hasRendered);
+    gain.transitionFramesRemaining = 1;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_GAIN, &gain, 1, saved));
+
+    ToneEffectState tone;
+    tone.sampleRate = kRate;
+    auto effect = BuildEffect(VN_EFFECT_THREE_BAND_TONE, &tone);
+    effect.reset(&tone);
+    float zero = 0; float* planes[]{&zero};
+    effect.process(&tone, planes, 1, 0, 1);
+    tone.signalBandHistory[0] = 2.5;
+    tone.lowShelfEverActive = true;
+    ToneDormantState extra;
+    ASSERT_TRUE(CaptureBuiltinEffectDormantState(VN_EFFECT_THREE_BAND_TONE, &tone, 1, saved, &extra));
+    ToneEffectState restoredTone;
+    restoredTone.sampleRate = kRate;
+    auto restoredEffect = BuildEffect(VN_EFFECT_THREE_BAND_TONE, &restoredTone);
+    restoredEffect.reset(&restoredTone);
+    ASSERT_TRUE(RestoreBuiltinEffectDormantState(&restoredTone, saved, &extra));
+    EXPECT_DOUBLE_EQ(2.5, restoredTone.signalBandHistory[0]);
+    EXPECT_TRUE(restoredTone.lowShelfEverActive);
+    EXPECT_TRUE(restoredTone.hasRendered);
+    std::array<float, 64> expected{}, actual{};
+    expected[0] = actual[0] = .25f;
+    float* referencePlanes[]{expected.data()}; float* output[]{actual.data()};
+    effect.process(&tone, referencePlanes, 1, 0, expected.size());
+    restoredEffect.process(&restoredTone, output, 1, 0, actual.size());
+    EXPECT_EQ(expected, actual);
+    tone.lowShelfState[0].SetFloat(std::numeric_limits<float>::denorm_min(), 0);
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_THREE_BAND_TONE, &tone, 1, saved, &extra));
+    tone.lowShelfState[0].Reset(); tone.lowShelfTransition.lastInput[0] = .1f;
+    EXPECT_FALSE(CaptureBuiltinEffectDormantState(VN_EFFECT_THREE_BAND_TONE, &tone, 1, saved, &extra));
 }

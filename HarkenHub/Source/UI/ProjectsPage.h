@@ -2,6 +2,7 @@
 
 #include <QWidget>
 #include <QHash>
+#include <QSet>
 
 #include <functional>
 #include <vector>
@@ -12,20 +13,20 @@
 class QLabel;
 class QColor;
 class QComboBox;
-class QJsonObject;
 class QLineEdit;
 class QPushButton;
-class QSpacerItem;
 class QStackedWidget;
 class QTableWidget;
 class QTimer;
-class QTreeWidget;
 class QVariantAnimation;
 
-namespace VNH {
+namespace harken::hub {
 
 class ProjectStore;
 class TableSorting;
+struct LaunchDecision;
+struct ProjectOpenTarget;
+struct ProjectRecord;
 
 class ProjectsPage : public QWidget
 {
@@ -63,16 +64,11 @@ private:
     void renderProjects();
     void refreshProjectMetadata();
     void onAddProjectClicked();
+    void onCleanupMissingClicked();
     void onNewProjectClicked();
     void onCreateProjectClicked();
-    void onAddTemplateClicked();
     QWidget* createNewProjectPage();
-    void loadProjectTemplates(const QString& preferredPath = QString());
     void loadProjectVersions(const QString& preferredBuildId = QString());
-    void validateSelectedTemplate();
-    void showTemplatePreview(const QJsonObject& content,
-                             const QString& description);
-    void showEmptyTemplate();
     void persistProjectLocation(const QString& path);
     void updateNewProjectCreateEnabled();
     void updateLaunchTarget();
@@ -80,6 +76,18 @@ private:
     void clearProjectLaunchGuidance();
     void showRowMenu(int row, const QPoint& globalPos);
     void openProject(const QString& canonicalPath);
+    void continueLaunch(const QString& canonicalPath,
+                        const std::vector<InstalledVersion>& versions,
+                        const ProjectOpenTarget& target,
+                        const LaunchDecision& decision,
+                        quint64 token);
+    void startPreparedLaunch(const ProjectRecord& record,
+                             const std::vector<InstalledVersion>& versions,
+                             const QString& buildId, quint64 token);
+    void finishLaunch(const QString& canonicalPath,
+                      const LaunchDecision& decision, quint64 token);
+    void clearLaunching(const QString& canonicalPath);
+    void removeProjectFromList(const QString& canonicalPath);
     void showLaunchError(const QString& error);
 
     ProjectStore* store_ = nullptr;
@@ -93,12 +101,7 @@ private:
     QLineEdit* projectNameEdit_ = nullptr;
     QLineEdit* projectLocationEdit_ = nullptr;
     QComboBox* projectVersionCombo_ = nullptr;
-    QComboBox* projectTemplateCombo_ = nullptr;
-    QLabel* templateDescription_ = nullptr;
-    QWidget* templatePreview_ = nullptr;
-    QTreeWidget* templateBusTree_ = nullptr;
-    QTreeWidget* templateAttenuationTree_ = nullptr;
-    QSpacerItem* newProjectSpacer_ = nullptr;
+    QPushButton* cleanupMissingButton_ = nullptr;
     QPushButton* newProjectButton_ = nullptr;
     QPushButton* createProjectButton_ = nullptr;
     QTimer* projectLocationSaveTimer_ = nullptr;
@@ -111,6 +114,10 @@ private:
     std::vector<InstalledVersion> createVersions_;
     VersionsProvider versionsProvider_;
     QHash<QString, ProjectMetadata> projectMetadata_;
+    QSet<QString> launchingProjects_;
+    QHash<QString, QString> launchingStartedOpenedAt_;
+    QHash<QString, quint64> launchTokens_;
+    quint64 launchSequence_ = 0;
     bool metadataRefreshRunning_ = false;
     bool metadataRefreshPending_ = false;
 };

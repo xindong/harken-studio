@@ -4,18 +4,18 @@
 #include "Core/ProjectTypes.h"
 #include "Widgets/Shared/RefDomain.h"
 
-#include <QList>
-#include <QMetaObject>
+#include <QTimer>
 #include <QWidget>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 class QLabel;
 class QMimeData;
 class QToolButton;
 
-namespace VNX {
+namespace harken::studio {
 
 class ObjectRefWidget : public QWidget
 {
@@ -52,7 +52,6 @@ public:
 
     void setCurrentObjectID(uint32_t objectID);
     void setUnresolvedReference(QString stableId);
-    void setMixedValue();
     uint32_t currentObjectID() const noexcept { return objectID_; }
 
     bool canAcceptObject(uint32_t objectID) const;
@@ -88,6 +87,7 @@ private:
     void refreshMetrics();
     void refreshLayout();
     void refreshIcon();
+    bool hasReadableReadOnlyValue() const;
     void refreshStyle();
     void updatePickVisibility();
     void setHovered(bool hovered);
@@ -102,7 +102,6 @@ private:
     QString validationError_;
     QString supplementalToolTip_;
     QString emptyText_;
-    bool mixedValue_ = false;
     uint32_t objectID_ = 0;
     bool readOnly_ = false;
     bool required_ = true;
@@ -119,7 +118,8 @@ private:
     std::function<QString(uint32_t)> selectionError_;
     std::function<bool()> editGuard_;
     uint64_t selectionGeneration_ = 0;
-    QList<QMetaObject::Connection> changedConns_;
+    std::unique_ptr<QObject> changeSubscription_;
+    QTimer refreshTimer_;
     QLabel* iconLabel_ = nullptr;
     QLabel* nameLabel_ = nullptr;
     QToolButton* pickButton_ = nullptr;

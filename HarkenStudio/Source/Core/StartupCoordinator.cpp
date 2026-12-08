@@ -1,10 +1,12 @@
 #include "StartupCoordinator.h"
 
+#include "Core/AudioEngine.h"
+#include "Core/MessageBox.h"
 #include "Core/ProjectTemplateLoader.h"
 #include "Core/ProjectInstance.h"
 #include "Core/ProjectOpenApproval.h"
 #include "Core/ProjectUpgradeManager.h"
-#include "Core/ProjectUpgradeMessages.h"
+#include "Core/RuntimeSyncCoordinator.h"
 #include "Dialogs/StartupLoadingWindow.h"
 #include "MainWindow.h"
 #include "Core/IPC/StudioInstanceTransport.h"
@@ -16,10 +18,11 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QtConcurrent>
 
-namespace VNX {
+namespace harken::studio {
 
 StartupCoordinator::StartupCoordinator(
     QApplication& application,
@@ -77,13 +80,14 @@ void StartupCoordinator::start()
     auto acquisition = ProjectInstance::acquire(instancePath, startupArguments_.shell
         ? ProjectInstance::ActivationPolicy::Deny : ProjectInstance::ActivationPolicy::Allow);
     if (acquisition.status == ProjectInstance::Status::Failed) {
-        fail(acquisition.error, 3, QStringLiteral("PROJECT_INSTANCE_UNAVAILABLE"));
+        fail(ProjectUpgradeMessages::presentation(acquisition.error),
+             QStringLiteral("PROJECT_INSTANCE_UNAVAILABLE"));
         return;
     }
     if (acquisition.status == ProjectInstance::Status::Forwarded) {
         if (startupArguments_.createProject) {
-            fail(tr("This project is already open in another Studio window."),
-                 3, QStringLiteral("PROJECT_ALREADY_OPEN"));
+            fail(ProjectUpgradeMessages::presentation(tr("This project is already open in another Studio window.")),
+                 QStringLiteral("PROJECT_ALREADY_OPEN"));
             return;
         }
         terminal_ = true;
@@ -106,17 +110,14 @@ void StartupCoordinator::startProjectPreparation()
         ProjectConfig config;
         config.name = startupArguments_.projectName.trimmed();
         config.location = startupArguments_.projectLocation.trimmed();
-        if (!startupArguments_.projectTemplatePath.isEmpty()) {
-            ValidationResult validation;
-            const auto projectTemplate = ProjectTemplateLoader::loadFile(
-                startupArguments_.projectTemplatePath, &validation);
+        if (!startupArguments_.projectTemplateId.isEmpty()) {
+            const auto projectTemplate = ProjectTemplateLoader::load(startupArguments_.projectTemplateId);
             if (!projectTemplate) {
-                fail(validation.toUserText());
+                fail(ProjectUpgradeMessages::presentation(
+                    tr("The project template is unavailable: %1").arg(startupArguments_.projectTemplateId)));
                 return;
             }
-            config.templateId = startupArguments_.projectTemplateId.isEmpty()
-                                    ? projectTemplate->id
-                                    : startupArguments_.projectTemplateId;
+            config.templateId = startupArguments_.projectTemplateId;
             config.templateData = projectTemplate->toJson();
         }
         preparationWatcher_.setFuture(QtConcurrent::run(
@@ -156,14 +157,13 @@ void StartupCoordinator::finishProjectAnalysis()
     }
     analysis_ = analysisWatcher_.result();
     if (!analysis_.ok) {
-        fail(ProjectUpgradeMessages::userMessage(analysis_.issue, analysis_.detail),
-             3, projectIssueCode(analysis_.issue),
-             analysis_.blockingErrors.join(QLatin1Char('\n')));
+        fail(ProjectUpgradeMessages::presentation(analysis_.issue, analysis_.detail),
+             projectIssueCode(analysis_.issue));
         return;
     }
     if (startupArguments_.shell && analysis_.upgradeRequired) {
-        fail(QStringLiteral("Open and upgrade this project in Studio before starting --shell."),
-            3, QStringLiteral("PROJECT_UPGRADE_SELECTION_REQUIRED"));
+        fail(ProjectUpgradeMessages::presentation(QStringLiteral("Open and upgrade this project in Studio before starting --shell.")),
+             QStringLiteral("PROJECT_UPGRADE_SELECTION_REQUIRED"));
         return;
     }
     const ProjectOpenDecision decision = confirmProjectOpen(analysis_, &loading_);
@@ -174,8 +174,7 @@ void StartupCoordinator::finishProjectAnalysis()
         return;
     }
     if (!decision.proceed) {
-        fail(ProjectUpgradeMessages::userMessage(decision.issue),
-             3, projectIssueCode(decision.issue));
+        fail(ProjectUpgradeMessages::presentation(decision.issue), projectIssueCode(decision.issue));
         return;
     }
     upgradeApproval_ = decision.upgradeApproval;
@@ -249,13 +248,13 @@ void StartupCoordinator::tryCommit()
         return;
     if (!prepared_ || !prepared_->project) {
         if (!prepared_ || prepared_->error.isEmpty()) {
-            fail(tr("Harken Studio could not open the project"));
+            fail(ProjectUpgradeMessages::presentation(tr("Harken Studio could not open the project")));
         } else {
-            const QString message = ProjectUpgradeMessages::userMessage(
+            const auto message = ProjectUpgradeMessages::presentation(
                 prepared_->error, !startupArguments_.createProject);
             const QString writeAccessCode = projectIssueCode(ProjectIssue::ProjectUpgradeFilesNotWritable);
             if (prepared_->error.startsWith(writeAccessCode + QLatin1Char(':')))
-                fail(message, 3, writeAccessCode, prepared_->error.mid(writeAccessCode.size() + 1));
+                fail(message, writeAccessCode);
             else
                 fail(message);
         }
@@ -264,13 +263,16 @@ void StartupCoordinator::tryCommit()
 
     loading_.setPhase(StartupPhase::LoadingProjectContent);
     ProjectManager& manager = ProjectManager::instance();
+    auto& runtime = AudioEngine::instance().runtimeSyncCoordinator();
+    runtime.beginSubmissionBatch();
+    auto submissionBatch = qScopeGuard([&runtime] { runtime.endSubmissionBatch(); });
     prepared_->instance = std::move(projectInstance_);
     if (!manager.commitPreparedProject(std::move(*prepared_))) {
-        fail(tr("Harken Studio could not open the project"));
+        fail(ProjectUpgradeMessages::presentation(tr("Harken Studio could not open the project")));
         return;
     }
 
-    QTimer::singleShot(0, this, [this]() {
+    QTimer::singleShot(0, this, [this, submissionBatch = std::move(submissionBatch)]() {
         if (terminal_)
             return;
         ProjectManager& manager = ProjectManager::instance();
@@ -324,13 +326,13 @@ void StartupCoordinator::finish()
         if (!instanceServer->start(&instanceError))
             qWarning().noquote() << "Studio instance commands unavailable:" << instanceError;
         if (startupArguments_.shell) {
-            using Exit = HarkenStudioCli::ShellExitRequest;
-            const auto result = HarkenStudioCli::runDesktopShell(
+            using Exit = harken::studio::cli::ShellExitRequest;
+            const auto result = harken::studio::cli::runDesktopShell(
                 *mainWindow_->ipcServer(), startupArguments_.shellJson, [this](Exit request) -> QJsonObject {
                     const bool discarded = request == Exit::Discard
                         && ProjectManager::instance().hasUnsavedChanges();
                     if (!mainWindow_->closeFromShell(request == Exit::Discard))
-                        return HarkenStudioCli::failure(QStringLiteral("EXIT_NOT_COMPLETED"),
+                        return harken::studio::cli::failure(QStringLiteral("EXIT_NOT_COMPLETED"),
                             QStringLiteral("Studio did not close. Resolve the active operation or canceled close request before retrying."));
                     return {{"status", "ok"}, {"result", QJsonObject{{"exiting", true}, {"discarded", discarded}}}};
                 });
@@ -370,37 +372,29 @@ void StartupCoordinator::finishCancellation()
     QTimer::singleShot(0, this, [this]() {
         loading_.dismiss();
         if (startupArguments_.shell)
-            HarkenStudioCli::writeShellResponse(HarkenStudioCli::failure(QStringLiteral("CANCELED"),
+            harken::studio::cli::writeShellResponse(harken::studio::cli::failure(QStringLiteral("CANCELED"),
                 QStringLiteral("Project opening was canceled before the shell became ready.")));
         application_.exit(startupArguments_.shell ? 130 : 0);
     });
 }
 
-void StartupCoordinator::fail(const QString& message, int exitCode,
-                              const QString& errorCode,
-                              const QString& technicalDetails)
+void StartupCoordinator::fail(const ProjectUpgradeMessages::Presentation& message,
+                              const QString& errorCode)
 {
     if (terminal_)
         return;
     terminal_ = true;
-    const QString userMessage = ProjectUpgradeMessages::userMessage(message);
     if (startupArguments_.shell) {
-        HarkenStudioCli::writeShellResponse(HarkenStudioCli::failure(errorCode, userMessage));
+        harken::studio::cli::writeShellResponse(harken::studio::cli::failure(errorCode, message.userText()));
         loading_.dismiss();
-        QTimer::singleShot(0, &application_, [this, exitCode]() { application_.exit(exitCode); });
-        return;
+    } else {
+        StudioMessageBox box(QMessageBox::Critical, tr("Harken Studio"), {}, QMessageBox::Ok, &loading_);
+        const QString details = message.detailedText();
+        box.setContent(message.primaryText(), details.isEmpty() ? errorCode : details);
+        loading_.showFailure(box.text());
+        box.exec();
     }
-    loading_.showFailure(userMessage);
-    QMessageBox box(QMessageBox::Critical, tr("Harken Studio"),
-                    userMessage, QMessageBox::Ok, &loading_);
-    const QString details = technicalDetails.trimmed().isEmpty()
-        ? errorCode : errorCode + QLatin1Char('\n') + technicalDetails;
-    if (!details.trimmed().isEmpty())
-        box.setDetailedText(details);
-    box.exec();
-    QTimer::singleShot(0, &application_, [this, exitCode]() {
-        application_.exit(exitCode);
-    });
+    QTimer::singleShot(0, &application_, [this]() { application_.exit(3); });
 }
 
 }

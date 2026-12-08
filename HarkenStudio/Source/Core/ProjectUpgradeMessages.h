@@ -4,22 +4,25 @@
 
 #include <QString>
 
-namespace VNX {
+namespace harken::studio {
 
 enum class ProjectUpgradePhase;
 struct ProjectUpgradeProgress;
 
 }
 
-namespace VNX::ProjectUpgradeMessages {
+namespace harken::studio::ProjectUpgradeMessages {
 
 struct Presentation
 {
     QString reason;
     QString nextStep;
     QString technicalDetails;
+    QString userDetails;
 
     QString primaryText() const;
+    QString detailedText() const;
+    QString userText() const;
 };
 
 Presentation presentation(ProjectIssue issue, const QString& detail = {});

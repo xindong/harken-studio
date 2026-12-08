@@ -10,14 +10,14 @@
 #include <variant>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 struct ProjectData;
 struct ProjectItem;
 
 struct FieldGroupEditScopes {
     bool shared = false;
-    std::vector<harkenprojectschema::AuthoringGuid> platforms;
+    std::vector<harken::studio::project_schema::AuthoringGuid> platforms;
 };
 
 struct SetFieldGroupMode {
@@ -27,7 +27,7 @@ struct SetFieldGroupMode {
 struct RebuildLocalFieldGroup {};
 
 using FieldGroupFieldValue = std::variant<
-    float, bool, harkenprojectschema::AuthoringGuid>;
+    float, bool, harken::studio::project_schema::AuthoringGuid>;
 
 struct SetFieldGroupField {
     harkenplayableproperties::PlayablePropertyIdV1 property =
@@ -39,18 +39,28 @@ struct ReplaceFieldGroupSends {
     SendFieldGroup value;
 };
 
+struct ReplaceFieldGroupSidechains {
+    SidechainFieldGroup value;
+};
+
 struct ReplaceFieldGroupEffects {
     EffectFieldGroup value;
+};
+
+struct SetConversionFieldGroup {
+    ConversionFieldGroup value;
 };
 
 struct ClearFieldGroupFieldOverride {
     harkenplayableproperties::PlayablePropertyIdV1 property;
 };
 
+struct ClearConversionFieldGroupOverride {};
+
 using FieldGroupEditOperation = std::variant<
     SetFieldGroupMode, RebuildLocalFieldGroup,
-    SetFieldGroupField, ReplaceFieldGroupSends, ReplaceFieldGroupEffects,
-    ClearFieldGroupFieldOverride>;
+    SetFieldGroupField, ReplaceFieldGroupSends, ReplaceFieldGroupSidechains, ReplaceFieldGroupEffects,
+    SetConversionFieldGroup, ClearFieldGroupFieldOverride, ClearConversionFieldGroupOverride>;
 
 struct FieldGroupEditRequest {
     QUuid definition;
@@ -83,7 +93,7 @@ struct FieldGroupEditDiagnostic {
     FieldGroupScope scope;
     QString field;
     std::optional<std::size_t> row;
-    harkenprojectschema::AuthoringGuid relatedGuid{};
+    harken::studio::project_schema::AuthoringGuid relatedGuid{};
     std::optional<FieldGroupDiagnosticCode> groupCode;
 };
 
@@ -120,6 +130,11 @@ struct FieldGroupProjectValidation {
 
 FieldGroupEditResult prepareFieldGroupEdit(
     ProjectData& project, const FieldGroupEditRequest& request);
+
+std::optional<DefinitionFieldGroups> previewFieldGroupNumber(
+    const ProjectData& project, const ProjectItem& item, const FieldGroupEditScopes& scopes,
+    harkenplayableproperties::PlayablePropertyIdV1 property, float value,
+    std::span<const FieldGroupDefinitionView> ancestry);
 
 FieldGroupEditResult prepareFieldGroupRestore(
     ProjectData& project, const QUuid& definition,

@@ -13,7 +13,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
-using namespace VNX;
+using namespace harken::studio;
 
 namespace {
 
@@ -21,7 +21,7 @@ void ensureApp()
 {
     if (qApp) return;
     static int argc = 1;
-    static char arg0[] = "harken_editor_tests";
+    static char arg0[] = "harken_studio_tests";
     static char* argv[] = {arg0, nullptr};
     static QApplication app(argc, argv);
 }
@@ -87,7 +87,7 @@ protected:
     {
         if (name == QStringLiteral("matches")) {
             auto selections = owner->comp<VSelection>()->selections;
-            if (!selections.shared.setMatchGrid(DiscreteGridDef::fromJson(value.toObject()))) return {};
+            if (!selections.setMatchGrid(DiscreteGridDef::fromJson(value.toObject()))) return {};
             return setProperty(owner, QStringLiteral("selections"), selections.toJson());
         }
         return ActionManager::instance().execute(

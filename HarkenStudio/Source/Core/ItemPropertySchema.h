@@ -2,28 +2,34 @@
 
 #include "PlayablePropertyAuthoringV1.h"
 #include "FilterSemantics.h"
-#include "harken_playable_property_studio.g.h"
+#include "Components/VEffect.h"
+#include "harken_playable_properties/PlayablePropertyStudio.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
 
-namespace VNX {
+namespace harken::studio {
 
 inline QJsonObject setItemPropertySchema()
 {
     QJsonArray propertyNames{
-        QStringLiteral("volume"), QStringLiteral("mode"), QStringLiteral("playType"),
+        QStringLiteral("notes"), QStringLiteral("volume"), QStringLiteral("mode"), QStringLiteral("playType"),
+        QStringLiteral("variableResponse"),
         QStringLiteral("behavior"), QStringLiteral("selections"),
         QStringLiteral("loopCount"), QStringLiteral("sources"),
         QStringLiteral("scheduleOffsetSec"), QStringLiteral("distinguishLanguage"),
         QStringLiteral("clips"), QStringLiteral("segmentTime"),
         QStringLiteral("markers"), QStringLiteral("spliceByMarker"),
         QStringLiteral("dimensions"), QStringLiteral("maxDistance"),
-        QStringLiteral("range"), QStringLiteral("rangeMin"), QStringLiteral("rangeMax"),
-        QStringLiteral("transitions"), QStringLiteral("steps"), QStringLiteral("filter")};
+        QStringLiteral("kind"), QStringLiteral("range"), QStringLiteral("rangeMin"),
+        QStringLiteral("rangeMax"), QStringLiteral("defaultValue"), QStringLiteral("labels"),
+        QStringLiteral("transitions"), QStringLiteral("steps"), QStringLiteral("filter"),
+        QStringLiteral("effects"), QStringLiteral("sidechains")};
     for (const auto& field : FilterSemantics::fields())
         propertyNames.append(QLatin1String(field.field));
-    for (const auto& field : VNX::PlayablePropertyAuthoringV1::fields()) {
+    for (const auto& field : VEffect::schema())
+        propertyNames.append(field.field);
+    for (const auto& field : harken::studio::PlayablePropertyAuthoringV1::fields()) {
         if (!PlayablePropertyAuthoringV1::isEditorExposed(field.id)) continue;
         const QString name = QString::fromLatin1(field.fieldName);
         if (!propertyNames.contains(name)) propertyNames.append(name);
@@ -75,6 +81,11 @@ inline QJsonObject setItemPropertySchema()
             QJsonObject{{QStringLiteral("required"), QJsonArray{QStringLiteral("authoring_handle")}}}}},
         {QStringLiteral("additionalProperties"), false},
         {QStringLiteral("propertyValues"), QJsonObject{
+            {QStringLiteral("notes"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+            {QStringLiteral("variableResponse"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("integer")},
+                {QStringLiteral("enum"), QJsonArray{0, 1}},
+                {QStringLiteral("description"), QStringLiteral("Response of the current Match or Blend mode to variable changes: 0 Fixed, 1 Live.")}}},
             {QStringLiteral("mode"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("integer")},
                 {QStringLiteral("enum"), QJsonArray{0, 2, 4, 5}},
@@ -85,7 +96,7 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("description"), QStringLiteral("Container play type: 0 Single, 1 Queue. Queue applies to Random and Sequence modes.")}}},
             {QStringLiteral("steps"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("array")},
-                {QStringLiteral("description"), QStringLiteral("Action steps with type, targetObjectID (authoring handle), targetName, and delay in milliseconds. A unique targetName can resolve the target. get_action_definition reports the resulting targets using target and target_object_id.")},
+                {QStringLiteral("description"), QStringLiteral("Ordered Action steps. Use targetObjectID (authoring handle) or an unambiguous targetName. get_action_definition.steps returns the editable array.")},
                 {QStringLiteral("items"), QJsonObject{
                     {QStringLiteral("type"), QStringLiteral("object")},
                     {QStringLiteral("required"), QJsonArray{QStringLiteral("type")}},
@@ -93,7 +104,17 @@ inline QJsonObject setItemPropertySchema()
                         {QStringLiteral("type"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
                         {QStringLiteral("targetObjectID"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 0}}},
                         {QStringLiteral("targetName"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-                        {QStringLiteral("delay"), QJsonObject{{QStringLiteral("type"), QStringLiteral("number")}, {QStringLiteral("minimum"), 0}}}
+                        {QStringLiteral("delay"), QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Delay in milliseconds."}}},
+                        {QStringLiteral("fadeTime"), QJsonObject{{"type", "number"}, {"description", "Stop fade time in milliseconds."}}},
+                        {QStringLiteral("value"), QJsonObject{{"type", "number"}, {"description", "SetVariable value."}}},
+                        {QStringLiteral("scope"), QJsonObject{{"enum", QJsonArray{"Emitter", "Global"}}, {"description", "SetVariable scope."}}},
+                        {QStringLiteral("resetScope"), QJsonObject{{"enum", QJsonArray{"Emitter", "Global"}}, {"description", "Reset scope."}}},
+                        {QStringLiteral("quantize"), QJsonObject{{"type", "object"}, {"description",
+                            "Play, Stop or Post Action timing with referenceObjectID or referenceName, timing and ifSilent."},
+                            {"properties", QJsonObject{{"referenceObjectID", QJsonObject{{"type", "integer"}, {"minimum", 0}}},
+                                {"referenceName", QJsonObject{{"type", "string"}}},
+                                {"timing", QJsonObject{{"enum", QJsonArray{"Immediate", "NextBeat", "NextBar", "NextMarker", "NaturalEnd", "CurrentLoopEnd", "EntryMarker", "ExitMarker"}}}},
+                                {"ifSilent", QJsonObject{{"enum", QJsonArray{"Immediate", "Drop"}}}}}}}}
                     }}
                 }}
             }},
@@ -134,7 +155,10 @@ inline QJsonObject setItemPropertySchema()
                     QStringLiteral("resumeFromLast")}}}},
             {QStringLiteral("selections"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
-                {QStringLiteral("required"), QJsonArray{QStringLiteral("shared"), QStringLiteral("platforms")}}}},
+                {QStringLiteral("description"), QStringLiteral("Complete selection lists. matchAxes (ordered Variable GUIDs) and blendAxes ({guid, variable}) are shared by every mode and every platform. random, sequence, match and blend each hold occurrenceOrdinalHighWater, ruleOrdinalHighWater, a shared list and optional platforms {platformId: list}; a platform list replaces the shared list of that mode on that platform as a whole, and mode picks the mode that plays. Every list has entries and matchRows. matchRows are ordered Match rules {stableRuleOrdinal, target, cells}: stableRuleOrdinal is unique and below ruleOrdinalHighWater; target is the childGuid of an entry, or null for a rule without a child; cells maps a matchAxes Variable GUID to an integer Variable value or {labelId}, and a missing Variable matches any value. Curves name their blendAxes row with blendGuid. Rules without a target are kept in the project and skipped at playback.")},
+                {QStringLiteral("required"), QJsonArray{QStringLiteral("matchAxes"), QStringLiteral("blendAxes"),
+                                                        QStringLiteral("random"), QStringLiteral("sequence"),
+                                                        QStringLiteral("match"), QStringLiteral("blend")}}}},
             {QStringLiteral("sources"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
                 {QStringLiteral("required"), QJsonArray{
@@ -147,7 +171,7 @@ inline QJsonObject setItemPropertySchema()
                     QStringLiteral("trimStartFrame"), QStringLiteral("trimEndFrame"),
                     QStringLiteral("fadeIn"), QStringLiteral("fadeOut"),
                     QStringLiteral("loopRegion"), QStringLiteral("loopProvenance"),
-                    QStringLiteral("rangeContentHash")}}}}
+                    QStringLiteral("rangeContentHash"), QStringLiteral("name")}}}}
         }}
     };
     auto values = schema.value(QStringLiteral("propertyValues")).toObject();
@@ -161,6 +185,11 @@ inline QJsonObject setItemPropertySchema()
             {QStringLiteral("type"), QStringLiteral("number")},
             {QStringLiteral("minimum"), field.minimum},
             {QStringLiteral("maximum"), field.maximum}});
+    for (const auto& field : VEffect::schema())
+        values.insert(field.field, QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("number")},
+            {QStringLiteral("minimum"), field.min.toDouble()},
+            {QStringLiteral("maximum"), field.max.toDouble()}});
     schema.insert(QStringLiteral("propertyValues"), values);
     return schema;
 }

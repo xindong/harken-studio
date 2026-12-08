@@ -1,5 +1,6 @@
 #include "Core/Components/VSelection.h"
 #include "PlayablePropertyAuthoringV1.h"
+#include "Components/VMixNode.h"
 
 #include "ComponentCatalog.h"
 #include "FilterSemantics.h"
@@ -21,7 +22,7 @@
 #include <limits>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 using harkenplayableproperties::kPlayablePropertyRegistryV1;
@@ -123,20 +124,22 @@ QVariant canonicalValue(const JsonFieldV1& field)
     if (field.wire == PlayablePropertyWireV1::U32)
         return QVariant::fromValue(static_cast<uint32_t>(0));
     if (field.wire == PlayablePropertyWireV1::ObjectId)
-        return QVariant::fromValue(harkenstudio::ObjectId{});
+        return QVariant::fromValue(harken::studio::types::ObjectId{});
     return QVariant(0.0f);
 }
 
 std::optional<QVariant> valueFromJson(const QJsonValue& value,
                                       const JsonFieldV1& field)
 {
+    const auto range = harkenplayableproperties::PublishedRangeV1(
+        static_cast<harkenplayableproperties::PlayablePropertyIdV1>(field.id));
     if (field.wire == PlayablePropertyWireV1::F32) {
         if (!value.isDouble()) return std::nullopt;
-        const double number = value.toDouble();
-        if (PlayablePropertyAuthoringV1::isComponentStored(field.id)
-            && (number < 0.0 || number > 1.0)) return std::nullopt;
-        if (!std::isfinite(number)
-            || number < -std::numeric_limits<float>::max()
+        double number = value.toDouble();
+        if (!std::isfinite(number)) return std::nullopt;
+        if (range)
+            number = std::clamp(number, range->minimum, range->maximum);
+        if (number < -std::numeric_limits<float>::max()
             || number > std::numeric_limits<float>::max())
             return std::nullopt;
         return QVariant(static_cast<float>(number));
@@ -147,15 +150,17 @@ std::optional<QVariant> valueFromJson(const QJsonValue& value,
     }
     if (field.wire == PlayablePropertyWireV1::U32) {
         if (!value.isDouble()) return std::nullopt;
-        const double number = value.toDouble(-1.0);
-        if (!std::isfinite(number) || std::trunc(number) != number
-            || number < 0.0
+        double number = value.toDouble(-1.0);
+        if (!std::isfinite(number) || std::trunc(number) != number) return std::nullopt;
+        if (range)
+            number = std::clamp(number, range->minimum, range->maximum);
+        if (number < 0.0
             || number > static_cast<double>(std::numeric_limits<uint32_t>::max()))
             return std::nullopt;
         return QVariant::fromValue(static_cast<uint32_t>(number));
     }
     if (field.wire == PlayablePropertyWireV1::ObjectId) {
-        harkenstudio::ObjectId id{};
+        harken::studio::types::ObjectId id{};
         if (!parseObjectIdJson(value, &id)) return std::nullopt;
         return QVariant::fromValue(id);
     }
@@ -173,7 +178,7 @@ QJsonValue valueToJson(const QVariant& value, const JsonFieldV1& field)
     if (field.wire == PlayablePropertyWireV1::U32)
         return QJsonValue(static_cast<qint64>(value.toUInt()));
     if (field.wire == PlayablePropertyWireV1::ObjectId)
-        return QJsonValue(objectIdString(value.value<harkenstudio::ObjectId>()));
+        return QJsonValue(objectIdString(value.value<harken::studio::types::ObjectId>()));
     return QJsonArray::fromVariantList(value.toList());
 }
 
@@ -184,7 +189,7 @@ PlayablePropertyOccurrenceValueV1 occurrenceValue(const QVariant& value,
     if (field.wire == PlayablePropertyWireV1::U8) return value.toBool();
     if (field.wire == PlayablePropertyWireV1::U32) return value.toUInt();
     if (field.wire == PlayablePropertyWireV1::ObjectId)
-        return value.value<harkenstudio::ObjectId>();
+        return value.value<harken::studio::types::ObjectId>();
     return QJsonArray::fromVariantList(value.toList());
 }
 
@@ -198,7 +203,7 @@ bool occurrenceValueMatchesWire(const PlayablePropertyOccurrenceValueV1& value,
     if (wire == PlayablePropertyWireV1::U32)
         return std::holds_alternative<uint32_t>(value);
     if (wire == PlayablePropertyWireV1::ObjectId)
-        return std::holds_alternative<harkenstudio::ObjectId>(value);
+        return std::holds_alternative<harken::studio::types::ObjectId>(value);
     return std::holds_alternative<QJsonArray>(value);
 }
 
@@ -217,7 +222,7 @@ std::optional<QJsonValue> occurrenceValueToJson(
     if (wire == PlayablePropertyWireV1::U32)
         return QJsonValue(static_cast<qint64>(std::get<uint32_t>(value)));
     if (wire == PlayablePropertyWireV1::ObjectId)
-        return QJsonValue(objectIdString(std::get<harkenstudio::ObjectId>(value)));
+        return QJsonValue(objectIdString(std::get<harken::studio::types::ObjectId>(value)));
     return QJsonValue(std::get<QJsonArray>(value));
 }
 
@@ -579,8 +584,8 @@ PlayablePropertyAuthoringV1::wireValueFromVariant(
     if (!field || !value.isValid()) return std::nullopt;
     QJsonValue json;
     if (field->wire == PlayablePropertyWireV1::ObjectId) {
-        if (!value.canConvert<harkenstudio::ObjectId>()) return std::nullopt;
-        json = objectIdString(value.value<harkenstudio::ObjectId>());
+        if (!value.canConvert<harken::studio::types::ObjectId>()) return std::nullopt;
+        json = objectIdString(value.value<harken::studio::types::ObjectId>());
     } else if (field->wire == PlayablePropertyWireV1::RowSpan) {
         if (!value.canConvert<QVariantList>()) return std::nullopt;
         json = QJsonArray::fromVariantList(value.toList());
@@ -643,7 +648,8 @@ uint32_t PlayablePropertyAuthoringV1::containerChildOccurrenceCount(
     if (container.type != ProjectItemType::Container || childGuid.isNull())
         return 0;
     uint32_t count = 0;
-    for (const auto& row : container.comp<VSelection>()->selections.table(scope).occurrenceRows()) {
+    const auto* selection = container.comp<VSelection>();
+    for (const auto& row : selection->selections.table(selection->mode, scope).occurrenceRows()) {
         if (row.childGuid == childGuid)
             ++count;
     }
@@ -710,7 +716,13 @@ PlayablePropertyAuthoringV1::readProperty(
         return PlayablePropertyStateV1{
             spatial->spatializationMixPresent, spatial->spatializationMix};
     }
-    if (scope && !(isFieldGroupDefinitionType(owner.type)
+    if (scope && field->wire == PlayablePropertyWireV1::RowSpan) {
+        if (const auto* mix = owner.comp<VMixNode>(); mix && !isFieldGroupDefinitionType(owner.type)) {
+            QJsonArray rows;
+            for (const auto& route : mix->sends) rows.append(route.forPlatform(scope).toJson(false));
+            return PlayablePropertyStateV1{(owner.playablePropertyPresence.bits & field->presentBit) != 0, rows};
+        }
+    } else if (scope && !(isFieldGroupDefinitionType(owner.type)
         && FieldGroupForProperty(static_cast<harkenplayableproperties::PlayablePropertyIdV1>(propertyId)))) {
         if (!locus.ledger) return std::nullopt;
         if (const auto overlay = overlayStateIfPresent(
@@ -737,7 +749,8 @@ PlayablePropertyAuthoringV1::readPlatformOverlay(
         return std::nullopt;
     if (platform == ProjectPlatformId{})
         return std::nullopt;
-    if (isComponentStored(propertyId)) return PlayablePropertyStateV1{false, {}};
+    if (isComponentStored(propertyId) || field->wire == PlayablePropertyWireV1::RowSpan)
+        return PlayablePropertyStateV1{false, {}};
     if (locator.kind != PlayablePropertyTargetKindV1::Definition) {
         if (!locusFor(owner, locator, platform).valid) return std::nullopt;
         return PlayablePropertyStateV1{false, {}};
@@ -769,7 +782,7 @@ bool PlayablePropertyAuthoringV1::setOverride(
     const Field* field = fieldById(propertyId);
     if (!field || owner.guid.isNull() || owner.guid != locator.ownerGuid)
         return false;
-    if (scope && *scope == ProjectPlatformId{})
+    if (scope && (*scope == ProjectPlatformId{} || field->wire == PlayablePropertyWireV1::RowSpan))
         return false;
     const auto parsed = valueFromJson(value, *field);
     if (!parsed) return false;
@@ -1212,8 +1225,7 @@ bool PlayablePropertyAuthoringV1::platformOverridesFromJson(
         propertiesJson.remove(QLatin1String(kPlatformJsonKey));
         const auto filter = propertiesJson.take(QStringLiteral("filter"));
         if (!filter.isUndefined()
-            && (!allowFilter || !filter.isObject() || filter.toObject().isEmpty()
-                || !FilterSemantics::applyOverlay(FilterState{}, filter.toObject()))) {
+            && (!allowFilter || !filter.isObject() || !FilterSemantics::fromJson(filter.toObject()))) {
             setError(error, QStringLiteral("platformOverrides filter is invalid"));
             return false;
         }
@@ -1267,12 +1279,22 @@ bool PlayablePropertyAuthoringV1::addContainerChildOccurrence(
     auto* selection = container.comp<VSelection>();
     if (!selection) return false;
     auto next = selection->selections;
-    if (!addContainerChildOccurrence(container, next.shared, childGuid, restored, installed))
-        return false;
-    if (!restored)
-        for (auto& table : next.platforms)
-            if (!addContainerChildOccurrence(container, table, childGuid)) return false;
+    uint64_t highWater = 0;
+    for (const auto* tables : {&next.random, &next.sequence})
+        for (const auto* table : tables->tables()) highWater = std::max(highWater, table->occurrenceOrdinalHighWater);
+    if (!restored && highWater > std::numeric_limits<uint32_t>::max()) return false;
+    const auto row = restored.value_or(SelectionEntry{childGuid, static_cast<uint32_t>(highWater), 50});
+    for (auto* tables : {&next.random, &next.sequence}) {
+        for (auto* table : tables->tables())
+            if (!table->find(row.stableOccurrenceOrdinal)
+                && !addContainerChildOccurrence(container, *table, childGuid, row))
+                return false;
+        uint64_t allocated = 0;
+        for (const auto* table : tables->tables()) allocated = std::max(allocated, table->occurrenceOrdinalHighWater);
+        for (auto* table : tables->tables()) table->occurrenceOrdinalHighWater = allocated;
+    }
     selection->selections = std::move(next);
+    if (installed) *installed = row;
     return true;
 }
 
@@ -1313,24 +1335,6 @@ bool PlayablePropertyAuthoringV1::addContainerChildOccurrence(
     return true;
 }
 
-std::optional<SelectionEntry>
-PlayablePropertyAuthoringV1::removeContainerChildOccurrence(
-    ProjectItem& container,
-    const QUuid& childGuid)
-{
-    if (container.type != ProjectItemType::Container) return std::nullopt;
-    auto& table = container.comp<VSelection>()->selections.shared;
-    auto rows = table.occurrenceRows();
-    const auto it = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
-        return row.childGuid == childGuid;
-    });
-    if (it == rows.end()) return std::nullopt;
-    SelectionEntry removed = *it;
-    rows.erase(it);
-    if (!table.setOccurrenceRows(rows)) return std::nullopt;
-    return removed;
-}
-
 std::vector<SelectionEntry>
 PlayablePropertyAuthoringV1::removeContainerChildOccurrences(
     ProjectItem& container, const QUuid& childGuid)
@@ -1338,39 +1342,16 @@ PlayablePropertyAuthoringV1::removeContainerChildOccurrences(
     std::vector<SelectionEntry> removed;
     auto* selection = container.comp<VSelection>();
     if (!selection) return removed;
-    for (const auto& row : selection->selections.shared.occurrenceRows())
-        if (row.childGuid == childGuid) removed.push_back(row);
-    for (auto* table : selection->selections.tables())
-        std::erase_if(table->entries, [&](const auto& member) { return member.childGuid == childGuid; });
+    for (const auto* tables : {&selection->selections.random, &selection->selections.sequence})
+        for (const auto* table : tables->tables())
+            for (const auto& row : table->occurrenceRows())
+                if (row.childGuid == childGuid
+                    && std::none_of(removed.begin(), removed.end(), [&](const SelectionEntry& entry) {
+                           return entry.stableOccurrenceOrdinal == row.stableOccurrenceOrdinal;
+                       }))
+                    removed.push_back(row);
+    selection->selections.removeMembers([&](const auto& member) { return member.childGuid == childGuid; });
     return removed;
-}
-
-std::optional<SelectionEntry>
-PlayablePropertyAuthoringV1::removeContainerChildOccurrence(
-    ProjectItem& container,
-    uint32_t stableOccurrenceOrdinal)
-{
-    if (container.type != ProjectItemType::Container) return std::nullopt;
-    auto& table = container.comp<VSelection>()->selections.shared;
-    auto rows = table.occurrenceRows();
-    const auto it = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
-        return row.stableOccurrenceOrdinal == stableOccurrenceOrdinal;
-    });
-    if (it == rows.end()) return std::nullopt;
-    SelectionEntry removed = *it;
-    rows.erase(it);
-    if (!table.setOccurrenceRows(rows)) return std::nullopt;
-    return removed;
-}
-
-bool PlayablePropertyAuthoringV1::replaceContainerChildOccurrence(
-    ProjectItem& container,
-    uint32_t stableOccurrenceOrdinal,
-    const QUuid& childGuid,
-    SelectionEntry* previous)
-{
-    return replaceContainerChildOccurrence(container, container.comp<VSelection>()->selections.shared,
-                                           stableOccurrenceOrdinal, childGuid, previous);
 }
 
 bool PlayablePropertyAuthoringV1::replaceContainerChildOccurrence(

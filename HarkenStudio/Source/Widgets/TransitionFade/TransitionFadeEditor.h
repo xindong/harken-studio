@@ -8,7 +8,7 @@ class QDoubleSpinBox;
 class QScrollBar;
 class QToolButton;
 
-namespace VNX {
+namespace harken::studio {
 
 class TransitionFadeTimeline;
 

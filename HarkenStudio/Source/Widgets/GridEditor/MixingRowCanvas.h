@@ -1,8 +1,9 @@
 #pragma once
 
+#include "Core/MixingSemantics.h"
 #include "Widgets/CurveEditor/CurveCanvas.h"
 
-namespace VNX {
+namespace harken::studio {
 
 struct MixingCurveClip
 {
@@ -20,6 +21,10 @@ public:
     void setClips(const QVector<MixingCurveClip>& clips, int selected);
     QRectF clipTitleRect(int clip) const;
     void cancelDrag() override;
+    static void paintClipFill(QPainter& painter, const QPainterPath& path, qreal top, qreal bottom,
+                              const QColor& color, bool selected);
+    static std::pair<float, float> curveDomain(const MixingRowDef& row);
+    static void paintPreview(QPainter& painter, const QRectF& area, const MixingRowDef& row);
 
 signals:
     void clipSelected(int clip);

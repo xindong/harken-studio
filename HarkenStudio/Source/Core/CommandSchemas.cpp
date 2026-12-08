@@ -1,12 +1,16 @@
 #include "CommandSchemas.h"
+#include "Components/VConversion.h"
+#include "EffectChainSemantics.h"
 #include "ItemPropertySchema.h"
 #include "ProjectPlatformCommandSchema.h"
+#include "VariableSemantics.h"
 
 #include <QJsonArray>
 #include <QMap>
 #include <QSet>
+#include <limits>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 QJsonObject object(const QJsonObject& properties = {}, const QJsonArray& required = {})
@@ -144,9 +148,9 @@ QJsonObject effect()
 {
     auto schema = object({{"guid", uuid()}, {"mode", choice({"custom", "preset"})},
         {"effectGuid", uuid()}, {"bypass", boolean()},
-        {"wetDry", QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
-        {"custom", object({{"type", choice({"feedbackDelay", "threeBandTone", "gain", "limiter", "compressor"})},
-                            {"parameters", array(number(), 1)}}, {"type", "parameters"})}}, {"guid"});
+        {"custom", object({{"type", choice({EffectChainSemantics::typeName(EffectType::Limiter)})},
+                            {"parameters", described(tuple(EffectChainSemantics::parameterCount(EffectType::Limiter)),
+                                "Limiter ceiling in dB followed by release in milliseconds.")}}, {"type", "parameters"})}}, {"guid"});
     schema.insert("oneOf", QJsonArray{
         QJsonObject{{"required", QJsonArray{"mode", "custom"}}, {"properties", QJsonObject{{"mode", QJsonObject{{"const", "custom"}}}}},
                     {"not", QJsonObject{{"required", QJsonArray{"effectGuid"}}}}},
@@ -178,6 +182,21 @@ const QMap<QString, Contract>& contracts()
              "list_packs", "list_project_languages", "search_status", "validate_pack", "validate_pack_build_readiness"},
             object(), true);
         put({"save_project", "close_project", "shutdown_engine", "start_output", "stop_output", "undo", "redo"}, object());
+        put({"save_project_as"}, described(object({{"path", text()}}, {"path"}),
+            "Save to the current .hsp file or to a .hsp file in a directory containing no project, then continue editing there."));
+        put({"get_preview_context"}, object(), true);
+        put({"set_preview_context"}, requireAny(object({
+            {"platform_id", projectPlatformIdSchema()},
+            {"all_platforms", described(boolean(), "Select the Studio toolbar's All edit scope while keeping the primary audition platform.")},
+            {"language", described(text(), "Project language returned by list_project_languages.")},
+            {"media_mode", choice({"Original", "Converted"})}}), {"platform_id", "all_platforms", "language", "media_mode"}));
+        put({"remote_disconnect", "stop_remote_capture"}, object());
+        put({"start_remote_capture"}, object({{"output_path", text()}}));
+        put({"get_remote_status", "get_remote_catalog"}, object(), true);
+        put({"remote_discover"}, object({{"discovery_port", withDefault(integer(1, 65535), 37840)}}));
+        put({"remote_connect"}, object({{"address", text()}, {"port", integer(1, 65535)}}, {"address", "port"}));
+        put({"poll_remote_events"}, object({{"cursor", withDefault(integer(0, 9007199254740991.0), 0)},
+                                            {"max", withDefault(integer(1, 1000), 100)}}), true);
         put({"get_command_schema"}, object({{"command", text()}}, {"command"}), true);
         put({"open_project", "load_pack", "unload_pack"}, object({{"path", text()}}, {"path"}));
         put({"get_pack_info", "get_folder_info", "list_folders", "get_modulator_binding"}, object({{"path", text()}}, {"path"}), true);
@@ -185,7 +204,7 @@ const QMap<QString, Contract>& contracts()
         put({"get_item_info", "get_container_info", "get_signal_chain", "get_referencing_actions"}, itemSelector(), true);
         put({"get_inspector_schema"}, object({{"schema_id", choice({"Sound", "Container", "Track", "Segment", "Layer",
             "Bus", "Action", "Variable", "Attenuation", "Effect"})}}, {"schema_id"}), true);
-        put({"get_asset_info", "get_conversion_settings"}, object({{"source_id", uint32()}}, {"source_id"}), true);
+        put({"get_asset_info"}, object({{"source_id", uint32()}}, {"source_id"}), true);
         put({"get_bus_properties"}, object({{"bus_id", QJsonObject{{"anyOf", QJsonArray{uuid(), uint32()}}}}}, {"bus_id"}), true);
         put({"get_bus_pitch", "get_bus_volume_db", "get_output_bus_gain"}, object({{"bus_name", text()}}, {"bus_name"}), true);
         put({"get_action_definition"}, object({{"name", text()}}, {"name"}), true);
@@ -204,45 +223,131 @@ const QMap<QString, Contract>& contracts()
         capability.insert("not", QJsonObject{{"required", QJsonArray{"rootStableId", "actionStableId"}}});
         put({"get_runtime_capability_matrix"}, capability, true);
 
-        for (const auto* name : {"list_project_platforms", "get_platform_profile", "get_action_pack_plan",
-                                "get_pack_build_status", "get_last_pack_build_records", "get_transcode_status", "get_media_status"})
+        for (const auto* name : {"list_project_platforms", "get_action_pack_plan",
+                                "get_pack_build_status", "get_last_pack_build_records", "get_media_status"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)), true);
         for (const auto* name : {"create_project_platform", "rename_project_platform", "delete_project_platform",
-                                "set_project_platform_base", "set_project_platform_profile", "apply_project_platforms",
-                                "export_pack", "cancel_pack_build", "transcode_asset", "batch_convert_media",
-                                "cancel_transcode", "rescan_media_sources"})
+                                "set_project_platform_base", "apply_project_platforms",
+                                "export_pack", "cancel_pack_build",
+                                "rescan_media_sources"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)));
+
+        const auto conversionSelector = described(text(), "Conversion preset GUID or unambiguous project path or name.");
+        const auto nullableConversion = QJsonObject{{"anyOf", QJsonArray{conversionSelector, QJsonObject{{"type", "null"}}}}};
+        put({"get_conversion_fields"}, object({{"conversion", conversionSelector}}, {"conversion"}), true);
+        put({"create_conversion"}, object({{"name", text()}, {"folder", described(text(),
+            "Existing directory in Conversions, relative to that bucket or prefixed with Conversions/.")}}, {"name"}));
+        const QJsonObject nonnegativeInt64{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<qint64>::max()}};
+        const auto tier = object({{"max_bytes", QJsonObject{{"anyOf", QJsonArray{nonnegativeInt64, QJsonObject{{"type", "null"}}}}}},
+            {"sample_rate", QJsonObject{{"type", "integer"}, {"enum", QJsonArray{0, 8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000}}}}},
+            {"max_bytes", "sample_rate"});
+        const auto quality = integer(0, kMaxVorbisQuality);
+        const auto ruleSchema = [&](bool vorbis) {
+            auto properties = tier.value("properties").toObject();
+            properties.insert("format", choice({vorbis ? "Vorbis" : "PCM"}));
+            QJsonArray required{"max_bytes", "sample_rate", "format"};
+            if (vorbis) {
+                properties.insert("quality", quality);
+                required.append("quality");
+            }
+            return object(properties, required);
+        };
+        const QJsonObject rule{{"oneOf", QJsonArray{ruleSchema(false), ruleSchema(true)}}};
+        auto conversionFields = object({{"conversion", conversionSelector},
+            {"rules", described(array(rule, 1), "Complete size-ordered encoding rules. The last max_bytes is null. Vorbis requires an integer quality from 0 to 10.")},
+            {"format", choice({"PCM", "Vorbis"})}, {"quality", quality}, {"sample_rate_tiers", array(tier, 1)}}, {"conversion"});
+        conversionFields.insert("oneOf", QJsonArray{QJsonObject{{"required", QJsonArray{"rules"}}},
+            alternatives({"format", "quality", "sample_rate_tiers"})});
+        put({"set_conversion_fields"}, conversionFields);
+        put({"set_conversion_rule_range"}, requireAny(object({{"conversion", conversionSelector},
+            {"rule_index", described(integer(), "Zero-based index in the preset's ordered rules.")},
+            {"min_bytes", described(nonnegativeInt64, "Exclusive lower boundary in original file bytes, shared with the preceding rule. Omit for the first rule.")},
+            {"max_bytes", described(nonnegativeInt64, "Inclusive upper boundary in original file bytes, shared with the following rule. Omit for the final rule.")}},
+            {"conversion", "rule_index"}), {"min_bytes", "max_bytes"}));
+        put({"set_object_conversion"}, object({{"object", text()}, {"inherit", boolean()},
+            {"settings", described(nullableConversion, "Local preset reference, or null for no conversion. Omit to retain local history; unavailable when inherit is true.")},
+            {"platform_id", described(projectPlatformIdSchema(), "Platform override to edit. Omit to edit Shared.")}},
+            {"object", "inherit"}));
+        put({"set_default_conversion"}, object({{"platform_id", projectPlatformIdSchema()}, {"conversion", nullableConversion}},
+            {"platform_id", "conversion"}));
+        put({"get_effective_conversion"}, object({{"object", text()}, {"platform_id", projectPlatformIdSchema()}}, {"object"}), true);
+        const auto conversionQuery = object({{"conversion", conversionSelector}, {"platform_id", projectPlatformIdSchema()}}, {"conversion"});
+        put({"get_conversion_results"}, conversionQuery, true);
+        put({"convert"}, conversionQuery);
 
         auto platformRows = projectPlatformCommandSchema("apply_project_platforms").value("properties").toObject().value("platforms").toObject();
         auto platformRow = platformRows.value("items").toObject();
-        platformRow.insert("required", QJsonArray{"id", "name", "basePlatform", "profile"});
+        platformRow.insert("required", QJsonArray{"id", "name", "basePlatform"});
         platformRows.insert("items", platformRow);
         auto createProject = object({{"name", text()}, {"location", text()},
             {"sample_rate", withDefault(integer(1), 48000)},
             {"channel_config", withDefault(choice({"mono", "stereo", "5_1", "7_1", "atmos_7_1_4"}), "stereo")},
             {"platforms", platformRows}, {"template_id", text()},
-            {"template_data", described({{"type", "object"}, {"minProperties", 1}}, "Full project template data. Supply template_id together with template_data.")}}, {"name", "location"});
+            {"template_data", described({{"type", "object"}, {"minProperties", 1}}, "Optional inline template for template_id. With only template_id, use an installed template from list_project_templates.")}}, {"name", "location"});
         createProject.insert("oneOf", QJsonArray{
-            QJsonObject{{"required", QJsonArray{"template_id", "template_data"}}},
+            QJsonObject{{"required", QJsonArray{"template_id"}}},
             QJsonObject{{"not", alternatives({"template_id", "template_data"})}}});
         put({"create_project"}, createProject);
-        put({"create_item"}, object({{"parent", text(false)}, {"name", text()}, {"type", text()},
-            {"kind", choice({"Step", "Smooth"})}}, {"name", "type"}));
+        put({"list_project_templates"}, object(), true);
+        const auto itemFolder = described(text(), "Existing project bucket or directory, e.g. Layers/Ambience.");
+        auto createItem = object({{"parent", text(false)}, {"folder", itemFolder}, {"name", text()}, {"type", described(text(),
+            "Sound, Container, Track, Segment, Layer, Action, Variable, Attenuation, Effect or Conversion. Use create_bus for a Bus.")},
+            {"kind", choice({"Step", "Smooth"})}}, {"name", "type"});
+        createItem.insert("not", QJsonObject{{"required", QJsonArray{"folder", "parent"}}});
+        put({"create_item"}, createItem);
+        const auto itemList = described(array(text(), 1, true), "Project item GUIDs or unambiguous paths or names.");
+        put({"duplicate_items"}, object({{"items", itemList}}, {"items"}));
+        put({"create_parent"}, object({{"items", itemList}, {"type", choice({"Container", "Track", "Segment", "Layer", "Bus"})},
+            {"name", text()}}, {"items", "type", "name"}));
         put({"create_action"}, object({{"name", text()}, {"parent", text(false)}}, {"name"}));
+        const auto clipMove = object({{"source_track", text()}, {"destination_track", text()},
+            {"clip_guid", uuid()}, {"start", described(nonnegativeInt64, "Destination position in the Segment's time domain (nanoseconds or musical ticks).")}},
+            {"source_track", "destination_track", "clip_guid", "start"});
+        put({"move_track_clips"}, object({{"moves", array(clipMove, 1)}}, {"moves"}));
         put({"rename_item"}, itemSelector({{"new_name", text()}}, {"new_name"}, true));
-        put({"delete_item", "copy_item", "cut_item"}, itemSelector());
-        put({"move_item"}, requireAny(itemSelector({{"new_parent", text()}, {"new_parent_id", uint32()}}), {"new_parent", "new_parent_id"}));
-        auto paste = requireAny(object({{"target_path", text()}, {"target_object_id", uint32()},
-            {"source_path", text()}, {"source_object_id", uint32()}, {"op", choice({"copy", "cut"})}}), {"target_path", "target_object_id"});
-        put({"paste_item"}, paste);
-        auto propertiesPaste = paste.value("properties").toObject();
-        propertiesPaste.remove("op");
-        paste.insert("properties", propertiesPaste);
-        put({"paste_properties"}, requireAny(paste, {"source_path", "source_object_id"}));
+        put({"delete_item"}, itemSelector());
+        auto clipboardItems = object({{"path", text()}, {"object_id", uint32()}, {"items", itemList}});
+        clipboardItems.insert("oneOf", QJsonArray{alternatives({"path", "object_id"}),
+            QJsonObject{{"required", QJsonArray{"items"}}}});
+        put({"copy_item", "cut_item"}, clipboardItems);
+        auto moveItem = itemSelector({{"new_parent", text()}, {"new_parent_id", uint32()}, {"folder", itemFolder}});
+        moveItem.insert("oneOf", QJsonArray{alternatives({"new_parent", "new_parent_id"}),
+            QJsonObject{{"required", QJsonArray{"folder"}}}});
+        put({"move_item"}, moveItem);
+        QJsonObject pasteFields{{"target_path", text()}, {"target_object_id", uint32()},
+            {"source_path", text()}, {"source_object_id", uint32()}};
+        auto propertyTargets = pasteFields;
+        propertyTargets.insert("targets", itemList);
+        auto propertiesPaste = object(propertyTargets);
+        propertiesPaste.insert("oneOf", QJsonArray{alternatives({"target_path", "target_object_id"}),
+            QJsonObject{{"required", QJsonArray{"targets"}}}});
+        put({"paste_properties"}, described(propertiesPaste,
+            "Paste properties to objects of the same type. Omit the source to use the session clipboard."));
+        pasteFields.insert("op", choice({"copy", "cut"}));
+        pasteFields.insert("target_bucket", described(text(), "Project bucket root, such as Variables or Layers. Accepts copied objects."));
+        auto pasteItem = object(pasteFields);
+        pasteItem.insert("oneOf", QJsonArray{alternatives({"target_path", "target_object_id"}),
+            QJsonObject{{"required", QJsonArray{"target_bucket"}}}});
+        put({"paste_item"}, pasteItem);
         put({"create_folder", "delete_folder"}, object({{"path", text()}}, {"path"}));
         put({"rename_folder"}, object({{"path", text()}, {"new_name", text()}}, {"path", "new_name"}));
         put({"move_folder"}, object({{"path", text()}, {"new_parent", text()}}, {"path", "new_parent"}));
+        auto effectChain = array(effect());
+        effectChain.insert("maxItems", static_cast<int>(EffectChainLedger::kCapacity));
         auto itemProperty = setItemPropertySchema();
+        auto itemPropertyValues = itemProperty.value("propertyValues").toObject();
+        itemPropertyValues.insert("kind", described(integer(0, 1), "Variable kind. 0 selects Step and 1 selects Smooth."));
+        itemPropertyValues.insert("defaultValue", number());
+        itemPropertyValues.insert("rangeMin", nonnegative());
+        itemPropertyValues.insert("rangeMax", nonnegative());
+        auto range = tuple(2);
+        range.insert("items", nonnegative());
+        itemPropertyValues.insert("range", range);
+        itemPropertyValues.insert("labels", array(object({{"id", uuid()}, {"name", text(false)},
+            {"anchor", integer(0, VariableSemantics::kStepExactIntBound)}}, {"anchor", "name"})));
+        itemPropertyValues.insert("effects", described(effectChain,
+            "Complete Bus FX chain in processing order. Preserve slot guid and bypass when replacing or converting an effect. Use replace_field_group_effects for playable definitions."));
+        itemProperty.insert("propertyValues", itemPropertyValues);
         itemProperty.insert("allOf", QJsonArray{QJsonObject{{"anyOf", QJsonArray{
             QJsonObject{{"required", QJsonArray{"value"}}},
             QJsonObject{{"required", QJsonArray{"override_operation"}}, {"properties", QJsonObject{
@@ -252,7 +357,8 @@ const QMap<QString, Contract>& contracts()
         put({"set_pack_export_selected_platforms"}, object({{"platform_ids", array(projectPlatformIdSchema(), 0, true)}}, {"platform_ids"}));
         put({"set_project_languages"}, object({{"languages", array(text(), 0, true)}}, {"languages"}));
         put({"set_pack_build_output_dir"}, object({{"path", text(false)}}, {"path"}));
-        put({"set_build_project_data_export", "set_build_pack_metadata_export"}, object({{"enabled", boolean()}}, {"enabled"}));
+        put({"set_build_auto_clean_redundant_exports", "set_build_project_data_export", "set_build_pack_metadata_export"},
+            object({{"enabled", boolean()}}, {"enabled"}));
         put({"set_build_waveform_settings"}, object({{"enabled", boolean()}, {"path", text(false)}}, {"enabled", "path"}));
         put({"set_action_pack_targeting"}, object({{"stableId", uuid()}, {"allPlatforms", boolean()},
             {"platform_ids", array(projectPlatformIdSchema(), 0, true)}, {"language", text(false)}}, {"stableId"}));
@@ -269,10 +375,23 @@ const QMap<QString, Contract>& contracts()
         put({"set_bus_properties"}, requireAny(object({{"bus_id", uint32()}, {"volume", number()}, {"pitch", number()},
             {"pan", number()}, {"mute", boolean()}, {"solo", boolean()}, {"outputBusVolume", number()}}, {"bus_id"}),
             {"volume", "pitch", "pan", "mute", "solo", "outputBusVolume"}));
-        const auto send = object({{"src_bus", text()}, {"target_bus_id", uint32()},
+        const auto sendType = withDefault(choice({"Send", "Sidechain"}), "Send");
+        const auto duckTarget = withDefault(boolean(), false);
+        const auto sendRoute = [&](QJsonObject fields, const QJsonArray& required) {
+            fields.insert("type", sendType);
+            fields.insert("duckTarget", duckTarget);
+            auto schema = object(fields, required);
+            schema.insert("anyOf", QJsonArray{
+                QJsonObject{{"properties", QJsonObject{{"duckTarget", QJsonObject{{"const", false}}}}}},
+                QJsonObject{{"required", QJsonArray{"type"}},
+                    {"properties", QJsonObject{{"type", QJsonObject{{"const", "Sidechain"}}}}}}
+            });
+            return schema;
+        };
+        const auto send = sendRoute({{"src_bus", text()}, {"target_bus_id", uint32()},
             {"level", described(withDefault(nonnegative(), 1), "Linear gain: 0 is silence (-96 dB), 1 is unity, 0.5 is approximately -6.02 dB.")}}, {"src_bus", "target_bus_id"});
         put({"set_send", "set_send_level"}, send);
-        put({"remove_send"}, object({{"src_bus", text()}, {"target_bus_id", uint32()}}, {"src_bus", "target_bus_id"}));
+        put({"remove_send"}, sendRoute({{"src_bus", text()}, {"target_bus_id", uint32()}}, {"src_bus", "target_bus_id"}));
 
         const auto container = [&](QJsonObject properties, const QJsonArray& required = {}) {
             properties.insert("container_path", text());
@@ -287,35 +406,53 @@ const QMap<QString, Contract>& contracts()
             {"value", number()}}, {"property", "value"});
         put({"set_container_property"}, containerProperty);
 
-        const auto scopeProperties = QJsonObject{{"definition_guid", uuid()}, {"group", choice({"output", "send", "spatialRating", "effect"})},
+        const auto scopeProperties = QJsonObject{{"definition_guid", uuid()}, {"group", choice({"output", "send", "sidechain", "spatialRating", "effect", "conversion"})},
             {"scope", choice({"Shared"})}, {"platform_ids", array(projectPlatformIdSchema(), 1, true)},
             {"expected_before", described({{"type", "object"}}, "Complete previous fieldGroups state for optimistic concurrency; validated by the field-group domain parser.")}};
         for (const auto* name : {"set_field_group_mode", "set_field_group_field", "clear_field_group_field_override",
-                                "replace_field_group_sends", "replace_field_group_effects", "rebuild_field_group_local"}) {
+                                "replace_field_group_sends", "replace_field_group_sidechains",
+                                "replace_field_group_effects", "rebuild_field_group_local"}) {
             auto fields = scopeProperties;
             QJsonArray required{"definition_guid", "group"};
             const QString command = QLatin1String(name);
-            if (command == "set_field_group_mode") { fields.insert("mode", choice({"Local", "Inherit", "UseShared"})); required.append("mode"); }
+            if (command == "set_field_group_mode") { fields.insert("mode", choice({"Local", "Inherit"})); required.append("mode"); }
             if (command == "set_field_group_field" || command == "clear_field_group_field_override") { fields.insert("field", text()); required.append("field"); }
-            if (command == "set_field_group_field") { fields.insert("value", described({}, "Typed value: GUID for outputBusRef/spatial.attenuationRef, boolean for spatial.is3DEnabled, number for scalar fields; null resets outputBusRef to Master.")); required.append("value"); }
+            if (command == "set_field_group_field") { fields.insert("value", described({}, "Typed value: GUID for outputBusRef/spatial.attenuationRef/settingsRef, boolean for spatial.is3DEnabled, number for scalar fields; null resets outputBusRef to Master or clears settingsRef.")); required.append("value"); }
+            const auto routeRow = [&](bool sidechain) {
+                QJsonObject cells{{"sendLevel", number()}};
+                QJsonObject row{{"id", uuid()}, {"targetBusID", uuid()}, {"sendLevel", number()}};
+                if (sidechain) {
+                    cells.insert("duckTarget", boolean());
+                    row.insert("duckTarget", boolean());
+                }
+                auto platformCells = object(cells);
+                platformCells.insert("minProperties", 1);
+                auto platforms = object();
+                platforms.insert("propertyNames", projectPlatformIdSchema());
+                platforms.insert("additionalProperties", platformCells);
+                row.insert("platforms", described(platforms, "Per-platform values for this row's cells; rows and targets are shared by every platform."));
+                return object(row, {"id", "targetBusID", "sendLevel"});
+            };
             if (command == "replace_field_group_sends") {
-                fields.insert("sends", array(object({{"targetBusID", uuid()}, {"sendLevel", number()},
-                    {"mode", QJsonObject{{"type", "integer"}, {"enum", QJsonArray{0, 1, 2}}}},
-                    {"modeVolumes", object({{"0", number()}, {"1", number()}, {"2", number()}})}}, {"targetBusID", "sendLevel"})));
+                fields.insert("sends", array(routeRow(false)));
                 required.append("sends");
             }
+            if (command == "replace_field_group_sidechains") {
+                fields.insert("sidechains", array(routeRow(true)));
+                required.append("sidechains");
+            }
             if (command == "replace_field_group_effects") {
-                fields.insert("effects", array(effect()));
+                fields.insert("effects", effectChain);
                 required.append("effects");
             }
             auto schema = object(fields, required);
             if (command == "set_field_group_field") {
                 schema.insert("allOf", QJsonArray{QJsonObject{{"oneOf", QJsonArray{
-                    QJsonObject{{"properties", QJsonObject{{"field", choice({"outputBusRef"})}, {"value", QJsonObject{{"anyOf", QJsonArray{uuid(), QJsonObject{{"type", "null"}}}}}}}}},
+                    QJsonObject{{"properties", QJsonObject{{"field", choice({"outputBusRef", "settingsRef"})}, {"value", QJsonObject{{"anyOf", QJsonArray{uuid(), QJsonObject{{"type", "null"}}}}}}}}},
                     QJsonObject{{"properties", QJsonObject{{"field", choice({"spatial.attenuationRef"})}, {"value", uuid()}}}},
                     QJsonObject{{"properties", QJsonObject{{"field", choice({"spatial.is3DEnabled"})}, {"value", boolean()}}}},
                     QJsonObject{{"properties", QJsonObject{{"field", text()}, {"value", number()}}},
-                        {"not", QJsonObject{{"properties", QJsonObject{{"field", choice({"outputBusRef", "spatial.attenuationRef", "spatial.is3DEnabled"})}}}}}}
+                        {"not", QJsonObject{{"properties", QJsonObject{{"field", choice({"outputBusRef", "settingsRef", "spatial.attenuationRef", "spatial.is3DEnabled"})}}}}}}
                 }}}});
             }
             schema.insert("oneOf", QJsonArray{QJsonObject{{"required", QJsonArray{"scope"}}}, QJsonObject{{"required", QJsonArray{"platform_ids"}}}});
@@ -336,7 +473,7 @@ const QMap<QString, Contract>& contracts()
 
         put({"init_engine"}, object({{"sample_rate", described(withDefault(integer(), 0), "Sample rate in Hz. Zero selects the engine/device default.")},
             {"buffer_size", described(withDefault(integer(), 0), "Buffer size in frames. Zero selects the engine/device default.")}, {"max_voices", withDefault(integer(1), 64)},
-            {"device_mode", described(withDefault(choice({"real", "null"}), "real"), "real uses an audio device; null runs the actual runtime silently without audio hardware.")}}));
+            {"device_mode", described(withDefault(choice({"real", "null", "null_realtime"}), "real"), "real uses an audio device; null runs the actual runtime silently without audio hardware and advances audio only when explicitly pumped; null_realtime also runs silently but advances audio in real time while output is started.")}}));
         put({"set_buffer_size"}, object({{"block_size", integer(1)}}, {"block_size"}));
         put({"post_action"}, object({{"name", text()}}, {"name"}));
         put({"post_action_3d"}, object({{"name", text()}, {"x", withDefault(number(), 0)}, {"y", withDefault(number(), 0)}, {"z", withDefault(number(), 0)}}, {"name"}));
@@ -364,13 +501,31 @@ const QMap<QString, Contract>& contracts()
         importAudio.insert("anyOf", QJsonArray{QJsonObject{{"required", QJsonArray{"pack"}}},
             QJsonObject{{"not", alternatives({"target_parent_path", "target_parent_id"})}}});
         put({"import_audio"}, importAudio);
-        put({"import_audio_files"}, object({{"files", array(text(), 1)}, {"target_container_id", described(uint32(),
-            "Target authoring handle: container, sound or output bus. Omit to import at the project root.")}}, {"files"}));
-        put({"set_conversion_settings"}, requireAny(object({{"source_id", uint32()},
-            {"codec", choice({"PCM_Float", "Vorbis", "ADPCM"})},
-            {"quality", QJsonObject{{"type", "number"}, {"minimum", -0.1}, {"maximum", 1}}},
-            {"resample", boolean()}, {"target_sample_rate", uint32()}, {"as_override", withDefault(boolean(), false)}}, {"source_id"}),
-            {"codec", "quality", "resample", "target_sample_rate", "as_override"}));
+        const auto importPaths = described(array(text(), 1), "Audio files or folders to scan recursively for supported audio files.");
+        auto importFiles = object({{"files", importPaths}, {"target_container_id", described(uint32(),
+            "Target authoring handle: container, sound or output bus. Omit to import at the project root.")},
+            {"language", described(text(), "Project language group of the target Sound. Defaults to the preview language.")},
+            {"entry_id", described(uuid(), "Target Sound source row. Its group determines the language and resolves ambiguous missing files.")}}, {"files"});
+        importFiles.insert("anyOf", QJsonArray{QJsonObject{{"required", QJsonArray{"target_container_id"}}},
+            QJsonObject{{"not", alternatives({"language", "entry_id"})}}});
+        put({"import_audio_files"}, importFiles);
+        const auto resourceFolder = described(text(false), "Folder relative to the project audio sources root. Omit or use an empty string for the root.");
+        put({"list_audio_resources"}, described(object({{"folder", resourceFolder}}),
+            "List folders and original audio files directly inside a Resources folder."), true);
+        put({"create_audio_folder"}, described(object({{"folder", resourceFolder}, {"name", text()}}, {"name"}),
+            "Create an empty Resources folder. Returns the actual relative path."));
+        put({"rename_audio_resource"}, described(object({{"path", text()}, {"name", text()}}, {"path", "name"}),
+            "Rename an original audio file or folder, preserving references. Include the existing extension for files."));
+        put({"move_audio_resources"}, described(object({{"paths", array(text(), 1, true)}, {"folder", resourceFolder}}, {"paths"}),
+            "Move relative Resources paths into an existing Resources folder, preserving source identities."));
+        put({"delete_audio_folder"}, described(object({{"path", text()}}, {"path"}), "Delete an empty Resources folder."));
+        put({"restore_audio_resource"}, described(object({{"source_id", uint32()}, {"missing_id", uint32()}}, {"source_id", "missing_id"}),
+            "Restore a missing audio resource by renaming an existing resource and redirecting the missing resource's references."));
+        put({"relink_audio_resource"}, described(object({{"source_id", uint32()}, {"file", text()}}, {"source_id", "file"}),
+            "Replace an original Resources file with the chosen audio file, keeping its source ID, path and references. Supports undo and discard."));
+        put({"import_audio_resources"}, described(object({{"files", importPaths}, {"folder", resourceFolder},
+            {"replace", withDefault(boolean(), false)}}, {"files"}),
+            "Import original audio files into Resources without creating Sounds. Set replace to overwrite different contents at matching paths."));
         put({"cleanup_cache"}, object({{"max_age_days", withDefault(integer(), 90)}, {"max_size_bytes", withDefault(integer(0, 9007199254740991.0), 0)}}));
         put({"regenerate_waveform_cache"}, object({{"path", described(text(), "Imported audio path. Omit to rebuild every waveform in the open project.")}}));
         const auto replacements = QJsonObject{{"type", "object"}, {"minProperties", 1},
@@ -415,12 +570,19 @@ const QMap<QString, Contract>& contracts()
             {"shutdown_engine", "Stop and release the audio runtime."},
             {"start_output", "Start audio output on the initialized runtime."},
             {"stop_output", "Stop audio output while retaining the initialized runtime."},
+            {"remote_discover", "Broadcast discovery for running games with the development runtime; poll get_remote_status for discovered targets."},
+            {"remote_connect", "Connect to a development runtime at address and port; poll get_remote_status until connected or failed."},
+            {"remote_disconnect", "Disconnect from the current remote runtime."},
+            {"get_remote_status", "Return the remote connection state, discovered targets and event capture state."},
+            {"get_remote_catalog", "Return the connected runtime's Action, Variable and Bus IDs, with names resolved from the open project."},
+            {"poll_remote_events", "Return captured remote events from cursor onward, the next cursor, and how many events were missed or dropped."},
+            {"start_remote_capture", "Start capturing events from the connected remote runtime; with output_path, received records are also written to a session file that only this Studio version opens."},
+            {"stop_remote_capture", "Stop capturing remote events; captured events remain pollable."},
             {"post_action", "Execute an authored Action and return its playback handle."},
             {"seek_action", "Request a seek in milliseconds. Poll query_seek_action with seek_operation_id to observe completion, then release_seek_action to release its record."},
             {"query_seek_action", "Read the state and results of a seek operation without changing it."},
             {"release_seek_action", "Release a completed seek operation record."},
             {"batch_replace_media", "Replace imported sources by source ID. All input rows must be valid; per-source I/O failures return an error with partial results."},
-            {"set_conversion_settings", "Update an imported source's conversion settings. Supported codecs are PCM_Float, ADPCM and Vorbis; as_override applies a file override."},
             {"regenerate_waveform_cache", "Regenerate one source's waveform cache, or rebuild all project waveforms when path is omitted."},
             {"set_container_property", "Set a supported container scalar property using value. Output, Send and Spatial Rating definitions use field-group commands."},
             {"set_bus_volume_db", "Set a bus's authored volume in decibels."},

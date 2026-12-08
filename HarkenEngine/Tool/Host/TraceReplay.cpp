@@ -11,10 +11,12 @@
 // file, never a silently different render. A real-device config that used
 // native rate or layout defaults lacks those resolved values in VTRC v2, so
 // replay reports device-format identity as not provable.
+#include <deque>
 #include "TraceReplay.h"
 
 #include <harken/Harken.h>
 
+#include "ActionAdmission.h"
 #include "Engine.h"       // internal: the null-backend pump (test-clock precedent)
 #include "ProjectGenerationTransaction.h"
 #include "TraceCodec.h"
@@ -23,7 +25,7 @@
 #include "TraceRecorder.h" // HashFileContents
 #include "harken/core/Utf8Path.h" // non-throwing UTF-8 path construction
 #include "harken/media/PackFormat.h" // Fnv1a64 for the render capture hash
-#include "harken_preview/PreviewAbi.h"
+#include <harken/HarkenDevelopment.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -43,29 +45,21 @@ namespace {
 
 class VariableOutcomeQueue {
 public:
-    explicit VariableOutcomeQueue(std::size_t capacity) : records_(capacity) {}
     static void Capture(void* context, const harken::VariableOutcomeRecord& record) noexcept {
         auto& queue = *static_cast<VariableOutcomeQueue*>(context);
-        if (queue.count_ == queue.records_.size()) {
-            queue.overflowed_ = true;
-            return;
-        }
-        queue.records_[(queue.begin_ + queue.count_) % queue.records_.size()] = record;
-        ++queue.count_;
+        try { queue.records_.push_back(record); }
+        catch (const std::bad_alloc&) { queue.overflowed_ = true; }
     }
     bool Pop(harken::VariableOutcomeRecord* record) noexcept {
-        if (count_ == 0) return false;
-        *record = records_[begin_];
-        begin_ = (begin_ + 1u) % records_.size();
-        --count_;
+        if (records_.empty()) return false;
+        *record = records_.front();
+        records_.pop_front();
         return true;
     }
-    bool Empty() const noexcept { return count_ == 0; }
+    bool Empty() const noexcept { return records_.empty(); }
     bool Overflowed() const noexcept { return overflowed_; }
 private:
-    std::vector<harken::VariableOutcomeRecord> records_;
-    std::size_t begin_ = 0;
-    std::size_t count_ = 0;
+    std::deque<harken::VariableOutcomeRecord> records_;
     bool overflowed_ = false;
 };
 
@@ -366,44 +360,6 @@ VnResult ReplayPackBytes(void* context, std::uint64_t, const char*, std::uint32_
 
 void ReleaseReplayPackBytes(void*, std::uint64_t, VnPackByteSpan) {}
 
-struct ReplayPackNames {
-    VnPackNamesV1 value{};
-    std::string root, language;
-    std::vector<VnPackVariableNameV1> variables;
-    std::vector<VnPackLabelNameV1> labels;
-    std::vector<std::string> variableNames, labelNames;
-
-    bool Read(ByteReader& reader) {
-        value.structSize = sizeof(value);
-        value.projectId = reader.ObjectId();
-        value.rootActionId = reader.ObjectId();
-        if (!reader.Str(&root) || !reader.Str(&language)) return false;
-        value.variableCount = reader.U32();
-        value.labelCount = reader.U32();
-        if (reader.failed || value.variableCount > reader.Remaining() / 20 ||
-            value.labelCount > reader.Remaining() / 36) return false;
-        variables.resize(value.variableCount);
-        variableNames.resize(value.variableCount);
-        labels.resize(value.labelCount);
-        labelNames.resize(value.labelCount);
-        for (std::uint32_t i = 0; i < value.variableCount; ++i) {
-            variables[i].variableId = reader.ObjectId();
-            if (!reader.Str(&variableNames[i])) return false;
-            variables[i].utf8Name = variableNames[i].c_str();
-        }
-        for (std::uint32_t i = 0; i < value.labelCount; ++i) {
-            labels[i].variableId = reader.ObjectId();
-            labels[i].labelId = reader.ObjectId();
-            if (!reader.Str(&labelNames[i])) return false;
-            labels[i].utf8Name = labelNames[i].c_str();
-        }
-        value.utf8RootName = root.c_str();
-        value.utf8Language = language.c_str();
-        value.variables = variables.data();
-        value.labels = labels.data();
-        return !reader.failed;
-    }
-};
 using ActionFiringHandleMap = std::vector<
     std::pair<VnActionFiringHandle, VnActionFiringHandle>>;
 using ActionSeekTicketMap = std::vector<
@@ -841,6 +797,16 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                  ReplayStats& stats) {
     VnResult result = VN_OK;
     switch (callId) {
+    case harken::kTraceCallRegisterResidentVorbis: {
+        const auto soundId = r.ObjectId();
+        const auto resource = r.U64();
+        const auto expectedRevision = r.U64();
+        if (r.failed || !resource || resource > blobs.packs.size() || !expectedRevision) return 1;
+        std::uint64_t revision = 0;
+        result = VnPreview_RegisterResidentVorbis(soundId, &blobs.packs[resource - 1], &revision);
+        if (result != VN_OK || revision != expectedRevision) return 1;
+        break;
+    }
     case harken::kTraceCallRegisterPCM:
     case harken::kTraceCallReplacePCM: {
         const VnObjectId soundId = r.ObjectId();
@@ -1287,7 +1253,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             (report.status == VN_CURRENT_WORLD_LOAD_BACKPRESSURE &&
              expected == VN_BACKPRESSURE) ||
             (report.status == VN_CURRENT_WORLD_LOAD_CAPACITY &&
-             expected == VN_CURRENT_WORLD_CAPACITY);
+             (expected == VN_CURRENT_WORLD_CAPACITY || expected == VN_OUT_OF_MEMORY));
         if (schema != 1 || !pathValid || path.empty() ||
             report.structSize != sizeof(report) ||
             report.result != expected || report.reserved0 != 0 ||
@@ -1464,7 +1430,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 report.runtimeSemanticFingerprint != 0 ||
                 report.capabilityMask != 0 ||
                 report.status != VN_CURRENT_WORLD_LOAD_CAPACITY ||
-                expected != VN_CURRENT_WORLD_CAPACITY) {
+                (expected != VN_CURRENT_WORLD_CAPACITY && expected != VN_OUT_OF_MEMORY)) {
                 return 1;
             }
             harken::CurrentWorldArtifactHeaderV1 header{};
@@ -1835,33 +1801,15 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         }
         break;
     }
-    case harken::kTraceCallSetGameplayCatalog: {
-        const VnPackHandle recorded = r.U64();
-        const std::uint64_t count = r.U64();
-        if (r.failed || count > 1048576) return 1;
-        const auto* bytes = r.Bytes(static_cast<std::size_t>(count));
-        if (r.failed || r.Remaining() != 0) return 1;
-        const auto found = std::find_if(packHandles.begin(), packHandles.end(),
-            [recorded](const auto& entry) { return entry.first == recorded; });
-        if (found == packHandles.end()) return 1;
-        VnPackByteSpan catalog{};
-        catalog.structSize = sizeof(catalog);
-        catalog.bytes = bytes;
-        catalog.byteCount = count;
-        result = Vn_SetGameplayCatalog(found->second, &catalog);
-        if (result != VN_OK) return 1;
-        break;
-    }
     case harken::kTraceCallActivateCanonicalPackSetV2: {
         const auto vintage = r.U32();
         const auto recordedInit = r.U64();
         const auto baseRevision = r.U64();
         const auto setRevision = r.U64();
         const auto count = r.U32();
-        if (r.failed || vintage != 1 || count == 0 || count > engine.config.maxPacks ||
-            count > r.Remaining() / 32) return 1;
+        if (r.failed || vintage != 1 || count == 0 || r.Remaining() < 40 ||
+            count > (r.Remaining() - 40) / 32) return 1;
         std::vector<VnCanonicalPackSetMemberV2> members(count);
-        std::vector<ReplayPackNames> names(count);
         std::vector<VnPackByteSpan> spans(count);
         std::vector<VnCanonicalPackSetMemberResultV1> outputs(count), expected(count);
         for (std::uint32_t i = 0; i < count; ++i) {
@@ -1873,12 +1821,10 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
             member.source.expectedHandle = RemapPackHandle(packHandles, r.U64());
             member.source.packKind = r.U32();
             const auto resource = r.U64();
-            if (r.failed || member.operation > VN_PACK_MEMBER_NAME_ONLY || resource > blobs.packs.size()) return 1;
+            if (r.failed || member.operation > VN_PACK_MEMBER_CONTENT || resource > blobs.packs.size()) return 1;
             if (member.operation == VN_PACK_MEMBER_KEEP) {
                 if (resource != 0) return 1;
             } else {
-                if (!names[i].Read(r)) return 1;
-                member.names = &names[i].value;
                 if (resource != 0) spans[i] = blobs.packs[resource - 1];
                 member.source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;
                 member.source.providerUserData = &spans[i];
@@ -1946,7 +1892,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         break;
     }
     case harken::kTraceCallUnloadCanonicalPackSet:
-    case harken::kTraceCallUnloadCompanionPack: {
+    case harken::kTraceCallUnloadPackV2: {
         const auto vintage = r.U32();
         const auto handle = RemapPackHandle(packHandles, r.U64());
         VnCanonicalPackSetUnloadDescV1 desc{};
@@ -1981,6 +1927,7 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         const std::uint32_t memberCount = r.U32();
         const std::uint32_t memberStructSize = r.U32();
         if (r.failed || vintage != 1 || descFlags != 0 || memberCount == 0 ||
+            r.Remaining() < 80 || memberCount > (r.Remaining() - 80) / 73 ||
             descStructSize != sizeof(VnCanonicalPackSetActivationDescV1) ||
             memberStructSize != sizeof(VnCanonicalPackSetMemberV1)) {
             return 1;
@@ -2005,7 +1952,8 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
                 return 1;
             }
             const bool provider =
-                (member.flags & VN_CANONICAL_PACK_SET_MEMBER_PROVIDER) != 0;
+                (member.flags & (VN_CANONICAL_PACK_SET_MEMBER_PROVIDER |
+                                 VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE)) != 0;
             const bool root =
                 (member.flags & VN_CANONICAL_PACK_SET_MEMBER_ROOT) != 0;
             const std::uint32_t expectedTag = provider ? 2u : (root ? 1u : 0u);
@@ -2539,10 +2487,16 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
     case harken::kTraceCallReservedLegacyActionTriggerEx:
     case harken::kTraceCallReservedLegacyActionStop:
     case harken::kTraceCallReservedLegacyActionInstanceState:
+    case harken::kTraceCallReservedPostActionByName:
+    case harken::kTraceCallReservedResolveActionByName:
+    case harken::kTraceCallReservedPostActionPinned:
+    case harken::kTraceCallReservedPostActionResolved:
+    case harken::kTraceCallReservedSetGameplayCatalog:
         return 1;
     case harken::kTraceCallPostAction: {
         const auto version = r.U32();
-        if (version != 2) {
+        const bool ownerBound = version == harken::kTracePostActionOwnerVersion;
+        if (version != 2 && !ownerBound) {
             return 1;
         }
         VnPostActionDesc desc{};
@@ -2552,203 +2506,25 @@ int ExecuteCall(std::uint16_t callId, ByteReader& r, BlobStore& blobs,
         desc.emitter = RemapEmitterHandle(emitterHandles, r.U64());
         desc.callerSeed = r.U64();
         desc.reserved0 = r.U64();
+        const auto ownerPackStableId = ownerBound ? r.U64() : 0;
         const VnResult expected = static_cast<VnResult>(
             static_cast<std::int32_t>(r.U32()));
         const VnActionFiringHandle recordedFiring = r.U64();
         if (r.failed || desc.structSize != sizeof(VnPostActionDesc) ||
             desc.flags != 0 || harken::IsNull(desc.actionId) ||
-            desc.reserved0 != 0) {
+            desc.reserved0 != 0 || (ownerBound && !ownerPackStableId)) {
             return 1;
         }
         VnActionFiringHandle replayedFiring = 0;
-        result = Vn_PostAction(&desc, &replayedFiring);
+        result = ownerBound
+            ? harken::detail::PostActionWithValidation(&desc, &replayedFiring, nullptr, nullptr,
+                  false, {}, nullptr, ownerPackStableId)
+            : Vn_PostAction(&desc, &replayedFiring);
         if (result != expected) {
             return 1;
         }
         if (result == VN_OK) {
-            if (version == 2 && !RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
-                return 1;
-            if (!RememberActionFiringHandle(actionFiringHandles,
-                                            recordedFiring,
-                                            replayedFiring)) {
-                return 1;
-            }
-        } else if (recordedFiring != 0 || replayedFiring != 0) {
-            return 1;
-        }
-        break;
-    }
-    case harken::kTraceCallPostActionByName: {
-        const auto version = r.U32();
-        if (version != 2) {
-            return 1;
-        }
-        VnPostActionByNameDesc desc{};
-        desc.structSize = r.U32();
-        desc.flags = r.U32();
-        std::string name;
-        const bool nameValid = r.Str(&name);
-        const std::uint8_t* projectGuid = r.Bytes(16);
-        if (projectGuid == nullptr) {
-            return 1;
-        }
-        std::memcpy(desc.projectGuid, projectGuid, 16);
-        desc.emitter = RemapEmitterHandle(emitterHandles, r.U64());
-        desc.callerSeed = r.U64();
-        desc.reserved0 = r.U64();
-        desc.utf8Name = nameValid ? name.c_str() : nullptr;
-        const VnResult expected = static_cast<VnResult>(
-            static_cast<std::int32_t>(r.U32()));
-        const VnActionFiringHandle recordedFiring = r.U64();
-        if (r.failed || desc.structSize != sizeof(desc) || desc.flags != 0 ||
-            desc.reserved0 != 0) {
-            return 1;
-        }
-        VnActionFiringHandle replayedFiring = 0;
-        result = Vn_PostActionByName(&desc, &replayedFiring);
-        if (result != expected) {
-            return 1;
-        }
-        if (result == VN_OK) {
-            if (version == 2 && !RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
-                return 1;
-            if (!RememberActionFiringHandle(actionFiringHandles,
-                                            recordedFiring,
-                                            replayedFiring)) {
-                return 1;
-            }
-        } else if (recordedFiring != 0 || replayedFiring != 0) {
-            return 1;
-        }
-        break;
-    }
-    case harken::kTraceCallResolveActionByName: {
-        if (r.U32() != 1) {
-            return 1;
-        }
-        VnPostActionByNameDesc desc{};
-        desc.structSize = r.U32();
-        desc.flags = r.U32();
-        std::string name;
-        const bool nameValid = r.Str(&name);
-        const std::uint8_t* projectGuid = r.Bytes(16);
-        if (projectGuid == nullptr) {
-            return 1;
-        }
-        std::memcpy(desc.projectGuid, projectGuid, 16);
-        desc.emitter = RemapEmitterHandle(emitterHandles, r.U64());
-        desc.callerSeed = r.U64();
-        desc.reserved0 = r.U64();
-        desc.utf8Name = nameValid ? name.c_str() : nullptr;
-        const VnResult expected = static_cast<VnResult>(
-            static_cast<std::int32_t>(r.U32()));
-        if (r.failed || desc.structSize != sizeof(desc) || desc.flags != 0 ||
-            desc.reserved0 != 0) {
-            return 1;
-        }
-        VnActionResolved resolved{};
-        resolved.structSize = sizeof(resolved);
-        result = Vn_ResolveActionByName(&desc, &resolved);
-        if (result != expected) {
-            return 1;
-        }
-        if (expected == VN_OK) {
-            const VnObjectId recordedActionId = r.ObjectId();
-            if (r.failed || resolved.actionId != recordedActionId) {
-                return 1;
-            }
-        }
-        break;
-    }
-    case harken::kTraceCallPostActionPinned: {
-        const auto version = r.U32();
-        if (version != 2) {
-            return 1;
-        }
-        VnActionPinnedDesc desc{};
-        desc.structSize = r.U32();
-        desc.flags = r.U32();
-        const std::uint8_t* projectGuid = r.Bytes(16);
-        if (projectGuid == nullptr) {
-            return 1;
-        }
-        std::memcpy(desc.projectGuid, projectGuid, 16);
-        desc.actionId = r.ObjectId();
-        std::string name;
-        const bool nameValid = r.Str(&name);
-        desc.nameBindingRevision = r.U64();
-        desc.callableFingerprint = r.U64();
-        desc.emitter = RemapEmitterHandle(emitterHandles, r.U64());
-        desc.callerSeed = r.U64();
-        desc.reserved0 = r.U64();
-        desc.utf8ExpectedName = nameValid ? name.c_str() : nullptr;
-        const VnResult expected = static_cast<VnResult>(
-            static_cast<std::int32_t>(r.U32()));
-        const VnActionFiringHandle recordedFiring = r.U64();
-        if (r.failed || desc.structSize != sizeof(desc) || desc.flags != 0 ||
-            desc.reserved0 != 0 || harken::IsNull(desc.actionId)) {
-            return 1;
-        }
-        VnActionFiringHandle replayedFiring = 0;
-        result = Vn_PostActionPinned(&desc, &replayedFiring);
-        if (result != expected) {
-            return 1;
-        }
-        if (result == VN_OK) {
-            if (version == 2 && !RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
-                return 1;
-            if (!RememberActionFiringHandle(actionFiringHandles,
-                                            recordedFiring,
-                                            replayedFiring)) {
-                return 1;
-            }
-        } else if (recordedFiring != 0 || replayedFiring != 0) {
-            return 1;
-        }
-        break;
-    }
-    case harken::kTraceCallPostActionResolved: {
-        const std::uint32_t version = r.U32();
-        if (version != 2) {
-            return 1;
-        }
-        VnActionResolved resolved{};
-        resolved.structSize = r.U32();
-        resolved.reserved0 = r.U32();
-        resolved.actionId = r.ObjectId();
-        resolved.nameBindingRevision = r.U64();
-        resolved.callableFingerprint = r.U64();
-        resolved.publicationGeneration = r.U64();
-        const std::uint8_t* projectGuid = r.Bytes(16);
-        if (projectGuid == nullptr) {
-            return 1;
-        }
-        std::memcpy(resolved.projectGuid, projectGuid, 16);
-        const VnEmitterHandle emitter =
-            RemapEmitterHandle(emitterHandles, r.U64());
-        const std::uint64_t callerSeed = r.U64();
-        if (version == 2) {
-            const std::uint64_t recordedGeneration = r.U64();
-            // Preserve whether the token was current, independently of earlier sessions.
-            resolved.publicationGeneration = recordedGeneration != 0 &&
-                    resolved.publicationGeneration == recordedGeneration
-                ? engine.packComposition.CompositeGeneration() : 0;
-        }
-        const VnResult expected = static_cast<VnResult>(
-            static_cast<std::int32_t>(r.U32()));
-        const VnActionFiringHandle recordedFiring = r.U64();
-        if (r.failed || resolved.structSize != sizeof(resolved) ||
-            resolved.reserved0 != 0 || harken::IsNull(resolved.actionId)) {
-            return 1;
-        }
-        VnActionFiringHandle replayedFiring = 0;
-        result = Vn_PostActionResolved(&resolved, emitter, callerSeed,
-                                       &replayedFiring);
-        if (result != expected) {
-            return 1;
-        }
-        if (result == VN_OK) {
-            if (version == 2 && !RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
+            if (!RememberActionCommitIdentity(r, engine, worldGenerations, logicTickets))
                 return 1;
             if (!RememberActionFiringHandle(actionFiringHandles,
                                             recordedFiring,
@@ -3498,7 +3274,7 @@ int RunTraceReplay(int argc, char** argv) {
         return 1;
     }
     const std::uint32_t version = r.U32();
-    if (version != harken::kTraceFormatVersion) {
+    if (version != harken::kTraceFormatVersion && version != harken::kTraceFormatVersionV7) {
         std::fprintf(stderr,
                      "error: trace format version %u is not the supported "
                      "version %u\n",
@@ -3666,13 +3442,14 @@ int RunTraceReplay(int argc, char** argv) {
         std::vector<std::uint32_t> feederCount;
         std::vector<std::uint32_t> emittedFeeders;
         std::vector<std::uint8_t> emitted;
+        harken::BusSendTable sends;
         harken::ProspectiveTopologyView view{};
         bool valid = false;
         std::uint64_t ordinal = 0;
     };
     RecordedPreparedTopology recordedPreparedTopology;
     LogicTicketMap logicTickets;
-    VariableOutcomeQueue variableOutcomes(engine->variables.RevisionStorageCapacity());
+    VariableOutcomeQueue variableOutcomes;
     engine->variableOutcomeSinkContext = &variableOutcomes;
     engine->variableOutcomeSink = &VariableOutcomeQueue::Capture;
     bool cleanEnd = false;
@@ -3782,7 +3559,7 @@ int RunTraceReplay(int argc, char** argv) {
             }
             if (((callId >= harken::kTraceCallPostAction &&
                   callId <= harken::kTraceCallReleaseActionFiring) ||
-                 (callId >= harken::kTraceCallPostActionByName &&
+                 (callId >= harken::kTraceCallSeekActionFiring &&
                   callId <= harken::kTraceCallReleaseActionSeek)) &&
                 reserved != 0) {
                 std::fprintf(stderr,
@@ -4384,14 +4161,14 @@ int RunTraceReplay(int argc, char** argv) {
             const std::uint32_t n = rec.U32();
             const std::uint32_t slots = rec.U32();
             const std::uint32_t reserved = rec.U32();
-            if (vintage != harken::kTracePreparedTopologyPlanVintage ||
-                reserved != 0 || n == 0 || slots == 0) {
+            const bool sparse = vintage == harken::kTracePreparedTopologyPlanVintage;
+            if ((!sparse && vintage != 1) || reserved != 0 || n == 0 || (!sparse && slots == 0) ||
+                (version == harken::kTraceFormatVersionV7 && sparse)) {
                 exitCode = 1;
                 break;
             }
-            const std::uint64_t sendCount =
-                static_cast<std::uint64_t>(n) * slots;
-            if (sendCount > (1u << 20)) {
+            const std::uint64_t sendCount = sparse ? slots : static_cast<std::uint64_t>(n) * slots;
+            if (static_cast<std::uint64_t>(n) * 32 + sendCount * (sparse ? 24 : 12) != rec.Remaining()) {
                 exitCode = 1;
                 break;
             }
@@ -4400,9 +4177,7 @@ int RunTraceReplay(int argc, char** argv) {
             decoded.generations.resize(n);
             decoded.parents.resize(n);
             decoded.alive.resize(n);
-            decoded.sendTargets.resize(static_cast<std::size_t>(sendCount));
-            decoded.sendLevels.resize(static_cast<std::size_t>(sendCount));
-            decoded.sendLevelApply.resize(static_cast<std::size_t>(sendCount));
+            decoded.sends.Reserve(static_cast<std::size_t>(sendCount));
             decoded.feederCount.assign(n, 0);
             decoded.emittedFeeders.assign(n, 0);
             decoded.emitted.assign(n, 0);
@@ -4416,12 +4191,26 @@ int RunTraceReplay(int argc, char** argv) {
                     rec.failed = true;
             }
             for (std::uint64_t i = 0; i < sendCount; ++i) {
-                decoded.sendTargets[static_cast<std::size_t>(i)] = rec.U32();
-                const std::uint32_t bits = rec.U32();
-                std::memcpy(&decoded.sendLevels[static_cast<std::size_t>(i)],
-                            &bits, sizeof(bits));
-                decoded.sendLevelApply[static_cast<std::size_t>(i)] =
-                    static_cast<std::uint8_t>(rec.U32());
+                harken::BusSendRecord edge;
+                edge.source = sparse ? rec.U32() : static_cast<std::uint32_t>(i / slots);
+                edge.target = rec.U32();
+                edge.slot = sparse ? rec.U32() : static_cast<std::uint32_t>(i % slots);
+                const auto bits = rec.U32();
+                std::memcpy(&edge.preparedGain, &bits, sizeof(bits));
+                const auto apply = rec.U32();
+                edge.applyLevel = apply != 0;
+                edge.rampMs = sparse ? rec.U32() : 0;
+                if (edge.target == harken::kEmptySendTarget && !sparse) continue;
+                if (edge.source >= n || edge.target >= n || edge.source == edge.target ||
+                    edge.slot == UINT32_MAX || apply > 1 || !std::isfinite(edge.preparedGain) ||
+                    edge.preparedGain < 0 || decoded.sends.Find(edge.source, edge.target) ||
+                    std::any_of(decoded.sends.From(edge.source).begin(), decoded.sends.From(edge.source).end(),
+                        [&](const auto& prior) { return prior.slot == edge.slot; })) {
+                    rec.failed = true;
+                    break;
+                }
+                edge.levelDb = edge.preparedGain == 0 ? -160.0f : 20.0f * std::log10(edge.preparedGain);
+                decoded.sends.Add(edge);
             }
             if (rec.failed || rec.Remaining() != 0) {
                 exitCode = 1;
@@ -4432,9 +4221,7 @@ int RunTraceReplay(int argc, char** argv) {
             decoded.view.generations = decoded.generations.data();
             decoded.view.parents = decoded.parents.data();
             decoded.view.alive = decoded.alive.data();
-            decoded.view.sendTargets = decoded.sendTargets.data();
-            decoded.view.sendLevels = decoded.sendLevels.data();
-            decoded.view.sendLevelApply = decoded.sendLevelApply.data();
+            decoded.view.sends = &decoded.sends;
             decoded.view.feederCount = decoded.feederCount.data();
             decoded.view.emittedFeeders = decoded.emittedFeeders.data();
             decoded.view.emitted = decoded.emitted.data();
@@ -4449,12 +4236,7 @@ int RunTraceReplay(int argc, char** argv) {
                 recordedPreparedTopology.parents.data();
             recordedPreparedTopology.view.alive =
                 recordedPreparedTopology.alive.data();
-            recordedPreparedTopology.view.sendTargets =
-                recordedPreparedTopology.sendTargets.data();
-            recordedPreparedTopology.view.sendLevels =
-                recordedPreparedTopology.sendLevels.data();
-            recordedPreparedTopology.view.sendLevelApply =
-                recordedPreparedTopology.sendLevelApply.data();
+            recordedPreparedTopology.view.sends = &recordedPreparedTopology.sends;
             recordedPreparedTopology.view.feederCount =
                 recordedPreparedTopology.feederCount.data();
             recordedPreparedTopology.view.emittedFeeders =

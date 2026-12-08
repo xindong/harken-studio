@@ -29,13 +29,14 @@
 | 整包替换 | 暂存后在固定激活点事务换入，漂移时整批放弃 | 支持修订检查、幂等差异提交与激活顺延 | 一致 |
 | 可闻性停泊 | 滞回切换，虚拟时间按音高推进，返回时重新发声，默认关闭 | 保留权威游标；流式媒体与有限多遍循环不参与停泊 | 一致 |
 | 设备后端 | 编译时限定候选，支持独立空后端，范围外平台如实失败 | WASAPI、CoreAudio、AAudio / OpenSL；设备丢失后无自动恢复 | 一致 |
-| 媒体格式 | — | 运行时仅接收 64 字节对齐的 planar PCM-f32，不执行编解码；PCM 全量常驻、不逐出；打包输入仅支持 WAV | 未记载 |
+| 常驻媒体格式 | PCM 和 Vorbis 均支持从 Pack 播放 | 支持 planar PCM-f32 及 1、2、4、6、8 声道的常驻 Vorbis。每个播放实例独立解码，开发版可按 Sound ID 注册或替换相同格式的编码块用于试听 | 已实现 |
 
 ## 观测与远控
 
 | 能力域 | 预期 | 现状 | 状态 |
 |---|---|---|---|
 | 一致快照与阶段抽头 | 音频侧无等待发布，读者承担读取成本，块内自洽；抽头只观测 | 三槽固定快照与阶段抽头 | 一致 |
+| 常驻 Vorbis 解码负载 | 识别解码工作量和并发实例 | 开发版快照的 `vorbisDecodeLastUs` 累加各渲染线程在最近一个音频块内的解码耗时，单位为微秒。`vorbisDecoderCount` 记录采集时持有解码状态的实例数 | 已实现 |
 | trace 录制与回放 | — | 支持全 API 调用录制与确定性回放；历史 CurrentWorld 仅用于有限诊断，不支持旧 V5–V7 内嵌 Binding / Curve | 未记载 |
 | 内部宿主管道 | 工具通道在逻辑线程安全点执行，合同同源生成 | Windows 命名管道连接 Python 客户端，可独立驱动引擎、验证 Pack 热替换、读取快照和回放 trace；不进入游戏运行库 | 一致 |
 | Studio / 游戏远程连接 | Studio 观测与控制运行中的引擎 | TCP 仅绑定 `127.0.0.1`，以 UDP 发现；Engine、Studio、Unity Integration 仅支持同机连接；本地试听使用进程内 API | 已实现 |
@@ -54,7 +55,7 @@
 | Variable 写入 | 定义不设 scope；全局赋值清除该 Variable 的全部 Emitter 覆盖 | 全局值与覆盖清除在同一边界生效；相同值仍执行清除；保留后续局部写入、Action 顺序和原子批次，失败恢复原状态 | 一致 |
 | Binding 消费上下文 | 局部值由 Emitter 与 Variable 共同确定；Layer 跟随后代播放，Bus 只读全局 | 同一 Emitter 的不同 Action、Play、Layer 共享局部值；路由不改变范围；无公开局部 Clear，Emitter 销毁结束局部状态 | 一致 |
 | 曲线 | 带线性、等功率、指数、对数、S 形、阶梯标签的分段曲线 | 最多 8 个控制点的分段三次 Bezier 与查找表，无形状枚举或阶梯段 | 偏差 |
-| Variable 类型 | Step / Smooth，range / default 描述数值，Label 将稳定身份和名称映射到当前整数位置 | 校验数值域，Label 解析后复用 Global / Emitter 写入；Kind 不限制 Label 或消费者 | 一致 |
+| Variable 类型 | Step / Smooth，range / default 描述数值，Label 将稳定身份映射到当前整数位置 | 校验数值域，Label 按 ID 解析后复用 Global / Emitter 写入，Engine 不保存 Label 名称；Kind 不限制 Label 或消费者 | 一致 |
 | 空间化与衰减 | 逻辑侧按距离求值，音频线程不执行几何计算 | 逐 tick 计算三种 rolloff、空气吸收、声锥、近场与宽度 | 一致 |
 
 ## 公开表面
@@ -63,5 +64,5 @@
 |---|---|---|---|
 | ABI 纪律 | 单头 C 原语，只增不改，尺寸字段标识版本，区分身份与结果码 | 结构体尺寸版本化，原生布局与 ABI 历史均有校验 | 一致 |
 | 音频原语边界 | 上层能力编译为既有音频侧原语 | 新特性保持既有音频侧操作集合 | 一致 |
-| 托管 API 投影边界 | Monitor 服务于引擎与 Studio | 托管 API 排除 Monitor 专用类型、函数、常量和错误码；引擎完整 ABI 校验仍覆盖 Monitor | 已实现 |
+| 托管 API 投影边界 | Monitor 服务于引擎与 Studio | Monitor、快照、能力与绑定查询类型只在开发版头文件 `HarkenDevelopment.h` 中；托管 API 排除 Monitor 专用类型、函数、常量和错误码，开发版入口受 `HARKEN_ENGINE_DEV` 隔离；引擎完整 ABI 校验仍覆盖 Monitor | 已实现 |
 | 其他公开能力 | — | 总线树作用域的 Mute / Solo、暂停 / 恢复、能力发现、实时探测、约 90 个性能快照字段、UTF-8 路径支持及增量打包缓存 | 未记载 |

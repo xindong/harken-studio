@@ -11,7 +11,7 @@
 
 #include <optional>
 
-namespace VNX {
+namespace harken::studio {
 
 struct ThemePackageLoadLimits
 {
@@ -33,6 +33,8 @@ struct ThemePackageLoadOptions
         QStringLiteral("waveform-v1")};
 };
 
+struct PreparedThemeFonts;
+
 struct ThemePackageCandidate
 {
     ThemeManifestDto manifest;
@@ -41,8 +43,10 @@ struct ThemePackageCandidate
     QMap<QString, QString> assetRoots;
     QStringList inheritanceOrder;
     QVector<ThemeColorRole> colorRoles;
+    bool usesStudioDefaultColorRoles = true;
     QList<ColorPalette> palettes;
     QString defaultPaletteId;
+    std::shared_ptr<const PreparedThemeFonts> preparedFonts;
 };
 
 struct ThemePackageLoadResult

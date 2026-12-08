@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace harkenprojectschema {
+namespace harken::studio::project_schema {
 namespace {
 
 // One clip's placement facts, gathered so occurrences can be enumerated in the
@@ -154,7 +154,7 @@ CompiledEffectChain CompileChain(StableId owner,
         entry.effectId = node->effectId;
         entry.effectType = node->effectType;
         entry.paramBlockRef = static_cast<std::uint32_t>(chain.paramBlocks.size());
-        entry.flags = 0;
+        entry.flags = node->flags;
         chain.entries.push_back(entry);
 
         EffectParamBlock block;
@@ -295,4 +295,4 @@ EffectChainSelectionResult BuildEffectChainSelection(
     return result;
 }
 
-}  // namespace harkenprojectschema
+}  // namespace harken::studio::project_schema

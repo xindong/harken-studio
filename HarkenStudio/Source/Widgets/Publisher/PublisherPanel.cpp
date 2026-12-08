@@ -1,7 +1,7 @@
 
 #include "PublisherPanel.h"
 #include "Core/ThemeLayout.h"
-#include "RuntimeBridge/PackagingBridge.h"
+#include "Core/Build/PackagingBridge.h"
 #include "../../Core/ActionManager.h"
 #include "../../Core/AppSettings.h"
 #include "../../Core/AssetPipeline/PathUtils.h"
@@ -28,6 +28,7 @@
 #include "../Common/MultiSelectComboBox.h"
 #include "../Common/SplitButton.h"
 #include "../Common/StatusTip.h"
+#include "../Common/TreeExpansion.h"
 #include "../Shared/TreeRowStyle.h"
 
 #include <QVBoxLayout>
@@ -60,7 +61,7 @@
 #include <algorithm>
 #include <functional>
 
-namespace VNX {
+namespace harken::studio {
 
 namespace {
 
@@ -111,7 +112,7 @@ QString treeItemStateKey(const QTreeWidgetItem* item)
                 + QLatin1Char('|') + item->data(0, kLanguageRole).toString();
         case NodeKind::Action:
             return QStringLiteral("s:")
-                + objectIdString(item->data(0, kStableIdRole).value<harkenstudio::ObjectId>())
+                + objectIdString(item->data(0, kStableIdRole).value<harken::studio::types::ObjectId>())
                 + QLatin1Char('|') + item->data(0, kLanguageRole).toString();
         default:
             break;
@@ -262,7 +263,7 @@ private:
         option.rect = visualRect(index);
         const auto* delegate = static_cast<const PackTreeDelegate*>(itemDelegateForIndex(index));
         if (!delegate->chevronRect(option, index).contains(event->pos())) return false;
-        item->setExpanded(!item->isExpanded());
+        TreeExpansion::toggle(item, event->modifiers());
         event->accept();
         return true;
     }
@@ -560,12 +561,6 @@ QWidget* PublisherPanel::createToolbar()
     forceReexportBox_->setToolTip(tr("Rebuild selected packs even when their content is unchanged."));
     row->addWidget(forceReexportBox_);
 
-    selfCleaningBox_ = new QCheckBox(tr("Self-cleaning"));
-    selfCleaningBox_->setObjectName("packSelfCleaningCheck");
-    selfCleaningBox_->setChecked(true);
-    selfCleaningBox_->setToolTip(tr("Remove everything in the export directory that is not part of this export."));
-    row->addWidget(selfCleaningBox_);
-
     exportBtn_ = new SplitButton();
     auto* primaryButton = exportBtn_->primaryButton();
     primaryButton->setObjectName("projectPackGenerateAllBtn");
@@ -575,7 +570,7 @@ QWidget* PublisherPanel::createToolbar()
     exportBtn_->dropdownButton()->setToolTip(tr("More export actions"));
     exportAllAction_ = exportBtn_->addAction(
         tr("Export All"), this, [this] {
-            requestExport({}, true, forceReexportBox_->isChecked(), selfCleaningBox_->isChecked());
+            requestExport({}, true, forceReexportBox_->isChecked());
         });
     connect(primaryButton, &QPushButton::clicked,
             this, &PublisherPanel::onExportClicked);
@@ -803,7 +798,7 @@ void PublisherPanel::populateProjectPackTable()
         return;
     }
 
-    const QString ext = HarkenEditor::Bridge::packArtifactExtension();
+    const QString ext = harken::studio::bridge::packArtifactExtension();
     const auto& context = PlatformContextService::instance().context();
     const auto viewScope = currentWorldPlatformScope(context);
     const QStringList viewPlatforms = viewScope
@@ -1000,11 +995,11 @@ void PublisherPanel::addGenerationResult(const PackGenerationResult& result)
 
 void PublisherPanel::onExportClicked()
 {
-    requestExport({}, false, forceReexportBox_->isChecked(), selfCleaningBox_->isChecked());
+    requestExport({}, false, forceReexportBox_->isChecked());
 }
 
 void PublisherPanel::requestExport(const QStringList& packPaths, bool includeUnchecked,
-                                     bool forceReexport, bool selfCleaning)
+                                     bool forceReexport)
 {
     const auto* project = ProjectManager::instance().currentProject();
     if (!project || ProjectPlatformActivity::instance().isBusy()
@@ -1015,7 +1010,7 @@ void PublisherPanel::requestExport(const QStringList& packPaths, bool includeUnc
     if (platforms.isEmpty())
         return;
     emit exportRequested(platforms, packPaths, includeUnchecked,
-                         forceReexport, selfCleaning);
+                         forceReexport);
 }
 
 void PublisherPanel::updateExportButton()
@@ -1033,7 +1028,6 @@ void PublisherPanel::updateExportButton()
         exportAllAction_->setVisible(false);
         exportBtn_->dropdownButton()->setEnabled(false);
         forceReexportBox_->setEnabled(false);
-        selfCleaningBox_->setEnabled(false);
         return;
     }
     const auto* project = ProjectManager::instance().currentProject();
@@ -1045,7 +1039,7 @@ void PublisherPanel::updateExportButton()
         for (QTreeWidgetItemIterator it(packTree_); *it && !partial; ++it) {
             const auto* item = *it;
             if (nodeKind(item) != NodeKind::Action) continue;
-            const auto id = item->data(0, kStableIdRole).value<harkenstudio::ObjectId>();
+            const auto id = item->data(0, kStableIdRole).value<harken::studio::types::ObjectId>();
             const auto language = item->data(0, kLanguageRole).toString();
             partial = std::any_of(platforms.begin(), platforms.end(), [&](const auto& platform) {
                 return !selection.includesActionPack(id, platform, language);
@@ -1064,7 +1058,6 @@ void PublisherPanel::updateExportButton()
     exportBtn_->dropdownButton()->setEnabled(enabled && partial);
 
     forceReexportBox_->setEnabled(enabled);
-    selfCleaningBox_->setEnabled(enabled);
 }
 
 void PublisherPanel::onPackItemChanged(QTreeWidgetItem* item, int column)
@@ -1119,13 +1112,13 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
     if (!project || editPlatforms.isEmpty())
         return;
 
-    QSet<QPair<harkenstudio::ObjectId, QString>> targets;
+    QSet<QPair<harken::studio::types::ObjectId, QString>> targets;
     {
         const QScopedValueRollback guard(packTreeUpdating_, true);
         const auto collect = [&](auto&& self, QTreeWidgetItem* item) -> void {
             if (nodeKind(item) == NodeKind::Action) {
                 if (!item->flags().testFlag(Qt::ItemIsUserCheckable)) return;
-                targets.insert(qMakePair(item->data(0, kStableIdRole).value<harkenstudio::ObjectId>(),
+                targets.insert(qMakePair(item->data(0, kStableIdRole).value<harken::studio::types::ObjectId>(),
                                          item->data(0, kLanguageRole).toString()));
                 item->setCheckState(kColName, include ? Qt::Checked : Qt::Unchecked);
                 item->setData(kColName, TableTextRole,

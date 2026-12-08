@@ -9,7 +9,7 @@
 
 #include <optional>
 
-namespace VNX {
+namespace harken::studio {
 
 using ThemeColorOverrides = QMap<QString, QColor>;
 using ColorPaletteCustomizations = QMap<QString, ThemeColorOverrides>;
@@ -28,6 +28,7 @@ struct ThemeColorRole
     QString label;
     QString description;
     QVector<ThemeColorBinding> bindings;
+    bool opaque = false;
     bool operator==(const ThemeColorRole&) const = default;
 };
 

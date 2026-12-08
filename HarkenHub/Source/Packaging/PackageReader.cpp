@@ -16,7 +16,7 @@
 #include <sys/stat.h>
 #endif
 
-namespace VNH {
+namespace harken::hub {
 
 namespace {
 
@@ -257,10 +257,94 @@ bool PackageReader::readEntry(const QString& archivePath, const QString& entryPa
     return true;
 }
 
-bool PackageReader::extractAll(const QString& archivePath, const QString& targetDir,
-                               QString* errorOut)
+bool PackageReader::verifyEntries(const QString& archivePath,
+                                  const QHash<QString, QString>& expectedSha256ByPath,
+                                  QString* errorOut)
 {
-    return extractAllVerified(archivePath, targetDir, {}, errorOut);
+    const PackageListResult listing = listEntries(archivePath);
+    if (!listing.ok) {
+        if (errorOut)
+            *errorOut = listing.error;
+        return false;
+    }
+
+    ZipReaderHandle reader;
+    if (!reader.get() ||
+        mz_zip_reader_open_file(reader.get(), archivePath.toUtf8().constData()) != MZ_OK) {
+        if (errorOut)
+            *errorOut = QStringLiteral("Cannot open archive: %1").arg(archivePath);
+        return false;
+    }
+
+    qint64 totalRead = 0;
+    QByteArray buffer(64 * 1024, Qt::Uninitialized);
+    int32_t status = mz_zip_reader_goto_first_entry(reader.get());
+    while (status == MZ_OK) {
+        mz_zip_file* info = nullptr;
+        if (mz_zip_reader_entry_get_info(reader.get(), &info) != MZ_OK || !info) {
+            if (errorOut)
+                *errorOut = QStringLiteral("Cannot read entry metadata");
+            return false;
+        }
+        const QString rawName = QString::fromUtf8(info->filename);
+        if (!rawName.endsWith(QLatin1Char('/'))) {
+            if (mz_zip_reader_entry_open(reader.get()) != MZ_OK) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("Cannot open entry: %1").arg(rawName);
+                return false;
+            }
+            QCryptographicHash entryHash(QCryptographicHash::Sha256);
+            qint64 entryRead = 0;
+            int32_t read = 0;
+            while ((read = mz_zip_reader_entry_read(reader.get(), buffer.data(),
+                                                    buffer.size())) > 0) {
+                entryHash.addData(QByteArrayView(buffer.constData(), read));
+                entryRead += read;
+                totalRead += read;
+                if (totalRead > kMaxTotalUncompressedBytes) {
+                    mz_zip_reader_entry_close(reader.get());
+                    if (errorOut)
+                        *errorOut = QStringLiteral("Archive exceeds the uncompressed size limit");
+                    return false;
+                }
+            }
+            mz_zip_reader_entry_close(reader.get());
+            if (read < 0) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("Read failed for entry: %1").arg(rawName);
+                return false;
+            }
+            if (entryRead != static_cast<qint64>(info->uncompressed_size)) {
+                if (errorOut)
+                    *errorOut = QStringLiteral("Entry size mismatch for %1: declared %2, read %3")
+                                    .arg(rawName)
+                                    .arg(static_cast<qint64>(info->uncompressed_size))
+                                    .arg(entryRead);
+                return false;
+            }
+            if (!expectedSha256ByPath.isEmpty()) {
+                const auto expectedIt = expectedSha256ByPath.constFind(rawName);
+                if (expectedIt == expectedSha256ByPath.constEnd()) {
+                    if (errorOut)
+                        *errorOut = QStringLiteral("No expected hash for entry: %1").arg(rawName);
+                    return false;
+                }
+                const QString actual = QString::fromLatin1(entryHash.result().toHex());
+                if (actual.compare(expectedIt.value(), Qt::CaseInsensitive) != 0) {
+                    if (errorOut)
+                        *errorOut = QStringLiteral("Entry SHA-256 mismatch: %1").arg(rawName);
+                    return false;
+                }
+            }
+        }
+        status = mz_zip_reader_goto_next_entry(reader.get());
+    }
+    if (status != MZ_END_OF_LIST) {
+        if (errorOut)
+            *errorOut = QStringLiteral("Archive iteration failed with code %1").arg(status);
+        return false;
+    }
+    return true;
 }
 
 bool PackageReader::extractAllVerified(const QString& archivePath,

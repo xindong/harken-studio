@@ -1,12 +1,13 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
+#include "Common/VorbisFixture.h"
 
 #include "Engine.h"
 #include "MonitorCaptureHubTestHooks.h"
 #include "Common/MonitorExecutionTestSupport.h"
 #include "SharedFrontierTrace.h"
 #include "harken/core/CurrentWorld.h"
-#include "harken_preview/PreviewAbi.h"
+#include <harken/HarkenDevelopment.h>
 
 #include <gtest/gtest.h>
 
@@ -559,6 +560,54 @@ bool PumpUntilNonSilent(harken::Engine& engine) {
 
 #if HARKEN_DEVELOPMENT_PREVIEW
 
+TEST(PreviewAbi, MediaReplacementPreservesPlaybackAndRejectsInvalidInputAtomically) {
+    auto encoded = harken::test::MakeVorbisFixture(2, false, 257, 1023, 4096, true);
+    const VnPackByteSpan media{sizeof(VnPackByteSpan), 0, encoded.media.data(), encoded.media.size()};
+    ASSERT_EQ(VnPreview_ValidateResidentVorbis(&media), VN_OK);
+    PreviewSession fixture;
+    auto& engine = *fixture.session.Engine();
+    const auto pcmRevision = engine.registry.Lookup(kSound).contentRevision;
+    std::uint64_t revision = 0;
+    ASSERT_EQ(VnPreview_RegisterResidentVorbis(kSound, &media, &revision), VN_OK);
+    const auto encodedRevision = revision;
+    EXPECT_NE(encodedRevision, pcmRevision);
+    ASSERT_NE(encodedRevision, 0u);
+
+    encoded.media.front() = 0;
+    EXPECT_EQ(VnPreview_ValidateResidentVorbis(&media), VN_BAD_PACK);
+    EXPECT_EQ(VnPreview_RegisterResidentVorbis(kSound, &media, &revision), VN_BAD_PACK);
+    EXPECT_EQ(revision, 0u);
+    EXPECT_EQ(engine.registry.Lookup(kSound).contentRevision, encodedRevision);
+    const auto play = harkentest::MakePlayDesc(kSound);
+    VnVoiceHandle voice = 0;
+    ASSERT_EQ(VnPreview_PlayVoiceRaw(&play, &voice), VN_OK);
+    ASSERT_TRUE(PumpUntilNonSilent(engine));
+    VnSnapshot snapshot{};
+    snapshot.structSize = sizeof(snapshot);
+    for (int block = 0; block < 32; ++block) {
+        ASSERT_EQ(Vn_CaptureSnapshot(&snapshot), VN_OK);
+        ASSERT_EQ(snapshot.vorbisDecoderCount, 1u);
+        if (snapshot.vorbisDecodeLastUs) break;
+        engine.nullBackend.Pump(1);
+    }
+    EXPECT_GT(snapshot.vorbisDecodeLastUs, 0u);
+
+    const auto pcm = harkentest::MonoDesc(fixture.samples, 48000);
+    ASSERT_EQ(VnPreview_RegisterPcm(kSound, &pcm, 0, 0, &revision), VN_OK);
+    EXPECT_EQ(revision, pcmRevision);
+    EXPECT_TRUE(engine.registry.HasRetired(kSound));
+    ASSERT_TRUE(PumpUntilNonSilent(engine));
+    ASSERT_EQ(Vn_Stop(voice, 0), VN_OK);
+    for (int block = 0; block < 16 && engine.registry.HasRetired(kSound); ++block) {
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(Vn_Update(), VN_OK);
+    }
+    EXPECT_FALSE(engine.registry.HasRetired(kSound));
+    ASSERT_EQ(Vn_CaptureSnapshot(&snapshot), VN_OK);
+    EXPECT_EQ(snapshot.vorbisDecoderCount, 0u);
+    EXPECT_EQ(Vn_UnregisterPCM(kSound), VN_OK);
+}
+
 void ExpectPublicPreviewAudible(
     harken::ContainerModeV1 mode,
     harken::RandomDisciplineV1 discipline =
@@ -721,6 +770,68 @@ TEST(PreviewAbi, PlaybackPathsPublishRenderedOccurrencesAndClearAfterStop) {
     ASSERT_EQ(VnPreview_CapturePlaybackPaths(&path, 1, &required), VN_PREVIEW_OK);
     EXPECT_EQ(required, 1u);
     EXPECT_NE(path.voiceInstance, firstVoice);
+}
+
+TEST(PreviewAbi, PlaybackPathsV2CapturesAllSendsAndReportsBothCapacities) {
+    PreviewSession fixture;
+    auto* engine = fixture.session.Engine();
+    ASSERT_NE(nullptr, engine);
+    PreviewWorldImage image(engine->registry.Lookup(kSound).contentRevision);
+    std::vector<harken::SendV1> sends;
+    for (uint32_t i = 0; i < 12; ++i) {
+        const auto target = harkentest::ObjectId(9000 + i);
+        ASSERT_EQ(VN_OK, Vn_CreateBus(target, VN_BUS_MASTER));
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        sends.push_back({i, 0, target, -60.0f, 0});
+    }
+    image.properties[0].payload.sends = sends.data();
+    image.properties[0].payload.sendCount = static_cast<uint32_t>(sends.size());
+    image.properties[0].programSemanticFingerprint = harken::ComputePlayablePropertyFingerprintV1(image.properties[0]);
+    image.child.playable.expectedProgramSemanticFingerprint = image.properties[0].programSemanticFingerprint;
+    image.occurrence.childPlayable = image.child.playable;
+    image.occurrence.occurrenceSemanticFingerprint = harken::ComputePlayableOccurrenceFingerprintV1(image.occurrence);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(*engine, image.world).status);
+    auto desc = Desc(VN_PREVIEW_PLAYABLE_KIND_SOUND, kSound);
+    VnPreviewPlayableHandle handle = 0;
+    ASSERT_EQ(VN_PREVIEW_OK, VnPreview_PlayPlayable(&desc, &handle));
+    ASSERT_TRUE(PumpUntilNonSilent(*engine));
+    uint32_t paths = 0;
+    uint64_t count = 0;
+    EXPECT_EQ(VN_PREVIEW_RESULT_CAPACITY,
+        VnPreview_CapturePlaybackPathsV2(nullptr, 0, &paths, nullptr, 0, &count));
+    ASSERT_EQ(1u, paths);
+    ASSERT_EQ(12u, count);
+    VnPreviewPlaybackPathV2 path{};
+    std::array<VnPreviewPlaybackSendV1, 13> output{};
+    output.back().reserved0 = 0x12345678;
+    EXPECT_EQ(VN_PREVIEW_RESULT_CAPACITY,
+        VnPreview_CapturePlaybackPathsV2(&path, 1, &paths, output.data(), 8, &count));
+    EXPECT_EQ(12u, path.sendCount);
+    EXPECT_EQ(0u, path.sendOffset);
+    EXPECT_EQ(VN_PREVIEW_OK,
+        VnPreview_CapturePlaybackPathsV2(&path, 1, &paths, output.data(), 12, &count));
+    EXPECT_EQ(sizeof(path), path.structSize);
+    for (uint32_t i = 0; i < 12; ++i) {
+        EXPECT_EQ(sends[i].targetBusId, output[i].targetBusId);
+        EXPECT_FLOAT_EQ(-60, output[i].levelDb);
+    }
+    EXPECT_EQ(0x12345678u, output.back().reserved0);
+    const auto head = engine->commands.PublishedHead();
+    for (std::size_t failure = 1; failure <= 8; ++failure) {
+        harken::detail::ArmLogicAllocFaultForTests(failure, harken::detail::LogicAllocSite::VoiceSendStorage);
+        const auto result = harken::SetPreviewVoiceProperty(path.voiceInstance,
+            harken::playableproperties::PlayablePropertyIdV1::Sends, -30, sends[0].targetBusId);
+        harken::detail::DisarmLogicAllocFaultForTests();
+        EXPECT_EQ(VN_DEVICE_ERROR, result);
+        EXPECT_EQ(head, engine->commands.PublishedHead());
+        EXPECT_EQ(VN_PREVIEW_OK,
+            VnPreview_CapturePlaybackPathsV2(&path, 1, &paths, output.data(), 12, &count));
+        EXPECT_FLOAT_EQ(-60, output[0].levelDb);
+    }
+    VnPreviewPlaybackPathV1 legacy{};
+    EXPECT_EQ(VN_PREVIEW_RESULT_CAPACITY, VnPreview_CapturePlaybackPaths(&legacy, 1, &paths));
 }
 
 TEST(PreviewAbi, EventSessionCapturesRealPreviewLifecycleWithoutControllingPlayback) {

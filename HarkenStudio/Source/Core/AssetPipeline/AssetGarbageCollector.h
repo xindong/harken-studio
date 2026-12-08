@@ -7,7 +7,7 @@
 #include <QList>
 #include <QPair>
 
-namespace VNX {
+namespace harken::studio {
 
 struct CleanupResult
 {
@@ -40,12 +40,6 @@ public:
     };
     CacheStats getCacheStats() const;
 
-
-    QList<QString> scanForOrphans();
-
-    // Drops .trash/ quarantine entries older than maxAgeDays; quarantined
-    // audio stays recoverable until then.
-    int purgeTrash(int maxAgeDays = 30);
 
     QList<QString> scanForStaleCaches();
 

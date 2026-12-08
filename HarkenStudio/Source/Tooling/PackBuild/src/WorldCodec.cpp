@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <harken_studio_build/PackFormatV2.h>
 
-namespace harkenstudiobuild {
+namespace harken::studio::build {
 namespace {
 
 struct Reader {
@@ -70,7 +70,10 @@ bool CountPayload(const PlayablePropertyPayloadViewV1 &payload,
     }
     for (std::uint32_t i = 0; i < payload.effectNodeCount; ++i) {
         const EffectNodeV1 &node = payload.effectNodes[i];
-        if (!CountPointer(node.paramCount, node.params, kHardPlayablePropertyEffectParamCapacity) ||
+        if ((node.effectType == HK_PACK_EFFECT_PRESET_REFERENCE_TYPE
+                 ? node.presetId == decltype(node.presetId){} || node.paramCount != 0
+                 : node.presetId != decltype(node.presetId){}) ||
+            !CountPointer(node.paramCount, node.params, kHardPlayablePropertyEffectParamCapacity) ||
             !AddCount(node.paramCount, kHardPlayablePropertyEffectParamCapacity, totals[4])) {
             return false;
         }
@@ -345,6 +348,7 @@ struct PackBodyWriteRow : PackBodyVisitorEnd {
 };
 
 struct PackBodyWritePayloadNode : PackBodyWriteRow<EffectNodeV1> {
+    const auto& PresetReference() noexcept { return value; }
     bool PrepareParams(std::uint64_t count) noexcept {
         return CountPointer(static_cast<std::uint32_t>(count), value.params,
                             kHardPlayablePropertyEffectParamCapacity);
@@ -598,6 +602,7 @@ struct PackBodyReadRow : PackBodyVisitorEnd {
 };
 
 struct PackBodyReadPayloadNode : PackBodyReadRow<EffectNodeV1> {
+    auto& PresetReference() noexcept { return value; }
     std::vector<EffectParamV1>& params;
     PackBodyReadState& state;
     std::uint32_t& paramTotal;
@@ -608,7 +613,9 @@ struct PackBodyReadPayloadNode : PackBodyReadRow<EffectNodeV1> {
     auto& Params(std::uint64_t i) noexcept { return params[static_cast<std::size_t>(i)]; }
     bool Finish() noexcept {
         value.params = params.empty() ? nullptr : params.data();
-        return true;
+        return value.effectType == HK_PACK_EFFECT_PRESET_REFERENCE_TYPE
+            ? value.presetId != decltype(value.presetId){} && value.paramCount == 0
+            : value.presetId == decltype(value.presetId){};
     }
 };
 
@@ -818,7 +825,7 @@ struct PackBodyReadAction : PackBodyReadRow<ActionProgramViewV1> {
     bool PrepareSteps(std::uint64_t count) noexcept {
         state.actionSteps += count;
         return count != 0 && count <= kPackBodyActionStepCap && state.actionSteps <= kHardActionStepCapacity &&
-               count <= (state.reader.size - state.reader.offset) / kPackBodyWorldActionStepBytes &&
+               count <= (state.reader.size - state.reader.offset) / kPackBytes<HkPackBodyWorldActionStep> &&
                state.Resize(owned.steps, count, kPackBodyActionStepCap);
     }
     auto& Steps(std::uint64_t i) noexcept { return owned.steps[static_cast<std::size_t>(i)]; }
@@ -885,7 +892,7 @@ struct PackBodyReadHeader : PackBodyReadRow<ContainerWorldInstallViewV1> {
                value.containerCount <= kHardContainerProgramCapacity &&
                value.transitionCount <= kHardPlayablePropertyChildRowCapacity &&
                value.actionCount <= kHardActionDefinitionCapacity &&
-               value.actionCount <= (state.reader.size - state.reader.offset) / kPackBodyWorldActionHeaderBytes &&
+               value.actionCount <= (state.reader.size - state.reader.offset) / kPackBytes<HkPackBodyWorldActionHeader> &&
                prefix.playablePropertySendCount <= kHardPlayablePropertyChildRowCapacity &&
                prefix.reservedChildCount1 <= kHardPlayablePropertyChildRowCapacity &&
                prefix.reservedChildCount2 <= kHardPlayablePropertyChildRowCapacity &&
@@ -1108,10 +1115,22 @@ bool EncodeCurrentWorldShippingBody(const ContainerWorldInstallViewV1 &world,
 
 bool EncodeCurrentWorldPreviewBody(const ContainerWorldInstallViewV1& world,
                                    std::vector<std::uint8_t>& out) noexcept {
+    if (world.sourceBodyVintage == kCurrentWorldBodyVintageV20 &&
+        ValidateCurrentWorldV1(world) != WorldInstallStatus::Ok) {
+        out.clear();
+        return false;
+    }
+    return EncodeCurrentWorldPartitionBody(world, out);
+}
+
+bool EncodeCurrentWorldPartitionBody(const ContainerWorldInstallViewV1& world,
+                                     std::vector<std::uint8_t>& out) noexcept {
     if (world.sourceBodyVintage == kCurrentWorldShippingBodyVintage)
         return EncodeCurrentWorldShippingBody(world, out);
     if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20 ||
-        ValidateCurrentWorldV1(world) != WorldInstallStatus::Ok || !EncodeCurrentWorldBodyImpl(world, out)) {
+        !CountPointer(world.signalRelationCount, world.signalRelations, UINT32_MAX) ||
+        !CountPointer(world.signalReceiverCount, world.signalReceivers, UINT32_MAX) ||
+        !ValidateCurrentWorldSectionGroupsV1(world) || !EncodeCurrentWorldBodyImpl(world, out)) {
         out.clear();
         return false;
     }
@@ -1119,16 +1138,21 @@ bool EncodeCurrentWorldPreviewBody(const ContainerWorldInstallViewV1& world,
         const auto offset = out.size();
         const auto relations = std::uint64_t{world.signalRelationCount};
         const auto receivers = std::uint64_t{world.signalReceiverCount};
-        out.resize(offset + kPackBodyWorldSignalCountsBytes +
-                   relations * kPackBodyWorldSignalRelationBytes +
-                   receivers * kPackBodyWorldSignalReceiverBytes);
+        const auto tableBytes = kPackBytes<HkPackBodyWorldSignalCounts> +
+            relations * kPackBytes<HkPackBodyWorldSignalRelation> +
+            receivers * kPackBytes<HkPackBodyWorldSignalReceiver>;
+        if (tableBytes > out.max_size() - offset) {
+            out.clear();
+            return false;
+        }
+        out.resize(offset + static_cast<std::size_t>(tableBytes));
         auto* cursor = out.data() + offset;
-        SerializePackBodyWorldSignalCounts(world, cursor);
-        cursor += kPackBodyWorldSignalCountsBytes;
-        for (std::uint64_t i = 0; i < relations; ++i, cursor += kPackBodyWorldSignalRelationBytes)
-            SerializePackBodyWorldSignalRelation(world.signalRelations[i], cursor);
-        for (std::uint64_t i = 0; i < receivers; ++i, cursor += kPackBodyWorldSignalReceiverBytes)
-            SerializePackBodyWorldSignalReceiver(world.signalReceivers[i], cursor);
+        SerializePackRow<HkPackBodyWorldSignalCounts>(world, cursor);
+        cursor += kPackBytes<HkPackBodyWorldSignalCounts>;
+        for (std::uint64_t i = 0; i < relations; ++i, cursor += kPackBytes<HkPackBodyWorldSignalRelation>)
+            SerializePackRow<HkPackBodyWorldSignalRelation>(world.signalRelations[i], cursor);
+        for (std::uint64_t i = 0; i < receivers; ++i, cursor += kPackBytes<HkPackBodyWorldSignalReceiver>)
+            SerializePackRow<HkPackBodyWorldSignalReceiver>(world.signalReceivers[i], cursor);
         return true;
     } catch (...) { out.clear(); return false; }
 }
@@ -1139,7 +1163,7 @@ CurrentWorldBodyImage::~CurrentWorldBodyImage() = default;
 
 CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
     const std::uint8_t *bytes, std::size_t byteCount, std::uint32_t worldTraceVintage) noexcept {
-    if (worldTraceVintage != kCurrentWorldShippingBodyVintage && worldTraceVintage != kCurrentWorldBodyVintageV20)
+    if (!IsReadableCurrentWorldBodyVintage(worldTraceVintage))
         return CurrentWorldBodyDecodeResult::Invalid;
     if (bytes == nullptr && byteCount != 0) {
         return CurrentWorldBodyDecodeResult::Invalid;
@@ -1155,14 +1179,14 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
         if (worldTraceVintage == kCurrentWorldBodyVintageV20) {
-            const auto* counts = reader.Take(kPackBodyWorldSignalCountsBytes);
+            const auto* counts = reader.Take(kPackBytes<HkPackBodyWorldSignalCounts>);
             if (counts == nullptr ||
-                !ParsePackBodyWorldSignalCounts(counts, kPackBodyWorldSignalCountsBytes, &world))
+                !ParsePackRow<HkPackBodyWorldSignalCounts>(counts, kPackBytes<HkPackBodyWorldSignalCounts>, &world))
                 return CurrentWorldBodyDecodeResult::Invalid;
             const auto relations = world.signalRelationCount;
             const auto receivers = world.signalReceiverCount;
-            const auto tableBytes = std::uint64_t{relations} * kPackBodyWorldSignalRelationBytes +
-                std::uint64_t{receivers} * kPackBodyWorldSignalReceiverBytes;
+            const auto tableBytes = std::uint64_t{relations} * kPackBytes<HkPackBodyWorldSignalRelation> +
+                std::uint64_t{receivers} * kPackBytes<HkPackBodyWorldSignalReceiver>;
             if (tableBytes != reader.size - reader.offset ||
                 relations > decoded->signalRelations.max_size() ||
                 receivers > decoded->signalReceivers.max_size())
@@ -1170,15 +1194,15 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
             decoded->signalRelations.resize(relations);
             decoded->signalReceivers.resize(receivers);
             for (auto& row : decoded->signalRelations) {
-                const auto* bytes = reader.Take(kPackBodyWorldSignalRelationBytes);
+                const auto* bytes = reader.Take(kPackBytes<HkPackBodyWorldSignalRelation>);
                 if (bytes == nullptr ||
-                    !ParsePackBodyWorldSignalRelation(bytes, kPackBodyWorldSignalRelationBytes, &row))
+                    !ParsePackRow<HkPackBodyWorldSignalRelation>(bytes, kPackBytes<HkPackBodyWorldSignalRelation>, &row))
                     return CurrentWorldBodyDecodeResult::Invalid;
             }
             for (auto& row : decoded->signalReceivers) {
-                const auto* bytes = reader.Take(kPackBodyWorldSignalReceiverBytes);
+                const auto* bytes = reader.Take(kPackBytes<HkPackBodyWorldSignalReceiver>);
                 if (bytes == nullptr ||
-                    !ParsePackBodyWorldSignalReceiver(bytes, kPackBodyWorldSignalReceiverBytes, &row))
+                    !ParsePackRow<HkPackBodyWorldSignalReceiver>(bytes, kPackBytes<HkPackBodyWorldSignalReceiver>, &row))
                     return CurrentWorldBodyDecodeResult::Invalid;
             }
         }

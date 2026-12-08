@@ -4,7 +4,7 @@
 #include <QString>
 #include <QStringList>
 
-namespace VNX {
+namespace harken::studio {
 
 class ProjectSchemaValidator
 {
@@ -16,7 +16,7 @@ public:
                                                const QString& documentType,
                                                const QJsonValue& document,
                                                const QString& relativePath);
-    static QStringList validatePackManifest(int version,
+    static QStringList validatePackMetadata(int version,
                                             const QJsonValue& document,
                                             const QString& relativePath);
 };

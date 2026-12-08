@@ -10,7 +10,7 @@
 #include <set>
 #include <utility>
 
-namespace harkenprojectschema {
+namespace harken::studio::project_schema {
 namespace {
 
 // A diagnostic under construction. The free helpers below fill the fields a code
@@ -94,7 +94,7 @@ std::uint32_t NonCanonicalAbsentField(
     if (absent(PlayablePropertyIdV1::OutputBusVolume) &&
         std::bit_cast<std::uint32_t>(payload.outputBusVolume) != 0) return 6;
     if (absent(PlayablePropertyIdV1::OutputBusRef) &&
-        payload.outputBusRef != harkenstudio::ObjectId{}) return 7;
+        payload.outputBusRef != harken::studio::types::ObjectId{}) return 7;
     if (absent(PlayablePropertyIdV1::Sends) && !payload.sends.empty()) return 8;
     if (absent(PlayablePropertyIdV1::SpatialPanning) &&
         std::bit_cast<std::uint32_t>(payload.spatial.panning) != 0) return 9;
@@ -106,7 +106,7 @@ std::uint32_t NonCanonicalAbsentField(
         std::bit_cast<std::uint32_t>(
             payload.spatial.attenuationDistanceScaling) != 0x3f800000u) return 12;
     if (absent(PlayablePropertyIdV1::SpatialAttenuationRef) &&
-        payload.spatial.attenuationRef != harkenstudio::ObjectId{}) return 14;
+        payload.spatial.attenuationRef != harken::studio::types::ObjectId{}) return 14;
     if (absent(PlayablePropertyIdV1::SignalGraph) &&
         (!payload.signalGraph.nodes.empty() ||
          !payload.signalGraph.edges.empty())) return 16;
@@ -201,6 +201,12 @@ bool FindGraphCycle(const std::vector<EffectNode>& nodes,
 // interpret — it checks structure and leaves meaning to a later stage.
 void ValidateSignalGraph(const InputNode& node, std::vector<Diagnostic>* out) {
     const SignalGraph& graph = node.signalGraph;
+    if (graph.nodes.size() > kFixedVoiceFxSlotCount) {
+        Diagnostic diagnostic = Make(DiagnosticCode::EffectChainExceedsSlotLimit, node.guid);
+        diagnostic.detail = graph.nodes.size();
+        out->push_back(diagnostic);
+        return;
+    }
 
     bool idsClean = true;
     std::set<GraphNodeId> seenIds;
@@ -226,6 +232,11 @@ void ValidateSignalGraph(const InputNode& node, std::vector<Diagnostic>* out) {
         }
 
         std::set<std::uint32_t> seenParams;
+        if ((n.flags & ~1u) != 0) {
+            Diagnostic d = Make(DiagnosticCode::UnknownEffectFlags, node.guid);
+            d.detail = n.flags;
+            out->push_back(d);
+        }
         for (const EffectParam& param : n.params) {
             if (!seenParams.insert(param.paramId).second) {
                 Diagnostic d =
@@ -1238,4 +1249,4 @@ FrontEndResult CompileFrontEnd(const ProjectInput& input,
     return CompileFrontEndImpl(input, resolutionDepthCeiling);
 }
 
-}  // namespace harkenprojectschema
+}  // namespace harken::studio::project_schema

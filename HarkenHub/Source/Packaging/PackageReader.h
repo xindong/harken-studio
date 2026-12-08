@@ -4,7 +4,7 @@
 #include <QString>
 #include <vector>
 
-namespace VNH {
+namespace harken::hub {
 
 struct PackageEntry
 {
@@ -28,8 +28,9 @@ public:
     static PackageListResult listEntries(const QString& archivePath);
     static bool readEntry(const QString& archivePath, const QString& entryPath,
                           QByteArray* out, QString* errorOut);
-    static bool extractAll(const QString& archivePath, const QString& targetDir,
-                           QString* errorOut);
+    static bool verifyEntries(const QString& archivePath,
+                              const QHash<QString, QString>& expectedSha256ByPath,
+                              QString* errorOut = nullptr);
     static bool extractAllVerified(const QString& archivePath, const QString& targetDir,
                                    const QHash<QString, QString>& expectedSha256ByPath,
                                    QString* errorOut);

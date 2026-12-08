@@ -7,7 +7,7 @@
 
 #include <optional>
 
-namespace VNX {
+namespace harken::studio {
 
 class ThemeManager;
 
@@ -38,6 +38,9 @@ signals:
     void groupCheckStateRequested(QTreeWidgetItem* group, Qt::CheckState state);
 
 protected:
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void drawRow(QPainter* painter, const QStyleOptionViewItem& option,
                  const QModelIndex& index) const override;
@@ -47,6 +50,7 @@ protected:
 private:
     enum class GroupControl { None, CheckBox, Chevron };
 
+    QList<int> columnMinimums() const;
     void applyColumnWidths();
     void rebalanceColumnWeight(int column, int newSize);
     void applyTheme();

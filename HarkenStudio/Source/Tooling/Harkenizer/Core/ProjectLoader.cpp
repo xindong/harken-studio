@@ -33,7 +33,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace VNX {
+namespace harken::studio {
 namespace ProjectLoaderInternal {
 
 constexpr const char* kActionsFolder = ItemTypeCatalog::kActionsFolderName;
@@ -139,6 +139,7 @@ const std::vector<SingleObjHierarchySpec>& s3Specs()
 {
     static const std::vector<SingleObjHierarchySpec> specs = {
         { QStringLiteral("Attenuations"),    ProjectItem::Type::Attenuation },
+        { QStringLiteral("Conversions"),     ProjectItem::Type::Conversion },
         { QLatin1String(ItemTypeCatalog::kEffectsFolderName), ProjectItem::Type::Effect },
         { QLatin1String(ItemTypeCatalog::kVariablesFolderName),
                                              ProjectItem::Type::Variable },
@@ -155,6 +156,7 @@ QString s3DocumentType(const SingleObjHierarchySpec& spec)
 {
     switch (spec.topType) {
     case ProjectItem::Type::Attenuation: return QStringLiteral("project.attenuation");
+    case ProjectItem::Type::Conversion: return QStringLiteral("project.conversion");
     case ProjectItem::Type::Effect: return QStringLiteral("project.effect");
     case ProjectItem::Type::Variable: return QStringLiteral("project.variable");
     default: return {};
@@ -177,6 +179,8 @@ bool loadS3PayloadByType(const SingleObjHierarchySpec& spec,
     switch (spec.topType) {
     case ProjectItem::Type::Attenuation:
         return serializer.attenuationPackFromJson(obj, item);
+    case ProjectItem::Type::Conversion:
+        return serializer.conversionPackFromJson(obj, item);
     case ProjectItem::Type::Effect:
         return serializer.effectPackFromJson(obj, item);
     case ProjectItem::Type::Variable:
@@ -399,7 +403,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     int rootCount = 0;
     for (const auto& child : scratchRoot->children) {
         if (!child) continue;
-        if (!child->comp<VNX::VBus>()) continue;
+        if (!child->comp<harken::studio::VBus>()) continue;
         if (child->objectID == 0 || !byObjectID.emplace(child->objectID, child).second) {
             ++failed;
             if (errOut)
@@ -824,6 +828,7 @@ PreparedProject::PreparedProject(PreparedProject&& other) noexcept
       integrityReport(std::move(other.integrityReport)),
       assets(std::move(other.assets)),
       loadedDocuments(std::move(other.loadedDocuments)),
+      validationContext(std::move(other.validationContext)),
       diagnostics(std::move(other.diagnostics)),
       error(std::move(other.error)),
       rebuildAssetRegistry(other.rebuildAssetRegistry),
@@ -846,6 +851,7 @@ PreparedProject& PreparedProject::operator=(PreparedProject&& other) noexcept
     integrityReport = std::move(other.integrityReport);
     assets = std::move(other.assets);
     loadedDocuments = std::move(other.loadedDocuments);
+    validationContext = std::move(other.validationContext);
     diagnostics = std::move(other.diagnostics);
     error = std::move(other.error);
     rebuildAssetRegistry = other.rebuildAssetRegistry;
@@ -884,6 +890,8 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
     if (cancelled && cancelled())
         return {};
     PreparedProject prepared;
+    if (!context && mode == ProjectSerializer::LoadMode::RecoverTransactions)
+        context = &prepared.validationContext;
     prepared.project = std::make_unique<ProjectData>();
     ProjectSerializer serializer;
     if (!serializer.loadProject(filePath, *prepared.project, allowUpgrade,
@@ -899,7 +907,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return {};
 
     const QString projectRoot = QFileInfo(prepared.project->projectPath).absolutePath();
-    const bool registryLoaded =
+    const bool registryLoaded = (!prepared.upgradePending || prepared.upgrade.migratedAssetRegistry) &&
         AssetRegistry::loadSnapshotFromFile(projectRoot, prepared.assets);
     prepared.rebuildAssetRegistry = AssetRegistry::reconcileSnapshot(
         projectRoot, prepared.project->sourceAssets, prepared.assets,
@@ -909,7 +917,8 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
 
     if (mode == ProjectSerializer::LoadMode::RecoverTransactions) {
         prepared.index = std::make_unique<ProjectIndex>();
-        prepared.index->loadFromCache(projectRoot);
+        if (!prepared.upgradePending)
+            prepared.index->loadFromCache(projectRoot);
         const auto scanResult = prepared.index->scanProjectRoot(projectRoot);
         if (scanResult != ProjectIndex::ScanResult::Ok) {
             qWarning() << "[ProjectManager] ProjectIndex scan returned non-Ok:"
@@ -997,6 +1006,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return prepared;
     }
     prepared.loadedDocuments = serializer.loadedDocuments();
+    if (context != &prepared.validationContext) prepared.validationContext = *context;
     prepared.folderSaveState = FolderSaveState::capture(*prepared.project, &prepared.error);
     if (!prepared.folderSaveState) {
         prepared.project.reset();
@@ -1051,7 +1061,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         return {};
     prepared.integrityScanner = std::make_unique<IntegrityScanner>();
     IntegrityScanner::Report cached;
-    const bool hasCached = mode == ProjectSerializer::LoadMode::RecoverTransactions
+    const bool hasCached = !prepared.upgradePending && mode == ProjectSerializer::LoadMode::RecoverTransactions
         && prepared.integrityScanner->loadFromCache(projectRoot, cached);
     const QByteArray indexHash = prepared.index->contentHash();
     if (!prepared.rebuildAssetRegistry && hasCached

@@ -13,15 +13,17 @@
 #include <variant>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
-using FieldGroupScope = std::optional<harkenprojectschema::AuthoringGuid>;
+using FieldGroupScope = std::optional<harken::studio::project_schema::AuthoringGuid>;
 
 enum class FieldGroupId : std::uint8_t {
     Output,
     Send,
+    Sidechain,
     SpatialRating,
-    Effect
+    Effect,
+    Conversion
 };
 
 enum class FieldGroupMode : std::uint8_t {
@@ -41,17 +43,23 @@ constexpr std::uint64_t FieldGroupFieldMask(harkenplayableproperties::PlayablePr
 
 struct OutputFieldGroup {
     static constexpr auto groupId = FieldGroupId::Output;
-    harkenprojectschema::AuthoringGuid outputBusRef{};
+    harken::studio::project_schema::AuthoringGuid outputBusRef{};
     float outputBusVolume = 0.0f;
 
     bool operator==(const OutputFieldGroup&) const = default;
 };
 
+struct SendFieldGroupCells {
+    std::optional<float> sendLevel;
+
+    bool operator==(const SendFieldGroupCells&) const = default;
+};
+
 struct SendFieldGroupRow {
-    harkenprojectschema::AuthoringGuid targetBusID{};
+    harken::studio::project_schema::AuthoringGuid id{};
+    harken::studio::project_schema::AuthoringGuid targetBusID{};
     float sendLevel = 0.0f;
-    harkenprojectschema::SendMode mode = harkenprojectschema::SendMode::Mix;
-    std::map<harkenprojectschema::SendMode, float> modeVolumesDb{};
+    std::map<harken::studio::project_schema::AuthoringGuid, SendFieldGroupCells> platforms;
 
     bool operator==(const SendFieldGroupRow&) const = default;
 };
@@ -63,11 +71,44 @@ struct SendFieldGroup {
     bool operator==(const SendFieldGroup&) const = default;
 };
 
+struct SidechainFieldGroupCells {
+    std::optional<float> sendLevel;
+    std::optional<bool> duckTarget;
+
+    bool operator==(const SidechainFieldGroupCells&) const = default;
+};
+
+struct SidechainFieldGroupRow {
+    harken::studio::project_schema::AuthoringGuid id{};
+    harken::studio::project_schema::AuthoringGuid targetBusID{};
+    float sendLevel = 0.0f;
+    bool duckTarget = false;
+    std::map<harken::studio::project_schema::AuthoringGuid, SidechainFieldGroupCells> platforms;
+
+    bool operator==(const SidechainFieldGroupRow&) const = default;
+};
+
+struct SidechainFieldGroup {
+    static constexpr auto groupId = FieldGroupId::Sidechain;
+    std::vector<SidechainFieldGroupRow> sidechains;
+
+    bool operator==(const SidechainFieldGroup&) const = default;
+};
+
+enum class SidechainFieldId : std::uint8_t {
+    Rows
+};
+
+constexpr std::uint64_t FieldGroupFieldMask(SidechainFieldId)
+{
+    return UINT64_C(1);
+}
+
 struct SpatialRatingFieldGroup {
     static constexpr auto groupId = FieldGroupId::SpatialRating;
     float spatialPanning = 0.0f;
     bool spatialIs3DEnabled = false;
-    harkenprojectschema::AuthoringGuid spatialAttenuationRef{};
+    harken::studio::project_schema::AuthoringGuid spatialAttenuationRef{};
     float spatialAttenuationDistanceScaling = 1.0f;
 
     bool operator==(const SpatialRatingFieldGroup&) const = default;
@@ -78,6 +119,22 @@ struct EffectFieldGroup {
     EffectChainLedger effects;
 
     bool operator==(const EffectFieldGroup&) const = default;
+};
+
+enum class ConversionFieldId : std::uint8_t {
+    Settings
+};
+
+constexpr std::uint64_t FieldGroupFieldMask(ConversionFieldId)
+{
+    return UINT64_C(1);
+}
+
+struct ConversionFieldGroup {
+    static constexpr auto groupId = FieldGroupId::Conversion;
+    harken::studio::project_schema::AuthoringGuid settingsRef{};
+
+    bool operator==(const ConversionFieldGroup&) const = default;
 };
 
 template <typename Payload>
@@ -92,7 +149,7 @@ struct GroupState {
 template <typename Payload>
 struct AuthoredGroup {
     GroupState<Payload> shared;
-    std::map<harkenprojectschema::AuthoringGuid, GroupState<Payload>> platforms;
+    std::map<harken::studio::project_schema::AuthoringGuid, GroupState<Payload>> platforms;
 
     bool operator==(const AuthoredGroup&) const = default;
 };
@@ -107,6 +164,8 @@ void VisitFieldGroupFields(Payload& payload, Visitor&& visit)
         visit(Property::OutputBusVolume, "outputBusVolume", payload.outputBusVolume);
     } else if constexpr (std::is_same_v<Type, SendFieldGroup>) {
         visit(Property::Sends, "sends", payload.sends);
+    } else if constexpr (std::is_same_v<Type, SidechainFieldGroup>) {
+        visit(SidechainFieldId::Rows, "sidechains", payload.sidechains);
     } else if constexpr (std::is_same_v<Type, SpatialRatingFieldGroup>) {
         visit(Property::SpatialPanning, "spatialPanning", payload.spatialPanning);
         visit(Property::SpatialIs3DEnabled, "spatialIs3DEnabled", payload.spatialIs3DEnabled);
@@ -114,6 +173,8 @@ void VisitFieldGroupFields(Payload& payload, Visitor&& visit)
         visit(Property::SpatialAttenuationDistanceScaling, "spatialAttenuationDistanceScaling", payload.spatialAttenuationDistanceScaling);
     } else if constexpr (std::is_same_v<Type, EffectFieldGroup>) {
         visit(Property::SignalGraph, "effects", payload.effects);
+    } else if constexpr (std::is_same_v<Type, ConversionFieldGroup>) {
+        visit(ConversionFieldId::Settings, "settingsRef", payload.settingsRef);
     }
 }
 
@@ -167,8 +228,10 @@ GroupState<Payload> ResolveFieldGroupLocal(const AuthoredGroup<Payload>& authore
 struct DefinitionFieldGroups {
     AuthoredGroup<OutputFieldGroup> output;
     AuthoredGroup<SendFieldGroup> send;
+    AuthoredGroup<SidechainFieldGroup> sidechain;
     AuthoredGroup<SpatialRatingFieldGroup> spatialRating;
     AuthoredGroup<EffectFieldGroup> effects;
+    AuthoredGroup<ConversionFieldGroup> conversion;
 
     bool operator==(const DefinitionFieldGroups&) const = default;
 };
@@ -184,18 +247,26 @@ void VisitAuthoredEffectChains(Groups& groups, Visitor&& visit)
 }
 
 inline std::uint64_t FieldGroupOverrideMask(const DefinitionFieldGroups& groups,
-                                             harkenprojectschema::AuthoringGuid platform)
+                                             harken::studio::project_schema::AuthoringGuid platform)
 {
     const auto mask = [platform](const auto& group) {
         const auto state = group.platforms.find(platform);
         return state != group.platforms.end() && state->second.localHistory
             ? state->second.localFields : UINT64_C(0);
     };
-    return mask(groups.output) | mask(groups.send) | mask(groups.spatialRating) | mask(groups.effects);
+    return mask(groups.output) | mask(groups.spatialRating) | mask(groups.effects);
 }
 
 using FieldGroupPayload = std::variant<
-    OutputFieldGroup, SendFieldGroup, SpatialRatingFieldGroup, EffectFieldGroup>;
+    OutputFieldGroup, SendFieldGroup, SidechainFieldGroup, SpatialRatingFieldGroup, EffectFieldGroup,
+    ConversionFieldGroup>;
+
+constexpr bool IsFieldGroupRowList(FieldGroupId group) noexcept
+{
+    return group == FieldGroupId::Send || group == FieldGroupId::Sidechain;
+}
+
+void ApplyFieldGroupPlatform(FieldGroupPayload& payload, harken::studio::project_schema::AuthoringGuid platform);
 
 enum class FieldGroupDiagnosticCode : std::uint8_t {
     InvalidDefinitionGuid,
@@ -223,23 +294,23 @@ enum class FieldGroupDiagnosticCode : std::uint8_t {
 
 struct FieldGroupDiagnostic {
     FieldGroupDiagnosticCode code = FieldGroupDiagnosticCode::InvalidValue;
-    harkenprojectschema::AuthoringGuid definition{};
+    harken::studio::project_schema::AuthoringGuid definition{};
     std::optional<FieldGroupId> group;
     FieldGroupScope scope;
     std::string_view field;
     std::optional<std::size_t> row;
-    harkenprojectschema::AuthoringGuid relatedGuid{};
+    harken::studio::project_schema::AuthoringGuid relatedGuid{};
 };
 
 struct FieldGroupDefinitionView {
-    harkenprojectschema::AuthoringGuid guid{};
-    harkenprojectschema::ContentKind kind = harkenprojectschema::ContentKind::Sound;
-    harkenprojectschema::AuthoringGuid parentGuid{};
+    harken::studio::project_schema::AuthoringGuid guid{};
+    harken::studio::project_schema::ContentKind kind = harken::studio::project_schema::ContentKind::Sound;
+    harken::studio::project_schema::AuthoringGuid parentGuid{};
     const DefinitionFieldGroups* groups = nullptr;
 };
 
 struct FieldGroupSource {
-    harkenprojectschema::AuthoringGuid definition{};
+    harken::studio::project_schema::AuthoringGuid definition{};
     FieldGroupScope scope;
     bool isDefault = true;
 };
@@ -263,11 +334,12 @@ enum class FieldGroupReferenceKind : std::uint8_t {
     Bus,
     Attenuation,
     Effect,
+    Conversion,
     Other
 };
 
 struct FieldGroupReferenceTarget {
-    harkenprojectschema::AuthoringGuid guid{};
+    harken::studio::project_schema::AuthoringGuid guid{};
     FieldGroupReferenceKind kind = FieldGroupReferenceKind::Other;
 };
 
@@ -279,25 +351,26 @@ public:
         FieldGroupId group, const FieldGroupPayload& payload) const;
 
 private:
-    std::map<harkenprojectschema::AuthoringGuid, FieldGroupReferenceKind> targets_;
-    std::vector<harkenprojectschema::AuthoringGuid> invalidTargets_;
+    std::map<harken::studio::project_schema::AuthoringGuid, FieldGroupReferenceKind> targets_;
+    std::vector<harken::studio::project_schema::AuthoringGuid> invalidTargets_;
 };
 
 bool IsFieldGroupScopeValid(FieldGroupScope scope) noexcept;
 DefinitionFieldGroups MakeRootFieldGroups(
-    harkenprojectschema::AuthoringGuid masterBusGuid);
+    harken::studio::project_schema::AuthoringGuid masterBusGuid);
 std::string_view FieldGroupName(FieldGroupId group) noexcept;
 std::optional<FieldGroupId> FieldGroupForField(std::string_view field) noexcept;
 std::optional<FieldGroupId> FieldGroupForProperty(
     harkenplayableproperties::PlayablePropertyIdV1 property) noexcept;
 std::uint64_t FieldGroupPropertyMask(FieldGroupId group) noexcept;
+std::uint64_t FieldGroupPlatformMask(FieldGroupId group) noexcept;
 inline constexpr std::uint64_t kFieldGroupPropertyMask = UINT64_C(0x2de0)
     | FieldGroupFieldMask(harkenplayableproperties::PlayablePropertyIdV1::SignalGraph);
 
 std::vector<FieldGroupDiagnostic> ValidateFieldGroupPayload(
     FieldGroupId group, const FieldGroupPayload& payload);
 std::vector<FieldGroupDiagnostic> ValidateDefinitionFieldGroups(
-    const DefinitionFieldGroups& groups, harkenprojectschema::AuthoringGuid definition = {});
+    const DefinitionFieldGroups& groups, harken::studio::project_schema::AuthoringGuid definition = {});
 std::vector<FieldGroupDiagnostic> ValidateActiveFieldGroup(
     FieldGroupId group, const FieldGroupPayload& payload,
     std::span<const FieldGroupReferenceTarget> targets);
@@ -305,18 +378,18 @@ std::vector<FieldGroupDiagnostic> ValidateActiveFieldGroup(
 class FieldGroupResolver {
 public:
     FieldGroupResolver(std::span<const FieldGroupDefinitionView> definitions,
-                         harkenprojectschema::AuthoringGuid masterBusGuid);
+                         harken::studio::project_schema::AuthoringGuid masterBusGuid);
 
     bool ok() const noexcept { return diagnostics_.empty(); }
     const std::vector<FieldGroupDiagnostic>& diagnostics() const noexcept {
         return diagnostics_;
     }
-    FieldGroupResolutionResult Resolve(harkenprojectschema::AuthoringGuid definition,
+    FieldGroupResolutionResult Resolve(harken::studio::project_schema::AuthoringGuid definition,
                                          FieldGroupScope scope,
                                          FieldGroupId group) const;
 
 private:
-    std::map<harkenprojectschema::AuthoringGuid, FieldGroupDefinitionView> definitions_;
+    std::map<harken::studio::project_schema::AuthoringGuid, FieldGroupDefinitionView> definitions_;
     std::vector<FieldGroupDiagnostic> diagnostics_;
 };
 

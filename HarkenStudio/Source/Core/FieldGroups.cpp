@@ -2,13 +2,14 @@
 
 #include <cmath>
 #include <set>
+#include <tuple>
 #include <utility>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
-using harkenprojectschema::AuthoringGuid;
-using harkenprojectschema::ContentKind;
+using harken::studio::project_schema::AuthoringGuid;
+using harken::studio::project_schema::ContentKind;
 
 using DiagnosticCode = FieldGroupDiagnosticCode;
 using Diagnostics = std::vector<FieldGroupDiagnostic>;
@@ -36,6 +37,41 @@ bool IsContentKindValid(ContentKind kind)
     return false;
 }
 
+template <typename Row>
+void ValidateRouteRows(const std::vector<Row>& rows, FieldGroupId group, Diagnostics& diagnostics)
+{
+    std::set<AuthoringGuid> ids;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto& row = rows[i];
+        if (harken::studio::types::IsNull(row.id) || !ids.insert(row.id).second)
+            AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "id", i);
+        if (harken::studio::types::IsNull(row.targetBusID))
+            AddDiagnostic(diagnostics, DiagnosticCode::EmptyRequiredReference,
+                          group, "targetBusID", i);
+        if (!(std::isfinite(row.sendLevel) && row.sendLevel >= -96.0f && row.sendLevel <= 24.0f))
+            AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "sendLevel", i);
+        for (const auto& [platform, cells] : row.platforms) {
+            if (harken::studio::types::IsNull(platform))
+                AddDiagnostic(diagnostics, DiagnosticCode::InvalidPlatform, group, "platforms", i);
+            if (cells == decltype(cells){})
+                AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "platforms", i);
+            if (cells.sendLevel && !(std::isfinite(*cells.sendLevel)
+                    && *cells.sendLevel >= -96.0f && *cells.sendLevel <= 24.0f))
+                AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "sendLevel", i);
+        }
+    }
+}
+
+template <typename Row, typename Apply>
+void ApplyRows(std::vector<Row>& rows, AuthoringGuid platform, Apply apply)
+{
+    for (auto& row : rows) {
+        const auto found = row.platforms.find(platform);
+        if (found != row.platforms.end()) apply(row, found->second);
+        row.platforms.clear();
+    }
+}
+
 bool IsModeValid(FieldGroupMode mode)
 {
     switch (mode) {
@@ -60,6 +96,8 @@ void ValidateState(const GroupState<Payload>& state, FieldGroupId group,
     const auto first = diagnostics.size();
     if (!IsModeValid(state.mode)) {
         AddDiagnostic(diagnostics, DiagnosticCode::InvalidMode, group, "mode");
+    } else if (scope && state.mode != FieldGroupMode::UseShared) {
+        AddDiagnostic(diagnostics, DiagnosticCode::InvalidMode, group, "mode");
     } else if (!scope && state.mode == FieldGroupMode::UseShared) {
         AddDiagnostic(diagnostics, DiagnosticCode::SharedUseShared, group, "mode");
     } else if (!scope && state.mode == FieldGroupMode::Local && !state.localHistory) {
@@ -67,14 +105,15 @@ void ValidateState(const GroupState<Payload>& state, FieldGroupId group,
                       group, "localHistory");
     }
     if (state.localHistory) {
-        if (state.localFields == 0 || (state.localFields & ~FieldGroupPropertyMask(group)) != 0
+        if (state.localFields == 0
+            || (state.localFields & ~(scope ? FieldGroupPlatformMask(group) : FieldGroupPropertyMask(group))) != 0
             || (!scope && state.localFields != FieldGroupPropertyMask(group)))
             AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "values");
         auto payloadDiagnostics = ValidateFieldGroupPayload(group, *state.localHistory);
         for (const auto& diagnostic : payloadDiagnostics) {
             bool present = false;
             VisitFieldGroupFields(*state.localHistory, [&](auto property, const char* field, const auto&) {
-                if (diagnostic.field == field || group == FieldGroupId::Send || group == FieldGroupId::Effect)
+                if (diagnostic.field == field || IsFieldGroupRowList(group) || group == FieldGroupId::Effect)
                     present = (state.localFields & (FieldGroupFieldMask(property))) != 0;
             });
             if (present) diagnostics.push_back(diagnostic);
@@ -92,8 +131,11 @@ void ValidateAuthoredGroup(const AuthoredGroup<Payload>& authored,
                           Diagnostics& diagnostics)
 {
     ValidateState(authored.shared, group, {}, definition, diagnostics);
+    if (IsFieldGroupRowList(group) && !authored.platforms.empty())
+        diagnostics.push_back({DiagnosticCode::InvalidPlatform, definition,
+                               group, {}, "platforms", {}, {}});
     for (const auto& [platform, state] : authored.platforms) {
-        if (harkenstudio::IsNull(platform)) {
+        if (harken::studio::types::IsNull(platform)) {
             diagnostics.push_back({DiagnosticCode::InvalidPlatform, definition,
                                    group, platform, "platforms", {}, {}});
         }
@@ -136,7 +178,7 @@ FieldGroupResolutionResult ResolveGroup(
         const auto& authored = definition->groups->*member;
         Diagnostics diagnostics;
         ValidateAuthoredGroup(authored, group, definition->guid, diagnostics);
-        if (harkenstudio::IsNull(definition->parentGuid))
+        if (harken::studio::types::IsNull(definition->parentGuid))
             ValidateRootGroup(authored, group, definition->guid, diagnostics);
         if (!diagnostics.empty()) return {{}, std::move(diagnostics)};
         const auto selected = ResolveFieldGroupLocal(authored, scope);
@@ -147,13 +189,14 @@ FieldGroupResolutionResult ResolveGroup(
             result.effectiveInherit = selected.mode == FieldGroupMode::Inherit;
         }
         if (selected.mode == FieldGroupMode::Local
-            || harkenstudio::IsNull(definition->parentGuid)) {
+            || harken::studio::types::IsNull(definition->parentGuid)) {
             if (!selected.localHistory || selected.localFields != FieldGroupPropertyMask(group)) {
                 diagnostics.push_back({DiagnosticCode::MissingLocalHistory, definition->guid,
                                        group, scope, "values", {}, {}});
                 return {{}, std::move(diagnostics)};
             }
             result.payload = *selected.localHistory;
+            if (scope) ApplyFieldGroupPlatform(result.payload, *scope);
             result.source = {definition->guid, platform != authored.platforms.end()
                 && platform->second.localHistory ? scope : FieldGroupScope{}, false};
             return {std::move(result), {}};
@@ -164,9 +207,24 @@ FieldGroupResolutionResult ResolveGroup(
 
 }
 
+void ApplyFieldGroupPlatform(FieldGroupPayload& payload, AuthoringGuid platform)
+{
+    if (auto* send = std::get_if<SendFieldGroup>(&payload)) {
+        ApplyRows(send->sends, platform, [](SendFieldGroupRow& row, const SendFieldGroupCells& cells) {
+            if (cells.sendLevel) row.sendLevel = *cells.sendLevel;
+        });
+    } else if (auto* sidechain = std::get_if<SidechainFieldGroup>(&payload)) {
+        ApplyRows(sidechain->sidechains, platform,
+            [](SidechainFieldGroupRow& row, const SidechainFieldGroupCells& cells) {
+                if (cells.sendLevel) row.sendLevel = *cells.sendLevel;
+                if (cells.duckTarget) row.duckTarget = *cells.duckTarget;
+            });
+    }
+}
+
 bool IsFieldGroupScopeValid(FieldGroupScope scope) noexcept
 {
-    return !scope || !harkenprojectschema::IsNull(*scope);
+    return !scope || !harken::studio::project_schema::IsNull(*scope);
 }
 
 DefinitionFieldGroups MakeRootFieldGroups(AuthoringGuid masterBusGuid)
@@ -175,9 +233,11 @@ DefinitionFieldGroups MakeRootFieldGroups(AuthoringGuid masterBusGuid)
     groups.output.shared = {
         FieldGroupMode::Inherit, OutputFieldGroup{masterBusGuid, 0.0f}};
     groups.send.shared = {FieldGroupMode::Inherit, SendFieldGroup{}};
+    groups.sidechain.shared = {FieldGroupMode::Inherit, SidechainFieldGroup{}};
     groups.spatialRating.shared = {
         FieldGroupMode::Inherit, SpatialRatingFieldGroup{}};
     groups.effects.shared = {FieldGroupMode::Inherit, EffectFieldGroup{}};
+    groups.conversion.shared = {FieldGroupMode::Local, ConversionFieldGroup{}};
     return groups;
 }
 
@@ -186,8 +246,10 @@ std::string_view FieldGroupName(FieldGroupId group) noexcept
     switch (group) {
     case FieldGroupId::Output: return "output";
     case FieldGroupId::Send: return "send";
+    case FieldGroupId::Sidechain: return "sidechain";
     case FieldGroupId::SpatialRating: return "spatialRating";
     case FieldGroupId::Effect: return "effect";
+    case FieldGroupId::Conversion: return "conversion";
     }
     return {};
 }
@@ -197,7 +259,9 @@ std::optional<FieldGroupId> FieldGroupForField(std::string_view field) noexcept
     if (field == "outputBusRef" || field == "outputBusVolume")
         return FieldGroupId::Output;
     if (field == "sends") return FieldGroupId::Send;
+    if (field == "sidechains") return FieldGroupId::Sidechain;
     if (field == "effects") return FieldGroupId::Effect;
+    if (field == "settingsRef") return FieldGroupId::Conversion;
     if (field == "spatialPanning" || field == "spatialIs3DEnabled" ||
         field == "spatialAttenuationRef" ||
         field == "spatialAttenuationDistanceScaling")
@@ -230,10 +294,18 @@ std::uint64_t FieldGroupPropertyMask(FieldGroupId group) noexcept
     switch (group) {
     case FieldGroupId::Output: return UINT64_C(0x60);
     case FieldGroupId::Send: return UINT64_C(0x80);
+    case FieldGroupId::Sidechain: return FieldGroupFieldMask(SidechainFieldId::Rows);
     case FieldGroupId::SpatialRating: return UINT64_C(0x2d00);
     case FieldGroupId::Effect: return FieldGroupFieldMask(PropertyId::SignalGraph);
+    case FieldGroupId::Conversion: return FieldGroupFieldMask(ConversionFieldId::Settings);
     }
     return 0;
+}
+
+std::uint64_t FieldGroupPlatformMask(FieldGroupId group) noexcept
+{
+    const auto mask = FieldGroupPropertyMask(group);
+    return group == FieldGroupId::Output ? mask & ~FieldGroupFieldMask(PropertyId::OutputBusRef) : mask;
 }
 
 std::vector<FieldGroupDiagnostic> ValidateFieldGroupPayload(
@@ -247,7 +319,7 @@ std::vector<FieldGroupDiagnostic> ValidateFieldGroupPayload(
             AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
             break;
         }
-        if (harkenstudio::IsNull(output->outputBusRef))
+        if (harken::studio::types::IsNull(output->outputBusRef))
             AddDiagnostic(diagnostics, DiagnosticCode::EmptyRequiredReference,
                           group, "outputBusRef");
         if (!std::isfinite(output->outputBusVolume))
@@ -261,23 +333,16 @@ std::vector<FieldGroupDiagnostic> ValidateFieldGroupPayload(
             AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
             break;
         }
-        for (std::size_t i = 0; i < send->sends.size(); ++i) {
-            const auto& row = send->sends[i];
-            if (!harkenprojectschema::IsValidSendMode(row.mode))
-                AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue,
-                              group, "mode", i);
-            if (harkenstudio::IsNull(row.targetBusID))
-                AddDiagnostic(diagnostics, DiagnosticCode::EmptyRequiredReference,
-                              group, "targetBusID", i);
-            if (!InRange(row.sendLevel, -96.0f, 24.0f))
-                AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue,
-                              group, "sendLevel", i);
-            for (const auto& [mode, volume] : row.modeVolumesDb)
-                if (!harkenprojectschema::IsValidSendMode(mode) || mode == row.mode
-                    || !InRange(volume, -96.0f, 24.0f))
-                    AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue,
-                                  group, "modeVolumes", i);
+        ValidateRouteRows(send->sends, group, diagnostics);
+        break;
+    }
+    case FieldGroupId::Sidechain: {
+        const auto* sidechain = std::get_if<SidechainFieldGroup>(&payload);
+        if (!sidechain) {
+            AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
+            break;
         }
+        ValidateRouteRows(sidechain->sidechains, group, diagnostics);
         break;
     }
     case FieldGroupId::SpatialRating: {
@@ -300,18 +365,24 @@ std::vector<FieldGroupDiagnostic> ValidateFieldGroupPayload(
             AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
             break;
         }
-        std::set<harkenstudio::ObjectId> identities;
+        std::set<harken::studio::types::ObjectId> identities;
         const auto& rows = effects->effects.entries();
+        if (rows.size() > EffectChainLedger::kCapacity)
+            AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "effects");
         for (std::size_t i = 0; i < rows.size(); ++i) {
             const auto& row = rows[i];
             if (!EffectChainSemantics::validate(row)
-                || harkenstudio::IsNull(row.runtimeId())
-                || row.runtimeId() == harkenstudio::kMasterBusObjectId
+                || harken::studio::types::IsNull(row.runtimeId())
+                || row.runtimeId() == harken::studio::types::kMasterBusObjectId
                 || !identities.insert(row.runtimeId()).second)
                 AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "effects", i);
         }
         break;
     }
+    case FieldGroupId::Conversion:
+        if (!std::holds_alternative<ConversionFieldGroup>(payload))
+            AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
+        break;
     default:
         AddDiagnostic(diagnostics, DiagnosticCode::UnknownGroup, group);
         break;
@@ -326,9 +397,11 @@ std::vector<FieldGroupDiagnostic> ValidateDefinitionFieldGroups(
     ValidateAuthoredGroup(groups.output, FieldGroupId::Output,
                           definition, diagnostics);
     ValidateAuthoredGroup(groups.send, FieldGroupId::Send, definition, diagnostics);
+    ValidateAuthoredGroup(groups.sidechain, FieldGroupId::Sidechain, definition, diagnostics);
     ValidateAuthoredGroup(groups.spatialRating, FieldGroupId::SpatialRating,
                           definition, diagnostics);
     ValidateAuthoredGroup(groups.effects, FieldGroupId::Effect, definition, diagnostics);
+    ValidateAuthoredGroup(groups.conversion, FieldGroupId::Conversion, definition, diagnostics);
     return diagnostics;
 }
 
@@ -346,8 +419,9 @@ FieldGroupReferenceCatalog::FieldGroupReferenceCatalog(
         const bool validKind = target.kind == FieldGroupReferenceKind::Bus ||
                                target.kind == FieldGroupReferenceKind::Attenuation ||
                                target.kind == FieldGroupReferenceKind::Effect ||
+                               target.kind == FieldGroupReferenceKind::Conversion ||
                                target.kind == FieldGroupReferenceKind::Other;
-        if (harkenstudio::IsNull(target.guid) || !validKind ||
+        if (harken::studio::types::IsNull(target.guid) || !validKind ||
             !targets_.emplace(target.guid, target.kind).second)
             invalidTargets_.push_back(target.guid);
     }
@@ -381,11 +455,23 @@ std::vector<FieldGroupDiagnostic> FieldGroupReferenceCatalog::Validate(
                           FieldGroupReferenceKind::Bus, "outputBusRef");
         break;
     case FieldGroupId::Send: {
-        std::set<std::pair<AuthoringGuid, harkenprojectschema::SendMode>> seen;
+        std::set<AuthoringGuid> seen;
         const auto& sends = std::get<SendFieldGroup>(payload).sends;
         for (std::size_t i = 0; i < sends.size(); ++i) {
             const auto guid = sends[i].targetBusID;
-            if (!seen.emplace(guid, sends[i].mode).second)
+            if (!seen.insert(guid).second)
+                AddDiagnostic(diagnostics, DiagnosticCode::DuplicateSendTarget,
+                              group, "targetBusID", i, guid);
+            validateReference(guid, FieldGroupReferenceKind::Bus, "targetBusID", i);
+        }
+        break;
+    }
+    case FieldGroupId::Sidechain: {
+        std::set<std::pair<AuthoringGuid, bool>> seen;
+        const auto& sidechains = std::get<SidechainFieldGroup>(payload).sidechains;
+        for (std::size_t i = 0; i < sidechains.size(); ++i) {
+            const auto guid = sidechains[i].targetBusID;
+            if (!seen.emplace(guid, sidechains[i].duckTarget).second)
                 AddDiagnostic(diagnostics, DiagnosticCode::DuplicateSendTarget,
                               group, "targetBusID", i, guid);
             validateReference(guid, FieldGroupReferenceKind::Bus, "targetBusID", i);
@@ -394,9 +480,15 @@ std::vector<FieldGroupDiagnostic> FieldGroupReferenceCatalog::Validate(
     }
     case FieldGroupId::SpatialRating: {
         const auto guid = std::get<SpatialRatingFieldGroup>(payload).spatialAttenuationRef;
-        if (!harkenstudio::IsNull(guid))
+        if (!harken::studio::types::IsNull(guid))
             validateReference(guid, FieldGroupReferenceKind::Attenuation,
                               "spatialAttenuationRef");
+        break;
+    }
+    case FieldGroupId::Conversion: {
+        const auto guid = std::get<ConversionFieldGroup>(payload).settingsRef;
+        if (!harken::studio::types::IsNull(guid))
+            validateReference(guid, FieldGroupReferenceKind::Conversion, "settingsRef");
         break;
     }
     case FieldGroupId::Effect: {
@@ -422,11 +514,11 @@ FieldGroupResolver::FieldGroupResolver(
     std::span<const FieldGroupDefinitionView> definitions,
     AuthoringGuid masterBusGuid)
 {
-    if (harkenstudio::IsNull(masterBusGuid))
+    if (harken::studio::types::IsNull(masterBusGuid))
         AddDiagnostic(diagnostics_, DiagnosticCode::InvalidMasterBus);
     for (const auto& definition : definitions) {
         const auto first = diagnostics_.size();
-        if (harkenstudio::IsNull(definition.guid))
+        if (harken::studio::types::IsNull(definition.guid))
             AddDiagnostic(diagnostics_, DiagnosticCode::InvalidDefinitionGuid);
         if (!IsContentKindValid(definition.kind))
             AddDiagnostic(diagnostics_, DiagnosticCode::InvalidContentKind);
@@ -436,25 +528,29 @@ FieldGroupResolver::FieldGroupResolver(
             auto stateDiagnostics = ValidateDefinitionFieldGroups(*definition.groups);
             diagnostics_.insert(diagnostics_.end(), stateDiagnostics.begin(),
                                 stateDiagnostics.end());
-            if (harkenstudio::IsNull(definition.parentGuid)) {
+            if (harken::studio::types::IsNull(definition.parentGuid)) {
                 ValidateRootGroup(definition.groups->output,
                     FieldGroupId::Output, definition.guid, diagnostics_);
                 ValidateRootGroup(definition.groups->send,
                     FieldGroupId::Send, definition.guid, diagnostics_);
+                ValidateRootGroup(definition.groups->sidechain,
+                    FieldGroupId::Sidechain, definition.guid, diagnostics_);
                 ValidateRootGroup(definition.groups->spatialRating,
                     FieldGroupId::SpatialRating, definition.guid, diagnostics_);
                 ValidateRootGroup(definition.groups->effects,
                     FieldGroupId::Effect, definition.guid, diagnostics_);
+                ValidateRootGroup(definition.groups->conversion,
+                    FieldGroupId::Conversion, definition.guid, diagnostics_);
             }
         }
-        if (!harkenstudio::IsNull(definition.guid) &&
+        if (!harken::studio::types::IsNull(definition.guid) &&
             !definitions_.emplace(definition.guid, definition).second)
             AddDiagnostic(diagnostics_, DiagnosticCode::DuplicateDefinitionGuid);
         for (auto i = first; i < diagnostics_.size(); ++i)
             diagnostics_[i].definition = definition.guid;
     }
     for (const auto& [guid, definition] : definitions_) {
-        if (harkenstudio::IsNull(definition.parentGuid)) continue;
+        if (harken::studio::types::IsNull(definition.parentGuid)) continue;
         const auto parent = definitions_.find(definition.parentGuid);
         if (parent == definitions_.end()) {
             diagnostics_.push_back({DiagnosticCode::MissingParent, guid, {}, {},
@@ -471,7 +567,7 @@ FieldGroupResolver::FieldGroupResolver(
         if (colors[guid] != 0) continue;
         std::vector<AuthoringGuid> path;
         auto current = guid;
-        while (!harkenstudio::IsNull(current) && definitions_.contains(current)) {
+        while (!harken::studio::types::IsNull(current) && definitions_.contains(current)) {
             auto& color = colors[current];
             if (color == 2) break;
             if (color == 1) {
@@ -510,12 +606,18 @@ FieldGroupResolutionResult FieldGroupResolver::Resolve(
     case FieldGroupId::Send:
         return ResolveGroup(definitions_, found->second, scope, group,
                             &DefinitionFieldGroups::send);
+    case FieldGroupId::Sidechain:
+        return ResolveGroup(definitions_, found->second, scope, group,
+                            &DefinitionFieldGroups::sidechain);
     case FieldGroupId::SpatialRating:
         return ResolveGroup(definitions_, found->second, scope, group,
                             &DefinitionFieldGroups::spatialRating);
     case FieldGroupId::Effect:
         return ResolveGroup(definitions_, found->second, scope, group,
                             &DefinitionFieldGroups::effects);
+    case FieldGroupId::Conversion:
+        return ResolveGroup(definitions_, found->second, scope, group,
+                            &DefinitionFieldGroups::conversion);
     }
     return result;
 }

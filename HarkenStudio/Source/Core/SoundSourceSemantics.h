@@ -11,9 +11,10 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
-namespace VNX {
+namespace harken::studio {
 
 struct AssetInfo;
 
@@ -87,6 +88,9 @@ std::optional<SoundSources> fromJson(const QJsonObject& json, QString* error = n
 QJsonArray entriesToJson(const std::vector<SoundSourceDef>& entries);
 std::optional<std::vector<SoundSourceDef>> entriesFromJson(
     const QJsonArray& json, QString* error = nullptr);
+QString defaultName(const QString& filePath);
+SoundSourceDef createEntry(uint32_t sourceId, const QString& filePath);
+bool sameExceptNames(SoundSources a, SoundSources b);
 std::vector<SoundSourceSet*> sourceSets(SoundSources& sources);
 std::vector<const SoundSourceSet*> sourceSets(const SoundSources& sources);
 const SoundSourceSet* sourceSet(const VSound& sound, const QString& language);
@@ -110,6 +114,10 @@ bool hasDeepSourceSemantics(
 void clampFadeDurations(SoundSourceDef& source, uint64_t frameCount);
 bool clampFadesToAsset(SoundSourceDef& source, const AssetInfo* asset);
 SoundSourceDef canonicalized(const SoundSourceDef& source, uint64_t totalFrames);
+double fadeGainAtFrame(const SoundSourceDef& canonicalSource, double absoluteFrame);
+void applyFadeEnvelope(std::span<float> samples, uint32_t channels,
+                       const SoundSourceDef& source, uint64_t totalFrames,
+                       uint64_t startFrame = 0);
 void stampAuthoringAnchors(std::vector<SoundSourceDef>& sources,
                            const std::vector<SoundSourceDef>& previous,
                            const std::function<const AssetInfo*(uint32_t)>& resolve);

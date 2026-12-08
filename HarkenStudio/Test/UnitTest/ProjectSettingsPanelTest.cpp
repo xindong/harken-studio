@@ -4,6 +4,7 @@
 #include "ProjectPlatformActivity.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
+#include "Widgets/Selector/ObjectRefWidget.h"
 
 #include "Support/AITestSupport.h"
 #include "Support/ProjectPlatformTestUtils.h"
@@ -12,12 +13,14 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QFile>
+#include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
 
-using namespace VNX;
+using namespace harken::studio;
 
 namespace {
 
@@ -65,13 +68,25 @@ protected:
 
 TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChangesRefreshWithoutWritingBack)
 {
+    auto& manager = ProjectManager::instance();
+    auto* project = manager.currentProject();
+    const auto platform = project->platforms.first().id;
+    ASSERT_TRUE(manager.setDefaultConversion(platform, {}));
+    UndoRedoManager::instance().clear();
+
     ProjectSettingsPanel panel;
     auto* name = panel.findChild<QLineEdit*>("projectPlatformName");
     auto* output = panel.findChild<QLineEdit*>("packBuildOutputDirEdit");
     auto* exported = panel.findChild<QCheckBox*>("buildExportProjectDataCheckBox");
+    auto* conversion = panel.findChild<ObjectRefWidget*>("projectDefaultConversion");
     ASSERT_NE(name, nullptr);
     ASSERT_NE(output, nullptr);
     ASSERT_NE(exported, nullptr);
+    ASSERT_NE(conversion, nullptr);
+    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    ASSERT_FALSE(project->conversionItems.empty());
+    const auto* preset = project->conversionItems.front().rootItem.get();
+    ASSERT_NE(preset, nullptr);
     const QString originalName = ProjectManager::instance().currentProject()->platforms.first().name;
 
     editText(name, QStringLiteral("Desktop"));
@@ -93,6 +108,18 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     UndoRedoManager::instance().undo();
     EXPECT_FALSE(exported->isChecked());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 3);
+    emit conversion->objectChanged(preset->objectID);
+    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid);
+    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    UndoRedoManager::instance().undo();
+    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    UndoRedoManager::instance().redo();
+    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    ASSERT_TRUE(manager.setDefaultConversion(platform, QUuid{}));
+    EXPECT_EQ(conversion->currentObjectID(), 0u);
+    UndoRedoManager::instance().undo();
+    EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
+    EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 4);
 }
 
 TEST_F(ProjectSettingsPanelTest, ConcurrentChangesCannotBeOverwrittenByUnfinishedFields)
@@ -114,6 +141,45 @@ TEST_F(ProjectSettingsPanelTest, ConcurrentChangesCannotBeOverwrittenByUnfinishe
     EXPECT_EQ(ProjectManager::instance().currentProject()->platforms.first().name, QStringLiteral("External"));
     EXPECT_EQ(ProjectManager::instance().packBuildOutputDir(), QStringLiteral("ExternalPacks"));
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 2);
+}
+
+TEST_F(ProjectSettingsPanelTest, RedundantExportSettingUsesProjectHistoryAndPersists)
+{
+    auto& manager = ProjectManager::instance();
+    const auto path = manager.currentProject()->projectPath;
+    const auto savedContent = [&] {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject{};
+        return QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("content")).toObject();
+    };
+    ProjectSettingsPanel panel;
+    auto* cleanup = panel.findChild<QCheckBox*>("buildAutoCleanRedundantExportsCheckBox");
+    ASSERT_NE(cleanup, nullptr);
+    EXPECT_TRUE(cleanup->isChecked());
+    const auto key = QStringLiteral("buildAutoCleanRedundantExports");
+    const auto initialContent = savedContent();
+    ASSERT_FALSE(initialContent.isEmpty());
+    EXPECT_FALSE(initialContent.contains(key));
+
+    cleanup->click();
+    EXPECT_FALSE(manager.currentProject()->buildAutoCleanRedundantExports);
+    ASSERT_EQ(UndoRedoManager::instance().undoStack()->count(), 1);
+    UndoRedoManager::instance().undo();
+    EXPECT_TRUE(cleanup->isChecked());
+    UndoRedoManager::instance().redo();
+    EXPECT_FALSE(cleanup->isChecked());
+
+    ASSERT_TRUE(ActionManager::instance().execute("set_build_auto_clean_redundant_exports",
+        {{"enabled", true}}, ActionSource::IPC).success);
+    EXPECT_TRUE(cleanup->isChecked());
+    UndoRedoManager::instance().undo();
+    EXPECT_FALSE(cleanup->isChecked());
+    ASSERT_TRUE(manager.saveProject());
+    EXPECT_EQ(savedContent().value(key), QJsonValue(false));
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(path));
+    EXPECT_FALSE(manager.currentProject()->buildAutoCleanRedundantExports);
+    EXPECT_FALSE(cleanup->isChecked());
 }
 
 TEST_F(ProjectSettingsPanelTest, InvalidInputIsMarkedAndRestoredWithoutCreatingHistory)

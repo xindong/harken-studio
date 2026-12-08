@@ -7,13 +7,14 @@
 #include <QMap>
 #include <QMetaType>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 #include <QtGlobal>
 
 #include <array>
 #include <memory>
 
-namespace VNX {
+namespace harken::studio {
 
 enum class ThemeColorScheme
 {
@@ -45,7 +46,8 @@ inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeSt
 struct ThemeColors
 {
     QColor accent;
-    QColor accentHover;
+    QColor accentSecondary;
+    QColor legacyAccentHover;
     QColor accentText;
 
     std::array<QColor, 7> categoricalPalette;
@@ -53,7 +55,8 @@ struct ThemeColors
     QColor bgPrimary;
     QColor bgSecondary;
     QColor bgTertiary;
-    QColor bgHover;
+    QColor legacyBgHover;
+    QColor hoverOverlay;
     QColor bgSelected;
     QColor bgDropTarget;
 
@@ -70,6 +73,13 @@ struct ThemeColors
     QColor warning;
     QColor error;
     QColor info;
+
+    QColor toolPlay;
+    QColor toolStop;
+    QColor toolReset;
+    QColor toolAll;
+    QColor toolRemote;
+    QColor toolCapture;
 
     QColor trackBackground;
     QColor trackBackgroundAlt;
@@ -190,6 +200,7 @@ struct ThemeMetrics
 
     struct Chrome {
         int titleBarHeight = 0;
+        int mainWindowToolBarHeight = 0;
         int windowButtonWidth = 0;
         int windowMinimumWidth = 0;
         int windowMinimumHeight = 0;
@@ -240,6 +251,7 @@ struct ThemeMetrics
         int width = 0;
         int artworkHeight = 0;
         int logoWidth = 0;
+        int contentPaddingX = 0;
         int progressHeight = 0;
         bool operator==(const Startup&) const = default;
     } startup;
@@ -303,6 +315,7 @@ struct ThemeMetrics
         int valueColumnWidth = 0;
         int linkSlotWidth = 0;
         int bindingSlotWidth = 0;
+        int platformMarkerWidth = 0;
         int slotSpacing = 0;
         int separatorHeight = 0;
         int rangeSeparatorWidth = 0;
@@ -345,11 +358,15 @@ struct ThemeMetrics
     bool operator==(const ThemeMetrics&) const = default;
 };
 
+enum class ThemeFontSource { System, Theme };
+
 struct ThemeFontStyle
 {
     QString family;
     int pointSize = 0;
     int weight = 0;
+    std::optional<ThemeFontSource> source = std::nullopt;
+    QStringList fallbackFamilies = {};
     bool operator==(const ThemeFontStyle&) const = default;
 };
 
@@ -459,6 +476,7 @@ struct QtPaletteColors
 struct QtAdsStyle
 {
     QColor chromeBackground;
+    QColor activeTabAccent;
 
     qreal activeTabAccentOpacity = 0.0;
     qreal dropOverlayOpacity = 0.0;
@@ -860,6 +878,7 @@ struct DomainColors
     } music;
 
     struct Log {
+        QColor category;
         QColor debug;
         QColor info;
         QColor warning;
@@ -876,6 +895,8 @@ struct DomainColors
     bool operator==(const DomainColors&) const = default;
 };
 
+struct ThemeFontAssetFamily;
+
 struct ThemeSnapshot
 {
     quint64 generation = 0;
@@ -885,6 +906,8 @@ struct ThemeSnapshot
     QtPaletteColors qtPalette;
     ThirdPartyStyles thirdParty;
     DomainColors domains;
+    QMap<QString, QString> inheritedColorSources;
+    QList<std::shared_ptr<const ThemeFontAssetFamily>> fontAssets;
     bool operator==(const ThemeSnapshot&) const = default;
 };
 
@@ -892,4 +915,4 @@ using ThemeSnapshotPtr = std::shared_ptr<const ThemeSnapshot>;
 
 }
 
-Q_DECLARE_METATYPE(VNX::ThemeSnapshotPtr)
+Q_DECLARE_METATYPE(harken::studio::ThemeSnapshotPtr)

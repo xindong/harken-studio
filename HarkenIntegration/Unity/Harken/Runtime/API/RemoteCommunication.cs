@@ -1,3 +1,6 @@
+#if HARKEN_NATIVE_DEVELOPMENT || (!HARKEN_NATIVE_RELEASE && (UNITY_EDITOR || DEVELOPMENT_BUILD))
+#define HARKEN_ENGINE_DEV
+#endif
 using System;
 using System.Runtime.InteropServices;
 
@@ -5,11 +8,11 @@ namespace Harken
 {
     internal static class RemoteCommunication
     {
+#if HARKEN_ENGINE_DEV
         private static readonly uint ConfigSize = (uint)Marshal.SizeOf<VnRemoteConfig>();
         private static readonly uint StatusSize = (uint)Marshal.SizeOf<VnRemoteStatus>();
 
         public static unsafe VnResult Start(
-            // string applicationName, string bindAddress = "0.0.0.0", int port = 0,
             string applicationName, string bindAddress = "127.0.0.1", int port = 0,
             bool enableDiscovery = true, int discoveryPort = 0, string projectName = null)
         {
@@ -48,5 +51,19 @@ namespace Harken
             status.structSize = StatusSize;
             return HarkenNative.Vn_RemoteGetStatus(ref status);
         }
+#else
+        public static VnResult Start(
+            string applicationName, string bindAddress = "127.0.0.1", int port = 0,
+            bool enableDiscovery = true, int discoveryPort = 0, string projectName = null)
+            => VnResult.VN_CAPABILITY_UNAVAILABLE;
+
+        public static VnResult Stop() => VnResult.VN_CAPABILITY_UNAVAILABLE;
+
+        public static VnResult GetStatus(out VnRemoteStatus status)
+        {
+            status = default;
+            return VnResult.VN_CAPABILITY_UNAVAILABLE;
+        }
+#endif
     }
 }

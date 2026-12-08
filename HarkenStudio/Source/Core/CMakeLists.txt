@@ -23,6 +23,8 @@ add_library(harken_studio_core STATIC
     AttenuationStore.cpp
     AttenuationStore.h
     AudioEngine.cpp
+    RemoteSession.cpp
+    RemoteSession.h
     AudioEngine.h
     AudioEngine_Bus.cpp
     AudioEngine_Debug.cpp
@@ -38,8 +40,6 @@ add_library(harken_studio_core STATIC
     Component.h
     ReentrancyGuard.h
     NumericFormat.h
-    FileSystemWatcher.cpp
-    FileSystemWatcher.h
     FileWatcher.cpp
     FileWatcher.h
     IPCBinaryProtocol.h
@@ -49,8 +49,6 @@ add_library(harken_studio_core STATIC
     RuntimeSyncCoordinator.cpp
     RuntimeSyncCoordinator.h
     RuntimeCapabilityTypes.h
-    RuntimeContainerLowering.cpp
-    RuntimeContainerLowering.h
     ISettingsStorage.h
     PhysicalFolderOperations.cpp
     PhysicalFolderOperations.h
@@ -60,8 +58,16 @@ add_library(harken_studio_core STATIC
     PlatformContext.h
     PlatformContextService.cpp
     PlatformContextService.h
+    PlatformLocalState.cpp
+    PlatformLocalState.h
     LanguageContextService.cpp
     LanguageContextService.h
+    PreviewMediaModeService.cpp
+    PreviewMediaModeService.h
+    ConversionEditing.cpp
+    ConversionEditing.h
+    ConversionResults.cpp
+    ConversionResults.h
     AuthoringPlatform.h
     ProjectManager.cpp
     ProjectManager.h
@@ -83,8 +89,6 @@ add_library(harken_studio_core STATIC
     QSettingsStorage.h
     SceneObject.h
     ItemPropertySchema.h
-    VariableImpactSemantics.cpp
-    VariableImpactSemantics.h
     VariableRangeEditing.cpp
     VariableRangeEditing.h
     BindingEditing.cpp
@@ -158,7 +162,6 @@ add_library(harken_studio_core STATIC
     ${HARKEN_STUDIO_COMMAND_SOURCES}
 )
 
-add_dependencies(harken_studio_core harken_schema_codegen)
 set_target_properties(harken_studio_core PROPERTIES AUTOMOC ON)
 target_precompile_headers(harken_studio_core PRIVATE
     <QString> <QJsonObject> <QJsonArray> <QTimer> <QDebug>
@@ -179,7 +182,7 @@ target_include_directories(harken_studio_core PRIVATE
     ${CMAKE_SOURCE_DIR}/HarkenStudio/Source/Tooling/Common)
 target_link_libraries(harken_studio_core PUBLIC
     harkenizer_build Qt6::Core Qt6::Network Qt6::Concurrent
-    harken_runtime_bridge harken_editor_monitor_data harken_bus_compiler
+    harken_runtime_bridge harken_studio_build_pipeline harken_editor_monitor_data harken_bus_compiler
     harken_buildinfo harken_playable_properties vorbis vorbisenc ogg r8brain)
 if(APPLE)
     find_library(IOKIT_FRAMEWORK IOKit REQUIRED)
@@ -207,8 +210,6 @@ add_library(harken_editor_foundation STATIC
     ContextInfoService.h
     HelpCatalog.cpp
     HelpCatalog.h
-    LanguageManager.cpp
-    LanguageManager.h
     SchemaCompatibilityProbe.cpp
     SchemaCompatibilityProbe.h
     NamedLayoutStore.cpp
@@ -236,6 +237,8 @@ add_library(harken_editor_foundation STATIC
     WidgetAppearance.cpp
     WidgetAppearance.h
     ThemeSnapshot.h
+    ThemeStyleTokens.cpp
+    ThemeStyleTokens.h
     ThemeMetricsDerivation.cpp
     ThemeMetricsDerivation.h
     ThemeScale.cpp
@@ -254,6 +257,10 @@ add_library(harken_editor_foundation STATIC
     ThemePackageLoader.h
     ThemeAssetResolver.cpp
     ThemeAssetResolver.h
+    ThemeFontAlias.cpp
+    ThemeFontAlias.h
+    ThemeFontAssets.cpp
+    ThemeFontAssets.h
     ThemeAssetCatalog.cpp
     ThemeAssetCatalog.h
     BuiltinTheme.cpp
@@ -268,8 +275,6 @@ add_library(harken_editor_foundation STATIC
     FramelessChrome.h
     DialogManager.cpp
     DialogManager.h
-    EditorShellRegistry.cpp
-    EditorShellRegistry.h
     EditorBootstrap.cpp
     EditorBootstrap.h
     ../Utils/SvgIconEngine.cpp

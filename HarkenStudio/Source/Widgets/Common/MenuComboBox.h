@@ -4,9 +4,9 @@
 
 class QMenu;
 
-namespace VNX {
+namespace harken::studio {
 
-class MenuComboBox final : public QComboBox
+class MenuComboBox : public QComboBox
 {
     Q_OBJECT
 

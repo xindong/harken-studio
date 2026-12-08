@@ -14,11 +14,11 @@
 
 #include "ProjectTypes.h"
 #include "ProjectUpgradeManager.h"
-#include "RuntimeBridge/PackagingBridge.h"
+#include "Core/Build/PackagingBridge.h"
 
 class QSaveFile;
 
-namespace VNX {
+namespace harken::studio {
 
 class VBus;
 
@@ -33,7 +33,7 @@ public:
     ~ProjectSerializer() override;
 
     static const QString fileExtension() { return ".hsp"; }
-    static const QString legacyPackExtension() { return HarkenEditor::Bridge::packArtifactExtension(); }
+    static const QString legacyPackExtension() { return harken::studio::bridge::packArtifactExtension(); }
     static const QString packExtension() { return ".vp"; }
 
     bool saveProject(const QString& filePath, ProjectData& project);
@@ -41,7 +41,8 @@ public:
     bool prepareReferenceWrite(const ProjectData& project);
     QJsonObject projectDocument(const QString& filePath, const ProjectData& project);
     QJsonObject itemDocument(const ProjectItem& item, const QString& projectId,
-                              int order = 0) const;
+                              int order = 0, const QJsonObject& serializedItem = {}) const;
+    static QJsonObject preserveOmittedDefaults(QJsonObject document, const QJsonObject& previous);
     bool prepareProjectSave(const QString& filePath, ProjectData& project,
                             const QString& stagingFilePath = {});
     bool commitProjectSave(QJsonObject* savedHeader = nullptr);
@@ -62,12 +63,12 @@ public:
     bool projectItemFromJson(const QJsonObject& json, ProjectItem& item) const;
     bool prepareStandaloneReferenceRead(const QJsonArray& itemRoots);
     uint32_t transientObjectIdForGuid(const QUuid& guid) const;
-    harkenstudio::ObjectId transientRuntimeStableIdForGuid(const QUuid& guid) const;
+    harken::studio::types::ObjectId transientRuntimeStableIdForGuid(const QUuid& guid) const;
 
     QJsonObject audioItemToJson(const ProjectItem& layer) const;
     bool        audioItemFromJson(const QJsonObject& json, ProjectItem& layer) const;
     bool        audioPackItemFromJson(const QJsonObject& json, ProjectItem& layer) const;
-    QJsonObject audioBranchToJson(const ProjectItem& node) const;
+    QJsonObject audioBranchToJson(const ProjectItem& node, QJsonObject serializedItem = {}) const;
     bool        audioBranchFromJson(const QJsonObject& json,
                                     ProjectItem& node) const;
 
@@ -76,6 +77,8 @@ public:
 
     QJsonObject attenuationPackToJson(const ProjectItem& item) const;
     bool        attenuationPackFromJson(const QJsonObject& json, ProjectItem& item) const;
+    QJsonObject conversionPackToJson(const ProjectItem& item) const;
+    bool        conversionPackFromJson(const QJsonObject& json, ProjectItem& item) const;
     QJsonObject effectPackToJson(const ProjectItem& item) const;
     bool        effectPackFromJson(const QJsonObject& json, ProjectItem& item) const;
 
@@ -111,7 +114,7 @@ private:
         uint32_t objectId = 0;
         ProjectItem::Type type = ProjectItem::Type::None;
         QUuid guid;
-        harkenstudio::ObjectId runtimeId() const { return runtimeObjectId(guid); }
+        harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid); }
         QUuid documentId;
         QString name;
     };
@@ -130,18 +133,19 @@ private:
     QJsonObject persistentReference(uint32_t objectId,
                                     std::optional<ProjectItem::Type> expectedType = std::nullopt) const;
     QJsonObject persistentRuntimeReference(
-        harkenstudio::ObjectId runtimeStableId, ProjectItem::Type expectedType) const;
+        harken::studio::types::ObjectId runtimeStableId, ProjectItem::Type expectedType) const;
     bool transientReference(const QJsonValue& value,
                             std::optional<ProjectItem::Type> expectedType,
                             uint32_t* objectId, QString* targetName = nullptr) const;
     bool transientRuntimeReference(const QJsonValue& value,
                                    ProjectItem::Type expectedType,
-                                   harkenstudio::ObjectId* runtimeStableId) const;
+                                   harken::studio::types::ObjectId* runtimeStableId) const;
     QJsonObject persistentParentReference(const ProjectItem& item) const;
     bool loadParentReference(const QJsonObject& json, ParentRef* ref) const;
     bool encodeComponentReferences(QJsonObject* components) const;
     bool decodeComponentReferences(QJsonObject* components) const;
     bool rewriteEffectReferences(QJsonArray* effects, bool encode) const;
+    bool rewriteRouteReferences(QJsonArray* rows, bool encode) const;
     bool rewriteFieldGroupEffectReferences(QJsonObject* groups, bool encode) const;
     bool removeRetiredPlayableProperties(QJsonObject* properties) const;
     bool rewritePlayableReferenceFields(QJsonObject* properties, bool encode) const;
@@ -163,7 +167,7 @@ private:
     ProjectUpgradeResult upgradeResult_;
     QHash<QString, QByteArray> loadedDocuments_;
     mutable QHash<uint32_t, ReferenceTarget> referencesByObjectId_;
-    mutable QHash<harkenstudio::ObjectId, ReferenceTarget> referencesByRuntimeStableId_;
+    mutable QHash<harken::studio::types::ObjectId, ReferenceTarget> referencesByRuntimeStableId_;
     mutable QHash<QUuid, ReferenceTarget> referencesByGuid_;
     mutable QHash<QString, QUuid> callableNames_;
     mutable QHash<QUuid, ParentRef> parentOverrides_;

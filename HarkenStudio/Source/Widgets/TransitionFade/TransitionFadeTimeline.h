@@ -8,7 +8,7 @@
 #include <QPainterPath>
 #include <QWidget>
 
-namespace VNX {
+namespace harken::studio {
 
 class TransitionFadeTimeline final : public QWidget
 {

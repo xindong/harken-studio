@@ -2,7 +2,7 @@
 
 #include <QtGlobal>
 
-namespace VNX {
+namespace harken::studio {
 namespace {
 
 struct Scale
@@ -16,7 +16,7 @@ struct Scale
     qreal len(qreal value) const { return value * factor; }
 };
 
-void deriveUiMetrics(ThemeMetrics& m, const Scale& s)
+void deriveUiMetrics(ThemeMetrics& m, const ThemeMetrics& base, const Scale& s)
 {
     const int compact = m.spacingCompact;
     const int xSmall = m.spacingXSmall;
@@ -42,7 +42,7 @@ void deriveUiMetrics(ThemeMetrics& m, const Scale& s)
     auto& control = m.control;
     control.textPaddingX = small;
     control.textPaddingY = compact;
-    control.checkboxMarkExtent = smallIcon - xSmall;
+    control.checkboxMarkExtent = qMax(1, smallIcon - xSmall);
     control.scrollbarExtent = small;
     control.canvasScrollbarExtent = smallIcon;
     control.scrollbarMinimumLength = field;
@@ -84,7 +84,8 @@ void deriveUiMetrics(ThemeMetrics& m, const Scale& s)
     form.valueColumnShare = 7;
 
     auto& chrome = m.chrome;
-    chrome.titleBarHeight = largeHeight + xSmall;
+    chrome.titleBarHeight = s.px(qMax(base.controlHeight, base.control.largeHeight - base.spacingCompact));
+    chrome.mainWindowToolBarHeight = s.px(base.control.largeHeight + base.spacingXSmall);
     chrome.windowButtonWidth = largeHeight + large;
     chrome.windowMinimumWidth = 800;
     chrome.windowMinimumHeight = 600;
@@ -98,6 +99,7 @@ void deriveUiMetrics(ThemeMetrics& m, const Scale& s)
     startup.width = s.px(768);
     startup.artworkHeight = s.px(416);
     startup.logoWidth = s.px(272);
+    startup.contentPaddingX = m.spacingXLarge;
     startup.progressHeight = xSmall;
 
     auto& toggle = m.toggle;
@@ -157,6 +159,7 @@ void deriveUiMetrics(ThemeMetrics& m, const Scale& s)
     inspector.valueColumnWidth = s.px(80);
     inspector.linkSlotWidth = m.iconExtent;
     inspector.bindingSlotWidth = smallIcon;
+    inspector.platformMarkerWidth = s.px(8);
     inspector.slotSpacing = compact;
     inspector.separatorHeight = m.borderWidth;
     inspector.rangeSeparatorWidth = medium;
@@ -359,12 +362,12 @@ void deriveThemeMetrics(ThemeSnapshot& theme)
     deriveThemeMetrics(theme, theme.ui.metrics);
 }
 
-void deriveThemeMetrics(ThemeSnapshot& theme, const ThemeMetrics& worldTokens)
+void deriveThemeMetrics(ThemeSnapshot& theme, const ThemeMetrics& baseMetrics)
 {
     const Scale scale{theme.uiScale};
     auto& metrics = theme.ui.metrics;
-    deriveUiMetrics(metrics, scale);
-    deriveNodeMetrics(metrics.node, worldTokens, scale);
+    deriveUiMetrics(metrics, baseMetrics, scale);
+    deriveNodeMetrics(metrics.node, baseMetrics, scale);
     deriveCurveMetrics(theme.domains.curve.metrics, metrics, scale);
     deriveMeterMetrics(theme.domains.meter, metrics, scale);
     deriveWaveformMetrics(theme.domains.waveform, metrics, scale);
