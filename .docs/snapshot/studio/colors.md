@@ -323,6 +323,10 @@ Local 只能直接继承当前色卡声明的 `global.*` 职责。继承行在�
 
 Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 默认使用独立的琥珀色，Dark 为 `#E8B568`，Light 为 `#915A18`。
 
+Harken 默认选用 Dark。`Dark Try` 至 `Dark Try 5` 可在 Color Palette 切换。前三张试验色卡共用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽和下拉框比表单底板深，按钮略亮。
+
+`Dark Try` 以单色的交互和状态标记呈现这套色彩。`Dark Try 2` 在主工具栏下缘增加绿、青绿、青、蓝的细光带，并加强面板和输入槽的明暗层级。`Dark Try 3` 将光带用于滑杆填充段和实时频谱曲线。滑杆的填充职责控制末端颜色和整个填充段的不透明度，频谱 Peak 职责控制曲线中间色、整条曲线的不透明度及随曲线绘制的光晕。频谱底部填充保留独立的青绿、青、蓝色阶。启动波浪从近黑经青绿到近白，启动画面使用独立底色。
+
 | 局部职责 | 默认继承源 |
 |---|---|
 | `local.toolbar.background` | `global.background.panel` |
@@ -540,7 +544,7 @@ VU 已退出产品入口。按用户要求删除遗留 `VUMeterRenderer`、专�
 | 项目对象标记 | 用户手动指定的轨道、对象颜色属于项目数据，主题切换不改写它们 |
 | 固定数据视觉 | 声谱图固定插值色阶仍作为连续数据映射处理，不替换成 UI 强调色或分类色板 |
 
-启动绘制器根据深浅模式选择内置的四档波浪色、Logo 扫光色和底板色。动画颜色固定，启动窗口的文字、进度条和尺寸继续使用主题样式。
+启动绘制器根据深浅模式选择内置的四档波浪色、Logo 扫光色和底板色。试验色卡的启动波浪与底板使用独立的动画配色，启动窗口的文字、进度条和尺寸继续使用主题样式。
 
 
 此前深色启动动画的验收使用临时 Renderer 副本在交换缓冲前读回实际 OpenGL 首帧，不添加产品调试接口。历史记录位于 `.temp/color-customization-qa/`：`startup-restored-blue.png` 验证原四档蓝色及原 Logo 灰白；`startup-independent-ui.png` 验证修改界面强调色、主次文字色不影响波浪与 Logo；`startup-wave-custom.png` 验证波浪独立覆盖及底板对已有面板背景的复用。像素计数见 `startup-restored-verification.json`，设置入口见 `startup-palette-final-window.png`。这些记录不代表新增 Light 或外部主题 Logo 绑定的验收结果；早期 `startup-dark.png`、`startup-amber.png`、`startup-custom.png` 记录的是已撤销的通用界面颜色联动。

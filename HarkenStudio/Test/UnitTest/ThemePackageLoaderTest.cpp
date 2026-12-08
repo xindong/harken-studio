@@ -128,8 +128,14 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->manifest.id, preset.id);
         EXPECT_EQ(loaded.candidate->manifest.displayName, preset.displayName);
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
-        ASSERT_EQ(loaded.candidate->palettes.size(), 4);
+        ASSERT_EQ(loaded.candidate->palettes.size(), 7);
+        QSet<QString> paletteIds;
         for (const auto& palette : loaded.candidate->palettes) {
+            SCOPED_TRACE(palette.id.toStdString());
+            EXPECT_FALSE(palette.id.isEmpty());
+            EXPECT_FALSE(palette.displayName.isEmpty());
+            EXPECT_FALSE(paletteIds.contains(palette.id));
+            paletteIds.insert(palette.id);
             for (const auto& role : loaded.candidate->colorRoles) {
                 SCOPED_TRACE(role.key.toStdString());
                 EXPECT_TRUE(palette.colors.value(role.key).isValid());
@@ -137,6 +143,7 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
                     EXPECT_TRUE(harken::studio::readThemeColor(*palette.snapshot, binding.target).isValid());
             }
         }
+        EXPECT_TRUE(paletteIds.contains(loaded.candidate->defaultPaletteId));
     }
     EXPECT_TRUE(ids.contains(harken::studio::builtinThemeId()));
     EXPECT_FALSE(QDir(missingRoot).exists());

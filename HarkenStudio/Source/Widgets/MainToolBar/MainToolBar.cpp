@@ -11,6 +11,7 @@
 #include <QAction>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QLinearGradient>
 #include <QSignalBlocker>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
@@ -142,6 +143,26 @@ MainToolBar::MainToolBar(PlatformContextService& service, QWidget* parent)
             [this](const QString& language) { applyLanguage(language); });
 
     rebuild();
+}
+
+void MainToolBar::paintEvent(QPaintEvent* event)
+{
+    QToolBar::paintEvent(event);
+    const auto& theme = ThemeManager::instance();
+    const auto& colors = theme.colors().toolbarUnderline;
+    if (!colors)
+        return;
+
+    QLinearGradient underline(0, 0, width(), 0);
+    underline.setColorAt(0, Qt::transparent);
+    underline.setColorAt(0.14, colors->at(0));
+    underline.setColorAt(0.38, colors->at(1));
+    underline.setColorAt(0.62, colors->at(2));
+    underline.setColorAt(0.86, colors->at(3));
+    underline.setColorAt(1, Qt::transparent);
+    const int lineHeight = qMax(1, theme.metrics().borderWidth);
+    QPainter painter(this);
+    painter.fillRect(0, height() - lineHeight, width(), lineHeight, underline);
 }
 
 QToolButton* MainToolBar::addLeadingAction(QAction* action, const QString& objectName)

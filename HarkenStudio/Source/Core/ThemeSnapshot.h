@@ -13,6 +13,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace harken::studio {
 
@@ -105,6 +106,7 @@ struct ThemeColors
     QColor scrollbarThumb;
     QColor scrollbarTrack;
     QColor sliderFill;
+    QColor sliderFillStart;
     QColor sliderThumb;
     QColor buttonBackground;
     QColor buttonBorder;
@@ -112,6 +114,8 @@ struct ThemeColors
 
     QColor shellCloseHover;
     QColor shellClosePressed;
+    std::optional<std::array<QColor, 4>> toolbarUnderline;
+    std::optional<std::array<QColor, 4>> startupWave;
 
     QColor categoricalColor(int index) const
     {
@@ -748,6 +752,7 @@ struct MeterStyle
             QColor lineGlowMedium;
             QColor lineGlowNarrow;
             QColor lineHighlight;
+            std::optional<std::array<QColor, 3>> traceAccentStops;
             QColor peakLine;
             QColor horizontalGrid;
             QColor verticalGrid;
