@@ -1546,9 +1546,6 @@
             5
           ]
         },
-        "spliceByMarker": {
-          "type": "boolean"
-        },
         "transitions": {
           "$ref": "#/$defs/transitionTable"
         },

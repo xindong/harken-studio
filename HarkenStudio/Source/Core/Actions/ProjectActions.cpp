@@ -1494,7 +1494,6 @@ bool claimsSelectionItemProperty(ProjectItem* item, const QString& propertyName)
             || propertyName == QStringLiteral("playType")
             || propertyName == QStringLiteral("variableResponse")
             || propertyName == QStringLiteral("selections")
-            || propertyName == QStringLiteral("spliceByMarker")
             || propertyName == QStringLiteral("transitions"))
         && item->comp<VSelection>() != nullptr;
 }
@@ -1901,20 +1900,6 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
         return handleSelectionsProperty(projectManager, item, args, originator);
     if (propertyName == QStringLiteral("behavior"))
         return handleSelectionBehaviorProperty(projectManager, item, args, originator);
-    if (propertyName == QStringLiteral("spliceByMarker")) {
-        const QJsonValue value = args.value(QStringLiteral("value"));
-        const auto* selection = item->comp<VSelection>();
-        if (item->type != ProjectItem::Type::Container
-            || !selection->isQueue())
-            return {false, {}, "INVALID_TIMELINE_OWNER",
-                    "spliceByMarker requires a Queue Container"};
-        if (!value.isBool())
-            return {false, {}, "INVALID_ARGS",
-                    "Property 'spliceByMarker' value must be a boolean"};
-        return TimelineEditing::setSpliceByMarker(
-            projectManager, item, value.toBool(), originator,
-            args.value(QStringLiteral("undo_text")).toString());
-    }
     if (propertyName == QStringLiteral("transitions"))
         return handleSelectionTransitionsProperty(projectManager, item, args, originator);
 

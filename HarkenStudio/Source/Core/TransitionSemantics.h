@@ -180,7 +180,6 @@ enum class HandoverKind : uint8_t
     Transition = 0,
     SourceExit,
     SilentEntry,
-    SameObject,
     NoMatch
 };
 

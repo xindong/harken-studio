@@ -2165,9 +2165,6 @@
         "selections": {
           "$ref": "#/$defs/selections"
         },
-        "spliceByMarker": {
-          "type": "boolean"
-        },
         "transitions": {
           "$ref": "#/$defs/transitionTable"
         }

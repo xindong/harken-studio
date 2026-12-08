@@ -393,11 +393,9 @@ TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
 
 QueuePreviewResult queuePreview(const ProjectItem& queue,
                                 const TimelineItemResolver& resolve,
-                                bool spliceByMarker,
                                 const TimelineNaturalDurationResolver& naturalDuration)
 {
     QueuePreviewResult result;
-    result.spliceByMarker = spliceByMarker;
     const VSelection* selection = queue.comp<VSelection>();
     if (queue.type != ProjectItem::Type::Container || !selection
         || !selection->isQueue()) {
@@ -469,53 +467,25 @@ QueuePreviewResult queuePreview(const ProjectItem& queue,
             continue;
         }
 
-        int64_t nominalDuration = 0;
         int64_t contentDuration = 0;
         int64_t projectedNominalEnd = 0;
-        int64_t contentStartOffset = 0;
-        int64_t contentEndOffset = 0;
-        int64_t projectedContentStart = 0;
+        int64_t nominalStartOffset = 0;
+        int64_t nominalEndOffset = 0;
         int64_t projectedContentEnd = 0;
-        if (!checkedDistance(nominalEnd.value, nominalStart.value, &nominalDuration)
-            || !checkedDistance(contentEnd.value, contentStart.value, &contentDuration)
-            || !checkedSubtract(contentStart.value, nominalStart.value,
-                                &contentStartOffset)
-            || !checkedSubtract(contentEnd.value, nominalStart.value,
-                                &contentEndOffset)) {
+        if (!checkedDistance(contentEnd.value, contentStart.value, &contentDuration)
+            || !checkedSubtract(nominalStart.value, contentStart.value,
+                                &nominalStartOffset)
+            || !checkedSubtract(nominalEnd.value, contentStart.value,
+                                &nominalEndOffset)
+            || !checkedAdd(cursor, nominalStartOffset,
+                           &item.anchorNanoseconds)
+            || !checkedAdd(cursor, nominalEndOffset, &projectedNominalEnd)
+            || !checkedAdd(cursor, contentDuration, &projectedContentEnd)) {
             item.validation = TimelineValidation::failure(
                 TimelineError::CoordinateOverflow,
                 QStringLiteral("Queue preview projection overflows"));
-            blockingReason = item.validation.message;
-            result.items.push_back(std::move(item));
-            continue;
         }
-
-        if (spliceByMarker) {
-            if (!checkedAdd(cursor, nominalDuration, &projectedNominalEnd)
-                || !checkedAdd(cursor, contentStartOffset, &projectedContentStart)
-                || !checkedAdd(cursor, contentEndOffset, &projectedContentEnd)) {
-                item.validation = TimelineValidation::failure(
-                    TimelineError::CoordinateOverflow,
-                    QStringLiteral("Queue marker-splice projection overflows"));
-            }
-            item.anchorNanoseconds = cursor;
-        } else {
-            int64_t nominalStartOffset = 0;
-            int64_t nominalEndOffset = 0;
-            if (!checkedSubtract(nominalStart.value, contentStart.value,
-                                &nominalStartOffset)
-                || !checkedSubtract(nominalEnd.value, contentStart.value,
-                                    &nominalEndOffset)
-                || !checkedAdd(cursor, nominalStartOffset,
-                               &item.anchorNanoseconds)
-                || !checkedAdd(cursor, nominalEndOffset, &projectedNominalEnd)
-                || !checkedAdd(cursor, contentDuration, &projectedContentEnd)) {
-                item.validation = TimelineValidation::failure(
-                    TimelineError::CoordinateOverflow,
-                    QStringLiteral("Queue butt projection overflows"));
-            }
-            projectedContentStart = cursor;
-        }
+        const int64_t projectedContentStart = cursor;
         if (!item.validation.ok()) {
             blockingReason = item.validation.message;
             result.items.push_back(std::move(item));
@@ -545,7 +515,7 @@ QueuePreviewResult queuePreview(const ProjectItem& queue,
         const VSegment* segmentTimeline = child->comp<VSegment>();
         item.entryAnchor = segmentTimeline
             && segmentTimeline->markers.find(MarkerKind::Entry) != nullptr;
-        cursor = spliceByMarker ? projectedNominalEnd : projectedContentEnd;
+        cursor = projectedContentEnd;
         result.items.push_back(std::move(item));
     }
     result.endNanoseconds = cursor;

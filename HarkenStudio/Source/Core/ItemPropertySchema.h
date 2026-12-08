@@ -19,7 +19,7 @@ inline QJsonObject setItemPropertySchema()
         QStringLiteral("loopCount"), QStringLiteral("sources"),
         QStringLiteral("scheduleOffsetSec"), QStringLiteral("distinguishLanguage"),
         QStringLiteral("clips"), QStringLiteral("segmentTime"),
-        QStringLiteral("markers"), QStringLiteral("spliceByMarker"),
+        QStringLiteral("markers"),
         QStringLiteral("dimensions"), QStringLiteral("maxDistance"),
         QStringLiteral("kind"), QStringLiteral("range"), QStringLiteral("rangeMin"),
         QStringLiteral("rangeMax"), QStringLiteral("defaultValue"), QStringLiteral("labels"),
@@ -138,8 +138,6 @@ inline QJsonObject setItemPropertySchema()
             {QStringLiteral("markers"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("array")},
                 {QStringLiteral("description"), QStringLiteral("Segment Entry and Exit markers with markerGuid, kind, name and position in the Segment's time domain. Entry and Exit are unique, and Entry must not follow Exit. Custom marker authoring is hidden.")}}},
-            {QStringLiteral("spliceByMarker"), QJsonObject{
-                {QStringLiteral("type"), QStringLiteral("boolean")}}},
             {QStringLiteral("transitions"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("object")},
                 {QStringLiteral("description"), QStringLiteral("Container transition table. Exit timings: Immediate, NaturalEnd, NextBeat, NextMeasure, ExitMarker; entry modes: InitialPosition, EntryMarker. Every option is accepted; when an endpoint cannot honor it the rule falls back: NextBeat and NextMeasure without a reachable musical clock act as Immediate, ExitMarker without an exit marker acts as NaturalEnd, EntryMarker without an entry marker acts as InitialPosition. sourceTail plays source content after its exit marker and targetLeadIn plays target content before its entry marker; otherwise they count as zero length. Runtime support is assessed separately for each operation and target.")}}},

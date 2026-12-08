@@ -902,9 +902,6 @@ bool buildContainerAuthoring(ProjectItem& item, const ProjectIndex& index,
             row.queueCycle = harken::studio::build::QueueCycleV1::Loop;
             row.queueCycleCount = loopCount;
         }
-        row.queueSplice = selection->spliceByMarker
-            ? harken::studio::build::QueueSpliceV1::MarkerAligned
-            : harken::studio::build::QueueSpliceV1::Butt;
         row.resumePosition = selection->behavior.resumeFromLast;
     }
     uint32_t order = 0;

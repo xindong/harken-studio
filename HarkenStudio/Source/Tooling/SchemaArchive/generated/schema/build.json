@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "Editor/10/ProjectSerializedSchema.json",
-      "sha256": "a6cd86002ff24f3676d2577262fcc8ab9e4b93a72d1b98da0cee53ac2324c487",
-      "size": 89925
+      "sha256": "79ce45676dbb522926d40c0489a4720e936e08cdde3ef200397500e08ffefb77",
+      "size": 89858
     },
     {
       "path": "Editor/7/ProjectSerializedSchema.json",
@@ -44,8 +44,8 @@
     },
     {
       "path": "ProjectSchemaValidator.generated.cpp",
-      "sha256": "e2b3fbf5dc5da6afc9120883d4a9a0a197325129c99f29e8708fc6f8a205bb26",
-      "size": 1388381
+      "sha256": "27d4812d7ce6170c3de44560e9dc541ce182e0294eb946330f29a203bab93519",
+      "size": 1387894
     },
     {
       "path": "ProjectSchemaValidator.generated.h",
@@ -71,8 +71,8 @@
     },
     {
       "path": "Editor/current/ProjectSerializedSchema.json",
-      "sha256": "a6cd86002ff24f3676d2577262fcc8ab9e4b93a72d1b98da0cee53ac2324c487",
-      "size": 89925
+      "sha256": "79ce45676dbb522926d40c0489a4720e936e08cdde3ef200397500e08ffefb77",
+      "size": 89858
     },
     {
       "path": "Editor/manifest.json",
@@ -101,7 +101,7 @@
     }
   ],
   "manifestVersion": 1,
-  "snapshotHash": "2108e3b501ce4a4dbe8c5c0bdf55ef9218712b5a9bf0564ea767887022ad2134",
+  "snapshotHash": "4c4734600e6210619538843d1e4776351d375517d88be01037209d66c6306a72",
   "trees": {
     "Editor": {
       "currentVersion": 10,

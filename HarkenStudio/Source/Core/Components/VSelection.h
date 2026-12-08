@@ -44,7 +44,6 @@ public:
     VariableResponse blendResponse = VariableResponse::Live;
     SelectionData selections;
     SelectionBehaviorDef behavior;
-    bool spliceByMarker = false;
 
     TransitionTableDef transitions = canonicalTransitionTable();
 
@@ -74,8 +73,6 @@ public:
     bool fromJson(const QJsonObject& j) override;
 
     void toJsonExtra(QJsonObject& j) const override;
-
-    void fromJsonExtra(const QJsonObject& j) override;
 };
 
 #if defined(__clang__)

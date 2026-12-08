@@ -56,7 +56,6 @@ struct QueuePreviewResult
     TimelineValidation validation;
     std::vector<QueuePreviewItem> items;
     int64_t endNanoseconds = 0;
-    bool spliceByMarker = false;
 
     bool valid() const { return validation.ok(); }
     explicit operator bool() const { return valid(); }
@@ -80,7 +79,6 @@ TimelineSemanticsResult nominalSpanOf(const ProjectItem& item,
                                      const TimelineNaturalDurationResolver& naturalDuration = {});
 QueuePreviewResult queuePreview(const ProjectItem& queue,
                                 const TimelineItemResolver& resolve,
-                                bool spliceByMarker,
                                 const TimelineNaturalDurationResolver& naturalDuration = {});
 QString formatConciseNumber(double value);
 QString formatReadableCoordinate(int64_t coordinate, const SegmentTimeSpec& time);

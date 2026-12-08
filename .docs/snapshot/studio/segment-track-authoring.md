@@ -8,7 +8,7 @@
 
 当前仓库首个提交 `f543365` 已包含音乐创作限制，因此恢复依据来自旧仓 `venus-studio`：`321c4045b` 限制音乐时钟，`f0db0af41` 隐藏标记、调度时机及 Transition 入口。
 
-实现沿用当前 `Segment`、`Marker`、`spliceByMarker` 命名，以及当前对象身份、Selection 模式、公共表格、主题、撤销与属性写入流程。旧仓的 Piece、Cue 只用于历史追溯。
+实现沿用当前 `Segment`、`Marker` 命名，以及当前对象身份、Selection 模式、公共表格、主题、撤销与属性写入流程。旧仓的 Piece、Cue 只用于历史追溯。
 
 ## 编辑能力
 
@@ -19,10 +19,11 @@
 | Marker | 新建 Segment 预置 Entry／Exit；Entry 在起点，Exit 在初始时间轴末尾；12px 手柄带位于刻度轴底部，与左侧头部共用完整轴高和背景；数值区短刻度与手柄带网格统一使用更明显的 borderTick 配色，上下同色连续，不加横分割线；12×10px 双握槽手柄顶部对齐，网格连续穿过手柄带，竖杆与手柄同色连续；Entry 黄色、Exit 红色；手柄与画布整根竖杆均可拖动，支持悬停读数、拖动浮窗、精确输入、边缘滚动、取消、删除、补建、吸附与撤销；Custom 创建及编辑能力隐藏 |
 | Cursor | 默认显示绿色；15×12px 对称倒三角带亮色轮廓，与贯穿刻度轴及轨道的竖线共用物理像素中心；零点处完整显示手柄；支持定位、拖动、吸附、精确输入、边缘滚动、取消拖动和视图状态恢复 |
 | 时钟域转换 | 同时转换 Track 片段边界与 Marker；尽量保持实际秒数，音乐坐标按整数 tick 舍入；一次撤销恢复原数据 |
-| Queue Container | Splice by Marker；仅 Random／Sequence 的 Queue 显示此选项 |
+| Queue Container | 2026-12-08 移除 Splice by Marker，按 Marker 拼接改由默认 Transition 规则 `* → *`（Exit Marker + Entry Marker，Tail 与 Lead-In 开启）表达 |
 | Transition | Selection Editor 的 Transition 分区（与 Content 分区采用 Explorer 的面板分区方案：标题居中、分区间可拖动调高、可收起，两张表均铺满分区并预留滚动条区域），仅在过渡表生效时显示（Queue，或 Live 响应的 Match）；一行一条规则，列为 # / Source / Exit / Tail / Target / Entry / Lead-In / Fade（Tail、Lead-In 为复选框列，表头悬停显示全称 Source Tail、Target Lead-In）；Source／Target 左侧 chevron 菜单可选 `* (Any)` 或 Select Child...（任意端显示弱化的 `*`），默认规则两端固定为 `*`；Exit 为 Immediate／Natural End／Next Beat／Next Measure／Exit Marker，Entry 为 Initial Position／Entry Marker，新建与默认规则均为 Exit Marker + Entry Marker；所有选项与开关始终可选，端点无法满足时显示警告样式，tooltip 与 Information 说明兜底（无音乐时钟按 Immediate、无 Exit Marker 按 Natural End、无 Entry Marker 按 Initial Position、无限循环时 Natural End 不会发生，Any 端取决于实际子对象）；Source Tail、Target Lead-In（默认开启，仅在 Exit Marker／Entry Marker 实际生效时播放，否则视为 0 秒并警告）及 Fade 预览（锚点居中，宽度取淡变最远端的两倍、无淡变时左右各 1 秒，并以颜色标出 Tail／Lead-In 覆盖段）；点击 Fade 在 External Editor 打开过渡时间轴：外框与滚动缩放条沿用 Timeline，中央锚点为交接点，上轨 Source、下轨 Target，Sound 显示波形，可拖动淡出／淡入的起点、时长与曲线，未播放部分以灰幕表示；Fade 默认关闭，非默认即视为开启；Tail／Lead-In 与淡变偏移目前仅 Studio 存储，打包与引擎尚未消费；Bridge 已停用，Studio 不再存储或打包 |
+| Transition 规则 | 端点、匹配、Exit／Entry 组合、能力判定与退化链见 [transition-rules.md](transition-rules.md)；2026-12-08 起允许 A→A 规则，Marker 只取端点自身时间轴，时钟可从外层 Segment 继承 |
 | Transition 时钟引用 | 按 source、组织层级与 Clip placement 查找时钟和标记；Blueprint 显示引用路径，适配概览缩放 |
-| 自动化入口 | `set_item_property` 支持 `segmentTime`、`markers`、`clips`、`spliceByMarker`、`transitions`，与 GUI 共用校验及撤销 |
+| 自动化入口 | `set_item_property` 支持 `segmentTime`、`markers`、`clips`、`transitions`，与 GUI 共用校验及撤销 |
 
 Seconds 与 Measure-Beats 为单行模式，不预留次轴高度；默认 Measure-Beats。Seconds with Measure-Beats 与 Measure-Beats with Seconds 分别沿用原 Time、Clock 双行模式，前者以时间为主轴，后者以音乐小节为主轴。双行按同一主刻度成组显示，两值均存在时绘制短横线。时间使用 `MM:SS`，按刻度精度附加 0–3 位小数；Measure-Beats 只显示整数小节号，不显示拍号或小数。主轴使用 Body 字体及 textPrimary 颜色，画布网格及吸附随主轴排布；双行模式的主轴位于下行，上行显示该位置对应的另一种数值，使用较小的 Axis 字体及 textMuted 颜色，不绘制次轴刻度线。Seconds 主刻度只有精确落在小节起点时才显示 Measure-Beats 次值，其余只显示时间，避免重复小节号或将小节号放在错误位置；Measure-Beats 主轴上方显示小节起点的准确时间。上下行按各自字体高度紧凑排布，次轴不预留刻度线空间。数字均从主刻度右侧开始，双行按较宽数字成组避让；右边缘空间不足时省略整组，不将文字左移。固定精度下不重复绘制同一时间标签，仍保留细分刻度与吸附。切换不改写 Clip／Marker 坐标、Tempo 或 Time Signature，保留缩放、滚动与 Cursor，并随面板视图快照保存。加号左对齐，与轴左侧 chevron 均使用 Studio 的 20px 标准。轴左侧不显示刻度模式标题，Marker 行不显示标题或手柄旁的 Entry／Exit 文字；颜色和手柄表达标记类型，悬停时显示名称及 Time／Clock 读数。
 
@@ -45,7 +46,7 @@ Seconds 主轴按实际主刻度精度统一显示 0–3 位小数：整秒显�
 | 内容 | 当前编译链 |
 |---|---|
 | 固定 BPM／拍号的 Musical Segment | 已有编译支持 |
-| Queue 的 Marker 拼接 | 已有 MarkerAligned 下沉 |
+| Queue 的 Marker 拼接 | 由 Transition Exit Marker + Entry Marker 表达，打包固定输出 Butt；引擎 `queueSplice` 字段待清理 |
 | Transition Immediate／Natural End | 已有基本转场支持，仍需满足目标与模式约束 |
 | Transition Next Beat／Next Measure／Exit Marker | 可编辑，当前编译链拒绝执行（未改动的默认表不进入打包） |
 | Transition Initial Position | 可编辑，当前编译链拒绝执行 |

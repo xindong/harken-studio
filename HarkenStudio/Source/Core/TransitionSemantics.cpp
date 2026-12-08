@@ -704,10 +704,6 @@ HandoverResult deriveHandover(const TransitionTableDef& table,
         result.kind = HandoverKind::SilentEntry;
         return result;
     }
-    if (target && *source == *target) {
-        result.kind = HandoverKind::SameObject;
-        return result;
-    }
 
     const TransitionRuleDef* rule = nullptr;
     if (target) {
