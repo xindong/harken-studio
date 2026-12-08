@@ -85,6 +85,9 @@ QList<ColorPalette> createStudioDefaultPalettes()
     };
     add(QStringLiteral("dark"), QStringLiteral("Dark"), createBuiltinDarkTheme());
     add(QStringLiteral("light"), QStringLiteral("Light"), createBuiltinLightTheme());
+    for (const int variant : {4, 5})
+        add(QStringLiteral("dark-try-%1").arg(variant), QStringLiteral("Dark Try %1").arg(variant),
+            createBuiltinDarkTryTheme(variant));
     return palettes;
 }
 
