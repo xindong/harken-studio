@@ -1,5 +1,6 @@
 #include "TimelineClipCanvas.h"
 
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "TimelineEditorPanel.h"
 #include "TimelineRenderer.h"
 #include "Core/ProjectManager.h"
@@ -41,6 +42,7 @@ TimelineMarkerShape markerShapeForKind(MarkerKind kind)
 TimelineMarkerRuler::TimelineMarkerRuler(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent), panel_(panel)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineMarkerRuler"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

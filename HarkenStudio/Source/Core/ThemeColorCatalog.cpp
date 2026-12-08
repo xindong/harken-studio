@@ -258,6 +258,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("interaction.highlightSecond"), std::nullopt},
          }},
+        {QStringLiteral("global.overlay.bloom"),
+         QStringLiteral("Ambient glow rising from the bottom of the main window and floating panels; data canvases stay neutral. Alpha controls the strength."),
+         {
+             {QStringLiteral("interaction.bloom"), std::nullopt},
+         }},
         {QStringLiteral("global.state.activated"),
          QStringLiteral("Active and focused states, including focus borders, curve editing handles, the current dock tab and audition target names and icons. The current tab line in an unfocused dock group uses it at reduced opacity."),
          {
@@ -519,11 +524,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("music.cursor"), std::nullopt},
          }},
-        {QStringLiteral("local.background.node.shell.background"),
-         QStringLiteral("Background of the docking area along node edges with Blueprint ports."),
-         {
-             {QStringLiteral("blueprint.nodeShellBackground"), std::nullopt},
-         }},
         {QStringLiteral("local.blueprint.canvas.background"),
          QStringLiteral("The Blueprint editing canvas."),
          {
@@ -538,6 +538,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Body of a Blueprint node, including when selected."),
          {
              {QStringLiteral("nodeGraph.node.bodyNormal"), std::nullopt},
+         }},
+        {QStringLiteral("local.blueprint.node.shell.background"),
+         QStringLiteral("Background of the docking area along node edges with Blueprint ports."),
+         {
+             {QStringLiteral("blueprint.nodeShellBackground"), std::nullopt},
          }},
         {QStringLiteral("local.blueprint.node.border"),
          QStringLiteral("Thin border along the edge of a Blueprint node."),

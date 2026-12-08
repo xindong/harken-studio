@@ -611,24 +611,25 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
             normalizeOpaqueThemeColors(base->colorRoles, *overrides);
         }
     }
+    QSet<QString> roleKeys;
+    for (const auto& role : result.candidate->colorRoles)
+        roleKeys.insert(role.key);
+    if (auto themeEdits = appearance.colors.find(appearance.themeId); themeEdits != appearance.colors.end())
+        for (auto& edits : *themeEdits)
+            edits.removeIf([&](auto it) { return !roleKeys.contains(it.key()); });
     for (auto theme = appearance.colors.cbegin(); theme != appearance.colors.cend(); ++theme)
     {
         for (auto palette = theme->cbegin(); palette != theme->cend(); ++palette)
         {
             for (auto color = palette->cbegin(); color != palette->cend(); ++color)
             {
-                const bool active = theme.key() == appearance.themeId
-                    && palette.key() == appearance.paletteId;
-                const bool known = !active || selected->colors.contains(color.key());
-                if (known && color->isValid())
+                if (color->isValid())
                     continue;
-                result.diagnostics.append({known ? ThemePackageErrorCode::InvalidColor
-                                                : ThemePackageErrorCode::UnknownSemanticKey,
+                result.diagnostics.append({ThemePackageErrorCode::InvalidColor,
                     QStringLiteral("settings"),
                     QStringLiteral("Appearance.ThemePaletteColors.%1.%2.%3")
                         .arg(theme.key(), palette.key(), color.key()),
-                    known ? QStringLiteral("The custom color is invalid.")
-                          : QStringLiteral("This theme does not define the custom color role.")});
+                    QStringLiteral("The custom color is invalid.")});
             }
         }
     }
@@ -636,6 +637,11 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
         return result;
     for (const auto& palette : result.candidate->palettes)
         migrateStoredLocalSources(appearance, previous ? &committedAppearance_ : nullptr, palette);
+    if (auto themeSources = appearance.colorSources.find(appearance.themeId); themeSources != appearance.colorSources.end())
+        for (auto& links : *themeSources)
+            links.removeIf([&](auto it) {
+                return !roleKeys.contains(it.key()) || (!it.value().isEmpty() && !roleKeys.contains(it.value()));
+            });
     for (auto& palettes : appearance.colorSources)
         palettes.removeIf([](auto it) { return it.value().isEmpty(); });
     appearance.colorSources.removeIf([](auto it) { return it.value().isEmpty(); });

@@ -1097,7 +1097,6 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
     auto unknown = committed;
     unknown.colors[unknown.themeId][unknown.paletteId].insert(
         QStringLiteral("unknown.color"), QColor(QStringLiteral("#123456")));
-    invalid.append(unknown);
     auto invalidColor = committed;
     invalidColor.colors[invalidColor.themeId][invalidColor.paletteId].insert(
         QStringLiteral("global.state.activated"), QColor());
@@ -1106,7 +1105,6 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
     const QString second = QStringLiteral("local.toolbar.stop");
     auto unknownSource = committed;
     unknownSource.colorSources[committed.themeId][committed.paletteId][first] = QStringLiteral("missing.role");
-    invalid.append(unknownSource);
     auto localSource = committed;
     localSource.colorSources[committed.themeId][committed.paletteId][first] = second;
     localSource.colors[committed.themeId][committed.paletteId].insert(first, QColor(Qt::red));
@@ -1138,6 +1136,14 @@ TEST(ThemeManager, InvalidCustomizationsDoNotChangePublishedOrPersistedState)
         EXPECT_EQ(manager.snapshot(), original);
         EXPECT_EQ(manager.appearance(), committed);
         EXPECT_EQ(storedValues(*stored), settings);
+    }
+
+    for (const auto& draft : {unknown, unknownSource})
+    {
+        ASSERT_TRUE(manager.previewAppearance(draft).ok());
+        EXPECT_EQ(manager.snapshot()->ui.colors.activated, original->ui.colors.activated);
+        EXPECT_EQ(manager.snapshot()->ui.colors.toolPlay, original->ui.colors.toolPlay);
+        manager.cancelAppearancePreview();
     }
 }
 
