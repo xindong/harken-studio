@@ -19001,7 +19001,7 @@ void validateNode2023(const QJsonValue& value, ValidationContext& context, const
 void validateNode2024(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000[0-38-b][014589cd][0-9a-f][0-38-b]$"), path);
+    context.requirePattern(value, QStringLiteral("^000000000000[0-38-b][014589cd][02468ace][0-38-b]$"), path);
 }
 
 void validateNode2025(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -19119,7 +19119,7 @@ void validateNode2038(const QJsonValue& value, ValidationContext& context, const
 void validateNode2039(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000[0-38-b][014589cd][0-9a-f][0-38-b]$"), path);
+    context.requirePattern(value, QStringLiteral("^000000000000[0-38-b][014589cd][02468ace][0-38-b]$"), path);
 }
 
 void validateNode2040(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -21831,7 +21831,7 @@ void validateNode2386(const QJsonValue& value, ValidationContext& context, const
 void validateNode2387(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000[0189]0[01][0-38-b]$"), path);
+    context.requirePattern(value, QStringLiteral("^000000000000[0189]00[0-38-b]$"), path);
 }
 
 void validateNode2388(const QJsonValue& value, ValidationContext& context, const QString& path)
@@ -21905,7 +21905,7 @@ void validateNode2395(const QJsonValue& value, ValidationContext& context, const
 void validateNode2396(const QJsonValue& value, ValidationContext& context, const QString& path)
 {
     if (!context.requireTypes(value, {JsonType::String}, path)) return;
-    context.requirePattern(value, QStringLiteral("^000000000000[0189]0[01][0-38-b]$"), path);
+    context.requirePattern(value, QStringLiteral("^000000000000[0189]00[0-38-b]$"), path);
 }
 
 void validateNode2397(const QJsonValue& value, ValidationContext& context, const QString& path)

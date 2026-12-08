@@ -215,7 +215,7 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[0-38-b][014589cd][0-9a-f][0-38-b]$",
+          "pattern": "^000000000000[0-38-b][014589cd][02468ace][0-38-b]$",
           "type": "string"
         },
         "signalGraph": {
@@ -279,7 +279,7 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[0-38-b][014589cd][0-9a-f][0-38-b]$",
+          "pattern": "^000000000000[0-38-b][014589cd][02468ace][0-38-b]$",
           "type": "string"
         },
         "sends": {
@@ -1864,7 +1864,7 @@
           "$ref": "#/$defs/projectPlatformId"
         },
         "presence": {
-          "pattern": "^000000000000[0189]0[01][0-38-b]$",
+          "pattern": "^000000000000[0189]00[0-38-b]$",
           "type": "string"
         },
         "signalGraph": {
@@ -1910,7 +1910,7 @@
           "type": "array"
         },
         "presence": {
-          "pattern": "^000000000000[0189]0[01][0-38-b]$",
+          "pattern": "^000000000000[0189]00[0-38-b]$",
           "type": "string"
         },
         "signalGraph": {
