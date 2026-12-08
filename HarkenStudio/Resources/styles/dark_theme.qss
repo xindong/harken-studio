@@ -1718,9 +1718,6 @@ QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"] {
 QFrame#listBox[cellSelection="true"] QWidget[tableRowNumber="true"][selected="true"] {
     background-color: @bgSelected@;
 }
-QFrame#listBox QWidget#transitionDetails QWidget[tableRowNumber="true"][selected="true"] {
-    background-color: transparent;
-}
 QWidget#listFoot {
     background-color: @headerBackground@;
     border: none;

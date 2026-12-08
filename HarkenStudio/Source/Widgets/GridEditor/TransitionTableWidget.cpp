@@ -7,14 +7,11 @@
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
-#include "Core/ThemeLayout.h"
-#include "Core/ThemeManager.h"
 #include "Core/TransitionFieldGating.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/Common/TableWidget.h"
 #include "Widgets/Selector/ObjectRefWidget.h"
-#include "Widgets/Shared/InspectorFormRow.h"
 #include "Widgets/TransitionFade/TransitionFadePreviewField.h"
 
 #include <QCheckBox>
@@ -122,13 +119,17 @@ TransitionTableWidget::TransitionTableWidget(QWidget* parent)
     table_->setAccessibleName(tr("Transitions"));
     table_->setColumns(QStringLiteral("Transition"), {
         {QStringLiteral("Number"), QStringLiteral("#"), 0},
-        {QStringLiteral("Source"), tr("Source"), 300},
+        {QStringLiteral("Source"), tr("Source"), 220},
         {QStringLiteral("Exit"), tr("Exit"), 200},
-        {QStringLiteral("Target"), tr("Target"), 300},
+        {QStringLiteral("SourceTail"), tr("Tail"), 100},
+        {QStringLiteral("Target"), tr("Target"), 220},
         {QStringLiteral("Entry"), tr("Entry"), 200},
-        {QStringLiteral("Toggle"), QString(), 0}
+        {QStringLiteral("TargetLeadIn"), tr("Lead-In"), 100},
+        {QStringLiteral("Fade"), tr("Fade"), 160}
     });
     table_->headerCell(0)->setToolTip(tr("Match order. More specific rules win; the default rule is always last."));
+    table_->headerCell(3)->setToolTip(tr("Source Tail"));
+    table_->headerCell(6)->setToolTip(tr("Target Lead-In"));
     table_->setSelectionClearHandler([this] { selectRow(-1); });
     table_->setRowSelectionHandler([this](QWidget* row) {
         selectRow(row->property("rowIndex").toInt());
@@ -182,7 +183,6 @@ void TransitionTableWidget::setBoundItem(ProjectItem* item)
     if (boundItem_ != item) {
         selected_.reset();
         placement_.reset();
-        expanded_.clear();
     }
     boundItem_ = item;
     rebuildRows();
@@ -214,7 +214,6 @@ void TransitionTableWidget::rebuildRows()
         delete entry;
     }
     rows_.clear();
-    details_.clear();
     rowEndpoints_.clear();
 
     if (const TransitionTableDef* rules = table()) {
@@ -222,7 +221,6 @@ void TransitionTableWidget::rebuildRows()
         for (size_t display = 0; display < order.size(); ++display) {
             const TransitionRuleDef& rule = rules->rules[static_cast<size_t>(order[display])];
             layout->addWidget(buildRow(static_cast<int>(display), rule));
-            layout->addWidget(details_.back());
             rowEndpoints_.push_back({rule.source, rule.target});
         }
     }
@@ -252,51 +250,31 @@ QWidget* TransitionTableWidget::buildRow(int displayIndex, const TransitionRuleD
     auto* number = table_->createRowNumber(row, displayIndex);
     number->setObjectName(QStringLiteral("transitionRuleNumber"));
 
-    const Endpoints endpoints{rule.source, rule.target};
     const TransitionFieldGating gating = TransitionSemantics::gatingFor(
         *boundItem_, rule, placement_ ? &*placement_ : nullptr, itemResolver());
-    auto* details = buildDetails(rule, gating);
-    auto* toggleCell = table_->createCell(row);
-    toggleCell->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    DebugTint::tintContainer(toggleCell, DebugTint::Role::ColToggle);
-    auto* toggle = new QToolButton(toggleCell);
-    toggle->setObjectName(QStringLiteral("transitionExpander"));
-    toggle->setProperty("flatIconButton", true);
-    toggle->setProperty("navigationRole", QStringLiteral("chevron"));
-    toggle->setCheckable(true);
-    toggle->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    toggle->setAutoRaise(true);
-    const bool expanded = std::find(expanded_.begin(), expanded_.end(), endpoints) != expanded_.end();
-    toggle->setChecked(expanded);
-    toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-    details->setVisible(expanded);
-    toggleCell->addWidget(toggle, 0);
-    connect(toggle, &QToolButton::toggled, this, [this, toggle, details, endpoints](bool on) {
-        details->setVisible(on);
-        toggle->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
-        expanded_.erase(std::remove(expanded_.begin(), expanded_.end(), endpoints), expanded_.end());
-        if (on)
-            expanded_.push_back(endpoints);
-    });
 
     const QList<QWidget*> cells{
         number,
         buildEndpointCell(row, rule, true),
         buildExitCell(row, rule, gating),
+        buildSwitchCell(row, rule, QStringLiteral("transitionSourceTail"), QStringLiteral("transition.sourceTail"),
+                        tr("Source Tail"), tr("Keep playing the source content after its exit marker."),
+                        gating.sourceTail, tr("Set Transition Source Tail"), &TransitionRuleDef::sourceTail),
         buildEndpointCell(row, rule, false),
         buildEntryCell(row, rule, gating),
-        toggleCell};
+        buildSwitchCell(row, rule, QStringLiteral("transitionTargetLeadIn"), QStringLiteral("transition.targetLeadIn"),
+                        tr("Target Lead-In"),
+                        tr("Play the target content before its entry marker ahead of the transition point."),
+                        gating.targetLeadIn, tr("Set Transition Target Lead-In"), &TransitionRuleDef::targetLeadIn),
+        buildFadeCell(row, rule)};
     for (QWidget* cell : cells)
         layout->addWidget(cell);
-    table_->registerRow(row, cells, details);
+    table_->registerRow(row, cells);
 
-    for (QWidget* widget : {row, details}) {
-        widget->installEventFilter(this);
-        for (QWidget* child : widget->findChildren<QWidget*>())
-            child->installEventFilter(this);
-    }
+    row->installEventFilter(this);
+    for (QWidget* child : row->findChildren<QWidget*>())
+        child->installEventFilter(this);
     rows_.push_back(row);
-    details_.push_back(details);
     return row;
 }
 
@@ -436,56 +414,46 @@ QWidget* TransitionTableWidget::buildEntryCell(QWidget* row, const TransitionRul
     return cell;
 }
 
-QWidget* TransitionTableWidget::buildDetails(const TransitionRuleDef& rule, const TransitionFieldGating& gating)
+QWidget* TransitionTableWidget::buildSwitchCell(QWidget* row, const TransitionRuleDef& rule, const QString& name,
+                                                const QString& topic, const QString& label,
+                                                const QString& description, const TransitionOptionEffect& effect,
+                                                const QString& undoText, bool TransitionRuleDef::* field)
 {
-    auto* details = new QWidget(table_->rowsWidget());
-    details->setObjectName(QStringLiteral("transitionDetails"));
-    DebugTint::tintContainer(details, DebugTint::Role::Accordion);
-    auto* layout = new QVBoxLayout(details);
-    ThemeLayout::margins(layout, ThemeLayout::Space::None, ThemeLayout::Space::Control,
-                         ThemeLayout::Space::Panel, ThemeLayout::Space::Panel);
-    ThemeManager::instance().bindMetrics(layout, [layout](const ThemeMetrics& metrics) {
-        layout->setSpacing(metrics.inspector.rowSpacing);
+    auto* cell = table_->createCell(row);
+    cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* box = new QCheckBox(cell);
+    box->setObjectName(name);
+    box->setAccessibleName(label);
+    box->setChecked(rule.*field);
+    showEffect(box, description, effect, rule.*field);
+    ContextInfo::tag(box, ContextTopic::forPanel(topic));
+    connect(box, &QCheckBox::toggled, this,
+            [this, endpoints = Endpoints{rule.source, rule.target}, field, undoText, generation = generation_](bool on) {
+        if (generation != generation_)
+            return;
+        updateRule(endpoints, [&](TransitionRuleDef& rule) { rule.*field = on; }, undoText);
+        rebuildRows();
     });
-    const Endpoints endpoints{rule.source, rule.target};
-    const auto addRow = [details, layout](const QString& label, QWidget* control) {
-        layout->addWidget(makeInspectorFormRow(details, control->objectName(), label, control, {}, 0).row);
-    };
-    const auto addSwitch = [&](const QString& name, const QString& topic, const QString& label,
-                               const QString& description, const TransitionOptionEffect& effect,
-                               const QString& undoText, bool TransitionRuleDef::* field) {
-        auto* box = new QCheckBox(details);
-        box->setObjectName(name);
-        box->setChecked(rule.*field);
-        showEffect(box, description, effect, rule.*field);
-        ContextInfo::tag(box, ContextTopic::forPanel(topic));
-        addRow(label, box);
-        connect(box, &QCheckBox::toggled, this,
-                [this, endpoints, field, undoText, generation = generation_](bool on) {
-            if (generation != generation_)
-                return;
-            updateRule(endpoints, [&](TransitionRuleDef& rule) { rule.*field = on; }, undoText);
-            rebuildRows();
-        });
-    };
-    addSwitch(QStringLiteral("transitionSourceTail"), QStringLiteral("transition.sourceTail"),
-              tr("Source Tail"), tr("Keep playing the source content after its exit marker."),
-              gating.sourceTail, tr("Set Transition Source Tail"), &TransitionRuleDef::sourceTail);
-    addSwitch(QStringLiteral("transitionTargetLeadIn"), QStringLiteral("transition.targetLeadIn"),
-              tr("Target Lead-In"), tr("Play the target content before its entry marker ahead of the transition point."),
-              gating.targetLeadIn, tr("Set Transition Target Lead-In"), &TransitionRuleDef::targetLeadIn);
+    cell->addWidget(box, 0, Qt::AlignCenter);
+    return cell;
+}
 
-    auto* fade = new TransitionFadePreviewField(details);
+QWidget* TransitionTableWidget::buildFadeCell(QWidget* row, const TransitionRuleDef& rule)
+{
+    auto* cell = table_->createCell(row);
+    cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* fade = new TransitionFadePreviewField(cell);
     fade->setObjectName(QStringLiteral("transitionFade"));
+    fade->setAccessibleName(tr("Fade"));
     fade->setPreview(buildTransitionPreview(*boundItem_, rule), rule.hasFade());
     ContextInfo::tag(fade, ContextTopic::forPanel(QStringLiteral("transition.fade")));
-    addRow(tr("Fade"), fade);
-    connect(fade, &PreviewField::clicked, this, [this, endpoints] {
+    connect(fade, &PreviewField::clicked, this, [this, endpoints = Endpoints{rule.source, rule.target}] {
         if (boundItem_)
             emit externalEditorRequested(
                 ExternalEditorSelection::transition(boundItem_->guid, endpoints.first, endpoints.second));
     });
-    return details;
+    cell->addWidget(fade);
+    return cell;
 }
 
 void TransitionTableWidget::selectRow(int displayIndex)
@@ -585,11 +553,8 @@ void TransitionTableWidget::setEndpoint(const Endpoints& endpoints, bool source,
     const Endpoints replaced = source ? Endpoints{guid, endpoints.second} : Endpoints{endpoints.first, guid};
     if (updateRule(endpoints, [&](TransitionRuleDef& rule) {
             (source ? rule.source : rule.target) = guid;
-        }, tr("Set Transition Endpoints"))) {
+        }, tr("Set Transition Endpoints")))
         selected_ = replaced;
-        if (std::find(expanded_.begin(), expanded_.end(), endpoints) != expanded_.end())
-            expanded_.push_back(replaced);
-    }
     rebuildRows();
 }
 
@@ -608,10 +573,7 @@ bool TransitionTableWidget::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::MouseButtonPress
         && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
         for (QWidget* widget = qobject_cast<QWidget*>(watched); widget; widget = widget->parentWidget()) {
-            auto row = std::find(rows_.begin(), rows_.end(), widget);
-            if (row == rows_.end())
-                row = rows_.begin() + std::distance(details_.begin(),
-                                                    std::find(details_.begin(), details_.end(), widget));
+            const auto row = std::find(rows_.begin(), rows_.end(), widget);
             if (row != rows_.end()) {
                 selectRow(static_cast<int>(std::distance(rows_.begin(), row)));
                 break;

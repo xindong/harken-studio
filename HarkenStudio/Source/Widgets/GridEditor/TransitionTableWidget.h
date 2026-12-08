@@ -46,7 +46,11 @@ private:
     QWidget* buildEndpointCell(QWidget* row, const TransitionRuleDef& rule, bool source);
     QWidget* buildExitCell(QWidget* row, const TransitionRuleDef& rule, const TransitionFieldGating& gating);
     QWidget* buildEntryCell(QWidget* row, const TransitionRuleDef& rule, const TransitionFieldGating& gating);
-    QWidget* buildDetails(const TransitionRuleDef& rule, const TransitionFieldGating& gating);
+    QWidget* buildSwitchCell(QWidget* row, const TransitionRuleDef& rule, const QString& name, const QString& topic,
+                             const QString& label, const QString& description,
+                             const TransitionOptionEffect& effect, const QString& undoText,
+                             bool TransitionRuleDef::* field);
+    QWidget* buildFadeCell(QWidget* row, const TransitionRuleDef& rule);
     void selectRow(int displayIndex);
     void refreshFooter();
     void addRule();
@@ -59,9 +63,7 @@ private:
     ProjectItem* boundItem_ = nullptr;
     std::optional<PlacementContext> placement_;
     std::optional<Endpoints> selected_;
-    std::vector<Endpoints> expanded_;
     std::vector<QWidget*> rows_;
-    std::vector<QWidget*> details_;
     std::vector<Endpoints> rowEndpoints_;
     TableWidget* table_ = nullptr;
     QToolButton* addButton_ = nullptr;
