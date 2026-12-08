@@ -166,7 +166,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区、普通画布与蓝图内部的工具栏、状态栏和嵌入仪表分隔线。蓝图面板的外框由 Dock 绘制 |
 | 时间线边框 | `global.component.table.border` | 控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
-| 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线和 Meter 的刻度短线与坐标网格也使用此色。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
+| 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线的刻度短线与坐标网格也使用此色。Meter 使用默认继承此色的 `local.meter.grid`。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
 | 标记 | `global.state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
 | 结果与诊断 | `global.state.success`、`global.state.warning`、`global.state.error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
 | 播放状态与停止操作 | `global.state.playing`、`global.state.stop` | Playing 用于预览播放头和蓝图中正在播放的节点、端口及连线。Assistant 的停止生成直接使用全局 Stop，Toolbar 的停止播放默认继承全局 Stop，可在 Toolbar 局部覆盖 |
@@ -300,9 +300,9 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `local.toolbar` | 8 | 工具栏底色、控件底色、控件边框、播放、停止、复位、远程连接、数据采集 |
 | `local.waveform` | 3 | `level.quiet`、`level.peak`、`trim` |
 | `local.curve` | 3 | Volume、Pitch 和 Fade 曲线。Fade 用于音源波形的淡入淡出曲线及手柄，以及 Grid Editor 中 Selection → Transition 表内 Fade Out、Fade In 单元格的缩略线和点开后的编辑曲线。Mixing 中的曲线按条目使用分类色 |
-| `local.meter` | 11 | Peak 的三个渐变色和保持线、Spectrum 的实时曲线和保持线、Spectrogram 的五个热力色阶 |
+| `local.meter` | 12 | 共用网格、Peak 的三个渐变色和保持线、Spectrum 的实时曲线和保持线、Spectrogram 的五个热力色阶 |
 | `local.timeline` | 7 | 网格、轨道表头、轨道正文、Clip 底色、Entry 标记、Exit 标记、游标 |
-| `local.blueprint` | 11 | 画布、节点标题与主体、网格点、三类端口、三类关系连线、节点波形 |
+| `local.blueprint` | 10 | 画布、节点标题与主体、节点边线、端口背景与前景、网格、常态连线、选中描边和阴影 |
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、激活色、主要前景、次要前景、成功、警告、错误、标记色十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
 
@@ -329,19 +329,29 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 | `local.toolbar.control.border` | `global.component.button.border` |
 | `local.toolbar.play`、`local.timeline.cursor` | `global.state.playing` |
 | `local.toolbar.stop` | `global.state.stop` |
+| `local.meter.grid` | `global.component.grid` |
 | `local.meter.peak.gradient.normal` | `global.state.activated` |
 | `local.meter.peak.gradient.warning` | `global.state.warning` |
 | `local.meter.peak.gradient.overload` | `global.state.error` |
 | `local.blueprint.canvas.background`、`local.timeline.track.background.body` | `global.background.container.canvas` |
 | `local.timeline.track.background.header` | `global.background.container.fields` |
-| `local.blueprint.node.header.background` | `global.component.header.primary.background` |
-| `local.blueprint.grid.dot` | `global.component.grid` |
+| `local.blueprint.node.border` | `global.background.border.zone` |
+| `local.blueprint.node.port.background` | `global.state.activated` |
+| `local.blueprint.node.port.foreground` | `global.foreground.opposite` |
+| `local.blueprint.grid` | `global.component.grid` |
+| `local.blueprint.selected` | `global.component.selected` |
+
+Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。选中的节点描边和连线共用 `local.blueprint.selected`。节点选中描边画在节点边界外侧，与边界隔开 1 个视口逻辑像素，在常规视图下默认宽 4 个逻辑像素。连线经过外圈描边时保持可见。试听目标的标题文字和图标与对象树一样使用 `global.state.activated`，已有媒体诊断色优先。
+
+端口轮廓和折叠、展开控件的底色使用 `local.blueprint.node.port.background`，折叠、展开符号使用 `local.blueprint.node.port.foreground`。连线端头周围的空隙透出下方的节点或画布。旧的 `local.blueprint.node.port` 和 `local.blueprint.port.audio` 自定义迁入端口背景。连线常态使用 `local.blueprint.connection`，Dark 为 `#646464`，Light 为 `#74859A`。原 `local.blueprint.connection.containment` 自定义迁入 Connection。节点和连线标签文字共用 `local.blueprint.shadow`。
+
+使用内置职责目录的色卡会把旧 `local.blueprint.grid.dot` 的配色或继承来源迁到 `local.blueprint.grid`。旧 Control、Value 端口色、Placement、Organization 连线色和节点波形色随主题加载清理。蓝图节点与 Source 波形视图共用波形绘制器。旧 `nodeGraph.node.borderNormal` 和 `nodeGraph.node.waveformCenter` 加载时清理。
 
 同一字段的变量绑定按绑定顺序依次使用 `global.series.first` 至 `global.series.seventh`，超过七条后从第一色循环。Inspector 的曲线缩略图和曲线编辑器按同一顺序取色。
 
 采用内置职责目录的主题在升级时清理旧时间线、波形、仪表与曲线的局部 Shell、Canvas、边框和标尺覆盖。已有全局 Shell、Canvas 和表格边框配置决定这些区域的颜色。旧的时间线和波形局部网格颜色及继承来源在升级时清理，两者直接使用已配置的全局 Grid。独立主题包可继续显式绑定其绘制目标。
 
-File Viewer 音频预览和音源裁切视图使用 `local.waveform.level.quiet` 与 `local.waveform.level.peak` 按振幅着色。`local.waveform.trim` 控制裁切标记，`local.curve.fade` 控制淡入、淡出曲线与端点。选中端点和拖动中的贝塞尔手柄使用同一 Fade 色填充，Dark 默认为 `#4ABD80`，Light 为 `#278250`。内置目录的旧 Static、Ruler 和 Trim 职责随改名迁移颜色与继承来源。旧 Loop 和 Multiband 的定制在升级时删除。 旧 `local.waveform.fade` 与 `local.curve.grid.fade` 的颜色或继承来源迁入 `local.curve.fade`，已设的新键优先，其次采用旧波形配置。
+File Viewer 音频预览、音源裁切视图和 Blueprint 节点波形使用 `local.waveform.level.quiet` 与 `local.waveform.level.peak` 按振幅着色。Blueprint 节点波形和 Inspector 的 Sources 波形预览共用 `global.component.input.background` 底色。旧 `nodeGraph.node.waveformBg` 和 `waveform.rawPeaks.background` 随主题加载清理。`local.waveform.trim` 控制裁切标记，`local.curve.fade` 控制淡入、淡出曲线与端点。选中端点和拖动中的贝塞尔手柄使用同一 Fade 色填充，Dark 默认为 `#4ABD80`，Light 为 `#278250`。内置目录的旧 Static、Ruler 和 Trim 职责随改名迁移颜色与继承来源。旧 Loop 和 Multiband 的定制在升级时删除。 旧 `local.waveform.fade` 与 `local.curve.grid.fade` 的颜色或继承来源迁入 `local.curve.fade`，已设的新键优先，其次采用旧波形配置。
 
 主题包在色卡的 `colors` 中用 `"local.toolbar.play": {"source": "global.state.playing"}` 声明引用。继承该主题的子包可在 `tokens.colors` 中使用相同写法重新指定来源，或者写入十六进制色值，使该职责成为子包的固定默认色。引用的目标必须是当前主题声明的 Global 颜色职责。
 
@@ -462,11 +472,20 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `meter.interaction.readoutText` | `text.primary` |
 | `meter.peakMeter.canvasBackground`、`meter.spectrum.canvasBackground`、`meter.spectrogram.canvasBackground` | `global.background.container.canvas` |
 | `meter.peakMeter.trackBackground` | `content.background` |
-| `meter.peakMeter.grid`、`meter.spectrum.horizontalGrid`、`meter.spectrum.verticalGrid`、`meter.spectrogram.grid` | `border.tick` |
+| `meter.peakMeter.grid`、`meter.spectrum.horizontalGrid`、`meter.spectrum.verticalGrid`、`meter.spectrogram.grid` | `local.meter.grid`，默认继承 `global.component.grid` |
 | `meter.peakMeter.tickText`、`meter.spectrum.axisText`、`meter.spectrogram.axisText` | `text.secondary` |
 | `meter.peakMeter.label` | `text.primary` |
 
-2026-11-01 的 Meter 调整取消零刻度与普通刻度的网格强度差异。Peak 和 Loudness 共用的电平柱在展开时，刻度、读数与网格按源 RGBA 的 100% 绘制；收起时统一乘 50%。柱体与峰值保持标记保留原有绘制。Spectrum 和 Spectrogram 的网格按 100% 绘制。相关职责的 Dark / Light 默认 Alpha 均为 255，用户自定义 Alpha 仍与业务比例相乘。
+Meter 网格与坐标刻度数字直接使用各自颜色的完整 Alpha。主刻度、次刻度和零刻度使用相同系数。
+
+| 视图 | 使用 Meter Grid 的绘制位置 | 叠乘比例 |
+|---|---|---|
+| Peak / Loudness（RMS、LUFS），内嵌刻度布局 | 水平网格和为标签让位后留下的线段 | 100% |
+| Peak / Loudness（RMS、LUFS），独立刻度轴布局 | 水平网格及绘图区两侧竖线 | 100% |
+| Spectrum | 横向 dB 网格、纵向频率网格及绘图区顶线 | 100% |
+| Spectrogram | 横向频率网格及绘图区两侧竖线 | 100% |
+
+蓝图内的 Meter 收起时使用内嵌刻度布局。独立 Meter 和展开后的蓝图 Meter 在宽度不足时也使用该布局。
 
 Peak 和 Loudness 共用 Normal、Warning 和 Overload 三个渐变色。Loudness 的 RMS 模式把读数绘制为主电平柱。`local.meter.peak.holdline` 控制 Peak 左右声道和 Loudness（RMS、LUFS）的峰值保持横线，位于柱顶或其上方。保留值高于 −96 时绘制，峰值约保持 1 秒后回落。`local.meter.spectrum.peak` 控制 Spectrum 的实时曲线，`local.meter.spectrum.holdline` 控制频率峰值保持曲线。
 
@@ -495,7 +514,7 @@ VU 已退出产品入口。按用户要求删除遗留 `VUMeterRenderer`、专�
 
 ## 对象颜色职责
 
-对象默认使用共同界面角色，不按 Sound、Audio Layer、Bus、Receive Bus、Attenuation、Action 等类型分配颜色。Blueprint 节点标题和主体使用 Blueprint 分组中的独立背景色，选中节点时仅改变边框，对象名称使用常规字重，名称文字和图标默认使用 `text.primary`；节点波形统一使用 `nodeGraph.node.blueprintWaveform`，不再按 Source、Self、Parent、Bus、ReceiveBus 角色着色。普通波形仍以透明度表达选择状态。
+对象默认使用共同界面角色，不按 Sound、Audio Layer、Bus、Receive Bus、Attenuation、Action 等类型分配颜色。Blueprint 节点标题和主体使用 Blueprint 分组中的背景职责，节点选中态通过描边体现。对象名称使用常规字重，名称文字和图标默认使用 `text.primary`。节点波形共用 `local.waveform.level.quiet` 与 `local.waveform.level.peak`。紧凑波形仍以透明度表达选择状态。
 
 下列 18 个配置键及对应快照成员、内置值一并删除，不保留旧键兼容：
 

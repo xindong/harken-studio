@@ -287,50 +287,6 @@ void WaveformRenderer::renderSplitStereo(QPainter& painter,
 }
 
 
-void WaveformRenderer::renderRawPeaks(QPainter& painter,
-                                      const QRectF& rect,
-                                      const float* peaks,
-                                      int numPeaks,
-                                      const WaveformStyle& style,
-                                      const QColor& accentColor,
-                                      double amplitudeExponent)
-{
-    if (!peaks || numPeaks <= 0) return;
-
-    const float w = rect.width();
-    const float h = rect.height();
-    const float midY = rect.y() + h / 2.0f;
-    const float halfH = h / 2.0f;
-    const AmplitudeScale scale{kAmplitudeFloorDb, 0.0, amplitudeExponent};
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(style.rawPeaks.background);
-    painter.drawRoundedRect(rect, style.rawPeaks.cornerRadius,
-                            style.rawPeaks.cornerRadius);
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(accentColor);
-
-    const float peaksPerPixel = static_cast<float>(numPeaks) / w;
-    for (int px = 0; px < static_cast<int>(w); ++px) {
-        int peakIdx = static_cast<int>(px * peaksPerPixel);
-        if (peakIdx >= numPeaks) peakIdx = numPeaks - 1;
-
-        float minVal = std::clamp(peaks[peakIdx * 2], -1.0f, 1.0f);
-        float maxVal = std::clamp(peaks[peakIdx * 2 + 1], -1.0f, 1.0f);
-
-        float y0 = midY - std::copysign(scale.amplitudeToPosition(std::abs(maxVal)) * halfH, maxVal);
-        float y1 = midY - std::copysign(scale.amplitudeToPosition(std::abs(minVal)) * halfH, minVal);
-        float barH = std::max(1.0f, y1 - y0);
-
-        painter.drawRect(QRectF(rect.x() + px, y0, 1.0f, barH));
-    }
-
-    painter.setPen(QPen(style.rawPeaks.centerLine, style.rawPeaks.centerLineWidth));
-    painter.drawLine(QPointF(rect.x(), midY), QPointF(rect.x() + w, midY));
-}
-
-
 void WaveformRenderer::drawDbScale(QPainter& painter, const QRect& rect,
                                    const WaveformStyle& style, double amplitudeExponent)
 {

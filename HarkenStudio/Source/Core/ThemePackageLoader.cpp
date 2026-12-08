@@ -29,6 +29,17 @@ namespace {
 constexpr auto kBuiltinThemeId = "harken.studio.default";
 
 const QStringList retiredColorTargets{
+    QStringLiteral("nodeGraph.node.blueprintWaveform"),
+    QStringLiteral("nodeGraph.node.waveformBg"), QStringLiteral("waveform.rawPeaks.background"),
+    QStringLiteral("waveform.rawPeaks.centerLine"), QStringLiteral("nodeGraph.node.bodySelected"),
+    QStringLiteral("nodeGraph.node.waveformCenter"), QStringLiteral("nodeGraph.node.borderNormal"),
+    QStringLiteral("nodeGraph.node.borderHoverMix"), QStringLiteral("nodeGraph.node.sandboxBadgeBg"),
+    QStringLiteral("nodeGraph.node.sandboxBadgeText"), QStringLiteral("nodeGraph.node.badgeOverride"),
+    QStringLiteral("nodeGraph.node.badgeReceive"), QStringLiteral("nodeGraph.pin.control"),
+    QStringLiteral("nodeGraph.pin.value"), QStringLiteral("nodeGraph.pin.ring"),
+    QStringLiteral("nodeGraph.pin.targetOk"), QStringLiteral("nodeGraph.pin.targetBad"),
+    QStringLiteral("blueprint.edgeLabelBg"), QStringLiteral("blueprint.placementChain"),
+    QStringLiteral("blueprint.organizationChain"), QStringLiteral("blueprint.send"),
     QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"),
     QStringLiteral("timeline.clipText"), QStringLiteral("timeline.clipSelected"),
     QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
@@ -785,6 +796,8 @@ std::optional<SemanticDocuments> loadDocuments(
     {
         documents.tokens.colors.remove(key);
         documents.curve.colors.remove(key);
+        documents.nodeGraph.colors.remove(key);
+        documents.blueprint.colors.remove(key);
         documents.timeline.colors.remove(key);
         documents.waveform.colors.remove(key);
         documents.meter.colors.remove(key);
@@ -1062,8 +1075,6 @@ auto waveformColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("waveform.static.peak", domains.waveform.staticMode.peak);
     COLOR_SLOT("waveform.splitStereo.divider", domains.waveform.splitStereo.divider);
     COLOR_SLOT("waveform.splitStereo.label", domains.waveform.splitStereo.label);
-    COLOR_SLOT("waveform.rawPeaks.background", domains.waveform.rawPeaks.background);
-    COLOR_SLOT("waveform.rawPeaks.centerLine", domains.waveform.rawPeaks.centerLine);
 #undef COLOR_SLOT
     return nullptr;
 }
@@ -1193,34 +1204,22 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     if (key == QStringLiteral(name)) return &theme.field
     COLOR_SLOT("nodeGraph.node.bodyNormal", domains.nodeGraphNode.bodyNormal);
     COLOR_SLOT("nodeGraph.node.headerBackground", domains.nodeGraphNode.headerBackground);
-    COLOR_SLOT("nodeGraph.node.bodySelected", domains.nodeGraphNode.bodySelected);
     COLOR_SLOT("nodeGraph.node.titleText", domains.nodeGraphNode.titleText);
     COLOR_SLOT("nodeGraph.node.contentLabel", domains.nodeGraphNode.contentLabel);
     COLOR_SLOT("nodeGraph.node.contentValue", domains.nodeGraphNode.contentValue);
     COLOR_SLOT("blueprint.edgeLabelText", domains.blueprint.edgeLabelText);
-    COLOR_SLOT("nodeGraph.pin.audio", domains.pinDomain.audio);
-    COLOR_SLOT("nodeGraph.pin.control", domains.pinDomain.control);
-    COLOR_SLOT("nodeGraph.pin.value", domains.pinDomain.value);
-    COLOR_SLOT("nodeGraph.pin.ring", domains.pinDomain.ring);
-    COLOR_SLOT("nodeGraph.pin.targetOk", domains.pinDomain.targetOk);
-    COLOR_SLOT("nodeGraph.pin.targetBad", domains.pinDomain.targetBad);
-    COLOR_SLOT("nodeGraph.node.borderNormal", domains.nodeGraphNode.borderNormal);
-    COLOR_SLOT("nodeGraph.node.borderHoverMix", domains.nodeGraphNode.borderHoverMix);
-    COLOR_SLOT("nodeGraph.node.shadow", domains.nodeGraphNode.shadow);
-    COLOR_SLOT("nodeGraph.node.sandboxBadgeBg", domains.nodeGraphNode.sandboxBadgeBg);
-    COLOR_SLOT("nodeGraph.node.sandboxBadgeText", domains.nodeGraphNode.sandboxBadgeText);
-    COLOR_SLOT("nodeGraph.node.badgeOverride", domains.nodeGraphNode.badgeOverride);
-    COLOR_SLOT("nodeGraph.node.badgeReceive", domains.nodeGraphNode.badgeReceive);
-    COLOR_SLOT("nodeGraph.node.waveformBg", domains.nodeGraphNode.waveformBg);
-    COLOR_SLOT("nodeGraph.node.waveformCenter", domains.nodeGraphNode.waveformCenter);
-    COLOR_SLOT("nodeGraph.node.blueprintWaveform", domains.nodeGraphNode.blueprintWaveform);
+    COLOR_SLOT("nodeGraph.pin.audio", domains.blueprint.nodePortBackground);
+    COLOR_SLOT("nodeGraph.node.shadow", domains.blueprint.shadow);
     COLOR_SLOT("blueprint.canvasBackground", domains.blueprint.canvasBackground);
     COLOR_SLOT("blueprint.gridDot", domains.blueprint.gridDot);
-    COLOR_SLOT("blueprint.edgeLabelBg", domains.blueprint.edgeLabelBg);
-    COLOR_SLOT("blueprint.placementChain", domains.blueprint.placementChain);
-    COLOR_SLOT("blueprint.organizationChain", domains.blueprint.organizationChain);
-    COLOR_SLOT("blueprint.containment", domains.blueprint.containment);
-    COLOR_SLOT("blueprint.send", domains.blueprint.send);
+    COLOR_SLOT("blueprint.nodeBorder", domains.blueprint.nodeBorder);
+    COLOR_SLOT("blueprint.nodePort", domains.blueprint.nodePortBackground);
+    COLOR_SLOT("blueprint.nodePortBackground", domains.blueprint.nodePortBackground);
+    COLOR_SLOT("blueprint.nodePortForeground", domains.blueprint.nodePortForeground);
+    COLOR_SLOT("blueprint.containment", domains.blueprint.connection);
+    COLOR_SLOT("blueprint.connection", domains.blueprint.connection);
+    COLOR_SLOT("blueprint.selected", domains.blueprint.selected);
+    COLOR_SLOT("blueprint.shadow", domains.blueprint.shadow);
     COLOR_SLOT("timeline.entry", domains.timeline.entry);
     COLOR_SLOT("timeline.exit", domains.timeline.exit);
     COLOR_SLOT("timeline.border", domains.timeline.border);
@@ -1747,6 +1746,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
         return bound.contains(key) || documents.tokens.colors.contains(key)
             || documents.log.colors.contains(key) || documents.timeline.colors.contains(key)
             || documents.waveform.colors.contains(key) || documents.blueprint.colors.contains(key)
+            || documents.nodeGraph.colors.contains(key)
             || documents.curve.colors.contains(key) || documents.meter.colors.contains(key);
     };
     QMap<QString, QString> sources;
@@ -1788,6 +1788,14 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     for (const auto& [target, source] : chartFrameSources().asKeyValueRange())
         inherit(target, source);
     inherit(QStringLiteral("blueprint.canvasBackground"), QStringLiteral("container.canvasBackground"));
+    inherit(QStringLiteral("nodeGraph.node.headerBackground"), QStringLiteral("header.secondary"));
+    inherit(QStringLiteral("nodeGraph.node.bodyNormal"), QStringLiteral("container.fieldsBackground"));
+    inherit(QStringLiteral("blueprint.nodeBorder"), QStringLiteral("border.container"));
+    inherit(QStringLiteral("blueprint.nodeBorder"), QStringLiteral("border.layout"));
+    if (!declared(QStringLiteral("nodeGraph.pin.audio")) && !declared(QStringLiteral("blueprint.nodePort")))
+        inherit(QStringLiteral("blueprint.nodePortBackground"), QStringLiteral("state.activated"));
+    inherit(QStringLiteral("blueprint.nodePortForeground"), QStringLiteral("state.activatedText"));
+    inherit(QStringLiteral("blueprint.selected"), QStringLiteral("interaction.selected"));
     if (!declared(QStringLiteral("track.background")))
         inherit(QStringLiteral("timeline.trackBackground"), QStringLiteral("container.canvasBackground"));
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("container.fieldsBackground"));
@@ -1967,6 +1975,22 @@ const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles()
         {QStringLiteral("local.waveform.multiband.low"), {}},
         {QStringLiteral("local.waveform.multiband.mid"), {}},
         {QStringLiteral("local.waveform.multiband.high"), {}},
+        {QStringLiteral("local.blueprint.grid.dot"), {QStringLiteral("local.blueprint.grid")}},
+        {QStringLiteral("local.blueprint.node.port"), {QStringLiteral("local.blueprint.node.port.background")}},
+        {QStringLiteral("local.blueprint.port.audio"), {QStringLiteral("local.blueprint.node.port.background")}},
+        {QStringLiteral("blueprint.nodePort"), {QStringLiteral("local.blueprint.node.port.background")}},
+        {QStringLiteral("nodeGraph.pin.audio"), {QStringLiteral("local.blueprint.node.port.background")}},
+        {QStringLiteral("local.blueprint.port.control"), {}},
+        {QStringLiteral("local.blueprint.port.value"), {}},
+        {QStringLiteral("local.blueprint.connection.containment"), {QStringLiteral("local.blueprint.connection")}},
+        {QStringLiteral("blueprint.containment"), {QStringLiteral("local.blueprint.connection")}},
+        {QStringLiteral("local.blueprint.connection.placement"), {}},
+        {QStringLiteral("local.blueprint.connection.organization"), {}},
+        {QStringLiteral("nodeGraph.node.shadow"), {QStringLiteral("local.blueprint.shadow")}},
+        {QStringLiteral("local.blueprint.node.waveform"), {}},
+        {QStringLiteral("nodeGraph.node.blueprintWaveform"), {}},
+        {QStringLiteral("nodeGraph.node.waveformBg"), {}},
+        {QStringLiteral("waveform.rawPeaks.background"), {}},
         {QStringLiteral("local.timeline.ruler.background"), {}},
         {QStringLiteral("local.timeline.shell.background"), {}},
         {QStringLiteral("local.timeline.border"), {}},

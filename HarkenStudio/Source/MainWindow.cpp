@@ -1593,6 +1593,7 @@ void MainWindow::setupCentralDocks()
 {
     auto* blueprintPanel = new BlueprintPanel();
     blueprintCanvas_ = blueprintPanel->canvas();
+    blueprintCanvas_->setAuditionTarget(auditionTargetGuid_);
     connect(blueprintPanel, &BlueprintPanel::meterDetachRequested, this,
         [this](const QVariantMap& state) {
             auto* panel = createMeterPanelWithId(panelRegistry_->allocatePanelId(QStringLiteral("Meter")), false);
@@ -5131,6 +5132,8 @@ void MainWindow::setAuditionTarget(ProjectItem* item)
         projectExplorer_->setAuditionTarget(auditionTargetGuid_);
     for (auto* hierarchy : allHierarchyPanels())
         hierarchy->setAuditionTarget(auditionTargetGuid_);
+    if (blueprintCanvas_)
+        blueprintCanvas_->setAuditionTarget(auditionTargetGuid_);
     if (playbackControls_)
         playbackControls_->setAuditionTarget(item);
     refreshPlaybackResetEnabled();

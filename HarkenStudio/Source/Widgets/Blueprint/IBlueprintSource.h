@@ -45,8 +45,6 @@ struct BlueprintNodeDesc {
     bool              waveformMode = false;
     QString           mediaPath;
     std::optional<SourceWaveformView> waveformView;
-    int               overrideBadge   = -1;
-    int               receiveBadge    = -1;
     NodeContentInfo   content;
     ProjectItemType   itemType = ProjectItemType::None;
     bool              outputBusOverride = false;

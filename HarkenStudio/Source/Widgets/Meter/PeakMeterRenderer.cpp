@@ -19,7 +19,7 @@ void renderBar(QPainter& painter,
                const QFont& labelFont,
                const ThemeImageResourcePtr& peakCap,
                qreal horizontalInset,
-               qreal annotationOpacity)
+               qreal labelOpacity)
 {
     const auto& colors = style.colors;
     const auto& metrics = style.metrics;
@@ -73,7 +73,7 @@ void renderBar(QPainter& painter,
 
     painter.restore();
     painter.save();
-    painter.setOpacity(painter.opacity() * annotationOpacity);
+    painter.setOpacity(painter.opacity() * labelOpacity);
     painter.setPen(colors.label);
     painter.setFont(labelFont);
     painter.drawText(QRect(area.left(),
@@ -129,7 +129,6 @@ void PeakMeterRenderer::render(QPainter& painter,
     const auto& colors = style.peakMeter.colors;
     const auto& metrics = style.peakMeter.metrics;
     const bool inlineScale = frame.layoutMode == PeakMeterLayoutMode::Inline;
-    const qreal annotationOpacity = inlineScale ? 0.5 : 1.0;
     QRegion bars;
     for (int index = 0; index < frame.barCount; ++index) {
         bars += frame.bars[index].bounds;
@@ -139,7 +138,6 @@ void PeakMeterRenderer::render(QPainter& painter,
     drawChartCanvas(painter, frame.canvasBounds, inlineScale ? frame.canvasBounds : plot,
         colors.canvasBackground, style.rulerBackground, bars);
     painter.save();
-    painter.setOpacity(painter.opacity() * annotationOpacity);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics font(painter.font());
     const QStringList labels = meterTickLabels(frame.ticks);
@@ -173,9 +171,10 @@ void PeakMeterRenderer::render(QPainter& painter,
         painter.drawText(label, Qt::AlignRight | Qt::AlignVCenter, labels[index]);
     }
     painter.restore();
+    const qreal barLabelOpacity = inlineScale ? 0.5 : 1.0;
     for (int index = 0; index < frame.barCount; ++index)
         renderBar(painter, style.peakMeter, frame.bars[index], frame.labelFont, frame.peakCap,
-            inlineScale ? 0.0 : metrics.barHorizontalInset, annotationOpacity);
+            inlineScale ? 0.0 : metrics.barHorizontalInset, barLabelOpacity);
     if (!inlineScale && plot.isValid()) {
         painter.setPen(QPen(colors.grid, metrics.gridLineWidth));
         painter.drawLine(plot.topLeft(), plot.bottomLeft());

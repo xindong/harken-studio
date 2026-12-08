@@ -194,6 +194,9 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     const QColor inheritedLabel(QStringLiteral("#8a9bac"));
     const QColor childText(QStringLiteral("#e6d5c4"));
     const QColor childAccent(QStringLiteral("#cc88ee"));
+    const QColor childOpposite(QStringLiteral("#272634"));
+    const QColor childPort(QStringLiteral("#5a88b4"));
+    const QColor meterGrid(QStringLiteral("#7f6348b2"));
     const QColor track(QStringLiteral("#798091"));
     ASSERT_TRUE(writeColorPackage(root.path(), parentId, harken::studio::builtinThemeId(), {
         {QStringLiteral("text.primary"), parentText.name()},
@@ -207,21 +210,33 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
         {QStringLiteral("tool.stop"), QStringLiteral("#d84932")},
         {QStringLiteral("global.background.border.container"), QStringLiteral("#697987")},
         {QStringLiteral("global.component.grid"), QStringLiteral("#98765e")},
+        {QStringLiteral("global.component.header.primary.background"), QStringLiteral("#865c44")},
+        {QStringLiteral("global.component.header.secondary.background"), QStringLiteral("#496842")},
         {QStringLiteral("global.background.border.zone"), QStringLiteral("#784536")},
         {QStringLiteral("local.toolbar.control.border"), QJsonObject{{QStringLiteral("source"), QStringLiteral("global.background.border.zone")}}},
         {QStringLiteral("state.activated"), QStringLiteral("#1abc9c")}}));
     ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
         {QStringLiteral("global.foreground.primary"), childText.name()},
+        {QStringLiteral("global.foreground.opposite"), childOpposite.name()},
         {QStringLiteral("local.waveform.canvas.background"), QStringLiteral("#986451")},
         {QStringLiteral("local.timeline.shell.background"), QStringLiteral("#6789ab")},
         {QStringLiteral("local.timeline.grid"), QStringLiteral("#573b98")},
         {QStringLiteral("local.waveform.grid"), QStringLiteral("#432791")},
+        {QStringLiteral("local.blueprint.grid.dot"), QStringLiteral("#745792")},
+        {QStringLiteral("local.blueprint.node.waveform"), QStringLiteral("#544924")},
+        {QStringLiteral("local.blueprint.node.header.background"), QStringLiteral("#25436b")},
+        {QStringLiteral("local.blueprint.node.port"), childPort.name()},
+        {QStringLiteral("local.blueprint.connection.containment"), QStringLiteral("#536d84")},
+        {QStringLiteral("nodeGraph.node.shadow"), QStringLiteral("#605c3847")},
+        {QStringLiteral("local.meter.grid"), meterGrid.name(QColor::HexArgb)},
         {QStringLiteral("status.stop"), QStringLiteral("#e74943")},
         {QStringLiteral("border.layout"), QStringLiteral("#685a48")},
         {QStringLiteral("component.background"), QStringLiteral("#404650")},
         {QStringLiteral("state.activated"), childAccent.name()}}, 8));
     ASSERT_TRUE(writeFile(QDir(root.path()).filePath(childId + QStringLiteral("/visuals/waveform.json")),
-        R"json({"colors":{"waveform.grid":"#456789","waveform.dbScale.grid":"#456789"}})json"));
+        R"json({"colors":{"waveform.grid":"#456789","waveform.dbScale.grid":"#456789","waveform.rawPeaks.background":"#334455"}})json"));
+    ASSERT_TRUE(writeFile(QDir(root.path()).filePath(childId + QStringLiteral("/visuals/nodeGraph.json")),
+        R"json({"colors":{"nodeGraph.node.borderNormal":"#bd4c6b","nodeGraph.node.waveformCenter":"#829baf"}})json"));
 
     const auto parent = harken::studio::loadThemePackageCandidate(root.path(), parentId);
     const auto child = harken::studio::loadThemePackageCandidate(root.path(), childId);
@@ -242,6 +257,19 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     EXPECT_EQ(childSnapshot->domains.timeline.trackHeaderBackground, childSnapshot->ui.colors.fieldsBackground);
     EXPECT_EQ(childSnapshot->domains.timeline.trackBackground, QColor("#405872"));
     EXPECT_EQ(childSnapshot->domains.blueprint.canvasBackground, QColor("#405872"));
+    EXPECT_EQ(parentSnapshot->domains.blueprint.gridDot, QColor("#98765e"));
+    EXPECT_EQ(childSnapshot->domains.blueprint.gridDot, QColor("#745792"));
+    EXPECT_EQ(parentSnapshot->ui.colors.primaryHeaderBackground, QColor("#865c44"));
+    EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.headerBackground, QColor("#1B2130"));
+    EXPECT_EQ(childSnapshot->domains.nodeGraphNode.headerBackground, QColor("#25436b"));
+    EXPECT_EQ(childSnapshot->domains.nodeGraphNode.bodyNormal, QColor("#222836"));
+    EXPECT_EQ(childSnapshot->domains.blueprint.nodeBorder, childSnapshot->ui.colors.borderZone);
+    EXPECT_EQ(parentSnapshot->domains.blueprint.nodePortBackground, parentSnapshot->ui.colors.activated);
+    EXPECT_EQ(childSnapshot->domains.blueprint.nodePortBackground, childPort);
+    EXPECT_EQ(childSnapshot->domains.blueprint.nodePortForeground, childOpposite);
+    EXPECT_EQ(parentSnapshot->domains.blueprint.connection, QColor("#646464"));
+    EXPECT_EQ(childSnapshot->domains.blueprint.connection, QColor("#536d84"));
+    EXPECT_EQ(childSnapshot->domains.blueprint.shadow, QColor("#605c3847"));
     EXPECT_EQ(parentSnapshot->domains.waveform.canvasBackground, QColor("#405872"));
     EXPECT_EQ(childSnapshot->domains.waveform.canvasBackground, childSnapshot->ui.colors.canvasBackground);
     EXPECT_EQ(childSnapshot->ui.colors.borderZone, QColor("#697987"));
@@ -252,6 +280,14 @@ TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnap
     EXPECT_EQ(parentSnapshot->domains.timeline.grid, QColor("#98765e"));
     EXPECT_EQ(childSnapshot->domains.timeline.grid, parentSnapshot->domains.timeline.grid);
     EXPECT_EQ(childSnapshot->domains.waveform.grid, QColor("#98765e"));
+    const auto checkMeterGrid = [](const harken::studio::MeterStyle& meter, const QColor& expected) {
+        EXPECT_EQ(meter.peakMeter.colors.grid, expected);
+        EXPECT_EQ(meter.spectrumMeter.colors.horizontalGrid, expected);
+        EXPECT_EQ(meter.spectrumMeter.colors.verticalGrid, expected);
+        EXPECT_EQ(meter.spectrogramMeter.colors.grid, expected);
+    };
+    checkMeterGrid(parentSnapshot->domains.meter, QColor("#98765e"));
+    checkMeterGrid(childSnapshot->domains.meter, meterGrid);
     EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
     EXPECT_EQ(childSnapshot->domains.nodeGraphNode.contentValue, childText);
     EXPECT_EQ(childSnapshot->qtPalette.text, childText);

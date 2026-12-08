@@ -40,14 +40,13 @@ void ConnectionPath::notifyPinDestroyed(NodePin* pin)
 
 QColor ConnectionPath::defaultColor()
 {
-    return ThemeManager::instance().snapshot()->domains.blueprint.containment;
+    return ThemeManager::instance().snapshot()->domains.blueprint.connection;
 }
 
 QColor ConnectionPath::displayColor() const
 {
-    const auto& colors = ThemeManager::instance().colors();
-    if (playbackActive_) return colors.play;
-    if (isSelected()) return colors.activated;
+    if (isSelected()) return ThemeManager::instance().snapshot()->domains.blueprint.selected;
+    if (playbackActive_) return ThemeManager::instance().colors().play;
     return defaultColor();
 }
 
@@ -195,25 +194,26 @@ QPainterPath ConnectionPath::shape() const
     return hit;
 }
 
-void ConnectionPath::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
+QPainterPath ConnectionPath::strokeArea(const QTransform& transform) const
 {
-    Q_UNUSED(option)
-    Q_UNUSED(widget)
+    const QPen pen = strokePen(transform);
+    if (pen.color().alpha() == 0) return {};
+    return QPainterPathStroker(pen).createStroke(path());
+}
 
+QPen ConnectionPath::strokePen(const QTransform& transform) const
+{
     const auto& geometry = theme_->ui.metrics;
     qreal width = geometry.connection.lineWidth
         + (playbackActive_ ? geometry.borderWidth : 0) + (isSelected() ? geometry.borderWidth : 0);
     if (detailLevel_ != BlueprintDetailLevel::Full) {
-        const auto transform = painter->worldTransform();
         const qreal scale = std::hypot(transform.m11(), transform.m12());
         const qreal minimumWidth = geometry.connection.lineWidth * (playbackActive_ || isSelected() ? 0.6 : 0.4)
             * ThemeManager::instance().snapshot()->uiScale;
         if (scale > 0.0) width = std::max(width, std::min(geometry.connection.maximumOverviewWidth, minimumWidth / scale));
     }
+    QPen pen(displayColor(), width);
     if (blueprintKind_.has_value()) {
-        Qt::PenStyle penStyle = Qt::SolidLine;
-        QVector<qreal> dashPat;
-
         switch (*blueprintKind_) {
         case BlueprintEdgeKind::Through:
         case BlueprintEdgeKind::Containment:
@@ -222,46 +222,37 @@ void ConnectionPath::paint(QPainter* painter, const QStyleOptionGraphicsItem* op
             break;
         case BlueprintEdgeKind::Send:
         case BlueprintEdgeKind::Override:
-            penStyle = Qt::DashLine;
-            dashPat = {6, 3};
+            pen.setDashPattern({6, 3});
             break;
         case BlueprintEdgeKind::Organization:
-            penStyle = Qt::DashLine;
-            dashPat = {8, 4};
+            pen.setDashPattern({8, 4});
             break;
         }
-
-        painter->setBrush(Qt::NoBrush);
-
-        QPen linePen(displayColor(), width);
-        linePen.setStyle(penStyle);
-        if (penStyle == Qt::DashLine && !dashPat.isEmpty()) {
-            linePen.setDashPattern(dashPat);
-        }
-        painter->setPen(linePen);
-        painter->drawPath(path());
-
-    } else {
-    QPen pen(displayColor(), width);
+        return pen;
+    }
 
     switch (style_) {
     case ConnectionStyle::Dashed:
-        pen.setStyle(Qt::DashLine);
         pen.setDashPattern({5, 3});
         break;
     case ConnectionStyle::Sidechain:
-        pen.setStyle(Qt::DashLine);
         pen.setDashPattern({4, 3});
         break;
     case ConnectionStyle::Solid:
     default:
         break;
     }
+    return pen;
+}
 
-    painter->setPen(pen);
+void ConnectionPath::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
+{
+    Q_UNUSED(option)
+    Q_UNUSED(widget)
+
+    painter->setPen(strokePen(painter->worldTransform()));
     painter->setBrush(Qt::NoBrush);
     painter->drawPath(path());
-    }
 
     if (detailLevel_ == BlueprintDetailLevel::Full && !label_.isEmpty()) {
         QFont labelFont = FontManager::instance().getFont(theme_, FontRole::Caption);
@@ -269,9 +260,9 @@ void ConnectionPath::paint(QPainter* painter, const QStyleOptionGraphicsItem* op
         const QRectF bg = labelRect();
         const auto theme = ThemeManager::instance().snapshot();
         const auto& bp = theme->domains.blueprint;
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(bp.edgeLabelBg);
-        painter->drawRoundedRect(bg, geometry.radiusSmall, geometry.radiusSmall);
+        const int shadowOffset = std::max(1, theme_->ui.metrics.borderWidth);
+        painter->setPen(bp.shadow);
+        painter->drawText(bg.translated(shadowOffset, shadowOffset), Qt::AlignCenter, label_);
         painter->setPen(bp.edgeLabelText);
         painter->drawText(bg, Qt::AlignCenter, label_);
     }
