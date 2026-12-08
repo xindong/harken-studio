@@ -148,6 +148,7 @@ public:
 
     void setItemType(std::optional<ProjectItem::Type> t) { itemType_ = t; update(); }
     std::optional<ProjectItem::Type> itemType() const { return itemType_; }
+    void setIconLogicalId(const QString& id) { if (iconLogicalId_ != id) { iconLogicalId_ = id; update(); } }
 
     void setBlueprintWaveformMode(bool on);
     bool blueprintWaveformMode() const     { return blueprintWaveformMode_; }
@@ -215,6 +216,7 @@ private:
     bool auditionTargetLocked_ = false;
     QColor titleColor_;
     std::optional<ProjectItem::Type> itemType_;
+    QString iconLogicalId_;
     bool    routeGainMode_ = false;
     QList<NodePin*> inputs_;
     QList<NodePin*> outputs_;

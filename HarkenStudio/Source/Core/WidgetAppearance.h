@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QLinearGradient>
 #include <QMargins>
 #include <QSize>
 #include <QString>
@@ -11,6 +12,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 class QWidget;
 
@@ -19,6 +21,7 @@ namespace harken::studio {
 struct ControlVisual
 {
     QColor background;
+    std::optional<QLinearGradient> backgroundGradient;
     QColor backgroundOverlay;
     QColor foreground;
     QColor alternateBackground;

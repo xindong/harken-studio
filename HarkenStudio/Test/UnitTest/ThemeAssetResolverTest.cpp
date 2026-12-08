@@ -60,7 +60,7 @@ bool writePackage(const QString& themesRoot,
                      R"json({"colors":{"curve.attenuationVolume":"#ff112233"}})json")
         && writeFile(QDir(packageRoot).filePath(
                          QStringLiteral("visuals/meter.json")),
-                     R"json({"colors":{"meter.spectrum.fillTop":"#ff22aa44"}})json")
+                     R"json({"colors":{"meter.peakMeter.holdHalo":"#ff22aa44"}})json")
         && writeFile(QDir(packageRoot).filePath(
                          QStringLiteral("visuals/waveform.json")),
                      R"json({"colors":{"waveform.rawPeaks.centerLine":"#ff334455"}})json")

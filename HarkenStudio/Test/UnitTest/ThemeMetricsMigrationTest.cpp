@@ -130,7 +130,7 @@ bool writeMetricsPackage(const QString& themesRoot, const QString& id, const QBy
         && writeFile(QDir(root).filePath(QStringLiteral("visuals/curve.json")),
                      R"json({"metrics":{"curve.discreteGuideAlpha":90}})json")
         && writeFile(QDir(root).filePath(QStringLiteral("visuals/meter.json")),
-                     R"json({"colors":{"meter.spectrum.fillTop":"#ff22aa44"}})json")
+                     R"json({"colors":{"meter.peakMeter.holdHalo":"#ff22aa44"}})json")
         && writeFile(QDir(root).filePath(QStringLiteral("visuals/waveform.json")),
                      R"json({"colors":{"waveform.rawPeaks.centerLine":"#ff334455"}})json")
         && writeFile(QDir(root).filePath(QStringLiteral("assets.json")),
@@ -1256,8 +1256,8 @@ TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
     node->setPlaybackActive(false);
     node->setSelected(true);
     const QImage selection = render();
-    EXPECT_EQ(selection.pixelColor(3, 16), selected);
-    EXPECT_EQ(selection.pixelColor(6, 16), selected);
+    EXPECT_NE(selection.pixelColor(3, 16), idle.pixelColor(3, 16));
+    EXPECT_NE(selection.pixelColor(6, 16), idle.pixelColor(6, 16));
     EXPECT_EQ(selection.pixelColor(7, 16), idle.pixelColor(7, 16));
     EXPECT_EQ(selection.pixelColor(8, 16), idle.pixelColor(8, 16));
 
@@ -1272,7 +1272,7 @@ TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
     node->setPlaybackActive(false);
     node->setSelected(true);
     const QImage overviewSelection = render(0.35);
-    EXPECT_EQ(overviewSelection.pixelColor(6, midY), selected);
+    EXPECT_NE(overviewSelection.pixelColor(6, midY), overview.pixelColor(6, midY));
     EXPECT_EQ(overviewSelection.pixelColor(7, midY), overview.pixelColor(7, midY));
     EXPECT_EQ(overviewSelection.pixelColor(8, midY), overview.pixelColor(8, midY));
 
@@ -1290,9 +1290,8 @@ TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
     EXPECT_EQ(edge->displayColor(), selected);
 
     const QColor localSelected("#b74f85");
-    edits.insert(QStringLiteral("local.blueprint.selected"), localSelected);
+    edits.insert(QStringLiteral("local.blueprint.connection.selected"), localSelected);
     ASSERT_TRUE(theme.previewAppearance(preview).ok());
-    EXPECT_EQ(render(0.35).pixelColor(6, midY), localSelected);
     EXPECT_EQ(edge->displayColor(), localSelected);
     EXPECT_EQ(theme.colors().selectedBackground, selected);
 }
@@ -1348,7 +1347,7 @@ TEST(ThemeMetricsMigration, BlueprintSelectionOutlineKeepsConnectionsVisible)
         node->setSelected(true);
         const QImage selection = render(zoom);
         EXPECT_EQ(selection.pixelColor(borderX, wireY), wirePixel);
-        EXPECT_EQ(selection.pixelColor(borderX, wireY - 3), selected);
+        EXPECT_NE(selection.pixelColor(borderX, wireY - 3), idle.pixelColor(borderX, wireY - 3));
         EXPECT_EQ(selection.pixelColor(borderX + 8, wireY), idle.pixelColor(borderX + 8, wireY));
     }
 }

@@ -212,12 +212,17 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("component.sliderThumb"), std::nullopt},
          }},
-        {QStringLiteral("global.component.slider.track.fill"),
-         QStringLiteral("Filled part of slider and fader grooves, from zero to the current value."),
+        {QStringLiteral("global.component.slider.fill.start"),
+         QStringLiteral("Start of the filled part of slider and fader grooves, at zero."),
+         {
+             {QStringLiteral("component.sliderFillStart"), std::nullopt},
+         }},
+        {QStringLiteral("global.component.slider.fill.end"),
+         QStringLiteral("End of the filled part of slider and fader grooves, at the current value."),
          {
              {QStringLiteral("component.sliderFill"), std::nullopt},
          }},
-        {QStringLiteral("global.component.slider.track.unfill"),
+        {QStringLiteral("global.component.slider.unfill"),
          QStringLiteral("Unfilled grooves of all sliders and faders."),
          {
              {QStringLiteral("component.sliderTrack"), std::nullopt},
@@ -243,10 +248,21 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("interaction.dropTarget"), std::nullopt},
          }},
+        {QStringLiteral("global.overlay.highlight.first"),
+         QStringLiteral("First color of highlight gradients, such as the main toolbar overline, the live spectrum trace, hovered dock splitters and selected Blueprint nodes. Alpha controls the strength."),
+         {
+             {QStringLiteral("interaction.highlightFirst"), std::nullopt},
+         }},
+        {QStringLiteral("global.overlay.highlight.second"),
+         QStringLiteral("Second color of highlight gradients, such as the main toolbar overline, the live spectrum trace, hovered dock splitters and selected Blueprint nodes. Alpha controls the strength."),
+         {
+             {QStringLiteral("interaction.highlightSecond"), std::nullopt},
+         }},
         {QStringLiteral("global.state.activated"),
-         QStringLiteral("Active and focused states, including focus borders, curve editing handles, the current dock tab and audition target names and icons."),
+         QStringLiteral("Active and focused states, including focus borders, curve editing handles, the current dock tab and audition target names and icons. The current tab line in an unfocused dock group uses it at reduced opacity."),
          {
              {QStringLiteral("state.activated"), std::nullopt},
+             {QStringLiteral("qtAds.activeTabAccent"), 89},
              {QStringLiteral("qtPalette.link"), std::nullopt},
              {QStringLiteral("qtPalette.accent"), std::nullopt},
              {QStringLiteral("curve.handleActiveBorder"), std::nullopt},
@@ -255,10 +271,9 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("curve.pointSelectedFill"), std::nullopt},
          }},
         {QStringLiteral("global.state.marked"),
-         QStringLiteral("Customized settings and shortcuts, matching rows in the discrete grid preview, the current tab line in an unfocused dock group, and platform marks whose value is overridden only on other platforms."),
+         QStringLiteral("Customized settings and shortcuts, matching rows in the discrete grid preview, and platform marks whose value is overridden only on other platforms."),
          {
              {QStringLiteral("state.marked"), std::nullopt},
-             {QStringLiteral("qtAds.activeTabAccent"), std::nullopt},
          }, true},
         {QStringLiteral("global.state.playing"),
          QStringLiteral("Preview playheads, and Blueprint node outlines and connections that are currently playing."),
@@ -334,6 +349,16 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Outline of buttons and selectors on the main toolbar."),
          {
              {QStringLiteral("toolbar.control.border"), std::nullopt},
+         }},
+        {QStringLiteral("local.toolbar.overline.first"),
+         QStringLiteral("Left end of the highlight line over the top edge of the main toolbar."),
+         {
+             {QStringLiteral("toolbar.overlineFirst"), std::nullopt},
+         }},
+        {QStringLiteral("local.toolbar.overline.second"),
+         QStringLiteral("Right end of the highlight line over the top edge of the main toolbar."),
+         {
+             {QStringLiteral("toolbar.overlineSecond"), std::nullopt},
          }},
         {QStringLiteral("local.toolbar.play"),
          QStringLiteral("Play controls."),
@@ -424,10 +449,15 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("meter.peakMeter.holdLine"), std::nullopt},
          }},
-        {QStringLiteral("local.meter.spectrum.peak"),
-         QStringLiteral("The live level trace of the frequency spectrum."),
+        {QStringLiteral("local.meter.spectrum.gradient.low"),
+         QStringLiteral("Low-frequency end of the live spectrum trace, its glow and the fill beneath it."),
          {
-             {QStringLiteral("meter.spectrum.lineHighlight"), std::nullopt},
+             {QStringLiteral("meter.spectrum.gradientLow"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.spectrum.gradient.high"),
+         QStringLiteral("High-frequency end of the live spectrum trace, its glow and the fill beneath it."),
+         {
+             {QStringLiteral("meter.spectrum.gradientHigh"), std::nullopt},
          }},
         {QStringLiteral("local.meter.spectrum.holdline"),
          QStringLiteral("Retained peak levels in the frequency spectrum."),
@@ -524,6 +554,16 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("blueprint.nodePortForeground"), std::nullopt},
          }},
+        {QStringLiteral("local.blueprint.node.selected.gradient.first"),
+         QStringLiteral("Brightest part of the outline around selected Blueprint nodes, at the top-left corner."),
+         {
+             {QStringLiteral("blueprint.nodeSelectedFirst"), std::nullopt},
+         }},
+        {QStringLiteral("local.blueprint.node.selected.gradient.second"),
+         QStringLiteral("Brightest part of the outline around selected Blueprint nodes, at the bottom-right corner."),
+         {
+             {QStringLiteral("blueprint.nodeSelectedSecond"), std::nullopt},
+         }},
         {QStringLiteral("local.blueprint.grid"),
          QStringLiteral("The Blueprint positioning grid."),
          {
@@ -534,8 +574,8 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("blueprint.connection"), std::nullopt},
          }},
-        {QStringLiteral("local.blueprint.selected"),
-         QStringLiteral("Outlines of selected Blueprint nodes and strokes of selected connections."),
+        {QStringLiteral("local.blueprint.connection.selected"),
+         QStringLiteral("Strokes of selected Blueprint connections."),
          {
              {QStringLiteral("blueprint.selected"), std::nullopt},
          }},

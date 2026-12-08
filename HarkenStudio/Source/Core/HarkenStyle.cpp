@@ -152,7 +152,8 @@ void paintVisual(QPainter* painter, const QRectF& rect, const ControlVisual& vis
         const QMarginsF inset(visual.borders.left() / 2.0, visual.borders.top() / 2.0,
                               visual.borders.right() / 2.0, visual.borders.bottom() / 2.0);
         const auto fill = rounded ? roundedPath(bounds, radii, inset) : outer;
-        if (visual.background.isValid()) painter->fillPath(fill, visual.background);
+        if (visual.background.isValid())
+            painter->fillPath(fill, visual.backgroundGradient ? QBrush(*visual.backgroundGradient) : QBrush(visual.background));
         if (visual.backgroundOverlay.isValid()) painter->fillPath(fill, visual.backgroundOverlay);
     }
     if (!visual.borders.isNull()) {
@@ -951,7 +952,6 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
             return;
         }
     }
-    const bool iconButton = widget && widget->property("flatIconButton").toBool();
     const char* asset = ThemeAssetIds::NavigationChevronDown;
     bool reverse = false;
     switch (element) {
@@ -994,8 +994,7 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
     const int extent = theme().metrics().iconExtent;
     const auto& colors = theme().colors();
     const QColor normal = (option->state & State_Selected)
-            ? option->palette.color(QPalette::HighlightedText)
-            : (option->state & State_Sunken) && !iconButton ? colors.activatedText : colors.textPrimary;
+            ? option->palette.color(QPalette::HighlightedText) : colors.textPrimary;
     const QColor tint = widget && widget->property("onSwitchTarget").toBool()
         ? option->palette.color(QPalette::ButtonText)
         : option->state & State_Enabled ? normal : colors.disabled(normal);
@@ -1185,7 +1184,7 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
         break;
     case CE_Splitter: {
         const QWidget* owner = qobject_cast<const QSplitterHandle*>(widget) ? widget->parentWidget() : widget;
-        paintVisual(painter, option->rect, theme().widgetAppearance().visual(owner, option->state, u"handle"));
+        paintVisual(painter, option->rect, theme().widgetAppearance().visual(owner, option->state, u"handle"), true);
         return;
     }
     case CE_ProgressBarGroove:

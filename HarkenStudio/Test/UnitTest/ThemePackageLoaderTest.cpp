@@ -128,7 +128,7 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->manifest.id, preset.id);
         EXPECT_EQ(loaded.candidate->manifest.displayName, preset.displayName);
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
-        ASSERT_EQ(loaded.candidate->palettes.size(), 7);
+        ASSERT_EQ(loaded.candidate->palettes.size(), 3);
         QSet<QString> paletteIds;
         for (const auto& palette : loaded.candidate->palettes) {
             SCOPED_TRACE(palette.id.toStdString());
@@ -399,7 +399,7 @@ TEST(ThemePackageLoader, RejectsSymbolicLinkEscapeWhenSupported)
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/curve.json")),
         R"json({"colors":{"curve.attenuationVolume":"#ff112233"},"metrics":{"curve.discreteGuideAlpha":90}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/meter.json")),
-        R"json({"colors":{"meter.spectrum.fillTop":"#ff22aa44","meter.spectrogram.emptyHistory":"#ff102030"},"metrics":{"meter.spectrum.fillTopStop":0.1}})json"));
+        R"json({"colors":{"meter.peakMeter.holdHalo":"#ff22aa44","meter.spectrogram.emptyHistory":"#ff102030"},"metrics":{"meter.spectrum.fillTopStop":0.1}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/waveform.json")),
         R"json({"colors":{"waveform.rawPeaks.centerLine":"#ff334455"}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("assets.json")),

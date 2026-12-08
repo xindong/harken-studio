@@ -149,20 +149,18 @@ void MainToolBar::paintEvent(QPaintEvent* event)
 {
     QToolBar::paintEvent(event);
     const auto& theme = ThemeManager::instance();
-    const auto& colors = theme.colors().toolbarUnderline;
-    if (!colors)
-        return;
-
-    QLinearGradient underline(0, 0, width(), 0);
-    underline.setColorAt(0, Qt::transparent);
-    underline.setColorAt(0.14, colors->at(0));
-    underline.setColorAt(0.38, colors->at(1));
-    underline.setColorAt(0.62, colors->at(2));
-    underline.setColorAt(0.86, colors->at(3));
-    underline.setColorAt(1, Qt::transparent);
-    const int lineHeight = qMax(1, theme.metrics().borderWidth);
+    const auto& colors = theme.colors();
+    const auto clear = [](QColor color) {
+        color.setAlpha(0);
+        return color;
+    };
+    QLinearGradient overline(0, 0, width(), 0);
+    overline.setColorAt(0, clear(colors.toolbarOverlineFirst));
+    overline.setColorAt(0.14, colors.toolbarOverlineFirst);
+    overline.setColorAt(0.86, colors.toolbarOverlineSecond);
+    overline.setColorAt(1, clear(colors.toolbarOverlineSecond));
     QPainter painter(this);
-    painter.fillRect(0, height() - lineHeight, width(), lineHeight, underline);
+    painter.fillRect(0, 0, width(), qMax(1, theme.metrics().borderWidth), overline);
 }
 
 QToolButton* MainToolBar::addLeadingAction(QAction* action, const QString& objectName)

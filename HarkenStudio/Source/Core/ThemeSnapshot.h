@@ -66,6 +66,8 @@ struct ThemeColors
     QColor toolbarBackground;
     QColor toolbarControlBackground;
     QColor toolbarControlBorder;
+    QColor toolbarOverlineFirst;
+    QColor toolbarOverlineSecond;
     QColor shellFooterBackground;
     QColor primaryHeaderBackground;
     QColor secondaryHeaderBackground;
@@ -76,6 +78,8 @@ struct ThemeColors
     QColor hoverOverlay;
     QColor selectedBackground;
     QColor dropTargetOverlay;
+    QColor highlightFirst;
+    QColor highlightSecond;
 
     QColor borderPanel;
     QColor borderZone;
@@ -114,8 +118,6 @@ struct ThemeColors
 
     QColor shellCloseHover;
     QColor shellClosePressed;
-    std::optional<std::array<QColor, 4>> toolbarUnderline;
-    std::optional<std::array<QColor, 4>> startupWave;
 
     QColor categoricalColor(int index) const
     {
@@ -744,15 +746,8 @@ struct MeterStyle
     struct Spectrum {
         struct Colors {
             QColor canvasBackground;
-            QColor fillTop;
-            QColor fillUpperMiddle;
-            QColor fillLowerMiddle;
-            QColor fillBottom;
-            QColor lineGlowWide;
-            QColor lineGlowMedium;
-            QColor lineGlowNarrow;
-            QColor lineHighlight;
-            std::optional<std::array<QColor, 3>> traceAccentStops;
+            QColor gradientLow;
+            QColor gradientHigh;
             QColor peakLine;
             QColor horizontalGrid;
             QColor verticalGrid;
@@ -842,6 +837,8 @@ struct DomainColors
         QColor canvasBackground;
         QColor gridDot;
         QColor nodeBorder;
+        QColor nodeSelectedFirst;
+        QColor nodeSelectedSecond;
         QColor nodeShellBackground;
         QColor nodePortBackground;
         QColor nodePortForeground;
