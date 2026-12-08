@@ -334,6 +334,8 @@ private:
     FileViewerPanel* focusedFileViewerPanel() const;
     void requestAuditionTarget(ProjectItem* item);
     void setAuditionTarget(ProjectItem* item);
+    void toggleAuditionTargetLock(const QUuid& target);
+    void refreshAuditionTargetMarkers();
     
     void initEmptyProject();
     bool maybeSave();
@@ -454,6 +456,8 @@ private:
     ControlPanel* controlPanel_ = nullptr;
     ads::CDockWidget* controlDock_ = nullptr;
     QUuid auditionTargetGuid_;
+    QUuid followedAuditionTargetGuid_;
+    bool auditionTargetLocked_ = false;
     
     QAction* undoAction_ = nullptr;
     QAction* redoAction_ = nullptr;

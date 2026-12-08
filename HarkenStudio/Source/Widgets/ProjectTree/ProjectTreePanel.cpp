@@ -384,9 +384,11 @@ void ProjectTreePanel::setupTree()
         return item ? new InlineRenameEdit(item->name,
             InlineRenameEdit::projectItemHandler(item->guid), parent) : nullptr;
     });
-    delegate->setActiveRowPredicate([this](const QModelIndex& index) {
+    delegate->setAuditionMarkerProvider([this](const QModelIndex& index) {
         const auto* item = itemMap_.value(treeWidget_->itemFromIndex(index), nullptr);
-        return item && !auditionTarget_.isNull() && item->guid == auditionTarget_;
+        if (!item || auditionTarget_.isNull() || item->guid != auditionTarget_)
+            return TreeRowStyle::AuditionMarker::None;
+        return auditionTargetLocked_ ? TreeRowStyle::AuditionMarker::Locked : TreeRowStyle::AuditionMarker::Following;
     });
     treeWidget_->setItemDelegate(delegate);
     treeWidget_->setEditTriggers(QAbstractItemView::EditKeyPressed);
@@ -1326,10 +1328,11 @@ bool ProjectTreePanel::pingProjectItem(ProjectItem* item)
     return true;
 }
 
-void ProjectTreePanel::setAuditionTarget(const QUuid& guid)
+void ProjectTreePanel::setAuditionTarget(const QUuid& guid, bool locked)
 {
-    if (auditionTarget_ == guid) return;
+    if (auditionTarget_ == guid && auditionTargetLocked_ == locked) return;
     auditionTarget_ = guid;
+    auditionTargetLocked_ = locked;
     treeWidget_->viewport()->update();
 }
 

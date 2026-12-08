@@ -350,6 +350,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("tool.reset"), std::nullopt},
          }},
+        {QStringLiteral("local.toolbar.lockAudition"),
+         QStringLiteral("Background of the locked audition target marker in object trees and Blueprint."),
+         {
+             {QStringLiteral("tool.lockAudition"), std::nullopt},
+         }},
         {QStringLiteral("local.toolbar.remote"),
          QStringLiteral("Toolbar button background while connected to an application."),
          {

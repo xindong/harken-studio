@@ -138,13 +138,12 @@ QPainterPath roundedPath(const QRectF& outer, const std::array<QSizeF, 4>& input
     return path;
 }
 
-void paintVisual(QPainter* painter, QRect rect, const ControlVisual& visual,
+void paintVisual(QPainter* painter, const QRectF& rect, const ControlVisual& visual,
                  bool margins = false)
 {
-    if (margins) rect = rect.marginsRemoved(visual.margin);
-    if (rect.isEmpty()) return;
+    const QRectF bounds = margins ? rect.marginsRemoved(QMarginsF(visual.margin)) : rect;
+    if (bounds.isEmpty()) return;
     painter->save();
-    const QRectF bounds(rect);
     const auto radii = normalizedRadii(bounds, visual.radii);
     const bool rounded = std::any_of(radii.begin(), radii.end(), [](const QSizeF& radius) { return !radius.isNull(); });
     painter->setRenderHint(QPainter::Antialiasing, rounded);
@@ -233,8 +232,9 @@ void paintVisual(QPainter* painter, QRect rect, const ControlVisual& visual,
         const QPixmap pixmap(visual.image);
         if (!pixmap.isNull()) {
             QSize size = pixmap.deviceIndependentSize().toSize();
-            size.scale(size.boundedTo(rect.size()), Qt::KeepAspectRatio);
-            painter->drawPixmap(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size, rect), pixmap);
+            const QRect target = bounds.toRect();
+            size.scale(size.boundedTo(target.size()), Qt::KeepAspectRatio);
+            painter->drawPixmap(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size, target), pixmap);
         }
     }
 }
@@ -369,6 +369,19 @@ private:
     QLineEdit* editor_;
 };
 
+}
+
+void HarkenStyle::paintFlatIconButtonBackground(QPainter& painter, const QRectF& rect,
+                                                const ThemeSnapshot& theme, const QColor& background,
+                                                bool hovered)
+{
+    if (!background.isValid() && !hovered) return;
+    const qreal radius = theme.ui.metrics.radiusCompact;
+    ControlVisual visual;
+    visual.background = background;
+    if (hovered) visual.backgroundOverlay = theme.ui.colors.hoverOverlay;
+    visual.radii.fill(QSizeF(radius, radius));
+    paintVisual(&painter, rect, visual);
 }
 
 HarkenStyle::HarkenStyle(QStyle* baseStyle, ThemeManager* themeManager)

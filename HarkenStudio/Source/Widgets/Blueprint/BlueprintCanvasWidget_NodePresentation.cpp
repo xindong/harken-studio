@@ -30,10 +30,11 @@ void BlueprintCanvasWidget::refreshNodeWaveforms_(uint32_t sourceID)
         refresh(nodes.key(), nodes.value());
 }
 
-void BlueprintCanvasWidget::setAuditionTarget(const QUuid& guid)
+void BlueprintCanvasWidget::setAuditionTarget(const QUuid& guid, bool locked)
 {
-    if (auditionTarget_ == guid) return;
+    if (auditionTarget_ == guid && auditionTargetLocked_ == locked) return;
     auditionTarget_ = guid;
+    auditionTargetLocked_ = locked;
     refreshNodeTitles_();
 }
 
@@ -52,6 +53,8 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
     for (const auto& [key, node] : nodeMap_) {
         const auto* item = key.kind == NodeKind::Bus ? manager.findBusItem(key.id)
             : items[itemIndex++];
+        const bool isTarget = item && !auditionTarget_.isNull() && item->guid == auditionTarget_;
+        node->setAuditionTarget(isTarget, isTarget && auditionTargetLocked_);
         if (!item) continue;
         node->setTitle(item->name);
         node->setTitleDirty(item->isDirtyObject());
@@ -68,8 +71,6 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
                 }
             }
         }
-        if (!color.isValid() && item->guid == auditionTarget_)
-            color = colors.activated;
         node->setTitleColor(color);
     }
 }

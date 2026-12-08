@@ -61,7 +61,7 @@ public:
 
     bool selectProjectItem(ProjectItem* item);
     void setSelectedProjectItems(const QList<ProjectItem*>& items);
-    void setAuditionTarget(const QUuid& guid);
+    void setAuditionTarget(const QUuid& guid, bool locked);
     bool pingProjectItem(ProjectItem* item);
 
     ProjectTreeWidget* treeWidget() const { return treeWidget_; }
@@ -86,6 +86,7 @@ public slots:
     void onProjectSaved();
 
 signals:
+    void auditionTargetLockRequested(const QUuid& target);
     void itemSelected(ProjectItem* item);
     void itemDoubleClicked(ProjectItem* item);
     void actionSelected(const QString& actionName);
@@ -139,6 +140,7 @@ protected:
     QMap<QString, QTreeWidgetItem*> categoryFolders_;
 
     QUuid auditionTarget_;
+    bool auditionTargetLocked_ = false;
     ProjectItem* contextItem_ = nullptr;
     QString contextBucketFolder_;
 

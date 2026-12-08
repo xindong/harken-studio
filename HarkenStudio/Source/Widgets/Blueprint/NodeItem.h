@@ -117,6 +117,8 @@ public:
     QColor titleColor() const { return titleColor_; }
     QString displayTitle() const { return titleDirty_ ? title_ + QStringLiteral(" *") : title_; }
     QRectF titleRect() const;
+    void setAuditionTarget(bool target, bool locked = false);
+    QRectF auditionIconRect() const;
     void beginTitleEditing();
     void finishTitleEditing(bool committed);
     bool isTitleEditing() const { return titleEditing_; }
@@ -209,6 +211,8 @@ protected:
 private:
     QString title_;
     bool titleDirty_ = false;
+    bool auditionTarget_ = false;
+    bool auditionTargetLocked_ = false;
     QColor titleColor_;
     std::optional<ProjectItem::Type> itemType_;
     bool    routeGainMode_ = false;
@@ -253,6 +257,8 @@ private:
     void updateContentHeight();
     void refreshContentVisibility_();
     void retireContentProxy_();
+    qreal overviewTitleScale(const QFont& font) const;
+    QRectF titleContentRect() const;
     QRectF titleEditorRect() const;
     QRectF portShellRect(NodePin::Type type) const;
     QRectF nodeRectWithShells() const;

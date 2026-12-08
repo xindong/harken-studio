@@ -46,6 +46,7 @@ static const ThemeColorSources& studioDefaultColorSources()
         {QStringLiteral("local.toolbar.control.border"), QStringLiteral("global.component.button.border")},
         {QStringLiteral("local.toolbar.play"), QStringLiteral("global.state.playing")},
         {QStringLiteral("local.toolbar.stop"), QStringLiteral("global.state.stop")},
+        {QStringLiteral("local.toolbar.lockAudition"), QStringLiteral("global.state.activated")},
         {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("global.background.container.fields")},
         {QStringLiteral("local.timeline.track.background.body"), QStringLiteral("global.background.container.canvas")},
         {QStringLiteral("local.meter.grid"), QStringLiteral("global.component.grid")},

@@ -5,7 +5,10 @@
 
 #include "Core/ContextInfo.h"
 #include "Core/ProjectTypes.h"
+#include "Core/ToolTip.h"
 #include "Widgets/Common/AudioDropTarget.h"
+
+#include <optional>
 
 class QMouseEvent;
 
@@ -13,7 +16,8 @@ namespace harken::studio {
 
 class ProjectTreePanel;
 
-class ProjectTreeWidget : public TreeExpansionWidget, public AudioDropTarget, public IContextInfoSource
+class ProjectTreeWidget : public TreeExpansionWidget, public AudioDropTarget, public IContextInfoSource,
+                          public IItemViewToolTipSource
 {
     Q_OBJECT
 
@@ -27,6 +31,7 @@ public:
     ProjectItem* projectItemAt(const QPoint& localPos) const;
 
     ContextTopic contextTopicAt(const QPoint& pos) const override;
+    QString itemToolTipAt(const QPoint& pos, QRect& area) const override;
 
     bool canDropSelectionOn(ProjectItem* target) const;
     bool canDropSelectionAtBucketRoot(const QString& bucketKey) const;
@@ -43,6 +48,8 @@ signals:
 
 protected:
     bool event(QEvent* event) override;
+    bool viewportEvent(QEvent* event) override;
+    void scrollContentsBy(int dx, int dy) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -59,6 +66,8 @@ protected:
                       const QModelIndex& index) const override;
 
 private:
+    QRect auditionMarkerAt(const QPoint& pos) const;
+    void updateAuditionMarkerPointer(std::optional<QPoint> position);
     void clearDropHighlight();
     QList<ProjectItem*> draggedItems() const;
     QList<PhysicalFolder*> draggedFolders() const;
@@ -70,6 +79,7 @@ private:
     QTreeWidgetItem* highlightedItem_ = nullptr;
     QList<QTreeWidgetItem*> mousePressSelection_;
     QTreeWidgetItem* mousePressCurrent_ = nullptr;
+    QUuid auditionMarkerPressed_;
     bool mouseReleaseHandled_ = false;
 };
 

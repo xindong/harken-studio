@@ -8,6 +8,7 @@
 namespace harken::studio {
 
 class ThemeManager;
+struct ThemeSnapshot;
 
 class HarkenStyle : public QProxyStyle
 {
@@ -17,6 +18,9 @@ public:
     using QProxyStyle::unpolish;
 
     static void refreshWidgetAppearance(QWidget* widget, ThemeManager& manager);
+    static void paintFlatIconButtonBackground(QPainter& painter, const QRectF& rect,
+                                              const ThemeSnapshot& theme, const QColor& background,
+                                              bool hovered);
     void polish(QWidget* widget) override;
     void unpolish(QWidget* widget) override;
     int styleHint(StyleHint hint, const QStyleOption* option = nullptr,

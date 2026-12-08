@@ -71,6 +71,7 @@
         <file alias="pin-filled.svg">Resources/icons/pin-filled.svg</file>
         <file alias="pause.svg">Resources/icons/pause.svg</file>
         <file alias="play.svg">Resources/icons/play.svg</file>
+        <file alias="ear.svg">Resources/icons/ear.svg</file>
         <file alias="curve-s.svg">Resources/icons/curve-s.svg</file>
         <file alias="curve-cubic-ease-out.svg">Resources/icons/curve-cubic-ease-out.svg</file>
         <file alias="curve-quadratic-ease-out.svg">Resources/icons/curve-quadratic-ease-out.svg</file>

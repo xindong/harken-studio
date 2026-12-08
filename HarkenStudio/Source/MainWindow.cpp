@@ -1129,12 +1129,16 @@ void MainWindow::setupAudioEngine()
         if (aiService_)
             aiService_->setConversationScope(
                 aiConversationScope(nullptr));
+        followedAuditionTargetGuid_ = QUuid();
         setAuditionTarget(nullptr);
     });
     connect(&ProjectManager::instance(), &ProjectManager::itemDeleted,
             this, [this](ProjectItem*) {
         if (!currentStandaloneEditorSelection())
             busController_->clearSelection();
+        if (!followedAuditionTargetGuid_.isNull()
+            && !ProjectManager::instance().findItemByGuid(followedAuditionTargetGuid_))
+            followedAuditionTargetGuid_ = QUuid();
         if (!auditionTargetGuid_.isNull() && !auditionTarget())
             setAuditionTarget(nullptr);
     });
@@ -1593,7 +1597,9 @@ void MainWindow::setupCentralDocks()
 {
     auto* blueprintPanel = new BlueprintPanel();
     blueprintCanvas_ = blueprintPanel->canvas();
-    blueprintCanvas_->setAuditionTarget(auditionTargetGuid_);
+    blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    connect(blueprintCanvas_, &BlueprintCanvasWidget::auditionTargetLockRequested,
+            this, &MainWindow::toggleAuditionTargetLock);
     connect(blueprintPanel, &BlueprintPanel::meterDetachRequested, this,
         [this](const QVariantMap& state) {
             auto* panel = createMeterPanelWithId(panelRegistry_->allocatePanelId(QStringLiteral("Meter")), false);
@@ -3754,7 +3760,8 @@ Hierarchy* MainWindow::createHierarchyPanelWithId(int id, bool deferShow, bool d
 {
     auto* panel = new Hierarchy();
     panel->setPanelId(id);
-    panel->setAuditionTarget(auditionTargetGuid_);
+    panel->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    connect(panel, &Hierarchy::auditionTargetLockRequested, this, &MainWindow::toggleAuditionTargetLock);
 
     auto* dock = WorkspaceDockFactory::createDock(dockManager_, {
         tr("Hierarchy"),
@@ -3846,6 +3853,8 @@ void MainWindow::connectSignals()
 {
     connect(projectExplorer_, &ProjectExplorer::itemSelected,
             selectionRouter_, &SelectionRouter::onProjectItemSelected);
+    connect(projectExplorer_, &ProjectExplorer::auditionTargetLockRequested,
+            this, &MainWindow::toggleAuditionTargetLock);
     connect(projectExplorer_, &ProjectExplorer::itemDoubleClicked,
             selectionRouter_, &SelectionRouter::onProjectItemDoubleClicked);
     connect(projectExplorer_, &ProjectExplorer::audioFileSelected,
@@ -5121,19 +5130,39 @@ ProjectItem* MainWindow::auditionTarget() const
 
 void MainWindow::requestAuditionTarget(ProjectItem* item)
 {
-    if (item && ItemTypeCatalog::isAuditionable(item->type))
-        setAuditionTarget(item);
+    if (!item || !ItemTypeCatalog::isAuditionable(item->type)) return;
+    followedAuditionTargetGuid_ = item->guid;
+    if (!auditionTargetLocked_) setAuditionTarget(item);
+}
+
+void MainWindow::toggleAuditionTargetLock(const QUuid& target)
+{
+    if (target != auditionTargetGuid_ || !auditionTarget()) return;
+    auditionTargetLocked_ = !auditionTargetLocked_;
+    if (!auditionTargetLocked_ && followedAuditionTargetGuid_ != auditionTargetGuid_) {
+        if (auto* followed = ProjectManager::instance().findItemByGuid(followedAuditionTargetGuid_)) {
+            setAuditionTarget(followed);
+            return;
+        }
+    }
+    refreshAuditionTargetMarkers();
+}
+
+void MainWindow::refreshAuditionTargetMarkers()
+{
+    if (projectExplorer_)
+        projectExplorer_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    for (auto* hierarchy : allHierarchyPanels())
+        hierarchy->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    if (blueprintCanvas_)
+        blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
 }
 
 void MainWindow::setAuditionTarget(ProjectItem* item)
 {
     auditionTargetGuid_ = item ? item->guid : QUuid();
-    if (projectExplorer_)
-        projectExplorer_->setAuditionTarget(auditionTargetGuid_);
-    for (auto* hierarchy : allHierarchyPanels())
-        hierarchy->setAuditionTarget(auditionTargetGuid_);
-    if (blueprintCanvas_)
-        blueprintCanvas_->setAuditionTarget(auditionTargetGuid_);
+    if (!item) auditionTargetLocked_ = false;
+    refreshAuditionTargetMarkers();
     if (playbackControls_)
         playbackControls_->setAuditionTarget(item);
     refreshPlaybackResetEnabled();

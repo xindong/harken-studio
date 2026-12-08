@@ -50,6 +50,8 @@ const QVector<ThemeAssetCatalogEntry>& themeAssetCatalog()
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/pin-filled.svg")},
         {QString::fromLatin1(AuditionPlay), ThemeAssetKind::Image,
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/play.svg")},
+        {QString::fromLatin1(AuditionTarget), ThemeAssetKind::Image,
+         ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/ear.svg")},
         {QString::fromLatin1(AuditionPause), ThemeAssetKind::Image,
          ThemeBuiltinAssetFallback::File, QStringLiteral(":/icons/pause.svg")},
         {QString::fromLatin1(AuditionStop), ThemeAssetKind::Image,

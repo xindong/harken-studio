@@ -142,8 +142,8 @@
 | Child 选择范围 | 仅当前 Container 的类型匹配直属孩子；父级仅显示归属，不可选 |
 | Waveform | 显示 Child 为 Sound 时当前平台、语言的激活源；其他类型留空；点击有效波形打开对应源编辑器 |
 | 默认列比例 | 除 # 外：Random 为 20% / 20% / 60%，Sequence 为 40% / 60%，Match 为 25% / 25% / 首个条件列 50%；Blend 副表为 40% / 60% |
-| 行试听 | Random、Sequence、Match 选中 Child 行设为试听目标；Inspector 与编辑器保持当前 Container；清选恢复当前层级 Container |
-| 引用替换与刷新 | 成功替换已选 Child 后同步试听目标；其他行编辑、被动刷新和焦点变化不接管目标 |
+| 行试听 | 试听跟随开启时，Random、Sequence、Match 选中 Child 行设为试听目标，清选恢复当前层级 Container；锁定试听时保留已固定对象。Inspector 与编辑器保持当前 Container |
+| 引用替换与刷新 | 试听跟随开启时，成功替换已选 Child 后同步试听目标；其他行编辑、被动刷新和焦点变化不接管目标 |
 | Control | 未固定时跟随试听目标，固定时保留绑定；Reset 跟随试听目标 |
 | 嵌套与失效 | 双击嵌套 Container 进入并保留返回路径；试听目标被删除（含随祖先子树删除）或工程关闭时清除试听目标 |
 

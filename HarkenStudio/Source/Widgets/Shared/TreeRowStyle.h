@@ -4,6 +4,7 @@
 #include <QStyledItemDelegate>
 #include <Qt>
 #include <functional>
+#include <optional>
 
 class QAbstractItemModel;
 class QPainter;
@@ -16,12 +17,14 @@ namespace harken::studio { class InlineRenameEdit; }
 namespace harken::studio::TreeRowStyle {
 
 constexpr int kBucketRole = Qt::UserRole + 1;
+enum class AuditionMarker { None, Following, Locked };
 
 QTreeWidgetItem* makeFolderRow(const QString& text);
 QTreeWidgetItem* makeBucketRow(const QString& folderKey);
 
 void paintDropHighlight(QPainter* p, const QRect& rowRect);
-void paintItemContents(QPainter* p, const QStyleOptionViewItem& option, bool active = false);
+void paintItemContents(QPainter* p, const QStyleOptionViewItem& option,
+                       AuditionMarker marker = AuditionMarker::None, bool markerHovered = false);
 
 void paintBranches(QPainter* painter, const QRect& rect, const QModelIndex& index,
                    const QAbstractItemModel* model, int indentation, bool expanded,
@@ -37,8 +40,11 @@ public:
     using QStyledItemDelegate::QStyledItemDelegate;
     using RenameEditorFactory = std::function<InlineRenameEdit*(QWidget*, const QModelIndex&)>;
     void setRenameEditorFactory(RenameEditorFactory factory);
-    using ActiveRowPredicate = std::function<bool(const QModelIndex&)>;
-    void setActiveRowPredicate(ActiveRowPredicate predicate);
+    using AuditionMarkerProvider = std::function<AuditionMarker(const QModelIndex&)>;
+    void setAuditionMarkerProvider(AuditionMarkerProvider provider);
+    std::optional<QPoint> setAuditionMarkerPointer(std::optional<QPoint> position);
+    std::optional<QPoint> auditionMarkerPointer() const { return auditionMarkerPointer_; }
+    QRect auditionMarkerRect(const QStyleOptionViewItem& option, const QModelIndex& index) const;
 
     void paint(QPainter* p, const QStyleOptionViewItem& option,
                const QModelIndex& index) const override;
@@ -54,7 +60,8 @@ public:
 
 private:
     RenameEditorFactory renameEditorFactory_;
-    ActiveRowPredicate activeRow_;
+    AuditionMarkerProvider auditionMarker_;
+    std::optional<QPoint> auditionMarkerPointer_;
 };
 
 }

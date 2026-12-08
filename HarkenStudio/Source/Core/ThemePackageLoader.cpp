@@ -959,6 +959,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.play", ui.colors.toolPlay);
     COLOR_SLOT("tool.stop", ui.colors.toolStop);
     COLOR_SLOT("tool.reset", ui.colors.toolReset);
+    COLOR_SLOT("tool.lockAudition", ui.colors.toolLockAudition);
     COLOR_SLOT("tool.remote", ui.colors.toolRemote);
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
     COLOR_SLOT("component.sliderTrack", ui.colors.sliderTrack);
@@ -1808,6 +1809,7 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.capture"), QStringLiteral("status.error"));
     inherit(QStringLiteral("tool.reset"), QStringLiteral("status.warning"));
+    inherit(QStringLiteral("tool.lockAudition"), QStringLiteral("state.activated"));
     inherit(QStringLiteral("tool.remote"), QStringLiteral("status.warning"));
     return sources;
 }

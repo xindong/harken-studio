@@ -28,6 +28,26 @@
 
 namespace harken::studio {
 
+QString ProjectTreeWidget::itemToolTipAt(const QPoint& pos, QRect& area) const
+{
+    area = auditionMarkerAt(pos);
+    if (area.isEmpty()) return {};
+    return panel_->auditionTargetLocked_ ? tr("Unlock current audition target")
+                                         : tr("Lock current audition target");
+}
+
+QRect ProjectTreeWidget::auditionMarkerAt(const QPoint& pos) const
+{
+    const auto index = indexAt(pos);
+    const auto* delegate = dynamic_cast<const TreeRowStyle::ItemRowDelegate*>(itemDelegateForIndex(index));
+    if (!panel_ || !index.isValid() || !delegate) return {};
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    option.rect = visualRect(index);
+    const auto marker = delegate->auditionMarkerRect(option, index);
+    return marker.contains(pos) ? marker : QRect();
+}
+
 namespace {
 constexpr int kBucketRole = TreeRowStyle::kBucketRole;
 
@@ -54,6 +74,8 @@ ProjectTreeWidget::ProjectTreeWidget(QWidget* parent)
 {
     setObjectName("ProjectTreeWidget");
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    setMouseTracking(true);
+    viewport()->setMouseTracking(true);
 
     QScrollBar* scrollBar = verticalScrollBar();
     connect(scrollBar, &QScrollBar::rangeChanged, scrollBar,
@@ -77,6 +99,48 @@ bool ProjectTreeWidget::event(QEvent* event)
         return true;
     }
     return QTreeWidget::event(event);
+}
+
+bool ProjectTreeWidget::viewportEvent(QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::Enter:
+        updateAuditionMarkerPointer(static_cast<QEnterEvent*>(event)->position().toPoint());
+        break;
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+        updateAuditionMarkerPointer(static_cast<QMouseEvent*>(event)->position().toPoint());
+        break;
+    case QEvent::Leave:
+    case QEvent::Hide:
+        updateAuditionMarkerPointer(std::nullopt);
+        break;
+    default: break;
+    }
+    return TreeExpansionWidget::viewportEvent(event);
+}
+
+void ProjectTreeWidget::updateAuditionMarkerPointer(std::optional<QPoint> position)
+{
+    auto* delegate = dynamic_cast<TreeRowStyle::ItemRowDelegate*>(itemDelegate());
+    if (!delegate) return;
+    const auto previous = delegate->setAuditionMarkerPointer(position);
+    const auto before = previous ? auditionMarkerAt(*previous) : QRect();
+    const auto after = position ? auditionMarkerAt(*position) : QRect();
+    if (before == after) return;
+    if (!before.isEmpty()) viewport()->update(before);
+    if (!after.isEmpty()) viewport()->update(after);
+}
+
+void ProjectTreeWidget::scrollContentsBy(int dx, int dy)
+{
+    const auto* delegate = dynamic_cast<const TreeRowStyle::ItemRowDelegate*>(itemDelegate());
+    const auto pointer = delegate ? delegate->auditionMarkerPointer() : std::nullopt;
+    const bool hovered = pointer && !auditionMarkerAt(*pointer).isEmpty();
+    TreeExpansionWidget::scrollContentsBy(dx, dy);
+    if (hovered || (pointer && !auditionMarkerAt(*pointer).isEmpty()))
+        viewport()->update();
 }
 
 void ProjectTreeWidget::keyPressEvent(QKeyEvent* event)
@@ -107,6 +171,14 @@ void ProjectTreeWidget::selectAll()
 
 void ProjectTreeWidget::mousePressEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton) {
+        auditionMarkerPressed_ = QUuid();
+        if (!auditionMarkerAt(event->position().toPoint()).isEmpty()) {
+            auditionMarkerPressed_ = panel_->auditionTarget_;
+            event->accept();
+            return;
+        }
+    }
     mousePressSelection_ = selectedItems();
     mousePressCurrent_ = currentItem();
     TreeExpansionWidget::mousePressEvent(event);
@@ -125,6 +197,14 @@ void ProjectTreeWidget::mouseReleaseEvent(QMouseEvent* event)
         TreeExpansionWidget::mouseReleaseEvent(event);
         return;
     }
+    if (!auditionMarkerPressed_.isNull()) {
+        const auto target = auditionMarkerPressed_;
+        auditionMarkerPressed_ = QUuid();
+        if (panel_ && panel_->auditionTarget_ == target && !auditionMarkerAt(event->position().toPoint()).isEmpty())
+            emit panel_->auditionTargetLockRequested(target);
+        event->accept();
+        return;
+    }
     mouseReleaseHandled_ = false;
     TreeExpansionWidget::mouseReleaseEvent(event);
     if (panel_ && !mouseReleaseHandled_
@@ -134,6 +214,10 @@ void ProjectTreeWidget::mouseReleaseEvent(QMouseEvent* event)
 
 void ProjectTreeWidget::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && !auditionMarkerAt(event->position().toPoint()).isEmpty()) {
+        mousePressEvent(event);
+        return;
+    }
     if (event->button() != Qt::LeftButton) {
         const QSignalBlocker blocker(this);
         TreeExpansionWidget::mouseDoubleClickEvent(event);
