@@ -165,6 +165,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#233C5F`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 的对象树在试听目标行右侧显示使用主要前景色的耳朵图标。点击可切换试听锁定，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色 |
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 高亮渐变（Highlight overlay） | `global.overlay.highlight.first`、`global.overlay.highlight.second` | 高亮渐变的首尾两色，中间由渐变过渡。主工具栏上缘光带、实时频谱和蓝图节点选中描边默认继承这两项。Dock 面板之间的调节缝隙悬停时直接使用这两项，只在缝隙中间画一条线，沿缝隙方向从 First 渐变到 Second，两端淡出。线宽为缝隙宽度减去两侧对称的留白，留白取 `(splitterExtent - borderWidth) / 2` 取整，默认 4 像素的缝隙中线宽 2 像素。默认 Alpha 为 90%，消费方另需的透明变化按各自的 Alpha 比例叠乘。Dark 为 `#E633F5FF` 至 `#E62196F3`，Light 为 `#E6007B8B` 至 `#E6326EB4` |
+| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。默认取各色卡激活色的 RGB，Alpha 即强度：Dark 为 `#3300F0FF`，Light 为 `#1F007B8B` |
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区、普通画布与蓝图内部的工具栏、状态栏和嵌入仪表分隔线。蓝图面板的外框由 Dock 绘制 |
 | 时间线边框 | `global.component.table.border` | 控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
 | 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线的刻度短线与坐标网格也使用此色。Meter 使用默认继承此色的 `local.meter.grid`。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
@@ -295,7 +296,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `global.foreground` | 4 | 标题、主要、次要、激活底色上的前景 |
 | `global.background` | 11 | 主外壳顶栏和底栏、工作区、Dock 标题栏、面板、内容区、字段区、画布、浮层、分区和容器边界 |
 | `global.component` | 19 | 依次为 Button.Background、Button.Border、Input.Background、Input.Border、Dropdown.Background、Dropdown.Border，随后是两级标题、网格、表格、滚动条、滑杆和选中背景 |
-| `global.overlay` | 5 | 悬停、禁用、拖放叠色和高亮渐变的首尾两色 |
+| `global.overlay` | 6 | 悬停、禁用、拖放叠色、高亮渐变的首尾两色和环境光 |
 | `global.state` | 7 | 激活、标记、播放中、停止、成功、警告、错误 |
 | `global.series` | 7 | 从 first 到 seventh 的分类色 |
 | `local.toolbar` | 11 | 工具栏底色、控件底色、控件边框、上缘光带的首尾两色、播放、停止、复位、锁定试听、远程连接、数据采集 |
@@ -303,8 +304,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `local.curve` | 3 | Volume、Pitch 和 Fade 曲线。Fade 用于音源波形的淡入淡出曲线及手柄，以及 Grid Editor 中 Selection → Transition 表内 Fade Out、Fade In 单元格的缩略线和点开后的编辑曲线。Mixing 中的曲线按条目使用分类色 |
 | `local.meter` | 13 | 共用网格、Peak 的三个渐变色和保持线、Spectrum 的低频端和高频端渐变色及保持线、Spectrogram 的五个热力色阶 |
 | `local.timeline` | 7 | 网格、轨道表头、轨道正文、Clip 底色、Entry 标记、Exit 标记、游标 |
-| `local.background` | 1 | 蓝图节点端口停靠区底色 |
-| `local.blueprint` | 12 | 画布、节点标题与主体、节点边线、端口背景与前景、节点选中渐变的首尾两色、网格、常态连线、选中连线和阴影 |
+| `local.blueprint` | 13 | 画布、节点标题与主体、端口停靠区、节点边线、端口背景与前景、节点选中渐变的首尾两色、网格、常态连线、选中连线和阴影 |
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、激活色、主要前景、次要前景、成功、警告、错误、标记色十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
 
@@ -322,11 +322,13 @@ Local 只能直接继承当前色卡声明的 `global.*` 职责。继承行在�
 
 采用内置职责目录的主题会将旧的 `global.component.control.*` 色值迁移到 Input 和 Dropdown，对旧 Control 的继承改指向 Input。旧绘制键 `tool.stop` 和 `status.stop` 的配色迁入 `global.state.stop`，两者同时存在时沿用 `tool.stop`。
 
+窗口环境光由覆盖在主窗口和每个浮动面板窗口最上层的光照层绘制，不接收鼠标。晕光取 `global.overlay.bloom`，是一团以窗口底边中点略下方为中心、按窗口宽高拉伸的椭圆径向光，半径为宽高的 90%，从底部向上淡出，窗口上部约 18% 不着色。各表面保持自己的不透明颜色，光照层在最上方叠加：强度由该职责的 Alpha 决定；Dark 用滤色混合，Light 用正片叠底。绘制画布底色的数据区（蓝图、曲线、滤波器响应、波形、Meter、时间线的画布、标尺和表头）以及外观设置中的颜色色块登记为中性区域，光照层跳过这些区域。菜单、下拉列表和提示框是独立弹出窗口，不受光照层影响。
+
 Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 默认使用独立的琥珀色，Dark 为 `#E8B568`，Light 为 `#915A18`。
 
 Harken 默认选用 Dark。`Dark Try 2` 可在 Color Palette 切换，使用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽和下拉框比表单底板深，按钮略亮。
 
-`Dark Try 2` 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` 到蓝 `#E62A7FD4`，主工具栏上缘光带和实时频谱随之呈现绿到蓝的过渡。滑杆填充从绿 `#3DBA4E` 渐变到蓝 `#2A7FD4`。
+`Dark Try 2` 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` 到蓝 `#E62A7FD4`，主工具栏上缘光带和实时频谱随之呈现绿到蓝的过渡。滑杆填充从绿 `#3DBA4E` 渐变到蓝 `#2A7FD4`。环境光取青 `#33B6E5` 的 20%（`#3333B6E5`）。
 
 | 局部职责 | 默认继承源 |
 |---|---|
@@ -352,7 +354,7 @@ Harken 默认选用 Dark。`Dark Try 2` 可在 Color Palette 切换，使用 Ban
 
 Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中节点沿边缘画一条细亮线，覆盖在节点边线上，与节点边线同宽，常规视图下为 1 个逻辑像素。亮线在左上最亮，使用 `local.blueprint.node.selected.gradient.first`；在右下最亮，使用 `local.blueprint.node.selected.gradient.second`；从两处沿边缘向两侧淡出到透明，淡出处露出节点原有边线。亮线外侧有两层淡光晕，分别按 12% 和 20% 的 Alpha 比例叠乘，宽度不超过选中区。选中连线使用 `local.blueprint.connection.selected`。连线经过外圈描边时保持可见。试听目标在蓝图节点标题右侧显示使用主要前景色的耳朵图标，简约节点同样显示。点击耳朵可锁定或解锁试听目标，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色。标题文字和对象图标保留各自的正常前景或媒体诊断色。
 
-节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.background.node.shell.background`，Dark 为 `#151B27`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
+节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.blueprint.node.shell.background`，Dark 为 `#151B27`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
 
 端口轮廓和折叠、展开控件的底色使用 `local.blueprint.node.port.background`，折叠、展开符号使用 `local.blueprint.node.port.foreground`。插口内的线头沿用连线颜色，随播放和选中状态更新。线头周围的空隙透出停靠区或画布。旧的 `local.blueprint.node.port` 和 `local.blueprint.port.audio` 自定义迁入端口背景。连线常态使用 `local.blueprint.connection`，Dark 为 `#646464`，Light 为 `#74859A`。原 `local.blueprint.connection.containment` 自定义迁入 Connection。节点和连线标签文字共用 `local.blueprint.shadow`。
 

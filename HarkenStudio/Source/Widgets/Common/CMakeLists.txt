@@ -3,6 +3,8 @@
 # Consumers: harken_editor_lib, harken_editor_blueprint (NodeItem uses WaveformRenderer)
 
 add_library(harken_editor_common STATIC
+    AmbientLightLayer.cpp
+    AmbientLightLayer.h
     AmplitudeAxis.cpp
     AmplitudeAxis.h
     AmplitudeCurvePopup.cpp

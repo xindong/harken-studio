@@ -1,4 +1,5 @@
 #include "TimelineRuler.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeLayout.h"
 
 #include "TimelineEditorPanel.h"
@@ -30,6 +31,7 @@ TimelineRuler::TimelineRuler(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent)
     , panel_(panel)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineRuler"));
     setMouseTracking(true);
     setFocusPolicy(Qt::ClickFocus);

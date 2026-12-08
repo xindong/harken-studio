@@ -1409,7 +1409,7 @@ TEST(ThemeMetricsMigration, BlueprintPortsFollowShellEdgesWithoutMovingTheirRows
     auto& colors = preview.colors[preview.themeId][preview.paletteId];
     const QColor shell("#154354");
     const QColor border("#b37448");
-    colors.insert(QStringLiteral("local.background.node.shell.background"), shell);
+    colors.insert(QStringLiteral("local.blueprint.node.shell.background"), shell);
     colors.insert(QStringLiteral("local.blueprint.node.border"), border);
     colors.insert(QStringLiteral("local.blueprint.shadow"), Qt::transparent);
     ASSERT_TRUE(theme.previewAppearance(preview).ok());

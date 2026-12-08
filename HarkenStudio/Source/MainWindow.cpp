@@ -91,6 +91,7 @@
 #include "Widgets/ControlPanel/ControlPanel.h"
 #include "Widgets/MainToolBar/MainToolBar.h"
 #include "Widgets/MainToolBar/PlaybackControls.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Widgets/Common/ToolBarComboBox.h"
 #include "Monitor/MonitorAdapter.h"
 #include "Monitor/MonitorCaptureControlHost.h"
@@ -1647,6 +1648,9 @@ void MainWindow::configureDockManager()
     QtAdsThemeAdapter::applyIcons(
         themeManager.assetResolver(), themeManager.snapshot());
     dockManager_ = QtAdsThemeAdapter(themeManager.snapshot()).createDockManager(this);
+    AmbientLightLayer::install(this);
+    connect(dockManager_, &ads::CDockManager::floatingWidgetCreated,
+            this, [](ads::CFloatingDockContainer* fw) { AmbientLightLayer::install(fw); });
 
 #if defined(HARKEN_HAS_QWINDOWKIT) && defined(Q_OS_WIN)
     connect(dockManager_, &ads::CDockManager::floatingWidgetCreated,

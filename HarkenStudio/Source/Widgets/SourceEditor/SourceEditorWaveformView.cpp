@@ -1,4 +1,5 @@
 #include "SourceEditorWaveformView.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/AssetPipeline/MediaPool.h"
 
 #include "Core/SoundSourceSemantics.h"
@@ -42,6 +43,7 @@ SourceEditorWaveformView::SourceEditorWaveformView(QWidget* parent, Presentation
     : QWidget(parent)
     , presentation_(presentation)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("sourceEditorWaveform"));
     ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
         setMinimumHeight(metrics.panel.minimumHeight);

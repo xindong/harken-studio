@@ -946,6 +946,7 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("interaction.dropTarget", ui.colors.dropTargetOverlay);
     COLOR_SLOT("interaction.highlightFirst", ui.colors.highlightFirst);
     COLOR_SLOT("interaction.highlightSecond", ui.colors.highlightSecond);
+    COLOR_SLOT("interaction.bloom", ui.colors.bloom);
     COLOR_SLOT("border.layout", ui.colors.borderPanel);
     COLOR_SLOT("border.container", ui.colors.borderZone);
     COLOR_SLOT("component.border", ui.colors.inputBorder);

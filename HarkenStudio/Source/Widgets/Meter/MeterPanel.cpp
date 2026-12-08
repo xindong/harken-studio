@@ -1,5 +1,6 @@
 #include "MeterPanel.h"
 #include "Core/ThemeLayout.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 
 #include "Core/AudioEngine.h"
 #include "Core/FontManager.h"
@@ -120,6 +121,7 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
         [this](int index) { setMode(static_cast<Mode>(modeSelector_->itemData(index).toInt())); });
     canvas_ = new QWidget(this);
     canvas_->setObjectName(QStringLiteral("meterCanvas"));
+    AmbientLightLayer::exclude(canvas_);
     canvas_->setMouseTracking(true);
     canvas_->installEventFilter(this);
     root->addWidget(canvas_, 1);

@@ -65,6 +65,7 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.dropTargetOverlay = QColor("#2400F0FF");
     colors.highlightFirst = QColor("#E633F5FF");
     colors.highlightSecond = QColor("#E62196F3");
+    colors.bloom = QColor("#3300F0FF");
 
     colors.borderPanel = QColor("#313848");
     colors.borderZone = colors.borderPanel;
@@ -300,6 +301,7 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.dropTargetOverlay = QColor("#24007B8B");
     colors.highlightFirst = QColor("#E6007B8B");
     colors.highlightSecond = QColor("#E6326EB4");
+    colors.bloom = QColor("#1F007B8B");
     colors.borderPanel = QColor("#BCC7D3");
     colors.borderZone = colors.borderPanel;
     colors.inputBorder = QColor("#8D9EAF");

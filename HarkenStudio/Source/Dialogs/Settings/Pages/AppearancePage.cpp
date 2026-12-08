@@ -1,5 +1,6 @@
 #include "Dialogs/Settings/Pages/AppearancePage.h"
 #include "Core/ThemeLayout.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 
 #include "Core/AppSettings.h"
 #include "Core/ContextInfo.h"
@@ -119,6 +120,7 @@ public:
     ColorValueCell(QWidget* parent, ThemeManager& theme, bool editable, bool local = false)
         : QWidget(parent), swatch_(new ColorSwatchField(this)), label_(new ElidedLabel(this))
     {
+        AmbientLightLayer::exclude(swatch_);
         auto* layout = new QHBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(swatch_, 0, Qt::AlignVCenter);

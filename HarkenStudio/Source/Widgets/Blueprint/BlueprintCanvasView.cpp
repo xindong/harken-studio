@@ -1,6 +1,7 @@
 
 #include "BlueprintCanvasView.h"
 
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeManager.h"
 
 #include <QApplication>
@@ -25,6 +26,7 @@ namespace harken::studio {
 BlueprintCanvasView::BlueprintCanvasView(QWidget* parent)
     : QGraphicsView(parent)
 {
+    AmbientLightLayer::exclude(this);
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

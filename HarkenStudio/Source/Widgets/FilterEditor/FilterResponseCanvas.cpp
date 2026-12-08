@@ -1,5 +1,6 @@
 #include "FilterResponseCanvas.h"
 
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/FontManager.h"
 #include "Core/NumericFormat.h"
 #include "Core/ThemeManager.h"
@@ -20,6 +21,7 @@ namespace harken::studio {
 FilterResponseCanvas::FilterResponseCanvas(QWidget* parent)
     : QWidget(parent)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("FilterResponseCanvas"));
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

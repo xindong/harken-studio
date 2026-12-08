@@ -80,6 +80,7 @@ struct ThemeColors
     QColor dropTargetOverlay;
     QColor highlightFirst;
     QColor highlightSecond;
+    QColor bloom;
 
     QColor borderPanel;
     QColor borderZone;

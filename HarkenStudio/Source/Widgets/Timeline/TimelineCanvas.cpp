@@ -1,4 +1,5 @@
 #include "TimelineCanvas.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeLayout.h"
 
 #include "TimelineEditorPanel.h"
@@ -79,6 +80,7 @@ TimelineCanvas::TimelineCanvas(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent)
     , panel_(panel)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineLaneViewport"));
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
