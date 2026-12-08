@@ -560,12 +560,12 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("blueprint.nodePortForeground"), std::nullopt},
          }},
         {QStringLiteral("local.blueprint.node.selected.gradient.first"),
-         QStringLiteral("Brightest part of the outline around selected Blueprint nodes, at the top-left corner."),
+         QStringLiteral("Lower-left corner of the outline around selected Blueprint nodes, where it is brightest."),
          {
              {QStringLiteral("blueprint.nodeSelectedFirst"), std::nullopt},
          }},
         {QStringLiteral("local.blueprint.node.selected.gradient.second"),
-         QStringLiteral("Brightest part of the outline around selected Blueprint nodes, at the bottom-right corner."),
+         QStringLiteral("Color toward both ends of the outline around selected Blueprint nodes as it fades along the edges."),
          {
              {QStringLiteral("blueprint.nodeSelectedSecond"), std::nullopt},
          }},

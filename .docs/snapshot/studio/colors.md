@@ -352,7 +352,7 @@ Harken 默认选用 Dark。`Dark Try 2` 可在 Color Palette 切换，使用 Ban
 | `local.blueprint.grid` | `global.component.grid` |
 | `local.blueprint.connection.selected` | `global.component.selected` |
 
-Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中节点沿边缘画一条细亮线，覆盖在节点边线上，与节点边线同宽，常规视图下为 1 个逻辑像素。亮线在左上最亮，使用 `local.blueprint.node.selected.gradient.first`；在右下最亮，使用 `local.blueprint.node.selected.gradient.second`；从两处沿边缘向两侧淡出到透明，淡出处露出节点原有边线。亮线外侧有两层淡光晕，分别按 12% 和 20% 的 Alpha 比例叠乘，宽度不超过选中区。选中连线使用 `local.blueprint.connection.selected`。连线经过外圈描边时保持可见。试听目标在蓝图节点标题右侧显示使用主要前景色的耳朵图标，简约节点同样显示。点击耳朵可锁定或解锁试听目标，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色。标题文字和对象图标保留各自的正常前景或媒体诊断色。
+Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中节点沿边缘画一条细亮线，覆盖在节点边线上，与节点边线同宽，常规视图下为 1 个逻辑像素。亮线从左下角向上和向右两个方向沿边缘延伸，各约 2/5 周长，合计约 4/5，未亮的一段落在右上角附近。左下角最亮，使用 `local.blueprint.node.selected.gradient.first`；沿边缘在前 80% 的延伸内过渡到 `local.blueprint.node.selected.gradient.second`；前 65% 保持满亮度，之后平滑淡出到透明，淡出处露出节点原有边线。颜色按周长均匀分布。亮线外侧有两层淡光晕，分别按 12% 和 20% 的 Alpha 比例叠乘，宽度不超过选中区。选中连线使用 `local.blueprint.connection.selected`。连线经过外圈描边时保持可见。试听目标在蓝图节点标题右侧显示使用主要前景色的耳朵图标，简约节点同样显示。点击耳朵可锁定或解锁试听目标，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色。标题文字和对象图标保留各自的正常前景或媒体诊断色。
 
 节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.blueprint.node.shell.background`，Dark 为 `#151B27`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
 

@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QConicalGradient>
 #include <QPainter>
+#include <QtMath>
 #include <QPainterPath>
 #include <QStyleOptionGraphicsItem>
 #include <QGraphicsScene>
@@ -917,19 +918,49 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
                 return path.subtracted(connections);
             };
             const auto& blueprint = theme->domains.blueprint;
+            const qreal perimeter = 2.0 * (nodeRect.width() + nodeRect.height());
+            const auto pointAt = [&](qreal distance) {
+                if (distance < nodeRect.height()) return QPointF(nodeRect.left(), nodeRect.bottom() - distance);
+                distance -= nodeRect.height();
+                if (distance < nodeRect.width()) return QPointF(nodeRect.left() + distance, nodeRect.top());
+                distance -= nodeRect.width();
+                if (distance < nodeRect.height()) return QPointF(nodeRect.right(), nodeRect.top() + distance);
+                distance -= nodeRect.height();
+                return QPointF(nodeRect.right() - distance, nodeRect.bottom());
+            };
+            const auto positionOf = [&](const QPointF& point) {
+                const qreal angle = std::atan2(nodeRect.center().y() - point.y(), point.x() - nodeRect.center().x());
+                return std::fmod(qRadiansToDegrees(angle) + 360.0, 360.0) / 360.0;
+            };
             const auto ring = [&](qreal opacity) {
-                const auto tone = [opacity](QColor color, qreal strength) {
-                    color.setAlphaF(color.alphaF() * opacity * strength);
-                    return color;
+                const auto colorAt = [&](qreal distance) {
+                    const qreal reach = std::min(distance, perimeter - distance) / (perimeter * 0.4);
+                    const auto smooth = [](qreal from, qreal to, qreal value) {
+                        const qreal t = std::clamp((value - from) / (to - from), 0.0, 1.0);
+                        return t * t * (3.0 - 2.0 * t);
+                    };
+                    const qreal strength = 1.0 - smooth(0.65, 1.0, reach);
+                    const qreal mix = smooth(0.0, 0.8, reach);
+                    const QColor& first = blueprint.nodeSelectedFirst;
+                    const QColor& second = blueprint.nodeSelectedSecond;
+                    return QColor::fromRgbF(first.redF() + (second.redF() - first.redF()) * mix,
+                        first.greenF() + (second.greenF() - first.greenF()) * mix,
+                        first.blueF() + (second.blueF() - first.blueF()) * mix,
+                        (first.alphaF() + (second.alphaF() - first.alphaF()) * mix) * opacity * strength);
                 };
-                QConicalGradient gradient(nodeRect.center(), 135.0);
-                gradient.setColorAt(0.0, tone(blueprint.nodeSelectedFirst, 1.0));
-                gradient.setColorAt(0.22, tone(blueprint.nodeSelectedFirst, 0.0));
-                gradient.setColorAt(0.28, tone(blueprint.nodeSelectedSecond, 0.0));
-                gradient.setColorAt(0.5, tone(blueprint.nodeSelectedSecond, 1.0));
-                gradient.setColorAt(0.72, tone(blueprint.nodeSelectedSecond, 0.0));
-                gradient.setColorAt(0.78, tone(blueprint.nodeSelectedFirst, 0.0));
-                gradient.setColorAt(1.0, tone(blueprint.nodeSelectedFirst, 1.0));
+                QConicalGradient gradient(nodeRect.center(), 0.0);
+                const qreal wrap = nodeRect.height() * 1.5 + nodeRect.width();
+                gradient.setColorAt(0.0, colorAt(wrap));
+                gradient.setColorAt(1.0, colorAt(wrap));
+                const qreal corners[] = {0.0, nodeRect.height(), nodeRect.height() + nodeRect.width(),
+                                         nodeRect.height() * 2.0 + nodeRect.width()};
+                for (const qreal corner : corners)
+                    gradient.setColorAt(positionOf(pointAt(corner)), colorAt(corner));
+                constexpr int samples = 120;
+                for (int index = 0; index < samples; ++index) {
+                    const qreal distance = perimeter * index / samples;
+                    gradient.setColorAt(positionOf(pointAt(distance)), colorAt(distance));
+                }
                 return gradient;
             };
             painter->fillPath(band(edge, edge + halo), ring(0.12));
