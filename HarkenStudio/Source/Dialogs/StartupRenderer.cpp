@@ -292,6 +292,8 @@ void StartupRenderer::renderFrame()
         return;
 
     const auto& colors = theme_->colorScheme == ThemeColorScheme::Light ? lightColors : darkColors;
+    const auto& wave = theme_->ui.colors.startupWave;
+    const QColor& background = wave ? wave->front() : colors.background;
     if (!frame.initialized) {
         frame.context.setFormat(format_);
         if (!frame.context.create() || !frame.context.makeCurrent(window_)) {
@@ -324,12 +326,11 @@ void StartupRenderer::renderFrame()
             return;
         }
 
-        const auto& paletteColors = colors.wave;
+        const auto& paletteColors = wave ? *wave : colors.wave;
         QVector4D palette[4];
         for (int i = 0; i < 4; ++i)
             palette[i] = QVector4D(paletteColors[i].redF(), paletteColors[i].greenF(),
                                    paletteColors[i].blueF(), paletteColors[i].alphaF());
-        const QColor& background = colors.background;
         frame.ditherProgram.bind();
         frame.ditherProgram.setUniformValueArray("uPalette", palette, 4);
         frame.ditherProgram.setUniformValue("uBackground",
@@ -404,7 +405,7 @@ void StartupRenderer::renderFrame()
 
     QOpenGLPaintDevice device(QSize(width, height));
     device.setDevicePixelRatio(dpr);
-    drawLogo(device, frame.logo, time, colors.background, colors.logo);
+    drawLogo(device, frame.logo, time, background, colors.logo);
     frame.context.swapBuffers(window_);
     if (!initialFramePresented_.exchange(true, std::memory_order_acq_rel))
         emit initialFramePresented();

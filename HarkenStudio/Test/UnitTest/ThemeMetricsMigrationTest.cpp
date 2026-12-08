@@ -16,6 +16,7 @@
 #include "Widgets/Common/LinearSliderPresenter.h"
 #include "Widgets/Common/VerticalFaderPresenter.h"
 #include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Common/SegmentedControl.h"
 #include "Widgets/Common/TimeAxis.h"
 #include "Widgets/Timeline/TimelineRenderer.h"
 #include "Widgets/Common/ProportionalTreeWidget.h"
@@ -332,6 +333,43 @@ TEST(ThemeControlValidation, CollapsedTreesPreserveAccessibleIdentityAcrossPolis
         }
         observedTree = nullptr;
     }
+}
+
+TEST(ThemeMetricsMigration, SegmentedControlsFollowSelectionAndButtonColorsAcrossPalettes)
+{
+    ensureApp();
+    QTemporaryDir root;
+    auto manager = makeManager(root.path());
+    harken::studio::HarkenStyle style(QStyleFactory::create(QStringLiteral("Fusion")), manager.get());
+    harken::studio::SegmentedControl segments;
+    segments.setAttribute(Qt::WA_DontShowOnScreen);
+    segments.setOptions({{QStringLiteral("First"), 1}, {QStringLiteral("Second"), 2}});
+    auto* selected = segments.button(0);
+    auto* ordinary = segments.button(1);
+    selected->setStyle(&style);
+    ordinary->setStyle(&style);
+    selected->setChecked(true);
+    segments.resize(220, 36);
+    segments.show();
+    QCoreApplication::processEvents();
+
+    const QColor selectionColor("#9A467C");
+    const QColor buttonColor("#486C3D");
+    for (const auto& palette : manager->availablePalettes()) {
+        SCOPED_TRACE(palette.id.toStdString());
+        auto preview = manager->appearance();
+        preview.paletteId = palette.id;
+        auto& edits = preview.colors[preview.themeId][palette.id];
+        edits.insert(QStringLiteral("global.component.selected"), selectionColor);
+        edits.insert(QStringLiteral("global.component.button.background"), buttonColor);
+        ASSERT_TRUE(manager->previewAppearance(preview).ok());
+        QCoreApplication::processEvents();
+        const auto selectedImage = renderWidget(*selected);
+        const auto ordinaryImage = renderWidget(*ordinary);
+        EXPECT_EQ(selectedImage.pixelColor(selectedImage.width() - 6, selectedImage.height() / 2), selectionColor);
+        EXPECT_EQ(ordinaryImage.pixelColor(6, ordinaryImage.height() / 2), buttonColor);
+    }
+    manager->cancelAppearancePreview();
 }
 
 TEST(ThemeMetricsMigration, ColorPreviewPreservesMetricsAndSynchronizesNativePalette)

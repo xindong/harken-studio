@@ -126,14 +126,34 @@ void SpectrumMeterRenderer::render(QPainter& painter,
     fillGradient.setColorAt(metrics.fillBottomStop, colors.fillBottom);
     painter.fillPath(fillPath, fillGradient);
 
+    const auto glow = [&colors](const QColor& color, int opacity) {
+        if (color.isValid())
+            return color;
+        QColor derived = colors.lineHighlight;
+        derived.setAlphaF(derived.alphaF() * opacity / 255.0);
+        return derived;
+    };
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(colors.lineGlowWide, metrics.lineGlowWideWidth));
+    painter.setPen(QPen(glow(colors.lineGlowWide, 12), metrics.lineGlowWideWidth));
     painter.drawPath(linePath);
-    painter.setPen(QPen(colors.lineGlowMedium, metrics.lineGlowMediumWidth));
+    painter.setPen(QPen(glow(colors.lineGlowMedium, 28), metrics.lineGlowMediumWidth));
     painter.drawPath(linePath);
-    painter.setPen(QPen(colors.lineGlowNarrow, metrics.lineGlowNarrowWidth));
+    painter.setPen(QPen(glow(colors.lineGlowNarrow, 70), metrics.lineGlowNarrowWidth));
     painter.drawPath(linePath);
-    painter.setPen(QPen(colors.lineHighlight, metrics.lineHighlightWidth));
+    QBrush trace(colors.lineHighlight);
+    if (const auto& stops = colors.traceAccentStops) {
+        const auto tint = [&colors](QColor color) {
+            color.setAlphaF(color.alphaF() * colors.lineHighlight.alphaF());
+            return color;
+        };
+        QLinearGradient gradient(frame.plotBounds.left(), 0, frame.plotBounds.right(), 0);
+        gradient.setColorAt(0, tint(stops->at(0)));
+        gradient.setColorAt(0.33, tint(stops->at(1)));
+        gradient.setColorAt(0.67, colors.lineHighlight);
+        gradient.setColorAt(1, tint(stops->at(2)));
+        trace = QBrush(gradient);
+    }
+    painter.setPen(QPen(trace, metrics.lineHighlightWidth));
     painter.drawPath(linePath);
 
     QPainterPath peakPath;

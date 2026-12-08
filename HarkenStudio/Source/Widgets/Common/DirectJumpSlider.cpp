@@ -2,6 +2,7 @@
 
 #include "Core/ThemeManager.h"
 
+#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStyle>
@@ -75,7 +76,19 @@ void DirectJumpSlider::paintEvent(QPaintEvent*)
             ? QRect(QPoint(std::min(from, to), groove.top()), QPoint(std::max(from, to), groove.bottom()))
             : QRect(QPoint(groove.left(), std::min(from, to)), QPoint(groove.right(), std::max(from, to)));
         const auto& colors = ThemeManager::instance().colors();
-        painter.fillRect(fill, isEnabled() ? colors.sliderFill : colors.disabled(colors.sliderFill));
+        const QColor end = isEnabled() ? colors.sliderFill : colors.disabled(colors.sliderFill);
+        if (colors.sliderFillStart.isValid() && from != to) {
+            const QPointF startPoint = horizontal ? QPointF(from, 0) : QPointF(0, from);
+            const QPointF endPoint = horizontal ? QPointF(to, 0) : QPointF(0, to);
+            QLinearGradient gradient(startPoint, endPoint);
+            QColor start = isEnabled() ? colors.sliderFillStart : colors.disabled(colors.sliderFillStart);
+            start.setAlphaF(end.alphaF());
+            gradient.setColorAt(0, start);
+            gradient.setColorAt(1, end);
+            painter.fillRect(fill, gradient);
+        } else {
+            painter.fillRect(fill, end);
+        }
     }
 
     option.subControls = QStyle::SC_SliderHandle;

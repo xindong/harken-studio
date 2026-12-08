@@ -24,6 +24,9 @@ public:
     void addCenterWidget(QWidget* widget);
     void addTrailingWidget(QWidget* widget);
 
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
 private:
     void rebuild();
     void rebuildLanguages();
