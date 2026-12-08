@@ -57,7 +57,8 @@ float nodePaintMargin()
 {
     const auto& metrics = ThemeManager::instance().metrics();
     const qreal overviewBorderWidth = metrics.borderWidth * maximumInverseZoom;
-    const qreal selectionMargin = overviewBorderWidth * 0.5 + maximumInverseZoom
+    const qreal maximumBorderWidth = std::max(2.0 * overviewBorderWidth, qreal(metrics.accentBorderWidth));
+    const qreal selectionMargin = maximumBorderWidth * 0.5 + maximumInverseZoom
         + nodeSelectionWidth(metrics, overviewBorderWidth);
     return std::max(nodeShadowMargin(metrics), selectionMargin);
 }
@@ -246,9 +247,7 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
 
     const auto theme = ThemeManager::instance().snapshot();
     const auto& blueprint = theme->domains.blueprint;
-    const QColor fill = playbackActive_ ? theme->ui.colors.play : blueprint.nodePortBackground;
-
-    QColor outline = fill;
+    QColor outline = blueprint.nodePortBackground;
     if (connectState_ == ConnectState::Ok) {
         outline = theme->ui.colors.success;
     } else if (connectState_ == ConnectState::Bad) {
@@ -283,11 +282,6 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
             if (*chainVisibility_ == Qt::Unchecked)
                 painter->drawLine(QPointF(0.0, -2.0), QPointF(0.0, 2.0));
         }
-        if (playbackActive_) {
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(fill, 1.0));
-            painter->drawRect(QRectF(-4.5, -4.5, 9.0, 9.0));
-        }
         painter->restore();
         painter->restore();
         return;
@@ -301,23 +295,19 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
     painter->setPen(QPen(outline, hovered_ || connectState_ != ConnectState::None ? 2.0 : 1.5,
         Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     painter->drawPath(socket);
+    const QRectF wireEnd(-1.5, -1.5, 5.5, 3.0);
     if (connectState_ == ConnectState::Ok) {
-        painter->fillRect(QRectF(-1.5, -1.5, 5.5, 3.0), ConnectionPath::defaultColor());
+        painter->fillRect(wireEnd, ConnectionPath::defaultColor());
     } else if (!connections_.isEmpty()) {
-        const ConnectionPath* highlighted = connections_.front();
+        const ConnectionPath* wire = connections_.front();
         for (const auto* connection : connections_) {
             if (connection->isSelected()) {
-                highlighted = connection;
+                wire = connection;
                 break;
             }
-            if (connection->playbackActive()) highlighted = connection;
+            if (connection->playbackActive()) wire = connection;
         }
-        painter->fillRect(QRectF(-1.5, -1.5, 5.5, 3.0), highlighted->displayColor());
-    }
-    if (playbackActive_) {
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(fill, 1.0));
-        painter->drawRect(QRectF(-4.5, -4.5, 9.0, 9.0));
+        painter->fillRect(wireEnd, wire->displayColor());
     }
     if (connectState_ != ConnectState::None) {
         painter->setBrush(Qt::NoBrush);
@@ -347,7 +337,7 @@ float NodeItem::defaultWidth()
 
 QSizeF NodeItem::sceneBodySize() const
 {
-    return shape().boundingRect().size() * scale();
+    return QSizeF(width_, height_) * scale();
 }
 
 NodeItem::NodeItem(const QString& title, QGraphicsItem* parent)
@@ -355,6 +345,7 @@ NodeItem::NodeItem(const QString& title, QGraphicsItem* parent)
     , title_(title)
     , width_(defaultWidth())
     , paintMargin_(nodePaintMargin())
+    , portShellThickness_(nodeMetrics().portShellThickness)
 {
     setFlag(ItemIsMovable);
     setFlag(ItemIsSelectable);
@@ -473,6 +464,7 @@ void NodeItem::setRouteGainMode(bool enabled)
 
 void NodeItem::addInputPin()
 {
+    if (inputs_.isEmpty()) prepareGeometryChange();
     NodePin* pin = new NodePin(NodePin::Input, this);
     inputs_.append(pin);
     updateContentHeight();
@@ -481,6 +473,7 @@ void NodeItem::addInputPin()
 
 void NodeItem::addOutputPin()
 {
+    if (outputs_.isEmpty()) prepareGeometryChange();
     NodePin* pin = new NodePin(NodePin::Output, this);
     outputs_.append(pin);
     updateContentHeight();
@@ -513,16 +506,19 @@ void NodeItem::repositionAllPins_()
 {
     if (titleProxy_) titleProxy_->setGeometry(titleEditorRect());
     const int count = std::max(inputs_.size(), outputs_.size());
-    const QSizeF size(width_, height_);
+    const QRectF bounds = nodeRectWithShells();
     for (int index = 0; index < inputs_.size(); ++index)
-        inputs_[index]->setPos(pinCenter(NodePin::Input, index, count, size, flowDir_, routeGainMode_));
+        inputs_[index]->setPos(bounds.topLeft()
+            + pinCenter(NodePin::Input, index, count, bounds.size(), flowDir_, routeGainMode_));
     for (int index = 0; index < outputs_.size(); ++index)
-        outputs_[index]->setPos(pinCenter(NodePin::Output, index, count, size, flowDir_, routeGainMode_));
+        outputs_[index]->setPos(bounds.topLeft()
+            + pinCenter(NodePin::Output, index, count, bounds.size(), flowDir_, routeGainMode_));
 }
 
 void NodeItem::setCanvasFlowDirection(CanvasFlowDirection dir)
 {
     if (flowDir_ == dir) return;
+    prepareGeometryChange();
     flowDir_ = dir;
     updateContentHeight();
     repositionAllPins_();
@@ -651,6 +647,7 @@ void NodeItem::refreshContentPresentation()
     prepareGeometryChange();
     setScale(1.0 / ThemeManager::instance().snapshot()->uiScale);
     paintMargin_ = nodePaintMargin();
+    portShellThickness_ = nodeMetrics().portShellThickness;
     if (auto* editor = titleEditor())
         editor->setFont(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
     for (auto* pin : inputs_) pin->refreshMetrics();
@@ -788,22 +785,40 @@ void NodeItem::setSubtitle(const QString& s)
 
 QRectF NodeItem::boundingRect() const
 {
-    return QRectF(-paintMargin_, -paintMargin_, width_ + 2 * paintMargin_, height_ + 2 * paintMargin_);
+    return QRectF(-paintMargin_, -paintMargin_, width_ + 2 * paintMargin_, height_ + 2 * paintMargin_)
+        .united(nodeRectWithShells());
 }
 
 QPainterPath NodeItem::shape() const
 {
-    if (routeGainMode_) return routeGainShape(0.0);
     QPainterPath path;
-    path.addRect(QRectF(0.0, 0.0, width_, height_));
+    path.addRect(nodeRectWithShells());
     return path;
 }
 
-QPainterPath NodeItem::routeGainShape(qreal inset) const
+QRectF NodeItem::portShellRect(NodePin::Type type) const
 {
-    QPainterPath path;
-    path.addRect(QRectF(inset, inset, width_ - 2.0 * inset, height_ - 2.0 * inset));
-    return path;
+    const bool input = type == NodePin::Input;
+    if ((input ? inputs_ : outputs_).isEmpty()) return {};
+    const qreal thickness = portShellThickness_;
+    switch (flowDir_) {
+    case CanvasFlowDirection::LR:
+        return {input ? -thickness : width_, 0.0, thickness, height_};
+    case CanvasFlowDirection::RL:
+        return {input ? width_ : -thickness, 0.0, thickness, height_};
+    case CanvasFlowDirection::TB:
+        return {0.0, input ? -thickness : height_, width_, thickness};
+    case CanvasFlowDirection::BT:
+        return {0.0, input ? height_ : -thickness, width_, thickness};
+    }
+    return {};
+}
+
+QRectF NodeItem::nodeRectWithShells() const
+{
+    return QRectF(0.0, 0.0, width_, height_)
+        .united(portShellRect(NodePin::Input))
+        .united(portShellRect(NodePin::Output));
 }
 
 void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
@@ -818,14 +833,31 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     const qreal scale = QStyleOptionGraphicsItem::levelOfDetailFromTransform(painter->worldTransform());
     const qreal inverseZoom = std::min(1.0 / scale, maximumInverseZoom);
     const qreal borderWidth = metrics.borderWidth * (overview ? std::max(1.0, inverseZoom) : 1.0);
+    if (!overview && !routeGainMode_) {
+        const QColor shadowBase = theme->domains.blueprint.shadow;
+        for (int i = 3; i >= 1; --i) {
+            QColor layer = shadowBase;
+            layer.setAlpha(shadowBase.alpha() / (i + 1));
+            const qreal pad = i * metrics.spacingCompact;
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(layer);
+            painter->drawRect(QRectF(metrics.spacingCompact - pad, metrics.spacingXSmall - pad,
+                                     width_ + pad * 2.0, height_ + pad * 2.0));
+        }
+    }
+    const QColor shellBackground = theme->domains.blueprint.nodeShellBackground;
+    painter->fillRect(portShellRect(NodePin::Input), shellBackground);
+    painter->fillRect(portShellRect(NodePin::Output), shellBackground);
     const auto paintBorders = [&] {
+        const qreal strokeWidth = playbackActive_
+            ? (overview ? borderWidth * 2.0 : metrics.accentBorderWidth) : borderWidth;
+        const QColor strokeColor = playbackActive_ ? theme->ui.colors.play : theme->domains.blueprint.nodeBorder;
         painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(theme->domains.blueprint.nodeBorder, borderWidth,
-            Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->setPen(QPen(strokeColor, strokeWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
         painter->drawRect(nodeRect);
         if (isSelected()) {
             const qreal width = nodeSelectionWidth(metrics, overview ? borderWidth : 0.0);
-            const qreal inset = borderWidth * 0.5 + inverseZoom;
+            const qreal inset = strokeWidth * 0.5 + inverseZoom;
             const qreal outset = inset + width;
             const QRectF outer = nodeRect.adjusted(-outset, -outset, outset, outset);
             QPainterPath outline;
@@ -844,12 +876,6 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
                 }
             }
             painter->fillPath(outline, theme->domains.blueprint.selected);
-        }
-        if (playbackActive_) {
-            const qreal inset = metrics.spacingXSmall;
-            const qreal width = overview ? borderWidth * 2.0 : metrics.accentBorderWidth;
-            painter->setPen(QPen(theme->ui.colors.play, width, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-            painter->drawRect(nodeRect.adjusted(inset, inset, -inset, -inset));
         }
     };
     const QColor titleColor = titleColor_.isValid() ? titleColor_ : ngn.titleText;
@@ -888,17 +914,6 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         paintBorders();
         paintContentBody(painter, nodeMetrics().routePadding - nodeMetrics().bodyPadding);
         return;
-    }
-
-    const QColor shadowBase = theme->domains.blueprint.shadow;
-    for (int i = 3; i >= 1; --i) {
-        QColor layer = shadowBase;
-        layer.setAlpha(shadowBase.alpha() / (i + 1));
-        const qreal pad = i * metrics.spacingCompact;
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(layer);
-        painter->drawRect(QRectF(metrics.spacingCompact - pad, metrics.spacingXSmall - pad,
-                                 width_ + pad * 2.0, height_ + pad * 2.0));
     }
 
     painter->fillRect(nodeRect, ngn.bodyNormal);

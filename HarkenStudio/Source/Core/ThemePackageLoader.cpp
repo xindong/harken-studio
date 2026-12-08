@@ -1213,6 +1213,7 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("blueprint.canvasBackground", domains.blueprint.canvasBackground);
     COLOR_SLOT("blueprint.gridDot", domains.blueprint.gridDot);
     COLOR_SLOT("blueprint.nodeBorder", domains.blueprint.nodeBorder);
+    COLOR_SLOT("blueprint.nodeShellBackground", domains.blueprint.nodeShellBackground);
     COLOR_SLOT("blueprint.nodePort", domains.blueprint.nodePortBackground);
     COLOR_SLOT("blueprint.nodePortBackground", domains.blueprint.nodePortBackground);
     COLOR_SLOT("blueprint.nodePortForeground", domains.blueprint.nodePortForeground);

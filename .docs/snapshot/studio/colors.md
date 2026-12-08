@@ -169,7 +169,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线的刻度短线与坐标网格也使用此色。Meter 使用默认继承此色的 `local.meter.grid`。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
 | 标记 | `global.state.marked` | 失焦 Dock 组当前页签的顶线、仅其他平台有覆写的平台标记、自定义快捷键、已自定义的外观值，以及离散网格预演命中行的轴单元格 |
 | 结果与诊断 | `global.state.success`、`global.state.warning`、`global.state.error` | 发布成功、带警告完成、失败、无效引用等状态，蓝图拖线时合法与不合法的目标端口，以及时间序列状态标记、阈值线与 Monitor 游标精度 |
-| 播放状态与停止操作 | `global.state.playing`、`global.state.stop` | Playing 用于预览播放头和蓝图中正在播放的节点、端口及连线。Assistant 的停止生成直接使用全局 Stop，Toolbar 的停止播放默认继承全局 Stop，可在 Toolbar 局部覆盖 |
+| 播放状态与停止操作 | `global.state.playing`、`global.state.stop` | Playing 用于预览播放头、蓝图播放节点的描边和连线。Assistant 的停止生成直接使用全局 Stop，Toolbar 的停止播放默认继承全局 Stop，可在 Toolbar 局部覆盖 |
 | 滚动条 | `global.component.scrollbar.thumb`、`global.component.scrollbar.track` | 面板、画布和控件内的滚动条滑块与轨道。轨道默认透明，显示下层底色 |
 | 分段开关当前项 | `global.component.selected` | Loop 等分段开关的当前项直接使用选中底色。数字、箭头和段文字使用主要前景。旧主题包显式指定的 `component.switchTargetBackground` 仍按包内配色绘制 |
 | 滑杆填充 | `global.component.slider.track.fill` | global.component，Slider fill track。滑杆和推子从 0 到当前值的填充段，不区分是否改动过。Dark 默认 `#378191`，Light 默认 `#4A95A6`；外部主题未声明时继承 `global.state.activated` |
@@ -302,6 +302,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `local.curve` | 3 | Volume、Pitch 和 Fade 曲线。Fade 用于音源波形的淡入淡出曲线及手柄，以及 Grid Editor 中 Selection → Transition 表内 Fade Out、Fade In 单元格的缩略线和点开后的编辑曲线。Mixing 中的曲线按条目使用分类色 |
 | `local.meter` | 12 | 共用网格、Peak 的三个渐变色和保持线、Spectrum 的实时曲线和保持线、Spectrogram 的五个热力色阶 |
 | `local.timeline` | 7 | 网格、轨道表头、轨道正文、Clip 底色、Entry 标记、Exit 标记、游标 |
+| `local.background` | 1 | 蓝图节点端口停靠区底色 |
 | `local.blueprint` | 10 | 画布、节点标题与主体、节点边线、端口背景与前景、网格、常态连线、选中描边和阴影 |
 
 入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、激活色、主要前景、次要前景、成功、警告、错误、标记色十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
@@ -341,9 +342,11 @@ Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各�
 | `local.blueprint.grid` | `global.component.grid` |
 | `local.blueprint.selected` | `global.component.selected` |
 
-Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。选中的节点描边和连线共用 `local.blueprint.selected`。节点选中描边画在节点边界外侧，与边界隔开 1 个视口逻辑像素，在常规视图下默认宽 4 个逻辑像素。连线经过外圈描边时保持可见。试听目标的标题文字和图标与对象树一样使用 `global.state.activated`，已有媒体诊断色优先。
+Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中的节点描边和连线共用 `local.blueprint.selected`。节点选中描边画在节点边界外侧，与边界隔开 1 个视口逻辑像素，在常规视图下默认宽 4 个逻辑像素。连线经过外圈描边时保持可见。试听目标的标题文字和图标与对象树一样使用 `global.state.activated`，已有媒体诊断色优先。
 
-端口轮廓和折叠、展开控件的底色使用 `local.blueprint.node.port.background`，折叠、展开符号使用 `local.blueprint.node.port.foreground`。连线端头周围的空隙透出下方的节点或画布。旧的 `local.blueprint.node.port` 和 `local.blueprint.port.audio` 自定义迁入端口背景。连线常态使用 `local.blueprint.connection`，Dark 为 `#646464`，Light 为 `#74859A`。原 `local.blueprint.connection.containment` 自定义迁入 Connection。节点和连线标签文字共用 `local.blueprint.shadow`。
+节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.background.node.shell.background`，Dark 为 `#151B27`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
+
+端口轮廓和折叠、展开控件的底色使用 `local.blueprint.node.port.background`，折叠、展开符号使用 `local.blueprint.node.port.foreground`。插口内的线头沿用连线颜色，随播放和选中状态更新。线头周围的空隙透出停靠区或画布。旧的 `local.blueprint.node.port` 和 `local.blueprint.port.audio` 自定义迁入端口背景。连线常态使用 `local.blueprint.connection`，Dark 为 `#646464`，Light 为 `#74859A`。原 `local.blueprint.connection.containment` 自定义迁入 Connection。节点和连线标签文字共用 `local.blueprint.shadow`。
 
 使用内置职责目录的色卡会把旧 `local.blueprint.grid.dot` 的配色或继承来源迁到 `local.blueprint.grid`。旧 Control、Value 端口色、Placement、Organization 连线色和节点波形色随主题加载清理。蓝图节点与 Source 波形视图共用波形绘制器。旧 `nodeGraph.node.borderNormal` 和 `nodeGraph.node.waveformCenter` 加载时清理。
 

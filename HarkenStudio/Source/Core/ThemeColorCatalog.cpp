@@ -261,7 +261,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("qtAds.activeTabAccent"), std::nullopt},
          }, true},
         {QStringLiteral("global.state.playing"),
-         QStringLiteral("Preview playheads, and Blueprint nodes, ports and connections that are currently playing."),
+         QStringLiteral("Preview playheads, and Blueprint node outlines and connections that are currently playing."),
          {
              {QStringLiteral("status.play"), std::nullopt},
          }},
@@ -483,6 +483,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          QStringLiteral("Playback and edit cursor in the timeline."),
          {
              {QStringLiteral("music.cursor"), std::nullopt},
+         }},
+        {QStringLiteral("local.background.node.shell.background"),
+         QStringLiteral("Background of the docking area along node edges with Blueprint ports."),
+         {
+             {QStringLiteral("blueprint.nodeShellBackground"), std::nullopt},
          }},
         {QStringLiteral("local.blueprint.canvas.background"),
          QStringLiteral("The Blueprint editing canvas."),

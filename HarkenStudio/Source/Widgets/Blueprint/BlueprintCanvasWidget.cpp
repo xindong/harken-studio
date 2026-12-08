@@ -984,12 +984,6 @@ void BlueprintCanvasWidget::refreshPlaybackActivity_()
     const auto activity = projectSignalPathActivity(*project, source->graph(), AudioEngine::instance().playbackPaths());
     for (size_t index = 0; index < activity.portPairs.size(); ++index) {
         auto* node = signalPathNode(index);
-        for (size_t pair = 0; pair < activity.portPairs[index].size(); ++pair) {
-            if (auto* input = node->inputPin(static_cast<int>(pair)))
-                input->setPlaybackActive(activity.portPairs[index][pair]);
-            if (auto* output = node->outputPin(static_cast<int>(pair)))
-                output->setPlaybackActive(activity.portPairs[index][pair]);
-        }
         node->setPlaybackActive(std::any_of(activity.portPairs[index].begin(), activity.portPairs[index].end(),
             [](bool active) { return active; }));
     }
@@ -997,8 +991,6 @@ void BlueprintCanvasWidget::refreshPlaybackActivity_()
         edges_[index]->setPlaybackActive(activity.edges[index]);
         if (auto* gain = signalPathGainNode(index)) {
             gain->setPlaybackActive(activity.edges[index]);
-            gain->inputPin()->setPlaybackActive(activity.edges[index]);
-            gain->outputPin()->setPlaybackActive(activity.edges[index]);
             gainOutputEdges_[index]->setPlaybackActive(activity.edges[index]);
         }
     }

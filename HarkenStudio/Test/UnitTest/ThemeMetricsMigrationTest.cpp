@@ -82,6 +82,7 @@
 #include <QTimer>
 #include <QTreeView>
 #include <QTreeWidget>
+#include <QtMath>
 
 #include <algorithm>
 #include <memory>
@@ -1176,11 +1177,13 @@ TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
     const QColor hover("#ad485c");
     const QColor selected("#427bb8");
     const QColor border("#704394");
+    const QColor playingColor("#54ce63");
     const QColor header("#304e61");
     const QColor body("#302b42");
     edits.insert(QStringLiteral("global.overlay.hover"), hover);
     edits.insert(QStringLiteral("global.component.selected"), selected);
     edits.insert(QStringLiteral("global.background.border.zone"), border);
+    edits.insert(QStringLiteral("global.state.playing"), playingColor);
     edits.insert(QStringLiteral("local.blueprint.node.header.background"), header);
     edits.insert(QStringLiteral("local.blueprint.node.body.background"), body);
     ASSERT_TRUE(theme.previewAppearance(preview).ok());
@@ -1205,6 +1208,14 @@ TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
     QGraphicsSceneHoverEvent enter(QEvent::GraphicsSceneHoverEnter);
     scene.sendEvent(node, &enter);
     EXPECT_TRUE(render() == idle);
+    node->setPlaybackActive(true);
+    const QImage playing = render();
+    EXPECT_EQ(playing.pixelColor(8, 16), playingColor);
+    int playbackStrokePixels = 0;
+    for (int x = 0; x < 16; ++x)
+        if (playing.pixelColor(x, 16) == playingColor) ++playbackStrokePixels;
+    EXPECT_EQ(playbackStrokePixels, theme.metrics().accentBorderWidth);
+    node->setPlaybackActive(false);
     node->setSelected(true);
     const QImage selection = render();
     EXPECT_EQ(selection.pixelColor(3, 16), selected);
@@ -1218,6 +1229,9 @@ TEST(ThemeMetricsMigration, BlueprintInteractionOutlinesFollowSharedThemeColors)
     const int midY = overview.height() / 2;
     EXPECT_EQ(overview.pixelColor(8, midY), border);
     EXPECT_EQ(overview.pixelColor(overview.width() - 12, midY), header);
+    node->setPlaybackActive(true);
+    EXPECT_EQ(render(0.35).pixelColor(8, midY), playingColor);
+    node->setPlaybackActive(false);
     node->setSelected(true);
     const QImage overviewSelection = render(0.35);
     EXPECT_EQ(overviewSelection.pixelColor(6, midY), selected);
@@ -1316,7 +1330,7 @@ TEST(ThemeMetricsMigration, BlueprintPortForegroundOnlyColorsToggleSymbols)
     ASSERT_TRUE(theme.previewAppearance(preview).ok());
 
     NodePin pin(NodePin::Output);
-    const ConnectionPath edge(&pin, nullptr);
+    ConnectionPath edge(&pin, nullptr);
     const QColor surface("#253e53");
     const auto render = [&] {
         QImage image(32, 32, QImage::Format_ARGB32_Premultiplied);
@@ -1331,9 +1345,87 @@ TEST(ThemeMetricsMigration, BlueprintPortForegroundOnlyColorsToggleSymbols)
     const QImage socket = render();
     EXPECT_EQ(socket.pixelColor(14, 14), surface);
     EXPECT_EQ(socket.pixelColor(14, 16), edge.displayColor());
+    edge.setPlaybackActive(true);
+    EXPECT_EQ(edge.displayColor(), theme.colors().play);
+    const QImage playingSocket = render();
+    EXPECT_EQ(playingSocket.pixelColor(14, 16), edge.displayColor());
+    EXPECT_EQ(playingSocket.pixelColor(14, 13), socket.pixelColor(14, 13));
+    edge.setPlaybackActive(false);
+    EXPECT_EQ(render(), socket);
 
     pin.setChainVisibility(Qt::Unchecked);
-    EXPECT_EQ(render().pixelColor(14, 16), foreground);
+    const QImage toggle = render();
+    EXPECT_EQ(toggle.pixelColor(14, 16), foreground);
+    edge.setPlaybackActive(true);
+    EXPECT_EQ(render(), toggle);
+}
+
+TEST(ThemeMetricsMigration, BlueprintPortsFollowShellEdgesWithoutMovingTheirRows)
+{
+    ensureApp();
+    using namespace harken::studio;
+    auto& theme = ThemeManager::instance();
+    const auto restore = qScopeGuard([&] { theme.cancelAppearancePreview(); });
+    auto preview = theme.appearance();
+    preview.themeId = builtinThemeId();
+    preview.paletteId = QStringLiteral("dark");
+    auto& colors = preview.colors[preview.themeId][preview.paletteId];
+    const QColor shell("#154354");
+    const QColor border("#b37448");
+    colors.insert(QStringLiteral("local.background.node.shell.background"), shell);
+    colors.insert(QStringLiteral("local.blueprint.node.border"), border);
+    colors.insert(QStringLiteral("local.blueprint.shadow"), Qt::transparent);
+    ASSERT_TRUE(theme.previewAppearance(preview).ok());
+
+    QGraphicsScene scene;
+    auto* source = new NodeItem(QStringLiteral("Source"));
+    source->addOutputPin();
+    source->setPos(-400, -200);
+    scene.addItem(source);
+    auto* target = new NodeItem(QStringLiteral("Target"));
+    target->addInputPin();
+    target->addInputPin();
+    scene.addItem(target);
+    auto* wire = new ConnectionPath(source->outputPin(), target->inputPin(1));
+    scene.addItem(wire);
+
+    const qreal thickness = theme.metrics().node.portShellThickness;
+    for (const auto direction : {CanvasFlowDirection::RL, CanvasFlowDirection::TB,
+                                 CanvasFlowDirection::BT, CanvasFlowDirection::LR}) {
+        source->setCanvasFlowDirection(direction);
+        target->setCanvasFlowDirection(direction);
+        wire->setBlueprintFlowDirection(direction);
+        target->moveBy(2.0, 3.0);
+        const QSizeF body = target->sceneBodySize() / target->scale();
+        const bool vertical = direction == CanvasFlowDirection::TB || direction == CanvasFlowDirection::BT;
+        const bool reverse = direction == CanvasFlowDirection::RL || direction == CanvasFlowDirection::BT;
+        const QRectF bounds = target->shape().boundingRect();
+        EXPECT_NEAR(vertical ? bounds.height() : bounds.width(),
+                    (vertical ? body.height() : body.width()) + thickness, 0.001);
+        EXPECT_NEAR(vertical ? bounds.width() : bounds.height(),
+                    vertical ? body.width() : body.height(), 0.001);
+        for (int row = 0; row < target->inputCount(); ++row) {
+            const auto* pin = target->inputPin(row);
+            const QPointF nominal = NodeItem::pinCenter(NodePin::Input, row, target->inputCount(), body, direction);
+            EXPECT_NEAR(pin->pos().x(), nominal.x() + (vertical ? 0.0 : (reverse ? thickness : -thickness)), 0.001);
+            EXPECT_NEAR(pin->pos().y(), nominal.y() + (vertical ? (reverse ? thickness : -thickness) : 0.0), 0.001);
+            EXPECT_EQ(scene.itemAt(pin->scenePos(), QTransform()), pin);
+        }
+        EXPECT_EQ(wire->path().pointAtPercent(0), source->outputPin()->scenePos());
+        EXPECT_EQ(wire->path().currentPosition(), target->inputPin(1)->scenePos());
+    }
+
+    const int left = qCeil(thickness) + 8;
+    QImage image(left + 8, 32, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.translate(left + 0.5, 0.5);
+    QStyleOptionGraphicsItem option;
+    target->paint(&painter, &option, nullptr);
+    painter.end();
+    EXPECT_EQ(image.pixelColor(left - qRound(thickness * 0.5), 16), shell);
+    EXPECT_EQ(image.pixelColor(left, 16), border);
+    EXPECT_EQ(image.pixelColor(left - qCeil(thickness) - 1, 16).alpha(), 0);
 }
 
 TEST(ThemeMetricsMigration, BlueprintWaveformPreviewsFollowSharedColors)
