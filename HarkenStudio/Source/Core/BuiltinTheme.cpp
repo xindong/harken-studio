@@ -102,6 +102,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.toolLockAudition = colors.activated;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
+    colors.toolOriginal = QColor("#85E255");
+    colors.toolConverted = QColor("#D4A42A");
 
     colors.shellCloseHover = QColor("#E81123");
     colors.shellClosePressed = QColor("#F1707A");
@@ -335,6 +337,8 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.toolLockAudition = colors.activated;
     colors.toolRemote = colors.warning;
     colors.toolCapture = colors.error;
+    colors.toolOriginal = QColor("#A87312");
+    colors.toolConverted = QColor("#326EB4");
     colors.shellCloseHover = QColor("#C93042");
     colors.shellClosePressed = QColor("#A92234");
 

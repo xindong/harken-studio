@@ -368,13 +368,13 @@ QWidget#playbackControls {
 QWidget#playbackControls QToolButton {
     border-radius: 0;
 }
-QWidget#playbackControls QToolButton#playBtn[layoutDirection="LeftToRight"],
+QWidget#playbackControls QToolButton#playBtn[clusterStart="true"][layoutDirection="LeftToRight"],
 QWidget#playbackControls QToolButton#resetBtn[layoutDirection="RightToLeft"] {
     border-top-left-radius: @radiusMedium@px;
     border-bottom-left-radius: @radiusMedium@px;
 }
 QWidget#playbackControls QToolButton#resetBtn[layoutDirection="LeftToRight"],
-QWidget#playbackControls QToolButton#playBtn[layoutDirection="RightToLeft"] {
+QWidget#playbackControls QToolButton#playBtn[clusterStart="true"][layoutDirection="RightToLeft"] {
     border-top-right-radius: @radiusMedium@px;
     border-bottom-right-radius: @radiusMedium@px;
 }

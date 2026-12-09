@@ -106,6 +106,8 @@ struct ThemeColors
     QColor toolLockAudition;
     QColor toolRemote;
     QColor toolCapture;
+    QColor toolOriginal;
+    QColor toolConverted;
 
     QColor sliderTrack;
     QColor scrollbarThumb;
