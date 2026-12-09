@@ -1425,15 +1425,6 @@ QWidget#embeddedEditorTitleBar QLabel { background: transparent; color: @textSec
 }
 
 /* ==========================================================================
-   Control Panel
-   ========================================================================== */
-
-#ControlPanel {
-    background-color: @panelBackground@;
-    border-top: @borderWidth@px solid @borderPanel@;
-}
-
-/* ==========================================================================
    Settings dialog semantic roles
    ========================================================================== */
 

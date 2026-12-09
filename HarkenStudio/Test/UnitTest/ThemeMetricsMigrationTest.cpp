@@ -1551,7 +1551,7 @@ TEST(ThemeMetricsMigration, BlueprintPanelUsesTheHostOutlineAndKeepsItsInternalS
     manager->cancelAppearancePreview();
 }
 
-TEST(ThemeMetricsMigration, InspectorTableMarkersFollowTheirTableChromeDuringColorPreview)
+TEST(ThemeMetricsMigration, InspectorTableMarkersUseInputBackgroundDuringColorPreview)
 {
     ensureApp();
     using namespace harken::studio;
@@ -1576,14 +1576,14 @@ TEST(ThemeMetricsMigration, InspectorTableMarkersFollowTheirTableChromeDuringCol
     ASSERT_TRUE(sourceMarker && sourceMarker->isVisible());
     ASSERT_TRUE(effectMarker && effectMarker->isVisible());
 
-    const QColor shell("#28374a");
+    const QColor input("#85303b");
     auto preview = theme.appearance();
     preview.themeId = builtinThemeId();
     preview.paletteId = QStringLiteral("dark");
     auto& colors = preview.colors[preview.themeId][preview.paletteId];
-    colors.insert(QStringLiteral("global.component.input.background"), QColor("#85303b"));
+    colors.insert(QStringLiteral("global.component.input.background"), input);
     colors.insert(QStringLiteral("global.component.input.border"), QColor("#187ce0"));
-    colors.insert(QStringLiteral("global.component.table.background.shell"), shell);
+    colors.insert(QStringLiteral("global.component.table.background.shell"), QColor("#28374a"));
     for (const QColor border : {QColor("#b8875a"), QColor("#548c66")}) {
         colors.insert(QStringLiteral("global.component.table.border"), border);
         ASSERT_TRUE(theme.previewAppearance(preview).ok());
@@ -1593,9 +1593,9 @@ TEST(ThemeMetricsMigration, InspectorTableMarkersFollowTheirTableChromeDuringCol
         const auto effectRect = effectMarker->rect();
         const int sourceMidY = sourceRect.center().y();
         const int effectMidY = effectRect.center().y();
-        EXPECT_EQ(image.pixelColor(sourceMarker->mapTo(&panel, sourceRect.center())), shell);
+        EXPECT_EQ(image.pixelColor(sourceMarker->mapTo(&panel, sourceRect.center())), input);
         EXPECT_EQ(image.pixelColor(sourceMarker->mapTo(&panel, QPoint(0, sourceMidY))), border);
-        EXPECT_EQ(image.pixelColor(effectMarker->mapTo(&panel, effectRect.center())), shell);
+        EXPECT_EQ(image.pixelColor(effectMarker->mapTo(&panel, effectRect.center())), input);
         EXPECT_EQ(image.pixelColor(effectMarker->mapTo(&panel, QPoint(effectRect.right(), effectMidY))), border);
     }
 }
@@ -1623,15 +1623,11 @@ TEST(ThemeMetricsMigration, OwnedPanelSurfaceSurvivesVisibilityAndColorPreview)
         const auto origin = panel.mapTo(&window, QPoint());
         EXPECT_EQ(image.pixelColor(origin + QPoint(1, panel.height() / 2)),
                   manager->colors().panelBackground);
-        EXPECT_EQ(image.pixelColor(origin + QPoint(panel.width() / 2, 0)),
-                  manager->colors().borderPanel);
         EXPECT_EQ(panel.geometry(), geometry);
     };
     check("initial show");
     panel.hide();
     auto preview = manager->appearance();
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.border.panel"),
-                                             QColor(QStringLiteral("#945bd1")));
     preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.background.panel"),
                                              QColor(QStringLiteral("#1a2836")));
     ASSERT_TRUE(manager->previewAppearance(preview).ok());

@@ -238,13 +238,12 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
     const auto& colors = snapshot->ui.colors;
     const bool available = isEnabled() && !(field_ && QtControlSkin::isUnavailable(field_));
     const auto shown = [&](const QColor& color) { return available ? color : colors.disabled(color); };
-    QColor background = surface_ == Surface::TableFrame ? colors.tableShellBackground : QColor(Qt::transparent);
+    QColor background = colors.inputBackground;
     QColor edge = colors.tableBorder;
     if (surface_ == Surface::Field) {
         const bool dropdown = qobject_cast<QComboBox*>(field_.data());
         const bool segmented = field_ && field_->property("segmentedControl").toBool();
-        background = shown(dropdown ? colors.dropdownBackground
-            : segmented ? colors.buttonBackground : colors.inputBackground);
+        background = shown(background);
         edge = shown(dropdown ? colors.dropdownBorder
             : segmented ? colors.buttonBorder : colors.inputBorder);
     }

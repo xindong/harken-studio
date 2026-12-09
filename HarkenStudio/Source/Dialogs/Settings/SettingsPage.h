@@ -27,7 +27,6 @@ protected:
     void showError(const QString& message);
     QVBoxLayout* makePageBody();
     QWidget* makeSection(const QString& title, InspectorTabContainer* tabs = nullptr);
-    QWidget* makeFieldSection(const QString& title);
     QWidget* makeTab(InspectorTabContainer* tabs, const QString& title);
     DialogFormLayout* makeForm();
 
