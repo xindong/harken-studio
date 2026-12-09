@@ -12,7 +12,7 @@ ExtensionPage::ExtensionPage(QWidget* parent)
     : SettingsPage(parent)
 {
     auto* body = makePageBody();
-    auto* developer = makeFieldSection(tr("Developer"));
+    auto* developer = makeSection(tr("Developer"));
     auto* developerForm = makeForm();
     developerModeCheck_ = new QCheckBox();
     developerModeCheck_->setObjectName(QStringLiteral("developerModeCheck"));

@@ -25,7 +25,7 @@ ProjectPublishPage::ProjectPublishPage(QWidget* parent)
 {
     auto* body = makePageBody();
 
-    auto* outputGroup = makeFieldSection(QString());
+    auto* outputGroup = makeSection(QString());
     auto* form = makeForm();
     auto* dirLabel = new QLabel(tr("Publish Directory:"));
 
@@ -48,7 +48,7 @@ ProjectPublishPage::ProjectPublishPage(QWidget* parent)
     static_cast<QVBoxLayout*>(outputGroup->layout())->addLayout(form);
     body->addWidget(outputGroup);
 
-    auto* materialGroup = makeFieldSection(tr("Additional Material"));
+    auto* materialGroup = makeSection(tr("Additional Material"));
     ContextInfo::tag(materialGroup,
         ContextTopic::forPanel(QStringLiteral("settings.publish.additional_material")));
     auto* materialForm = makeForm();

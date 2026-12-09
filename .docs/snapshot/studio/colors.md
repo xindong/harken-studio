@@ -151,7 +151,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 激活底上的前景 | `global.foreground.opposite` | 以激活色实心填充的控件内的文字与单色图标 |
 | 工作区 | `global.background.workspace` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
 | 窗口栏位 | `global.background.shell.header`、`global.background.dock`、`global.background.shell.footer` | Main shell header 用于主窗口、浮动窗口和对话框的标题栏及主菜单栏；Dock header 用于 Dock 标题栏、Dock 页签行和自动隐藏侧栏，Dark 为 `#1B1D21`，Light 与一级标题同色 `#DCE4EC`；Main shell footer 用于窗口底部的日志状态栏 |
-| 面板、内容区、字段区和画布 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields`、`global.background.container.canvas` | Panel 用于 Dock 面板及对话框主体。Content 用于面板内的分类页、树、列表、Information 正文和 Assistant 对话记录。Fields 用于分类页中的表单和属性编辑区，输入控件本体使用 `global.component.input.background`。Canvas 直接控制曲线、仪表、波形和时间线的空画布，并为轨道正文和蓝图局部画布提供默认底色，Dark 为 `#08090A`，Light 为 `#FFFFFF` |
+| 面板、内容区、字段区和画布 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields`、`global.background.container.canvas` | Panel 用于 Dock 面板及对话框主体。Content 用于面板内的分类页、树、列表、Information 正文和 Assistant 对话记录。Fields 用于分类页中由分区边框包住的表单和属性编辑区；没有外框的表单分组、Preferences 与 Project Settings 的普通分组、Effect 编辑器参数区和添加平台对话框沿用所在面板或内容区的底色。输入控件本体使用 `global.component.input.background`。Canvas 直接控制曲线、仪表、波形和时间线的空画布，并为轨道正文和蓝图局部画布提供默认底色，Dark 为 `#08090A`，Light 为 `#FFFFFF` |
 | 面板内页签 | `global.background.container.content` | Inspector 的 Basic、Route 等分类页签和 Preferences、Project Settings 的侧栏当前分类与各自的内容区使用 Content。具体属性编辑区与 Preferences 中完整围框的 Theme Configuration 使用 Fields，相关边线使用分区边框 |
 | 分区标题 | `global.component.header.primary.background`、`global.component.header.secondary.background` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
 | 表格外壳与正文 | `global.component.table.background.shell`、`global.component.table.background.content` | Shell 用于列头、表尾操作栏和图表固定标尺带。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
@@ -237,7 +237,7 @@ Track 与 Segment 的拖动、拉伸吸附对齐线统一使用现有 Track 样�
 
 表格列头使用次要文字；表格内部加粗的分组条目使用标题文字。蓝图对象名称使用常规字重和首要色，绘制、宽度测量与重命名输入框保持一致。蓝图底部栏目的文字，包括 Reset Layout 和缩放比例，使用首要色。Inspector 分类 Tab 的常态文字使用首要色，选中时保留强调色。面包屑当前项与可点击祖先项均使用次要色。
 
-对象引用进入只读、关闭选择入口或整个控件禁用时，名称、图标、底色和边框都按原有颜色（主要、次要或错误色）叠上禁用遮罩，只读时仍可导航。可编辑状态下，继承引用保留次要文字，失效引用保留错误色。Inspector 中继承来的数值和对象引用不再保留主要前景，与其它禁用字段一致。平台标记的常态颜色跟随所在控件。表单标记按所在字段使用 Input、Button 或 Dropdown 底色与边框。Source 的列头与语言分组标记透出所在表头底色，Effect 的表格侧边标记使用 Table.Background.Shell，三处边线都使用 Table.Border。当前平台有覆写时使用激活色填充，仅其他平台有覆写时使用标记色填充。表单字段不可用时，字段标记叠上禁用遮罩，与字段外框保持一致。不可编辑（例如继承）时仍可左键打开各平台取值对比窗，只是不提供右键改写覆写的菜单。`dimmed` 属性统一表示“不可用（只读压暗）”，由 `QtControlSkin::isUnavailable` 与启用状态一起判断；Filter 预览字段不再设置该属性，默认滤波仅以次要色曲线表示。分段控件进入数值编辑时使用主要文字，普通分段选项保持原有层次。
+对象引用进入只读、关闭选择入口或整个控件禁用时，名称、图标、底色和边框都按原有颜色（主要、次要或错误色）叠上禁用遮罩，只读时仍可导航。可编辑状态下，继承引用保留次要文字，失效引用保留错误色。Inspector 中继承来的数值和对象引用不再保留主要前景，与其它禁用字段一致。平台标记的常态底色统一使用 `global.component.input.background`，不随所在控件变化。表单标记的边框按所在字段使用 Input、Button 或 Dropdown 边框；Source 的列头与语言分组标记及 Effect 的表格侧边标记的边线使用 Table.Border。当前平台有覆写时使用激活色填充，仅其他平台有覆写时使用标记色填充。表单字段不可用时，字段标记叠上禁用遮罩，与字段外框保持一致。不可编辑（例如继承）时仍可左键打开各平台取值对比窗，只是不提供右键改写覆写的菜单。`dimmed` 属性统一表示“不可用（只读压暗）”，由 `QtControlSkin::isUnavailable` 与启用状态一起判断；Filter 预览字段不再设置该属性，默认滤波仅以次要色曲线表示。分段控件进入数值编辑时使用主要文字，普通分段选项保持原有层次。
 
 菜单栏标题悬停时使用 `interaction.hover`，展开后使用 `interaction.selected`。在弹出菜单和子菜单中，鼠标或方向键定位到的命令使用 `interaction.selected`。可用命令的文字、快捷键、勾选标记和子菜单箭头使用主要前景，禁用命令为主要前景叠上禁用遮罩。
 
@@ -277,7 +277,7 @@ Harken 将 Qt 原生窗口、输入框、提示框和按钮背景绑定到对应
 
 `HarkenStyle` 负责调色板和几何更新，不将每次 `StyleChange` 当成整棵子树失效。输入观察器仅同步仍被缓存使用的属性，样式层消费变化结果，不重复扫描。真实结构变化引起的后代刷新在事件循环内合并，跳过被祖先覆盖的重复请求及尚未 polish 的控件；首次 polish、显示和样式读取补齐当前外观。Preferences 与业务面板的现有按需创建边界不变。
 
-拥有独立样式表面的自定义 `QWidget` 面板须自行声明背景绘制职责。`ControlPanel` 显式启用样式背景，使现有背景色与顶部边框在展开、重显及颜色预览后仍被绘制；共享样式层不因此扩大自动背景绘制范围。真实面板的像素与几何检查先复现缺失再验证修复，41 项相关测试在原生 Windows 与 offscreen 平台通过，默认主窗口与 #193 前的截图仍逐像素一致。
+拥有独立样式表面的自定义 `QWidget` 面板须自行声明背景绘制职责。`ControlPanel` 显式启用样式背景，使面板底色在展开、重显及颜色预览后仍被绘制。它与其他无页签容器的面板一样直接使用面板底色，不另画顶部边框，Dock 当前页签与面板内容相接；共享样式层不因此扩大自动背景绘制范围。真实面板的像素与几何检查先复现缺失再验证修复，41 项相关测试在原生 Windows 与 offscreen 平台通过，默认主窗口与 #193 前的截图仍逐像素一致。
 
 2026-10-30 启动对照使用 #193 合入前主线 `aaf1d2fe` 与基于 `25befb47` 的样式修复工作区：同机、同编译配置、隔离设置、原生 Windows，每次新进程创建空工程，预热后交替运行五次。main 入口到 Ready 的中位数分别为 966.389 / 1014.414 ms；主窗口结构为 119.142 / 140.861 ms，初始布局为 102.448 / 110.717 ms，工程界面恢复为 111.629 / 121.047 ms。历史时间用于差异审查，不作为必须完全一致的指标。完整启动的离屏路径在 Qt 的 `QWidget::render(QPicture)` 中异常，因此端到端验收采用原生平台，未修改该绘制路径。
 

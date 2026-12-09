@@ -169,14 +169,6 @@ QWidget* SettingsPage::makeSection(const QString& title, InspectorTabContainer* 
     return section;
 }
 
-QWidget* SettingsPage::makeFieldSection(const QString& title)
-{
-    auto* section = makeSection(title);
-    section->setProperty("surfaceRole", QStringLiteral("fields"));
-    section->setAttribute(Qt::WA_StyledBackground);
-    return section;
-}
-
 QWidget* SettingsPage::makeTab(InspectorTabContainer* tabs, const QString& title)
 {
     auto* content = makeSectionContent();
