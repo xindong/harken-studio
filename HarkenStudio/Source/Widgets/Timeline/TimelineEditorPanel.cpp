@@ -35,6 +35,7 @@
 #include "Core/UndoCommands.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 #include "Widgets/Common/FocusFilter.h"
+#include "Widgets/Common/HighlightLineOverlay.h"
 
 #include <QEvent>
 #include <QCoreApplication>
@@ -420,6 +421,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     laneHeaderRulerResizeBar_->setAccessibleName(tr("Resize track headers"));
     laneHeaderRulerResizeBar_->setMouseTracking(true);
     laneHeaderRulerResizeBar_->installEventFilter(this);
+    laneHeaderResizeLine_ = new HighlightLineOverlay(timelinePage_, Qt::Vertical);
     stack_->addWidget(timelinePage_);
 
     connect(themeManager_, &ThemeManager::themeChanged, this, [this] {
@@ -610,10 +612,9 @@ void TimelineEditorPanel::resetLaneHeaderWidth()
 
 void TimelineEditorPanel::setLaneHeaderResizeHighlighted(bool highlighted)
 {
-    laneHeaderResizeHighlighted_ = highlighted;
-    QtControlSkin::setSemanticProperty(laneHeaderResizeBar_, "highlighted", highlighted);
-    if (ruler_)
-        ruler_->update();
+    laneHeaderResizeLine_->setVisible(highlighted);
+    if (highlighted)
+        laneHeaderResizeLine_->raise();
 }
 
 void TimelineEditorPanel::applyLaneHeaderWidth()
@@ -654,6 +655,9 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
         laneHeaderResizeBar_->raise();
         laneHeaderRulerResizeBar_->setGeometry(gapLeft, ruler_->y(), gap, ruler_->height());
         laneHeaderRulerResizeBar_->raise();
+        const int inset = std::max(0, gap - border) / 2;
+        laneHeaderResizeLine_->setGeometry(gapLeft + inset, ruler_->y(), gap - 2 * inset, contents.bottom() - ruler_->y() + 1);
+        laneHeaderResizeLine_->raise();
     }
     refreshHorizontalRange();
     refreshTimelinePaint();
@@ -3334,6 +3338,9 @@ void TimelineEditorPanel::rebuildTimelinePage()
             bar->setFocusPolicy(Qt::ClickFocus);
             bar->setAccessibleName(tr("Resize track height"));
             bar->installEventFilter(this);
+            auto* line = new HighlightLineOverlay(bar, Qt::Horizontal);
+            line->followEdge(Qt::BottomEdge);
+            line->bindProperty("highlighted");
             laneResizeBars_.push_back(bar);
         }
     }

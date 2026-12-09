@@ -146,26 +146,26 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 主要前景 | `global.foreground.primary` | 字段名与字段值、只读有效值、普通正文、菜单文字、顶部项目名称、蓝图对象名称、AI 空状态气泡与提示文字，以及常态操作图标；节点字段名与值一致 |
 | 次要前景 | `global.foreground.secondary` | 注释说明、表格列头、输入占位提示、其他空状态、坐标刻度、单位、状态栏摘要、日志类别、继承引用和面包屑 |
 | 标题前景 | `global.foreground.title` | 已加粗的分节与分组标题，包括 Inspector section、Explorer 的 Assets / Resources、设置与偏好标题、GroupBox、模板标题和表格内部的分组条目 |
-| 禁用遮罩 | `global.overlay.disabled` | 叠加在不可用控件上的半透明层，Alpha 决定强度。禁用时文字、边框、底色、填充和图标各自保留原有颜色，按“原色叠上遮罩”换算：样式表以 `@disabled:<令牌>@` 引用换算后的颜色，代码绘制与 Qt 调色表 Disabled 组、SVG 图标的 Disabled 模式走同一换算。Dark 默认 `#B410151F`、Light 默认 `#B4EEF2F6`（面板底色、Alpha 180）。原 `text.disabled` 及 `qtPalette.disabledText / disabledButtonText / disabledHighlight` 渲染键已删除，不做迁移 |
+| 禁用遮罩 | `global.overlay.disabled` | 叠加在不可用控件上的半透明层，Alpha 决定强度。禁用时文字、边框、底色、填充和图标各自保留原有颜色，按“原色叠上遮罩”换算：样式表以 `@disabled:<令牌>@` 引用换算后的颜色，代码绘制与 Qt 调色表 Disabled 组、SVG 图标的 Disabled 模式走同一换算。Dark 默认 `#9C111316`（面板底色、Alpha 156）、Light 默认 `#B4EEF2F6`（面板底色、Alpha 180）。原 `text.disabled` 及 `qtPalette.disabledText / disabledButtonText / disabledHighlight` 渲染键已删除，不做迁移 |
 | 激活 | `global.state.activated` | 控件激活、焦点与强调边框、曲线编辑点与手柄激活、焦点 Dock 组的当前页签，以及偏离默认值的参数滑块填充段（表示该值改动过、可恢复默认） |
 | 激活底上的前景 | `global.foreground.opposite` | 以激活色实心填充的控件内的文字与单色图标 |
 | 工作区 | `global.background.workspace` | Dock 背板，显示在面板间的缝隙和关闭全部面板后的空区 |
-| 窗口栏位 | `global.background.shell.header`、`global.background.dock`、`global.background.shell.footer` | Main shell header 用于主窗口、浮动窗口和对话框的标题栏及主菜单栏；Dock header 用于 Dock 标题栏、Dock 页签行和自动隐藏侧栏，默认与一级标题同色（Dark `#1B2130`，Light `#DCE4EC`）；Main shell footer 用于窗口底部的日志状态栏 |
-| 面板、内容区、字段区和画布 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields`、`global.background.container.canvas` | Panel 用于 Dock 面板及对话框主体。Content 用于面板内的分类页、树、列表、Information 正文和 Assistant 对话记录。Fields 用于分类页中的表单和属性编辑区，输入控件本体使用 `global.component.input.background`。Canvas 直接控制曲线、仪表、波形和时间线的空画布，并为轨道正文和蓝图局部画布提供默认底色，Dark 为 `#0D111A`，Light 为 `#FFFFFF` |
+| 窗口栏位 | `global.background.shell.header`、`global.background.dock`、`global.background.shell.footer` | Main shell header 用于主窗口、浮动窗口和对话框的标题栏及主菜单栏；Dock header 用于 Dock 标题栏、Dock 页签行和自动隐藏侧栏，Dark 为 `#1B1D21`，Light 与一级标题同色 `#DCE4EC`；Main shell footer 用于窗口底部的日志状态栏 |
+| 面板、内容区、字段区和画布 | `global.background.panel`、`global.background.container.content`、`global.background.container.fields`、`global.background.container.canvas` | Panel 用于 Dock 面板及对话框主体。Content 用于面板内的分类页、树、列表、Information 正文和 Assistant 对话记录。Fields 用于分类页中的表单和属性编辑区，输入控件本体使用 `global.component.input.background`。Canvas 直接控制曲线、仪表、波形和时间线的空画布，并为轨道正文和蓝图局部画布提供默认底色，Dark 为 `#08090A`，Light 为 `#FFFFFF` |
 | 面板内页签 | `global.background.container.content` | Inspector 的 Basic、Route 等分类页签和 Preferences、Project Settings 的侧栏当前分类与各自的内容区使用 Content。具体属性编辑区与 Preferences 中完整围框的 Theme Configuration 使用 Fields，相关边线使用分区边框 |
 | 分区标题 | `global.component.header.primary.background`、`global.component.header.secondary.background` | 一级分区标题取 Primary，嵌套分区标题取 Secondary |
 | 表格外壳与正文 | `global.component.table.background.shell`、`global.component.table.background.content` | Shell 用于列头、表尾操作栏和图表固定标尺带。Table content background 用于数据行、单元格和表体留白，默认与 Content 同色，可独立调整。普通表格行列靠分隔线区分 |
-| 表格边框 | `global.component.table.border` | 表格本体的外框、表头、表尾、分组和行列分隔，表体与滚动条之间的边线，以及曲线、仪表、时间线和波形的边框与分隔线。Dark 默认 `#3D4554`，Light 默认 `#8D9EAF` |
+| 表格边框 | `global.component.table.border` | 表格本体的外框、表头、表尾、分组和行列分隔，表体与滚动条之间的边线，以及曲线、仪表、时间线和波形的边框与分隔线。Dark 默认 `#2A2D31`，Light 默认 `#8D9EAF` |
 | 图表外壳 | `global.component.table.background.shell` | 衰减与绑定曲线、混合曲线和仪表的绘图区四周均使用 Shell，包括无刻度的留白和四角。时间线、波形的固定标尺带、滚动区角块及缩放滚动条底色使用 Shell。实际绘图区使用 `global.background.container.canvas` |
 | 时间线轨道 | `local.timeline.track.background.header`、`local.timeline.track.background.body` | 轨道头默认继承 Fields，正文默认继承 Canvas。两项只给实际轨道行上色。Segment 没有轨道时，两列均显示全局 Canvas；有轨道时，最后一行下方的留白也显示 Canvas。滚动区在全局 Shell 上叠加滚动条轨道色，透明轨道显示 Shell 底色 |
 | 时间线剪辑 | `local.timeline.clip.background`、`global.foreground.primary` | 剪辑优先使用项目对象色，其余使用 Clip 底色。悬停与选中时增强该颜色的不透明度，标题使用主要前景色 |
 | 时间线标记 | `local.timeline.marker.entry`、`local.timeline.marker.exit` | Segment 的标记栏可添加 Entry 与 Exit。已有工程的 Custom 标记仍会绘制，缺省使用主要前景色 |
 | 浮层 | `global.background.raised` | 菜单、下拉选项列表、浮动刻度读数与平台对比弹窗 |
 | 悬停叠色 | `global.overlay.hover` | 菜单栏中仅悬停的标题、普通和强调按钮、工具栏选择器、参数滑块手柄、Explorer 分组标题、树行和页签共用。叠色的 Alpha 决定原底色的可见程度。滑块手柄按住拖动期间继续显示叠色 |
-| 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#233C5F`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 的对象树在试听目标行右侧显示使用主要前景色的耳朵图标。点击可切换试听锁定，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色 |
+| 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#2B5275`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 的对象树在试听目标行右侧显示使用主要前景色的耳朵图标。点击可切换试听锁定，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色 |
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
-| 高亮渐变（Highlight overlay） | `global.overlay.highlight.first`、`global.overlay.highlight.second` | 高亮渐变的首尾两色，中间由渐变过渡。主工具栏上缘光带、实时频谱和蓝图节点选中描边默认继承这两项。Dock 面板之间的调节缝隙悬停时直接使用这两项，只在缝隙中间画一条线，沿缝隙方向从 First 渐变到 Second，两端淡出。线宽为缝隙宽度减去两侧对称的留白，留白取 `(splitterExtent - borderWidth) / 2` 取整，默认 4 像素的缝隙中线宽 2 像素。默认 Alpha 为 90%，消费方另需的透明变化按各自的 Alpha 比例叠乘。Dark 为 `#E633F5FF` 至 `#E62196F3`，Light 为 `#E6007B8B` 至 `#E6326EB4` |
-| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。默认取各色卡激活色的 RGB，Alpha 即强度：Dark 为 `#3300F0FF`，Light 为 `#1F007B8B` |
+| 高亮渐变（Highlight overlay） | `global.overlay.highlight.first`、`global.overlay.highlight.second` | 高亮渐变的首尾两色，中间由渐变过渡。主工具栏上缘光带、实时频谱和蓝图节点选中描边默认继承这两项。所有调节缝隙的悬停与拖动高亮直接使用这两项，沿缝隙方向从 First 渐变到 Second，两端淡出，包括 Dock 面板之间、Inspector 内嵌分隔、各区边框分隔条、表格列宽与行高调节线、自绘表格表头列宽调节、表格底部调节边、时间线轨道高度与轨道头宽度调节。高亮叠加在原有边框或底色之上，两端淡出处露出原边框，不替换边框颜色。宽于边框的缝隙（Dock 面板之间、Inspector 内嵌分隔、时间线轨道头与画布之间）只在中间画线，时间线轨道头的高亮从标尺顶部连续画到底部，线宽为缝隙宽度减去两侧对称的留白，留白取 `(splitterExtent - borderWidth) / 2` 取整，默认 4 像素的缝隙中线宽 2 像素。默认 Alpha 为 90%，消费方另需的透明变化按各自的 Alpha 比例叠乘。Dark 为 `#E63DBA4E` 至 `#E62A7FD4`，Light 为 `#E6007B8B` 至 `#E6326EB4` |
+| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。默认取各色卡激活色的 RGB，Alpha 即强度：Dark 为 `#3333B6E5`，Light 为 `#1F007B8B` |
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区、普通画布与蓝图内部的工具栏、状态栏和嵌入仪表分隔线。蓝图面板的外框由 Dock 绘制 |
 | 时间线边框 | `global.component.table.border` | 控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
 | 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线的刻度短线与坐标网格也使用此色。Meter 使用默认继承此色的 `local.meter.grid`。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
@@ -174,16 +174,16 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 播放状态与停止操作 | `global.state.playing`、`global.state.stop` | Playing 用于预览播放头、蓝图播放节点的描边和连线。Assistant 的停止生成直接使用全局 Stop，Toolbar 的停止播放默认继承全局 Stop，可在 Toolbar 局部覆盖 |
 | 滚动条 | `global.component.scrollbar.thumb`、`global.component.scrollbar.track` | 面板、画布和控件内的滚动条滑块与轨道。轨道默认透明，显示下层底色 |
 | 分段开关当前项 | `global.component.selected` | Loop 等分段开关的当前项直接使用选中底色。数字、箭头和段文字使用主要前景。旧主题包显式指定的 `component.switchTargetBackground` 仍按包内配色绘制 |
-| 滑杆填充 | `global.component.slider.fill.start`、`global.component.slider.fill.end` | global.component，Slider fill。滑杆和推子从 0 到当前值的填充段，从 Start 渐变到 End，不区分是否改动过。Dark 两端均为 `#378191`，Light 两端均为 `#4A95A6`；外部主题未声明时 End 继承 `global.state.activated`，Start 继承 End |
-| 滑杆手柄 | `global.component.slider.thumb` | global.component，Slider thumb。滑杆和推子的手柄。Dark 默认 `#A9B4C2`，Light 默认 `#5C6B7D`；外部主题未声明时继承 `global.component.scrollbar.thumb` |
-| 按钮 | `global.component.button.background`、`global.component.button.border` | 普通按钮、分段按钮和组合命令按钮使用这两项，工具栏的 Control 默认继承这两项。Dark 底色为 `#242A3A`，边框为 `#3D4554`。Light 底色为 `#E8EDF3`，边框为全透明 `#00000000` |
+| 滑杆填充 | `global.component.slider.fill.start`、`global.component.slider.fill.end` | global.component，Slider fill。滑杆和推子从 0 到当前值的填充段，从 Start 渐变到 End，不区分是否改动过。Dark 从 `#3DBA4E` 渐变到 `#2A7FD4`，Light 两端均为 `#4A95A6`；外部主题未声明时 End 继承 `global.state.activated`，Start 继承 End |
+| 滑杆手柄 | `global.component.slider.thumb` | global.component，Slider thumb。滑杆和推子的手柄。Dark 默认 `#C9CED4`，Light 默认 `#5C6B7D`；外部主题未声明时继承 `global.component.scrollbar.thumb` |
+| 按钮 | `global.component.button.background`、`global.component.button.border` | 普通按钮、分段按钮和组合命令按钮使用这两项，工具栏的 Control 默认继承这两项。Dark 底色为 `#242629`，边框为 `#34373C`。Light 底色为 `#E8EDF3`，边框为全透明 `#00000000` |
 | 输入 | `global.component.input.background`、`global.component.input.border` | 文本、数值、引用等输入字段与复选框，包括表格内嵌字段。可拖动的曲线手柄和任务进度底槽也采用输入底色 |
-| 下拉 | `global.component.dropdown.background`、`global.component.dropdown.border` | 普通下拉框本体。内置色卡中，下拉和输入的初始底色相同，边框同为 Dark `#3D4554`、Light `#8D9EAF` |
-| 播放工具 | `local.toolbar.play`、`local.toolbar.stop`、`local.toolbar.reset` | 播放、停止及复位控件 |
+| 下拉 | `global.component.dropdown.background`、`global.component.dropdown.border` | 普通下拉框本体。Dark 下拉底色 `#0D0E10`、边框 `#34373C`，比输入框 `#0A0B0D` 略亮；Light 下拉与输入初始底色相同，边框 `#8D9EAF` |
+| 播放工具 | `local.toolbar.play`、`local.toolbar.stop`、`local.toolbar.reset` | 播放、停止及复位控件。禁用时图标先去饱和为同亮度的灰，再照常叠禁用遮罩 |
 | 工具栏 | `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.toolbar.overline.first`、`local.toolbar.overline.second`、`local.toolbar.remote`、`local.toolbar.capture` | 主工具栏表面使用 Toolbar 的 Background，按钮和选择器使用 Toolbar 的 Control 颜色。Overline 是叠加在工具栏上边线上的细光带，从左端的 First 渐变到右端的 Second，两端淡出。远程连接和数据采集开启时使用各自的状态色 |
 | 分类色（global.series） | `global.series.first` 至 `global.series.seventh` | 区分多个条目，不承担固定对象类型或强度数值语义 |
 
-标记色 Dark 为 `#085F6A`，Light 为 `#CEE2E8`，两张色卡都将该颜色保存为不透明的 RGB。快捷键和外观设置表以标记色色显示自定义项。绘制文字时会按所在单元格的底色检查对比度，低于 4.5:1 时调整文字颜色。默认目录移除了 Information，旧色卡中为此职责保存的自定义颜色迁入标记色，已有标记色设置优先。旧配置中的半透明标记色按所在色卡的主要背景合成为 RGB。
+标记色 Dark 为 `#124A5C`，Light 为 `#CEE2E8`，两张色卡都将该颜色保存为不透明的 RGB。快捷键和外观设置表以标记色色显示自定义项。绘制文字时会按所在单元格的底色检查对比度，低于 4.5:1 时调整文字颜色。默认目录移除了 Information，旧色卡中为此职责保存的自定义颜色迁入标记色，已有标记色设置优先。旧配置中的半透明标记色按所在色卡的主要背景合成为 RGB。
 
 自带职责目录的旧主题可继续用原配色控制自定义值、日志类别、Dock 顶线和工具按钮。主题作者为其中一项显式指定新绘制位置后，该位置采用新配置。
 
@@ -213,7 +213,7 @@ Blueprint 内嵌 Meter 的宽度边界及通用表格的列宽边界在悬停时
 
 顶层 `CollapsibleSection` 分节标题保留首要色下边线，上边线按布局中的实际位置决定。位于布局内容起点的标题不重复画上边线，Inspector 首个可见标题与容器共用外框；后续标题绘制首要色上边线，与前一节内容分隔。筛选隐藏或恢复前面的分节后，标题随布局移动重新判断边界。普通标题与带自定义指示色的标题共用此规则。Dark / Light 的实际组件高对比离屏检查覆盖展开、收起、筛选后首节变化、重新显示、连续预览、取消恢复及预览/确认一致性，并联合检查容器外框与首个标题交接处只有一像素边线，166 项通过；记录位于 `.temp/section-joined-border-review/`。此前 `.temp/section-border-review/` 仅检查标题自身边线，未覆盖其与容器外框的叠加。
 
-Harken 的所有滑杆和推子使用`global.component.slider.unfill`绘制底轨，Dark 默认 `#2A3140`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `input.background`（兼容旧的 `component.background`）；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一从 `global.component.slider.fill.start` 渐变到 `global.component.slider.fill.end`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `global.component.slider.thumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
+Harken 的所有滑杆和推子使用`global.component.slider.unfill`绘制底轨，Dark 默认 `#292B2F`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `input.background`（兼容旧的 `component.background`）；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一从 `global.component.slider.fill.start` 渐变到 `global.component.slider.fill.end`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `global.component.slider.thumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
 
 滚动条滑块统一使用 `global.component.scrollbar.thumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。表体与滚动条之间的分隔线使用 `global.component.table.border`。
 
@@ -322,13 +322,13 @@ Local 只能直接继承当前色卡声明的 `global.*` 职责。继承行在�
 
 采用内置职责目录的主题会将旧的 `global.component.control.*` 色值迁移到 Input 和 Dropdown，对旧 Control 的继承改指向 Input。旧绘制键 `tool.stop` 和 `status.stop` 的配色迁入 `global.state.stop`，两者同时存在时沿用 `tool.stop`。
 
-窗口环境光由覆盖在主窗口和每个浮动面板窗口最上层的光照层绘制，不接收鼠标。晕光取 `global.overlay.bloom`，是一团以窗口底边中点略下方为中心、按窗口宽高拉伸的椭圆径向光，半径为宽高的 90%，从底部向上淡出，窗口上部约 18% 不着色。各表面保持自己的不透明颜色，光照层在最上方叠加：强度由该职责的 Alpha 决定；Dark 用滤色混合，Light 用正片叠底。绘制画布底色的数据区（蓝图、曲线、滤波器响应、波形、Meter、时间线的画布、标尺和表头）以及外观设置中的颜色色块登记为中性区域，光照层跳过这些区域。菜单、下拉列表和提示框是独立弹出窗口，不受光照层影响。
+窗口环境光由覆盖在主窗口和每个浮动面板窗口最上层的光照层绘制，不接收鼠标。晕光取 `global.overlay.bloom`，是一团以窗口底边中点略下方为中心、按窗口宽高拉伸的椭圆径向光，半径为宽高的 90%，从底部向上淡出，窗口上部约 18% 不着色。各表面保持自己的不透明颜色，光照层在最上方叠加：强度由该职责的 Alpha 决定；Dark 用滤色混合，Light 用正片叠底。只有用画布底色绘制的区域保持中性：图表绘制在填充画布底色的同时登记绘图区（曲线、滤波器响应、混音行、Meter），波形视图登记其绘图区，蓝图和时间线画布整块中性，外观设置中的颜色色块也保持中性。图表周围以 `global.component.table.background.shell` 绘制的标尺与边距、时间线标尺和轨道表头与表格一样受光照。菜单、下拉列表和提示框是独立弹出窗口，不受光照层影响。
 
-Dark 和 Light 使用相同的默认引用关系。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 默认使用独立的琥珀色，Dark 为 `#E8B568`，Light 为 `#915A18`。
+Light 使用上表的默认引用关系。Dark 中 `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.timeline.track.background.header`、`local.timeline.track.background.body`、`local.meter.grid`、`local.meter.peak.gradient.normal`、`local.blueprint.node.border`、`local.blueprint.grid` 和 `local.blueprint.connection.selected` 默认使用专色，其余沿用默认引用。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 使用色卡专色，Dark 为 `#33B6E5`，Light 为琥珀色 `#915A18`。
 
-Harken 默认选用 Dark。`Dark Try 2` 可在 Color Palette 切换，使用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽和下拉框比表单底板深，按钮略亮。
+Harken 内置 Dark 和 Light 两张色卡，默认选用 Dark。Dark 使用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽和下拉框比表单底板深，按钮略亮。
 
-`Dark Try 2` 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` 到蓝 `#E62A7FD4`，主工具栏上缘光带和实时频谱随之呈现绿到蓝的过渡。滑杆填充从绿 `#3DBA4E` 渐变到蓝 `#2A7FD4`。环境光取青 `#33B6E5` 的 20%（`#3333B6E5`）。
+Dark 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` 到蓝 `#E62A7FD4`，主工具栏上缘光带和实时频谱随之呈现绿到蓝的过渡。滑杆填充从绿 `#3DBA4E` 渐变到蓝 `#2A7FD4`。环境光取青 `#33B6E5` 的 20%（`#3333B6E5`）。时间线 Entry 标记为 `#C9AF45`。
 
 | 局部职责 | 默认继承源 |
 |---|---|
@@ -352,11 +352,11 @@ Harken 默认选用 Dark。`Dark Try 2` 可在 Color Palette 切换，使用 Ban
 | `local.blueprint.grid` | `global.component.grid` |
 | `local.blueprint.connection.selected` | `global.component.selected` |
 
-Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#1B2130` 和 `#222836`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中节点沿边缘画一条细亮线，覆盖在节点边线上，与节点边线同宽，常规视图下为 1 个逻辑像素。亮线从左下角向上和向右两个方向沿边缘延伸，各约 2/5 周长，合计约 4/5，未亮的一段落在右上角附近。左下角最亮，使用 `local.blueprint.node.selected.gradient.first`；沿边缘在前 80% 的延伸内过渡到 `local.blueprint.node.selected.gradient.second`；前 65% 保持满亮度，之后平滑淡出到透明，淡出处露出节点原有边线。颜色按周长均匀分布。亮线外侧有两层淡光晕，分别按 12% 和 20% 的 Alpha 比例叠乘，宽度不超过选中区。选中连线使用 `local.blueprint.connection.selected`。连线经过外圈描边时保持可见。试听目标在蓝图节点标题右侧显示使用主要前景色的耳朵图标，简约节点同样显示。点击耳朵可锁定或解锁试听目标，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色。标题文字和对象图标保留各自的正常前景或媒体诊断色。
+Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.background` 填充整个节点。标题和主体在 Dark 下分别默认使用 `#24262A` 和 `#15171A`，在 Light 下分别使用 `#DCE4EC` 和 `#E8EDF3`。常态与悬停共用 `local.blueprint.node.border`。播放描边沿同一节点边界绘制，使用播放态的线宽。选中节点沿边缘画一条细亮线，覆盖在节点边线上，与节点边线同宽，常规视图下为 1 个逻辑像素。亮线从左下角向上和向右两个方向沿边缘延伸，各约 2/5 周长，合计约 4/5，未亮的一段落在右上角附近。左下角最亮，使用 `local.blueprint.node.selected.gradient.first`；沿边缘在前 80% 的延伸内过渡到 `local.blueprint.node.selected.gradient.second`；前 65% 保持满亮度，之后平滑淡出到透明，淡出处露出节点原有边线。颜色按周长均匀分布。亮线外侧有两层淡光晕，分别按 12% 和 20% 的 Alpha 比例叠乘，宽度不超过选中区。选中连线使用 `local.blueprint.connection.selected`。连线经过外圈描边时保持可见。试听目标在蓝图节点标题右侧显示使用主要前景色的耳朵图标，简约节点同样显示。点击耳朵可锁定或解锁试听目标，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色。标题文字和对象图标保留各自的正常前景或媒体诊断色。
 
-节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.blueprint.node.shell.background`，Dark 为 `#151B27`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
+节点仅在有端口的一侧向外延伸 12 个逻辑像素作为停靠区。停靠区使用 `local.blueprint.node.shell.background`，Dark 为 `#17191D`，Light 为 `#C8D3E1`。节点描边沿主体边界绘制。端口沿原行或列放到停靠区外缘，连线端点和命中区随端口移动。
 
-端口轮廓和折叠、展开控件的底色使用 `local.blueprint.node.port.background`，折叠、展开符号使用 `local.blueprint.node.port.foreground`。插口内的线头沿用连线颜色，随播放和选中状态更新。线头周围的空隙透出停靠区或画布。旧的 `local.blueprint.node.port` 和 `local.blueprint.port.audio` 自定义迁入端口背景。连线常态使用 `local.blueprint.connection`，Dark 为 `#646464`，Light 为 `#74859A`。原 `local.blueprint.connection.containment` 自定义迁入 Connection。节点和连线标签文字共用 `local.blueprint.shadow`。
+端口轮廓和折叠、展开控件的底色使用 `local.blueprint.node.port.background`，折叠、展开符号使用 `local.blueprint.node.port.foreground`。插口内的线头沿用连线颜色，随播放和选中状态更新。线头周围的空隙透出停靠区或画布。旧的 `local.blueprint.node.port` 和 `local.blueprint.port.audio` 自定义迁入端口背景。连线常态使用 `local.blueprint.connection`，Dark 为 `#6A7076`，Light 为 `#74859A`。原 `local.blueprint.connection.containment` 自定义迁入 Connection。节点和连线标签文字共用 `local.blueprint.shadow`。
 
 使用内置职责目录的色卡会把旧 `local.blueprint.grid.dot` 的配色或继承来源迁到 `local.blueprint.grid`。旧 Control、Value 端口色、Placement、Organization 连线色和节点波形色随主题加载清理。蓝图节点与 Source 波形视图共用波形绘制器。旧 `nodeGraph.node.borderNormal` 和 `nodeGraph.node.waveformCenter` 加载时清理。
 
@@ -364,7 +364,7 @@ Blueprint 缩小为简约节点时，使用 `local.blueprint.node.header.backgro
 
 采用内置职责目录的主题在升级时清理旧时间线、波形、仪表与曲线的局部 Shell、Canvas、边框和标尺覆盖。已有全局 Shell、Canvas 和表格边框配置决定这些区域的颜色。旧的时间线和波形局部网格颜色及继承来源在升级时清理，两者直接使用已配置的全局 Grid。独立主题包可继续显式绑定其绘制目标。
 
-File Viewer 音频预览、音源裁切视图和 Blueprint 节点波形使用 `local.waveform.level.quiet` 与 `local.waveform.level.peak` 按振幅着色。Blueprint 节点波形和 Inspector 的 Sources 波形预览共用 `global.component.input.background` 底色。旧 `nodeGraph.node.waveformBg` 和 `waveform.rawPeaks.background` 随主题加载清理。`local.waveform.trim` 控制裁切标记，`local.curve.fade` 控制淡入、淡出曲线与端点。选中端点和拖动中的贝塞尔手柄使用同一 Fade 色填充，Dark 默认为 `#4ABD80`，Light 为 `#278250`。内置目录的旧 Static、Ruler 和 Trim 职责随改名迁移颜色与继承来源。旧 Loop 和 Multiband 的定制在升级时删除。 旧 `local.waveform.fade` 与 `local.curve.grid.fade` 的颜色或继承来源迁入 `local.curve.fade`，已设的新键优先，其次采用旧波形配置。
+File Viewer 音频预览、音源裁切视图和 Blueprint 节点波形使用 `local.waveform.level.quiet` 与 `local.waveform.level.peak` 按振幅着色。Blueprint 节点波形和 Inspector 的 Sources 波形预览共用 `global.component.input.background` 底色。旧 `nodeGraph.node.waveformBg` 和 `waveform.rawPeaks.background` 随主题加载清理。`local.waveform.trim` 控制裁切标记，`local.curve.fade` 控制淡入、淡出曲线与端点。选中端点和拖动中的贝塞尔手柄使用同一 Fade 色填充，Dark 默认为 `#22B497`，Light 为 `#278250`。内置目录的旧 Static、Ruler 和 Trim 职责随改名迁移颜色与继承来源。旧 Loop 和 Multiband 的定制在升级时删除。 旧 `local.waveform.fade` 与 `local.curve.grid.fade` 的颜色或继承来源迁入 `local.curve.fade`，已设的新键优先，其次采用旧波形配置。
 
 主题包在色卡的 `colors` 中用 `"local.toolbar.play": {"source": "global.state.playing"}` 声明引用。继承该主题的子包可在 `tokens.colors` 中使用相同写法重新指定来源，或者写入十六进制色值，使该职责成为子包的固定默认色。引用的目标必须是当前主题声明的 Global 颜色职责。
 
@@ -444,7 +444,7 @@ Harken 已保存的 `text.muted` 覆盖迁入同一色卡的 `global.foreground.
 
 无消费者的渲染槽位一并删除：Scene3D、Spatial、Monitor、Feedback 整组，Meter 的基础色、Stereo、Layout、示波器色、clipBackground 与 Spectrogram timeText，Waveform 的 line / fill / cursor / regionMarker / selectionHighlight，Music 的 trackColors / loopRegion，以及若干节点、蓝图与 Timeline 的未用色。时间序列图的多条曲线改用分类色板区分。主题包中这些键，以及同义别名 `curve.line`、`meter.peakMeter.gradientGreen`、`meter.peakMeter.gradientGreenStop`，均按未知键拒绝。
 
-**状态层。** 普通交互表面的悬浮叠加由 `interaction.hover` 单独配置 RGB 和 Alpha。Dark 默认 `#14E0E0E0`，Light 默认 `#14202B38`，格式为 `#AARRGGBB`。带状态含义的颜色通过 `ThemeColors::stateColor` 向首要文字色混合 8%（悬停）、12%（按下）、16%（强调），保留源 Alpha。画布图形标记（Timeline marker、编辑游标、Source 波形视图手柄）的悬停与选中使用 `Highlight`，按首要文字相对底色的明暗方向调亮或调暗 35%。未选中的 Mixing 曲线使用源 Alpha 的 50%。QSS 的柔和底色统一使用 `ThemeSoftTintAlpha`（36 / 255）。
+**状态层。** 普通交互表面的悬浮叠加由 `interaction.hover` 单独配置 RGB 和 Alpha。Dark 默认 `#1BF2F4F5`，Light 默认 `#14202B38`，格式为 `#AARRGGBB`。带状态含义的颜色通过 `ThemeColors::stateColor` 向首要文字色混合 8%（悬停）、12%（按下）、16%（强调），保留源 Alpha。画布图形标记（Timeline marker、编辑游标、Source 波形视图手柄）的悬停与选中使用 `Highlight`，按首要文字相对底色的明暗方向调亮或调暗 35%。未选中的 Mixing 曲线使用源 Alpha 的 50%。QSS 的柔和底色统一使用 `ThemeSoftTintAlpha`（36 / 255）。
 
 **QSS 令牌。** 颜色令牌与 QSS 一一对应，删除了没有使用者的令牌，工具栏状态按钮使用各自的 Tools 分组颜色及其悬停状态；尺寸令牌随布局收束合并为 `@iconExtent@`、`@smallIconExtent@` 等档位名称。未匹配任何控件的 `.TrackHeader`、`.ClipBlock`、`.NodeHeader`、`.NodeBody` 规则已删除。
 

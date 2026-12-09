@@ -42,8 +42,10 @@ struct VisualPatch
             result.background = values.background;
             result.backgroundGradient = values.backgroundGradient;
             result.backgroundOverlay = values.backgroundOverlay;
-        } else {
-            color(result.backgroundOverlay, values.backgroundOverlay);
+            result.backgroundOverlayGradient = values.backgroundOverlayGradient;
+        } else if (values.backgroundOverlay.isValid()) {
+            result.backgroundOverlay = values.backgroundOverlay;
+            result.backgroundOverlayGradient = values.backgroundOverlayGradient;
         }
         color(result.foreground, values.foreground);
         color(result.alternateBackground, values.alternateBackground);
@@ -264,8 +266,11 @@ bool parseDeclaration(VisualPatch& patch, const QString& property, const QString
         result.backgroundGradient = parseLinearGradient(value);
         result.background = result.backgroundGradient
             ? result.backgroundGradient->stops().constFirst().second : parseColor(value);
-    } else if (property == QLatin1String("background-overlay")) result.backgroundOverlay = parseColor(value);
-    else if (property == QLatin1String("color")) result.foreground = parseColor(value);
+    } else if (property == QLatin1String("background-overlay")) {
+        result.backgroundOverlayGradient = parseLinearGradient(value);
+        result.backgroundOverlay = result.backgroundOverlayGradient
+            ? result.backgroundOverlayGradient->stops().constFirst().second : parseColor(value);
+    } else if (property == QLatin1String("color")) result.foreground = parseColor(value);
     else if (property == QLatin1String("alternate-background-color")) result.alternateBackground = parseColor(value);
     else if (property == QLatin1String("selection-background-color")) result.selectionBackground = parseColor(value);
     else if (property == QLatin1String("selection-color")) result.selectionForeground = parseColor(value);

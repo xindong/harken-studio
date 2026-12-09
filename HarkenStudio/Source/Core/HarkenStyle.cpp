@@ -154,7 +154,9 @@ void paintVisual(QPainter* painter, const QRectF& rect, const ControlVisual& vis
         const auto fill = rounded ? roundedPath(bounds, radii, inset) : outer;
         if (visual.background.isValid())
             painter->fillPath(fill, visual.backgroundGradient ? QBrush(*visual.backgroundGradient) : QBrush(visual.background));
-        if (visual.backgroundOverlay.isValid()) painter->fillPath(fill, visual.backgroundOverlay);
+        if (visual.backgroundOverlay.isValid())
+            painter->fillPath(fill, visual.backgroundOverlayGradient ? QBrush(*visual.backgroundOverlayGradient)
+                                                                     : QBrush(visual.backgroundOverlay));
     }
     if (!visual.borders.isNull()) {
         painter->setRenderHint(QPainter::Antialiasing);

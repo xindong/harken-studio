@@ -7,12 +7,47 @@
 #include "Core/ThemeManager.h"
 
 #include <QHBoxLayout>
+#include <QIconEngine>
 #include <QStyle>
 #include <QStyleOption>
 #include <QStylePainter>
 #include <QToolButton>
 
 namespace harken::studio {
+
+namespace {
+
+class DisabledVariantIconEngine final : public QIconEngine
+{
+public:
+    DisabledVariantIconEngine(QIcon normal, QIcon disabled)
+        : normal_(std::move(normal)), disabled_(std::move(disabled)) {}
+    QIconEngine* clone() const override { return new DisabledVariantIconEngine(normal_, disabled_); }
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override
+    {
+        pick(mode).paint(painter, rect, Qt::AlignCenter, mode, state);
+    }
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return pick(mode).pixmap(size, mode, state);
+    }
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+    {
+        return pick(mode).pixmap(size, scale, mode, state);
+    }
+    QSize actualSize(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return pick(mode).actualSize(size, mode, state);
+    }
+
+private:
+    const QIcon& pick(QIcon::Mode mode) const { return mode == QIcon::Disabled ? disabled_ : normal_; }
+
+    QIcon normal_;
+    QIcon disabled_;
+};
+
+}
 
 PlaybackControls::PlaybackControls(QWidget* parent)
     : QWidget(parent)
@@ -103,20 +138,19 @@ bool PlaybackControls::isResetEnabled() const
 void PlaybackControls::applyTheme()
 {
     auto& manager = ThemeManager::instance();
-    const auto theme = manager.snapshot();
-    const auto& colors = theme->ui.colors;
-    const ThemeAssetVariant playVariant{
-        playBtn_->iconSize(), devicePixelRatioF(), 0, colors.toolPlay};
-    playBtn_->setIcon(manager.resolveIcon(
-        QString::fromLatin1(ThemeAssetIds::AuditionPlay), playVariant).icon);
-    const ThemeAssetVariant stopVariant{
-        stopBtn_->iconSize(), devicePixelRatioF(), 0, colors.toolStop};
-    stopBtn_->setIcon(manager.resolveIcon(
-        QString::fromLatin1(ThemeAssetIds::AuditionStop), stopVariant).icon);
-    const ThemeAssetVariant resetVariant{
-        resetBtn_->iconSize(), devicePixelRatioF(), 0, colors.toolReset};
-    resetBtn_->setIcon(manager.resolveIcon(
-        QString::fromLatin1(ThemeAssetIds::AuditionReset), resetVariant).icon);
+    const auto& colors = manager.snapshot()->ui.colors;
+    const auto apply = [&](QToolButton* button, const char* asset, const QColor& color) {
+        const auto resolve = [&](const QColor& tint) {
+            return manager.resolveIcon(QString::fromLatin1(asset),
+                ThemeAssetVariant{button->iconSize(), devicePixelRatioF(), 0, tint}).icon;
+        };
+        const int gray = qGray(color.rgb());
+        button->setIcon(QIcon(new DisabledVariantIconEngine(
+            resolve(color), resolve(QColor(gray, gray, gray, color.alpha())))));
+    };
+    apply(playBtn_, ThemeAssetIds::AuditionPlay, colors.toolPlay);
+    apply(stopBtn_, ThemeAssetIds::AuditionStop, colors.toolStop);
+    apply(resetBtn_, ThemeAssetIds::AuditionReset, colors.toolReset);
 }
 
 void PlaybackControls::refreshShortcuts()

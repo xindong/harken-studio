@@ -128,7 +128,7 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->manifest.id, preset.id);
         EXPECT_EQ(loaded.candidate->manifest.displayName, preset.displayName);
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
-        ASSERT_EQ(loaded.candidate->palettes.size(), 3);
+        ASSERT_EQ(loaded.candidate->palettes.size(), 2);
         QSet<QString> paletteIds;
         for (const auto& palette : loaded.candidate->palettes) {
             SCOPED_TRACE(palette.id.toStdString());

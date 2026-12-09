@@ -1,5 +1,4 @@
 #include "CurveCanvas.h"
-#include "Widgets/Common/AmbientLightLayer.h"
 #include "CurvePresetMenu.h"
 #include "Core/ThemeLayout.h"
 #include "CurveRenderer.h"
@@ -267,7 +266,6 @@ void curveDistributeBodyDelta(double t, const QPointF& delta, QPointF* d1, QPoin
 CurveCanvas::CurveCanvas(QWidget* parent)
     : QWidget(parent)
 {
-    AmbientLightLayer::exclude(this);
     setObjectName("CurveCanvas");
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMouseTracking(true);

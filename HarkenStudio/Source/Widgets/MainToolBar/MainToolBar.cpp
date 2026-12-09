@@ -1,5 +1,6 @@
 #include "MainToolBar.h"
 #include "Core/ThemeLayout.h"
+#include "Core/HighlightLine.h"
 
 #include "../../Core/LanguageContextService.h"
 #include "../../Core/PlatformContextService.h"
@@ -11,7 +12,6 @@
 #include <QAction>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QLinearGradient>
 #include <QSignalBlocker>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
@@ -150,17 +150,9 @@ void MainToolBar::paintEvent(QPaintEvent* event)
     QToolBar::paintEvent(event);
     const auto& theme = ThemeManager::instance();
     const auto& colors = theme.colors();
-    const auto clear = [](QColor color) {
-        color.setAlpha(0);
-        return color;
-    };
-    QLinearGradient overline(0, 0, width(), 0);
-    overline.setColorAt(0, clear(colors.toolbarOverlineFirst));
-    overline.setColorAt(0.14, colors.toolbarOverlineFirst);
-    overline.setColorAt(0.86, colors.toolbarOverlineSecond);
-    overline.setColorAt(1, clear(colors.toolbarOverlineSecond));
     QPainter painter(this);
-    painter.fillRect(0, 0, width(), qMax(1, theme.metrics().borderWidth), overline);
+    paintHighlightLine(painter, QRectF(0, 0, width(), qMax(1, theme.metrics().borderWidth)), Qt::Horizontal,
+                       colors.toolbarOverlineFirst, colors.toolbarOverlineSecond);
 }
 
 QToolButton* MainToolBar::addLeadingAction(QAction* action, const QString& objectName)

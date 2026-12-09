@@ -228,6 +228,8 @@ add_library(harken_editor_foundation STATIC
     ShortcutManager.h
     ThemeManager.cpp
     ThemeManager.h
+    HighlightLine.cpp
+    HighlightLine.h
     QtControlSkin.cpp
     QtControlSkin.h
     ToolTip.cpp

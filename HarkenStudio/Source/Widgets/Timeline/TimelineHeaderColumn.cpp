@@ -1,6 +1,5 @@
 #include "TimelineHeaderColumn.h"
 
-#include "Widgets/Common/AmbientLightLayer.h"
 #include "TimelineEditorPanel.h"
 #include "TimelineRenderer.h"
 #include "Widgets/Common/AmplitudeCurvePopup.h"
@@ -58,7 +57,6 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
     : QWidget(parent)
     , panel_(panel)
 {
-    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineHeaderColumn"));
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     setContextMenuPolicy(Qt::DefaultContextMenu);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AmbientLightLayer.h"
+
 #include <QPainter>
 #include <QRegion>
 
@@ -14,6 +16,7 @@ inline void drawChartCanvas(QPainter& painter, const QRect& canvas, const QRect&
         painter.fillRect(area, shellColor);
     for (const QRect& area : QRegion(plotArea) - separatelyPainted)
         painter.fillRect(area, canvasColor);
+    AmbientLightLayer::excludeArea(painter, plotArea, canvas);
 }
 
 }

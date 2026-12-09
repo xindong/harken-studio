@@ -2,6 +2,7 @@
 
 #include "ThemeAssetCatalog.h"
 #include "FontManager.h"
+#include "HighlightLine.h"
 #include "ThemeAssetResolver.h"
 
 #include <DockManager.h>
@@ -195,12 +196,12 @@ ads--CDockSplitter::handle {
 }
 
 ads--CDockSplitter::handle:horizontal:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, @HIGHLIGHT_STOPS@);
+    background-overlay: qlineargradient(x1:0, y1:0, x2:0, y2:1, @HIGHLIGHT_STOPS@);
     margin: 0 @SPLITTER_LINE_INSET@px;
 }
 
 ads--CDockSplitter::handle:vertical:hover {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, @HIGHLIGHT_STOPS@);
+    background-overlay: qlineargradient(x1:0, y1:0, x2:1, y2:0, @HIGHLIGHT_STOPS@);
     margin: @SPLITTER_LINE_INSET@px 0;
 }
 
@@ -266,10 +267,7 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.shellCloseHover));
     result.replace(QStringLiteral("@CLOSE_BUTTON_PRESSED@"), colorValue(colors.shellClosePressed));
     result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.activated, style.dropOverlayOpacity));
-    result.replace(QStringLiteral("@HIGHLIGHT_STOPS@"),
-        QStringLiteral("stop:0 %1, stop:0.14 %2, stop:0.86 %3, stop:1 %4")
-            .arg(rgba(colors.highlightFirst, 0.0), colorValue(colors.highlightFirst),
-                 colorValue(colors.highlightSecond), rgba(colors.highlightSecond, 0.0)));
+    result.replace(QStringLiteral("@HIGHLIGHT_STOPS@"), highlightLineStyleStops(colors.highlightFirst, colors.highlightSecond));
 
     const auto number = [&result](const char* token, int value) {
         result.replace(QLatin1String(token), QString::number(value));
