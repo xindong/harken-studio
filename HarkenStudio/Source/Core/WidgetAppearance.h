@@ -23,6 +23,7 @@ struct ControlVisual
     QColor background;
     std::optional<QLinearGradient> backgroundGradient;
     QColor backgroundOverlay;
+    std::optional<QLinearGradient> backgroundOverlayGradient;
     QColor foreground;
     QColor alternateBackground;
     QColor selectionBackground;

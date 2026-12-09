@@ -2,6 +2,7 @@
 #include "QtControlSkin.h"
 
 #include "FontManager.h"
+#include "HighlightLine.h"
 #include "ThemeManager.h"
 #include "ThemeAssetCatalog.h"
 
@@ -579,6 +580,10 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@startupProgressHeight@"), QString::number(metrics().startup.progressHeight));
     replace(QStringLiteral("@scrollbarMinimumLength@"), QString::number(metrics().control.scrollbarMinimumLength));
     replace(QStringLiteral("@splitterExtent@"), QString::number(metrics().control.splitterExtent));
+    replace(QStringLiteral("@splitterLineInset@"),
+            QString::number((metrics().control.splitterExtent - metrics().borderWidth) / 2));
+    replace(QStringLiteral("@highlightLineStops@"),
+            highlightLineStyleStops(colors().highlightFirst, colors().highlightSecond));
     replace(QStringLiteral("@compactSliderHeight@"), QString::number(metrics().parameter.compactSliderHeight));
     replace(QStringLiteral("@compactSliderHandleWidth@"), QString::number(metrics().parameter.compactSliderHandleWidth));
     replace(QStringLiteral("@buttonMinimumWidth@"), QString::number(metrics().control.buttonMinimumWidth));

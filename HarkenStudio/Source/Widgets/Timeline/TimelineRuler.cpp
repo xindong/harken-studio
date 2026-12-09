@@ -1,5 +1,4 @@
 #include "TimelineRuler.h"
-#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeLayout.h"
 
 #include "TimelineEditorPanel.h"
@@ -31,7 +30,6 @@ TimelineRuler::TimelineRuler(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent)
     , panel_(panel)
 {
-    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineRuler"));
     setMouseTracking(true);
     setFocusPolicy(Qt::ClickFocus);
@@ -201,8 +199,6 @@ void TimelineRuler::paintEvent(QPaintEvent*)
     painter.fillRect(headerWidth - border, 0, border, rulerHeight, style.canvasBorder);
     if (divider > 0) {
         painter.fillRect(headerEnd, 0, border, rulerHeight, style.canvasBorder);
-        if (panel_->laneHeaderResizeHighlighted())
-            painter.fillRect(headerEnd + border, 0, divider - 2 * border, height(), theme->ui.colors.activated);
     }
     painter.drawLine(headerWidth + canvasWidth, 0, headerWidth + canvasWidth, height());
     const QRect grip = cursorHandleRect();

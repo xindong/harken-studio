@@ -82,7 +82,7 @@ ThemeColorOverrides studioDefaultRoleColors(const ThemeSnapshot& theme)
     return resolvePaletteRoleColors(roles, palette, {}, {}).value();
 }
 
-static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
+static ColorPalette createDarkPalette(const ThemeSnapshot& base)
 {
     static constexpr struct {
         const char* role;
@@ -95,13 +95,13 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
         {"global.background.shell.header", "#0B0C0E"},
         {"global.background.shell.footer", "#0B0C0E"},
         {"global.background.workspace", "#030405"},
-        {"global.background.dock", "#131518"},
+        {"global.background.dock", "#1B1D21"},
         {"global.background.panel", "#111316"},
         {"global.background.container.content", "#0D0F12"},
-        {"global.background.container.fields", "#181A1D"},
+        {"global.background.container.fields", "#121315"},
         {"global.background.container.canvas", "#08090A"},
         {"global.background.raised", "#212326"},
-        {"global.background.border.panel", "#24262A"},
+        {"global.background.border.panel", "#000000"},
         {"global.background.border.zone", "#282A2D"},
         {"global.component.button.background", "#242629"},
         {"global.component.button.border", "#34373C"},
@@ -109,8 +109,8 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
         {"global.component.input.border", "#34373C"},
         {"global.component.dropdown.background", "#0D0E10"},
         {"global.component.dropdown.border", "#34373C"},
-        {"global.component.header.primary.background", "#202225"},
-        {"global.component.header.secondary.background", "#1A1C1F"},
+        {"global.component.header.primary.background", "#1F2225"},
+        {"global.component.header.secondary.background", "#1C1E21"},
         {"global.component.grid", "#24262A"},
         {"global.component.table.background.shell", "#1C1E21"},
         {"global.component.table.background.content", "#111316"},
@@ -121,7 +121,7 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
         {"global.component.slider.fill.start", "#3DBA4E"},
         {"global.component.slider.fill.end", "#2A7FD4"},
         {"global.component.slider.unfill", "#292B2F"},
-        {"global.component.selected", "#143553"},
+        {"global.component.selected", "#2B5275"},
         {"global.overlay.hover", "#1BF2F4F5"},
         {"global.overlay.disabled", "#9C111316"},
         {"global.overlay.drop", "#3733B6E5"},
@@ -143,8 +143,8 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
         {"global.series.sixth", "#6DC77A"},
         {"global.series.seventh", "#849DE0"},
         {"local.toolbar.background", "#0D0E10"},
-        {"local.toolbar.control.background", "#1A1C1F"},
-        {"local.toolbar.control.border", "#303236"},
+        {"local.toolbar.control.background", "#25282C"},
+        {"local.toolbar.control.border", "#333539"},
         {"local.toolbar.reset", "#C9CED4"},
         {"local.toolbar.remote", "#22B497"},
         {"local.toolbar.capture", "#F0524F"},
@@ -166,18 +166,18 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
         {"local.timeline.track.background.header", "#15171A"},
         {"local.timeline.track.background.body", "#101215"},
         {"local.timeline.clip.background", "#2A7FD4"},
-        {"local.timeline.marker.entry", "#C9CED4"},
+        {"local.timeline.marker.entry", "#C9AF45"},
         {"local.timeline.marker.exit", "#F0524F"},
         {"local.blueprint.node.header.background", "#24262A"},
         {"local.blueprint.node.body.background", "#15171A"},
         {"local.blueprint.node.shell.background", "#17191D"},
         {"local.blueprint.node.border", "#34373C"},
-        {"local.blueprint.grid", "#292C30"},
+        {"local.blueprint.grid", "#3F4449"},
         {"local.blueprint.connection", "#6A7076"},
         {"local.blueprint.connection.selected", "#2A7FD4"},
         {"local.blueprint.shadow", "#76000000"},
     };
-    ColorPalette palette{QStringLiteral("dark-try-2"), QStringLiteral("Dark Try 2"), {}, {}, studioDefaultColorSources()};
+    ColorPalette palette{QStringLiteral("dark"), QStringLiteral("Dark"), {}, {}, studioDefaultColorSources()};
     for (const auto& entry : colors) {
         const auto role = QString::fromLatin1(entry.role);
         palette.colors.insert(role, QColor(QLatin1StringView(entry.swatch)));
@@ -188,7 +188,7 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
     auto theme = base;
     auto resolved = resolvePaletteRoleColors(roles, palette, {}, {});
     if (!resolved || !resolveThemeColors(theme, roles, *resolved))
-        qFatal("Could not resolve the built-in Dark Try 2 palette.");
+        qFatal("Could not resolve the built-in Dark palette.");
 
     palette.colors = std::move(*resolved);
     palette.snapshot = std::make_shared<const ThemeSnapshot>(std::move(theme));
@@ -197,16 +197,10 @@ static ColorPalette createDarkTryPalette(const ThemeSnapshot& base)
 
 QList<ColorPalette> createStudioDefaultPalettes()
 {
-    QList<ColorPalette> palettes;
-    const auto add = [&](const QString& id, const QString& name, ThemeSnapshot theme) {
-        ColorPalette palette{id, name, {}, std::make_shared<const ThemeSnapshot>(std::move(theme)), studioDefaultColorSources()};
-        palette.colors = studioDefaultRoleColors(*palette.snapshot);
-        palettes.append(std::move(palette));
-    };
-    add(QStringLiteral("dark"), QStringLiteral("Dark"), createBuiltinDarkTheme());
-    add(QStringLiteral("light"), QStringLiteral("Light"), createBuiltinLightTheme());
-    palettes.append(createDarkTryPalette(*palettes.front().snapshot));
-    return palettes;
+    ColorPalette light{QStringLiteral("light"), QStringLiteral("Light"), {},
+        std::make_shared<const ThemeSnapshot>(createBuiltinLightTheme()), studioDefaultColorSources()};
+    light.colors = studioDefaultRoleColors(*light.snapshot);
+    return {createDarkPalette(createBuiltinDarkTheme()), std::move(light)};
 }
 
 void copyThemeColors(ThemeSnapshot& target, const ThemeSnapshot& source)

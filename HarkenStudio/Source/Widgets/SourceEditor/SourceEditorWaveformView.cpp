@@ -43,7 +43,6 @@ SourceEditorWaveformView::SourceEditorWaveformView(QWidget* parent, Presentation
     : QWidget(parent)
     , presentation_(presentation)
 {
-    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("sourceEditorWaveform"));
     ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
         setMinimumHeight(metrics.panel.minimumHeight);
@@ -282,6 +281,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
     }
 
     painter.fillRect(rect(), theme->domains.waveform.canvasBackground);
+    AmbientLightLayer::excludeArea(painter, rect(), rect());
     painter.setPen(theme->domains.waveform.border);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 

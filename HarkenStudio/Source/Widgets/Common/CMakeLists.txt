@@ -33,6 +33,8 @@ add_library(harken_editor_common STATIC
     ComponentRecipeHost.h
     DirectJumpSlider.cpp
     DirectJumpSlider.h
+    HighlightLineOverlay.cpp
+    HighlightLineOverlay.h
     ParameterBinding.cpp
     ParameterBinding.h
     ParameterValueEditor.cpp

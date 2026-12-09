@@ -83,14 +83,6 @@ QFrame#timelineLaneResizeBar {
     border-bottom: @borderWidth@px solid @timelineBorder@;
 }
 
-QFrame#timelineLaneResizeBar[highlighted="true"] {
-    border-bottom-color: @activated@;
-}
-
-QFrame#timelineHeaderResizeBar[highlighted="true"] {
-    background-color: @activated@;
-}
-
 QFrame#timelineViewportPage {
     background: transparent;
     border: @borderWidth@px solid @timelineBorder@;
@@ -1632,9 +1624,6 @@ QWidget#listHead QLabel {
 QWidget#listHead QLabel[lastColumn="false"] {
     border-right: @borderWidth@px solid @tableBorder@;
 }
-QWidget#listHead QLabel[lastColumn="false"][resizeHovered="true"]:enabled {
-    border-right-color: @activated@;
-}
 QFrame#listBox QWidget#listRow,
 QFrame#listBox QWidget[listRow="true"] {
     background: transparent;
@@ -1961,8 +1950,14 @@ QSplitter#inspectorEmbeddedSplitter::handle {
     width: @splitterExtent@px;
 }
 
-QSplitter#inspectorEmbeddedSplitter::handle:hover {
-    background-color: @activated@;
+QSplitter#inspectorEmbeddedSplitter::handle:horizontal:hover {
+    background-overlay: qlineargradient(x1:0, y1:0, x2:0, y2:1, @highlightLineStops@);
+    margin: 0 @splitterLineInset@px;
+}
+
+QSplitter#inspectorEmbeddedSplitter::handle:vertical:hover {
+    background-overlay: qlineargradient(x1:0, y1:0, x2:1, y2:0, @highlightLineStops@);
+    margin: @splitterLineInset@px 0;
 }
 
 QSplitter[splitterRole="border"]::handle {
@@ -1971,8 +1966,12 @@ QSplitter[splitterRole="border"]::handle {
     width: @borderWidth@px;
 }
 
-QSplitter[splitterRole="border"]::handle:enabled:hover {
-    background-color: @activated@;
+QSplitter[splitterRole="border"]::handle:horizontal:enabled:hover {
+    background-overlay: qlineargradient(x1:0, y1:0, x2:0, y2:1, @highlightLineStops@);
+}
+
+QSplitter[splitterRole="border"]::handle:vertical:enabled:hover {
+    background-overlay: qlineargradient(x1:0, y1:0, x2:1, y2:0, @highlightLineStops@);
 }
 
 /* ==========================================================================

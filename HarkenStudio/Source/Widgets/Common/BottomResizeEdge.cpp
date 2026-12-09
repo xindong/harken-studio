@@ -1,5 +1,6 @@
 #include "BottomResizeEdge.h"
 
+#include "Core/HighlightLine.h"
 #include "Core/ThemeManager.h"
 
 #include <QCursor>
@@ -112,7 +113,8 @@ void BottomResizeEdge::paintEvent(QPaintEvent*)
     if (!highlightOnHover_ || !isEnabled() || (!underMouse() && !dragging_)) return;
     const int borderWidth = theme_.metrics().borderWidth;
     QPainter painter(this);
-    painter.fillRect(0, height() - borderWidth, width(), borderWidth, theme_.colors().activated);
+    paintHighlightLine(painter, QRectF(0, height() - borderWidth, width(), borderWidth), Qt::Horizontal,
+                       theme_.colors().highlightFirst, theme_.colors().highlightSecond);
 }
 
 }

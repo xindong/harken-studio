@@ -44,6 +44,7 @@ class QWheelEvent;
 namespace harken::studio {
 
 struct ProjectItem;
+class HighlightLineOverlay;
 class ThemeManager;
 class TimelineCanvas;
 class TimelineHeaderColumn;
@@ -172,7 +173,6 @@ public:
     const ThemeMetrics::Timeline& timelineMetrics() const;
     int laneHeaderWidth() const;
     int laneHeaderDividerWidth() const;
-    bool laneHeaderResizeHighlighted() const { return laneHeaderResizeHighlighted_; }
     QRect laneRect(int index) const;
     int laneHeight(int index) const;
     void setLaneHeight(int index, int height);
@@ -402,8 +402,8 @@ private:
     QFrame* laneHeaderResizeBar_ = nullptr;
     QFrame* laneHeaderGapEdges_ = nullptr;
     QFrame* laneHeaderRulerResizeBar_ = nullptr;
+    HighlightLineOverlay* laneHeaderResizeLine_ = nullptr;
     bool forwardingRulerPress_ = false;
-    bool laneHeaderResizeHighlighted_ = false;
     QWidget* toolbar_ = nullptr;
     QWidget* timeControls_ = nullptr;
     QDoubleSpinBox* tempoSpin_ = nullptr;

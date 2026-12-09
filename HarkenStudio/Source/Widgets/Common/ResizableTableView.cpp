@@ -1,5 +1,6 @@
 #include "ResizableTableView.h"
 
+#include "Core/HighlightLine.h"
 #include "Core/ThemeManager.h"
 
 #include <QApplication>
@@ -30,9 +31,11 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         QPainter painter(this);
-        painter.setPen(underMouse() ? theme_->colors().activated : theme_->colors().tableBorder);
-        if (column_) painter.drawLine(width() / 2, 0, width() / 2, height());
-        else painter.drawLine(0, height() - 1, width(), height() - 1);
+        const QRect line = column_ ? QRect(width() / 2, 0, 1, height()) : QRect(0, height() - 1, width(), 1);
+        painter.fillRect(line, theme_->colors().tableBorder);
+        if (underMouse())
+            paintHighlightLine(painter, line, column_ ? Qt::Vertical : Qt::Horizontal,
+                               theme_->colors().highlightFirst, theme_->colors().highlightSecond);
     }
 
     void enterEvent(QEnterEvent*) override { update(); }

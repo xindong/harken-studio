@@ -1,4 +1,5 @@
 #include "SourceEditorWaveformView.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeLayout.h"
 
 #include "Core/FontManager.h"
@@ -331,6 +332,7 @@ void SourceEditorWaveformView::paintTimeline(QPainter& painter)
     painter.fillRect(plot.right() + 1, rulerHeight, width() - plot.right() - 1, plot.height(), waveStyle.rulerBackground);
     painter.fillRect(0, plot.bottom() + 1, width(), height() - plot.bottom() - 1, waveStyle.rulerBackground);
     painter.fillRect(plot, waveStyle.canvasBackground);
+    AmbientLightLayer::excludeArea(painter, plot, rect());
 
     const auto timeTicks = timeAxisTicks();
     drawTimeAxisRuler(painter, waveStyle.grid, colors.textSecondary, timeAxisMetrics(),

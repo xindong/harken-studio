@@ -3,19 +3,28 @@
 #include "Core/ThemeManager.h"
 
 #include <QEvent>
+#include <QHash>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPointer>
 #include <QRadialGradient>
 
+#include <optional>
+
 namespace harken::studio {
 
 namespace {
 
-QList<QPointer<QWidget>>& excludedWidgets()
+struct NeutralArea
 {
-    static QList<QPointer<QWidget>> widgets;
-    return widgets;
+    QPointer<QWidget> widget;
+    std::optional<QRegion> area;
+};
+
+QHash<const QWidget*, NeutralArea>& neutralAreas()
+{
+    static QHash<const QWidget*, NeutralArea> areas;
+    return areas;
 }
 
 QRect visibleRect(const QWidget* widget, const QWidget* window)
@@ -48,7 +57,20 @@ void AmbientLightLayer::install(QWidget* window)
 
 void AmbientLightLayer::exclude(QWidget* widget)
 {
-    excludedWidgets().append(widget);
+    neutralAreas().insert(widget, {widget, std::nullopt});
+}
+
+void AmbientLightLayer::excludeArea(const QPainter& painter, const QRect& area, const QRect& scope)
+{
+    auto* widget = dynamic_cast<QWidget*>(painter.device());
+    if (!widget)
+        return;
+    auto& entry = neutralAreas()[widget];
+    if (entry.widget && !entry.area)
+        return;
+    const QTransform& transform = painter.worldTransform();
+    entry.widget = widget;
+    entry.area = (entry.area.value_or(QRegion()) - transform.mapRect(scope)) | transform.mapRect(area);
 }
 
 bool AmbientLightLayer::eventFilter(QObject* watched, QEvent* event)
@@ -65,11 +87,15 @@ bool AmbientLightLayer::eventFilter(QObject* watched, QEvent* event)
 void AmbientLightLayer::paintEvent(QPaintEvent* event)
 {
     QRegion region = event->region();
-    auto& excluded = excludedWidgets();
-    excluded.removeAll(nullptr);
-    for (const auto& widget : std::as_const(excluded))
-        if (widget->isVisible() && widget->window() == window())
-            region -= visibleRect(widget, parentWidget());
+    auto& areas = neutralAreas();
+    areas.removeIf([](const auto& entry) { return !entry.value().widget; });
+    for (const auto& entry : std::as_const(areas)) {
+        const QWidget* widget = entry.widget;
+        if (!widget->isVisible() || widget->window() != window())
+            continue;
+        const QRect visible = visibleRect(widget, parentWidget());
+        region -= entry.area ? entry.area->translated(widget->mapTo(parentWidget(), QPoint())) & visible : QRegion(visible);
+    }
     if (region.isEmpty())
         return;
 
