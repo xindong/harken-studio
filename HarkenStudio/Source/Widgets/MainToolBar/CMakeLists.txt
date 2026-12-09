@@ -9,6 +9,8 @@ add_library(harken_editor_maintoolbar STATIC
     MainToolBar.h
     PlaybackControls.cpp
     PlaybackControls.h
+    PreviewModeToggle.cpp
+    PreviewModeToggle.h
 )
 
 set_target_properties(harken_editor_maintoolbar PROPERTIES

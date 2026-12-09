@@ -1,7 +1,9 @@
 #include "PlaybackControls.h"
+#include "PreviewModeToggle.h"
 
 #include "Core/ContextInfo.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/ProjectManager.h"
 #include "Core/ShortcutManager.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
@@ -58,6 +60,8 @@ PlaybackControls::PlaybackControls(QWidget* parent)
     layout->setSpacing(1);
     layout->setSizeConstraint(QLayout::SetFixedSize);
 
+    previewModeToggle_ = new PreviewModeToggle(this);
+    layout->addWidget(previewModeToggle_);
     playBtn_ = new QToolButton(this);
     stopBtn_ = new QToolButton(this);
     resetBtn_ = new QToolButton(this);
@@ -96,6 +100,10 @@ PlaybackControls::PlaybackControls(QWidget* parent)
             });
     connect(&ShortcutManager::instance(), &ShortcutManager::shortcutsReset,
             this, &PlaybackControls::refreshShortcuts);
+    auto& projects = ProjectManager::instance();
+    connect(&projects, &ProjectManager::projectOpened, this, &PlaybackControls::refreshPreviewModeToggle);
+    connect(&projects, &ProjectManager::projectClosed, this, &PlaybackControls::refreshPreviewModeToggle);
+    refreshPreviewModeToggle();
     setAuditionTarget(nullptr);
     setPlaying(false);
     applyTheme();
@@ -151,6 +159,15 @@ void PlaybackControls::applyTheme()
     apply(playBtn_, ThemeAssetIds::AuditionPlay, colors.toolPlay);
     apply(stopBtn_, ThemeAssetIds::AuditionStop, colors.toolStop);
     apply(resetBtn_, ThemeAssetIds::AuditionReset, colors.toolReset);
+}
+
+void PlaybackControls::refreshPreviewModeToggle()
+{
+    const bool visible = ProjectManager::instance().isProjectOpen();
+    previewModeToggle_->setVisible(visible);
+    playBtn_->setProperty("clusterStart", !visible);
+    playBtn_->style()->unpolish(playBtn_);
+    playBtn_->style()->polish(playBtn_);
 }
 
 void PlaybackControls::refreshShortcuts()

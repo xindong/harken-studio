@@ -965,6 +965,8 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("tool.lockAudition", ui.colors.toolLockAudition);
     COLOR_SLOT("tool.remote", ui.colors.toolRemote);
     COLOR_SLOT("tool.capture", ui.colors.toolCapture);
+    COLOR_SLOT("tool.original", ui.colors.toolOriginal);
+    COLOR_SLOT("tool.converted", ui.colors.toolConverted);
     COLOR_SLOT("component.sliderTrack", ui.colors.sliderTrack);
     COLOR_SLOT("component.scrollbarThumb", ui.colors.scrollbarThumb);
     COLOR_SLOT("component.scrollbarTrack", ui.colors.scrollbarTrack);

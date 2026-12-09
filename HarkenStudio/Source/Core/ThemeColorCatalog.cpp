@@ -395,6 +395,16 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("tool.capture"), std::nullopt},
          }},
+        {QStringLiteral("local.toolbar.original"),
+         QStringLiteral("Background of the current row in the playback source switch while auditioning original media."),
+         {
+             {QStringLiteral("tool.original"), std::nullopt},
+         }},
+        {QStringLiteral("local.toolbar.converted"),
+         QStringLiteral("Background of the current row in the playback source switch while auditioning converted media."),
+         {
+             {QStringLiteral("tool.converted"), std::nullopt},
+         }},
         {QStringLiteral("local.waveform.level.quiet"),
          QStringLiteral("Low-amplitude portions of level-colored waveforms, including Blueprint node previews."),
          {

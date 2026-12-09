@@ -148,6 +148,8 @@ static ColorPalette createDarkPalette(const ThemeSnapshot& base)
         {"local.toolbar.reset", "#C9CED4"},
         {"local.toolbar.remote", "#22B497"},
         {"local.toolbar.capture", "#F0524F"},
+        {"local.toolbar.original", "#85E255"},
+        {"local.toolbar.converted", "#D4A42A"},
         {"local.waveform.level.quiet", "#C822B497"},
         {"local.waveform.level.peak", "#DF33B6E5"},
         {"local.waveform.trim", "#2A7FD4"},

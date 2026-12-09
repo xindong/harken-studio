@@ -79,9 +79,9 @@ Dock 标签栏以 `chrome.titleBarHeight` 为行高基准，默认总高 30 个�
 
 `ThemeLayout::Space` 只剩 `None / Tight / Control / Section / Panel`，原 Medium / Large / XLarge 不再对业务开放；QSS 也不再提供 `@spacing*@`，改用 `@panelPadding@`、`@sectionGap@`、`@controlGap@`、`@tightGap@`、`@rowInset@`、`@fieldHeight@`、`@sectionHeaderHeight@` 与控件文字左右留白 `@textPadding@`。工具条类区域统一为左右面板内边距、上下紧凑间距。主窗口菜单栏、浮动面板和对话框的标题栏共用 `chrome.titleBarHeight`，默认 30 个逻辑像素。主窗口工具栏以 `chrome.mainWindowToolBarHeight` 为最低高度，默认 36 个逻辑像素。左、中、右三组控件中最高的可见控件决定内容行高度，包含控件自身的边框。内容行在工具栏顶部分隔线内侧与底边之间垂直居中，上下各保留紧凑间距。空间不足时整行增高。字体或菜单项需要更多空间时，标题栏按内容增高。HarkenStyle 将 `QToolBar` 的条目边距和框架宽度设为 0。蓝图画布节点内部行保持世界坐标中的原有密度，不套用面板行高。
 
-主窗口工具栏的底色取 `local.toolbar.background`，默认继承 `global.background.panel`，平台、语言、播放源和布局选择器共用 `ToolBarComboBox`。平台、播放源和布局选择器的悬停提示分别为 `Current audition and work platform`、`Current playback source` 和 `Select editor layout`。Data Capture 可启动时，悬停提示和无障碍描述会列出本地预览或远程应用名称以及当前状态。采集期间显示正在采集的目标。选择器与 Remote Connection、Data Capture 按钮共用工具栏控件高度，基准是 `fieldHeight + controlGap`，默认 24 个逻辑像素，并至少容纳字体和图标。Remote Connection 和 Data Capture 按钮为正方形，图标使用 `iconExtent`，默认 20 个逻辑像素。选择器使用直角，窗口变窄时可收缩文字区域，为按钮、边框和下拉箭头保留空间。工具栏选择器和按钮使用 `local.toolbar.control.background` 和 `local.toolbar.control.border`，默认分别继承全局 Button 的底色和边框，选择器文字和箭头取 `global.foreground.primary`。悬停时两者都在各自底色上叠加 `global.overlay.hover`。工具栏选择器展开或获得键盘导航焦点时也显示该叠加色。鼠标操作收起弹窗后，指针移开即恢复常态底色。平台、语言和播放源弹出选项列表，布局弹出操作菜单。
+主窗口工具栏的底色取 `local.toolbar.background`，默认继承 `global.background.panel`，平台、语言和布局选择器共用 `ToolBarComboBox`。平台和布局选择器的悬停提示分别为 `Current audition and work platform` 和 `Select editor layout`。Data Capture 可启动时，悬停提示和无障碍描述会列出本地预览或远程应用名称以及当前状态。采集期间显示正在采集的目标。选择器与 Remote Connection、Data Capture 按钮共用工具栏控件高度，基准是 `fieldHeight + controlGap`，默认 24 个逻辑像素，并至少容纳字体和图标。Remote Connection 和 Data Capture 按钮为正方形，图标使用 `iconExtent`，默认 20 个逻辑像素。选择器使用直角，窗口变窄时可收缩文字区域，为按钮、边框和下拉箭头保留空间。工具栏选择器和按钮使用 `local.toolbar.control.background` 和 `local.toolbar.control.border`，默认分别继承全局 Button 的底色和边框，选择器文字和箭头取 `global.foreground.primary`。悬停时两者都在各自底色上叠加 `global.overlay.hover`。工具栏选择器展开或获得键盘导航焦点时也显示该叠加色。鼠标操作收起弹窗后，指针移开即恢复常态底色。平台和语言弹出选项列表，布局弹出操作菜单。
 
-工具栏中央按阅读方向依次排列 Play、Stop、Reset，三者与选择器共用工具栏控件高度、底色和边框。按钮宽度至少能容纳图标和左右边框。播放、停止、重置、远程连接和采集按钮共用普通图标按钮的悬停与按下反馈。可用按钮在当前底色上叠加 `global.overlay.hover`，播放中的 Play、已连接的 Remote 和采集中的 Capture 分别使用 `local.toolbar.play`、`local.toolbar.remote` 和 `local.toolbar.capture` 作为状态底色。Play 和 Reset 的外侧使用 `radius.medium` 圆角，默认 6 个逻辑像素。Stop 为直角，两侧各留 1 个逻辑像素的空隙，露出工具栏背景。
+工具栏中央按阅读方向依次排列播放源开关、Play、Stop、Reset，四者与选择器共用工具栏控件高度、底色和边框。播放源开关只在打开工程时显示，上下两行为 `Original` 和 `Converted`，悬停提示为 `Current playback source`，点击某一行即切换到该模式。当前行为圆角底块，Original 取 `local.toolbar.original`，Converted 取 `local.toolbar.converted`，文字取 `global.foreground.opposite`；另一行文字取 `global.foreground.secondary`，悬停时叠加 `global.overlay.hover` 并改用主要前景。两行文字为 Caption 字体加粗，字号由行高推导。按钮宽度至少能容纳图标和左右边框。播放、停止、重置、远程连接和采集按钮共用普通图标按钮的悬停与按下反馈。可用按钮在当前底色上叠加 `global.overlay.hover`，播放中的 Play、已连接的 Remote 和采集中的 Capture 分别使用 `local.toolbar.play`、`local.toolbar.remote` 和 `local.toolbar.capture` 作为状态底色。这一组最外侧使用 `radius.medium` 圆角，默认 6 个逻辑像素：播放源开关显示时圆角落在开关外侧，隐藏时落在 Play 外侧；Reset 外侧始终为圆角。相邻控件之间各留 1 个逻辑像素的空隙，露出工具栏背景。
 
 组件层字段（如 `timeAxis.labelPadding`、`table.footerHeight`）保留各自语义名称，值由档位推导，不再是主题键。跨组件语义相同的字段已合并：分节标题高度、Inspector 行高和表头高度统一使用 `controlHeight`；表格按钮与 Inspector 槽位高度使用紧凑控件高度；复选框尺寸使用小图标；对象图标与导航 chevron 合并为 `iconExtent`；弹出项文字边距与控件文字边距合并；Inspector 与表单的列比例合并为 `form` 的 3 : 7；参数与通用 Slider 槽厚合并；Timeline 与时间轴的刻度长度（4 / 8）和标记手柄带高合并。Qt-ADS 不再有独立尺寸结构，适配器直接读取档位，Dock 分隔条与通用分隔条同宽。
 
@@ -180,7 +180,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 输入 | `global.component.input.background`、`global.component.input.border` | 文本、数值、引用等输入字段与复选框，包括表格内嵌字段。可拖动的曲线手柄和任务进度底槽也采用输入底色 |
 | 下拉 | `global.component.dropdown.background`、`global.component.dropdown.border` | 普通下拉框本体。Dark 下拉底色 `#0D0E10`、边框 `#34373C`，比输入框 `#0A0B0D` 略亮；Light 下拉与输入初始底色相同，边框 `#8D9EAF` |
 | 播放工具 | `local.toolbar.play`、`local.toolbar.stop`、`local.toolbar.reset` | 播放、停止及复位控件。禁用时图标先去饱和为同亮度的灰，再照常叠禁用遮罩 |
-| 工具栏 | `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.toolbar.overline.first`、`local.toolbar.overline.second`、`local.toolbar.remote`、`local.toolbar.capture` | 主工具栏表面使用 Toolbar 的 Background，按钮和选择器使用 Toolbar 的 Control 颜色。Overline 是叠加在工具栏上边线上的细光带，从左端的 First 渐变到右端的 Second，两端淡出。远程连接和数据采集开启时使用各自的状态色 |
+| 工具栏 | `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.toolbar.overline.first`、`local.toolbar.overline.second`、`local.toolbar.remote`、`local.toolbar.capture`、`local.toolbar.original`、`local.toolbar.converted` | 主工具栏表面使用 Toolbar 的 Background，按钮和选择器使用 Toolbar 的 Control 颜色。Overline 是叠加在工具栏上边线上的细光带，从左端的 First 渐变到右端的 Second，两端淡出。远程连接和数据采集开启时使用各自的状态色。Original 和 Converted 是播放源开关当前行的底色，Dark 分别为 `#85E255` 和 `#D4A42A`，Light 分别为 `#A87312` 和 `#326EB4` |
 | 分类色（global.series） | `global.series.first` 至 `global.series.seventh` | 区分多个条目，不承担固定对象类型或强度数值语义 |
 
 标记色 Dark 为 `#124A5C`，Light 为 `#CEE2E8`，两张色卡都将该颜色保存为不透明的 RGB。快捷键和外观设置表以标记色色显示自定义项。绘制文字时会按所在单元格的底色检查对比度，低于 4.5:1 时调整文字颜色。默认目录移除了 Information，旧色卡中为此职责保存的自定义颜色迁入标记色，已有标记色设置优先。旧配置中的半透明标记色按所在色卡的主要背景合成为 RGB。
@@ -299,7 +299,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `global.overlay` | 6 | 悬停、禁用、拖放叠色、高亮渐变的首尾两色和环境光 |
 | `global.state` | 7 | 激活、标记、播放中、停止、成功、警告、错误 |
 | `global.series` | 7 | 从 first 到 seventh 的分类色 |
-| `local.toolbar` | 11 | 工具栏底色、控件底色、控件边框、上缘光带的首尾两色、播放、停止、复位、锁定试听、远程连接、数据采集 |
+| `local.toolbar` | 13 | 工具栏底色、控件底色、控件边框、上缘光带的首尾两色、播放、停止、复位、锁定试听、远程连接、数据采集、播放源 Original 与 Converted |
 | `local.waveform` | 3 | `level.quiet`、`level.peak`、`trim` |
 | `local.curve` | 3 | Volume、Pitch 和 Fade 曲线。Fade 用于音源波形的淡入淡出曲线及手柄，以及 Grid Editor 中 Selection → Transition 表内 Fade Out、Fade In 单元格的缩略线和点开后的编辑曲线。Mixing 中的曲线按条目使用分类色 |
 | `local.meter` | 13 | 共用网格、Peak 的三个渐变色和保持线、Spectrum 的低频端和高频端渐变色及保持线、Spectrogram 的五个热力色阶 |
