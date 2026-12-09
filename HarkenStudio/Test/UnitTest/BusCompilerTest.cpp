@@ -74,6 +74,21 @@ TEST(BusCompilerTest, CompilesDefaultMixMatricesBeyondThirtyTwoBuses)
     EXPECT_EQ(input.buses.size() * 64, compiled.result->downmixCoefficients.size());
 }
 
+TEST(BusCompilerTest, RejectsMatrixAndFullResultOverBudget)
+{
+    auto input = validInput();
+    const auto matrixBytes = input.buses.size() * 64 * sizeof(float);
+    for (const auto budget : {matrixBytes - 1, matrixBytes}) {
+        SCOPED_TRACE(budget);
+        input.capacity.maxCompiledBytes = budget;
+        const auto compiled = CompileBusProjectV1(input);
+        EXPECT_EQ(compiled.result, nullptr);
+        ASSERT_EQ(compiled.diagnostics.size(), 1u);
+        EXPECT_EQ(compiled.diagnostics.front().code, BusDiagnosticCodeV1::CompiledByteCapacity);
+        EXPECT_GT(compiled.diagnostics.front().detail, budget);
+    }
+}
+
 TEST(BusCompilerTest, RejectsDuplicateIdentityAndCycle)
 {
     auto duplicate = validInput();
