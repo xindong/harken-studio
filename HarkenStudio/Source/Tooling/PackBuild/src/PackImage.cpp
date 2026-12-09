@@ -140,7 +140,7 @@ bool HasDuplicateId(const std::vector<T>& entries, IdFn&& idOf) {
 
 bool ValidateCanonicalBusParentForestV2(
     std::span<const PackBusDefinitionBus> buses) {
-    if (buses.empty() || buses.size() > 4096) return false;
+    if (buses.empty()) return false;
     std::map<harken::studio::types::ObjectId, std::size_t> indices;
     for (std::size_t i = 0; i < buses.size(); ++i) {
         if (harken::studio::types::IsNull(buses[i].busId) ||
@@ -841,7 +841,7 @@ harken::studio::build::PackResult ParseBusDefinitionSnapshotPayload(
     const std::uint8_t* payload, std::uint64_t size, PackCanonicalImage* image) {
     PackBusDefinitionSnapshotHeader header;
     if (!ReadPackBusDefinitionSnapshotHeader(payload, size, &header) ||
-        header.busCount == 0 || header.busCount > 4096 ||
+        header.busCount == 0 ||
         (header.publicationCapabilityVintage != 5 &&
          (header.effectCount != 0 || header.effectParameterCount != 0)) ||
         header.effectCount > static_cast<std::uint64_t>(header.busCount) * kMaxFxSlotsPerBus ||
