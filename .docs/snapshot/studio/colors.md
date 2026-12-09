@@ -549,7 +549,7 @@ VU 已退出产品入口。按用户要求删除遗留 `VUMeterRenderer`、专�
 | 项目对象标记 | 用户手动指定的轨道、对象颜色属于项目数据，主题切换不改写它们 |
 | 固定数据视觉 | 声谱图固定插值色阶仍作为连续数据映射处理，不替换成 UI 强调色或分类色板 |
 
-启动绘制器使用内置的一套四档波浪色、Logo 扫光色和底板色，不随主题、色卡或深浅模式变化。启动窗口的文字、进度条和尺寸继续使用主题样式。
+启动绘制器使用内置的波浪色、Logo 扫光色和底板色，不随主题、色卡或深浅模式变化。波浪云按亮度抖动成四档，色相由左向右从绿经青到蓝，并随时间缓慢起伏，呼应 Dark 的品牌色。启动窗口的文字、进度条和尺寸继续使用主题样式。
 
 
 此前深色启动动画的验收使用临时 Renderer 副本在交换缓冲前读回实际 OpenGL 首帧，不添加产品调试接口。历史记录位于 `.temp/color-customization-qa/`：`startup-restored-blue.png` 验证原四档蓝色及原 Logo 灰白；`startup-independent-ui.png` 验证修改界面强调色、主次文字色不影响波浪与 Logo；`startup-wave-custom.png` 验证波浪独立覆盖及底板对已有面板背景的复用。像素计数见 `startup-restored-verification.json`，设置入口见 `startup-palette-final-window.png`。这些记录不代表新增 Light 或外部主题 Logo 绑定的验收结果；早期 `startup-dark.png`、`startup-amber.png`、`startup-custom.png` 记录的是已撤销的通用界面颜色联动。
