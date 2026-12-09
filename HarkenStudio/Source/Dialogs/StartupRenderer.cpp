@@ -28,13 +28,15 @@ constexpr int kPixelSize = 1;
 struct StartupColors
 {
     QColor background;
-    std::array<QColor, 4> wave;
+    std::array<std::array<QColor, 4>, 3> wave;
     std::array<QColor, 3> logo;
 };
 
 const StartupColors startupColors{
     QColor(0x10, 0x15, 0x1F),
-    {QColor(0x06, 0x12, 0x1F), QColor(0x17, 0x3D, 0x5C), QColor(0x5F, 0x9E, 0xC7), QColor(0xE4, 0xF3, 0xFF)},
+    {{{QColor(0x04, 0x12, 0x0D), QColor(0x11, 0x40, 0x2A), QColor(0x36, 0xA8, 0x5A), QColor(0xD3, 0xF2, 0xDB)},
+      {QColor(0x04, 0x11, 0x1A), QColor(0x12, 0x40, 0x4F), QColor(0x2E, 0x9C, 0xC4), QColor(0xD8, 0xF1, 0xFA)},
+      {QColor(0x05, 0x0F, 0x20), QColor(0x14, 0x34, 0x61), QColor(0x2C, 0x74, 0xC8), QColor(0xDC, 0xE8, 0xFC)}}},
     {QColor(181, 181, 181), QColor(211, 211, 213), QColor(255, 255, 255)}
 };
 
@@ -119,7 +121,9 @@ const char* kDitherFragmentShader = R"glsl(
 #version 330 core
 uniform sampler2D uField;
 uniform float uCellDevice;
-uniform vec4 uPalette[4];
+uniform vec2 uResolution;
+uniform float uTime;
+uniform vec4 uPalette[12];
 uniform vec3 uBackground;
 out vec4 fragColor;
 
@@ -140,7 +144,12 @@ void main()
     ivec2 pixel = ivec2(gl_FragCoord.xy / uCellDevice);
     float brightness = texelFetch(uField, pixel, 0).r;
     int index = clamp(int(floor(brightness * 3.0 + orderedThreshold(pixel))), 0, 3);
-    fragColor = vec4(mix(uBackground, uPalette[index].rgb, uPalette[index].a), 1.0);
+    vec2 uv = gl_FragCoord.xy / uResolution;
+    float drift = 0.15 * sin(uTime * 0.21 + uv.y * 2.4 + uv.x * 1.3) * sin(uTime * 0.13 + 1.7);
+    float hue = clamp(uv.x + drift, 0.0, 1.0) * 2.0;
+    int band = min(int(hue), 1);
+    vec4 color = mix(uPalette[band * 4 + index], uPalette[band * 4 + 4 + index], hue - float(band));
+    fragColor = vec4(mix(uBackground, color.rgb, color.a), 1.0);
 }
 )glsl";
 
@@ -318,13 +327,13 @@ void StartupRenderer::renderFrame()
             return;
         }
 
-        const auto& paletteColors = startupColors.wave;
-        QVector4D palette[4];
-        for (int i = 0; i < 4; ++i)
-            palette[i] = QVector4D(paletteColors[i].redF(), paletteColors[i].greenF(),
-                                   paletteColors[i].blueF(), paletteColors[i].alphaF());
+        QVector4D palette[12];
+        QVector4D* slot = palette;
+        for (const auto& band : startupColors.wave)
+            for (const QColor& color : band)
+                *slot++ = QVector4D(color.redF(), color.greenF(), color.blueF(), color.alphaF());
         frame.ditherProgram.bind();
-        frame.ditherProgram.setUniformValueArray("uPalette", palette, 4);
+        frame.ditherProgram.setUniformValueArray("uPalette", palette, 12);
         const QColor& background = startupColors.background;
         frame.ditherProgram.setUniformValue("uBackground",
             QVector3D(background.redF(), background.greenF(), background.blueF()));
@@ -391,6 +400,8 @@ void StartupRenderer::renderFrame()
     frame.ditherProgram.bind();
     frame.ditherProgram.setUniformValue("uField", 0);
     frame.ditherProgram.setUniformValue("uCellDevice", static_cast<float>(cell));
+    frame.ditherProgram.setUniformValue("uResolution", QVector2D(width, height));
+    frame.ditherProgram.setUniformValue("uTime", static_cast<float>(time));
     functions->glDrawArrays(GL_TRIANGLES, 0, 3);
     frame.ditherProgram.release();
     functions->glBindTexture(GL_TEXTURE_2D, 0);
