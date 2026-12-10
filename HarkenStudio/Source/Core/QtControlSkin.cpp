@@ -538,11 +538,6 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("toolbarControlBorder"), colors().toolbarControlBorder);
     colorToken(QStringLiteral("dropdownBackground"), colors().dropdownBackground);
     colorToken(QStringLiteral("dropdownBorder"), colors().dropdownBorder);
-    const bool hasLegacySwitchColor = colors().switchTargetBackground.isValid();
-    colorToken(QStringLiteral("switchTargetBackground"), hasLegacySwitchColor
-                   ? colors().switchTargetBackground : colors().selectedBackground);
-    colorToken(QStringLiteral("switchTargetText"), hasLegacySwitchColor
-                   ? colors().activatedText : colors().textPrimary);
     colorToken(QStringLiteral("success"), colors().success);
     replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
     colorToken(QStringLiteral("warning"), colors().warning);
@@ -552,10 +547,6 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("stop"), colors().stop);
     colorToken(QStringLiteral("toolCapture"), colors().toolCapture);
     colorToken(QStringLiteral("errorText"), contrastTextColor(colors().error));
-    colorToken(QStringLiteral("shellCloseHover"), colors().shellCloseHover);
-    colorToken(QStringLiteral("shellClosePressed"), colors().shellClosePressed);
-    replace(QStringLiteral("@shellCloseText@"),
-            color(contrastTextColor(colors().shellClosePressed)));
     colorToken(QStringLiteral("alternateBase"), palette.alternateBase);
     colorToken(QStringLiteral("nodeContentLabel"), snapshot_->domains.nodeGraphNode.contentLabel);
     colorToken(QStringLiteral("nodeContentValue"), snapshot_->domains.nodeGraphNode.contentValue);

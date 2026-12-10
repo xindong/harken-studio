@@ -167,12 +167,6 @@ ads--CDockWidgetTab[activeTab="true"][focused="true"] QLabel {
     background-color: @CLOSE_BUTTON_HOVER@;
 }
 
-#dockAreaCloseButton:pressed:enabled,
-#startupLoadingCloseButton:pressed:enabled,
-#tabCloseButton:pressed:enabled {
-    background-color: @CLOSE_BUTTON_PRESSED@;
-}
-
 /* --- Floating Container ------------------------------------------------- */
 
 ads--CFloatingDockContainer {
@@ -264,8 +258,7 @@ ads--CResizeHandle {
     result.replace(QStringLiteral("@ACTIVATED@"), colorValue(colors.activated));
     result.replace(QStringLiteral("@INACTIVE_TAB_TEXT@"), colorValue(colors.textSecondary));
     result.replace(QStringLiteral("@TEXT_PRIMARY@"), colorValue(colors.textPrimary));
-    result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.shellCloseHover));
-    result.replace(QStringLiteral("@CLOSE_BUTTON_PRESSED@"), colorValue(colors.shellClosePressed));
+    result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.error));
     result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.activated, style.dropOverlayOpacity));
     result.replace(QStringLiteral("@HIGHLIGHT_STOPS@"), highlightLineStyleStops(colors.highlightFirst, colors.highlightSecond));
 

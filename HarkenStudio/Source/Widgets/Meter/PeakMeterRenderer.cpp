@@ -53,11 +53,6 @@ void renderBar(QPainter& painter,
 
     if (frame.showHold) {
         painter.fillRect(QRectF(area.left(),
-                                frame.holdY + metrics.holdHaloTopOffset,
-                                area.width(),
-                                metrics.holdHaloHeight),
-                         colors.holdHalo);
-        painter.fillRect(QRectF(area.left(),
                                 frame.holdY + metrics.holdLineTopOffset,
                                 area.width(),
                                 metrics.holdLineHeight),

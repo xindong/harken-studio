@@ -1003,9 +1003,9 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
     const auto& colors = theme().colors();
     const QColor normal = (option->state & State_Selected)
             ? option->palette.color(QPalette::HighlightedText) : colors.textPrimary;
-    const QColor tint = widget && widget->property("onSwitchTarget").toBool()
-        ? option->palette.color(QPalette::ButtonText)
-        : option->state & State_Enabled ? normal : colors.disabled(normal);
+    const QColor base = widget && widget->property("onSwitchTarget").toBool()
+        ? colors.textPrimary : normal;
+    const QColor tint = option->state & State_Enabled ? base : colors.disabled(base);
     const QIcon icon = theme().resolveIcon(
         QString::fromLatin1(asset), ThemeAssetVariant{QSize(), 1.0, 0, tint}).icon;
     const QRect rect = alignedRect(option->direction, Qt::AlignCenter,
