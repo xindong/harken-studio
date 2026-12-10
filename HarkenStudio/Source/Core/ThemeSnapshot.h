@@ -136,10 +136,6 @@ struct ThemeColors
     QColor sliderThumb;
     QColor buttonBackground;
     QColor buttonBorder;
-    QColor switchTargetBackground;
-
-    QColor shellCloseHover;
-    QColor shellClosePressed;
 
     QColor categoricalColor(int index) const
     {
@@ -720,7 +716,6 @@ struct MeterStyle
             QColor gradientError;
             QColor gradientWarning;
             QColor gradientAccent;
-            QColor holdHalo;
             QColor holdLine;
             QColor grid;
             QColor tickText;
@@ -739,8 +734,6 @@ struct MeterStyle
             qreal gradientErrorStop = 0.0;
             qreal gradientWarningStop = 0.0;
             qreal gradientAccentStop = 0.0;
-            qreal holdHaloTopOffset = 0.0;
-            qreal holdHaloHeight = 0.0;
             qreal holdLineTopOffset = 0.0;
             qreal holdLineHeight = 0.0;
             qreal gridLineWidth = 0.0;

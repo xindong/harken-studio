@@ -103,9 +103,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.toolOriginal = QColor("#85E255");
     colors.toolConverted = QColor("#D4A42A");
 
-    colors.shellCloseHover = QColor("#E81123");
-    colors.shellClosePressed = QColor("#F1707A");
-
     auto& metrics = theme.ui.metrics;
     metrics.radiusSmall = 4;
     metrics.radiusMedium = 6;
@@ -181,7 +178,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     meterInteractionColors.accentGuide = QColor(0xFF, 0x88, 0x00);
 
     auto& peakColors = domains.meter.peakMeter.colors;
-    peakColors.holdHalo = QColor(0xE0, 0xE0, 0xE0, 0x19);
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
 
     auto& peakMetrics = domains.meter.peakMeter.metrics;
@@ -330,8 +326,6 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.toolCapture = colors.error;
     colors.toolOriginal = QColor("#A87312");
     colors.toolConverted = QColor("#326EB4");
-    colors.shellCloseHover = QColor("#C93042");
-    colors.shellClosePressed = QColor("#A92234");
 
     auto& palette = theme.qtPalette;
     palette.brightText = QColor("#FFFFFF");
@@ -350,7 +344,6 @@ ThemeSnapshot createBuiltinLightTheme()
     meter.interaction.colors.accentGuide = QColor("#A76400");
 
     auto& peak = meter.peakMeter.colors;
-    peak.holdHalo = QColor("#30334557");
     peak.holdLine = QColor("#E0334557");
 
     auto& spectrum = meter.spectrumMeter.colors;

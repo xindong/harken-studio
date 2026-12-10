@@ -287,8 +287,6 @@ void deriveMeterMetrics(MeterStyle& meter, const ThemeMetrics& m, const Scale& s
     peak.channelGap = m.borderWidth;
     peak.reservedWidth = m.borderWidth;
     peak.barHorizontalInset = 0.0;
-    peak.holdHaloTopOffset = s.len(-2.5);
-    peak.holdHaloHeight = s.len(6.0);
     peak.holdLineTopOffset = s.len(-0.5);
     peak.holdLineHeight = m.accentBorderWidth;
     peak.gridLineWidth = line;

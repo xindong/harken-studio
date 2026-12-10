@@ -52,7 +52,10 @@ const QStringList retiredColorTargets{
     QStringLiteral("startup.wave.highlight"), QStringLiteral("startup.logo.base"), QStringLiteral("startup.logo.mid"),
     QStringLiteral("startup.logo.highlight"),
     QStringLiteral("accent.hover"), QStringLiteral("background.hover"),
-    QStringLiteral("meter.peakMeter.clipText")};
+    QStringLiteral("meter.peakMeter.clipText"),
+    QStringLiteral("meter.peakMeter.holdHalo"),
+    QStringLiteral("shell.closeHover"), QStringLiteral("shell.closePressed"),
+    QStringLiteral("component.switchTargetBackground")};
 
 const QMap<QString, QString>& retiredAliasTargets()
 {
@@ -1050,7 +1053,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("component.sliderThumb", ui.colors.sliderThumb);
     COLOR_SLOT("button.background", ui.colors.buttonBackground);
     COLOR_SLOT("button.border", ui.colors.buttonBorder);
-    COLOR_SLOT("component.switchTargetBackground", ui.colors.switchTargetBackground);
     COLOR_SLOT("panel.background", ui.colors.panelBackground);
     COLOR_SLOT("content.background", ui.colors.contentBackground);
     COLOR_SLOT("container.fieldsBackground", ui.colors.fieldsBackground);
@@ -1068,8 +1070,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("table.shellBackground", ui.colors.tableShellBackground);
     COLOR_SLOT("table.contentBackground", ui.colors.tableContentBackground);
     COLOR_SLOT("table.border", ui.colors.tableBorder);
-    COLOR_SLOT("shell.closeHover", ui.colors.shellCloseHover);
-    COLOR_SLOT("shell.closePressed", ui.colors.shellClosePressed);
 #undef COLOR_SLOT
     return nullptr;
 }
@@ -1224,7 +1224,6 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("meter.peakMeter.gradientError", domains.meter.peakMeter.colors.gradientError);
     COLOR_SLOT("meter.peakMeter.gradientWarning", domains.meter.peakMeter.colors.gradientWarning);
     COLOR_SLOT("meter.peakMeter.gradientAccent", domains.meter.peakMeter.colors.gradientAccent);
-    COLOR_SLOT("meter.peakMeter.holdHalo", domains.meter.peakMeter.colors.holdHalo);
     COLOR_SLOT("meter.peakMeter.holdLine", domains.meter.peakMeter.colors.holdLine);
     COLOR_SLOT("meter.spectrum.gradientLow", domains.meter.spectrumMeter.colors.gradientLow);
     COLOR_SLOT("meter.spectrum.gradientHigh", domains.meter.spectrumMeter.colors.gradientHigh);

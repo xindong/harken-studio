@@ -54,8 +54,6 @@ QColor TitleBarButton::iconColor() const
     const QPalette pal = qApp->palette();
     if (!isEnabled())
         return pal.color(QPalette::Disabled, QPalette::ButtonText);
-    if (kind_ == TitleBarButtonKind::Close && isDown())
-        return pal.color(QPalette::Active, QPalette::BrightText);
     return pal.color(QPalette::Active, QPalette::ButtonText);
 }
 

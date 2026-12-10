@@ -293,8 +293,8 @@ QToolButton[segmentedControl="true"] {
     max-height: @fieldContentHeight@px;
 }
 QToolButton[segmentedControl="true"]:checked {
-    background: @switchTargetBackground@;
-    color: @switchTargetText@;
+    background: @selectedBackground@;
+    color: @textPrimary@;
 }
 QToolButton[segmentedControl="true"][auditionOnly="true"]:checked {
     background: transparent;
@@ -311,8 +311,8 @@ QToolButton[segmentedControl="true"]:disabled {
     border-color: @disabled:buttonBorder@;
 }
 QToolButton[segmentedControl="true"]:checked:disabled {
-    background: @disabled:switchTargetBackground@;
-    color: @disabled:switchTargetText@;
+    background: @disabled:selectedBackground@;
+    color: @disabled:textPrimary@;
 }
 QToolButton[segmentedControl="true"][segmentPosition="joined"],
 QToolButton[segmentedControl="true"][segmentPosition="last"] {
@@ -1678,8 +1678,8 @@ QLabel[textRole="warning"]:disabled { color: @disabled:warning@; }
 QLabel[textRole="error"]:disabled { color: @disabled:error@; }
 QLabel[nodeContentRole="label"]:disabled { color: @disabled:nodeContentLabel@; }
 QLabel[nodeContentRole="value"]:disabled { color: @disabled:nodeContentValue@; }
-QLabel[onSwitchTarget="true"], QToolButton[onSwitchTarget="true"] { color: @switchTargetText@; }
-QLabel[onSwitchTarget="true"]:disabled, QToolButton[onSwitchTarget="true"]:disabled { color: @disabled:switchTargetText@; }
+QLabel[onSwitchTarget="true"], QToolButton[onSwitchTarget="true"] { color: @textPrimary@; }
+QLabel[onSwitchTarget="true"]:disabled, QToolButton[onSwitchTarget="true"]:disabled { color: @disabled:textPrimary@; }
 QWidget[fieldRole="preview"],
 harken--studio--ObjectRefWidget {
     background-color: @inputBackground@;
@@ -1758,7 +1758,6 @@ harken--studio--ObjectRefWidget[inputInvalid="true"][dimmed="false"]:enabled {
     border: @borderWidth@px solid @inputBorder@;
     border-radius: @radiusLarge@px;
 }
-#AssistantPanel QFrame#aiInputFrame[focused="true"] { border-color: @aiBrandAccent@; }
 #AssistantPanel QLineEdit#assistantInput {
     background: transparent;
     border: none;
@@ -2052,12 +2051,7 @@ QDialog QLabel {
 }
 
 #titleBarClose:hover:enabled {
-    background-color: @shellCloseHover@;
-}
-
-#titleBarClose:pressed:enabled {
-    background-color: @shellClosePressed@;
-    color: @shellCloseText@;
+    background-color: @error@;
 }
 
 #titleBarMenuBar {
