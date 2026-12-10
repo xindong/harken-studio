@@ -206,6 +206,11 @@ set(HARKEN_DEVELOPMENT_SOURCES
     ${HARKEN_DEVELOPMENT_DIR}/trace/TraceCodec.cpp
     ${HARKEN_DEVELOPMENT_DIR}/trace/TraceRecorder.cpp
 )
+if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_property(SOURCE ${HARKEN_CORE_DIR}/dsp/src/Resampler.cpp APPEND PROPERTY COMPILE_OPTIONS
+        -ffp-contract=off)
+endif()
+
 # Only this isolated kernel may require AVX; startup and fallback stay baseline.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND
    MSVC_CXX_ARCHITECTURE_ID STREQUAL "x64")
