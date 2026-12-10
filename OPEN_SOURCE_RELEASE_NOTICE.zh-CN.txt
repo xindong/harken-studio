@@ -1,6 +1,6 @@
 Harken Studio开源发布总说明
 
-发布日期：2026年10月28日
+发布日期：2026年12月10日
 
 一、发布声明
 
@@ -51,6 +51,8 @@ Harken Engine 和 Harken Engine Unity Integration 当前随 Harken Studio 使用
 2.4  后续版本和新增内容
 
 Harken Studio项目可能根据产品开发、社区贡献、第三方服务变化或其他实际情况增加、修改、暂停或移除代码、功能、组件、文档、发布材料或相关服务。新增或修改内容的具体适用许可证、第三方权利、功能范围及发布条件，以相关版本的 LICENSE、NOTICE、适用的第三方许可证文本、发布说明及其他随附材料为准。除适用法律或相关开源许可证另有规定外，任何版本的发布材料不当然适用于其他版本。本条不影响用户依据适用开源许可证已经合法取得的权利。
+
+Harken Studio 的 Cindy 联动插件不属于本版本开源发布范围，不随本版本 Harken Studio 或 Harken Hub 安装包分发。通过该插件调用 Harken Studio 或 Harken Hub 时，相关信息处理见《Harken Studio 隐私政策》。
 
 三、发布主体与下载支持
 

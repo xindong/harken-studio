@@ -1,6 +1,10 @@
 # Harken Studio Installation and Use License Agreement
 
-Effective Date: October 28, 2026
+Effective Date: December 10, 2026
+
+Last Updated: December 10, 2026
+
+Update: This update adds an explanation of the Cindy integration. When you use the official Harken Studio plugin in Cindy to invoke Harken Studio or Harken Hub, the plugin returns the relevant operation results to Cindy according to the function you use. For the information returned, please see the Harken Studio Privacy Policy. This update does not change the standalone use of Harken Studio.
 
 Welcome to Harken Studio！This Agreement sets out the basic rights and obligations between you and XD Network Inc. (also referred to as “XD,” “we,” or “us”) when you download, install, access, copy, use, modify, distribute, or participate in the Harken Studio project (collectively, the “Product”).
 
@@ -88,7 +92,7 @@ If you do not agree to terms of this Agreement that fall outside the scope of ri
 
 (3) consult professional legal counsel to assess the legal risks of the particular use case.
 
-5.7 As a matter of current Product fact, most User Content is stored only on your device. We generally cannot access your local audio library, Harken Studio projects, or local logs. If you voluntarily submit feedback, participate in public-repository interactions, submit Issues, PRs, or Discussions, submit a security report, or configure a third-party AI service, the relevant content may be sent by you to us, GitHub, or a third-party service.
+5.7 When you use the local functions of the Product on their own, User Content is generally stored on your device, and we generally cannot access your local audio library, Harken Studio projects, or local logs. If you voluntarily submit feedback or a security report, participate in interactions on GitHub or another public repository, or configure a third-party AI service yourself, the relevant content may be sent to us, the relevant platform, or the service provider. When you use the official Harken Studio plugin in Cindy to invoke Harken Studio or Harken Hub, the plugin returns the relevant operation results to Cindy according to the function you invoke. The scope of the information returned is set out in the Harken Studio Privacy Policy. Your use of Cindy’s services is governed by Cindy’s user agreement and privacy policy.
 
 5.8 Issues, PRs, Discussions, comments, commit records, names, email addresses, or attachments that you submit through GitHub or other public platforms may remain publicly visible for an extended period under the platform’s rules. Please do not submit unrelated personal information, trade secrets, unauthorized materials, internal credentials, or sensitive data.
 
@@ -140,7 +144,7 @@ This Section applies if you bring your own API Key.
 
 8.2 If the Harken Engine / Harken Engine Unity Integration is released under the Apache License 2.0 or another open-source license, you may use, copy, modify, and distribute the Harken Engine / Harken Engine Unity Integration within the scope permitted by that license, including integrating it into games, applications, or internal tools.
 
-8.3 To current knowledge, the Harken Engine / Harken Engine Unity Integration does not include online activation, license checking, log upload, analytics tracking, or player-data collection capabilities. As the developer of the game or application, you shall ensure that your integrated product complies with laws and regulations, platform rules, privacy policies, user-notice requirements, and material-licensing requirements.
+8.3 Harken Engine / Harken Engine Unity Integration does not include online activation with XD, license checking, uploading logs to XD, analytics tracking, or collection of player data. If, during development and debugging, you connect to another device over your own local area network, such transmissions do not pass through XD’s servers. When you release a game or application to the public, you shall disable or restrict the debugging capability yourself. If a released version retains networking or logging functions, you shall inform end users and bear the corresponding responsibility.
 
 8.4 When you distribute the Harken Engine / Harken Engine Unity Integration with an integrated product, you shall retain applicable copyright notices, open-source license texts, NOTICE files, third-party component licenses, and necessary attribution information.
 
@@ -174,7 +178,7 @@ This Section applies if you bring your own API Key.
 
 You understand and agree that we have the right, based on relevant data recorded by us, interaction logic, and user feedback, to independently determine whether your conduct constitutes a breach. If you believe that a data anomaly was not caused by your breach, you have the right to provide evidence and a reasonable explanation to us.
 
-11.2 The Product does not have an account system. Your projects, audio, AI conversations, configurations, and API Keys that you store yourself are generally stored only on your device. We generally cannot access, delete, or restrict your local files.
+11.2 The Product does not have an account system. Your projects, audio, AI conversations, configurations, and API Keys that you store yourself are generally stored only on your device. We generally cannot access, delete, or restrict your local files. Operation results returned through the Cindy integration plugin are not the original local Harken files referred to in this paragraph. Their handling is described in the Harken Studio Privacy Policy.
 
 With respect to official channels under our control, including the official website, official release materials, official documentation, official source-code repositories, official Harken Engine / Harken Engine Unity Integration release materials, and official community portals, if you are in breach, or after we receive a valid notice from a rights holder, we may take reasonable measures, including:
 
@@ -276,7 +280,11 @@ If you have any questions about this Agreement, use of the Product, open-source 
 
 # Harken Studio Privacy Policy
 
-Effective Date: October 28, 2026
+Effective Date: December 10, 2026
+
+Last Updated: December 10, 2026
+
+Update: This update adds a section on the Cindy integration plugin. It explains what information is returned to Cindy when you use the plugin to invoke Harken Studio or Harken Hub, why it is returned, and how the related records are stored and deleted. Processing through the integration is separate from your ordinary use of Harken Hub to download, install, or update Harken Studio. Deleting the original Harken files on your device does not delete operation results already returned to Cindy.
 
 Introduction
 
@@ -294,11 +302,11 @@ When you use update-checking, automatic-update, or official-download functions t
 
 To establish network connections, provide downloads, protect network security, and troubleshoot infrastructure issues, GitHub, the official website, object-storage services, CDNs, or their service providers may, in accordance with their technical implementations, process necessary network-access logs. We will not use such logs to identify specific users, create user profiles, or conduct personalized marketing.
 
-Harken Hub is an official distribution and update tool; it is not Harken Studio itself. This Policy describes processing that occurs when you use Harken Hub to obtain, install, or update Harken Studio. If Harken Hub is later used to distribute other products, processing relating to those products will be governed by the privacy policy then applicable to those products.
+Harken Hub is the official distribution and update tool provided by XD. It is currently used primarily to obtain, install, and update Harken Studio. This item describes the processing that occurs when you use Harken Hub to obtain, install, or update Harken Studio. When you use the official Harken Studio plugin in Cindy to invoke Harken Hub, the related processing is described in item 6 of this Section. If Harken Hub is later used to distribute other products, processing relating to those products will be governed by the privacy policy then applicable to those products.
 
 2. Harken Studio Local Functions
 
-When you use Harken Studio to create, open, edit, import, preview, transcode, or export a project, the software may process locally on your device project files, project paths, object structures, event and parameter information, audio files, file names, audio metadata, waveform or transcoding caches, exported data packages, and diagnostic logs. Such information is used to provide local project-editing, audio-processing, preview, and export functions and is generally not transmitted to XD’s servers.
+When you use Harken Studio to create, open, edit, import, preview, transcode, or export a project, the software may process locally on your device project files, project paths, object structures, event and parameter information, audio files, file names, audio metadata, waveform or transcoding caches, exported data packages, and diagnostic logs. Such information is used to provide local project-editing, audio-processing, preview, and export functions and is generally not transmitted to XD’s servers. When you use the official Harken Studio plugin in Cindy to invoke the Product, the plugin returns the relevant operation results to Cindy according to the function you invoke. See item 6 of this Section.
 
 3. Harken Studio AI Functions and Bring-Your-Own API Key
 
@@ -315,6 +323,14 @@ If you integrate Harken Engine or Harken Engine Unity Integration into your own 
 When you voluntarily submit feedback, customer-service requests, crash reports, security reports, Issues, Pull Requests, Discussions, or other community content, we may process the name or nickname, contact details, feedback description, attachments, system and version information, logs, crash reports, and communications that you choose to submit. We use such information to respond to requests, troubleshoot issues, maintain project security, and administer the community.
 
 Please do not submit unnecessary personal information, trade secrets, unauthorized materials, account passwords, API Keys, access tokens, signing private keys, or other sensitive credentials in feedback, logs, public community content, or attachments. Submissions, comments, commit records, names, email addresses, and attachments on public code-hosting platforms may remain publicly visible for an extended period in accordance with the applicable platform’s rules.
+
+6. Cindy Integration Plugin
+
+When you use the official Harken Studio plugin in Cindy to make a query or perform an operation, the plugin runs locally on your computer and returns the result of that operation to Cindy, according to the function you trigger, so that the query or operation can be displayed and reported. The plugin does not upload an entire project or audio files, and does not upload the foregoing to XD’s servers. Processing after the results are returned to Cindy is governed by the Privacy Policy of Cindy.
+
+The information returned varies by operation. It may include the software version, installation and project paths, project structure, operation results, and error messages; logs from a query you initiate; preview status and waveform data used to display the interface; and, if you enable joint debugging, debugging events together with the name, IP address, and port of the connected device. When audio is imported, the in-project path and audio attributes are returned, and the audio file itself is not returned. If the source file is outside the project directory, the full path may appear in an error message or a location record.
+
+The plugin may store operation records, recent project paths, and preview-scene configurations on your device so that you can review them or restore a previous view. Those records are not uploaded to XD’s servers and are not kept for a fixed number of days. You may delete them in the plugin settings, the workbench, or the plugin’s local data. Some temporary data is released when you exit the plugin. Deleting a local project or audio file does not delete results already returned to Cindy.
 
 II. Legal Bases for Processing
 
@@ -349,6 +365,8 @@ Harken Studio is designed primarily for local processing. Projects, audio, cache
 When you use GitHub, OSS, CDNs, code-hosting services, or official download and update services through Harken Hub, the relevant providers may process necessary network-access information and content that you voluntarily submit in the locations where they operate or in other locations, in accordance with their own terms of service and privacy policies.
 
 When you configure a third-party model service or other external service yourself, prompts, conversation content, project context, and other information you send to that service will be processed by the service provider you select in accordance with its own terms of service and privacy policy. XD does not control the storage locations, processing methods, or retention periods of such third-party services.
+
+Operation results returned through the Cindy integration plugin are handled separately from the original Harken projects, source audio, and original logs stored on your device. The processing and storage of returned results in Cindy are governed by the Privacy Policy of Cindy.
 
 We will provide the notices and implement the authorization, protection, and security measures required by applicable law with respect to personal information under our control or processed by us.
 

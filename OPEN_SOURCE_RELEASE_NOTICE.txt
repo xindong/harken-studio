@@ -1,6 +1,6 @@
 Harken Studio Open-Source Release Notice
 
-Release Date: October 28, 2026
+Release Date: December 10, 2026
 
 I. Release Statement
 
@@ -51,6 +51,8 @@ The following are outside the scope of Harken Studio's open-source release:
 2.4 Subsequent Versions and Additional Content
 
 Harken Studio may add, modify, suspend, or remove code, features, components, documentation, release materials, or related services based on product development, community contributions, changes to third-party services, or other circumstances. The applicable licenses, third-party rights, functionality, and release conditions for any new or modified content are governed by the LICENSE, NOTICE, applicable third-party license texts, release notes, and other materials accompanying the relevant version. Unless otherwise required by applicable law or an applicable open-source license, the release materials for one version do not automatically apply to another version. Nothing in this Section affects rights that users have lawfully obtained under an applicable open-source license.
+
+The Cindy integration plugin for Harken Studio is outside the open-source release described in this Notice and is not distributed with the Harken Studio or Harken Hub installer for this version. Information processing that occurs when the plugin is used to invoke Harken Studio or Harken Hub is described in the Harken Studio Privacy Policy.
 
 III. Release Entity and Download Support
 
