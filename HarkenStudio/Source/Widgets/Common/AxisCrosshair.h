@@ -34,9 +34,11 @@ void drawAxisReadout(QPainter& painter, const CurveStyle& style,
 
 void drawAxisCrosshairLines(QPainter& painter, const CurveStyle& style,
                            const QRectF& bounds, const QPointF& position,
-                           Qt::Orientations axes = Qt::Horizontal | Qt::Vertical);
+                           Qt::Orientations axes = Qt::Horizontal | Qt::Vertical,
+                           const QColor& crosshairColor = {});
 
 void drawAxisCrosshair(QPainter& painter, const CurveStyle& style,
-                      const QRectF& bounds, const AxisCrosshair& crosshair);
+                      const QRectF& bounds, const AxisCrosshair& crosshair,
+                      const QColor& crosshairColor = {});
 
 }

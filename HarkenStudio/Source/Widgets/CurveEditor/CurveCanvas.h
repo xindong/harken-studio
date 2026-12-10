@@ -166,7 +166,6 @@ private:
     void moveDraggedHandle(QMouseEvent* event);
     void moveBodyDrag(QMouseEvent* event);
     int segmentIndexNearCoarse(const QPoint& pos) const;
-    void updateGhost(const QPointF& applied, const QPointF& intended);
     int insertPointBySplit(float x);
     void removePointMerge(int index);
     void beginPointCoordinateEdit(int index);
@@ -210,9 +209,6 @@ private:
     QPointF bodyDragControls_[4];
     QPointF bodyDragMouseOrigin_;
     QVector<CurveHandlePairDef> bodyDragBaseHandles_;
-    QPointF ghostFrom_;
-    QPointF ghostTo_;
-    bool ghostActive_ = false;
     bool ctrlTogglePending_ = false;
     int ctrlTogglePoint_ = -1;
     bool lassoActive_ = false;

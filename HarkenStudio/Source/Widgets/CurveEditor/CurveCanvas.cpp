@@ -843,7 +843,6 @@ void CurveCanvas::mouseReleaseEvent(QMouseEvent* event)
     pulledHandleAnchor_ = -1;
     bodyDragSegment_ = -1;
     bodyDragBaseHandles_.clear();
-    ghostActive_ = false;
     dragMoved_ = false;
     dragStartPoints_.clear();
     dragStartHandles_.clear();
@@ -891,7 +890,6 @@ void CurveCanvas::cancelDrag()
     dragAnchorPoints_.clear();
     dragAnchorHandles_.clear();
     dragMoved_ = false;
-    ghostActive_ = false;
     ctrlTogglePending_ = false;
     ctrlTogglePoint_ = -1;
     lassoActive_ = false;
@@ -987,7 +985,6 @@ QDialog* CurveCanvas::createValueEditor()
     bodyDragSegment_ = -1;
     lassoActive_ = false;
     dragMoved_ = false;
-    ghostActive_ = false;
     hoverActive_ = false;
     ToolTip::hideText();
     auto* dialog = new QDialog(this);
@@ -1482,10 +1479,6 @@ void CurveCanvas::moveDraggedHandle(QMouseEvent* event)
     if (dragHandleSmooth_)
         changed = applySmoothPartner(seg, draggedHandleIsH1_, dragPartnerLength_) || changed;
     dragMoved_ = dragMoved_ || changed;
-    CurvePointDef appliedPoint;
-    appliedPoint.x = hx;
-    appliedPoint.value = hy;
-    updateGhost(pointToScreen(appliedPoint), desired);
     if (changed) emit curvePreviewed(points_, handles_);
     update();
 }
@@ -1498,11 +1491,6 @@ void CurveCanvas::moveBodyDrag(QMouseEvent* event)
         return;
 
     const QPointF delta = QPointF(event->pos()) - bodyDragMouseOrigin_;
-    const QPointF grab(bezierCoordinate(bodyDragControls_[0].x(), bodyDragControls_[1].x(),
-                                        bodyDragControls_[2].x(), bodyDragControls_[3].x(), bodyDragT_),
-                       bezierCoordinate(bodyDragControls_[0].y(), bodyDragControls_[1].y(),
-                                        bodyDragControls_[2].y(), bodyDragControls_[3].y(), bodyDragT_));
-    const QPointF intended = grab + delta;
     QPointF d1;
     QPointF d2;
     curveDistributeBodyDelta(bodyDragT_, delta, &d1, &d2);
@@ -1516,23 +1504,8 @@ void CurveCanvas::moveBodyDrag(QMouseEvent* event)
     const bool changed = !sameHandlePair(handles_.at(seg), next);
     dragMoved_ = dragMoved_ || changed;
     handles_[seg] = next;
-
-    const QPointF p0 = pointToScreen(points_.at(seg));
-    const QPointF p3 = pointToScreen(points_.at(seg + 1));
-    const QPointF h1 = handleScreenPos(seg, true);
-    const QPointF h2 = handleScreenPos(seg, false);
-    const QPointF applied(bezierCoordinate(p0.x(), h1.x(), h2.x(), p3.x(), bodyDragT_),
-                          bezierCoordinate(p0.y(), h1.y(), h2.y(), p3.y(), bodyDragT_));
-    updateGhost(applied, intended);
     if (changed) emit curvePreviewed(points_, handles_);
     update();
-}
-
-void CurveCanvas::updateGhost(const QPointF& applied, const QPointF& intended)
-{
-    ghostActive_ = std::hypot(intended.x() - applied.x(), intended.y() - applied.y()) > 2.0;
-    ghostFrom_ = applied;
-    ghostTo_ = intended;
 }
 
 int CurveCanvas::insertPointBySplit(float x)
@@ -2036,11 +2009,9 @@ CurveRenderData CurveCanvas::renderData() const
             .arg(profile_.valueUnit);
     }
 
-    data.ghost.visible = ghostActive_;
-    data.ghost.from = ghostFrom_;
-    data.ghost.to = ghostTo_;
     data.lasso.visible = lassoActive_ && !lassoRect_.isNull();
     data.lasso.rect = lassoRect_;
+    data.lasso.color = theme->ui.colors.lasso;
     if (profile_.xAxisVisible && playhead_ && xMax_ > xMin_) {
         const float x = std::clamp(*playhead_, xMin_, xMax_);
         const double nx = static_cast<double>(x - xMin_)

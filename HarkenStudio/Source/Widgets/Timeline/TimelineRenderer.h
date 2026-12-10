@@ -32,6 +32,7 @@ struct TimelineStyleView
     QColor axisText;
     QColor accent;
     QColor textPrimary;
+    QColor lasso;
     DomainColors::Timeline timeline;
     DomainColors::Music music;
     WaveformStyle waveform;

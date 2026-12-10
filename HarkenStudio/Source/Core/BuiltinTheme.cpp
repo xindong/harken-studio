@@ -31,7 +31,6 @@ ThemeSnapshot createBuiltinDarkTheme()
 
     colors.activated = QColor("#00F0FF");
     colors.marked = QColor("#085F6A");
-    colors.legacyAccentHover = QColor("#33F5FF");
     colors.activatedText = QColor("#000000");
 
     colors.categoricalPalette = {{
@@ -59,13 +58,13 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.secondaryHeaderBackground = QColor("#171C28");
     colors.tableShellBackground = QColor("#1B2130");
     colors.tableContentBackground = colors.contentBackground;
-    colors.legacyBgHover = QColor("#212838");
     colors.hoverOverlay = QColor("#14E0E0E0");
     colors.selectedBackground = QColor("#233C5F");
     colors.dropTargetOverlay = QColor("#2400F0FF");
     colors.highlightFirst = QColor("#E633F5FF");
     colors.highlightSecond = QColor("#E62196F3");
-    colors.bloom = QColor("#3300F0FF");
+    colors.bloom = QColor("#3333A5E5");
+    colors.lasso = QColor("#968CBAE8");
 
     colors.borderPanel = QColor("#313848");
     colors.borderZone = colors.borderPanel;
@@ -93,7 +92,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     colors.success = QColor("#4CAF50");
     colors.warning = QColor("#FF9800");
     colors.error = QColor("#F44336");
-    colors.info = QColor("#2196F3");
     colors.play = colors.success;
     colors.stop = colors.error;
 
@@ -185,7 +183,6 @@ ThemeSnapshot createBuiltinDarkTheme()
     auto& peakColors = domains.meter.peakMeter.colors;
     peakColors.holdHalo = QColor(0xE0, 0xE0, 0xE0, 0x19);
     peakColors.holdLine = QColor(0xE0, 0xE0, 0xE0, 0xEA);
-    peakColors.clipText = QColor(0xFF, 0xFF, 0xFF);
 
     auto& peakMetrics = domains.meter.peakMeter.metrics;
     peakMetrics.gradientErrorStop = 6.0 / 102.0;
@@ -222,12 +219,8 @@ ThemeSnapshot createBuiltinDarkTheme()
     auto& curveColors = domains.curve.colors;
     curveColors.attenuationVolume = QColor("#E8B568");
     curveColors.attenuationPitch = QColor(0x4A, 0x9D, 0xE0);
-    curveColors.crosshair = colors.borderTick;
     domains.meter.interaction.colors.crosshair = colors.borderTick;
-    curveColors.ghost = QColor(0xFF, 0xFF, 0xFF, 90);
-    curveColors.lassoBorder = QColor(0xFF, 0xFF, 0xFF, 150);
-    curveColors.lassoFill = QColor(0xFF, 0xFF, 0xFF, 28);
-    curveColors.playhead = QColor(0xC8, 0xD2, 0xDC, 90);
+    curveColors.crosshair = colors.borderTick;
 
     auto& curveMetrics = domains.curve.metrics;
     curveMetrics.discreteGuideAlpha = 75;
@@ -276,7 +269,6 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& colors = theme.ui.colors;
     colors.activated = QColor("#007B8B");
     colors.marked = QColor("#CEE2E8");
-    colors.legacyAccentHover = QColor("#006674");
     colors.activatedText = QColor("#FFFFFF");
     colors.categoricalPalette = {{
         colors.activated, QColor("#7753B8"), QColor("#A87312"), QColor("#326EB4"),
@@ -297,13 +289,13 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.secondaryHeaderBackground = QColor("#EEF3F7");
     colors.tableShellBackground = QColor("#E2E8EF");
     colors.tableContentBackground = colors.contentBackground;
-    colors.legacyBgHover = QColor("#DCE5EE");
     colors.hoverOverlay = QColor("#14202B38");
     colors.selectedBackground = QColor("#C2D4EC");
     colors.dropTargetOverlay = QColor("#24007B8B");
     colors.highlightFirst = QColor("#E6007B8B");
     colors.highlightSecond = QColor("#E6326EB4");
-    colors.bloom = QColor("#1F007B8B");
+    colors.bloom = QColor("#1F33A5E5");
+    colors.lasso = QColor("#965E8FCB");
     colors.borderPanel = QColor("#BCC7D3");
     colors.borderZone = colors.borderPanel;
     colors.inputBorder = QColor("#8D9EAF");
@@ -328,7 +320,6 @@ ThemeSnapshot createBuiltinLightTheme()
     colors.success = QColor("#217A45");
     colors.warning = QColor("#A76400");
     colors.error = QColor("#C53642");
-    colors.info = QColor("#176DB0");
     colors.play = colors.success;
     colors.stop = colors.error;
 
@@ -361,7 +352,6 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& peak = meter.peakMeter.colors;
     peak.holdHalo = QColor("#30334557");
     peak.holdLine = QColor("#E0334557");
-    peak.clipText = QColor("#FFFFFF");
 
     auto& spectrum = meter.spectrumMeter.colors;
     spectrum.peakLine = QColor("#A0506174");
@@ -379,12 +369,8 @@ ThemeSnapshot createBuiltinLightTheme()
     auto& curve = domains.curve.colors;
     curve.attenuationVolume = QColor("#915A18");
     curve.attenuationPitch = QColor("#326EB4");
-    curve.crosshair = colors.borderTick;
     meter.interaction.colors.crosshair = colors.borderTick;
-    curve.ghost = QColor("#70506174");
-    curve.lassoBorder = QColor("#A0326EB4");
-    curve.lassoFill = QColor("#20326EB4");
-    curve.playhead = QColor("#80202B38");
+    curve.crosshair = colors.borderTick;
 
 
     auto& node = domains.nodeGraphNode;

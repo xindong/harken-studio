@@ -81,7 +81,6 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("content.background"), std::nullopt},
              {QStringLiteral("qtPalette.base"), std::nullopt},
              {QStringLiteral("qtPalette.alternateBase"), std::nullopt},
-             {QStringLiteral("curve.crosshairContrast"), std::nullopt},
          }},
         {QStringLiteral("global.background.container.fields"),
          QStringLiteral("Forms and property editors inside Inspector and Settings pages."),
@@ -173,6 +172,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("music.beatGridMajor"), 48},
              {QStringLiteral("music.beatGridMinor"), 18},
          }},
+        {QStringLiteral("global.component.crosshair"),
+         QStringLiteral("Dashed crosshairs on curve and waveform plots. Meter crosshairs use this color unless overridden."),
+         {
+             {QStringLiteral("curve.crosshair"), std::nullopt},
+         }},
         {QStringLiteral("global.component.table.background.shell"),
          QStringLiteral("Table headers and footers, margins and rulers around chart plots, and the area beneath timeline and waveform scrollbars."),
          {
@@ -263,6 +267,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
          {
              {QStringLiteral("interaction.bloom"), std::nullopt},
          }},
+        {QStringLiteral("global.overlay.lasso"),
+         QStringLiteral("Dashed selection rectangle in the curve editor, timeline and Blueprint. Alpha controls the stroke strength; the fill multiplies that alpha again."),
+         {
+             {QStringLiteral("interaction.lasso"), std::nullopt},
+         }},
         {QStringLiteral("global.state.activated"),
          QStringLiteral("Active and focused states, including focus borders, curve editing handles, the current dock tab and audition target names and icons. The current tab line in an unfocused dock group uses it at reduced opacity."),
          {
@@ -281,7 +290,7 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("state.marked"), std::nullopt},
          }, true},
         {QStringLiteral("global.state.playing"),
-         QStringLiteral("Preview playheads, and Blueprint node outlines and connections that are currently playing."),
+         QStringLiteral("Preview playheads, and Blueprint node outlines and connections that are currently playing. The timeline cursor and curve playhead use this color unless overridden."),
          {
              {QStringLiteral("status.play"), std::nullopt},
          }},
@@ -436,6 +445,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("waveform.fadeHandle"), std::nullopt},
              {QStringLiteral("curve.gridFade"), std::nullopt},
          }},
+        {QStringLiteral("local.curve.playhead"),
+         QStringLiteral("Vertical playhead in the curve editor."),
+         {
+             {QStringLiteral("curve.playhead"), std::nullopt},
+         }},
         {QStringLiteral("local.meter.grid"),
          QStringLiteral("Grid and plot-edge lines in Peak, Loudness, Spectrum and Spectrogram."),
          {
@@ -443,6 +457,11 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
              {QStringLiteral("meter.spectrum.horizontalGrid"), std::nullopt},
              {QStringLiteral("meter.spectrum.verticalGrid"), std::nullopt},
              {QStringLiteral("meter.spectrogram.grid"), std::nullopt},
+         }},
+        {QStringLiteral("local.meter.crosshair"),
+         QStringLiteral("Dashed crosshairs in Peak, Loudness, Spectrum and Spectrogram."),
+         {
+             {QStringLiteral("meter.interaction.crosshair"), std::nullopt},
          }},
         {QStringLiteral("local.meter.peak.gradient.normal"),
          QStringLiteral("The lower range of the peak meter gradient."),
