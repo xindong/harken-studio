@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -50,9 +51,6 @@ struct StreamManagerTestAccess {
         std::size_t bytes = 0;
         for (const auto& column : manager.m_ringStorage) bytes += column.CommittedBytes();
         return bytes;
-    }
-    static std::shared_ptr<const StreamByteSource>& Input(StreamManager& manager, std::uint32_t file) {
-        return manager.m_files[file]->source;
     }
     static void ServeSlots(StreamManager& manager) {
         StreamManager::Request request;
@@ -94,47 +92,6 @@ constexpr std::uint32_t kRate = 48000;
 std::string TempPath(const std::string& name) {
     return std::string(HARKEN_TEMP_DIR "/") + name;
 }
-
-class ReadObserver final {
-    class Source final : public harken::StreamByteSource {
-    public:
-        std::shared_ptr<const harken::StreamByteSource> original;
-        std::function<void()> callback;
-        const bool* failReads = nullptr;
-        std::size_t maxRead = SIZE_MAX;
-        bool afterRead = false;
-        std::uint64_t ByteCount() const noexcept override { return original->ByteCount(); }
-        harken::StreamReadResult ReadAt(std::uint64_t offset, void* data, std::size_t size,
-                                       harken::StreamReadCancellation cancel) const override {
-            if (!afterRead) callback();
-            if (failReads && *failReads) return {};
-            const auto result = original->ReadAt(offset, data, std::min(size, maxRead), cancel);
-            if (afterRead) callback();
-            return result;
-        }
-    };
-public:
-    ReadObserver(std::shared_ptr<const harken::StreamByteSource>& input,
-                 std::function<void()> callback, const bool* failReads = nullptr,
-                 bool afterRead = false, std::size_t maxRead = SIZE_MAX)
-        : input_(input), original_(input) {
-        auto observed = std::make_shared<Source>();
-        observed->original = original_;
-        observed->callback = std::move(callback);
-        observed->failReads = failReads;
-        observed->maxRead = maxRead;
-        observed->afterRead = afterRead;
-        input_ = std::move(observed);
-    }
-    ~ReadObserver() { Restore(); }
-    void Restore() {
-        if (!restored_) { input_ = original_; restored_ = true; }
-    }
-private:
-    std::shared_ptr<const harken::StreamByteSource>& input_;
-    std::shared_ptr<const harken::StreamByteSource> original_;
-    bool restored_ = false;
-};
 
 std::vector<float> ServiceSamples(std::size_t frames, unsigned bias) {
     std::vector<float> samples(frames);
@@ -211,6 +168,48 @@ public:
         std::memcpy(destination, bytes.data() + offset, count);
         return {harken::StreamReadStatus::Ok, count};
     }
+};
+
+class ObservedSource final : public ControlledSource {
+    friend class ReadObserver;
+    mutable std::mutex mutex_;
+    std::function<void()> callback_;
+    const bool* failReads_ = nullptr;
+    bool afterRead_ = false;
+    std::size_t observedMaxRead_ = SIZE_MAX;
+public:
+    harken::StreamReadResult ReadAt(std::uint64_t offset, void* data, std::size_t size,
+                                   harken::StreamReadCancellation cancel) const override {
+        std::lock_guard lock(mutex_);
+        if (!callback_) return ControlledSource::ReadAt(offset, data, size, cancel);
+        if (!afterRead_) callback_();
+        if (failReads_ && *failReads_) return {};
+        const auto result = ControlledSource::ReadAt(offset, data, std::min(size, observedMaxRead_), cancel);
+        if (afterRead_) callback_();
+        return result;
+    }
+};
+
+class ReadObserver final {
+public:
+    ReadObserver(std::shared_ptr<ObservedSource> source, std::function<void()> callback,
+                 const bool* failReads = nullptr, bool afterRead = false, std::size_t maxRead = SIZE_MAX)
+        : source_(std::move(source)) {
+        std::lock_guard lock(source_->mutex_);
+        source_->callback_ = std::move(callback);
+        source_->failReads_ = failReads;
+        source_->afterRead_ = afterRead;
+        source_->observedMaxRead_ = maxRead;
+    }
+    ReadObserver(const ReadObserver&) = delete;
+    ReadObserver& operator=(const ReadObserver&) = delete;
+    ~ReadObserver() {
+        std::lock_guard lock(source_->mutex_);
+        source_->callback_ = {};
+        source_->failReads_ = nullptr;
+    }
+private:
+    std::shared_ptr<ObservedSource> source_;
 };
 
 std::shared_ptr<harken::PackMediaRange> PcmRange(const std::vector<float>& samples, unsigned chunk,
@@ -1212,8 +1211,9 @@ TEST(StreamRegister, ContinuousConsumptionDoesNotStarveAnotherStream) {
     streams.SetThrottled(true);
     std::uint32_t files[2]{};
     std::uint64_t tokens[2]{};
+    const std::array inputs{std::make_shared<ObservedSource>(), std::make_shared<ObservedSource>()};
     for (std::uint32_t i = 0; i < 2; ++i) {
-        const auto range = PcmRange({0.25f, 0.25f}, 1);
+        const auto range = PcmRange({0.25f, 0.25f}, 1, inputs[i]);
         harken::StreamManager::StreamFacts facts;
         ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         files[i] = facts.fileIndex;
@@ -1225,13 +1225,13 @@ TEST(StreamRegister, ContinuousConsumptionDoesNotStarveAnotherStream) {
     std::atomic<std::uint32_t> firstReads{0};
     std::uint32_t firstReadsWhenSecondServed = UINT32_MAX;
     {
-        ReadObserver first(Access::Input(streams, files[0]), [&] {
+        ReadObserver first(inputs[0], [&] {
             if (firstReads.fetch_add(1) + 1 < 64) {
                 auto* ring = streams.RingOf(0);
                 ring->AdvanceRead(ring->ReadAvailable());
             }
         }, nullptr, false, sizeof(float));
-        ReadObserver second(Access::Input(streams, files[1]), [&] {
+        ReadObserver second(inputs[1], [&] {
             if (firstReadsWhenSecondServed == UINT32_MAX)
                 firstReadsWhenSecondServed = firstReads.load();
         }, nullptr, false, sizeof(float));
@@ -1343,10 +1343,11 @@ TEST(StreamRegister, AdjacentStreamIntegrityFailureDoesNotStopHealthyNeighbor) {
         std::array<std::vector<float>, 2> sources;
         std::uint32_t files[2]{};
         std::uint64_t tokens[2]{};
+        const auto observed = std::make_shared<ObservedSource>();
         for (unsigned slot = 0; slot < 2; ++slot) {
             const unsigned chunkFrames = slot == 0 ? 16 : 32;
             sources[slot] = ServiceSamples(512, slot * 512);
-            const auto input = std::make_shared<ControlledSource>();
+            const auto input = slot == badSlot ? observed : std::make_shared<ControlledSource>();
             const auto range = PcmRange(sources[slot], chunkFrames, input);
             if (slot == badSlot && fault == Fault::Checksum) input->bytes[128 * sizeof(float)] ^= 1;
             if (slot == badSlot && fault == Fault::NonFinite) {
@@ -1364,7 +1365,7 @@ TEST(StreamRegister, AdjacentStreamIntegrityFailureDoesNotStopHealthyNeighbor) {
         }
         bool failReads = false;
         unsigned reads = 0;
-        ReadObserver observer(Access::Input(streams, files[badSlot]), [&] { ++reads; }, &failReads,
+        ReadObserver observer(observed, [&] { ++reads; }, &failReads,
                               false, fault == Fault::ShortRead ? (badSlot == 0 ? 16 : 32) * sizeof(float) : SIZE_MAX);
         Access::ServeSlots(streams);
         std::size_t positions[2]{};
@@ -1395,8 +1396,6 @@ TEST(StreamRegister, AdjacentStreamIntegrityFailureDoesNotStopHealthyNeighbor) {
         for (unsigned slot = 0; slot < 2; ++slot)
             ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(slot), tokens[slot]));
         streams.SyncServe();
-        observer.Restore();
-
     }
 }
 
@@ -1414,9 +1413,11 @@ TEST(StreamRegister, StreamReadExceptionFailsServeAndRetriesVerifiedData) {
     std::array<std::vector<float>, 2> sources;
     std::uint32_t files[2]{};
     std::uint64_t tokens[2]{};
+    const auto observed = std::make_shared<ObservedSource>();
     for (unsigned slot = 0; slot < 2; ++slot) {
         sources[slot] = ServiceSamples(512, slot * 512);
-        const auto range = PcmRange(sources[slot], slot == 0 ? 16 : 32);
+        const auto input = slot == 1 ? observed : std::make_shared<ControlledSource>();
+        const auto range = PcmRange(sources[slot], slot == 0 ? 16 : 32, input);
         harken::StreamManager::StreamFacts facts;
         ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         files[slot] = facts.fileIndex;
@@ -1424,7 +1425,7 @@ TEST(StreamRegister, StreamReadExceptionFailsServeAndRetriesVerifiedData) {
         ASSERT_EQ(VN_OK, streams.ActivateSlot(slot, files[slot], 0, 0, 512, 1, &tokens[slot]));
     }
     bool throwReads = false;
-    ReadObserver observer(Access::Input(streams, files[1]), [&] {
+    ReadObserver observer(observed, [&] {
         if (throwReads) throw std::ios_base::failure("injected read failure");
     }, nullptr, true, 32 * sizeof(float));
     Access::ServeSlots(streams);
@@ -1465,8 +1466,6 @@ TEST(StreamRegister, StreamReadExceptionFailsServeAndRetriesVerifiedData) {
         ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(slot), tokens[slot]));
     }
     streams.SyncServe();
-    observer.Restore();
-
 }
 
 TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
@@ -1483,9 +1482,11 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
     std::array<std::vector<float>, 2> sources;
     std::uint32_t files[2]{};
     std::uint64_t tokens[2]{};
+    const auto observed = std::make_shared<ObservedSource>();
     for (unsigned slot = 0; slot < 2; ++slot) {
         sources[slot] = ServiceSamples(512, slot * 512);
-        const auto range = PcmRange(sources[slot], slot == 0 ? 16 : 32);
+        const auto input = slot == 0 ? observed : std::make_shared<ControlledSource>();
+        const auto range = PcmRange(sources[slot], slot == 0 ? 16 : 32, input);
         harken::StreamManager::StreamFacts facts;
         ASSERT_EQ(VN_OK, streams.ResolvePackSource(range, &facts));
         files[slot] = facts.fileIndex;
@@ -1494,7 +1495,7 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
     }
     std::size_t positions[2]{};
     bool consumeOnRead = false;
-    ReadObserver observer(Access::Input(streams, files[0]), [&] {
+    ReadObserver observer(observed, [&] {
         if (consumeOnRead) {
             auto& ring = *streams.RingOf(0);
             ExpectAndConsume(ring, sources[0], positions[0], ring.ReadAvailable());
@@ -1527,8 +1528,6 @@ TEST(StreamRegister, ConsumptionDuringReadKeepsServiceBudgetBounded) {
         ASSERT_TRUE(streams.RetirePreparedSlot(streams.RingOf(slot), tokens[slot]));
     }
     streams.SyncServe();
-    observer.Restore();
-
 }
 
 TEST(StreamRegister, VorbisSeekUsesPacketRingWithoutCommittingPcmPlanes) {
