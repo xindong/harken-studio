@@ -136,18 +136,23 @@ void drawLogo(QOpenGLPaintDevice& device, const QImage& logo, qreal time,
     QPainter painter(&device);
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    const QRectF titleBox((device.width() / device.devicePixelRatioF() - 316.0) * 0.5,
-                          (device.height() / device.devicePixelRatioF() - 88.0) * 0.5,
-                          316.0, 88.0);
+    const QSizeF logoSize = logo.deviceIndependentSize();
+    const qreal paddingX = logoSize.height();
+    const qreal paddingY = logoSize.height() * 1.5;
+    const QSizeF titleBoxSize(logoSize.width() + paddingX * 2.0,
+                              logoSize.height() + paddingY * 2.0);
+    const QRectF titleBox((device.width() / device.devicePixelRatioF() - titleBoxSize.width()) * 0.5,
+                          (device.height() / device.devicePixelRatioF() - titleBoxSize.height()) * 0.5,
+                          titleBoxSize.width(), titleBoxSize.height());
     painter.setPen(Qt::NoPen);
     painter.setBrush(background);
     painter.drawRect(titleBox);
 
-    const QSizeF logoSize = logo.deviceIndependentSize();
     const qreal shineProgress = std::fmod(time, 4.0) / 4.0;
     const qreal shineCenter = logoSize.width() * (-0.5 + shineProgress * 2.0);
-    QLinearGradient shineGradient(QPointF(shineCenter - 145.0, logoSize.height()),
-                                  QPointF(shineCenter + 145.0, 0.0));
+    const qreal shineHalfWidth = logoSize.width() * (145.0 / 272.0);
+    QLinearGradient shineGradient(QPointF(shineCenter - shineHalfWidth, logoSize.height()),
+                                  QPointF(shineCenter + shineHalfWidth, 0.0));
     shineGradient.setColorAt(0.0, palette[0]);
     shineGradient.setColorAt(0.22, palette[0]);
     shineGradient.setColorAt(0.38, palette[1]);
