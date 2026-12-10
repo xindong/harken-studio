@@ -88,23 +88,6 @@ void drawCurve(QPainter& painter,
     }
 }
 
-void drawGhost(QPainter& painter,
-               const CurveStyle& style,
-               const CurveRenderGhost& ghost)
-{
-    if (!ghost.visible)
-        return;
-
-    painter.setPen(QPen(style.colors.ghost,
-                        style.metrics.ghostLineWidth,
-                        Qt::DashLine));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawLine(ghost.from, ghost.to);
-    painter.drawEllipse(ghost.to,
-                        style.metrics.ghostRadius,
-                        style.metrics.ghostRadius);
-}
-
 void drawAxisLabels(QPainter& painter,
                     const CurveStyle& style,
                     const CurveRenderData& data)
@@ -121,18 +104,12 @@ void drawAxisLabels(QPainter& painter,
     painter.restore();
 }
 
-void drawLasso(QPainter& painter,
-               const CurveStyle& style,
-               const CurveRenderLasso& lasso)
+void drawLasso(QPainter& painter, const CurveRenderLasso& lasso)
 {
     if (!lasso.visible)
         return;
 
-    painter.setPen(QPen(style.colors.lassoBorder,
-                        style.metrics.lassoBorderWidth,
-                        Qt::DashLine));
-    painter.setBrush(style.colors.lassoFill);
-    painter.drawRect(lasso.rect.normalized());
+    paintThemeLasso(painter, lasso.rect, lasso.color);
 }
 
 void drawOverlays(QPainter& painter,
@@ -211,8 +188,7 @@ void CurveRenderer::renderForeground(QPainter& painter, const CurveStyle& style,
     drawOverlays(painter, style, data);
     drawCurve(painter, style, data.curveColor, data);
     drawPlayhead(painter, style, data);
-    drawGhost(painter, style, data.ghost);
-    drawLasso(painter, style, data.lasso);
+    drawLasso(painter, data.lasso);
     painter.restore();
     drawAxisLabels(painter, style, data);
     drawAxisCrosshair(painter, style, data.graphRect, data.crosshair);

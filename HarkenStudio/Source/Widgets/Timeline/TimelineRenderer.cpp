@@ -507,9 +507,7 @@ void TimelineRenderer::render(QPainter& painter,
         painter.restore();
     }
     if (data.lasso.visible) {
-        painter.setPen(QPen(style.canvasBorder, 1, Qt::DashLine));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(data.lasso.rect.normalized());
+        paintThemeLasso(painter, data.lasso.rect, style.lasso);
     }
 }
 

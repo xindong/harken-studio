@@ -50,17 +50,11 @@ struct CurveRenderHandle
     bool active = false;
 };
 
-struct CurveRenderGhost
-{
-    bool visible = false;
-    QPointF from;
-    QPointF to;
-};
-
 struct CurveRenderLasso
 {
     bool visible = false;
     QRectF rect;
+    QColor color;
 };
 
 using CurveRenderCrosshair = AxisCrosshair;
@@ -98,7 +92,6 @@ struct CurveRenderData
     QVector<CurveRenderOverlay> overlays;
     QVector<CurveRenderPoint> points;
     QVector<CurveRenderHandle> handles;
-    CurveRenderGhost ghost;
     CurveRenderLasso lasso;
     CurveRenderCrosshair crosshair;
     CurveRenderPlayhead playhead;

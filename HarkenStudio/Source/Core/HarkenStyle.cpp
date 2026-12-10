@@ -26,6 +26,7 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QSplitter>
+#include <QStyleOptionRubberBand>
 #include <QStyleOptionSlider>
 #include <QTabWidget>
 #include <QToolBar>
@@ -623,6 +624,11 @@ int HarkenStyle::styleHint(StyleHint hint, const QStyleOption* option,
     }
     if (hint == SH_UnderlineShortcut || hint == SH_ComboBox_Popup)
         return 0;
+    if (hint == SH_RubberBand_Mask) {
+        const auto* rubber = qstyleoption_cast<const QStyleOptionRubberBand*>(option);
+        if (rubber && rubber->shape == QRubberBand::Rectangle)
+            return 0;
+    }
     return QProxyStyle::styleHint(hint, option, widget, returnData);
 }
 
@@ -1018,6 +1024,13 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
 void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option,
                              QPainter* painter, const QWidget* widget) const
 {
+    if (element == CE_RubberBand) {
+        const auto* rubber = qstyleoption_cast<const QStyleOptionRubberBand*>(option);
+        if (!rubber || rubber->shape == QRubberBand::Rectangle) {
+            paintThemeLasso(*painter, QRectF(option->rect), theme().snapshot()->ui.colors.lasso);
+            return;
+        }
+    }
     if (!widget) {
         QProxyStyle::drawControl(element, option, painter, widget);
         return;

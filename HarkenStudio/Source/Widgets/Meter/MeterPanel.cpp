@@ -855,7 +855,7 @@ void MeterPanel::paintCanvas(QPainter& painter)
         if (cursor.visible) {
             drawAxisCrosshairLines(painter, curve,
                 QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())),
-                cursor.position, Qt::Horizontal);
+                cursor.position, Qt::Horizontal, style.interaction.colors.crosshair);
             const qreal labelHeight = std::min(qreal(canvas.height()),
                 std::max(curve.metrics.readoutHeight, qreal(font.height() + MeterScale::labelPadding(font))));
             const qreal labelWidth = compact
@@ -900,7 +900,8 @@ void MeterPanel::paintCanvas(QPainter& painter)
     } else {
         paintMeasurement(painter, canvas);
         drawAxisCrosshair(painter, curve,
-            QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())), crosshair());
+            QRectF(QPointF(plot.topLeft()), QPointF(plot.bottomRight())), crosshair(),
+            style.interaction.colors.crosshair);
     }
     painter.restore();
     painter.setPen(snapshot->ui.colors.tableBorder);

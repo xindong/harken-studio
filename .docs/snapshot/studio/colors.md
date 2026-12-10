@@ -165,7 +165,8 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#2B5275`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 的对象树在试听目标行右侧显示使用主要前景色的耳朵图标。点击可切换试听锁定，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色 |
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 高亮渐变（Highlight overlay） | `global.overlay.highlight.first`、`global.overlay.highlight.second` | 高亮渐变的首尾两色，中间由渐变过渡。主工具栏上缘光带、实时频谱和蓝图节点选中描边默认继承这两项。所有调节缝隙的悬停与拖动高亮直接使用这两项，沿缝隙方向从 First 渐变到 Second，两端淡出，包括 Dock 面板之间、Inspector 内嵌分隔、各区边框分隔条、表格列宽与行高调节线、自绘表格表头列宽调节、表格底部调节边、时间线轨道高度与轨道头宽度调节。高亮叠加在原有边框或底色之上，两端淡出处露出原边框，不替换边框颜色。宽于边框的缝隙（Dock 面板之间、Inspector 内嵌分隔、时间线轨道头与画布之间）只在中间画线，时间线轨道头的高亮从标尺顶部连续画到底部，线宽为缝隙宽度减去两侧对称的留白，留白取 `(splitterExtent - borderWidth) / 2` 取整，默认 4 像素的缝隙中线宽 2 像素。默认 Alpha 为 90%，消费方另需的透明变化按各自的 Alpha 比例叠乘。Dark 为 `#E63DBA4E` 至 `#E62A7FD4`，Light 为 `#E6007B8B` 至 `#E6326EB4` |
-| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。默认取各色卡激活色的 RGB，Alpha 即强度：Dark 为 `#3333B6E5`，Light 为 `#1F007B8B` |
+| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。Dark 为 `#3333A5E5`。Light 用同一色相，Alpha 保持 `1F`：`#1F33A5E5` |
+| 框选（Lasso overlay） | `global.overlay.lasso` | 曲线、时间线和蓝图的框选共用同一画法：1px 虚线边直接使用该色，填充按 48/255 叠乘。Dark 为 `#968CBAE8`，Light 为同一色相加深后的 `#965E8FCB` |
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区、普通画布与蓝图内部的工具栏、状态栏和嵌入仪表分隔线。蓝图面板的外框由 Dock 绘制 |
 | 时间线边框 | `global.component.table.border` | 控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
 | 网格与刻度 | `global.component.grid` | 时间线的秒刻度、节拍网格和幅度刻度直接使用全局 Grid。曲线的刻度短线与坐标网格也使用此色。Meter 使用默认继承此色的 `local.meter.grid`。波形的时间与幅度刻度使用全局 Grid，幅度网格使用该色的 100/255 透明度。刻度文字使用前景色 |
@@ -187,7 +188,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 
 自带职责目录的旧主题可继续用原配色控制自定义值、日志类别、Dock 顶线和工具按钮。主题作者为其中一项显式指定新绘制位置后，该位置采用新配置。
 
-升级时，使用 Harken 职责目录的色卡会清理 `accent.hover` 和 `background.hover` 的旧覆盖，并采用该色卡的 `global.overlay.hover`。独立主题目录仍可加载这两个旧绑定键。
+升级时，使用 Harken 职责目录的色卡会清理 `accent.hover` 和 `background.hover` 的旧覆盖，并采用该色卡的 `global.overlay.hover`。这两个键不再是渲染槽位，独立主题目录里的同名绑定也会去掉。
 
 字段名统一声明 `textRole=formLabel`，使用首要文字。普通文本标签可声明 `textRole=primary/secondary/title`；节点内容保留 `nodeContentRole=label/value`，两个绘制位置均绑定首要文字，节点辅助副标题使用次要文字。`roValue` 静态展示值使用首要文字；运行时继承的有效只读数值也使用主要前景，混合或缺失的数值以及整表禁用时按原有状态显示。公共禁用文字规则覆盖普通 QLabel、表格序号与列头、单位及上述文字角色，原生 palette 同步设置 Disabled WindowText。仍需支持查看导航的文字可通过 `dimmed=true` 使用同一禁用色；FX Custom 名称采用此方式，保留双击打开 Effect Editor 的能力。
 
@@ -213,7 +214,7 @@ Blueprint 内嵌 Meter 的宽度边界及通用表格的列宽边界在悬停时
 
 顶层 `CollapsibleSection` 分节标题保留首要色下边线，上边线按布局中的实际位置决定。位于布局内容起点的标题不重复画上边线，Inspector 首个可见标题与容器共用外框；后续标题绘制首要色上边线，与前一节内容分隔。筛选隐藏或恢复前面的分节后，标题随布局移动重新判断边界。普通标题与带自定义指示色的标题共用此规则。Dark / Light 的实际组件高对比离屏检查覆盖展开、收起、筛选后首节变化、重新显示、连续预览、取消恢复及预览/确认一致性，并联合检查容器外框与首个标题交接处只有一像素边线，166 项通过；记录位于 `.temp/section-joined-border-review/`。此前 `.temp/section-border-review/` 仅检查标题自身边线，未覆盖其与容器外框的叠加。
 
-Harken 的所有滑杆和推子使用`global.component.slider.unfill`绘制底轨，Dark 默认 `#292B2F`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `input.background`（兼容旧的 `component.background`）；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一从 `global.component.slider.fill.start` 渐变到 `global.component.slider.fill.end`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `global.component.slider.thumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
+Harken 的所有滑杆和推子使用`global.component.slider.unfill`绘制底轨，Dark 默认 `#292B2F`，Light 默认 `#D3DBE4`，外部主题未声明时继承 `input.background`。旧键 `component.background` 迁入输入底色，不再单独占槽；原渲染键 `slider.track` 改名为 `component.sliderTrack`，不做迁移。填充段由控件自行绘制：从数值 0 所在位置画到当前值，0 不在范围内时取最近的一端（最小值大于 0 时从左端或下端开始，最大值不大于 0 时从右端或上端开始，例如压缩器阈值和限幅器上限）。填充段统一从 `global.component.slider.fill.start` 渐变到 `global.component.slider.fill.end`，不区分是否改动过；当前值恰好为 0 时没有填充段。手柄使用 `global.component.slider.thumb`，悬停和按住时叠加悬停色。禁用时底轨、填充段和手柄都保留原色并叠上禁用遮罩。普通滑杆仍从最小值填充，填充段与手柄同样使用这两项职责。主题包可以通过 `component.sliderTrack` 显式指定滑轨颜色。
 
 滚动条滑块统一使用 `global.component.scrollbar.thumb`：面板、Explorer 项目树、Log 日志区、会话内容区、Timeline / 波形 / Blueprint 画布，以及表格、Notes、普通文本编辑器、下拉选项和弹窗列表内的滑块共用该职责。默认值取原面板滚动条颜色，控件内滑块因此与面板一致。横纵方向、常态、悬停和拖动保持同一职责；原有禁用时隐藏滑块的规则保留。表体与滚动条之间的分隔线使用 `global.component.table.border`。
 
@@ -324,7 +325,7 @@ Local 只能直接继承当前色卡声明的 `global.*` 职责。继承行在�
 
 窗口环境光由覆盖在主窗口和每个浮动面板窗口最上层的光照层绘制，不接收鼠标。晕光取 `global.overlay.bloom`，是一团以窗口底边中点略下方为中心、按窗口宽高拉伸的椭圆径向光，半径为宽高的 90%，从底部向上淡出，窗口上部约 18% 不着色。各表面保持自己的不透明颜色，光照层在最上方叠加：强度由该职责的 Alpha 决定；Dark 用滤色混合，Light 用正片叠底。只有用画布底色绘制的区域保持中性：图表绘制在填充画布底色的同时登记绘图区（曲线、滤波器响应、混音行、Meter），波形视图登记其绘图区，蓝图和时间线画布整块中性，外观设置中的颜色色块也保持中性。图表周围以 `global.component.table.background.shell` 绘制的标尺与边距、时间线标尺和轨道表头与表格一样受光照。菜单、下拉列表和提示框是独立弹出窗口，不受光照层影响。
 
-Light 使用上表的默认引用关系。Dark 中 `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.timeline.track.background.header`、`local.timeline.track.background.body`、`local.meter.grid`、`local.meter.peak.gradient.normal`、`local.blueprint.node.border`、`local.blueprint.grid` 和 `local.blueprint.connection.selected` 默认使用专色，其余沿用默认引用。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 使用色卡专色，Dark 为 `#33B6E5`，Light 为琥珀色 `#915A18`。
+Light 使用上表的默认引用关系。Dark 中 `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.timeline.track.background.header`、`local.timeline.track.background.body`、`local.meter.peak.gradient.normal`、`local.blueprint.node.border`、`local.blueprint.grid` 和 `local.blueprint.connection.selected` 默认使用专色，其余沿用默认引用。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 使用色卡专色，Dark 为 `#33B6E5`，Light 为琥珀色 `#915A18`。
 
 Harken 内置 Dark 和 Light 两张色卡，默认选用 Dark。Dark 使用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽和下拉框比表单底板深，按钮略亮。
 
@@ -337,10 +338,11 @@ Dark 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` �
 | `local.toolbar.control.border` | `global.component.button.border` |
 | `local.toolbar.overline.first`、`local.meter.spectrum.gradient.low`、`local.blueprint.node.selected.gradient.first` | `global.overlay.highlight.first` |
 | `local.toolbar.overline.second`、`local.meter.spectrum.gradient.high`、`local.blueprint.node.selected.gradient.second` | `global.overlay.highlight.second` |
-| `local.toolbar.play`、`local.timeline.cursor` | `global.state.playing` |
+| `local.toolbar.play`、`local.timeline.cursor`、`local.curve.playhead` | `global.state.playing` |
 | `local.toolbar.stop` | `global.state.stop` |
 | `local.toolbar.lockAudition` | `global.state.activated` |
 | `local.meter.grid` | `global.component.grid` |
+| `local.meter.crosshair` | `global.component.crosshair` |
 | `local.meter.peak.gradient.normal` | `global.state.activated` |
 | `local.meter.peak.gradient.warning` | `global.state.warning` |
 | `local.meter.peak.gradient.overload` | `global.state.error` |
@@ -368,7 +370,7 @@ File Viewer 音频预览、音源裁切视图和 Blueprint 节点波形使用 `l
 
 主题包在色卡的 `colors` 中用 `"local.toolbar.play": {"source": "global.state.playing"}` 声明引用。继承该主题的子包可在 `tokens.colors` 中使用相同写法重新指定来源，或者写入十六进制色值，使该职责成为子包的固定默认色。引用的目标必须是当前主题声明的 Global 颜色职责。
 
-选色器的 SV 二维颜色区域与 H 色相条都是输入控件，两者外框统一使用次要边界 `component.border`，每次绘制读取当前主题颜色，并随主题统一发布实时重绘。
+选色器的 SV 二维颜色区域与 H 色相条都是输入控件，两者外框统一使用输入边框 `input.border`，每次绘制读取当前主题颜色，并随主题统一发布实时重绘。
 
 主题选择、色卡选择、完成颜色编辑、恢复默认及 Information Language 均即时保存。切换主题选择目标主题的默认色卡，重新加载主题和程序重启则保留已保存的主题与所选色卡。颜色对话框实时预览编辑结果。OK 保存当前颜色，Cancel、Esc 或关闭选色器恢复已提交外观。关闭或停靠 Preferences 不撤销已保存设置；AI 连接配置仍使用独立的 Save Connection 事务。
 
@@ -461,7 +463,7 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `curve.canvasBackground` | `content.background` |
 | `curve.canvasBorder` | `global.component.table.border` |
 | `curve.plotBackground` | `content.background` |
-| `curve.handleFill` | `component.background` |
+| `curve.handleFill` | `input.background` |
 | `curve.grid` | `global.component.grid`，Alpha 100 |
 | `waveform.dbScale.grid` | `global.component.grid`，Alpha 100 |
 | `curve.plotBorder` | `global.component.table.border` |
@@ -471,8 +473,9 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 | `curve.handleLine` | `text.secondary`，Alpha 110 |
 | `curve.handleActiveBorder`、`curve.handleActiveFill`、`curve.pointBorder`、`curve.pointSelectedFill` | `state.activated` |
 | `curve.pointSelectedBorder`、`curve.readoutText` | `text.primary` |
-| `curve.crosshair` | 色卡预设值，不绑定边界职责 |
-| `curve.crosshairContrast` | `content.background` |
+| `curve.crosshair` | `global.component.crosshair`。曲线、波形视图使用这一项；电平表使用默认继承它的 `local.meter.crosshair` |
+| `curve.playhead` | `local.curve.playhead`，默认继承 `global.state.playing` |
+| 框选 | `global.overlay.lasso`。虚线边保留职责 Alpha，填充按 48/255 叠乘，线宽 1px |
 | `curve.readoutBackground` | `popup.background` |
 | `waveform.previewPlayhead` | `status.play`；Timeline 播放游标 `music.cursor` 的默认值取同一颜色，可单独调整；字段与独立配置键均删除 |
 
@@ -480,12 +483,12 @@ Timeline 与 Source 波形视图的时间轴刻度共用 `timeAxisTickColor`：�
 
 | 仪表绘制位置 | Harken 来源 |
 |---|---|
-| `meter.interaction.crosshair` | 色卡预设值，不绑定边界职责 |
 | `meter.interaction.readoutBackground` | `popup.background` |
 | `meter.interaction.readoutText` | `text.primary` |
 | `meter.peakMeter.canvasBackground`、`meter.spectrum.canvasBackground`、`meter.spectrogram.canvasBackground` | `global.background.container.canvas` |
 | `meter.peakMeter.trackBackground` | `content.background` |
 | `meter.peakMeter.grid`、`meter.spectrum.horizontalGrid`、`meter.spectrum.verticalGrid`、`meter.spectrogram.grid` | `local.meter.grid`，默认继承 `global.component.grid` |
+| `meter.interaction.crosshair` | `local.meter.crosshair`，默认继承 `global.component.crosshair` |
 | `meter.peakMeter.tickText`、`meter.spectrum.axisText`、`meter.spectrogram.axisText` | `text.secondary` |
 | `meter.peakMeter.label` | `text.primary` |
 

@@ -336,6 +336,7 @@ TimelineStyleView TimelineCanvas::styleView() const
     style.metrics = snapshot->ui.metrics;
     style.accent = snapshot->ui.colors.activated;
     style.textPrimary = snapshot->ui.colors.textPrimary;
+    style.lasso = snapshot->ui.colors.lasso;
     return style;
 }
 

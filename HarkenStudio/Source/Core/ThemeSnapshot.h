@@ -4,6 +4,7 @@
 #include "ParameterPresenterRegistry.h"
 
 #include <QColor>
+#include <QPainter>
 #include <QMap>
 #include <QMetaType>
 #include <QString>
@@ -32,6 +33,26 @@ enum class ThemeStateLayer
 };
 
 inline constexpr int ThemeSoftTintAlpha = 36;
+inline constexpr int ThemeLassoFillAlpha = 48;
+
+inline QColor themeLassoFill(const QColor& lasso)
+{
+    QColor fill = lasso;
+    fill.setAlphaF(fill.alphaF() * ThemeLassoFillAlpha / 255.0);
+    return fill;
+}
+
+inline void paintThemeLasso(QPainter& painter, const QRectF& rect, const QColor& lasso)
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    QPen pen(lasso, 1, Qt::DashLine, Qt::FlatCap, Qt::MiterJoin);
+    pen.setCosmetic(true);
+    painter.setPen(pen);
+    painter.setBrush(themeLassoFill(lasso));
+    painter.drawRect(rect.normalized());
+    painter.restore();
+}
 
 inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeStateLayer layer)
 {
@@ -48,7 +69,6 @@ struct ThemeColors
 {
     QColor activated;
     QColor marked;
-    QColor legacyAccentHover;
     QColor activatedText;
 
     std::array<QColor, 7> categoricalPalette;
@@ -74,13 +94,13 @@ struct ThemeColors
     QColor tableShellBackground;
     QColor tableContentBackground;
     QColor tableBorder;
-    QColor legacyBgHover;
     QColor hoverOverlay;
     QColor selectedBackground;
     QColor dropTargetOverlay;
     QColor highlightFirst;
     QColor highlightSecond;
     QColor bloom;
+    QColor lasso;
 
     QColor borderPanel;
     QColor borderZone;
@@ -96,7 +116,6 @@ struct ThemeColors
     QColor success;
     QColor warning;
     QColor error;
-    QColor info;
     QColor play;
     QColor stop;
 
@@ -594,9 +613,6 @@ struct CurveStyle
         QColor attenuationVolume;
         QColor attenuationPitch;
         QColor gridFade;
-        QColor ghost;
-        QColor lassoBorder;
-        QColor lassoFill;
         QColor handleLine;
         QColor handleBorder;
         QColor handleActiveBorder;
@@ -606,7 +622,6 @@ struct CurveStyle
         QColor pointSelectedBorder;
         QColor pointSelectedFill;
         QColor crosshair;
-        QColor crosshairContrast;
         QColor playhead;
         QColor readoutBackground;
         QColor readoutText;
@@ -631,14 +646,11 @@ struct CurveStyle
         qreal curveLineWidth = 0.0;
         qreal discreteGuideLineWidth = 0.0;
         int discreteGuideAlpha = 0;
-        qreal ghostLineWidth = 0.0;
-        qreal lassoBorderWidth = 0.0;
         qreal handleLineWidth = 0.0;
         qreal handleBorderWidth = 0.0;
         qreal pointBorderWidth = 0.0;
         qreal crosshairLineWidth = 0.0;
 
-        qreal ghostRadius = 0.0;
         qreal handleRadius = 0.0;
         qreal pointRadius = 0.0;
         qreal pointSelectedRadius = 0.0;
@@ -712,7 +724,6 @@ struct MeterStyle
             QColor holdLine;
             QColor grid;
             QColor tickText;
-            QColor clipText;
             QColor label;
             bool operator==(const Colors&) const = default;
         } colors;

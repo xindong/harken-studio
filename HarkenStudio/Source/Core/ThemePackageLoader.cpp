@@ -50,7 +50,27 @@ const QStringList retiredColorTargets{
     QStringLiteral("meter.spectrogram.gradientPeak"), QStringLiteral("meter.spectrogram.emptyHistory"),
     QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"), QStringLiteral("startup.wave.high"),
     QStringLiteral("startup.wave.highlight"), QStringLiteral("startup.logo.base"), QStringLiteral("startup.logo.mid"),
-    QStringLiteral("startup.logo.highlight")};
+    QStringLiteral("startup.logo.highlight"),
+    QStringLiteral("accent.hover"), QStringLiteral("background.hover"),
+    QStringLiteral("meter.peakMeter.clipText")};
+
+const QMap<QString, QString>& retiredAliasTargets()
+{
+    static const QMap<QString, QString> aliases{
+        {QStringLiteral("component.background"), QStringLiteral("input.background")},
+        {QStringLiteral("component.border"), QStringLiteral("input.border")},
+        {QStringLiteral("status.info"), QStringLiteral("state.marked")},
+        {QStringLiteral("status.stop"), QStringLiteral("state.stop")},
+        {QStringLiteral("header.background"), QStringLiteral("table.shellBackground")},
+        {QStringLiteral("header.tertiary"), QStringLiteral("table.shellBackground")},
+        {QStringLiteral("tableHeader.background"), QStringLiteral("table.shellBackground")},
+        {QStringLiteral("track.background"), QStringLiteral("timeline.trackBackground")},
+        {QStringLiteral("blueprint.containment"), QStringLiteral("blueprint.connection")},
+        {QStringLiteral("blueprint.nodePort"), QStringLiteral("blueprint.nodePortBackground")},
+        {QStringLiteral("nodeGraph.pin.audio"), QStringLiteral("blueprint.nodePortBackground")},
+        {QStringLiteral("nodeGraph.node.shadow"), QStringLiteral("blueprint.shadow")}};
+    return aliases;
+}
 
 const QMap<QString, QString>& chartFrameSources()
 {
@@ -775,7 +795,22 @@ std::optional<SemanticDocuments> loadDocuments(
         }
         documents.colors = *parsed.value;
         for (auto& role : documents.colors->roles)
+        {
             role.bindings.removeIf([](const ThemeColorBinding& binding) { return retiredColorTargets.contains(binding.target); });
+            QSet<QString> seen;
+            QVector<ThemeColorBinding> kept;
+            for (auto binding : role.bindings)
+            {
+                const auto alias = retiredAliasTargets().constFind(binding.target);
+                if (alias != retiredAliasTargets().cend())
+                    binding.target = alias.value();
+                if (seen.contains(binding.target))
+                    continue;
+                seen.insert(binding.target);
+                kept.append(std::move(binding));
+            }
+            role.bindings = std::move(kept);
+        }
         for (const auto& role : std::as_const(documents.colors->roles))
             for (const auto& binding : role.bindings)
                 explicitTargets.insert(binding.target);
@@ -849,6 +884,51 @@ std::optional<SemanticDocuments> loadDocuments(
                                  QStringLiteral("header.background")})
         migrateToken(alias, QStringLiteral("table.shellBackground"), documents.tokens.colors);
     migrateToken(QStringLiteral("track.background"), QStringLiteral("timeline.trackBackground"), documents.timeline.colors);
+    const auto moveVisualAlias = [&](QMap<QString, QString>& from, const QString& key,
+                                     QMap<QString, QString>& to, const QString& dest) {
+        if (!from.contains(key))
+            return;
+        const QString value = from.take(key);
+        if (!to.contains(dest) && !explicitTargets.contains(dest))
+            to.insert(dest, value);
+    };
+    if (defaultRoles)
+    {
+        const auto lift = [&](QMap<QString, QString>& from, const QString& key) {
+            if (!from.contains(key))
+                return;
+            const QString value = from.take(key);
+            if (!documents.tokens.colors.contains(key) && !documents.tokens.sources.contains(key))
+                documents.tokens.colors.insert(key, value);
+        };
+        lift(documents.nodeGraph.colors, QStringLiteral("nodeGraph.node.shadow"));
+        lift(documents.nodeGraph.colors, QStringLiteral("nodeGraph.pin.audio"));
+        lift(documents.blueprint.colors, QStringLiteral("blueprint.containment"));
+        lift(documents.blueprint.colors, QStringLiteral("blueprint.nodePort"));
+    }
+    else
+    {
+        migrateToken(QStringLiteral("component.background"), QStringLiteral("input.background"), documents.tokens.colors);
+        migrateToken(QStringLiteral("component.border"), QStringLiteral("input.border"), documents.tokens.colors);
+        migrateToken(QStringLiteral("status.info"), QStringLiteral("state.marked"), documents.tokens.colors);
+        migrateToken(QStringLiteral("status.stop"), QStringLiteral("state.stop"), documents.tokens.colors);
+        moveVisualAlias(documents.nodeGraph.colors, QStringLiteral("nodeGraph.node.shadow"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.shadow"));
+        moveVisualAlias(documents.nodeGraph.colors, QStringLiteral("nodeGraph.pin.audio"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.nodePortBackground"));
+        moveVisualAlias(documents.blueprint.colors, QStringLiteral("blueprint.containment"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.connection"));
+        moveVisualAlias(documents.blueprint.colors, QStringLiteral("blueprint.nodePort"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.nodePortBackground"));
+        moveVisualAlias(documents.tokens.colors, QStringLiteral("nodeGraph.node.shadow"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.shadow"));
+        moveVisualAlias(documents.tokens.colors, QStringLiteral("nodeGraph.pin.audio"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.nodePortBackground"));
+        moveVisualAlias(documents.tokens.colors, QStringLiteral("blueprint.containment"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.connection"));
+        moveVisualAlias(documents.tokens.colors, QStringLiteral("blueprint.nodePort"),
+                        documents.blueprint.colors, QStringLiteral("blueprint.nodePortBackground"));
+    }
 
     for (auto assetIt = documents.assets.assets.begin();
          assetIt != documents.assets.assets.end(); ++assetIt)
@@ -900,7 +980,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
 #define COLOR_SLOT(name, field) \
     if (key == QStringLiteral(name)) return &theme.field
     COLOR_SLOT("workspace.background", ui.colors.workspaceBackground);
-    COLOR_SLOT("component.background", ui.colors.inputBackground);
     COLOR_SLOT("input.background", ui.colors.inputBackground);
     COLOR_SLOT("dropdown.background", ui.colors.dropdownBackground);
     COLOR_SLOT("popup.background", ui.colors.popupBackground);
@@ -929,7 +1008,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("state.activated", ui.colors.activated);
     COLOR_SLOT("state.marked", ui.colors.marked);
     COLOR_SLOT("state.stop", ui.colors.stop);
-    COLOR_SLOT("accent.hover", ui.colors.legacyAccentHover);
     COLOR_SLOT("state.activatedText", ui.colors.activatedText);
     COLOR_SLOT("text.primary", ui.colors.textPrimary);
     COLOR_SLOT("state.disabledOverlay", ui.colors.disabledOverlay);
@@ -940,25 +1018,22 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("palette.categorical4", ui.colors.categoricalPalette[4]);
     COLOR_SLOT("palette.categorical5", ui.colors.categoricalPalette[5]);
     COLOR_SLOT("palette.categorical6", ui.colors.categoricalPalette[6]);
-    COLOR_SLOT("background.hover", ui.colors.legacyBgHover);
     COLOR_SLOT("interaction.hover", ui.colors.hoverOverlay);
     COLOR_SLOT("interaction.selected", ui.colors.selectedBackground);
     COLOR_SLOT("interaction.dropTarget", ui.colors.dropTargetOverlay);
     COLOR_SLOT("interaction.highlightFirst", ui.colors.highlightFirst);
     COLOR_SLOT("interaction.highlightSecond", ui.colors.highlightSecond);
     COLOR_SLOT("interaction.bloom", ui.colors.bloom);
+    COLOR_SLOT("interaction.lasso", ui.colors.lasso);
     COLOR_SLOT("border.layout", ui.colors.borderPanel);
     COLOR_SLOT("border.container", ui.colors.borderZone);
-    COLOR_SLOT("component.border", ui.colors.inputBorder);
     COLOR_SLOT("input.border", ui.colors.inputBorder);
     COLOR_SLOT("dropdown.border", ui.colors.dropdownBorder);
     COLOR_SLOT("border.tick", ui.colors.borderTick);
     COLOR_SLOT("status.success", ui.colors.success);
     COLOR_SLOT("status.warning", ui.colors.warning);
     COLOR_SLOT("status.error", ui.colors.error);
-    COLOR_SLOT("status.info", ui.colors.info);
     COLOR_SLOT("status.play", ui.colors.play);
-    COLOR_SLOT("status.stop", ui.colors.stop);
     COLOR_SLOT("tool.play", ui.colors.toolPlay);
     COLOR_SLOT("tool.stop", ui.colors.toolStop);
     COLOR_SLOT("tool.reset", ui.colors.toolReset);
@@ -993,10 +1068,6 @@ auto tokenColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("table.shellBackground", ui.colors.tableShellBackground);
     COLOR_SLOT("table.contentBackground", ui.colors.tableContentBackground);
     COLOR_SLOT("table.border", ui.colors.tableBorder);
-    COLOR_SLOT("track.background", domains.timeline.trackBackground);
-    COLOR_SLOT("tableHeader.background", ui.colors.tableShellBackground);
-    COLOR_SLOT("header.tertiary", ui.colors.tableShellBackground);
-    COLOR_SLOT("header.background", ui.colors.tableShellBackground);
     COLOR_SLOT("shell.closeHover", ui.colors.shellCloseHover);
     COLOR_SLOT("shell.closePressed", ui.colors.shellClosePressed);
 #undef COLOR_SLOT
@@ -1034,15 +1105,11 @@ auto curveColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("curve.pointBorder", domains.curve.colors.pointBorder);
     COLOR_SLOT("curve.pointSelectedBorder", domains.curve.colors.pointSelectedBorder);
     COLOR_SLOT("curve.pointSelectedFill", domains.curve.colors.pointSelectedFill);
-    COLOR_SLOT("curve.crosshairContrast", domains.curve.colors.crosshairContrast);
     COLOR_SLOT("curve.readoutBackground", domains.curve.colors.readoutBackground);
     COLOR_SLOT("curve.readoutText", domains.curve.colors.readoutText);
     COLOR_SLOT("curve.attenuationVolume", domains.curve.colors.attenuationVolume);
     COLOR_SLOT("curve.attenuationPitch", domains.curve.colors.attenuationPitch);
     COLOR_SLOT("curve.gridFade", domains.curve.colors.gridFade);
-    COLOR_SLOT("curve.ghost", domains.curve.colors.ghost);
-    COLOR_SLOT("curve.lassoBorder", domains.curve.colors.lassoBorder);
-    COLOR_SLOT("curve.lassoFill", domains.curve.colors.lassoFill);
     COLOR_SLOT("curve.crosshair", domains.curve.colors.crosshair);
     COLOR_SLOT("curve.playhead", domains.curve.colors.playhead);
 #undef COLOR_SLOT
@@ -1159,7 +1226,6 @@ auto meterColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("meter.peakMeter.gradientAccent", domains.meter.peakMeter.colors.gradientAccent);
     COLOR_SLOT("meter.peakMeter.holdHalo", domains.meter.peakMeter.colors.holdHalo);
     COLOR_SLOT("meter.peakMeter.holdLine", domains.meter.peakMeter.colors.holdLine);
-    COLOR_SLOT("meter.peakMeter.clipText", domains.meter.peakMeter.colors.clipText);
     COLOR_SLOT("meter.spectrum.gradientLow", domains.meter.spectrumMeter.colors.gradientLow);
     COLOR_SLOT("meter.spectrum.gradientHigh", domains.meter.spectrumMeter.colors.gradientHigh);
     COLOR_SLOT("meter.spectrum.peakLine", domains.meter.spectrumMeter.colors.peakLine);
@@ -1211,18 +1277,14 @@ auto domainColorSlot(const QString& key, Snapshot& theme)
     COLOR_SLOT("nodeGraph.node.contentLabel", domains.nodeGraphNode.contentLabel);
     COLOR_SLOT("nodeGraph.node.contentValue", domains.nodeGraphNode.contentValue);
     COLOR_SLOT("blueprint.edgeLabelText", domains.blueprint.edgeLabelText);
-    COLOR_SLOT("nodeGraph.pin.audio", domains.blueprint.nodePortBackground);
-    COLOR_SLOT("nodeGraph.node.shadow", domains.blueprint.shadow);
     COLOR_SLOT("blueprint.canvasBackground", domains.blueprint.canvasBackground);
     COLOR_SLOT("blueprint.gridDot", domains.blueprint.gridDot);
     COLOR_SLOT("blueprint.nodeBorder", domains.blueprint.nodeBorder);
     COLOR_SLOT("blueprint.nodeSelectedFirst", domains.blueprint.nodeSelectedFirst);
     COLOR_SLOT("blueprint.nodeSelectedSecond", domains.blueprint.nodeSelectedSecond);
     COLOR_SLOT("blueprint.nodeShellBackground", domains.blueprint.nodeShellBackground);
-    COLOR_SLOT("blueprint.nodePort", domains.blueprint.nodePortBackground);
     COLOR_SLOT("blueprint.nodePortBackground", domains.blueprint.nodePortBackground);
     COLOR_SLOT("blueprint.nodePortForeground", domains.blueprint.nodePortForeground);
-    COLOR_SLOT("blueprint.containment", domains.blueprint.connection);
     COLOR_SLOT("blueprint.connection", domains.blueprint.connection);
     COLOR_SLOT("blueprint.selected", domains.blueprint.selected);
     COLOR_SLOT("blueprint.shadow", domains.blueprint.shadow);
@@ -1814,6 +1876,8 @@ QMap<QString, QString> inheritedColorSources(const SemanticDocuments& documents,
     inherit(QStringLiteral("timeline.trackHeaderBackground"), QStringLiteral("content.background"));
     inherit(QStringLiteral("waveform.grid"), QStringLiteral("border.tick"));
     inherit(QStringLiteral("timeline.grid"), QStringLiteral("border.tick"));
+    inherit(QStringLiteral("curve.crosshair"), QStringLiteral("border.tick"));
+    inherit(QStringLiteral("meter.interaction.crosshair"), QStringLiteral("curve.crosshair"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("state.stop"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.stop"));
     inherit(QStringLiteral("tool.stop"), QStringLiteral("status.error"));
@@ -2396,10 +2460,18 @@ ThemePackageLoadResult loadThemePackageCandidate(
             copyLegacy(QStringLiteral("status.info"), QStringLiteral("state.marked"), QStringLiteral("global.state.marked"));
             copyLegacy(QStringLiteral("content.background"), QStringLiteral("container.fieldsBackground"), QStringLiteral("global.background.container.fields"));
             copyLegacy(QStringLiteral("border.layout"), QStringLiteral("border.container"), QStringLiteral("global.background.border.zone"));
+            copyLegacy(QStringLiteral("component.background"), QStringLiteral("input.background"), QStringLiteral("global.component.input.background"));
+            copyLegacy(QStringLiteral("component.border"), QStringLiteral("input.border"), QStringLiteral("global.component.input.border"));
             copyLegacy(QStringLiteral("component.border"), QStringLiteral("table.border"), QStringLiteral("global.component.table.border"));
             copyLegacy(QStringLiteral("component.background"), QStringLiteral("button.background"), QStringLiteral("global.component.button.background"));
             copyLegacy(QStringLiteral("component.background"), QStringLiteral("dropdown.background"), QStringLiteral("global.component.dropdown.background"));
             copyLegacy(QStringLiteral("component.border"), QStringLiteral("dropdown.border"), QStringLiteral("global.component.dropdown.border"));
+            for (const auto& key : {QStringLiteral("component.background"), QStringLiteral("component.border"),
+                                    QStringLiteral("status.info")})
+            {
+                documents->tokens.colors.remove(key);
+                documents->tokens.sources.remove(key);
+            }
         }
         const auto sources = inheritedColorSources(effective, colorRoles);
         if (documents->colors)

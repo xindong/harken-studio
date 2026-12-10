@@ -230,13 +230,10 @@ void deriveCurveMetrics(CurveStyle::Metrics& c, const ThemeMetrics& m, const Sca
     c.plotBorderWidth = line;
     c.curveLineWidth = s.len(1.5);
     c.discreteGuideLineWidth = line;
-    c.ghostLineWidth = line;
-    c.lassoBorderWidth = line;
     c.handleLineWidth = line;
     c.handleBorderWidth = s.len(1.5);
     c.pointBorderWidth = s.len(1.5);
     c.crosshairLineWidth = line;
-    c.ghostRadius = s.len(2.5);
     c.handleRadius = s.len(3.0);
     c.pointRadius = m.spacingXSmall;
     c.pointSelectedRadius = s.len(5.0);

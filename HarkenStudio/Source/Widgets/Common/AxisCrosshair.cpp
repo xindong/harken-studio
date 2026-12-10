@@ -79,7 +79,7 @@ void drawAxisReadout(QPainter& painter, const CurveStyle& style,
 
 void drawAxisCrosshairLines(QPainter& painter, const CurveStyle& style,
                            const QRectF& bounds, const QPointF& position,
-                           Qt::Orientations axes)
+                           Qt::Orientations axes, const QColor& crosshairColor)
 {
     if (bounds.isEmpty() || !axes)
         return;
@@ -87,34 +87,30 @@ void drawAxisCrosshairLines(QPainter& painter, const CurveStyle& style,
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    const auto drawLines = [&] {
-        if (axes.testFlag(Qt::Vertical))
-            painter.drawLine(QPointF(position.x(), bounds.top()),
-                QPointF(position.x(), bounds.bottom()));
-        if (axes.testFlag(Qt::Horizontal))
-            painter.drawLine(QPointF(bounds.left(), position.y()),
-                QPointF(bounds.right(), position.y()));
-    };
-    QPen pen(style.colors.crosshairContrast, style.metrics.crosshairLineWidth,
-        Qt::SolidLine, Qt::FlatCap);
-    painter.setPen(pen);
-    drawLines();
-    pen.setColor(style.colors.crosshair);
+    const QColor& color = crosshairColor.isValid() ? crosshairColor : style.colors.crosshair;
+    QPen pen(color, style.metrics.crosshairLineWidth, Qt::DashLine, Qt::FlatCap);
     pen.setDashPattern({style.metrics.crosshairDashLength, style.metrics.crosshairDashGap});
     painter.setPen(pen);
-    drawLines();
+    if (axes.testFlag(Qt::Vertical))
+        painter.drawLine(QPointF(position.x(), bounds.top()),
+            QPointF(position.x(), bounds.bottom()));
+    if (axes.testFlag(Qt::Horizontal))
+        painter.drawLine(QPointF(bounds.left(), position.y()),
+            QPointF(bounds.right(), position.y()));
     painter.restore();
 }
 
 void drawAxisCrosshair(QPainter& painter, const CurveStyle& style,
-                      const QRectF& bounds, const AxisCrosshair& crosshair)
+                      const QRectF& bounds, const AxisCrosshair& crosshair,
+                      const QColor& crosshairColor)
 {
     if (!crosshair.visible || bounds.isEmpty())
         return;
 
     painter.save();
     painter.setClipRect(bounds, Qt::IntersectClip);
-    drawAxisCrosshairLines(painter, style, bounds, crosshair.position);
+    drawAxisCrosshairLines(painter, style, bounds, crosshair.position,
+        Qt::Horizontal | Qt::Vertical, crosshairColor);
 
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QSizeF bubbleSize(std::min<qreal>(bounds.width(),
