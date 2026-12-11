@@ -165,7 +165,7 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 选中背景 | `global.component.selected` | 展开的菜单标题、弹出菜单中的当前命令、下拉框弹出列表的当前项、输入框与文本区中的文本选区、树和列表中的数据行与表格单元格使用选中底色（用于在多个并列条目中选择）。页签、Dock 页签与设置侧栏当前分类的当前项属于切换而非选择，不铺选中底色；其中只有 Dock 页签的文字使用激活色，普通页签、Inspector 分类页签与设置侧栏当前项的文字使用主要前景。选中与激活可同时存在。Dark 默认为 `#2B5275`，Light 默认为 `#C2D4EC`。选中只改变底色，不改变文字和图标颜色；文本选区的文字使用主要前景，Qt 调色表的 Highlight / HighlightedText 同样取选中底色与主要前景，强调图标改用调色表的 Accent；树行的文字与图标始终按同一规则取色：禁用为禁用前景，带状态色的音源保持状态色，其余为主要前景。Explorer 与 Hierarchy 的对象树在试听目标行右侧显示使用主要前景色的耳朵图标。点击可切换试听锁定，锁定时耳朵背景使用 `local.toolbar.lockAudition`，图标使用 `global.foreground.opposite`。耳朵按钮沿用图标按钮的紧凑圆角和悬停叠色 |
 | 拖放叠色（Drop overlay） | `global.overlay.drop` | 可接收拖放的树行、Resources 分节标题和蓝图节点上叠加的半透明底色；行内文字与图标保持可见，不画左侧强调条 |
 | 高亮渐变（Highlight overlay） | `global.overlay.highlight.first`、`global.overlay.highlight.second` | 高亮渐变的首尾两色，中间由渐变过渡。主工具栏上缘光带、实时频谱和蓝图节点选中描边默认继承这两项。所有调节缝隙的悬停与拖动高亮直接使用这两项，沿缝隙方向从 First 渐变到 Second，两端淡出，包括 Dock 面板之间、Inspector 内嵌分隔、各区边框分隔条、表格列宽与行高调节线、自绘表格表头列宽调节、表格底部调节边、时间线轨道高度与轨道头宽度调节。高亮叠加在原有边框或底色之上，两端淡出处露出原边框，不替换边框颜色。宽于边框的缝隙（Dock 面板之间、Inspector 内嵌分隔、时间线轨道头与画布之间）只在中间画线，时间线轨道头的高亮从标尺顶部连续画到底部，线宽为缝隙宽度减去两侧对称的留白，留白取 `(splitterExtent - borderWidth) / 2` 取整，默认 4 像素的缝隙中线宽 2 像素。默认 Alpha 为 90%，消费方另需的透明变化按各自的 Alpha 比例叠乘。Dark 为 `#E63DBA4E` 至 `#E62A7FD4`，Light 为 `#E6007B8B` 至 `#E6326EB4` |
-| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。Dark 为 `#3C3393E5`。Light 为 `#1F33A5E5` |
+| 环境光（Bloom overlay） | `global.overlay.bloom` | 从主窗口和浮动面板窗口底部向上晕开的环境光，数据画布保持中性。Dark 为 `#003393E5`，Alpha 为 0。Light 为 `#1F33A5E5` |
 | 框选（Lasso overlay） | `global.overlay.lasso` | 曲线、时间线和蓝图的框选共用同一画法：1px 虚线边直接使用该色，填充按 48/255 叠乘。Dark 为 `#968CBAE8`，Light 为同一色相加深后的 `#965E8FCB` |
 | 面板与面板内分区边框 | `global.background.border.panel`、`global.background.border.zone` | Panel 用于 Dock 面板外框、Dock 标题栏和主窗口栏之间的边线。Zone 用于面板内的分区外框及内部分隔，包括 Explorer 树视图、Inspector 字段区、普通画布与蓝图内部的工具栏、状态栏和嵌入仪表分隔线。蓝图面板的外框由 Dock 绘制 |
 | 时间线边框 | `global.component.table.border` | 控制 Timeline 外框、标尺与滚动区分隔、轨道行线及 index 列右边线。调节竖缝左右有边，上下端开口 |
@@ -177,9 +177,9 @@ Colors 按职责键的前两段显示分组表头，每个分组占一行。`Glo
 | 分段开关当前项 | `global.component.selected` | Loop 等分段开关的当前项直接使用选中底色。数字、箭头和段文字使用主要前景 |
 | 滑杆填充 | `global.component.slider.fill.start`、`global.component.slider.fill.end` | global.component，Slider fill。滑杆和推子从 0 到当前值的填充段，从 Start 渐变到 End，不区分是否改动过。Dark 从 `#3DBA4E` 渐变到 `#2A7FD4`，Light 两端均为 `#4A95A6`；外部主题未声明时 End 继承 `global.state.activated`，Start 继承 End |
 | 滑杆手柄 | `global.component.slider.thumb` | global.component，Slider thumb。滑杆和推子的手柄。Dark 默认 `#C9CED4`，Light 默认 `#5C6B7D`；外部主题未声明时继承 `global.component.scrollbar.thumb` |
-| 按钮 | `global.component.button.background`、`global.component.button.border` | 普通按钮、分段按钮和组合命令按钮使用这两项，工具栏的 Control 默认继承这两项。Dark 底色为 `#242629`，边框为 `#34373C`。Light 底色为 `#E8EDF3`，边框为全透明 `#00000000` |
+| 按钮 | `global.component.button.background`、`global.component.button.border` | 普通按钮、分段按钮和组合命令按钮使用这两项，工具栏的 Control 默认继承这两项。Dark 底色与边框均为 `#34373C`。Light 底色为 `#E8EDF3`，边框为全透明 `#00000000` |
 | 输入 | `global.component.input.background`、`global.component.input.border` | 文本、数值、引用等输入字段与复选框，包括表格内嵌字段。可拖动的曲线手柄和任务进度底槽也采用输入底色 |
-| 下拉 | `global.component.dropdown.background`、`global.component.dropdown.border` | 普通下拉框本体。Dark 下拉底色 `#0D0E10`、边框 `#34373C`，比输入框 `#0A0B0D` 略亮；Light 下拉与输入初始底色相同，边框 `#8D9EAF` |
+| 下拉 | `global.component.dropdown.background`、`global.component.dropdown.border` | 普通下拉框本体。Dark 下拉底色与边框均为 `#34373C`，输入框底色为 `#0A0B0D`；Light 下拉与输入初始底色相同，边框 `#8D9EAF` |
 | 播放工具 | `local.toolbar.play`、`local.toolbar.stop`、`local.toolbar.reset` | 播放、停止及复位控件。禁用时图标先去饱和为同亮度的灰，再照常叠禁用遮罩 |
 | 工具栏 | `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.toolbar.overline.first`、`local.toolbar.overline.second`、`local.toolbar.remote`、`local.toolbar.capture`、`local.toolbar.original`、`local.toolbar.converted` | 主工具栏表面使用 Toolbar 的 Background，按钮和选择器使用 Toolbar 的 Control 颜色。Overline 是叠加在工具栏上边线上的细光带，从左端的 First 渐变到右端的 Second，两端淡出。远程连接和数据采集开启时使用各自的状态色。Original 和 Converted 是播放源开关当前行的底色，Dark 分别为 `#85E255` 和 `#D4A42A`，Light 分别为 `#A87312` 和 `#326EB4` |
 | 分类色（global.series） | `global.series.first` 至 `global.series.seventh` | 区分多个条目，不承担固定对象类型或强度数值语义 |
@@ -327,9 +327,9 @@ Local 只能直接继承当前色卡声明的 `global.*` 职责。继承行在�
 
 Light 使用上表的默认引用关系。Dark 中 `local.toolbar.background`、`local.toolbar.control.background`、`local.toolbar.control.border`、`local.timeline.track.background.header`、`local.timeline.track.background.body`、`local.meter.peak.gradient.normal`、`local.blueprint.node.border`、`local.blueprint.grid` 和 `local.blueprint.connection.selected` 默认使用专色，其余沿用默认引用。其余局部职责沿用各自的色卡专色，同样可以手动选源。`local.curve.volume` 使用色卡专色，Dark 为 `#33B6E5`，Light 为琥珀色 `#915A18`。
 
-Harken 内置 Dark 和 Light 两张色卡，默认选用 Dark。Dark 使用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽和下拉框比表单底板深，按钮略亮。
+Harken 内置 Dark 和 Light 两张色卡，默认选用 Dark。Dark 使用 Banner 的近黑底、白字和四种强调色。青 `#33B6E5` 用于激活与焦点，蓝图端口沿用对激活色的继承。青绿 `#22B497` 用于 Peak 底段、第一条绑定曲线和波形，绿 `#3DBA4E` 用于成功、播放和音高衰减，蓝 `#2A7FD4` 用于无对象色的时间线片段和裁切手柄。Loop 等分段开关的当前项用 `global.component.selected`，与列表和菜单的选中态共用。输入槽比表单底板深，按钮和下拉框底色同为 `#34373C`。
 
-Dark 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` 到蓝 `#E62A7FD4`，主工具栏上缘光带和实时频谱随之呈现绿到蓝的过渡。滑杆填充从绿 `#3DBA4E` 渐变到蓝 `#2A7FD4`。环境光为 `#3C3393E5`。时间线 Entry 标记为 `#C9AF45`。
+Dark 加强面板和输入槽的明暗层级。高亮渐变从绿 `#E63DBA4E` 到蓝 `#E62A7FD4`，主工具栏上缘光带和实时频谱随之呈现绿到蓝的过渡。滑杆填充从绿 `#3DBA4E` 渐变到蓝 `#2A7FD4`。环境光为 `#003393E5`，Alpha 为 0。时间线 Entry 标记为 `#C9AF45`。
 
 | 局部职责 | 默认继承源 |
 |---|---|
