@@ -1675,38 +1675,75 @@ TEST_F(StudioActionSeekTest, ObservesMetersAndDiagnosticsBeyondThirtyTwoBuses)
 {
     auto* master = projects.getMasterBusItem();
     ASSERT_NE(master, nullptr);
-    harken::studio::ProjectItem* lastBus = nullptr;
-    for (int group = 0; group < 3; ++group)
+    constexpr int kGroupCount = 6;
+    constexpr int kChildrenPerGroup = 11;
+    std::vector<harken::studio::ProjectItem*> authoredChildBuses;
+    authoredChildBuses.reserve(kGroupCount * kChildrenPerGroup);
+    for (int group = 0; group < kGroupCount; ++group)
     {
         auto* groupBus = projects.createItem(
             master,
             QStringLiteral("BusGroup_%1").arg(group),
             harken::studio::ProjectItem::Type::Bus);
         ASSERT_NE(groupBus, nullptr);
-        for (int child = 0; child < 12; ++child)
+        for (int child = 0; child < kChildrenPerGroup; ++child)
         {
-            lastBus = projects.createItem(
+            auto* childBus = projects.createItem(
                 groupBus,
                 QStringLiteral("ExtraBus_%1_%2").arg(group).arg(child),
                 harken::studio::ProjectItem::Type::Bus);
-            ASSERT_NE(lastBus, nullptr);
+            ASSERT_NE(childBus, nullptr);
+            authoredChildBuses.push_back(childBus);
         }
     }
-    auto& layerOutput = sound->parent->fieldGroups.output.shared;
-    layerOutput.mode = harken::studio::FieldGroupMode::Local;
-    layerOutput.localHistory.emplace();
-    layerOutput.localHistory->outputBusRef = lastBus->runtimeId();
 
     harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
     VnPreview_PumpNullMixer(2);
     engine.serviceRuntime();
 
-    const auto targetBusId = lastBus->runtimeId();
+    std::vector<VnBusState> busStates;
+    ASSERT_EQ(harken::studio::bridge::Detail::runtimeCaptureBusStates(busStates), VN_OK);
+    const size_t expectedLiveBusCount = 2u + static_cast<size_t>(kGroupCount * (1 + kChildrenPerGroup));
+    ASSERT_EQ(busStates.size(), expectedLiveBusCount);
+
+    harken::studio::ProjectItem* targetBus = nullptr;
+    for (const auto& state : busStates)
+    {
+        if (state.busIndex < 64u)
+            continue;
+        const auto found = std::find_if(authoredChildBuses.begin(), authoredChildBuses.end(),
+            [&](const harken::studio::ProjectItem* item) {
+                return item->runtimeId() == state.busId;
+            });
+        if (found != authoredChildBuses.end())
+        {
+            targetBus = *found;
+            break;
+        }
+    }
+    ASSERT_NE(targetBus, nullptr);
+
+    auto& layerOutput = sound->parent->fieldGroups.output.shared;
+    layerOutput.mode = harken::studio::FieldGroupMode::Local;
+    layerOutput.localHistory.emplace();
+    layerOutput.localHistory->outputBusRef = targetBus->runtimeId();
+
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    VnPreview_PumpNullMixer(2);
+    engine.serviceRuntime();
+
+    const auto targetBusId = targetBus->runtimeId();
+
+    VnSnapshot snapshot{};
+    ASSERT_TRUE(harken::studio::bridge::Detail::runtimeCaptureSnapshot(snapshot));
+    for (uint32_t i = 0; i < VN_SNAPSHOT_MAX_BUSES; ++i)
+        ASSERT_NE(targetBusId, snapshot.busIds[i]);
 
     std::vector<harken::studio::AudioEngine::DebugBusData> debugBuses;
     ASSERT_TRUE(engine.getDebugBuses(debugBuses));
-    EXPECT_GT(debugBuses.size(), 32u);
+    EXPECT_EQ(debugBuses.size(), expectedLiveBusCount);
     const auto debugIt = std::find_if(debugBuses.begin(), debugBuses.end(),
         [&](const auto& row) { return row.busId == targetBusId; });
     ASSERT_NE(debugIt, debugBuses.end());
@@ -1715,7 +1752,7 @@ TEST_F(StudioActionSeekTest, ObservesMetersAndDiagnosticsBeyondThirtyTwoBuses)
 
     harken::studio::AudioEngine::RenderPlanInfo renderPlan;
     ASSERT_TRUE(engine.getRenderPlan(renderPlan));
-    EXPECT_GT(renderPlan.busCount, 32u);
+    EXPECT_EQ(renderPlan.busCount, expectedLiveBusCount);
     EXPECT_EQ(renderPlan.busCount, renderPlan.busOrder.size());
     EXPECT_NE(std::find(renderPlan.busOrder.begin(), renderPlan.busOrder.end(), targetBusId),
               renderPlan.busOrder.end());
