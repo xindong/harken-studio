@@ -33,6 +33,8 @@
 #include "RuntimeBridge/CurrentWorldSyncBridgeInternal.h"
 #include "RuntimeBridge/ProjectSyncBridge.h"
 #include "Core/Build/PackagingBridge.h"
+#include "RuntimeBridge/MeterBridge.h"
+#include "RuntimeBridge/MonitorBridge.h"
 #include "RuntimeBridge/PreviewBridge.h"
 #include "RuntimeBridge/RuntimeLink.h"
 #include "harken/Harken.h"
@@ -1667,6 +1669,139 @@ TEST_F(StudioActionSeekTest, CommandDispatchRequiresCurrentWorldAndMatchingProje
     const auto ready = dispatcher.dispatchCommand(QStringLiteral("post_action"), args, context);
     EXPECT_EQ(ready.value(QStringLiteral("status")).toString(), QStringLiteral("ok"));
     EXPECT_EQ(executions, 1);
+}
+
+TEST_F(StudioActionSeekTest, ObservesMetersAndDiagnosticsBeyondThirtyTwoBuses)
+{
+    auto* master = projects.getMasterBusItem();
+    ASSERT_NE(master, nullptr);
+    constexpr int kGroupCount = 6;
+    constexpr int kChildrenPerGroup = 11;
+    std::vector<harken::studio::ProjectItem*> authoredChildBuses;
+    authoredChildBuses.reserve(kGroupCount * kChildrenPerGroup);
+    for (int group = 0; group < kGroupCount; ++group)
+    {
+        auto* groupBus = projects.createItem(
+            master,
+            QStringLiteral("BusGroup_%1").arg(group),
+            harken::studio::ProjectItem::Type::Bus);
+        ASSERT_NE(groupBus, nullptr);
+        for (int child = 0; child < kChildrenPerGroup; ++child)
+        {
+            auto* childBus = projects.createItem(
+                groupBus,
+                QStringLiteral("ExtraBus_%1_%2").arg(group).arg(child),
+                harken::studio::ProjectItem::Type::Bus);
+            ASSERT_NE(childBus, nullptr);
+            authoredChildBuses.push_back(childBus);
+        }
+    }
+
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    VnPreview_PumpNullMixer(2);
+    engine.serviceRuntime();
+
+    std::vector<VnBusState> busStates;
+    ASSERT_EQ(harken::studio::bridge::Detail::runtimeCaptureBusStates(busStates), VN_OK);
+    const size_t expectedLiveBusCount = 2u + static_cast<size_t>(kGroupCount * (1 + kChildrenPerGroup));
+    ASSERT_EQ(busStates.size(), expectedLiveBusCount);
+
+    harken::studio::ProjectItem* targetBus = nullptr;
+    for (const auto& state : busStates)
+    {
+        if (state.busIndex < 64u)
+            continue;
+        const auto found = std::find_if(authoredChildBuses.begin(), authoredChildBuses.end(),
+            [&](const harken::studio::ProjectItem* item) {
+                return item->runtimeId() == state.busId;
+            });
+        if (found != authoredChildBuses.end())
+        {
+            targetBus = *found;
+            break;
+        }
+    }
+    ASSERT_NE(targetBus, nullptr);
+
+    auto& layerOutput = sound->parent->fieldGroups.output.shared;
+    layerOutput.mode = harken::studio::FieldGroupMode::Local;
+    layerOutput.localHistory.emplace();
+    layerOutput.localHistory->outputBusRef = targetBus->runtimeId();
+
+    harken::studio::ProjectManager::syncProjectToRuntime(projects.currentProject());
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    VnPreview_PumpNullMixer(2);
+    engine.serviceRuntime();
+
+    const auto targetBusId = targetBus->runtimeId();
+
+    VnSnapshot snapshot{};
+    ASSERT_TRUE(harken::studio::bridge::Detail::runtimeCaptureSnapshot(snapshot));
+    for (uint32_t i = 0; i < VN_SNAPSHOT_MAX_BUSES; ++i)
+        ASSERT_NE(targetBusId, snapshot.busIds[i]);
+
+    std::vector<harken::studio::AudioEngine::DebugBusData> debugBuses;
+    ASSERT_TRUE(engine.getDebugBuses(debugBuses));
+    EXPECT_EQ(debugBuses.size(), expectedLiveBusCount);
+    const auto debugIt = std::find_if(debugBuses.begin(), debugBuses.end(),
+        [&](const auto& row) { return row.busId == targetBusId; });
+    ASSERT_NE(debugIt, debugBuses.end());
+    EXPECT_EQ(debugIt->busIdAvailable, harken::studio::bridge::DebugValueAvailability::Available);
+    EXPECT_EQ(debugIt->peakAvailable, harken::studio::bridge::DebugValueAvailability::Available);
+
+    harken::studio::AudioEngine::RenderPlanInfo renderPlan;
+    ASSERT_TRUE(engine.getRenderPlan(renderPlan));
+    EXPECT_EQ(renderPlan.busCount, expectedLiveBusCount);
+    EXPECT_EQ(renderPlan.busCount, renderPlan.busOrder.size());
+    EXPECT_NE(std::find(renderPlan.busOrder.begin(), renderPlan.busOrder.end(), targetBusId),
+              renderPlan.busOrder.end());
+
+    namespace Monitoring = harken::studio::bridge::Monitoring;
+    uint64_t session = 0;
+    harken::studio::Monitor::MonitorSessionDesc desc{};
+    desc.requestedStreamKindMask =
+        harken::studio::Monitor::kMonitorStreamOptionalAudio
+        | harken::studio::Monitor::kMonitorStreamEvent;
+    desc.requestedPermissionMask =
+        harken::studio::Monitor::kMonitorPermObserveMeasurements
+        | harken::studio::Monitor::kMonitorPermObserveEvents
+        | harken::studio::Monitor::kMonitorPermCaptureControl;
+    desc.consumerQueueBytes = 1048576;
+    ASSERT_EQ(Monitoring::openSession(&desc, &session), harken::studio::Monitor::kOk);
+    harken::studio::Monitor::MonitorCaptureControlStatus control{};
+    ASSERT_EQ(Monitoring::acquireCaptureControl(session, &control), harken::studio::Monitor::kOk);
+    const std::array<harken::studio::bridge::MeterCaptureRequest, 1> requests{{
+        {targetBusId, harken::studio::bridge::MeterMeasurement::Rms, 1}
+    }};
+    harken::studio::Monitor::MonitorEffectiveCapturePlan accepted{};
+    EXPECT_EQ(harken::studio::bridge::applyMeterCapture(
+                  session, control.leaseGeneration, requests, accepted),
+              harken::studio::Monitor::kOk);
+    harken::studio::Monitor::MonitorEffectiveCapturePlan stopped{};
+    Monitoring::stopCapture(session, control.leaseGeneration, &stopped);
+    Monitoring::releaseCaptureControl(session, control.leaseGeneration);
+    Monitoring::closeSession(session);
+
+    harken::studio::AuditionManager audition{&engine};
+    ASSERT_NE(audition.playItem(*action), 0u);
+    ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
+    float peakL = 0.0f;
+    float peakR = 0.0f;
+    bool observedAudible = false;
+    for (int block = 0; block < 32; ++block)
+    {
+        VnPreview_PumpNullMixer(1);
+        engine.serviceRuntime();
+        if (engine.getBusMeterPeakById(targetBusId, peakL, peakR)
+                == harken::studio::bridge::IpcQueryStatus::Ok
+            && peakL > 0.0f && peakR > 0.0f)
+        {
+            observedAudible = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(observedAudible);
 }
 
 }
