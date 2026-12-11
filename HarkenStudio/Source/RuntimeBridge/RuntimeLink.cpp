@@ -28,6 +28,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -116,6 +117,7 @@ struct RuntimeState {
     bool snapshotValid = false;
     VnPreviewChannelPeaksV1 meterPeaks{};
     bool meterPeaksValid = false;
+    std::vector<VnBusState> busStates;
     std::function<void(int level, const QString& msg)> logHandler;
     std::unordered_map<harken::studio::types::ObjectId, SoundBinding> soundsById;
     std::unordered_map<harken::studio::types::ObjectId, QString> soundNameByObjectId;
@@ -599,6 +601,7 @@ bool ensureRuntimeStarted()
     g_runtime.snapshotValid = false;
     g_runtime.meterPeaks = {};
     g_runtime.meterPeaksValid = false;
+    g_runtime.busStates.clear();
     g_runtime.liveVoices.clear();
     g_runtime.voiceNameByHandle.clear();
     g_runtime.playbacks.clear();
@@ -860,6 +863,7 @@ void runtimeTerm()
     g_runtime.snapshotValid = false;
     g_runtime.meterPeaks = {};
     g_runtime.meterPeaksValid = false;
+    g_runtime.busStates.clear();
     g_runtime.registeredSounds.clear();
     g_runtime.registeredSoundRevisions.clear();
     g_runtime.preparedSounds.clear();
@@ -938,6 +942,28 @@ bool runtimeCaptureSnapshot(VnSnapshot& outSnapshot)
     g_runtime.snapshot = outSnapshot;
     g_runtime.snapshotValid = true;
     return true;
+}
+
+VnResult runtimeCaptureBusStates(std::vector<VnBusState>& outStates)
+{
+    outStates.clear();
+    std::array<VnBusState, 64> chunk{};
+    uint32_t next = 0;
+    while (next != UINT32_MAX)
+    {
+        uint32_t count = 0;
+        const VnResult status = Vn_CaptureBusStates(
+            next, chunk.data(), static_cast<uint32_t>(chunk.size()), &count, &next);
+        if (status != VN_OK)
+        {
+            outStates.clear();
+            return status;
+        }
+        if (count == 0)
+            break;
+        outStates.insert(outStates.end(), chunk.begin(), chunk.begin() + count);
+    }
+    return VN_OK;
 }
 
 void runtimeSetLogHandler(std::function<void(int, const QString&)> handler)
@@ -1038,20 +1064,36 @@ void runtimePublishMeterPeaks()
     g_runtime.meterPeaksValid = g_runtime.initialized
         && VnPreview_TakeChannelPeaks(&peaks) == VN_OK;
     g_runtime.meterPeaks = peaks;
+    if (!g_runtime.initialized || runtimeCaptureBusStates(g_runtime.busStates) != VN_OK)
+        g_runtime.busStates.clear();
 }
 
 bool runtimeBusMeterPeak(harken::studio::types::ObjectId busId, float& l, float& r)
 {
     l = r = 0.0f;
-    if (!g_runtime.meterPeaksValid || harken::studio::types::IsNull(busId))
+    if (harken::studio::types::IsNull(busId))
         return false;
-    const auto& peaks = g_runtime.meterPeaks;
-    for (uint32_t bus = 0; bus < peaks.busCount; ++bus)
+    const auto nativeId = toNative(busId);
+    if (g_runtime.meterPeaksValid)
     {
-        if (peaks.busIds[bus] != toNative(busId))
+        const auto& peaks = g_runtime.meterPeaks;
+        for (uint32_t bus = 0; bus < peaks.busCount; ++bus)
+        {
+            if (peaks.busIds[bus] != nativeId)
+                continue;
+            l = peaks.channelPeaks[bus * VN_MAX_CHANNELS];
+            r = peaks.channelPeaks[bus * VN_MAX_CHANNELS + (peaks.mixChannelCount == 1 ? 0 : 1)];
+            return true;
+        }
+    }
+    for (const auto& state : g_runtime.busStates)
+    {
+        if (state.busId != nativeId)
             continue;
-        l = peaks.channelPeaks[bus * VN_MAX_CHANNELS];
-        r = peaks.channelPeaks[bus * VN_MAX_CHANNELS + (peaks.mixChannelCount == 1 ? 0 : 1)];
+        if ((state.flags & VN_BUS_STATE_VALID) == 0u)
+            return false;
+        l = state.peakPostEffects;
+        r = state.peakPostEffects;
         return true;
     }
     return false;

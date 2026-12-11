@@ -188,7 +188,7 @@ struct CpuBudgetState {
 };
 
 struct RenderPlanInfo {
-    harken::studio::types::ObjectId busOrder[64] = {};
+    std::vector<harken::studio::types::ObjectId> busOrder;
     uint32_t busCount       = 0;
     uint32_t standardBusEnd = 0;
     uint32_t receiveBusEnd      = 0;
