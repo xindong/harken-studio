@@ -696,6 +696,14 @@ bool BindVariableScheduleMembers(harken::Engine&, harken::EngineActionPlayScratc
 
 bool PrepareOriginalSingleNonVariableOwners(harken::Engine&, harken::EngineActionPlayScratch&, harken::LogicCommitSequence) noexcept;
 
+class AdmittedCommandWriter;
+
+struct PreparedFilterSection {
+    bool enabled = false;
+    float cutoffHz = 0.0f;
+    harken::BiquadCoeffs coeffs{};
+};
+
 bool AdmitCommandBatch(const harken::Engine& engine, std::uint32_t count);
 
 bool AtomicBatchFitsCapacities(const harken::Engine& engine,
@@ -6097,6 +6105,262 @@ enum class DirectPendingStartResult : std::uint8_t { Waiting, Filed, Refused };
 // range, so the applied gain converts to exact linear zero.
 inline constexpr float kBusMuteFloorDb = -960.0f;
 
+// Admission bounds the scratch; Prepare reserves and freezes the actual run
+// before any irreversible Voice commit. Publish consumes that exact proof.
+// Helper-emitted records share this writer and never expose a partial prefix.
+class AdmittedCommandWriter {
+public:
+    AdmittedCommandWriter(harken::Engine& engine, std::uint32_t limit,
+                          harken::PlayLedBatchKind batchKind,
+                          std::uint64_t armToken = 0)
+        : engine_(engine), limit_(limit), batchKind_(batchKind),
+          armToken_(armToken) {
+        assert(limit_ > 0);
+        assert(limit_ <= engine_.playLedBatchScratch.size());
+        assert(batchKind_ != harken::PlayLedBatchKind::None);
+    }
+
+    ~AdmittedCommandWriter() {
+        proof_.Release();
+        engine_.commands.CancelReservedBatch(&reservation_);
+    }
+
+    bool Push(harken::CommandRecord command) {
+        if (proof_.Valid() || count_ >= limit_) {
+            overflowed_ = true;
+            return false;
+        }
+        if (count_ == 0) {
+            assert(command.opcode == harken::kOpcodePlay);
+            command.payload.play.batch = {};
+            command.payload.play.batch.batchVersion =
+                harken::kPlayLedBatchVersion;
+            command.payload.play.batch.batchKind = batchKind_;
+            command.payload.play.batch.armToken = armToken_;
+        }
+        engine_.playLedBatchScratch[count_++] = command;
+        return true;
+    }
+
+    std::uint32_t Count() const noexcept { return count_; }
+    bool Overflowed() const noexcept { return overflowed_; }
+
+    VnResult Prepare() noexcept {
+        if (count_ == 0 || count_ > limit_ || overflowed_ || proof_.Valid())
+            return VN_INVALID_CONFIG;
+        engine_.playLedBatchScratch[0].payload.play.batch.batchCommandCount = count_;
+        if (!engine_.commands.ReserveBatch(count_, &reservation_)) return VN_BACKPRESSURE;
+        if (!engine_.commands.ProvePreparedBatch(&reservation_,
+                engine_.playLedBatchScratch.data(), count_, &proof_)) {
+            engine_.commands.CancelReservedBatch(&reservation_);
+            return VN_DEVICE_ERROR;
+        }
+        if (!harken::PrepareBusActivityWake(engine_, reservation_,
+                {engine_.playLedBatchScratch.data(), count_}, proof_)) {
+            proof_.Release();
+            return VN_DEVICE_ERROR;
+        }
+        return VN_OK;
+    }
+
+    void Publish() noexcept {
+        assert(proof_.Valid());
+        const auto published = engine_.commands.ConsumePreparedBatch(std::move(proof_));
+        assert(published.Count() == count_);
+        (void)published;
+        count_ = 0;
+    }
+
+private:
+    harken::Engine& engine_;
+    harken::CommandQueue::BatchReservation reservation_{};
+    harken::CommandQueue::PreparedBatchProof proof_;
+    std::uint32_t limit_ = 0;
+    std::uint32_t count_ = 0;
+    bool overflowed_ = false;
+    harken::PlayLedBatchKind batchKind_ = harken::PlayLedBatchKind::None;
+    std::uint64_t armToken_ = 0;
+};
+
+// Commits a VoiceManager DirectVirtual decision for a deferred PCM start
+// instead of compiling a render Play. The caller owns all capacity and
+// audibility selection.
+// The render slot it would have taken stays free. The ledger entry
+// transitions PendingStart -> Parked (public handle preserved), a ParkRecord is
+// built from the staged values (so a later return reconstructs the voice at its
+// virtual offset), and only VN_NOTIFY_VOICE_PARKED is emitted; the play was
+// already counted as a start when the raw-Voice seam accepted it. The caller
+// has already gated on a resident PCM source. Logic thread only.
+enum class DirectParkPendingResult : std::uint8_t {
+    Parked,
+    Retry,
+    CompletionGuarded,
+};
+
+// What one attempt at landing a pending start achieved. The deferred pass
+// ignores it — every non-terminal outcome simply retries at the next update —
+// while the staged-install commit reports it to a caller that cannot retry
+// mid-install and must know whether the start is now owned by the engine.
+enum class PendingStartOutcome : std::uint8_t {
+    NotDue,       // the onset gate has not passed; nothing was attempted
+    BankBlocked,  // a Variable bank cut still owns a required dependency
+    Started,      // the admitted command run was emitted; the voice is live
+    StealArmed,   // a victim's stop is armed; the start lands once it releases
+    Parked,       // admitted as a virtual voice
+    Ended,        // the record terminated itself; its handle is now stale
+    NoRender,     // no Render slot could be admitted
+    NoStream,     // no stream slot could be claimed
+    QueueFull,    // the command queue could not currently take the whole batch
+    BatchTooLarge,// the batch exceeds a fixed queue or per-quantum capacity
+    Unavailable,  // a slot observed free was taken before the claim landed
+    CompletionGuarded, // a pinned completion owner forbids this onset mutation
+    DeviceError,  // a logic-side store refused the prepared state
+    InvalidInput, // initial volume cannot convert; the start is refused
+    UnknownProfile, // a captured attenuation identity no longer resolves
+};
+
+struct NativeReadCutPreparation {
+    harken::Engine* engine;
+    harken::LogicCommitCoordinator::PreparedIssue issue;
+    harken::VariableReadCutRef cut{};
+    harken::HeldCurrentSliceToken calendar;
+    harken::VariableNativeStartIdentity identity{};
+    harken::VariableReadCutReader reader{};
+    std::uint64_t frame = 0;
+    bool committed = false;
+
+    ~NativeReadCutPreparation() {
+        if (committed || !cut.Valid()) return;
+        if (identity.cut.Valid())
+            (void)engine->variables.CancelPreparedNativeReadCut(identity);
+        if (calendar.IsHeld())
+            (void)engine->variables.CancelNativeReadCutCalendar(cut, &calendar);
+        const bool released = engine->variables.ReleaseReadCut(cut);
+        assert(released);
+        (void)released;
+    }
+
+    bool Capture(VnEmitterHandle emitter) {
+        if (engine->logicCommits.PrepareIssue(&issue) !=
+                harken::LogicCommitCoordinator::IssueStatus::Issued) return false;
+        frame = engine->variables.EarliestReadCutFrame(*engine);
+        if (!engine->variables.CaptureReadCut(emitter, frame, issue.Sequence(), 0, &cut)) return false;
+        reader = engine->variables.ReadCutReader(cut);
+        return true;
+    }
+
+    bool ReadBinding(VnBindingId id) {
+        const auto* def = engine->bindings.Find(id);
+        if (def == nullptr || def->sourceKind != harken::BindingSourceKind::Variable) return true;
+        float input = 0;
+        return reader.Read(def->variableId, &input) != harken::VariableReadCutValueStatus::Failed;
+    }
+
+    bool CapturePending(const harken::PendingStartRecord& rec) {
+        bool needed = false;
+        const auto isVariable = [&](VnBindingId id) {
+            const auto* def = engine->bindings.Find(id);
+            return def != nullptr && def->sourceKind == harken::BindingSourceKind::Variable;
+        };
+        for (std::uint32_t i = 0; i < rec.pinnedBindingCount; ++i)
+            needed = needed || isVariable(rec.pinnedBindings[i].bindingId);
+        for (std::uint32_t i = 0; i < rec.recipeBindingCount; ++i)
+            needed = needed || isVariable(rec.recipeBindingIds[i]);
+        if (!needed) return true;
+        if (!Capture(engine->emitters.IsLive(rec.emitterHandle) ? rec.emitterHandle : 0u)) return false;
+        for (std::uint32_t i = 0; i < rec.pinnedBindingCount; ++i)
+            if (!ReadBinding(rec.pinnedBindings[i].bindingId)) return false;
+        for (std::uint32_t i = 0; i < rec.recipeBindingCount; ++i)
+            if (!ReadBinding(rec.recipeBindingIds[i])) return false;
+        return true;
+    }
+
+    const harken::VariableReadCutReader* Reader() const noexcept {
+        return cut.Valid() ? &reader : nullptr;
+    }
+
+    bool PrepareSources() {
+        return !cut.Valid() || !engine->variables.ReadCutHasSources(cut) ||
+            (engine->variables.ReserveNativeReadCutCalendar(cut, frame, &calendar) &&
+             engine->variables.PrepareReadCutSources(*engine, cut));
+    }
+
+    bool BindVoice(VnVoiceHandle render) {
+        return !cut.Valid() ||
+            (engine->variables.PublishReadCut(cut, frame) != harken::VariableReadCutStatus::Failed &&
+             engine->variables.PrepareNativeReadCut(cut, render, frame, &identity) &&
+             engine->voices.BindPreparedNativeReadCut(render, identity));
+    }
+
+    void Commit() {
+        if (!cut.Valid()) return;
+        const bool receiptCommitted = engine->variables.CommitNativeReadCut(identity);
+        assert(receiptCommitted);
+        (void)receiptCommitted;
+        engine->logicCommits.ConsumePreparedIssue(std::move(issue));
+        committed = true;
+    }
+
+    void ReleaseCalendar() {
+        if (!calendar.IsHeld()) return;
+        const bool released = engine->timelinePool.ReleaseHeldCurrentSlice(&calendar);
+        assert(released);
+        (void)released;
+    }
+};
+
+struct CapturedGroupStop {
+    std::vector<harken::CapturedStopTarget> targets;
+    std::uint32_t slot = UINT32_MAX;
+    std::uint32_t directTargets = 0;
+
+    VnResult Prepare(harken::Engine& engine, VnEmitterHandle emitter,
+                     std::uint32_t direct, std::uint32_t& commands, std::uint32_t fadeMs) {
+        // StopAll must reach every captured target in the same render quantum.
+        if (commands < 2 || (emitter != 0 && (!engine.config.automaticStopTransport ||
+            AtomicBatchFitsCapacities(engine, commands)))) return VN_OK;
+        slot = engine.commands.PrepareGroupStop();
+        if (slot == UINT32_MAX) return VN_BACKPRESSURE;
+        directTargets = direct;
+        targets.reserve(commands);
+        engine.ledger.ForEachLive([&](VnVoiceHandle render, std::uint32_t, std::uint64_t, bool) {
+            if (emitter == 0 || engine.params.EmitterHandleOf(render) == emitter)
+                targets.push_back({render, fadeMs});
+        });
+        if (targets.size() != direct) return VN_DEVICE_ERROR;
+        commands = 1;
+        return VN_OK;
+    }
+
+    bool Publish(harken::Engine& engine, const harken::MonitorControlCause& cause) {
+        if (slot == UINT32_MAX) return false;
+        for (std::uint32_t i = 0; i < directTargets; ++i) engine.ledger.MarkTerminating(targets[i].render, cause);
+        if (!engine.commands.PublishGroupStop(slot, std::move(targets)))
+            engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+        return true;
+    }
+};
+
+// --- audibility parking / return (virtual voices) ---
+
+// Fixed return hysteresis: park below the threshold, return at or above
+// threshold + this (spec-fixed, not config), so a voice hovering at the
+// threshold does not flap between live and parked.
+inline constexpr float kParkReturnHysteresisDb = 6.0f;
+
+enum class StreamVictimWaitResult : std::uint8_t {
+    NotApplicable,
+    Committed,
+    Refused
+};
+
+enum class StreamVictimCompletionGuard : std::uint8_t {
+    NotApplicable,
+    Allowed,
+    CompletionGuarded,
+    Invalid,
+};
+
 // --- bus topology: cycle check, feeds-first sort, plan publish ---
 
 // Runs the combined tree+send graph's feeds-first topological sort (Kahn with
@@ -6110,6 +6374,69 @@ inline constexpr float kBusMuteFloorDb = -960.0f;
 // (every bus emitted), false if a cycle remains. Logic thread only (its
 // scratch is logic-side heap).
 using ProspectiveTopologyView = harken::ProspectiveTopologyView;
+
+// Own the existing plan slot and queue proof through preparation. All fallible
+// work precedes logical edits; publication consumes the already frozen batch.
+class PreparedTopologyPublication {
+public:
+    PreparedTopologyPublication(harken::Engine& engine, std::uint32_t index,
+        std::uint32_t ownedDynamicPlan = harken::kInvalidDynamicRoutePlanIndex)
+        : engine_(engine), index_(index), ownedDynamicPlan_(ownedDynamicPlan) {}
+    ~PreparedTopologyPublication() {
+        proof_.Release();
+        engine_.buses.DrainActivities();
+        engine_.commands.CancelReservedBatch(&reservation_);
+        if (index_ != harken::kInvalidTopologyPlanIndex) engine_.topologyPlans.Recycle(index_);
+        if (ownedDynamicPlan_ != harken::kInvalidDynamicRoutePlanIndex)
+            engine_.dynamicRoutes.AbandonPlan(ownedDynamicPlan_);
+    }
+    bool Prepare(std::span<const harken::CommandRecord> following = {},
+                 std::uint32_t dynamicPlan = harken::kInvalidDynamicRoutePlanIndex) {
+        if (following.size() >= UINT32_MAX || engine_.acceptedBusTopologyRevision == UINT64_MAX) return false;
+        std::vector<harken::CommandRecord> commands(1);
+        auto& command = commands.front();
+        command.opcode = harken::kOpcodeSetBusTopologyPlan;
+        command.payload.setBusTopologyPlan.planIndex = index_;
+        command.payload.setBusTopologyPlan.dynamicRoutePlanIndex = dynamicPlan;
+        command.payload.setBusTopologyPlan.connectFrom = harken::kInvalidBusIndex;
+        command.payload.setBusTopologyPlan.connectTo = harken::kInvalidBusIndex;
+        revision_ = engine_.acceptedBusTopologyRevision + 1;
+        command.payload.setBusTopologyPlan.acceptedGraphRevision = revision_;
+        count_ = static_cast<std::uint32_t>(following.size() + 1);
+        command.payload.setBusTopologyPlan.batchCommandCount = count_;
+        commands.insert(commands.end(), following.begin(), following.end());
+        return engine_.commands.ReserveBatch(count_, &reservation_) &&
+            harken::PrepareTopologyActivity(engine_, engine_.topologyPlans.View(index_), reservation_, commands, proof_);
+    }
+    bool PrepareEmbedded(const harken::CommandRecord& command) noexcept {
+        const auto index = command.opcode == harken::kOpcodeSetBusEffect
+            ? command.payload.setBusEffect.topologyPlanIndex
+            : command.opcode == harken::kOpcodeClearBusEffect
+                ? command.payload.clearBusEffect.topologyPlanIndex : harken::kInvalidTopologyPlanIndex;
+        if (index == harken::kInvalidTopologyPlanIndex || index != index_ || proof_.Valid()) return false;
+        count_ = 1;
+        return engine_.commands.ReserveBatch(count_, &reservation_) &&
+            harken::PrepareTopologyActivity(engine_, engine_.topologyPlans.View(index_),
+                reservation_, {&command, 1}, proof_);
+    }
+    void Publish() noexcept {
+        assert(proof_.Valid() && (revision_ == 0 || revision_ == engine_.acceptedBusTopologyRevision + 1));
+        if (revision_ != 0) engine_.acceptedBusTopologyRevision = revision_;
+        const auto published = engine_.commands.ConsumePreparedBatch(std::move(proof_));
+        assert(published.Count() == count_);
+        (void)published;
+        ++engine_.topologyPlanCount;
+        index_ = harken::kInvalidTopologyPlanIndex;
+        ownedDynamicPlan_ = harken::kInvalidDynamicRoutePlanIndex;
+    }
+private:
+    harken::Engine& engine_;
+    std::uint32_t index_, count_ = 0;
+    std::uint32_t ownedDynamicPlan_;
+    std::uint64_t revision_ = 0;
+    harken::CommandQueue::BatchReservation reservation_{};
+    harken::CommandQueue::PreparedBatchProof proof_;
+};
 
 harken::LogicCommitSequence ActionPlanCommitSequence(
     const ImmediateActionPlan& plan,

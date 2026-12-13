@@ -82,7 +82,7 @@
 #include <vector>
 #include <map>
 
-#include "../playback/PlaybackOperations.h"
+#include "../control/BindingDescriptors.h"
 #include "../playback/PlaybackTypes.h"
 #include "PackValidation.h"
 

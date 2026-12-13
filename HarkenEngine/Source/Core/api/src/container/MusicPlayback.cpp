@@ -92,7 +92,7 @@
 #include "QueueContinuation.h"
 #include "QueuePlayback.h"
 #include "VariableControlPlayback.h"
-#include "../playback/PlaybackOperations.h"
+#include "../control/VoiceControl.h"
 #include "../playback/PlaybackPreparation.h"
 #include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTemplates.h"

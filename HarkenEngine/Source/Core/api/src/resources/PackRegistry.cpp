@@ -82,12 +82,17 @@
 #include <vector>
 #include <map>
 
+#include "../control/Audibility.h"
+#include "../control/BindingDescriptors.h"
 #include "../control/BindingPublication.h"
-#include "../playback/PlaybackOperations.h"
+#include "../control/DiagnosticsSupport.h"
+#include "../control/VoiceAdmission.h"
+#include "../control/VoiceControl.h"
 #include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"
 #include "PackAdmission.h"
 #include "PackValidation.h"
+#include "../topology/TopologyPublication.h"
 
 namespace harken_api {}
 using namespace harken_api;

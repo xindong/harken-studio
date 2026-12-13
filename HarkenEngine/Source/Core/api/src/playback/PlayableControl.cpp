@@ -93,6 +93,8 @@
 #include "../container/QueuePlayback.h"
 #include "../container/SelectionControl.h"
 #include "../container/VariableControlPlayback.h"
+#include "../control/Audibility.h"
+#include "../control/VoiceControl.h"
 #include "PlaybackCancellation.h"
 #include "PlaybackControl.h"
 #include "PlaybackOperations.h"
@@ -100,6 +102,7 @@
 #include "PlaybackRetirement.h"
 #include "PlaybackTypes.h"
 #include "StartPublication.h"
+#include "../topology/TopologyPublication.h"
 
 namespace harken_api {}
 using namespace harken_api;

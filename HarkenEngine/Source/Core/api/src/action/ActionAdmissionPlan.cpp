@@ -90,7 +90,7 @@
 #include "DeferredClaims.h"
 #include "EntryOwnership.h"
 #include "../container/ContainerEntry.h"
-#include "../playback/PlaybackOperations.h"
+#include "../control/VoiceControl.h"
 #include "../playback/PlaybackPreparation.h"
 #include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTypes.h"

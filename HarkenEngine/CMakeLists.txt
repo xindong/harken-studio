@@ -87,6 +87,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/action/EntryOwnership.cpp
     ${HARKEN_CORE_DIR}/api/src/action/PendingActions.cpp
     ${HARKEN_CORE_DIR}/api/src/action/SelectionReset.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/StopControl.cpp
     ${HARKEN_CORE_DIR}/api/src/container/ContainerEntry.cpp
     ${HARKEN_CORE_DIR}/api/src/container/ContainerSelection.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlayback.cpp
@@ -107,6 +108,13 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPreparation.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPublication.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableGroupRetirement.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/Audibility.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/BindingControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/BindingDescriptors.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/Diagnostics.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/DiagnosticsSupport.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceAdmission.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceControl.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/CompletionRecords.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/MemberObservation.cpp
@@ -129,6 +137,10 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/schedule/SchedulePublication.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineService.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineWorker.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusGraph.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/Routing.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/SignalBindings.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/TopologyPublication.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
     ${HARKEN_CORE_DIR}/api/src/container/RandomSequencePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp

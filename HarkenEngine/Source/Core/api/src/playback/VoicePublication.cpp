@@ -86,8 +86,8 @@
 #include "../action/ActionStop.h"
 #include "../container/ContainerSelection.h"
 #include "../container/QueueContinuation.h"
+#include "../control/VoiceControl.h"
 #include "PlaybackCancellation.h"
-#include "PlaybackOperations.h"
 #include "PlaybackPreparation.h"
 #include "PlaybackRetirement.h"
 #include "PlaybackTemplates.h"
@@ -96,6 +96,7 @@
 #include "StreamPreparation.h"
 #include "VoiceInstall.h"
 #include "VoicePublication.h"
+#include "../topology/TopologyPublication.h"
 
 namespace harken_api {
 

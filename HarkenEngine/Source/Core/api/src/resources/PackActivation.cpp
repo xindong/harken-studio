@@ -82,8 +82,10 @@
 #include <vector>
 #include <map>
 
+#include "../action/StopControl.h"
+#include "../control/BindingDescriptors.h"
 #include "../control/BindingPublication.h"
-#include "../playback/PlaybackOperations.h"
+#include "../control/DiagnosticsSupport.h"
 #include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"
 #include "PackAdmission.h"
