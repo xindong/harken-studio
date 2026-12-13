@@ -49,6 +49,11 @@ bool IsCurrentVariableScheduleChild(harken::Engine& engine,
     harken::EnginePlayableServiceRow& parent,
     const harken::EnginePlayableServiceRow& pathChild) noexcept;
 
+void ServicePlayableStarts(harken::Engine& engine,
+                           std::uint64_t observedAudioSequence,
+                           std::uint64_t* blockingFrame,
+                           std::uint64_t* requiredPublicationFrame) noexcept;
+
 harken::VariableCallObservation ObserveVariableCall(
     const harken::Engine& engine);
 

@@ -83,6 +83,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/action/ActionReservation.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionStop.cpp
     ${HARKEN_CORE_DIR}/api/src/action/DeferredAction.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/DeferredMaterialization.cpp
     ${HARKEN_CORE_DIR}/api/src/action/EntryOwnership.cpp
     ${HARKEN_CORE_DIR}/api/src/action/PendingActions.cpp
     ${HARKEN_CORE_DIR}/api/src/container/ContainerEntry.cpp
@@ -113,7 +114,10 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackRetirement.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/SharedStart.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/StartPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/StreamPreparation.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/VoicePublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/schedule/TimelineService.cpp
+    ${HARKEN_CORE_DIR}/api/src/schedule/TimelineWorker.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
     ${HARKEN_CORE_DIR}/api/src/container/RandomSequencePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp

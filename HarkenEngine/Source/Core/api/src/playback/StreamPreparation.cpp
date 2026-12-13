@@ -1,0 +1,70 @@
+#include "../schedule/TimelineWorker.h"
+#include "StreamPreparation.h"
+
+namespace harken::detail {
+VnResult ActionTimelineWorker::ResolveStream(const PackPartitionLease& lease, const std::shared_ptr<const PackMediaRange>& range,
+                       StreamManager::StreamFacts* facts, std::shared_ptr<const PackMediaRange>* prepared) {
+    auto it = std::find_if(opens_.begin(), opens_.end(), [&](const PendingOpen& entry) {
+        return entry.job->input == range && entry.record.slot == currentDeferred_.slot &&
+            entry.record.generation == currentDeferred_.generation &&
+            (currentDeferred_.Valid() || entry.lease.leaseToken == lease.leaseToken);
+    });
+    if (it != opens_.end()) {
+        const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &it->job);
+        if (result == VN_OK && !it->record.Valid() && range->external) {
+            // Selection rollback destroys the local voice, including its lease.
+            // Keep the range through stream-floor retries and sibling opens.
+            it->preparation = *prepared;
+            it->fileIndex = facts->fileIndex;
+            it->sourceGeneration = facts->sourceGeneration;
+        } else if (!it->job || (result != VN_BACKPRESSURE && !it->record.Valid())) {
+            if (it->job) it->job->cancelled.store(true, std::memory_order_release);
+            opens_.erase(it);
+        }
+        return result;
+    }
+    if (!armed_) return engine_.streams.ResolvePackSource(range, facts, prepared);
+    std::shared_ptr<StreamManager::SourceOpen> job;
+    const auto result = engine_.streams.ResolvePackSource(range, facts, prepared, &job);
+    if (job) {
+        try { opens_.push_back({currentDeferred_, lease, job}); }
+        catch (...) {
+            job->cancelled.store(true, std::memory_order_release);
+            return VN_OUT_OF_MEMORY;
+        }
+    }
+    return result;
+}
+
+void ActionTimelineWorker::CancelOpens() noexcept {
+    for (auto& entry : opens_) entry.job->cancelled.store(true, std::memory_order_release);
+    opens_.clear();
+}
+
+void ActionTimelineWorker::PruneOpens() noexcept {
+    if (opens_.empty()) return;
+    std::erase_if(opens_, [&](const PendingOpen& entry) {
+        if (entry.record.Valid()) {
+            ActionDeferredRecord record{};
+            ActionFiringSnapshot firing{};
+            if (engine_.actionDeferredRecords.Capture(entry.record, &record) &&
+                engine_.actionFirings.Capture(record.firing, &firing) &&
+                firing.cancellationEpoch == record.ownerCancellationEpoch &&
+                firing.state == ActionFiringState::Active) return false;
+        } else if (engine_.packComposition.ValidateLease(entry.lease) == VN_OK &&
+                   (!entry.preparation || engine_.streams.NeedsPreparationLease(
+                       entry.fileIndex, entry.sourceGeneration))) return false;
+        entry.job->cancelled.store(true, std::memory_order_release);
+        return true;
+    });
+}
+
+VnResult ResolveScheduledStream(Engine& engine, const PackPartitionLease& lease,
+                                const std::shared_ptr<const PackMediaRange>& range,
+                                StreamManager::StreamFacts* facts,
+                                std::shared_ptr<const PackMediaRange>* prepared) {
+    auto* worker = ActionTimelineWorker::CurrentService();
+    return worker ? worker->ResolveStream(lease, range, facts, prepared)
+                  : engine.streams.ResolvePackSource(range, facts, prepared);
+}
+} // namespace harken::detail
