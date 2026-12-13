@@ -84,8 +84,8 @@
 
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
+#include "TrackPlayback.h"
 #include "../playback/PlaybackOperations.h"
-#include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"
 
 namespace harken_api {
@@ -2126,31 +2126,6 @@ bool YieldFutureSelection(harken::Engine& engine, const harken::SelectionMemoryK
     return false;
 }
 
-bool ResolvePreparedMemberEnd(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
-    const harken::EnginePlayableMemberRecord* member, std::uint64_t& end) noexcept {
-    const auto* voice = member ? &member->voice : engine.ResolvePlayableServiceVoice(row);
-    if (!voice || !row.InvocationValid()) return false;
-    const auto render = member ? member->render : row.renderHandle;
-    const auto slot = static_cast<std::uint32_t>(render);
-    const auto& lease = row.Invocation().packLease;
-    harken::KnownCompletionFactsV1 facts{};
-    const auto leaf = member ? member->leaf.stableId : row.leaf.stableId;
-    if (!ResolveLeafCompletionFacts(engine, *voice, leaf, lease.leaseToken ? &lease : nullptr, facts)) return false;
-    std::uint64_t duration = 0;
-    auto start = member ? member->startFrame : row.startFrame;
-    if (harken::ResolveKnownCompletionDuration(facts, &duration) != harken::CompletionPredictability::KnownFinite ||
-        !duration) return false;
-    if (slot < engine.timelineVoiceInstallIdentities.size()) {
-        const auto& installed = engine.timelineVoiceInstallIdentities[slot];
-        if (render && installed.renderHandle == render) {
-            if (!member || row.queueMode) start = installed.onsetFrame;
-        }
-    }
-    if (duration > UINT64_MAX - start) return false;
-    end = start + duration;
-    return true;
-}
-
 bool ResolveOrdinaryMembersEnd(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     std::uint64_t& end) noexcept {
     end = row.hasZeroWorkCompletion ? row.zeroWorkCompletionFrame : row.startFrame;
@@ -2162,142 +2137,6 @@ bool ResolveOrdinaryMembersEnd(harken::Engine& engine, const harken::EnginePlaya
         end = std::max(end, frame);
     }
     return true;
-}
-
-void PrepareOrdinarySoundMembers(harken::Engine&, harken::EnginePlayableServiceRow&) noexcept;
-
-void PrepareOrdinaryNativeHandoff(harken::Engine&, harken::EnginePlayableServiceRow&, std::size_t depth = 0) noexcept;
-
-bool ResolvePreparedChildEnd(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
-    std::uint64_t& end, std::size_t depth, bool projected) noexcept {
-    if (depth >= harken::kSelectionPathNodeCapacity || !row.InvocationValid() ||
-        row.controlReason != harken::PlayableControlReason::None || row.pendingCancellationIntent ||
-        // Immediate entry may still rebase the child and all of its members.
-        row.pendingImmediateEntry) return false;
-    const auto childEnd = [&](const harken::EnginePlayableServiceReference& reference, std::uint64_t& frame, bool future = false) noexcept {
-        auto* child = engine.ResolvePlayableService(reference);
-        return child && engine.ResolvePlayableService(child->parentService) == &row &&
-            ResolvePreparedChildEnd(engine, *child, frame, depth + 1u, projected || future);
-    };
-    if (row.scheduleAggregate) {
-        const auto& schedule = *row.scheduleAggregate;
-        if ((schedule.music && !schedule.music->finalPassMaterialized) ||
-            (schedule.trackRepeat && !schedule.trackRepeat->finalPassMaterialized) ||
-            (schedule.ordinary && !schedule.ordinary->exhausted)) return false;
-        end = row.hasZeroWorkCompletion ? row.zeroWorkCompletionFrame : row.startFrame;
-        return schedule.VisitChildren([&](const auto& item) noexcept {
-            if (item.logicalComplete) return true;
-            std::uint64_t frame = 0;
-            if (!childEnd(item.service, frame)) return false;
-            if (item.endOffsetFrames <= UINT64_MAX - row.startFrame)
-                frame = std::min(frame, row.startFrame + item.endOffsetFrames);
-            end = std::max(end, frame);
-            return true;
-        });
-    }
-    if (row.queueMode) {
-        if (!row.HasFeatureArrays()) return false;
-        const auto& payload = row.QueuePayload();
-        if (row.queueContinuationPrepared && payload.preparedTerminalRender &&
-            payload.preparedTerminalRender == payload.queueSuccessorRenderHandle) {
-            const auto& filing = row.QueueFiling();
-            const auto* last = engine.FindQueueProgramMember(filing.queueSuccessorProgramBank, filing.queueSuccessorPrograms.first);
-            if (last && last->render == payload.preparedTerminalRender && filing.queueSuccessorArm.Valid() &&
-                harken::Engine::SameOriginalSingleArm(last->arm, filing.queueSuccessorArm))
-                return ResolvePreparedMemberEnd(engine, row, last, end);
-        }
-        if (!row.queueNaturalEnd || row.queueContinuationPrepared) return false;
-        const auto frame = row.QueuePayload().queueCompletionFrame;
-        if (frame > row.startFrame) {
-            end = frame;
-            return true;
-        }
-        if (row.frontierChildService.Valid()) return childEnd(row.frontierChildService, end);
-        if (row.scheduleLeafCount > 1) return ResolveOrdinaryMembersEnd(engine, row, end);
-        const auto* current = payload.queueCurrentPrograms.count ?
-            engine.FindQueueProgramMember(payload.queueCurrentProgramBank, payload.queueCurrentPrograms.first) : nullptr;
-        if (!current) current = engine.FindLogicalPlayableMember(row.scheduleStorageBase);
-        if (current && (current->render != row.renderHandle || !harken::Engine::SameOriginalSingleArm(current->arm, row.arm))) return false;
-        return ResolvePreparedMemberEnd(engine, row, current, end);
-    }
-    if (row.variableControlInstance.Valid()) {
-        // A pending control can read a different value when it starts.
-        if (projected || row.variableControlDiscreteRetargetPrepared || row.variableControlRetargetPrepared ||
-            !row.scheduleLeafCount) return false;
-        end = row.startFrame;
-        for (unsigned i = 0; i < row.scheduleLeafCount; ++i) {
-            // A selection installed by the enclosing schedule may reference a
-            // member in a different partition. Validate that binding and its epoch.
-            const bool continuous = row.variableControlIndependentFrontier && i >= row.variableControlDiscreteMemberCount;
-            const auto index = continuous
-                ? row.variableControlContinuousMemberOffset + i - row.variableControlDiscreteMemberCount : i;
-            if (index >= engine.playableStorage.memberStride || row.scheduleStorageBase >= engine.PlayableMemberCount() ||
-                index >= engine.PlayableMemberCount() - row.scheduleStorageBase) return false;
-            const auto* member = engine.FindLogicalPlayableMember(row.scheduleStorageBase + index);
-            std::uint64_t frame = 0;
-            if (!member || !ResolvePreparedMemberEnd(engine, row, member, frame)) return false;
-            end = std::max(end, frame);
-        }
-        // A member can be an alias to the currently sounding clip. Respect
-        // the entire selected branch, including its still-pending entries.
-        if (row.scheduleVariableChildren) {
-            for (const auto& item : *row.scheduleVariableChildren) {
-                if (item.logicalComplete) continue;
-                std::uint64_t frame = 0;
-                if (!childEnd(item.service, frame)) return false;
-                end = std::max(end, frame);
-            }
-        }
-        if (!row.variableControlDiscreteNextEvaluationFrame || row.variableControlDiscreteNextEvaluationFrame >= end)
-            return true;
-        // The discrete evaluator reserves a decision and a publication before
-        // the new selection can take effect. Once that earliest possible
-        // change falls past this branch, its natural end is stable.
-        const auto block = static_cast<std::uint64_t>(engine.config.blockFrames);
-        const auto lead = std::max<std::uint64_t>(4u, engine.timelinePool.PublishLeadQuanta() + 2ull);
-        const auto rendered = engine.mixer.BlocksRendered();
-        if (!block) return false;
-        if (end <= engine.timelinePool.PublishCutoffFrame() ||
-            rendered > UINT64_MAX - lead || (end - 1u) / block < rendered + lead) return true;
-        const auto* program = ResolveVariableControlProgram(engine, row);
-        const auto earliest = std::max((rendered + lead) * block, row.variableControlDiscreteNextEvaluationFrame);
-        std::uint64_t decision = 0;
-        return program && harken::ResolveVariableControlCadenceFrame(row.startFrame,
-            program->evaluationPeriodFrames, earliest, &decision) && decision >= end;
-    }
-    if (IsOrdinaryContainerStart(row)) {
-        PrepareOrdinarySoundMembers(engine, row);
-        harken::ContainerPlaybackRow play{};
-        if (!engine.containerPlayback.Capture(row.ownerInstance, &play) || !play.activeChild ||
-            play.expectedScheduleEpoch != row.ownerEpoch || play.loopLimit <= play.completedSelections) return false;
-        const auto remaining = play.loopLimit - play.completedSelections;
-        if (remaining > 1 && !row.ordinaryChildHandoff && row.frontierChildService.Valid())
-            PrepareOrdinaryNativeHandoff(engine, row, depth);
-        // A speculative sibling is still revocable. Only expose the end of
-        // a complete chain in the next publication window.
-        if (const auto* future = row.ordinaryChildHandoff.get(); future && remaining > 1 &&
-            // Music owns its crop and stop boundary until the last child is active.
-            !HasMusicScheduleAncestor(engine, row) && future->withdrawFrom == SIZE_MAX && !future->entry.pendingEntry &&
-            future->published.size() == remaining - 1 && future->predecessor == play.activeChild &&
-            future->predecessorEpoch == play.activeChildEpoch)
-            return childEnd(future->published.back(), end, true) &&
-                end / engine.config.blockFrames <= QueueEarliestContinuationFrame(engine) / engine.config.blockFrames;
-        if (row.frontierChildService.Valid())
-            return remaining == 1 && childEnd(row.frontierChildService, end);
-        if (!row.HasFeatureArrays()) return false;
-        if (remaining == 1 && row.scheduleLeafCount > 1)
-            return ResolveOrdinaryMembersEnd(engine, row, end);
-        const auto* member = engine.FindPlayableMember(row, 0);
-        auto* next = &row.PreparedLoopSound();
-        for (unsigned i = 1; i < remaining; ++i) {
-            if (!next->bank) return false;
-            member = engine.FindQueueProgramMember(next->bank, 0);
-            if (!member) return false;
-            next = &next->bank->followingLoopSound;
-        }
-        return ResolvePreparedMemberEnd(engine, row, member, end);
-    }
-    return ResolvePreparedMemberEnd(engine, row, engine.FindPlayableMember(row, 0), end);
 }
 
 void PrepareOrdinaryNativeHandoff(harken::Engine& engine, harken::EnginePlayableServiceRow& row, std::size_t depth) noexcept {

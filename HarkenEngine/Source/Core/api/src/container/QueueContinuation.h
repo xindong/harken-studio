@@ -48,24 +48,8 @@ QueueProgramResolveStatus ResolveQueueProgram(
     harken::PlayableWorldViewV1* outWorld,
     const harken::ContainerProgramViewV3** outProgram) noexcept;
 
-harken::TrackProgramHandleV1 FindTrackSchedule(
-    const harken::PlayableWorldViewV1& world,
-    const harken::PlayableRefV1& root) noexcept;
-
-harken::SegmentProgramHandleV1 FindSegmentSchedule(
-    const harken::PlayableWorldViewV1& world,
-    const harken::PlayableRefV1& root) noexcept;
-
 bool SamePlayableRef(const harken::PlayableRefV1& a,
                      const harken::PlayableRefV1& b) noexcept;
-
-harken::TrackProgramHandleV1 FindTrackSchedule(
-    const harken::PackPlaybackView& world,
-    const harken::PlayableRefV1& root) noexcept;
-
-harken::SegmentProgramHandleV1 FindSegmentSchedule(
-    const harken::PackPlaybackView& world,
-    const harken::PlayableRefV1& root) noexcept;
 
 bool MaterializeScheduleCoordinate(
     harken::ScheduleTimeKindV1 timeKind, std::int64_t authoredPosition,
@@ -132,12 +116,6 @@ void PrepareQueueLookahead(harken::Engine& engine, harken::EnginePlayableService
 
 bool CommitQueueMixedCurrentRetirement(harken::Engine& engine,
     harken::EnginePlayableServiceRow& row, OrdinaryRetirementReservation& retiring) noexcept;
-
-QueueContinuationPrepareStatus PrepareQueueContinuation(
-    harken::Engine& engine, const harken::PlayableWorldViewV1& world,
-    const harken::ContainerProgramViewV3& program,
-    harken::EnginePlayableServiceRow& row,
-    harken::RetiredQueueSourceProof retiredSource = {}) noexcept;
 
 QueueContinuationPrepareStatus StartSignalOnlyNoOverlapSuccessor(
     harken::Engine& engine, const harken::PlayableWorldViewV1& world,

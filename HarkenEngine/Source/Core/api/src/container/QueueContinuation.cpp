@@ -82,10 +82,10 @@
 #include <vector>
 #include <map>
 
+#include "MusicTransition.h"
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
 #include "QueuePlayback.h"
-#include "QueuePreparation.h"
 #include "../playback/PlaybackOperations.h"
 #include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"
