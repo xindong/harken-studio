@@ -216,6 +216,12 @@ void Engine::ReturnPendingVariableLeafSource(OriginalPendingVariableLeafSource& 
     }
 }
 
+void Engine::ServicePendingVariableLeafSources() noexcept {
+    if (pendingVariableLeafSourceCount == 0) return;
+    for (auto& holder : pendingVariableLeafSources)
+        if (!holder.Empty()) (void)ReturnPendingVariableLeafSourceAfterPhysicalRelease(holder.arm);
+}
+
 bool Engine::ReturnPendingVariableLeafSourceAfterPhysicalRelease(TimelineArmToken arm) noexcept {
     if (!arm.Valid() || arm.slot >= pendingVariableLeafSources.size()) return true;
     auto& holder = pendingVariableLeafSources[arm.slot];
@@ -688,6 +694,14 @@ bool Engine::AcceptPendingVariableGroup(EngineActionPlayScratch& scratch) noexce
     if (!moved) return false;
     accepted.accepted = true;
     return true;
+}
+
+void Engine::ServicePublishedPendingVariableGroups() noexcept {
+    for (auto& storage : actionPlayStorage) {
+        if (storage.phase == EngineFrontierAttemptPhase::PublishedGroupReclaim &&
+            ClosePendingVariableGroupsForAttempt(storage))
+            storage.phase = EngineFrontierAttemptPhase::Free;
+    }
 }
 
 bool Engine::ClosePendingVariableGroupsForAttempt(EngineActionPlayStorage& storage) noexcept {

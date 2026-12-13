@@ -2157,11 +2157,7 @@ public:
 
     bool ReturnPendingVariableLeafSourceAfterPhysicalRelease(TimelineArmToken arm) noexcept;
 
-    void ServicePendingVariableLeafSources() noexcept {
-        if (pendingVariableLeafSourceCount == 0) return;
-        for (auto& holder : pendingVariableLeafSources)
-            if (!holder.Empty()) (void)ReturnPendingVariableLeafSourceAfterPhysicalRelease(holder.arm);
-    }
+    void ServicePendingVariableLeafSources() noexcept;
 
     bool ReturnPendingVariableGroupLeafSources(OriginalPendingVariableGroupHolder& group) noexcept;
 
@@ -2227,13 +2223,7 @@ public:
 
     bool ClosePendingVariableGroupsForAttempt(EngineActionPlayStorage& storage) noexcept;
 
-    void ServicePublishedPendingVariableGroups() noexcept {
-        for (auto& storage : actionPlayStorage) {
-            if (storage.phase == EngineFrontierAttemptPhase::PublishedGroupReclaim &&
-                ClosePendingVariableGroupsForAttempt(storage))
-                storage.phase = EngineFrontierAttemptPhase::Free;
-        }
-    }
+    void ServicePublishedPendingVariableGroups() noexcept;
 
     bool ClosePendingVariableGroupForService(const EnginePlayableServiceRow& row) noexcept;
 
