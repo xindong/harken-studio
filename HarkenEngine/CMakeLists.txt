@@ -83,10 +83,18 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/QueueContinuation.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueuePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueuePreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueSettlement.cpp
     ${HARKEN_CORE_DIR}/api/src/container/TrackPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlInitial.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlReplacement.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableControlSettlement.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/MemberObservation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCompletion.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCoordinator.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackLifecycle.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackPhase.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
     ${HARKEN_CORE_DIR}/api/src/container/RandomSequencePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp

@@ -63,9 +63,6 @@ bool CompletePrivateInitialNativePages(harken::Engine& engine,
 bool ServiceScheduleVariableChildren(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
 
-std::uint64_t RollingPlayablePublicationFrame(const harken::Engine& engine,
-    std::uint64_t observedAudioSequence, std::uint64_t requestedFrame) noexcept;
-
 bool PromoteVariableControlDiscreteRetargetSubtree(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
 
@@ -98,10 +95,6 @@ void ReanchorOrdinarySoundSuccessor(harken::Engine& engine, harken::EnginePlayab
 void ReanchorQueueCurrentCompletionFromStart(
     harken::EnginePlayableServiceRow& row,
     const harken::TimelineArmObservation& started) noexcept;
-
-void RefreshPlayableChildObservation(
-    const harken::Engine& engine,
-    harken::EnginePlayableServiceRow& row) noexcept;
 
 bool CancelVariableScheduleChildren(harken::Engine& engine,
     harken::EngineActionPlayScratch& scratch) noexcept;

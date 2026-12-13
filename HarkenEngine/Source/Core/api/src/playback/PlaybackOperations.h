@@ -150,6 +150,15 @@ bool MatchesPrivateInitialVcPageBatchProof(harken::Engine& engine,
 bool ValidatePrivateInitialVcPageBatch(harken::Engine& engine,
     const harken::EngineActionPlayScratch& scratch) noexcept;
 
+void WakePlayableServiceTree(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& root) noexcept;
+
+void RecordPlayableControlTree(harken::Engine& engine,
+    harken::PlayableInstanceHandle root, const harken::MonitorControlCause& cause) noexcept;
+
+bool ServicePrivateImmediateEntryVoiceStops(harken::Engine& engine,
+    harken::EnginePlayableServiceRow& row) noexcept;
+
 bool ValidatePreparedVariableControlExposureOwner(void* opaque) noexcept;
 
 bool CommitPreparedVariableControlExposureOwner(void* opaque, std::uint64_t) noexcept;
@@ -208,6 +217,12 @@ void PublishMonitorSelection(harken::Engine& engine,
     harken::EngineMonitorSelection& selection, harken::TimelineArmToken arm,
     VnVoiceHandle render, const harken::MonitorControlCause& cause) noexcept;
 
+void PublishMonitorMemberSelection(harken::Engine& engine, std::size_t physicalSlot,
+    const harken::MonitorControlCause& cause) noexcept;
+
+harken::MonitorControlCause MonitorInitialSelectionCause(
+    const harken::EnginePlayableServiceRow& row, bool initial) noexcept;
+
 void PublishMonitorInitialSelections(harken::Engine& engine,
     harken::EngineActionPlayScratch& scratch, bool initial = true) noexcept;
 
@@ -249,6 +264,17 @@ bool PrepareVariableAncestorWeights(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& service, VnVoiceHandle render,
     const harken::EngineActionPlayScratch* privateOwner = nullptr) noexcept;
 
+void RecordDecisionMemberTombstone(
+    harken::Engine& engine, harken::TimelineArmToken token,
+    const harken::TimelineArmObservation& member) noexcept;
+
+bool CaptureRecordedMemberTombstone(harken::Engine& engine, harken::DecisionToken decision,
+    harken::ArmGroupToken group, harken::TimelineArmToken token, std::uint64_t* sequence) noexcept;
+
+bool DropTimelineArm(
+    harken::Engine& engine, harken::TimelineArmToken token,
+    std::uint64_t observedAudioSequence) noexcept;
+
 bool IsPlayableServiceDescendant(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& candidate,
     const harken::EnginePlayableServiceRow& owner) noexcept;
@@ -258,6 +284,13 @@ bool CompleteDeferredPlayableCancellation(harken::Engine& engine,
 
 void RequestPlayableArmCancellation(harken::Engine& engine, harken::TimelineArmToken arm) noexcept;
 
+QueueCancellationLeaseStatus DropLiveScheduleGroupMemberArms(
+    harken::Engine& engine, std::uint64_t observedAudioSequence,
+    bool ownedOnly, harken::EnginePlayableServiceRow* owner,
+    bool reclaimArms = true,
+    harken::AudioSliceInvalidateReason reason = harken::AudioSliceInvalidateReason::Cancel,
+    bool guardOnly = false) noexcept;
+
 bool AbortQueueSourceArm(
     harken::Engine& engine,
     const harken::EnginePlayableServiceRow& row) noexcept;
@@ -266,6 +299,11 @@ bool IsTimelyTimelineArmAck(harken::ArmState state,
                             std::uint64_t completionSequence,
                             std::uint64_t observedAudioSequence,
                             std::uint64_t startQuantum) noexcept;
+
+bool IsActionTimelineArmPublicationFresh(
+    harken::ActionFiringHandle actionFiring, std::uint64_t startFrame,
+    std::uint64_t blockFrames,
+    std::uint64_t observedAudioSequence) noexcept;
 
 std::uint32_t FindAuthoredStopOperation(
     harken::Engine& engine, harken::PlayableInstanceHandle root) noexcept;
@@ -287,6 +325,9 @@ bool FreezeQueueAggregate(harken::EngineQueueProgramBank& bank, harken::ProgramV
 
 bool BindQueueSuccessorPrograms(harken::EngineQueueFutureFilingLayout& future,
     harken::EngineQueueProgramBank& bank, std::uint32_t first, std::uint32_t count) noexcept;
+
+harken::ProgramView* ResolveQueueSuccessorProgram(
+    const harken::EngineQueueFutureFilingLayout& future, std::size_t index) noexcept;
 
 harken::ProgramView* ResolveQueueCurrentProgram(
     const harken::EnginePlayableServiceRow& row, std::size_t index) noexcept;
@@ -340,6 +381,12 @@ bool TimelineArmHasStorageReaders(harken::Engine& engine,
 
 bool PlayableMemberStorageHasReaders(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& row) noexcept;
+
+bool CaptureOrdinaryUnpublishedStartProof(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
+
+bool ServiceOrdinaryUnpublishedStartExit(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
 
 const harken::TimelineEventPayload* FindInheritedScheduleTargetFade(
     harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
@@ -401,10 +448,18 @@ bool RetireNestedVariableControlService(
     bool allowPreparedBorrowedFrontierCancellation = false,
     const harken::EngineActionPlayScratch* privateVariableControlOwner = nullptr) noexcept;
 
+bool ClearQueueSuccessorInstallationAfterNativeEnd(
+    harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    std::uint64_t observedAudioSequence) noexcept;
+
 void DetachQueueFollowingChain(harken::EnginePlayableServiceRow& row) noexcept;
 
 bool ServiceRetiringQueueChain(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t observed) noexcept;
+
+bool QueueArrivalGroupParentMatches(
+    const harken::EnginePlayableServiceRow& row,
+    harken::DecisionToken parent) noexcept;
 
 bool ReleaseQueueStopOccupancy(
     harken::Engine& engine,
@@ -419,6 +474,8 @@ void ServiceOrdinaryRetiringSources(harken::Engine& engine) noexcept;
 
 bool CancelPreparedLoopMember(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
     harken::EnginePreparedLoopSound& next, bool onlyUnclaimed = false) noexcept;
+
+void CancelUnheardPreparedLoopSound(harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
 
 bool RetirePreparedLoopMember(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     harken::EnginePreparedLoopSound& next, const harken::EnginePlayableMemberRecord& member,
@@ -441,9 +498,17 @@ bool RecordScheduleAggregateOutcome(
     const harken::PlayableTerminalOutcome& outcome,
     harken::PlayableControlReason reason) noexcept;
 
+bool MatchesPrivateScheduleSuccessorCancellation(
+    harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    const harken::EnginePlayableServiceRow& parent,
+    const harken::EngineActionPlayScratch* scratch) noexcept;
+
 bool RetirePlayableRoot(harken::Engine& engine,
                          harken::EnginePlayableServiceRow& row,
                          const harken::EngineActionPlayScratch* privateVariableControlOwner = nullptr) noexcept;
+
+bool MusicSourceExitRetryPending(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    std::uint64_t observed) noexcept;
 
 void ServiceSourceExits(harken::Engine& engine, harken::EngineScheduleAggregateChild& child) noexcept;
 
@@ -471,6 +536,9 @@ void CatchUpTimelineWindow(
     harken::Engine& engine, std::uint64_t needFrame,
     const harken::EnginePlayableServiceRow* self) noexcept;
 
+bool AcceptedVariableControlAlive(
+    harken::Engine& engine, harken::EnginePlayableServiceRow& row) noexcept;
+
 bool ReserveQueueDecision(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     harken::DecisionToken* outDecision,
@@ -492,6 +560,11 @@ bool BindVariableControlRetargetFrontierLeaf(harken::Engine& engine,
     harken::EnginePlayableServiceRow& control, harken::EnginePlayableServiceRow& owner,
     const MaterializedScheduleLeaf& source, const TimelineVoiceInstallResult& installed,
     const harken::ProgramView& schedule, std::size_t logicalSlot) noexcept;
+
+bool ObserveRetargetNestedControllerEntry(harken::Engine& engine,
+    const harken::EngineVariableTreeStorage::Controller* controllers, std::uint32_t count,
+    const harken::DecisionCommittedSnapshot& decision, std::uint64_t onset,
+    std::uint64_t observedAudioSequence, harken::PlayableInstanceHandle enteringRoot) noexcept;
 
 harken::PlayableStartStatus BuildTimelineVoiceInstallFromCut(
     harken::Engine& engine, const harken::ResolvedPlayablePropertyCutViewV1& cut,
@@ -637,9 +710,15 @@ bool ServicePendingScheduleChild(harken::Engine& engine,
     harken::EnginePlayableServiceRow& parent, harken::EngineScheduleAggregateChild& child,
     std::uint64_t* blockingFrame) noexcept;
 
+void RetireEmptyQueueBranch(harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
+    harken::PlayableInstanceHandle child, std::uint64_t outcomeOrdinal) noexcept;
+
 bool RestoreDeferredQueueSourceObservation(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     harken::TimelineArmObservation* observation) noexcept;
+
+void ReconcileVariableFutureInvalidation(harken::Engine& engine,
+    harken::EnginePlayableServiceRow& row) noexcept;
 
 harken::EngineImmediateEntryAttempt* FindImmediateEntryAttempt(
     harken::Engine& engine, harken::ActionFiringHandle root) noexcept;
@@ -653,12 +732,59 @@ bool ReleaseInitialQueueCoordinator(
     harken::Engine& engine,
     harken::EngineImmediateEntryAttempt& attempt) noexcept;
 
+bool InitialVariableCohortMayPublishPending(harken::Engine& engine,
+    const harken::FrontierEntryReceiptRef& entry) noexcept;
+
+bool PendingVariableGroupOwnsNestedService(harken::Engine& engine,
+    harken::EnginePlayableServiceRow& row, const harken::EngineImmediateEntryAttempt& attempt) noexcept;
+
 int CommitNativeQueueFutureDecision(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     harken::EngineQueueFutureFilingLayout& filing, harken::PreparedGroupToken pages) noexcept;
 
 bool IsCurrentVariableScheduleChild(harken::Engine& engine,
     harken::EnginePlayableServiceRow& parent,
     const harken::EnginePlayableServiceRow& pathChild) noexcept;
+
+void ServiceInitialVariableControlSideArms(harken::Engine& engine,
+    harken::EnginePlayableServiceRow& row, harken::VariableControlSide side,
+    std::uint64_t observedAudioSequence, bool sourceWaiting,
+    const harken::FrontierEntryReceiptRef& entry, bool commitGroup, bool publishArms,
+    bool& ready, bool& failed) noexcept;
+
+DirectPendingStartResult PreparePrivateInitialNativePlacement(harken::Engine& engine,
+    harken::EngineActionPlayScratch& root) noexcept;
+
+bool PublishPrivateInitialNativePlacement(harken::Engine& engine,
+    harken::EngineActionPlayScratch& root, bool transferOwnership = true) noexcept;
+
+harken::EngineActionPlayScratch* FindPendingPrivateInitialNativeRoot(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row) noexcept;
+
+harken::EngineActionPlayScratch* FindPendingScheduleAnchorAttempt(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row) noexcept;
+
+bool HasPendingScheduleAnchorAncestor(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row) noexcept;
+
+bool RetirePendingScheduleAnchorSources(harken::Engine& engine,
+    harken::EngineActionPlayScratch& root) noexcept;
+
+bool CancelSourceStartLaneMembers(harken::Engine& engine, harken::EnginePlayableServiceRow& root,
+    std::uint64_t onset) noexcept;
+
+void ServiceSourceStartLanes(harken::Engine& engine, harken::EnginePlayableServiceRow& row,
+    bool cancel = false) noexcept;
+
+DirectPendingStartResult BindAcknowledgedDirectStart(harken::Engine& engine,
+    harken::EnginePlayableServiceRow& row) noexcept;
+
+bool HasSharedScheduleSourceSettlement(harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row) noexcept;
+
+bool SharedScheduleSourceCompletionPending(const harken::Engine& engine,
+    const harken::EnginePlayableServiceRow& row, std::uint64_t sequence) noexcept;
+
+void PublishSharedScheduleSources(harken::Engine& engine, std::uint64_t* blockingFrame) noexcept;
 
 harken::VariableCallObservation ObserveVariableCall(
     const harken::Engine& engine);
