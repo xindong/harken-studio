@@ -78,6 +78,9 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/MiniaudioImpl.cpp
     ${HARKEN_CORE_DIR}/api/src/HarkenApi.cpp
     ${HARKEN_CORE_DIR}/api/src/container/OrdinarySuccessor.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueContinuation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueuePlayback.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueuePreparation.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
     ${HARKEN_CORE_DIR}/api/src/container/RandomSequencePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp
