@@ -152,7 +152,7 @@ AudioSliceInvalidateDisposition AudioSliceLease::Invalidate(
             return AudioSliceInvalidateDisposition::PrivateTransferHeld;
         if (state == AudioSliceState::PublicationReserved)
             return AudioSliceInvalidateDisposition::PublicationHeld;
-        if (state == AudioSliceState::Ready || state == AudioSliceState::WithdrawalReserved) {
+        if (state == AudioSliceState::Ready) {
             if (state_.compare_exchange_weak(
                     state, AudioSliceState::SliceInvalidated,
                     std::memory_order_acq_rel,
@@ -227,21 +227,6 @@ bool AudioSliceLease::CommitPreparedReplacement() noexcept {
 
 bool AudioSliceLease::CancelPreparedReplacement() noexcept {
     return CommitPreparedReplacement();
-}
-
-bool AudioSliceLease::PrepareWithdrawal() noexcept {
-    auto expected = AudioSliceState::Ready;
-    return state_.compare_exchange_strong(expected, AudioSliceState::WithdrawalReserved,
-        std::memory_order_acq_rel, std::memory_order_acquire);
-}
-
-bool AudioSliceLease::FinishWithdrawal(bool withdraw) noexcept {
-    // The producer owns the reservation. A concurrent deadline or stop can
-    // invalidate it directly because no reader could have claimed this slice.
-    if (withdraw) pendingReasonBits_.fetch_or(AudioSliceReasonSupersede, std::memory_order_acq_rel);
-    auto expected = AudioSliceState::WithdrawalReserved;
-    return state_.compare_exchange_strong(expected, withdraw ? AudioSliceState::SliceInvalidated : AudioSliceState::Ready,
-        std::memory_order_acq_rel, std::memory_order_acquire) || expected == AudioSliceState::SliceInvalidated;
 }
 
 bool AudioSliceLease::ResetForReuse() noexcept {

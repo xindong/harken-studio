@@ -1784,6 +1784,10 @@ public:
         std::size_t outCapacity) const noexcept;
     std::size_t CaptureLiveScheduleGroups(
         SchedulePageGroupView* out, std::size_t outCapacity) const noexcept;
+    // Single producer only. A refusal must leave every scheduled Start available to audio.
+    TimelineArmOperationDisposition WithdrawOrdinaryStarts(
+        TimelineArmTable& arms, std::span<const TimelineArmToken> starts,
+        std::span<SchedulePageGroupView> scratch) noexcept;
     bool CaptureExactScheduleGroup(
         const ScheduleGroupSliceIdentity& identity,
         ScheduleExactGroupSnapshot* out) const noexcept;

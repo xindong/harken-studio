@@ -85910,68 +85910,6 @@ bool ContainsOrdinaryRender(harken::Engine& engine, const harken::EnginePlayable
     return false;
 }
 
-harken::TimelineArmOperationDisposition WithdrawOrdinaryStartSet(harken::Engine& engine,
-    const std::vector<harken::TimelineArmToken>& starts) noexcept {
-    using Result = harken::TimelineArmOperationDisposition;
-    std::vector<harken::TimelineArmToken> plain;
-    std::vector<harken::AudioSliceLease*> grouped;
-    auto& groups = engine.timelineGroupCaptureScratch;
-    const auto count = engine.timelinePool.CaptureLiveScheduleGroups(groups.data(), groups.size());
-    if (count > groups.size()) return Result::Deferred;
-    try {
-        for (auto arm : starts) {
-            harken::TimelineArmObservation observation{};
-            if (!engine.timelineArms.Observe(arm, &observation)) return Result::Stale;
-            if (observation.startedBlockSequence || observation.state == harken::ArmState::AudioClaimed)
-                return Result::Claimed;
-            if (!observation.parentGroup.Valid()) {
-                plain.push_back(arm);
-                continue;
-            }
-            bool found = false;
-            for (std::size_t i = 0; i < count; ++i) {
-                const auto& group = groups[i];
-                if (!group.lease || !group.members ||
-                    group.identity.decision.slot != observation.parentGroup.decision.slot ||
-                    group.identity.decision.generation != observation.parentGroup.decision.generation) continue;
-                bool member = false;
-                for (std::uint32_t j = 0; j < group.memberCount; ++j)
-                    member |= harken::Engine::SameOriginalSingleArm(group.members[j], arm);
-                if (!member) continue;
-                for (std::uint32_t j = 0; j < group.memberCount; ++j)
-                    if (std::none_of(starts.begin(), starts.end(), [&](auto own) noexcept {
-                        return harken::Engine::SameOriginalSingleArm(own, group.members[j]);
-                    })) return Result::Ineligible;
-                if (std::find(grouped.begin(), grouped.end(), group.lease) == grouped.end())
-                    grouped.push_back(group.lease);
-                found = true;
-            }
-            if (!found) return Result::Ineligible;
-        }
-    } catch (const std::bad_alloc&) {
-        harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::EngineStorage);
-        return Result::Deferred;
-    }
-    std::size_t reserved = 0;
-    auto result = Result::Cancelled;
-    for (auto* lease : grouped) {
-        if (!lease->PrepareWithdrawal()) {
-            const auto state = lease->Capture().state;
-            result = state == harken::AudioSliceState::SliceClaimed || state == harken::AudioSliceState::SliceApplied
-                ? Result::Claimed : Result::Deferred;
-            break;
-        }
-        ++reserved;
-    }
-    if (result == Result::Cancelled) result = engine.timelineArms.CancelUnclaimedPlainStarts(plain);
-    while (reserved) {
-        auto* lease = grouped[--reserved];
-        const bool success = lease->FinishWithdrawal(result == Result::Cancelled);
-        if (!success) engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
-    }
-    return result;
-}
-
 bool CollectOrdinaryStarts(Engine& engine, const EnginePlayableServiceRow& target,
     std::vector<TimelineArmToken>& starts) {
     for (const auto& installed : engine.timelineVoiceInstallIdentities) {
@@ -86000,7 +85938,11 @@ TimelineArmOperationDisposition WithdrawOrdinarySelection(Engine& engine,
         return TimelineArmOperationDisposition::Claimed;
     std::vector<TimelineArmToken> starts;
     try {
-        if (CollectOrdinarySuffixStarts(engine, handoff, first, starts)) return WithdrawOrdinaryStartSet(engine, starts);
+        if (CollectOrdinarySuffixStarts(engine, handoff, first, starts)) {
+            auto& scratch = engine.timelineGroupCaptureScratch;
+            return engine.timelinePool.WithdrawOrdinaryStarts(
+                engine.timelineArms, starts, {scratch.data(), scratch.size()});
+        }
     } catch (const std::bad_alloc&) {
         detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
     }

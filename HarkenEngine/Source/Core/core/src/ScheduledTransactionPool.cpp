@@ -8346,6 +8346,109 @@ std::size_t ScheduledTransactionPool::CaptureLiveScheduleGroups(
     return needed > outCapacity ? needed : written;
 }
 
+TimelineArmOperationDisposition ScheduledTransactionPool::WithdrawOrdinaryStarts(
+    TimelineArmTable& arms, std::span<const TimelineArmToken> starts,
+    std::span<SchedulePageGroupView> scratch) noexcept {
+    using Result = TimelineArmOperationDisposition;
+    if (starts.empty()) return Result::Cancelled;
+    if (!Valid() || (scheduleArmTable_ && scheduleArmTable_ != &arms)) return Result::Ineligible;
+    const auto count = CaptureLiveScheduleGroups(scratch.data(), scratch.size());
+    if (count > scratch.size()) return Result::Deferred;
+    const auto groups = scratch.first(count);
+    const auto unpublished = [&](std::uint32_t ring) noexcept {
+        const auto& page = pageHeaders_[ring];
+        return page.transportEpoch == epoch_ && !page.frozen && page.publishCutoffFrame == 0 &&
+            pageQuantumStamp_[ring].load(std::memory_order_acquire) == kUnpublishedQuantumStamp &&
+            pageEmptyQuantumStamp_[ring].load(std::memory_order_acquire) == kUnpublishedQuantumStamp &&
+            (!consumerFrontierEnabled_ ||
+             consumedFrontierQuantum_->load(std::memory_order_acquire) <= page.absoluteQuantumIndex);
+    };
+    std::vector<TimelineArmToken> plain;
+    std::vector<AudioSliceLease*> leases;
+    try {
+        for (const auto arm : starts) {
+            const auto* row = arms.Resolve(arm);
+            if (!row) return Result::Stale;
+            const auto state = row->state.load(std::memory_order_acquire);
+            if (state == ArmState::AudioClaimed || state == ArmState::Started ||
+                row->startedBlockSequence.load(std::memory_order_acquire) != 0) return Result::Claimed;
+            std::uint32_t page = 0;
+            if (!row->startBound || row->pendingImmediateStart || row->publishOnLaneStart ||
+                !PageForFrame(row->startFrame, &page)) return Result::Ineligible;
+            const auto ring = RingIndex(page);
+            if (!unpublished(ring)) return Result::Ineligible;
+
+            // A live Page event, not the arm state alone, proves which reader can see this Start.
+            const auto base = static_cast<std::size_t>(ring) * config_.maxEventsPerQuantum;
+            bool filed = false;
+            for (std::uint32_t i = 0; i < pageEventCount_[ring]; ++i) {
+                const auto& event = PageEvent(base + i);
+                if (event.executeFrame != row->startFrame) continue;
+                const auto& txn = transactions_[event.txnSlot];
+                if (!SameJointArm(event.armToken.Valid() ? event.armToken : txn.armToken, arm)) continue;
+                if (!txn.used || txn.prepared || txn.epoch != epoch_ || txn.immediateEntry.Valid())
+                    return Result::Ineligible;
+                filed = true;
+            }
+            if (!filed) return Result::Ineligible;
+            if (!row->parentGroup.Valid()) {
+                plain.push_back(arm);
+                continue;
+            }
+            bool found = false;
+            for (const auto& group : groups) {
+                if (group.identity.decision.slot != row->parentGroup.decision.slot ||
+                    group.identity.decision.generation != row->parentGroup.decision.generation) continue;
+                for (std::uint16_t j = 0; j < group.memberCount; ++j) {
+                    if (!SameJointArm(group.members[j], arm)) continue;
+                    if (!group.lease || group.identity.backing != ScheduleGroupBacking::Page ||
+                        group.identity.absoluteQuantum != pageHeaders_[ring].absoluteQuantumIndex)
+                        return Result::Ineligible;
+                    if (std::find(leases.begin(), leases.end(), group.lease) == leases.end())
+                        leases.push_back(group.lease);
+                    found = true;
+                }
+            }
+            if (!found) return Result::Ineligible;
+        }
+    } catch (const std::bad_alloc&) {
+        detail::RecordCurrentLogicAllocFailure(detail::LogicAllocSite::EngineStorage);
+        return Result::Deferred;
+    }
+
+    // Entry members share the coordinator's lease. Check the entire set, including
+    // rows reached only through that alias, before changing any arm or lease.
+    for (const auto& group : groups) {
+        if (std::find(leases.begin(), leases.end(), group.lease) == leases.end()) continue;
+        const auto& id = group.identity;
+        ScheduleExactGroupSnapshot snapshot{};
+        if (!CaptureExactScheduleGroup(id, &snapshot)) return Result::Ineligible;
+        const auto& row = PageGroupData(id.committedRow).value;
+        if (!unpublished(RingIndex(static_cast<std::uint32_t>(id.absoluteQuantum - baseQuantumIndex_))) ||
+            row.sourceControlCount || row.immediateEntry.Valid() || row.frontier.prerequisite.Valid() ||
+            row.publicationHeld || row.unpublishedRetirementStage || row.jointCancellation ||
+            row.privateUnboundArmRetirement || row.frontierBindings || row.transferProof ||
+            snapshot.lastAudioSequence || snapshot.readerPins != row.frontierDependents + (row.frontierPinsOwned ? 1u : 0u))
+            return Result::Ineligible;
+        const auto& lease = snapshot.effectiveLease;
+        if (lease.state == AudioSliceState::SliceClaimed || lease.state == AudioSliceState::SliceApplied ||
+            lease.state == AudioSliceState::SliceClaimedWithInvalidation) return Result::Claimed;
+        if (lease.state != AudioSliceState::Ready || lease.pendingReasonBits || lease.invalidateAfterSlice)
+            return Result::Deferred;
+        for (std::uint16_t j = 0; j < group.memberCount; ++j)
+            if (std::none_of(starts.begin(), starts.end(), [&](auto own) noexcept {
+                    return SameJointArm(own, group.members[j]);
+                })) return Result::Ineligible;
+    }
+
+    // Only this producer can publish the checked pages. A temporary lease state
+    // would make an audio claim fail even if a later plain arm refused withdrawal.
+    const auto result = arms.CancelUnclaimedPlainStarts(plain);
+    if (result != Result::Cancelled) return result;
+    for (auto* lease : leases) (void)lease->Invalidate(AudioSliceInvalidateReason::Supersede);
+    return Result::Cancelled;
+}
+
 bool ScheduledTransactionPool::CaptureExactScheduleGroup(
     const ScheduleGroupSliceIdentity& identity,
     ScheduleExactGroupSnapshot* out) const noexcept {
