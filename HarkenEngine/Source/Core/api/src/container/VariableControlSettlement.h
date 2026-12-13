@@ -34,4 +34,15 @@ RowStep ReconcileRetargetMembership(PlaybackVisit& visit) noexcept;
 
 RowStep ServiceContinuousRetarget(PlaybackVisit& visit) noexcept;
 
+inline RowStep ServiceVariableRetargets(PlaybackVisit& visit) noexcept {
+    const auto& row = visit.row;
+    if (row.variableControlDiscreteRetargetPrepared &&
+        ServiceDiscreteRetarget(visit) == RowStep::Next) return RowStep::Next;
+    if (ReconcileRetargetMembership(visit) == RowStep::Next) return RowStep::Next;
+    // A live control can reach its next evaluation without a prepared change.
+    if (row.variableControlRetargetPrepared || row.variableControlInstance.Valid())
+        return ServiceContinuousRetarget(visit);
+    return RowStep::Proceed;
+}
+
 } // namespace harken_api

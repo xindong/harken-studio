@@ -2175,13 +2175,15 @@ void PrepareOrdinarySoundMembers(harken::Engine& engine, harken::EnginePlayableS
         playback.activeChild != row.activeLeafInstance || playback.expectedScheduleEpoch != row.ownerEpoch) return;
     const auto* lease = row.Invocation().packLease.leaseToken != 0 ? &row.Invocation().packLease : nullptr;
     if (!RefreshPreparedLoopSelections(engine, row)) return;
+    auto count = static_cast<std::uint64_t>(playback.completedSelections) + 1u;
+    // Refresh can withdraw a previous choice even on the final selection.
+    if (playback.loopLimit && count >= playback.loopLimit) return;
     const auto limit = OrdinaryLoopPreparationLimit(engine, row);
     auto* next = &row.PreparedLoopSound();
     const auto* member = engine.FindPlayableMember(row, 0);
     auto preceding = playback.activeChild;
     auto epoch = playback.activeChildEpoch;
     auto anchor = row.startFrame;
-    auto count = static_cast<std::uint64_t>(playback.completedSelections) + 1u;
     bool marker = row.zeroWorkMarker && row.hasZeroWorkCompletion;
     while ((marker || member != nullptr) && (playback.loopLimit == 0 || count < playback.loopLimit)) {
         if (next->bank == nullptr) {

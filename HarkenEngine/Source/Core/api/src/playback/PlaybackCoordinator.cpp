@@ -88,7 +88,7 @@ void ServiceDirtyPlayableStarts(harken::Engine& engine,
                             previousService, queueSettlementPasses, currentService};
         if (ReconcilePlaybackLifecycle(visit) == RowStep::Next) continue;
         visit.startedRootSound = IsStartedRootSound(row);
-        if (ServiceStartedRootSound(engine, row)) continue;
+        if (visit.startedRootSound && ServiceStartedSingleSound(engine, row)) continue;
         visit.storageBases = StorageBasesForRow(engine, row);
         if (ReconcileSupersededBanks(visit) == RowStep::Next) continue;
         const PlayableChildObservationRefreshGuard observationRefresh{
@@ -98,9 +98,7 @@ void ServiceDirtyPlayableStarts(harken::Engine& engine,
         if (retired == RowStep::Abort) return;
         if (retired == RowStep::Next) continue;
         if (ServiceActiveFrontier(visit) == RowStep::Next) continue;
-        if (ServiceDiscreteRetarget(visit) == RowStep::Next) continue;
-        if (ReconcileRetargetMembership(visit) == RowStep::Next) continue;
-        if (ServiceContinuousRetarget(visit) == RowStep::Next) continue;
+        if (ServiceVariableRetargets(visit) == RowStep::Next) continue;
         if (ReconcileQueueArrival(visit) == RowStep::Next) continue;
         if (SettleTerminalAndAbortedSources(visit) == RowStep::Next) continue;
         if (ServiceQueueContinuation(visit) == RowStep::Next) continue;

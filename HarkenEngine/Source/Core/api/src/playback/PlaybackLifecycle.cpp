@@ -78,7 +78,10 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         return RowStep::Next;
     }
     if (row.phase == harken::EnginePlayableStartPhase::Free) return RowStep::Next;
-    if (auto* native = FindPendingPrivateInitialNativeRoot(engine, row); native != nullptr) {
+    // Dispatch only to owners with work on this row. Re-read the binding
+    // after servicing source lanes, which may have changed it.
+    if (auto* native = row.pendingDirectStartBinding
+            ? FindPendingPrivateInitialNativeRoot(engine, row) : nullptr) {
         if (native->row != &row) return RowStep::Next;
         if (row.phase == harken::EnginePlayableStartPhase::Cancelling || row.pendingCancellationIntent != 0 ||
             native->storage.phase == harken::EngineFrontierAttemptPhase::CancelPending) {
@@ -102,7 +105,8 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         return RowStep::Next;
     }
     if (!row.sourceStartLanes.empty()) ServiceSourceStartLanes(engine, row);
-    if (auto* anchor = FindPendingScheduleAnchorAttempt(engine, row); anchor != nullptr) {
+    if (auto* anchor = row.pendingDirectStartBinding
+            ? FindPendingScheduleAnchorAttempt(engine, row) : nullptr) {
         if (row.phase == harken::EnginePlayableStartPhase::Cancelling || row.pendingCancellationIntent != 0 ||
             anchor->storage.phase == harken::EngineFrontierAttemptPhase::CancelPending) {
             if (anchor->storage.phase == harken::EngineFrontierAttemptPhase::CancelPending ||
@@ -139,13 +143,14 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         (void)ServiceRetiringQueueChain(engine, row, observedAudioSequence);
     if (row.HasFeatureArrays() && row.QueuePayload().queueLookaheadRollbackOccurrence.generation != 0)
         (void)TryReleaseOccurrenceAfterFence(engine, row.QueuePayload().queueLookaheadRollbackOccurrence, observedAudioSequence);
-    if (!ReconcileRetiringQueueArrival(engine, row, observedAudioSequence)) return RowStep::Next;
+    if (row.queueArrivalDecision.Valid() &&
+        !ReconcileRetiringQueueArrival(engine, row, observedAudioSequence)) return RowStep::Next;
     // Stable roots have no pending work in the generic reconciliation prefix.
-    if (engine.activeImmediateEntryAttemptCount == 0 &&
+    if (!row.ordinaryLifecycleOwned && engine.activeImmediateEntryAttemptCount == 0 &&
         ServiceStartedRootSoundWithoutPendingWork(engine, row)) return RowStep::Next;
     // No private attempt or native-entry pins remain. Preserve exact parent
     // control before avoiding the generic container reconciliation prefix.
-    if (engine.activeImmediateEntryAttemptCount == 0 &&
+    if (row.parentService.Valid() && engine.activeImmediateEntryAttemptCount == 0 &&
         ServiceStartedScheduleSoundWithoutPendingWork(engine, row)) {
         if (CanSuspendStartedScheduleSound(engine, row))
             engine.SetPlayableServiceNeedsWork(row, false);
@@ -226,7 +231,7 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
     };
     captureAncestorCancellation();
     const bool inheritedCancellation = ancestorCancelling && !ancestorPending;
-    if (!ancestorPending && !ancestorCancelling)
+    if (row.queueMode && !ancestorPending && !ancestorCancelling)
         ServiceNativeQueueInitialArms(engine, row, observedAudioSequence);
     // A resolved ancestor Stop must reach the original cancellation owner.
     if (row.queueTimingPending &&
@@ -248,8 +253,10 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         return RowStep::Next;
     }
     (void)ReconcileQueueFrontier(engine, row, observedAudioSequence, inheritedCancellation);
-    if (!inheritedCancellation) ReconcileVariableFutureInvalidation(engine, row);
-    if (!CompleteDeferredPlayableCancellation(engine, row, observedAudioSequence)) return RowStep::Next;
+    if (!inheritedCancellation && row.variableControlInstance.Valid())
+        ReconcileVariableFutureInvalidation(engine, row);
+    if (row.variableControlDeferredCancellation &&
+        !CompleteDeferredPlayableCancellation(engine, row, observedAudioSequence)) return RowStep::Next;
     if (row.pendingCancellationIntent != 0 &&
         !harken::ResumePendingPlayableCancellation(engine, row)) return RowStep::Next;
     captureAncestorCancellation();
@@ -412,12 +419,13 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
         row.activeLeafInstance = 0;
     }
     const auto previousNativeCurrent = row.frontierChildService;
-    if (ServiceNativeQueueMusicTransition(engine, row, observedAudioSequence, blockingFrame, requiredPublicationFrame)) return RowStep::Next;
+    if (row.queueMode &&
+        ServiceNativeQueueMusicTransition(engine, row, observedAudioSequence, blockingFrame, requiredPublicationFrame)) return RowStep::Next;
     // An applied handoff exposes the next real Current now. Prepare its
     // next boundary in this visit before a short fade prelude passes cutoff.
     if (!harken::Engine::SameSelectionServiceReference(previousNativeCurrent, row.frontierChildService) &&
         ServiceNativeQueueMusicTransition(engine, row, observedAudioSequence, blockingFrame, requiredPublicationFrame)) return RowStep::Next;
-    if (ServiceScheduleTerminalChild(engine, row, observedAudioSequence,
+    if (row.scheduleTerminalChild && ServiceScheduleTerminalChild(engine, row, observedAudioSequence,
             blockingFrame, requiredPublicationFrame)) return RowStep::Next;
     if (row.ordinaryChildHandoff && !ServiceOrdinaryNativePreparation(engine, row, blockingFrame)) {
         engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
@@ -430,8 +438,9 @@ RowStep ReconcilePlaybackLifecycle(PlaybackVisit& visit) noexcept {
             next->startFrame < HandoffPreparationLimit(engine, row.startFrame))
             *requiredPublicationFrame = std::max(*requiredPublicationFrame, next->startFrame);
     }
-    if (ServiceScheduleVariableChildren(engine, row)) return RowStep::Next;
-    if (ServiceScheduleAggregate(engine, row, observedAudioSequence, blockingFrame, requiredPublicationFrame)) return RowStep::Next;
+    if (row.scheduleVariableChildren && ServiceScheduleVariableChildren(engine, row)) return RowStep::Next;
+    if (row.scheduleAggregate &&
+        ServiceScheduleAggregate(engine, row, observedAudioSequence, blockingFrame, requiredPublicationFrame)) return RowStep::Next;
     if (row.zeroWorkMarker) {
         const std::uint64_t currentFrame =
             observedAudioSequence > UINT64_MAX / blockFrames
