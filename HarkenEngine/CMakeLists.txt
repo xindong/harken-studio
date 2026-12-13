@@ -77,12 +77,24 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/RealDeviceInitStage.cpp
     ${HARKEN_CORE_DIR}/api/src/MiniaudioImpl.cpp
     ${HARKEN_CORE_DIR}/api/src/HarkenApi.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionAdmissionPlan.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionQueueReset.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionReservation.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionStop.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/DeferredAction.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/EntryOwnership.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/PendingActions.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/ContainerEntry.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/ContainerSelection.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicTransition.cpp
     ${HARKEN_CORE_DIR}/api/src/container/OrdinarySuccessor.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/PendingVariableControl.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueueContinuation.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueuePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueuePreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueResources.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueueSettlement.cpp
     ${HARKEN_CORE_DIR}/api/src/container/TrackPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlInitial.cpp
@@ -90,11 +102,18 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlReplacement.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlSettlement.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/CompletionRecords.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/MemberObservation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCancellation.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCompletion.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCoordinator.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackLifecycle.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackPhase.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackPreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlaybackRetirement.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/SharedStart.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/StartPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/VoicePublication.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
     ${HARKEN_CORE_DIR}/api/src/container/RandomSequencePlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/PlaybackReadiness.cpp

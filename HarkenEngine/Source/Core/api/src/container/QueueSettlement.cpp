@@ -82,14 +82,21 @@
 #include <vector>
 #include <map>
 
+#include "../action/ActionStop.h"
 #include "MusicPlayback.h"
 #include "QueueContinuation.h"
 #include "QueuePlayback.h"
+#include "QueueResources.h"
 #include "QueueSettlement.h"
 #include "VariableControlPlayback.h"
+#include "../playback/PlaybackCancellation.h"
 #include "../playback/PlaybackCompletion.h"
 #include "../playback/PlaybackOperations.h"
+#include "../playback/PlaybackPreparation.h"
+#include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTypes.h"
+#include "../playback/SharedStart.h"
+#include "../playback/StartPublication.h"
 
 namespace harken_api {
 

@@ -4,14 +4,23 @@
 #include "../HarkenApiInternal.h"
 #include "../PlayableRuntime.h"
 #include "../playback/ChildHandoff.h"
+#include "../action/ActionAdmissionPlan.h"
+#include "../action/DeferredAction.h"
+#include "../container/ContainerEntry.h"
+#include "../container/ContainerSelection.h"
 #include "../container/MusicPlayback.h"
 #include "../container/OrdinarySuccessor.h"
 #include "../container/QueueContinuation.h"
 #include "../container/QueuePreparation.h"
+#include "../container/QueueResources.h"
 #include "../container/TrackPlayback.h"
 #include "../container/VariableControlPlayback.h"
 #include "PlaybackOperations.h"
+#include "PlaybackPreparation.h"
+#include "PlaybackRetirement.h"
 #include "PlaybackTypes.h"
+#include "StartPublication.h"
+#include "VoicePublication.h"
 
 namespace harken_api {
 
@@ -220,6 +229,35 @@ bool VisitInitialScheduleAttempts(harken::Engine& engine,
         if (owner.engine != &engine || child == nullptr ||
             FindFrontierAttempt(engine, owner.parent) != &root ||
             !VisitInitialScheduleAttempts(engine, *child, visit, depth + 1u)) return false;
+    }
+    return true;
+}
+
+template <typename Visitor>
+bool VisitInitialAttemptServices(harken::Engine& engine,
+    harken::EngineActionPlayScratch& attempt, Visitor&& visit) noexcept {
+    if (attempt.frontierServiceCount > attempt.storage.frontierServices.size()) return false;
+    if (attempt.row != nullptr && !visit(*attempt.row)) return false;
+    for (std::uint32_t index = 0; index < attempt.frontierServiceCount; ++index) {
+        auto* service = engine.ResolvePlayableService(attempt.storage.frontierServices[index].service);
+        if (service == nullptr || service == attempt.row || !visit(*service)) return false;
+    }
+    return true;
+}
+
+template<class Visitor>
+bool VisitPrivateInitialForest(harken::Engine& engine,
+    harken::EngineActionPlayScratch& root, Visitor&& visit, std::size_t depth = 0) noexcept {
+    if (depth >= engine.actionPlayScratch.size() || !visit(root)) return false;
+    if (root.storage.scheduleChildren == nullptr) return true;
+    const auto& children = *root.storage.scheduleChildren;
+    if (children.count > children.owners.size()) return false;
+    for (std::uint32_t index = 0; index < children.count; ++index) {
+        const auto& owner = children.owners[index];
+        if (owner.engine != &engine || FindFrontierAttempt(engine, owner.parent) != &root) return false;
+        if (!owner.child.Valid()) continue;
+        auto* child = FindFrontierAttempt(engine, owner.child);
+        if (child == nullptr || !VisitPrivateInitialForest(engine, *child, visit, depth + 1u)) return false;
     }
     return true;
 }

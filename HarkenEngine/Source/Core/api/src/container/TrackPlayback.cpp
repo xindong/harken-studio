@@ -82,13 +82,20 @@
 #include <vector>
 #include <map>
 
+#include "../action/ActionStop.h"
 #include "MusicPlayback.h"
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
 #include "TrackPlayback.h"
+#include "../playback/CompletionRecords.h"
+#include "../playback/PlaybackCancellation.h"
 #include "../playback/PlaybackOperations.h"
+#include "../playback/PlaybackPreparation.h"
+#include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"
+#include "../playback/SharedStart.h"
+#include "../playback/VoicePublication.h"
 
 namespace harken_api {
 

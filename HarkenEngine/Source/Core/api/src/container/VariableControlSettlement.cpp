@@ -87,8 +87,11 @@
 #include "VariableControlPlayback.h"
 #include "VariableControlReplacement.h"
 #include "VariableControlSettlement.h"
+#include "../playback/PlaybackCancellation.h"
 #include "../playback/PlaybackOperations.h"
+#include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTypes.h"
+#include "../playback/StartPublication.h"
 
 namespace harken_api {
 
