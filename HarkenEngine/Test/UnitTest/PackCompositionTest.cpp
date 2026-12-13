@@ -10840,7 +10840,8 @@ void ActivateHostActionPacks(const std::string (&paths)[2]) {
 void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop) {
     constexpr auto actionId = harkentest::ObjectId(3003);
     constexpr std::uint32_t frames = 256;
-    constexpr std::uint32_t blocks = 84;
+    constexpr std::uint32_t horizon = 16384;
+    constexpr std::uint32_t blocks = horizon / frames + 20;
     const auto child = BuildImmediateContainerPlayPack(
         33, 1, 9, actionId, harkentest::ObjectId(4510), harkentest::ObjectId(4511),
         harkentest::MakeDC(4096, 0.125f), false, MemoryScopeV1::Global, 4, nullptr, shape);
@@ -10855,6 +10856,7 @@ void CheckHostActionWithoutUpdates(ContainerBatchShape shape, bool stop) {
     auto config = MakeNullConfig(8, frames, 48000);
     config.deviceMode = VN_DEVICE_HOST;
     config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    config.scheduleHorizonFrames = horizon;
     config.notificationUserData = &callbacks;
     config.onNotification = [](const VnNotification*, void* context) {
         auto& state = *static_cast<Callbacks*>(context);
