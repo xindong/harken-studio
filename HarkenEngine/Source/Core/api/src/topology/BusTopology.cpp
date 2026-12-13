@@ -930,7 +930,9 @@ VnResult CreateBus(VnBusId busId, VnBusId parentId) {
     prospective.generations = generations.data();
     prospective.alive = alive.data();
     prospective.sends = &engine->busSends;
-    harken::FillLiveOrPreparedPlan(*engine, engine->topologyPlans, planIndex, &prospective);
+    FillPlan(*engine, planIndex, nullptr, false, harken::kInvalidBusIndex,
+             0xFFFFFFFFu, nullptr, 0, nullptr, 0, nullptr, nullptr,
+             nullptr, 0, nullptr, 0, &prospective);
     engine->topologyPlans.OutputLayoutData(planIndex)[newBusIndex] = engine->config.mixChannelLayout;
     engine->topologyPlans.SetCustomDownmix(planIndex, newBusIndex, {});
     if (!publication.Prepare()) return VN_BACKPRESSURE;
