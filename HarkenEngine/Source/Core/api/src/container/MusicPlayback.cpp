@@ -86,6 +86,7 @@
 #include "MusicTransition.h"
 #include "QueueContinuation.h"
 #include "QueuePlayback.h"
+#include "VariableControlPlayback.h"
 #include "../playback/PlaybackOperations.h"
 #include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"

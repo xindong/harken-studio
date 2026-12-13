@@ -85,6 +85,7 @@
 #include "OrdinarySuccessor.h"
 #include "QueueContinuation.h"
 #include "TrackPlayback.h"
+#include "VariableControlInitial.h"
 #include "../playback/PlaybackOperations.h"
 #include "../playback/PlaybackTypes.h"
 

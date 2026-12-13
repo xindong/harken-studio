@@ -2840,6 +2840,13 @@ struct VariableControlRetargetDecisionGuard {
     }
 };
 
+struct VariableControlRetargetTreeResetGuard {
+    VariableControlRetargetTreeScratch* tree = nullptr;
+    ~VariableControlRetargetTreeResetGuard() noexcept {
+        if (tree != nullptr) tree->Reset();
+    }
+};
+
 harken::PlayableStartStatus BuildScheduleLeafStart(
     harken::Engine& engine, const harken::PlayableWorldViewV1& world,
     const harken::PlayableRefV1& root,
@@ -5860,6 +5867,16 @@ const harken::PlayableWorldViewV1* ContainerLoopWorld(
 enum class PendingScheduleEntryStatus : std::uint8_t { Published, Waiting, Failed, Prepared };
 
 enum class QueueChildObservation { Playback, ArrangementBoundary };
+
+enum class VariableRetargetPrepareStatus : std::uint8_t {
+    NoChange = 0,
+    Prepared = 1,
+    Retry = 2,
+    Fatal = 3,
+    Capacity = 4,
+    FatalCapacity,
+    FatalGenerationExhausted,
+};
 
 struct NativeScheduleTransitionPreparation {
     harken::Engine* engine = nullptr;
