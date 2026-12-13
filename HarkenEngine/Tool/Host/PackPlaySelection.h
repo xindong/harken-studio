@@ -5,8 +5,11 @@
 
 #include <harken/Harken.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace harkenhost {
 
@@ -16,13 +19,19 @@ inline bool MatchesFiring(VnActionFiringHandle candidate, VnActionFiringHandle r
         (firings != nullptr && firings->BelongsToTree(root, candidate));
 }
 
-struct FiringSelectionCopy {
-    bool captured = false;
-    bool rejected = false;
+struct FiringSelectionEntry {
+    VnActionFiringHandle firing = 0;
+    std::uint32_t executionOrdinal = UINT32_MAX;
     bool ordinalPresent = false;
     std::uint32_t ordinal = 0;
     VnObjectId leafId{};
     harken::SelectionSeedProbeCopyV1 seedProbe{};
+};
+
+struct FiringSelectionCopy : FiringSelectionEntry {
+    bool captured = false;
+    bool rejected = false;
+    std::vector<FiringSelectionEntry> additional;
 };
 
 // Copy while this firing's root service row is still bound. The trigger
@@ -36,36 +45,44 @@ inline bool CaptureFiringSelectionRows(
     if (copy == nullptr || copy->captured || copy->rejected || firing == 0) {
         return copy != nullptr && copy->captured;
     }
-    const harken::EnginePlayableStartRow* start = nullptr;
+    // Separate Play steps in one firing can bind at the same time. A
+    // duplicate execution identity is still ambiguous, even before binding.
+    FiringSelectionCopy pending;
+    bool bound = true;
     for (std::size_t index = 0; index < starts.size(); ++index) {
-        const harken::EnginePlayableStartRow& candidate = starts[index];
-        if (!MatchesFiring(candidate.actionFiring, firing, firings)) {
-            continue;
-        }
-        if (start != nullptr) {
+        const harken::EnginePlayableStartRow& start = starts[index];
+        if (!MatchesFiring(start.actionFiring, firing, firings)) continue;
+        const auto matches = [&](const FiringSelectionEntry& entry) {
+            return entry.firing == start.actionFiring &&
+                   entry.executionOrdinal == start.actionExecutionOrdinal;
+        };
+        if (matches(pending) || std::any_of(pending.additional.begin(), pending.additional.end(), matches)) {
             copy->rejected = true;
             return false;
         }
-        start = &candidate;
+        FiringSelectionEntry& entry = pending.firing == 0
+            ? static_cast<FiringSelectionEntry&>(pending) : pending.additional.emplace_back();
+        entry.firing = start.actionFiring;
+        entry.executionOrdinal = start.actionExecutionOrdinal;
+        if (!start.rootService.Valid() || start.rootService.slot >= services.size()) {
+            bound = false;
+            continue;
+        }
+        const auto& row = services[start.rootService.slot];
+        if (row.identity != start.rootService || !row.InvocationValid() ||
+            &row.Invocation() != &start || row.selectionCount > row.selectedChildOrdinals.size() ||
+            harken::IsNull(row.leaf.stableId)) {
+            bound = false;
+            continue;
+        }
+        entry.leafId = row.leaf.stableId;
+        entry.ordinalPresent = row.selectionCount != 0;
+        if (entry.ordinalPresent) entry.ordinal = row.selectedChildOrdinals[0];
+        entry.seedProbe = row.selectionSeedProbe;
     }
-    if (start == nullptr || !start->rootService.Valid() ||
-        start->rootService.slot >= services.size()) {
-        return false;
-    }
-    const harken::EnginePlayableServiceRow& row = services[start->rootService.slot];
-    if (row.identity != start->rootService || !row.InvocationValid() ||
-        &row.Invocation() != start ||
-        row.selectionCount > row.selectedChildOrdinals.size() ||
-        harken::IsNull(row.leaf.stableId)) {
-        return false;
-    }
-    copy->leafId = row.leaf.stableId;
-    copy->ordinalPresent = row.selectionCount != 0;
-    if (copy->ordinalPresent) {
-        copy->ordinal = row.selectedChildOrdinals[0];
-    }
-    copy->seedProbe = row.selectionSeedProbe;
-    copy->captured = true;
+    if (!bound || pending.firing == 0) return false;
+    pending.captured = true;
+    *copy = std::move(pending);
     return true;
 }
 
@@ -101,15 +118,19 @@ inline bool PrintCapturedSelectionChild(const FiringSelectionCopy& copy,
         firing == 0 || triggerNumber == 0 || repeats == 0) {
         return false;
     }
-    char ordinalText[16] = "-";
-    if (copy.ordinalPresent) {
-        std::snprintf(ordinalText, sizeof(ordinalText), "%u", copy.ordinal);
-    }
-    const std::string guid = harken::ObjectIdString(copy.leafId);
-    std::printf(
-        "pack-play selection-child trigger=%u/%u ordinal=%s guid=%s firing=%llu\n",
-        triggerNumber, repeats, ordinalText, guid.c_str(),
-        static_cast<unsigned long long>(firing));
+    const auto print = [&](const FiringSelectionEntry& entry) {
+        char ordinalText[16] = "-";
+        if (entry.ordinalPresent) {
+            std::snprintf(ordinalText, sizeof(ordinalText), "%u", entry.ordinal);
+        }
+        const std::string guid = harken::ObjectIdString(entry.leafId);
+        std::printf(
+            "pack-play selection-child trigger=%u/%u ordinal=%s guid=%s firing=%llu\n",
+            triggerNumber, repeats, ordinalText, guid.c_str(),
+            static_cast<unsigned long long>(firing));
+    };
+    print(copy);
+    for (const auto& entry : copy.additional) print(entry);
     return true;
 }
 
@@ -134,7 +155,7 @@ inline bool PrintCapturedSelectionSeed(const FiringSelectionCopy& copy,
 
 
 // Read-only Random_Queue window tally. CaptureFiringSelection keeps the
-// first bound row and then returns, so a later segment is invisible there.
+// first bound group and then returns, so a later segment is invisible there.
 // This copy is filled on every observation while the trigger window runs:
 // how many distinct playable starts matched the firing, and the first
 // non-null queueSuccessorLeaf on such a start's root service row. The leaf

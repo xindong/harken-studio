@@ -1034,6 +1034,8 @@ public:
     bool AcknowledgeLogicalComplete(
         TimelineArmToken token,
         std::uint64_t completionSequence) noexcept;
+    TimelineArmOperationDisposition CancelUnclaimedPlainStarts(
+        const std::vector<TimelineArmToken>& starts) noexcept;
     bool RequestCancel(TimelineArmToken token, bool* newlyCancelled = nullptr) noexcept;
     bool RequestCancelNeverPublished(TimelineArmToken token) noexcept;
     void SetNeverPublishedCancelHookForTests(

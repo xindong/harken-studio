@@ -15,6 +15,7 @@ enum class AudioSliceState : std::uint8_t {
     ReplacementReserved = 5,
     PrivateTransferReserved = 6,
     PublicationReserved = 7,
+    WithdrawalReserved = 8,
 };
 
 enum class AudioSliceInvalidateReason : std::uint8_t {
@@ -79,6 +80,8 @@ public:
     bool PrepareReplacement() noexcept;
     bool CommitPreparedReplacement() noexcept;
     bool CancelPreparedReplacement() noexcept;
+    bool PrepareWithdrawal() noexcept;
+    bool FinishWithdrawal(bool withdraw) noexcept;
     bool ResetForReuse() noexcept;
 
 private:

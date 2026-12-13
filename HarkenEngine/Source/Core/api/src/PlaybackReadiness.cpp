@@ -182,7 +182,7 @@ VnResult Vn_QueryActionPlaybackReadiness(VnActionFiringHandle firing,
         (capacity != 0 && output == nullptr)) return VN_INVALID_ARG;
     *outInfo = {};
     outInfo->structSize = sizeof(*outInfo);
-    auto* engine = harken::detail::ActiveEngine();
+    auto* engine = harken::detail::EngineForCurrentOperation();
     if (engine == nullptr || engine->callbackFatalSticky) return VN_NOT_INITIALIZED;
     try {
         harken::ActionFiringSnapshot firingInfo{};

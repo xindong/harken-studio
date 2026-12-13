@@ -14,6 +14,7 @@
 #include "harken/render/BusActivityPlan.h"
 #include "TraceFormat.h"
 #include "TraceRecorder.h"
+#include "TimelineControl.h"
 #include "MonitorIdentityCodec.h"
 #include "harken/media/PackEffectSchema.h"
 #include "MonitorCaptureHubTestHooks.h"
@@ -4564,6 +4565,9 @@ struct LogicalMedia : MemoryByteSource {
     unsigned probes = 0, opens = 0;
     std::atomic<unsigned> rootReleases{0};
     std::atomic<bool> blockReads{false}, enteredRead{false}, sawCancellation{false};
+    std::atomic<bool> blockOpen{false}, enteredOpen{false}, openTimedOut{false};
+    bool busyOnce = false;
+    bool slowResolve = false;
 
     static std::int32_t Read(void* context, std::uint64_t offset, void* destination, std::uint32_t count,
                              std::uint32_t* read, const VnReadCancellationViewV1* cancel) {
@@ -4590,6 +4594,18 @@ struct LogicalMedia : MemoryByteSource {
         if (id != media.id || !language || language != media.language || media.missing) return VN_CONTENT_NOT_LOADED;
         if (!out) { ++media.probes; return media.probeResult; }
         ++media.opens;
+        if (media.busyOnce && media.opens == 1) return VN_BACKPRESSURE;
+        if (media.slowResolve) {
+            media.enteredOpen.store(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(180));
+        }
+        if (media.blockOpen.load()) {
+            media.enteredOpen.store(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            while (media.blockOpen.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            media.openTimedOut.store(media.blockOpen.load());
+        }
         if (media.openResult != VN_OK) return media.openResult;
         *out = media.Desc();
         out->userData = &media;
@@ -4737,6 +4753,156 @@ TEST(CanonicalPackSetActivate, CallbackPacksAndLogicalMediaPlayBothCodecsInEvery
         EXPECT_EQ(1u, media.rootReleases.load());
         EXPECT_EQ(1u, init.releases.load());
         EXPECT_EQ(1u, content.releases.load());
+    }
+}
+
+TEST(CanonicalPackSetActivate, HostDelayedStreamCancelsOpeningAndSurvivesFailedTrace) {
+    using namespace packstream;
+    enum class Finish { Term, Stop, SuspendResume, StopDuringResolve, TermDuringResolve,
+                        CallerDuringResolve, TraceFailure, Compressed, EmbeddedResume, EmbeddedStop, EmbeddedTerm };
+    for (const auto finish : {Finish::Term, Finish::Stop, Finish::SuspendResume, Finish::StopDuringResolve,
+                              Finish::TermDuringResolve, Finish::CallerDuringResolve, Finish::TraceFailure,
+                              Finish::Compressed,
+                              Finish::EmbeddedResume, Finish::EmbeddedStop, Finish::EmbeddedTerm}) {
+        SCOPED_TRACE(static_cast<int>(finish));
+        const bool embedded = finish == Finish::EmbeddedResume || finish == Finish::EmbeddedStop ||
+                              finish == Finish::EmbeddedTerm;
+        const bool compressed = finish == Finish::Compressed || embedded;
+        const bool resume = finish == Finish::SuspendResume || finish == Finish::EmbeddedResume;
+        const bool stop = finish == Finish::Stop || finish == Finish::EmbeddedStop;
+        const bool stopDuringResolve = finish == Finish::StopDuringResolve;
+        const bool transfer = finish == Finish::CallerDuringResolve;
+        const bool block = stop || finish == Finish::Term || finish == Finish::EmbeddedTerm || resume;
+        LogicalMedia media;
+        media.busyOnce = finish == Finish::Compressed;
+        media.slowResolve = finish == Finish::TermDuringResolve;
+        auto samples = PlanarSignal(0.25f);
+        std::vector<std::uint8_t> encoded;
+        if (compressed) {
+            auto fixture = harken::test::MakeVorbisFixture(2, false, 0, 0, HK_PACK_VORBIS_SEEK_GRAIN, true, 173);
+            samples.resize(fixture.reference.size());
+            for (std::size_t i = 0; i < samples.size() / 2; ++i) {
+                samples[i] = fixture.reference[i * 2];
+                samples[i + samples.size() / 2] = fixture.reference[i * 2 + 1];
+            }
+            encoded.assign(fixture.media.begin(), fixture.media.end());
+        }
+        const harken::RuntimeMediaInfo info{48000, 2, compressed ? HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT :
+            HK_PACK_SAMPLE_FORMAT_F32_PLANAR, samples.size() / 2};
+        const std::span pcm(reinterpret_cast<const std::uint8_t*>(samples.data()), samples.size() * sizeof(float));
+        ASSERT_EQ(VN_OK, harken::BuildRuntimeMedia(info, compressed ? std::span<const std::uint8_t>(encoded) :
+                                                  pcm, media.bytes));
+        MemoryByteSource init;
+        LogicalMedia content;
+        auto& source = embedded ? content : media;
+        init.bytes = Build(true, PackId("Init"));
+        RuntimeMediaReferenceFixture ref{media.id, !embedded, true, media.bytes};
+        ref.delayNs = 1000000000;
+        content.bytes = BuildSoundContent(PathSet::ContentId(), 1, true, samples, 0, false, 0, nullptr, 0, 0.0f, &ref);
+        auto initDesc = init.Desc(), contentDesc = content.Desc();
+        if (embedded) {
+            contentDesc.userData = &content;
+            contentDesc.readAt = &LogicalMedia::Read;
+        }
+        std::vector<VnCanonicalPackSetMemberV2> members{ByteSourceMember(PackId("Init"), true, &initDesc),
+            ByteSourceMember(PathSet::ContentId(), false, &contentDesc)};
+        auto config = StreamConfig();
+        config.deviceMode = VN_DEVICE_HOST;
+        config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+        config.scheduleHorizonFrames = 32768;
+        EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        if (finish == Finish::TraceFailure) {
+            const auto path = std::filesystem::path(HARKEN_TEMP_DIR) / "delayed-stream-write-failure.vtrc";
+            ASSERT_EQ(VN_OK, Vn_TraceStart(path.string().c_str()));
+            harken::detail::TimelineControlScope control;
+            harken::detail::EngineForCurrentOperation()->trace->InjectWriteFailure();
+            const auto large = harkentest::MakeDC(96000, 0.25f);
+            auto desc = harkentest::MonoDesc(large, 48000);
+            ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(399999), &desc));
+            ASSERT_TRUE(harken::detail::EngineForCurrentOperation()->traceFailedSticky);
+        }
+        auto resolver = media.Resolver();
+        ASSERT_EQ(VN_OK, Vn_SetMediaSourceResolverV1(&resolver));
+        VnCanonicalPackSetActivationReportV1 report{};
+        ASSERT_EQ(VN_OK, Activate(members, report));
+        std::array<float, 512> output{};
+        for (int i = 0; i < 12; ++i) {
+            ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+            ASSERT_EQ(VN_OK, Vn_Update());
+        }
+        VnPostActionDesc post{};
+        post.structSize = sizeof(post);
+        post.actionId = action;
+        VnActionFiringHandle firing{};
+        source.blockReads.store(block);
+        media.blockOpen.store(stopDuringResolve || transfer);
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        if (block || stopDuringResolve || transfer || media.slowResolve) {
+            for (int i = 0; i < 62; ++i) {
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                ASSERT_EQ(VN_OK, Vn_Update());
+            }
+            ASSERT_FALSE(source.enteredRead.load());
+            {
+                // Cross the lookahead boundary while the control gate is busy, then stop pulling.
+                harken::detail::TimelineControlScope control;
+                for (int i = 0; i < 4; ++i) ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            auto& entered = stopDuringResolve || transfer || media.slowResolve ? media.enteredOpen : source.enteredRead;
+            while (!entered.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            ASSERT_TRUE(entered.load());
+            if (transfer) {
+                ASSERT_NE(nullptr, session.Engine());
+                media.blockOpen.store(false);
+            } else if (stopDuringResolve) {
+                ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+                media.blockOpen.store(false);
+                // A late callback may release its lease but cannot resurrect the stopped sound.
+                for (int i = 0; i < 180; ++i) {
+                    ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                    ASSERT_EQ(VN_OK, Vn_Update());
+                    ASSERT_TRUE(std::all_of(output.begin(), output.end(), [](float v) { return v == 0.0f; }));
+                }
+            } else if (stop || resume) {
+                ASSERT_EQ(VN_OK, resume ? Vn_Suspend() : Vn_StopActionFiring(firing, 0));
+                while (!source.sawCancellation.load() && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ASSERT_TRUE(source.sawCancellation.load());
+                if (resume) {
+                    source.blockReads.store(false);
+                    ASSERT_EQ(VN_OK, Vn_Resume());
+                }
+            }
+        }
+        if (resume || transfer || finish == Finish::TraceFailure || finish == Finish::Compressed) {
+            bool audible = false;
+            const auto start = std::chrono::steady_clock::now();
+            const int first = resume || transfer ? 66 : 0;
+            for (int i = first; i < 240; ++i) {
+                if (transfer) ASSERT_EQ(VN_OK, Vn_Update());
+                ASSERT_EQ(VN_OK, Vn_RenderHostOutput(output.data(), 256, 2));
+                if (std::any_of(output.begin(), output.end(), [](float v) { return std::abs(v) > 1e-5f; })) {
+                    EXPECT_GE(i * 256 + 255, 48000);
+                    audible = true;
+                    break;
+                }
+                std::this_thread::sleep_until(start + std::chrono::milliseconds(3 * (i - first + 1)));
+            }
+            EXPECT_TRUE(audible);
+        }
+        ASSERT_EQ(VN_OK, Vn_Term());
+        session.Release();
+        EXPECT_FALSE(media.openTimedOut.load());
+        EXPECT_EQ(block, source.sawCancellation.load());
+        if (media.slowResolve || stopDuringResolve) EXPECT_EQ(0u, media.largestRead.load());
+        EXPECT_EQ(embedded ? 0u : (resume || media.busyOnce ? 2u : 1u), media.opens);
+        EXPECT_EQ(embedded ? 0u : (resume ? 2u : 1u), media.releases.load());
+        EXPECT_EQ(1u, content.releases.load());
+        EXPECT_EQ(1u, media.rootReleases.load());
     }
 }
 

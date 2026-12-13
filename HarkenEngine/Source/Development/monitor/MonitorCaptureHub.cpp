@@ -3,6 +3,7 @@
 #include "MonitorCaptureHubTestHooks.h"
 
 #include "Engine.h"
+#include "TimelineControl.h"
 #include "MonitorDerivedDispatch.h"
 #include "MonitorProducerRing.h"
 #include "MonitorExecutionCodec.h"
@@ -2959,10 +2960,11 @@ std::uint32_t LogicRingFreeSlotsForTests() { return Owner().logicRing.FreeSlots(
 
 VnResult RequireEngineAndLogicThread(bool pollPath) {
     ProcessOwner& owner = Owner();
-    if (harken::detail::ActiveEngine() == nullptr || owner.engine == nullptr) {
+    if (harken::detail::EngineForCurrentOperation() == nullptr || owner.engine == nullptr) {
         return VN_NOT_INITIALIZED;
     }
-    if (!pollPath && std::this_thread::get_id() != owner.logicThread) {
+    // The worker owns the same serialized producer lane while servicing an Action.
+    if (!pollPath && std::this_thread::get_id() != owner.logicThread && !detail::OnTimelineWorker()) {
         return VN_MONITOR_WRONG_THREAD;
     }
     return VN_OK;
@@ -3986,7 +3988,7 @@ std::uint64_t ExecutionEngineInstance() noexcept {
 }
 
 void CaptureStreamIdentity(std::uint32_t ledgerSlot, std::uint64_t render, VnMonitorStreamFactV1& value) noexcept {
-    auto* engine = detail::ActiveEngine();
+    auto* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) return;
     VoiceLedger::MonitorIdentity identity{};
     if (!engine->ledger.CaptureMonitorIdentity(ledgerSlot, &identity) ||
@@ -6089,7 +6091,7 @@ bool LifecycleNeedsTombstone(MonitorLifecyclePhase phase) noexcept {
 bool MonitorStreamObservationEnabled() noexcept { return monitor::StreamObservationEnabled(); }
 
 void ObserveMonitorStream(VnMonitorStreamFactV1& value) noexcept {
-    auto* engine = detail::ActiveEngine();
+    auto* engine = detail::EngineForCurrentOperation();
     if (engine == nullptr) return;
     const auto owner = engine->ledger.OwnerForRender(value.renderActivation);
     if (owner.live) monitor::CaptureStreamIdentity(owner.ledgerSlot, value.renderActivation, value);

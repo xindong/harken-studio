@@ -19,6 +19,7 @@ struct RuntimeMediaReferenceFixture {
     std::string_view language{};
     VnObjectId secondExternalMediaId{};
     bool spatialized = false;
+    std::uint64_t delayNs = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -75,6 +76,10 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
     program.stepCount = 1;
     program.expandedStepOccurrenceCount = 1;
     program.expandedFiringCount = 1;
+    if (runtimeMedia && runtimeMedia->delayNs) {
+        step.delay.numerator = runtimeMedia->delayNs;
+        program.directFeatureMask = program.transitiveFeatureMask = 1u;
+    }
     program.programSemanticFingerprint = ComputeActionProgramFingerprintV1(program);
     std::array properties{property, property};
     std::array programs{program, program};

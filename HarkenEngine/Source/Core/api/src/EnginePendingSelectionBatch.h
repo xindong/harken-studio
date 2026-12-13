@@ -223,6 +223,19 @@ public:
     PendingSelectionBatchCommitV1 CommitInput() noexcept {
         return {MatchesMaterialized() ? &*batch_ : nullptr, revision_};
     }
+    // After audio claims a Direct sound its binding is immutable. As for the
+    // initial Direct selection, consume one turn of the shared history.
+    PendingSelectionBatchCommitV1 StartedDirectSoundCommitInput(
+        std::uint64_t actualFrame, std::uint32_t actualOrdinal) noexcept {
+        if (!Live() || ReplacementPending() || memberCount_ != 1 || !identity_.perOperationFrames ||
+            frame_ != actualFrame || materializedFrames_[0] != actualFrame ||
+            materializedOrdinals_[0] != actualOrdinal) return {};
+        const auto view = table_->ReadPendingBatch(*batch_);
+        const auto member = table_->ReadPendingBatchMember(*batch_, 0);
+        if (view.memberCount != 1 || !member.delta.live || member.revision != view.revision ||
+            member.delta.status != SelectionMemoryStatusV1::Ok || member.delta.executeFrame != actualFrame) return {};
+        return {&*batch_, view.revision};
+    }
     bool ReturnAfterCommit() noexcept {
         if (Empty() || batch_->Valid()) return false;
         if (ReplacementPending()) {

@@ -3207,6 +3207,26 @@ TEST(DecisionGroup, RetiredAudioDecisionInvalidatesOldTokenBeforeReuse) {
     EXPECT_EQ(first.generation + 1u, reused.generation);
 }
 
+TEST(AudioSliceLease, WithdrawalRollbackPreservesAnIndependentReaderDeadline) {
+    for (const bool withdraw : {false, true}) {
+        harken::AudioSliceLease lease;
+        ASSERT_TRUE(lease.PrepareWithdrawal());
+        EXPECT_FALSE(lease.TryClaim());
+        EXPECT_EQ(harken::AudioSliceInvalidateDisposition::InvalidatedReady,
+            lease.Invalidate(harken::AudioSliceInvalidateReason::Deadline));
+        ASSERT_TRUE(lease.FinishWithdrawal(withdraw));
+        const auto snapshot = lease.Capture();
+        EXPECT_EQ(harken::AudioSliceState::SliceInvalidated, snapshot.state);
+        EXPECT_EQ(harken::AudioSliceReasonDeadline | (withdraw ? harken::AudioSliceReasonSupersede : 0u),
+            snapshot.pendingReasonBits);
+        EXPECT_FALSE(lease.TryClaim());
+        ASSERT_TRUE(lease.ResetForReuse());
+        ASSERT_TRUE(lease.PrepareWithdrawal());
+        ASSERT_TRUE(lease.FinishWithdrawal(false));
+        EXPECT_TRUE(lease.TryClaim());
+    }
+}
+
 TEST(AudioSliceLease, InvalidationBeforeClaimMakesWholeSliceUnavailable) {
     harken::AudioSliceLease lease;
     EXPECT_EQ(harken::AudioSliceInvalidateDisposition::InvalidatedReady,

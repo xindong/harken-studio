@@ -1,5 +1,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 #include "harken/media/StreamManager.h"
+#include "harken/media/ExternalMediaRoot.h"
+#include "harken/media/RuntimeMedia.h"
 #include "harken/media/VorbisDecoder.h"
 
 #include <algorithm>
@@ -81,6 +83,33 @@ void StreamManager::StopIo() noexcept {
     if (!m_ioLanes.empty() && m_ioLanes[0]->thread.joinable()) m_ioLanes[0]->thread.join();
 }
 
+VnResult StreamManager::OpenSource(SourceOpen& job) {
+    const StreamReadCancellation cancel{&job.cancelled};
+    if (job.input->external) {
+        const auto result = job.input->external->Acquire(m_codec, m_externalDecodeBudget, job.opened, cancel);
+        if (result != VN_OK) return result;
+    } else {
+        // Keep the original Pack identity for reuse even after reading its lazy prefix.
+        job.opened = job.input;
+    }
+    if (!job.opened || !job.opened->runtimeMedia) return VN_BAD_PACK;
+    const auto& media = *job.opened->runtimeMedia;
+    if (media.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) return VN_OK;
+    if (!m_codec) return VN_CAPABILITY_UNAVAILABLE;
+    if (!media.payload) return VN_BAD_PACK;
+    if (media.metadataBytes > m_externalDecodeBudget) return VN_PACK_RESIDENT_CAPACITY;
+    if (cancel.IsCancelled()) return VN_CONTENT_NOT_LOADED;
+    // Never touch the render owner's settings cache or workspaces on the I/O lane.
+    VorbisSettingsCache settings(job.compactCodebooks);
+    VorbisPrepareResult status;
+    auto vorbis = VorbisStreamMedia::PrepareWithSettings(*m_codec, settings, *media.payload,
+        0, media.payload->ByteCount(), media.metadataHash, m_externalDecodeBudget - media.metadataBytes,
+        status, cancel, nullptr, &media);
+    if (!vorbis) return status == VorbisPrepareResult::OutOfMemory ? VN_PACK_RESIDENT_CAPACITY : VN_BAD_PACK;
+    job.vorbis = std::move(vorbis);
+    return VN_OK;
+}
+
 void StreamManager::IoMain(std::size_t index) {
     if (index >= static_cast<std::size_t>(kSteadyIoOwner)) { SteadyIoMain(); return; }
     auto& lane = *m_ioLanes[index];
@@ -104,11 +133,19 @@ void StreamManager::IoMain(std::size_t index) {
                 lane.valid = RunChunkJob(lane.chunk, lane.slot->window);
 #endif
                 break;
+            case IoLane::Kind::Open:
+                lane.open->result = OpenSource(*lane.open);
+                break;
             case IoLane::Kind::Cleanup:
                 lane.cleanup.reset();
                 break;
             }
         } catch (...) { lane.exception = true; }
+        if (lane.kind == IoLane::Kind::Open) {
+            if (lane.exception) lane.open->result = VN_DEVICE_ERROR;
+            lane.open->complete.store(true, std::memory_order_release);
+            lane.open.reset();
+        }
         lane.state.store(3, std::memory_order_release);
         m_serviceWake.Signal();
     }
@@ -336,6 +373,14 @@ void StreamManager::DispatchIo() {
         dispatch(cleanupLane);
     }
     if (WorkerState() != StreamWorkerState::Ready) return;
+    while (cleanupLane.state.load(std::memory_order_acquire) == 0 && !m_sourceOpens.empty()) {
+        auto job = m_sourceOpens.front().lock();
+        m_sourceOpens.pop_front();
+        if (!job || job->cancelled.load(std::memory_order_acquire)) continue;
+        cleanupLane.kind = IoLane::Kind::Open;
+        cleanupLane.open = std::move(job);
+        dispatch(cleanupLane);
+    }
     if (m_slots.size() == 0) return;
     auto& prepare = *m_ioLanes[kPreparationIoLane];
     std::size_t queuedSteady = 0;

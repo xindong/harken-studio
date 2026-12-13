@@ -444,9 +444,11 @@ typedef struct VnConfig {
     uint32_t reserved12;                    /* must be 0 */
     /* Scheduling window (one struct-size vintage). A shorter struct omitting
      * these reads every field as its default. The lead is how far ahead of the
-     * rendered frontier the logic thread publishes scheduled events; it must
-     * cover both the longest interval between Vn_Update calls and the largest
-     * single render request, or scheduled steps miss their deadline. Latency
+     * rendered frontier scheduled events are published. It must cover
+     * the largest render request and gaps between timeline service passes.
+     * A live device or host also wakes the scheduler for posted Actions.
+     * A host pulling faster than real time should continue to call Vn_Update
+     * between pulls. Null devices rely on Vn_Update alone. Latency
      * from a control call to its first sample grows with the lead. The horizon
      * is rounded up to whole blocks. When any of the three is nonzero, a lead
      * that does not fit inside the horizon or a span above the horizon is
@@ -454,7 +456,8 @@ typedef struct VnConfig {
     uint32_t scheduleLeadBlocks;            /* publication lead in blocks;
                                              * 0 = 4 */
     uint32_t reserved13;                    /* must be 0 */
-    uint64_t scheduleHorizonFrames;         /* scheduling window; 0 = 16384 */
+    uint64_t scheduleHorizonFrames;         /* 0 = 32768 for VN_DEVICE_HOST,
+                                             * 16384 for other devices */
     uint64_t maxTransactionSpanFrames;      /* longest scheduled transaction,
                                              * including transition fades;
                                              * 0 = 8192 */
@@ -997,8 +1000,9 @@ VnResult Vn_GetRuntimeFaultInfo(VnRuntimeFaultInfoV1* outInfo);
 /* Pumps the engine on the calling thread: drains the notification queue
  * and invokes the VnConfig callback once per notification, then flushes
  * commits (changed Variable-driven values resolve here and travel to the
- * audio thread as commands). User callbacks run only here, never on the
- * audio thread. While suspended, these duties continue, but autonomous
+ * audio thread as commands). Active Actions can advance on the engine's
+ * timeline worker without this call. User callbacks run only here.
+ * While suspended, these duties continue, but autonomous
  * voice-lifecycle action is deferred; audibility parking and return resume on
  * the first Vn_Update after Vn_Resume. */
 VnResult Vn_Update(void);
@@ -2300,8 +2304,11 @@ VnResult Vn_InspectCanonicalPackSourceV1(const VnByteSourceDescV1* source,
  * The engine transfers no ownership on callback failure. On callback success
  * it releases the returned source once, even if the runtime media or Pack is rejected.
  * The language and output descriptor are borrowed for this call only.
- * Resolve runs during control-side activation or preparation, never rendering.
- * Do not reenter the engine or throw from these callbacks. */
+ * Resolve runs during activation or preparation, including on an I/O thread,
+ * never during rendering. Calls for one registration are serialized. Resolve
+ * must return in bounded time without waiting on the control thread. Term
+ * waits for it to return before releasing the lease. Use readAt for slow I/O
+ * and honor its cancellation view. Do not reenter the engine or throw. */
 typedef VnResult (*VnResolveMediaSourceFn)(void* userData, VnObjectId mediaId,
     const char* utf8Language, VnByteSourceDescV1* outSource);
 typedef struct VnMediaSourceResolverV1 {

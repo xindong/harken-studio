@@ -2,6 +2,7 @@
 
 #include "harken/Harken.h"
 #include "harken/ObjectId.h"
+#include "harken/media/StreamByteSource.h"
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -59,7 +60,8 @@ public:
     using ReplayOpen = std::function<VnResult(std::shared_ptr<const StreamByteSource>&)>;
     explicit ExternalMediaLocator(ReplayOpen replayOpen) : replayOpen_(std::move(replayOpen)) {}
     std::uint64_t Observe(const std::shared_ptr<Observer>& observer, std::uint64_t candidate) const;
-    VnResult Acquire(VorbisCodec* codec, std::size_t budget, std::shared_ptr<const PackMediaRange>& out) const;
+    VnResult Acquire(VorbisCodec* codec, std::size_t budget, std::shared_ptr<const PackMediaRange>& out,
+                     StreamReadCancellation cancellation = {}) const;
 private:
     std::shared_ptr<const ExternalMediaRoot> root_;
     VnObjectId id_{};

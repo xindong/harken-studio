@@ -201,16 +201,26 @@ bool StreamManager::ConsumeWorkerFailureForLog() noexcept {
 
 VnResult StreamManager::ResolvePackSource(
     const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
-    std::shared_ptr<const PackMediaRange>* preparationLease) {
-    if (!range || !range->external) return ResolveOpenedPackSource(range, out, {});
+    std::shared_ptr<const PackMediaRange>* preparationLease, std::shared_ptr<SourceOpen>* pending) {
+    if (!range) return VN_INVALID_ARG;
+    const bool embeddedPrefix = pending && !range->external && !range->vorbis && range->runtimeMedia &&
+        range->runtimeMedia->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
+    if (!range->external && !embeddedPrefix) return ResolveOpenedPackSource(range, out, {});
     if (!out || !preparationLease) return VN_INVALID_ARG;
 
     std::shared_ptr<const PackMediaRange> opened;
+    std::shared_ptr<const VorbisStreamMedia> preparedVorbis;
     {
         std::lock_guard lock(m_mutex);
         for (std::size_t i = 0; i < m_files.size(); ++i) {
             const auto& file = m_files[i];
             if (!file || file->externalLocator != range->external) continue;
+            if (embeddedPrefix) {
+                if (file->packRange != range) continue;
+                opened = range;
+                preparedVorbis = file->vorbis;
+                break;
+            }
             // A retired slot may still have I/O to drain. Only a preparation,
             // pending start or active slot is entitled to reuse its generation.
             const bool pinned = file->packRange.use_count() > 1 ||
@@ -220,22 +230,56 @@ VnResult StreamManager::ResolvePackSource(
                         slot.ring.state.load(std::memory_order_acquire) == StreamSlotState::Active;
                 })) {
                 opened = file->packRange;
+                preparedVorbis = file->vorbis;
                 break;
             }
         }
+    }
+    if (!opened && pending) {
+        if (!*pending) {
+            try {
+                auto job = std::make_shared<SourceOpen>();
+                job->input = range;
+                job->compactCodebooks = m_codec && m_codec->settings.PrefersCompact();
+                {
+                    std::lock_guard lock(m_mutex);
+                    if (m_shutdown || WorkerState() != StreamWorkerState::Ready) return VN_DEVICE_ERROR;
+                    std::erase_if(m_sourceOpens, [](const auto& entry) { return entry.expired(); });
+                    if (m_sourceOpens.size() >= m_slotLimit) return VN_BACKPRESSURE;
+                    m_sourceOpens.emplace_back(job);
+                }
+                *pending = std::move(job);
+                m_serviceWake.Signal();
+            } catch (const std::bad_alloc&) { return VN_OUT_OF_MEMORY; }
+            return VN_BACKPRESSURE;
+        }
+        const auto& job = **pending;
+        if (job.input != range || job.cancelled.load(std::memory_order_acquire)) return VN_INVALID_ARG;
+        if (!job.complete.load(std::memory_order_acquire))
+            return WorkerState() == StreamWorkerState::Ready ? VN_BACKPRESSURE : VN_DEVICE_ERROR;
+        if (job.result != VN_OK) {
+            const auto result = job.result;
+            // A busy resolver needs a fresh attempt on the next service pass.
+            if (result == VN_BACKPRESSURE) pending->reset();
+            return result;
+        }
+        opened = job.opened;
+        preparedVorbis = job.vorbis;
+        if (preparedVorbis && !m_codec->PrepareWorkspaces()) return VN_OUT_OF_MEMORY;
     }
     if (!opened) {
         const auto result = range->external->Acquire(m_codec, m_externalDecodeBudget, opened);
         if (result != VN_OK) return result;
     }
-    const auto result = ResolveOpenedPackSource(opened, out, range->external);
-    if (result == VN_OK) *preparationLease = std::move(opened);
+    const auto result = ResolveOpenedPackSource(opened, out, range->external, std::move(preparedVorbis));
+    if (result == VN_OK && range->external) *preparationLease = std::move(opened);
     return result;
 }
 
 VnResult StreamManager::ResolveOpenedPackSource(
     const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
-    const std::shared_ptr<const ExternalMediaLocator>& locator) {
+    const std::shared_ptr<const ExternalMediaLocator>& locator,
+    std::shared_ptr<const VorbisStreamMedia> preparedVorbis) {
     if (out == nullptr || range == nullptr || range->source == nullptr ||
         range->channelCount == 0 || range->channelCount > kMaxChannels ||
         range->chunkFrames == 0 || range->chunkFrames > HK_RUNTIME_MEDIA_PCM_CHUNK_FRAMES ||
@@ -278,7 +322,7 @@ VnResult StreamManager::ResolveOpenedPackSource(
     };
     if (reuse()) return VN_OK;
     try {
-        auto vorbis = range->vorbis;
+        auto vorbis = preparedVorbis ? std::move(preparedVorbis) : range->vorbis;
         if (!vorbis && range->runtimeMedia && range->runtimeMedia->info.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) {
             if (!m_codec) return VN_CAPABILITY_UNAVAILABLE;
             if (range->runtimeMedia->metadataBytes > m_externalDecodeBudget) return VN_PACK_RESIDENT_CAPACITY;
@@ -336,6 +380,15 @@ bool StreamManager::FactsForFileIndex(std::uint32_t fileIndex,
     out->loopStartFrame = file->packRange->loop.startFrame;
     out->loopEndFrame = file->packRange->loop.endFrame;
     return true;
+}
+
+bool StreamManager::NeedsPreparationLease(std::uint32_t fileIndex, std::uint64_t sourceGeneration) const noexcept {
+    std::lock_guard lock(m_mutex);
+    if (fileIndex >= m_files.size() || !m_files[fileIndex]) return false;
+    const auto& file = *m_files[fileIndex];
+    return file.sourceGeneration == sourceGeneration &&
+        file.activeStreams.load(std::memory_order_relaxed) == 0 &&
+        file.pendingRefs.load(std::memory_order_relaxed) == 0;
 }
 
 bool StreamManager::AcquirePendingRef(std::uint32_t fileIndex) {

@@ -4073,17 +4073,27 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             }
         }
     }
-    std::vector<std::uint8_t> containerState;
-    detail::DecodeResize(containerState, world.containerCount, scratch);
+    std::vector<std::uint8_t> containerHeights;
+    detail::DecodeResize(containerHeights, world.containerCount, scratch);
+    constexpr std::uint8_t visiting = UINT8_MAX;
     bool containerDepthExceeded = false;
     const auto visitContainer = [&](auto&& self, std::uint32_t index, std::uint32_t depth) -> bool {
             if (depth > world.capacity.maxContainerDepth) {
                 containerDepthExceeded = true;
                 return false;
             }
-            if (containerState[index] == 1) return false;
-            if (containerState[index] == 2) return true;
-            containerState[index] = 1;
+            auto& recordedHeight = containerHeights[index];
+            if (recordedHeight == visiting) return false;
+            if (recordedHeight != 0) {
+                // A previously visited subtree still contributes its full depth.
+                if (recordedHeight > world.capacity.maxContainerDepth - depth + 1u) {
+                    containerDepthExceeded = true;
+                    return false;
+                }
+                return true;
+            }
+            recordedHeight = visiting;
+            std::uint8_t height = 1;
             const auto& container = world.containers[index];
             for (std::uint32_t child = 0; child < container.childCount; ++child) {
                 if (container.children[child].playable.kind !=
@@ -4103,13 +4113,11 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                     if (IsPartitionLocal(scope)) continue;
                     return false;
                 }
-                if (!self(self, static_cast<std::uint32_t>(
-                                        found - world.containers),
-                                    depth + 1)) {
-                    return false;
-                }
+                const auto childIndex = static_cast<std::uint32_t>(found - world.containers);
+                if (!self(self, childIndex, depth + 1)) return false;
+                height = std::max(height, static_cast<std::uint8_t>(1u + containerHeights[childIndex]));
             }
-            containerState[index] = 2;
+            recordedHeight = height;
             return true;
         };
     for (std::uint32_t i = 0; i < world.containerCount; ++i) {
