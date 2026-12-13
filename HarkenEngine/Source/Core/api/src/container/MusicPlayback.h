@@ -2,9 +2,13 @@
 
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
-#include "../PlayableRuntime.h"
+#include "../action/ImmediatePlan.h"
 #include "../playback/ChildHandoff.h"
-#include "../playback/PlaybackTypes.h"
+#include "../playback/InitialFrontier.h"
+#include "../playback/PreparationContracts.h"
+#include "PreparationContext.h"
+#include "TraversalPlan.h"
+#include "VariableSelection.h"
 
 namespace harken_api {
 

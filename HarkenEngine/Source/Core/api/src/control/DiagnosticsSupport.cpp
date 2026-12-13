@@ -1,89 +1,23 @@
+#include "DiagnosticsSupport.h"
+
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
 #endif
 
-#include "../Engine.h"
-#include "../playback/ChildHandoff.h"
-#include "../container/RandomSequencePlayback.h"
-#include "../BusBindingSourceStamp.h"
 #include "../CallbackByteSource.h"
-#include "../EngineNativeBackingEnvelope.h"
-#include <map>
-#include <optional>
-#include "../RealDeviceInitStage.h"
-#include "../ActionAdmission.h"
-#include "../PackVariablePublication.h"
-#include "../MonitorSeam.h"
-#include "../MonitorRequestObservation.h"
-#include "../RemoteSeam.h"
-#include "../PlayableRuntime.h"
-#include "../TopologySlotPlan.h"
+#include "../Engine.h"
 #include "../HarkenApiInternal.h"
-#include "../TimelineCapacityOverrideForTest.h"
-#include "../PrivateVcPageCohortFaultForTest.h"
-#include "harken/core/ClockKernel.h"
-#include "harken/core/CurrentWorldArtifact.h"
-#include "harken/core/CurrentWorldCodec.h"
-#include "harken/core/detail/CurrentWorldValidation.h"
-#include "harken/core/LogicAllocCheckpoint.h"
-#include "harken/core/AllocGuard.h"
-#include "harken/core/MediaContentRevision.h"
-#include "harken/core/PcmRegistration.h"
-#include "harken/core/PlayablePropertyCut.h"
-#include "harken/core/TimelineRuntimeInstall.h"
-#include "harken/core/VariableControlGrid.h"
-#include "harken/abi/TimelineStopContract.h"
-#include "harken/core/MonitorLifecycleSink.h"
-#include "harken/core/Utf8Path.h"
-#include "harken/core/MonitorLifecycleSink.h"
-#include "harken/media/PackFormat.h"
-#include "harken/media/PackLogicImage.h"
-#include "harken/media/ExternalMediaRoot.h"
-#include "../ResidentPackDirectory.h"
-#include "../TraceRuntimeMediaSource.h"
-#include "harken/media/CanonicalAttenuationFingerprint.h"
-#include "harken/core/PackComposition.h"
-#include "harken/core/PlayablePropertyRuntime.h"
-#include "harken/BusDefinitionFingerprintValue.h"
-#include "harken/render/DynamicRoute.h"
-#include "harken/render/BusActivityPlan.h"
-#include "harken/core/ResamplerAdvance.h"
-#include "harken/core/PackReadinessContract.h"
-#include "harken/render/BuiltinEffects.h"
-#include "harken/render/EffectRegistry.h"
-#include "harken/dsp/GainRamp.h"
+#include "../topology/TopologyPublication.h"
 
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <mutex>
-#include <thread>
-#include "harken/core/StreamServiceWake.h"
-#include <array>
-#include <bit>
-#include <cassert>
-#include <cmath>
+#include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/core/PackComposition.h"
+#include "harken/render/BuiltinEffects.h"
+
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <limits>
-#include <memory>
-#include <new>
-#include <optional>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <tuple>
-#include <type_traits>
-#include <utility>
 #include <vector>
-#include <map>
-
-#include "DiagnosticsSupport.h"
-#include "../topology/TopologyPublication.h"
 
 namespace harken_api {
 using harken::detail::TraceQuery;

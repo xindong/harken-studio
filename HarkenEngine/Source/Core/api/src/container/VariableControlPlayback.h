@@ -2,9 +2,11 @@
 
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
-#include "../PlayableRuntime.h"
 #include "../playback/ChildHandoff.h"
-#include "../playback/PlaybackTypes.h"
+#include "../playback/PreparedTimelineStarts.h"
+#include "../schedule/LeafPreparation.h"
+#include "../schedule/NativeTransition.h"
+#include "NestedVariableFrontier.h"
 
 namespace harken_api {
 

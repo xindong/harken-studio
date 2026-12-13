@@ -2,9 +2,9 @@
 
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
-#include "../PlayableRuntime.h"
 #include "../playback/ChildHandoff.h"
-#include "../playback/PlaybackTypes.h"
+#include "../playback/VoiceInstallPlan.h"
+#include "CommandBatch.h"
 
 namespace harken_api {
 

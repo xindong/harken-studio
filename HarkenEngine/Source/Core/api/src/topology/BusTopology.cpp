@@ -1,99 +1,98 @@
 #include "BusTopology.h"
+
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
 #endif
 
 #include "../Engine.h"
-#include "../playback/ChildHandoff.h"
-#include "../container/RandomSequencePlayback.h"
-#include "../BusBindingSourceStamp.h"
-#include "../CallbackByteSource.h"
-#include "../EngineNativeBackingEnvelope.h"
-#include <map>
-#include <optional>
-#include "../RealDeviceInitStage.h"
-#include "../ActionAdmission.h"
-#include "../PackVariablePublication.h"
-#include "../MonitorSeam.h"
-#include "../MonitorRequestObservation.h"
-#include "../RemoteSeam.h"
+#include "../HarkenApiInternal.h"
 #include "../PlayableRuntime.h"
 #include "../TopologySlotPlan.h"
-#include "../HarkenApiInternal.h"
-#include "../TimelineCapacityOverrideForTest.h"
-#include "../PrivateVcPageCohortFaultForTest.h"
-#include "harken/core/ClockKernel.h"
-#include "harken/core/CurrentWorldArtifact.h"
-#include "harken/core/CurrentWorldCodec.h"
-#include "harken/core/detail/CurrentWorldValidation.h"
+#include "../control/BindingPublication.h"
+#include "../control/CommandBatch.h"
+#include "../control/DiagnosticsSupport.h"
+#include "../control/VoiceControl.h"
+#include "../playback/VoiceInstallPlan.h"
+#include "TopologyPlan.h"
+#include "TopologyPublication.h"
+
 #include "harken/core/LogicAllocCheckpoint.h"
-#include "harken/core/AllocGuard.h"
-#include "harken/core/MediaContentRevision.h"
-#include "harken/core/PcmRegistration.h"
-#include "harken/core/PlayablePropertyCut.h"
-#include "harken/core/TimelineRuntimeInstall.h"
-#include "harken/core/VariableControlGrid.h"
-#include "harken/abi/TimelineStopContract.h"
 #include "harken/core/MonitorLifecycleSink.h"
-#include "harken/core/Utf8Path.h"
-#include "harken/core/MonitorLifecycleSink.h"
-#include "harken/media/PackFormat.h"
-#include "harken/media/PackLogicImage.h"
-#include "harken/media/ExternalMediaRoot.h"
-#include "../ResidentPackDirectory.h"
-#include "../TraceRuntimeMediaSource.h"
-#include "harken/media/CanonicalAttenuationFingerprint.h"
-#include "harken/core/PackComposition.h"
-#include "harken/core/PlayablePropertyRuntime.h"
-#include "harken/BusDefinitionFingerprintValue.h"
-#include "harken/render/DynamicRoute.h"
-#include "harken/render/BusActivityPlan.h"
-#include "harken/core/ResamplerAdvance.h"
-#include "harken/core/PackReadinessContract.h"
-#include "harken/render/BuiltinEffects.h"
-#include "harken/render/EffectRegistry.h"
 #include "harken/dsp/GainRamp.h"
+#include "harken/render/DynamicRoute.h"
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <mutex>
-#include <thread>
-#include "harken/core/StreamServiceWake.h"
-#include <array>
-#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
-#include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <new>
-#include <optional>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
-#include <map>
 
-#include "../control/BindingPublication.h"
-#include "../control/DiagnosticsSupport.h"
-#include "../control/VoiceControl.h"
-#include "../playback/PlaybackTypes.h"
-#include "TopologyPublication.h"
-
-namespace harken_api {}
 using namespace harken_api;
 using harken::detail::BusEffectivelyAudible;
 
 namespace harken_api::BusTopology {
+
+namespace {
+
+struct CanonicalBus {
+    VnBusId busId{};
+    VnBusId parentId{};
+};
+struct CanonicalSend {
+    VnBusId fromBusId{};
+    VnBusId toBusId{};
+    float levelDb = 0.0f;
+    std::uint32_t rampMs = 0;
+};
+
+struct TopologyDigest {
+    std::uint64_t low, high;
+};
+
+TopologyDigest ComputeTopologyDigest(const std::vector<CanonicalBus>& desiredBuses,
+                                     const std::vector<CanonicalSend>& desiredSends) noexcept {
+    std::uint64_t digestLow = 1469598103934665603ull;
+    std::uint64_t digestHigh = 1099511628211ull ^ 0x9e3779b97f4a7c15ull;
+    const auto hashByte = [&](std::uint8_t value) {
+        digestLow ^= value;
+        digestLow *= 1099511628211ull;
+        digestHigh ^= static_cast<std::uint64_t>(value) +
+                      0x9e3779b97f4a7c15ull +
+                      (digestHigh << 6) + (digestHigh >> 2);
+        digestHigh *= 0x100000001b3ull;
+    };
+    const auto hashU64 = [&](std::uint64_t value) {
+        for (std::uint32_t shift = 0; shift < 64; shift += 8) {
+            hashByte(static_cast<std::uint8_t>(value >> shift));
+        }
+    };
+    const auto hashObjectId = [&](VnObjectId id) {
+        for (const auto byte : harken::ObjectIdBytes(id)) hashByte(byte);
+    };
+    hashU64(desiredBuses.size());
+    for (const CanonicalBus& row : desiredBuses) {
+        hashObjectId(row.busId);
+        hashObjectId(row.parentId);
+    }
+    hashU64(desiredSends.size());
+    for (const CanonicalSend& row : desiredSends) {
+        std::uint32_t levelBits = 0;
+        std::memcpy(&levelBits, &row.levelDb, sizeof(levelBits));
+        hashObjectId(row.fromBusId);
+        hashObjectId(row.toBusId);
+        hashU64(levelBits);
+        hashU64(row.rampMs);
+    }
+    return {digestLow, digestHigh};
+}
+
+} // namespace
 
 VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     return harken::detail::InvokeApi([&]() -> VnResult {
@@ -144,16 +143,6 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
     }
     if (topology->busCount == UINT32_MAX) return refuse(VN_INVALID_ARG, kTopologyRefusalValidation);
 
-    struct CanonicalBus {
-        VnBusId busId{};
-        VnBusId parentId{};
-    };
-    struct CanonicalSend {
-        VnBusId fromBusId{};
-        VnBusId toBusId{};
-        float levelDb = 0.0f;
-        std::uint32_t rampMs = 0;
-    };
     std::vector<CanonicalBus> desiredBuses;
     std::vector<CanonicalSend> desiredSends;
     desiredBuses.reserve(topology->busCount);
@@ -211,38 +200,7 @@ VnResult ApplyBusTopology(const VnBusTopologyDesc* topology) {
         }
     }
 
-    std::uint64_t digestLow = 1469598103934665603ull;
-    std::uint64_t digestHigh = 1099511628211ull ^ 0x9e3779b97f4a7c15ull;
-    const auto hashByte = [&](std::uint8_t value) {
-        digestLow ^= value;
-        digestLow *= 1099511628211ull;
-        digestHigh ^= static_cast<std::uint64_t>(value) +
-                      0x9e3779b97f4a7c15ull +
-                      (digestHigh << 6) + (digestHigh >> 2);
-        digestHigh *= 0x100000001b3ull;
-    };
-    const auto hashU64 = [&](std::uint64_t value) {
-        for (std::uint32_t shift = 0; shift < 64; shift += 8) {
-            hashByte(static_cast<std::uint8_t>(value >> shift));
-        }
-    };
-    const auto hashObjectId = [&](VnObjectId id) {
-        for (const auto byte : harken::ObjectIdBytes(id)) hashByte(byte);
-    };
-    hashU64(desiredBuses.size());
-    for (const CanonicalBus& row : desiredBuses) {
-        hashObjectId(row.busId);
-        hashObjectId(row.parentId);
-    }
-    hashU64(desiredSends.size());
-    for (const CanonicalSend& row : desiredSends) {
-        std::uint32_t levelBits = 0;
-        std::memcpy(&levelBits, &row.levelDb, sizeof(levelBits));
-        hashObjectId(row.fromBusId);
-        hashObjectId(row.toBusId);
-        hashU64(levelBits);
-        hashU64(row.rampMs);
-    }
+    const auto [digestLow, digestHigh] = ComputeTopologyDigest(desiredBuses, desiredSends);
 
     const auto destinationReserved = [&](std::uint32_t destination) noexcept {
         for (std::size_t i = 0; i < engine->preparedOwnerClaims.size(); ++i) {

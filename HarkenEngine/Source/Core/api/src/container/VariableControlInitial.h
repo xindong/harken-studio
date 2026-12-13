@@ -3,8 +3,11 @@
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
 #include "../PlayableRuntime.h"
+#include "../action/ImmediatePlan.h"
 #include "../playback/ChildHandoff.h"
-#include "../playback/PlaybackTypes.h"
+#include "../playback/PreparationContracts.h"
+#include "NestedVariableFrontier.h"
+#include "TraversalPlan.h"
 
 namespace harken_api {
 

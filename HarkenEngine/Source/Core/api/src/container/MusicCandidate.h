@@ -1,6 +1,14 @@
 #pragma once
 
-#include "../playback/PlaybackTypes.h"
+#include "../playback/VoiceInstallPlan.h"
+#include "../playback/PreparedTimelineStarts.h"
+#include "../schedule/NativeTransition.h"
+#include "CompositeSelection.h"
+#include "../playback/StopCommands.h"
+#include "../playback/PlaybackRetirement.h"
+#include "../action/ActionStop.h"
+
+#include "MusicTransition.h"
 
 namespace harken {
 struct EngineNativeQueueMusicCandidate {
@@ -11,9 +19,9 @@ struct EngineNativeQueueMusicCandidate {
     EnginePlayableServiceReference sourceService{};
     EngineSourceExit* predecessor = nullptr;
     EngineTimelineStartScratch storage;
-    NativeScheduleTransitionPreparation native;
+    harken_api::NativeScheduleTransitionPreparation native;
     std::unique_ptr<EngineSourceExit> exit;
-    PreparedTimelineStarts starts;
+    harken_api::PreparedTimelineStarts starts;
     DecisionToken decision{};
     TransitionInstanceToken transition{};
     ArmGroupToken armGroup{};
@@ -59,7 +67,7 @@ struct EngineNativeQueueMusicCandidate {
         if (native.scratch != nullptr) return false;
         const auto release = [&](OccurrenceToken& token, bool committed) noexcept {
             if (token.generation == 0) return true;
-            const bool done = committed ? TryReleaseOccurrenceAfterFence(engine, token, engine.mixer.BlocksRendered())
+            const bool done = committed ? harken_api::TryReleaseOccurrenceAfterFence(engine, token, engine.mixer.BlocksRendered())
                 : engine.timelineOccurrences.CancelPreparedAcquire(token);
             if (done) token = {};
             return done;
@@ -67,7 +75,7 @@ struct EngineNativeQueueMusicCandidate {
         if (!release(successorOccurrence, successorCommitted) ||
             (acquiredCurrent && !release(currentOccurrence, currentCommitted))) return false;
         if (decision.Valid()) {
-            if (!TransferDecisionRetirement(engine, decision, true)) return false;
+            if (!harken_api::TransferDecisionRetirement(engine, decision, true)) return false;
             decision = {};
         }
         if (transition.Valid()) {
@@ -77,7 +85,7 @@ struct EngineNativeQueueMusicCandidate {
         if (exit != nullptr && ((exit->queueChain.sourceReader.Valid() &&
              !exit->queueChain.sourceReader.Release(engine.mixer.BlocksRendered())) ||
             (exit->sourceAdmissionReader.Valid() && !exit->sourceAdmissionReader.Release(engine.mixer.BlocksRendered())))) {
-            auto* source = row == nullptr ? nullptr : FindNativeQueueMusicChild(*row, sourceService);
+            auto* source = row == nullptr ? nullptr : harken_api::FindNativeQueueMusicChild(*row, sourceService);
             if (source == nullptr || source->sourceExits.size() >= source->sourceExits.capacity()) return false;
             exit->queueFollowingFiling.reset();
             source->sourceExits.push_back(std::move(exit));

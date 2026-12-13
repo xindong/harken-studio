@@ -1,10 +1,16 @@
 #pragma once
 
+#include "../ActionAdmission.h"
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
 #include "../PlayableRuntime.h"
+#include "../container/TraversalPlan.h"
 #include "../playback/ChildHandoff.h"
-#include "../playback/PlaybackTypes.h"
+#include "../playback/PreparationContracts.h"
+#include "../schedule/MaterializedSchedule.h"
+#include "ImmediatePlan.h"
+
+#include "harken/core/ResamplerAdvance.h"
 
 namespace harken_api {
 

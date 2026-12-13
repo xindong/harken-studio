@@ -4,7 +4,9 @@
 #include "../HarkenApiInternal.h"
 #include "../PlayableRuntime.h"
 #include "../playback/ChildHandoff.h"
-#include "../playback/PlaybackTypes.h"
+#include "../playback/ServicePreparation.h"
+#include "../schedule/MaterializedSchedule.h"
+#include "FrontierPath.h"
 
 namespace harken_api {
 

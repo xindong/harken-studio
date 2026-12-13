@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../playback/PlaybackTypes.h"
+#include "../Engine.h"
 
 namespace harken {
 bool ActionDeferredOwnerCurrent(const Engine& engine,

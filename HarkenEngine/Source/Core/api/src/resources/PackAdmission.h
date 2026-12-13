@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../playback/PlaybackTypes.h"
+#include "PackStaging.h"
 
 namespace harken {
 struct CanonicalSetScope {

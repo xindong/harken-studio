@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlaybackTypes.h"
+#include "StopCommands.h"
 
 namespace harken {
 bool MakeSelectionMemoryResetKey(WorldGeneration world,

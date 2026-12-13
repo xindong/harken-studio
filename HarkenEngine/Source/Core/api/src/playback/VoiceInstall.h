@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlaybackTypes.h"
+#include "../Engine.h"
 
 namespace harken {
 class CapturedTimelineVoiceInstallBuilder final {

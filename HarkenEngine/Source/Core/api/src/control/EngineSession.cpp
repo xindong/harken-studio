@@ -1,120 +1,87 @@
 #include "EngineSession.h"
+
 #include <harken/Harken.h>
 #if HARKEN_ENGINE_DEV
 #include <harken/HarkenDevelopment.h>
 #endif
 
-#include "../Engine.h"
-#include "../playback/ChildHandoff.h"
-#include "../container/RandomSequencePlayback.h"
-#include "../BusBindingSourceStamp.h"
-#include "../CallbackByteSource.h"
-#include "../EngineNativeBackingEnvelope.h"
-#include <map>
-#include <optional>
-#include "../RealDeviceInitStage.h"
 #include "../ActionAdmission.h"
-#include "../PackVariablePublication.h"
-#include "../MonitorSeam.h"
-#include "../MonitorRequestObservation.h"
-#include "../RemoteSeam.h"
-#include "../PlayableRuntime.h"
-#include "../TopologySlotPlan.h"
+#include "../CallbackByteSource.h"
+#include "../Engine.h"
+#include "../EngineNativeBackingEnvelope.h"
 #include "../HarkenApiInternal.h"
-#include "../TimelineCapacityOverrideForTest.h"
+#include "../MonitorRequestObservation.h"
+#include "../MonitorSeam.h"
+#include "../PlayableRuntime.h"
 #include "../PrivateVcPageCohortFaultForTest.h"
-#include "harken/core/ClockKernel.h"
-#include "harken/core/CurrentWorldArtifact.h"
-#include "harken/core/CurrentWorldCodec.h"
-#include "harken/core/detail/CurrentWorldValidation.h"
-#include "harken/core/LogicAllocCheckpoint.h"
-#include "harken/core/AllocGuard.h"
-#include "harken/core/MediaContentRevision.h"
-#include "harken/core/PcmRegistration.h"
-#include "harken/core/PlayablePropertyCut.h"
-#include "harken/core/TimelineRuntimeInstall.h"
-#include "harken/core/VariableControlGrid.h"
-#include "harken/abi/TimelineStopContract.h"
-#include "harken/core/MonitorLifecycleSink.h"
-#include "harken/core/Utf8Path.h"
-#include "harken/core/MonitorLifecycleSink.h"
-#include "harken/media/PackFormat.h"
-#include "harken/media/PackLogicImage.h"
-#include "harken/media/ExternalMediaRoot.h"
-#include "../ResidentPackDirectory.h"
-#include "../TraceRuntimeMediaSource.h"
-#include "harken/media/CanonicalAttenuationFingerprint.h"
-#include "harken/core/PackComposition.h"
-#include "harken/core/PlayablePropertyRuntime.h"
-#include "harken/BusDefinitionFingerprintValue.h"
-#include "harken/render/DynamicRoute.h"
-#include "harken/render/BusActivityPlan.h"
-#include "harken/core/ResamplerAdvance.h"
-#include "harken/core/PackReadinessContract.h"
-#include "harken/render/BuiltinEffects.h"
-#include "harken/render/EffectRegistry.h"
-#include "harken/dsp/GainRamp.h"
-
-#include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <mutex>
-#include <thread>
-#include "harken/core/StreamServiceWake.h"
-#include <array>
-#include <bit>
-#include <cassert>
-#include <cmath>
-#include <cstddef>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <limits>
-#include <memory>
-#include <new>
-#include <optional>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <tuple>
-#include <type_traits>
-#include <utility>
-#include <vector>
-#include <map>
-
+#include "../RealDeviceInitStage.h"
+#include "../RemoteSeam.h"
+#include "../TimelineCapacityOverrideForTest.h"
+#include "../TopologySlotPlan.h"
 #include "../action/ActionAdmissionPlan.h"
 #include "../action/ActionPublication.h"
 #include "../action/ActionQueueReset.h"
 #include "../action/ActionReservation.h"
 #include "../action/ActionStop.h"
 #include "../action/EntryOwnership.h"
+#include "../action/ImmediatePlan.h"
 #include "../container/ContainerSelection.h"
 #include "../container/MusicTransition.h"
 #include "../container/QueuePreparation.h"
+#include "../container/QueueSuccessorPlan.h"
+#include "../container/RandomSequencePlayback.h"
 #include "../container/TrackPlayback.h"
+#include "../container/TraversalPlan.h"
+#include "../playback/ChildHandoff.h"
+#include "../playback/CompletionRecords.h"
+#include "../playback/FrontierOwnership.h"
+#include "../playback/PlaybackControl.h"
+#include "../playback/PlaybackOperations.h"
+#include "../playback/PlaybackPreparation.h"
+#include "../playback/PlaybackRetirement.h"
+#include "../playback/PreparationContracts.h"
+#include "../playback/ServicePreparation.h"
+#include "../playback/StartPublication.h"
+#include "../playback/StopCommands.h"
+#include "../playback/StreamPreparation.h"
+#include "../playback/VoiceInstall.h"
+#include "../playback/VoiceInstallPlan.h"
+#include "../playback/VoicePublication.h"
+#include "../resources/PackAdmission.h"
+#include "../schedule/LeafPreparation.h"
+#include "../schedule/MaterializeSchedule.h"
+#include "../schedule/SchedulePublication.h"
+#include "../schedule/TimelineWorker.h"
+#include "../topology/TopologyPublication.h"
 #include "Audibility.h"
 #include "DiagnosticsSupport.h"
 #include "VoiceAdmission.h"
 #include "VoiceBindings.h"
 #include "VoiceControl.h"
-#include "../playback/CompletionRecords.h"
-#include "../playback/PlaybackControl.h"
-#include "../playback/PlaybackOperations.h"
-#include "../playback/PlaybackPreparation.h"
-#include "../playback/PlaybackRetirement.h"
-#include "../playback/PlaybackTemplates.h"
-#include "../playback/PlaybackTypes.h"
-#include "../playback/StartPublication.h"
-#include "../playback/StreamPreparation.h"
-#include "../playback/VoiceInstall.h"
-#include "../playback/VoicePublication.h"
-#include "../resources/PackAdmission.h"
-#include "../schedule/SchedulePublication.h"
-#include "../schedule/TimelineWorker.h"
-#include "../topology/TopologyPublication.h"
 
-namespace harken_api {}
+#include "harken/core/AllocGuard.h"
+#include "harken/core/LogicAllocCheckpoint.h"
+#include "harken/core/PackReadinessContract.h"
+#include "harken/core/PlayablePropertyCut.h"
+#include "harken/dsp/GainRamp.h"
+#include "harken/media/ExternalMediaRoot.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <optional>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
 using namespace harken_api;
 
 namespace harken_api {
@@ -940,13 +907,6 @@ namespace harken::detail {
 bool HasTimelineWorker(const Engine& engine) noexcept { return TimelineWorkerFor(engine) != nullptr; }
 } // namespace harken::detail
 
-namespace harken_api {
-
-#if HARKEN_ENGINE_DEV
-#endif
-
-} // namespace
-
 namespace harken {
 bool native_backing::WorldContent::HasMusicBody(const SegmentScheduleProgramViewV1& segment) const noexcept {
     return HasNativeMusicBody(segment, ReadSegmentPlayCount(view_, segment.rootDefinition.stableId));
@@ -1067,19 +1027,12 @@ bool BusEffectivelyAudible(const harken::Engine& engine,
 }
 } // namespace harken::detail
 
-namespace harken_api {
-
-// --- hot reload (replace verbs) support ---
-
-} // namespace
 namespace harken::detail {
 std::uint64_t PinnedGenerationCount(harken::Engine& engine) {
     return static_cast<std::uint64_t>(engine.registry.RetiredCount()) +
            static_cast<std::uint64_t>(engine.packs.RetiringCount());
 }
 } // namespace harken::detail
-
-namespace harken_api {
 
 // The per-call session-trace hook. Tracing OFF costs exactly the recorder
 // null test — the one branch per API call the trace contract allows on the
@@ -1088,7 +1041,6 @@ namespace harken_api {
 // destructor commits the record at the end of the hook expression. Kept
 // outside the extern "C" blocks: these return a C++ type and must carry C++
 // language linkage.
-} // namespace
 namespace harken::detail {
 harken::TraceCallScribe TraceQuery(harken::Engine* engine,
                                   std::uint16_t callId) noexcept {
@@ -1098,8 +1050,7 @@ harken::TraceCallScribe TraceQuery(harken::Engine* engine,
             : nullptr;
     return harken::TraceCallScribe(recorder, callId);
 }
-} // namespace harken::detail
-namespace harken::detail {
+
 void FinishCaptureTrace(harken::TraceCallScribe& trace, VnResult result,
                         const std::uint32_t* requiredCount) noexcept {
     const std::uint32_t recordedRequired =
@@ -1113,8 +1064,6 @@ void FinishCaptureTrace(harken::TraceCallScribe& trace, VnResult result,
 }
 } // namespace harken::detail
 
-namespace harken_api {
-}
 
 namespace harken {
 
@@ -1168,8 +1117,6 @@ bool CancelNativeQueueResetResourcesForTest(Engine& engine, std::uint32_t scratc
 }
 #endif
 
-namespace harken {
-}
 
 namespace harken::detail {
 
@@ -1787,6 +1734,263 @@ VnResult GetRuntimeFaultInfo(VnRuntimeFaultInfoV1* outInfo) {
         return VN_OK;
 }
 
+namespace {
+
+std::optional<VnResult> DrainRenderNotifications(harken::Engine* engine) {
+    /* Drain completion notifications; the user callback runs here, on the pumping
+     * thread, never on the audio thread. Audio-thread notifications carry the
+     * internal render-slot handle; before the caller sees one, the owning
+     * ledger entry is resolved and the handle is rewritten to the public
+     * ledger handle, so a render-slot handle never escapes. A notification that
+     * ends its voice (natural end or a fade reaching zero) then reaps the
+     * ledger entry, which is what turns the public handle stale. Non-voice
+     * notifications (voiceHandle 0, e.g. an arena-overflow degradation)
+     * pass through untranslated. */
+    VnNotification notification;
+    while (engine->notifications.TryPop(notification)) {
+        VnVoiceHandle renderHandle = 0;
+        bool deliver = true;
+        if (notification.voiceHandle != 0) {
+            renderHandle = notification.voiceHandle;
+            if (notification.type == VN_NOTIFY_VOICE_ENDED ||
+                notification.type == VN_NOTIFY_VOICE_STOPPED_BY_FADE ||
+                notification.type == VN_NOTIFY_VOICE_STOLEN) {
+#if HARKEN_ENGINE_DEV
+                const auto owner = engine->ledger.OwnerForRender(renderHandle);
+                if (owner.live) CapturePlayablePlaybackEnd(*engine, owner.ledgerSlot);
+#endif
+            }
+            const VnVoiceHandle publicHandle =
+                engine->ledger.ToPublic(renderHandle);
+            if (publicHandle != 0) {
+                notification.voiceHandle = publicHandle;
+                // A steal victim's terminal notification surfaces as
+                // STOLEN, never a raw ended/stopped-by-fade.
+                if ((notification.type == VN_NOTIFY_VOICE_ENDED ||
+                     notification.type == VN_NOTIFY_VOICE_STOPPED_BY_FADE) &&
+                    engine->ledger.IsStolen(renderHandle)) {
+                    notification.type = VN_NOTIFY_VOICE_STOLEN;
+                }
+            } else {
+                // No owning ledger entry: the callback must never see a
+                // render-slot handle, so this notification is dropped rather than
+                // delivered with an internal handle. Terminal cleanup below
+                // still runs against the saved render handle (a no-op if the
+                // entry was already reclaimed).
+                deliver = false;
+            }
+        }
+        if (deliver && engine->config.onNotification != nullptr) {
+            harken::detail::CallbackScope callbackScope(*engine);
+            try {
+                engine->config.onNotification(
+                    &notification, engine->config.notificationUserData);
+            } catch (...) {
+                engine->MarkCallbackFatal();
+                harken::detail::g_callbackExceptionPending = true;
+            }
+        }
+        if (harken::detail::g_callbackExceptionPending) {
+            if (harken::detail::g_termPending) {
+                harken::detail::TeardownEngine(engine);
+            }
+            return VN_DEVICE_ERROR;
+        }
+        // The callback may have issued Vn_Term: the engine is detached and
+        // nothing of this update — the rest of this drain included — may
+        // touch it again. Run the deferred teardown and end the update.
+        if (harken::detail::g_termPending) {
+            harken::detail::TeardownEngine(engine);
+            return VN_OK;
+        }
+        // Any terminal outcome (including a rewritten STOLEN) ends the ledger
+        // entry so its slot and handle are reclaimed.
+        if (renderHandle != 0 &&
+            (notification.type == VN_NOTIFY_VOICE_ENDED ||
+             notification.type == VN_NOTIFY_VOICE_STOPPED_BY_FADE ||
+             notification.type == VN_NOTIFY_VOICE_STOLEN)) {
+            // The internal stop used to park a voice also reports a terminal
+            // render notification. Its binding rows are parked reservations,
+            // not ended-voice state, and must survive until return retargets
+            // them or EndParkedVoice releases them.
+            if (!IsParkedRenderHandle(*engine, renderHandle)) {
+                // Reclaim the voice's effect-parameter binding state on the
+                // delivered terminal path too. The orphan sweep below only
+                // covers voices whose terminal notification was dropped.
+                engine->meterProbes.NoteVoiceTerminal(
+                    *engine, engine->ledger.ToPublic(renderHandle),
+                    renderHandle);
+                engine->bindings.RemoveVoiceEffectInstances(renderHandle);
+                engine->params.ReleaseVoice(renderHandle);
+                engine->effectParamTargets.ClearObject(
+                    harken::EffectParamTargetStore::Scope::Voice,
+                    static_cast<std::uint64_t>(renderHandle),
+                    static_cast<std::uint32_t>(renderHandle >> 32));
+            }
+            engine->ledger.Reap(renderHandle);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<VnResult> DrainLogicNotifications(harken::Engine* engine, VnNotification& logicNotification) {
+    while (engine->logicNotifications.TryPop(logicNotification)) {
+        if (engine->config.onNotification != nullptr) {
+            harken::detail::CallbackScope callbackScope(*engine);
+            try {
+                engine->config.onNotification(
+                    &logicNotification, engine->config.notificationUserData);
+            } catch (...) {
+                engine->MarkCallbackFatal();
+                harken::detail::g_callbackExceptionPending = true;
+            }
+        }
+        if (harken::detail::g_callbackExceptionPending) {
+            if (harken::detail::g_termPending) {
+                harken::detail::TeardownEngine(engine);
+            }
+            return VN_DEVICE_ERROR;
+        }
+        if (harken::detail::g_termPending) {
+            harken::detail::TeardownEngine(engine);
+            return VN_OK;
+        }
+    }
+    return std::nullopt;
+}
+
+void StageVoiceProperties(harken::Engine* engine, harken::PropertyPublisher& publisher) {
+    bool spatialIndicesPrepared = false;
+    engine->params.FlushCommits(
+        [engine, &publisher, &spatialIndicesPrepared](
+            const harken::ParamCommit& commit) -> harken::FlushOutcome {
+            // The bank can still precede the captured start until EndService acknowledges it.
+            if (engine->variables.HasNativePublicationHold(commit.handle))
+                return harken::FlushOutcome::Retry;
+            /* Gather-phase defenses, applied before staging so the
+             * batch holds only pushable commits. Advisory identity liveness
+             * only: no render payload is accessed —
+             * the audio side stays the authority and no-ops a handle
+             * that dies after this look. */
+            if (engine->params.ForeignClaim(commit.handle,
+                                            commit.targetId)) {
+                return harken::FlushOutcome::Retry;
+            }
+            if (!engine->voices.IsAlive(commit.handle)) {
+                /* Voice ended: the commit is inert. Consumed,
+                 * uncounted — benign lifecycle, not degradation. */
+                return harken::FlushOutcome::Dropped;
+            }
+            harken::CommandRecord probe;
+            if (!MakeParamCommand(*engine, commit, &probe)) {
+                /* Poisoned value: consume, never retry. This drop is a
+                 * degradation the host can observe, so it counts — but
+                 * it is not a commit; no command reached the audio
+                 * thread. */
+                ++engine->paramDropCount;
+                return harken::FlushOutcome::Dropped;
+            }
+            harken::PropertyCommit staged;
+            staged.scopeKind = harken::kTargetScopeVoice;
+            staged.objectId = commit.handle;
+            staged.targetId = commit.targetId;
+            staged.resolved = commit.resolved;
+            staged.pan2d = commit.pan2d;
+            // Section 9.3: Variable-driven voice commits carry the
+            // tick's aggregated ramp (command construction only — the
+            // render-side ramp contract is unchanged).
+            staged.rampMs = commit.rampMs;
+            bool stagedOk = false;
+            if (commit.targetId == harken::kTargetVoicePan ||
+                commit.targetId == harken::kTargetVoiceWidth) {
+                staged.spatialMask = commit.targetId == harken::kTargetVoicePan
+                    ? harken::kSpatialPropertyPan : harken::kSpatialPropertyWidth;
+                staged.spatialWidth = commit.targetId == harken::kTargetVoiceWidth
+                    ? commit.resolved : 0.0f;
+                if (!spatialIndicesPrepared) {
+                    std::fill(engine->spatialPropertyGroupIndices.begin(), engine->spatialPropertyGroupIndices.end(), ~0u);
+                    spatialIndicesPrepared = true;
+                }
+                stagedOk = publisher.StageSpatial(staged,
+                    engine->spatialPropertyGroupIndices[static_cast<std::uint32_t>(commit.handle)]);
+            } else {
+                stagedOk = publisher.Stage(staged);
+            }
+            if (!stagedOk) {
+                /* This branch handles graphs whose one-tick dirty set
+                 * exceeds the command queue's capacity — a zone the
+                 * binding-instance bound cannot govern, because
+                 * spatializer-owned contributions dirty targets outside
+                 * it. All builds: the staged capacity-sized chunk
+                 * publishes whole, the overflow stays dirty and chunks
+                 * across successive ticks, so publication converges once
+                 * traffic settles; counted and logged. */
+                ++engine->paramBatchOverflowCount;
+                harken::LogRecord overflow{};
+                overflow.level = VN_LOG_ERROR;
+                overflow.code = harken::kLogCodePropertyBatchOverflow;
+                overflow.arg0 = publisher.StagedCount();
+                overflow.arg1 = publisher.BatchCapacity();
+                engine->logicLogRing.Push(overflow);
+                return harken::FlushOutcome::Retry;
+            }
+            return harken::FlushOutcome::Staged;
+        },
+        &engine->emitters);
+}
+
+void StageBusProperties(harken::Engine* engine, harken::PropertyPublisher& publisher) {
+    /* Bus-target flush (sections 8 / 9.2): stage every dirty bus target's
+     * reduced value — neutral base + API-direct slot + Variable slot —
+     * into the SAME transactional batch as the voice commits, with the
+     * aggregated rampMs (max of changed contributors' transitionMs and a
+     * same-tick API-direct rampMs). Staged is not committed: the marks
+     * clean only when the whole batch is admitted (MarkCommitted from the
+     * publish push), so a deferred batch keeps every bus target dirty and
+     * re-stages at current values next tick. Wire defense mirrors the
+     * voice gather: a non-finite reduction, or a Bus Volume / Output Volume
+     * that cannot convert to a finite non-negative linear gain, is consumed, counted,
+     * never retried. The mute floor is applied only at wire time and must
+     * not launder an illegal resolved value into a staged commit. */
+    engine->busTargets.FlushDirty([engine, &publisher](
+                                      std::uint32_t busIndex,
+                                      std::uint32_t targetId, float resolved,
+                                      std::uint32_t rampMs) -> bool {
+        if (engine->busTargets.ForeignClaim(busIndex, targetId)) {
+            return false;
+        }
+        if (!std::isfinite(resolved) ||
+            ((targetId == harken::kBusTargetBusVolume ||
+              targetId == harken::kBusTargetBusOutputVolume) &&
+             !harken::TryVolumeGainFromDb(resolved))) {
+            ++engine->paramDropCount;
+            engine->busTargets.MarkDropped(busIndex, targetId);
+            return false;
+        }
+        harken::PropertyCommit staged;
+        staged.scopeKind = harken::kTargetScopeBus;
+        staged.objectId = busIndex; // dense index: commands carry indices
+        staged.targetId = targetId;
+        staged.resolved = resolved;
+        staged.rampMs = rampMs;
+        if (!publisher.Stage(staged)) {
+            /* Same chunked degradation as the voice branch: the target
+             * stays dirty and re-presents next tick. */
+            ++engine->paramBatchOverflowCount;
+            harken::LogRecord overflow{};
+            overflow.level = VN_LOG_ERROR;
+            overflow.code = harken::kLogCodePropertyBatchOverflow;
+            overflow.arg0 = publisher.StagedCount();
+            overflow.arg1 = publisher.BatchCapacity();
+            engine->logicLogRing.Push(overflow);
+            return false;
+        }
+        return true;
+    });
+}
+
+} // namespace
+
 VnResult Update(void) {
     harken::monitor::IdentityMutationScope identityMutation;
     if (harken::detail::CanonicalSetMutationBlocked()) { return VN_IN_USE; }
@@ -1914,99 +2118,7 @@ VnResult Update(void) {
     const auto exitObservation = engine->mixer.BlocksRendered();
     ServiceDueMusicSourceExits(*engine, exitObservation);
     ObservePlayablePlayback(*engine, exitObservation);
-    /* Drain completion notifications; the user callback runs here, on the pumping
-     * thread, never on the audio thread. Audio-thread notifications carry the
-     * internal render-slot handle; before the caller sees one, the owning
-     * ledger entry is resolved and the handle is rewritten to the public
-     * ledger handle, so a render-slot handle never escapes. A notification that
-     * ends its voice (natural end or a fade reaching zero) then reaps the
-     * ledger entry, which is what turns the public handle stale. Non-voice
-     * notifications (voiceHandle 0, e.g. an arena-overflow degradation)
-     * pass through untranslated. */
-    VnNotification notification;
-    while (engine->notifications.TryPop(notification)) {
-        VnVoiceHandle renderHandle = 0;
-        bool deliver = true;
-        if (notification.voiceHandle != 0) {
-            renderHandle = notification.voiceHandle;
-            if (notification.type == VN_NOTIFY_VOICE_ENDED ||
-                notification.type == VN_NOTIFY_VOICE_STOPPED_BY_FADE ||
-                notification.type == VN_NOTIFY_VOICE_STOLEN) {
-#if HARKEN_ENGINE_DEV
-                const auto owner = engine->ledger.OwnerForRender(renderHandle);
-                if (owner.live) CapturePlayablePlaybackEnd(*engine, owner.ledgerSlot);
-#endif
-            }
-            const VnVoiceHandle publicHandle =
-                engine->ledger.ToPublic(renderHandle);
-            if (publicHandle != 0) {
-                notification.voiceHandle = publicHandle;
-                // A steal victim's terminal notification surfaces as
-                // STOLEN, never a raw ended/stopped-by-fade.
-                if ((notification.type == VN_NOTIFY_VOICE_ENDED ||
-                     notification.type == VN_NOTIFY_VOICE_STOPPED_BY_FADE) &&
-                    engine->ledger.IsStolen(renderHandle)) {
-                    notification.type = VN_NOTIFY_VOICE_STOLEN;
-                }
-            } else {
-                // No owning ledger entry: the callback must never see a
-                // render-slot handle, so this notification is dropped rather than
-                // delivered with an internal handle. Terminal cleanup below
-                // still runs against the saved render handle (a no-op if the
-                // entry was already reclaimed).
-                deliver = false;
-            }
-        }
-        if (deliver && engine->config.onNotification != nullptr) {
-            harken::detail::CallbackScope callbackScope(*engine);
-            try {
-                engine->config.onNotification(
-                    &notification, engine->config.notificationUserData);
-            } catch (...) {
-                engine->MarkCallbackFatal();
-                harken::detail::g_callbackExceptionPending = true;
-            }
-        }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        // The callback may have issued Vn_Term: the engine is detached and
-        // nothing of this update — the rest of this drain included — may
-        // touch it again. Run the deferred teardown and end the update.
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
-        // Any terminal outcome (including a rewritten STOLEN) ends the ledger
-        // entry so its slot and handle are reclaimed.
-        if (renderHandle != 0 &&
-            (notification.type == VN_NOTIFY_VOICE_ENDED ||
-             notification.type == VN_NOTIFY_VOICE_STOPPED_BY_FADE ||
-             notification.type == VN_NOTIFY_VOICE_STOLEN)) {
-            // The internal stop used to park a voice also reports a terminal
-            // render notification. Its binding rows are parked reservations,
-            // not ended-voice state, and must survive until return retargets
-            // them or EndParkedVoice releases them.
-            if (!IsParkedRenderHandle(*engine, renderHandle)) {
-                // Reclaim the voice's effect-parameter binding state on the
-                // delivered terminal path too. The orphan sweep below only
-                // covers voices whose terminal notification was dropped.
-                engine->meterProbes.NoteVoiceTerminal(
-                    *engine, engine->ledger.ToPublic(renderHandle),
-                    renderHandle);
-                engine->bindings.RemoveVoiceEffectInstances(renderHandle);
-                engine->params.ReleaseVoice(renderHandle);
-                engine->effectParamTargets.ClearObject(
-                    harken::EffectParamTargetStore::Scope::Voice,
-                    static_cast<std::uint64_t>(renderHandle),
-                    static_cast<std::uint32_t>(renderHandle >> 32));
-            }
-            engine->ledger.Reap(renderHandle);
-        }
-    }
+    if (const auto exit = DrainRenderNotifications(engine)) return *exit;
     /* Deferred starts: a voice whose start was deferred — by a steal or by a
      * resolved container onset delay — is serviced when its onset and victim
      * gates are open. An eligible resident PCM can park directly without a
@@ -2041,28 +2153,7 @@ VnResult Update(void) {
      * carry public handles (they are produced logic-side). In this engine
      * version they carry cancelled/failed pending-start completions. */
     VnNotification logicNotification;
-    while (engine->logicNotifications.TryPop(logicNotification)) {
-        if (engine->config.onNotification != nullptr) {
-            harken::detail::CallbackScope callbackScope(*engine);
-            try {
-                engine->config.onNotification(
-                    &logicNotification, engine->config.notificationUserData);
-            } catch (...) {
-                engine->MarkCallbackFatal();
-                harken::detail::g_callbackExceptionPending = true;
-            }
-        }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
-    }
+    if (const auto exit = DrainLogicNotifications(engine, logicNotification)) return *exit;
     /* Identity reclamation independent of notification delivery: a
      * notification is advisory and may be dropped by the reverse queue
      * before this drain, but the render slot still freed, so any ledger
@@ -2214,140 +2305,12 @@ VnResult Update(void) {
      * re-stages (one command per target per tick). */
     harken::PropertyPublisher& publisher = engine->propertyPublisher;
     publisher.Restage();
-    bool spatialIndicesPrepared = false;
-    const auto flushVoices = [&]() {
-        engine->params.FlushCommits(
-        [engine, &publisher, &spatialIndicesPrepared](
-            const harken::ParamCommit& commit) -> harken::FlushOutcome {
-            // The bank can still precede the captured start until EndService acknowledges it.
-            if (engine->variables.HasNativePublicationHold(commit.handle))
-                return harken::FlushOutcome::Retry;
-            /* Gather-phase defenses, applied before staging so the
-             * batch holds only pushable commits. Advisory identity liveness
-             * only: no render payload is accessed —
-             * the audio side stays the authority and no-ops a handle
-             * that dies after this look. */
-            if (engine->params.ForeignClaim(commit.handle,
-                                            commit.targetId)) {
-                return harken::FlushOutcome::Retry;
-            }
-            if (!engine->voices.IsAlive(commit.handle)) {
-                /* Voice ended: the commit is inert. Consumed,
-                 * uncounted — benign lifecycle, not degradation. */
-                return harken::FlushOutcome::Dropped;
-            }
-            harken::CommandRecord probe;
-            if (!MakeParamCommand(*engine, commit, &probe)) {
-                /* Poisoned value: consume, never retry. This drop is a
-                 * degradation the host can observe, so it counts — but
-                 * it is not a commit; no command reached the audio
-                 * thread. */
-                ++engine->paramDropCount;
-                return harken::FlushOutcome::Dropped;
-            }
-            harken::PropertyCommit staged;
-            staged.scopeKind = harken::kTargetScopeVoice;
-            staged.objectId = commit.handle;
-            staged.targetId = commit.targetId;
-            staged.resolved = commit.resolved;
-            staged.pan2d = commit.pan2d;
-            // Section 9.3: Variable-driven voice commits carry the
-            // tick's aggregated ramp (command construction only — the
-            // render-side ramp contract is unchanged).
-            staged.rampMs = commit.rampMs;
-            bool stagedOk = false;
-            if (commit.targetId == harken::kTargetVoicePan ||
-                commit.targetId == harken::kTargetVoiceWidth) {
-                staged.spatialMask = commit.targetId == harken::kTargetVoicePan
-                    ? harken::kSpatialPropertyPan : harken::kSpatialPropertyWidth;
-                staged.spatialWidth = commit.targetId == harken::kTargetVoiceWidth
-                    ? commit.resolved : 0.0f;
-                if (!spatialIndicesPrepared) {
-                    std::fill(engine->spatialPropertyGroupIndices.begin(), engine->spatialPropertyGroupIndices.end(), ~0u);
-                    spatialIndicesPrepared = true;
-                }
-                stagedOk = publisher.StageSpatial(staged,
-                    engine->spatialPropertyGroupIndices[static_cast<std::uint32_t>(commit.handle)]);
-            } else {
-                stagedOk = publisher.Stage(staged);
-            }
-            if (!stagedOk) {
-                /* This branch handles graphs whose one-tick dirty set
-                 * exceeds the command queue's capacity — a zone the
-                 * binding-instance bound cannot govern, because
-                 * spatializer-owned contributions dirty targets outside
-                 * it. All builds: the staged capacity-sized chunk
-                 * publishes whole, the overflow stays dirty and chunks
-                 * across successive ticks, so publication converges once
-                 * traffic settles; counted and logged. */
-                ++engine->paramBatchOverflowCount;
-                harken::LogRecord overflow{};
-                overflow.level = VN_LOG_ERROR;
-                overflow.code = harken::kLogCodePropertyBatchOverflow;
-                overflow.arg0 = publisher.StagedCount();
-                overflow.arg1 = publisher.BatchCapacity();
-                engine->logicLogRing.Push(overflow);
-                return harken::FlushOutcome::Retry;
-            }
-            return harken::FlushOutcome::Staged;
-        },
-        &engine->emitters);
-    };
-    /* Bus-target flush (sections 8 / 9.2): stage every dirty bus target's
-     * reduced value — neutral base + API-direct slot + Variable slot —
-     * into the SAME transactional batch as the voice commits, with the
-     * aggregated rampMs (max of changed contributors' transitionMs and a
-     * same-tick API-direct rampMs). Staged is not committed: the marks
-     * clean only when the whole batch is admitted (MarkCommitted from the
-     * publish push), so a deferred batch keeps every bus target dirty and
-     * re-stages at current values next tick. Wire defense mirrors the
-     * voice gather: a non-finite reduction, or a Bus Volume / Output Volume
-     * that cannot convert to a finite non-negative linear gain, is consumed, counted,
-     * never retried. The mute floor is applied only at wire time and must
-     * not launder an illegal resolved value into a staged commit. */
-    const auto flushBuses = [&]() {
-        engine->busTargets.FlushDirty([engine, &publisher](
-                                      std::uint32_t busIndex,
-                                      std::uint32_t targetId, float resolved,
-                                      std::uint32_t rampMs) -> bool {
-        if (engine->busTargets.ForeignClaim(busIndex, targetId)) {
-            return false;
-        }
-        if (!std::isfinite(resolved) ||
-            ((targetId == harken::kBusTargetBusVolume ||
-              targetId == harken::kBusTargetBusOutputVolume) &&
-             !harken::TryVolumeGainFromDb(resolved))) {
-            ++engine->paramDropCount;
-            engine->busTargets.MarkDropped(busIndex, targetId);
-            return false;
-        }
-        harken::PropertyCommit staged;
-        staged.scopeKind = harken::kTargetScopeBus;
-        staged.objectId = busIndex; // dense index: commands carry indices
-        staged.targetId = targetId;
-        staged.resolved = resolved;
-        staged.rampMs = rampMs;
-        if (!publisher.Stage(staged)) {
-            /* Same chunked degradation as the voice branch: the target
-             * stays dirty and re-presents next tick. */
-            ++engine->paramBatchOverflowCount;
-            harken::LogRecord overflow{};
-            overflow.level = VN_LOG_ERROR;
-            overflow.code = harken::kLogCodePropertyBatchOverflow;
-            overflow.arg0 = publisher.StagedCount();
-            overflow.arg1 = publisher.BatchCapacity();
-            engine->logicLogRing.Push(overflow);
-            return false;
-        }
-        return true;
-    });
-    };
     if (engine->propertyBusFirst) {
-        flushBuses();
-        flushVoices();
+        StageBusProperties(engine, publisher);
+        StageVoiceProperties(engine, publisher);
     } else {
-        flushVoices();
-        flushBuses();
+        StageVoiceProperties(engine, publisher);
+        StageBusProperties(engine, publisher);
     }
     engine->propertyBusFirst = !engine->propertyBusFirst;
     if (publisher.StagedCount() != 0) {
@@ -2370,28 +2333,7 @@ VnResult Update(void) {
      * Nothing between the primary drain and the pass produces further logic
      * notifications, so this one extra drain covers exactly the pass's
      * output. */
-    while (engine->logicNotifications.TryPop(logicNotification)) {
-        if (engine->config.onNotification != nullptr) {
-            harken::detail::CallbackScope callbackScope(*engine);
-            try {
-                engine->config.onNotification(
-                    &logicNotification, engine->config.notificationUserData);
-            } catch (...) {
-                engine->MarkCallbackFatal();
-                harken::detail::g_callbackExceptionPending = true;
-            }
-        }
-        if (harken::detail::g_callbackExceptionPending) {
-            if (harken::detail::g_termPending) {
-                harken::detail::TeardownEngine(engine);
-            }
-            return VN_DEVICE_ERROR;
-        }
-        if (harken::detail::g_termPending) {
-            harken::detail::TeardownEngine(engine);
-            return VN_OK;
-        }
-    }
+    if (const auto exit = DrainLogicNotifications(engine, logicNotification)) return *exit;
     harken::ReclaimRetiredAttenuationProfiles(*engine);
     /* Log-ring drain: the audio side pushed binary records wait-free;
      * text exists only here. Without a configured sink the records are

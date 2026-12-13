@@ -2,7 +2,6 @@
 
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
-#include "../PlayableRuntime.h"
 #include "../playback/ChildHandoff.h"
 
 namespace harken_api {

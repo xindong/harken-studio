@@ -2,9 +2,9 @@
 
 #include "../Engine.h"
 #include "../HarkenApiInternal.h"
-#include "../PlayableRuntime.h"
+#include "../container/TraversalPlan.h"
 #include "../playback/ChildHandoff.h"
-#include "PlaybackTypes.h"
+#include "FrontierOwnership.h"
 
 namespace harken_api {
 
