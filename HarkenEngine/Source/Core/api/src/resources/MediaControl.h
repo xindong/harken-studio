@@ -2,6 +2,8 @@
 
 #include <harken/Harken.h>
 
+#include <cstdint>
+
 namespace harken_api::MediaControl {
 VnResult RegisterPCM(VnSoundId soundId, const VnPCMDesc* desc);
 VnResult UnregisterPCM(VnSoundId soundId);
