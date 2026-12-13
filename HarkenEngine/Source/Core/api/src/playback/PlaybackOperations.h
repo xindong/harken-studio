@@ -8,7 +8,12 @@
 
 namespace harken_api {
 
+VnRuntimeFaultCategory RuntimeFaultForTransportReset(const harken::Engine& engine) noexcept;
+
 bool VolumeStagesConvertible(double voiceDb, double outputDb) noexcept;
+
+bool VoiceOutputTargetConvertible(const harken::Engine& engine,
+                                 VnVoiceHandle render, float outputDb) noexcept;
 
 double WireRatioFromCents(double cents);
 
@@ -18,6 +23,8 @@ bool MakeEffectParamCommand(
     float value, std::uint32_t effectType, harken::CommandRecord* out,
     const float* fullParamsOverride = nullptr,
     std::uint32_t fullParamCount = 0);
+
+bool AdmitSingleCommand(harken::Engine& engine);
 
 bool ReserveVoiceCommandTransport(harken::Engine& engine, std::uint32_t count,
     harken::CommandQueue::BatchReservation* reservation,
@@ -40,27 +47,6 @@ bool AppendTimelineBindingCommands(
     harken::Engine& engine, VnVoiceHandle render, std::uint32_t* commandIndex,
     const harken::VariableReadCutReader* reader = nullptr,
     std::uint32_t initialTargetMask = 0);
-
-std::uint64_t HandoffPreparationLimit(const harken::Engine& engine, std::uint64_t start) noexcept;
-
-bool ScheduleSourcePreparationHorizon(harken::Engine& engine, std::uint64_t* horizon) noexcept;
-
-bool ServicePendingScheduleChild(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& parent, harken::EngineScheduleAggregateChild& child,
-    std::uint64_t* blockingFrame) noexcept;
-
-void YieldSpeculativeLoopSelections(harken::Engine& engine,
-                                     const harken::PendingSelectionBatchCommitV1* inputs,
-                                     std::uint32_t count, std::uint64_t anchor) noexcept;
-
-bool IsCurrentVariableScheduleChild(harken::Engine& engine,
-    harken::EnginePlayableServiceRow& parent,
-    const harken::EnginePlayableServiceRow& pathChild) noexcept;
-
-void ServicePlayableStarts(harken::Engine& engine,
-                           std::uint64_t observedAudioSequence,
-                           std::uint64_t* blockingFrame,
-                           std::uint64_t* requiredPublicationFrame) noexcept;
 
 bool AnyBusVolumeClaimed(
     const harken::Engine& engine,
@@ -168,6 +154,9 @@ std::uint64_t NextVoiceSendIncarnation(harken::Engine& engine);
 
 VnResult PrepareInitialVoiceSends(harken::Engine& engine, VnVoiceHandle render,
     const harken::VoiceSendConfigs& sends);
+
+VnResult ApplyVoiceSendLive(harken::Engine& engine, VnVoiceHandle render,
+    std::uint32_t sendSlot, std::uint32_t targetBusIndex, float levelDb) noexcept;
 
 harken::TraceCallScribe TraceStateful(harken::Engine* engine,
                                      std::uint16_t callId) noexcept;

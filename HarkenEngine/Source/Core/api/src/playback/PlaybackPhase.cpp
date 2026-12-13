@@ -91,11 +91,11 @@
 #include "CompletionRecords.h"
 #include "PlaybackCancellation.h"
 #include "PlaybackCompletion.h"
-#include "PlaybackOperations.h"
 #include "PlaybackPhase.h"
 #include "PlaybackRetirement.h"
 #include "PlaybackTypes.h"
 #include "SharedStart.h"
+#include "../schedule/SchedulePublication.h"
 
 namespace harken_api {
 

@@ -93,12 +93,13 @@
 #include "../container/QueueResources.h"
 #include "../playback/CompletionRecords.h"
 #include "../playback/PlaybackCancellation.h"
-#include "../playback/PlaybackOperations.h"
 #include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTypes.h"
 #include "../playback/StartPublication.h"
+#include "SchedulePublication.h"
 #include "TimelineWorker.h"
 
+namespace harken_api {}
 using namespace harken_api;
 
 namespace harken {

@@ -62,6 +62,8 @@ const harken::ContainerChildProgramViewV2* FindQueueChild(
     const harken::ContainerProgramViewV3& program,
     std::uint32_t stableChildOrdinal) noexcept;
 
+using harken::PackedMonitorEffectHandle;
+
 bool AbortTimelineArm(harken::Engine& engine, harken::TimelineArmToken token,
     const harken::MonitorControlCause* cause = nullptr);
 

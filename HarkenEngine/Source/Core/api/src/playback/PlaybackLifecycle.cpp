@@ -97,12 +97,12 @@
 #include "PlaybackCompletion.h"
 #include "PlaybackControl.h"
 #include "PlaybackLifecycle.h"
-#include "PlaybackOperations.h"
 #include "PlaybackPreparation.h"
 #include "PlaybackRetirement.h"
 #include "PlaybackTypes.h"
 #include "SharedStart.h"
 #include "StartPublication.h"
+#include "../schedule/SchedulePublication.h"
 
 namespace harken_api {
 

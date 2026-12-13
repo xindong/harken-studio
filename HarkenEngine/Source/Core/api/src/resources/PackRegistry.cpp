@@ -89,6 +89,7 @@
 #include "PackAdmission.h"
 #include "PackValidation.h"
 
+namespace harken_api {}
 using namespace harken_api;
 
 namespace harken {

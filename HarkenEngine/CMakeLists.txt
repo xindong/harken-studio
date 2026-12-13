@@ -86,11 +86,13 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/action/DeferredMaterialization.cpp
     ${HARKEN_CORE_DIR}/api/src/action/EntryOwnership.cpp
     ${HARKEN_CORE_DIR}/api/src/action/PendingActions.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/SelectionReset.cpp
     ${HARKEN_CORE_DIR}/api/src/container/ContainerEntry.cpp
     ${HARKEN_CORE_DIR}/api/src/container/ContainerSelection.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/MusicTransition.cpp
     ${HARKEN_CORE_DIR}/api/src/container/OrdinarySuccessor.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/PendingOrdinarySelection.cpp
     ${HARKEN_CORE_DIR}/api/src/container/PendingVariableControl.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueueContinuation.cpp
     ${HARKEN_CORE_DIR}/api/src/container/QueuePlayback.cpp
@@ -102,9 +104,14 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlPlayback.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlReplacement.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableControlSettlement.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPreparation.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableGroupRetirement.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/CompletionRecords.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/MemberObservation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/NativeBacking.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/PlayableControl.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCancellation.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCompletion.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/PlaybackCoordinator.cpp
@@ -119,6 +126,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/resources/PackActivation.cpp
     ${HARKEN_CORE_DIR}/api/src/resources/PackRegistry.cpp
     ${HARKEN_CORE_DIR}/api/src/resources/PackValidation.cpp
+    ${HARKEN_CORE_DIR}/api/src/schedule/SchedulePublication.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineService.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineWorker.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp

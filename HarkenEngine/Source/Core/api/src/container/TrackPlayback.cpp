@@ -89,13 +89,13 @@
 #include "TrackPlayback.h"
 #include "../playback/CompletionRecords.h"
 #include "../playback/PlaybackCancellation.h"
-#include "../playback/PlaybackOperations.h"
 #include "../playback/PlaybackPreparation.h"
 #include "../playback/PlaybackRetirement.h"
 #include "../playback/PlaybackTemplates.h"
 #include "../playback/PlaybackTypes.h"
 #include "../playback/SharedStart.h"
 #include "../playback/VoicePublication.h"
+#include "../schedule/SchedulePublication.h"
 
 namespace harken_api {
 

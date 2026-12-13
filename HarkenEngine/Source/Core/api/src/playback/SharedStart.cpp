@@ -104,6 +104,7 @@
 #include "SharedStart.h"
 #include "StartPublication.h"
 #include "VoicePublication.h"
+#include "../schedule/SchedulePublication.h"
 
 namespace harken_api {
 

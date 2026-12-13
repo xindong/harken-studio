@@ -99,6 +99,7 @@
 #include "../playback/PlaybackTypes.h"
 #include "../playback/SharedStart.h"
 #include "../playback/VoicePublication.h"
+#include "../schedule/SchedulePublication.h"
 
 namespace harken_api {
 
