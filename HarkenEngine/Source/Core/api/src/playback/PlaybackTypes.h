@@ -6082,6 +6082,33 @@ struct PendingPrivateVcRootPublicationProof {
 
 enum class DirectPendingStartResult : std::uint8_t { Waiting, Filed, Refused };
 
+// --- bus audibility (mute/solo) ---
+//
+// Mute and solo are logic-side audibility state composed at the bus-volume
+// publish point: every published bus gain funnels through WireBusVolumeDb,
+// which substitutes a silence floor while the bus is effectively inaudible.
+// The BusTargetStore combine slots are never touched, so the authored volume
+// base and Variable contributions survive a mute/solo round trip untouched
+// and the changed-only reference keeps tracking the composed value.
+
+// Finite for the dB->linear conversion, but far below the float denormal
+// range, so the applied gain converts to exact linear zero.
+inline constexpr float kBusMuteFloorDb = -960.0f;
+
+// --- bus topology: cycle check, feeds-first sort, plan publish ---
+
+// Runs the combined tree+send graph's feeds-first topological sort (Kahn with
+// highest-index-ready selection, so a pure tree yields exactly descending index
+// — bit-identical to the pre-plan fold). An optional prospective edge (extraFrom
+// -> extraTo, both valid) is included so a connect can be cycle-checked before
+// its edge is committed, and an optional prospective tree-edge override
+// (treeChild's parent read as treeNewParent, both valid) so a reparent can be
+// cycle-checked the same way — both are pure read-only preflights. Writes the
+// order into `order` (busCount entries) when non-null. Returns true if acyclic
+// (every bus emitted), false if a cycle remains. Logic thread only (its
+// scratch is logic-side heap).
+using ProspectiveTopologyView = harken::ProspectiveTopologyView;
+
 harken::LogicCommitSequence ActionPlanCommitSequence(
     const ImmediateActionPlan& plan,
     harken::LogicCommitSequence currentSequence) noexcept;
@@ -7809,6 +7836,129 @@ bool PublishNativeScheduleTransition(NativeScheduleTransitionPreparation& native
 
 bool PrepareOriginalSingleNonVariableOwners(harken::Engine& engine,
     harken::EngineActionPlayScratch& scratch, harken::LogicCommitSequence sequence) noexcept;
+
+// Everything one staged v2 load carries into its prospective transaction.
+// Staging performs validation and allocation only; the transaction guard owns
+// every later reservation until the media commit transfers ownership.
+struct PackStaging {
+    harken::PackLogicImage image;
+    harken::PackTable::AlignedBuffer bytes;
+    std::vector<VnPackHandle> providers;
+    // Pack buses in a parent-first creation order (indices into
+// image.buses), computed during staging so apply's CreateBus calls
+    // always find their parents.
+    std::vector<std::uint32_t> busApplyOrder;
+    // Binding curves unpacked once during staging, reused at apply.
+    std::vector<harken::UnpackedBindingCurve> bindingCurves;
+    // Ledger content, fully built during staging so the apply only moves
+    // it (no bookkeeping allocation after the first mutation).
+    harken::PackLogicRecord stagedRecord;
+    // Pack-table media entry records, prebuilt during staging for the
+    // same reason: the apply's media step only stamps cookies and moves.
+    std::vector<harken::PackEntry> mediaEntries;
+    harken::PackTable::PreparedLoadToken loadToken;
+    harken::PackLogicStore::PreparedClaimToken claimToken;
+    harken::PackPendingRevision transaction;
+};
+
+// The combined bus graph of {live engine state + this pack's buses and
+// sends}, on provisional dense indices: existing buses keep theirs, pack
+// bus i sits at busCount() + i. Only the SHAPE matters here (staging
+// cycle and control-loop checks); apply re-resolves real indices and the
+// plan republish re-sorts real state.
+struct CombinedBusGraph {
+    const harken::Engine* engine = nullptr;
+    const harken::PackLogicImage* image = nullptr;
+    std::uint32_t existing = 0;
+    std::uint32_t total = 0;
+    // Replace-staging overrides: when addSends is non-null it supplies
+    // the prospective edges INSTEAD of image->busSends, and removeSends
+    // names live edges the revision deletes (skipped from the existing
+    // adjacency). The load path leaves both null. Kept buses resolve to
+    // their live dense index through IndexOf's live-first order, so the
+    // provisional slots their image entries occupy are isolated source
+    // nodes that never affect reachability or acyclicity.
+    const std::vector<harken::PackBusSendEntry>* addSends = nullptr;
+    const std::vector<harken::PackBusSendEntry>* removeSends = nullptr;
+    VnPackHandle replaceDynamicRouteOwner = 0;
+
+    std::uint32_t IndexOf(VnBusId id) const {
+        const std::uint32_t live = engine->buses.FindIndex(id);
+        if (live != harken::kInvalidBusIndex) {
+            return live;
+        }
+        for (std::size_t i = 0; i < image->buses.size(); ++i) {
+            if (image->buses[i].busId == id) {
+                return existing + static_cast<std::uint32_t>(i);
+            }
+        }
+        return harken::kInvalidBusIndex;
+    }
+
+    // Parent of a combined node (itself for the master).
+    std::uint32_t ParentOf(std::uint32_t node) const {
+        if (node < existing) {
+            return engine->buses.ParentOf(node);
+        }
+        return IndexOf(image->buses[node - existing].parentBusId);
+    }
+
+    template <typename Fn>
+    void ForEachSendTarget(std::uint32_t from, Fn&& fn) const {
+        if (from < existing) {
+            for (const auto& edge : engine->busSends.From(from)) {
+                const auto to = edge.target;
+                if (removeSends != nullptr) {
+                    bool removed = false;
+                    for (const harken::PackBusSendEntry& gone : *removeSends) {
+                        if (IndexOf(gone.fromBusId) == from &&
+                            IndexOf(gone.toBusId) == to) {
+                            removed = true;
+                            break;
+                        }
+                    }
+                    if (removed) {
+                        continue;
+                    }
+                }
+                fn(to);
+            }
+            engine->dynamicRoutes.ForEachDefinition(
+                [&](const harken::DynamicRouteDefinition& route) {
+                    if (replaceDynamicRouteOwner != 0 &&
+                        route.ownerCookie == replaceDynamicRouteOwner) {
+                        return;
+                    }
+                    if (route.sourceKind == VN_DYNAMIC_SOURCE_BUS &&
+                        route.sourceIndex == from) {
+                        fn(route.targetBusIndex);
+                    }
+                });
+        }
+        const std::vector<harken::PackBusSendEntry>& prospective =
+            addSends != nullptr ? *addSends : image->busSends;
+        for (const harken::PackBusSendEntry& send : prospective) {
+            const std::uint32_t f = IndexOf(send.fromBusId);
+            if (f == from) {
+                const std::uint32_t to = IndexOf(send.toBusId);
+                if (to != harken::kInvalidBusIndex) {
+                    fn(to);
+                }
+            }
+        }
+        for (const harken::PackEffectDynamicRouteEntry& route :
+             image->dynamicRoutes) {
+            const std::uint32_t source = IndexOf(route.sourceId);
+            if (source == from) {
+                const std::uint32_t target =
+                    IndexOf(route.targetBusId);
+                if (target != harken::kInvalidBusIndex) {
+                    fn(target);
+                }
+            }
+        }
+    }
+};
 
 // One stack-bound visit. References remain valid only while the coordinator
 // owns the control lane. No visit state is retained by the render thread.

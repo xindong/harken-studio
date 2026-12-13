@@ -116,6 +116,9 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/playback/StartPublication.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/StreamPreparation.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/VoicePublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/PackActivation.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/PackRegistry.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/PackValidation.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineService.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineWorker.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildHandoff.cpp
