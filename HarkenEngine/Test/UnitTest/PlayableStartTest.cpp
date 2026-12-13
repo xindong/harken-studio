@@ -18151,7 +18151,8 @@ TEST(PlayableStart, TrackOwnsItsRepeatCountAndRetainsLeafCounts) {
         config.renderWorkerCount = workers;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
-        auto& engine = *session.Engine();
+        harken::detail::TimelineControlScope control;
+        auto& engine = *harken::detail::EngineForCurrentOperation();
         std::vector<float> samples(512, 0.2f);
         std::fill_n(samples.begin(), 96, 0.1f);
         const auto pcm = harkentest::MonoDesc(samples, 48000);
@@ -18626,7 +18627,8 @@ TEST(PlayableStart, CroppedTrackRepeatUsesPreparedNativeChildrenAndRollsBackEmpt
         config.renderWorkerCount = workers;
         harkentest::EngineSession session(config);
         ASSERT_EQ(VN_OK, session.InitResult());
-        auto& engine = *session.Engine();
+        harken::detail::TimelineControlScope control;
+        auto& engine = *harken::detail::EngineForCurrentOperation();
         std::vector<float> samples(shape == 4 ? 512u : 1600u, 0.2f);
         std::fill_n(samples.begin(), 400, 0.1f);
         if (shape != 4) std::fill(samples.begin() + 1200, samples.end(), 0.3f);

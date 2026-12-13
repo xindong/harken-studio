@@ -8455,7 +8455,7 @@ std::vector<std::uint8_t> BuildImmediateContainerPlayPack(
 std::vector<std::uint8_t> ImmediateTrackPlayPartitionPayload(
     std::uint64_t packStableId, std::uint64_t partitionRevision,
     VnObjectId actionId, VnObjectId trackId, VnObjectId soundId,
-    std::uint64_t contentRevision) {
+    std::uint64_t contentRevision, std::uint32_t playCount) {
     PlayablePropertyProgramViewV1 sound = MakeSoundProperty(soundId);
     sound.contentRevision = contentRevision;
     sound.programSemanticFingerprint = ComputePlayablePropertyFingerprintV1(sound);
@@ -8470,6 +8470,7 @@ std::vector<std::uint8_t> ImmediateTrackPlayPartitionPayload(
     trackProperty.payload = DelayedPlayPayload();
     trackProperty.programSemanticFingerprint =
         ComputePlayablePropertyFingerprintV1(trackProperty);
+    if (playCount != 1) SetContainerPropertyLoopCount(&trackProperty, playCount);
     const PlayableRefV1 trackRef = PlayableRefFromProperty(trackProperty);
     const PlayableRefV1 soundRef = PlayableRefFromProperty(sound);
 
@@ -8539,7 +8540,7 @@ std::vector<std::uint8_t> BuildImmediateTrackPlayPack(
     std::uint64_t packStableId, std::uint64_t contentRevision,
     std::uint64_t partitionRevision, VnObjectId actionId,
     VnObjectId trackId, VnObjectId soundId,
-    std::vector<float> planar) {
+    std::vector<float> planar, std::uint32_t playCount = 1) {
     const float* channels[1] = {planar.data()};
     std::uint64_t mediaRevision = 0;
     EXPECT_TRUE(ComputeMediaPcmContentRevisionV1(
@@ -8552,7 +8553,7 @@ std::vector<std::uint8_t> BuildImmediateTrackPlayPack(
     builder.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, packStableId,
                      ImmediateTrackPlayPartitionPayload(
                          packStableId, partitionRevision, actionId, trackId,
-                         soundId, mediaRevision));
+                         soundId, mediaRevision, playCount));
     builder.AddMedia(soundId, std::move(planar));
     return builder.Build();
 }
@@ -10921,6 +10922,48 @@ TEST(PackCompositionContract, HostRunsNestedLayersAndDefersCallbacksUntilUpdate)
 TEST(PackCompositionContract, HostStartsDelayedSiblingWithoutUpdatesAndHonorsStop) {
     CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, false);
     CheckHostActionWithoutUpdates(ContainerBatchShape::TimedSibling, true);
+}
+
+TEST(PackCompositionContract, PostedTrackKeepsRepeatedAudioOnItsSampleBoundary) {
+    constexpr auto action = harkentest::ObjectId(3003);
+    constexpr unsigned length = 349;
+    constexpr unsigned frames = 64;
+    constexpr unsigned repeats = 4;
+    auto signal = harkentest::MakeDC(length, 0.125f);
+    signal.front() = 0.375f;
+    const std::string paths[] = {
+        WriteTemp("host-repeat-init.pack", BuildInit()),
+        WriteTemp("host-repeat-track.pack", BuildImmediateTrackPlayPack(
+            33, 1, 9, action, harkentest::ObjectId(4510), harkentest::ObjectId(4511), signal, repeats))};
+    auto config = MakeNullConfig(16, frames, 48000);
+    config.deviceMode = VN_DEVICE_HOST;
+    config.deviceChannelLayout = VN_CHANNEL_LAYOUT_STEREO;
+    EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    ASSERT_NO_FATAL_FAILURE(ActivateHostActionPacks(paths));
+    VnPostActionDesc post{};
+    post.structSize = sizeof(post);
+    post.actionId = action;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    std::array<float, frames * 2> pcm{};
+    unsigned heard = 0;
+    for (unsigned block = 0; block < 48; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(VN_OK, Vn_RenderHostOutput(pcm.data(), frames, 2));
+        for (unsigned i = 0; i < frames; ++i) {
+            if (heard == 0 && pcm[2 * i] == 0.0f) continue;
+            const float expected = heard < repeats * length ? signal[heard % length] : 0.0f;
+            ASSERT_NEAR(expected, pcm[2 * i], 0.0001f) << heard;
+            ++heard;
+        }
+    }
+    ASSERT_GE(heard, repeats * length);
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
 }
 
 void CheckImmediateRepost(ContainerBatchShape shape, std::uint32_t layers, bool paced) {
