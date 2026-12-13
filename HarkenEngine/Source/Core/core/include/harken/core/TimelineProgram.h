@@ -118,6 +118,7 @@ struct TimelineProgramView {
     TimelineProgramRole role = TimelineProgramRole::Voice;
     const AuthoredStopFenceDescriptor* authoredStopFence = nullptr;
     TimelineProgramReadFence* readFence = nullptr;
+    const std::atomic<ProgramGeneration>* cancelledStartGeneration = nullptr;
 };
 
 struct OwningTimelineProgram {

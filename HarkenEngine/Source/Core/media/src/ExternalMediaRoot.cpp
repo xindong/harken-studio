@@ -186,17 +186,27 @@ std::uint64_t ExternalMediaLocator::Observe(const std::shared_ptr<Observer>& obs
 }
 
 VnResult ExternalMediaLocator::Acquire(VorbisCodec* codec, std::size_t budget,
-                                     std::shared_ptr<const PackMediaRange>& out) const try {
-    std::lock_guard lock(mutex_);
+                                     std::shared_ptr<const PackMediaRange>& out,
+                                     StreamReadCancellation cancellation) const try {
+    // Only synchronous trace/replay preparation owns the observer.
+    const bool background = cancellation.requested != nullptr;
+    std::shared_ptr<Observer> observer;
+    std::uint64_t token = 0;
+    if (!background) {
+        std::lock_guard lock(mutex_);
+        observer = observer_.lock();
+        token = traceToken_;
+    }
+    if (cancellation.IsCancelled()) return VN_CONTENT_NOT_LOADED;
     std::shared_ptr<const StreamByteSource> source;
     auto result = root_ ? root_->Open(id_, language_, source) : replayOpen_(source);
-    const auto observer = observer_.lock();
-    if (observer) observer->onOpen(traceToken_, result, source);
+    if (observer) observer->onOpen(token, result, source);
     if (result != VN_OK) return result;
+    if (cancellation.IsCancelled()) return VN_CONTENT_NOT_LOADED;
     RuntimeMedia media;
-    result = OpenRuntimeMedia(source, 0, source->ByteCount(), budget, media);
-    if (result == VN_OK) result = PrepareRuntimeMediaRange(codec, media, budget, out);
-    if (result != VN_OK && observer) observer->onPrepareFailure(traceToken_, result);
+    result = OpenRuntimeMedia(source, 0, source->ByteCount(), budget, media, cancellation);
+    if (result == VN_OK) result = PrepareRuntimeMediaRange(codec, media, budget, out, background);
+    if (result != VN_OK && observer) observer->onPrepareFailure(token, result);
     return result;
 } catch (const std::bad_alloc&) {
     return VN_PACK_RESIDENT_CAPACITY;

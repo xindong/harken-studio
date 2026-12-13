@@ -765,7 +765,21 @@ struct EngineQueueChainFuture {
     bool privateCleanupPending = false;
 };
 
+struct EnginePreparedLoopSound {
+    CommittedTransactionRef transaction{};
+    EngineQueueProgramBank* bank = nullptr;
+    PlayableControlReason failure = PlayableControlReason::None;
+    std::uint64_t streamFloor = 0;
+    LogicCommitSequence streamTicket = 0;
+    LogicCommitSequence pendingMediaTicket = 0;
+    SelectionDeltaRefV1 selection{};
+    PlayableInstanceHandle precedingChild = 0;
+    std::uint64_t precedingEpoch = 0;
+    std::uint32_t ordinal = 0;
+};
+
 struct EngineQueueProgramBankBody : EngineQueueScheduleColumns {
+    EnginePreparedLoopSound followingLoopSound{};
     static constexpr std::size_t kProgramCapacity = 2u * kMaxKnownScheduleLeaves;
     static constexpr std::size_t kEventsPerProgram = 2u;
     static constexpr std::size_t kEventCapacity = kEventsPerProgram * kProgramCapacity;
@@ -793,6 +807,7 @@ struct EngineQueueProgramBank : EngineQueueProgramBankBody {
     QueueContinuationLane continuationLane;
     EngineQueueChainFuture chain;
     EngineQueueScheduleStorage::Loan scheduleStorageLoan;
+    std::atomic<ProgramGeneration> cancelledStartGeneration{0};
     TimelineProgramReadFence readFence;
     class OriginalReservation {
     public:
@@ -910,15 +925,17 @@ struct EngineQueueProgramBank : EngineQueueProgramBankBody {
 
     // Callers still own the actual program/observer/read-fence qualification.
     bool TryResetStorage() noexcept {
-        if (HasOriginalLifetimeOwners() || continuationLane.Active() || chain.original.Valid() ||
+        if (followingLoopSound.bank != nullptr || HasOriginalLifetimeOwners() || continuationLane.Active() || chain.original.Valid() ||
             chain.following != nullptr || chain.sourceReader.Valid() ||
             chain.retiringPredecessor.generation != 0) return false;
         chain = {};
+        followingLoopSound = {};
         for (const auto token : members) if (token.Valid()) return false;
         scheduleStorageLoan.Reset();
         programCount = 0; eventCount = 0; curveCount = 0; aggregateCount = 0;
         groups = {}; transition = {};
         supersededRoot = 0; logicalChild = 0; supersededEpoch = 0;
+        cancelledStartGeneration.store(0, std::memory_order_relaxed);
         readFence.ResetAfterSafeRetirement();
         occupied = false; published = false; heldByOwner = false;
         return true;
@@ -1974,9 +1991,11 @@ struct EngineQueueServicePayload {
     std::uint32_t queueCurrentTailFrames = 0;
     std::uint32_t queueSuccessorTailFrames = 0;
     VoiceReleaseObserver queueArrivalCurrentRelease{};
+    VnVoiceHandle preparedTerminalRender = 0;
 };
 
 struct EngineServiceFeatureArrays {
+    EnginePreparedLoopSound preparedLoopSound{};
     EngineQueueRuntimeViews queueRuntimeViews;
     EngineDiscreteRetargetStorage discreteRetarget;
     EngineQueueFutureFilingLayout queueFiling{};
@@ -2138,6 +2157,7 @@ struct EngineScheduleAggregateChild {
     PlayableControlReason reason = PlayableControlReason::None;
     bool logicalComplete = false;
     bool resourcesReleased = false;
+    bool replacedBeforeOnset = false;
     bool lifecycleOwned = false;
     bool pendingEntry = false;
     bool musicFromEntry = false;
@@ -2146,6 +2166,19 @@ struct EngineScheduleAggregateChild {
     std::uint32_t sourceCohortSide = UINT32_MAX;
     std::uint16_t sourceCohortMember = UINT16_MAX;
     std::unique_ptr<EngineScheduleAggregateState> preparedOrdinary;
+};
+
+// Keep the borrowed pending entry stable. Published children live in the parent's
+// schedule records and advance in playback order, even if several finish in one block.
+struct EngineOrdinaryChildHandoff {
+    std::uint64_t callerSeed = 0;
+    std::uint64_t acceptedPostOrdinal = 0;
+    EngineScheduleAggregateChild entry;
+    SelectionDeltaRefV1 selection{};
+    PlayableInstanceHandle predecessor = 0;
+    std::uint64_t predecessorEpoch = 0;
+    std::vector<EnginePlayableServiceReference> published;
+    std::size_t withdrawFrom = SIZE_MAX;
 };
 
 struct EngineMusicScheduleBatch {
@@ -2202,6 +2235,9 @@ struct EngineTrackRepeatState {
 };
 
 struct EngineOrdinaryScheduleState {
+    bool selectAtSoundOnset = false;
+    std::uint32_t replacementIteration = UINT32_MAX;
+    std::uint64_t replacementOffset = 0;
     EngineScheduleChildPropertyContext prefix;
     std::vector<std::unique_ptr<EngineMusicScheduleBatch>> batches;
     std::uint64_t callerSeed = 0;
@@ -2391,6 +2427,7 @@ public:
     EnginePlayableServiceReference sourceCohortFailureOwner{};
     EnginePlayableServiceReference scheduleSourceSyncOwner{};
     std::unique_ptr<EngineScheduleAggregateChild> scheduleTerminalChild;
+    std::unique_ptr<EngineOrdinaryChildHandoff> ordinaryChildHandoff;
     std::unique_ptr<std::vector<EngineScheduleAggregateChild>> scheduleVariableChildren;
     std::uint32_t memberRelationHead = UINT32_MAX;
     std::uint32_t memberRelationCount = 0;
@@ -2431,6 +2468,8 @@ public:
     bool actionPrepared = false;
     LogicCommitSequence ticket = 0;
     CommittedTransactionRef ordinaryStartTransaction{};
+    // A frozen Start can outlive the Stop command, but never its service row.
+    std::atomic<ProgramGeneration> cancelledStartGeneration{0};
     bool ordinaryStartPageRemoved = false;
     bool ordinaryStartCancelFault = false;
     bool playableNotificationDone = false;
@@ -2480,6 +2519,7 @@ public:
     EngineServiceArrayView<SelectionDeltaRefV1, kSelectionPathNodeCapacity> selectionDeltas{};
     EngineServiceArrayView<std::uint32_t, kSelectionPathNodeCapacity> selectedChildOrdinals{};
     std::uint32_t selectionCount = 0;
+    std::unique_ptr<EnginePendingSelectionBatch> onsetSelection;
     std::uint32_t selectionDeltaCount = 0;
     SelectionSeedProbeCopyV1 selectionSeedProbe{};
     std::uint64_t variableControlAcceptedEpoch = 0;
@@ -2673,6 +2713,14 @@ public:
     const EngineQueueRuntimeViews& QueueRuntimeViews() const noexcept {
         assert(featureArrays_ != nullptr);
         return featureArrays_->queueRuntimeViews;
+    }
+    EnginePreparedLoopSound& PreparedLoopSound() noexcept {
+        assert(featureArrays_ != nullptr);
+        return featureArrays_->preparedLoopSound;
+    }
+    const EnginePreparedLoopSound& PreparedLoopSound() const noexcept {
+        assert(featureArrays_ != nullptr);
+        return featureArrays_->preparedLoopSound;
     }
     EngineQueueFutureFilingLayout& QueueFiling() noexcept {
         assert(featureArrays_ != nullptr);
@@ -2941,6 +2989,7 @@ public:
         containerInstances.Clear();
         selectionPath.Clear();
         if (featureArrays_ != nullptr) {
+            featureArrays_->preparedLoopSound = {};
             featureArrays_->queueFiling = EngineQueueFutureFilingLayout{};
             featureArrays_->variableControlPropertyRoot = {};
             featureArrays_->initialLaneDiscreteGroup = {};
@@ -3496,6 +3545,7 @@ struct EngineImmediateEntryAttempt {
     InitialSoundQueueCohortReceipt soundQueueCohort{};
     std::uint64_t initialEntryFrame = 0;
     bool initialMediaWaitAllowed = false;
+    bool hasTimedPlaySibling = false;
     std::uint64_t entryQuantum = 0;
     std::uint64_t lastQuantum = 0;
     std::uint32_t entryEventCount = 0;
@@ -6211,7 +6261,11 @@ struct Engine {
                 !root.Valid() && !source.Valid() &&
                 !body.Valid() && !arm.Valid() && !release.Valid() && !retirement.Valid() &&
                 nativeReplacement.Empty() && !replacementVoice.HasStorage() && !nativeBindingBacking.Valid() &&
-                !nativeVoiceBacking.Valid() && nativeLedgerBacking.Empty() && !nativeMonitorBacking.Valid() &&
+                !nativeVoiceBacking.Valid() && nativeLedgerBacking.Empty() &&
+#if HARKEN_ENGINE_DEV
+                // In the release edition the no-op monitor backing is always valid.
+                !nativeMonitorBacking.Valid() &&
+#endif
                 !nativePlayBacking.Valid() &&
                 !nativeMemberBacking.Valid() && !nativeRelationBacking.Valid() &&
                 !nativeProgramBacking.Valid() && !nativeScheduleBacking.Valid() &&
@@ -14290,7 +14344,9 @@ public:
     std::vector<EngineScheduleSourceServiceWork> scheduleSourceSettlementWork;
     std::vector<EnginePlayableServiceReference> scheduleSourcePublicationWork;
     EngineScheduleSourceServicePhase scheduleSourceServicePhase = EngineScheduleSourceServicePhase::Idle;
+    bool callerOwnsTimeline = false;
     std::uint64_t scheduleSourceObservedAudioSequence = 0;
+    std::uint64_t controlUpdateQuanta = 0;
     GrowingRowStorage<EngineMemberProgramRecord> memberProgramRecords;
     std::uint32_t retiredMemberProgramCount = 0;
     GrowingRowStorage<EnginePlayableMemberRecord> playableMemberRecords;
@@ -16253,9 +16309,10 @@ inline bool ActionConsumerCanReachImmediateQuantum(
         (effectiveCapacity / 2 >= maxSlicesPerPage || effectiveCapacity >= preparedSliceRows);
 }
 
-// The live engine instance, or nullptr outside Init/Term. For host and test
-// code only; never reachable through the public header.
+// An unrestricted borrow transfers timeline ownership to the caller until Term.
 Engine* ActiveEngine();
+// Only for operations already synchronized with the engine. Do not retain the pointer.
+Engine* EngineForCurrentOperation() noexcept;
 bool ResetPlayableServiceDeferredForTests(Engine& engine, EnginePlayableServiceRow& row) noexcept;
 bool CanResetActionPlayScratchForTests(EngineActionPlayScratch& scratch) noexcept;
 bool ProvePrivateInitialVcLaneTransferForTests(Engine&, EngineActionPlayScratch&) noexcept;
@@ -16282,7 +16339,7 @@ bool CancelPreparedOccurrenceOwnerForTests(
 class VariableOperationScope {
 public:
     explicit VariableOperationScope(Engine* engine, bool hold = true) noexcept
-        : engine_(engine), activeEngine_(engine != nullptr && detail::ActiveEngine() == engine), hold_(hold) {
+        : engine_(engine), activeEngine_(engine != nullptr && detail::EngineForCurrentOperation() == engine), hold_(hold) {
         if (engine_ != nullptr && hold_) ++engine_->variableOperationDepth;
     }
     ~VariableOperationScope() noexcept;

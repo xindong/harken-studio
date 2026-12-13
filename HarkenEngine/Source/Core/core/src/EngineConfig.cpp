@@ -313,6 +313,9 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
     std::uint32_t virtualVoiceCapacity = resolved.voiceCapacity.Virtual();
     resolved.nullDevice = (config->deviceMode == VN_DEVICE_NULL || hostDevice);
     resolved.hostDevice = hostDevice;
+    // Pull hosts can consume several blocks in a burst. Reserve a second
+    // window for preparing successors without increasing the onset lead.
+    if (hostDevice) resolved.scheduleHorizonFrames *= 2;
     if (config->sampleRate != 0) {
         resolved.mixRate = ResolvedMixRateConfig(
             config->sampleRate, MixRateResolution::ExplicitRequest);

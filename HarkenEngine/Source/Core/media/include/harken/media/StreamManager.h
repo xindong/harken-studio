@@ -97,8 +97,20 @@ public:
         std::uint64_t loopEndFrame = 0;
     };
 
+    // The control owner retains each request until adoption or cancellation.
+    // The I/O lane publishes result and opened with a release store to complete.
+    struct SourceOpen {
+        std::shared_ptr<const PackMediaRange> input;
+        std::shared_ptr<const PackMediaRange> opened;
+        std::shared_ptr<const VorbisStreamMedia> vorbis;
+        bool compactCodebooks = false;
+        std::atomic<bool> cancelled{false};
+        std::atomic<bool> complete{false};
+        VnResult result = VN_BACKPRESSURE;
+    };
     VnResult ResolvePackSource(const std::shared_ptr<const PackMediaRange>& range,
-                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr);
+                               StreamFacts* out, std::shared_ptr<const PackMediaRange>* preparationLease = nullptr,
+                               std::shared_ptr<SourceOpen>* pending = nullptr);
 
     // Facts by file index rather than id — the generation-pinned lookup a
     // deferred stream start uses so it begins on the file it was admitted
@@ -107,6 +119,9 @@ public:
     // only.
     bool FactsForFileIndex(std::uint32_t fileIndex, StreamFacts* out) const;
 
+    // A resolved external range must remain pinned across retries until
+    // a pending start or a stream slot owns this exact source generation.
+    bool NeedsPreparationLease(std::uint32_t fileIndex, std::uint64_t sourceGeneration) const noexcept;
     bool AcquirePendingRef(std::uint32_t fileIndex);
     void ReleasePendingRef(std::uint32_t fileIndex);
 
@@ -478,12 +493,14 @@ private:
     // Closes retiring files whose active and pending counts both drained.
     // Streaming thread, under the mutex (m_files mutation).
     VnResult ResolveOpenedPackSource(const std::shared_ptr<const PackMediaRange>& range, StreamFacts* out,
-                                   const std::shared_ptr<const ExternalMediaLocator>& locator);
+                                   const std::shared_ptr<const ExternalMediaLocator>& locator,
+                                   std::shared_ptr<const VorbisStreamMedia> preparedVorbis = {});
     void CloseDrainedRetiringFiles();
     void ServeSlots();
 
     struct IoLane {
-        enum class Kind { Chunk, Cleanup } kind = Kind::Chunk;
+        enum class Kind { Chunk, Cleanup, Open } kind = Kind::Chunk;
+        std::shared_ptr<SourceOpen> open;
         std::atomic<unsigned> state{0}; // idle, queued, running, completed
         std::atomic<bool> cancelled{false};
         ChunkJob chunk;
@@ -547,6 +564,8 @@ private:
     std::condition_variable m_ioWake;
     std::condition_variable m_steadyWake;
     std::deque<StreamSlot*> m_readySteady; // one entry per outstanding steady slot
+    VnResult OpenSource(SourceOpen& job);
+    std::deque<std::weak_ptr<SourceOpen>> m_sourceOpens;
     std::unique_ptr<StreamFile> m_cleanup;
     struct RefillCandidate {
         StreamSlot* slot;

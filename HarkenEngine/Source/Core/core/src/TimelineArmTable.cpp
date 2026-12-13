@@ -3773,6 +3773,34 @@ bool TimelineArmTable::AcknowledgeLogicalComplete(
     return expected != 0;
 }
 
+TimelineArmOperationDisposition TimelineArmTable::CancelUnclaimedPlainStarts(
+    const std::vector<TimelineArmToken>& starts) noexcept {
+    using Result = TimelineArmOperationDisposition;
+    std::size_t held = 0;
+    auto result = Result::Cancelled;
+    for (const auto token : starts) {
+        auto* row = Resolve(token);
+        if (row == nullptr) { result = Result::Stale; break; }
+        if (row->reservation.test_and_set(std::memory_order_acquire)) { result = Result::Deferred; break; }
+        ++held;
+        if (!IdentityMatches(*row, token) || row->renderSlot != token.renderSlot ||
+            row->renderGeneration != token.renderGeneration) { result = Result::Stale; break; }
+        const auto state = row->state.load(std::memory_order_acquire);
+        if (state == ArmState::AudioClaimed || state == ArmState::Started ||
+            row->startedBlockSequence.load(std::memory_order_acquire) != 0) { result = Result::Claimed; break; }
+        if ((state != ArmState::PendingApply && state != ArmState::Armed && state != ArmState::Published &&
+             state != ArmState::CancelRequested) || row->parentGroup.Valid() || row->authoredControl.operation != nullptr ||
+            row->frontierOperation.Valid() || row->frontierAdmission != nullptr ||
+            row->nativePrivateWithdrawn.load(std::memory_order_acquire) ||
+            ActiveBoundAudioProofLease(row, token) != nullptr) { result = Result::Ineligible; break; }
+    }
+    // No arm changes until the whole set excludes the audio apply proofs.
+    if (result == Result::Cancelled)
+        for (const auto token : starts) rows_[token.slot].state.store(ArmState::CancelRequested, std::memory_order_release);
+    while (held != 0) rows_[starts[--held].slot].reservation.clear(std::memory_order_release);
+    return result;
+}
+
 bool TimelineArmTable::RequestCancel(TimelineArmToken token, bool* newlyCancelled) noexcept {
     if (newlyCancelled != nullptr) *newlyCancelled = false;
     Row* row = Resolve(token);
