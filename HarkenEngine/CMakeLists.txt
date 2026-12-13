@@ -78,6 +78,7 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/MiniaudioImpl.cpp
     ${HARKEN_CORE_DIR}/api/src/HarkenApi.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionAdmissionPlan.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionControl.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionPublication.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionQueueReset.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionReservation.cpp
@@ -109,12 +110,20 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/container/VariableGroupPublication.cpp
     ${HARKEN_CORE_DIR}/api/src/container/VariableGroupRetirement.cpp
     ${HARKEN_CORE_DIR}/api/src/control/Audibility.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/BindingCommands.cpp
     ${HARKEN_CORE_DIR}/api/src/control/BindingControl.cpp
     ${HARKEN_CORE_DIR}/api/src/control/BindingDescriptors.cpp
     ${HARKEN_CORE_DIR}/api/src/control/Diagnostics.cpp
     ${HARKEN_CORE_DIR}/api/src/control/DiagnosticsSupport.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/EngineSession.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/HostMonitor.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/Parameters.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/SpatialControl.cpp
     ${HARKEN_CORE_DIR}/api/src/control/VoiceAdmission.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceCommands.cpp
     ${HARKEN_CORE_DIR}/api/src/control/VoiceControl.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceEffects.cpp
+    ${HARKEN_CORE_DIR}/api/src/control/VoiceProperties.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/ChildService.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/CompletionRecords.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/MemberObservation.cpp
@@ -131,13 +140,17 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/playback/StartPublication.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/StreamPreparation.cpp
     ${HARKEN_CORE_DIR}/api/src/playback/VoicePublication.cpp
+    ${HARKEN_CORE_DIR}/api/src/resources/MediaControl.cpp
     ${HARKEN_CORE_DIR}/api/src/resources/PackActivation.cpp
     ${HARKEN_CORE_DIR}/api/src/resources/PackRegistry.cpp
     ${HARKEN_CORE_DIR}/api/src/resources/PackValidation.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/SchedulePublication.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineService.cpp
     ${HARKEN_CORE_DIR}/api/src/schedule/TimelineWorker.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusEffects.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/BusGraph.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusProperties.cpp
+    ${HARKEN_CORE_DIR}/api/src/topology/BusTopology.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/Routing.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/SignalBindings.cpp
     ${HARKEN_CORE_DIR}/api/src/topology/TopologyPublication.cpp

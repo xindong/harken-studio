@@ -16,6 +16,17 @@ VnResult PrepareAndApplyInitialPackLogic(
 
 void ReclaimRetiredAttenuationProfiles(Engine& engine) noexcept;
 
+VnResult ActivateCanonicalPackSetV1(
+    Engine& engine, const VnCanonicalPackSetActivationDescV1* desc,
+    VnCanonicalPackSetActivationReportV1* outReport);
+
+VnResult ActivateCanonicalPackSetV2(
+    Engine& engine, const VnCanonicalPackSetActivationDescV2* input,
+    VnCanonicalPackSetActivationReportV1* outReport);
+
+VnResult UnloadCanonicalPackSetV1(Engine& engine,
+                                  const VnCanonicalPackSetUnloadDescV1* desc);
+
 void JournalCanonicalPackFileRef(TraceCallScribe& trace, const Engine& engine,
                                  const VnPackLoadDesc& load);
 

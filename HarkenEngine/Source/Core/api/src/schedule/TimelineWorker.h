@@ -99,5 +99,6 @@ private:
     std::thread thread_;
 };
 
+void ArmTimelineWorker() noexcept;
 ActionTimelineWorker* TimelineWorkerFor(const Engine& engine) noexcept;
 } // namespace harken::detail
