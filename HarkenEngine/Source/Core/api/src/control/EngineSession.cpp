@@ -1115,11 +1115,6 @@ void FinishCaptureTrace(harken::TraceCallScribe& trace, VnResult result,
 
 namespace harken_api {
 }
-namespace harken {
-void EngineNativeQueueMusicCandidateDeleter::operator()(EngineNativeQueueMusicCandidate* candidate) const noexcept {
-    delete candidate;
-}
-} // namespace harken
 
 namespace harken {
 

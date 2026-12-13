@@ -77,6 +77,18 @@ set(HARKEN_CORE_SOURCES
     ${HARKEN_CORE_DIR}/api/src/RealDeviceInitStage.cpp
     ${HARKEN_CORE_DIR}/api/src/MiniaudioImpl.cpp
     ${HARKEN_CORE_DIR}/api/src/HarkenApi.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/ActionLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/action/EntryLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/PendingSelection.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueFactory.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/QueueLifetime.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableBacking.cpp
+    ${HARKEN_CORE_DIR}/api/src/container/VariableRetirement.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/MemberStorage.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ServiceAllocation.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ServiceReferences.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/ServiceWork.cpp
+    ${HARKEN_CORE_DIR}/api/src/playback/SourceLifetime.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionAdmissionPlan.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionControl.cpp
     ${HARKEN_CORE_DIR}/api/src/action/ActionPublication.cpp
