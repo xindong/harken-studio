@@ -4,6 +4,8 @@
 #endif
 
 #include "Engine.h"
+#include "playback/ChildHandoff.h"
+#include "container/RandomSequencePlayback.h"
 #include "BusBindingSourceStamp.h"
 #include "CallbackByteSource.h"
 #include "EngineNativeBackingEnvelope.h"
@@ -12182,7 +12184,6 @@ bool CanonicalQueueBankHasReaders(const harken::Engine& engine,
 bool RetirePlayableInstanceTree(harken::Engine& engine,
     harken::PlayableInstanceHandle handle, harken::PlayableTerminalKind terminalKind) noexcept;
 
-bool IsOrdinaryContainerStart(const harken::EnginePlayableServiceRow& row) noexcept;
 
 bool HasOrdinaryRetirementOwner(harken::Engine& engine,
     harken::PlayableInstanceHandle instance, std::uint64_t epoch) noexcept {
@@ -17841,102 +17842,6 @@ bool ReleaseQueueStopOccupancy(
         ReleaseQueueStopFactories(engine, row, observedAudioSequence);
 }
 
-bool IsOrdinaryContainerStart(const harken::EnginePlayableServiceRow& row) noexcept {
-    return row.ordinaryLifecycleOwned && !row.queueMode &&
-           !row.variableControlInstance.Valid();
-}
-
-struct OrdinaryContainerNavigationNode {
-    harken::PlayableInstanceHandle instance = 0;
-    std::uint32_t pathPrefixCount = 0;
-};
-
-struct OrdinaryContainerNavigation {
-    std::array<OrdinaryContainerNavigationNode,
-               harken::kSelectionPathNodeCapacity> nodes{};
-    std::uint32_t count = 0;
-};
-
-harken::PlayableInstanceHandle ResolveOrdinaryChildParent(
-    const harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
-    harken::PlayableInstanceHandle selected, std::uint64_t expectedEpoch = 0) noexcept {
-    const auto child = engine.playableInstances.Classify(selected);
-    if (child.live)
-        return (expectedEpoch == 0 || child.scheduleEpoch == expectedEpoch) ? child.parent : 0;
-
-    // A completed nested frontier can release its instance before this service
-    // visits again. Recover its parent only through the matching consumed receipt.
-    for (std::uint32_t index = row.containerInstanceCount; index-- > 0;) {
-        const auto instance = row.containerInstances[index];
-        const auto owner = engine.playableInstances.Classify(instance);
-        harken::ContainerPlaybackRow playback{};
-        if (owner.live && engine.containerPlayback.Capture(instance, &playback) &&
-            playback.expectedScheduleEpoch == owner.scheduleEpoch && playback.activeChild == 0 &&
-            playback.lastConsumedChild == selected && playback.lastConsumedChildEpoch != 0 &&
-            (expectedEpoch == 0 || playback.lastConsumedChildEpoch == expectedEpoch) &&
-            playback.lastConsumedOutcomeOrdinal != 0) return instance;
-    }
-    return 0;
-}
-
-bool CaptureOrdinaryContainerNavigation(
-    const harken::Engine& engine, const harken::EnginePlayableServiceRow& row,
-    OrdinaryContainerNavigation& path) noexcept {
-    path.count = 0;
-    if (!IsOrdinaryContainerStart(row) || row.rootInstance == 0 ||
-        row.root.kind != harken::PlayableKindV1::Container ||
-        row.selectionCount > row.selectionPath.size()) return false;
-    auto current = row.frontierChildService.Valid()
-        ? ResolveOrdinaryChildParent(engine, row, row.frontierChildService.owner, row.frontierChildService.epoch)
-        : ResolveOrdinaryChildParent(engine, row, row.activeLeafInstance);
-    bool rootFound = false;
-    for (std::uint32_t step = 0;
-         current != 0 && step < engine.playableInstances.Capacity(); ++step) {
-        const auto view = engine.playableInstances.Classify(current);
-        if (!view.live) return false;
-        if (view.kind == harken::PlayableKind::Container) {
-            if (path.count == path.nodes.size()) return false;
-            path.nodes[path.count++].instance = current;
-        }
-        if (current == row.rootInstance) {
-            rootFound = view.kind == harken::PlayableKind::Container;
-            break;
-        }
-        current = view.parent;
-    }
-    if (!rootFound || path.count == 0 || path.count > row.selectionCount) return false;
-    std::reverse(path.nodes.begin(), path.nodes.begin() + path.count);
-    std::uint32_t prefix = 0;
-    while (prefix < row.containerInstanceCount &&
-           row.containerInstances[prefix] != row.rootInstance) ++prefix;
-    if (prefix == row.containerInstanceCount ||
-        prefix > row.selectionCount - path.count) return false;
-    // Accepted instances own completion even after authoring changes. Current
-    // program authority is checked when admitting the next selected frontier.
-    for (std::uint32_t index = 0; index < path.count; ++index) {
-        auto& node = path.nodes[index];
-        node.pathPrefixCount = prefix + index;
-        const auto instance = engine.playableInstances.Classify(node.instance);
-        harken::ContainerPlaybackRow playback{};
-        const auto& selected = row.selectionPath[prefix + index];
-        if (!engine.containerPlayback.Capture(node.instance, &playback) ||
-            playback.expectedScheduleEpoch != instance.scheduleEpoch ||
-            playback.containerStableId == VnObjectId{} || playback.programSemanticFingerprint == 0 ||
-            selected.kind != harken::PlayableKindV1::Container ||
-            selected.objectId != playback.containerStableId ||
-            selected.childOrdinal != row.selectedChildOrdinals[prefix + index] ||
-            (index == 0 && !row.parentService.Valid() && (playback.containerStableId != row.root.stableId ||
-                (row.root.expectedProgramSemanticFingerprint != 0 &&
-                 playback.programSemanticFingerprint !=
-                    row.root.expectedProgramSemanticFingerprint))) ||
-            (playback.mode != static_cast<std::uint8_t>(harken::ContainerModeV1::Random) &&
-             playback.mode != static_cast<std::uint8_t>(harken::ContainerModeV1::Sequence))) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool IsPlayableDescendant(const harken::Engine& engine,
                           harken::PlayableInstanceHandle node,
                           harken::PlayableInstanceHandle ancestor) noexcept {
@@ -19543,8 +19448,8 @@ void ReclaimSilentStartOccupancy(harken::Engine& engine) noexcept {
             continue;
         }
         if (row.controlLifecycle == harken::PlayableControlLifecycle::Active) {
-            OrdinaryContainerNavigation navigation{};
-            if (CaptureOrdinaryContainerNavigation(engine, row, navigation)) continue;
+            harken::OrdinaryContainerNavigation navigation{};
+            if (CaptureOrdinaryContainerNavigation(engine.playableInstances, engine.containerPlayback, row, navigation)) continue;
         }
         if (nowFrame <= row.startFrame) {
             continue;
@@ -36792,7 +36697,7 @@ bool PublishPendingOrdinaryChild(harken::Engine&, harken::EnginePlayableServiceR
 ContainerLoopSuccessorStatus StartContainerLoopSuccessorAttempt(
     harken::Engine& engine,
     harken::EnginePlayableServiceRow& row,
-    const OrdinaryContainerNavigationNode& frame,
+    const harken::OrdinaryContainerNavigationNode& frame,
     std::uint64_t continuationFrame,
     std::uint64_t* retryFrame,
     harken::LogicCommitSequence* deferredTicket, harken::EnginePreparedLoopSound* preparedFuture = nullptr,
@@ -38378,7 +38283,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
 ContainerLoopSuccessorStatus StartContainerLoopSuccessor(
     harken::Engine& engine,
     harken::EnginePlayableServiceRow& row,
-    const OrdinaryContainerNavigationNode& frame) noexcept {
+    const harken::OrdinaryContainerNavigationNode& frame) noexcept {
     auto trees = engine.UseDeferredTrees(row.InvocationValid() ? row.Invocation().actionFiring : 0,
         row.InvocationValid() ? row.Invocation().deferredTreeOwner : 0);
     std::uint64_t continuationFrame = QueueEarliestContinuationFrame(engine);
@@ -39875,8 +39780,8 @@ void PrepareOrdinaryNativeHandoff(harken::Engine& engine, harken::EnginePlayable
         } else if (!ResolveOrdinaryMembersEnd(engine, row, end)) return;
         if (end < engine.timelinePool.PublishCutoffFrame() || end >= limit ||
             end / engine.config.blockFrames <= engine.mixer.BlocksRendered()) return;
-        OrdinaryContainerNavigation navigation{};
-        if (!CaptureOrdinaryContainerNavigation(engine, row, navigation) || navigation.count != 1) return;
+        harken::OrdinaryContainerNavigation navigation{};
+        if (!CaptureOrdinaryContainerNavigation(engine.playableInstances, engine.containerPlayback, row, navigation) || navigation.count != 1) return;
         std::uint64_t retry = 0;
         harken::LogicCommitSequence ticket = 0;
         auto trees = engine.UseDeferredTrees(row.Invocation().actionFiring, row.Invocation().deferredTreeOwner);
@@ -40029,8 +39934,8 @@ bool ContinueContainerLoopIfNeeded(
         row.pendingFutureCount = 0;
         return true;
     };
-    OrdinaryContainerNavigation navigation{};
-    if (!CaptureOrdinaryContainerNavigation(engine, row, navigation)) {
+    harken::OrdinaryContainerNavigation navigation{};
+    if (!CaptureOrdinaryContainerNavigation(engine.playableInstances, engine.containerPlayback, row, navigation)) {
         return fail(harken::PlayableControlReason::ContentRevision);
     }
     for (std::uint32_t index = navigation.count; index-- > 0;) {
@@ -40038,20 +39943,17 @@ bool ContinueContainerLoopIfNeeded(
         const auto container = top.instance;
         const auto instance = engine.playableInstances.Classify(container);
         harken::ContainerPlaybackRow playback{};
-        if (!instance.live ||
-            !engine.containerPlayback.Capture(container, &playback) ||
-            playback.expectedScheduleEpoch != instance.scheduleEpoch) {
+        if (!instance.live || !engine.containerPlayback.Capture(container, &playback)) {
             return fail(harken::PlayableControlReason::ContentRevision);
         }
-        if (instance.terminalOutcome.kind != harken::PlayableTerminalKind::None &&
-            instance.terminalOutcome.kind != harken::PlayableTerminalKind::NaturalCompletion) {
-            return fail(harken::PlayableControlReason::StartRefused);
-        }
-        if (playback.loopLimit != 0 &&
-            playback.completedSelections >= playback.loopLimit) {
-            if (playback.activeChild != 0 || playback.lastConsumedOutcomeOrdinal == 0) {
-                return fail(harken::PlayableControlReason::StartRefused);
-            }
+        auto* next = row.ordinaryChildHandoff.get();
+        const auto decision = DecideContainerLoop(instance, playback, next);
+        switch (decision.step) {
+        case harken::LoopStep::Yield: return false;
+        case harken::LoopStep::Wait: return true;
+        case harken::LoopStep::Reject: return fail(decision.reason);
+        case harken::LoopStep::Select: break;
+        case harken::LoopStep::Complete: {
             if (!PublishNaturalPlayableCompletion(
                     engine, container, playback.lastConsumedOutcomeOrdinal) ||
                 (playback.phase < harken::ContainerPlaybackPhase::LogicalComplete &&
@@ -40062,17 +39964,7 @@ bool ContinueContainerLoopIfNeeded(
             }
             continue;
         }
-        if (playback.phase != harken::ContainerPlaybackPhase::WaitingForNextFrontier ||
-            playback.activeChild != 0) {
-            return false;
-        }
-        if (playback.lastConsumedOutcomeOrdinal == 0) {
-            return fail(harken::PlayableControlReason::StartRefused);
-        }
-        if (auto* next = row.ordinaryChildHandoff.get()) {
-            if (next->predecessor != playback.lastConsumedChild || next->predecessorEpoch != playback.lastConsumedChildEpoch)
-                return fail(harken::PlayableControlReason::ContentRevision);
-            if (next->published.empty() || next->withdrawFrom == 0) return true;
+        case harken::LoopStep::Adopt: {
             const auto ref = next->published.front();
             auto* child = engine.ResolvePlayableService(ref);
             const auto* record = FindDirectScheduleAggregateChild(row, ref.owner, ref.epoch);
@@ -40120,6 +40012,7 @@ bool ContinueContainerLoopIfNeeded(
             }
             return true;
         }
+        }
         if (row.HasFeatureArrays() && !RefreshPreparedLoopSelections(engine, row)) return true;
         if (row.HasFeatureArrays() && row.PreparedLoopSound().failure != harken::PlayableControlReason::None)
             return fail(row.PreparedLoopSound().failure);
@@ -40156,8 +40049,8 @@ bool ConsumeCurrentContainerChildCompletion(
     harken::Engine& engine, harken::EnginePlayableServiceRow& row,
     std::uint64_t outcomeOrdinal) noexcept {
     if (IsOrdinaryContainerStart(row)) {
-        OrdinaryContainerNavigation navigation{};
-        if (!CaptureOrdinaryContainerNavigation(engine, row, navigation)) {
+        harken::OrdinaryContainerNavigation navigation{};
+        if (!CaptureOrdinaryContainerNavigation(engine.playableInstances, engine.containerPlayback, row, navigation)) {
             row.controlLifecycle = harken::PlayableControlLifecycle::FailingSourceActive;
             row.controlReason = harken::PlayableControlReason::ContentRevision;
             row.phase = harken::EnginePlayableStartPhase::Cancelling;
@@ -60696,7 +60589,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
             requireRollingPublication(UINT64_MAX);
             harken::ContainerPlaybackRow playback{};
             const auto frontierParent = IsOrdinaryContainerStart(row)
-                ? ResolveOrdinaryChildParent(engine, row, row.frontierChildService.owner, row.frontierChildService.epoch) : row.ownerInstance;
+                ? ResolveOrdinaryChildParent(engine.playableInstances, engine.containerPlayback, row, row.frontierChildService.owner, row.frontierChildService.epoch) : row.ownerInstance;
             const bool completed = engine.containerPlayback.Capture(frontierParent, &playback) &&
                 playback.lastConsumedChild == row.frontierChildService.owner &&
                 playback.lastConsumedChildEpoch == row.frontierChildService.epoch &&
@@ -64623,9 +64516,9 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                     }
                     if (row.controlLifecycle == harken::PlayableControlLifecycle::Active &&
                         IsOrdinaryContainerStart(row) && row.activeLeafInstance != 0) {
-                        OrdinaryContainerNavigation navigation{};
+                        harken::OrdinaryContainerNavigation navigation{};
                         harken::ContainerPlaybackRow playback{};
-                        if (CaptureOrdinaryContainerNavigation(engine, row, navigation) &&
+                        if (CaptureOrdinaryContainerNavigation(engine.playableInstances, engine.containerPlayback, row, navigation) &&
                             engine.containerPlayback.Capture(navigation.nodes[navigation.count - 1u].instance, &playback) &&
                             playback.activeChild == 0 && playback.lastConsumedChild != 0 &&
                             playback.lastConsumedOutcomeOrdinal != 0 && ContinueContainerLoopIfNeeded(engine, row)) continue;
