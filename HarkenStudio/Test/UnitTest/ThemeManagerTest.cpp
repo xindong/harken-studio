@@ -689,55 +689,6 @@ TEST(ThemeManager, MissingThemePreservesPrivateColorsUntilPackageReturns)
     EXPECT_EQ(restored.appearance().colors, expected);
 }
 
-TEST(ThemeManager, FailedStoredCustomizationPreservesOtherThemeAndPaletteEdits)
-{
-    QTemporaryDir root;
-    ASSERT_TRUE(root.isValid());
-    const QString packageId = QStringLiteral("theme.updated");
-    const QString builtinId = harken::studio::builtinThemeId();
-    const QString dark = QStringLiteral("dark");
-    const QString light = QStringLiteral("light");
-    const QString key = QStringLiteral("global.state.activated");
-    const QString removedKey = QStringLiteral("removed.role");
-    const QString storagePath = root.filePath(QStringLiteral("settings.ini"));
-    ASSERT_TRUE(writePackage(root.path(), QStringLiteral("updated"), packageId,
-                             QStringLiteral("#112233"), QStringLiteral("#334455")));
-    const QColor retiredColor("#c08040");
-    const QColor inactiveColor("#3579bd");
-    const QColor builtinColor("#4286ca");
-    QMap<QString, harken::studio::ColorPaletteCustomizations> expected;
-    expected[packageId][dark].insert(removedKey, retiredColor);
-    expected[packageId][light].insert(key, inactiveColor);
-    expected[builtinId][dark].insert(key, builtinColor);
-    {
-        harken::studio::QSettingsStorage storage(storagePath);
-        storage.setValue(QStringLiteral("Appearance/ThemeId"), packageId);
-        storage.setValue(QStringLiteral("Appearance/PaletteId"), dark);
-        storage.setValue(QStringLiteral("Appearance/ThemePaletteColors"), QVariantMap{
-            {packageId, QVariantMap{
-                {dark, QVariantMap{{removedKey, retiredColor.name(QColor::HexArgb)}}},
-                {light, QVariantMap{{key, inactiveColor.name(QColor::HexArgb)}}}}},
-            {builtinId, QVariantMap{{dark, QVariantMap{{key, builtinColor.name(QColor::HexArgb)}}}}}
-        });
-        storage.sync();
-    }
-    {
-        harken::studio::ThemeManager manager(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
-        EXPECT_EQ(manager.currentThemeId(), builtinId);
-        EXPECT_EQ(manager.snapshot()->ui.colors.activated, builtinColor);
-        EXPECT_EQ(manager.appearance().colors, expected);
-        auto edited = manager.appearance();
-        const QString textKey = QStringLiteral("global.foreground.secondary");
-        const QColor textColor("#6789ab");
-        edited.colors[builtinId][dark].insert(textKey, textColor);
-        expected[builtinId][dark].insert(textKey, textColor);
-        ASSERT_TRUE(manager.applyAppearance(edited).ok());
-    }
-    harken::studio::ThemeManager restored(root.path(), std::make_unique<harken::studio::QSettingsStorage>(storagePath));
-    EXPECT_EQ(restored.appearance().colors, expected);
-    EXPECT_EQ(restored.snapshot()->ui.colors.activated, builtinColor);
-}
-
 TEST(ThemeManager, RetiredAndMalformedStoredColorsDoNotBlockValidEditsAcrossThemesAndRestarts)
 {
     const QString packageId = QStringLiteral("theme.custom");

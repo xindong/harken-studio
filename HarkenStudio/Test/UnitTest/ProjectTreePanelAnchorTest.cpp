@@ -189,8 +189,8 @@ TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAu
     preview.themeId = builtinThemeId();
     const QColor previewAccent(201, 47, 129);
     const QColor previewText(41, 192, 156);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("state.activated"), previewAccent);
-    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("text.primary"), previewText);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.state.activated"), previewAccent);
+    preview.colors[preview.themeId][preview.paletteId].insert(QStringLiteral("global.foreground.primary"), previewText);
     ASSERT_TRUE(theme.previewAppearance(preview).ok());
     ASSERT_EQ(theme.snapshot()->ui.colors.activated, previewAccent);
     ASSERT_EQ(theme.snapshot()->ui.colors.textPrimary, previewText);

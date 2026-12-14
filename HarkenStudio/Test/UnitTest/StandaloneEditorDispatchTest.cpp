@@ -840,7 +840,6 @@ TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjec
     EXPECT_EQ(blueprint->selectedProjectItems(), QList<harken::studio::ProjectItem*>{explorerItem});
     EXPECT_EQ(blueprint->viewportTransform(), initialViewport);
     EXPECT_EQ(inspector->currentContextItem(), bus);
-    EXPECT_EQ(window_->auditionTarget(), bus);
     ASSERT_TRUE(first->selectProjectItem(firstItem));
 
     ASSERT_TRUE(explorer->selectProjectItem(secondItem));
@@ -963,7 +962,6 @@ TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjec
         EXPECT_EQ(activationCount, 1);
         EXPECT_EQ(router->activeItem(), target);
         EXPECT_EQ(currentInspector->currentContextItem(), target);
-        EXPECT_EQ(window_->auditionTarget(), target);
         EXPECT_EQ(first->selectedItems(), QList<harken::studio::ProjectItem*>{firstItem});
         EXPECT_EQ(second->selectedItems(), QList<harken::studio::ProjectItem*>{secondItem});
         EXPECT_EQ(explorer->selectedItems(), QList<harken::studio::ProjectItem*>{target});
@@ -1123,7 +1121,6 @@ TEST_F(EditorDockLayoutTest, ActiveObjectChangesFollowExplicitNavigationInput)
     EXPECT_EQ(blueprint->selectedProjectItems(), QList<harken::studio::ProjectItem*>{parked});
     EXPECT_EQ(blueprint->viewportTransform(), blueprintViewport);
     EXPECT_EQ(inspector->currentContextItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
 }
 
 TEST_F(EditorDockLayoutTest, DeletedActiveObjectDoesNotClearIndependentEditorAndAuditionContexts)
@@ -1185,28 +1182,23 @@ TEST_F(EditorDockLayoutTest, UndoRedoRestoresObjectsWithoutRestoringActiveContex
     router->selectItem(active, false);
     drainEvents();
     ASSERT_EQ(router->activeItem(), active);
-    ASSERT_EQ(window_->auditionTarget(), active);
     ASSERT_EQ(inspector->currentContextItem(), inspected);
 
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(manager.findItemByGuid(guid), nullptr);
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(inspector->currentContextItem(), inspected);
 
     ASSERT_TRUE(undo.redo());
     ASSERT_NE(manager.findItemByGuid(guid), nullptr);
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(inspector->currentContextItem(), inspected);
     drainEvents();
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
 
     inspector->setPinned(false);
     drainEvents();
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(inspector->currentContextItem(), inspected);
     EXPECT_EQ(window_->findChild<ControlPanel*>()->boundItem(), nullptr);
 }

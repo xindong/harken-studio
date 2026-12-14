@@ -55,7 +55,50 @@ const QStringList retiredColorTargets{
     QStringLiteral("meter.peakMeter.clipText"),
     QStringLiteral("meter.peakMeter.holdHalo"),
     QStringLiteral("shell.closeHover"), QStringLiteral("shell.closePressed"),
-    QStringLiteral("component.switchTargetBackground")};
+    QStringLiteral("component.switchTargetBackground"),
+    QStringLiteral("text.disabled"), QStringLiteral("tool.all"),
+    QStringLiteral("curve.ghost"), QStringLiteral("curve.lassoBorder"), QStringLiteral("curve.crosshairContrast"),
+    QStringLiteral("meter.spectrum.fillBottom"), QStringLiteral("meter.spectrum.fillLowerMiddle"),
+    QStringLiteral("meter.spectrum.fillTop"), QStringLiteral("meter.spectrum.fillUpperMiddle"),
+    QStringLiteral("meter.spectrum.lineGlowMedium"), QStringLiteral("meter.spectrum.lineGlowNarrow"),
+    QStringLiteral("meter.spectrum.lineGlowWide"), QStringLiteral("meter.spectrum.lineHighlight"),
+    QStringLiteral("qtPalette.disabledButtonText"), QStringLiteral("qtPalette.disabledHighlight"),
+    QStringLiteral("qtPalette.disabledText")};
+
+const QList<std::pair<QString, QStringList>>& renamedStudioColorTokens()
+{
+    static const QList<std::pair<QString, QStringList>> keys{
+        {QStringLiteral("accent.primary"), {QStringLiteral("global.state.activated")}},
+        {QStringLiteral("accent.text"), {QStringLiteral("global.foreground.opposite")}},
+        {QStringLiteral("background.hoverOverlay"), {QStringLiteral("global.overlay.hover")}},
+        {QStringLiteral("background.selected"), {QStringLiteral("global.component.selected")}},
+        {QStringLiteral("background.dropTarget"), {QStringLiteral("global.overlay.drop")}},
+        {QStringLiteral("background.primary"), {QStringLiteral("global.background.container.content"),
+            QStringLiteral("global.background.container.canvas")}},
+        {QStringLiteral("background.secondary"), {QStringLiteral("global.component.input.background"),
+            QStringLiteral("global.component.dropdown.background"), QStringLiteral("global.background.raised")}},
+        {QStringLiteral("background.tertiary"), {QStringLiteral("global.component.button.background"),
+            QStringLiteral("local.blueprint.node.body.background"), QStringLiteral("global.component.slider.unfill")}},
+        {QStringLiteral("border.primary"), {QStringLiteral("global.background.border.panel"),
+            QStringLiteral("global.background.border.zone")}},
+        {QStringLiteral("border.secondary"), {QStringLiteral("global.component.button.border"),
+            QStringLiteral("global.component.input.border"), QStringLiteral("global.component.dropdown.border"),
+            QStringLiteral("global.component.table.border")}},
+        {QStringLiteral("curve.lassoFill"), {QStringLiteral("global.overlay.lasso")}}};
+    return keys;
+}
+
+QStringList renamedStudioColorTargets(const QString& key)
+{
+    QStringList targets;
+    for (const auto& [oldKey, roleKeys] : renamedStudioColorTokens())
+        if (oldKey == key)
+            for (const auto& roleKey : roleKeys)
+                for (const auto& role : studioDefaultColorRoles())
+                    if (role.key == roleKey)
+                        targets.append(role.bindings.first().target);
+    return targets;
+}
 
 const QMap<QString, QString>& retiredAliasTargets()
 {
@@ -800,9 +843,18 @@ std::optional<SemanticDocuments> loadDocuments(
         for (auto& role : documents.colors->roles)
         {
             role.bindings.removeIf([](const ThemeColorBinding& binding) { return retiredColorTargets.contains(binding.target); });
+            QVector<ThemeColorBinding> expanded;
+            for (const auto& binding : role.bindings)
+            {
+                const auto targets = renamedStudioColorTargets(binding.target);
+                if (targets.isEmpty())
+                    expanded.append(binding);
+                for (const auto& target : targets)
+                    expanded.append({target, binding.alpha});
+            }
             QSet<QString> seen;
             QVector<ThemeColorBinding> kept;
-            for (auto binding : role.bindings)
+            for (auto binding : expanded)
             {
                 const auto alias = retiredAliasTargets().constFind(binding.target);
                 if (alias != retiredAliasTargets().cend())
@@ -908,9 +960,14 @@ std::optional<SemanticDocuments> loadDocuments(
         lift(documents.nodeGraph.colors, QStringLiteral("nodeGraph.pin.audio"));
         lift(documents.blueprint.colors, QStringLiteral("blueprint.containment"));
         lift(documents.blueprint.colors, QStringLiteral("blueprint.nodePort"));
+        lift(documents.curve.colors, QStringLiteral("curve.lassoFill"));
     }
     else
     {
+        for (const auto& [oldKey, roleKeys] : renamedStudioColorTokens())
+            migrateToken(oldKey, renamedStudioColorTargets(oldKey).first(), documents.tokens.colors);
+        moveVisualAlias(documents.curve.colors, QStringLiteral("curve.lassoFill"),
+                        documents.tokens.colors, QStringLiteral("interaction.lasso"));
         migrateToken(QStringLiteral("component.background"), QStringLiteral("input.background"), documents.tokens.colors);
         migrateToken(QStringLiteral("component.border"), QStringLiteral("input.border"), documents.tokens.colors);
         migrateToken(QStringLiteral("status.info"), QStringLiteral("state.marked"), documents.tokens.colors);
@@ -1993,7 +2050,7 @@ QString builtinThemeId()
 
 const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles()
 {
-    static const QList<std::pair<QString, QStringList>> keys{
+    static const auto keys = renamedStudioColorTokens() + QList<std::pair<QString, QStringList>>{
         {QStringLiteral("local.meter.ruler.background"), {}},
         {QStringLiteral("meter.rulerBackground"), {}},
         {QStringLiteral("local.curve.ruler.background"), {}},

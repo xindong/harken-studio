@@ -3,6 +3,7 @@
 #include "Core/FontManager.h"
 #include "Core/ThemeManager.h"
 
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -50,7 +51,7 @@ PreviewModeToggle::PreviewModeToggle(QWidget* parent)
     setAccessibleName(tr("Preview Media"));
     setToolTip(tr("Current playback source"));
     setCursor(Qt::PointingHandCursor);
-    setFocusPolicy(Qt::NoFocus);
+    setFocusPolicy(Qt::TabFocus);
     setMouseTracking(true);
     setAttribute(Qt::WA_StyledBackground);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -126,7 +127,7 @@ void PreviewModeToggle::paintEvent(QPaintEvent*)
         const QPainterPath fill = cornerPath(area, leading(i == 0 ? innerRadius : 0, i == rows_.size() - 1 ? innerRadius : 0));
         if (selected)
             painter.fillPath(fill, rows_[i].mode == PreviewMediaMode::Original ? colors.toolOriginal : colors.toolConverted);
-        else if (i == hoveredRow_)
+        else if (i == hoveredRow_ || hasFocus())
             painter.fillPath(fill, colors.hoverOverlay);
         painter.setPen(selected ? colors.activatedText : i == hoveredRow_ ? colors.textPrimary : colors.textSecondary);
         const qreal labelWidth = fontMetrics.horizontalAdvance(rows_[i].label);
@@ -149,6 +150,34 @@ void PreviewModeToggle::mousePressEvent(QMouseEvent* event)
     const int row = rowAt(event->position());
     if (event->button() == Qt::LeftButton && row >= 0)
         PreviewMediaModeService::instance().setMode(rows_[row].mode);
+}
+
+void PreviewModeToggle::keyPressEvent(QKeyEvent* event)
+{
+    auto& service = PreviewMediaModeService::instance();
+    int current = 0;
+    while (current < rows_.size() && rows_[current].mode != service.mode())
+        ++current;
+    int next = -1;
+    switch (event->key()) {
+    case Qt::Key_Up: next = qMax(0, current - 1); break;
+    case Qt::Key_Down: next = qMin(int(rows_.size()) - 1, current + 1); break;
+    case Qt::Key_Space: next = (current + 1) % rows_.size(); break;
+    default: QWidget::keyPressEvent(event); return;
+    }
+    service.setMode(rows_[next].mode);
+}
+
+void PreviewModeToggle::focusInEvent(QFocusEvent* event)
+{
+    QWidget::focusInEvent(event);
+    update();
+}
+
+void PreviewModeToggle::focusOutEvent(QFocusEvent* event)
+{
+    QWidget::focusOutEvent(event);
+    update();
 }
 
 void PreviewModeToggle::leaveEvent(QEvent*)

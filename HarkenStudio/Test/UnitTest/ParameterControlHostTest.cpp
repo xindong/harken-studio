@@ -139,7 +139,7 @@ TEST(ParameterControlHost, AppearanceChangesPreserveActiveEditingAndComponentStr
 
     auto appearance = manager.appearance();
     const QColor accent(QStringLiteral("#e45a9d"));
-    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("state.activated"), accent);
+    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("global.state.activated"), accent);
     ASSERT_TRUE(manager.previewAppearance(appearance).ok());
     QApplication::processEvents();
     ASSERT_FALSE(presenter.isNull());
