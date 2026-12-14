@@ -637,7 +637,14 @@ void Spatializer::OnVoiceStarted(VnVoiceHandle handle, bool spatialized,
     mirror.handle = handle;
     mirror.emitterHandle = emitterHandle;
     mirror.spatialized = spatialized;
-    if (NeedsEvaluation(mirror)) ++m_evaluationVoiceCount;
+    if (NeedsEvaluation(mirror)) {
+        mirror.nextEvaluationSlot = m_firstEvaluationSlot;
+        const auto newHead = static_cast<std::uint16_t>(slot);
+        if (m_firstEvaluationSlot != kNoEvaluationSlot)
+            m_mirrors[m_firstEvaluationSlot].previousEvaluationSlot = newHead;
+        m_firstEvaluationSlot = newHead;
+        ++m_evaluationVoiceCount;
+    }
     // The play-descriptor position seeds the mirror; an attached voice's pose
     // is overwritten from its emitter on the first Evaluate.
     mirror.posX = x;
@@ -750,10 +757,15 @@ VnResult Spatializer::BindVoice(VnVoiceHandle handle,
 
 void Spatializer::Evaluate(ParamSystem& params, const EmitterTable& emitters) {
     if (m_evaluationVoiceCount == 0) return;
-    for (VoiceMirror& mirror : m_mirrors) {
-        if (mirror.handle != 0) {
-            (void)EvaluateVoice(mirror.handle, params, emitters);
-        }
+    if (m_evaluationVoiceCount == m_mirrors.size()) {
+        for (const auto& mirror : m_mirrors) EvaluateVoice(mirror.handle, params, emitters);
+        return;
+    }
+    for (auto slot = m_firstEvaluationSlot; slot != kNoEvaluationSlot;) {
+        const auto& mirror = m_mirrors[slot];
+        // A lost emitter can unlink this voice during evaluation.
+        slot = mirror.nextEvaluationSlot;
+        EvaluateVoice(mirror.handle, params, emitters);
     }
 }
 
@@ -776,8 +788,7 @@ VnResult Spatializer::EvaluateVoice(VnVoiceHandle handle, ParamSystem& params,
             RestoreVoiceSource(handle, source);
         } else {
             if (!mirror.spatialized) {
-                assert(m_evaluationVoiceCount != 0);
-                --m_evaluationVoiceCount;
+                RemoveFromEvaluation(mirror);
             }
             mirror.emitterHandle = 0; // detached; last pose stays frozen
         }
@@ -1094,6 +1105,17 @@ void Spatializer::CommitPreparedRetain(PreparedProfileToken* token) noexcept {
     *token = PreparedProfileToken{};
 }
 
+void Spatializer::RemoveFromEvaluation(VoiceMirror& mirror) noexcept {
+    assert(m_evaluationVoiceCount != 0);
+    const auto previous = mirror.previousEvaluationSlot;
+    const auto next = mirror.nextEvaluationSlot;
+    if (previous == kNoEvaluationSlot) m_firstEvaluationSlot = next;
+    else m_mirrors[previous].nextEvaluationSlot = next;
+    if (next != kNoEvaluationSlot) m_mirrors[next].previousEvaluationSlot = previous;
+    mirror.nextEvaluationSlot = mirror.previousEvaluationSlot = kNoEvaluationSlot;
+    --m_evaluationVoiceCount;
+}
+
 void Spatializer::NoteVoiceEnded(VnVoiceHandle handle) noexcept {
     VoiceMirror* mirror = MirrorFor(handle);
     if (mirror == nullptr) {
@@ -1101,8 +1123,7 @@ void Spatializer::NoteVoiceEnded(VnVoiceHandle handle) noexcept {
     }
     ReleaseRetainedMirror(*mirror);
     if (NeedsEvaluation(*mirror)) {
-        assert(m_evaluationVoiceCount != 0);
-        --m_evaluationVoiceCount;
+        RemoveFromEvaluation(*mirror);
     }
     *mirror = VoiceMirror{};
 }
@@ -1188,14 +1209,16 @@ VnResult Spatializer::PreparePackProfiles(const PackProfileInput* profiles,
         if (nativeCount > INT32_MAX - count) return VN_PACK_RESIDENT_CAPACITY;
         const auto slots = static_cast<std::uint32_t>(std::max<std::size_t>(
             m_profiles.Capacity(), nativeCount + count));
+        // Empty pack sets keep the initial address range available for later registration.
+        const auto profileRows = count == 0 ? m_profiles.size() : slots;
         if (!prepared.m_profiles.Reserve(slots) ||
-            !prepared.m_profiles.ConstructThrough(slots)) return VN_BACKPRESSURE;
+            !prepared.m_profiles.ConstructThrough(profileRows)) return VN_BACKPRESSURE;
         std::copy(m_profiles.begin(), m_profiles.end(), prepared.m_profiles.begin());
         prepared.m_generations = m_profileGenerations;
         prepared.m_generations.resize(slots);
         prepared.m_occupied = m_profileOccupied;
         prepared.m_occupied.resize(slots);
-        if (m_prepareRetainedStorage != nullptr &&
+        if (profileRows != 0 && m_prepareRetainedStorage != nullptr &&
             !m_prepareRetainedStorage(m_retainedStorageContext, slots, m_retainRing.Capacity()))
             return VN_BACKPRESSURE;
         detail::LogicAllocCheckpoint(detail::LogicAllocSite::None);
@@ -1277,7 +1300,7 @@ VnResult Spatializer::PreparePackProfiles(const PackProfileInput* profiles,
             if (needed) retainIds.push_back(m_profiles[slot].id);
         }
         if (!PrepareRetainSlots(retainIds.size())) return VN_BACKPRESSURE;
-        if (m_prepareRetainedStorage != nullptr &&
+        if (profileRows != 0 && m_prepareRetainedStorage != nullptr &&
             !m_prepareRetainedStorage(m_retainedStorageContext, slots, m_retainRing.Capacity()))
             return VN_BACKPRESSURE;
         for (const auto id : retainIds) {

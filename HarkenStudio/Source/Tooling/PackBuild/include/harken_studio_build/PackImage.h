@@ -71,6 +71,7 @@ struct PackLogicImage {
 };
 
 struct PackCanonicalImage {
+    bool hasMediaReferences = false;
     std::uint32_t packKind = 0;
     std::uint64_t packStableId = 0;
     PackRequirementBlock requirement{};

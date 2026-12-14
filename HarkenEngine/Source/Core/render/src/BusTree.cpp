@@ -1705,9 +1705,7 @@ void BusTree::ApplySetBusEffectParam(std::uint32_t busIndex, std::uint32_t slot,
     if (effectType == VN_EFFECT_THREE_BAND_TONE) {
         ToneApplyPreparedParam(fx.state, paramIndex, value, coeffs,
                                tailFrames);
-    } else if (effectType == VN_EFFECT_FEEDBACK_DELAY &&
-               (paramIndex == kDelayParamWet ||
-                paramIndex == kDelayParamDry)) {
+    } else if (effectType == VN_EFFECT_FEEDBACK_DELAY) {
         DelayApplyPreparedParam(fx.state, paramIndex, value,
                                 transitionFrames);
     } else if (effectType == VN_EFFECT_GAIN) {

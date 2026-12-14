@@ -25,6 +25,9 @@ class IntegrityChecker
 {
 public:
     static InstallationSnapshot snapshot(const QString& installPath);
+    static IntegrityReport quickCheck(
+        const QString& installPath,
+        const QString& expectedPackageManifestHash = QString());
     static IntegrityReport check(
         const QString& installPath,
         const QString& expectedPackageManifestHash = QString());

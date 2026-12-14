@@ -466,6 +466,9 @@ def validate_params(table):
             elif wire == "f32array":
                 if ctype != "const float*":
                     bad("f32array wants const float*")
+            elif wire == "f32outbuf":
+                if ctype != "float*":
+                    bad("f32outbuf wants float*")
             elif wire == "f64":
                 if ctype != "double":
                     bad("f64 wants double")
@@ -536,6 +539,8 @@ def cs_param(param):
     if wire == "u32":
         return "uint %s" % name
     if wire == "f32array":
+        return "float* %s" % name
+    if wire == "f32outbuf":
         return "float* %s" % name
     if wire == "f32":
         return "float %s" % name

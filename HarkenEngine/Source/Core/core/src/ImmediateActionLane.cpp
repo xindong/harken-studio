@@ -1130,7 +1130,7 @@ void ImmediateActionLane::EventStorageRegistration::Detach() noexcept {
     owner_ = nullptr;
     previous_ = next_ = nullptr;
     context_ = nullptr;
-    prepare_ = prepareAttempts_ = nullptr;
+    prepare_ = prepareAttempts_ = prepareGroups_ = nullptr;
 }
 
 std::uint32_t ImmediateActionLane::EventStorageHighWater() const noexcept {
@@ -1140,15 +1140,24 @@ std::uint32_t ImmediateActionLane::EventStorageHighWater() const noexcept {
     return count;
 }
 
+bool ImmediateActionLane::HasGroupStorage() const noexcept {
+    for (const auto& metadata : metadata_) {
+        if (metadata.active.demand.groups != 0 || metadata.standby.demand.groups != 0) return true;
+    }
+    return false;
+}
+
 void ImmediateActionLane::AttachEventStorage(EventStorageRegistration& registration,
     void* context, EventStorageRegistration::Prepare prepare,
-    EventStorageRegistration::Prepare prepareAttempts) const noexcept {
+    EventStorageRegistration::Prepare prepareAttempts,
+    EventStorageRegistration::Prepare prepareGroups) const noexcept {
     assert(!memguard::IsAudioTagged() && Valid() && prepare != nullptr);
     registration.Detach();
     registration.owner_ = this;
     registration.context_ = context;
     registration.prepare_ = prepare;
     registration.prepareAttempts_ = prepareAttempts;
+    registration.prepareGroups_ = prepareGroups;
     registration.next_ = eventStorageConsumers_;
     if (eventStorageConsumers_ != nullptr) eventStorageConsumers_->previous_ = &registration;
     eventStorageConsumers_ = &registration;
@@ -1165,6 +1174,12 @@ bool ImmediateActionLane::PrepareAttemptStorage(std::uint32_t slot,
     };
     if (demand.members <= attempt.memberStorageCount && metadataReady()) return true;
     if (memguard::IsAudioTagged() || payloadGrowth_.preparedUsers != 0) return false;
+    if (demand.groups != 0 && metadata.active.demand.groups == 0 && metadata.standby.demand.groups == 0) {
+        for (auto* consumer = eventStorageConsumers_; consumer != nullptr; consumer = consumer->next_) {
+            if (consumer->prepareGroups_ != nullptr &&
+                !consumer->prepareGroups_(consumer->context_, demand.groups)) return false;
+        }
+    }
     const bool singleEvent = demand.events == 1 && demand.groups == 0 &&
         demand.members == 0 && demand.buckets == 1;
     const auto availableEvents = std::max(attempt.eventStorageCount,
@@ -1867,7 +1882,7 @@ bool ImmediateActionLane::DeclareAcceptedPrivateVariableControlEntry(
         !decisions.MatchesOpenReservation(scope.entry.coordinator, scope.coordinatorRequest) ||
         scope.members == nullptr || scope.memberCount == 0 || scope.firstMember > attempt->memberCount ||
         scope.memberCount > attempt->memberCount - scope.firstMember || scope.groups == nullptr ||
-        scope.groupCount < 3u || scope.groupCount > originalDemand.groups) return false;
+        scope.groupCount < 2u || scope.groupCount > originalDemand.groups) return false;
     const auto offset = static_cast<std::size_t>(handle.slot) * config_.eventsPerAttempt;
     const auto* members = MemberBase(handle.slot);
     const auto* declaredGroups = declaredGroups_.At(offset);
@@ -1932,7 +1947,12 @@ bool ImmediateActionLane::DeclareAcceptedPrivateVariableControlEntry(
         }
         if (manifestCount != captured.input.memberCount) return false;
     }
-    for (const auto& group : scope.outerGroups) if (!owns(group)) return false;
+    if (!owns(scope.outerGroups[2]) ||
+        (!scope.outerGroups[0].Exact() && !scope.outerGroups[1].Exact())) return false;
+    for (std::uint32_t side = 0; side < 2; ++side) {
+        const auto& group = scope.outerGroups[side];
+        if (!(group == ScheduleGroupSliceIdentity{}) && !owns(group)) return false;
+    }
     if (scope.outerGroups[2].decision.slot != scope.entry.coordinator.slot ||
         scope.outerGroups[2].decision.generation != scope.entry.coordinator.generation) return false;
     for (std::uint32_t index = 0; index < scope.memberCount; ++index) {
@@ -3495,7 +3515,8 @@ bool ImmediateActionLane::BuildAcceptedPrivateEntryMapping(
             mapping.groups[side] = actualIndex;
         }
     }
-    for (const auto index : mapping.groups) if (index == UINT32_MAX) return false;
+    for (std::uint32_t side = 0; side < entry.groups.size(); ++side)
+        if ((mapping.groups[side] != UINT32_MAX) != entry.groups[side].Exact()) return false;
     const auto* activation = entry.decisions->ResolveFrontierActivation(entry.entry.coordinator);
     DecisionCommittedSnapshot committed{};
     SchedulePageGroupView primary{};
@@ -3599,7 +3620,10 @@ bool ImmediateActionLane::BuildAcceptedPrivateEntryMapping(
         }
         ++mapping.ownedEventCount;
     }
-    for (const auto index : mapping.events) if (index == UINT32_MAX) return false;
+    for (std::uint32_t side = 0; side < entry.groups.size(); ++side) {
+        const auto projection = side == 2u ? 0u : side + 1u;
+        if ((mapping.events[projection] != UINT32_MAX) != entry.groups[side].Exact()) return false;
+    }
     if (mapping.ownedEventCount == 0) return false;
     // Use the same semantic spans as the audio finalizer. Queue fades may be
     // typed Dependent events in an Entry, or a separate later slice operation.

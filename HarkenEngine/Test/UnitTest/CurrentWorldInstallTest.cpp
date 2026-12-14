@@ -478,7 +478,7 @@ TEST(CurrentWorldInstall, PlaybackPropertiesRefuseValuesOutsideThePublishedRange
     EXPECT_FALSE(accepts(HK_PACK_PROPERTY_LOOP_COUNT - 1, HK_PACK_PROPERTY_LOOP_COUNT_MAX + 1u));
 }
 
-TEST(CurrentWorldInstall, StructuralContributionsExcludeGroupsStreamingAndEffects) {
+TEST(CurrentWorldInstall, StructuralContributionsExcludeGroupsAndEffects) {
     RunnableWorld image;
     harken::StructuralAncestorRefV1 ancestor{};
     ancestor.payload = CanonicalPayload();
@@ -486,7 +486,7 @@ TEST(CurrentWorldInstall, StructuralContributionsExcludeGroupsStreamingAndEffect
     image.properties[0].structuralAncestors = &ancestor;
     EXPECT_TRUE(harken::ValidateCurrentWorldSectionGroupsV1(image.world));
     const auto localMask = harken::kResolvedSectionGroupPropertyMaskV1 |
-        (UINT64_C(1) << 4) | (UINT64_C(1) << 15);
+        (UINT64_C(1) << 15);
     for (std::uint32_t slot = 0; slot < ancestor.payload.values.size(); ++slot) {
         const auto bit = UINT64_C(1) << slot;
         if ((localMask & bit) == 0) continue;
@@ -952,12 +952,11 @@ TEST(CurrentWorldInstall, LoopCountSpendsAFullU32WhileNeighbourSlotsStayRanged) 
     EXPECT_EQ(harken::WorldInstallStatus::Ok,
               harken::ValidateCurrentWorldV1(wideLoopCount.world));
 
-    RunnableWorld outOfRangeStreaming;
-    outOfRangeStreaming.properties[0].payload.presentMask |= UINT64_C(0x10);
-    outOfRangeStreaming.properties[0].payload.values[4].bits = 2;
-    outOfRangeStreaming.RefreshSemanticRows();
+    RunnableWorld retiredProperty;
+    retiredProperty.properties[0].payload.presentMask |= UINT64_C(0x10);
+    retiredProperty.RefreshSemanticRows();
     EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld,
-              harken::ValidateCurrentWorldV1(outOfRangeStreaming.world));
+              harken::ValidateCurrentWorldV1(retiredProperty.world));
 
     RunnableWorld outOfRangeIs3D;
     outOfRangeIs3D.properties[0].payload.presentMask |= UINT64_C(0x400);
@@ -2476,6 +2475,31 @@ TEST(CurrentWorldInstall,
 
     EXPECT_EQ(harken::WorldInstallStatus::InvalidWorld,
               harken::ValidateCurrentWorldV1(image.world));
+}
+
+TEST(CurrentWorldInstall, SequenceQueueTransitionsFollowAuthoredOrderForAdvanceWrapAndReset) {
+    std::array<harken::ContainerChildProgramViewV2, 3> children{};
+    children[0].authoredStableOrder = 30;
+    children[1].authoredStableOrder = 20;
+    children[2].authoredStableOrder = 10;
+    harken::ContainerProgramViewV3 queue{};
+    queue.mode = harken::ContainerModeV1::SequenceQueue;
+    queue.initialSequenceCursor = 1;
+    queue.children = children.data();
+    queue.childCount = 3;
+    for (const auto cycle : {harken::QueueCycleV1::Once, harken::QueueCycleV1::Loop}) {
+        queue.queueCycle = cycle;
+        bool reachable[3][3]{};
+        ASSERT_TRUE(harken::detail::AllReachableTransitionPairs(queue, [&](auto from, auto to) {
+            reachable[from][to] = true;
+            return true;
+        }));
+        for (unsigned from = 0; from < 3; ++from)
+            for (unsigned to = 0; to < 3; ++to)
+                EXPECT_EQ(to == 1 || from == to + 1 ||
+                    (cycle == harken::QueueCycleV1::Loop && from == 0 && to == 2),
+                    reachable[from][to]) << from << " -> " << to;
+    }
 }
 
 TEST(CurrentWorldInstall, TransitionProgramsMustBeReferencedByTheirOwner) {

@@ -52,6 +52,43 @@ BusCompilerInputV1 validInput()
     return input;
 }
 
+TEST(BusCompilerTest, CompilesDefaultMixMatricesBeyondThirtyTwoBuses)
+{
+    auto input = validInput();
+    input.buses.resize(1);
+    input.sends.clear();
+    std::vector<RuntimeIdentityIndexBuildRowV1> claims;
+    for (std::uint32_t i = 0; i < 65; ++i) {
+        const auto id = i == 0 ? kProjectMasterId : harkentest::StudioObjectId(100 + i);
+        claims.push_back({i + 1, {id, RuntimeIdentityKindV1::Bus, id,
+                                  {id, RuntimeIdentityKindV1::Bus, 0, id}}});
+        if (i != 0)
+            input.buses.push_back({id, kProjectMasterId, 0.0f, 8, 0,
+                                   {id, "Busses/Child.vp", "/volume"}});
+    }
+    input.identityIndex = BuildRuntimeIdentityIndexV1(claims).index;
+    const auto compiled = CompileBusProjectV1(input);
+    ASSERT_TRUE(compiled.ok());
+    EXPECT_EQ(input.buses.size(), compiled.result->buses.size());
+    EXPECT_EQ(input.buses.size(), compiled.result->downmix.size());
+    EXPECT_EQ(input.buses.size() * 64, compiled.result->downmixCoefficients.size());
+}
+
+TEST(BusCompilerTest, RejectsMatrixAndFullResultOverBudget)
+{
+    auto input = validInput();
+    const auto matrixBytes = input.buses.size() * 64 * sizeof(float);
+    for (const auto budget : {matrixBytes - 1, matrixBytes}) {
+        SCOPED_TRACE(budget);
+        input.capacity.maxCompiledBytes = budget;
+        const auto compiled = CompileBusProjectV1(input);
+        EXPECT_EQ(compiled.result, nullptr);
+        ASSERT_EQ(compiled.diagnostics.size(), 1u);
+        EXPECT_EQ(compiled.diagnostics.front().code, BusDiagnosticCodeV1::CompiledByteCapacity);
+        EXPECT_GT(compiled.diagnostics.front().detail, budget);
+    }
+}
+
 TEST(BusCompilerTest, RejectsDuplicateIdentityAndCycle)
 {
     auto duplicate = validInput();

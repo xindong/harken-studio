@@ -12,6 +12,7 @@
 #include <bit>
 #include <cstdint>
 #include <iterator>
+#include <tuple>
 #include <vector>
 
 inline harken::EnginePlayableServiceRow* FrontierServiceForOwner(
@@ -301,6 +302,8 @@ struct FrontierHeardArm {
     std::uint64_t sourceCompletionSequence = 0;
     std::uint64_t releasedAtBlock = 0;
     bool sourceDrivenArm = false;
+    std::uint32_t occurrenceOrdinal = 0;
+    std::uint64_t startFrame = 0;
 
     void ExpectNaturalSourceReleased() const {
         ASSERT_TRUE(release.Valid());
@@ -408,6 +411,8 @@ struct FrontierTrace {
                     heard.push_back({{slot, arm->generation, arm->renderSlot, arm->renderGeneration},
                         arm->target.subjectId, arm->startedBlockSequence.load(), 0});
                     found = std::prev(heard.end());
+                    found->occurrenceOrdinal = arm->target.occurrenceOrdinal;
+                    found->startFrame = arm->startFrame;
                 }
                 found->leaf = bound ? leafHandle : 0;
                 found->parent = bound ? leaf.parent : 0;
@@ -506,8 +511,14 @@ struct SelectionInputTrace {
         std::uint32_t occurrenceOrdinal = 0;
         std::uint32_t loopIteration = 0;
         std::uint64_t selectionOrdinal = 0;
+        std::uint64_t ticket = 0;
+        std::uint64_t executeFrame = 0;
         bool queue = false;
         std::uint32_t cursor = 0;
+        harken::SelectionMemoryKeyV1 key{};
+        std::uint64_t resetEpoch = 0;
+        std::uint32_t nextCursor = 0;
+        bool nextStopped = false;
     };
     std::vector<Selection> selections;
     FrontierTrace actual;
@@ -546,12 +557,38 @@ struct SelectionInputTrace {
         auto& trace = *static_cast<SelectionInputTrace*>(context);
         ASSERT_NE(nullptr, request.program);
         const auto& program = *request.program;
-        const auto before = engine.selectionMemory.Snapshot(request.key);
-        ASSERT_EQ(0u, before.pendingCount);
+        auto before = engine.selectionMemory.Snapshot(request.key);
         std::vector<std::uint32_t> recent(before.recentCount);
         EXPECT_EQ(recent.size(), engine.selectionMemory.CopyRecent(request.key, recent.data(), recent.size()));
+        // A lookahead request observes the committed snapshot. Replay earlier
+        // outstanding choices for the same owner before computing its oracle.
+        if (before.pendingCount) {
+            for (const auto& prior : trace.selections) {
+                if (prior.queue || prior.key.world != request.key.world || prior.program != program.containerStableId ||
+                    prior.key.programSemanticFingerprint != request.key.programSemanticFingerprint ||
+                    prior.key.memoryScope != request.key.memoryScope || prior.key.emitterSlot != request.key.emitterSlot ||
+                    prior.key.emitterGeneration != request.key.emitterGeneration || prior.resetEpoch != before.resetEpoch ||
+                    prior.selectionOrdinal != before.selectionOrdinal) continue;
+                if (std::tie(prior.executeFrame, prior.ticket, prior.eventIndex) >=
+                    std::tie(request.executeFrame, request.ticket, request.eventIndex)) continue;
+                before.found = true;
+                ++before.selectionOrdinal;
+                before.sequenceCursor = prior.nextCursor;
+                before.sequenceStopped = prior.nextStopped;
+                if (program.avoidLastN) {
+                    ASSERT_EQ(1u, prior.expected.size());
+                    recent.push_back(prior.expected[0]);
+                    if (recent.size() > program.avoidLastN) recent.erase(recent.begin());
+                    before.recentCount = static_cast<std::uint32_t>(recent.size());
+                }
+            }
+        }
         Selection result{};
         AddProgram(result, program);
+        result.key = request.key;
+        result.resetEpoch = before.resetEpoch;
+        result.ticket = request.ticket;
+        result.executeFrame = request.executeFrame;
         result.eventIndex = request.eventIndex;
         result.occurrenceOrdinal = request.occurrenceOrdinal;
         result.loopIteration = request.loopIteration;
@@ -605,6 +642,8 @@ struct SelectionInputTrace {
                 before.found ? before.sequenceCursor : program.initialSequenceCursor, before.sequenceStopped,
                 program.sequenceEndPolicy, &selected));
             ordinal = selected.selectedChildOrdinal;
+            result.nextCursor = selected.nextCursor;
+            result.nextStopped = selected.stopped;
         }
         result.expected.push_back(ordinal);
         AddExpectedSubjects(result, program);
@@ -752,7 +791,7 @@ struct SelectionInputTrace {
         return result;
     }
 
-    void ExpectSameInputsAndPlayback(const SelectionInputTrace& common) const {
+    void ExpectSameInputsAndPlayback(const SelectionInputTrace& common, bool distinctWorld = false) const {
         const auto commonInputs = common.SemanticInputs();
         const auto inputs = SemanticInputs();
         ::testing::Message mismatch;
@@ -773,8 +812,12 @@ struct SelectionInputTrace {
         for (std::size_t index = 0; index < inputs.size(); ++index) {
             SCOPED_TRACE(::testing::Message() << "selection=" << index << " program=" << inputs[index]->program);
             ASSERT_EQ(commonInputs[index]->input.size(), inputs[index]->input.size());
-            for (std::size_t field = 0; field < inputs[index]->input.size(); ++field)
-                EXPECT_EQ(commonInputs[index]->input[field], inputs[index]->input[field]) << "input field=" << field;
+            const auto worldField = 9u + 7u * inputs[index]->input[5];
+            for (std::size_t field = 0; field < inputs[index]->input.size(); ++field) {
+                if (distinctWorld && field == worldField)
+                    EXPECT_NE(commonInputs[index]->input[field], inputs[index]->input[field]);
+                else EXPECT_EQ(commonInputs[index]->input[field], inputs[index]->input[field]) << "input field=" << field;
+            }
             EXPECT_EQ(commonInputs[index]->expected, inputs[index]->expected);
         }
         ASSERT_EQ(common.actual.heard.size(), actual.heard.size());

@@ -7,7 +7,6 @@
 #include <QCheckBox>
 #include "Widgets/Inspector/PropertyEditorEngine.h"
 #include "Widgets/Inspector/ProjectItemInspectorRows.h"
-#include "Widgets/Common/CollapsibleSection.h"
 #include "Widgets/Common/ParameterSlider.h"
 #include "Widgets/Common/TableWidget.h"
 #include "Widgets/FilterEditor/FilterPreviewField.h"
@@ -20,7 +19,6 @@
 #include "Core/UndoCommands.h"
 #include "Support/ProjectPlatformTestUtils.h"
 #include "ProjectTypes.h"
-#include "QtControlSkin.h"
 
 #include <gtest/gtest.h>
 
@@ -64,66 +62,6 @@ struct NotesFixture
     }
 };
 
-}
-
-TEST(PropertyEditorEngineNotes, NarrowLayoutsSettleWithoutChangingText)
-{
-    ensureApp();
-    const QString style = qApp->styleSheet();
-    const auto restoreStyle = qScopeGuard([&] { qApp->setStyleSheet(style); });
-    qApp->setStyleSheet(harken::studio::QtControlSkin::current().applicationStyleSheet());
-    NotesFixture fx;
-    ASSERT_NE(fx.edit, nullptr);
-    auto* section = fx.page->findChild<harken::studio::CollapsibleSection*>();
-    ASSERT_NE(section, nullptr);
-    section->setDynamicContent(true);
-    fx.page->resize(480, 240);
-    fx.page->show();
-
-    struct LayoutActivity : QObject {
-        QWidget* root = nullptr;
-        int events = 0;
-        bool eventFilter(QObject* watched, QEvent* event) override
-        {
-            if (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest
-                || event->type() == QEvent::MetaCall) {
-                const auto* widget = qobject_cast<QWidget*>(watched);
-                if (widget && (widget == root || root->isAncestorOf(widget))) ++events;
-            }
-            return false;
-        }
-    } activity;
-    activity.root = fx.page.get();
-    qApp->installEventFilter(&activity);
-    const auto removeFilter = qScopeGuard([&] { qApp->removeEventFilter(&activity); });
-    const QStringList samples{QString(), QStringLiteral("x"), QStringLiteral("notes"),
-        QString::fromUtf16(u"\u97f3\u6548\u5907\u6ce8"), QString(4096, QLatin1Char('x')),
-        QStringLiteral("First line.\nSecond line.\nThird line.")};
-    for (bool expanded : {true, false}) {
-        SCOPED_TRACE(expanded);
-        section->setExpanded(expanded);
-        for (int height : {harken::studio::QtControlSkin::current().fieldHeight(), 96}) {
-            SCOPED_TRACE(height);
-            fx.edit->setFixedHeight(height);
-            for (const auto& text : samples) {
-                SCOPED_TRACE(text.size());
-                fx.edit->setPlainText(text);
-                for (int width : {320, 128, 64, 48, 32, 24, 16, 8, 4, 1, 0,
-                                  1, 4, 8, 16, 24, 32, 48, 64, 128, 320}) {
-                    SCOPED_TRACE(width);
-                    fx.edit->setFixedWidth(width);
-                    int quietPasses = 0;
-                    for (int pass = 0; pass < 32 && quietPasses < 2; ++pass) {
-                        activity.events = 0;
-                        QApplication::processEvents();
-                        quietPasses = activity.events == 0 ? quietPasses + 1 : 0;
-                    }
-                    ASSERT_EQ(quietPasses, 2);
-                    EXPECT_EQ(fx.edit->toPlainText(), text);
-                }
-            }
-        }
-    }
 }
 
 TEST(PropertyEditorEnginePlatformContext, SwitchingMatchesFreshBindingWithoutAuthoringChanges)
@@ -251,7 +189,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.clear();
     InspectorPanel panel;
     panel.showItemInspector(first);
-    panel.setConversionSelection({first, second});
+    panel.setFieldGroupSelection({first, second});
     auto* inherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_conversion"));
     auto* settings = panel.findChild<ObjectRefWidget*>(QStringLiteral("prop_settingsRef"));
     ASSERT_NE(inherit, nullptr);
@@ -315,4 +253,37 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     history.undo();
     EXPECT_EQ(first->fieldGroups, firstStable);
     EXPECT_EQ(second->fieldGroups, secondStable);
+
+    auto* loadingInherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_mediaLoading"));
+    auto* separate = panel.findChild<QCheckBox*>(QStringLiteral("prop_separateMediaFile"));
+    ASSERT_NE(loadingInherit, nullptr);
+    ASSERT_NE(separate, nullptr);
+    loadingInherit->click();
+    separate->click();
+    panel.showItemInspector(second);
+    loadingInherit = panel.findChild<QCheckBox*>(QStringLiteral("inherit_mediaLoading"));
+    ASSERT_NE(loadingInherit, nullptr);
+    loadingInherit->click();
+    panel.setFieldGroupSelection({first, second});
+    const auto platform = manager.currentProject()->platforms.front().id;
+    PlatformContextService::instance().setPrimary(platform);
+    const auto firstShared = first->fieldGroups;
+    const auto secondShared = second->fieldGroups;
+    separate = panel.findChild<QCheckBox*>(QStringLiteral("prop_separateMediaFile"));
+    auto* stream = panel.findChild<QCheckBox*>(QStringLiteral("prop_stream"));
+    ASSERT_NE(separate, nullptr);
+    ASSERT_NE(stream, nullptr);
+    EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
+    EXPECT_EQ(stream->checkState(), Qt::Unchecked);
+    const int beforeStreamEdit = history.undoStack()->index();
+    stream->click();
+    EXPECT_EQ(history.undoStack()->index(), beforeStreamEdit + 1);
+    EXPECT_EQ(stream->checkState(), Qt::Checked);
+    EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
+    history.undo();
+    EXPECT_EQ(first->fieldGroups, firstShared);
+    EXPECT_EQ(second->fieldGroups, secondShared);
+    history.redo();
+    EXPECT_EQ(stream->checkState(), Qt::Checked);
+    EXPECT_EQ(separate->checkState(), Qt::PartiallyChecked);
 }

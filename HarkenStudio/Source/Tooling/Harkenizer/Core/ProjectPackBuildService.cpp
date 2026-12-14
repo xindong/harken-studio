@@ -58,7 +58,10 @@ Result run(const Request& request)
     options.buildContext = ProjectPackExporter::createBuildContext(project);
     options.packBuildState = std::make_shared<PackBuildState>(
         options.snapshot, QByteArray(Harkenizer::projectBuildIdentity()));
-    options.selfCleaning = false;
+    std::optional<ProjectPackExporter::RedundantExportScope> cleanupScope;
+    if (options.cleanRedundantExports && !options.updateSelectedOnly)
+        cleanupScope = options.packBuildState->redundantExportScope(request.outputRoot, request.platforms);
+    options.cleanRedundantExports = false;
     result.preflightSucceeded = true;
     result.allPlatformsSucceeded = true;
     if (request.preflightFinished) request.preflightFinished();
@@ -96,8 +99,9 @@ Result run(const Request& request)
                     options.platformLocks.insert(platform, std::move(lock));
                     options.buildPlan = ProjectPackExporter::createBuildPlan(project, options);
                     options.packBuildState->select(options, built.outputDir);
-                    if (!options.forceReexport
-                        && options.packBuildState->restore(&built.result, &built.records)) {
+                    const bool restored = !options.forceReexport
+                        && options.packBuildState->restore(&built.result, &built.records);
+                    if (restored) {
                         if (options.progressCallback)
                             for (const auto& record : built.records)
                                 options.progressCallback({platform, record.language, record.unitKey,
@@ -105,8 +109,9 @@ Result run(const Request& request)
                     } else {
                         cacheUsed = true;
                         built.result = exporter.ExportAllPacks(project, built.outputDir, options, &built.records);
-                        options.packBuildState->save(built.result, built.records);
                     }
+                    built.result.publicationPlan = options.packBuildState->publicationPlan();
+                    if (!restored) options.packBuildState->save(built.result, built.records);
                     if (built.result.success) options.packBuildState->applyCounts(built.result);
                 }
             }
@@ -129,17 +134,17 @@ Result run(const Request& request)
     if (!result.canceled) {
         if (request.options.observationCallback)
             request.options.observationCallback({{}, {}, {}, PackBuildObservationStage::Finalizing});
-        const bool selfCleaning = request.options.selfCleaning
+        const bool cleanRedundantExports = request.options.cleanRedundantExports
             && !request.options.updateSelectedOnly && result.allPlatformsSucceeded;
         result.finalization = Finalization::Complete;
         result.finalizationResult = ProjectPackExporter::FinalizePackExport(
-            request.outputRoot, project, knownPlatforms, selfCleaning,
-            outputs, request.options.cancelCheck);
-        if (selfCleaning && result.finalizationResult.success) {
+            request.outputRoot, project, knownPlatforms, cleanRedundantExports,
+            outputs, request.options.cancelCheck, cleanupScope);
+        if (cleanRedundantExports && result.finalizationResult.success) {
             QMap<QString, QJsonArray> retained;
             for (const auto& built : result.platforms)
                 retained.insert(QDir(built.outputDir).absolutePath(), built.result.outputs);
-            options.packBuildState->retainOutputs(request.outputRoot, retained);
+            options.packBuildState->retainOutputs(cleanupScope->obsoleteTargets.keys(), retained);
         }
         result.canceled = result.finalizationResult.canceled || canceled();
     }

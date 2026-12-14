@@ -843,7 +843,6 @@ bool copyStudioDefinitionPayload(
         case Property::Volume: node.volume = static_cast<float>(state->value.toDouble()); break;
         case Property::Pitch: node.pitch = static_cast<float>(state->value.toDouble()); break;
         case Property::LoopCount: node.loopCount = static_cast<uint32_t>(state->value.toInteger()); break;
-        case Property::StreamingMode: node.streamingMode = static_cast<uint32_t>(state->value.toInteger()); break;
         default: return fail(QStringLiteral("Definition property is unsupported"));
         }
     }
@@ -876,11 +875,8 @@ bool copyStudioDefinitionPayload(
     }
     if (const auto* audio = item.comp<VAudio>()) {
         if (!node.presence.Has(Property::LoopCount)) node.loopCount = audio->loopCount;
-        if (!node.presence.Has(Property::StreamingMode))
-            node.streamingMode = static_cast<uint32_t>(audio->streamingMode);
     }
     node.presence.Set(Property::LoopCount);
-    node.presence.Set(Property::StreamingMode);
     node.hasSignalGraph = true;
     node.signalGraph = {};
     node.presence.Set(Property::SignalGraph);
@@ -974,7 +970,6 @@ bool copyStudioOccurrencePayload(
         case Property::Volume: payload.volume = static_cast<float>(state->value.toDouble()); break;
         case Property::Pitch: payload.pitch = static_cast<float>(state->value.toDouble()); break;
         case Property::LoopCount: payload.loopCount = static_cast<uint32_t>(state->value.toInteger()); break;
-        case Property::StreamingMode: payload.streamingMode = static_cast<uint32_t>(state->value.toInteger()); break;
         default: return fail();
         }
     }

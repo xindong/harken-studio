@@ -125,6 +125,11 @@ struct DelayEffectState {
     std::uint32_t lineFrames = 0; // capacity per channel, set at Init
     std::uint32_t sampleRate = 0; // for delay-time -> sample conversion
     std::uint32_t delaySamples = 1;
+    std::uint32_t nextDelaySamples = 1;
+    std::uint32_t queuedDelaySamples = 1;
+    std::uint32_t queuedFadeFrames = 0;
+    std::uint32_t tapFadeRemaining = 0;
+    float inverseTapFadeFrames = 0.0f;
     std::uint32_t writeIndex = 0;
     float feedback = 0.0f;
     float maxFeedbackSinceReset = 0.0f;

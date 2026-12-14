@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,6 +8,28 @@ namespace Harken
 {
     internal static class PackPaths
     {
+        private static readonly byte[] RuntimeMediaSignature = Encoding.ASCII.GetBytes("HARKMED1");
+
+        internal static bool HasRuntimeMediaSignature(byte[] signature) => signature.AsSpan().SequenceEqual(RuntimeMediaSignature);
+
+        internal static string MediaFileId(string name)
+        {
+            if (name.EndsWith(".", StringComparison.Ordinal)) return null;
+            string id = Path.GetFileNameWithoutExtension(name);
+            return IsCanonicalGuid(id) ? id : null;
+        }
+
+        internal static bool IsMediaDirectory(DirectoryInfo directory) =>
+            directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) == 0;
+
+        internal static IEnumerable<FileInfo> MediaFiles(DirectoryInfo directory)
+        {
+            if (!IsMediaDirectory(directory)) yield break;
+            foreach (var file in directory.EnumerateFiles())
+                if ((file.Attributes & FileAttributes.ReparsePoint) == 0 && MediaFileId(file.Name) != null)
+                    yield return file;
+        }
+
         internal static bool IsCanonicalGuid(string id) => Guid.TryParseExact(id, "D", out Guid value) &&
             value != Guid.Empty && value.ToString("D") == id;
 

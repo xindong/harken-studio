@@ -574,6 +574,7 @@ namespace Harken.Unity
             }
             if (!isActiveAndEnabled) return false;
             starting = true;
+            StartWatchingOutput();
             State = HarkenRuntimeState.Starting;
             LastStartupError = string.Empty;
             settings = HarkenProjectSettings.ActiveForStartup();
@@ -768,7 +769,10 @@ namespace Harken.Unity
             ulong outputTicket = 0;
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             if (autoInitialize && isActiveAndEnabled && !nullDevice && configuredPackSource == null)
+            {
+                StartWatchingOutput();
                 outputTicket = HarkenEngine.BeginOutputPreparation(CreateOutputConfig());
+            }
 #endif
             try { InitializeOwnedComponent(outputTicket); }
             finally { HarkenEngine.CancelOutputPreparation(outputTicket); }
@@ -795,15 +799,44 @@ namespace Harken.Unity
                 return;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
-            // Restore Android directory auto-start after it consumes current Pack metadata without a legacy inventory.
-            if (!TryBeginStartup(out _)) return;
-            try
+            var settings = HarkenProjectSettings.ActiveForStartup();
+            ApplyProjectStartupPolicy(settings);
+            string assets = Application.streamingAssetsPath;
+            if (assets.StartsWith("jar:file:", StringComparison.OrdinalIgnoreCase) &&
+                HarkenProjectSettings.TryResolveStreamingPackDirectory(settings.PackDirectory, assets, out var relative, out _))
             {
-                LastStartupError = "Android directory auto-start is temporarily unavailable. " +
-                    "Use HarkenStreamingAssetsPackSource with StartRuntimeAsync or configure a Pack source before startup.";
-                CompleteSessionStartup(VnResult.VN_CAPABILITY_UNAVAILABLE, string.Empty);
+                string platform = string.IsNullOrEmpty(packPlatform) ? CurrentPackBasePlatform() : packPlatform;
+                if (!PackPaths.IsPlatformName(platform) || !MatchesConfiguredInit("Init.bytes"))
+                {
+                    LastStartupError = "Invalid Android Pack platform or Init path.";
+                    CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
+                    return;
+                }
+                bool selectedExport = string.IsNullOrEmpty(packPlatform) &&
+                    HarkenProjectSettings.PlayerIncludesExport(relative, out _, settings);
+                if (!selectedExport && !string.Equals(Path.GetFileName(relative), platform, StringComparison.Ordinal))
+                    relative += "/" + platform;
+                if (!HarkenProjectSettings.PlayerIncludesExport(relative, out var error, settings))
+                {
+                    LastStartupError = error;
+                    CompleteSessionStartup(VnResult.VN_INVALID_ARG, string.Empty);
+                    return;
+                }
+                try
+                {
+                    string root = assets.TrimEnd('/') + "/" + string.Join("/", Array.ConvertAll(relative.Split('/'), Uri.EscapeDataString));
+                    configuredPackSource = HarkenStreamingAssetsPackSource.Create(root, language);
+                    StartConfiguredPackSource();
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException ||
+                    ex is UnauthorizedAccessException)
+                {
+                    LastStartupError = ex.Message;
+                    CompleteSessionStartup(VnResult.VN_PACK_PROVIDER_FAILED, string.Empty);
+                }
+                return;
             }
-            finally { starting = false; }
+            StartFromProjectPackDirectory(outputTicket);
 #else
             StartFromProjectPackDirectory(outputTicket);
 #endif
@@ -817,7 +850,7 @@ namespace Harken.Unity
         private string ResolvePlatformRoot(string exportRoot)
         {
             if (string.IsNullOrEmpty(exportRoot)) return null;
-            if (File.Exists(Path.Combine(exportRoot, "Init.json")) || File.Exists(Path.Combine(exportRoot, "Packs.zip")) ||
+            if (File.Exists(Path.Combine(exportRoot, "Init.json")) ||
                 File.Exists(Path.Combine(exportRoot, "Init.hrp")))
                 return SelectPlatformDirectory(exportRoot);
             if (!string.IsNullOrEmpty(packPlatform) && PackPaths.IsPlatformName(packPlatform))
@@ -1107,6 +1140,8 @@ namespace Harken.Unity
             {
                 return;
             }
+            ApplyOutputChange(updatingSession);
+            if (!updatingSession.IsActive || !ReferenceEquals(session, updatingSession)) return;
             VnResult spatial = spatialSources.Maintain();
             if (spatial != VnResult.VN_OK) ObserveResult("SpatialSource.Update", spatial);
             if (!updatingSession.IsActive || !ReferenceEquals(session, updatingSession)) return;
@@ -1174,10 +1209,21 @@ namespace Harken.Unity
         {
             if (shuttingDown || session == null || !session.IsActive) return;
             if (applicationPaused == (State == HarkenRuntimeState.Suspended)) return;
-            SetSuspended(applicationPaused);
+            var owner = session;
+            if (!applicationPaused) DiscardPendingOutputChange();
+            var result = SetSuspended(applicationPaused);
+            if (!applicationPaused && result != VnResult.VN_OK && ReferenceEquals(owner, session))
+                RetryOutputAfterResumeFailure();
         }
 
         public VnResult SetSuspended(bool suspended)
+        {
+            // Explicit host lifecycle takes ownership from automatic endpoint recovery.
+            outputRetry = OutputRetry.None;
+            return SetSuspendedCore(suspended, notifyReady: true);
+        }
+
+        private VnResult SetSuspendedCore(bool suspended, bool notifyReady)
         {
             string operation = suspended
                 ? "HarkenEngine.Suspend"
@@ -1194,9 +1240,10 @@ namespace Harken.Unity
             State = suspended || result != VnResult.VN_OK
                 ? HarkenRuntimeState.Suspended
                 : HarkenRuntimeState.Ready;
+            if (!suspended && result == VnResult.VN_OK) outputRetry = OutputRetry.None;
             ObserveResult(operation, result);
             if (wasSuspended && !suspended && result == VnResult.VN_OK &&
-                !starting && !publishingStartupResult)
+                (notifyReady || startupReadyPending) && !starting && !publishingStartupResult)
             {
                 PublishReady(suspendingSession);
             }
@@ -1220,6 +1267,7 @@ namespace Harken.Unity
                 runtimeFailureResult = failureResult;
             }
             PackBootstrapSession endingSession = session;
+            bool notifyParticipants = State != HarkenRuntimeState.Stopped || endingSession != null || starting;
             VnResult result;
             try
             {
@@ -1231,11 +1279,7 @@ namespace Harken.Unity
                     starting = false;
                 }
                 State = HarkenRuntimeState.ShuttingDown;
-                participants.Sort((left, right) =>
-                    right.ShutdownOrder.CompareTo(left.ShutdownOrder));
-                IHarkenRuntimeParticipant[] shutdownParticipants = participants.ToArray();
-                foreach (IHarkenRuntimeParticipant participant in shutdownParticipants)
-                    participant?.BeforeRuntimeShutdown();
+                if (notifyParticipants) NotifyShutdownParticipants();
                 pendingPackLoads.Clear();
 
                 result = session != null && session.IsActive ? session.Shutdown() : VnResult.VN_OK;
@@ -1267,6 +1311,35 @@ namespace Harken.Unity
             }
             finally { if (!hasPendingShutdown) shuttingDown = false; }
             return result;
+        }
+
+        private void NotifyShutdownParticipants()
+        {
+            var snapshot = participants.ToArray();
+            var orders = new int[snapshot.Length];
+            for (int i = 0; i < snapshot.Length; ++i)
+            {
+                try { orders[i] = snapshot[i].ShutdownOrder; }
+                catch (Exception error)
+                {
+                    orders[i] = int.MinValue;
+                    LogParticipantError(snapshot[i], nameof(IHarkenRuntimeParticipant.ShutdownOrder), error);
+                }
+            }
+            Array.Sort(orders, snapshot, Comparer<int>.Create((left, right) => right.CompareTo(left)));
+            foreach (var participant in snapshot)
+            {
+                try { participant.BeforeRuntimeShutdown(); }
+                catch (Exception error)
+                {
+                    LogParticipantError(participant, nameof(IHarkenRuntimeParticipant.BeforeRuntimeShutdown), error);
+                }
+            }
+        }
+
+        private void LogParticipantError(IHarkenRuntimeParticipant participant, string operation, Exception error)
+        {
+            Debug.LogException(new InvalidOperationException(participant.GetType().FullName + "." + operation + " failed.", error), this);
         }
 
         private void CompletePendingShutdown()
@@ -1318,6 +1391,7 @@ namespace Harken.Unity
 
         private void DisposeCallbackRegistrations()
         {
+            StopWatchingOutput();
             RuntimeFaultDiagnostics.Reported -= HandleRuntimeFault;
             notificationRegistration?.Dispose();
             notificationRegistration = null;
@@ -1382,9 +1456,13 @@ namespace Harken.Unity
             hostExiting = true;
             if (Instance == this)
             {
-                ShutdownRuntime();
-                VariableGameplay.GameThreadProbe = null;
-                Instance = null;
+                try { ShutdownRuntime(); }
+                finally
+                {
+                    StopWatchingOutput();
+                    VariableGameplay.GameThreadProbe = null;
+                    Instance = null;
+                }
             }
         }
 

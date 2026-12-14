@@ -275,6 +275,7 @@ class RuntimeAbiManifestTest(unittest.TestCase):
                 288,
                 344,
                 352,
+                376,
             ],
             policies["VnConfig"]["acceptedSizes"],
         )
@@ -308,6 +309,10 @@ class RuntimeAbiManifestTest(unittest.TestCase):
         self.assertEqual(
             [608, 612, 796],
             policies["VnAttenuationDesc"]["acceptedSizes"],
+        )
+        self.assertEqual(
+            [128, 144],
+            policies["VnPackInspectDescV1"]["acceptedSizes"],
         )
         self.assertEqual(
             "polymorphic-base",

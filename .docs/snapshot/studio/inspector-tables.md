@@ -111,7 +111,10 @@ Frequency 范围为 20–20000 Hz，四节默认值依次为 20000、20、200、
 | 空间属性 | 声像、3D 开关、衰减引用、衰减距离缩放 | Spatial > Rating |
 | 效果器 | 整条 Effects 链，含 Custom／Preset、顺序、Active | Basic > Effect |
 | 转换 | Settings（Conversion 预设引用，可清空） | Performance > Conversion，位于 Playback Priority 之后 |
+| 媒体加载 | Stream（流式读取）、Separate Media File（独立文件） | Performance > Media Loading，位于 Conversion 之后 |
 
 Conversion 适用于 Sound、Container、Layer、Track、Segment，Bus 与 Action 不适用。该 section 只有 Inherit 与 Settings，与其他字段组一样随 Toolbar 平台编辑 Shared 或平台覆写；根对象隐藏 Inherit，继承时展示有效预设且禁止修改引用，仍保留定位和双击打开独立 Conversion Editor。
 
-多选仅聚合 Conversion，其余 section 保持当前对象，批量修改写入当前平台作用域。引用不同时显示混合值，继承不同时显示半选；仅全部目标可继承时允许切换 Inherit，全部目标可编辑本地值时允许统一设置或清空 Settings。一次批量修改共用一次撤销与重做，任一目标的编辑快照失效时整组拒绝。单对象保留字段组的本地历史与 Rebuild Local 菜单；多选不提供重建菜单。
+Media Loading 同样适用于 Sound、Container、Layer、Track、Segment。两个开关分别决定读取方式和发布位置，默认均关闭。它们共用一个 Inherit，根对象隐藏 Inherit，子对象继承时显示有效值并禁用编辑。平台覆写同时保存两个开关，移除覆写会让两项一起回到共享值。
+
+多选时聚合 Conversion 与 Media Loading，批量修改写入 Toolbar 选定的作用域。不同的 Settings 引用显示混合值，两个布尔字段分别显示勾选、未勾选或半选。只改一个开关时，每个目标保留同组另一项的值。继承状态不同时 Inherit 显示半选。全部目标可继承时可切换 Inherit，全部目标可编辑本地值时可统一修改字段。一次批量修改对应一次撤销和重做，任一目标的快照失效则整组拒绝。单对象可从右键菜单执行 Rebuild Local。

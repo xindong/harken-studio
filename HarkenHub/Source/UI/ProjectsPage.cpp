@@ -7,6 +7,7 @@
 #include "UI/HubIcons.h"
 #include "Launch/ProjectCreateFlow.h"
 #include "Launch/ProjectOpenFlow.h"
+#include "Launch/StudioLauncher.h"
 #include "Localization/HubLocalization.h"
 #include "Platform/PlatformPaths.h"
 #include "Projects/ProjectProbe.h"
@@ -64,6 +65,7 @@ constexpr int kColumnVersion = 2;
 constexpr int kColumnMenu = 3;
 constexpr int kPathRole = Qt::UserRole + 1;
 constexpr int kBuildIdRole = Qt::UserRole + 2;
+constexpr int kMissingRole = Qt::UserRole + 3;
 
 QPixmap paintVersionMenuCheck(const QColor& color, qreal devicePixelRatio)
 {
@@ -159,17 +161,20 @@ public:
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
 
         const QRect content = option.rect.adjusted(10, 9, -8, -9);
+        const bool missing = index.data(kMissingRole).toBool();
         QFont nameFont = option.font;
         nameFont.setWeight(QFont::DemiBold);
         painter->setFont(nameFont);
-        painter->setPen(option.palette.color(QPalette::Text));
+        painter->setPen(missing ? option.palette.color(QPalette::Disabled, QPalette::Text)
+                                : option.palette.color(QPalette::Text));
         painter->drawText(content, Qt::AlignLeft | Qt::AlignTop,
                           index.data(Qt::DisplayRole).toString());
 
         QFont pathFont = option.font;
         pathFont.setPixelSize(pathFont.pixelSize() - 1);
         painter->setFont(pathFont);
-        painter->setPen(option.palette.color(QPalette::PlaceholderText));
+        painter->setPen(missing ? option.palette.color(QPalette::Disabled, QPalette::Text)
+                                : option.palette.color(QPalette::PlaceholderText));
         const QString path = index.data(kPathRole).toString();
         painter->drawText(content, Qt::AlignLeft | Qt::AlignBottom,
                           QFontMetrics(pathFont).elidedText(path, Qt::ElideMiddle,
@@ -207,8 +212,8 @@ QString relativeTime(const QString& isoTimestamp)
 }
 
 QWidget* makeActionCell(
-    QTableWidget* table, const QString& buildId,
-    const std::function<void()>& onLaunch,
+    QTableWidget* table, const QString& buildId, bool missing, bool launching,
+    const std::function<void()>& onPrimaryAction,
     const std::function<void(QToolButton*)>& onMenu)
 {
     auto* holder = new QWidget(table);
@@ -219,12 +224,19 @@ QWidget* makeActionCell(
     layout->setContentsMargins(0, 0, 12, 0);
     layout->addStretch();
 
-    auto* launchButton =
-        new QPushButton(QCoreApplication::translate("HarkenHub", "Open Project"), holder);
+    const QString buttonText = missing
+        ? QCoreApplication::translate("HarkenHub", "Remove")
+        : launching
+            ? QCoreApplication::translate("HarkenHub", "Opening...")
+            : QCoreApplication::translate("HarkenHub", "Open Project");
+    auto* launchButton = new QPushButton(buttonText, holder);
     launchButton->setObjectName(QStringLiteral("rowLaunchButton"));
-    launchButton->setProperty("studioBuildId", buildId);
+    launchButton->setProperty("studioBuildId", missing ? QString() : buildId);
+    launchButton->setProperty("missingProject", missing);
+    launchButton->setProperty("launching", launching);
+    launchButton->setEnabled(!launching);
     launchButton->setFixedSize(110, 26);
-    QObject::connect(launchButton, &QPushButton::clicked, holder, onLaunch);
+    QObject::connect(launchButton, &QPushButton::clicked, holder, onPrimaryAction);
     layout->addWidget(launchButton);
     layout->addSpacing(14);
 
@@ -288,6 +300,15 @@ ProjectsPage::ProjectsPage(ProjectStore* store, QWidget* parent)
     header->addSpacing(10);
     header->addWidget(countLabel_, 0, Qt::AlignBottom);
     header->addStretch();
+    cleanupMissingButton_ = new QPushButton(
+        QCoreApplication::translate("HarkenHub", "Clean Up Missing Projects"),
+        projectsView_);
+    cleanupMissingButton_->setObjectName(QStringLiteral("cleanupMissingProjectsButton"));
+    cleanupMissingButton_->hide();
+    connect(cleanupMissingButton_, &QPushButton::clicked, this,
+            &ProjectsPage::onCleanupMissingClicked);
+    header->addWidget(cleanupMissingButton_);
+    header->addSpacing(8);
     auto* addButton =
         new QPushButton(QCoreApplication::translate("HarkenHub", "Add Project"), projectsView_);
     connect(addButton, &QPushButton::clicked, this, &ProjectsPage::onAddProjectClicked);
@@ -569,11 +590,11 @@ void ProjectsPage::loadProjectVersions(const QString& preferredBuildId)
                                         : std::vector<InstalledVersion>{};
     projectVersionCombo_->blockSignals(true);
     projectVersionCombo_->clear();
+    const auto suffixes = VersionScanner::disambiguationSuffixes(createVersions_);
     for (const InstalledVersion& version : createVersions_) {
-        QString label =
-            QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(version.semanticVersion);
-        if (version.isLocalBuild())
-            label += QCoreApplication::translate("HarkenHub", " (Standalone)");
+        const QString label =
+            QCoreApplication::translate("HarkenHub", "HarkenStudio %1")
+                .arg(version.semanticVersion + suffixes.value(version.buildId));
         projectVersionCombo_->addItem(label, version.buildId);
         projectVersionCombo_->setItemData(
             projectVersionCombo_->count() - 1,
@@ -754,13 +775,13 @@ void ProjectsPage::refreshProjectMetadata()
         for (const auto& record : records) {
             const QFileInfo file(record.canonicalPath);
             auto entry = cached.value(record.canonicalPath);
-            if (!cached.contains(record.canonicalPath) || !entry.probe.ok
+            if (!file.exists() || !cached.contains(record.canonicalPath) || !entry.probe.ok
                 || !entry.probe.metadataWarning.isEmpty()
                 || entry.size != file.size()
                 || entry.modifiedMs != file.lastModified().toMSecsSinceEpoch()) {
                 entry.probe = ProjectProbe::probe(record.canonicalPath);
-                entry.size = file.size();
-                entry.modifiedMs = file.lastModified().toMSecsSinceEpoch();
+                entry.size = file.exists() ? file.size() : -1;
+                entry.modifiedMs = file.exists() ? file.lastModified().toMSecsSinceEpoch() : 0;
             }
             metadata.insert(record.canonicalPath, std::move(entry));
         }
@@ -791,11 +812,10 @@ void ProjectsPage::renderProjects()
     std::unordered_map<QString, QString> versionPaths;
     QHash<QString, QVersionNumber> versionNumbers;
     if (versionsProvider_) {
+        const auto suffixes = VersionScanner::disambiguationSuffixes(versions);
         for (const auto& version : versions) {
             versionNumbers.insert(version.buildId, QVersionNumber::fromString(version.semanticVersion).normalized());
-            QString name = version.semanticVersion;
-            if (version.isLocalBuild())
-                name += QCoreApplication::translate("HarkenHub", " (Standalone)");
+            const QString name = version.semanticVersion + suffixes.value(version.buildId);
             versionNames.emplace(version.buildId, name);
             versionPaths.emplace(
                 version.buildId,
@@ -819,24 +839,46 @@ void ProjectsPage::renderProjects()
     table_->setCurrentCell(-1, -1);
     table_->setRowCount(static_cast<int>(records.size()));
     QItemSelection rowSelection;
+    int missingCount = 0;
+    const QColor mutedColor = QApplication::palette().color(QPalette::Disabled, QPalette::Text);
     for (int row = 0; row < static_cast<int>(records.size()); ++row) {
         const auto& record = records[static_cast<size_t>(row)];
+        const bool probed = projectMetadata_.contains(record.canonicalPath);
         const auto probe = projectMetadata_.value(record.canonicalPath).probe;
+        const bool missing = probed && !probe.ok && probe.errorCode == QStringLiteral("PROJECT_NOT_FOUND");
+        if (missing)
+            ++missingCount;
+        if (launchingProjects_.contains(record.canonicalPath) &&
+            record.lastOpenedAt != launchingStartedOpenedAt_.value(record.canonicalPath)) {
+            clearLaunching(record.canonicalPath);
+        }
+        const bool launching = !missing && launchingProjects_.contains(record.canonicalPath);
+
         auto selection = ProjectVersionSelection::resolve(record, probe, versions);
-        if (!projectMetadata_.contains(record.canonicalPath) && record.preferredStudioBuildId.isEmpty())
+        if (!probed && record.preferredStudioBuildId.isEmpty())
             selection = {};
 
-        auto* projectItem = new SortableTableItem(probe.ok ? probe.displayName
-            : QFileInfo(record.canonicalPath).completeBaseName());
+        const QString baseName = probe.ok ? probe.displayName
+            : QFileInfo(record.canonicalPath).completeBaseName();
+        const QString displayTitle = missing
+            ? QCoreApplication::translate("HarkenHub", "%1 (File not found)").arg(baseName)
+            : baseName;
+        auto* projectItem = new SortableTableItem(displayTitle);
         projectItem->setData(kPathRole, record.canonicalPath);
+        projectItem->setData(kMissingRole, missing);
         projectItem->setToolTip(
-            QDir::toNativeSeparators(record.canonicalPath));
+            missing
+                ? QCoreApplication::translate("HarkenHub", "%1\n%2")
+                      .arg(QDir::toNativeSeparators(record.canonicalPath), probe.error)
+                : QDir::toNativeSeparators(record.canonicalPath));
         table_->setItem(row, kColumnProject, projectItem);
 
         const auto openedAt = QDateTime::fromString(record.lastOpenedAt, Qt::ISODate);
-        table_->setItem(row, kColumnLastOpened,
-                       new SortableTableItem(relativeTime(record.lastOpenedAt),
-                           openedAt.isValid() ? QVariant(openedAt) : QVariant()));
+        auto* lastOpenedItem = new SortableTableItem(relativeTime(record.lastOpenedAt),
+            openedAt.isValid() ? QVariant(openedAt) : QVariant());
+        if (missing)
+            lastOpenedItem->setForeground(mutedColor);
+        table_->setItem(row, kColumnLastOpened, lastOpenedItem);
         const auto versionNumber = versionNumbers.value(selection.buildId);
         auto* versionItem = new SortableTableItem(
             selection.buildId.isEmpty()
@@ -844,6 +886,8 @@ void ProjectsPage::renderProjects()
                 : versionLabel(selection.buildId),
             versionNumber.isNull() ? QVariant() : QVariant::fromValue(versionNumber));
         versionItem->setData(kBuildIdRole, selection.buildId);
+        if (missing)
+            versionItem->setForeground(mutedColor);
         QStringList versionTooltip{selection.source, selection.reason, probe.metadataWarning,
             QCoreApplication::translate("HarkenHub", "Build: %1")
                 .arg(selection.buildId)};
@@ -865,8 +909,13 @@ void ProjectsPage::renderProjects()
         table_->setCellWidget(
             row, kColumnMenu,
             makeActionCell(
-                table_, selection.buildId,
-                [this, canonicalPath]() { openProject(canonicalPath); },
+                table_, selection.buildId, missing, launching,
+                [this, canonicalPath, missing]() {
+                    if (missing)
+                        removeProjectFromList(canonicalPath);
+                    else
+                        openProject(canonicalPath);
+                },
                 [this, canonicalPath](QToolButton* button) {
                     for (int row = 0; row < table_->rowCount(); ++row) {
                         if (table_->item(row, kColumnProject)->data(kPathRole).toString() == canonicalPath) {
@@ -875,6 +924,15 @@ void ProjectsPage::renderProjects()
                         }
                     }
                 }));
+    }
+
+    if (cleanupMissingButton_) {
+        cleanupMissingButton_->setVisible(missingCount > 0);
+        if (missingCount > 0) {
+            cleanupMissingButton_->setText(
+                QCoreApplication::translate("HarkenHub", "Clean Up Missing Projects (%1)")
+                    .arg(missingCount));
+        }
     }
 
     table_->selectionModel()->select(rowSelection, QItemSelectionModel::ClearAndSelect);
@@ -983,16 +1041,190 @@ void ProjectsPage::showLaunchError(const QString& error)
     launchError_->setVisible(!error.isEmpty());
 }
 
-void ProjectsPage::openProject(const QString& canonicalPath)
+void ProjectsPage::removeProjectFromList(const QString& canonicalPath)
 {
     if (canonicalPath.isEmpty())
         return;
-    const std::vector<InstalledVersion> versions =
-        versionsProvider_ ? versionsProvider_() : std::vector<InstalledVersion>{};
-    showLaunchError({});
-    const auto result = ProjectOpenFlow::open(store_, canonicalPath, versions, this);
-    showLaunchError(result.error);
+    if (!store_->removeProject(canonicalPath) && !store_->lastError().isEmpty()) {
+        MessageDialog::warning(
+            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
+            QCoreApplication::translate("HarkenHub", "These projects could not be removed from the list:\n%1")
+                .arg(QDir::toNativeSeparators(canonicalPath) + QStringLiteral(": ") + store_->lastError()));
+        return;
+    }
+    projectMetadata_.remove(canonicalPath);
+    clearLaunching(canonicalPath);
     refresh();
+}
+
+void ProjectsPage::onCleanupMissingClicked()
+{
+    QStringList missingPaths;
+    bool restoredAny = false;
+    for (auto it = projectMetadata_.begin(); it != projectMetadata_.end();) {
+        if (!it.value().probe.ok
+            && it.value().probe.errorCode == QStringLiteral("PROJECT_NOT_FOUND")) {
+            if (QFileInfo(it.key()).isFile()) {
+                it = projectMetadata_.erase(it);
+                restoredAny = true;
+                continue;
+            }
+            missingPaths.append(it.key());
+        }
+        ++it;
+    }
+    if (missingPaths.isEmpty()) {
+        if (restoredAny)
+            refresh();
+        return;
+    }
+    QStringList failures;
+    for (const QString& path : missingPaths) {
+        if (!store_->removeProject(path) && !store_->lastError().isEmpty()) {
+            failures.append(QDir::toNativeSeparators(path) + QStringLiteral(": ") + store_->lastError());
+        } else {
+            projectMetadata_.remove(path);
+            clearLaunching(path);
+        }
+    }
+    refresh();
+    if (!failures.isEmpty()) {
+        MessageDialog::warning(
+            this, QCoreApplication::translate("HarkenHub", "Harken Hub"),
+            QCoreApplication::translate("HarkenHub", "These projects could not be removed from the list:\n%1")
+                .arg(failures.join(QLatin1Char('\n'))));
+    }
+}
+
+void ProjectsPage::openProject(const QString& canonicalPath)
+{
+    if (canonicalPath.isEmpty() || launchingProjects_.contains(canonicalPath))
+        return;
+    const auto records = store_->listProjects();
+    const auto record = std::find_if(records.begin(), records.end(),
+        [&canonicalPath](const ProjectRecord& value) { return value.canonicalPath == canonicalPath; });
+    if (record == records.end()) {
+        showLaunchError(QCoreApplication::translate("HarkenHub", "The project file could not be found."));
+        refresh();
+        return;
+    }
+
+    showLaunchError({});
+    const quint64 token = ++launchSequence_;
+    launchTokens_.insert(canonicalPath, token);
+    launchingProjects_.insert(canonicalPath);
+    launchingStartedOpenedAt_.insert(canonicalPath, record->lastOpenedAt);
+    renderProjects();
+
+    const ProjectRecord targetRecord = *record;
+    const VersionsProvider provider = versionsProvider_;
+    const QPointer<ProjectsPage> self(this);
+    QThreadPool::globalInstance()->start(
+        [self, canonicalPath, targetRecord, provider, token]() {
+            const std::vector<InstalledVersion> versions =
+                provider ? provider() : std::vector<InstalledVersion>{};
+            const ProjectOpenTarget target =
+                ProjectOpenFlow::resolveTarget(targetRecord, versions);
+            LaunchDecision decision;
+            if (target.result == ProjectOpenTarget::Result::Ready)
+                decision = LaunchPreflight::evaluate(
+                    target.record, versions, InstallIndex::snapshot(), target.buildId);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, canonicalPath, versions, target, decision, token]() {
+                    if (!self || self->launchTokens_.value(canonicalPath) != token)
+                        return;
+                    self->continueLaunch(canonicalPath, versions, target, decision, token);
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void ProjectsPage::continueLaunch(const QString& canonicalPath,
+                                  const std::vector<InstalledVersion>& versions,
+                                  const ProjectOpenTarget& target,
+                                  const LaunchDecision& decision,
+                                  quint64 token)
+{
+    if (target.result == ProjectOpenTarget::Result::Failed) {
+        clearLaunching(canonicalPath);
+        showLaunchError(target.error);
+        refresh();
+        return;
+    }
+    if (target.result != ProjectOpenTarget::Result::Ready) {
+        const ProjectOpenTarget chosen =
+            ProjectOpenFlow::chooseTarget(store_, versions, this, target);
+        if (chosen.result != ProjectOpenTarget::Result::Ready) {
+            clearLaunching(canonicalPath);
+            renderProjects();
+            return;
+        }
+        renderProjects();
+        startPreparedLaunch(chosen.record, versions, chosen.buildId, token);
+        return;
+    }
+    finishLaunch(canonicalPath, decision, token);
+}
+
+void ProjectsPage::startPreparedLaunch(const ProjectRecord& record,
+                                       const std::vector<InstalledVersion>& versions,
+                                       const QString& buildId, quint64 token)
+{
+    const QString canonicalPath = record.canonicalPath;
+    const QPointer<ProjectsPage> self(this);
+    QThreadPool::globalInstance()->start(
+        [self, canonicalPath, record, versions, buildId, token]() {
+            const LaunchDecision decision = LaunchPreflight::evaluate(
+                record, versions, InstallIndex::snapshot(), buildId);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, canonicalPath, decision, token]() {
+                    if (!self || self->launchTokens_.value(canonicalPath) != token)
+                        return;
+                    self->finishLaunch(canonicalPath, decision, token);
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void ProjectsPage::finishLaunch(const QString& canonicalPath,
+                                const LaunchDecision& decision, quint64 token)
+{
+    store_->setLastPreflight(
+        canonicalPath,
+        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+    if (decision.verdict != LaunchVerdict::Ready) {
+        clearLaunching(canonicalPath);
+        showLaunchError(decision.reason);
+        refresh();
+        return;
+    }
+    StudioLaunchSpec spec;
+    spec.installPath = decision.version.installPath;
+    spec.executablePath = decision.version.executablePath;
+    spec.projectPath = canonicalPath;
+    QString error;
+    if (!StudioLauncher::start(spec, &error)) {
+        clearLaunching(canonicalPath);
+        showLaunchError(error);
+        refresh();
+        return;
+    }
+    const QPointer<ProjectsPage> self(this);
+    QTimer::singleShot(3500, this, [self, canonicalPath, token]() {
+        if (!self || self->launchTokens_.value(canonicalPath) != token)
+            return;
+        self->clearLaunching(canonicalPath);
+        self->renderProjects();
+    });
+}
+
+void ProjectsPage::clearLaunching(const QString& canonicalPath)
+{
+    launchingProjects_.remove(canonicalPath);
+    launchingStartedOpenedAt_.remove(canonicalPath);
+    launchTokens_.remove(canonicalPath);
 }
 
 void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
@@ -1010,8 +1242,12 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
     const auto removeSelected = [this, selectedPaths]() {
         QStringList failures;
         for (const auto& path : selectedPaths) {
-            if (!store_->removeProject(path))
+            if (!store_->removeProject(path)) {
                 failures.append(QDir::toNativeSeparators(path) + QStringLiteral(": ") + store_->lastError());
+                continue;
+            }
+            projectMetadata_.remove(path);
+            clearLaunching(path);
         }
         refresh();
         if (!failures.isEmpty())
@@ -1068,11 +1304,11 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
         QAction* none = selectVersion->addAction(QCoreApplication::translate("HarkenHub", "No versions installed"));
         none->setEnabled(false);
     } else {
+        const auto suffixes = VersionScanner::disambiguationSuffixes(versions);
         for (const auto& version : versions) {
-            QString label =
-                QCoreApplication::translate("HarkenHub", "HarkenStudio %1").arg(version.semanticVersion);
-            if (version.isLocalBuild())
-                label += QCoreApplication::translate("HarkenHub", " (Standalone)");
+            const QString label =
+                QCoreApplication::translate("HarkenHub", "HarkenStudio %1")
+                    .arg(version.semanticVersion + suffixes.value(version.buildId));
             const bool selected = !selectedBuildId.isEmpty() &&
                                   version.buildId == selectedBuildId;
             QAction* action = selectVersion->addAction(label);
@@ -1095,11 +1331,12 @@ void ProjectsPage::showRowMenu(int row, const QPoint& globalPos)
         refresh();
     });
 
+    const QString folderPath = QFileInfo(canonicalPath).absolutePath();
     QAction* openFolder =
         menu.addAction(QCoreApplication::translate("HarkenHub", "Open Project Folder"));
-    connect(openFolder, &QAction::triggered, this, [canonicalPath]() {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(
-            QFileInfo(canonicalPath).absolutePath()));
+    openFolder->setEnabled(QFileInfo(folderPath).isDir());
+    connect(openFolder, &QAction::triggered, this, [folderPath]() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folderPath));
     });
 
     QAction* remove = menu.addAction(QCoreApplication::translate("HarkenHub", "Remove from List"));

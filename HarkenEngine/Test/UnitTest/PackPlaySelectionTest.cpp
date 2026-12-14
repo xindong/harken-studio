@@ -93,6 +93,23 @@ int NestedFiringSelectionSelfTest() {
         std::fprintf(stderr, "error: unrelated firing was included\n");
         return 41;
     }
+    starts[1].actionFiring = starts[0].actionFiring;
+    starts[0].actionExecutionOrdinal = 0;
+    starts[1].actionExecutionOrdinal = 1;
+    harkenhost::FiringSelectionCopy both;
+    if (!harkenhost::CaptureFiringSelection(starts, 2, services, 2, root.Handle(), &both, &table) ||
+        both.additional.size() != 1 || both.leafId != services[0].leaf.stableId ||
+        both.additional[0].leafId != services[1].leaf.stableId || both.additional[0].ordinal != 2) {
+        std::fprintf(stderr, "error: distinct simultaneous Play steps were lost\n");
+        return 42;
+    }
+    starts[1].actionExecutionOrdinal = 0;
+    harkenhost::FiringSelectionCopy duplicate;
+    if (harkenhost::CaptureFiringSelection(starts, 2, services, 2, root.Handle(), &duplicate, &table) ||
+        !duplicate.rejected || duplicate.captured) {
+        std::fprintf(stderr, "error: duplicate Play execution was accepted\n");
+        return 43;
+    }
     std::printf("selection-copy-self-test nested descendants exclude unrelated trees\n");
     return 0;
 }
@@ -403,7 +420,6 @@ int QueueEndProbeSelfTest() {
     start.serviceCount = 1;
     start.actionFiring = kFiring;
     start.rootService = {0, 1};
-    service = {};
     service.identity = {0, 1};
     service.invocation = &start;
     service.invocationGeneration = 1;

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from release import collect_legal_texts, hub_msi, product_legal, release_evidence
 
 HUB_BINARY = "HarkenHub.exe"
+CLI_BINARY = "HarkenHubCLI.exe"
 LEGACY_HUB_BINARY = "HarkenStudioHub.exe"
 BRIDGE_BINARY = "Updater/HarkenHubUpdateBridge.exe"
 FOREIGN_BINARIES = (
@@ -53,7 +54,7 @@ def collect_payload(input_dir: Path) -> list[Path]:
     if not files:
         raise SystemExit(f"error: input directory is empty: {input_dir}")
     rel_names = {path.relative_to(input_dir).as_posix() for path in files}
-    for required in (HUB_BINARY, LEGACY_HUB_BINARY, BRIDGE_BINARY):
+    for required in (HUB_BINARY, CLI_BINARY, LEGACY_HUB_BINARY, BRIDGE_BINARY):
         if required not in rel_names:
             raise SystemExit(
                 f"error: input directory does not contain {required}: "

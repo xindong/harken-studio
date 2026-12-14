@@ -16,6 +16,7 @@ struct InstalledVersionRecord
     QString packageManifestHash;
     QString installedAt;
     QString healthState;
+    bool standalonePackage = false;
 };
 
 struct InstallIndexSnapshot

@@ -989,6 +989,7 @@ struct ProjectData
     QUuid defaultConversionFor(const ProjectPlatformId& platform) const { return defaultConversionRefs.value(platform); }
 
     QString packBuildOutputDir;
+    bool buildAutoCleanRedundantExports = true;
     bool buildExportProjectData = false;
     bool buildExportPackMetadata = false;
     bool buildExportWaveforms = false;

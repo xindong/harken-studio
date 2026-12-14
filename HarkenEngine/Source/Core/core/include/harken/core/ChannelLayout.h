@@ -4,8 +4,8 @@
 // tests all read the same tables. Header-only (inline / constexpr): it carries
 // no state and defines the pinned constants once.
 //
-// Canonical channel order per layout matches SMPTE / WAVE_FORMAT_EXTENSIBLE /
-// miniaudio, so the runtime and device agree without remapping:
+// Canonical channel order per layout. The device backend passes these speaker
+// roles to miniaudio when requesting the client stream:
 //   MONO   : C            (treated as front-center for name placement)
 //   STEREO : FL, FR
 //   QUAD   : FL, FR, BL, BR

@@ -29,7 +29,8 @@ namespace harken {
 void DelayReset(void* state) {
     auto* d = static_cast<DelayEffectState*>(state);
     d->writeIndex = 0;
-    d->delaySamples = 1;
+    d->delaySamples = d->nextDelaySamples = 1;
+    d->queuedFadeFrames = d->tapFadeRemaining = 0;
     d->feedback = 0.0f;
     d->maxFeedbackSinceReset = 0.0f;
     d->wet = 0.0f;
@@ -48,26 +49,24 @@ void DelayReset(void* state) {
     }
 }
 
+static std::uint32_t DelayInSamples(const DelayEffectState& d, float ms) {
+    const double frames = static_cast<double>(ms) * d.sampleRate / 1000.0;
+    const auto samples = static_cast<std::uint32_t>(std::max(1.0, frames + 0.5));
+    return d.lineFrames == 0 ? samples : std::min(samples, d.lineFrames);
+}
+
+static void StartTapFade(DelayEffectState& d, std::uint32_t target, std::uint32_t frames) {
+    d.nextDelaySamples = target;
+    d.tapFadeRemaining = frames;
+    d.inverseTapFadeFrames = 1.0f / static_cast<float>(frames);
+}
+
 void DelaySetParam(void* state, std::uint32_t paramIndex, float value) {
     auto* d = static_cast<DelayEffectState*>(state);
     switch (paramIndex) {
     case kDelayParamTimeMs: {
-        // Milliseconds -> samples at the engine rate, clamped into the
-        // preallocated line. Rounding to nearest keeps the mapping stable
-        // across rebuilds; the clamp is a guard (validated values arrive in
-        // range).
-        double samples = static_cast<double>(value) *
-                         static_cast<double>(d->sampleRate) / 1000.0;
-        std::uint64_t s = (samples < 1.0)
-                              ? 1u
-                              : static_cast<std::uint64_t>(samples + 0.5);
-        if (d->lineFrames != 0 && s > d->lineFrames) {
-            s = d->lineFrames;
-        }
-        if (s < 1) {
-            s = 1;
-        }
-        d->delaySamples = static_cast<std::uint32_t>(s);
+        d->delaySamples = DelayInSamples(*d, value);
+        d->tapFadeRemaining = d->queuedFadeFrames = 0;
         break;
     }
     case kDelayParamFeedback:
@@ -95,6 +94,17 @@ void DelayApplyPreparedParam(void* state, std::uint32_t paramIndex,
                              float prepared,
                              std::uint32_t transitionFrames) {
     auto* d = static_cast<DelayEffectState*>(state);
+    if (paramIndex == kDelayParamTimeMs && d->hasRendered && transitionFrames != 0) {
+        const auto target = DelayInSamples(*d, prepared);
+        if (d->tapFadeRemaining != 0) {
+            // Complete the audible fade, then move to the latest requested tap.
+            d->queuedDelaySamples = target;
+            d->queuedFadeFrames = target == d->nextDelaySamples ? 0 : transitionFrames;
+        } else if (target != d->delaySamples) {
+            StartTapFade(*d, target, transitionFrames);
+        }
+        return;
+    }
     if (paramIndex != kDelayParamWet && paramIndex != kDelayParamDry) {
         DelaySetParam(state, paramIndex, prepared);
         return;
@@ -123,7 +133,6 @@ void DelayProcess(void* state, float* const* channels,
     if (lineFrames == 0) {
         return;
     }
-    const std::uint32_t delay = d->delaySamples;
     const float fb = d->feedback;
     std::uint32_t w = d->writeIndex;
     for (std::uint32_t i = 0; i < frames; ++i) {
@@ -141,14 +150,22 @@ void DelayProcess(void* state, float* const* channels,
         // Read index is shared across channels so every channel taps the same
         // delay position; it is computed before the per-channel writes so the
         // just-written frame never feeds itself at delay == lineFrames.
-        const std::uint32_t r =
-            (w >= delay) ? (w - delay) : (w + lineFrames - delay);
+        const auto tap = [&](std::uint32_t delay) { return w >= delay ? w - delay : w + lineFrames - delay; };
+        const auto r = tap(d->delaySamples);
+        const bool fading = d->tapFadeRemaining != 0;
+        const auto next = fading ? tap(d->nextDelaySamples) : r;
+        const float blend = fading
+            ? 1.0f - static_cast<float>(d->tapFadeRemaining - 1) * d->inverseTapFadeFrames : 0.0f;
         for (std::uint32_t ch = 0; ch < channelCount; ++ch) {
             float* line = d->lineBase + static_cast<std::size_t>(ch) * lineFrames;
             float* s = channels[ch] + offset;
             // Isolate invalid innovations without erasing valid echo history.
             const float x = std::isfinite(s[i]) ? s[i] : 0.0f;
-            const float delayed = std::isfinite(line[r]) ? line[r] : 0.0f;
+            float delayed = std::isfinite(line[r]) ? line[r] : 0.0f;
+            if (fading) {
+                const float second = std::isfinite(line[next]) ? line[next] : 0.0f;
+                delayed = std::lerp(delayed, second, blend);
+            }
             float mixed = d->dry * x + d->wet * delayed;
             if (!std::isfinite(mixed)) {
                 // Opposite finite products can overflow before cancellation.
@@ -165,6 +182,13 @@ void DelayProcess(void* state, float* const* channels,
             // makes chain order relative to the linear tone effect audible.
             line[w] = fb == 0.0f ? x : x + fb * std::tanh(delayed);
         }
+        if (fading && --d->tapFadeRemaining == 0) {
+            d->delaySamples = d->nextDelaySamples;
+            if (d->queuedFadeFrames != 0) {
+                StartTapFade(*d, d->queuedDelaySamples, d->queuedFadeFrames);
+                d->queuedFadeFrames = 0;
+            }
+        }
         w = (w + 1 == lineFrames) ? 0u : w + 1;
     }
     d->writeIndex = w;
@@ -173,7 +197,9 @@ void DelayProcess(void* state, float* const* channels,
 
 std::uint32_t DelayTail(const void* state) {
     const auto* d = static_cast<const DelayEffectState*>(state);
-    const std::uint32_t delay = d->delaySamples;
+    std::uint32_t delay = d->delaySamples;
+    if (d->tapFadeRemaining) delay = std::max(delay, d->nextDelaySamples);
+    if (d->queuedFadeFrames) delay = std::max(delay, d->queuedDelaySamples);
     const float fb = d->feedback;
     if (!(fb > 0.0f)) {
         // No feedback: a single delayed copy, one delay period of tail.
@@ -1737,7 +1763,7 @@ bool CaptureBuiltinEffectDormantState(std::uint32_t type, const void* state,
     }
     case VN_EFFECT_FEEDBACK_DELAY: {
         const auto& s = *static_cast<const DelayEffectState*>(state);
-        if (s.transitionFramesRemaining != 0 || !s.hasRendered || s.lineBase == nullptr ||
+        if (s.transitionFramesRemaining != 0 || s.tapFadeRemaining != 0 || !s.hasRendered || s.lineBase == nullptr ||
             s.lineFrames == 0 || s.writeIndex >= s.lineFrames ||
             !std::isfinite(s.feedback) || !std::isfinite(s.maxFeedbackSinceReset) ||
             !SameBits(s.wet, s.targetWet) || !SameBits(s.dry, s.targetDry) ||

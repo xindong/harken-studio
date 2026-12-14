@@ -32,8 +32,8 @@ using harkenplayableproperties::PlayablePropertyWireV1;
 using harkenplayableproperties::studio::JsonFieldV1;
 
 constexpr auto kEditableFields = [] {
-    constexpr std::array<uint8_t, 12> ids{
-        1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 14, 17};
+    constexpr std::array<uint8_t, 11> ids{
+        1, 2, 4, 6, 7, 8, 9, 11, 12, 14, 17};
     std::array<JsonFieldV1, ids.size()> fields{};
     for (size_t index = 0; index < ids.size(); ++index)
         for (const auto& field : harkenplayableproperties::studio::kJsonFieldsV1)
@@ -504,8 +504,6 @@ bool PlayablePropertyAuthoringV1::isSlotApplicable(ProjectItemType type,
         return ItemTypeCatalog::hasSpatialCapability(type);
     case PlayablePropertyCapabilityRoleV1::Playback:
         return ItemTypeCatalog::allowsLoop(type);
-    case PlayablePropertyCapabilityRoleV1::Streaming:
-        return ItemTypeCatalog::isContentObject(type);
     }
     return false;
 }
@@ -535,12 +533,7 @@ PlayablePropertyValueRuleV1 PlayablePropertyAuthoringV1::valueRule(
 
 bool PlayablePropertyAuthoringV1::isEditorExposed(uint8_t propertyId) noexcept
 {
-    // Streaming media delivery is not implemented end to end: the pack build
-    // never emits a streamed container, and the runtime refuses a cut whose
-    // streamingMode is non-zero. Exposing the slot would only offer a choice
-    // that silently stops the object from playing.
-    return fieldById(propertyId) && propertyId != static_cast<uint8_t>(
-        harkenplayableproperties::PlayablePropertyIdV1::StreamingMode);
+    return fieldById(propertyId) != nullptr;
 }
 
 bool PlayablePropertyAuthoringV1::isInspectorVisible(uint8_t propertyId) noexcept

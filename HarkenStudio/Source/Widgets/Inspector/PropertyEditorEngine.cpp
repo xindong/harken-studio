@@ -270,8 +270,7 @@ void PropertyEditorEngine::releasePage()
     sectionBindings_.clear();
     groupBindings_.clear();
     groupPreviews_.clear();
-    conversionSelection_.clear();
-    conversionViews_.clear();
+    fieldGroupSelection_.clear();
 }
 
 std::optional<PlayablePropertyLocatorV1>
@@ -1318,7 +1317,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
 {
     cancelGroupEdits(item == currentItem_);
     ProjectItem* previousItem = currentItem_;
-    if (item != previousItem) conversionSelection_.clear();
+    if (item != previousItem) fieldGroupSelection_.clear();
     for (auto& binding : bindings_)
     {
         if (binding.parameterBinding && binding.parameterBinding->isEditing())
@@ -1419,7 +1418,7 @@ void PropertyEditorEngine::refreshDomains()
 bool PropertyEditorEngine::refreshField(const QString& field)
 {
     if (!currentItem_) return false;
-    if (field == QLatin1String("fieldGroups") || fieldGroup(field)) {
+    if (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field)) {
         refreshFieldGroups();
         return !groupBindings_.empty();
     }
@@ -1488,8 +1487,8 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     ProjectItem* owner, const QString& field) const
 {
     if (owner && currentItem_
-        && (field == QLatin1String("fieldGroups") || fieldGroup(field))) {
-        for (const auto& guid : conversionSelection_)
+        && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field))) {
+        for (const auto& guid : fieldGroupSelection_)
             for (auto* ancestor = ProjectManager::instance().findItemByGuid(guid);
                  ancestor; ancestor = ancestor->parent)
                 if (ancestor == owner) return true;

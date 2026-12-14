@@ -98,8 +98,9 @@ std::uint64_t AddFence(std::uint64_t appliedBlock,
 MeterProbeSystem::MeterProbeSystem(
     std::uint32_t maxBindingAttachments,
     std::uint32_t maxTargetsPerCurrentSlice)
-    : withdrawalScratch_(maxBindingAttachments),
-      maxTargetsPerCurrentSlice_(maxTargetsPerCurrentSlice) {}
+    : maxTargetsPerCurrentSlice_(maxTargetsPerCurrentSlice) {
+    withdrawalScratch_.reserve(maxBindingAttachments);
+}
 
 bool MeterProbeSystem::ResolveWithdrawalTarget(
     const Engine& engine, const BindingTable::Attachment& attachment,

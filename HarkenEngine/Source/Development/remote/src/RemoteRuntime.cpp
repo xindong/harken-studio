@@ -28,6 +28,7 @@
 #endif
 
 #include "Engine.h"
+#include "TimelineControl.h"
 #include "MonitorCaptureHub.h"
 #include "RemoteRuntime.h"
 #include "Protocol.h"
@@ -891,7 +892,7 @@ class Server {
 
     Catalog CaptureCatalog(std::uint32_t offset) {
         Catalog result;
-        auto *engine = detail::ActiveEngine();
+        auto *engine = detail::EngineForCurrentOperation();
         if (engine == nullptr) {
             result.result = VN_NOT_INITIALIZED;
             return result;
@@ -937,7 +938,7 @@ class Server {
     CommandResult Execute(const Command &command) {
         CommandResult result;
         result.operation = command.operation;
-        const auto *engine = detail::ActiveEngine();
+        const auto *engine = detail::EngineForCurrentOperation();
         const auto *published = engine->packComposition.Published();
         const auto generation = published != nullptr ? published->compositeGeneration
                                                      : engine->variables.CurrentWorldGeneration();
@@ -1221,7 +1222,7 @@ VnRemoteStatus g_lastStatus{};
 
 VnResult StartRuntime(const VnRemoteConfig *input) {
     if (!monitor::LogicThreadReady())
-        return detail::ActiveEngine() == nullptr ? VN_NOT_INITIALIZED : VN_MONITOR_WRONG_THREAD;
+        return detail::EngineForCurrentOperation() == nullptr ? VN_NOT_INITIALIZED : VN_MONITOR_WRONG_THREAD;
     if (input == nullptr || input->structSize != sizeof(*input) || input->reserved0 != 0 ||
         input->tcpPort > 65535 || input->discoveryPort > 65535 ||
         (input->flags & ~VN_REMOTE_DISCOVERY_ENABLED) != 0 || !ConfigText(input->bindAddress, 64) ||
@@ -1262,8 +1263,8 @@ VnResult StartRuntime(const VnRemoteConfig *input) {
     identity.engineVersion = Harken::BuildInfo::Version;
     identity.buildId = Harken::BuildInfo::BuildId;
     identity.platform = Harken::BuildInfo::TargetPlatform;
-    identity.sampleRate = detail::ActiveEngine()->config.mixRate.SampleRate();
-    identity.blockFrames = detail::ActiveEngine()->config.blockFrames;
+    identity.sampleRate = detail::EngineForCurrentOperation()->config.mixRate.SampleRate();
+    identity.blockFrames = detail::EngineForCurrentOperation()->config.blockFrames;
     auto &status = server->status;
     status.structSize = sizeof(status);
     status.protocolMajor = kProtocolMajor;
@@ -1346,6 +1347,7 @@ void Shutdown(bool engineTerminating) {
 extern "C" {
 
 VnResult Vn_RemoteStart(const VnRemoteConfig *config) {
+    harken::detail::TimelineControlScope control;
     VnResult result = VN_DEVICE_ERROR;
     try {
         result = harken::remote::StartRuntime(config);
@@ -1360,8 +1362,9 @@ VnResult Vn_RemoteStart(const VnRemoteConfig *config) {
 }
 
 VnResult Vn_RemoteStop(void) {
+    harken::detail::TimelineControlScope control;
     try {
-        if (harken::detail::ActiveEngine() != nullptr && !harken::monitor::LogicThreadReady())
+        if (harken::detail::EngineForCurrentOperation() != nullptr && !harken::monitor::LogicThreadReady())
             return VN_MONITOR_WRONG_THREAD;
         harken::remote::Shutdown();
         return VN_OK;
@@ -1371,10 +1374,11 @@ VnResult Vn_RemoteStop(void) {
 }
 
 VnResult Vn_RemoteGetStatus(VnRemoteStatus *outStatus) {
+    harken::detail::TimelineControlScope control;
     try {
         if (outStatus == nullptr || outStatus->structSize != sizeof(*outStatus))
             return VN_INVALID_ARG;
-        if (harken::detail::ActiveEngine() != nullptr && !harken::monitor::LogicThreadReady())
+        if (harken::detail::EngineForCurrentOperation() != nullptr && !harken::monitor::LogicThreadReady())
             return VN_MONITOR_WRONG_THREAD;
         if (harken::remote::g_server) {
             std::lock_guard<std::mutex> lock(harken::remote::g_server->mutex);

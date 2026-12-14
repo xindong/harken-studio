@@ -135,6 +135,43 @@ TEST(VoiceCapacity, DefaultCanMixAnotherVoiceWhileAll256Continue) {
     }
 }
 
+TEST(VoiceCapacity, StopAllWithExplicitBudgetsStopsCapturedVoicesTogether) {
+    for (const unsigned count : {12u, 6u, 3u}) {
+        SCOPED_TRACE(count);
+        auto config = harkentest::MakeNullConfig(32, 64, 48000);
+        config.commandQueueDepth = 8;
+        config.maxControlCommandsPerQuantum = 4;
+        harkentest::EngineSession session(config);
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const auto samples = harkentest::MakeDC(48000, 0.05f);
+        const auto pcm = harkentest::MonoDesc(samples, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(kSoundId, &pcm));
+        const auto play = harkentest::MakePlayDesc(kSoundId);
+        VnVoiceHandle captured[12]{};
+        for (unsigned i = 0; i < count; ++i) {
+            ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &captured[i]));
+            engine.nullBackend.Pump(1);
+        }
+        ASSERT_EQ(count, engine.voices.ActiveCount());
+        harken::CommandRecord prefix{};
+        prefix.opcode = harken::kOpcodeStop;
+        prefix.payload.stop.handle = UINT64_MAX;
+        for (int i = 0; i < 3; ++i) ASSERT_TRUE(engine.commands.TryPush(prefix));
+        ASSERT_EQ(VN_OK, Vn_StopAll(0));
+        VnVoiceHandle later{};
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &later));
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        for (unsigned i = 0; i < count; ++i) {
+            EXPECT_EQ(0u, harkentest::RenderHandle(&engine, captured[i]));
+        }
+        engine.nullBackend.Pump(1);
+        EXPECT_NE(0u, harkentest::RenderHandle(&engine, later));
+        EXPECT_EQ(1u, engine.voices.ActiveCount());
+    }
+}
+
 TEST(VoiceCapacity, CapturedStopPreservesEachFade) {
     auto config = harkentest::MakeNullConfig(4, 64, 48000);
     harkentest::EngineSession session(config);

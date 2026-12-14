@@ -50,6 +50,7 @@ class BuildHubInstallerTest(unittest.TestCase):
         (self.input_dir / "platforms").mkdir(parents=True)
         if with_binary:
             (self.input_dir / "HarkenStudioHub.exe").write_bytes(b"stub-binary")
+            (self.input_dir / "HarkenHubCLI.exe").write_bytes(b"stub-cli")
             (self.input_dir / "HarkenHub.exe").write_bytes(b"stub-binary")
         (self.input_dir / "Qt6Core.dll").write_bytes(b"qt-core")
         (self.input_dir / "platforms" / "qwindows.dll").write_bytes(b"plugin")
@@ -64,7 +65,7 @@ class BuildHubInstallerTest(unittest.TestCase):
 
     def test_missing_hub_binary_is_rejected(self):
         self.make_input()
-        for name in (self.module.HUB_BINARY, self.module.LEGACY_HUB_BINARY):
+        for name in (self.module.HUB_BINARY, self.module.CLI_BINARY, self.module.LEGACY_HUB_BINARY):
             with self.subTest(binary=name):
                 binary = self.input_dir / name
                 content = binary.read_bytes()
@@ -149,7 +150,7 @@ class BuildHubInstallerTest(unittest.TestCase):
             result = self.module.build_installer(self.args(), build_msi=self.fake_build)
         self.assertEqual(Path(result["package"]).name, "HarkenHubSetup-0.1.68-run12.abcd1234.msi")
         self.assertEqual(Path(result["evidence"]).name, "hub-0.1.68-run12.abcd1234-evidence")
-        self.assertEqual(result["fileCount"], 6 + len(self.legal_files))
+        self.assertEqual(result["fileCount"], 7 + len(self.legal_files))
         self.assertFalse(result["signed"])
         self.assertTrue((Path(result["evidence"]) / "packaging-inputs/license.rtf").is_file())
         self.assertTrue((Path(result["evidence"]) / "packaging-inputs/privacy.rtf").is_file())

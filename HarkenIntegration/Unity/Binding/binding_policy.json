@@ -60,6 +60,9 @@
       "VnPackOccurrenceFactV1": "tool-types",
       "VnPackInspectDescV1": "tool-types",
       "VnPackInspectReportV1": "tool-types",
+      "VnPackExternalMediaRowV1": "tool-types",
+      "VnPackExternalMediaInspectDescV1": "tool-types",
+      "VnPackExternalMediaInspectReportV1": "tool-types",
       "VnCanonicalPackSetActivationDescV1": "required-types",
       "VnCanonicalPackSetActivationReportV1": "required-types",
       "VnCanonicalPackSetMemberResultV1": "required-types",
@@ -179,7 +182,8 @@
       "VnMonitorPermissionMask": "native-binding",
       "VnReadCancellationViewV1": "required-types",
       "VnByteSourceDescV1": "required-types",
-      "VnStreamSourceInfoV1": "required-types",
+      "VnMediaSourceResolverV1": "required-types",
+      "VnResolveMediaSourceFn": "required-types",
       "VnReadIsCancelledFn": "required-types",
       "VnByteSourceReadAtFn": "required-types",
       "VnByteSourceReleaseFn": "required-types",
@@ -229,6 +233,7 @@
       "VN_ABI_VERSION_MAJOR": "required-types",
       "VN_ABI_VERSION_MINOR": "required-types",
       "VN_CANONICAL_PACK_SET_MEMBER_ROOT": "required-types",
+      "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE": "tool-types",
       "VN_CURVE_MAX_POINTS": "tool-types",
       "VN_MAX_CHANNELS": "tool-types",
       "VN_MAX_EFFECT_TYPE_STATS": "tool-types",
@@ -243,11 +248,6 @@
       "VN_EMITTER_CREATE_STATE_ONLY": "tool-types",
       "VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES": "native-binding",
       "VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN": "native-binding",
-      "VN_STREAM_SOURCE_REGISTER": "required-types",
-      "VN_STREAM_SOURCE_REPLACE": "required-types",
-      "VN_STREAM_SOURCE_PREPARING": "required-types",
-      "VN_STREAM_SOURCE_READY": "required-types",
-      "VN_STREAM_SOURCE_FAILED": "required-types",
       "VN_BYTE_READ_OK": "required-types",
       "VN_BYTE_READ_CANCELLED": "required-types",
       "VN_BYTE_READ_IO_ERROR": "required-types",
@@ -266,7 +266,8 @@
         "VnMonitor",
         "VnPlaybackReadiness",
         "VnActionPlaybackReadiness",
-        "VnPreview"
+        "VnPreview",
+        "VnHostOutputFormat"
       ],
       "constants": [
         "VN_MONITOR_",
@@ -275,7 +276,9 @@
       "functions": [
         "Vn_Monitor",
         "Vn_QueryActionPlaybackReadiness",
-        "VnPreview_"
+        "VnPreview_",
+        "Vn_QueryHostOutputFormat",
+        "Vn_RenderHostOutput"
       ],
       "results": [
         "VN_MONITOR_"

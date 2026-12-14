@@ -325,11 +325,15 @@ public:
     std::uint32_t ProfileCapacity() const { return m_profiles.Capacity(); }
 
 private:
+    static constexpr std::uint16_t kNoEvaluationSlot = UINT16_MAX;
+    static_assert(VoiceCapacityModel::kMaxRenderVoices <= kNoEvaluationSlot);
+
     struct VoiceMirror {
         VnVoiceHandle handle = 0; // 0 = slot never started a voice
         VnEmitterHandle emitterHandle = 0; // 0 = none; set = follows an emitter
         bool spatialized = false;
         bool evaluated = false; // first spatial installation may snap
+        std::uint16_t nextEvaluationSlot = kNoEvaluationSlot;
         float posX = 0.0f, posY = 0.0f, posZ = 0.0f;
         float distanceScale = 1.0f;
         float emitterDistanceScale = 1.0f;
@@ -340,6 +344,7 @@ private:
         std::int32_t retainIndex = -1;
         std::uint32_t retainEpoch = 0;
         float appliedDistanceVolumeDb = 0.0f;
+        std::uint16_t previousEvaluationSlot = kNoEvaluationSlot;
         std::uint64_t profileGeneration = 0;
     };
 
@@ -365,6 +370,7 @@ private:
     const AttenuationProfile* ResolveProfile(const VoiceMirror& mirror) const noexcept;
     void ReleaseRetainedMirror(VoiceMirror& mirror) noexcept;
 
+    void RemoveFromEvaluation(VoiceMirror& mirror) noexcept;
     VoiceMirror* MirrorFor(VnVoiceHandle handle);
     static bool NeedsEvaluation(const VoiceMirror& mirror) noexcept {
         return mirror.handle != 0 && (mirror.spatialized || mirror.emitterHandle != 0);
@@ -380,6 +386,7 @@ private:
 
     StableRowStorage<VoiceMirror> m_mirrors; // indexed by prepared voice slot
     std::uint32_t m_evaluationVoiceCount = 0;
+    std::uint16_t m_firstEvaluationSlot = kNoEvaluationSlot;
     mutable StableRowStorage<AttenuationProfile> m_profiles;
     std::vector<std::uint64_t> m_profileGenerations;
     std::vector<std::uint8_t> m_profileOccupied;

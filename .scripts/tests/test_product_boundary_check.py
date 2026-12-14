@@ -71,6 +71,20 @@ class ProductBoundaryCheckTest(unittest.TestCase):
         })
         self.assertEqual(set(), found)
 
+    def test_pack_format_helpers_require_an_explicit_public_file(self) -> None:
+        engine = {
+            "HarkenEngine/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h": "",
+            "HarkenEngine/Source/PackFormat/include/harken_pack/Private.h": "",
+        }
+        self.assertEqual(set(), run({
+            **engine,
+            "HarkenStudio/Source/Build.cpp": "#include <harken_pack/RuntimeMediaImage.h>\n",
+        }))
+        self.assertEqual({("include", "HarkenStudio", "HarkenEngine")}, run({
+            **engine,
+            "HarkenStudio/Source/Build.cpp": "#include <harken_pack/Private.h>\n",
+        }))
+
     def test_foreign_switch_in_product_cmake_is_reported(self) -> None:
         found = run({
             "CMakeLists.txt": "option(HARKEN_BUILD_EDITOR \"\" OFF)\n",

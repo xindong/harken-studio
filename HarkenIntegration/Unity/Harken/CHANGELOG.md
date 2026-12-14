@@ -7,9 +7,38 @@ and this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Packs can stream PCM and Vorbis from embedded ranges or external `Media/` files. Directory startup passes plain Packs by path and discovers the adjacent media directory.
+- On Android, Harken reads Pack and media assets directly from uncompressed APK entries by offset. The Gradle build hook marks the discovered Harken asset paths for uncompressed delivery.
+
 ### Changed
 
 - `HarkenEditorCatalog.RefreshPlatformDirectory(root, platformName, basePlatform, language)` refreshes a directory by platform name. The released `RefreshPlatform` overload still takes a platform ID as its second argument. Code written against the unreleased four-argument, name-based overload should call `RefreshPlatformDirectory` to keep its platform and language selection.
+
+### Removed
+
+- Removed selected-Action resource copying and platform ZIP publication and loading. Publish and load the platform directory instead.
+
+- Native ABI 2.0 removes standalone stream registration. Export a Sound with a streamed media reference and load its Pack.
+
+- Removed the obsolete managed stream registration API (`StreamSources`, `StreamByteSource`, `StreamReadCancellation` and `StreamSourceRequest`).
+
+## [0.10.1] - 2026-12-03
+
+Paired with Harken Studio 0.10.1. Projects using 0.10.0 can keep their existing Packs and Action bindings.
+
+### Added
+
+- `PackBootstrapSession.SetActionLanguageAsync` selects the language of an individual Action within a running session, including when multiple Actions share the same Sound. Active firings finish in their original language and keep their Ducking send route; `SetLanguageAsync` returns all Actions to the session language.
+
+### Fixed
+
+- On Windows, `HarkenAudioSystem` reopens the audio output when the default playback device changes while the Editor or standalone Player is in the foreground, retrying if the endpoint is temporarily unavailable while preserving active sounds and gameplay Variables without raising `BecameReady` again.
+- Exceptions thrown while reading `IHarkenRuntimeParticipant.ShutdownOrder` or calling `BeforeRuntimeShutdown` are logged without skipping remaining shutdown participants or session cleanup.
+- `Sequence + Queue` containers start, advance, loop, reset and resume in the Child order authored in the Selection Editor.
+- Quad mixes sent to a 7.1 playback device route the two rear channels to the rear speakers, and changing Feedback Delay time on a Voice or Bus during playback crossfades echoes smoothly.
+- Under explicit processing limits, `StopAll` stops all affected voices in the same audio block, and active spatial voices continue updating their position after emitter churn.
 
 ## [0.10.0] - 2026-11-26
 
@@ -129,7 +158,8 @@ First public release, paired with Harken Studio 0.9.2.
 
 - Editor Action browsing, selection and preview are unavailable; enter Action Name and Project Id manually in the Inspector.
 
-[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.0...HEAD
+[Unreleased]: https://github.com/xindong/harken-studio/compare/HarkenStudio-0.10.1...HEAD
+[0.10.1]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.1
 [0.10.0]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.10.0
 [0.9.4]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.9.4
 [0.9.3]: https://github.com/xindong/harken-studio/releases/tag/HarkenStudio-0.9.3

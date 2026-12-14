@@ -118,6 +118,7 @@ struct TimelineProgramView {
     TimelineProgramRole role = TimelineProgramRole::Voice;
     const AuthoredStopFenceDescriptor* authoredStopFence = nullptr;
     TimelineProgramReadFence* readFence = nullptr;
+    const std::atomic<ProgramGeneration>* cancelledStartGeneration = nullptr;
 };
 
 struct OwningTimelineProgram {
@@ -185,10 +186,13 @@ struct TimelineVoiceBindingInstall {
     VnVariableId variableId{};
 };
 
+struct PackMediaRange;
+
 struct TimelineVoiceInstallDesc {
     HARKEN_MONITOR_FIELD MonitorContentIdentity monitorContent{};
     HARKEN_MONITOR_FIELD MonitorOccurrenceIdentity monitorOccurrence{};
     PCMView capturedMedia{};
+    std::shared_ptr<const PackMediaRange> streamPreparation;
     bool streamed = false;
     std::uint32_t streamFileIndex = 0;
     std::uint32_t streamSampleRate = 0;

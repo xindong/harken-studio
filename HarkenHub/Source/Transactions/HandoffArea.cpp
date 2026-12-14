@@ -108,31 +108,39 @@ HandoffPlacement HandoffArea::placeWithId(const QString& transactionId,
 
     const QString packagePath = HandoffArea::packagePath(transactionId);
     const QString manifestPath = HandoffArea::manifestPath(transactionId);
-
-    if (!copyFileTo(packageFilePath, packagePath, &placement.error))
-        return placement;
-
-    QFile manifest(manifestPath);
-    if (!manifest.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        QFile::remove(packagePath);
+    if (QFile::exists(manifestPath)) {
         placement.error =
             QStringLiteral("Handoff target already exists or is not writable: %1")
                 .arg(manifestPath);
         return placement;
     }
-    if (manifest.write(releaseManifestJson) != releaseManifestJson.size()) {
-        manifest.close();
-        QFile::remove(manifestPath);
-        QFile::remove(packagePath);
-        placement.error = QStringLiteral("Write failed: %1").arg(manifestPath);
+
+    if (!copyFileTo(packageFilePath, packagePath, &placement.error))
         return placement;
+
+    if (!releaseManifestJson.isEmpty()) {
+        QFile manifest(manifestPath);
+        if (!manifest.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+            QFile::remove(packagePath);
+            placement.error =
+                QStringLiteral("Handoff target already exists or is not writable: %1")
+                    .arg(manifestPath);
+            return placement;
+        }
+        if (manifest.write(releaseManifestJson) != releaseManifestJson.size()) {
+            manifest.close();
+            QFile::remove(manifestPath);
+            QFile::remove(packagePath);
+            placement.error = QStringLiteral("Write failed: %1").arg(manifestPath);
+            return placement;
+        }
+        manifest.close();
+        placement.manifestPath = manifestPath;
     }
-    manifest.close();
 
     placement.ok = true;
     placement.transactionId = transactionId;
     placement.packagePath = packagePath;
-    placement.manifestPath = manifestPath;
     return placement;
 }
 

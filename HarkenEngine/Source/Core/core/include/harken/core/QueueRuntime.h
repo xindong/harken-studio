@@ -22,6 +22,7 @@
 #include <cassert>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 
 namespace harken {
@@ -688,8 +689,11 @@ private:
     OriginalDecisionLifetimePin currentDecision_{};
 };
 
+std::span<const std::uint32_t> BuildSequenceQueueOrder(
+    const ContainerProgramViewV3& program, std::span<std::uint32_t> scratch) noexcept;
+
 QueueSequenceStepStatus ResolveSequenceQueueStep(
-    const ContainerProgramViewV3& program,
+    const ContainerProgramViewV3& program, std::span<const std::uint32_t> order,
     const EffectiveQueueState& current,
     EffectiveQueueState* outNext) noexcept;
 
@@ -1482,6 +1486,7 @@ private:
     };
     enum class OriginalConditionalClockState : std::uint8_t { Absent, Unbound, Bound, Retired };
     struct OriginalConditionalRow {
+        OriginalConditionalRow() noexcept = default;
         OriginalConditionalState state = OriginalConditionalState::Free;
         std::uint32_t generation = 1;
         std::uint64_t marker = 0;

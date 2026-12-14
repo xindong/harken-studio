@@ -2,6 +2,7 @@
 
 #include <QWidget>
 #include <QHash>
+#include <QSet>
 
 #include <functional>
 #include <vector>
@@ -23,6 +24,9 @@ namespace harken::hub {
 
 class ProjectStore;
 class TableSorting;
+struct LaunchDecision;
+struct ProjectOpenTarget;
+struct ProjectRecord;
 
 class ProjectsPage : public QWidget
 {
@@ -60,6 +64,7 @@ private:
     void renderProjects();
     void refreshProjectMetadata();
     void onAddProjectClicked();
+    void onCleanupMissingClicked();
     void onNewProjectClicked();
     void onCreateProjectClicked();
     QWidget* createNewProjectPage();
@@ -71,6 +76,18 @@ private:
     void clearProjectLaunchGuidance();
     void showRowMenu(int row, const QPoint& globalPos);
     void openProject(const QString& canonicalPath);
+    void continueLaunch(const QString& canonicalPath,
+                        const std::vector<InstalledVersion>& versions,
+                        const ProjectOpenTarget& target,
+                        const LaunchDecision& decision,
+                        quint64 token);
+    void startPreparedLaunch(const ProjectRecord& record,
+                             const std::vector<InstalledVersion>& versions,
+                             const QString& buildId, quint64 token);
+    void finishLaunch(const QString& canonicalPath,
+                      const LaunchDecision& decision, quint64 token);
+    void clearLaunching(const QString& canonicalPath);
+    void removeProjectFromList(const QString& canonicalPath);
     void showLaunchError(const QString& error);
 
     ProjectStore* store_ = nullptr;
@@ -84,6 +101,7 @@ private:
     QLineEdit* projectNameEdit_ = nullptr;
     QLineEdit* projectLocationEdit_ = nullptr;
     QComboBox* projectVersionCombo_ = nullptr;
+    QPushButton* cleanupMissingButton_ = nullptr;
     QPushButton* newProjectButton_ = nullptr;
     QPushButton* createProjectButton_ = nullptr;
     QTimer* projectLocationSaveTimer_ = nullptr;
@@ -96,6 +114,10 @@ private:
     std::vector<InstalledVersion> createVersions_;
     VersionsProvider versionsProvider_;
     QHash<QString, ProjectMetadata> projectMetadata_;
+    QSet<QString> launchingProjects_;
+    QHash<QString, QString> launchingStartedOpenedAt_;
+    QHash<QString, quint64> launchTokens_;
+    quint64 launchSequence_ = 0;
     bool metadataRefreshRunning_ = false;
     bool metadataRefreshPending_ = false;
 };

@@ -3,8 +3,10 @@
 #include "Packaging/PackageReader.h"
 #include "Packaging/PackageInventory.h"
 #include "Platform/PlatformPaths.h"
+#include "Security/ManifestVerifier.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -158,9 +160,82 @@ PackageVerifyResult PackageVerifier::verify(const QString& archivePath,
     result.metadataEntries = {kPackageManifestName};
     if (filePaths.contains(kLegacyCapabilitiesName))
         result.metadataEntries.append(kLegacyCapabilitiesName);
+    result.buildId = expected.buildId;
+    result.semanticVersion = expected.semanticVersion;
     result.channel = inventory.channel;
+    result.sha256Hex = actual.toLower();
+    result.sizeBytes = info.size();
     result.fileSha256ByPath = fileSha256ByPath;
     result.ok = true;
+    return result;
+}
+
+PackageVerifyResult PackageVerifier::verifyStandalone(const QString& archivePath)
+{
+    PackageVerifyResult result;
+    const QFileInfo info(archivePath);
+    if (!info.exists() || !info.isFile() || info.isSymbolicLink() || info.isJunction()) {
+        result.error = QStringLiteral("Package file not found: %1").arg(archivePath);
+        return result;
+    }
+    constexpr qint64 kPackageMaxBytes = 4ll * 1024 * 1024 * 1024;
+    if (info.size() <= 0 || info.size() > kPackageMaxBytes) {
+        result.error = QStringLiteral("Package size is out of bounds: %1").arg(archivePath);
+        return result;
+    }
+    QString platformError;
+    if (!checkHostPlatform(archivePath, &platformError)) {
+        result.error = platformError;
+        return result;
+    }
+    QByteArray manifestData;
+    QString readError;
+    if (!PackageReader::readEntry(archivePath, kPackageManifestName, &manifestData, &readError)) {
+        result.error = readError;
+        return result;
+    }
+    QJsonObject manifestObject;
+    if (!parseJsonObject(manifestData, &manifestObject, &result.error, kPackageManifestName))
+        return result;
+    const QString product = manifestObject.value(QStringLiteral("product")).toString();
+    if (product != QStringLiteral("HarkenStudio")) {
+        result.error = QStringLiteral("Package is not a HarkenStudio package");
+        return result;
+    }
+    const QString version = manifestObject.value(QStringLiteral("version")).toString();
+    const QString buildId = manifestObject.value(QStringLiteral("buildId")).toString();
+    const QString channel = manifestObject.value(QStringLiteral("channel")).toString();
+    if (!ManifestVerifier::isSafeFileToken(version) ||
+        !ManifestVerifier::isSafeFileToken(buildId) ||
+        !ManifestVerifier::isSafeFileToken(channel)) {
+        result.error = QStringLiteral("Package manifest contains an invalid identity field");
+        return result;
+    }
+    const QString sha256Hex = PackageReader::fileSha256Hex(archivePath);
+    if (sha256Hex.isEmpty()) {
+        result.error = QStringLiteral("Cannot read package file: %1").arg(archivePath);
+        return result;
+    }
+    result = verify(archivePath, {buildId, version, sha256Hex, info.size()});
+    if (!result.ok)
+        return result;
+
+    QHash<QString, QString> expectedHashes = result.fileSha256ByPath;
+    for (const QString& metadataName : result.metadataEntries) {
+        QByteArray metadataBytes;
+        if (!PackageReader::readEntry(archivePath, metadataName, &metadataBytes, &result.error)) {
+            result.ok = false;
+            return result;
+        }
+        expectedHashes.insert(
+            metadataName,
+            QString::fromLatin1(
+                QCryptographicHash::hash(metadataBytes, QCryptographicHash::Sha256).toHex()));
+    }
+    if (!PackageReader::verifyEntries(archivePath, expectedHashes, &result.error)) {
+        result.ok = false;
+        return result;
+    }
     return result;
 }
 

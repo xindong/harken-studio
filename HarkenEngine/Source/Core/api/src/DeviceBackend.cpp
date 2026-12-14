@@ -32,7 +32,7 @@
 #endif
 #endif
 
-#include "miniaudio.h"
+#include "DevicePlaybackChannelMap.h"
 
 #if defined(_WIN32)
 extern "C" ma_uint32
@@ -58,9 +58,11 @@ namespace harken {
 namespace {
 
 
-#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
+#if defined(_WIN32) && (defined(HARKEN_WINDOWS_GAME_LOW_LATENCY) || defined(HARKEN_DESKTOP_WASAPI_FORMAT_QUERY))
 bool SupportsGameOutput(const ma_device& device, const EngineConfig& config) {
-    if (config.renderWorkerCount != 0 || config.blockFrames != 256 ||
+    if (!device.pContext || device.pContext->backend != ma_backend_wasapi ||
+        device.playback.shareMode != ma_share_mode_shared ||
+        config.renderWorkerCount != 0 || config.blockFrames != 256 ||
         config.mixRate.SampleRate() != 48000 || config.deviceChannelCount != 2 ||
         device.playback.internalChannels != 2 || device.playback.internalSampleRate != 48000 ||
         device.playback.internalFormat != ma_format_f32 ||
@@ -86,29 +88,39 @@ ma_result RenderAvailableWasapiFrames(ma_device* device) {
     const auto capacity = device->wasapi.actualBufferSizeInFramesPlayback;
     if (client == nullptr || writer == nullptr || event == nullptr || capacity == 0)
         return MA_INVALID_DEVICE_CONFIG;
+#if defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
     const auto sampleRate = device->playback.internalSampleRate;
     // The open-time check verified the shared period and native float format.
     const auto idleDepth = sampleRate / 100u;
     std::uint32_t silence = sampleRate;
+#endif
     while (ma_device_get_state(device) == ma_device_state_started) {
         UINT32 padding = 0;
         if (FAILED(client->GetCurrentPadding(&padding)) || padding > capacity)
             return MA_ERROR;
+#if defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
         // Keep one hardware period during sustained digital silence. The first
         // audible buffer restores the full queue before waiting on the endpoint.
         const auto target = silence >= sampleRate / 4u ? idleDepth : capacity;
+#else
+        // Keep the full device buffer, but service each shared-mode wake
+        // instead of combining two wakes into a single mixer burst.
+        const auto target = capacity;
+#endif
         const UINT32 writable = padding < target ? target - padding : 0u;
         if (writable != 0) {
             BYTE* output = nullptr;
             const HRESULT acquired = writer->GetBuffer(writable, &output);
             if (SUCCEEDED(acquired)) {
                 const auto rendered = ma_device_handle_backend_data_callback(device, output, nullptr, writable);
+#if defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
                 if (rendered == MA_SUCCESS) {
                     const auto* samples = reinterpret_cast<const float*>(output);
                     const auto count = static_cast<std::size_t>(writable) * device->playback.internalChannels;
                     const bool nonzero = std::any_of(samples, samples + count, [](float sample) { return sample != 0.0f; });
                     silence = nonzero ? 0u : std::min(sampleRate, silence + writable);
                 }
+#endif
                 const DWORD flags = rendered == MA_SUCCESS ? 0 : AUDCLNT_BUFFERFLAGS_SILENT;
                 if (FAILED(writer->ReleaseBuffer(writable, flags)) || rendered != MA_SUCCESS)
                     return MA_ERROR;
@@ -203,6 +215,7 @@ struct DeviceBackend::Impl {
     // after its callback has synchronously stopped. A per-Impl gate therefore
     // cannot admit a stale callback from an earlier device generation.
     std::atomic<std::uint32_t> renderAdmission{0};
+    std::atomic<std::uint64_t> acknowledgedStartQuantum{0};
 #if defined(_WIN32)
     std::uint32_t mmcssTaskIndex = 0;
     ma_atomic_bool32 avrtRevertFailedSticky{};
@@ -464,14 +477,27 @@ void DeviceBackend::Impl::DataCallback(ma_device* device, void* output,
                 static_cast<std::size_t>(frameCount) * channels *
                     sizeof(float));
         } else {
+            // The device can consume several mixer blocks without a control turn.
+            const auto quanta = (std::uint64_t{unstagedFrames} + renderState.blockFrames - 1u) /
+                renderState.blockFrames;
+            const auto request = (std::uint64_t{frameCount} + renderState.blockFrames - 1u) /
+                renderState.blockFrames;
+            // A racing callback may precede source visibility. Keep the next
+            // request available for installation before a fixed page is due.
+            impl->acknowledgedStartQuantum.store(impl->mixer->BlocksRendered() + quanta + 2 * request,
+                                                   std::memory_order_release);
+            std::uint64_t remaining = quanta;
             PumpStagedBlocks(
                 renderState.cursor, frameCount, renderState.blockFrames,
                 [&] {
 #if defined(HARKEN_RT_PROBE_DEVICE_CALLBACK)
                     ++probeMixBlocks;
 #endif
-                    impl->mixer->RenderBlock(
-                        stagingData, renderState.blockFrames, channels, workerDeadlineAt);
+                    // One callback may render two consecutive mixer blocks.
+                    // Keep larger requests paced and always signal the last block.
+                    --remaining;
+                    impl->mixer->RenderBlock(stagingData, renderState.blockFrames, channels,
+                                             workerDeadlineAt, remaining % 2 == 0);
                 },
                 [&](std::uint32_t dstFrames, std::uint32_t srcFrames,
                     std::uint32_t frames) {
@@ -901,7 +927,8 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
     ma_device_config deviceConfig =
         ma_device_config_init(ma_device_type_playback);
     deviceConfig.playback.format = ma_format_f32;
-    deviceConfig.playback.channels = config.deviceChannelCount;
+    ma_channel playbackMap[kMaxChannels];
+    SetPlaybackChannelLayout(deviceConfig, config.deviceChannelLayout, playbackMap);
     // The resolved engine rate. When the caller left the public sampleRate 0 on
     // a real backend, Vn_Init has already resolved this to the device's queried
     // native rate before the engine was built, so opening at it honors the
@@ -1008,7 +1035,7 @@ VnResult DeviceBackend::Prepare(const EngineConfig& config,
     }
 #endif
     impl->deviceReady = true;
-#if defined(_WIN32) && defined(HARKEN_WINDOWS_GAME_LOW_LATENCY)
+#if defined(_WIN32) && (defined(HARKEN_WINDOWS_GAME_LOW_LATENCY) || defined(HARKEN_DESKTOP_WASAPI_FORMAT_QUERY))
     if (SupportsGameOutput(impl->device, config)) {
         // This context serves one playback device. Ownership, wakeup, thread
         // registration, format conversion and shutdown remain with miniaudio.
@@ -1184,6 +1211,11 @@ void DeviceBackend::RevokeRenderAdmission() noexcept {
 
 bool DeviceBackend::RenderAdmissionCommitted() const noexcept {
     return m_impl != nullptr && m_impl->RenderAdmitted();
+}
+
+std::uint64_t DeviceBackend::EarliestAcknowledgedStartQuantum() const noexcept {
+    return m_impl && m_impl->RenderAdmitted()
+        ? m_impl->acknowledgedStartQuantum.load(std::memory_order_acquire) : 0;
 }
 
 bool DeviceBackend::UsesGameOutput() const noexcept {

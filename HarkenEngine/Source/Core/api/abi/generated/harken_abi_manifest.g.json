@@ -187,6 +187,33 @@
             }
           ],
           "returnType": "VnResult"
+        },
+        "VnResolveMediaSourceFn": {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "params": [
+            {
+              "ctype": "void*",
+              "kind": "ptr",
+              "name": "userData"
+            },
+            {
+              "ctype": "VnObjectId",
+              "kind": "struct",
+              "name": "mediaId"
+            },
+            {
+              "ctype": "const char*",
+              "kind": "ptr",
+              "name": "utf8Language"
+            },
+            {
+              "ctype": "VnByteSourceDescV1*",
+              "kind": "ptr",
+              "name": "outSource"
+            }
+          ],
+          "returnType": "VnResult"
         }
       },
       "declarationOrder": {
@@ -198,7 +225,8 @@
           "VnReadIsCancelledFn",
           "VnByteSourceReadAtFn",
           "VnByteSourceReleaseFn",
-          "VnResidentPackVisitorFn"
+          "VnResidentPackVisitorFn",
+          "VnResolveMediaSourceFn"
         ],
         "defines": [
           "VN_ABI_VERSION_MAJOR",
@@ -219,6 +247,7 @@
           "VN_PACK_UNLOAD_REFUSE_IF_USED",
           "VN_CANONICAL_PACK_SET_MEMBER_PROVIDER",
           "VN_CANONICAL_PACK_SET_MEMBER_ROOT",
+          "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE",
           "VN_PACK_MEMBER_KEEP",
           "VN_PACK_MEMBER_CONTENT",
           "VN_PACK_PREVIEW_UNSUPPORTED",
@@ -275,11 +304,6 @@
           "VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES",
           "VN_MONITOR_STATE_ENTITY_SLOTS",
           "VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN",
-          "VN_STREAM_SOURCE_REGISTER",
-          "VN_STREAM_SOURCE_REPLACE",
-          "VN_STREAM_SOURCE_PREPARING",
-          "VN_STREAM_SOURCE_READY",
-          "VN_STREAM_SOURCE_FAILED",
           "VN_BYTE_READ_OK",
           "VN_BYTE_READ_CANCELLED",
           "VN_BYTE_READ_IO_ERROR",
@@ -439,7 +463,8 @@
           "VnDeviceMode": [
             "VN_DEVICE_REAL",
             "VN_DEVICE_NULL",
-            "VN_DEVICE_REAL_BACKGROUND"
+            "VN_DEVICE_REAL_BACKGROUND",
+            "VN_DEVICE_HOST"
           ],
           "VnDynamicCapabilityFlags": [
             "VN_DYNAMIC_CAP_CONTROL_USES_BINDING",
@@ -1430,6 +1455,7 @@
           "VnVariableTicketQueryResultV1",
           "VnVariableQueryDescV1",
           "VnAbiVersionInfo",
+          "VnHostOutputFormatV1",
           "VnPackFormatVersionInfo",
           "VnVariableCatalogInfoV1",
           "VnVariableQueryResultV1",
@@ -1444,7 +1470,6 @@
           "VnMonitorExecutionFactV3",
           "VnReadCancellationViewV1",
           "VnByteSourceDescV1",
-          "VnStreamSourceInfoV1",
           "VnPlaybackReadinessMemberV1",
           "VnActionPlaybackReadinessV1",
           "VnMonitorStreamFactV1",
@@ -1473,19 +1498,23 @@
           "VnNamedResidentPostV1",
           "VnBusState",
           "VnRuntimeFaultInfoV1",
-          "VnPreviewPlaybackPathV2"
+          "VnPreviewPlaybackPathV2",
+          "VnPackExternalMediaRowV1",
+          "VnPackExternalMediaInspectDescV1",
+          "VnPackExternalMediaInspectReportV1",
+          "VnMediaSourceResolverV1"
         ]
       },
       "defines": {
         "VN_ABI_VERSION_MAJOR": {
           "edition": "core",
           "type": "u32",
-          "value": 1
+          "value": 2
         },
         "VN_ABI_VERSION_MINOR": {
           "edition": "core",
           "type": "u32",
-          "value": 5
+          "value": 0
         },
         "VN_ATTENUATION_MAX_CURVE_POINTS": {
           "edition": "core",
@@ -1514,6 +1543,11 @@
           "edition": "core",
           "type": "i32",
           "value": 0
+        },
+        "VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE": {
+          "edition": "core",
+          "type": "u32",
+          "value": 4
         },
         "VN_CANONICAL_PACK_SET_MEMBER_CONTENT": {
           "edition": "core",
@@ -2075,31 +2109,6 @@
           "type": "u32",
           "value": 64
         },
-        "VN_STREAM_SOURCE_FAILED": {
-          "edition": "core",
-          "type": "u32",
-          "value": 3
-        },
-        "VN_STREAM_SOURCE_PREPARING": {
-          "edition": "core",
-          "type": "u32",
-          "value": 1
-        },
-        "VN_STREAM_SOURCE_READY": {
-          "edition": "core",
-          "type": "u32",
-          "value": 2
-        },
-        "VN_STREAM_SOURCE_REGISTER": {
-          "edition": "core",
-          "type": "u32",
-          "value": 0
-        },
-        "VN_STREAM_SOURCE_REPLACE": {
-          "edition": "core",
-          "type": "u32",
-          "value": 1
-        },
         "VN_VARIABLE_BATCH_WRITE_CAPACITY": {
           "edition": "core",
           "type": "u32",
@@ -2271,6 +2280,7 @@
           "backing": "u32",
           "edition": "core",
           "values": {
+            "VN_DEVICE_HOST": 3,
             "VN_DEVICE_NULL": 1,
             "VN_DEVICE_REAL": 0,
             "VN_DEVICE_REAL_BACKGROUND": 2
@@ -3293,6 +3303,94 @@
         {
           "callingConvention": "cdecl",
           "edition": "core",
+          "name": "Vn_SetMediaRoot",
+          "parameters": [
+            {
+              "ctype": "const char*",
+              "name": "utf8MediaDirectory"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_InspectMediaFileRevisionV1",
+          "parameters": [
+            {
+              "ctype": "const char*",
+              "name": "utf8Path"
+            },
+            {
+              "ctype": "uint64_t",
+              "name": "maxMetadataBytes"
+            },
+            {
+              "ctype": "uint64_t*",
+              "name": "outRevision"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_InspectPackExternalMediaV1",
+          "parameters": [
+            {
+              "ctype": "const VnPackExternalMediaInspectDescV1*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnPackExternalMediaInspectReportV1*",
+              "name": "outReport"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_InspectCanonicalPackFileV1",
+          "parameters": [
+            {
+              "ctype": "const char*",
+              "name": "utf8PackPath"
+            },
+            {
+              "ctype": "const VnPackInspectDescV1*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnPackInspectReportV1*",
+              "name": "outReport"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_InspectCanonicalPackSourceV1",
+          "parameters": [
+            {
+              "ctype": "const VnByteSourceDescV1*",
+              "name": "source"
+            },
+            {
+              "ctype": "const VnPackInspectDescV1*",
+              "name": "desc"
+            },
+            {
+              "ctype": "VnPackInspectReportV1*",
+              "name": "report"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
           "name": "Vn_InspectCanonicalPackV1",
           "parameters": [
             {
@@ -3871,34 +3969,6 @@
         {
           "callingConvention": "cdecl",
           "edition": "core",
-          "name": "Vn_RegisterStreamFile",
-          "parameters": [
-            {
-              "ctype": "VnSoundId",
-              "name": "soundId"
-            },
-            {
-              "ctype": "const char*",
-              "name": "utf8Path"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
-          "name": "Vn_UnregisterStreamFile",
-          "parameters": [
-            {
-              "ctype": "VnSoundId",
-              "name": "soundId"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
           "name": "Vn_CreateEmitter",
           "parameters": [
             {
@@ -4230,22 +4300,6 @@
         },
         {
           "callingConvention": "cdecl",
-          "edition": "core",
-          "name": "Vn_ReplaceStreamFile",
-          "parameters": [
-            {
-              "ctype": "VnSoundId",
-              "name": "soundId"
-            },
-            {
-              "ctype": "const char*",
-              "name": "utf8Path"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
           "deprecated": "Use Vn_ActivateCanonicalPackSetV2 to replace canonical Pack set members.",
           "edition": "core",
           "name": "Vn_ReplacePack",
@@ -4549,6 +4603,38 @@
           "edition": "core",
           "name": "Vn_Resume",
           "parameters": [],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_QueryHostOutputFormat",
+          "parameters": [
+            {
+              "ctype": "VnHostOutputFormatV1*",
+              "name": "outFormat"
+            }
+          ],
+          "returnType": "VnResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_RenderHostOutput",
+          "parameters": [
+            {
+              "ctype": "float*",
+              "name": "interleavedOut"
+            },
+            {
+              "ctype": "uint32_t",
+              "name": "frameCount"
+            },
+            {
+              "ctype": "uint32_t",
+              "name": "channelCount"
+            }
+          ],
           "returnType": "VnResult"
         },
         {
@@ -5821,94 +5907,6 @@
         {
           "callingConvention": "cdecl",
           "edition": "core",
-          "name": "Vn_BeginStreamSource",
-          "parameters": [
-            {
-              "ctype": "VnSoundId",
-              "name": "soundId"
-            },
-            {
-              "ctype": "uint32_t",
-              "name": "mode"
-            },
-            {
-              "ctype": "const VnByteSourceDescV1*",
-              "name": "source"
-            },
-            {
-              "ctype": "VnStreamSourceRequest*",
-              "name": "outRequest"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
-          "name": "Vn_BeginStreamFile",
-          "parameters": [
-            {
-              "ctype": "VnSoundId",
-              "name": "soundId"
-            },
-            {
-              "ctype": "uint32_t",
-              "name": "mode"
-            },
-            {
-              "ctype": "const char*",
-              "name": "utf8Path"
-            },
-            {
-              "ctype": "VnStreamSourceRequest*",
-              "name": "outRequest"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
-          "name": "Vn_QueryStreamSource",
-          "parameters": [
-            {
-              "ctype": "VnStreamSourceRequest",
-              "name": "request"
-            },
-            {
-              "ctype": "VnStreamSourceInfoV1*",
-              "name": "outInfo"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
-          "name": "Vn_CancelStreamSource",
-          "parameters": [
-            {
-              "ctype": "VnStreamSourceRequest",
-              "name": "request"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
-          "name": "Vn_CommitStreamSource",
-          "parameters": [
-            {
-              "ctype": "VnStreamSourceRequest",
-              "name": "request"
-            }
-          ],
-          "returnType": "VnResult"
-        },
-        {
-          "callingConvention": "cdecl",
-          "edition": "core",
           "name": "Vn_QueryActionPlaybackReadiness",
           "parameters": [
             {
@@ -6571,6 +6569,18 @@
             }
           ],
           "returnType": "VnPreviewResult"
+        },
+        {
+          "callingConvention": "cdecl",
+          "edition": "core",
+          "name": "Vn_SetMediaSourceResolverV1",
+          "parameters": [
+            {
+              "ctype": "const VnMediaSourceResolverV1*",
+              "name": "resolver"
+            }
+          ],
+          "returnType": "VnResult"
         }
       ],
       "monitorRecordEnvelope": [
@@ -6797,11 +6807,8 @@
         "Vn_ApplyVoiceBinding",
         "Vn_AttachBinding",
         "Vn_BeginOutputPreparation",
-        "Vn_BeginStreamFile",
-        "Vn_BeginStreamSource",
         "Vn_BindVoiceAttenuation",
         "Vn_CancelOutputPreparation",
-        "Vn_CancelStreamSource",
         "Vn_CaptureBusStates",
         "Vn_CaptureCompressorRuntimeInfo",
         "Vn_CaptureEffectCapabilities",
@@ -6817,7 +6824,6 @@
         "Vn_ClearVoiceBinding",
         "Vn_ClearVoiceEffect",
         "Vn_ClearVoiceSend",
-        "Vn_CommitStreamSource",
         "Vn_CommitVoiceStart",
         "Vn_ConnectBusSend",
         "Vn_CreateBus",
@@ -6830,8 +6836,12 @@
         "Vn_GetRuntimeFaultInfo",
         "Vn_Init",
         "Vn_InitWithOutputPreparation",
+        "Vn_InspectCanonicalPackFileV1",
+        "Vn_InspectCanonicalPackSourceV1",
         "Vn_InspectCanonicalPackV1",
         "Vn_InspectInitPack",
+        "Vn_InspectMediaFileRevisionV1",
+        "Vn_InspectPackExternalMediaV1",
         "Vn_LoadCurrentWorld",
         "Vn_LoadPack",
         "Vn_MonitorAcquireCaptureControl",
@@ -6864,15 +6874,14 @@
         "Vn_QueryActionPlaybackReadiness",
         "Vn_QueryActionSeek",
         "Vn_QueryActionStep",
+        "Vn_QueryHostOutputFormat",
         "Vn_QueryPackFormatVersion",
-        "Vn_QueryStreamSource",
         "Vn_QueryVariable",
         "Vn_QueryVariableCatalog",
         "Vn_QueryVariableTicket",
         "Vn_RegisterAttenuation",
         "Vn_RegisterBinding",
         "Vn_RegisterPCM",
-        "Vn_RegisterStreamFile",
         "Vn_ReleaseActionFiring",
         "Vn_ReleaseActionSeek",
         "Vn_RemoteClientConnect",
@@ -6885,12 +6894,12 @@
         "Vn_RemoteGetStatus",
         "Vn_RemoteStart",
         "Vn_RemoteStop",
+        "Vn_RenderHostOutput",
         "Vn_ReparentBus",
         "Vn_ReplaceAttenuation",
         "Vn_ReplaceBinding",
         "Vn_ReplacePCM",
         "Vn_ReplacePack",
-        "Vn_ReplaceStreamFile",
         "Vn_ResetBusDownmixMatrix",
         "Vn_ResetBusEffect",
         "Vn_ResetValues",
@@ -6919,6 +6928,8 @@
         "Vn_SetHostOutputMute",
         "Vn_SetListener",
         "Vn_SetListenerDistanceReference",
+        "Vn_SetMediaRoot",
+        "Vn_SetMediaSourceResolverV1",
         "Vn_SetValue",
         "Vn_SetValueByLabelId",
         "Vn_SetValues",
@@ -6950,7 +6961,6 @@
         "Vn_UnloadPackEx",
         "Vn_UnregisterBinding",
         "Vn_UnregisterPCM",
-        "Vn_UnregisterStreamFile",
         "Vn_Update",
         "Vn_VisitResidentPackDirectoryV1"
       ],
@@ -7100,7 +7110,6 @@
         "VnRemoteClient": "u64",
         "VnResult": "i32",
         "VnRuntimeFaultCategory": "u32",
-        "VnStreamSourceRequest": "u64",
         "VnVoiceHandle": "u64"
       },
       "structTypedefs": {
@@ -8843,9 +8852,24 @@
                 }
               },
               "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "expectedFileHashes",
+              "offset": 64,
+              "shape": {
+                "ctype": "const uint64_t*",
+                "kind": "pointer",
+                "storage": {
+                  "count": "memberCount",
+                  "kind": "array",
+                  "stride": "uint64_t"
+                }
+              },
+              "size": 8
             }
           ],
-          "size": 64
+          "size": 72
         },
         "VnCanonicalPackSetActivationReportV1": {
           "alignment": 8,
@@ -10298,9 +10322,49 @@
                 "type": "u32"
               },
               "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "scheduleLeadBlocks",
+              "offset": 352,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved13",
+              "offset": 356,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "scheduleHorizonFrames",
+              "offset": 360,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "maxTransactionSpanFrames",
+              "offset": 368,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
             }
           ],
-          "size": 352
+          "size": 376
         },
         "VnCurrentWorldLoadDesc": {
           "alignment": 8,
@@ -11725,6 +11789,73 @@
           ],
           "size": 32
         },
+        "VnHostOutputFormatV1": {
+          "alignment": 4,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "sampleRate",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "channelCount",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "channelLayout",
+              "offset": 12,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "blockFrames",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 20,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 24
+        },
         "VnInitPackInspectReport": {
           "alignment": 8,
           "edition": "core",
@@ -11915,6 +12046,66 @@
                 "type": "f32"
               },
               "size": 4
+            }
+          ],
+          "size": 32
+        },
+        "VnMediaSourceResolverV1": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "flags",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "userData",
+              "offset": 8,
+              "shape": {
+                "ctype": "void*",
+                "kind": "pointer",
+                "storage": "opaque"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "resolve",
+              "offset": 16,
+              "shape": {
+                "ctype": "VnResolveMediaSourceFn",
+                "kind": "pointer",
+                "storage": "opaque"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "release",
+              "offset": 24,
+              "shape": {
+                "ctype": "VnByteSourceReleaseFn",
+                "kind": "pointer",
+                "storage": "opaque"
+              },
+              "size": 8
             }
           ],
           "size": 32
@@ -19236,6 +19427,194 @@
           ],
           "size": 16
         },
+        "VnPackExternalMediaInspectDescV1": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "flags",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "utf8Path",
+              "offset": 8,
+              "shape": {
+                "ctype": "const char*",
+                "kind": "pointer",
+                "storage": "string"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "pack",
+              "offset": 16,
+              "shape": {
+                "kind": "struct",
+                "type": "VnPackByteSpan"
+              },
+              "size": 24
+            },
+            {
+              "alignment": 8,
+              "name": "maxMetadataBytes",
+              "offset": 40,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 4,
+              "name": "rowCapacity",
+              "offset": 48,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "languageCapacity",
+              "offset": 52,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 8,
+              "name": "rows",
+              "offset": 56,
+              "shape": {
+                "ctype": "VnPackExternalMediaRowV1*",
+                "kind": "pointer",
+                "storage": {
+                  "count": "rowCapacity",
+                  "kind": "array",
+                  "stride": "VnPackExternalMediaRowV1"
+                }
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "languages",
+              "offset": 64,
+              "shape": {
+                "ctype": "char*",
+                "kind": "pointer",
+                "storage": "opaque"
+              },
+              "size": 8
+            }
+          ],
+          "size": 72
+        },
+        "VnPackExternalMediaInspectReportV1": {
+          "alignment": 4,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 4,
+              "name": "structSize",
+              "offset": 0,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "rowCount",
+              "offset": 4,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "languageBytes",
+              "offset": 8,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "reserved0",
+              "offset": 12,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 16
+        },
+        "VnPackExternalMediaRowV1": {
+          "alignment": 8,
+          "edition": "core",
+          "fields": [
+            {
+              "alignment": 8,
+              "name": "mediaId",
+              "offset": 0,
+              "shape": {
+                "kind": "struct",
+                "type": "VnObjectId"
+              },
+              "size": 16
+            },
+            {
+              "alignment": 4,
+              "name": "languageOffset",
+              "offset": 16,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            },
+            {
+              "alignment": 4,
+              "name": "languageBytes",
+              "offset": 20,
+              "shape": {
+                "kind": "scalar",
+                "type": "u32"
+              },
+              "size": 4
+            }
+          ],
+          "size": 24
+        },
         "VnPackFormatVersionInfo": {
           "alignment": 4,
           "edition": "core",
@@ -19436,9 +19815,30 @@
                 }
               },
               "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "utf8ContainmentRoot",
+              "offset": 128,
+              "shape": {
+                "ctype": "const char*",
+                "kind": "pointer",
+                "storage": "string"
+              },
+              "size": 8
+            },
+            {
+              "alignment": 8,
+              "name": "expectedFileBytes",
+              "offset": 136,
+              "shape": {
+                "kind": "scalar",
+                "type": "u64"
+              },
+              "size": 8
             }
           ],
-          "size": 128
+          "size": 144
         },
         "VnPackInspectReportV1": {
           "alignment": 8,
@@ -25502,53 +25902,6 @@
           ],
           "size": 5408
         },
-        "VnStreamSourceInfoV1": {
-          "alignment": 4,
-          "edition": "core",
-          "fields": [
-            {
-              "alignment": 4,
-              "name": "structSize",
-              "offset": 0,
-              "shape": {
-                "kind": "scalar",
-                "type": "u32"
-              },
-              "size": 4
-            },
-            {
-              "alignment": 4,
-              "name": "state",
-              "offset": 4,
-              "shape": {
-                "kind": "scalar",
-                "type": "u32"
-              },
-              "size": 4
-            },
-            {
-              "alignment": 4,
-              "name": "result",
-              "offset": 8,
-              "shape": {
-                "kind": "scalar",
-                "type": "i32"
-              },
-              "size": 4
-            },
-            {
-              "alignment": 4,
-              "name": "reserved0",
-              "offset": 12,
-              "shape": {
-                "kind": "scalar",
-                "type": "u32"
-              },
-              "size": 4
-            }
-          ],
-          "size": 16
-        },
         "VnThreeBandToneDesc": {
           "alignment": 8,
           "edition": "core",
@@ -26351,11 +26704,22 @@
           },
           "VnCanonicalPackSetActivationDescV2": {
             "acceptedSizes": [
-              64
+              64,
+              72
             ],
-            "currentSize": 64,
-            "mode": "exact-current",
-            "source": "default",
+            "boundaries": [
+              {
+                "field": "expectedFileHashes",
+                "size": 64
+              }
+            ],
+            "boundaryFields": [
+              "expectedFileHashes"
+            ],
+            "currentSize": 72,
+            "missingFields": "unchecked-file-content",
+            "mode": "exact-discrete-prefix",
+            "source": "explicit",
             "unknownSize": "reject"
           },
           "VnCanonicalPackSetActivationReportV1": {
@@ -26438,7 +26802,8 @@
               280,
               288,
               344,
-              352
+              352,
+              376
             ],
             "boundaries": [
               {
@@ -26500,6 +26865,10 @@
               {
                 "field": "maxActionCooldownRows",
                 "size": 344
+              },
+              {
+                "field": "scheduleLeadBlocks",
+                "size": 352
               }
             ],
             "boundaryFields": [
@@ -26517,9 +26886,10 @@
               "maxBusTopologyOwners",
               "maxActionFirings",
               "maxCatalogEntries",
-              "maxActionCooldownRows"
+              "maxActionCooldownRows",
+              "scheduleLeadBlocks"
             ],
-            "currentSize": 352,
+            "currentSize": 376,
             "missingFields": "engine-defaults",
             "mode": "exact-discrete-prefix",
             "source": "explicit",
@@ -26654,6 +27024,15 @@
             "source": "default",
             "unknownSize": "reject"
           },
+          "VnHostOutputFormatV1": {
+            "acceptedSizes": [
+              24
+            ],
+            "currentSize": 24,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
           "VnInitPackInspectReport": {
             "acceptedSizes": [
               80
@@ -26664,6 +27043,15 @@
             "unknownSize": "reject"
           },
           "VnLimiterDesc": {
+            "acceptedSizes": [
+              32
+            ],
+            "currentSize": 32,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
+          "VnMediaSourceResolverV1": {
             "acceptedSizes": [
               32
             ],
@@ -27131,6 +27519,24 @@
             "source": "default",
             "unknownSize": "reject"
           },
+          "VnPackExternalMediaInspectDescV1": {
+            "acceptedSizes": [
+              72
+            ],
+            "currentSize": 72,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
+          "VnPackExternalMediaInspectReportV1": {
+            "acceptedSizes": [
+              16
+            ],
+            "currentSize": 16,
+            "mode": "exact-current",
+            "source": "default",
+            "unknownSize": "reject"
+          },
           "VnPackFormatVersionInfo": {
             "acceptedSizes": [
               12
@@ -27142,11 +27548,22 @@
           },
           "VnPackInspectDescV1": {
             "acceptedSizes": [
-              128
+              128,
+              144
             ],
-            "currentSize": 128,
-            "mode": "exact-current",
-            "source": "default",
+            "boundaries": [
+              {
+                "field": "utf8ContainmentRoot",
+                "size": 128
+              }
+            ],
+            "boundaryFields": [
+              "utf8ContainmentRoot"
+            ],
+            "currentSize": 144,
+            "missingFields": "no-containment-root-or-expected-file-length",
+            "mode": "exact-discrete-prefix",
+            "source": "explicit",
             "unknownSize": "reject"
           },
           "VnPackInspectReportV1": {
@@ -27498,15 +27915,6 @@
             "source": "explicit",
             "unknownSize": "reject"
           },
-          "VnStreamSourceInfoV1": {
-            "acceptedSizes": [
-              16
-            ],
-            "currentSize": 16,
-            "mode": "exact-current",
-            "source": "default",
-            "unknownSize": "reject"
-          },
           "VnThreeBandToneDesc": {
             "acceptedSizes": [
               56
@@ -27574,7 +27982,7 @@
       }
     }
   },
-  "contractSha256": "8b86bee12f1a8af34accf31cc8616a8920ebe4a6d32e447a1073da66bd2c4ce6",
+  "contractSha256": "f1121ee1b834965b0c363673ca195e9017a367d17957721ab79a9fb95318ebe2",
   "kind": "harken-contract-suite-manifest",
   "schemaVersion": 1
 }

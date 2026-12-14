@@ -291,7 +291,7 @@ inline void ToWire(const PlayablePropertyPayloadViewV1& row, HkPackBodyPayloadHe
     wire.volume = static_cast<std::uint32_t>(row.values[0].bits);
     wire.pitch = static_cast<std::uint32_t>(row.values[1].bits);
     wire.outputBusVolume = static_cast<std::uint32_t>(row.values[5].bits);
-    wire.streamingMode = static_cast<std::uint32_t>(row.values[4].bits);
+    wire.reservedProperty5 = 0;
     wire.loopCount = static_cast<std::uint32_t>(row.values[3].bits);
     wire.spatialIs3DEnabled = static_cast<std::uint8_t>(row.values[10].bits);
     wire.spatialPanning = static_cast<std::uint32_t>(row.values[8].bits);
@@ -312,7 +312,7 @@ inline void ToWire(const PlayablePropertyPayloadViewV1& row, HkPackBodyPayloadHe
     AssignPack(out.values[0].bits, wire.volume);
     AssignPack(out.values[1].bits, wire.pitch);
     AssignPack(out.values[5].bits, wire.outputBusVolume);
-    AssignPack(out.values[4].bits, wire.streamingMode);
+    if (wire.reservedProperty5 != 0) return false;
     AssignPack(out.values[3].bits, wire.loopCount);
     AssignPack(out.values[10].bits, wire.spatialIs3DEnabled);
     if (wire.reserved != 0) return false;
@@ -1798,60 +1798,6 @@ inline void ToWire(const PackMediaFileHeader& row, HkPackMediaFileHeader& wire) 
     return true;
 }
 
-inline void ToWire(const StreamHeader& row, HkPackStreamFileHeader& wire) noexcept {
-    std::memcpy(wire.magic, HK_PACK_STREAM_FILE_MAGIC, sizeof wire.magic);
-    wire.formatVersion = static_cast<std::uint32_t>(row.formatVersion);
-    wire.headerBytes = static_cast<std::uint32_t>(row.headerBytes);
-    wire.fileBytes = static_cast<std::uint64_t>(row.fileBytes);
-    wire.entryCount = static_cast<std::uint32_t>(row.entryCount);
-    wire.tocOffset = static_cast<std::uint32_t>(row.tocOffset);
-    wire.chunkFrames = static_cast<std::uint32_t>(row.chunkFrames);
-    wire.tocChecksum = static_cast<std::uint64_t>(row.tocChecksum);
-}
-
-[[nodiscard]] inline bool FromWire(const HkPackStreamFileHeader& wire, StreamHeader& out) noexcept {
-    if (std::memcmp(wire.magic, HK_PACK_STREAM_FILE_MAGIC, sizeof wire.magic) != 0) return false;
-    AssignPack(out.formatVersion, wire.formatVersion);
-    AssignPack(out.headerBytes, wire.headerBytes);
-    AssignPack(out.fileBytes, wire.fileBytes);
-    AssignPack(out.entryCount, wire.entryCount);
-    AssignPack(out.tocOffset, wire.tocOffset);
-    AssignPack(out.chunkFrames, wire.chunkFrames);
-    AssignPack(out.tocChecksum, wire.tocChecksum);
-    return true;
-}
-
-inline void ToWire(const StreamTocEntry& row, HkPackStreamFileTocEntry& wire) noexcept {
-    wire.soundId = ToPackId(row.soundId);
-    wire.sampleRate = static_cast<std::uint32_t>(row.sampleRate);
-    wire.channelCount = static_cast<std::uint16_t>(row.channelCount);
-    wire.sampleFormat = static_cast<std::uint16_t>(row.sampleFormat);
-    wire.frameCount = static_cast<std::uint64_t>(row.frameCount);
-    wire.payloadOffset = static_cast<std::uint64_t>(row.payloadOffset);
-    wire.payloadBytes = static_cast<std::uint64_t>(row.payloadBytes);
-    wire.chunkChecksumOffset = static_cast<std::uint64_t>(row.chunkChecksumOffset);
-    wire.chunkCount = static_cast<std::uint32_t>(row.chunkCount);
-    wire.flags = static_cast<std::uint32_t>(row.flags);
-    wire.loopStartFrame = static_cast<std::uint64_t>(row.loopStartFrame);
-    wire.loopEndFrame = static_cast<std::uint64_t>(row.loopEndFrame);
-}
-
-[[nodiscard]] inline bool FromWire(const HkPackStreamFileTocEntry& wire, StreamTocEntry& out) noexcept {
-    AssignPack(out.soundId, FromPackId(wire.soundId));
-    AssignPack(out.sampleRate, wire.sampleRate);
-    AssignPack(out.channelCount, wire.channelCount);
-    AssignPack(out.sampleFormat, wire.sampleFormat);
-    AssignPack(out.frameCount, wire.frameCount);
-    AssignPack(out.payloadOffset, wire.payloadOffset);
-    AssignPack(out.payloadBytes, wire.payloadBytes);
-    AssignPack(out.chunkChecksumOffset, wire.chunkChecksumOffset);
-    AssignPack(out.chunkCount, wire.chunkCount);
-    AssignPack(out.flags, wire.flags);
-    AssignPack(out.loopStartFrame, wire.loopStartFrame);
-    AssignPack(out.loopEndFrame, wire.loopEndFrame);
-    return true;
-}
-
 inline void ToWire(const PackRequirementBlock& row, HkPackRequirementBlock& wire) noexcept {
     wire.schemaVersion = static_cast<std::uint32_t>(row.schemaVersion);
     wire.storageModelVersion = static_cast<std::uint32_t>(row.storageModelVersion);
@@ -2166,6 +2112,8 @@ template <class Wire, class Row>
     case HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY:
     case HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS:
     case HK_PACK_ENTRY_KIND_EFFECT_PRESET:
+    case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE:
+    case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA:
         return true;
     default:
         return false;
@@ -2191,6 +2139,8 @@ template <class Wire, class Row>
     case HK_PACK_ENTRY_KIND_VARIABLE_POLICY_OVERLAY: return HK_PACK_VARIABLE_POLICY_OVERLAY_VINTAGE;
     case HK_PACK_ENTRY_KIND_VARIABLE_REQUIREMENTS: return HK_PACK_VARIABLE_REQUIREMENTS_VINTAGE;
     case HK_PACK_ENTRY_KIND_EFFECT_PRESET: return HK_PACK_EFFECT_PRESET_VINTAGE;
+    case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE: return HK_PACK_SOUND_MEDIA_REFERENCE_VINTAGE;
+    case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA: return HK_PACK_EMBEDDED_MEDIA_VINTAGE;
     default: return 0;
     }
 }

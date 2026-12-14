@@ -136,6 +136,7 @@ constexpr std::uint32_t kMaxDeferredMaterializationsPerQuantumCeiling = 1 << 16;
 // every slot owns a preallocated ring and can grow one whole-chunk staging
 // buffer when active. The two count ceilings alone would still admit a
 // multi-gigabyte request.
+constexpr std::uint64_t kStreamStagingBudgetPerSlot = 8ull * 1024ull * 1024ull;
 constexpr std::uint64_t kMaxStreamMemoryBytes = 256ull * 1024ull * 1024ull;
 constexpr std::uint64_t kMaxDynamicRouteMemoryBytes =
     256ull * 1024ull * 1024ull;
@@ -232,6 +233,9 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         sizeof(VnConfig::maxPackReplacementPeakBytes));
     const std::uint32_t vintage16Size = static_cast<std::uint32_t>(
         offsetof(VnConfig, reserved12) + sizeof(VnConfig::reserved12));
+    const std::uint32_t vintage17Size = static_cast<std::uint32_t>(
+        offsetof(VnConfig, maxTransactionSpanFrames) +
+        sizeof(VnConfig::maxTransactionSpanFrames));
     if (config->structSize != sizeof(VnConfig) &&
         config->structSize != vintage1Size &&
         config->structSize != vintage2Size &&
@@ -248,7 +252,8 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         config->structSize != vintage13Size &&
         config->structSize != vintage14Size &&
         config->structSize != vintage15Size &&
-        config->structSize != vintage16Size) {
+        config->structSize != vintage16Size &&
+        config->structSize != vintage17Size) {
         return VN_INVALID_ARG;
     }
     const bool hasTransportFields = (config->structSize >= vintage2Size);
@@ -269,6 +274,7 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
     const bool hasPackBudgetFields = (config->structSize >= vintage15Size);
     const bool hasActionCooldownFields =
         (config->structSize >= vintage16Size);
+    const bool hasSchedulingFields = (config->structSize >= vintage17Size);
     if (hasActionFiringFields &&
         (config->pendingActionCapacity != 0 || config->reserved10 != 0)) {
         return VN_INVALID_ARG;
@@ -279,12 +285,22 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
     if (hasActionCooldownFields && config->reserved12 != 0) {
         return VN_INVALID_ARG;
     }
+    if (hasSchedulingFields && config->reserved13 != 0) {
+        return VN_INVALID_ARG;
+    }
     if (hasCompressorAndDynamicFields && config->reserved9 != 0) {
         return VN_INVALID_ARG;
     }
+    const bool hostDevice = (config->deviceMode == VN_DEVICE_HOST);
     if (config->deviceMode != VN_DEVICE_REAL &&
         config->deviceMode != VN_DEVICE_NULL &&
-        config->deviceMode != VN_DEVICE_REAL_BACKGROUND) {
+        config->deviceMode != VN_DEVICE_REAL_BACKGROUND && !hostDevice) {
+        return VN_INVALID_CONFIG;
+    }
+    if (hostDevice &&
+        (config->sampleRate == 0 || !hasMultichannelFields ||
+         config->deviceChannelLayout == VN_CHANNEL_LAYOUT_DEFAULT ||
+         config->renderWorkerCount != 0)) {
         return VN_INVALID_CONFIG;
     }
 
@@ -295,7 +311,11 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         (!hasTopologySnapshotFields || config->maxControlCommandsPerQuantum == 0);
     std::uint32_t renderVoiceCapacity = VoiceCapacityModel::kMaxRenderVoices;
     std::uint32_t virtualVoiceCapacity = resolved.voiceCapacity.Virtual();
-    resolved.nullDevice = (config->deviceMode == VN_DEVICE_NULL);
+    resolved.nullDevice = (config->deviceMode == VN_DEVICE_NULL || hostDevice);
+    resolved.hostDevice = hostDevice;
+    // Pull hosts can consume several blocks in a burst. Reserve a second
+    // window for preparing successors without increasing the onset lead.
+    if (hostDevice) resolved.scheduleHorizonFrames *= 2;
     if (config->sampleRate != 0) {
         resolved.mixRate = ResolvedMixRateConfig(
             config->sampleRate, MixRateResolution::ExplicitRequest);
@@ -487,6 +507,14 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
                 config->maxPackReplacementPeakBytes;
         }
     }
+    if (hasSchedulingFields) {
+        if (config->scheduleLeadBlocks != 0)
+            resolved.publishLeadQuanta = config->scheduleLeadBlocks;
+        if (config->scheduleHorizonFrames != 0)
+            resolved.scheduleHorizonFrames = config->scheduleHorizonFrames;
+        if (config->maxTransactionSpanFrames != 0)
+            resolved.maxTransactionSpanFrames = config->maxTransactionSpanFrames;
+    }
 
 #if defined(HARKEN_TEST_TIMELINE_CAPACITY_OVERRIDE)
     detail::TimelineCapacityOverrideForTest testCapacity{};
@@ -664,6 +692,15 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         kMaxScheduleHorizonFramesCeiling) {
         return VN_INVALID_CONFIG;
     }
+    if (hasSchedulingFields &&
+        (config->scheduleLeadBlocks != 0 ||
+         config->scheduleHorizonFrames != 0 ||
+         config->maxTransactionSpanFrames != 0) &&
+        (resolved.publishLeadQuanta >=
+             resolved.scheduleHorizonFrames / resolved.blockFrames ||
+         resolved.maxTransactionSpanFrames > resolved.scheduleHorizonFrames)) {
+        return VN_INVALID_CONFIG;
+    }
 
     // Floor first (a zero request already took the default above): asks
     // below eight blocks resolve to eight, then rings index with a
@@ -814,11 +851,8 @@ VnResult ResolveConfigForInitialDevice(const VnConfig* config,
         static_cast<std::uint64_t>(kMaxChannels) * sizeof(float);
     const std::uint64_t ringBytesPerStream =
         ringFramesPow2 * bytesPerStreamFrame;
-    const std::uint64_t stagingBytesPerStream =
-        static_cast<std::uint64_t>(HK_PACK_STREAM_FILE_MAX_CHUNK_FRAMES) *
-        bytesPerStreamFrame;
     const std::uint64_t bytesPerStream =
-        ringBytesPerStream + stagingBytesPerStream;
+        ringBytesPerStream + kStreamStagingBudgetPerSlot;
     std::uint64_t streamBytes = 0;
     std::uint64_t parkTokenBytes = 0;
     std::uint64_t streamingAggregateBytes = 0;

@@ -188,8 +188,6 @@ void ProjectManager::initializeRuntimeSync()
         if (item == nullptr)
             return;
         static const QSet<QString> objectRegistryProperties = {
-            QStringLiteral("streamingMode"),
-            QStringLiteral("streaming_mode"),
             QStringLiteral("outputBus"),
             QStringLiteral("output_bus"),
             QStringLiteral("outputBusId"),
@@ -259,7 +257,6 @@ static std::optional<bridge::SoundDesc> soundDescriptor(
     desc.sourceId = sourceID;
     desc.loopCount = ac->loopCount;
     desc.spatialized3D = rating.spatialIs3DEnabled;
-    desc.streamingMode = static_cast<uint8_t>(ac->streamingMode);
     if (!harken::studio::project_schema::IsNull(rating.spatialAttenuationRef))
         desc.attenuationId = snapshot.objects.at(rating.spatialAttenuationRef)->runtimeId();
     return desc;
@@ -794,38 +791,20 @@ bool ProjectManager::prepareRuntimeSounds(const FieldGroupEffectiveSnapshot& sna
                 preparation.sounds.back().media = cached->media;
                 continue;
             }
-            if (conversion) {
-                if (!requested) continue;
-                const auto cacheDir = QDir(PathUtils::getDotCacheDir(
-                    QFileInfo(manager.m_currentProject->projectPath).absolutePath()))
-                    .filePath(QStringLiteral("pack/media"));
-                const auto artifact = SoundSourceDerivative::materialize(asset->absolutePath,
-                    *source, sound->scheduleOffsetSec, platform, cacheDir, conversion, &mediaError);
-                const auto prepared = artifact ? bridge::preparePreviewMedia(*artifact, &mediaError)
-                    : std::nullopt;
-                if (prepared) {
-                    auto media = std::make_shared<const bridge::PreparedPreviewMedia>(*prepared);
-                    revision = media->contentRevision;
-                    cache[item->runtimeId()] = {key, revision, media};
-                    preparation.sounds.push_back({*binding, asset->absolutePath, {}});
-                    preparation.sounds.back().media = std::move(media);
-                    continue;
-                }
-            } else {
-                auto media = SoundSourceDerivative::prepare(
-                    asset->absolutePath, *source, sound->scheduleOffsetSec,
-                    std::nullopt, &mediaError);
-                if (media) {
-                    revision = bridge::soundPcmContentRevision(
-                        media->samples, media->channels, media->sampleRate,
-                        media->loopStartFrame, media->loopEndFrame);
-                    if (revision != 0) {
-                        cache[item->runtimeId()] = {key, revision};
-                        preparation.sounds.push_back({*binding, asset->absolutePath,
-                            std::move(media->samples), media->channels, media->sampleRate,
-                            media->loopStartFrame, media->loopEndFrame});
-                    }
-                }
+            if (conversion && !requested) continue;
+            const QString cacheDir = manager.m_currentProject
+                ? QDir(PathUtils::getDotCacheDir(QFileInfo(manager.m_currentProject->projectPath).absolutePath()))
+                    .filePath(QStringLiteral("pack/media")) : QString();
+            const auto artifact = SoundSourceDerivative::materialize(asset->absolutePath,
+                *source, sound->scheduleOffsetSec, platform, cacheDir, conversion, &mediaError);
+            const auto prepared = artifact ? bridge::preparePreviewMedia(*artifact, &mediaError) : std::nullopt;
+            if (prepared) {
+                auto media = std::make_shared<const bridge::PreparedPreviewMedia>(*prepared);
+                revision = media->contentRevision;
+                cache[item->runtimeId()] = {key, revision, media};
+                preparation.sounds.push_back({*binding, asset->absolutePath, {}});
+                preparation.sounds.back().media = std::move(media);
+                continue;
             }
         }
         if (revision == 0) {

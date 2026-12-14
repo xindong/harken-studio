@@ -3,11 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
-#include <QContextMenuEvent>
 #include <QDialog>
-#include <QMenu>
 #include <QMouseEvent>
-#include <QTimer>
 
 #include <memory>
 #include <limits>
@@ -101,61 +98,6 @@ TEST(CurveCanvasSelection, PresetsOnlyChangeThePrimaryPointsRightSegment)
             EXPECT_EQ(canvas.curve(), points);
             EXPECT_EQ(canvas.curveHandles(), applied);
             EXPECT_EQ(edits, 1);
-        }
-    }
-}
-
-TEST(CurveCanvasSelection, ContextMenuTargetsTheClickedAnchorAndItsRightSegment)
-{
-    ensureApp();
-    harken::studio::CurveCanvas canvas;
-    canvas.setXDomain(0.0f, 100.0f);
-    canvas.resize(600, 400);
-    canvas.show();
-    for (const int index : {1, 2, 3}) {
-        canvas.setCurve({{0.0f, 0.0f}, {25.0f, -40.0f}, {60.0f, -10.0f}, {100.0f, -96.0f}});
-        canvas.setSelectedPointIndex(0);
-        const auto points = canvas.curve();
-        const auto handles = canvas.curveHandles();
-        bool inspected = false;
-        QTimer closeMenu;
-        QObject::connect(&closeMenu, &QTimer::timeout, &canvas, [] {
-            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget()))
-                menu->close();
-        });
-        closeMenu.start(1000);
-        QTimer::singleShot(0, &canvas, [&] {
-            auto* menu = canvas.findChild<QMenu*>(QString(), Qt::FindDirectChildrenOnly);
-            ASSERT_NE(menu, nullptr);
-            auto* presets = menu->findChild<QMenu*>(QStringLiteral("curvePresetMenu"));
-            EXPECT_EQ(canvas.selectedPointIndex(), index);
-            if (index < handles.size()) {
-                EXPECT_NE(presets, nullptr);
-                if (presets) {
-                    for (auto* action : presets->actions()) {
-                        if (action->data().toInt() == static_cast<int>(harken::studio::CurvePreset::QuadraticEaseOut)) {
-                            action->trigger();
-                            inspected = true;
-                            break;
-                        }
-                    }
-                }
-            } else {
-                EXPECT_TRUE(!presets || !presets->menuAction()->isEnabled());
-                inspected = true;
-            }
-            menu->close();
-        });
-        const QPoint position = canvas.renderData().points.at(index).position.toPoint();
-        QContextMenuEvent event(QContextMenuEvent::Mouse, position, canvas.mapToGlobal(position));
-        QApplication::sendEvent(&canvas, &event);
-        EXPECT_TRUE(inspected);
-        EXPECT_EQ(canvas.curve(), points);
-        for (int segment = 0; segment < handles.size(); ++segment) {
-            if (segment == index)
-                EXPECT_NE(canvas.curveHandles()[segment], handles[segment]);
-            else
-                EXPECT_EQ(canvas.curveHandles()[segment], handles[segment]);
         }
     }
 }

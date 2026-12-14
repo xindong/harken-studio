@@ -108,6 +108,11 @@ def build(studio, work: Path) -> dict:
     for key, target in (("tone", "Tone"), ("short", "Short"), ("spatial", "Spatial"), ("flat", "Flat"),
                         ("localized", "Voice")):
         _action(studio, project, ACTIONS[key], target)
+    studio.run(project, [
+        {"cmd": "create_action", "args": {"name": "PlayVoiceCaller"}},
+        {"cmd": "set_item_property", "args": {"path": "PlayVoiceCaller", "property": "steps", "value": [
+            {"type": "Play", "targetName": "Voice"}, {"type": "PostAction", "targetName": ACTIONS["localized"]}]}},
+    ], save=True)
     _create(studio, project, None, VARIABLE, "Variable")
     for setting in ("set_build_project_data_export", "set_build_pack_metadata_export"):
         studio.call(project, setting, {"enabled": True}, save=True)

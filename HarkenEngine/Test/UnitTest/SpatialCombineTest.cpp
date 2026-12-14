@@ -5,6 +5,8 @@
 #include "Common/ObjectIdTestSupport.h"
 #include "Common/TestUtil.h"
 
+#include "harken/param/EmitterTable.h"
+#include "harken/param/Spatializer.h"
 #include "harken/param/ParamSystem.h"
 #include "harken/param/ParamTargets.h"
 
@@ -22,6 +24,38 @@ using harkentest::MonoDesc;
 constexpr std::uint32_t kBlockFrames = 256;
 // Slot 0, generation 1 — the shape the pool mints for its first voice.
 constexpr VnVoiceHandle kVoice0 = (1ull << 32) | 0;
+
+TEST(SpatialCombine, EmitterLossAndSlotReuseKeepOtherSpatialVoicesUpdating) {
+    harken::EngineConfig config;
+    harken::Spatializer spatial(config);
+    harken::ParamSystem params(config);
+    harken::EmitterTable emitters(config);
+    VnEmitterHandle emitter = 0;
+    ASSERT_TRUE(emitters.Create(&emitter));
+    ASSERT_TRUE(emitters.SetPosition(emitter, 3.f, 0.f, 4.f));
+    const auto voice = [](unsigned slot) { return (UINT64_C(1) << 32) | slot; };
+    for (unsigned slot : {1u, 3u, 5u, 7u}) {
+        params.OnVoiceStarted(voice(slot), 0.f, 1.);
+        spatial.OnVoiceStarted(voice(slot), slot == 3, -1.f, 0.f, 0.f, emitter);
+    }
+    spatial.Evaluate(params, emitters);
+    ASSERT_TRUE(emitters.Destroy(emitter));
+    spatial.Evaluate(params, emitters);
+    for (unsigned slot : {1u, 3u, 5u, 7u}) {
+        harken::Spatializer::SpatialVoiceState state{};
+        ASSERT_TRUE(spatial.CaptureVoice(voice(slot), &state));
+        EXPECT_EQ(0u, state.emitterHandle);
+        EXPECT_FLOAT_EQ(3.f, state.posX);
+        EXPECT_FLOAT_EQ(4.f, state.posZ);
+    }
+    const auto replacement = (UINT64_C(2) << 32) | 5u;
+    params.OnVoiceStarted(replacement, 0.f, 1.);
+    spatial.OnVoiceStarted(replacement, true, -3.f, 0.f, 4.f, 0);
+    spatial.NoteVoiceEnded(voice(5));
+    spatial.NoteVoiceEnded(voice(3));
+    spatial.Evaluate(params, emitters);
+    EXPECT_NEAR(-0.6f, params.ResolvedValue(replacement, harken::kTargetVoicePan), 1e-6f);
+}
 
 TEST(SpatialCombine, AttenuationSlotAddsWithApiDirectInDb) {
     harken::EngineConfig config;

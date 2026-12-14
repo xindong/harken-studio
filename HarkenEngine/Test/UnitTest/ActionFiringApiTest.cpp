@@ -409,13 +409,12 @@ std::string WriteActionStream(const char* name, VnSoundId soundId,
     spec.soundId = soundId;
     spec.sampleRate = 48000;
     spec.channelCount = 1;
-    spec.chunkFrames = 64;
     spec.loopable = loopable;
     spec.loopStartFrame = loopable ? 256 : 0;
     spec.loopEndFrame = loopable ? 1024 : 0;
     const std::string path = ActionStreamTempPath(name);
     harkentest::WriteFileBytes(
-        path, harkentest::BuildStreamBytes(spec, samples));
+        path, harkentest::BuildRuntimeMediaBytes(spec, samples));
     return path;
 }
 
@@ -8479,7 +8478,9 @@ static void CheckDistantStopContainerSuccessors(std::uint32_t sourceFrames, bool
     std::uint64_t successorOnset = 0;
     const auto blockFrames = engine->config.blockFrames;
     while (engine->mixer.BlocksRendered() * blockFrames < stopFrame / blockFrames * blockFrames) {
-        ASSERT_EQ(VN_OK, Vn_Update());
+        // Pause logic before the next preparation window to exercise a natural end before Stop.
+        if (crossesStop || !successorAudible)
+            ASSERT_EQ(VN_OK, Vn_Update());
         for (const auto& resource : engine->authoredStopResources) {
             harken::EngineTimelineVoiceInstallIdentity installation{};
             if (!resource.committed || resource.retiring ||
@@ -9150,7 +9151,8 @@ static void CheckInheritedStopSuccessorLastCommand(bool nestedQueue) {
     ASSERT_EQ(VN_OK, session.InitResult());
     auto* engine = session.Engine();
     PreparedRoutingGuardProbe routingProbe(*engine);
-    std::vector<float> samples(2048, 0.25f);
+    // Pause service before the ordinary successor enters its preparation window.
+    std::vector<float> samples(nestedQueue ? 2048 : 5120, 0.25f);
     const auto pcm = harkentest::MonoDesc(samples, 48000);
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &pcm));
     ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &pcm));
@@ -11482,7 +11484,8 @@ static void CheckTerminalNestedQueueOriginalStart(unsigned scenario, bool holdFo
     image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
     ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
     if (scenario == 12u) {
-        // Seed the exhaustion boundary before reserving any real Source identity.
+        // Construct the lazy slots before seeding their exhaustion boundary.
+        ASSERT_TRUE(engine.sourceTerminals.PrepareStorage(engine.voices.Capacity()));
         for (std::uint32_t slot = 0; slot < engine.sourceTerminals.Capacity(); ++slot) {
             ASSERT_FALSE(engine.sourceTerminals.At(slot)->occupied);
             engine.sourceTerminals.At(slot)->generation = UINT32_MAX - 1u;
@@ -19856,6 +19859,108 @@ TEST(ActionFiringApi,
     EXPECT_EQ(0u, engine->actionFirings.LiveCount());
 }
 
+enum class ControlSibling { Blend, SoundFirst, SoundLast, Random, BetweenBlends, MatchPair };
+
+static void CheckLateVariableBatch(ControlSibling sibling, bool cancel, unsigned missed = 12) {
+    constexpr std::uint32_t frames = 256;
+    constexpr std::uint32_t length = frames * 16;
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, frames, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    std::vector<float> first(length, 0.125f), second(length, 0.25f);
+    const auto firstPcm = harkentest::MonoDesc(first, 48000);
+    const auto secondPcm = harkentest::MonoDesc(second, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &firstPcm));
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &secondPcm));
+    CanonicalActionWorld image(
+        engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+        engine.registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+    const bool match = sibling == ControlSibling::MatchPair;
+    if (match) image.MakeImmediateVariableControlPlayAction();
+    else image.MakeImmediateContinuousOnlyVariableControlPlayAction();
+    const bool three = sibling == ControlSibling::BetweenBlends;
+    if (three) {
+        image.steps[13] = image.steps[11];
+        image.steps[13].authoredEventIndex = 2;
+    }
+    image.steps[12] = image.steps[11];
+    image.steps[12].authoredEventIndex = 1;
+    if (!match && sibling != ControlSibling::Blend) {
+        const bool random = sibling == ControlSibling::Random;
+        const auto& property = image.properties[random ? 2 : 0];
+        auto& target = image.steps[sibling == ControlSibling::SoundFirst ? 11 : 12].target;
+        target.kind = random ? harken::ActionTargetKindV1::Container : harken::ActionTargetKindV1::Sound;
+        target.stableId = property.stableId;
+        target.expectedProgramSemanticFingerprint = property.programSemanticFingerprint;
+    }
+    auto& action = image.actions[9];
+    action.stepCount = action.expandedStepOccurrenceCount = three ? 3u : 2u;
+    action.programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(action);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+    VnPostActionDesc post = ValidPostDesc();
+    post.actionId = action.actionStableId;
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    engine.nullBackend.Pump(missed);
+    if (cancel) ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+    std::vector<float> output;
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    for (unsigned block = 0; block < 64; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine.nullBackend.Pump(1);
+        const auto* samples = engine.nullBackend.LastBlock();
+        output.insert(output.end(), samples, samples + 2u * frames);
+        ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+        if (info.state == VN_ACTION_FIRING_TERMINAL_RETAINED) break;
+    }
+    ASSERT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+    ASSERT_EQ(cancel ? VN_ACTION_OUTCOME_CANCELLED : VN_ACTION_OUTCOME_SUCCEEDED, info.outcome);
+    const auto onset = std::find_if(output.begin(), output.end(), [](float sample) { return sample != 0.0f; });
+    if (cancel) {
+        EXPECT_EQ(output.end(), onset);
+    } else {
+        ASSERT_EQ(VN_ACTION_TERMINAL_NATURAL, info.terminalReason);
+        ASSERT_GE(output.end() - onset, 2u * length);
+        const float level = match ? 0.25f : three ? 0.625f : sibling == ControlSibling::Blend ? 0.5f : 0.375f;
+        for (auto sample = onset; sample != output.end(); ++sample)
+            ASSERT_NEAR(sample - onset < 2u * length ? level : 0.0f, *sample, 0.0001f) << (sample - onset);
+    }
+    ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    // Let the audio consumer return the last activation receipt and its group pins.
+    for (unsigned block = 0; block < 12; ++block) {
+        engine.nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        const auto* samples = engine.nullBackend.LastBlock();
+        ASSERT_TRUE(std::all_of(samples, samples + 2u * frames, [](float v) { return v == 0.0f; }));
+    }
+    EXPECT_EQ(0u, engine.actionFirings.LiveCount());
+    EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+    EXPECT_EQ(0u, engine.variableControlInstances.LiveCount());
+    EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+    EXPECT_EQ(0u, engine.armGroups.LiveCount());
+    EXPECT_EQ(0u, engine.decisions.LiveCount());
+    EXPECT_EQ(0u, engine.voices.ActiveCount());
+}
+
+TEST(ActionFiringApi, LateVariableBatchSharesFirstPcmAndReclaimsAllGroups) {
+    for (auto sibling : {ControlSibling::Blend, ControlSibling::SoundFirst, ControlSibling::SoundLast,
+                         ControlSibling::Random, ControlSibling::BetweenBlends, ControlSibling::MatchPair}) {
+        SCOPED_TRACE(static_cast<int>(sibling));
+        CheckLateVariableBatch(sibling, false, 1);
+        CheckLateVariableBatch(sibling, false);
+    }
+}
+
+TEST(ActionFiringApi, LateVariableBatchStopBeforeUpdateCancelsEveryLayer) {
+    for (auto sibling : {ControlSibling::Blend, ControlSibling::SoundFirst, ControlSibling::SoundLast,
+                         ControlSibling::Random, ControlSibling::BetweenBlends, ControlSibling::MatchPair}) {
+        SCOPED_TRACE(static_cast<int>(sibling));
+        CheckLateVariableBatch(sibling, true);
+    }
+}
+
 enum class AuthoredVariableStopCase { Started, SameAction, BeforeUpdate, Fade, RefusedThenRetry };
 
 static void ExpectAuthoredVariableControlStopReclaims(
@@ -27770,6 +27875,99 @@ TEST(ActionFiringApi, NestedRetargetStopAllReclaimsPromotedTreeWithoutAllocation
     ExpectImmediateVariableControlNestedRetargetPromotesCompleteInstanceTree(8, 16, false, true);
 }
 
+TEST(ActionFiringApi, MatchReplacesAnActiveNestedMatchAndDrainsBothStopOrders) {
+    for (const bool stopAtOnset : {false, true}) {
+        SCOPED_TRACE(stopAtOnset);
+        harkentest::EngineSession session(harkentest::MakeNullConfig(8, 64, 48000));
+        ASSERT_EQ(VN_OK, session.InitResult());
+        auto& engine = *session.Engine();
+        const std::vector<float> source(8192, 0.125f), target(8192, -0.25f);
+        const auto sourcePcm = harkentest::MonoDesc(source, 48000);
+        const auto targetPcm = harkentest::MonoDesc(target, 48000);
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &sourcePcm));
+        ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &targetPcm));
+        CanonicalActionWorld image(engine.registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision,
+            engine.registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+        image.MakeImmediateNestedVariableControlRetargetPlayAction();
+        image.nestedVariableControlChild.playable = image.variableControlChildren[0].playable;
+        image.occurrences[1].childPlayable = image.nestedVariableControlChild.playable;
+        image.variableControlChildren[0].playable = image.variableControlChildren[1].playable;
+        const auto& property = image.properties[1];
+        auto& successor = image.variableControlChildren[1].playable;
+        successor.kind = harken::PlayableKindV1::Sound;
+        successor.stableId = property.stableId;
+        successor.expectedProgramSemanticFingerprint = property.programSemanticFingerprint;
+        successor.contentRevision = property.contentRevision;
+        successor.routeStableId = property.routeStableId;
+        successor.compatibilityFingerprint = property.compatibilityFingerprint;
+        for (unsigned i = 0; i < 2; ++i)
+            image.occurrences[4 + i].childPlayable = image.variableControlChildren[i].playable;
+        for (const unsigned i : {1u, 4u, 5u})
+            image.occurrences[i].occurrenceSemanticFingerprint =
+                harken::ComputePlayableOccurrenceFingerprintV1(image.occurrences[i]);
+
+        std::array<harken::VariableDefinitionV1, 5> variables{};
+        std::copy(std::begin(image.variables), std::end(image.variables), variables.begin());
+        variables.back() = image.variables[3];
+        variables.back().variableId = harkentest::ObjectId(81);
+        image.world.variables = variables.data();
+        image.world.variableCount = variables.size();
+        const harken::GridAxisV1 innerAxis{0, 0, variables.back().variableId};
+        image.containers[1].discreteAxes = &innerAxis;
+        image.containers[1].discreteTiming = image.containers[3].discreteTiming = 1;
+        image.containers[1].evaluationPeriodFrames = image.containers[3].evaluationPeriodFrames = 64;
+        image.actions[9].stepCount = image.actions[9].expandedStepOccurrenceCount = 1;
+        image.actions[9].programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(image.actions[9]);
+        image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+        ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+
+        auto post = ValidPostDesc();
+        post.actionId = image.actions[9].actionStableId;
+        VnActionFiringHandle firing = 0;
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        VnActionStepResult step{};
+        step.structSize = sizeof(step);
+        ASSERT_EQ(VN_OK, Vn_QueryActionStep(firing, 0, &step));
+        ASSERT_NE(0u, step.producedPlayableInstance);
+        const auto pump = [&]() {
+            EXPECT_EQ(VN_OK, Vn_Update());
+            engine.nullBackend.Pump(1);
+            EXPECT_FALSE(engine.runtimeRecreateRequired) << engine.runtimeFault.line;
+        };
+        const auto hear = [&](float value) {
+            for (unsigned block = 0; block < 32; ++block) {
+                pump();
+                const auto* pcm = engine.nullBackend.LastBlock();
+                if (std::all_of(pcm, pcm + 128, [value](float sample) {
+                    return std::abs(sample - value) < 0.00001f;
+                })) return true;
+            }
+            return false;
+        };
+        ASSERT_TRUE(hear(0.125f));
+        const auto incumbent = engine.playableInstances.FirstChild(step.producedPlayableInstance);
+        ASSERT_NE(0u, incumbent);
+        ASSERT_EQ(2u, engine.variableControlInstances.LiveCount());
+        ASSERT_EQ(VN_OK, Vn_SetValue(image.variables[3].variableId, 1.0f));
+        ASSERT_TRUE(hear(-0.25f));
+        if (!stopAtOnset) {
+            for (unsigned block = 0; block < 40; ++block) pump();
+            EXPECT_FALSE(engine.playableInstances.Classify(incumbent).live);
+            EXPECT_EQ(1u, engine.variableControlInstances.LiveCount());
+            ASSERT_TRUE(hear(-0.25f));
+        }
+        ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
+        for (unsigned block = 0; block < 96; ++block) pump();
+        EXPECT_EQ(0u, engine.playableInstances.LiveCount());
+        EXPECT_EQ(0u, engine.variableControlInstances.LiveCount());
+        EXPECT_EQ(0u, engine.voices.ActiveCount());
+        EXPECT_EQ(0u, engine.timelineArms.LiveCount());
+        EXPECT_EQ(0u, engine.decisions.LiveCount());
+        EXPECT_EQ(0u, engine.playablePartitions.OccupiedCount());
+        ASSERT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+    }
+}
+
 TEST(ActionFiringApi, BlendStartsNestedMatchAtZeroGainAndPreservesOwnershipAcrossVariableChanges) {
     (void)Vn_Term();
     harkentest::EngineSession session(harkentest::MakeNullConfig(6, 64, 48000));
@@ -34266,6 +34464,176 @@ TEST(ActionFiringContract, RelativeSeekFrameOverflowRefusesWithoutTicket) {
     EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(ticket));
 }
 
+void ActivateCanonicalActionContent(harken::ContainerWorldInstallViewV1 world,
+    harkentest::packfoundation::ImageBuilder& content, const std::string& path) {
+    using namespace harken;
+    using namespace harkentest::packfoundation;
+    world.identity.capabilityMask = detail::ComputeCurrentWorldLocalCapabilityMaskV1(world);
+    world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
+    std::vector<std::uint8_t> body;
+    ASSERT_TRUE(EncodeCurrentWorldShippingBody(world, body));
+    PackCanonicalPartitionHeader header{};
+    header.headerBytes = kPackBytes<HkPackCanonicalPartitionHeader>;
+    header.bodyVintage = kCanonicalDefinitionPartitionBodyVintage;
+    header.bodyBytes = body.size();
+    header.bodyChecksum = Fnv1a64(body.data(), body.size());
+    header.packStableId = kResidentPackStableId;
+    header.partitionRevision = 1;
+    header.ownedDefinitionCount = world.variableCount + world.playablePropertyCount + world.actionCount;
+    ApplyCanonicalBusTriple(&header, DefaultFixtureBusTriple());
+    std::vector<std::uint8_t> partition(header.headerBytes + body.size());
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    header.headerChecksum = Fnv1a64(partition.data(), offsetof(HkPackCanonicalPartitionHeader, headerChecksum));
+    SerializePackRow<HkPackCanonicalPartitionHeader>(header, partition.data());
+    std::copy(body.begin(), body.end(), partition.begin() + header.headerBytes);
+    content.AddEntry(HK_PACK_ENTRY_KIND_PACK_REQUIREMENT_BLOCK, kResidentPackStableId,
+        RequirementPayload(kResidentPackStableId, 1, 1, header.ownedDefinitionCount, body.size()));
+    content.AddEntry(HK_PACK_ENTRY_KIND_CANONICAL_DEFINITION_PARTITION, kResidentPackStableId, std::move(partition));
+    content.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
+        DependencyPayload(kInitPackStableId, 1, DefaultFixtureBusTriple()), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
+    const std::string initPath = path + ".init.pack";
+    const std::string contentPath = path + ".pack";
+    ASSERT_TRUE(harkentest::WriteBytes(initPath, harkentest::BuildMasterOnlyInitBytes()));
+    ASSERT_TRUE(harkentest::WriteBytes(contentPath, content.Build()));
+    VnCanonicalPackSetMemberV1 members[2]{};
+    VnCanonicalPackSetMemberResultV1 rows[2]{};
+    for (unsigned index = 0; index < 2; ++index) {
+        members[index].structSize = sizeof(members[index]);
+        members[index].packStableId = index ? kResidentPackStableId : kInitPackStableId;
+        members[index].packKind = index ? VN_CANONICAL_PACK_SET_MEMBER_CONTENT : VN_CANONICAL_PACK_SET_MEMBER_INIT;
+        members[index].utf8Path = index ? contentPath.c_str() : initPath.c_str();
+        rows[index].structSize = sizeof(rows[index]);
+    }
+    VnCanonicalPackSetActivationReportV1 report{};
+    ASSERT_EQ(VN_OK, harkentest::ActivateCanonicalMembersV1(members, 2, rows, report));
+}
+
+void ActivateSoundActions(harken::Engine& engine, CanonicalActionWorld& image,
+                          const std::string& runtimeMediaPath, unsigned actionCount = 1) {
+    using namespace harken;
+    const auto second = engine.registry.Lookup(CanonicalActionWorld::kSecondSound);
+    auto world = ContainerWorldInstallViewV1{};
+    world.identity.projectId = image.world.identity.projectId;
+    world.playableProperties = image.properties;
+    world.playablePropertyCount = second.Valid() ? 2 : 1;
+    world.actions = &image.actions[9];
+    world.actionCount = actionCount;
+    harkentest::packfoundation::ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
+    std::ifstream file(runtimeMediaPath, std::ios::binary);
+    ASSERT_TRUE(file.good());
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
+    harkentest::AddSoundRuntimeMedia(content, CanonicalActionWorld::kFirstSound, true, std::move(bytes));
+    PCMRegistry::RetiredGeneration previous;
+    ASSERT_TRUE(engine.registry.ExtractRetiring(CanonicalActionWorld::kFirstSound,
+        engine.registry.CookieOf(CanonicalActionWorld::kFirstSound), &previous));
+    if (second.Valid()) {
+        std::vector<float> samples(second.frames * second.channelCount);
+        for (unsigned ch = 0; ch < second.channelCount; ++ch)
+            for (std::uint64_t f = 0; f < second.frames; ++f)
+                samples[ch * second.frames + f] = second.ReadSample(ch, f);
+        harkentest::StreamSpec spec;
+        spec.sampleRate = second.sampleRate;
+        spec.channelCount = static_cast<std::uint16_t>(second.channelCount);
+        harkentest::AddSoundRuntimeMedia(content, CanonicalActionWorld::kSecondSound, false, harkentest::BuildRuntimeMediaBytes(spec, samples));
+        ASSERT_EQ(VN_OK, Vn_UnregisterPCM(CanonicalActionWorld::kSecondSound));
+    }
+    ASSERT_NO_FATAL_FAILURE(ActivateCanonicalActionContent(world, content, runtimeMediaPath));
+}
+
+void CheckContainerRuntimeMedia(bool variableControl, bool external, bool streamed) {
+    using namespace harken;
+    constexpr std::uint32_t rate = 48000;
+    constexpr std::uint32_t frames = 4096;
+    VnConfig config = harkentest::MakeNullConfig(8, 64, rate);
+    config.maxStreams = 4;
+    config.streamRingFrames = 8192;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto& engine = *session.Engine();
+    const std::vector<float> first(frames, 0.25f), second(frames, -0.25f);
+    const auto source = CanonicalActionWorld::kFirstSound;
+    const auto target = CanonicalActionWorld::kSecondSound;
+    CanonicalActionWorld image(123, 456);
+    if (variableControl) {
+        image.MakeImmediateVariableControlPlayThenSetValueAction();
+        image.containers[3].discreteTiming = 1;
+        image.containers[3].evaluationPeriodFrames = 64;
+        image.EnableNaturalEndVariableControlTransition(128, 64);
+    } else if (streamed) {
+        image.MakeImmediateContainerToQueuePlayAction();
+    } else {
+        image.MakeImmediateSequenceQueuePlayAction();
+    }
+    auto world = image.world;
+    world.capacity = {};
+    world.actions = &image.actions[9];
+    world.actionCount = 1;
+    const auto directory = std::filesystem::path(HARKEN_TEMP_DIR) /
+        (std::string(variableControl ? "variable-media-" : "queue-media-") +
+         (external ? "external-" : "embedded-") + (streamed ? "stream" : "resident"));
+    harkentest::packfoundation::ImageBuilder content(HK_PACK_KIND_CANONICAL_CONTENT);
+    auto bytes = harkentest::BuildRuntimeMediaBytes({}, first);
+    if (external) {
+        const auto root = directory / "Media";
+        std::filesystem::create_directories(root);
+        ASSERT_TRUE(harkentest::WriteBytes(root / ObjectIdString(source), bytes));
+        ASSERT_EQ(VN_OK, Vn_SetMediaRoot(root.string().c_str()));
+        std::vector<std::uint8_t> reference(sizeof(HkPackSoundMediaReference));
+        StoreObjectId(reference.data(), source);
+        StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, location), HK_PACK_MEDIA_LOCATION_EXTERNAL);
+        StoreLE32(reference.data() + offsetof(HkPackSoundMediaReference, loadMode),
+            streamed ? HK_PACK_MEDIA_LOAD_STREAM : HK_PACK_MEDIA_LOAD_RESIDENT);
+        content.AddEntry(HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE, source, std::move(reference));
+    } else {
+        harkentest::AddSoundRuntimeMedia(content, source, streamed, std::move(bytes));
+    }
+    harkentest::AddSoundRuntimeMedia(content, target, !variableControl && !streamed,
+        harkentest::BuildRuntimeMediaBytes({}, second));
+    ASSERT_NO_FATAL_FAILURE(ActivateCanonicalActionContent(world, content, (directory / "World").string()));
+
+    auto post = ValidPostDesc();
+    post.actionId = image.actions[9].actionStableId;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    bool heardSource = false, heardTarget = false, preparedRetarget = false;
+    for (unsigned block = 0; block < 256 && !heardTarget; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        if (variableControl && !preparedRetarget) {
+            preparedRetarget = std::any_of(engine.playableServices.begin(), engine.playableServices.end(),
+                [](const auto& row) { return row.variableControlDiscreteRetargetPrepared; });
+        }
+        engine.streams.SyncServe();
+        engine.nullBackend.Pump(1);
+        const auto* samples = engine.nullBackend.LastBlock();
+        for (std::uint32_t sample = 0; sample < config.blockFrames * engine.nullBackend.Channels(); ++sample) {
+            if (samples[sample] > 0.01f) heardSource = true;
+            if (heardSource && samples[sample] < -0.01f) heardTarget = true;
+        }
+    }
+    EXPECT_TRUE(heardSource);
+    EXPECT_TRUE(heardTarget);
+    if (variableControl) EXPECT_TRUE(preparedRetarget);
+}
+
+TEST(ActionFiringApi, PackedQueuePlaysThroughStreamedSound) {
+    for (const bool external : {false, true}) {
+        SCOPED_TRACE(external);
+        ASSERT_NO_FATAL_FAILURE(CheckContainerRuntimeMedia(false, external, true));
+    }
+    ASSERT_NO_FATAL_FAILURE(CheckContainerRuntimeMedia(false, false, false));
+}
+
+TEST(ActionFiringApi, PackedVariableControlNaturalEndUsesPlayingMedia) {
+    for (const bool external : {false, true}) {
+        for (const bool streamed : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "external=" << external << " streamed=" << streamed);
+            ASSERT_NO_FATAL_FAILURE(CheckContainerRuntimeMedia(true, external, streamed));
+        }
+    }
+}
+
 TEST(ActionFiringContract, SeekPreservesResamplingOfNonUnityPitch) {
     for (const bool streamed : {false, true}) {
         SCOPED_TRACE(streamed);
@@ -34281,14 +34649,15 @@ TEST(ActionFiringContract, SeekPreservesResamplingOfNonUnityPitch) {
             samples[i] = i % 4 < 2 ? 0.25f : -0.25f;
         }
         std::uint64_t revision = 0;
+        std::string path;
         if (streamed) {
-            const auto path = WriteActionStream(
-                "action_stream_seek_resampling.stream",
+            path = WriteActionStream(
+                "action_stream_seek_resampling.smf",
                 CanonicalActionWorld::kFirstSound, samples);
-            ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+            ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                 CanonicalActionWorld::kFirstSound, path.c_str()));
             harken::StreamManager::StreamFacts facts{};
-            ASSERT_TRUE(engine->streams.FindFile(
+            ASSERT_TRUE(harkentest::RuntimeMediaFacts(
                 CanonicalActionWorld::kFirstSound, &facts));
             revision = facts.contentRevision;
         } else {
@@ -34302,14 +34671,15 @@ TEST(ActionFiringContract, SeekPreservesResamplingOfNonUnityPitch) {
         image.properties[0].payload.presentMask |= UINT64_C(1) << 1;
         image.properties[0].payload.values[1].bits =
             std::bit_cast<std::uint32_t>(1200.0f);
-        if (streamed) {
-            image.properties[0].payload.presentMask |= UINT64_C(1) << 4;
-            image.properties[0].payload.values[4].bits = 1;
-        }
+
         image.RelinkFirstSound();
         image.MakeImmediateSoundPlayAction();
-        ASSERT_EQ(harken::WorldInstallStatus::Ok,
+        if (streamed) {
+            ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
+        } else {
+            ASSERT_EQ(harken::WorldInstallStatus::Ok,
                   harken::InstallContainerWorldV1(*engine, image.world).status);
+        }
         auto post = ValidPostDesc();
         post.actionId = image.actions[9].actionStableId;
         VnActionFiringHandle firing = 0;
@@ -34982,21 +35352,20 @@ TEST(ActionFiringApi, StreamLocalStopPreservesMissingBoundaryPolicy) {
             auto& engine = *session.Engine();
             engine.streams.SetMaxServeFramesForTest(512);
             const std::vector<float> samples(4096, 0.25f);
-            const auto path = WriteActionStream("action_stream_local_stop.stream",
+            const auto path = WriteActionStream("action_stream_local_stop.smf",
                 CanonicalActionWorld::kFirstSound, samples);
-            ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+            ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                 CanonicalActionWorld::kFirstSound, path.c_str()));
             harken::StreamManager::StreamFacts facts{};
-            ASSERT_TRUE(engine.streams.FindFile(CanonicalActionWorld::kFirstSound, &facts));
+            ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound, &facts));
             CanonicalActionWorld image(facts.contentRevision);
-            image.properties[0].payload.presentMask |= UINT64_C(0x10);
-            image.properties[0].payload.values[4].bits = 1;
+
+
             image.RelinkFirstSound();
             image.MakeImmediateSoundPlayAction();
             image.MakeQuantizedSoundStopAction(timing, ifSilent, 0,
                 harken::ActionTargetKindV1::Sound, 10, 14, harkentest::ObjectId(51));
-            ASSERT_EQ(harken::WorldInstallStatus::Ok,
-                harken::InstallContainerWorldV1(engine, image.world).status);
+            ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(engine, image, path, 2));
             auto post = ValidPostDesc();
             post.actionId = image.actions[9].actionStableId;
             VnActionFiringHandle play = 0;
@@ -35030,75 +35399,11 @@ TEST(ActionFiringApi, StreamLocalStopPreservesMissingBoundaryPolicy) {
             EXPECT_EQ(config.maxStreams, engine.streams.FreeSlotCount());
             EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(stop));
             EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(play));
-            EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(CanonicalActionWorld::kFirstSound));
+
         }
     }
 }
 
-TEST(ActionFiringApi, StreamLoopReplacementRefusesOldWorldAndAcceptsNewRevision) {
-    auto config = harkentest::MakeNullConfig(1, 64, 48000);
-    config.maxStreams = 2;
-    config.streamRingFrames = 256;
-    config.prebufferMs = 1;
-    harkentest::EngineSession session(config);
-    ASSERT_EQ(VN_OK, session.InitResult());
-    auto* engine = session.Engine();
-    const std::vector<float> samples(4096, 0.25f);
-    const auto original = WriteActionStream("action_loop_revision_old.stream",
-        CanonicalActionWorld::kFirstSound, samples);
-    const auto replacement = WriteActionStream("action_loop_revision_new.stream",
-        CanonicalActionWorld::kFirstSound, samples, true);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
-        CanonicalActionWorld::kFirstSound, original.c_str()));
-    harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound, &facts));
-    CanonicalActionWorld oldWorld(facts.contentRevision);
-    const auto prepare = [](CanonicalActionWorld& image) {
-        image.properties[0].payload.presentMask |= UINT64_C(0x10);
-        image.properties[0].payload.values[4].bits = 1;
-        image.RelinkFirstSound();
-        image.MakeImmediateSoundPlayAction();
-    };
-    prepare(oldWorld);
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, oldWorld.world).status);
-    ASSERT_EQ(VN_OK, Vn_ReplaceStreamFile(
-        CanonicalActionWorld::kFirstSound, replacement.c_str()));
-    const auto head = engine->commands.PublishedHead();
-    auto post = ValidPostDesc();
-    post.actionId = oldWorld.actions[9].actionStableId;
-    VnActionFiringHandle firing = 0;
-    EXPECT_EQ(VN_CAPABILITY_UNAVAILABLE, Vn_PostAction(&post, &firing));
-    EXPECT_EQ(0u, firing);
-    EXPECT_EQ(head, engine->commands.PublishedHead());
-    EXPECT_EQ(0u, engine->voices.ActiveCount());
-    EXPECT_EQ(config.maxStreams, engine->streams.FreeSlotCount());
-
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound, &facts));
-    CanonicalActionWorld newWorld(facts.contentRevision);
-    prepare(newWorld);
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, newWorld.world).status);
-    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
-    EXPECT_NE(0u, firing);
-    for (unsigned block = 0; block < 4; ++block) {
-        ASSERT_EQ(VN_OK, Vn_Update());
-        engine->streams.SyncServe();
-        engine->nullBackend.Pump(1);
-    }
-    EXPECT_EQ(1u, engine->voices.ActiveCount());
-    ASSERT_EQ(VN_OK, Vn_StopActionFiring(firing, 0));
-    for (unsigned block = 0; block < 8; ++block) {
-        engine->streams.SyncServe();
-        engine->nullBackend.Pump(1);
-        ASSERT_EQ(VN_OK, Vn_Update());
-    }
-    EXPECT_EQ(0u, engine->voices.ActiveCount());
-    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
-    engine->streams.SyncServe();
-    EXPECT_EQ(config.maxStreams, engine->streams.FreeSlotCount());
-    EXPECT_EQ(VN_OK, Vn_UnregisterStreamFile(CanonicalActionWorld::kFirstSound));
-}
 
 TEST(ActionFiringApi, SeventeenthPostedStreamAddsToAllSixteenPlaying) {
     auto config = harkentest::MakeNullConfig(0, 64, 48000);
@@ -35113,18 +35418,17 @@ TEST(ActionFiringApi, SeventeenthPostedStreamAddsToAllSixteenPlaying) {
     spec.soundId = CanonicalActionWorld::kFirstSound;
     spec.sampleRate = 48000;
     spec.channelCount = 2;
-    spec.chunkFrames = 256;
-    const auto path = ActionStreamTempPath("action_stream_seventeen.stream");
-    harkentest::WriteFileBytes(path, harkentest::BuildStreamBytes(spec, samples));
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(spec.soundId, path.c_str()));
+    const auto path = ActionStreamTempPath("action_stream_seventeen.smf");
+    harkentest::WriteFileBytes(path, harkentest::BuildRuntimeMediaBytes(spec, samples));
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(spec.soundId, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(engine.streams.FindFile(spec.soundId, &facts));
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(spec.soundId, &facts));
     CanonicalActionWorld image(facts.contentRevision);
-    image.properties[0].payload.presentMask |= UINT64_C(0x10);
-    image.properties[0].payload.values[4].bits = 1;
+
+
     image.RelinkFirstSound();
     image.MakeImmediateSoundPlayAction();
-    ASSERT_EQ(harken::WorldInstallStatus::Ok, harken::InstallContainerWorldV1(engine, image.world).status);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(engine, image, path));
     auto post = ValidPostDesc();
     post.actionId = image.actions[9].actionStableId;
     std::array<VnActionFiringHandle, 17> firings{};
@@ -35167,24 +35471,23 @@ TEST(ActionFiringApi, StreamSeekSwapsExactRingAndRendersRequestedSourceFrames) {
     std::vector<float> samples(4096, -0.25f);
     std::fill(samples.begin() + 1024, samples.end(), 0.5f);
     const std::string path = WriteActionStream(
-        "action_stream_seek_exact.stream", CanonicalActionWorld::kFirstSound,
+        "action_stream_seek_exact.smf", CanonicalActionWorld::kFirstSound,
         samples);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
 
     CanonicalActionWorld image(facts.contentRevision);
-    image.properties[0].payload.presentMask |= UINT64_C(0x10);
-    image.properties[0].payload.values[4].bits = 1;
+
+
     image.properties[0].payload.presentMask |= UINT64_C(0x10000);
     image.properties[0].payload.values[16].bits =
         std::bit_cast<std::uint32_t>(0.25f);
     image.RelinkFirstSound();
     image.MakeImmediateSoundPlayAction();
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, image.world).status);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
 
     VnPostActionDesc post = ValidPostDesc();
     post.actionId = image.actions[9].actionStableId;
@@ -35442,20 +35745,19 @@ TEST(ActionFiringApi, StreamSeekNaturalEndCompletesAndReclaimsTheFiring) {
 
     const std::vector<float> samples(4096, 0.375f);
     const std::string path = WriteActionStream(
-        "action_stream_seek_natural_end.stream",
+        "action_stream_seek_natural_end.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
     CanonicalActionWorld image(facts.contentRevision);
-    image.properties[0].payload.presentMask |= UINT64_C(0x10);
-    image.properties[0].payload.values[4].bits = 1;
+
+
     image.RelinkFirstSound();
     image.MakeImmediateSoundPlayAction();
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, image.world).status);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
     const std::uint32_t playableBaseline =
         engine->playableInstances.LiveCount();
     const auto occupiedSourceTerminals = [&]() {
@@ -35552,8 +35854,7 @@ TEST(ActionFiringApi, StreamSeekNaturalEndCompletesAndReclaimsTheFiring) {
     engine->streams.SyncServe();
     EXPECT_EQ(config.maxStreams, engine->streams.FreeSlotCount());
     EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
-    EXPECT_EQ(VN_OK,
-              Vn_UnregisterStreamFile(CanonicalActionWorld::kFirstSound));
+
 }
 
 TEST(ActionFiringApi, MixedResidentAndStreamSeekBackpressureIsAtomic) {
@@ -35569,12 +35870,12 @@ TEST(ActionFiringApi, MixedResidentAndStreamSeekBackpressureIsAtomic) {
 
     const std::vector<float> streamSamples(4096, 0.25f);
     const std::string path = WriteActionStream(
-        "action_mixed_seek_atomic.stream",
+        "action_mixed_seek_atomic.smf",
         CanonicalActionWorld::kFirstSound, streamSamples);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts streamFacts{};
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &streamFacts));
     const std::vector<float> residentSamples(4096, -0.25f);
     const VnPCMDesc residentPcm =
@@ -35587,8 +35888,8 @@ TEST(ActionFiringApi, MixedResidentAndStreamSeekBackpressureIsAtomic) {
 
     CanonicalActionWorld image(streamFacts.contentRevision,
                                residentView.contentRevision);
-    image.properties[0].payload.presentMask |= UINT64_C(0x10);
-    image.properties[0].payload.values[4].bits = 1;
+
+
     image.RelinkFirstSound();
     image.MakeImmediateSoundPlayAction();
     image.steps[12] = image.steps[11];
@@ -35602,8 +35903,7 @@ TEST(ActionFiringApi, MixedResidentAndStreamSeekBackpressureIsAtomic) {
         harken::ComputeActionProgramFingerprintV1(image.actions[9]);
     image.world.identity.runtimeSemanticFingerprint =
         harken::ComputeCurrentWorldFingerprintV4(image.world);
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, image.world).status);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
 
     VnPostActionDesc post = ValidPostDesc();
     post.actionId = image.actions[9].actionStableId;
@@ -35705,21 +36005,20 @@ TEST(ActionFiringApi, StreamSeekPreparationFailurePreservesThePlayingRing) {
 
         const std::vector<float> samples(4096, 0.375f);
         const std::string path = WriteActionStream(
-            throttleReplacement ? "action_stream_seek_throttled.stream"
-                                : "action_stream_seek_no_slot.stream",
+            throttleReplacement ? "action_stream_seek_throttled.smf"
+                                : "action_stream_seek_no_slot.smf",
             CanonicalActionWorld::kFirstSound, samples);
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                              CanonicalActionWorld::kFirstSound, path.c_str()));
         harken::StreamManager::StreamFacts facts{};
-        ASSERT_TRUE(engine->streams.FindFile(
+        ASSERT_TRUE(harkentest::RuntimeMediaFacts(
             CanonicalActionWorld::kFirstSound, &facts));
         CanonicalActionWorld image(facts.contentRevision);
-        image.properties[0].payload.presentMask |= UINT64_C(0x10);
-        image.properties[0].payload.values[4].bits = 1;
+
+
         image.RelinkFirstSound();
         image.MakeImmediateSoundPlayAction();
-        ASSERT_EQ(harken::WorldInstallStatus::Ok,
-                  harken::InstallContainerWorldV1(*engine, image.world).status);
+        ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
 
         VnPostActionDesc post = ValidPostDesc();
         post.actionId = image.actions[9].actionStableId;
@@ -35799,20 +36098,19 @@ TEST(ActionFiringApi, StreamSeekWorkerFailurePublishesNoTicketOrCommand) {
 
     const std::vector<float> samples(4096, 0.375f);
     const std::string path = WriteActionStream(
-        "action_stream_seek_worker_failure.stream",
+        "action_stream_seek_worker_failure.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
     CanonicalActionWorld image(facts.contentRevision);
-    image.properties[0].payload.presentMask |= UINT64_C(0x10);
-    image.properties[0].payload.values[4].bits = 1;
+
+
     image.RelinkFirstSound();
     image.MakeImmediateSoundPlayAction();
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, image.world).status);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
 
     VnPostActionDesc post = ValidPostDesc();
     post.actionId = image.actions[9].actionStableId;
@@ -35896,25 +36194,24 @@ TEST(ActionFiringApi, StreamSeekRefusalsLeavePlaybackAndRingOwnershipUnchanged) 
 
         const std::vector<float> samples(4096, 0.375f);
         const std::string path = WriteActionStream(
-            looped ? "action_stream_seek_loop_refusal.stream"
-                   : "action_stream_seek_relative_refusal.stream",
+            looped ? "action_stream_seek_loop_refusal.smf"
+                   : "action_stream_seek_relative_refusal.smf",
             CanonicalActionWorld::kFirstSound, samples, looped);
-        ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+        ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                              CanonicalActionWorld::kFirstSound, path.c_str()));
         harken::StreamManager::StreamFacts facts{};
-        ASSERT_TRUE(engine->streams.FindFile(
+        ASSERT_TRUE(harkentest::RuntimeMediaFacts(
             CanonicalActionWorld::kFirstSound, &facts));
         CanonicalActionWorld image(facts.contentRevision);
-        image.properties[0].payload.presentMask |= UINT64_C(0x10);
-        image.properties[0].payload.values[4].bits = 1;
+
+
         if (looped) {
             image.properties[0].payload.presentMask |= UINT64_C(0x8);
             image.properties[0].payload.values[3].bits = 2;
         }
         image.RelinkFirstSound();
         image.MakeImmediateSoundPlayAction();
-        ASSERT_EQ(harken::WorldInstallStatus::Ok,
-                  harken::InstallContainerWorldV1(*engine, image.world).status);
+        ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
 
         VnPostActionDesc post = ValidPostDesc();
         post.actionId = image.actions[9].actionStableId;
@@ -35988,6 +36285,169 @@ TEST(ActionFiringApi, StreamSeekRefusalsLeavePlaybackAndRingOwnershipUnchanged) 
     run(true);
 }
 
+TEST(ActionFiringApi, SeventeenStreamSeeksRemainConcurrentUntilAudioAppliesThem) {
+    (void)Vn_Term();
+    VnConfig config = harkentest::MakeNullConfig(18, 64, 48000);
+    config.streamRingFrames = 256;
+    config.prebufferMs = 1;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(VN_OK, session.InitResult());
+    harken::Engine* engine = session.Engine();
+    engine->streams.SetMaxServeFramesForTest(512);
+
+    std::vector<float> samples(4096, -0.01f);
+    std::fill(samples.begin() + 1024, samples.end(), 0.02f);
+    const std::string path = WriteActionStream(
+        "action_stream_seek_seventeen.smf",
+        CanonicalActionWorld::kFirstSound, samples);
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(CanonicalActionWorld::kFirstSound, path.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound, &facts));
+    CanonicalActionWorld image(facts.contentRevision);
+
+
+    image.RelinkFirstSound();
+    image.MakeImmediateSoundPlayAction();
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
+
+    VnPostActionDesc post = ValidPostDesc();
+    post.actionId = image.actions[9].actionStableId;
+    std::array<VnActionFiringHandle, 18> firings{};
+    for (auto& firing : firings) {
+        ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+        ASSERT_NE(0u, firing);
+    }
+    const auto serviceFor = [&](VnActionFiringHandle firing) {
+        return std::find_if(engine->playableServices.begin(), engine->playableServices.end(),
+            [&](const harken::EnginePlayableServiceRow& row) {
+                return row.phase == harken::EnginePlayableStartPhase::Started &&
+                    row.InvocationValid() && row.Invocation().actionFiring == firing;
+            });
+    };
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine->streams.SyncServe();
+        const auto before = engine->mixer.BlocksRendered();
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
+        if (std::all_of(firings.begin(), firings.end(), [&](auto firing) {
+            return serviceFor(firing) != engine->playableServices.end();
+        })) break;
+    }
+    ASSERT_EQ(VN_OK, Vn_Update());
+    std::array<VnVoiceHandle, 18> voices{};
+    std::array<std::uint64_t, 18> oldRings{};
+    for (unsigned index = 0; index < firings.size(); ++index) {
+        const auto service = serviceFor(firings[index]);
+        ASSERT_NE(engine->playableServices.end(), service);
+        voices[index] = service->renderHandle;
+        ASSERT_TRUE(engine->voices.CaptureStreamRingToken(voices[index], &oldRings[index]));
+    }
+    std::array<VnActionSeekTicket, 17> tickets{};
+    for (unsigned index = 0; index < tickets.size(); ++index) {
+        VnActionSeekDescV1 seek{};
+        seek.structSize = sizeof(seek); seek.firing = firings[index];
+        seek.positionMs = 1024.0 * 1000.0 / 48000.0;
+        seek.mode = VN_ACTION_SEEK_ABSOLUTE;
+        ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&seek, &tickets[index]));
+    }
+    EXPECT_GE(engine->streamSeekHandoffs.Capacity(), 17u);
+    VnActionSeekDescV1 remaining{};
+    remaining.structSize = sizeof(remaining);
+    remaining.firing = firings.back();
+    remaining.positionMs = 1024.0 * 1000.0 / 48000.0;
+    remaining.mode = VN_ACTION_SEEK_ABSOLUTE;
+    const auto published = engine->commands.PublishedHead();
+    VnActionSeekTicket lastTicket = 0;
+    engine->streams.SetThrottled(true);
+    EXPECT_EQ(VN_BACKPRESSURE, Vn_SeekActionFiring(&remaining, &lastTicket));
+    engine->streams.SetThrottled(false);
+    EXPECT_EQ(0u, lastTicket);
+    EXPECT_EQ(published, engine->commands.PublishedHead());
+    const auto before = engine->mixer.BlocksRendered();
+    engine->nullBackend.Pump(1);
+    ASSERT_EQ(before + 1, engine->mixer.BlocksRendered());
+    for (unsigned index = 0; index < voices.size(); ++index) {
+        std::uint64_t ring = 0;
+        ASSERT_TRUE(engine->voices.CaptureStreamRingToken(voices[index], &ring));
+        if (index == tickets.size()) {
+            EXPECT_EQ(oldRings[index], ring);
+            EXPECT_EQ(0u, engine->voices.Resolve(voices[index])->streamActivationStartFrame);
+        } else {
+            EXPECT_NE(oldRings[index], ring);
+            VnActionSeekInfoV1 info{}; info.structSize = sizeof(info);
+            ASSERT_EQ(VN_OK, Vn_QueryActionSeek(tickets[index], &info));
+            EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+            EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(tickets[index]));
+        }
+    }
+    EXPECT_NEAR(17 * 0.02f - 0.01f,
+        engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
+    ASSERT_EQ(VN_OK, Vn_SeekActionFiring(&remaining, &lastTicket));
+    ASSERT_NE(0u, lastTicket);
+    const auto retryBlock = engine->mixer.BlocksRendered();
+    engine->nullBackend.Pump(1);
+    ASSERT_EQ(retryBlock + 1, engine->mixer.BlocksRendered());
+    VnActionSeekInfoV1 info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionSeek(lastTicket, &info));
+    EXPECT_EQ(VN_ACTION_SEEK_APPLIED, info.state);
+    EXPECT_NEAR(18 * 0.02f,
+        engine->nullBackend.LastBlock()[(config.blockFrames - 1) * 2], 0.002f);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionSeek(lastTicket));
+}
+
+TEST(ActionFiringApi, MixedImmediateFixedSoundCohortStalledStreamCannotOutliveFixedDeadline) {
+    (void)Vn_Term();
+    constexpr std::uint32_t frames = 64;
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, frames, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    engine->streams.SetThrottled(true);
+    const std::vector<float> samples(1024, 0.25f);
+    const auto path = WriteActionStream("action_mixed_deadline.smf", CanonicalActionWorld::kFirstSound, samples);
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(CanonicalActionWorld::kFirstSound, path.c_str()));
+    harken::StreamManager::StreamFacts facts{};
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound, &facts));
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kSecondSound, &pcm));
+    CanonicalActionWorld image(facts.contentRevision, engine->registry.Lookup(CanonicalActionWorld::kSecondSound).contentRevision);
+
+
+    image.RelinkFirstSound();
+    image.MakeImmediateSoundPlayAction();
+    image.steps[12] = image.steps[11];
+    image.steps[12].authoredEventIndex = 1;
+    image.steps[12].target.stableId = image.properties[1].stableId;
+    image.steps[12].target.expectedProgramSemanticFingerprint = image.properties[1].programSemanticFingerprint;
+    const auto base = std::max(engine->timelinePool.PublishCutoffFrame(),
+        (engine->mixer.BlocksRendered() + engine->config.publishLeadQuanta) * frames);
+    const auto fixedFrame = ((base + frames - 1u) / frames + 8u) * frames;
+    SetAbsoluteTime(&image.steps[12].delay, DelayNanosecondsForTargetFrame(*engine, fixedFrame));
+    image.actions[9].stepCount = 2;
+    image.actions[9].expandedStepOccurrenceCount = 2;
+    image.actions[9].directFeatureMask = image.actions[9].transitiveFeatureMask = 1;
+    image.actions[9].programSemanticFingerprint = harken::ComputeActionProgramFingerprintV1(image.actions[9]);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
+    auto desc = ValidPostDesc();
+    desc.actionId = image.actions[9].actionStableId;
+    VnActionFiringHandle firing{};
+    ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
+    for (std::uint64_t q = 0; q < fixedFrame / frames + 16u; ++q) {
+        engine->nullBackend.Pump(1);
+        ASSERT_EQ(VN_OK, Vn_Update());
+        ASSERT_EQ(0.0f, harkentest::Peak(engine->nullBackend.LastBlock(), frames * engine->nullBackend.Channels()));
+    }
+    VnActionFiringInfo info{};
+    info.structSize = sizeof(info);
+    ASSERT_EQ(VN_OK, Vn_QueryActionFiring(firing, &info));
+    EXPECT_EQ(VN_ACTION_FIRING_TERMINAL_RETAINED, info.state);
+    EXPECT_EQ(VN_ACTION_TERMINAL_DEADLINE, info.terminalReason);
+    EXPECT_EQ(0u, info.livePlayableCount);
+    EXPECT_EQ(VN_OK, Vn_ReleaseActionFiring(firing));
+}
+
 TEST(ActionFiringApi, StreamSeekTargetsOnlyTheSelectedConcurrentFiring) {
     (void)Vn_Term();
     VnConfig config = harkentest::MakeNullConfig(2, 64, 48000);
@@ -36002,20 +36462,19 @@ TEST(ActionFiringApi, StreamSeekTargetsOnlyTheSelectedConcurrentFiring) {
     std::vector<float> samples(4096, -0.25f);
     std::fill(samples.begin() + 1024, samples.end(), 0.5f);
     const std::string path = WriteActionStream(
-        "action_stream_seek_isolation.stream",
+        "action_stream_seek_isolation.smf",
         CanonicalActionWorld::kFirstSound, samples);
-    ASSERT_EQ(VN_OK, Vn_RegisterStreamFile(
+    ASSERT_EQ(VN_OK, harkentest::PublishRuntimeMediaRange(
                          CanonicalActionWorld::kFirstSound, path.c_str()));
     harken::StreamManager::StreamFacts facts{};
-    ASSERT_TRUE(engine->streams.FindFile(CanonicalActionWorld::kFirstSound,
+    ASSERT_TRUE(harkentest::RuntimeMediaFacts(CanonicalActionWorld::kFirstSound,
                                          &facts));
     CanonicalActionWorld image(facts.contentRevision);
-    image.properties[0].payload.presentMask |= UINT64_C(0x10);
-    image.properties[0].payload.values[4].bits = 1;
+
+
     image.RelinkFirstSound();
     image.MakeImmediateSoundPlayAction();
-    ASSERT_EQ(harken::WorldInstallStatus::Ok,
-              harken::InstallContainerWorldV1(*engine, image.world).status);
+    ASSERT_NO_FATAL_FAILURE(ActivateSoundActions(*engine, image, path));
 
     VnPostActionDesc post = ValidPostDesc();
     post.actionId = image.actions[9].actionStableId;
@@ -36564,7 +37023,7 @@ TEST(ActionFiringApi, StopAllCancelsMixedPlaybackAfterAtomicCapacityPreflight) {
     harken::CommandRecord filler{};
     filler.opcode = harken::kOpcodeStop;
     filler.payload.stop.handle = UINT64_MAX;
-    while (engine.commands.FreeSlots() > 2)
+    while (engine.commands.HasRoom(1))
         ASSERT_TRUE(engine.commands.TryPush(filler));
     const auto published = engine.commands.PublishedHead();
     EXPECT_EQ(VN_BACKPRESSURE, Vn_StopAll(0));
@@ -42531,7 +42990,7 @@ TEST(ActionFiringApi, InitialQueueContinuationRejectsMissingPriorReceiptOrIdenti
     }
 }
 
-void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
+void ExpectImmediateQueueNestedContainerPlay(bool randomQueue, bool dynamicChild) {
     (void)Vn_Term();
     VnConfig config = harkentest::MakeNullConfig(8, 64, 48000);
     harkentest::EngineSession session(config);
@@ -42553,6 +43012,26 @@ void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
         engine->registry.Lookup(CanonicalActionWorld::kSecondSound)
             .contentRevision);
     image.MakeImmediateQueueNestedContainerPlayAction(randomQueue);
+    // Two selectable occurrences require the independent child service. A
+    // single occurrence has a known duration and can use the Queue's bank.
+    std::array<harken::ContainerChildProgramViewV2, 2> choices{};
+    if (dynamicChild) {
+        const auto index = randomQueue ? 1u : 0u;
+        auto& program = image.containers[index];
+        choices.fill(program.children[0]);
+        choices[1].authoredStableOrder = choices[0].authoredStableOrder + 1;
+        choices[1].stableChildOrdinal = 9;
+        program.children = choices.data();
+        program.childCount = choices.size();
+        auto* end = image.occurrences + image.world.playableOccurrenceCount;
+        std::move_backward(image.occurrences + index + 1, end, end + 1);
+        ++image.world.playableOccurrenceCount;
+        auto& occurrence = image.occurrences[index + 1];
+        occurrence = image.occurrences[index];
+        occurrence.stableOccurrenceOrdinal = choices[1].stableChildOrdinal;
+        occurrence.occurrenceSemanticFingerprint = harken::ComputePlayableOccurrenceFingerprintV1(occurrence);
+        image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
+    }
     ASSERT_EQ(harken::WorldInstallStatus::Ok,
               harken::InstallContainerWorldV1(*engine, image.world).status);
 
@@ -42618,18 +43097,17 @@ void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
         });
     ASSERT_NE(engine->playableServices.end(), row);
     EXPECT_TRUE(row->queueMode);
-    EXPECT_TRUE(row->queueSignalOnlyNoOverlap);
-    EXPECT_FALSE(row->queueContinuationPrepared);
-    const auto* childService = engine->ResolvePlayableService(row->frontierChildService);
-    ASSERT_NE(nullptr, childService);
-    EXPECT_NE(row->partition.slot, childService->partition.slot);
+    EXPECT_EQ(dynamicChild, row->frontierChildService.Valid());
+    const auto* sourceOwner = dynamicChild ? engine->ResolvePlayableService(row->frontierChildService) : &*row;
+    ASSERT_NE(nullptr, sourceOwner);
+    if (dynamicChild) EXPECT_NE(row->partition.slot, sourceOwner->partition.slot);
     EXPECT_EQ(expectedOrdinal, row->selectedChildOrdinals[0]);
     EXPECT_EQ(randomQueue ? CanonicalActionWorld::kSecondSound
                           : CanonicalActionWorld::kFirstSound,
               row->leaf.stableId);
-    const auto* arm = engine->timelineArms.Resolve(childService->arm);
+    const auto* arm = engine->timelineArms.Resolve(sourceOwner->arm);
     ASSERT_NE(nullptr, arm);
-    const auto* childInstall = engine->ResolvePlayableServiceVoice(*childService);
+    const auto* childInstall = engine->ResolvePlayableServiceVoice(*sourceOwner);
     ASSERT_NE(nullptr, childInstall);
     EXPECT_EQ(row->payload.target.occurrenceOrdinal,
               childInstall->Facts().target.occurrenceOrdinal);
@@ -42638,7 +43116,6 @@ void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
     if (randomQueue) {
         EXPECT_NE(expectedOrdinal, row->payload.target.occurrenceOrdinal);
     }
-    EXPECT_FALSE(row->QueueFiling().queueDecision.Valid());
     harken::QueueInstanceSnapshot initialQueue{};
     ASSERT_TRUE(engine->queueInstances.Capture(row->queueInstance, &initialQueue));
     EXPECT_EQ(1u, initialQueue.logicMirror.version);
@@ -42662,7 +43139,7 @@ void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
                                                   &nestedRow));
     EXPECT_EQ(root.firstChild, nestedRow.instance);
     EXPECT_EQ(2u, engine->containerPlayback.LiveCount());
-    const auto initialRelease = childService->releaseObserver;
+    const auto initialRelease = sourceOwner->releaseObserver;
     const auto initialChild = root.firstChild;
     const auto initialLeaf = nested.firstChild;
     const auto initialLeafEpoch = leaf.scheduleEpoch;
@@ -42737,6 +43214,13 @@ void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
         if (randomQueue) EXPECT_LT(firstNegativeFrame, firstPositiveFrame);
         else EXPECT_LT(firstPositiveFrame, firstNegativeFrame);
     }
+    if (!dynamicChild) {
+        const auto expectedFrames = randomQueue ? second.size() : first.size();
+        EXPECT_EQ((randomQueue ? firstNegativeFrame : firstPositiveFrame) + expectedFrames,
+            randomQueue ? firstPositiveFrame : firstNegativeFrame);
+        EXPECT_EQ(first.size(), freshPositiveSamples);
+        EXPECT_EQ(second.size(), freshNegativeSamples);
+    }
     EXPECT_TRUE(consumedOriginalLeaf);
     ASSERT_NE(0u, initialReleaseBlock);
     EXPECT_GT(initialChildRetiredBlock, initialReleaseBlock);
@@ -42766,13 +43250,21 @@ void ExpectImmediateQueueNestedContainerPlay(bool randomQueue) {
 
 TEST(ActionFiringApi,
      ImmediateSequenceQueueNestedContainerPlayReclaimsQueueAndTree) {
-    ExpectImmediateQueueNestedContainerPlay(false);
+    ExpectImmediateQueueNestedContainerPlay(false, false);
 }
 
 TEST(ActionFiringApi,
      ImmediateRandomQueueNestedContainerUsesPermutationAndReclaimsTree) {
-    ExpectImmediateQueueNestedContainerPlay(true);
+    ExpectImmediateQueueNestedContainerPlay(true, false);
 }
+TEST(ActionFiringApi, ImmediateSequenceQueueDynamicContainerOwnsItsSource) {
+    ExpectImmediateQueueNestedContainerPlay(false, true);
+}
+
+TEST(ActionFiringApi, ImmediateRandomQueueDynamicContainerOwnsItsSource) {
+    ExpectImmediateQueueNestedContainerPlay(true, true);
+}
+
 
 void CaptureImmediateContainerToQueuePlay(bool direct,
                                           SharedQueueTrace* outTrace) {
@@ -45369,14 +45861,15 @@ void ExpectEffectiveQueueState(const harken::EffectiveQueueState& expected,
 
 void CaptureCanonicalResetProjection(harken::Engine& engine,
     const harken::EnginePlayableServiceRow& row, const CanonicalActionWorld& image,
-    harken::EffectiveQueueState* final) {
+    harken::EffectiveQueueState* final, std::uint32_t firstIndex = 0) {
     harken::EffectiveQueueState current{};
     harken::EffectiveQueueState first{};
     ASSERT_TRUE(engine.queueInstances.ResolveResetSelection(row.queueInstance, &current, &first));
-    EXPECT_EQ(image.queueChildren[0].stableChildOrdinal, first.currentChildOrdinal);
+    EXPECT_EQ(image.queueChildren[firstIndex].stableChildOrdinal, first.currentChildOrdinal);
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-        harken::ResolveSequenceQueueStep(image.containers[2], first, final));
-    EXPECT_EQ(image.queueChildren[1].stableChildOrdinal, final->currentChildOrdinal);
+        harken::ResolveSequenceQueueStep(image.containers[2],
+            harken::BuildSequenceQueueOrder(image.containers[2], engine.queuePermutationScratch), first, final));
+    EXPECT_EQ(image.queueChildren[1u - firstIndex].stableChildOrdinal, final->currentChildOrdinal);
 }
 
 void ExpectActualSameKeyC1CoreNegativeControls(
@@ -45657,12 +46150,13 @@ void CheckImmediateSameProgramQueue(bool restartCycle, bool requireTerminalC1 = 
     EXPECT_EQ(restartCycle ? info.acceptedLogicSequence : 0u, row->QueuePayload().queueSuccessorTicket);
     harken::QueueInstanceSnapshot queue{};
     ASSERT_TRUE(engine->queueInstances.Capture(savedQueue, &queue));
+    const auto order = harken::BuildSequenceQueueOrder(image.containers[2], engine->queuePermutationScratch);
     harken::EffectiveQueueState sameWithinCycle{};
     ASSERT_EQ(harken::QueueSequenceStepStatus::Successor,
-        harken::ResolveSequenceQueueStep(image.containers[2], queue.logicMirror, &sameWithinCycle));
+        harken::ResolveSequenceQueueStep(image.containers[2], order, queue.logicMirror, &sameWithinCycle));
     harken::EffectiveQueueState following{};
     EXPECT_EQ(restartCycle ? harken::QueueSequenceStepStatus::Successor : harken::QueueSequenceStepStatus::NaturalEnd,
-        harken::ResolveSequenceQueueStep(image.containers[2], sameWithinCycle, &following));
+        harken::ResolveSequenceQueueStep(image.containers[2], order, sameWithinCycle, &following));
     ExpectEffectiveQueueState(restartCycle ? following : sameWithinCycle, row->QueueNextState());
 
     const auto found = std::find_if(
@@ -56832,7 +57326,7 @@ TEST(ActionFiringApi, PendingVariableGroupZeroNativeQueueCancelsRetriesAndReturn
             EXPECT_EQ(queueBytes, QueuePreparationBackingBytes(engine));
             if (refused) ++retryVisits[ordinal];
         }
-    } probe{engine, attempt, producers};
+    } probe{engine, &*attempt, producers};
     engine.pendingVariableGroupPlacementHookForTest = [](harken::Engine& actual,
         harken::EngineActionPlayScratch& producer, harken::EngineImmediateEntryAttempt& entry,
         const harken::PrivateImmediateLanePlacementProof& placement, harken::VariableReadCutReader, void* opaque) noexcept {
@@ -61932,6 +62426,8 @@ TEST(ActionFiringApi,
             .contentRevision,
         engine->registry.Lookup(CanonicalActionWorld::kSecondSound)
             .contentRevision);
+    std::swap(image.queueChildren[0].authoredStableOrder, image.queueChildren[1].authoredStableOrder);
+    image.world.identity.runtimeSemanticFingerprint = harken::ComputeCurrentWorldFingerprintV4(image.world);
     const auto installed =
         harken::InstallContainerWorldV1(*engine, image.world);
     ASSERT_EQ(harken::WorldInstallStatus::Ok, installed.status);
@@ -61969,7 +62465,7 @@ TEST(ActionFiringApi,
     desc.actionId = harkentest::ObjectId(49);
     desc.emitter = emitter;
     harken::EffectiveQueueState expectedReset{};
-    ASSERT_NO_FATAL_FAILURE(CaptureCanonicalResetProjection(*engine, *row, image, &expectedReset));
+    ASSERT_NO_FATAL_FAILURE(CaptureCanonicalResetProjection(*engine, *row, image, &expectedReset, 1));
     const auto originalBoundary = row->QueuePayload().queueCompletionFrame;
     VnActionFiringHandle firing = 0;
     ASSERT_EQ(VN_OK, Vn_PostAction(&desc, &firing));
@@ -61986,7 +62482,7 @@ TEST(ActionFiringApi,
     ASSERT_NE(nullptr, successorMember);
     const auto& successorVoice = successorMember->voice;
     ASSERT_TRUE(successorVoice.Valid());
-    EXPECT_EQ(CanonicalActionWorld::kSecondSound, successorVoice.Facts().soundId);
+    EXPECT_EQ(CanonicalActionWorld::kFirstSound, successorVoice.Facts().soundId);
     harken::DecisionCommittedSnapshot oldSnapshot{};
     if (engine->decisions.CaptureCommitted(oldDecision, &oldSnapshot))
         EXPECT_EQ(harken::AudioGroupState::Invalidated, oldSnapshot.audioState);

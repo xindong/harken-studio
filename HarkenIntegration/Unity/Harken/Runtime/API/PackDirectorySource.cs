@@ -7,9 +7,13 @@ namespace Harken
     {
         internal byte[] Bytes;
         internal byte[] Json;
+        internal string PlainFilePath;
+        internal ApkPackSource.Entry ApkEntry;
+        internal string ContainmentRoot;
         internal PackMetadata Names;
         internal VnPackInspectReportV1 Facts;
-        internal int ByteCount => Bytes.Length;
+        internal long FileLength;
+        internal long ByteCount => Bytes?.LongLength ?? FileLength;
         internal ulong RetainedResidentBytes => Selection == null ? 0 : (ulong)Bytes.Length + (ulong)Json.Length;
         internal ulong SourceRevision;
         internal PackDirectorySource.ResidentSelection Selection;
@@ -51,11 +55,13 @@ namespace Harken
             {
                 if (resident) return CaptureResident(name, project, init, retained, out input);
                 string scope = name == null ? string.Empty : Language;
-                VnResult result = CapturePair(name ?? "Init", scope, out byte[] bytes, out byte[] json);
+                bool metadataOnly = name != null && HarkenEngine.TryGetAbi(out var abi) && abi.IsAtLeast(1, 9);
+                VnResult result = CapturePair(name ?? "Init", scope, metadataOnly, out byte[] bytes, out byte[] json,
+                    out string plainPath, out long length);
                 bool fallback = name != null && scope.Length != 0 && result == VnResult.VN_CONTENT_NOT_LOADED;
                 if (fallback)
                 {
-                    result = CapturePair(name, string.Empty, out bytes, out json);
+                    result = CapturePair(name, string.Empty, metadataOnly, out bytes, out json, out plainPath, out length);
                     scope = string.Empty;
                     // The original absence is part of the same source decision.
                     if (!PairStillMissing(name, Language)) return VnResult.VN_PACK_STALE_REVISION;
@@ -63,10 +69,13 @@ namespace Harken
                 if (result != VnResult.VN_OK) return result;
                 result = PackMetadata.Parse(json, bytes, name, scope, project, out PackMetadata names);
                 if (result != VnResult.VN_OK) return result;
-                result = PackMetadataNative.Inspect(bytes, init, names, out VnPackInspectReportV1 facts);
+                bool inspectPath = metadataOnly && plainPath != null;
+                result = PackMetadataNative.Inspect(inspectPath ? null : bytes, init, names,
+                    out VnPackInspectReportV1 facts, out _, out _, false, inspectPath ? plainPath : null, length, Root);
                 if (result != VnResult.VN_OK) return result;
                 names.ProjectId = facts.projectId;
-                input = new PackMetadataInput { Bytes = bytes, Json = json, Names = names, Facts = facts };
+                input = new PackMetadataInput { Bytes = inspectPath ? null : bytes, FileLength = length, Json = json, Names = names, Facts = facts,
+                    PlainFilePath = plainPath, ContainmentRoot = Root };
                 return VnResult.VN_OK;
             }
             catch (OutOfMemoryException) { return resident ? VnResult.VN_PACK_RESIDENT_CAPACITY : VnResult.VN_DEVICE_ERROR; }
@@ -111,16 +120,20 @@ namespace Harken
                 return bytes == null && json == null;
         }
 
-        private VnResult CapturePair(string name, string language, out byte[] bytes, out byte[] json)
+        private VnResult CapturePair(string name, string language, bool metadataOnly, out byte[] bytes, out byte[] json, out string plainPath, out long length)
         {
             bytes = json = null;
+            length = 0;
+            plainPath = null;
             string bytesPath = PathFor(name, language, ".bytes"), jsonPath = PathFor(name, language, ".json");
             using (FileStream binary = Open(bytesPath))
             using (FileStream metadata = Open(jsonPath))
             {
                 if (binary == null && metadata == null) return VnResult.VN_CONTENT_NOT_LOADED;
                 if (binary == null || metadata == null) return VnResult.VN_BAD_PACK;
-                bytes = PackStorage.ReadBinary(binary);
+                length = binary.Length;
+                bytes = PackStorage.ReadBinary(binary, out bool compressed, metadataOnly);
+                if (!compressed) plainPath = bytesPath;
                 json = PackStorage.ReadPlain(metadata);
             }
             return VnResult.VN_OK;

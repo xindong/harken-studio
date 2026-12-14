@@ -6,8 +6,9 @@
 <style>html{color-scheme:light dark}body{font:16px/1.65 system-ui,sans-serif;max-width:1000px;margin:40px auto;padding:0 24px}a{color:light-dark(#006b82,#5edce9)}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:18px;background:light-dark(#eef2f5,#1d2430);border-radius:8px}section{border-top:1px solid #8886;margin-top:30px}code{font-family:ui-monospace,Consolas,monospace}</style>
 <nav><a href="index.html">用户指南</a> · <a href="command-reference.json">机器可读 JSON</a></nav>
 <h1>Harken Hub CLI：AI 命令参考</h1>
-<p>本页的命令和参数清单由 CLI 解析器的同一份定义生成。执行 <code>HarkenHub --cli help</code> 可获取当前可执行文件支持的契约。下方命令、参数名及机器契约使用英文，便于直接交给 AI 或脚本读取。</p>
+<p>本页的命令和参数清单由 CLI 解析器的同一份定义生成。Windows 上优先调用同步控制台程序 <code>HarkenHubCLI.exe help</code>（无需 <code>--cli</code>，进程会同步等待完成并直接返回退出码；兼容 <code>HarkenHub.exe --cli</code>），macOS 上执行包内 <code>HarkenHub --cli help</code>，可获取当前可执行文件支持的契约。下方命令、参数名及机器契约使用英文，便于直接交给 AI 或脚本读取。</p>
 <p>启动进程时，将每个参数作为独立字符串传入；通过终端执行时，给含空格的路径加引号。不要把用户输入拼接成 shell 代码。所有选项都需要一个字符串值；布尔值只能写 <code>true</code> 或 <code>false</code>。未知命令、未知或重复选项、缺失值和非法枚举值会在执行前被拒绝。</p>
+<p><code>versions install --package</code> 在存在同目录或显式传入的 <code>.manifest</code> 时校验签名发布清单，否则直接校验离线 Studio ZIP 包内清单与全部文件的 SHA-256 哈希。<code>projects select-version --build auto</code> 可清除工程固定的 Studio 版本；即使本地目录已被删除，仍可用 <code>projects remove</code> 或 <code>integrations remove-target</code> 清理对应登记。</p>
 <h2>读取结果</h2>
 <p>在 Windows 上，<code>settings get</code> 返回的 <code>data.theme</code> 默认为 <code>dark</code>。如果用户保存过主题，这个字段会返回原先的选择，其中 <code>system</code> 表示跟随系统。</p>
 <p>标准输出为一个 UTF-8 JSON 对象，含 <code>schemaVersion</code> 和 <code>ok</code>。同时检查进程退出码。退出码 0 表示命令成功；2 为参数错误；3 为操作失败；4 表示需要检查清单并确认；5 表示需要接受协议。失败信息可能位于 <code>error</code>，也可能位于 <code>data.steps</code>，报告问题时保留完整结果。</p>

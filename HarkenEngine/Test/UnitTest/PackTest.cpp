@@ -294,25 +294,6 @@ static void RunMediaProviderProbe(MediaProviderProbeOperation operation) {
     EXPECT_EQ(0u, engine.bindings.DefinitionCount());
 }
 
-TEST(Pack, PendingStreamSourceReservesMediaNamespaceUntilCancel) {
-    EngineSession session(MakeNullConfig());
-    ASSERT_EQ(VN_OK, session.InitResult());
-    const auto id = harkentest::ObjectId(17336);
-    harkentest::StreamSpec spec;
-    spec.soundId = id;
-    const auto streamPath = TempPath("pack_pending_stream.stream");
-    WriteFileBytes(streamPath, harkentest::BuildStreamBytes(spec, std::vector<float>(64, 0.25f)));
-    const auto packPath = TempPath("pack_pending_stream.pack");
-    WriteFileBytes(packPath, BuildPackBytes({MakeSineEntry(id, 64)}));
-    VnStreamSourceRequest request = 0;
-    ASSERT_EQ(VN_OK, Vn_BeginStreamFile(id, VN_STREAM_SOURCE_REGISTER, streamPath.c_str(), &request));
-    VnPackHandle handle = 0;
-    EXPECT_EQ(VN_IN_USE, LoadPack(packPath, &handle));
-    EXPECT_EQ(0u, handle);
-    EXPECT_EQ(VN_OK, Vn_CancelStreamSource(request));
-    EXPECT_EQ(VN_OK, LoadPack(packPath, &handle));
-    EXPECT_EQ(VN_OK, Vn_UnloadPack(handle));
-}
 
 TEST(Pack, TocOffsetsStayWideAcrossFourGiB) {
     // Independent byte offsets for the fixed 76-byte serialized layout.
@@ -736,6 +717,26 @@ TEST(Pack, LoadArgumentValidation) {
     desc.structSize = sizeof(VnPackDesc);
     desc.utf8Path = "irrelevant";
     EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(&desc, nullptr));
+
+    VnPackLoadDesc load{};
+    load.structSize = sizeof(load);
+    load.utf8Path = "missing-canonical-file";
+    EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load), nullptr));
+    unsigned callbacks = 0;
+    load.flags = VN_PACK_LOAD_FLAG_PROVIDER;
+    load.utf8Path = nullptr;
+    load.packStableId = 11;
+    load.providerUserData = &callbacks;
+    load.provide = [](void* context, uint64_t, const char*, uint32_t, uint64_t, VnPackByteSpan*) -> VnResult {
+        ++*static_cast<unsigned*>(context);
+        return VN_PACK_PROVIDER_FAILED;
+    };
+    load.release = [](void* context, uint64_t, VnPackByteSpan) { ++*static_cast<unsigned*>(context); };
+    EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load), nullptr));
+    EXPECT_EQ(0u, callbacks);
+    EXPECT_EQ(0u, session.Engine()->packs.LoadedCount());
+    EXPECT_EQ(VN_PACK_PROVIDER_FAILED, Vn_LoadPack(reinterpret_cast<const VnPackDesc*>(&load), &pack));
+    EXPECT_EQ(1u, callbacks);
 
     desc.structSize = 0;
     EXPECT_EQ(VN_INVALID_ARG, Vn_LoadPack(&desc, &pack));

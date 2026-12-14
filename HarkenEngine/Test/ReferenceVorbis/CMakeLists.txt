@@ -25,6 +25,8 @@ configure_file(${hkoref_SOURCE_DIR}/include/ogg/config_types.h.in
 
 # Qualify against the full upstream decoder and its private floor metadata.
 # Isolated header names keep fixture callers bound to this exact release.
+configure_file(${hkvref_SOURCE_DIR}/include/vorbis/vorbisenc.h
+               ${ref_include}/harken_reference/vorbisenc.h COPYONLY)
 configure_file(${hkvref_SOURCE_DIR}/include/vorbis/vorbisfile.h
                ${ref_include}/harken_reference/vorbisfile.h COPYONLY)
 configure_file(${hkvref_SOURCE_DIR}/include/vorbis/codec.h
@@ -34,7 +36,7 @@ configure_file(${hkvref_SOURCE_DIR}/lib/codec_internal.h
 set(vorbis_sources
     analysis.c bitrate.c block.c codebook.c envelope.c floor0.c floor1.c
     info.c lookup.c lpc.c lsp.c mapping0.c mdct.c psy.c registry.c res0.c
-    sharedbook.c smallft.c synthesis.c vorbisfile.c window.c)
+    sharedbook.c smallft.c synthesis.c vorbisenc.c vorbisfile.c window.c)
 list(TRANSFORM vorbis_sources PREPEND "${hkvref_SOURCE_DIR}/lib/")
 add_library(harken_test_vorbis_reference STATIC ${vorbis_sources}
     ${hkoref_SOURCE_DIR}/src/bitwise.c

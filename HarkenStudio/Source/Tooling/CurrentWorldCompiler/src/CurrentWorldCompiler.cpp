@@ -403,7 +403,6 @@ CompileResultV1 CompileCurrentWorldV1(
         setF32(PropertyId::Volume, source.volume);
         setF32(PropertyId::Pitch, source.pitch);
         setU32(PropertyId::LoopCount, source.loopCount);
-        setU32(PropertyId::StreamingMode, source.streamingMode);
         setF32(PropertyId::OutputBusVolume, source.outputBusVolume);
         setObjectId(PropertyId::OutputBusRef, source.outputBusRef);
         setF32(PropertyId::SpatialPanning, source.spatial.panning);

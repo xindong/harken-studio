@@ -933,17 +933,11 @@ bool buildContainerAuthoring(ProjectItem& item, const ProjectIndex& index,
         if (queueMode && child->type == ProjectItem::Type::Sound) {
             const auto childLocator =
                 PlayablePropertyAuthoringV1::definitionLocator(*child);
-            const auto streamingState = childLocator
-                ? PlayablePropertyAuthoringV1::readProperty(
-                      *child, *childLocator, 5, scope)
-                : std::nullopt;
             const auto loopState = childLocator
                 ? PlayablePropertyAuthoringV1::readProperty(
                       *child, *childLocator, 4, scope)
                 : std::nullopt;
-            if (streamingState && loopState
-                && streamingState->value.toInteger() == 0
-                && loopState->value.toInteger() != 0) {
+            if (loopState && loopState->value.toInteger() != 0) {
                 authored.completion.completionClass =
                     harken::studio::build::AuthoredCompletionClassV1::FiniteMediaCandidate;
                 harkencurrentworldcompiler::CompletionLeafAuthoringV1 leaf;

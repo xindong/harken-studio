@@ -27,6 +27,8 @@ void removeSettingsRoot()
 int main(int argc, char* argv[])
 {
     testing::InitGoogleTest(&argc, argv);
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
 #ifdef Q_OS_WIN
     if (qgetenv("QT_QPA_PLATFORM").split(';').contains("offscreen") && qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))
         qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "/Fonts");

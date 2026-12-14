@@ -12,6 +12,7 @@ namespace harken {
 struct SignalPropertyInput {
     const PlayablePropertyProgramViewV1* property = nullptr;
     ProgramSourceIdentityV1 source{};
+    std::uint64_t equivalentSourceFingerprint = 0;
 };
 struct SignalBusInput {
     VnBusId id{};
@@ -23,6 +24,7 @@ struct SignalRetainedDefinitionInput {
     VnObjectId stableId{};
     std::uint64_t propertyFingerprint = 0;
     ProgramSourceIdentityV1 source{};
+    std::uint64_t equivalentSourceFingerprint = 0;
 };
 
 inline std::unique_ptr<SignalRenderPlan> PrepareSignalWorldPlan(
@@ -86,7 +88,7 @@ inline std::unique_ptr<SignalRenderPlan> PrepareSignalWorldPlan(
         std::vector<SignalFeedbackEdge> paths;
         const auto member = [&](playableproperties::ContentPropertyKindV1 kind,
                                 VnObjectId id, std::uint64_t fingerprint,
-                                const ProgramSourceIdentityV1& source) {
+                                const ProgramSourceIdentityV1& source, std::uint64_t equivalentSourceFingerprint = 0) {
             const auto endpointKind = kind == playableproperties::ContentPropertyKindV1::Sound
                 ? SignalEndpointKindV1::Sound : SignalEndpointKindV1::Container;
             if (kind != playableproperties::ContentPropertyKindV1::Sound &&
@@ -96,7 +98,8 @@ inline std::unique_ptr<SignalRenderPlan> PrepareSignalWorldPlan(
             if (index == UINT32_MAX) return index;
             const auto endpoint = std::lower_bound(endpoints.begin(), endpoints.end(), ref,
                 [&](const auto& a, const auto& b) { return key(a) < key(b); });
-            if (endpoint->expectedPropertyFingerprint != fingerprint) return UINT32_MAX;
+            if (endpoint->expectedPropertyFingerprint != fingerprint &&
+                endpoint->expectedPropertyFingerprint != equivalentSourceFingerprint) return UINT32_MAX;
             proofs.push_back({id, fingerprint, source, index});
             return index;
         };
@@ -104,7 +107,7 @@ inline std::unique_ptr<SignalRenderPlan> PrepareSignalWorldPlan(
             if (input.property == nullptr) return {};
             const auto& property = *input.property;
             const auto leaf = member(property.contentPropertyKind, property.stableId,
-                property.programSemanticFingerprint, input.source);
+                property.programSemanticFingerprint, input.source, input.equivalentSourceFingerprint);
             std::vector<std::uint32_t> ancestry;
             for (std::uint32_t i = 0; i < property.structuralAncestorCount; ++i) {
                 const auto& ancestor = property.structuralAncestors[i];
@@ -121,7 +124,7 @@ inline std::unique_ptr<SignalRenderPlan> PrepareSignalWorldPlan(
         for (const auto& definition : retained) {
             const auto kind = definition.kind == SignalEndpointKindV1::Sound
                 ? playableproperties::ContentPropertyKindV1::Sound : playableproperties::ContentPropertyKindV1::Container;
-            member(kind, definition.stableId, definition.propertyFingerprint, definition.source);
+            member(kind, definition.stableId, definition.propertyFingerprint, definition.source, definition.equivalentSourceFingerprint);
         }
         for (std::size_t i = 0; i < endpoints.size(); ++i)
             if (endpoints[i].kind != SignalEndpointKindV1::Bus &&

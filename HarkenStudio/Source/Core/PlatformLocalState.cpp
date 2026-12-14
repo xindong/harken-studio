@@ -28,6 +28,7 @@ void visitGroup(Groups& groups, FieldGroupId group, Visitor&& visit)
     case FieldGroupId::SpatialRating: visit(groups.spatialRating); break;
     case FieldGroupId::Effect: visit(groups.effects); break;
     case FieldGroupId::Conversion: visit(groups.conversion); break;
+    case FieldGroupId::MediaLoading: visit(groups.mediaLoading); break;
     }
 }
 
@@ -118,7 +119,7 @@ QJsonObject groupArgs(const ProjectItem& item, FieldGroupId group, const Project
 
 QString groupFieldKey(const PlatformLocalAddress& address)
 {
-    if (address.group == FieldGroupId::Conversion)
+    if (address.group == FieldGroupId::Conversion || address.group == FieldGroupId::MediaLoading)
         return address.field;
     return QString::fromLatin1(PlayablePropertyAuthoringV1::fieldByName(address.field)->jsonKey);
 }

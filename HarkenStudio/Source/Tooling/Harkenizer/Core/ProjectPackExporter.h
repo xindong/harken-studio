@@ -63,7 +63,7 @@ namespace ProjectPackExporterInternal {
         QString language;
         bool    deferBindings = false;
         bool    forceReexport = false;
-        bool    selfCleaning = false;
+        bool    cleanRedundantExports = false;
         bool    updateSelectedOnly = false;
         bool    includeUnchecked = false;
         std::optional<PackResourceReuse> resourceReuse;
@@ -109,6 +109,8 @@ public:
         qint64  fileSize  = 0;
         int     objectCount = 0;
         int     mediaCount  = 0;
+        int     residentMediaCount = 0;
+        qint64  residentMediaBytes = 0;
         int     actionCount  = 0;
         QString error;
         QStringList warnings;
@@ -116,6 +118,7 @@ public:
         int     mediaCacheHits = 0;
         int     mediaConversions = 0;
         QJsonArray media;
+        QJsonObject publicationPlan;
         uint64_t currentWorldSemanticFingerprint = 0;
         std::map<harken::studio::types::ObjectId, uint64_t> soundContentRevisions;
         QString resourceFingerprint;
@@ -123,6 +126,7 @@ public:
         int builtPackCount = 0;
         int skippedPackCount = 0;
         int removedPackCount = 0;
+        QStringList removedPackPaths;
         QVector<PackArtifactMetadata> artifacts;
         QJsonArray outputs;
 
@@ -180,12 +184,26 @@ public:
                                            const ProjectPlatform& platform,
                                            QString* errorOut = nullptr);
 
+    struct RedundantExportScope
+    {
+        QMap<QString, QString> obsoleteTargets;
+        QStringList unselectedPlatformDirectories;
+        QMap<QString, QStringList> recordedPackPaths;
+        QString waveformDirectory;
+        QStringList recordedWaveformPaths;
+    };
+
+    static RedundantExportScope redundantExportScope(const QString& baseDir,
+                                                      const ProjectData& project,
+                                                      const QStringList& selectedPlatformIds);
+
     static ExportResult FinalizePackExport(const QString& baseDir,
                                            const ProjectData& project,
                                            const QStringList& selectedPlatformIds,
-                                           bool selfCleaning,
+                                           bool cleanRedundantExports,
                                            const QMap<QString, QJsonArray>& outputs,
-                                           const std::function<bool()>& cancelCheck = {});
+                                           const std::function<bool()>& cancelCheck = {},
+                                           const std::optional<RedundantExportScope>& cleanupScope = {});
 
     static std::shared_ptr<QLockFile> LockPackOutputRoot(const QString& baseDir,
                                                        QString* errorOut = nullptr);

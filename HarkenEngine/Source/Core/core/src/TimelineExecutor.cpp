@@ -489,7 +489,13 @@ TimelineExecutionResult TimelineExecutor::ExecuteQuantum(
             armTable_->Observe(first.armToken, &parentObservation) &&
             parentObservation.parentGroup.Valid() && decisionTable_ != nullptr &&
             decisionTable_->CaptureCommitted(parentObservation.parentGroup.decision, &parent);
-        if (parentCaptured && parent.authoredStopInvalidated) {
+        const bool cancelledStart = first.frozenTxnValid && transaction.eventCount == 1 &&
+            program != nullptr && program->cancelledStartGeneration != nullptr &&
+            program->generation == first.program.programGeneration &&
+            first.ownerInstanceHandle == program->generation && program->payloadCount == 1 &&
+            program->payloads != nullptr && program->payloads[0].kind == TimelineEventKind::Start &&
+            program->cancelledStartGeneration->load(std::memory_order_acquire) == program->generation;
+        if (cancelledStart || (parentCaptured && parent.authoredStopInvalidated)) {
             for (auto index = transaction.firstEvent; index != UINT32_MAX; index = nextEvent_[index]) {
                 FoldEvent(decoded_[index], nullptr,
                     std::max(quantumStart, decoded_[index].executeFrame),

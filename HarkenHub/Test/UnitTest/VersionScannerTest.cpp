@@ -310,3 +310,102 @@ TEST(VersionScanner, DeduplicatesTheSameExecutableButKeepsSeparateCopies)
     EXPECT_EQ(copies[0].expectedBuildId(), copies[1].expectedBuildId());
     EXPECT_NE(copies[0].executablePath, copies[1].executablePath);
 }
+
+TEST(VersionScanner, DisambiguationSuffixesKeepIdenticalSemanticVersionsDistinct)
+{
+    harken::hub::InstalledVersion official;
+    official.buildId = "official-0101";
+    official.semanticVersion = "0.10.1";
+    official.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.10.1-stable-windows-x64";
+    official.executablePath = official.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion localA;
+    localA.buildId = "local-user-aaaa";
+    localA.runtimeBuildId = "local-build-a";
+    localA.semanticVersion = "0.10.1";
+    localA.installPath = "D:/Work/build-nc/bin/Release";
+    localA.executablePath = localA.installPath + "/HarkenStudio.exe";
+    localA.source = harken::hub::VersionSource::LocalBuild;
+
+    harken::hub::InstalledVersion localB = localA;
+    localB.buildId = "local-user-bbbb";
+    localB.runtimeBuildId = "local-build-b";
+    localB.installPath = "D:/Work/build-dev/bin/Release";
+    localB.executablePath = localB.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion singleLocal = localA;
+    singleLocal.buildId = "local-user-cccc";
+    singleLocal.semanticVersion = "0.9.5";
+    singleLocal.installPath = "D:/Work/solo/bin/Release";
+    singleLocal.executablePath = singleLocal.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion managedDev1 = official;
+    managedDev1.buildId = "dev-1";
+    managedDev1.semanticVersion = "0.9.0";
+    managedDev1.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-dev-windows-x64";
+    managedDev1.executablePath = managedDev1.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion managedDev2 = managedDev1;
+    managedDev2.buildId = "dev-2";
+    managedDev2.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-dev-windows-x64-2";
+    managedDev2.executablePath = managedDev2.installPath + "/HarkenStudio.exe";
+
+    harken::hub::InstalledVersion localPkg0101 = official;
+    localPkg0101.buildId = "local-pkg-0101";
+    localPkg0101.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.10.1-dev-windows-x64";
+    localPkg0101.executablePath = localPkg0101.installPath + "/HarkenStudio.exe";
+    localPkg0101.standalonePackage = true;
+
+    harken::hub::InstalledVersion localPkg090A = managedDev1;
+    localPkg090A.buildId = "local-pkg-090-a";
+    localPkg090A.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-local-a";
+    localPkg090A.executablePath = localPkg090A.installPath + "/HarkenStudio.exe";
+    localPkg090A.standalonePackage = true;
+
+    harken::hub::InstalledVersion localPkg090B = localPkg090A;
+    localPkg090B.buildId = "local-pkg-090-b";
+    localPkg090B.installPath = "C:/Program Files/HarkenSound/HarkenStudio/Versions/0.9.0-local-b";
+    localPkg090B.executablePath = localPkg090B.installPath + "/HarkenStudio.exe";
+
+    const auto suffixes = VersionScanner::disambiguationSuffixes(
+        {official, localPkg0101, localA, localB, singleLocal, managedDev1, managedDev2, localPkg090A, localPkg090B});
+    EXPECT_TRUE(suffixes.value(official.buildId).isEmpty());
+    EXPECT_EQ(suffixes.value(localPkg0101.buildId), QStringLiteral(" (Local Package)"));
+    EXPECT_EQ(suffixes.value(singleLocal.buildId), QStringLiteral(" (Standalone)"));
+    EXPECT_EQ(suffixes.value(localA.buildId), QStringLiteral(" (Standalone, build-nc)"));
+    EXPECT_EQ(suffixes.value(localB.buildId), QStringLiteral(" (Standalone, build-dev)"));
+    EXPECT_EQ(suffixes.value(localPkg090A.buildId), QStringLiteral(" (Local Package, 0.9.0-local-a)"));
+    EXPECT_EQ(suffixes.value(localPkg090B.buildId), QStringLiteral(" (Local Package, 0.9.0-local-b)"));
+    EXPECT_NE(suffixes.value(managedDev1.buildId), suffixes.value(managedDev2.buildId));
+    EXPECT_FALSE(suffixes.value(managedDev1.buildId).isEmpty());
+    EXPECT_FALSE(suffixes.value(managedDev2.buildId).isEmpty());
+
+    harken::hub::InstalledVersion macBundleA;
+    macBundleA.buildId = "local-user-mac1";
+    macBundleA.runtimeBuildId = "shared-mac-build";
+    macBundleA.semanticVersion = "0.10.1";
+    macBundleA.installPath = "/Applications/StudioA.app/Contents/MacOS";
+    macBundleA.executablePath = macBundleA.installPath + "/HarkenStudio";
+    macBundleA.source = harken::hub::VersionSource::LocalBuild;
+
+    harken::hub::InstalledVersion macBundleB = macBundleA;
+    macBundleB.buildId = "local-user-mac2";
+    macBundleB.installPath = "/Applications/StudioB.app/Contents/MacOS";
+    macBundleB.executablePath = macBundleB.installPath + "/HarkenStudio";
+
+    const auto macSuffixes = VersionScanner::disambiguationSuffixes({macBundleA, macBundleB});
+    EXPECT_EQ(macSuffixes.value(macBundleA.buildId), QStringLiteral(" (Standalone, StudioA.app)"));
+    EXPECT_EQ(macSuffixes.value(macBundleB.buildId), QStringLiteral(" (Standalone, StudioB.app)"));
+
+    harken::hub::InstalledVersion emptyPathA = macBundleA;
+    emptyPathA.buildId = "local-user-fallback1";
+    emptyPathA.installPath.clear();
+    emptyPathA.executablePath.clear();
+
+    harken::hub::InstalledVersion emptyPathB = emptyPathA;
+    emptyPathB.buildId = "local-user-fallback2";
+
+    const auto fallbackSuffixes = VersionScanner::disambiguationSuffixes({emptyPathA, emptyPathB});
+    EXPECT_EQ(fallbackSuffixes.value(emptyPathA.buildId), QStringLiteral(" (Standalone, local-user-fallback1)"));
+    EXPECT_EQ(fallbackSuffixes.value(emptyPathB.buildId), QStringLiteral(" (Standalone, local-user-fallback2)"));
+}

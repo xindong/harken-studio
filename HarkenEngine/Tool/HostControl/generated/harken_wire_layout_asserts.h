@@ -327,7 +327,7 @@ static_assert(offsetof(VnRemoteClientBus, generation) == 16,
 static_assert(offsetof(VnRemoteClientBus, peak) == 20,
               "wire table offset drift: VnRemoteClientBus.peak");
 
-static_assert(sizeof(VnConfig) == 352,
+static_assert(sizeof(VnConfig) == 376,
               "wire table size drift: VnConfig");
 static_assert(offsetof(VnConfig, structSize) == 0,
               "wire table offset drift: VnConfig.structSize");
@@ -483,6 +483,14 @@ static_assert(offsetof(VnConfig, maxActionCooldownRows) == 344,
               "wire table offset drift: VnConfig.maxActionCooldownRows");
 static_assert(offsetof(VnConfig, reserved12) == 348,
               "wire table offset drift: VnConfig.reserved12");
+static_assert(offsetof(VnConfig, scheduleLeadBlocks) == 352,
+              "wire table offset drift: VnConfig.scheduleLeadBlocks");
+static_assert(offsetof(VnConfig, reserved13) == 356,
+              "wire table offset drift: VnConfig.reserved13");
+static_assert(offsetof(VnConfig, scheduleHorizonFrames) == 360,
+              "wire table offset drift: VnConfig.scheduleHorizonFrames");
+static_assert(offsetof(VnConfig, maxTransactionSpanFrames) == 368,
+              "wire table offset drift: VnConfig.maxTransactionSpanFrames");
 
 static_assert(sizeof(VnPCMDesc) == 48,
               "wire table size drift: VnPCMDesc");
@@ -1356,7 +1364,7 @@ static_assert(offsetof(VnCanonicalPackSetMemberV2, operation) == 4,
 static_assert(offsetof(VnCanonicalPackSetMemberV2, source) == 8,
               "wire table offset drift: VnCanonicalPackSetMemberV2.source");
 
-static_assert(sizeof(VnCanonicalPackSetActivationDescV2) == 64,
+static_assert(sizeof(VnCanonicalPackSetActivationDescV2) == 72,
               "wire table size drift: VnCanonicalPackSetActivationDescV2");
 static_assert(offsetof(VnCanonicalPackSetActivationDescV2, structSize) == 0,
               "wire table offset drift: VnCanonicalPackSetActivationDescV2.structSize");
@@ -1380,6 +1388,8 @@ static_assert(offsetof(VnCanonicalPackSetActivationDescV2, outputMemberStructSiz
               "wire table offset drift: VnCanonicalPackSetActivationDescV2.outputMemberStructSize");
 static_assert(offsetof(VnCanonicalPackSetActivationDescV2, outputMembers) == 56,
               "wire table offset drift: VnCanonicalPackSetActivationDescV2.outputMembers");
+static_assert(offsetof(VnCanonicalPackSetActivationDescV2, expectedFileHashes) == 64,
+              "wire table offset drift: VnCanonicalPackSetActivationDescV2.expectedFileHashes");
 
 static_assert(sizeof(VnPackVariableFactV1) == 56,
               "wire table size drift: VnPackVariableFactV1");
@@ -1461,7 +1471,7 @@ static_assert(offsetof(VnPackOccurrenceFactV1, fixedGainLinear) == 100,
 static_assert(offsetof(VnPackOccurrenceFactV1, durationSeconds) == 104,
               "wire table offset drift: VnPackOccurrenceFactV1.durationSeconds");
 
-static_assert(sizeof(VnPackInspectDescV1) == 128,
+static_assert(sizeof(VnPackInspectDescV1) == 144,
               "wire table size drift: VnPackInspectDescV1");
 static_assert(offsetof(VnPackInspectDescV1, structSize) == 0,
               "wire table offset drift: VnPackInspectDescV1.structSize");
@@ -1491,6 +1501,10 @@ static_assert(offsetof(VnPackInspectDescV1, occurrences) == 112,
               "wire table offset drift: VnPackInspectDescV1.occurrences");
 static_assert(offsetof(VnPackInspectDescV1, media) == 120,
               "wire table offset drift: VnPackInspectDescV1.media");
+static_assert(offsetof(VnPackInspectDescV1, utf8ContainmentRoot) == 128,
+              "wire table offset drift: VnPackInspectDescV1.utf8ContainmentRoot");
+static_assert(offsetof(VnPackInspectDescV1, expectedFileBytes) == 136,
+              "wire table offset drift: VnPackInspectDescV1.expectedFileBytes");
 
 static_assert(sizeof(VnPackInspectReportV1) == 112,
               "wire table size drift: VnPackInspectReportV1");
@@ -3234,6 +3248,21 @@ static_assert(offsetof(VnAbiVersionInfo, major) == 4,
 static_assert(offsetof(VnAbiVersionInfo, minor) == 8,
               "wire table offset drift: VnAbiVersionInfo.minor");
 
+static_assert(sizeof(VnHostOutputFormatV1) == 24,
+              "wire table size drift: VnHostOutputFormatV1");
+static_assert(offsetof(VnHostOutputFormatV1, structSize) == 0,
+              "wire table offset drift: VnHostOutputFormatV1.structSize");
+static_assert(offsetof(VnHostOutputFormatV1, sampleRate) == 4,
+              "wire table offset drift: VnHostOutputFormatV1.sampleRate");
+static_assert(offsetof(VnHostOutputFormatV1, channelCount) == 8,
+              "wire table offset drift: VnHostOutputFormatV1.channelCount");
+static_assert(offsetof(VnHostOutputFormatV1, channelLayout) == 12,
+              "wire table offset drift: VnHostOutputFormatV1.channelLayout");
+static_assert(offsetof(VnHostOutputFormatV1, blockFrames) == 16,
+              "wire table offset drift: VnHostOutputFormatV1.blockFrames");
+static_assert(offsetof(VnHostOutputFormatV1, reserved0) == 20,
+              "wire table offset drift: VnHostOutputFormatV1.reserved0");
+
 static_assert(sizeof(VnPackFormatVersionInfo) == 12,
               "wire table size drift: VnPackFormatVersionInfo");
 static_assert(offsetof(VnPackFormatVersionInfo, structSize) == 0,
@@ -3461,17 +3490,6 @@ static_assert(offsetof(VnByteSourceDescV1, readAt) == 24,
               "wire table offset drift: VnByteSourceDescV1.readAt");
 static_assert(offsetof(VnByteSourceDescV1, release) == 32,
               "wire table offset drift: VnByteSourceDescV1.release");
-
-static_assert(sizeof(VnStreamSourceInfoV1) == 16,
-              "wire table size drift: VnStreamSourceInfoV1");
-static_assert(offsetof(VnStreamSourceInfoV1, structSize) == 0,
-              "wire table offset drift: VnStreamSourceInfoV1.structSize");
-static_assert(offsetof(VnStreamSourceInfoV1, state) == 4,
-              "wire table offset drift: VnStreamSourceInfoV1.state");
-static_assert(offsetof(VnStreamSourceInfoV1, result) == 8,
-              "wire table offset drift: VnStreamSourceInfoV1.result");
-static_assert(offsetof(VnStreamSourceInfoV1, reserved0) == 12,
-              "wire table offset drift: VnStreamSourceInfoV1.reserved0");
 
 static_assert(sizeof(VnPlaybackReadinessMemberV1) == 160,
               "wire table size drift: VnPlaybackReadinessMemberV1");
@@ -4069,6 +4087,60 @@ static_assert(offsetof(VnPreviewPlaybackPathV2, outputBusId) == 48,
               "wire table offset drift: VnPreviewPlaybackPathV2.outputBusId");
 static_assert(offsetof(VnPreviewPlaybackPathV2, rows) == 64,
               "wire table offset drift: VnPreviewPlaybackPathV2.rows");
+
+static_assert(sizeof(VnPackExternalMediaRowV1) == 24,
+              "wire table size drift: VnPackExternalMediaRowV1");
+static_assert(offsetof(VnPackExternalMediaRowV1, mediaId) == 0,
+              "wire table offset drift: VnPackExternalMediaRowV1.mediaId");
+static_assert(offsetof(VnPackExternalMediaRowV1, languageOffset) == 16,
+              "wire table offset drift: VnPackExternalMediaRowV1.languageOffset");
+static_assert(offsetof(VnPackExternalMediaRowV1, languageBytes) == 20,
+              "wire table offset drift: VnPackExternalMediaRowV1.languageBytes");
+
+static_assert(sizeof(VnPackExternalMediaInspectDescV1) == 72,
+              "wire table size drift: VnPackExternalMediaInspectDescV1");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, structSize) == 0,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.structSize");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, flags) == 4,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.flags");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, utf8Path) == 8,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.utf8Path");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, pack) == 16,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.pack");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, maxMetadataBytes) == 40,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.maxMetadataBytes");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, rowCapacity) == 48,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.rowCapacity");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, languageCapacity) == 52,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.languageCapacity");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, rows) == 56,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.rows");
+static_assert(offsetof(VnPackExternalMediaInspectDescV1, languages) == 64,
+              "wire table offset drift: VnPackExternalMediaInspectDescV1.languages");
+
+static_assert(sizeof(VnPackExternalMediaInspectReportV1) == 16,
+              "wire table size drift: VnPackExternalMediaInspectReportV1");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, structSize) == 0,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.structSize");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, rowCount) == 4,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.rowCount");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, languageBytes) == 8,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.languageBytes");
+static_assert(offsetof(VnPackExternalMediaInspectReportV1, reserved0) == 12,
+              "wire table offset drift: VnPackExternalMediaInspectReportV1.reserved0");
+
+static_assert(sizeof(VnMediaSourceResolverV1) == 32,
+              "wire table size drift: VnMediaSourceResolverV1");
+static_assert(offsetof(VnMediaSourceResolverV1, structSize) == 0,
+              "wire table offset drift: VnMediaSourceResolverV1.structSize");
+static_assert(offsetof(VnMediaSourceResolverV1, flags) == 4,
+              "wire table offset drift: VnMediaSourceResolverV1.flags");
+static_assert(offsetof(VnMediaSourceResolverV1, userData) == 8,
+              "wire table offset drift: VnMediaSourceResolverV1.userData");
+static_assert(offsetof(VnMediaSourceResolverV1, resolve) == 16,
+              "wire table offset drift: VnMediaSourceResolverV1.resolve");
+static_assert(offsetof(VnMediaSourceResolverV1, release) == 24,
+              "wire table offset drift: VnMediaSourceResolverV1.release");
 
 } // namespace harkenremote
 

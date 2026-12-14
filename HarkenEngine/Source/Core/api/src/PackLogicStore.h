@@ -415,6 +415,8 @@ VnResult LoadCanonicalPack(Engine& engine, const VnPackLoadDesc* desc,
 VnResult LoadProvisionalCanonicalContentForTests(
     Engine& engine, const VnPackLoadDesc* desc, VnPackHandle* outHandle,
     std::vector<PCMRegistry::PreparedPackSamples>* samples = nullptr);
+VnResult ReplaceProvisionalCanonicalContentForTests(Engine& engine, VnPackHandle handle,
+    const VnPackLoadDesc* desc, std::vector<PCMRegistry::PreparedPackSamples>* samples);
 VnResult UnloadCanonicalPack(Engine& engine, VnPackHandle handle,
                              std::uint32_t flags);
 VnResult ReplaceCanonicalPack(Engine& engine, VnPackHandle handle,

@@ -4317,6 +4317,7 @@ typedef enum
     ma_channel_mix_mode_rectangular = 0,   /* Simple averaging based on the plane(s) the channel is sitting on. */
     ma_channel_mix_mode_simple,            /* Drop excess channels; zeroed out extra channels. */
     ma_channel_mix_mode_custom_weights,    /* Use custom weights specified in ma_channel_converter_config. */
+    ma_channel_mix_mode_fold_only,         /* Harken: fold missing inputs but leave unused output speakers silent. */
     ma_channel_mix_mode_default = ma_channel_mix_mode_rectangular
 } ma_channel_mix_mode;
 
@@ -26652,6 +26653,9 @@ static ma_result ma_context_uninit__winmm(ma_context* pContext)
     MA_ASSERT(pContext != NULL);
     MA_ASSERT(pContext->backend == ma_backend_winmm);
 
+#if defined(MA_WIN32_DESKTOP)
+    ma_dlclose(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL);
+#endif
     ma_dlclose(ma_context_get_log(pContext), pContext->winmm.hWinMM);
     return MA_SUCCESS;
 }
@@ -26666,6 +26670,23 @@ static ma_result ma_context_init__winmm(ma_context* pContext, const ma_context_c
     if (pContext->winmm.hWinMM == NULL) {
         return MA_NO_BACKEND;
     }
+
+#if defined(MA_WIN32_DESKTOP)
+    /* Only WinMM reads extended device names from the registry. */
+    pContext->win32.hAdvapi32DLL = ma_dlopen(ma_context_get_log(pContext), "advapi32.dll");
+    if (pContext->win32.hAdvapi32DLL == NULL) {
+        ma_dlclose(ma_context_get_log(pContext), pContext->winmm.hWinMM);
+        return MA_FAILED_TO_INIT_BACKEND;
+    }
+    pContext->win32.RegOpenKeyExA    = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL, "RegOpenKeyExA");
+    pContext->win32.RegCloseKey      = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL, "RegCloseKey");
+    pContext->win32.RegQueryValueExA = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL, "RegQueryValueExA");
+    if (pContext->win32.RegOpenKeyExA == NULL || pContext->win32.RegCloseKey == NULL || pContext->win32.RegQueryValueExA == NULL) {
+        ma_dlclose(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL);
+        ma_dlclose(ma_context_get_log(pContext), pContext->winmm.hWinMM);
+        return MA_FAILED_TO_INIT_BACKEND;
+    }
+#endif
 
     pContext->winmm.waveOutGetNumDevs      = ma_dlsym(ma_context_get_log(pContext), pContext->winmm.hWinMM, "waveOutGetNumDevs");
     pContext->winmm.waveOutGetDevCapsA     = ma_dlsym(ma_context_get_log(pContext), pContext->winmm.hWinMM, "waveOutGetDevCapsA");
@@ -41436,7 +41457,6 @@ static ma_result ma_context_uninit_backend_apis__win32(ma_context* pContext)
 
     #if defined(MA_WIN32_DESKTOP)
         ma_dlclose(ma_context_get_log(pContext), pContext->win32.hUser32DLL);
-        ma_dlclose(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL);
     #endif
 
     ma_dlclose(ma_context_get_log(pContext), pContext->win32.hOle32DLL);
@@ -41459,17 +41479,6 @@ static ma_result ma_context_init_backend_apis__win32(ma_context* pContext)
 
         pContext->win32.GetForegroundWindow = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hUser32DLL, "GetForegroundWindow");
         pContext->win32.GetDesktopWindow    = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hUser32DLL, "GetDesktopWindow");
-
-
-        /* Advapi32.dll */
-        pContext->win32.hAdvapi32DLL = ma_dlopen(ma_context_get_log(pContext), "advapi32.dll");
-        if (pContext->win32.hAdvapi32DLL == NULL) {
-            return MA_FAILED_TO_INIT_BACKEND;
-        }
-
-        pContext->win32.RegOpenKeyExA    = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL, "RegOpenKeyExA");
-        pContext->win32.RegCloseKey      = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL, "RegCloseKey");
-        pContext->win32.RegQueryValueExA = (ma_proc)ma_dlsym(ma_context_get_log(pContext), pContext->win32.hAdvapi32DLL, "RegQueryValueExA");
     #endif
 
     /* Ole32.dll */
@@ -53917,6 +53926,7 @@ MA_API ma_result ma_channel_converter_init_preallocated(const ma_channel_convert
                 */
             } break;
 
+            case ma_channel_mix_mode_fold_only:
             case ma_channel_mix_mode_rectangular:
             default:
             {
@@ -53931,7 +53941,7 @@ MA_API ma_result ma_channel_converter_init_preallocated(const ma_channel_convert
 
                                 if (ma_is_spatial_channel_position(channelPosOut)) {
                                     float weight = 0;
-                                    if (pConverter->mixingMode == ma_channel_mix_mode_rectangular) {
+                                    if (pConverter->mixingMode == ma_channel_mix_mode_rectangular || pConverter->mixingMode == ma_channel_mix_mode_fold_only) {
                                         weight = ma_calculate_channel_position_rectangular_weight(channelPosIn, channelPosOut);
                                     }
 
@@ -53950,6 +53960,8 @@ MA_API ma_result ma_channel_converter_init_preallocated(const ma_channel_convert
                         }
                     }
                 }
+
+                if (pConverter->mixingMode == ma_channel_mix_mode_fold_only) break;
 
                 /* Unmapped output channels. */
                 for (iChannelOut = 0; iChannelOut < pConverter->channelsOut; ++iChannelOut) {

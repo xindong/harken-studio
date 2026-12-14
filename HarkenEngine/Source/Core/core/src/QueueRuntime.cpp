@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include "harken/core/detail/SequenceQueueOrder.h"
 #include <utility>
 #include <cassert>
 
@@ -4880,15 +4881,22 @@ QueueFailureDisposition QueueInstanceTable::FailContainerBeforeConditional(
     return QueueFailureDisposition::NewlyFailed;
 }
 
+std::span<const std::uint32_t> BuildSequenceQueueOrder(
+    const ContainerProgramViewV3& program, std::span<std::uint32_t> scratch) noexcept {
+    auto order = detail::SequenceQueueChildIndices(program, scratch);
+    for (auto& index : order) index = program.children[index].stableChildOrdinal;
+    return order;
+}
+
 QueueSequenceStepStatus ResolveSequenceQueueStep(
-    const ContainerProgramViewV3& program,
+    const ContainerProgramViewV3& program, std::span<const std::uint32_t> order,
     const EffectiveQueueState& current,
     EffectiveQueueState* outNext) noexcept {
     if (outNext == nullptr ||
         program.mode != ContainerModeV1::SequenceQueue ||
         program.childCount == 0 || program.children == nullptr ||
-        current.version == 0 || current.cursor >= program.childCount ||
-        program.children[current.cursor].stableChildOrdinal !=
+        order.size() != program.childCount || current.version == 0 || current.cursor >= order.size() ||
+        order[current.cursor] !=
             current.currentChildOrdinal ||
         current.version == UINT64_MAX ||
         current.selectionOrdinal == UINT64_MAX) {
@@ -4906,8 +4914,7 @@ QueueSequenceStepStatus ResolveSequenceQueueStep(
         next.cursor = 0;
         ++next.cycleOrdinal;
     }
-    next.currentChildOrdinal =
-        program.children[next.cursor].stableChildOrdinal;
+    next.currentChildOrdinal = order[next.cursor];
     *outNext = next;
     return QueueSequenceStepStatus::Successor;
 }

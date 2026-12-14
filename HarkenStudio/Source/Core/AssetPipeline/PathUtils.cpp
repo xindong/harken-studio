@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QRegularExpression>
 
+#include <filesystem>
+
 namespace harken::studio {
 
 namespace {
@@ -167,6 +169,14 @@ QString PathUtils::toAbsolutePath(const QString& relativePath, const QString& pr
 
     QDir projectDir(projectRoot);
     return QDir::cleanPath(projectDir.absoluteFilePath(normalized));
+}
+
+bool PathUtils::isSamePath(const QString& first, const QString& second)
+{
+    if (first == second) return true;
+    std::error_code error;
+    return std::filesystem::equivalent(std::filesystem::path(first.toStdU16String()),
+        std::filesystem::path(second.toStdU16String()), error);
 }
 
 QString PathUtils::normalizeToUnix(const QString& path)

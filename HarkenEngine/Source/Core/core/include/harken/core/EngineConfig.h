@@ -138,6 +138,7 @@ struct EngineConfig {
     std::uint32_t InitialRenderVoices() const noexcept {
         return automaticRenderVoices ? VoiceCapacityModel::kInitialRenderVoices : voiceCapacity.Render();
     }
+    bool hostDevice = false;
     std::uint32_t maxBuses = 1; // Initial Master directory; not an admission limit.
     bool automaticStopTransport = true;
     std::uint32_t commandQueueDepth = 256;

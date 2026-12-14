@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "HarkenApiInternal.h"
 #include "harken/render/BusActivityPlan.h"
+#include <map>
 
 namespace harken {
 WorldInstallStatus PrepareSignalPublication(Engine& engine,
@@ -79,8 +80,19 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
             return PrepareSignalPublication(engine, {}, {}, {}, 1, topology, out);
         std::vector<SignalPropertyInput> properties;
         std::vector<SignalEndpointRefV1> endpoints;
+        // Keep the published route once, but prove membership with each owner's
+        // actual fingerprint. Only the media revision may distinguish the copies.
+        struct SoundSource {
+            std::uint64_t fingerprint;
+            const PlayablePropertyProgramViewV1* property = nullptr;
+            const PackComposition::PublishedOwner* owner = nullptr;
+            bool locallyRouted = false;
+        };
+        std::map<VnObjectId, SoundSource> soundSources;
         for (const auto& relation : published->signalRelations) {
             endpoints.push_back(relation.source); endpoints.push_back(relation.target);
+            if (relation.source.kind == SignalEndpointKindV1::Sound)
+                soundSources.emplace(relation.source.stableId, SoundSource{relation.source.expectedPropertyFingerprint});
         }
         for (const auto& receiver : published->signalReceivers) endpoints.push_back(receiver.target);
         std::sort(endpoints.begin(), endpoints.end(), [](const auto& a, const auto& b) {
@@ -99,20 +111,45 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
             if (!endpoints.empty()) {
                 const ProgramSourceIdentityV1 source{published->compositeGeneration, owner.packStableId,
                     owner.partitionRevision, 0, owner.view.sourceBodyVintage};
-                for (std::uint32_t i = 0; i < owner.view.playablePropertyCount; ++i)
-                    properties.push_back({owner.view.playableProperties + i, source});
+                for (std::uint32_t i = 0; i < owner.view.playablePropertyCount; ++i) {
+                    const auto& property = owner.view.playableProperties[i];
+                    properties.push_back({&property, source});
+                    const auto it = soundSources.find(property.stableId);
+                    if (it != soundSources.end() && it->second.fingerprint == property.programSemanticFingerprint) {
+                        it->second.property = &property;
+                        it->second.owner = &owner;
+                    }
+                }
+                for (const auto& route : std::span(owner.view.signalRelations, owner.view.signalRelationCount)) {
+                    if (route.source.kind != SignalEndpointKindV1::Sound) continue;
+                    const auto it = soundSources.find(route.source.stableId);
+                    if (it != soundSources.end() && it->second.owner == &owner)
+                        it->second.locallyRouted = true;
+                }
             }
         }
+        const auto equivalentSource = [&](const PlayablePropertyProgramViewV1& property) -> std::uint64_t {
+            const auto found = soundSources.find(property.stableId);
+            if (found == soundSources.end() || !found->second.locallyRouted ||
+                found->second.fingerprint == property.programSemanticFingerprint) return 0;
+            auto copy = property;
+            copy.contentRevision = found->second.property->contentRevision;
+            return ComputePlayablePropertyFingerprintV1(copy) == found->second.fingerprint
+                ? found->second.fingerprint : 0;
+        };
+        for (auto& input : properties) input.equivalentSourceFingerprint = equivalentSource(*input.property);
         std::vector<SignalRetainedDefinitionInput> retained;
         struct Context {
             const std::vector<SignalEndpointRefV1>& endpoints;
             std::vector<SignalRetainedDefinitionInput>& retained;
-        } context{endpoints, retained};
+            const decltype(equivalentSource)& equivalent;
+        } context{endpoints, retained, equivalentSource};
         if (!endpoints.empty()) engine.packComposition.ForEachRetainedDefinition(&context,
             [](void* opaque, const PackPlaybackView& view, const PackClosureOwnerSnapshot& owner,
                const ProgramSourceIdentityV1& source) {
                 auto& context = *static_cast<Context*>(opaque);
-                const auto add = [&](playableproperties::ContentPropertyKindV1 kind, VnObjectId id, std::uint64_t fingerprint) {
+                const auto add = [&](playableproperties::ContentPropertyKindV1 kind, VnObjectId id, std::uint64_t fingerprint,
+                                     std::uint64_t equivalent = 0) {
                     if (kind != playableproperties::ContentPropertyKindV1::Sound &&
                         kind != playableproperties::ContentPropertyKindV1::Container) return;
                     const auto endpointKind = kind == playableproperties::ContentPropertyKindV1::Sound
@@ -121,14 +158,14 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
                     const auto found = std::lower_bound(context.endpoints.begin(), context.endpoints.end(), key,
                         [](const auto& endpoint, const auto& key) { return std::pair(endpoint.kind, endpoint.stableId) < key; });
                     if (found == context.endpoints.end() || std::pair(found->kind, found->stableId) != key ||
-                        found->expectedPropertyFingerprint != fingerprint) return;
+                        (found->expectedPropertyFingerprint != fingerprint && found->expectedPropertyFingerprint != equivalent)) return;
                     if (endpointKind == SignalEndpointKindV1::Container &&
                         !view.ResolveContainer(id, found->expectedProgramFingerprint)) return;
-                    context.retained.push_back({endpointKind, id, fingerprint, source});
+                    context.retained.push_back({endpointKind, id, fingerprint, source, equivalent});
                 };
                 for (std::uint32_t i = 0; i < owner.definitionView.playablePropertyCount; ++i) {
                     const auto& property = owner.definitionView.playableProperties[i];
-                    add(property.contentPropertyKind, property.stableId, property.programSemanticFingerprint);
+                    add(property.contentPropertyKind, property.stableId, property.programSemanticFingerprint, context.equivalent(property));
                     for (std::uint32_t j = 0; j < property.structuralAncestorCount; ++j) {
                         const auto& ancestor = property.structuralAncestors[j];
                         add(ancestor.contentPropertyKind, ancestor.stableId, ancestor.programSemanticFingerprint);
@@ -490,6 +527,27 @@ void ServiceBusActivity(Engine& engine) noexcept {
     const auto topology = engine.buses.AcceptedTopology();
     const auto* current = engine.buses.AcceptedActivity();
     if (!topology.valid || current == nullptr) return;
+    const auto hold = engine.config.mixRate.SampleRate() / 2;
+    const auto locallyReady = [hold](const BusTree::WorkObservation& fact) {
+        return fact.rendered && fact.localRecoveryReady && !fact.inputActive &&
+            !fact.detectorActive && !fact.physicalVoice && fact.quietFrames >= hold;
+    };
+    if ((!topology.signals || topology.signals->NodeCount() == 0) &&
+        (!current->signals || current->signals->NodeCount() == 0) &&
+        current->order.size() == topology.orderCount &&
+        std::equal(current->order.begin(), current->order.end(), topology.order)) {
+        // All buses already have work. Only a non-master bus ready to sleep
+        // can change this selection, regardless of other owners or routes.
+        const bool needsSelection = std::any_of(current->working.begin(), current->working.end(),
+            [&](const auto& binding) {
+                if (engine.buses.AcceptedWorkRef(binding.bus) != binding.work) return true;
+                BusTree::WorkObservation fact;
+                return binding.bus.index != 0 &&
+                    engine.buses.CaptureWorkObservation(binding.bus, binding.work, fact) &&
+                    locallyReady(fact);
+            });
+        if (!needsSelection) return;
+    }
     CommandQueue::BatchReservation reservation;
     CommandQueue::PreparedBatchProof proof;
     try {
@@ -506,11 +564,9 @@ void ServiceBusActivity(Engine& engine) noexcept {
         const bool signalFacts = current->signals && current->signals->CaptureActivityObservation(signals);
         if (signalFacts) block = std::max(block, signals.blockSequence);
         if (block == 0) return;
-        const auto hold = engine.config.mixRate.SampleRate() / 2;
         for (std::size_t i = 0; i < facts.size(); ++i) {
             const auto& fact = facts[i];
-            if (fact.blockSequence != block || !fact.rendered || !fact.localRecoveryReady ||
-                fact.inputActive || fact.detectorActive || fact.physicalVoice || fact.quietFrames < hold)
+            if (fact.blockSequence != block || !locallyReady(fact))
                 roots.buses.push_back(current->working[i].bus);
         }
         std::vector<std::uint32_t> formalDefinitions;

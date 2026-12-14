@@ -1,11 +1,15 @@
 #include "UI/ProjectsPage.h"
+#include "Platform/ProcessScan.h"
 #include "Projects/ProjectStore.h"
+#include "Versions/LocalBuildRegistry.h"
 #include "Versions/StudioLaunchTarget.h"
+#include "Versions/VersionScanner.h"
 
 #include <gtest/gtest.h>
 #include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -330,4 +334,241 @@ TEST_F(ProjectsPageSelectionTest, ExplicitCreateVersionSurvivesGuidanceAndRefres
     page->show();
     create->click();
     EXPECT_EQ(versions->currentData().toString(), latest.buildId);
+}
+
+TEST_F(ProjectsPageSelectionTest, MissingProjectsExposeDirectRemovalAndBatchCleanupWithoutTouchingRemainingFiles)
+{
+    auto* cleanup = page->findChild<QPushButton*>(QStringLiteral("cleanupMissingProjectsButton"));
+    ASSERT_NE(cleanup, nullptr);
+    EXPECT_FALSE(cleanup->isVisible());
+
+    ASSERT_TRUE(QFile::remove(dir.filePath("Bravo.hsp")));
+    ASSERT_TRUE(QFile::remove(dir.filePath("Alpha.hsp")));
+    ASSERT_TRUE(QFile::remove(dir.filePath("Charlie.hsp")));
+    page->refresh();
+
+    ASSERT_TRUE(QTest::qWaitFor([&]() {
+        return cleanup->isVisible() && cleanup->text().contains(QStringLiteral("3"));
+    }, 5000));
+    ASSERT_EQ(table->rowCount(), 3);
+
+    int alphaRow = -1;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const QString path = table->item(row, 0)->data(Qt::UserRole + 1).toString();
+        auto* cell = table->cellWidget(row, 3);
+        ASSERT_NE(cell, nullptr);
+        auto* action = cell->findChild<QPushButton*>();
+        ASSERT_NE(action, nullptr);
+        EXPECT_EQ(action->text(), QStringLiteral("Remove"));
+        if (path.endsWith(QStringLiteral("Alpha.hsp"))) {
+            alphaRow = row;
+            EXPECT_TRUE(table->item(row, 0)->text().contains(QStringLiteral("File not found")));
+        }
+    }
+    ASSERT_GE(alphaRow, 0);
+
+    table->cellWidget(alphaRow, 3)->findChild<QPushButton*>()->click();
+    ASSERT_EQ(table->rowCount(), 2);
+    EXPECT_TRUE(cleanup->isVisible());
+    EXPECT_TRUE(cleanup->text().contains(QStringLiteral("2")));
+
+    QFile restored(dir.filePath("Charlie.hsp"));
+    ASSERT_TRUE(restored.open(QIODevice::WriteOnly));
+    ASSERT_GT(restored.write(R"({"harkenDocument":{"type":"project.root"}})"), 0);
+    restored.close();
+
+    cleanup->click();
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_TRUE(table->item(0, 0)->data(Qt::UserRole + 1).toString().endsWith(QStringLiteral("Charlie.hsp")));
+    EXPECT_TRUE(QFileInfo::exists(dir.filePath("Charlie.hsp")));
+    ASSERT_TRUE(QTest::qWaitFor([&]() { return !cleanup->isVisible(); }, 5000));
+}
+
+class ProjectsPageLaunchTest : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(dir.isValid());
+        qputenv("HARKEN_HUB_USER_ROOT", dir.filePath("user").toUtf8());
+        qputenv("HARKEN_HUB_MACHINE_ROOT", dir.filePath("machine").toUtf8());
+        ASSERT_TRUE(store.open(dir.filePath("projects.db")));
+        harken::hub::LocalBuildRecord local;
+        QString error;
+        ASSERT_TRUE(harken::hub::LocalBuildRegistry::probe(
+            QString::fromUtf8(HARKEN_HUB_STUDIO_FIXTURE), &local, &error)) << error.toStdString();
+        ASSERT_TRUE(harken::hub::LocalBuildRegistry::upsert(local, &error)) << error.toStdString();
+        versions = harken::hub::VersionScanner::scanLocalBuilds();
+        ASSERT_EQ(versions.size(), 1u);
+        projectPath = dir.filePath(QStringLiteral("Demo.hsp"));
+        QFile project(projectPath);
+        ASSERT_TRUE(project.open(QIODevice::WriteOnly));
+        ASSERT_GT(project.write(QJsonDocument(QJsonObject{{"harkenDocument", QJsonObject{
+            {"type", "project.root"}, {"savedStudioVersion", versions.front().semanticVersion}}}}).toJson()), 0);
+        project.close();
+        QFile scenario(projectPath + QStringLiteral(".scenario.json"));
+        ASSERT_TRUE(scenario.open(QIODevice::WriteOnly));
+        ASSERT_GT(scenario.write("{}"), 0);
+        scenario.close();
+        harken::hub::ProjectRecord record;
+        record.canonicalPath = projectPath;
+        record.displayName = QStringLiteral("Demo");
+        ASSERT_TRUE(store.addProject(record));
+        page = std::make_unique<harken::hub::ProjectsPage>(&store);
+        page->setVersionsProvider([this]() { return versions; });
+        page->resize(1100, 600);
+        page->show();
+        table = page->findChild<QTableWidget*>();
+        ASSERT_NE(table, nullptr);
+        QCoreApplication::processEvents();
+    }
+
+    void TearDown() override
+    {
+        for (qint64 pid : launchedPids) {
+            if (pid > 0) {
+                harken::hub::terminateProcessById(pid);
+                (void)QTest::qWaitFor([pid]() {
+                    return harken::hub::executablePathForPid(pid).isEmpty();
+                }, 5000);
+            }
+        }
+        page.reset();
+        QThreadPool::globalInstance()->waitForDone(5000);
+        QCoreApplication::processEvents();
+        qunsetenv("HARKEN_HUB_USER_ROOT");
+        qunsetenv("HARKEN_HUB_MACHINE_ROOT");
+    }
+
+    qint64 launchPid() const
+    {
+        QFile file(projectPath + QStringLiteral(".launch.json"));
+        if (!file.open(QIODevice::ReadOnly))
+            return 0;
+        return QJsonDocument::fromJson(file.readAll()).object()
+            .value(QStringLiteral("pid")).toInteger();
+    }
+
+    QPushButton* rowLaunchButton() const
+    {
+        QWidget* cell = table->cellWidget(0, 3);
+        return cell ? cell->findChild<QPushButton*>() : nullptr;
+    }
+
+    void clickLaunch()
+    {
+        auto* button = rowLaunchButton();
+        ASSERT_NE(button, nullptr);
+        button->click();
+    }
+
+    QTemporaryDir dir;
+    harken::hub::ProjectStore store;
+    std::vector<harken::hub::InstalledVersion> versions;
+    QString projectPath;
+    QList<qint64> launchedPids;
+    std::unique_ptr<harken::hub::ProjectsPage> page;
+    QTableWidget* table = nullptr;
+};
+
+TEST_F(ProjectsPageLaunchTest, EarlierLaunchTimeoutCannotClearALaterAttempt)
+{
+    clickLaunch();
+    ASSERT_TRUE(QTest::qWaitFor([&]() { return launchPid() > 0; }, 10000));
+    const qint64 firstPid = launchPid();
+    launchedPids.append(firstPid);
+
+    ASSERT_TRUE(store.recordSuccessfulOpen(
+        projectPath, QStringLiteral("Demo"), versions.front().buildId,
+        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)));
+    page->refresh();
+    auto* button = rowLaunchButton();
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->text(), QStringLiteral("Open Project"));
+    EXPECT_TRUE(button->isEnabled());
+
+    auto* pool = QThreadPool::globalInstance();
+    ASSERT_TRUE(pool->waitForDone(5000));
+    const int previousLimit = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    QSemaphore entered;
+    QSemaphore release;
+    pool->start([&]() { entered.release(); release.acquire(); });
+    bool released = false;
+    const auto unblock = qScopeGuard([&]() {
+        if (!released)
+            release.release();
+        pool->waitForDone(5000);
+        pool->setMaxThreadCount(previousLimit);
+    });
+    ASSERT_TRUE(entered.tryAcquire(1, 5000));
+
+    clickLaunch();
+    button = rowLaunchButton();
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->text(), QStringLiteral("Opening..."));
+    EXPECT_FALSE(button->isEnabled());
+
+    QTest::qWait(3800);
+    button = rowLaunchButton();
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->text(), QStringLiteral("Opening..."));
+    EXPECT_FALSE(button->isEnabled());
+
+    release.release();
+    released = true;
+    ASSERT_TRUE(QTest::qWaitFor([&]() {
+        const qint64 pid = launchPid();
+        return pid > 0 && pid != firstPid;
+    }, 15000));
+    launchedPids.append(launchPid());
+}
+
+TEST_F(ProjectsPageLaunchTest, RemovingAProjectDuringLaunchCancelsThePendingLaunch)
+{
+    auto* pool = QThreadPool::globalInstance();
+    ASSERT_TRUE(pool->waitForDone(5000));
+    const int previousLimit = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    QSemaphore entered;
+    QSemaphore release;
+    pool->start([&]() { entered.release(); release.acquire(); });
+    bool released = false;
+    const auto unblock = qScopeGuard([&]() {
+        if (!released)
+            release.release();
+        pool->waitForDone(5000);
+        pool->setMaxThreadCount(previousLimit);
+    });
+    ASSERT_TRUE(entered.tryAcquire(1, 5000));
+
+    clickLaunch();
+    auto* button = rowLaunchButton();
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->text(), QStringLiteral("Opening..."));
+
+    bool visited = false;
+    QTimer::singleShot(0, page.get(), [&]() {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        ASSERT_NE(menu, nullptr);
+        const auto close = qScopeGuard([&]() { menu->close(); });
+        visited = true;
+        menu->actions().last()->trigger();
+    });
+    auto* menuButton = table->cellWidget(0, 3)->findChild<QToolButton*>(QStringLiteral("rowMenuButton"));
+    ASSERT_NE(menuButton, nullptr);
+    menuButton->click();
+    ASSERT_TRUE(visited);
+    EXPECT_FALSE(store.contains(projectPath));
+    EXPECT_EQ(table->rowCount(), 0);
+
+    release.release();
+    released = true;
+    ASSERT_TRUE(pool->waitForDone(5000));
+    QTest::qWait(1500);
+    QCoreApplication::processEvents();
+    const qint64 pid = launchPid();
+    if (pid > 0)
+        launchedPids.append(pid);
+    EXPECT_EQ(pid, 0);
 }

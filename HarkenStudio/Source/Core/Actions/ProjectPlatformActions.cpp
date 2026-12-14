@@ -88,6 +88,7 @@ void removeReferences(OwnerState& owner, const ProjectPlatformId& id)
     owner.fieldGroups.spatialRating.platforms.erase(scope);
     owner.fieldGroups.effects.platforms.erase(scope);
     owner.fieldGroups.conversion.platforms.erase(scope);
+    owner.fieldGroups.mediaLoading.platforms.erase(scope);
     if (auto& history = owner.fieldGroups.send.shared.localHistory)
         for (auto& row : history->sends) row.platforms.erase(scope);
     if (auto& history = owner.fieldGroups.sidechain.shared.localHistory)

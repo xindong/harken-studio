@@ -100,14 +100,15 @@ void ValidateState(const GroupState<Payload>& state, FieldGroupId group,
         AddDiagnostic(diagnostics, DiagnosticCode::InvalidMode, group, "mode");
     } else if (!scope && state.mode == FieldGroupMode::UseShared) {
         AddDiagnostic(diagnostics, DiagnosticCode::SharedUseShared, group, "mode");
-    } else if (!scope && state.mode == FieldGroupMode::Local && !state.localHistory) {
+    } else if (!state.localHistory && ((!scope && state.mode == FieldGroupMode::Local)
+               || (scope && group == FieldGroupId::MediaLoading))) {
         AddDiagnostic(diagnostics, DiagnosticCode::MissingLocalHistory,
                       group, "localHistory");
     }
     if (state.localHistory) {
         if (state.localFields == 0
             || (state.localFields & ~(scope ? FieldGroupPlatformMask(group) : FieldGroupPropertyMask(group))) != 0
-            || (!scope && state.localFields != FieldGroupPropertyMask(group)))
+            || ((!scope || group == FieldGroupId::MediaLoading) && state.localFields != FieldGroupPropertyMask(group)))
             AddDiagnostic(diagnostics, DiagnosticCode::InvalidValue, group, "values");
         auto payloadDiagnostics = ValidateFieldGroupPayload(group, *state.localHistory);
         for (const auto& diagnostic : payloadDiagnostics) {
@@ -238,6 +239,7 @@ DefinitionFieldGroups MakeRootFieldGroups(AuthoringGuid masterBusGuid)
         FieldGroupMode::Inherit, SpatialRatingFieldGroup{}};
     groups.effects.shared = {FieldGroupMode::Inherit, EffectFieldGroup{}};
     groups.conversion.shared = {FieldGroupMode::Local, ConversionFieldGroup{}};
+    groups.mediaLoading.shared = {FieldGroupMode::Local, MediaLoadingValues{}};
     return groups;
 }
 
@@ -250,6 +252,7 @@ std::string_view FieldGroupName(FieldGroupId group) noexcept
     case FieldGroupId::SpatialRating: return "spatialRating";
     case FieldGroupId::Effect: return "effect";
     case FieldGroupId::Conversion: return "conversion";
+    case FieldGroupId::MediaLoading: return "mediaLoading";
     }
     return {};
 }
@@ -262,6 +265,7 @@ std::optional<FieldGroupId> FieldGroupForField(std::string_view field) noexcept
     if (field == "sidechains") return FieldGroupId::Sidechain;
     if (field == "effects") return FieldGroupId::Effect;
     if (field == "settingsRef") return FieldGroupId::Conversion;
+    if (field == "separateMediaFile" || field == "stream") return FieldGroupId::MediaLoading;
     if (field == "spatialPanning" || field == "spatialIs3DEnabled" ||
         field == "spatialAttenuationRef" ||
         field == "spatialAttenuationDistanceScaling")
@@ -298,6 +302,8 @@ std::uint64_t FieldGroupPropertyMask(FieldGroupId group) noexcept
     case FieldGroupId::SpatialRating: return UINT64_C(0x2d00);
     case FieldGroupId::Effect: return FieldGroupFieldMask(PropertyId::SignalGraph);
     case FieldGroupId::Conversion: return FieldGroupFieldMask(ConversionFieldId::Settings);
+    case FieldGroupId::MediaLoading:
+        return FieldGroupFieldMask(MediaLoadingField::SeparateMediaFile) | FieldGroupFieldMask(MediaLoadingField::Stream);
     }
     return 0;
 }
@@ -383,6 +389,10 @@ std::vector<FieldGroupDiagnostic> ValidateFieldGroupPayload(
         if (!std::holds_alternative<ConversionFieldGroup>(payload))
             AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
         break;
+    case FieldGroupId::MediaLoading:
+        if (!std::holds_alternative<MediaLoadingValues>(payload))
+            AddDiagnostic(diagnostics, DiagnosticCode::PayloadGroupMismatch, group);
+        break;
     default:
         AddDiagnostic(diagnostics, DiagnosticCode::UnknownGroup, group);
         break;
@@ -402,6 +412,7 @@ std::vector<FieldGroupDiagnostic> ValidateDefinitionFieldGroups(
                           definition, diagnostics);
     ValidateAuthoredGroup(groups.effects, FieldGroupId::Effect, definition, diagnostics);
     ValidateAuthoredGroup(groups.conversion, FieldGroupId::Conversion, definition, diagnostics);
+    ValidateAuthoredGroup(groups.mediaLoading, FieldGroupId::MediaLoading, definition, diagnostics);
     return diagnostics;
 }
 
@@ -491,6 +502,8 @@ std::vector<FieldGroupDiagnostic> FieldGroupReferenceCatalog::Validate(
             validateReference(guid, FieldGroupReferenceKind::Conversion, "settingsRef");
         break;
     }
+    case FieldGroupId::MediaLoading:
+        break;
     case FieldGroupId::Effect: {
         const auto& effects = std::get<EffectFieldGroup>(payload).effects.entries();
         for (std::size_t i = 0; i < effects.size(); ++i) {
@@ -541,6 +554,8 @@ FieldGroupResolver::FieldGroupResolver(
                     FieldGroupId::Effect, definition.guid, diagnostics_);
                 ValidateRootGroup(definition.groups->conversion,
                     FieldGroupId::Conversion, definition.guid, diagnostics_);
+                ValidateRootGroup(definition.groups->mediaLoading,
+                    FieldGroupId::MediaLoading, definition.guid, diagnostics_);
             }
         }
         if (!harken::studio::types::IsNull(definition.guid) &&
@@ -618,6 +633,9 @@ FieldGroupResolutionResult FieldGroupResolver::Resolve(
     case FieldGroupId::Conversion:
         return ResolveGroup(definitions_, found->second, scope, group,
                             &DefinitionFieldGroups::conversion);
+    case FieldGroupId::MediaLoading:
+        return ResolveGroup(definitions_, found->second, scope, group,
+                            &DefinitionFieldGroups::mediaLoading);
     }
     return result;
 }
