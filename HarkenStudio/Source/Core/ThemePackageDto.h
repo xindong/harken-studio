@@ -31,7 +31,7 @@ enum class ThemeArrayInheritancePolicy
 struct ThemePackageContract
 {
     static constexpr int minimumSchemaVersion = 7;
-    static constexpr int maximumSchemaVersion = 7;
+    static constexpr int maximumSchemaVersion = 8;
     static constexpr ThemeUnknownFieldPolicy unknownFieldPolicy =
         ThemeUnknownFieldPolicy::Reject;
     static constexpr ThemeDeprecatedFieldPolicy deprecatedFieldPolicy =
@@ -117,6 +117,7 @@ struct ThemePaletteDto
     QString displayName;
     ThemeColorScheme colorScheme = ThemeColorScheme::Dark;
     ThemeColorOverrides colors;
+    ThemeColorSources sources;
 };
 
 struct ThemeColorDefinitionDto
@@ -134,6 +135,7 @@ struct ThemeFontRoleDto : ThemeFontOverride
 struct ThemeTokenDto
 {
     QMap<QString, QString> colors;
+    ThemeColorSources sources;
     QMap<QString, double> metrics;
     QMap<QString, ThemeFontRoleDto> fonts;
 };

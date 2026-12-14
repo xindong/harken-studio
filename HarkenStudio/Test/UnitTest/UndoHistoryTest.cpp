@@ -199,7 +199,6 @@ protected:
         ASSERT_TRUE(project.createProject(config));
         item_ = project.createItem(project.getMasterBusItem(), QStringLiteral("Bus"), harken::studio::ProjectItem::Type::Bus);
         ASSERT_NE(item_, nullptr);
-        harken::studio::PlatformContextService::instance().setAll(true);
         harken::studio::UndoRedoManager::instance().clearHistory();
     }
 
@@ -247,11 +246,8 @@ TEST_F(AuthoringEditTransactionTest, CancelledPreviewsRestoreValuesAndOverridePr
         const auto before = authoredState();
         for (const harken::studio::PlatformScope scope : {harken::studio::PlatformScope{}, harken::studio::PlatformScope{windows}, harken::studio::PlatformScope{android}}) {
             SCOPED_TRACE(scope ? scope->toString().toStdString() : "shared");
-            const auto platforms = scope
-                ? std::optional<QVector<harken::studio::ProjectPlatformId>>(QVector<harken::studio::ProjectPlatformId>{*scope})
-                : std::nullopt;
             harken::studio::PropertyEditSession edit(item_, field.field,
-                scope == harken::studio::PlatformScope{windows} ? field.overlay : field.base, nullptr, platforms);
+                scope == harken::studio::PlatformScope{windows} ? field.overlay : field.base, nullptr, scope);
             edit.preview(field.preview);
             ASSERT_NE(authoredState(), before);
             EXPECT_FALSE(harken::studio::UndoRedoManager::instance().canUndo());

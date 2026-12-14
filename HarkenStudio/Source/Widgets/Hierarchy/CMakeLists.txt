@@ -1,7 +1,7 @@
 # harken_editor_hierarchy -- STATIC library for the Hierarchy module (independent clone of ProjectExplorer).
 # Pattern: same shape as harken_editor_explorer (non-leaf, links foundation + one sibling lib).
 # Depends on: harken_editor_foundation
-#             harken_editor_common   (Hierarchy.h includes Common/DropZoneWidget.h
+#             harken_editor_common   (Hierarchy.h includes Common/AudioDropTarget.h
 #                                   for the AudioDropTarget mixin)
 
 add_library(harken_editor_hierarchy STATIC
@@ -19,7 +19,7 @@ target_include_directories(harken_editor_hierarchy PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
 
-# Foundation brings Qt6::Widgets + Core headers; harken_editor_common brings DropZoneWidget for AudioDropTarget mixin.
+# Foundation brings Qt6::Widgets + Core headers; harken_editor_common brings the AudioDropTarget mixin.
 # harken_editor_shared brings ProjectItemMenuController (S3 of factory-entry-unification).
 # harken_editor_projecttree brings the shared ProjectTreePanel/ProjectTreeWidget skeleton (Phase0 WP3 batch C).
 target_link_libraries(harken_editor_hierarchy PUBLIC

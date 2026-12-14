@@ -95,15 +95,12 @@ void TableItemDelegate::initStyleOption(QStyleOptionViewItem* option, const QMod
         if (tree->rowProgressEndColumn() >= 0) option->backgroundBrush = Qt::NoBrush;
     }
     const auto& colors = themeManager_->colors();
-    if (index.model()->headerData(index.column(), Qt::Horizontal, TableColumnAccentRole).toBool()
-        && !index.siblingAtColumn(0).data(TableGroupRole).toBool())
-        option->features |= QStyleOptionViewItem::Alternate;
     QColor text = colors.textPrimary;
     switch (static_cast<TableTextState>(index.data(TableTextRole).toInt())) {
     case TableTextState::Muted: text = colors.textSecondary; break;
-    case TableTextState::Disabled: text = colors.textDisabled; break;
+    case TableTextState::Disabled: text = colors.disabled(colors.textPrimary); break;
     case TableTextState::Error: text = colors.error; break;
-    case TableTextState::Modified: text = colors.accent; break;
+    case TableTextState::Modified: text = colors.activated; break;
     case TableTextState::Custom: {
         const auto visual = themeManager_->widgetAppearance().visual(option->widget, option->state, u"item");
         text = QtControlSkin(themeManager_->snapshot()).customValueTextColor(*option, visual);
@@ -132,31 +129,23 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     const auto numberColumn = option.widget ? option.widget->property("rowNumberColumn") : QVariant();
     const bool composite = option.widget && option.widget->property("compositeTable").toBool();
     const bool plain = numberColumn.isValid() ? index.column() != numberColumn.toInt() : composite;
-    if (composite || plain) {
-        const auto background = index.data(Qt::BackgroundRole).value<QBrush>();
-        painter->fillRect(option.rect, background.style() == Qt::NoBrush
-            ? QBrush(themeManager_->colors().bgPrimary) : background);
-    }
     if (plain) styled.state &= ~(QStyle::State_Selected | QStyle::State_HasFocus);
     const auto* tree = qobject_cast<const ProportionalTreeWidget*>(option.widget);
     const auto& colors = themeManager_->colors();
     if (tree && tree->rowProgressEndColumn() >= 0) {
-        painter->fillRect(option.rect, colors.bgPrimary);
         if (styled.state.testFlag(QStyle::State_Selected)) {
-            painter->fillRect(option.rect, colors.bgSelected);
+            painter->fillRect(option.rect, colors.selectedBackground);
         } else {
             const auto background = index.data(Qt::BackgroundRole).value<QBrush>();
             if (background.style() != Qt::NoBrush)
                 painter->fillRect(option.rect, background);
-            else if (index.model()->headerData(index.column(), Qt::Horizontal, TableColumnAccentRole).toBool())
-                painter->fillRect(option.rect, colors.bgSecondary);
         }
         const auto row = index.siblingAtColumn(0);
         const auto progress = row.data(TableRowProgressRole);
         if (progress.isValid() && !row.data(TableGroupRole).toBool()) {
             const auto state = static_cast<TableRowProgressState>(row.data(TableRowProgressStateRole).toInt());
             QColor fill = state == TableRowProgressState::Failed ? colors.error
-                : state == TableRowProgressState::Canceled ? colors.textSecondary : colors.accent;
+                : state == TableRowProgressState::Canceled ? colors.textSecondary : colors.activated;
             fill.setAlphaF(fill.alphaF() * (state == TableRowProgressState::Complete ? 28 : 40) / 255.0);
             painter->fillRect(tree->rowProgressRect(option.rect, progress.toInt()).intersected(option.rect), fill);
         }
@@ -168,12 +157,12 @@ void TableItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& opt
     }
     paintContents(painter, styled, index);
     painter->save();
-    painter->setPen(colors.borderSecondary);
+    painter->setPen(colors.tableBorder);
     const auto* table = qobject_cast<const QTableView*>(option.widget);
     if (!table || !table->showGrid())
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
     if (index.siblingAtColumn(0).data(TableDropTargetRole).toBool()) {
-        painter->setPen(colors.accent);
+        painter->setPen(colors.activated);
         painter->drawLine(option.rect.topLeft(), option.rect.topRight());
         painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
     }

@@ -10,6 +10,7 @@ class ToolBarComboBox : public QComboBox
 
 public:
     explicit ToolBarComboBox(QWidget* parent = nullptr);
+    QSize minimumSizeHint() const override;
 };
 
 class ToolBarMenuComboBox final : public MenuComboBox

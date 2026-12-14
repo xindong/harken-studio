@@ -108,9 +108,11 @@ void TransitionFadeButton::paintEvent(QPaintEvent*)
     QStyleOptionToolButton option;
     initStyleOption(&option);
     style()->drawPrimitive(QStyle::PE_PanelButtonTool, &option, &painter, this);
-    const auto& colors = ThemeManager::instance().colors();
+    const auto theme = ThemeManager::instance().snapshot();
+    const auto& colors = theme->ui.colors;
     const bool inactive = dimmed_ || !isEnabled();
-    const QColor line = inactive ? colors.textDisabled : colors.accent;
+    const QColor& fadeColor = theme->domains.curve.colors.gridFade;
+    const QColor line = inactive ? colors.disabled(fadeColor) : fadeColor;
     const auto& metrics = ThemeManager::instance().metrics();
     const int padding = metrics.spacingXSmall;
     const QRect content = rect().adjusted(padding, padding, -padding, -padding);
@@ -119,7 +121,7 @@ void TransitionFadeButton::paintEvent(QPaintEvent*)
     const QRect text = content.adjusted(curve.width() + metrics.layout.controlGap, 0, 0, 0);
     if (text.width() <= 0)
         return;
-    painter.setPen(inactive ? colors.textDisabled : colors.textPrimary);
+    painter.setPen(inactive ? colors.disabled(colors.textPrimary) : colors.textPrimary);
     painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
                      fontMetrics().elidedText(tr("%1 s").arg(formatSeconds(fade_.durationSeconds)),
                                               Qt::ElideRight, text.width()));
@@ -144,7 +146,7 @@ TransitionFadePopup::TransitionFadePopup(const QString& title,
     const auto& metrics = ThemeManager::instance().metrics().dialog;
     resize(metrics.compactWidth, metrics.compactHeight);
 
-    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("secondary"));
+    QtControlSkin::setSemanticProperty(this, "surfaceRole", QStringLiteral("popup"));
 
     auto* layout = new QVBoxLayout(this);
     ThemeLayout::margins(layout, ThemeLayout::Space::Panel);

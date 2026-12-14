@@ -4,6 +4,7 @@
 #include "ParameterPresenterRegistry.h"
 
 #include <QColor>
+#include <QPainter>
 #include <QMap>
 #include <QMetaType>
 #include <QString>
@@ -13,6 +14,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace harken::studio {
 
@@ -31,6 +33,26 @@ enum class ThemeStateLayer
 };
 
 inline constexpr int ThemeSoftTintAlpha = 36;
+inline constexpr int ThemeLassoFillAlpha = 48;
+
+inline QColor themeLassoFill(const QColor& lasso)
+{
+    QColor fill = lasso;
+    fill.setAlphaF(fill.alphaF() * ThemeLassoFillAlpha / 255.0);
+    return fill;
+}
+
+inline void paintThemeLasso(QPainter& painter, const QRectF& rect, const QColor& lasso)
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    QPen pen(lasso, 1, Qt::DashLine, Qt::FlatCap, Qt::MiterJoin);
+    pen.setCosmetic(true);
+    painter.setPen(pen);
+    painter.setBrush(themeLassoFill(lasso));
+    painter.drawRect(rect.normalized());
+    painter.restore();
+}
 
 inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeStateLayer layer)
 {
@@ -45,52 +67,75 @@ inline QColor themeStateColor(const QColor& base, const QColor& overlay, ThemeSt
 
 struct ThemeColors
 {
-    QColor accent;
-    QColor accentSecondary;
-    QColor legacyAccentHover;
-    QColor accentText;
+    QColor activated;
+    QColor marked;
+    QColor activatedText;
 
     std::array<QColor, 7> categoricalPalette;
 
-    QColor bgPrimary;
-    QColor bgSecondary;
-    QColor bgTertiary;
-    QColor legacyBgHover;
+    QColor workspaceBackground;
+    QColor inputBackground;
+    QColor dropdownBackground;
+    QColor popupBackground;
+    QColor panelBackground;
+    QColor contentBackground;
+    QColor fieldsBackground;
+    QColor canvasBackground;
+    QColor shellHeaderBackground;
+    QColor dockHeaderBackground;
+    QColor toolbarBackground;
+    QColor toolbarControlBackground;
+    QColor toolbarControlBorder;
+    QColor toolbarOverlineFirst;
+    QColor toolbarOverlineSecond;
+    QColor shellFooterBackground;
+    QColor primaryHeaderBackground;
+    QColor secondaryHeaderBackground;
+    QColor tableShellBackground;
+    QColor tableContentBackground;
+    QColor tableBorder;
     QColor hoverOverlay;
-    QColor bgSelected;
-    QColor bgDropTarget;
+    QColor selectedBackground;
+    QColor dropTargetOverlay;
+    QColor highlightFirst;
+    QColor highlightSecond;
+    QColor bloom;
+    QColor lasso;
 
-    QColor borderPrimary;
-    QColor borderSecondary;
+    QColor borderPanel;
+    QColor borderZone;
+    QColor inputBorder;
+    QColor dropdownBorder;
     QColor borderTick;
 
     QColor textPrimary;
     QColor textSecondary;
     QColor textTitle;
-    QColor textDisabled;
+    QColor disabledOverlay;
 
     QColor success;
     QColor warning;
     QColor error;
-    QColor info;
+    QColor play;
+    QColor stop;
 
     QColor toolPlay;
     QColor toolStop;
     QColor toolReset;
-    QColor toolAll;
+    QColor toolLockAudition;
     QColor toolRemote;
     QColor toolCapture;
-
-    QColor trackBackground;
-    QColor trackBackgroundAlt;
+    QColor toolOriginal;
+    QColor toolConverted;
 
     QColor sliderTrack;
-
-    QColor panelBackground;
-    QColor headerBackground;
-
-    QColor shellCloseHover;
-    QColor shellClosePressed;
+    QColor scrollbarThumb;
+    QColor scrollbarTrack;
+    QColor sliderFill;
+    QColor sliderFillStart;
+    QColor sliderThumb;
+    QColor buttonBackground;
+    QColor buttonBorder;
 
     QColor categoricalColor(int index) const
     {
@@ -100,6 +145,14 @@ struct ThemeColors
     QColor stateColor(const QColor& base, ThemeStateLayer layer) const
     {
         return themeStateColor(base, textPrimary, layer);
+    }
+    QColor disabled(const QColor& color) const
+    {
+        const float amount = disabledOverlay.alphaF();
+        const auto mix = [amount](float from, float to) { return from + (to - from) * amount; };
+        return QColor::fromRgbF(mix(color.redF(), disabledOverlay.redF()),
+                                mix(color.greenF(), disabledOverlay.greenF()),
+                                mix(color.blueF(), disabledOverlay.blueF()), color.alphaF());
     }
     bool operator==(const ThemeColors&) const = default;
 };
@@ -270,7 +323,7 @@ struct ThemeMetrics
         float pinSpacing = 0;
         float pinRadius = 0;
         float pinHitRadius = 0;
-        float badgeExtent = 0;
+        float portShellThickness = 0;
         float columnSpacing = 0;
         float rowSpacing = 0;
         float pathColumnSpacing = 0;
@@ -462,14 +515,12 @@ struct QtPaletteColors
     QColor buttonText;
     QColor brightText;
     QColor link;
+    QColor accent;
     QColor highlight;
     QColor highlightedText;
     QColor light;
     QColor dark;
     QColor mid;
-    QColor disabledText;
-    QColor disabledButtonText;
-    QColor disabledHighlight;
     bool operator==(const QtPaletteColors&) const = default;
 };
 
@@ -492,8 +543,13 @@ struct ThirdPartyStyles
 
 struct WaveformStyle
 {
+    QColor rulerBackground;
+    QColor canvasBackground;
+    QColor border;
+    QColor grid;
     QColor trimHandle;
     QColor loopHandle;
+    QColor fadeHandle;
 
     struct StaticMode {
         QColor quiet;
@@ -502,13 +558,6 @@ struct WaveformStyle
         int accentPeakAlpha = 0;
         bool operator==(const StaticMode&) const = default;
     } staticMode;
-
-    struct MultiBandMode {
-        std::array<QColor, 3> colors;
-        std::array<float, 3> gains{};
-        float alpha = 0.0f;
-        bool operator==(const MultiBandMode&) const = default;
-    } multiBandMode;
 
     struct ColorMapMode {
         std::array<float, 4> offset{};
@@ -524,14 +573,6 @@ struct WaveformStyle
         int labelBaselineOffset = 0;
         bool operator==(const SplitStereo&) const = default;
     } splitStereo;
-
-    struct RawPeaks {
-        QColor background;
-        QColor centerLine;
-        qreal cornerRadius = 0.0;
-        qreal centerLineWidth = 0.0;
-        bool operator==(const RawPeaks&) const = default;
-    } rawPeaks;
 
     struct DbScale {
         QColor grid;
@@ -551,13 +592,14 @@ enum class CurveColorRole
 {
     AttenuationVolume,
     AttenuationPitch,
-    ParameterBinding,
+    Series,
     GridFade
 };
 
 struct CurveStyle
 {
     struct Colors {
+        QColor rulerBackground;
         QColor canvasBackground;
         QColor canvasBorder;
         QColor plotBackground;
@@ -566,11 +608,7 @@ struct CurveStyle
         QColor axisText;
         QColor attenuationVolume;
         QColor attenuationPitch;
-        QColor parameterBinding;
         QColor gridFade;
-        QColor ghost;
-        QColor lassoBorder;
-        QColor lassoFill;
         QColor handleLine;
         QColor handleBorder;
         QColor handleActiveBorder;
@@ -580,7 +618,6 @@ struct CurveStyle
         QColor pointSelectedBorder;
         QColor pointSelectedFill;
         QColor crosshair;
-        QColor crosshairContrast;
         QColor playhead;
         QColor readoutBackground;
         QColor readoutText;
@@ -605,14 +642,11 @@ struct CurveStyle
         qreal curveLineWidth = 0.0;
         qreal discreteGuideLineWidth = 0.0;
         int discreteGuideAlpha = 0;
-        qreal ghostLineWidth = 0.0;
-        qreal lassoBorderWidth = 0.0;
         qreal handleLineWidth = 0.0;
         qreal handleBorderWidth = 0.0;
         qreal pointBorderWidth = 0.0;
         qreal crosshairLineWidth = 0.0;
 
-        qreal ghostRadius = 0.0;
         qreal handleRadius = 0.0;
         qreal pointRadius = 0.0;
         qreal pointSelectedRadius = 0.0;
@@ -650,6 +684,7 @@ struct CurveStyle
 
 struct MeterStyle
 {
+    QColor rulerBackground;
     struct Interaction {
         struct Colors {
             QColor crosshair;
@@ -680,14 +715,10 @@ struct MeterStyle
             QColor trackBackground;
             QColor gradientError;
             QColor gradientWarning;
-            QColor gradientYellow;
             QColor gradientAccent;
-            QColor rmsOverlay;
-            QColor holdHalo;
             QColor holdLine;
             QColor grid;
             QColor tickText;
-            QColor clipText;
             QColor label;
             bool operator==(const Colors&) const = default;
         } colors;
@@ -702,12 +733,7 @@ struct MeterStyle
             qreal barHorizontalInset = 0.0;
             qreal gradientErrorStop = 0.0;
             qreal gradientWarningStop = 0.0;
-            qreal gradientYellowStop = 0.0;
             qreal gradientAccentStop = 0.0;
-            qreal rmsLeftInsetRatio = 0.0;
-            qreal rmsWidthRatio = 0.0;
-            qreal holdHaloTopOffset = 0.0;
-            qreal holdHaloHeight = 0.0;
             qreal holdLineTopOffset = 0.0;
             qreal holdLineHeight = 0.0;
             qreal gridLineWidth = 0.0;
@@ -727,14 +753,8 @@ struct MeterStyle
     struct Spectrum {
         struct Colors {
             QColor canvasBackground;
-            QColor fillTop;
-            QColor fillUpperMiddle;
-            QColor fillLowerMiddle;
-            QColor fillBottom;
-            QColor lineGlowWide;
-            QColor lineGlowMedium;
-            QColor lineGlowNarrow;
-            QColor lineHighlight;
+            QColor gradientLow;
+            QColor gradientHigh;
             QColor peakLine;
             QColor horizontalGrid;
             QColor verticalGrid;
@@ -774,7 +794,11 @@ struct MeterStyle
     struct Spectrogram {
         struct Colors {
             QColor canvasBackground;
-            QColor emptyHistory;
+            QColor gradientLow;
+            QColor gradientLowerMiddle;
+            QColor gradientMiddle;
+            QColor gradientUpperMiddle;
+            QColor gradientHigh;
             QColor grid;
             QColor axisText;
             bool operator==(const Colors&) const = default;
@@ -805,64 +829,42 @@ struct DomainColors
     WaveformStyle waveform;
     CurveStyle curve;
 
-    struct Startup {
-        std::array<QColor, 4> wavePalette;
-        std::array<QColor, 3> logoPalette;
-        bool operator==(const Startup&) const = default;
-    } startup;
-
-    struct PinDomain {
-        QColor audio;
-        QColor control;
-        QColor value;
-        QColor ring;
-        QColor targetOk;
-        QColor targetBad;
-        bool operator==(const PinDomain&) const = default;
-    } pinDomain;
-
     struct NodeGraphNode {
         QColor bodyNormal;
-        QColor bodySelected;
-        QColor borderNormal;
-        QColor borderHoverMix;
-
-        QColor shadow;
+        QColor headerBackground;
 
         QColor titleText;
         QColor contentLabel;
         QColor contentValue;
 
-        QColor sandboxBadgeBg;
-        QColor sandboxBadgeText;
-        QColor badgeOverride;
-        QColor badgeReceive;
-
-        QColor waveformBg;
-        QColor waveformCenter;
-        QColor blueprintWaveform;
         bool operator==(const NodeGraphNode&) const = default;
     } nodeGraphNode;
 
     struct Blueprint {
         QColor canvasBackground;
         QColor gridDot;
-        QColor edgeLabelBg;
+        QColor nodeBorder;
+        QColor nodeSelectedFirst;
+        QColor nodeSelectedSecond;
+        QColor nodeShellBackground;
+        QColor nodePortBackground;
+        QColor nodePortForeground;
         QColor edgeLabelText;
-        QColor placementChain;
-        QColor organizationChain;
-        QColor containment;
-        QColor send;
+        QColor connection;
+        QColor selected;
+        QColor shadow;
         bool operator==(const Blueprint&) const = default;
     } blueprint;
 
     struct Timeline {
         QColor entry;
+        QColor rulerBackground;
+        QColor border;
+        QColor grid;
+        QColor trackHeaderBackground;
+        QColor trackBackground;
         QColor exit;
-        QColor transition;
         QColor clip;
-        QColor clipSelected;
-        QColor clipText;
         QColor emergenceMarker;
         QColor unavailableOverlay;
         QColor unavailableText;

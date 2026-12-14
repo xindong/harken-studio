@@ -1,9 +1,9 @@
-#include "PlatformBar.h"
+#include "MainToolBar.h"
 #include "Core/ThemeLayout.h"
+#include "Core/HighlightLine.h"
 
 #include "../../Core/LanguageContextService.h"
 #include "../../Core/PlatformContextService.h"
-#include "../../Core/PreviewMediaModeService.h"
 #include "../../Core/ProjectManager.h"
 #include "../../Core/QtControlSkin.h"
 #include "Common/ToolBarComboBox.h"
@@ -11,7 +11,6 @@
 #include <QAction>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QSignalBlocker>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QToolButton>
@@ -44,32 +43,31 @@ protected:
 
 }
 
-PlatformBar::PlatformBar(QWidget* parent)
-    : PlatformBar(PlatformContextService::instance(), parent)
+MainToolBar::MainToolBar(QWidget* parent)
+    : MainToolBar(PlatformContextService::instance(), parent)
 {
 }
 
-PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
+MainToolBar::MainToolBar(PlatformContextService& service, QWidget* parent)
     : QToolBar(parent)
     , service_(&service)
 {
-    setObjectName(QStringLiteral("platformBar"));
+    setObjectName(QStringLiteral("mainToolBar"));
     setMovable(false);
     setFloatable(false);
     setContextMenuPolicy(Qt::PreventContextMenu);
-    ThemeManager::instance().bindMetrics(this, [this](const ThemeMetrics& metrics) {
-        setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
-    });
     ensurePolished();
 
     host_ = new QWidget(this);
     host_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto* layout = new QGridLayout(host_);
-    ThemeLayout::margins(layout, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight, ThemeLayout::Space::Panel, ThemeLayout::Space::Tight);
-    ThemeManager::instance().bindMetrics(host_, [this](const ThemeMetrics& metrics) {
-        const int contentHeight = QtControlSkin::current().toolBarControlHeight() + metrics.layout.tightGap * 2;
-        host_->setFixedHeight(contentHeight);
-        setFixedHeight(qMax(metrics.chrome.mainWindowToolBarHeight, contentHeight));
+    ThemeManager::instance().bindMetrics(layout, [this, layout](const ThemeMetrics& metrics) {
+        setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
+        setMinimumHeight(metrics.chrome.mainWindowToolBarHeight);
+        const auto border = ThemeManager::instance().widgetAppearance().visual(this, QStyle::State_Enabled).borders;
+        const QMargins padding(metrics.layout.panelPadding, metrics.layout.tightGap,
+                               metrics.layout.panelPadding, metrics.layout.tightGap);
+        layout->setContentsMargins(border + padding);
     });
     ThemeLayout::spacing(layout, ThemeLayout::Space::Section);
     layout->setColumnStretch(0, 1);
@@ -88,46 +86,17 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
     leadingLayout->addWidget(leading_);
 
     platformCombo_ = new ToolBarComboBox(leading);
-    platformCombo_->setObjectName(QStringLiteral("platformBarSelector"));
+    platformCombo_->setObjectName(QStringLiteral("platformSelector"));
+    platformCombo_->setAccessibleName(tr("Edit and Audition Platform"));
     platformCombo_->setToolTip(tr("Current audition and work platform"));
     leadingLayout->addWidget(platformCombo_);
 
-    allButton_ = new QToolButton(leading);
-    allButton_->setObjectName(QStringLiteral("platformBarAll"));
-    allButton_->setProperty("flatIconButton", true);
-    allButton_->setText(QStringLiteral("ALL"));
-    allButton_->setAccessibleName(tr("Link Platforms"));
-    allButton_->setToolTip(allButton_->accessibleName());
-    allButton_->setCheckable(true);
-    allButton_->setAutoRaise(true);
-    allButton_->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    allButton_->setCursor(Qt::PointingHandCursor);
-    allButton_->setFocusPolicy(Qt::NoFocus);
-    leadingLayout->addWidget(allButton_);
-
     languageCombo_ = new ToolBarComboBox(leading);
-    languageCombo_->setObjectName(QStringLiteral("platformBarLanguages"));
+    languageCombo_->setObjectName(QStringLiteral("languageSelector"));
     languageCombo_->setAccessibleName(tr("Edit and Audition Language"));
     languageCombo_->setToolTip(tr("Edit and Audition Language"));
     leadingLayout->addWidget(languageCombo_);
 
-    previewModeCombo_ = new ToolBarComboBox(leading);
-    previewModeCombo_->setObjectName(QStringLiteral("platformBarPreviewMode"));
-    previewModeCombo_->setAccessibleName(tr("Preview Media"));
-    previewModeCombo_->setToolTip(tr("Current playback source"));
-    previewModeCombo_->addItem(tr("Original"), static_cast<int>(PreviewMediaMode::Original));
-    previewModeCombo_->addItem(tr("Converted"), static_cast<int>(PreviewMediaMode::Converted));
-    leadingLayout->addWidget(previewModeCombo_);
-    connect(previewModeCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!updating_ && index >= 0)
-            PreviewMediaModeService::instance().setMode(
-                static_cast<PreviewMediaMode>(previewModeCombo_->itemData(index).toInt()));
-    });
-    connect(&PreviewMediaModeService::instance(), &PreviewMediaModeService::modeChanged,
-            this, [this](PreviewMediaMode mode) {
-        const QSignalBlocker blocker(previewModeCombo_);
-        previewModeCombo_->setCurrentIndex(previewModeCombo_->findData(static_cast<int>(mode)));
-    });
 
     trailing_ = new QWidget(host_);
     auto* trailingLayout = new QHBoxLayout(trailing_);
@@ -138,14 +107,13 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
 
     addWidget(host_);
 
-    connect(platformCombo_, &QComboBox::currentIndexChanged, this, &PlatformBar::onPlatformChanged);
-    connect(languageCombo_, &QComboBox::currentIndexChanged, this, &PlatformBar::onLanguageChanged);
-    connect(allButton_, &QToolButton::toggled, this, &PlatformBar::onAllToggled);
+    connect(platformCombo_, &QComboBox::currentIndexChanged, this, &MainToolBar::onPlatformChanged);
+    connect(languageCombo_, &QComboBox::currentIndexChanged, this, &MainToolBar::onLanguageChanged);
 
     auto& pm = ProjectManager::instance();
     connect(&pm, &ProjectManager::projectOpened, this,
             [this](ProjectData*) { rebuild(); });
-    connect(&pm, &ProjectManager::projectClosed, this, &PlatformBar::rebuild);
+    connect(&pm, &ProjectManager::projectClosed, this, &MainToolBar::rebuild);
     connect(&pm, &ProjectManager::targetPlatformsChanged, this,
             [this](QStringList) { rebuild(); });
     connect(&pm, &ProjectManager::projectLanguagesChanged, this,
@@ -158,7 +126,17 @@ PlatformBar::PlatformBar(PlatformContextService& service, QWidget* parent)
     rebuild();
 }
 
-QToolButton* PlatformBar::addLeadingAction(QAction* action, const QString& objectName)
+void MainToolBar::paintEvent(QPaintEvent* event)
+{
+    QToolBar::paintEvent(event);
+    const auto& theme = ThemeManager::instance();
+    const auto& colors = theme.colors();
+    QPainter painter(this);
+    paintHighlightLine(painter, QRectF(0, 0, width(), qMax(1, theme.metrics().borderWidth)), Qt::Horizontal,
+                       colors.toolbarOverlineFirst, colors.toolbarOverlineSecond);
+}
+
+QToolButton* MainToolBar::addLeadingAction(QAction* action, const QString& objectName)
 {
     auto* button = new ToolBarButton(leading_);
     button->setObjectName(objectName);
@@ -174,7 +152,7 @@ QToolButton* PlatformBar::addLeadingAction(QAction* action, const QString& objec
     return button;
 }
 
-void PlatformBar::addCenterWidget(QWidget* widget)
+void MainToolBar::addCenterWidget(QWidget* widget)
 {
     center_ = widget;
     auto* layout = qobject_cast<QGridLayout*>(host_->layout());
@@ -182,14 +160,14 @@ void PlatformBar::addCenterWidget(QWidget* widget)
     setVisible(true);
 }
 
-void PlatformBar::addTrailingWidget(QWidget* widget)
+void MainToolBar::addTrailingWidget(QWidget* widget)
 {
     trailing_->layout()->addWidget(widget);
     trailing_->show();
     setVisible(true);
 }
 
-void PlatformBar::rebuild()
+void MainToolBar::rebuild()
 {
     updating_ = true;
 
@@ -206,17 +184,11 @@ void PlatformBar::rebuild()
     updating_ = false;
     applyContext(service_->context());
     rebuildLanguages();
-    {
-        const QSignalBlocker blocker(previewModeCombo_);
-        previewModeCombo_->setCurrentIndex(previewModeCombo_->findData(
-            static_cast<int>(PreviewMediaModeService::instance().mode())));
-        previewModeCombo_->setVisible(ProjectManager::instance().isProjectOpen());
-    }
     setVisible(ProjectManager::instance().isProjectOpen() || center_
                || leading_->layout()->count() != 0 || trailing_->layout()->count() != 0);
 }
 
-void PlatformBar::rebuildLanguages()
+void MainToolBar::rebuildLanguages()
 {
     updating_ = true;
     languageCombo_->clear();
@@ -229,48 +201,30 @@ void PlatformBar::rebuildLanguages()
     languageCombo_->setVisible(languageCombo_->count() > 0);
 }
 
-void PlatformBar::applyLanguage(const QString& language)
+void MainToolBar::applyLanguage(const QString& language)
 {
     updating_ = true;
     languageCombo_->setCurrentIndex(languageCombo_->findData(language));
     updating_ = false;
 }
 
-void PlatformBar::applyContext(const PlatformContext& context)
+void MainToolBar::applyContext(const PlatformContext& context)
 {
     updating_ = true;
-    const bool hasTargets = platformCombo_->count() > 0;
-    const bool projectOpen = ProjectManager::instance().isProjectOpen();
-    allButton_->setVisible(projectOpen);
-    allButton_->setEnabled(hasTargets);
-    allButton_->setChecked(context.all);
-    platformCombo_->setVisible(hasTargets);
+    platformCombo_->setVisible(platformCombo_->count() > 0);
     platformCombo_->setCurrentIndex(platformCombo_->findData(context.primary));
-    const QString role = context.all ? tr("Audition Platform") : tr("Edit and Audition Platform");
-    platformCombo_->setAccessibleName(role);
     updating_ = false;
 }
 
-void PlatformBar::onAllToggled(bool on)
-{
-    if (updating_)
-        return;
-    if (platformCombo_->count() == 0)
-        return;
-
-    service_->setAll(on);
-}
-
-void PlatformBar::onPlatformChanged(int index)
+void MainToolBar::onPlatformChanged(int index)
 {
     if (updating_ || index < 0)
         return;
 
-    const ProjectPlatformId platform = platformCombo_->itemData(index).toUuid();
-    service_->setSelected({platform}, platform, service_->context().all);
+    service_->setPrimary(platformCombo_->itemData(index).toUuid());
 }
 
-void PlatformBar::onLanguageChanged(int index)
+void MainToolBar::onLanguageChanged(int index)
 {
     if (updating_ || index < 0)
         return;

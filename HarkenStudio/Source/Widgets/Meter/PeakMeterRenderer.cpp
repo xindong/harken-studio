@@ -2,6 +2,7 @@
 
 #include "Core/ThemeAssetResolver.h"
 #include "Core/FontManager.h"
+#include "Widgets/Common/ChartBackground.h"
 #include "MeterInteractionRenderer.h"
 #include "MeterScale.h"
 
@@ -18,7 +19,7 @@ void renderBar(QPainter& painter,
                const QFont& labelFont,
                const ThemeImageResourcePtr& peakCap,
                qreal horizontalInset,
-               qreal annotationOpacity)
+               qreal labelOpacity)
 {
     const auto& colors = style.colors;
     const auto& metrics = style.metrics;
@@ -42,7 +43,6 @@ void renderBar(QPainter& painter,
         };
         gradient.setColorAt(gradientStop(metrics.gradientErrorStop), colors.gradientError);
         gradient.setColorAt(gradientStop(metrics.gradientWarningStop), colors.gradientWarning);
-        gradient.setColorAt(gradientStop(metrics.gradientYellowStop), colors.gradientYellow);
         gradient.setColorAt(gradientStop(metrics.gradientAccentStop), colors.gradientAccent);
 
         painter.save();
@@ -51,22 +51,7 @@ void renderBar(QPainter& painter,
         painter.restore();
     }
 
-    if (frame.showRms) {
-        const qreal rmsX = barX + barWidth * metrics.rmsLeftInsetRatio;
-        const qreal rmsWidth = barWidth * metrics.rmsWidthRatio;
-        painter.fillRect(QRectF(rmsX,
-                                frame.rmsTop,
-                                rmsWidth,
-                                area.bottom() - frame.rmsTop),
-                         colors.rmsOverlay);
-    }
-
     if (frame.showHold) {
-        painter.fillRect(QRectF(area.left(),
-                                frame.holdY + metrics.holdHaloTopOffset,
-                                area.width(),
-                                metrics.holdHaloHeight),
-                         colors.holdHalo);
         painter.fillRect(QRectF(area.left(),
                                 frame.holdY + metrics.holdLineTopOffset,
                                 area.width(),
@@ -83,7 +68,7 @@ void renderBar(QPainter& painter,
 
     painter.restore();
     painter.save();
-    painter.setOpacity(painter.opacity() * annotationOpacity);
+    painter.setOpacity(painter.opacity() * labelOpacity);
     painter.setPen(colors.label);
     painter.setFont(labelFont);
     painter.drawText(QRect(area.left(),
@@ -139,15 +124,15 @@ void PeakMeterRenderer::render(QPainter& painter,
     const auto& colors = style.peakMeter.colors;
     const auto& metrics = style.peakMeter.metrics;
     const bool inlineScale = frame.layoutMode == PeakMeterLayoutMode::Inline;
-    const qreal annotationOpacity = inlineScale ? 0.5 : 1.0;
-    painter.fillRect(frame.canvasBounds, colors.canvasBackground);
-    QRect plot;
+    QRegion bars;
     for (int index = 0; index < frame.barCount; ++index) {
-        plot = plot.united(frame.bars[index].bounds);
+        bars += frame.bars[index].bounds;
         painter.fillRect(frame.bars[index].bounds, colors.trackBackground);
     }
+    const QRect plot = bars.boundingRect();
+    drawChartCanvas(painter, frame.canvasBounds, inlineScale ? frame.canvasBounds : plot,
+        colors.canvasBackground, style.rulerBackground, bars);
     painter.save();
-    painter.setOpacity(painter.opacity() * annotationOpacity);
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics font(painter.font());
     const QStringList labels = meterTickLabels(frame.ticks);
@@ -181,9 +166,10 @@ void PeakMeterRenderer::render(QPainter& painter,
         painter.drawText(label, Qt::AlignRight | Qt::AlignVCenter, labels[index]);
     }
     painter.restore();
+    const qreal barLabelOpacity = inlineScale ? 0.5 : 1.0;
     for (int index = 0; index < frame.barCount; ++index)
         renderBar(painter, style.peakMeter, frame.bars[index], frame.labelFont, frame.peakCap,
-            inlineScale ? 0.0 : metrics.barHorizontalInset, annotationOpacity);
+            inlineScale ? 0.0 : metrics.barHorizontalInset, barLabelOpacity);
     if (!inlineScale && plot.isValid()) {
         painter.setPen(QPen(colors.grid, metrics.gridLineWidth));
         painter.drawLine(plot.topLeft(), plot.bottomLeft());

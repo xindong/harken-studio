@@ -185,7 +185,7 @@ DiscreteGridWidget::DiscreteGridWidget(QWidget* parent)
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, [this] {
         if (winner_ >= 0 && winner_ < table_->rowCount()) {
             const QSignalBlocker blocker(table_->model());
-            const QBrush highlight(ThemeManager::instance().colors().accentSecondary);
+            const QBrush highlight(ThemeManager::instance().colors().marked);
             for (int axis = 0; axis < static_cast<int>(grid_.axes.size()); ++axis)
                 table_->item(winner_, axis + kFirstAxisColumn)->setBackground(highlight);
         }
@@ -519,7 +519,7 @@ void DiscreteGridWidget::refreshDerived()
 
     const auto findings = GridSemantics::lintDiscreteGrid(grid_);
     const auto& colors = ThemeManager::instance().colors();
-    const QBrush highlight(colors.accentSecondary);
+    const QBrush highlight(colors.marked);
     const QSignalBlocker blocker(table_->model());
     for (int r = 0; r < static_cast<int>(grid_.rows.size()); ++r) {
         QString warning;
@@ -596,10 +596,10 @@ bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& 
     const auto* sel = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
     if (!sel || updating_)
         return false;
-    const auto& context = PlatformContextService::instance().context();
     SelectionData candidate = sel->selections;
-    if (!candidate.canEdit(SelectionMode::Match, currentWorldPlatformScope(context), platformEditScope(context))
-        || !candidate.setMatchGrid(next, platformEditScope(context)))
+    const auto target = candidate.editTarget(SelectionMode::Match,
+        currentWorldPlatformScope(PlatformContextService::instance().context()));
+    if (!candidate.setMatchGrid(next, target))
         return false;
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),

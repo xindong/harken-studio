@@ -157,7 +157,7 @@ FileViewerWidget::FileViewerWidget(QWidget* parent)
 
     metadataStrip_ = new QWidget(this);
     metadataStrip_->setObjectName(QStringLiteral("fileViewerMetadataStrip"));
-    metadataStrip_->setProperty("surfaceRole", QStringLiteral("secondary"));
+    metadataStrip_->setProperty("surfaceRole", QStringLiteral("content"));
     metadataLayout_ = new QGridLayout(metadataStrip_);
     ThemeLayout::margins(metadataLayout_, ThemeLayout::Space::Panel);
     ThemeLayout::horizontalSpacing(metadataLayout_, ThemeLayout::Space::Section);
@@ -181,7 +181,7 @@ FileViewerWidget::FileViewerWidget(QWidget* parent)
 
     rangePanel_ = new QWidget(this);
     rangePanel_->setObjectName(QStringLiteral("fileViewerRangePanel"));
-    rangePanel_->setProperty("surfaceRole", QStringLiteral("secondary"));
+    rangePanel_->setProperty("surfaceRole", QStringLiteral("content"));
     auto* rangeLayout = new QVBoxLayout(rangePanel_);
     ThemeLayout::margins(rangeLayout, ThemeLayout::Space::Panel);
     ThemeLayout::spacing(rangeLayout, ThemeLayout::Space::Control);

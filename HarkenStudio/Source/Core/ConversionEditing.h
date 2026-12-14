@@ -4,6 +4,8 @@
 #include "FieldGroupEditing.h"
 #include "ProjectPlatform.h"
 
+#include <QHash>
+
 class QObject;
 
 namespace harken::studio {
@@ -23,7 +25,7 @@ bool setObject(ProjectManager& manager, const QUuid& object, bool inherit,
 
 bool setObjects(ProjectManager& manager, const QVector<QUuid>& objects,
     std::optional<bool> inherit, const std::optional<QUuid>& settings = {},
-    const PlatformScope& platform = {},
+    const QHash<QUuid, PlatformScope>& platforms = {},
     const QVector<FieldGroupDefinitionSnapshot>& expectedBefore = {},
     const QObject* originator = nullptr, QString* error = nullptr);
 

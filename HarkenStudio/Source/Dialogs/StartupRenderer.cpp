@@ -16,6 +16,7 @@
 #include <QVector4D>
 #include <QDebug>
 
+#include <array>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -23,6 +24,19 @@
 namespace {
 
 constexpr int kPixelSize = 1;
+
+struct StartupColors
+{
+    QColor background;
+    std::array<QColor, 4> wave;
+    std::array<QColor, 3> logo;
+};
+
+const StartupColors startupColors{
+    QColor(0x10, 0x15, 0x1F),
+    {QColor(0x06, 0x12, 0x1F), QColor(0x17, 0x3D, 0x5C), QColor(0x5F, 0x9E, 0xC7), QColor(0xE4, 0xF3, 0xFF)},
+    {QColor(181, 181, 181), QColor(211, 211, 213), QColor(255, 255, 255)}
+};
 
 const char* kVertexShader = R"glsl(
 #version 330 core
@@ -304,14 +318,14 @@ void StartupRenderer::renderFrame()
             return;
         }
 
-        const auto& paletteColors = theme_->domains.startup.wavePalette;
+        const auto& paletteColors = startupColors.wave;
         QVector4D palette[4];
         for (int i = 0; i < 4; ++i)
             palette[i] = QVector4D(paletteColors[i].redF(), paletteColors[i].greenF(),
                                    paletteColors[i].blueF(), paletteColors[i].alphaF());
-        const QColor& background = theme_->ui.colors.bgPrimary;
         frame.ditherProgram.bind();
         frame.ditherProgram.setUniformValueArray("uPalette", palette, 4);
+        const QColor& background = startupColors.background;
         frame.ditherProgram.setUniformValue("uBackground",
             QVector3D(background.redF(), background.greenF(), background.blueF()));
         frame.ditherProgram.release();
@@ -384,8 +398,7 @@ void StartupRenderer::renderFrame()
 
     QOpenGLPaintDevice device(QSize(width, height));
     device.setDevicePixelRatio(dpr);
-    drawLogo(device, frame.logo, time, theme_->ui.colors.panelBackground,
-             theme_->domains.startup.logoPalette);
+    drawLogo(device, frame.logo, time, startupColors.background, startupColors.logo);
     frame.context.swapBuffers(window_);
     if (!initialFramePresented_.exchange(true, std::memory_order_acq_rel))
         emit initialFramePresented();

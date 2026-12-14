@@ -43,6 +43,7 @@ StartupLoadingWindow::StartupLoadingWindow()
                            | Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint)
 {
     setObjectName(QStringLiteral("startupLoadingWindow"));
+    setAttribute(Qt::WA_StyledBackground);
     setAttribute(Qt::WA_DeleteOnClose, false);
     setAttribute(Qt::WA_QuitOnClose, false);
     setWindowTitle(tr("Harken Studio"));

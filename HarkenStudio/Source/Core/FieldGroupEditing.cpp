@@ -592,9 +592,6 @@ void editGroup(const EditingContext& context, const FieldGroupResolver& resolver
                     next.localHistory->stream = mediaField->value;
             }
             next.localFields |= bit;
-            if (!scope)
-                for (auto& [platform, state] : after.platforms)
-                    if (state.localHistory) state.localFields &= ~bit;
         }
     }
     normalizeGroup(after);

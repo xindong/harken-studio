@@ -189,12 +189,10 @@ const SoundSourceDef* findEntry(const VSound& sound, const QUuid& entryId)
 
 void assignActive(SoundSourceSet& sources, const QUuid& entryId, const QString& platform)
 {
-    if (platform.isEmpty()) {
+    if (platform.isEmpty())
         sources.active = entryId;
-        sources.platforms.clear();
-    } else {
+    else
         sources.platforms[platform].active = entryId;
-    }
 }
 
 SourceSelectionResolution resolveSourceSelection(

@@ -28,11 +28,11 @@ bool writeFile(const QString& path, const QByteArray& bytes)
 bool writeColorPackage(const QString& themesRoot,
                        const QString& id,
                        const QString& baseId,
-                       const QJsonObject& colors)
+                       const QJsonObject& colors, int schemaVersion = 7)
 {
     const QString packageRoot = QDir(themesRoot).filePath(id);
     const QJsonObject manifest{
-        {QStringLiteral("schemaVersion"), 7},
+        {QStringLiteral("schemaVersion"), schemaVersion},
         {QStringLiteral("id"), id},
         {QStringLiteral("displayName"), id},
         {QStringLiteral("version"), QStringLiteral("1.0.0")},
@@ -129,8 +129,13 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
         EXPECT_EQ(loaded.candidate->manifest.displayName, preset.displayName);
         EXPECT_EQ(loaded.candidate->inheritanceOrder, QStringList{preset.id});
         ASSERT_EQ(loaded.candidate->palettes.size(), 2);
+        QSet<QString> paletteIds;
         for (const auto& palette : loaded.candidate->palettes) {
-            EXPECT_EQ(palette.snapshot->ui.colors.sliderTrack, palette.snapshot->ui.colors.bgTertiary);
+            SCOPED_TRACE(palette.id.toStdString());
+            EXPECT_FALSE(palette.id.isEmpty());
+            EXPECT_FALSE(palette.displayName.isEmpty());
+            EXPECT_FALSE(paletteIds.contains(palette.id));
+            paletteIds.insert(palette.id);
             for (const auto& role : loaded.candidate->colorRoles) {
                 SCOPED_TRACE(role.key.toStdString());
                 EXPECT_TRUE(palette.colors.value(role.key).isValid());
@@ -138,6 +143,7 @@ TEST(ThemePackageLoader, BuiltinThemeLoadsWithoutExternalPackages)
                     EXPECT_TRUE(harken::studio::readThemeColor(*palette.snapshot, binding.target).isValid());
             }
         }
+        EXPECT_TRUE(paletteIds.contains(loaded.candidate->defaultPaletteId));
     }
     EXPECT_TRUE(ids.contains(harken::studio::builtinThemeId()));
     EXPECT_FALSE(QDir(missingRoot).exists());
@@ -156,7 +162,7 @@ TEST(ThemePackageLoader, BuiltinThemeIdentityCannotBeReplacedByExternalPackages)
         const auto original = harken::studio::loadThemePackageCandidate(root.path(), preset.id);
         ASSERT_TRUE(original.ok());
         ASSERT_TRUE(writeColorPackage(packages.path(), preset.id, harken::studio::builtinThemeId(), {
-            {QStringLiteral("accent.primary"), QStringLiteral("#80123456")}}));
+            {QStringLiteral("state.activated"), QStringLiteral("#80123456")}}));
 
         const auto discovered = harken::studio::discoverThemePackages(packages.path());
         EXPECT_TRUE(std::any_of(discovered.diagnostics.cbegin(), discovered.diagnostics.cend(),
@@ -181,62 +187,8 @@ TEST(ThemePackageLoader, ColorPalettesCannotReplaceThemeInheritance)
     const QString childId = QStringLiteral("theme.child");
     EXPECT_FALSE(harken::studio::loadThemePackageCandidate(root.path(), paletteId).ok());
     ASSERT_TRUE(writeColorPackage(root.path(), childId, paletteId, {
-        {QStringLiteral("accent.primary"), QStringLiteral("#80123456")}}));
+        {QStringLiteral("state.activated"), QStringLiteral("#80123456")}}));
     EXPECT_FALSE(harken::studio::loadThemePackageCandidate(root.path(), childId).ok());
-}
-
-TEST(ThemePackageLoader, ResolvesSharedColorsAfterInheritanceWithoutMutatingSnapshots)
-{
-    QTemporaryDir root;
-    ASSERT_TRUE(root.isValid());
-    const QString parentId = QStringLiteral("theme.parent");
-    const QString childId = QStringLiteral("theme.child");
-    const QColor parentText(QStringLiteral("#c4d5e6"));
-    const QColor inheritedLabel(QStringLiteral("#8a9bac"));
-    const QColor childText(QStringLiteral("#e6d5c4"));
-    const QColor childAccent(QStringLiteral("#cc88ee"));
-    const QColor track(QStringLiteral("#798091"));
-    ASSERT_TRUE(writeColorPackage(root.path(), parentId, harken::studio::builtinThemeId(), {
-        {QStringLiteral("text.primary"), parentText.name()},
-        {QStringLiteral("text.secondary"), inheritedLabel.name()},
-        {QStringLiteral("background.tertiary"), QStringLiteral("#202530")},
-        {QStringLiteral("slider.track"), track.name()},
-        {QStringLiteral("accent.primary"), QStringLiteral("#1abc9c")}}));
-    ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
-        {QStringLiteral("text.primary"), childText.name()},
-        {QStringLiteral("background.tertiary"), QStringLiteral("#404650")},
-        {QStringLiteral("accent.primary"), childAccent.name()}}));
-
-    const auto parent = harken::studio::loadThemePackageCandidate(root.path(), parentId);
-    const auto child = harken::studio::loadThemePackageCandidate(root.path(), childId);
-    ASSERT_TRUE(parent.ok());
-    ASSERT_TRUE(child.ok());
-    const auto parentSnapshot = parent.candidate->snapshot;
-    const auto childSnapshot = child.candidate->snapshot;
-    EXPECT_EQ(parentSnapshot->ui.colors.bgTertiary, QColor("#202530"));
-    EXPECT_EQ(childSnapshot->ui.colors.bgTertiary, QColor("#404650"));
-    EXPECT_EQ(parentSnapshot->ui.colors.sliderTrack, track);
-    EXPECT_EQ(childSnapshot->ui.colors.sliderTrack, track);
-    EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
-    EXPECT_EQ(childSnapshot->domains.nodeGraphNode.contentValue, childText);
-    EXPECT_EQ(childSnapshot->qtPalette.text, childText);
-    EXPECT_EQ(childSnapshot->domains.meter.spectrumMeter.colors.axisText, inheritedLabel);
-    EXPECT_EQ(childSnapshot->domains.curve.colors.handleActiveFill, childAccent);
-
-    const QColor reloadedText(QStringLiteral("#abcdef"));
-    const QColor reloadedAccent(QStringLiteral("#fedcba"));
-    ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId, {
-        {QStringLiteral("text.primary"), reloadedText.name()},
-        {QStringLiteral("accent.primary"), reloadedAccent.name()}}));
-    const auto reloaded = harken::studio::loadThemePackageCandidate(root.path(), childId);
-    ASSERT_TRUE(reloaded.ok());
-    EXPECT_EQ(reloaded.candidate->snapshot->domains.nodeGraphNode.contentValue,
-              reloadedText);
-    EXPECT_EQ(reloaded.candidate->snapshot->domains.curve.colors.handleActiveFill,
-              reloadedAccent);
-    EXPECT_EQ(childSnapshot->domains.nodeGraphNode.contentValue, childText);
-    EXPECT_EQ(childSnapshot->domains.curve.colors.handleActiveFill, childAccent);
-    EXPECT_EQ(parentSnapshot->domains.nodeGraphNode.contentValue, parentText);
 }
 
 TEST(ThemePackageLoader, RejectsUnknownColorOverrides)
@@ -309,11 +261,11 @@ TEST(ThemePackageLoader, RejectsSymbolicLinkEscapeWhenSupported)
             "entries":{"tokens":"tokens.json","visuals":{"curve":"visuals/curve.json","meter":"visuals/meter.json","waveform":"visuals/waveform.json"},"assetMap":"assets.json"}
         })json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("tokens.json")),
-        R"json({"colors":{"accent.primary":"#ff00f0ff"},"metrics":{"spacing.medium":12}})json"));
+        R"json({"colors":{"state.activated":"#ff00f0ff"},"metrics":{"spacing.medium":12}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/curve.json")),
         R"json({"colors":{"curve.attenuationVolume":"#ff112233"},"metrics":{"curve.discreteGuideAlpha":90}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/meter.json")),
-        R"json({"colors":{"meter.spectrum.fillTop":"#ff22aa44","meter.spectrogram.emptyHistory":"#ff102030"},"metrics":{"meter.spectrum.fillTopStop":0.1}})json"));
+        R"json({"colors":{"meter.peakMeter.holdHalo":"#ff22aa44","meter.spectrogram.emptyHistory":"#ff102030"},"metrics":{"meter.spectrum.fillTopStop":0.1}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("visuals/waveform.json")),
         R"json({"colors":{"waveform.rawPeaks.centerLine":"#ff334455"}})json"));
     ASSERT_TRUE(writeFile(QDir(packageRoot).filePath(QStringLiteral("assets.json")),
@@ -321,7 +273,7 @@ TEST(ThemePackageLoader, RejectsSymbolicLinkEscapeWhenSupported)
     const QString outsideTokens = QDir(outside.path()).filePath(
         QStringLiteral("tokens.json"));
     ASSERT_TRUE(writeFile(outsideTokens,
-                          R"json({"colors":{"accent.primary":"#ffffffff"}})json"));
+                          R"json({"colors":{"state.activated":"#ffffffff"}})json"));
     const QString linkedDirectory = QDir(root.path()).filePath(
         QStringLiteral("linked/escape"));
     std::error_code linkError;
@@ -416,6 +368,79 @@ TEST(ThemePackageLoader, InheritedPalettesReceiveRoleAndFixedColorOverridesIndep
     EXPECT_NE(parent.candidate->snapshot->ui.colors.textPrimary, QColor("#ddeeff"));
 }
 
+TEST(ThemePackageLoader, PaletteReferencesPropagateAcrossPackagesUntilLocallyOverridden)
+{
+    using namespace harken::studio;
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto definition = QJsonDocument::fromJson(R"json({
+        "roles": [
+            {"key":"local.leaf","description":"Leaf","bindings":[{"target":"dropdown.background"}]},
+            {"key":"local.middle","description":"Middle","bindings":[{"target":"shell.footerBackground"}]},
+            {"key":"global.root","description":"Root","bindings":[{"target":"panel.background"}]},
+            {"key":"global.other","description":"Other","bindings":[{"target":"text.primary"}]}
+        ],
+        "palettes": [{"id":"night","displayName":"Night","colorScheme":"dark","colors":{
+            "local.leaf":{"source":"global.root"},"local.middle":{"source":"global.root"},
+            "global.root":"#81235589","global.other":"#456789"
+        }}],
+        "defaultPalette":"night"
+    })json").object();
+    const QString parentId = QStringLiteral("theme.parent");
+    const QString childId = QStringLiteral("theme.child");
+    const QString grandchildId = QStringLiteral("theme.grandchild");
+    ASSERT_TRUE(writeColorPackage(root.path(), parentId, builtinThemeId(), {}));
+    ASSERT_TRUE(writeColorDefinition(root.path(), parentId, definition));
+    ASSERT_TRUE(writeColorPackage(root.path(), childId, parentId,
+        {{QStringLiteral("panel.background"), QStringLiteral("#4589AB")}}));
+    ASSERT_TRUE(writeColorPackage(root.path(), grandchildId, childId,
+        {{QStringLiteral("local.middle"), QStringLiteral("#40332211")}}));
+    const auto parent = loadThemePackageCandidate(root.path(), parentId);
+    const auto child = loadThemePackageCandidate(root.path(), childId);
+    const auto grandchild = loadThemePackageCandidate(root.path(), grandchildId);
+    ASSERT_TRUE(parent.ok());
+    ASSERT_TRUE(child.ok());
+    ASSERT_TRUE(grandchild.ok());
+    EXPECT_EQ(parent.candidate->snapshot->ui.colors.dropdownBackground, QColor("#81235589"));
+    EXPECT_EQ(child.candidate->snapshot->ui.colors.dropdownBackground, QColor("#4589AB"));
+    const auto& palette = grandchild.candidate->palettes.front();
+    EXPECT_EQ(palette.snapshot->ui.colors.panelBackground, QColor("#4589AB"));
+    EXPECT_EQ(palette.snapshot->ui.colors.shellFooterBackground, QColor("#40332211"));
+    EXPECT_EQ(palette.snapshot->ui.colors.dropdownBackground, QColor("#4589AB"));
+    EXPECT_EQ(palette.sources.value(QStringLiteral("local.leaf")), QStringLiteral("global.root"));
+    EXPECT_FALSE(palette.sources.contains(QStringLiteral("local.middle")));
+
+    const QString overrideId = QStringLiteral("theme.override");
+    const QJsonObject rootSource{{QStringLiteral("source"), QStringLiteral("global.root")}};
+    const QJsonObject otherSource{{QStringLiteral("source"), QStringLiteral("global.other")}};
+    const QJsonObject leafSource{{QStringLiteral("source"), QStringLiteral("local.leaf")}};
+    ASSERT_TRUE(writeColorPackage(root.path(), overrideId, grandchildId,
+        {{QStringLiteral("local.leaf"), otherSource}, {QStringLiteral("local.middle"), rootSource}}));
+    const auto retargeted = loadThemePackageCandidate(root.path(), overrideId);
+    ASSERT_TRUE(retargeted.ok());
+    EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.shellFooterBackground, QColor("#4589AB"));
+    EXPECT_EQ(retargeted.candidate->snapshot->ui.colors.dropdownBackground, QColor("#456789"));
+
+    ASSERT_TRUE(writeColorPackage(root.path(), overrideId, childId, {{QStringLiteral("local.middle"), leafSource}}));
+    EXPECT_FALSE(loadThemePackageCandidate(root.path(), overrideId).ok());
+    auto retiredDefinition = definition;
+    auto retiredRoles = definition.value(QStringLiteral("roles")).toArray();
+    auto leafRole = retiredRoles.first().toObject();
+    leafRole.insert(QStringLiteral("bindings"), QJsonArray{QJsonObject{
+        {QStringLiteral("target"), QStringLiteral("startup.wave.low")}}});
+    retiredRoles[0] = leafRole;
+    retiredDefinition.insert(QStringLiteral("roles"), retiredRoles);
+    ASSERT_TRUE(writeColorDefinition(root.path(), parentId, retiredDefinition));
+    const auto retired = loadThemePackageCandidate(root.path(), parentId);
+    ASSERT_TRUE(retired.ok());
+    EXPECT_FALSE(findThemeColorRole(retired.candidate->colorRoles, QStringLiteral("local.leaf")));
+    EXPECT_FALSE(retired.candidate->palettes.first().sources.contains(QStringLiteral("local.leaf")));
+    EXPECT_TRUE(findThemeColorRole(retired.candidate->colorRoles, QStringLiteral("local.middle")));
+    ASSERT_TRUE(writeColorPackage(root.path(), overrideId, childId,
+        {{QStringLiteral("local.middle"), rootSource}, {QStringLiteral("shell.footerBackground"), QStringLiteral("#123456")}}));
+    EXPECT_FALSE(loadThemePackageCandidate(root.path(), overrideId).ok());
+}
+
 TEST(ThemePackageLoader, RejectsUnknownAndDuplicateBindingTargets)
 {
     const QList<QJsonArray> bindings{
@@ -432,6 +457,65 @@ TEST(ThemePackageLoader, RejectsUnknownAndDuplicateBindingTargets)
         EXPECT_FALSE(loaded.ok());
         ASSERT_FALSE(loaded.diagnostics.isEmpty());
         EXPECT_TRUE(loaded.diagnostics.front().path.startsWith(QStringLiteral("$.roles[0].bindings[")));
+    }
+}
+
+TEST(ThemePackageLoader, OlderColorTokensAndBindingsRespectExplicitDomainValues)
+{
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const QString inherited = QStringLiteral("theme.inherited");
+    const QString custom = QStringLiteral("theme.custom");
+    ASSERT_TRUE(writeColorPackage(root.path(), inherited, harken::studio::builtinThemeId(), {
+        {QStringLiteral("header.background"), QStringLiteral("#553344")},
+        {QStringLiteral("ruler.background"), QStringLiteral("#536677")},
+        {QStringLiteral("local.timeline.track.background.header"), QStringLiteral("#605080")},
+        {QStringLiteral("track.background"), QStringLiteral("#ff0000")},
+        {QStringLiteral("track.backgroundAlternate"), QStringLiteral("#00ff00")}}));
+    ASSERT_TRUE(writeFile(QDir(root.filePath(inherited)).filePath(QStringLiteral("visuals/curve.json")),
+        R"json({"colors":{"curve.rulerBackground":"#124568"}})json"));
+    const auto base = harken::studio::loadThemePackageCandidate(root.path(), inherited);
+    ASSERT_TRUE(base.ok());
+    for (const auto& palette : base.candidate->palettes) {
+        EXPECT_EQ(palette.snapshot->ui.colors.tableShellBackground, QColor("#553344"));
+        EXPECT_EQ(palette.snapshot->domains.curve.colors.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.waveform.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.meter.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, palette.snapshot->ui.colors.tableShellBackground);
+        EXPECT_EQ(palette.snapshot->domains.timeline.trackBackground, QColor(Qt::red));
+        EXPECT_EQ(palette.snapshot->domains.timeline.trackHeaderBackground, QColor("#605080"));
+        EXPECT_FALSE(palette.colors.contains(QStringLiteral("local.timeline.track.background.alternate")));
+        EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.background")));
+        EXPECT_FALSE(palette.colors.contains(QStringLiteral("track.backgroundAlternate")));
+    }
+
+    ASSERT_TRUE(writeColorPackage(root.path(), custom, inherited, {}));
+    const QString role = QStringLiteral("custom.surface");
+    QJsonArray bindings{QJsonObject{{QStringLiteral("target"), QStringLiteral("track.background")}}};
+    ASSERT_TRUE(writeColorDefinition(root.path(), custom, colorDefinition(role, bindings)));
+    const auto retired = harken::studio::loadThemePackageCandidate(root.path(), custom);
+    ASSERT_TRUE(retired.ok());
+    ASSERT_EQ(retired.candidate->colorRoles.size(), 1);
+    for (const auto& palette : retired.candidate->palettes)
+        EXPECT_EQ(palette.snapshot->domains.timeline.trackBackground, palette.colors.value(role));
+
+    bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("header.background")}});
+    bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("ruler.background")},
+                                {QStringLiteral("alpha"), 128}});
+    bindings.append(QJsonObject{{QStringLiteral("target"), QStringLiteral("meter.rulerBackground")}});
+    ASSERT_TRUE(writeColorDefinition(root.path(), custom, colorDefinition(role, bindings)));
+    const auto mixed = harken::studio::loadThemePackageCandidate(root.path(), custom);
+    ASSERT_TRUE(mixed.ok());
+    ASSERT_EQ(mixed.candidate->colorRoles.size(), 1);
+    for (const auto& palette : mixed.candidate->palettes) {
+        const QColor value = palette.colors.value(role);
+        EXPECT_EQ(palette.snapshot->ui.colors.tableShellBackground, value);
+        EXPECT_EQ(palette.snapshot->domains.meter.rulerBackground, value);
+        QColor translucent = value;
+        translucent.setAlpha(128);
+        EXPECT_EQ(palette.snapshot->domains.curve.colors.rulerBackground, translucent);
+        EXPECT_EQ(palette.snapshot->domains.timeline.rulerBackground, translucent);
+        EXPECT_EQ(palette.snapshot->domains.waveform.rulerBackground, translucent);
     }
 }
 

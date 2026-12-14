@@ -7,6 +7,7 @@ class QToolButton;
 namespace harken::studio {
 
 struct ProjectItem;
+class PreviewModeToggle;
 
 class PlaybackControls : public QWidget
 {
@@ -24,13 +25,12 @@ signals:
     void stopClicked();
     void resetClicked();
 
-protected:
-    void paintEvent(QPaintEvent*) override;
-
 private:
     void applyTheme();
     void refreshShortcuts();
+    void refreshPreviewModeToggle();
 
+    PreviewModeToggle* previewModeToggle_ = nullptr;
     QToolButton* playBtn_ = nullptr;
     QToolButton* stopBtn_ = nullptr;
     QToolButton* resetBtn_ = nullptr;

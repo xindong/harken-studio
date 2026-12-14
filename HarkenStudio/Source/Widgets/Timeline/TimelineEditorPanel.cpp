@@ -35,6 +35,7 @@
 #include "Core/UndoCommands.h"
 #include "Widgets/Common/DecimalSpinBox.h"
 #include "Widgets/Common/FocusFilter.h"
+#include "Widgets/Common/HighlightLineOverlay.h"
 
 #include <QEvent>
 #include <QCoreApplication>
@@ -46,6 +47,7 @@
 #include <QGuiApplication>
 #include <QFontMetrics>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLayout>
 #include <QLabel>
@@ -205,7 +207,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     markerValue_ = new QLabel(this, Qt::ToolTip | Qt::WindowTransparentForInput);
     markerValue_->setObjectName(QStringLiteral("timelineMarkerValue"));
     markerValue_->setAttribute(Qt::WA_ShowWithoutActivating);
-    markerValue_->setAutoFillBackground(true);
+    QtControlSkin::setSemanticProperty(markerValue_, "surfaceRole", QStringLiteral("popup"));
     markerValue_->setFrameStyle(QFrame::Box | QFrame::Plain);
     ThemeLayout::margins(markerValue_, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, ThemeLayout::Space::Panel, ThemeLayout::Space::Control, *themeManager_);
     markerValue_->hide();
@@ -360,18 +362,20 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     connect(scrollArea_->verticalScrollBar(), &QScrollBar::rangeChanged,
         this, [this] { refreshVerticalRange(); });
 
-    scrollRow_ = new QHBoxLayout;
+    scrollRow_ = new QGridLayout;
     scrollRow_->setContentsMargins(0, 0, 0, 0);
     scrollRow_->setSpacing(0);
+    scrollRow_->setColumnStretch(1, 1);
     horizontalSpacer_ = new QWidget(timelinePage_);
-    scrollRow_->addWidget(horizontalSpacer_);
+    horizontalSpacer_->setObjectName(QStringLiteral("timelineScrollSpacer"));
+    scrollRow_->addWidget(horizontalSpacer_, 0, 0, Qt::AlignLeft);
     auto* scrollControls = new QFrame(timelinePage_);
     scrollControls->setObjectName(QStringLiteral("timelineScrollControls"));
     scrollControls->setFrameShape(QFrame::NoFrame);
     auto* scrollControlsLayout = new QHBoxLayout(scrollControls);
     scrollControlsLayout->setContentsMargins(0, 0, 0, 0);
     scrollControlsLayout->setSpacing(0);
-    scrollRow_->addWidget(scrollControls, 1);
+    scrollRow_->addWidget(scrollControls, 0, 1);
     const auto zoomButton = [this, scrollControls](const QString& name, const QString& text, double factor) {
         auto* button = new QToolButton(scrollControls);
         button->setObjectName(name);
@@ -396,12 +400,15 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     scrollCorner_ = new QFrame(timelinePage_);
     scrollCorner_->setObjectName(QStringLiteral("timelineScrollCorner"));
     scrollCorner_->setFrameShape(QFrame::NoFrame);
-    scrollRow_->addWidget(scrollCorner_);
+    scrollRow_->addWidget(scrollCorner_, 0, 2);
     timelineLayout->addLayout(scrollRow_);
     connect(horizontalScrollBar_, &QScrollBar::valueChanged, this, [this](int value) {
         setHorizontalRatio(horizontalScrollBar_->maximum() > 0
             ? double(value) / horizontalScrollBar_->maximum() : 0.0);
     });
+    laneHeaderGapEdges_ = new QFrame(timelinePage_);
+    laneHeaderGapEdges_->setObjectName(QStringLiteral("timelineHeaderGapEdges"));
+    laneHeaderGapEdges_->setAttribute(Qt::WA_TransparentForMouseEvents);
     laneHeaderResizeBar_ = new QFrame(timelinePage_);
     laneHeaderResizeBar_->setObjectName(QStringLiteral("timelineHeaderResizeBar"));
     laneHeaderResizeBar_->setCursor(Qt::SplitHCursor);
@@ -414,6 +421,7 @@ TimelineEditorPanel::TimelineEditorPanel(QWidget* parent,
     laneHeaderRulerResizeBar_->setAccessibleName(tr("Resize track headers"));
     laneHeaderRulerResizeBar_->setMouseTracking(true);
     laneHeaderRulerResizeBar_->installEventFilter(this);
+    laneHeaderResizeLine_ = new HighlightLineOverlay(timelinePage_, Qt::Vertical);
     stack_->addWidget(timelinePage_);
 
     connect(themeManager_, &ThemeManager::themeChanged, this, [this] {
@@ -526,17 +534,18 @@ int TimelineEditorPanel::laneHeaderWidth() const
         return std::max(metrics.horizontalAdvance(QStringLiteral("-96.00")) + themeManager_->metrics().spacingSmall,
             themeManager_->metrics().iconExtent);
     }
-    const int desired = std::max(timelineMetrics().laneHeaderMinimumWidth,
-        laneHeaderWidth_ > 0 ? qRound(laneHeaderWidth_ * themeManager_->snapshot()->uiScale)
-                             : timelineMetrics().laneHeaderWidth);
+    const int minimum = std::max(timelineMetrics().laneHeaderMinimumWidth, laneHeaderDividerWidth());
+    const int desired = laneHeaderWidth_ > 0 ? qRound(laneHeaderWidth_ * themeManager_->snapshot()->uiScale)
+                                             : timelineMetrics().laneHeaderWidth;
     const int available = scrollArea_ && scrollArea_->isVisible()
         ? scrollArea_->viewport()->width() : width();
-    return std::min(desired, std::max(timelineMetrics().laneHeaderMinimumWidth, available / 2));
+    return std::clamp(desired, minimum, std::max(minimum, available / 2));
 }
 
-int TimelineEditorPanel::laneHeaderGap() const
+int TimelineEditorPanel::laneHeaderDividerWidth() const
 {
-    return viewKind_ == ViewKind::Segment ? themeManager_->metrics().control.splitterExtent : 0;
+    const auto& metrics = themeManager_->metrics();
+    return viewKind_ == ViewKind::Segment ? metrics.control.splitterExtent + 2 * metrics.borderWidth : 0;
 }
 
 QRect TimelineEditorPanel::laneRect(int index) const
@@ -603,22 +612,23 @@ void TimelineEditorPanel::resetLaneHeaderWidth()
 
 void TimelineEditorPanel::setLaneHeaderResizeHighlighted(bool highlighted)
 {
-    laneHeaderResizeHighlighted_ = highlighted;
-    QtControlSkin::setSemanticProperty(laneHeaderResizeBar_, "highlighted", highlighted);
-    if (ruler_)
-        ruler_->update();
+    laneHeaderResizeLine_->setVisible(highlighted);
+    if (highlighted)
+        laneHeaderResizeLine_->raise();
 }
 
 void TimelineEditorPanel::applyLaneHeaderWidth()
 {
     const int width = laneHeaderWidth();
-    const int gap = laneHeaderGap();
+    const int divider = laneHeaderDividerWidth();
     if (headerColumn_) {
-        headerColumn_->setFixedWidth(width - gap);
-        laneHost_->layout()->setSpacing(gap);
+        headerColumn_->setFixedWidth(width - divider);
+        laneHost_->layout()->setSpacing(divider);
     }
-    if (horizontalSpacer_)
-        horizontalSpacer_->setFixedWidth(width);
+    if (horizontalSpacer_) {
+        horizontalSpacer_->setFixedWidth(width - divider);
+        scrollRow_->setColumnMinimumWidth(0, width);
+    }
     elideLaneHeaderText();
     if (ruler_) {
         ruler_->refresh();
@@ -628,12 +638,26 @@ void TimelineEditorPanel::applyLaneHeaderWidth()
     if (laneHeaderResizeBar_ && ruler_) {
         const QRect contents = timelinePage_->contentsRect();
         const int resizeTop = ruler_->y() + ruler_->height();
-        laneHeaderResizeBar_->setGeometry(contents.left() + width - gap,
-            resizeTop, gap, contents.bottom() - resizeTop + 1);
+        const int border = themeManager_->metrics().borderWidth;
+        const int dividerLeft = contents.left() + width - divider;
+        const int gapLeft = dividerLeft + border;
+        const int gap = std::max(0, divider - 2 * border);
+        laneHeaderGapEdges_->setGeometry(dividerLeft, resizeTop, divider, contents.bottom() - resizeTop + 1);
+        laneHeaderGapEdges_->raise();
+        if (gap > 0) {
+            const QRect gapColumn(gapLeft, 0, gap, timelinePage_->height());
+            const QRegion frame = QRegion(timelinePage_->rect()) - contents;
+            timelinePage_->setMask(QRegion(timelinePage_->rect()) - (frame & gapColumn));
+        } else {
+            timelinePage_->clearMask();
+        }
+        laneHeaderResizeBar_->setGeometry(gapLeft, resizeTop, gap, contents.bottom() - resizeTop + 1);
         laneHeaderResizeBar_->raise();
-        laneHeaderRulerResizeBar_->setGeometry(contents.left() + width - gap,
-            ruler_->y(), gap, ruler_->height());
+        laneHeaderRulerResizeBar_->setGeometry(gapLeft, ruler_->y(), gap, ruler_->height());
         laneHeaderRulerResizeBar_->raise();
+        const int inset = std::max(0, gap - border) / 2;
+        laneHeaderResizeLine_->setGeometry(gapLeft + inset, ruler_->y(), gap - 2 * inset, contents.bottom() - ruler_->y() + 1);
+        laneHeaderResizeLine_->raise();
     }
     refreshHorizontalRange();
     refreshTimelinePaint();
@@ -719,7 +743,9 @@ void TimelineEditorPanel::applyPresentation()
 {
     const int margin = themeManager_->metrics().spacingSmall;
     layout()->setContentsMargins(margin, margin, margin, margin);
+    QtControlSkin::setSemanticProperty(horizontalSpacer_, "amplitudeRuler", viewKind_ == ViewKind::Track);
     laneHeaderResizeBar_->setVisible(viewKind_ == ViewKind::Segment);
+    laneHeaderGapEdges_->setVisible(viewKind_ == ViewKind::Segment);
     laneHeaderRulerResizeBar_->setVisible(viewKind_ == ViewKind::Segment);
     verticalTools_->setVisible(viewKind_ == ViewKind::Segment);
     scrollCorner_->setVisible(viewKind_ == ViewKind::Segment);
@@ -1428,6 +1454,7 @@ void TimelineEditorPanel::editCursorValue()
     const int64_t initial = editCursor_;
     const QUuid owner = boundGuid_;
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     cursorValueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineCursorValueEditor"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -1956,6 +1983,7 @@ void TimelineEditorPanel::editMarkerValue(const QUuid& guid)
     const int64_t initial = markerPosition(index);
     const QUuid owner = boundGuid_;
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     markerValueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineMarkerEditor"));
     dialog->setProperty("markerGuid", guid);
@@ -3310,6 +3338,9 @@ void TimelineEditorPanel::rebuildTimelinePage()
             bar->setFocusPolicy(Qt::ClickFocus);
             bar->setAccessibleName(tr("Resize track height"));
             bar->installEventFilter(this);
+            auto* line = new HighlightLineOverlay(bar, Qt::Horizontal);
+            line->followEdge(Qt::BottomEdge);
+            line->bindProperty("highlighted");
             laneResizeBars_.push_back(bar);
         }
     }
@@ -3387,8 +3418,7 @@ void TimelineEditorPanel::syncLaneGeometry()
         refreshVerticalRange();
         return;
     }
-    const int contentHeight = std::max(timelineMetrics().laneHeight,
-        laneLayout_->totalSizeHint().height());
+    const int contentHeight = laneLayout_->totalSizeHint().height();
     canvas_->setMinimumHeight(contentHeight);
     laneHost_->setMinimumHeight(contentHeight);
     laneHost_->resize(laneHost_->width(), std::max(contentHeight, scrollArea_->viewport()->height()));

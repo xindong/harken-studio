@@ -8,6 +8,7 @@
 #include "Dialogs/Settings/Pages/AppearancePage.h"
 #include "Widgets/Common/LinearSliderPresenter.h"
 #include "Widgets/Common/ParameterBinding.h"
+#include "Widgets/Common/PreviewField.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -19,6 +20,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QSet>
 #include <QScopeGuard>
@@ -26,7 +28,9 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 
 #include <gtest/gtest.h>
 
@@ -62,22 +66,59 @@ bool applyColorPreset(QComboBox& presets, const QString& id)
     return true;
 }
 
+QTreeWidgetItem* colorRow(QTreeWidget& colors, const QString& key)
+{
+    for (QTreeWidgetItemIterator it(&colors, QTreeWidgetItemIterator::NoChildren); *it; ++it)
+        if ((*it)->data(0, Qt::UserRole).toString() == key)
+            return *it;
+    return nullptr;
+}
+
 bool selectColor(QTreeWidget& colors, const QString& key)
 {
-    for (int i = 0; i < colors.topLevelItemCount(); ++i) {
-        auto* item = colors.topLevelItem(i);
-        if (item->data(0, Qt::UserRole).toString() == key) {
-            colors.setCurrentItem(item);
-            return true;
-        }
-    }
-    return false;
+    auto* row = colorRow(colors, key);
+    if (!row) return false;
+    colors.setCurrentItem(row);
+    return true;
+}
+
+QColor shownColor(QTreeWidget& colors)
+{
+    auto* field = colors.currentItem() ? colors.itemWidget(colors.currentItem(), 1) : nullptr;
+    return field ? QColor(field->accessibleDescription()) : QColor();
+}
+
+QMenu* openColorMenu(QTreeWidget& colors, const QString& key)
+{
+    auto* cell = colors.itemWidget(colorRow(colors, key), 1);
+    auto* button = cell ? cell->findChild<QToolButton*>(QStringLiteral("appearanceColorMode")) : nullptr;
+    if (!button) return nullptr;
+    button->click();
+    return qobject_cast<QMenu*>(QApplication::activePopupWidget());
+}
+
+void activateColorAction(QMenu* menu, QAction* action)
+{
+    menu->close();
+    action->trigger();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+bool overrideColor(QTreeWidget& colors, const QString& key)
+{
+    QMenu* menu = openColorMenu(colors, key);
+    auto* action = menu ? menu->findChild<QAction*>(QStringLiteral("appearanceColorOverride")) : nullptr;
+    if (!action) return false;
+    activateColorAction(menu, action);
+    return true;
 }
 
 harken::studio::ColorEditorDialog* openColorEditor(QWidget& page, QTreeWidget& colors)
 {
-    if (!colors.currentItem()) return nullptr;
-    colors.itemActivated(colors.currentItem(), 1);
+    auto* cell = colors.currentItem() ? colors.itemWidget(colors.currentItem(), 1) : nullptr;
+    auto* field = cell ? cell->findChild<harken::studio::PreviewField*>() : nullptr;
+    if (!field) return nullptr;
+    emit field->clicked();
     return page.findChild<harken::studio::ColorEditorDialog*>(QStringLiteral("appearanceColorDialog"));
 }
 
@@ -415,7 +456,7 @@ TEST_F(SettingsApplyContractTest, ThemePalettesAndRolesKeepEditsIsolatedAcrossSw
     EXPECT_EQ(theme_->currentPaletteId(), darkId);
     EXPECT_LT(presets->findData(lightId), 0);
     EXPECT_GE(presets->findData(paperId), 0);
-    EXPECT_FALSE(selectColor(*colors, QStringLiteral("text.primary")));
+    EXPECT_FALSE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     const auto defaults = theme_->snapshot();
     ASSERT_TRUE(selectColor(*colors, ink));
     ASSERT_TRUE(finishColorEdit(panel, *colors, editedInk));
@@ -437,7 +478,7 @@ TEST_F(SettingsApplyContractTest, ThemePalettesAndRolesKeepEditsIsolatedAcrossSw
     EXPECT_EQ(theme_->currentPaletteId(), darkId);
     EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, builtin->ui.colors.textPrimary);
     EXPECT_FALSE(selectColor(*colors, ink));
-    ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+    ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     const QColor builtinEdit(61, 83, 109);
     ASSERT_TRUE(finishColorEdit(panel, *colors, builtinEdit));
     ASSERT_TRUE(selectTheme(*themes, customId));
@@ -454,7 +495,7 @@ TEST_F(SettingsApplyContractTest, ThemePalettesAndRolesKeepEditsIsolatedAcrossSw
     EXPECT_EQ(theme_->snapshot()->domains.curve.colors.grid, defaults->domains.curve.colors.grid);
     EXPECT_FALSE(theme_->appearance().colors.contains(customId));
     EXPECT_EQ(theme_->appearance().colors.value(builtinId).value(darkId)
-                  .value(QStringLiteral("text.primary")), builtinEdit);
+                  .value(QStringLiteral("global.foreground.primary")), builtinEdit);
     ASSERT_TRUE(applyColorPreset(*presets, paperId));
     ThemeManager restored(root_.path(), std::make_unique<MemorySettingsStorage>(*themeStorage_));
     EXPECT_EQ(restored.appearance(), theme_->appearance());
@@ -475,7 +516,7 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     ASSERT_NE(themes, nullptr);
     ASSERT_NE(presets, nullptr);
     ASSERT_NE(colors, nullptr);
-    ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+    ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
     auto* picker = openColorEditor(panel, *colors);
     ASSERT_NE(picker, nullptr);
     picker->setCurrentColor(QColor(11, 47, 101, 192));
@@ -483,7 +524,7 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     auto appearance = theme_->appearance();
     appearance.paletteId = QStringLiteral("light");
     const QColor externalColor(63, 95, 127, 160);
-    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("text.primary"), externalColor);
+    appearance.colors[appearance.themeId][appearance.paletteId].insert(QStringLiteral("global.foreground.primary"), externalColor);
     ASSERT_TRUE(theme_->applyAppearance(appearance).ok());
     settlePreviewEvents();
 
@@ -491,7 +532,97 @@ TEST_F(SettingsApplyContractTest, AppearanceFollowsExternalCommittedPaletteAndCo
     EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, externalColor);
     EXPECT_EQ(themes->currentData().toString(), appearance.themeId);
     EXPECT_EQ(presets->currentData().toString(), appearance.paletteId);
-    EXPECT_EQ(QColor(colors->currentItem()->text(1)), externalColor);
+    EXPECT_EQ(shownColor(*colors), externalColor);
+}
+
+TEST_F(SettingsApplyContractTest, LocalColorSourcesFollowEditsAndResumeAfterClearingAnOverride)
+{
+    AppearancePage page(*theme_);
+    page.load();
+    auto* colors = page.findChild<QTreeWidget*>(QStringLiteral("appearanceColorTree"));
+    auto* reset = page.findChild<QPushButton*>(QStringLiteral("appearanceColorReset"));
+    ASSERT_TRUE(colors && reset);
+    const auto initial = theme_->appearance();
+    const auto palette = theme_->loadPalette(initial.paletteId);
+    ASSERT_TRUE(palette.ok());
+    const QString upstream = QStringLiteral("global.foreground.primary");
+    const QString first = QStringLiteral("local.toolbar.stop");
+    const QString second = QStringLiteral("local.toolbar.play");
+    const QColor original = palette.palette->colors.value(upstream);
+    const QColor edited(147, 82, 39);
+    const auto sourceAction = [](QMenu* menu, const QString& source) -> QAction* {
+        for (auto* group : menu->findChildren<QMenu*>())
+            for (auto* action : group->actions())
+                if (action->data().toString() == source)
+                    return action;
+        return nullptr;
+    };
+    const auto follow = [&](const QString& key, const QString& source) {
+        QMenu* menu = openColorMenu(*colors, key);
+        if (!menu) return false;
+        auto* action = sourceAction(menu, source);
+        if (!action || action->icon().isNull()) return false;
+        activateColorAction(menu, action);
+        return true;
+    };
+    ASSERT_TRUE(selectColor(*colors, upstream));
+    ASSERT_TRUE(follow(first, upstream));
+    ASSERT_TRUE(follow(second, upstream));
+    ASSERT_TRUE(selectColor(*colors, second));
+    EXPECT_EQ(shownColor(*colors), original);
+    EXPECT_EQ(openColorEditor(page, *colors), nullptr);
+    auto* inheritedCell = colors->itemWidget(colors->currentItem(), 1);
+    auto* swatch = inheritedCell->findChild<PreviewField*>();
+    EXPECT_TRUE(!swatch || swatch->isHidden());
+    auto* menu = openColorMenu(*colors, first);
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(sourceAction(menu, second), nullptr);
+    auto* fixed = menu->findChild<QAction*>(QStringLiteral("appearanceColorOverride"));
+    ASSERT_NE(fixed, nullptr);
+    ASSERT_GE(menu->actions().size(), 3);
+    EXPECT_EQ(menu->actions().front(), fixed);
+    EXPECT_EQ(fixed->text(), QStringLiteral("Override current color"));
+    EXPECT_TRUE(fixed->icon().isNull());
+    EXPECT_TRUE(menu->actions().at(1)->isSeparator());
+    auto* selectedSource = sourceAction(menu, upstream);
+    ASSERT_NE(selectedSource, nullptr);
+    EXPECT_TRUE(selectedSource->isChecked());
+    const auto* selectedGroup = qobject_cast<QMenu*>(selectedSource->parent());
+    ASSERT_NE(selectedGroup, nullptr);
+    EXPECT_TRUE(selectedGroup->menuAction()->isChecked());
+    activateColorAction(menu, fixed);
+    ASSERT_TRUE(selectColor(*colors, upstream));
+    ASSERT_TRUE(finishColorEdit(page, *colors, edited));
+    ASSERT_TRUE(selectColor(*colors, second));
+    EXPECT_EQ(shownColor(*colors), edited);
+    ASSERT_TRUE(selectColor(*colors, first));
+    EXPECT_EQ(shownColor(*colors), original);
+    menu = openColorMenu(*colors, first);
+    ASSERT_NE(menu, nullptr);
+    for (auto* action : menu->actions())
+        ASSERT_NE(action->menu(), nullptr);
+    auto* nextSource = sourceAction(menu, upstream);
+    ASSERT_NE(nextSource, nullptr);
+    activateColorAction(menu, nextSource);
+    ASSERT_TRUE(selectColor(*colors, first));
+    EXPECT_EQ(shownColor(*colors), edited);
+    ASSERT_TRUE(selectColor(*colors, second));
+    EXPECT_EQ(shownColor(*colors), edited);
+    ASSERT_TRUE(overrideColor(*colors, second));
+    auto* picker = openColorEditor(page, *colors);
+    ASSERT_NE(picker, nullptr);
+    picker->setCurrentColor(original);
+    settlePreviewEvents();
+    EXPECT_EQ(shownColor(*colors), original);
+    picker->reject();
+    QCoreApplication::sendPostedEvents(picker, QEvent::DeferredDelete);
+    const auto restored = theme_->appearance();
+    EXPECT_EQ(restored.colors.value(restored.themeId).value(restored.paletteId).value(second), edited);
+    EXPECT_EQ(restored.colorSources.value(restored.themeId).value(restored.paletteId).value(second), upstream);
+    EXPECT_EQ(shownColor(*colors), edited);
+    reset->click();
+    EXPECT_EQ(shownColor(*colors), palette.palette->colors.value(second));
+    EXPECT_FALSE(reset->isEnabled());
 }
 
 TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
@@ -505,7 +636,7 @@ TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
         page.load();
         auto* colors = page.findChild<QTreeWidget*>(QStringLiteral("appearanceColorTree"));
         ASSERT_NE(colors, nullptr);
-        ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+        ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
         auto* picker = openColorEditor(page, *colors);
         ASSERT_NE(picker, nullptr);
         picker->setCurrentColor(QColor(17, 43, 89, 128));
@@ -594,7 +725,7 @@ TEST_F(SettingsApplyContractTest, ColorPickerPreviewRequiresAcceptance)
         settlePreviewEvents();
         EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, previewColor);
         EXPECT_EQ(theme_->appearance().colors.value(committed.themeId).value(committed.paletteId)
-                      .value(QStringLiteral("text.primary")), previewColor);
+                      .value(QStringLiteral("global.foreground.primary")), previewColor);
         EXPECT_NE(storedValues(*themeStorage_), before);
     }
     EXPECT_EQ(theme_->snapshot()->ui.colors.textPrimary, previewColor);
@@ -619,7 +750,7 @@ TEST_F(SettingsApplyContractTest, FailedPickerCommitAndPageDestructionRestoreCom
         auto* error = page.findChild<QLabel*>(QStringLiteral("appearanceColorError"));
         ASSERT_NE(colors, nullptr);
         ASSERT_NE(error, nullptr);
-        ASSERT_TRUE(selectColor(*colors, QStringLiteral("text.primary")));
+        ASSERT_TRUE(selectColor(*colors, QStringLiteral("global.foreground.primary")));
         auto* picker = openColorEditor(page, *colors);
         ASSERT_NE(picker, nullptr);
         picker->setCurrentColor(previewColor);
@@ -629,7 +760,7 @@ TEST_F(SettingsApplyContractTest, FailedPickerCommitAndPageDestructionRestoreCom
 
         EXPECT_EQ(manager.appearance(), committed);
         EXPECT_EQ(manager.snapshot()->ui.colors.textPrimary, original->ui.colors.textPrimary);
-        EXPECT_EQ(QColor(colors->currentItem()->text(1)), original->ui.colors.textPrimary);
+        EXPECT_EQ(shownColor(*colors), original->ui.colors.textPrimary);
         EXPECT_EQ(storedValues(*stored), before);
         EXPECT_FALSE(error->text().isEmpty());
         QCoreApplication::sendPostedEvents(picker, QEvent::DeferredDelete);

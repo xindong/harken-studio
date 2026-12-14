@@ -121,23 +121,15 @@ TEST(PropertyEditorEnginePlatformContext, SwitchingMatchesFreshBindingWithoutAut
         preview->render(&image);
         return image;
     };
-    platforms.setSelected({windows}, windows, false);
+    platforms.setPrimary(windows);
     PropertyEditorEngine engine;
     auto page = bindPage(engine);
     int changes = 0;
     QObject::connect(&engine, &PropertyEditorEngine::fieldChanged,
                      &engine, [&] { ++changes; });
-    const QList<PlatformContext> contexts{
-        {{android}, android, false},
-        {{windows, android}, android, true},
-        {{windows}, windows, false},
-        {{windows, android}, windows, true},
-        {{android}, android, false}
-    };
-    for (const auto& context : contexts) {
-        SCOPED_TRACE(context.primary.toString().toStdString());
-        SCOPED_TRACE(context.all);
-        platforms.setSelected(context.selected, context.primary, context.all);
+    for (const auto& platform : {android, windows, android}) {
+        SCOPED_TRACE(platform.toString().toStdString());
+        platforms.setPrimary(platform);
         PropertyEditorEngine reference;
         auto referencePage = bindPage(reference);
         for (const auto* field : {"prop_pitch", "prop_filterLowPassFrequency"}) {
@@ -224,11 +216,10 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_EQ(second->fieldGroups, secondLocal);
     history.redo();
     for (const auto& platform : manager.currentProject()->platforms) {
-        PlatformContextService::instance().setSelected({platform.id}, platform.id);
+        PlatformContextService::instance().setPrimary(platform.id);
         EXPECT_EQ(settings->currentObjectID(), preset->objectID);
         EXPECT_FALSE(settings->isReadOnly());
     }
-    PlatformContextService::instance().setAll(true);
     emit settings->objectChanged(0);
     EXPECT_EQ(history.undoStack()->count(), 4);
     EXPECT_TRUE(harken::studio::project_schema::IsNull(first->fieldGroups.conversion.shared.localHistory->settingsRef));
@@ -275,7 +266,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     loadingInherit->click();
     panel.setFieldGroupSelection({first, second});
     const auto platform = manager.currentProject()->platforms.front().id;
-    PlatformContextService::instance().setSelected({platform}, platform);
+    PlatformContextService::instance().setPrimary(platform);
     const auto firstShared = first->fieldGroups;
     const auto secondShared = second->fieldGroups;
     separate = panel.findChild<QCheckBox*>(QStringLiteral("prop_separateMediaFile"));

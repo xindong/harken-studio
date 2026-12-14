@@ -66,7 +66,7 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
     const QRect inner = bounds.toRect();
     if (!emptyText_.isEmpty()) {
         const auto& colors = ThemeManager::instance().colors();
-        painter.setPen(isEnabled() ? colors.textSecondary : colors.textDisabled);
+        painter.setPen(isEnabled() ? colors.textSecondary : colors.disabled(colors.textSecondary));
         painter.drawText(inner, Qt::AlignCenter, emptyText_);
         return;
     }
@@ -80,7 +80,7 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
         options.sourceView = SourceWaveformView(source_, total);
         WaveformRenderer::render(painter, inner, *peaks_, style, options);
     } else {
-        painter.setPen(isEnabled() ? colors.textSecondary : colors.textDisabled);
+        painter.setPen(isEnabled() ? colors.textSecondary : colors.disabled(colors.textSecondary));
         painter.drawText(inner, Qt::AlignCenter,
                          tr("Waveform unavailable"));
         return;
@@ -92,7 +92,7 @@ void SourceRangeThumb::paintPreview(QPainter& painter, const QRectF& bounds)
     const QRectF r = QRectF(inner);
     const uint64_t trimStart = source_.trimStartFrame;
     const uint64_t trimEnd = source_.trimEndFrame.value_or(total);
-    QColor dim = colors.bgPrimary;
+    QColor dim = colors.inputBackground;
     dim.setAlphaF(dim.alphaF() * 160 / 255.0);
     const int trimStartX = frameX(trimStart, total, r);
     const int trimEndX = frameX(trimEnd, total, r);

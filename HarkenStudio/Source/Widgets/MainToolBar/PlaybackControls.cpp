@@ -1,18 +1,53 @@
 #include "PlaybackControls.h"
+#include "PreviewModeToggle.h"
 
 #include "Core/ContextInfo.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/ProjectManager.h"
 #include "Core/ShortcutManager.h"
 #include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
 
 #include <QHBoxLayout>
+#include <QIconEngine>
 #include <QStyle>
-#include <QStyleOption>
-#include <QStylePainter>
 #include <QToolButton>
 
 namespace harken::studio {
+
+namespace {
+
+class DisabledVariantIconEngine final : public QIconEngine
+{
+public:
+    DisabledVariantIconEngine(QIcon normal, QIcon disabled)
+        : normal_(std::move(normal)), disabled_(std::move(disabled)) {}
+    QIconEngine* clone() const override { return new DisabledVariantIconEngine(normal_, disabled_); }
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override
+    {
+        pick(mode).paint(painter, rect, Qt::AlignCenter, mode, state);
+    }
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return pick(mode).pixmap(size, mode, state);
+    }
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+    {
+        return pick(mode).pixmap(size, scale, mode, state);
+    }
+    QSize actualSize(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+    {
+        return pick(mode).actualSize(size, mode, state);
+    }
+
+private:
+    const QIcon& pick(QIcon::Mode mode) const { return mode == QIcon::Disabled ? disabled_ : normal_; }
+
+    QIcon normal_;
+    QIcon disabled_;
+};
+
+}
 
 PlaybackControls::PlaybackControls(QWidget* parent)
     : QWidget(parent)
@@ -23,6 +58,8 @@ PlaybackControls::PlaybackControls(QWidget* parent)
     layout->setSpacing(1);
     layout->setSizeConstraint(QLayout::SetFixedSize);
 
+    previewModeToggle_ = new PreviewModeToggle(this);
+    layout->addWidget(previewModeToggle_);
     playBtn_ = new QToolButton(this);
     stopBtn_ = new QToolButton(this);
     resetBtn_ = new QToolButton(this);
@@ -36,8 +73,9 @@ PlaybackControls::PlaybackControls(QWidget* parent)
     resetBtn_->setEnabled(false);
     for (auto* button : {playBtn_, stopBtn_, resetBtn_}) {
         button->setProperty("flatIconButton", true);
-        ThemeManager::instance().bindMetrics(button, [button](const ThemeMetrics& metrics) {
-            button->setFixedWidth(metrics.control.largeHeight);
+        ThemeManager::instance().bindMetrics(button, [button, reset = button == resetBtn_](const ThemeMetrics& metrics) {
+            const int width = metrics.control.largeHeight - (reset ? 2 * metrics.layout.tightGap : 0);
+            button->setFixedWidth(qMax(width, metrics.iconExtent + 2 * metrics.borderWidth));
             button->setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
         });
         button->setAutoRaise(true);
@@ -61,25 +99,19 @@ PlaybackControls::PlaybackControls(QWidget* parent)
             });
     connect(&ShortcutManager::instance(), &ShortcutManager::shortcutsReset,
             this, &PlaybackControls::refreshShortcuts);
+    auto& projects = ProjectManager::instance();
+    connect(&projects, &ProjectManager::projectOpened, this, &PlaybackControls::refreshPreviewModeToggle);
+    connect(&projects, &ProjectManager::projectClosed, this, &PlaybackControls::refreshPreviewModeToggle);
+    refreshPreviewModeToggle();
     setAuditionTarget(nullptr);
     setPlaying(false);
     applyTheme();
     refreshShortcuts();
 }
 
-void PlaybackControls::paintEvent(QPaintEvent*)
-{
-    QStyleOption option;
-    option.initFrom(this);
-    QStylePainter painter(this);
-    painter.setClipRegion(childrenRegion());
-    painter.drawPrimitive(QStyle::PE_Widget, option);
-}
-
 void PlaybackControls::setAuditionTarget(ProjectItem* item)
 {
-    const bool playable = item && ItemTypeCatalog::isTriggerable(item->type)
-        && ItemTypeCatalog::isUserFacingType(item->type);
+    const bool playable = item && ItemTypeCatalog::isAuditionable(item->type);
     playBtn_->setEnabled(playable);
 }
 
@@ -104,20 +136,28 @@ bool PlaybackControls::isResetEnabled() const
 void PlaybackControls::applyTheme()
 {
     auto& manager = ThemeManager::instance();
-    const auto theme = manager.snapshot();
-    const auto& colors = theme->ui.colors;
-    const ThemeAssetVariant playVariant{
-        playBtn_->iconSize(), devicePixelRatioF(), 0, colors.toolPlay};
-    playBtn_->setIcon(manager.resolveIcon(
-        QString::fromLatin1(ThemeAssetIds::AuditionPlay), playVariant).icon);
-    const ThemeAssetVariant stopVariant{
-        stopBtn_->iconSize(), devicePixelRatioF(), 0, colors.toolStop};
-    stopBtn_->setIcon(manager.resolveIcon(
-        QString::fromLatin1(ThemeAssetIds::AuditionStop), stopVariant).icon);
-    const ThemeAssetVariant resetVariant{
-        resetBtn_->iconSize(), devicePixelRatioF(), 0, colors.toolReset};
-    resetBtn_->setIcon(manager.resolveIcon(
-        QString::fromLatin1(ThemeAssetIds::AuditionReset), resetVariant).icon);
+    const auto& colors = manager.snapshot()->ui.colors;
+    const auto apply = [&](QToolButton* button, const char* asset, const QColor& color) {
+        const auto resolve = [&](const QColor& tint) {
+            return manager.resolveIcon(QString::fromLatin1(asset),
+                ThemeAssetVariant{button->iconSize(), devicePixelRatioF(), 0, tint}).icon;
+        };
+        const int gray = qGray(color.rgb());
+        button->setIcon(QIcon(new DisabledVariantIconEngine(
+            resolve(color), resolve(QColor(gray, gray, gray, color.alpha())))));
+    };
+    apply(playBtn_, ThemeAssetIds::AuditionPlay, colors.toolPlay);
+    apply(stopBtn_, ThemeAssetIds::AuditionStop, colors.toolStop);
+    apply(resetBtn_, ThemeAssetIds::AuditionReset, colors.toolReset);
+}
+
+void PlaybackControls::refreshPreviewModeToggle()
+{
+    const bool visible = ProjectManager::instance().isProjectOpen();
+    previewModeToggle_->setVisible(visible);
+    playBtn_->setProperty("clusterStart", !visible);
+    playBtn_->style()->unpolish(playBtn_);
+    playBtn_->style()->polish(playBtn_);
 }
 
 void PlaybackControls::refreshShortcuts()

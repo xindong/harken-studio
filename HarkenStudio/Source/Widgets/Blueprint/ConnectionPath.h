@@ -57,6 +57,7 @@ public:
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
+    QPainterPath strokeArea(const QTransform& transform) const;
     void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override;
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override;
 
@@ -74,6 +75,7 @@ private:
 
     void updatePins();
     void updateLabelToolTip();
+    QPen strokePen(const QTransform& transform) const;
     QRectF labelRect() const;
 };
 

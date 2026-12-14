@@ -38,6 +38,7 @@ public:
 
         auto* detailsEdit = new QPlainTextEdit(this);
         detailsEdit->setObjectName(QStringLiteral("referenceImpactDetails"));
+        detailsEdit->setProperty("surfaceRole", QStringLiteral("content"));
         detailsEdit->setReadOnly(true);
         detailsEdit->setPlainText(details);
         layout->addWidget(detailsEdit, 1);

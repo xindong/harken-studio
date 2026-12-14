@@ -93,11 +93,8 @@ void registerAuditionActions(ActionManager& mgr,
             if (args.contains("language") && !languages.availableLanguages().contains(language))
                 return failure("INVALID_ARGUMENTS", "language must identify a language in the open project");
 
-            const auto& context = platforms.context();
             if (platform)
-                platforms.setSelected({*platform}, *platform, args.value("all_platforms").toBool(context.all));
-            else if (args.contains("all_platforms"))
-                platforms.setAll(args.value("all_platforms").toBool());
+                platforms.setPrimary(*platform);
             if (args.contains("language"))
                 languages.setLanguage(language);
             if (args.contains("media_mode"))
@@ -106,8 +103,7 @@ void registerAuditionActions(ActionManager& mgr,
 
             ActionResult result{};
             result.success = true;
-            result.data = {{"platform_id", ProjectPlatformSemantics::idString(context.primary)},
-                           {"all_platforms", context.all},
+            result.data = {{"platform_id", ProjectPlatformSemantics::idString(platforms.context().primary)},
                            {"language", languages.language()},
                            {"media_mode", media.mode() == PreviewMediaMode::Converted ? "Converted" : "Original"}};
             return result;

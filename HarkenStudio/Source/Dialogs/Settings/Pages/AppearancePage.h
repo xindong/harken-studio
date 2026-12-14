@@ -5,6 +5,8 @@
 
 #include <QPointer>
 
+#include <functional>
+
 class QComboBox;
 class QDialog;
 class QHideEvent;
@@ -13,6 +15,8 @@ class QPushButton;
 class QShowEvent;
 class QSpinBox;
 class QTimer;
+class QToolButton;
+class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace harken::studio {
@@ -36,6 +40,7 @@ public:
 
     QString pageId() const override;
     QString categoryLabel() const override;
+    int heightForWidth(int width) const override;
     void load() override;
 
 protected:
@@ -48,13 +53,18 @@ private:
     void applyLanguage();
     void refreshLanguage();
     void refreshUIScale();
+    enum class PreviewRows { Flat, Grouped };
+    TableWidget* addPreviewTable(QWidget* tab, const QString& name,
+        const QStringList& columns, ProportionalTreeWidget*& tree, PreviewRows rows);
     bool commitAppearance(const ThemeAppearance& appearance);
     void refreshPresets();
     void rebuildColorRoles();
     bool loadBasePalette();
     void refreshColors();
     void filterColors();
-    QColor effectiveColor(const ThemeColorRole& role) const;
+    QString selectedColorKey() const;
+    void showColorMenu(QTreeWidgetItem* item, QToolButton* button);
+    void followColorSource(const QString& key, const QString& source);
     ThemeAppearance appearanceWithColor(const QString& key, const QColor& color) const;
     bool setColor(const QString& key, const QColor& color);
     void editColor(QTreeWidgetItem* item);
@@ -70,8 +80,13 @@ private:
     void buildMetrics(QWidget* section);
     void refreshMetrics();
     void refreshMetricActions();
+    void filterMetrics();
+    void bindGroupedTree(ProportionalTreeWidget* tree);
+    static QTreeWidgetItem* filterGroupedTree(QTreeWidget* tree, const QString& group,
+        const std::function<bool(const QTreeWidgetItem*)>& matches);
 
     ThemeManager* themeManager_ = nullptr;
+    InspectorTabContainer* configurationTabs_ = nullptr;
     QComboBox* themeCombo_ = nullptr;
     QComboBox* colorPresets_ = nullptr;
     QComboBox* languageCombo_ = nullptr;
@@ -94,6 +109,9 @@ private:
     QPushButton* fontRoleReset_ = nullptr;
     QPushButton* typographyReset_ = nullptr;
     ProportionalTreeWidget* metricTree_ = nullptr;
+    QComboBox* metricGroup_ = nullptr;
+    SearchField* metricSearch_ = nullptr;
+    QLabel* metricTableMessage_ = nullptr;
     QPushButton* metricsResetSelected_ = nullptr;
     QPushButton* metricsReset_ = nullptr;
     QPointer<ColorEditorDialog> colorDialog_;
@@ -103,6 +121,7 @@ private:
     QColor pendingPreviewColor_;
 
     QVector<ThemeColorRole> colorRoles_;
+    ThemeColorOverrides resolvedColors_;
     std::optional<ColorPalette> basePalette_;
     QMap<QString, ColorPalette> palettes_;
     ThemeAppearance appearance_;

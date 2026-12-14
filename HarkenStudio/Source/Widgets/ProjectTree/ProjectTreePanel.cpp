@@ -384,6 +384,12 @@ void ProjectTreePanel::setupTree()
         return item ? new InlineRenameEdit(item->name,
             InlineRenameEdit::projectItemHandler(item->guid), parent) : nullptr;
     });
+    delegate->setAuditionMarkerProvider([this](const QModelIndex& index) {
+        const auto* item = itemMap_.value(treeWidget_->itemFromIndex(index), nullptr);
+        if (!item || auditionTarget_.isNull() || item->guid != auditionTarget_)
+            return TreeRowStyle::AuditionMarker::None;
+        return auditionTargetLocked_ ? TreeRowStyle::AuditionMarker::Locked : TreeRowStyle::AuditionMarker::Following;
+    });
     treeWidget_->setItemDelegate(delegate);
     treeWidget_->setEditTriggers(QAbstractItemView::EditKeyPressed);
     treeWidget_->setExpandsOnDoubleClick(false);
@@ -1322,6 +1328,14 @@ bool ProjectTreePanel::pingProjectItem(ProjectItem* item)
     return true;
 }
 
+void ProjectTreePanel::setAuditionTarget(const QUuid& guid, bool locked)
+{
+    if (auditionTarget_ == guid && auditionTargetLocked_ == locked) return;
+    auditionTarget_ = guid;
+    auditionTargetLocked_ = locked;
+    treeWidget_->viewport()->update();
+}
+
 void ProjectTreePanel::setSelectedProjectItems(const QList<ProjectItem*>& items)
 {
     setSelectedEntries(items, {});
@@ -1467,7 +1481,7 @@ void ProjectTreePanel::setItemColorViaDialog(const QList<ProjectItem*>& items)
     const uint32_t initialColor = items.front()->color;
     QColor initial = initialColor != 0
         ? QColor::fromRgba(initialColor)
-        : ThemeManager::instance().colors().accent;
+        : ThemeManager::instance().colors().activated;
     QColor color = QColorDialog::getColor(initial, this, tr("Select Color"));
     if (!color.isValid())
         return;

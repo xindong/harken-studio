@@ -5,6 +5,7 @@
 #include "Core/BusRouteGraph.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/PlatformContextService.h"
+#include "Core/PlatformLocalState.h"
 #include "Core/ProjectManager.h"
 #include "Core/RuntimeSyncCoordinator.h"
 #include "Core/FieldGroupDerivedView.h"
@@ -29,7 +30,6 @@ struct GroupTarget {
     QUuid provider;
     FieldGroupScope scope;
     FieldGroupPayload payload;
-    bool editGain = true;
 };
 
 struct PropertySnapshot {
@@ -88,34 +88,19 @@ std::optional<float> contentGain(const EffectiveDefinitionFieldGroups& groups,
     return route ? std::optional(VMixNode::dbToLinear(route->second)) : std::nullopt;
 }
 
-bool sharedEdit(const PlatformContext& context)
+void setBusRouteLevel(BusRoute& row, float db, PlatformScope platform)
 {
-    return context.all || context.selected.isEmpty();
-}
-
-void setBusRouteLevel(BusRoute& row, float db, const PlatformContext& context)
-{
-    if (!sharedEdit(context)) {
-        for (const auto& platform : context.selected) row.platforms[platform].sendLevelDb = db;
-        return;
-    }
-    row.sendLevelDb = db;
-    for (auto& [platform, cells] : row.platforms) cells.sendLevelDb.reset();
-    std::erase_if(row.platforms, [](const auto& cell) { return cell.second == BusRouteCells{}; });
+    const auto cells = platform ? row.platforms.find(*platform) : row.platforms.end();
+    if (cells != row.platforms.end() && cells->second.sendLevelDb) cells->second.sendLevelDb = db;
+    else row.sendLevelDb = db;
 }
 
 template <typename Row>
-void setGroupRouteLevel(Row& row, float db, const PlatformContext& context)
+void setGroupRouteLevel(Row& row, float db, PlatformScope platform)
 {
-    if (!sharedEdit(context)) {
-        for (const auto& platform : context.selected) row.platforms[toFieldGroupGuid(platform)].sendLevel = db;
-        return;
-    }
-    row.sendLevel = db;
-    for (auto& [platform, cells] : row.platforms) cells.sendLevel.reset();
-    std::erase_if(row.platforms, [](const auto& cell) {
-        return cell.second == typename decltype(Row::platforms)::mapped_type{};
-    });
+    const auto cells = platform ? row.platforms.find(toFieldGroupGuid(*platform)) : row.platforms.end();
+    if (cells != row.platforms.end() && cells->second.sendLevel) cells->second.sendLevel = db;
+    else row.sendLevel = db;
 }
 
 std::optional<PropertySnapshot> readBusProperty(
@@ -129,18 +114,6 @@ std::optional<PropertySnapshot> readBusProperty(
         : effective;
     if (!effective || !stored) return {};
     return PropertySnapshot{scope, *stored, effective->value};
-}
-
-std::vector<FieldGroupScope> selectedScopes(const ProjectData& project, const PlatformContext& context)
-{
-    std::vector<FieldGroupScope> scopes;
-    if (context.all || context.selected.isEmpty()) {
-        scopes.push_back({});
-        for (const auto& platform : project.platforms) scopes.push_back(toFieldGroupGuid(platform.id));
-    } else {
-        for (const auto& platform : context.selected) scopes.push_back(toFieldGroupGuid(platform));
-    }
-    return scopes;
 }
 
 template <typename Payload>
@@ -432,7 +405,7 @@ SignalPathGainEditSession::SignalPathGainEditSession(
     auto* provider = manager.findItemByGuid(edge.routingSource->objectGuid);
     if (!provider || !target) return;
     state.targetBusID = target->objectID;
-    const auto scopes = selectedScopes(*project, state.context);
+    const auto current = currentWorldPlatformScope(state.context);
     std::set<QUuid> observed;
     const auto observe = [&](const ProjectItem* item) {
         for (; item; item = item->parent)
@@ -459,12 +432,10 @@ SignalPathGainEditSession::SignalPathGainEditSession(
         state.bus = provider->guid;
         state.property = static_cast<uint8_t>(Property::OutputBusVolume);
         observe(provider);
-        for (const auto scope : scopes) {
-            const auto value = readBusProperty(*provider, state.property,
-                scope ? PlatformScope(fromFieldGroupGuid(*scope)) : std::nullopt);
-            if (!value) return;
-            state.busBefore.push_back(*value);
-        }
+        const auto value = readBusProperty(*provider, state.property, PlatformLocalState::editScope(*project,
+            *provider, {PlatformLocalAddress::Kind::Property, QStringLiteral("outputBusVolume")}, state.context));
+        if (!value) return;
+        state.busBefore.push_back(*value);
         state.busAfter = state.busBefore;
     } else if (state.kind == SignalPathEdgeKind::Send) {
         const auto snapshot = buildFieldGroupEffectiveSnapshot(*project, graph.platform);
@@ -490,32 +461,27 @@ SignalPathGainEditSession::SignalPathGainEditSession(
         if (state.routes.empty()) return;
         state.after = state.before;
     } else {
-        std::set<std::pair<QUuid, FieldGroupScope>> targets;
-        for (const auto scope : scopes) {
-            const auto snapshot = buildFieldGroupEffectiveSnapshot(*project, scope);
-            if (!snapshot.ok()) return;
-            for (const auto index : edge.pathIndices) {
-                const auto origin = graph.paths[index].identity.sourceGuid;
-                const auto* groups = effectiveGroups(snapshot, origin);
-                const auto* item = snapshotItem(snapshot, origin);
-                if (!groups || !item) return;
-                observe(item);
-                const auto& source = routingSource(*groups, state.kind, state.type);
-                if (source.isDefault) continue;
-                const bool editsGain = contentGain(*groups, state.kind, state.target, state.type, state.duckTarget).has_value();
-                if (!editsGain && ((!state.context.all && !state.context.selected.isEmpty()) || !scope)) continue;
-                const auto guid = fromFieldGroupGuid(source.definition);
-                observe(snapshotItem(snapshot, guid));
-                if (!targets.emplace(guid, scope).second) continue;
-                state.targets.push_back({guid, scope, FieldGroupPayload(groups->output), editsGain});
-            }
+        const auto snapshot = buildFieldGroupEffectiveSnapshot(*project, toFieldGroupScope(current));
+        if (!snapshot.ok()) return;
+        std::set<QUuid> targets;
+        for (const auto index : edge.pathIndices) {
+            const auto origin = graph.paths[index].identity.sourceGuid;
+            const auto* groups = effectiveGroups(snapshot, origin);
+            const auto* item = snapshotItem(snapshot, origin);
+            if (!groups || !item) return;
+            observe(item);
+            const auto& source = routingSource(*groups, state.kind, state.type);
+            if (source.isDefault
+                || !contentGain(*groups, state.kind, state.target, state.type, state.duckTarget)) continue;
+            const auto guid = fromFieldGroupGuid(source.definition);
+            const auto* definition = snapshotItem(snapshot, guid);
+            observe(definition);
+            if (!definition || !targets.insert(guid).second) continue;
+            const auto scope = PlatformLocalState::editScope(*project, *definition,
+                {PlatformLocalAddress::Kind::GroupField, QStringLiteral("outputBusVolume"), FieldGroupId::Output},
+                state.context);
+            state.targets.push_back({guid, toFieldGroupScope(scope), FieldGroupPayload(groups->output)});
         }
-        std::set<QUuid> sharedProviders;
-        for (const auto& entry : state.targets)
-            if (!entry.scope && entry.editGain) sharedProviders.insert(entry.provider);
-        std::erase_if(state.targets, [&](const auto& entry) {
-            return !entry.editGain && !sharedProviders.contains(entry.provider);
-        });
         if (state.targets.empty()) return;
         std::set<QUuid> providers;
         for (const auto& targetEntry : state.targets)
@@ -555,7 +521,7 @@ void SignalPathGainEditSession::preview(double value)
     if (state.routesBefore) {
         auto next = *state.routesBefore;
         for (auto& row : state.type == SendType::Sidechain ? next.sidechains : next.sends)
-            if (row.id == state.busRow) setBusRouteLevel(row, db, state.context);
+            if (row.id == state.busRow) setBusRouteLevel(row, db, currentWorldPlatformScope(state.context));
         auto* item = manager.findItemByGuid(state.bus);
         if (!restoreBusSendState(*item, next)) return;
         state.routesAfter = std::move(next);
@@ -572,10 +538,10 @@ void SignalPathGainEditSession::preview(double value)
             })->groups;
             if (state.type == SendType::Send && groups.send.shared.localHistory)
                 for (auto& row : groups.send.shared.localHistory->sends)
-                    if (row.id == rowId) setGroupRouteLevel(row, db, state.context);
+                    if (row.id == rowId) setGroupRouteLevel(row, db, currentWorldPlatformScope(state.context));
             if (state.type == SendType::Sidechain && groups.sidechain.shared.localHistory)
                 for (auto& row : groups.sidechain.shared.localHistory->sidechains)
-                    if (row.id == rowId) setGroupRouteLevel(row, db, state.context);
+                    if (row.id == rowId) setGroupRouteLevel(row, db, currentWorldPlatformScope(state.context));
         }
         if (!validateFieldGroupProject(*manager.currentProject(), next).ok()) return;
         state.after = std::move(next);
@@ -586,16 +552,8 @@ void SignalPathGainEditSession::preview(double value)
     }
     if (!state.bus.isNull()) {
         auto next = state.busBefore;
-        QJsonValue shared;
-        bool writesShared = false;
-        for (auto& entry : next) {
-            const QJsonValue replacement = db;
-            if (!entry.scope) { shared = replacement; writesShared = true; }
-            if (entry.scope && writesShared && replacement == shared)
-                entry.state = {false, {}};
-            else if (replacement != entry.effective)
-                entry.state = {true, replacement};
-        }
+        for (auto& entry : next)
+            if (QJsonValue(db) != entry.effective) entry.state = {true, db};
         auto* item = manager.findItemByGuid(state.bus);
         if (!restoreBusState(*item, state.property, next)) {
             restoreBusState(*item, state.property, state.busAfter);
@@ -620,7 +578,7 @@ void SignalPathGainEditSession::preview(double value)
             return item.definition == entry.provider;
         })->groups;
         auto output = std::get<OutputFieldGroup>(entry.payload);
-        if (entry.editGain) output.outputBusVolume = db;
+        output.outputBusVolume = db;
         writeGainField(groups.output, entry.scope, output, Property::OutputBusVolume);
     }
     for (auto& entry : next) {

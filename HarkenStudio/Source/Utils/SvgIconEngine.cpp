@@ -51,14 +51,14 @@ QIconEngine* SvgIconEngine::clone() const
 QColor SvgIconEngine::resolveColor(QIcon::Mode mode) const
 {
     const QPalette palette = qApp->palette();
-    if (overrideColor_.isValid() && mode != QIcon::Disabled)
+    if (mode == QIcon::Disabled)
+        return snapshot_->ui.colors.disabled(resolveColor(QIcon::Normal));
+    if (overrideColor_.isValid())
         return overrideColor_;
     switch (mode) {
-    case QIcon::Disabled:
-        return palette.color(QPalette::Disabled, QPalette::ButtonText);
     case QIcon::Active:
     case QIcon::Selected:
-        return palette.color(QPalette::Active, QPalette::Highlight);
+        return palette.color(QPalette::Active, QPalette::Accent);
     case QIcon::Normal:
     default:
         return palette.color(QPalette::Active, QPalette::ButtonText);

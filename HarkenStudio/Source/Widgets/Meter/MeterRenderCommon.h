@@ -52,11 +52,9 @@ struct PeakMeterBarFrame
     QRect bounds;
     AmplitudeScale amplitudeAxis {kAmplitudeFloorDb, 6.0, 0.3};
     bool showLevel = false;
-    bool showRms = false;
     bool showHold = false;
     bool clipped = false;
     qreal levelTop = 0.0;
-    qreal rmsTop = 0.0;
     qreal holdY = 0.0;
     QString channelLabel;
     QString valueLabel;

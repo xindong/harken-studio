@@ -18,6 +18,7 @@ public:
     double minimum() const { return minimum_; }
     double maximum() const { return maximum_; }
     double defaultValue() const { return normalizedValue(defaultValue_); }
+    bool isDefault() const;
     int decimals() const { return decimals_; }
     double displayScale() const { return displayScale_; }
     double toDisplayValue(double value) const { return value * displayScale_; }
