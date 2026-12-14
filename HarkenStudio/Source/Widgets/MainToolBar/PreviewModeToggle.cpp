@@ -1,7 +1,6 @@
 #include "PreviewModeToggle.h"
 
 #include "Core/FontManager.h"
-#include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
 
 #include <QMouseEvent>
@@ -53,6 +52,7 @@ PreviewModeToggle::PreviewModeToggle(QWidget* parent)
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
     setMouseTracking(true);
+    setAttribute(Qt::WA_StyledBackground);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     connect(&PreviewMediaModeService::instance(), &PreviewMediaModeService::modeChanged, this, &PreviewModeToggle::refresh);
     connect(&ThemeManager::instance(), &ThemeManager::appearanceChanged, this, [this] {
@@ -64,22 +64,22 @@ PreviewModeToggle::PreviewModeToggle(QWidget* parent)
 
 QFont PreviewModeToggle::labelFont() const
 {
-    const int border = ThemeManager::instance().metrics().borderWidth;
-    const int rowHeight = (QtControlSkin::current().toolBarControlHeight() - 2 * border) / int(rows_.size());
-    QFont font = FontManager::instance().getFont(ThemeManager::instance().snapshot(), FontRole::Caption, FontEmphasis::Strong);
-    font.setPixelSize(qMax(1, rowHeight - 2 * border));
+    const auto snapshot = ThemeManager::instance().snapshot();
+    QFont font = FontManager::instance().getFont(snapshot, FontRole::Caption, FontEmphasis::Strong);
+    font.setPixelSize(qRound(9 * snapshot->uiScale));
     return font;
 }
 
 QSize PreviewModeToggle::sizeHint() const
 {
-    const auto& metrics = ThemeManager::instance().metrics();
+    const auto& theme = ThemeManager::instance();
+    const auto visual = theme.widgetAppearance().visual(this, QStyle::State_Enabled);
     const QFontMetrics fontMetrics(labelFont());
     int textWidth = 0;
     for (const auto& row : rows_)
         textWidth = qMax(textWidth, fontMetrics.horizontalAdvance(row.label));
-    return {textWidth + 2 * (metrics.layout.controlGap + metrics.borderWidth),
-            QtControlSkin::current().toolBarControlHeight()};
+    return QSize(textWidth + 2 * theme.metrics().layout.controlGap, visual.minimum.height())
+        .grownBy(visual.borders);
 }
 
 QRectF PreviewModeToggle::rowRect(int index) const
@@ -92,9 +92,12 @@ QRectF PreviewModeToggle::rowRect(int index) const
 
 int PreviewModeToggle::rowAt(const QPointF& position) const
 {
-    for (int i = 0; i < rows_.size(); ++i)
-        if (rowRect(i).contains(position))
+    for (int i = 0; i < rows_.size(); ++i) {
+        const QRectF row = rowRect(i);
+        if (position.x() >= row.left() && position.x() < row.right()
+            && position.y() >= row.top() && position.y() < row.bottom())
             return i;
+    }
     return -1;
 }
 
@@ -114,10 +117,6 @@ void PreviewModeToggle::paintEvent(QPaintEvent*)
     const auto leading = [leadingLeft](qreal top, qreal bottom) {
         return leadingLeft ? CornerRadii{top, 0, 0, bottom} : CornerRadii{0, top, bottom, 0};
     };
-    painter.fillPath(cornerPath(rect(), leading(outerRadius, outerRadius)), colors.toolbarControlBorder);
-    painter.fillPath(cornerPath(QRectF(rect()).adjusted(border, border, -border, -border), leading(innerRadius, innerRadius)),
-                     colors.toolbarControlBackground);
-
     const QFont font = labelFont();
     const QFontMetricsF fontMetrics(font);
     painter.setFont(font);

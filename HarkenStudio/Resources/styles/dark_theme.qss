@@ -33,6 +33,7 @@ harken--studio--InspectorTabContainer {
    "QWidget", so the exact-class rule above never reaches them and the type rule
    would paint them opaque. They state the same intent here rather than in a
    construction-time local stylesheet, which would freeze the theme snapshot. */
+harken--studio--PlaybackControls,
 harken--studio--ParameterSlider,
 harken--studio--RangeField {
     background: transparent;
@@ -323,7 +324,8 @@ QToolButton[segmentedControl="true"][auditionOnly="true"][segmentPosition="last"
     border-left-color: @activated@;
 }
 
-harken--studio--MainToolBar QToolButton[flatIconButton="true"] {
+harken--studio--MainToolBar QToolButton[flatIconButton="true"],
+QWidget#previewModeToggle {
     background-color: @toolbarControlBackground@;
     border: @borderWidth@px solid @toolbarControlBorder@;
 }
@@ -344,6 +346,11 @@ QComboBox[fieldRole="toolBar"] {
     min-height: @toolBarControlHeight@px;
     max-height: @toolBarControlHeight@px;
 }
+QWidget#previewModeToggle,
+QWidget#playbackControls QToolButton#resetBtn {
+    min-height: @compactToolBarControlHeight@px;
+    max-height: @compactToolBarControlHeight@px;
+}
 harken--studio--MainToolBar QToolButton[shellRole="toolBarAction"] {
     min-width: @toolBarControlHeight@px;
     max-width: @toolBarControlHeight@px;
@@ -361,25 +368,23 @@ QToolButton[tone="capture"]:checked {
     background: @toolCapture@;
     color: @activatedText@;
 }
-QWidget#playbackControls {
-    background-color: @toolbarControlBackground@;
-    border-radius: @radiusMedium@px;
-}
 QWidget#playbackControls QToolButton {
     border-radius: 0;
 }
+QWidget#previewModeToggle[layoutDirection="LeftToRight"],
 QWidget#playbackControls QToolButton#playBtn[clusterStart="true"][layoutDirection="LeftToRight"],
 QWidget#playbackControls QToolButton#resetBtn[layoutDirection="RightToLeft"] {
     border-top-left-radius: @radiusMedium@px;
     border-bottom-left-radius: @radiusMedium@px;
 }
+QWidget#previewModeToggle[layoutDirection="RightToLeft"],
 QWidget#playbackControls QToolButton#resetBtn[layoutDirection="LeftToRight"],
 QWidget#playbackControls QToolButton#playBtn[clusterStart="true"][layoutDirection="RightToLeft"] {
     border-top-right-radius: @radiusMedium@px;
     border-bottom-right-radius: @radiusMedium@px;
 }
 harken--studio--PlaybackControls QToolButton[flatIconButton="true"][playing="true"] {
-    background: @toolPlaySoft@;
+    background: @toolPlayBackground@;
 }
 
 /* Inline editor of a numeric segment: it sits inside the segment button, so it

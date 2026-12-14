@@ -539,7 +539,12 @@ QString QtControlSkin::applicationStyleSheet() const
     colorToken(QStringLiteral("dropdownBackground"), colors().dropdownBackground);
     colorToken(QStringLiteral("dropdownBorder"), colors().dropdownBorder);
     colorToken(QStringLiteral("success"), colors().success);
-    replace(QStringLiteral("@toolPlaySoft@"), soft(colors().toolPlay));
+    QColor playTint = colors().toolPlay;
+    playTint.setAlpha(qRound(playTint.alphaF() * ThemeSoftTintAlpha));
+    QColor playBase = colors().toolbarControlBackground;
+    playBase.setAlpha(qRound(playBase.alphaF() * (255 - playTint.alpha())));
+    const QRgb playBackground = qPremultiply(playTint.rgba()) + qPremultiply(playBase.rgba());
+    replace(QStringLiteral("@toolPlayBackground@"), color(QColor::fromRgba(qUnpremultiply(playBackground))));
     colorToken(QStringLiteral("warning"), colors().warning);
     colorToken(QStringLiteral("toolRemote"), colors().toolRemote);
     replace(QStringLiteral("@warningSoft@"), soft(colors().warning));
@@ -587,6 +592,7 @@ QString QtControlSkin::applicationStyleSheet() const
     replace(QStringLiteral("@fieldHeight@"), QString::number(fieldHeight()));
     replace(QStringLiteral("@toolBarControlHeight@"), QString::number(toolBarControlHeight()));
     const auto& layout = metrics().layout;
+    replace(QStringLiteral("@compactToolBarControlHeight@"), QString::number(qMax(layout.fieldHeight, metrics().iconExtent)));
     replace(QStringLiteral("@panelPadding@"), QString::number(layout.panelPadding));
     replace(QStringLiteral("@sectionGap@"), QString::number(layout.sectionGap));
     replace(QStringLiteral("@tightGap@"), QString::number(layout.tightGap));

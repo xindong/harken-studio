@@ -11,8 +11,6 @@
 #include <QHBoxLayout>
 #include <QIconEngine>
 #include <QStyle>
-#include <QStyleOption>
-#include <QStylePainter>
 #include <QToolButton>
 
 namespace harken::studio {
@@ -75,8 +73,9 @@ PlaybackControls::PlaybackControls(QWidget* parent)
     resetBtn_->setEnabled(false);
     for (auto* button : {playBtn_, stopBtn_, resetBtn_}) {
         button->setProperty("flatIconButton", true);
-        ThemeManager::instance().bindMetrics(button, [button](const ThemeMetrics& metrics) {
-            button->setFixedWidth(qMax(metrics.control.largeHeight, metrics.iconExtent + 2 * metrics.borderWidth));
+        ThemeManager::instance().bindMetrics(button, [button, reset = button == resetBtn_](const ThemeMetrics& metrics) {
+            const int width = metrics.control.largeHeight - (reset ? 2 * metrics.layout.tightGap : 0);
+            button->setFixedWidth(qMax(width, metrics.iconExtent + 2 * metrics.borderWidth));
             button->setIconSize(QSize(metrics.iconExtent, metrics.iconExtent));
         });
         button->setAutoRaise(true);
@@ -108,15 +107,6 @@ PlaybackControls::PlaybackControls(QWidget* parent)
     setPlaying(false);
     applyTheme();
     refreshShortcuts();
-}
-
-void PlaybackControls::paintEvent(QPaintEvent*)
-{
-    QStyleOption option;
-    option.initFrom(this);
-    QStylePainter painter(this);
-    painter.setClipRegion(childrenRegion());
-    painter.drawPrimitive(QStyle::PE_Widget, option);
 }
 
 void PlaybackControls::setAuditionTarget(ProjectItem* item)
