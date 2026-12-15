@@ -204,24 +204,59 @@ void removePaletteEdit(auto& edits, const ThemeAppearance& appearance, const QSt
     if (theme->isEmpty()) edits.erase(theme);
 }
 
-QPixmap presetSwatch(const ColorPalette& palette, const QVector<ThemeColorRole>& roles,
-                     const ThemeColorOverrides& values, const ThemeMetrics& metrics)
+int totalWeight(const QVector<ThemeColorPreviewItem>& segments)
 {
-    ThemeSnapshot snapshot = *palette.snapshot;
-    resolveThemeColors(snapshot, roles, values);
-    const auto& colors = snapshot.ui.colors;
-    const QColor samples[]{colors.workspaceBackground, colors.inputBackground, colors.selectedBackground,
-        colors.activated, colors.textPrimary, colors.textSecondary, colors.success,
-        colors.warning, colors.error, colors.marked};
+    int total = 0;
+    for (const auto& segment : segments)
+        total += segment.weight;
+    return total;
+}
+
+QVector<ThemeColorPreviewItem> presetSegments(const QVector<ThemeColorPreviewItem>& preview,
+    const QVector<ThemeColorRole>& roles, const ThemeColorOverrides& values, const ThemeMetrics& metrics)
+{
+    constexpr int fallbackSegments = 10;
+    QVector<ThemeColorPreviewItem> segments;
+    QSet<QString> seen;
+    for (const auto& item : preview)
+        if (values.contains(item.role) && !seen.contains(item.role)) {
+            seen.insert(item.role);
+            segments.append(item);
+        }
+    if (segments.isEmpty())
+        for (const auto& role : roles)
+            if (segments.size() < fallbackSegments && values.contains(role.key))
+                segments.append({role.key, 1});
+    const int width = metrics.colorPreview.paletteWidth;
+    const auto narrow = [&] {
+        const int total = totalWeight(segments);
+        return std::any_of(segments.cbegin(), segments.cend(), [&](const auto& segment) {
+            return segment.weight * width < metrics.spacingCompact * total;
+        });
+    };
+    while (segments.size() > 1 && narrow())
+        segments.removeLast();
+    return segments;
+}
+
+QPixmap presetSwatch(const QVector<ThemeColorPreviewItem>& segments, const ThemeColorOverrides& values,
+                     const ThemeMetrics& metrics)
+{
     QPixmap swatch(metrics.colorPreview.paletteWidth, metrics.colorPreview.paletteHeight);
-    QColor background = colors.workspaceBackground;
-    background.setAlpha(255);
-    swatch.fill(background);
+    swatch.fill(Qt::transparent);
+    if (segments.isEmpty())
+        return swatch;
+    QColor base = values.value(segments.front().role);
+    base.setAlpha(255);
+    swatch.fill(base);
     QPainter painter(&swatch);
-    for (int i = 0; i < 10; ++i) {
-        const int left = i * swatch.width() / 10;
-        const int right = (i + 1) * swatch.width() / 10;
-        painter.fillRect(left, 0, right - left, swatch.height(), samples[i]);
+    const int total = totalWeight(segments);
+    int reached = 0;
+    for (const auto& segment : segments) {
+        const int left = reached * swatch.width() / total;
+        reached += segment.weight;
+        const int right = reached * swatch.width() / total;
+        painter.fillRect(left, 0, right - left, swatch.height(), values.value(segment.role));
     }
     return swatch;
 }
@@ -700,10 +735,16 @@ void AppearancePage::refreshPresets()
             appearance_.colors.value(appearance_.themeId).value(id));
         const bool available = values.has_value();
         if (id == appearance_.paletteId) resolvedColors_ = values.value_or(ThemeColorOverrides{});
-        colorPresets_->setItemData(i, available ? presetSwatch(*base, colorRoles_, *values, themeManager_->metrics()) : QPixmap(), Qt::UserRole + 1);
+        const auto segments = available ? presetSegments(themeManager_->colorPreview(), colorRoles_, *values,
+                                                         themeManager_->metrics()) : QVector<ThemeColorPreviewItem>{};
+        QStringList shown;
+        for (const auto& segment : segments)
+            shown.append(segment.role);
+        colorPresets_->setItemData(i, available ? presetSwatch(segments, *values, themeManager_->metrics()) : QPixmap(), Qt::UserRole + 1);
         model->item(i)->setEnabled(available);
         colorPresets_->setItemData(i, available
-            ? tr("Use the %1 palette of this theme. Edits are saved for this theme and palette.\nWorkspace background · Controls · Selection · Primary accent · Primary foreground\nSecondary foreground · Success · Warning · Error · Secondary accent").arg(name)
+            ? tr("Use the %1 palette of this theme. Edits are saved for this theme and palette.").arg(name)
+                + QLatin1Char('\n') + shown.join(QLatin1Char('\n'))
             : tr("Unavailable"), Qt::ToolTipRole);
     }
     colorPresets_->setCurrentIndex(colorPresets_->findData(appearance_.paletteId));

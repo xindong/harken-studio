@@ -266,7 +266,7 @@ Harken 将 Qt 原生窗口、输入框、提示框和按钮背景绑定到对应
 
 `ThemeSnapshot` 中保留领域 Renderer 所需的已解析颜色槽位。主题职责可以绑定这些槽位，Renderer 只依赖自身样式，不需要读取任意主题职责名或全局主题管理器。快照发布后保持不可变，重新加载产生新快照。
 
-主题包使用 `schemaVersion: 8`，同时支持版本 7。`entries.colors` 可指定颜色定义文件，文件声明 `roles`、`palettes` 和 `defaultPalette`。每个职责提供 `key`、`description` 及 `bindings`；每个绑定提供有效绘制位置 `target`，可选 `alpha`。旧包的 `group` 和 `label` 仍可读取，界面从 key 推导分组表头和组内名称。每张色卡声明 `id`、`displayName`、`colorScheme` 与完整的职责颜色 `colors`。显式颜色定义替换继承的职责和色卡定义；未声明时继承基础主题。色卡 ID 仅在所属主题中有效。
+主题包使用 `schemaVersion: 9`，同时支持版本 7 和 8。`entries.colors` 可指定颜色定义文件，文件声明 `roles`、`palettes` 和 `defaultPalette`；版本 9 起可选声明 `preview`，按顺序列出色卡下拉框色条展示的职责，每项为 `{"role": "<职责 key>", "weight": <1–100 的整数，缺省 1>}`，版本 7、8 出现该字段按未知字段拒绝加载。没有自带颜色定义的主题沿用基础主题的预览清单；自带颜色定义但未声明 `preview` 时，色条退回职责目录的前 10 项。每个职责提供 `key`、`description` 及 `bindings`；每个绑定提供有效绘制位置 `target`，可选 `alpha`。旧包的 `group` 和 `label` 仍可读取，界面从 key 推导分组表头和组内名称。每张色卡声明 `id`、`displayName`、`colorScheme` 与完整的职责颜色 `colors`。显式颜色定义替换继承的职责和色卡定义；未声明时继承基础主题。色卡 ID 仅在所属主题中有效。
 
 主题加载校验角色、色卡和绘制目标的唯一性，检查职责引用、颜色值、Alpha 及色卡完整性。未知目标不会静默忽略。职责可使用主题自己的名称，但必须绑定到实际渲染位置。
 
@@ -307,7 +307,7 @@ PR 集成复验基于已含 #194 的主线 `9235952a`：编辑器与测试目标
 | `local.timeline` | 7 | 网格、轨道表头、轨道正文、Clip 底色、Entry 标记、Exit 标记、游标 |
 | `local.blueprint` | 13 | 画布、节点标题与主体、端口停靠区、节点边线、端口背景与前景、节点选中渐变的首尾两色、网格、常态连线、选中连线和阴影 |
 
-入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按顺序展示主背景、控件背景、选中背景、激活色、主要前景、次要前景、成功、警告、错误、标记色十种渲染颜色。色条通过当前主题绑定生成，不依赖主题使用固定的职责名称。
+入口为可停靠的 **Preferences → Appearance** 面板。页签上方可选择 `Theme`、`Editor Scale` 与 `Information Language`。`Theme` 切换完整主题，包括字体、图标及控件尺寸。下方的 **Theme Configuration** 分组沿用 Inspector 的分类页签，在 **Colors**、**Typography** 和 **Spacing & Sizing** 之间切换。两个面板的分类页签在各种宽高下都横排在内容顶部。Colors 包含 Color Palette、分类与搜索、详细颜色表格及重置操作。切换主题时选中目标主题的默认色卡，Color Palette 仅列出该主题提供的色卡。字段沿用标准表单列比例；色卡选择不改变主题身份或非颜色属性。下拉框左侧显示色卡名称，右侧色条按主题声明的预览清单依次绘制职责颜色，各段宽度与清单中的权重成正比，色卡修改实时反映到色条。清单中当前主题不存在或重复的职责直接跳过；没有可用条目时取职责目录前 10 项等宽绘制。按比例换算后宽度不足 `spacingCompact` 的段，从清单末尾开始舍去，直到各段都达到该宽度。悬停提示逐行列出实际绘制的职责 key。Harken 内置清单共 15 项，权重合计 100：背景 55（Shell Header 5、Dock 8、Panel 22、Content 14、Canvas 6），控件 11（Button 7、Input 4），前景 12（Primary 7、Secondary 5），选中与强调 16（Selected 6、Activated 7、Marked 3），状态 6（Playing、Warning、Error 各 2）。
 
 Colors 编辑当前主题的当前色卡。即使另一个主题使用相同色卡 ID，颜色修改也彼此隔离。表格按 key 的前两段分组，职责行显示其余各段组成的相对名称。分类筛选下拉框提供 `All categories` 和各个实际分组，如 `Global.Foreground` 和 `Local.Toolbar`。搜索可匹配完整 key 和用途说明，空组自动隐藏。列表并列展示当前颜色与 `Palette Default`，全局行与默认列展示色块和十六进制色值。局部当前值单元格右端提供独立的下拉箭头。普通色块宽 48 个逻辑像素，底部 4 个逻辑像素细条显示不透明度，外框沿用预览字段的组件边框，两列均随实时预览刷新。两列都是浮在行上的控件，选中行时呈现一致。细条按 Alpha 值显示不透明度：0 为空条，255 为满条；填充固定白色、背景固定黑色，不参与色卡管理。悬停在任一单元格可查看完整 key 和该颜色的用途。可编辑色块采用与 Filter 等预览字段相同的控件，悬停时边框变为激活色，单击打开 `ColorEditorDialog`；`Palette Default` 列的色块为只读，不响应悬停和点击。双击行或按 Enter 不再打开编辑器，与 Typography、Spacing & Sizing 的行内编辑方式一致。已自定义的职责名称按自定义值样式显示。上方是 SV 二维选色区域和窄 H 色相条，下方分别排列 H/S/V、R/G/B 数值，支持透明度的职责另显示 A 滑条与数值，使用公有 `LinearSliderPresenter`。标记色只编辑颜色，其表格色块下方的不透明度细条始终为满条。H 为 0–359，S/V 为 0–100，R/G/B/A 为 0–255，数值不显示单位后缀；A 独立于两种色彩坐标，修改透明度不重算 RGB。底部操作行左侧的 20×20 吸管图标用于屏幕拾色；拾色保留当前 A 值；拾色时按 Esc 取消此次拾取并恢复拾色前的颜色。
 
