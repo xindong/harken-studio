@@ -75,6 +75,7 @@ public:
     const QList<ThemePackageDescriptor>& availableThemes() const { return themes_; }
     QList<ColorPaletteDescriptor> availablePalettes() const;
     const QVector<ThemeColorRole>& colorRoles() const { return committedCandidate_.colorRoles; }
+    const QVector<ThemeColorPreviewItem>& colorPreview() const { return committedCandidate_.colorPreview; }
     const QList<ThemePackageDiagnostic>& lastDiagnostics() const
     {
         return lastDiagnostics_;

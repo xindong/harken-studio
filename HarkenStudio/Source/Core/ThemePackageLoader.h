@@ -43,6 +43,7 @@ struct ThemePackageCandidate
     QMap<QString, QString> assetRoots;
     QStringList inheritanceOrder;
     QVector<ThemeColorRole> colorRoles;
+    QVector<ThemeColorPreviewItem> colorPreview;
     QSet<QString> retiredColorRoles;
     bool usesStudioDefaultColorRoles = true;
     QList<ColorPalette> palettes;

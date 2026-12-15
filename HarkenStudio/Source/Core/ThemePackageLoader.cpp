@@ -833,7 +833,7 @@ std::optional<SemanticDocuments> loadDocuments(
     if (colors)
     {
         const auto parsed = parseThemeColorDefinition(
-            *colors, prefix + *package.manifest.entries.colors);
+            *colors, prefix + *package.manifest.entries.colors, package.manifest.schemaVersion);
         if (!parsed.ok())
         {
             diagnostics.append(parsed.diagnostics);
@@ -2276,6 +2276,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
         candidate.manifest.version = options.harkenVersion;
         candidate.manifest.schemaVersion = ThemePackageContract::maximumSchemaVersion;
         candidate.colorRoles = studioDefaultColorRoles();
+        candidate.colorPreview = studioDefaultColorPreview();
         candidate.palettes = createStudioDefaultPalettes();
         candidate.defaultPaletteId = QStringLiteral("dark");
         candidate.snapshot = candidate.palettes.front().snapshot;
@@ -2458,6 +2459,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
     SemanticDocuments merged;
     ThemePackageCandidate candidate;
     QVector<ThemeColorRole> colorRoles = studioDefaultColorRoles();
+    QVector<ThemeColorPreviewItem> colorPreview = studioDefaultColorPreview();
     QList<ColorPalette> palettes = createStudioDefaultPalettes();
     QString defaultPaletteId = QStringLiteral("dark");
     ThemeSnapshot snapshot = *palettes.front().snapshot;
@@ -2473,6 +2475,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
         {
             candidate.usesStudioDefaultColorRoles = false;
             colorRoles = documents->colors->roles;
+            colorPreview = documents->colors->preview.value_or(QVector<ThemeColorPreviewItem>{});
             if (!validateColorBindings(colorRoles, snapshot,
                     package->displayRoot + QLatin1Char('/') + *package->manifest.entries.colors,
                     result.diagnostics))
@@ -2615,6 +2618,7 @@ ThemePackageLoadResult loadThemePackageCandidate(
         return true;
     });
     candidate.colorRoles = std::move(colorRoles);
+    candidate.colorPreview = std::move(colorPreview);
     candidate.palettes = std::move(palettes);
     candidate.defaultPaletteId = defaultPaletteId;
     candidate.assets = std::move(merged.assets);

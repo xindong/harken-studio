@@ -733,16 +733,18 @@ ThemePackageParseResult<ThemeManifestDto> parseThemeManifest(
 }
 
 ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
-    const QByteArray& json, const QString& file)
+    const QByteArray& json, const QString& file, int schemaVersion)
 {
     ParseResult<ThemeColorDefinitionDto> result;
     const auto root = parseRootObject(json, file, result);
     if (!root)
         return result;
     ThemeColorDefinitionDto dto;
-    if (!rejectUnknownFields(*root,
-            {QStringLiteral("roles"), QStringLiteral("palettes"),
-             QStringLiteral("defaultPalette")}, file, QStringLiteral("$"),
+    QSet<QString> rootFields{QStringLiteral("roles"), QStringLiteral("palettes"),
+                             QStringLiteral("defaultPalette")};
+    if (schemaVersion >= ThemePackageContract::colorPreviewSchemaVersion)
+        rootFields.insert(QStringLiteral("preview"));
+    if (!rejectUnknownFields(*root, rootFields, file, QStringLiteral("$"),
             result.diagnostics)
         || !readRequiredString(*root, QStringLiteral("defaultPalette"), file,
                                QStringLiteral("$"), dto.defaultPalette,
@@ -902,6 +904,40 @@ ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
     if (!paletteIds.contains(dto.defaultPalette))
         return fail(ThemePackageErrorCode::InvalidValue, QStringLiteral("$.defaultPalette"),
                     QStringLiteral("The default palette must reference a declared palette."));
+    if (root->contains(QStringLiteral("preview")))
+    {
+        if (!root->value(QStringLiteral("preview")).isArray())
+            return fail(ThemePackageErrorCode::FieldTypeMismatch, QStringLiteral("$.preview"),
+                        QStringLiteral("Preview must be an array."));
+        const QJsonArray entries = root->value(QStringLiteral("preview")).toArray();
+        QVector<ThemeColorPreviewItem> preview;
+        for (qsizetype index = 0; index < entries.size(); ++index)
+        {
+            const QString path = QStringLiteral("$.preview[%1]").arg(index);
+            if (!entries.at(index).isObject())
+                return fail(ThemePackageErrorCode::FieldTypeMismatch, path,
+                            QStringLiteral("Expected a preview object."));
+            const QJsonObject object = entries.at(index).toObject();
+            ThemeColorPreviewItem item;
+            if (!rejectUnknownFields(object, {QStringLiteral("role"), QStringLiteral("weight")},
+                                     file, path, result.diagnostics)
+                || !readRequiredString(object, QStringLiteral("role"), file, path,
+                                       item.role, result.diagnostics))
+                return result;
+            if (object.contains(QStringLiteral("weight")))
+            {
+                const QJsonValue weight = object.value(QStringLiteral("weight"));
+                const double value = weight.toDouble(-1.0);
+                if (!weight.isDouble() || !std::isfinite(value) || value < 1.0
+                    || value > 100.0 || std::floor(value) != value)
+                    return fail(ThemePackageErrorCode::InvalidValue, path + QStringLiteral(".weight"),
+                                QStringLiteral("Preview weight must be an integer from 1 to 100."));
+                item.weight = static_cast<int>(value);
+            }
+            preview.append(std::move(item));
+        }
+        dto.preview = std::move(preview);
+    }
     result.value = std::move(dto);
     return result;
 }

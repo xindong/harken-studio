@@ -622,6 +622,28 @@ const QVector<ThemeColorRole>& studioDefaultColorRoles()
     return roles;
 }
 
+const QVector<ThemeColorPreviewItem>& studioDefaultColorPreview()
+{
+    static const QVector<ThemeColorPreviewItem> preview{
+        {QStringLiteral("global.background.shell.header"), 5},
+        {QStringLiteral("global.background.dock"), 8},
+        {QStringLiteral("global.background.panel"), 22},
+        {QStringLiteral("global.background.container.content"), 14},
+        {QStringLiteral("global.background.container.canvas"), 6},
+        {QStringLiteral("global.component.button.background"), 7},
+        {QStringLiteral("global.component.input.background"), 4},
+        {QStringLiteral("global.foreground.primary"), 7},
+        {QStringLiteral("global.foreground.secondary"), 5},
+        {QStringLiteral("global.component.selected"), 6},
+        {QStringLiteral("global.state.activated"), 7},
+        {QStringLiteral("global.state.marked"), 3},
+        {QStringLiteral("global.state.playing"), 2},
+        {QStringLiteral("global.state.warning"), 2},
+        {QStringLiteral("global.state.error"), 2},
+    };
+    return preview;
+}
+
 const ThemeColorRole* findThemeColorRole(const QVector<ThemeColorRole>& roles,
                                        const QString& key)
 {

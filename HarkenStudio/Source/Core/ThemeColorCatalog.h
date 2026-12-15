@@ -47,7 +47,15 @@ struct ThemeColorRole
     bool operator==(const ThemeColorRole&) const = default;
 };
 
+struct ThemeColorPreviewItem
+{
+    QString role;
+    int weight = 1;
+    bool operator==(const ThemeColorPreviewItem&) const = default;
+};
+
 const QVector<ThemeColorRole>& studioDefaultColorRoles();
+const QVector<ThemeColorPreviewItem>& studioDefaultColorPreview();
 const ThemeColorRole* findThemeColorRole(const QVector<ThemeColorRole>& roles,
                                        const QString& key);
 
