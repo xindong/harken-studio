@@ -1,5 +1,5 @@
-# Python dependencies for the repository tooling under .scripts/ and the
-# developer environment setup described in README.md. The .scripts/ tooling
+# Python dependencies for the repository tooling under scripts/ and the
+# developer environment setup described in README.md. The scripts/ tooling
 # itself uses the standard library only; add pinned entries the moment a
 # script grows a third-party import.
 #
@@ -11,5 +11,5 @@
 aqtinstall==3.3.0
 
 # Ed25519 signing for release manifests
-# (.scripts/release/sign_release_manifest.py).
+# (scripts/release/sign_release_manifest.py).
 cryptography==50.0.0

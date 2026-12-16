@@ -15,7 +15,9 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from release import collect_legal_texts, hub_msi, product_legal, release_evidence
 
 HUB_BINARY = "HarkenHub.exe"
@@ -210,7 +212,7 @@ def build_installer(
             "hub_msi_zh_CN.json": script_dir / "hub_msi_zh_CN.json",
             "windows_installer.py": script_dir / "windows_installer.py",
             "msi-tables.json": packaging_inputs / "msi-tables.json",
-            "HubIcon.ico": script_dir.parents[2] / "HarkenHub/Resources/icons/HubIcon.ico",
+            "HubIcon.ico": script_dir.parents[1] / "HarkenHub/Resources/icons/HubIcon.ico",
             **{path.name: path for documents in legal_inputs.values() for path in documents}})
 
         signed = False

@@ -3,9 +3,9 @@
   "trees": {
     "Editor": [
       "HarkenStudio/Source/Tooling/SchemaArchive/schema_archive.py",
-      ".scripts/ci/schema-release-scopes.json",
-      ".scripts/release/schema_lock.py",
-      ".scripts/ci/schema_release_audit.py",
+      "scripts/release/schema-release-scopes.json",
+      "scripts/release/schema_lock.py",
+      "scripts/release/schema_release_audit.py",
       "HarkenStudio/Source/Core/BindingSemantics.*",
       "HarkenStudio/Source/Core/BucketFolderStore.*",
       "HarkenStudio/Source/Core/Component.*",
@@ -59,9 +59,9 @@
     "Pack": [
       "HarkenEngine/Schema/Pack/**",
       "HarkenStudio/Source/Tooling/SchemaArchive/schema_archive.py",
-      ".scripts/ci/schema-release-scopes.json",
-      ".scripts/release/schema_lock.py",
-      ".scripts/ci/schema_release_audit.py",
+      "scripts/release/schema-release-scopes.json",
+      "scripts/release/schema_lock.py",
+      "scripts/release/schema_release_audit.py",
       "HarkenIntegration/Unity/Harken/Runtime/API/PackMetadata.cs",
       "HarkenIntegration/Unity/Harken/Runtime/API/PackDirectorySource.cs",
       "HarkenIntegration/Unity/Harken/Runtime/API/PackPaths.cs",

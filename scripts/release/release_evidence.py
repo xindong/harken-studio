@@ -19,11 +19,12 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import check_integration_version
-from release import collect_legal_texts
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+from release import check_integration_version, collect_legal_texts
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPONENT_INPUTS = (
     {"id": "miniaudio", "notice": "miniaudio", "path": "HarkenEngine/ThirdParty/miniaudio",
      "url": "https://github.com/mackron/miniaudio",

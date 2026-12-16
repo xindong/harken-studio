@@ -56,7 +56,7 @@ jobs:
 
       - name: Record Runtime build inputs
         run: >-
-          python .scripts/ci/release/release_evidence.py --build-dir build-runtime
+          python scripts/release/release_evidence.py --build-dir build-runtime
           --runtime-install-prefix .temp/runtime/windows-x64
           --runtime-receipt .temp/runtime/windows-x64/runtime-build.json
 
@@ -115,7 +115,7 @@ jobs:
 
       - name: Record Runtime build inputs
         run: >-
-          python3 .scripts/ci/release/release_evidence.py --build-dir build-runtime
+          python3 scripts/release/release_evidence.py --build-dir build-runtime
           --runtime-install-prefix .temp/runtime/macos-universal
           --runtime-receipt .temp/runtime/macos-universal/runtime-build.json
 
@@ -172,7 +172,7 @@ jobs:
 
       - name: Record Runtime build inputs
         run: >-
-          python3 .scripts/ci/release/release_evidence.py --build-dir build-ios
+          python3 scripts/release/release_evidence.py --build-dir build-ios
           --runtime-install-prefix .temp/runtime/ios-arm64
           --runtime-receipt .temp/runtime/ios-arm64/runtime-build.json
 
@@ -220,7 +220,7 @@ jobs:
 
       - name: Record Runtime build inputs
         run: >-
-          python3 .scripts/ci/release/release_evidence.py --build-dir build-runtime
+          python3 scripts/release/release_evidence.py --build-dir build-runtime
           --runtime-install-prefix .temp/runtime/linux-x64
           --runtime-receipt .temp/runtime/linux-x64/runtime-build.json
 
@@ -299,7 +299,7 @@ jobs:
 
       - name: Record Runtime build inputs
         run: >-
-          python3 .scripts/ci/release/release_evidence.py --build-dir build-android-arm64-v8a
+          python3 scripts/release/release_evidence.py --build-dir build-android-arm64-v8a
           --runtime-install-prefix .temp/runtime/android/arm64-v8a
           --runtime-receipt .temp/runtime/android/arm64-v8a/runtime-build.json
 

@@ -8,7 +8,7 @@
 
 ## 2. 读取规则
 
-流程读取 `.docs/quality/compliance-rules/` 定义的规则，并由 `.scripts/ci/compliance_audit.py` 执行。常规规则读取完整已跟踪树；PR 事件还读取 PR 描述及 base 版本的 PR 模板。
+流程读取 `.docs/quality/compliance-rules/` 定义的规则，并由 `scripts/ci/compliance_audit.py` 执行。常规规则读取完整已跟踪树；PR 事件还读取 PR 描述及 base 版本的 PR 模板。
 
 ## 3. PR 治理检查
 

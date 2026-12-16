@@ -9,7 +9,7 @@ import shutil
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 LEGAL_SOURCE_DIRS = {
     "studio": REPO_ROOT / "HarkenStudio" / "Resources" / "Legal",
     "hub": REPO_ROOT / "HarkenHub" / "Resources" / "Legal",

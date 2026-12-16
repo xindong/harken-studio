@@ -40,14 +40,14 @@ jobs:
 
       - name: Validate development Schema inputs
         if: inputs.build-channel != 'stable' && inputs.build-channel != 'beta'
-        run: python .scripts/ci/schema_release_audit.py --head HEAD
+        run: python scripts/release/schema_release_audit.py --head HEAD
 
       - name: Verify formal Studio Schema inputs
         if: inputs.build-channel == 'stable' || inputs.build-channel == 'beta'
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          python .scripts/ci/schema_release_audit.py
+          python scripts/release/schema_release_audit.py
           --verify-current
           --head HEAD
           --json-out .temp/studio-schema-release/audit.json
@@ -136,7 +136,7 @@ jobs:
           set -euo pipefail
           cmake --build build --config Release --target harken_engine --parallel
           cmake --install build --config Release --prefix .temp/engine-install
-          python .scripts/ci/crossproduct-test/run.py --engine-install .temp/engine-install \
+          python scripts/ci/crossproduct-test/run.py --engine-install .temp/engine-install \
             --studio-cli build/bin/Release/HarkenStudioCLI.exe --work-dir .temp/crossproduct-test \
             --require studio-cli --require engine-release --require engine-development
 
@@ -160,15 +160,15 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf .temp/studio-deploy/HarkenIntegration .temp/studio-deploy/HarkenSDK
-          python .scripts/ci/release/integration_layout.py --source .temp/integration-bundle/HarkenIntegration --destination .temp/studio-deploy
-          python .scripts/ci/check_integration_version.py
+          python scripts/release/integration_layout.py --source .temp/integration-bundle/HarkenIntegration --destination .temp/studio-deploy
+          python scripts/release/check_integration_version.py
           find .temp/studio-deploy/HarkenIntegration -type f -print
 
       - name: Stage legal attribution texts
         shell: bash
         run: |
           set -euo pipefail
-          python .scripts/ci/release/collect_legal_texts.py \
+          python scripts/release/collect_legal_texts.py \
             --product studio \
             --qt-version "$(qmake -query QT_VERSION)" \
             --output .temp/studio-deploy/Legal
@@ -224,7 +224,7 @@ jobs:
             build/generated/harken_buildinfo/harken_buildinfo.h)
           test -n "$build_id"
           version=$(tr -d ' \t\r\n' < VERSION)
-          python .scripts/ci/release/build_studio_package.py \
+          python scripts/release/build_studio_package.py \
             --input-dir .temp/studio-deploy \
             --output-dir .temp/studio-package \
             --version "$version" \
@@ -405,7 +405,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .scripts/ci/release/deploy_macos_bundle.py \
+          python3 scripts/release/deploy_macos_bundle.py \
             --build-dir build \
             --bundle build/bin/Release/HarkenStudio.app \
             --tool "$(command -v macdeployqt)" \
@@ -423,14 +423,14 @@ jobs:
           set -euo pipefail
           root="build/bin/Release/HarkenStudio.app/Contents/MacOS"
           rm -rf "$root/HarkenIntegration" "$root/HarkenSDK"
-          python3 .scripts/ci/release/integration_layout.py --source .temp/integration-bundle/HarkenIntegration --destination "$root"
+          python3 scripts/release/integration_layout.py --source .temp/integration-bundle/HarkenIntegration --destination "$root"
           find "$root/HarkenIntegration" -type f -print
 
       - name: Stage legal attribution texts
         shell: bash
         run: |
           set -euo pipefail
-          python3 .scripts/ci/release/collect_legal_texts.py \
+          python3 scripts/release/collect_legal_texts.py \
             --product studio \
             --qt-version "$(qmake -query QT_VERSION)" \
             --output "build/bin/Release/HarkenStudio.app/Contents/Resources/Legal"
@@ -520,11 +520,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .scripts/ci/release/collect_legal_texts.py --product studio --verify \
+          python3 scripts/release/collect_legal_texts.py --product studio --verify \
             --output build/bin/Release/HarkenStudio.app/Contents/Resources/Legal
-          python3 .scripts/ci/release/collect_legal_texts.py \
+          python3 scripts/release/collect_legal_texts.py \
             --integration-root build/bin/Release/HarkenStudio.app/Contents/MacOS/HarkenIntegration
-          python3 .scripts/ci/release/integration_layout.py --destination build/bin/Release/HarkenStudio.app/Contents/MacOS
+          python3 scripts/release/integration_layout.py --destination build/bin/Release/HarkenStudio.app/Contents/MacOS
           mkdir -p .temp/release
           ditto -c -k --keepParent build/bin/Release/HarkenStudio.app \
             ".temp/release/HarkenStudio-macos-${{ matrix.slug }}.zip"
@@ -550,7 +550,7 @@ jobs:
           version=$(tr -d ' \t\r\n' < VERSION)
           mkdir -p .temp/package-root
           cp -R build/bin/Release/HarkenStudio.app .temp/package-root/
-          python3 .scripts/ci/release/build_studio_package.py \
+          python3 scripts/release/build_studio_package.py \
             --input-dir .temp/package-root \
             --output-dir .temp/studio-package \
             --version "$version" \

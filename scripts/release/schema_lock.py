@@ -1,26 +1,95 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / ".scripts" / "ci"))
 SCHEMA_TOOL_DIR = REPO_ROOT / "HarkenStudio" / "Source" / "Tooling" / "SchemaArchive"
-if str(SCHEMA_TOOL_DIR) not in sys.path:
-    sys.path.insert(0, str(SCHEMA_TOOL_DIR))
+sys.path.insert(0, str(SCHEMA_TOOL_DIR))
+try:
+    import schema_archive
+finally:
+    sys.path.pop(0)
 
-import schema_archive
-import schema_release_audit as audit
+SCHEMA_ROOT_PATH = "HarkenStudio/Schema"
+PACK_BINARY_ROOT_PATH = "HarkenEngine/Schema/Pack"
+PACK_BINARY = "PackBinary"
+SCHEMA_NAMES = schema_archive.TREE_SCHEMA_NAMES
+TREE_NAMES = tuple(SCHEMA_NAMES)
+SCHEMA_ROOT = REPO_ROOT / SCHEMA_ROOT_PATH
+PACK_BINARY_ROOT = REPO_ROOT / PACK_BINARY_ROOT_PATH
 
-SCHEMA_ROOT = REPO_ROOT / "HarkenStudio" / "Schema"
-PACK_BINARY_ROOT = REPO_ROOT / "HarkenEngine" / "Schema" / "Pack"
+
+def canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def canonical_text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+
+
+def digest(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def read_object(path: Path) -> dict[str, Any]:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return value
+
+
+def load_pack_binary(root: Path) -> dict[str, Any] | None:
+    if not (root / "manifest.json").is_file():
+        return None
+    manifest = read_object(root / "manifest.json")
+    published = manifest.get("published")
+    if set(manifest) != {"manifestVersion", "tip", "published", "supportedHistorical"} \
+            or manifest["manifestVersion"] != 1 or manifest["tip"] != "current" \
+            or not isinstance(published, list) or not published \
+            or any(type(version) is not int or version < 1 for version in published) \
+            or published != sorted(set(published)) \
+            or not isinstance(manifest["supportedHistorical"], list) \
+            or not set(manifest["supportedHistorical"]).issubset(published[:-1]):
+        raise ValueError(f"{PACK_BINARY} manifest is invalid")
+    folders = ["current", *map(str, published)]
+    unexpected = {path.name for path in root.iterdir()} - {"manifest.json", *folders}
+    if unexpected:
+        raise ValueError(f"{PACK_BINARY} contains unexpected paths: {sorted(unexpected)}")
+    files: dict[str, dict[str, bytes]] = {}
+    for folder in folders:
+        directory = root / folder
+        entries = sorted(directory.iterdir()) if directory.is_dir() else []
+        if not entries or any(not path.is_file() for path in entries):
+            raise ValueError(f"{PACK_BINARY}/{folder} must be a non-empty directory of files")
+        files[folder] = {path.name: path.read_bytes().replace(b"\r\n", b"\n") for path in entries}
+    return {"manifest": manifest, "current": files["current"], "currentVersion": published[-1],
+            "published": {version: files[str(version)] for version in published}}
+
+
+def files_digest(files: dict[str, bytes]) -> str:
+    return digest(canonical_bytes({name: digest(data) for name, data in files.items()}))
+
+
+def tree_summary(root: Path, pack_binary_root: Path | None = None) -> dict[str, Any]:
+    result = {}
+    for tree in TREE_NAMES:
+        data = schema_archive.load_tree(tree, root)
+        result[tree] = {"generation": data["currentVersion"],
+                        "sha256": digest(canonical_bytes(data["current"]))}
+    pack = load_pack_binary(pack_binary_root) if pack_binary_root else None
+    if pack:
+        result[PACK_BINARY] = {"generation": pack["currentVersion"], "sha256": files_digest(pack["current"])}
+    return result
 
 
 def candidate_roots(candidate_root: Path) -> tuple[Path, Path]:
-    return candidate_root / audit.SCHEMA_ROOT_PATH, candidate_root / audit.PACK_BINARY_ROOT_PATH
+    return candidate_root / SCHEMA_ROOT_PATH, candidate_root / PACK_BINARY_ROOT_PATH
 
 
 def stage_candidate(target: Path, modes: dict[str, str], source_root: Path | None = None,
@@ -31,11 +100,11 @@ def stage_candidate(target: Path, modes: dict[str, str], source_root: Path | Non
     if target.exists() or any(target.is_relative_to(source) or source.is_relative_to(target)
                               for source in (source_root, pack_binary_root)):
         raise ValueError("Candidate must be a new directory outside the source Schema trees")
-    trees = {tree: schema_archive.load_tree(tree, source_root) for tree in audit.TREE_NAMES}
-    pack = audit.load_pack_binary(pack_binary_root)
+    trees = {tree: schema_archive.load_tree(tree, source_root) for tree in TREE_NAMES}
+    pack = load_pack_binary(pack_binary_root)
     if pack is None:
-        raise ValueError(f"{audit.PACK_BINARY} tree is missing")
-    if set(modes) != set(audit.TREE_NAMES) or any(mode not in {"same", "next"} for mode in modes.values()):
+        raise ValueError(f"{PACK_BINARY} tree is missing")
+    if set(modes) != set(TREE_NAMES) or any(mode not in {"same", "next"} for mode in modes.values()):
         raise ValueError("Choose same or next independently for Editor and Pack")
     studio_target, pack_target = candidate_roots(target)
     shutil.copytree(source_root, studio_target)
@@ -50,10 +119,10 @@ def stage_candidate(target: Path, modes: dict[str, str], source_root: Path | Non
                 manifest["supportedHistorical"] = sorted(set(manifest["supportedHistorical"]) | {version - 1})
         contract = schema_archive.materialize_source(tree, data["currentSource"], version)
         directory = schema_archive.TREE_DIRECTORIES[tree]
-        destination = studio_target / directory / str(version) / audit.SCHEMA_NAMES[tree]
+        destination = studio_target / directory / str(version) / SCHEMA_NAMES[tree]
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(schema_archive.canonical_bytes(contract))
-        (studio_target / directory / "manifest.json").write_text(audit.canonical_text(manifest), encoding="utf-8")
+        (studio_target / directory / "manifest.json").write_text(canonical_text(manifest), encoding="utf-8")
     manifest = dict(pack["manifest"])
     version = max(manifest["published"])
     if modes["Pack"] == "next":
@@ -64,38 +133,38 @@ def stage_candidate(target: Path, modes: dict[str, str], source_root: Path | Non
     frozen.mkdir()
     for name, data in pack["current"].items():
         (frozen / name).write_bytes(data)
-    (pack_target / "manifest.json").write_text(audit.canonical_text(manifest), encoding="utf-8")
+    (pack_target / "manifest.json").write_text(canonical_text(manifest), encoding="utf-8")
     bundle = schema_archive.build_bundle(studio_target)
-    return {"candidateRoot": str(target), "trees": audit.tree_summary(studio_target, pack_target),
+    return {"candidateRoot": str(target), "trees": tree_summary(studio_target, pack_target),
             "schemaSnapshotHash": bundle["manifest"]["snapshotHash"]}
 
 
 def pack_binary_updates(candidate_root: Path) -> dict[Path, bytes | None]:
-    previous = audit.load_pack_binary(PACK_BINARY_ROOT)
-    candidate = audit.load_pack_binary(candidate_roots(candidate_root)[1])
+    previous = load_pack_binary(PACK_BINARY_ROOT)
+    candidate = load_pack_binary(candidate_roots(candidate_root)[1])
     if previous is None or candidate is None:
-        raise ValueError(f"{audit.PACK_BINARY} tree is missing")
+        raise ValueError(f"{PACK_BINARY} tree is missing")
     if previous["current"] != candidate["current"]:
-        raise ValueError(f"{audit.PACK_BINARY} candidate is stale; current changed after staging")
+        raise ValueError(f"{PACK_BINARY} candidate is stale; current changed after staging")
     old_version, version = previous["currentVersion"], candidate["currentVersion"]
     expected_published = previous["manifest"]["published"]
     if version == old_version + 1:
         expected_published = [*expected_published, version]
     elif version != old_version:
-        raise ValueError(f"{audit.PACK_BINARY} next generation must be max(published) + 1")
+        raise ValueError(f"{PACK_BINARY} next generation must be max(published) + 1")
     if candidate["manifest"]["published"] != expected_published \
             or candidate["manifest"]["supportedHistorical"] != previous["manifest"]["supportedHistorical"]:
-        raise ValueError(f"{audit.PACK_BINARY} candidate changed its historical support or publication set")
+        raise ValueError(f"{PACK_BINARY} candidate changed its historical support or publication set")
     for historical, files in previous["published"].items():
         if historical != version and candidate["published"].get(historical) != files:
-            raise ValueError(f"{audit.PACK_BINARY} candidate rewrote historical generation {historical}")
+            raise ValueError(f"{PACK_BINARY} candidate rewrote historical generation {historical}")
     if candidate["published"][version] != candidate["current"]:
-        raise ValueError(f"{audit.PACK_BINARY} candidate does not freeze current into generation {version}")
+        raise ValueError(f"{PACK_BINARY} candidate does not freeze current into generation {version}")
     frozen = PACK_BINARY_ROOT / str(version)
     updates: dict[Path, bytes | None] = {path: None for path in frozen.glob("*")
                                          if path.name not in candidate["current"]}
     updates.update({frozen / name: data for name, data in candidate["current"].items()})
-    updates[PACK_BINARY_ROOT / "manifest.json"] = audit.canonical_text(candidate["manifest"]).encode("utf-8")
+    updates[PACK_BINARY_ROOT / "manifest.json"] = canonical_text(candidate["manifest"]).encode("utf-8")
     return updates
 
 
@@ -106,7 +175,7 @@ def candidate_updates(candidate_root: Path) -> dict[Path, bytes | None]:
         raise ValueError("Archive requires an isolated candidate Schema tree")
     studio_candidate = candidate_roots(candidate_root)[0]
     updates: dict[Path, bytes | None] = {}
-    for tree in audit.TREE_NAMES:
+    for tree in TREE_NAMES:
         previous = schema_archive.load_tree(tree, SCHEMA_ROOT)
         candidate = schema_archive.load_tree(tree, studio_candidate)
         if previous["currentSource"] != candidate["currentSource"]:
@@ -129,8 +198,8 @@ def candidate_updates(candidate_root: Path) -> dict[Path, bytes | None]:
         if candidate["published"][version] != candidate["current"]:
             raise ValueError(f"{tree} candidate does not materialize current into generation {version}")
         directory = SCHEMA_ROOT / schema_archive.TREE_DIRECTORIES[tree]
-        updates[directory / "manifest.json"] = audit.canonical_text(candidate["manifest"]).encode("utf-8")
-        updates[directory / str(version) / audit.SCHEMA_NAMES[tree]] = schema_archive.canonical_bytes(candidate["current"])
+        updates[directory / "manifest.json"] = canonical_text(candidate["manifest"]).encode("utf-8")
+        updates[directory / str(version) / SCHEMA_NAMES[tree]] = schema_archive.canonical_bytes(candidate["current"])
     updates.update(pack_binary_updates(candidate_root))
     return updates
 
@@ -149,10 +218,10 @@ def archive_candidate(candidate_root: Path) -> dict[str, Any]:
         for tree, data in bundle["trees"].items():
             if data["published"][data["currentVersion"]] != data["current"]:
                 raise ValueError(f"{tree} archive does not match current")
-        pack = audit.load_pack_binary(PACK_BINARY_ROOT)
+        pack = load_pack_binary(PACK_BINARY_ROOT)
         if pack is None or pack["published"][pack["currentVersion"]] != pack["current"]:
-            raise ValueError(f"{audit.PACK_BINARY} archive does not match current")
-        report = {"trees": audit.tree_summary(SCHEMA_ROOT, PACK_BINARY_ROOT),
+            raise ValueError(f"{PACK_BINARY} archive does not match current")
+        report = {"trees": tree_summary(SCHEMA_ROOT, PACK_BINARY_ROOT),
                   "schemaSnapshotHash": bundle["manifest"]["snapshotHash"]}
     except Exception:
         for path, original in originals.items():
@@ -182,7 +251,7 @@ def main() -> int:
             report = stage_candidate(args.candidate_root, {"Editor": args.editor, "Pack": args.pack})
         else:
             report = archive_candidate(args.candidate_root)
-        print(audit.canonical_text(report), end="")
+        print(canonical_text(report), end="")
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print(f"error: {error}", file=sys.stderr)

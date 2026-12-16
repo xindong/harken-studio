@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python .scripts/ci/release/collect_legal_texts.py \
+          python scripts/release/collect_legal_texts.py \
             --product hub \
             --qt-version "$(qmake -query QT_VERSION)" \
             --output build/bin/Release/Hub/Legal
@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           version=$(tr -d '[:space:]' < HarkenHub/VERSION)
           build_id="run${{ github.run_number }}.${GITHUB_SHA::8}"
-          python .scripts/ci/release/build_hub_installer.py \
+          python scripts/release/build_hub_installer.py \
             --input-dir build/bin/Release/Hub \
             --output-dir .temp/hub-installer \
             --version "$version" \
@@ -276,7 +276,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .scripts/ci/release/collect_legal_texts.py \
+          python3 scripts/release/collect_legal_texts.py \
             --product hub \
             --qt-version "$(qmake -query QT_VERSION)" \
             --output "build/bin/Release/Hub/HarkenHub.app/Contents/Resources/Legal"
@@ -321,7 +321,7 @@ jobs:
           set -euo pipefail
           version=$(tr -d '[:space:]' < HarkenHub/VERSION)
           build_id="run${{ github.run_number }}.${GITHUB_SHA::8}"
-          python3 .scripts/ci/release/build_hub_pkg.py \
+          python3 scripts/release/build_hub_pkg.py \
             --bundle build/bin/Release/Hub/HarkenHub.app \
             --output-dir .temp/hub-macos \
             --version "$version" \

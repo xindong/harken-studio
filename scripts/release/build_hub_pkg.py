@@ -12,7 +12,9 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from release import collect_legal_texts, product_legal, release_evidence
 
 BUNDLE_BINARY = Path("Contents/MacOS/HarkenHub")

@@ -13,7 +13,7 @@ on:
       - 'HarkenEngine/Schema/**'
       - 'HarkenEngine/Source/Core/api/include/harken/**'
       - 'HarkenEngine/Source/Development/include/harken/**'
-      - '.scripts/**'
+      - 'scripts/**'
       - 'cmake/**'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
@@ -52,7 +52,7 @@ jobs:
       # seconds instead of after a full Qt install and build.
       - name: Local QSS ownership gate
         shell: bash
-        run: python .scripts/ci/studio_local_qss_gate.py
+        run: python scripts/ci/studio_local_qss_gate.py
 
       - name: Setup MSVC environment
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
@@ -126,7 +126,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           HARKEN_TEST_MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
         run: >-
-          python .scripts/ci/run_test_groups.py
+          python scripts/ci/run_test_groups.py
           --build-dir build-studio/HarkenStudio/Test --config Release --product editor
           --mode "$HARKEN_TEST_MODE" --exclude-label harken-daily --budget-seconds 900
           --output-dir .temp/ci-studio-${{ github.run_id }}-${{ github.run_attempt }}
