@@ -162,7 +162,7 @@ cmake --preset macos-dev    # Ninja + Apple Clang → build-nc/(单一日常通�
 harken/
 ├── .docs/                                # 项目全局文档、设计说明
 ├── .github/                              # GitHub 工程伴随工作流配置
-├── scripts/                             # 开发所需自动化脚本，非源代码
+├── .scripts/                             # 开发所需自动化脚本，非源代码
 ├── cmake/                                # 项目构建身份注入
 ├── HarkenEngine/                         # HarkenEngine — 声音引擎运行核心
 ├── HarkenHub/                            # HarkenHub — 独立启动器程序

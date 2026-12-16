@@ -162,7 +162,7 @@ Single daily channel:
 harken/
 ├── .docs/                                # Global project docs and design notes
 ├── .github/                              # GitHub workflow configuration
-├── scripts/                             # Development automation scripts (not source code)
+├── .scripts/                             # Development automation scripts (not source code)
 ├── cmake/                                # Build identity injection
 ├── HarkenEngine/                         # HarkenEngine — the sound engine runtime core
 ├── HarkenHub/                            # HarkenHub — the standalone launcher

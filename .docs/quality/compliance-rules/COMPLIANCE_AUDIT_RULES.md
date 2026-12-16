@@ -1,7 +1,7 @@
 # 合规巡检规则目录
 
 本文档是 Quality 体系中合规巡检规则的人类可读标准。脚本实现位于
-`scripts/ci/compliance_audit.py`；规则新增或调整时，应同步更新本文档和脚本。
+`.scripts/ci/compliance_audit.py`；规则新增或调整时，应同步更新本文档和脚本。
 
 ## 覆盖边界
 
@@ -82,13 +82,13 @@
 ## 新增规则流程
 
 1. 在本文档新增规则条目，先确定 `规则 ID`、等级、主题、检查标准和处理建议。
-2. 在 `scripts/ci/compliance_audit.py` 中新增或调整 `rule_<name>` 函数。
+2. 在 `.scripts/ci/compliance_audit.py` 中新增或调整 `rule_<name>` 函数。
 3. 在 `run_audit()` 中调用新规则函数。
 4. 每个 finding 至少包含规则 ID、风险等级、分类、标题、说明和建议；能定位文件时补充文件和行号。
 5. 本地运行：
 
 ```powershell
-python scripts/ci/compliance_audit.py `
+python .scripts/ci/compliance_audit.py `
   --json-out .temp/compliance/compliance-report.json `
   --markdown-out .temp/compliance/compliance-report.md
 ```

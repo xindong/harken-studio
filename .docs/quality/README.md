@@ -20,7 +20,7 @@ Studio 的工程格式与 Pack 元数据合同在 [`HarkenStudio/Schema/`](../..
 ## 维护原则
 
 - 仓库内文档定义“检查什么”和“如何解释结果”。
-- `scripts/` 中的脚本负责执行检查、生成 finding、发布 GitHub 报告和同步 GitHub Issues。
+- `.scripts/` 中的脚本负责执行检查、生成 finding、发布 GitHub 报告和同步 GitHub Issues。
 - GitHub Actions summary 和 workflow artifact 记录每次运行快照。
 - 手动触发巡检时，GitHub Issues 记录问题生命周期。
 - 自动流程不覆盖人工状态、修复人和人工备注；人工状态通过 issue label、assignee 和评论维护。

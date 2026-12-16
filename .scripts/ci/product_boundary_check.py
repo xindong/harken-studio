@@ -6,7 +6,7 @@ product only through the edges listed in ``ALLOWED_EDGES``; everything else is
 reported. The repository root CMake and ``cmake/`` are shared infrastructure and
 may only select products, never carry their logic.
 
-  python scripts/ci/product_boundary_check.py [--json-out PATH] [--strict]
+  python .scripts/ci/product_boundary_check.py [--json-out PATH] [--strict]
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ PRODUCTS = (
 PACK_FORMAT_INCLUDE_PREFIX = "harken_pack/"
 PACK_FORMAT_SOURCE_INCLUDE = "HarkenEngine/Source/PackFormat/include/"
 PACK_FORMAT_MEDIA_IMAGE = PACK_FORMAT_SOURCE_INCLUDE + PACK_FORMAT_INCLUDE_PREFIX + "RuntimeMediaImage.h"
-CROSSPRODUCT_ROOT = "scripts/ci/crossproduct-test/"
+CROSSPRODUCT_ROOT = ".scripts/ci/crossproduct-test/"
 ENGINE_PUBLIC_HEADER_NAMES = ("Harken.h", "HarkenDevelopment.h")
 
 ALLOWED_EDGES = {

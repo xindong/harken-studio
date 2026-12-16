@@ -1,22 +1,22 @@
-* @Probus-XD
-
-/.github/ @Probus-XD
-/.docs/philosophy/ @Probus-XD
-/.docs/quality/ @liuxin2-sys
-/.docs/snapshot/engine/ @zqm-web
-/.docs/snapshot/hub/ @liuxin2-sys
-/.docs/snapshot/integration/ @Probus-XD @zqm-web
-/.docs/snapshot/studio/ @Probus-XD
-/scripts/ @liuxin2-sys @Probus-XD
-/HarkenEngine/ @zqm-web
-/HarkenHub/ @liuxin2-sys
-/HarkenIntegration/ @Probus-XD @zqm-web
-/HarkenStudio/ @Probus-XD
-/HarkenStudio/Schema/ @Probus-XD @liuxin2-sys
-/HarkenEngine/Schema/ @Probus-XD @liuxin2-sys
-/README* @Probus-XD
-/LICENSE @liuxin2-sys
-/NOTICE @liuxin2-sys
-/VERSION @liuxin2-sys
-/HarkenHub/VERSION @liuxin2-sys
+* @Probus-XD
+
+/.github/ @Probus-XD
+/.docs/philosophy/ @Probus-XD
+/.docs/quality/ @liuxin2-sys
+/.docs/snapshot/engine/ @zqm-web
+/.docs/snapshot/hub/ @liuxin2-sys
+/.docs/snapshot/integration/ @Probus-XD @zqm-web
+/.docs/snapshot/studio/ @Probus-XD
+/.scripts/ @liuxin2-sys @Probus-XD
+/HarkenEngine/ @zqm-web
+/HarkenHub/ @liuxin2-sys
+/HarkenIntegration/ @Probus-XD @zqm-web
+/HarkenStudio/ @Probus-XD
+/HarkenStudio/Schema/ @Probus-XD @liuxin2-sys
+/HarkenEngine/Schema/ @Probus-XD @liuxin2-sys
+/README* @Probus-XD
+/LICENSE @liuxin2-sys
+/NOTICE @liuxin2-sys
+/VERSION @liuxin2-sys
+/HarkenHub/VERSION @liuxin2-sys
 /HarkenIntegration/Unity/Harken/package.json @liuxin2-sys
