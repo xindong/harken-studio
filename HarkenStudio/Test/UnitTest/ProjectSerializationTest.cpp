@@ -1,6 +1,7 @@
 #include "UnitTest/StudioObjectIdTestSupport.h"
 #include "ProjectManager.h"
 #include "ProjectSerializer.h"
+#include "ObjectRegistry.h"
 #include "ProjectItemSaveState.h"
 #include "AssetPipeline/AssetRegistry.h"
 #include "ItemTypeCatalog.h"
@@ -366,7 +367,10 @@ std::shared_ptr<ProjectItem> addSaveStateRoot(
     item->guid = QUuid::createUuid();
     item->attachDefaultComponents();
     auto* bucket = project.getBucketForType(type);
+    const size_t idx = bucket->size();
     bucket->push_back({item, project.folderNameForBucket(bucket)});
+    project.registry().registerSubtree(item.get());
+    project.registry().setRootBindingIndex(item->guid, idx);
     return item;
 }
 
@@ -549,6 +553,7 @@ TEST_P(ProjectSerializationSavedState, FailedContentCapturePreservesTheLastSucce
     const auto sound = addChild(*layer, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 2;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
+    project.registry().registerSubtree(sound.get());
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
     sound->notes = QStringLiteral("Pending content");
@@ -597,6 +602,7 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
     const auto sound = addChild(*layer, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 2;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
+    project.registry().registerSubtree(sound.get());
     const auto other = addSaveStateRoot(project, QStringLiteral("Other"), ProjectItem::Type::Sound, 3);
     const QList<ProjectItem*> items{layer.get(), sound.get(), other.get()};
     harken::studio::ProjectItemSaveState scoped;
@@ -691,7 +697,7 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     EXPECT_FALSE(saved.requiresFullSave());
     const auto initialRevision = saved.revision();
     action->notes = QStringLiteral("Unsaved action edit");
-    saved.recordChange(action.get());
+    saved.recordChange(project, action.get());
     EXPECT_GT(saved.revision(), initialRevision);
     EXPECT_FALSE(saved.refreshPending(project).isEmpty());
     EXPECT_FALSE(sound->dirtyBit);
@@ -699,7 +705,7 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid}));
 
     sound->notes = QStringLiteral("Saved content");
-    saved.recordChange(sound.get());
+    saved.recordChange(project, sound.get());
     saved.refreshPending(project);
     EXPECT_TRUE(sound->dirtyBit);
     const QHash<QUuid, QJsonObject> captured{
@@ -713,11 +719,11 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     EXPECT_TRUE(sound->dirtyBit);
     saved.publishAccepted(accepted);
     EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid}));
-    saved.recordChange(sound.get());
+    saved.recordChange(project, sound.get());
     saved.refreshPending(project);
     EXPECT_FALSE(sound->dirtyBit);
     action->notes.clear();
-    saved.recordChange(action.get());
+    saved.recordChange(project, action.get());
     saved.refreshPending(project);
     EXPECT_TRUE(saved.candidates().isEmpty());
 
@@ -740,6 +746,7 @@ TEST_P(ProjectSerializationSavedState, StructuralInvalidationRefreshesIdentityWi
     auto sound = addChild(*layer, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 2;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
+    project.registry().registerSubtree(sound.get());
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
     const auto identity = sound->guid;
@@ -748,13 +755,15 @@ TEST_P(ProjectSerializationSavedState, StructuralInvalidationRefreshesIdentityWi
     ASSERT_TRUE(saved.serializer().projectItemFromJson(content, *restored));
     restored->parent = layer.get();
     restored->markDirty();
+    project.registry().unregisterSubtree(sound.get());
     layer->children[0] = restored;
+    project.registry().registerSubtree(restored.get());
     sound.reset();
     saved.invalidate();
-    EXPECT_EQ(saved.findItem(identity), nullptr);
+    EXPECT_EQ(saved.findItem(project, identity), nullptr);
     EXPECT_TRUE(saved.requiresFullSave());
     ASSERT_TRUE(saved.ensurePrepared(project));
-    EXPECT_EQ(saved.findItem(identity), restored.get());
+    EXPECT_EQ(saved.findItem(project, identity), restored.get());
     saved.refreshPending(project);
     EXPECT_FALSE(restored->dirtyBit);
     EXPECT_TRUE(saved.candidates().isEmpty());

@@ -8,9 +8,9 @@
 #include "LanguageContextService.h"
 #include "PlatformContextService.h"
 #include "SoundSourceEditing.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
-#include "ProjectObjectIndex.h"
 #include "Components/VAttenuation.h"
 #include "Components/VBus.h"
 #include "Components/VMixNode.h"
@@ -107,21 +107,21 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal, const QObje
 bool SelectionRouter::revealProjectObject(harken::studio::types::ObjectId id)
 {
     auto& manager = ProjectManager::instance();
-    const auto index = ProjectObjectIndex::fromProject(manager.currentProject());
-    const auto* location = index.find(id);
-    if (!location || !host_) return false;
-    auto* owner = manager.findItemByGuid(location->ownerGuid);
-    if (!owner) return false;
+    ProjectData* project = manager.currentProject();
+    if (!project || !host_) return false;
+    const ObjectEntry* entry = project->registry().entry(authoringUuid(id));
+    if (!entry || !entry->item) return false;
+    ProjectItem* owner = entry->item;
     routeSelection(owner, true);
     if (projectExplorer_) projectExplorer_->pingProjectItem(owner);
-    switch (location->kind) {
-    case ProjectObjectLocation::Kind::Item:
+    switch (entry->kind) {
+    case ObjectKind::Item:
         activateItem(owner);
         return true;
-    case ProjectObjectLocation::Kind::Effect:
+    case ObjectKind::Effect:
         host_->openOrFocusInspectorForItem(owner);
         return true;
-    case ProjectObjectLocation::Kind::Binding: {
+    case ObjectKind::Binding: {
         const auto* mix = owner->comp<VMixNode>();
         const auto* binding = mix ? mix->bindings.find(id) : nullptr;
         if (!binding) return false;
@@ -129,12 +129,12 @@ bool SelectionRouter::revealProjectObject(harken::studio::types::ObjectId id)
         selectCurve(selection);
         return host_->openCurveEditor(selection) != nullptr;
     }
-    case ProjectObjectLocation::Kind::Clip:
-    case ProjectObjectLocation::Kind::Marker: {
+    case ObjectKind::Clip:
+    case ObjectKind::Marker: {
         auto* timeline = qobject_cast<TimelineEditorPanel*>(
             host_->openStandaloneEditor(QStringLiteral("TimelineEditor"), owner));
         if (!timeline) return false;
-        return location->kind == ProjectObjectLocation::Kind::Clip
+        return entry->kind == ObjectKind::Clip
             ? timeline->revealClip(authoringUuid(id))
             : timeline->revealMarker(authoringUuid(id));
     }

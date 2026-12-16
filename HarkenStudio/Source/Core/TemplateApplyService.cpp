@@ -9,6 +9,7 @@
 #include "BusPlacementRules.h"
 #include "ConversionDefaults.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "SoundSourceSemantics.h"
 
@@ -604,6 +605,18 @@ bool TemplateApplyService::seedTemplateInto(
     if (!refreshFieldGroupDerivedViews(project)) {
         rollbackGroups();
         return setErr(QStringLiteral("Cannot derive field group references"));
+    }
+    for (size_t index = seededBefore; index < master->children.size(); ++index)
+        project.registry().registerSubtree(master->children[index].get());
+    for (const ItemTypeCatalog::Bucket bucket : ItemTypeCatalog::allBuckets()) {
+        if (auto* list = project.getBucketForFolder(ItemTypeCatalog::folderNameOf(bucket))) {
+            for (size_t i = 0; i < list->size(); ++i) {
+                if ((*list)[i].rootItem) {
+                    project.registry().registerSubtree((*list)[i].rootItem.get());
+                    project.registry().setRootBindingIndex((*list)[i].rootItem->guid, i);
+                }
+            }
+        }
     }
     return true;
 }

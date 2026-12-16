@@ -1,5 +1,6 @@
 #include "ProjectItemSaveState.h"
 
+#include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "ProjectTypes.h"
 
@@ -25,10 +26,8 @@ bool ProjectItemSaveState::rebuildIndex(const ProjectData& project)
 {
     auto serializer = std::make_unique<ProjectSerializer>();
     if (!serializer->prepareReferenceWrite(project)) return false;
-    QHash<QUuid, ProjectItem*> index;
     QList<ProjectItem*> items;
     const auto visit = [&](const auto& self, ProjectItem& item) -> void {
-        index.insert(item.guid, &item);
         items.append(&item);
         for (const auto& child : item.children)
             self(self, *child);
@@ -36,7 +35,6 @@ bool ProjectItemSaveState::rebuildIndex(const ProjectData& project)
     for (const auto* binding : project.allFileBindings())
         visit(visit, *binding->rootItem);
     serializer_ = std::move(serializer);
-    index_ = std::move(index);
     items_ = std::move(items);
     return true;
 }
@@ -51,9 +49,9 @@ ProjectSerializer& ProjectItemSaveState::serializer()
     return *serializer_;
 }
 
-ProjectItem* ProjectItemSaveState::findItem(const QUuid& guid) const
+ProjectItem* ProjectItemSaveState::findItem(const ProjectData& project, const QUuid& guid) const
 {
-    return index_.value(guid, nullptr);
+    return serializer_ ? project.registry().item(guid) : nullptr;
 }
 
 bool ProjectItemSaveState::markSaved(const ProjectData& project)
@@ -109,7 +107,7 @@ bool ProjectItemSaveState::prepareAccepted(
     if (!states || !ensurePrepared(project)) return false;
     QHash<QUuid, QJsonObject> next;
     for (const auto& guid : accepted) {
-        const auto* item = findItem(guid);
+        const auto* item = findItem(project, guid);
         if (!item) return false;
         const auto serialized = serializedItems.constFind(guid);
         auto state = persistentState(*item, serialized == serializedItems.cend()
@@ -130,10 +128,10 @@ void ProjectItemSaveState::publishAccepted(const QHash<QUuid, QJsonObject>& stat
     }
 }
 
-void ProjectItemSaveState::recordChange(ProjectItem* item)
+void ProjectItemSaveState::recordChange(const ProjectData& project, ProjectItem* item)
 {
     if (!item) return;
-    if (findItem(item->guid) != item) invalidate();
+    if (!serializer_ || findItem(project, item->guid) != item) invalidate();
     recordPreview(item->guid);
 }
 
@@ -147,7 +145,6 @@ void ProjectItemSaveState::recordPreview(const QUuid& guid)
 void ProjectItemSaveState::invalidate()
 {
     serializer_.reset();
-    index_.clear();
     items_.clear();
     requiresFullRefresh_ = true;
     requiresFullSave_ = true;
@@ -219,7 +216,7 @@ QList<ProjectItem*> ProjectItemSaveState::refreshPending(ProjectData& project)
     QList<ProjectItem*> items;
     items.reserve(pending_.size());
     for (const auto& guid : pending_) {
-        auto* item = findItem(guid);
+        auto* item = findItem(project, guid);
         if (!item) {
             invalidate();
             return refresh(project);

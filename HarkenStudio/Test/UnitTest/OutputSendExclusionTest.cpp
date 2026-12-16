@@ -75,7 +75,9 @@ harken::studio::BusRoute route(uint32_t target, float sendLevelDb,
 TEST_F(OutputSendExclusionTest, MasterKeepsItsOwnUuidAcrossSaveAndOpen)
 {
     auto& pm = harken::studio::ProjectManager::instance();
-    harken::studio::ProjectItem* master = pm.findBusItem(harken::studio::kMasterBusID);
+    harken::studio::ProjectItem* masterRoot = pm.getMasterBusItem();
+    ASSERT_NE(masterRoot, nullptr);
+    harken::studio::ProjectItem* master = pm.findBusItem(masterRoot->guid);
     ASSERT_NE(master, nullptr);
 
     const auto masterId = master->runtimeId();

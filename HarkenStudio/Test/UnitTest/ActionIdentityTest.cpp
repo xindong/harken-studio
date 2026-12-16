@@ -1,4 +1,5 @@
 #include "UnitTest/StudioObjectIdTestSupport.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "ProjectObjectIndex.h"
@@ -74,7 +75,7 @@ TEST_F(ActionIdentityTest, ActionDuplicateStableIdsRefuse)
     ASSERT_NE(firstId, secondId);
     second->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(firstId));
     QString error;
-    EXPECT_FALSE(validateProjectObjectIdentities(*manager.currentProject(), &error));
+    EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
     EXPECT_EQ(first->runtimeId(), firstId);
     EXPECT_EQ(second->runtimeId(), firstId);
     second->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(secondId));
@@ -89,7 +90,7 @@ TEST_F(ActionIdentityTest, MissingPublishedActionIdRefuses)
     ASSERT_NE(publishedId, harken::studio::types::ObjectId{});
     action->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(0));
     QString error;
-    EXPECT_FALSE(validateProjectObjectIdentities(*manager.currentProject(), &error));
+    EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
     EXPECT_EQ(action->runtimeId(), harken::studio::types::ObjectId{});
     action->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(publishedId));
 }
@@ -143,7 +144,7 @@ TEST_F(ActionIdentityTest, NestedObjectIndexRejectsAmbiguousOwners)
     EXPECT_EQ(ambiguous.find(effect.runtimeId()), nullptr);
     EXPECT_EQ(ambiguous.find(binding.runtimeId()), nullptr);
     QString error;
-    EXPECT_FALSE(validateProjectObjectIdentities(*manager.currentProject(), &error));
+    EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
     EXPECT_EQ(duplicate->guid, sound->guid);
     duplicate->guid = original;
 }
@@ -182,7 +183,7 @@ TEST_F(ActionIdentityTest, DuplicateMintsNestedUuidsAndSaveReloadKeepsThem)
     EXPECT_NE(copy->guid, sound->guid);
     EXPECT_NE(copiedEffect, effect.runtimeId());
     EXPECT_EQ(copy->fieldGroups.effects.platforms.at(platform).localHistory->effects.entries().front().runtimeId(), copiedEffect);
-    EXPECT_TRUE(validateProjectObjectIdentities(*manager.currentProject()));
+    EXPECT_TRUE(ObjectRegistry::validateProject(*manager.currentProject()));
     EXPECT_EQ(copy->fieldGroups.effects.shared.localHistory->effects.entries().front().effectGuid, effect.effectGuid);
     EXPECT_NE(copiedCustom.guid, custom.guid);
     EXPECT_EQ(copiedCustom.custom.toJson(), custom.custom.toJson());
@@ -198,6 +199,6 @@ TEST_F(ActionIdentityTest, DuplicateMintsNestedUuidsAndSaveReloadKeepsThem)
     EXPECT_EQ(copy->fieldGroups.effects.shared.localHistory->effects.entries().front().effectGuid, effect.effectGuid);
     EXPECT_EQ(copy->fieldGroups.effects.shared.localHistory->effects.entries().back().toJson(), copiedCustom.toJson());
     EXPECT_EQ(copy->fieldGroups.effects.platforms.at(platform).localHistory->effects.entries().front().runtimeId(), copiedEffect);
-    EXPECT_TRUE(validateProjectObjectIdentities(*manager.currentProject()));
+    EXPECT_TRUE(ObjectRegistry::validateProject(*manager.currentProject()));
     EXPECT_EQ(copiedMix->bindings.entries().front().runtimeId(), copiedBinding);
 }

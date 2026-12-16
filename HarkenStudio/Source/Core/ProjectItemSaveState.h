@@ -33,12 +33,12 @@ public:
     QList<ProjectItem*> refreshPending(ProjectData& project);
     bool ensurePrepared(const ProjectData& project);
     ProjectSerializer& serializer();
-    ProjectItem* findItem(const QUuid& guid) const;
+    ProjectItem* findItem(const ProjectData& project, const QUuid& guid) const;
     QJsonObject savedItem(const QUuid& guid) const { return saved_.value(guid); }
     const QSet<QUuid>& candidates() const { return candidates_; }
     bool requiresFullSave() const { return requiresFullSave_; }
     quint64 revision() const { return revision_; }
-    void recordChange(ProjectItem* item);
+    void recordChange(const ProjectData& project, ProjectItem* item);
     void recordPreview(const QUuid& guid);
     void invalidate();
 
@@ -46,7 +46,6 @@ private:
     bool rebuildIndex(const ProjectData& project);
     QList<ProjectItem*> refreshItems(const QList<ProjectItem*>& items);
     QHash<QUuid, QJsonObject> saved_;
-    QHash<QUuid, ProjectItem*> index_;
     QList<ProjectItem*> items_;
     std::unique_ptr<ProjectSerializer> serializer_;
     QSet<QUuid> pending_;
