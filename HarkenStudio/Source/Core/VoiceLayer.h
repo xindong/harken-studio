@@ -43,11 +43,11 @@ struct Condition
 };
 
 Condition conditionOf(const ProjectItem& voice);
+QString silentCondition(const ProjectItem& container);
 
 struct EntryPlan
 {
     std::vector<const ProjectItem*> wrapped;
-    std::vector<const ProjectItem*> noneOwners;
     bool wrapsItself = false;
     bool entersVoiceLayer = false;
     bool leavesVoiceLayer = false;

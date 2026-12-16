@@ -433,19 +433,18 @@ QList<MusicTrialCase> buildMusicTrialCases(const QString& audioDirectory)
         auto* lead = build.container(battle, QStringLiteral("Lead"));
         auto* low = build.voice(lead, QStringLiteral("LeadLow"), {0.0, 8 * kBar, 0.0, 294.0});
         auto* high = build.voice(lead, QStringLiteral("LeadHigh"), {0.0, 8 * kBar, 0.0, 440.0});
-        auto* off = build.track(lead, QStringLiteral("LeadOff"));
-        build.match(lead, intensity, {{low, 1}, {high, 3}, {off, 0}});
+        build.match(lead, intensity, {{low, 1}, {high, 3}, {nullptr, 0}});
         auto& basic = build.rule(lead, any, any);
         basic.sourceFadeOut = Builder::fade(0.0, 0.2);
         basic.targetFadeIn = Builder::fade(0.0, 0.2);
-        auto& leave = build.rule(lead, any, off->guid);
+        auto& leave = build.rule(lead, any, none);
         Builder::exitAt(leave, TransitionExitTiming::NextMeasure);
         leave.sourceFadeOut = Builder::fade(0.0, 0.2);
-        auto& join = build.rule(lead, off->guid, any);
+        auto& join = build.rule(lead, none, any);
         Builder::exitAt(join, TransitionExitTiming::NextMeasure);
         join.targetFadeIn = Builder::fade(0.0, 0.2);
         build.queue(music, {{battle, 0}});
-        add("15 Battle: voices inside a Segment", "Fold and unfold Lead. Ctrl-click two voices and group them from the context menu. In the rules, Enter At is locked to Same Position.", lead, battle);
+        add("15 Battle: voices inside a Segment", "Fold and unfold Lead. Ctrl-click two voices and group them from the context menu. None to * still waits for the bar line of Battle.", lead, battle);
     }
     {
         auto* root = build.layer(QStringLiteral("Case16"));

@@ -44,15 +44,6 @@ bool needsTrack(const ProjectItem& item)
 
 void planContainer(const ProjectItem& container, EntryPlan* plan)
 {
-    const auto* selection = container.comp<VSelection>();
-    if (selection) {
-        const auto tables = selection->selections.match.tables();
-        if (std::any_of(tables.begin(), tables.end(), [](const SelectionTable* table) {
-                return std::any_of(table->matchRows.begin(), table->matchRows.end(),
-                                   [](const SelectionMatchRow& row) { return row.target.isNull(); });
-            }))
-            plan->noneOwners.push_back(&container);
-    }
     for (const auto& child : container.children) {
         if (!child) continue;
         if (needsTrack(*child))
@@ -140,13 +131,6 @@ bool wrapVoices(ProjectItem* container, const EntryPlan& plan)
             return false;
         }
     }
-    QUuid silence;
-    if (std::find(plan.noneOwners.begin(), plan.noneOwners.end(), container) != plan.noneOwners.end()) {
-        auto* track = manager.createItem(container, trText("Silence"), ProjectItem::Type::Track);
-        if (!track) return false;
-        silence = track->guid;
-        replaced.insert(TransitionSemantics::noneEndpoint(), silence);
-    }
     if (replaced.isEmpty()) return true;
 
     const auto current = container->comp<VSelection>()->selections.tables();
@@ -157,23 +141,7 @@ bool wrapVoices(ProjectItem* container, const EntryPlan& plan)
             table->occurrenceOrdinalHighWater = std::max(
                 table->occurrenceOrdinalHighWater, current[index]->occurrenceOrdinalHighWater);
         for (auto& entry : table->entries) entry.childGuid = replaced.value(entry.childGuid, entry.childGuid);
-        bool silent = false;
-        for (auto& row : table->matchRows) {
-            if (row.target.isNull()) {
-                row.target = silence;
-                silent = true;
-            } else {
-                row.target = replaced.value(row.target, row.target);
-            }
-        }
-        if (silent && !table->member(silence)) {
-            SelectionMember member;
-            member.childGuid = silence;
-            member.stableMemberOrdinal = static_cast<uint32_t>(table->occurrenceOrdinalHighWater++);
-            member.occurrences.push_back({static_cast<uint32_t>(table->occurrenceOrdinalHighWater++),
-                                          static_cast<uint32_t>(table->entries.size())});
-            table->entries.push_back(std::move(member));
-        }
+        for (auto& row : table->matchRows) row.target = replaced.value(row.target, row.target);
     }
     QByteArray rules = QJsonDocument(transitions.toJson()).toJson(QJsonDocument::Compact);
     for (auto it = replaced.cbegin(); it != replaced.cend(); ++it)
@@ -196,6 +164,32 @@ QString names(const std::vector<const ProjectItem*>& items)
     return result.join(QStringLiteral(", "));
 }
 
+QStringList matchConditions(const VSelection& selection, const QUuid& child)
+{
+    const DiscreteGridDef grid = selection.matchGrid();
+    auto& manager = ProjectManager::instance();
+    QStringList alternatives;
+    for (int row = 0; row < static_cast<int>(grid.rows.size()); ++row) {
+        if (grid.rows[row].target != child) continue;
+        QStringList terms;
+        for (int axis = 0; axis < static_cast<int>(grid.axes.size()); ++axis) {
+            const auto cell = grid.cellAt(row, axis);
+            if (!cell) continue;
+            const auto* variableItem = manager.findItemByGuid(grid.axes[axis]);
+            const auto* variable = variableItem ? variableItem->comp<VVariable>() : nullptr;
+            const auto value = GridSemantics::discreteCellValue(*cell, variable);
+            const QString text = !value ? trText("(missing)")
+                : variable ? VariableSemantics::labelTextForValue(static_cast<float>(*value), variable->labels)
+                                 .value_or(QString::number(*value))
+                           : QString::number(*value);
+            terms.append(QStringLiteral("%1 = %2").arg(
+                variableItem ? variableItem->name : trText("(missing)"), text));
+        }
+        alternatives.append(terms.isEmpty() ? trText("Any other value") : terms.join(QStringLiteral(", ")));
+    }
+    return alternatives;
+}
+
 }
 
 Condition conditionOf(const ProjectItem& voice)
@@ -213,30 +207,18 @@ Condition conditionOf(const ProjectItem& voice)
         if (!listed) return {trText("Not listed"), true};
         return {selection->mode == SelectionMode::Random ? trText("Random") : trText("In turn"), false};
     }
-    const DiscreteGridDef grid = selection->matchGrid();
-    if (grid.axes.empty()) return {trText("No condition yet"), false};
-    auto& manager = ProjectManager::instance();
-    QStringList alternatives;
-    for (int row = 0; row < static_cast<int>(grid.rows.size()); ++row) {
-        if (grid.rows[row].target != voice.guid) continue;
-        QStringList terms;
-        for (int axis = 0; axis < static_cast<int>(grid.axes.size()); ++axis) {
-            const auto cell = grid.cellAt(row, axis);
-            if (!cell) continue;
-            const auto* variableItem = manager.findItemByGuid(grid.axes[axis]);
-            const auto* variable = variableItem ? variableItem->comp<VVariable>() : nullptr;
-            const auto value = GridSemantics::discreteCellValue(*cell, variable);
-            const QString text = !value ? trText("(missing)")
-                : variable ? VariableSemantics::labelTextForValue(static_cast<float>(*value), variable->labels)
-                                 .value_or(QString::number(*value))
-                           : QString::number(*value);
-            terms.append(QStringLiteral("%1 = %2").arg(
-                variableItem ? variableItem->name : trText("(missing)"), text));
-        }
-        alternatives.append(terms.isEmpty() ? trText("Any other value") : terms.join(QStringLiteral(", ")));
-    }
+    if (selection->selections.matchAxes.empty()) return {trText("No condition yet"), false};
+    const QStringList alternatives = matchConditions(*selection, voice.guid);
     if (alternatives.isEmpty()) return {trText("No match row"), true};
     return {alternatives.join(trText(" or ")), false};
+}
+
+QString silentCondition(const ProjectItem& container)
+{
+    const auto* selection = container.comp<VSelection>();
+    if (!selection || selection->mode != SelectionMode::Match || selection->selections.matchAxes.empty())
+        return {};
+    return matchConditions(*selection, {}).join(trText(" or "));
 }
 
 EntryPlan planMove(const ProjectItem& item, const ProjectItem* destination)
@@ -265,8 +247,6 @@ QStringList EntryPlan::summary() const
         lines.append(wrapped.size() == 1
             ? trText("%1 gets its own Track").arg(names(wrapped))
             : trText("%1 each get their own Track").arg(names(wrapped)));
-    if (!noneOwners.empty())
-        lines.append(trText("None in %1 becomes an empty Track").arg(names(noneOwners)));
     if (leavesVoiceLayer)
         lines.append(trText("Tracks are kept and copy the Segment's Entry and Exit"));
     return lines;

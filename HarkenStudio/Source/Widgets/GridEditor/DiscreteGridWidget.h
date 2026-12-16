@@ -34,7 +34,6 @@ public:
     bool commitRemoveAxis(int axis);
     bool commitReplaceAxis(int axis, const QUuid& variableId);
     QUuid firstUnlistedChild() const;
-    void addEmptyVoice();
     bool commitAddRow(const QUuid& target);
     bool commitRemoveRow(int row);
     bool commitMoveRow(int from, int to);

@@ -51,10 +51,12 @@ EffectiveTransition effectiveTransition(const ProjectItem& container, const Tran
         result.enterField = locked("Voices of one Segment share its time, so the new voice always joins at the current position.");
     }
     if (isNoneEndpoint(rule.source)) {
-        result.exitAt = TransitionExitTiming::Immediate;
-        result.exitField = locked("Nothing is playing yet, so there is nothing to wait for.");
-        result.enterAt = TransitionEntryMode::EntryMarker;
-        result.enterField = locked("Nothing is playing yet, so there is no position to match.");
+        if (!voice) {
+            result.exitAt = TransitionExitTiming::Immediate;
+            result.exitField = locked("Nothing is playing yet, so there is nothing to wait for.");
+            result.enterAt = TransitionEntryMode::EntryMarker;
+            result.enterField = locked("Nothing is playing yet, so there is no position to match.");
+        }
         result.postExit = notApplicable("The source is None.");
         result.fadeOut = notApplicable("The source is None, so there is nothing to fade out.");
     }

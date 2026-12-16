@@ -9,7 +9,6 @@
 #include "Core/QtControlSkin.h"
 #include "Core/ThemeManager.h"
 #include "Core/TransitionFieldGating.h"
-#include "Core/VoiceLayer.h"
 #include "Widgets/Common/LayoutDebugTint.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/Common/TableWidget.h"
@@ -314,7 +313,6 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
 
     const std::optional<QUuid>& endpoint = source ? rule.source : rule.target;
     const bool none = TransitionSemantics::isNoneEndpoint(endpoint);
-    const bool voice = VoiceLayer::owningSegment(*boundItem_) != nullptr;
     const Endpoints endpoints{rule.source, rule.target};
     auto* reference = new ObjectRefWidget(cell);
     reference->setObjectName(source ? QStringLiteral("transitionSourceRef")
@@ -325,10 +323,8 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
     reference->setClearSupport(false);
     reference->setEmptyText(none ? tr("None") : QStringLiteral("*"));
     reference->setSupplementalToolTip(none
-        ? voice ? tr("None\nVoices of a Segment never change from or to None, so this rule does not apply here.")
-                : source ? tr("None: no child is playing yet, or the last one has ended") : tr("None: nothing plays next")
-        : endpoint ? QString()
-        : voice ? tr("* (Any): any child, or no voice at all") : tr("* (Any): any child, or None"));
+        ? source ? tr("None: no child is playing") : tr("None: nothing plays next")
+        : endpoint ? QString() : tr("* (Any): any child, or None"));
     reference->setSelectorTitle(source ? tr("Select Source") : tr("Select Target"));
     reference->setFilterTypes(EditorUtils::userFacingActionStepTargetTypes(VActionStep::Type::Play));
     reference->setDirectChildParentGuid(boundItem_->guid);
@@ -376,9 +372,8 @@ QWidget* TransitionTableWidget::buildEndpointCell(QWidget* row, const Transition
         return action;
     };
     addChoice({}, tr("* (Any)"), std::nullopt)->setObjectName(QStringLiteral("transitionEndpointAny"));
-    if (!voice || none)
-        addChoice({}, tr("None"), TransitionSemantics::noneEndpoint())
-            ->setObjectName(QStringLiteral("transitionEndpointNone"));
+    addChoice({}, tr("None"), TransitionSemantics::noneEndpoint())
+        ->setObjectName(QStringLiteral("transitionEndpointNone"));
     menu->addSeparator();
     for (const auto& child : boundItem_->children)
         if (child && TransitionSemantics::isEndpointCandidate(*boundItem_, *child))

@@ -3417,8 +3417,10 @@ QString TimelineEditorPanel::laneGroupSummary(int index) const
         if (const auto* variable = ProjectManager::instance().findItemByGuid(axis))
             variables.append(variable->name);
     const QString by = variables.isEmpty() ? tr("no variable yet") : variables.join(QStringLiteral(", "));
-    return selection->variableResponse() == VariableResponse::Live
+    const QString summary = selection->variableResponse() == VariableResponse::Live
         ? tr("Match Live: %1").arg(by) : tr("Match Fixed: %1").arg(by);
+    const QString silent = VoiceLayer::silentCondition(*container);
+    return silent.isEmpty() ? summary : tr("%1, None when %2").arg(summary, silent);
 }
 
 void TimelineEditorPanel::toggleLaneGroup(int index)
@@ -3523,8 +3525,6 @@ std::vector<TimelineEditorPanel::VoicePreview> TimelineEditorPanel::previewVoice
         if (track) return;
         for (const auto& child : current.children)
             if (child) visit(*child, depth + 1);
-        if (std::find(plan.noneOwners.begin(), plan.noneOwners.end(), &current) != plan.noneOwners.end())
-            result.push_back({tr("Silence"), tr("new empty Track instead of None"), depth + 1, true});
     };
     visit(item, parent.type == ProjectItem::Type::Segment ? 0 : 1);
     return result;
