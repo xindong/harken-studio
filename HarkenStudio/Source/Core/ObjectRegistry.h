@@ -4,7 +4,9 @@
 #include "ProjectTypes.h"
 
 #include <QHash>
+#include <QSet>
 #include <QString>
+#include <QStringView>
 #include <QUuid>
 #include <QVector>
 
@@ -14,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace harken::studio {
@@ -25,6 +28,49 @@ enum class ObjectKind : uint8_t
     Marker,
     Binding,
     Effect
+};
+
+enum class RefRole : uint8_t
+{
+    Parent,
+    OutputBus,
+    Send,
+    Sidechain,
+    Effect,
+    Attenuation,
+    Conversion,
+    ActionTarget,
+    ActionVariable,
+    QuantizeReference,
+    BindingVariable,
+    SelectionMember,
+    MixingMember,
+    ClipTarget,
+    Label
+};
+
+const char* refRoleName(RefRole role);
+std::optional<RefRole> parseRefRole(QStringView name);
+
+struct RefFieldDescriptor
+{
+    RefRole role = RefRole::Parent;
+    const char* name = "";
+    const char* component = "";
+    const char* field = "";
+    ProjectItem::Type targetType = ProjectItem::Type::None;
+};
+
+std::span<const RefFieldDescriptor> refFieldDescriptors();
+
+struct ObjectReference
+{
+    QUuid source;
+    QUuid sourceObject;
+    RefRole role = RefRole::Parent;
+    QUuid target;
+
+    bool operator==(const ObjectReference&) const = default;
 };
 
 struct ObjectEntry
@@ -45,6 +91,10 @@ public:
     const ObjectEntry* entry(const QUuid& guid) const;
     const std::vector<ProjectItem*>& itemsOfType(ProjectItem::Type type) const;
     ProjectItem* callable(ProjectItem::Type type, const QString& name) const;
+    const std::vector<ObjectReference>& referencesFrom(const QUuid& guid) const;
+    const std::vector<ObjectReference>& referencesTo(const QUuid& guid) const;
+    QUuid guidForObjectId(uint32_t objectId) const;
+    QString displayName(const QUuid& guid) const;
 
     bool empty() const { return entries_.isEmpty(); }
     size_t size() const { return static_cast<size_t>(entries_.size()); }
@@ -59,11 +109,17 @@ public:
     std::shared_ptr<ProjectItem> detach(const QUuid& guid);
     bool reorderChildren(const QUuid& parentGuid,
                          const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
+    void touch(const QUuid& guid);
+    void touch(const QSet<QUuid>& guids);
 
     bool loadFromProject(const ProjectData& project, QString* error = nullptr,
-                         bool strictObjectIds = false);
+                         bool strictObjectIds = false, bool buildReferences = true);
     static bool validateProject(const ProjectData& project, QString* error = nullptr,
                                 bool strictObjectIds = false);
+    static void forEachItemReference(
+        const ProjectItem& item,
+        const std::function<QUuid(uint32_t)>& resolveObjectId,
+        const std::function<void(const ObjectReference&)>& visitor);
 
     bool attachDetachedChild(ProjectItem& parent, std::shared_ptr<ProjectItem> child,
                              int index = -1);
@@ -97,17 +153,31 @@ private:
     static bool isCallableType(ProjectItem::Type type);
     static QString callableKey(ProjectItem::Type type, const QString& name);
 
+    struct ForwardRefBucket
+    {
+        std::vector<ObjectReference> refs;
+        std::vector<size_t> reverseIndices;
+    };
+
+    struct ReverseRefBucket
+    {
+        std::vector<ObjectReference> refs;
+        std::vector<size_t> forwardIndices;
+    };
+
     std::vector<ProjectFileBinding>* mutableBucket(ItemTypeCatalog::Bucket bucket) const;
     bool isRegisteredItem(const ProjectItem* node) const;
     bool canRegisterSubtree(const ProjectItem* root) const;
     void addTypeEntry(ProjectItem* item);
     void removeTypeEntry(const ProjectItem* item);
-    void registerItemUnchecked(ProjectItem* item);
+    void registerItemUnchecked(ProjectItem* item, bool extractRefs);
     void unregisterItemUnchecked(const ProjectItem* item);
     void registerSubtree(ProjectItem* root);
     void unregisterSubtree(const ProjectItem* root);
     void registerSubobjectsUnchecked(ProjectItem* item);
     void unregisterSubobjects(const QUuid& ownerGuid);
+    void refreshReferencesUnchecked(const ProjectItem* item);
+    void removeForwardReferences(const QUuid& sourceGuid);
     void updateBucketIndices(const std::vector<ProjectFileBinding>& bucket, size_t fromIndex);
 
     ProjectData* project_ = nullptr;
@@ -117,6 +187,9 @@ private:
     QHash<QString, QUuid> callableNames_;
     QHash<QUuid, QVector<QUuid>> ownedSubobjects_;
     QHash<QUuid, size_t> rootBindingIndices_;
+    QHash<uint32_t, QUuid> objectIdToGuid_;
+    QHash<QUuid, ForwardRefBucket> forwardRefs_;
+    QHash<QUuid, ReverseRefBucket> reverseRefs_;
 };
 
 }

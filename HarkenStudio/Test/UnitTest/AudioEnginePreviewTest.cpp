@@ -22,6 +22,7 @@
 #include "Widgets/Common/ParameterBinding.h"
 #include "Components/VAudio.h"
 #include "IPC/IPCServer.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "PropertyEditSession.h"
@@ -711,6 +712,7 @@ TEST_F(AudioPlaybackRegression, EffectEditorBusDragCannotRestoreADeletedPresetRe
     ASSERT_TRUE(mix->effects.replace(overlay ? std::vector<harken::studio::EffectEntry>{custom}
         : std::vector<harken::studio::EffectEntry>{custom, reference}));
     if (overlay) ASSERT_TRUE(mix->effectPlatforms[platform].replace({custom, reference}));
+    projects.currentProject()->registry().touch(bus->guid());
     harken::studio::PlatformContextService::instance().setPrimary(platform);
     const auto edited = [&]() -> const harken::studio::EffectChainLedger& {
         return overlay ? mix->effectPlatforms.at(platform) : mix->effects;

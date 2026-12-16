@@ -187,11 +187,11 @@ QVariant MonitorCatalogModel::data(const QModelIndex& index, int role) const
         if (role == TableCursorRole)
             return static_cast<int>(capture_->matchingProjectObject(*event) ? Qt::PointingHandCursor : Qt::ArrowCursor);
         if (role == Qt::DecorationRole) {
-            const auto* object = capture_->matchingProjectObjectLocation(*event);
-            if (!object || !object->ownerObjectId) return {};
-            auto icon = objectIcons_.constFind(object->ownerIconId);
+            const QString iconId = capture_->matchingProjectObjectIconId(*event);
+            if (iconId.isEmpty()) return {};
+            auto icon = objectIcons_.constFind(iconId);
             if (icon == objectIcons_.cend())
-                icon = objectIcons_.insert(object->ownerIconId, ThemeManager::instance().resolveIcon(object->ownerIconId).icon);
+                icon = objectIcons_.insert(iconId, ThemeManager::instance().resolveIcon(iconId).icon);
             return *icon;
         }
     }

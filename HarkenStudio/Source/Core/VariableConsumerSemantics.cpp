@@ -10,6 +10,7 @@
 #include "Components/VVariable.h"
 #include "ItemTypeCatalog.h"
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "ReferenceSlotResolution.h"
 #include "VariableSemantics.h"
@@ -25,9 +26,9 @@ namespace VariableConsumerSemantics {
 
 namespace {
 
-void visitItem(const ProjectItem* item, const QUuid& variableId,
-               uint32_t variableObjectId,
-               std::vector<VariableConsumerRef>& out)
+void visitSingleItem(const ProjectItem* item, const QUuid& variableId,
+                     uint32_t variableObjectId,
+                     std::vector<VariableConsumerRef>& out)
 {
     if (!item || variableId.isNull())
         return;
@@ -74,27 +75,6 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
         for (size_t i = 0; i < blend.size(); ++i)
             axis(blend[i].variable, i, VariableConsumerKind::ContinuousGridAxis);
     }
-
-    for (const auto& child : item->children())
-        visitItem(child.get(), variableId, variableObjectId, out);
-}
-
-ProjectItem* findItemInTree(ProjectItem* item, const QUuid& guid)
-{
-    if (!item)
-        return nullptr;
-    if (item->guid() == guid)
-        return item;
-    for (auto& child : item->children()) {
-        if (ProjectItem* found = findItemInTree(child.get(), guid))
-            return found;
-    }
-    return nullptr;
-}
-
-const ProjectItem* findItemInTree(const ProjectItem* item, const QUuid& guid)
-{
-    return findItemInTree(const_cast<ProjectItem*>(item), guid);
 }
 
 }
@@ -105,18 +85,14 @@ ProjectItem* findItem(ProjectData* project, const QUuid& guid)
 {
     if (!project || guid.isNull())
         return nullptr;
-    for (const ProjectFileBinding* binding : project->allFileBindings()) {
-        if (binding && binding->rootItem) {
-            if (ProjectItem* found = findItemInTree(binding->rootItem.get(), guid))
-                return found;
-        }
-    }
-    return nullptr;
+    return project->registry().item(guid);
 }
 
 const ProjectItem* findItem(const ProjectData* project, const QUuid& guid)
 {
-    return findItem(const_cast<ProjectData*>(project), guid);
+    if (!project || guid.isNull())
+        return nullptr;
+    return project->registry().item(guid);
 }
 
 }
@@ -128,17 +104,17 @@ std::vector<VariableConsumerRef> consumersOf(
     if (!project || variableId.isNull())
         return out;
 
-    const ProjectItem* variable = Internal::findItem(project, variableId);
+    const auto& registry = project->registry();
+    const ProjectItem* variable = registry.item(variableId);
     const uint32_t variableObjectId = variable ? variable->objectID : 0;
 
-    std::function<void(const ProjectItem*)> visit =
-        [&](const ProjectItem* item) {
-            visitItem(item, variableId, variableObjectId, out);
-        };
-
-    for (const ProjectFileBinding* binding : project->allFileBindings()) {
-        if (binding && binding->rootItem)
-            visit(binding->rootItem.get());
+    QSet<QUuid> seen;
+    for (const ObjectReference& ref : registry.referencesTo(variableId)) {
+        if (seen.contains(ref.source)) continue;
+        if (const ProjectItem* owner = registry.item(ref.source)) {
+            seen.insert(ref.source);
+            visitSingleItem(owner, variableId, variableObjectId, out);
+        }
     }
     return out;
 }

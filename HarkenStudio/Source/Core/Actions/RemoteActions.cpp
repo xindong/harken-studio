@@ -1,7 +1,7 @@
 #include "../ActionManager.h"
 #include "../CommandSchemas.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
-#include "../ProjectObjectIndex.h"
 #include "../RemoteSession.h"
 #include "Monitor/EventCaptureController.h"
 #include "RuntimeBridge/RemoteConnection.h"
@@ -114,12 +114,14 @@ void registerRemoteActions(ActionManager& mgr)
         return {true, statusJson()};
     });
     add("get_remote_catalog", "Get Remote Catalog", [](const QJsonObject&) -> ActionResult {
-        const auto objects = ProjectObjectIndex::fromProject(ProjectManager::instance().currentProject());
+        const ProjectData* project = ProjectManager::instance().currentProject();
         QJsonArray rows;
         for (const auto& entry : RemoteSession::instance().connection().catalog()) {
-            const auto* found = objects.find(entry.id);
+            const QString name = project
+                ? project->registry().displayName(authoringUuid(entry.id))
+                : QString();
             rows.append(QJsonObject{{"id", objectIdString(entry.id)}, {"kind", static_cast<qint64>(entry.kind)},
-                                    {"name", found ? found->name : QString()}});
+                                    {"name", name}});
         }
         return {true, QJsonObject{{"entries", rows}, {"count", rows.size()}}};
     });

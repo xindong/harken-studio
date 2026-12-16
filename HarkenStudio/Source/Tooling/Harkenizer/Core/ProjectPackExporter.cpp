@@ -9,6 +9,7 @@
 #include "Components/VEffect.h"
 #include "FieldGroupProjectAdapter.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "ProjectLanguageSemantics.h"
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
@@ -203,14 +204,6 @@ static QString actionClosureExportError(const ActionClosurePlan& closure,
                     && candidate.code == ActionClosureDiagnosticCode::ExcludedDependency);
         });
     return issue == closure.diagnostics.end() ? QString() : issue->message;
-}
-
-namespace {
-
-using ObjectIndex = std::unordered_map<uint32_t, const ProjectItem*>;
-
-ObjectIndex buildProjectObjectIndex(const ProjectData& project);
-
 }
 
 std::set<harken::studio::types::ObjectId> ProjectPackExporter::CollectActionStableIds(const ProjectData& project)
@@ -947,26 +940,6 @@ ProjectPackExporter::exportSingleActionPack(
 
 namespace {
 
-void buildObjectIndex(const ProjectItem* item, ObjectIndex& outIndex)
-{
-    if (!item) return;
-    if (item->objectID != 0)
-        outIndex.emplace(item->objectID, item);
-    for (const auto& child : item->children())
-        buildObjectIndex(child.get(), outIndex);
-}
-
-ObjectIndex buildProjectObjectIndex(const ProjectData& project)
-{
-    ObjectIndex index;
-    for (const auto* binding : project.allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        const auto* wu = binding;
-        buildObjectIndex(wu->rootItem.get(), index);
-    }
-    return index;
-}
-
 }
 
 ProjectPackExporter::SharedOwnership
@@ -974,7 +947,7 @@ ProjectPackExporter::computeSharedOwnership(const ProjectData& project,
                                             const PackBuildPlan& plan,
                                             const std::set<harken::studio::types::ObjectId>& includedActionIds) const
 {
-    const ObjectIndex index = buildProjectObjectIndex(project);
+    const auto& registry = project.registry();
     std::unordered_map<uint32_t, int> unitRefCounts;
     std::unordered_map<uint32_t, int> objectRefCounts;
     for (const PackBuildVariant& variant : plan.variants) {
@@ -1012,12 +985,12 @@ ProjectPackExporter::computeSharedOwnership(const ProjectData& project,
         for (const auto& [soundStableId, objectId] : unitSoundObjects) {
             if (resolvedSoundIds.count(soundStableId) != 0)
                 continue;
-            const auto item = index.find(objectId);
-            if (item == index.end() || !item->second)
+            const ProjectItem* item = registry.item(authoringUuid(soundStableId));
+            if (!item)
                 continue;
             const uint32_t sourceId = SoundSourceEditing::activeSourceId(
-                *item->second, QUuid::fromString(variant.variant.platform),
-                SoundSourceEditing::exportLanguage(*item->second, variant.variant.language));
+                *item, QUuid::fromString(variant.variant.platform),
+                SoundSourceEditing::exportLanguage(*item, variant.variant.language));
             if (sourceId != 0)
                 unitMediaIds.insert(sourceId);
         }
