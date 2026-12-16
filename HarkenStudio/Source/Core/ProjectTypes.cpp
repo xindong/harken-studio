@@ -4,6 +4,7 @@
 #include "BucketFolderStore.h"
 #include "ItemTypeCatalog.h"
 #include "NameValidator.h"
+#include "ObjectRegistry.h"
 #include "SoundSourceSemantics.h"
 
 #include "Components/VMixNode.h"
@@ -58,6 +59,60 @@ std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item)
     return result;
 }
 
+}
+
+ProjectData::RegistryHolder::RegistryHolder()
+    : value(std::make_unique<ObjectRegistry>())
+{
+}
+
+ProjectData::RegistryHolder::~RegistryHolder() = default;
+
+ProjectData::RegistryHolder::RegistryHolder(const RegistryHolder& other)
+    : value(std::make_unique<ObjectRegistry>(*other.value))
+{
+}
+
+ProjectData::RegistryHolder& ProjectData::RegistryHolder::operator=(const RegistryHolder& other)
+{
+    if (this != &other)
+        *value = *other.value;
+    return *this;
+}
+
+ProjectData::RegistryHolder::RegistryHolder(RegistryHolder&& other) noexcept = default;
+ProjectData::RegistryHolder& ProjectData::RegistryHolder::operator=(RegistryHolder&& other) noexcept = default;
+
+ObjectRegistry& ProjectData::registry()
+{
+    return *registry_.value;
+}
+
+const ObjectRegistry& ProjectData::registry() const
+{
+    return *registry_.value;
+}
+
+ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid)
+{
+    if (guid.isEmpty()) return nullptr;
+    const QUuid parsed = QUuid::fromString(guid);
+    if (parsed.isNull()) return nullptr;
+    ProjectItem* root = project.registry().item(parsed);
+    if (!root || root->parent != nullptr) return nullptr;
+    auto* bucket = project.getBucketForType(root->type);
+    if (!bucket) return nullptr;
+    if (const auto idx = project.registry().rootBindingIndex(parsed)) {
+        if (*idx < bucket->size() && (*bucket)[*idx].rootItem.get() == root)
+            return &(*bucket)[*idx];
+    }
+    for (size_t i = 0; i < bucket->size(); ++i) {
+        if ((*bucket)[i].rootItem.get() == root) {
+            project.registry().setRootBindingIndex(parsed, i);
+            return &(*bucket)[i];
+        }
+    }
+    return nullptr;
 }
 
 QString ProjectData::itemPath(const ProjectItem* item) const
@@ -409,74 +464,6 @@ QString ProjectItem::objectPath() const
     for (const auto* item = this; item; item = item->parent)
         names.prepend(item->name);
     return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
-}
-
-bool validateProjectObjectIdentities(const ProjectData& project, QString* error)
-{
-    QSet<QUuid> identities;
-    QSet<const ProjectItem*> visited;
-    auto claim = [&](const QUuid& guid) {
-        if (runtimeObjectId(guid) == harken::studio::types::kMasterBusObjectId) {
-            if (error) *error = QStringLiteral("The Runtime output root UUID is reserved");
-            return false;
-        }
-        if (guid.isNull() || identities.contains(guid)) {
-            if (error) *error = QStringLiteral("Project contains a missing or duplicate object UUID: %1")
-                                    .arg(guid.toString(QUuid::WithoutBraces));
-            return false;
-        }
-        identities.insert(guid);
-        return true;
-    };
-    std::function<bool(const ProjectItem*)> visit = [&](const ProjectItem* item) {
-        if (!item || visited.contains(item)) return true;
-        visited.insert(item);
-        if (!claim(item->guid)) return false;
-        if (const auto* mix = item->comp<VMixNode>()) {
-            for (const auto& binding : mix->bindings.entries()) {
-                if (!binding.typed) {
-                    if (error) *error = QStringLiteral("Project contains an invalid binding in %1").arg(item->name);
-                    return false;
-                }
-                if (!claim(binding.guid)) return false;
-            }
-            QSet<QUuid> effectGuids;
-            bool validEffects = true;
-            const auto claimEffects = [&](const EffectChainLedger& effects, FieldGroupScope) {
-                QSet<QUuid> chainGuids;
-                for (const auto& effect : effects.entries()) {
-                    if (!validEffects) return;
-                    if (!effect.typed || chainGuids.contains(effect.guid)) {
-                        if (error) *error = QStringLiteral("Project contains an invalid effect in %1").arg(item->name);
-                        validEffects = false;
-                        return;
-                    }
-                    chainGuids.insert(effect.guid);
-                    if (effectGuids.contains(effect.guid)) continue;
-                    validEffects = claim(effect.guid);
-                    effectGuids.insert(effect.guid);
-                }
-            };
-            claimEffects(mix->effects, {});
-            for (const auto& [platform, effects] : mix->effectPlatforms)
-                claimEffects(effects, {});
-            VisitAuthoredEffectChains(item->fieldGroups, claimEffects);
-            if (!validEffects) return false;
-        }
-        if (const auto* timeline = item->comp<VTrack>())
-            for (const auto& clip : timeline->clips.items)
-                if (!claim(clip.clipGuid)) return false;
-        if (const auto* timeline = item->comp<VSegment>())
-            for (const auto& marker : timeline->markers.items)
-                if (!claim(marker.markerGuid)) return false;
-        for (const auto& child : item->children)
-            if (!visit(child.get())) return false;
-        return true;
-    };
-    if (!visit(project.root.get())) return false;
-    for (const auto* binding : project.allFileBindings())
-        if (binding && !visit(binding->rootItem.get())) return false;
-    return true;
 }
 
 ProjectItem* findItemByObjectID(ProjectItem* root, uint32_t objectID)

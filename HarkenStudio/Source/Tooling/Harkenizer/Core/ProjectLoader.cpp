@@ -10,6 +10,7 @@
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/FolderSaveState.h"
 #include "Core/ItemTypeCatalog.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PlaybackReferenceValidation.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectDocument.h"
@@ -761,60 +762,6 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     return true;
 }
 
-bool validateLoadedProjectIdentities(const ProjectData& project, QString* error)
-{
-    if (!validateProjectObjectIdentities(project, error))
-        return false;
-    QSet<QString> guids;
-    QSet<uint32_t> objectIds;
-    QSet<const ProjectItem*> visited;
-    uint32_t maxObjectId = 0;
-
-    std::function<bool(const ProjectItem*, const ProjectItem*)> visit =
-        [&](const ProjectItem* item, const ProjectItem* expectedParent) {
-            if (!item || visited.contains(item)) {
-                if (error) *error = QStringLiteral("Project contains a null or cyclic item");
-                return false;
-            }
-            visited.insert(item);
-            if (item->parent != expectedParent) {
-                if (error) *error = QStringLiteral("Project item parent links are inconsistent");
-                return false;
-            }
-            const QString guid = item->guid.toString(QUuid::WithoutBraces);
-            if (item->guid.isNull() || guids.contains(guid)) {
-                if (error) *error = QStringLiteral("Project contains a missing or duplicate guid");
-                return false;
-            }
-            guids.insert(guid);
-            if (item->objectID == 0 || objectIds.contains(item->objectID)) {
-                if (error) *error = QStringLiteral("Project contains a missing or duplicate object ID");
-                return false;
-            }
-            objectIds.insert(item->objectID);
-            maxObjectId = std::max(maxObjectId, item->objectID);
-            for (const auto& child : item->children) {
-                if (!visit(child.get(), item)) return false;
-            }
-            return true;
-        };
-
-    if (project.root && !visit(project.root.get(), nullptr)) return false;
-    for (const ProjectFileBinding* binding : project.allFileBindings()) {
-        if (!binding || !binding->rootItem) {
-            if (error) *error = QStringLiteral("Project contains an empty file binding");
-            return false;
-        }
-        if (!visit(binding->rootItem.get(), nullptr)) return false;
-    }
-
-    if (project.nextObjectID == 0 || project.nextObjectID <= maxObjectId) {
-        if (error) *error = QStringLiteral("Project identity counters are behind loaded data");
-        return false;
-    }
-    return true;
-}
-
 }
 
 PreparedProject::PreparedProject() = default;
@@ -976,11 +923,7 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
     }
 
     QString identityError;
-    if (!validateProjectObjectIdentities(*prepared.project, &prepared.error)) {
-        prepared.project.reset();
-        return prepared;
-    }
-    if (!ProjectLoaderInternal::validateLoadedProjectIdentities(*prepared.project, &identityError)
+    if (!prepared.project->registry().loadFromProject(*prepared.project, &identityError, true)
         || !ProjectPlatformSemantics::validateProject(*prepared.project, &identityError)) {
         prepared.error = identityError;
         prepared.project.reset();

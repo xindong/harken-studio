@@ -12,6 +12,7 @@
 #include "../AssetPipeline/PathUtils.h"
 #include "../ProjectLanguageSemantics.h"
 #include "../NameValidator.h"
+#include "../ObjectRegistry.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "../PlayablePropertyAuthoringV1.h"
 #include "../FieldGroups.h"
@@ -2036,7 +2037,7 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     mix->effects = newChain;
     mix->effectPlatforms = newPlatforms;
     QString identityError;
-    const bool valid = validateProjectObjectIdentities(*project, &identityError);
+    const bool valid = ObjectRegistry::validateProject(*project, &identityError);
     mix->effects = oldChain;
     mix->effectPlatforms = oldPlatforms;
     if (!valid) return {false, {}, "INVALID_ARGS", identityError};

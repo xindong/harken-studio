@@ -1,3 +1,4 @@
+#include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "ProjectTypes.h"
 #include "ProjectObjectIndex.h"
@@ -52,11 +53,11 @@ TEST(EditorStableIds, DuplicateIdentityIsRejectedWithoutReminting)
     appendChild(project.root, first);
     appendChild(project.root, second);
     QString error;
-    EXPECT_FALSE(harken::studio::validateProjectObjectIdentities(project, &error));
+    EXPECT_FALSE(harken::studio::ObjectRegistry::validateProject(project, &error));
     EXPECT_EQ(first->guid, second->guid);
     EXPECT_EQ(harken::studio::ProjectObjectIndex::fromProject(&project).find(first->runtimeId()), nullptr);
     second->guid = QUuid::createUuid();
-    EXPECT_TRUE(harken::studio::validateProjectObjectIdentities(project, &error));
+    EXPECT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
 }
 
 TEST(EditorStableIds, MissingIdentityIsRejectedWithoutAssigningOne)
@@ -64,9 +65,9 @@ TEST(EditorStableIds, MissingIdentityIsRejectedWithoutAssigningOne)
     auto project = HarkenTest::projectWithPlatforms();
     project.root = makeItem(QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
     QString error;
-    ASSERT_TRUE(harken::studio::validateProjectObjectIdentities(project, &error));
+    ASSERT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
     project.root->guid = QUuid{};
-    EXPECT_FALSE(harken::studio::validateProjectObjectIdentities(project, &error));
+    EXPECT_FALSE(harken::studio::ObjectRegistry::validateProject(project, &error));
     EXPECT_TRUE(project.root->guid.isNull());
 }
 
@@ -83,10 +84,10 @@ TEST(EditorStableIds, EmbeddedEntitiesShareTheProjectIdentityDomain)
     binding.variable = QUuid::createUuid();
     ASSERT_TRUE(sound->compOrCreate<harken::studio::VMixNode>()->bindings.replace({binding}));
     QString error;
-    EXPECT_FALSE(harken::studio::validateProjectObjectIdentities(project, &error));
+    EXPECT_FALSE(harken::studio::ObjectRegistry::validateProject(project, &error));
     binding.guid = QUuid::createUuid();
     ASSERT_TRUE(sound->comp<harken::studio::VMixNode>()->bindings.replace({binding}));
-    EXPECT_TRUE(harken::studio::validateProjectObjectIdentities(project, &error));
+    EXPECT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
     const auto index = harken::studio::ProjectObjectIndex::fromProject(&project);
     const auto* location = index.find(binding.runtimeId());
     ASSERT_NE(location, nullptr);

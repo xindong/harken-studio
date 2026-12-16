@@ -399,6 +399,7 @@ public:
 
     harken::studio::types::ObjectId busRuntimeHandleForId(uint32_t objectID) const;
 
+    ProjectItem* findBusItem(const QUuid& guid) const;
     ProjectItem* findBusItem(uint32_t busID) const;
 
     ProjectItem* findItemByGuid(const QUuid& guid) const;

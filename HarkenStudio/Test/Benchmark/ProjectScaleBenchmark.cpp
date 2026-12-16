@@ -5,6 +5,7 @@
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/FolderSaveState.h"
 #include "Core/IntegrityScanner.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PlaybackReferenceValidation.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectIndex.h"
@@ -174,7 +175,7 @@ PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& 
     const double parseBucketsMs = elapsedMs(stageTimer);
 
     stageTimer.restart();
-    if (!validateProjectObjectIdentities(*prepared.project, &prepared.error)
+    if (!prepared.project->registry().loadFromProject(*prepared.project, &prepared.error, true)
         || !ProjectPlatformSemantics::validateProject(*prepared.project, &prepared.error)) {
         prepared.project.reset();
         return prepared;

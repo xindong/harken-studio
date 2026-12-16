@@ -917,8 +917,25 @@ struct AttenuationSnapshot
 };
 
 
+class ObjectRegistry;
+
 struct ProjectData
 {
+    struct RegistryHolder
+    {
+        RegistryHolder();
+        ~RegistryHolder();
+        RegistryHolder(const RegistryHolder& other);
+        RegistryHolder& operator=(const RegistryHolder& other);
+        RegistryHolder(RegistryHolder&& other) noexcept;
+        RegistryHolder& operator=(RegistryHolder&& other) noexcept;
+
+        std::unique_ptr<ObjectRegistry> value;
+    };
+
+    ObjectRegistry& registry();
+    const ObjectRegistry& registry() const;
+
     QString projectId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonObject documentHeader;
 
@@ -1008,6 +1025,8 @@ struct ProjectData
         return nextObjectID++;
     }
 
+private:
+    RegistryHolder registry_;
 };
 
 struct ObjectIdRemap
@@ -1034,17 +1053,7 @@ inline void collectDirtyObjects(ProjectItem* root, std::vector<ProjectItem*>& ou
     }
 }
 
-inline ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid)
-{
-    if (guid.isEmpty()) return nullptr;
-    for (auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem
-            && binding->rootItem->guid.toString(QUuid::WithoutBraces) == guid) {
-            return binding;
-        }
-    }
-    return nullptr;
-}
+ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid);
 
 inline ProjectItem* findPackRoot(ProjectItem* item)
 {
@@ -1088,8 +1097,6 @@ inline bool validateProjectTree(const ProjectItem* root)
 ProjectItem* findItemByObjectID(ProjectItem* root, uint32_t objectID);
 ProjectItem* findItemByAuthoringHandle(ProjectItem* root, uint32_t authoringHandle);
 ProjectItem* findItemByAuthoringHandleInProject(ProjectData* project, uint32_t authoringHandle);
-
-bool validateProjectObjectIdentities(const ProjectData& project, QString* error = nullptr);
 
 inline ObjectIdRepairResult ensureUniqueObjectIds(ProjectData& project)
 {

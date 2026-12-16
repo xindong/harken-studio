@@ -40,6 +40,7 @@
 #include "ProjectUpgradeMessages.h"
 #include "ProjectUserData.h"
 #include "NameValidator.h"
+#include "ObjectRegistry.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "PlaybackReferenceValidation.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
@@ -694,6 +695,8 @@ void ensureDefaultMasterBus(ProjectData& project)
     binding.rootItem     = masterItem;
     project.setObjectFileLocation(masterItem.get(), nullptr, {});
     project.busses.push_back(std::move(binding));
+    project.registry().registerSubtree(masterItem.get());
+    project.registry().setRootBindingIndex(masterItem->guid, 0);
 }
 
 namespace {
@@ -920,11 +923,14 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(this, &ProjectManager::targetPlatformsChanged, this, invalidateSaveState);
     connect(this, &ProjectManager::itemPropertyChanged, this,
         [this](ProjectItem* item, const QString& property) {
-            if (m_itemSaveState && property != QStringLiteral("dirty"))
-                m_itemSaveState->recordChange(item);
+            if (m_currentProject && item && property != QStringLiteral("dirty")) {
+                m_currentProject->registry().refreshSubobjects(item);
+                if (m_itemSaveState) m_itemSaveState->recordChange(*m_currentProject, item);
+            }
         });
     connect(this, &ProjectManager::busChanged, this, [this](uint32_t id) {
-        if (m_itemSaveState) m_itemSaveState->recordChange(findBusItem(id));
+        if (m_currentProject && m_itemSaveState)
+            m_itemSaveState->recordChange(*m_currentProject, findBusItem(id));
     });
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
@@ -1644,7 +1650,7 @@ bool ProjectManager::createMainProjectFile(const ProjectConfig& config, const QS
         return false;
 
     ensureUniqueObjectIds(project);
-    if (!validateProjectObjectIdentities(project, &error)) return false;
+    if (!project.registry().loadFromProject(project, &error)) return false;
     if (!serializer.prepareReferenceWrite(project)) {
         error = serializer.lastError();
         return false;
@@ -2205,7 +2211,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         stagedDirectory = std::make_unique<QTemporaryDir>();
         if (!stagedDirectory->isValid())
             return fail(QStringLiteral("Cannot prepare project save directory"));
-        if (!validateProjectObjectIdentities(stagedProject, &saveError)
+        if (!ObjectRegistry::validateProject(stagedProject, &saveError)
             || !validatePlaybackReferences(stagedProject, &saveError)
             || !ProjectPlatformSemantics::validateProject(stagedProject, &saveError))
             return fail(saveError);
@@ -2280,7 +2286,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         plan.acceptedItems = m_itemSaveState->candidates() | baseline->normalizedDocuments;
         QSet<QUuid> documentItems;
         for (const auto& guid : plan.acceptedItems) {
-            auto* item = m_itemSaveState->findItem(guid);
+            auto* item = m_itemSaveState->findItem(stagedProject, guid);
             if (!item) return fail(QStringLiteral("A changed project object no longer exists"));
             const auto serialized = serializer.projectItemToJson(*item, false);
             if (serialized.isEmpty()) return fail(serializer.lastError());
@@ -2292,12 +2298,12 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
             const auto document = baseline->validation.documents().value(path);
             const QUuid guid(document.value(QStringLiteral("harkenDocument")).toObject()
                 .value(QStringLiteral("id")).toString());
-            if (!guid.isNull() && m_itemSaveState->findItem(guid)) documentItems.insert(guid);
+            if (!guid.isNull() && m_itemSaveState->findItem(stagedProject, guid)) documentItems.insert(guid);
             else if (baseline->files.contains(path)) plan.files.insert(path, baseline->files.value(path));
             else if (QFileInfo(projectRoot.filePath(path)).isFile()) plan.removed.insert(path);
         }
         for (const auto& guid : documentItems) {
-            const auto* item = m_itemSaveState->findItem(guid);
+            const auto* item = m_itemSaveState->findItem(stagedProject, guid);
             const QString path = projectRoot.relativeFilePath(stagedProject.objectFilePath(item));
             const auto previous = baseline->validation.documents().value(path);
             const int order = previous.value(QStringLiteral("content")).toObject()
@@ -2332,7 +2338,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
             plan.documents, nullptr, &plan.validation, projectFileName);
     if (!errors.isEmpty()) return fail(errors.first());
     if (!full && plan.validationDetails.fullValidation) {
-        if (!validateProjectObjectIdentities(stagedProject, &saveError)
+        if (!ObjectRegistry::validateProject(stagedProject, &saveError)
             || !validatePlaybackReferences(stagedProject, &saveError)
             || !ProjectPlatformSemantics::validateProject(stagedProject, &saveError))
             return fail(saveError);
@@ -2441,7 +2447,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     m_currentProject->documentHeader = plan.projectDocument.value(QStringLiteral("harkenDocument")).toObject();
     for (auto it = plan.documents.cbegin(); it != plan.documents.cend(); ++it) {
         const auto header = it->value(QStringLiteral("harkenDocument")).toObject();
-        auto* item = m_itemSaveState->findItem(QUuid(header.value(QStringLiteral("id")).toString()));
+        auto* item = m_itemSaveState->findItem(*m_currentProject, QUuid(header.value(QStringLiteral("id")).toString()));
         if (item) item->documentHeader = header;
     }
     if (full) {
@@ -2449,7 +2455,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
             if (binding->rootItem) binding->rootItem->clearDirty();
     } else {
         for (const auto& guid : plan.acceptedItems)
-            if (auto* item = m_itemSaveState->findItem(guid)) item->dirtyBit = false;
+            if (auto* item = m_itemSaveState->findItem(*m_currentProject, guid)) item->dirtyBit = false;
     }
     if (!sameProject) {
         auto next = std::make_unique<ProjectSaveBaseline>();
@@ -2979,9 +2985,12 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             }
         }
         targetBucket->push_back(std::move(binding));
+        m_currentProject->registry().registerSubtree(newItem.get());
+        m_currentProject->registry().setRootBindingIndex(newItem->guid, targetBucket->size() - 1);
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type)
             && (!validateFieldGroupProject(*m_currentProject).ok()
                 || !refreshFieldGroupDerivedViews(*m_currentProject))) {
+            m_currentProject->registry().unregisterSubtree(newItem.get());
             targetBucket->pop_back();
             return nullptr;
         }
@@ -3122,8 +3131,11 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
     binding.parentFolder = targetFolderName;
     binding.rootItem = newItem;
     targetBucket->push_back(std::move(binding));
+    m_currentProject->registry().registerSubtree(newItem.get());
+    m_currentProject->registry().setRootBindingIndex(newItem->guid, targetBucket->size() - 1);
     if (!validateFieldGroupProject(*m_currentProject).ok()
         || !refreshFieldGroupDerivedViews(*m_currentProject)) {
+        m_currentProject->registry().unregisterSubtree(newItem.get());
         targetBucket->pop_back();
         return nullptr;
     }
@@ -3328,6 +3340,7 @@ bool ProjectManager::renameItemInternal(ProjectItem* item, const QString& reques
 
     QString oldName = item->name;
     item->name = newName;
+    m_currentProject->registry().updateCallableName(item, oldName);
 
     applyRenameSideEffects(item, oldName, newName);
 
@@ -4021,9 +4034,15 @@ bool ProjectManager::restoreItemInternal(
     const int childCount = static_cast<int>(parent->children.size());
     const int installedIndex = insertIndex >= 0 && insertIndex <= childCount
         ? insertIndex : childCount;
+    const bool wasRegistered = m_currentProject
+        && m_currentProject->registry().item(item->guid) == item.get();
     parent->children.insert(parent->children.begin() + installedIndex, item);
+    if (m_currentProject && !wasRegistered)
+        m_currentProject->registry().registerSubtree(item.get());
     const auto rollback = [&] {
         parent->children.erase(parent->children.begin() + installedIndex);
+        if (m_currentProject && !wasRegistered)
+            m_currentProject->registry().unregisterSubtree(item.get());
         if (oldSelections) parent->comp<VSelection>()->selections = *oldSelections;
         item->parent = oldParent;
         item->parentRef = oldParentRef;
@@ -4082,6 +4101,8 @@ bool ProjectManager::restoreItemInternal(
 
     item->markDirty();
     parent->markDirty();
+    if (m_currentProject)
+        m_currentProject->registry().refreshSubobjects(parent);
 
     // Extension point ④: buses mirror into the engine BusTree at insertion time,
     // covering both fresh creation and undo/redo restore (which both funnel
@@ -4096,16 +4117,7 @@ bool ProjectManager::restoreItemInternal(
 ProjectItem* findItemByGuidInProject(ProjectData* project, const QUuid& guid)
 {
     if (!project || guid.isNull()) return nullptr;
-    ProjectItem* found = nullptr;
-    std::function<void(ProjectItem*)> walk = [&](ProjectItem* pi) {
-        if (!pi || found) return;
-        if (pi->guid == guid) { found = pi; return; }
-        for (auto& child : pi->children) walk(child.get());
-    };
-    for (auto* binding : project->allFileBindings())
-        if (binding && binding->rootItem && !found)
-            walk(binding->rootItem.get());
-    return found;
+    return project->registry().item(guid);
 }
 
 ProjectItem* ProjectManager::findItemByGuid(const QUuid& guid) const
@@ -4693,9 +4705,12 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
         binding.parentFolder = bucketFolder;
         binding.rootItem     = clone;
         bucket->push_back(std::move(binding));
+        m_currentProject->registry().registerSubtree(clone.get());
+        m_currentProject->registry().setRootBindingIndex(clone->guid, bucket->size() - 1);
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type)
             && (!validateFieldGroupProject(*m_currentProject).ok()
                 || !refreshFieldGroupDerivedViews(*m_currentProject))) {
+            m_currentProject->registry().unregisterSubtree(clone.get());
             bucket->pop_back();
             emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name));
             break;
@@ -4916,9 +4931,12 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
     binding.parentFolder = owner->parentFolder;
     binding.rootItem     = clone;
     bucket->push_back(std::move(binding));
+    m_currentProject->registry().registerSubtree(clone.get());
+    m_currentProject->registry().setRootBindingIndex(clone->guid, bucket->size() - 1);
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type)
         && (!validateFieldGroupProject(*m_currentProject).ok()
             || !refreshFieldGroupDerivedViews(*m_currentProject))) {
+        m_currentProject->registry().unregisterSubtree(clone.get());
         bucket->pop_back();
         return nullptr;
     }
@@ -5108,6 +5126,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     ProjectData* project = currentProject();
     if (project)
     {
+        project->registry().unregisterSubtree(item.get());
         DeletedSubtreeRefLog log = cleanupReferencesToDeletedSubtree(item.get(), project);
         if (previousSelections)
             log.selections.push_back({parent->objectID, *previousSelections});
@@ -5616,6 +5635,16 @@ bool ProjectManager::detachRootBinding(ProjectData* project, const ProjectItem* 
                 out->binding = (*bucket)[i];
                 out->index = static_cast<int>(i);
                 bucket->erase(bucket->begin() + i);
+                if (out->binding.rootItem) {
+                    if (out->binding.rootItem->parent == nullptr)
+                        project->registry().unregisterSubtree(out->binding.rootItem.get());
+                    else
+                        project->registry().removeRootBindingIndex(out->binding.rootItem->guid);
+                }
+                for (size_t j = i; j < bucket->size(); ++j) {
+                    if ((*bucket)[j].rootItem)
+                        project->registry().setRootBindingIndex((*bucket)[j].rootItem->guid, j);
+                }
                 return true;
             }
         }
@@ -5639,13 +5668,25 @@ bool ProjectManager::attachRootBinding(ProjectData* project, const RootBindingSl
     ProjectItem* item = slot.binding.rootItem.get();
     ProjectItem* oldParent = item->parent;
     const ParentRef oldParentRef = item->parentRef;
+    const bool wasRegistered = project->registry().item(item->guid) == item;
     bucket->insert(bucket->begin() + insertAt, slot.binding);
     item->parent = nullptr;
+    if (!wasRegistered) project->registry().registerSubtree(item);
+    for (size_t j = static_cast<size_t>(insertAt); j < bucket->size(); ++j) {
+        if ((*bucket)[j].rootItem)
+            project->registry().setRootBindingIndex((*bucket)[j].rootItem->guid, j);
+    }
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         item->parentRef = ParentRef{};
         if (!validateFieldGroupProject(*project).ok()
             || !refreshFieldGroupDerivedViews(*project)) {
             bucket->erase(bucket->begin() + insertAt);
+            if (!wasRegistered) project->registry().unregisterSubtree(item);
+            else project->registry().removeRootBindingIndex(item->guid);
+            for (size_t j = static_cast<size_t>(insertAt); j < bucket->size(); ++j) {
+                if ((*bucket)[j].rootItem)
+                    project->registry().setRootBindingIndex((*bucket)[j].rootItem->guid, j);
+            }
             item->parent = oldParent;
             item->parentRef = oldParentRef;
             return false;
@@ -6288,20 +6329,21 @@ ProjectItem* ProjectManager::getMasterBusItem() const
     return m_currentProject->busses[0].rootItem.get();
 }
 
+ProjectItem* ProjectManager::findBusItem(const QUuid& guid) const
+{
+    if (!m_currentProject || guid.isNull()) return nullptr;
+    ProjectItem* item = m_currentProject->registry().item(guid);
+    return (item && item->type == ProjectItem::Type::Bus) ? item : nullptr;
+}
+
 ProjectItem* ProjectManager::findBusItem(uint32_t objectID) const
 {
-    ProjectItem* master = getMasterBusItem();
-    if (!master) return nullptr;
-    if (objectID == kMasterBusID) return master;
-    std::function<ProjectItem*(ProjectItem*)> walk = [&](ProjectItem* node) -> ProjectItem* {
-        if (!node) return nullptr;
-        if (node->objectID == objectID) return node;
-        for (auto& child : node->children) {
-            if (auto* found = walk(child.get())) return found;
-        }
-        return nullptr;
-    };
-    return walk(master);
+    if (!m_currentProject) return nullptr;
+    if (objectID == kMasterBusID) return getMasterBusItem();
+    for (ProjectItem* bus : m_currentProject->registry().itemsOfType(ProjectItem::Type::Bus)) {
+        if (bus && bus->objectID == objectID) return bus;
+    }
+    return nullptr;
 }
 
 harken::studio::types::ObjectId ProjectManager::busRuntimeHandle(const ProjectItem* item) const

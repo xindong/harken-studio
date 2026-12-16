@@ -1,5 +1,6 @@
 #include "FieldGroupProjectAdapter.h"
 #include "AttenuationStore.h"
+#include "ObjectRegistry.h"
 #include "ActionManager.h"
 
 #include "Components/VSpatial.h"
@@ -97,8 +98,12 @@ ProjectItem* createItem(ProjectData& project, const AttenuationSnapshot& def)
     binding.parentFolder = QStringLiteral("Attenuations");
     project.setObjectFileLocation(item.get(), nullptr, {});
     binding.rootItem = std::move(item);
+    const size_t bindingIndex = project.attenuationItems.size();
     project.attenuationItems.push_back(std::move(binding));
-    return project.attenuationItems.back().rootItem.get();
+    ProjectItem* created = project.attenuationItems.back().rootItem.get();
+    project.registry().registerSubtree(created);
+    project.registry().setRootBindingIndex(created->guid, bindingIndex);
+    return created;
 }
 
 }
@@ -323,8 +328,14 @@ bool AttenuationStore::erase(ProjectData* project,
         if (item->guid != targetGuid)
             continue;
 
+        const size_t removedIndex = static_cast<size_t>(std::distance(items.begin(), it));
         const auto removed = std::move(it->rootItem);
         items.erase(it);
+        project->registry().unregisterSubtree(removed.get());
+        for (size_t j = removedIndex; j < items.size(); ++j) {
+            if (items[j].rootItem)
+                project->registry().setRootBindingIndex(items[j].rootItem->guid, j);
+        }
         if (projectManager)
             emit projectManager->itemDeleted(removed.get());
         return true;

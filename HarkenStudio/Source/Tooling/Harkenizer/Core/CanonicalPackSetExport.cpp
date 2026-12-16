@@ -17,6 +17,7 @@
 #include "Tooling/Harkenizer/Core/PackMediaPreparation.h"
 #include "NameValidator.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "ProjectSchemaGenerated.h"
 #include "ProjectSchemaValidator.h"
@@ -2496,7 +2497,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         result.error = PathUtils::packBuildOutputLocationError();
         return result;
     }
-    if (!validateProjectObjectIdentities(project, &result.error)) {
+    if (!ObjectRegistry::validateProject(project, &result.error)) {
         if (result.error.isEmpty())
             result.error = QStringLiteral("Action identity registration failed");
         return result;

@@ -1,6 +1,7 @@
 #include "ConversionDefaults.h"
 
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 
 #include <memory>
@@ -20,8 +21,11 @@ void createProjectPresets(ProjectData& project)
         ProjectFileBinding binding;
         binding.parentFolder = QStringLiteral("Conversions");
         binding.rootItem = item;
+        const size_t bindingIndex = project.conversionItems.size();
         project.conversionItems.push_back(std::move(binding));
         project.setObjectFileLocation(item.get(), nullptr, {});
+        project.registry().registerSubtree(item.get());
+        project.registry().setRootBindingIndex(item->guid, bindingIndex);
         return item->guid;
     };
 

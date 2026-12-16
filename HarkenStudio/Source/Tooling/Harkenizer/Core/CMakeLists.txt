@@ -52,6 +52,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MigrationManager.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MixingSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/NameValidator.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ObjectRegistry.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackArtifactCache.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackGenerationRecord.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlacementContext.cpp
@@ -150,6 +151,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MigrationManager.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/MixingSemantics.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/NameValidator.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ObjectRegistry.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackArtifactCache.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PackGenerationRecord.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/PlacementContext.h
