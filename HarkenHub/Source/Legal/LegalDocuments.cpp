@@ -24,6 +24,6 @@ QStringList texts()
     return {sections.at(0).mid(2), sections.at(1).mid(2)};
 }
 
-QString version() { return QStringLiteral("2026-10-28"); }
+QString version() { return QStringLiteral("2026-12-10"); }
 
 }
