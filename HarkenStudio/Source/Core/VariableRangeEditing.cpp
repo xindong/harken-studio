@@ -117,9 +117,9 @@ VariableRangeEditPlan prepare(const ProjectData& project, const ProjectItem& var
         if (!plan.error.isEmpty()) return;
         plan.error = points > kCurveMaxPoints
             ? QObject::tr("Fix would exceed the %1-point curve limit in '%2'. Simplify the curve or use Stretch.")
-                .arg(kCurveMaxPoints).arg(host.name)
+                .arg(kCurveMaxPoints).arg(host.name())
             : QObject::tr("The range cannot represent the existing curve points in '%1'.")
-                .arg(host.name);
+                .arg(host.name());
     };
     plan.defaultValue = valueFor(current.defaultValue);
 
@@ -154,18 +154,18 @@ VariableRangeEditPlan prepare(const ProjectData& project, const ProjectItem& var
                 continue;
             }
             if (updated.toJson() == source->toJson()) continue;
-            if (!plan.after.bindings.contains(host->guid)) {
-                plan.before.bindings.insert(host->guid, mix->bindings);
-                plan.after.bindings.insert(host->guid, mix->bindings);
+            if (!plan.after.bindings.contains(host->guid())) {
+                plan.before.bindings.insert(host->guid(), mix->bindings);
+                plan.after.bindings.insert(host->guid(), mix->bindings);
             }
-            *plan.after.bindings[host->guid].find(consumer.bindingStableId) = std::move(updated);
+            *plan.after.bindings[host->guid()].find(consumer.bindingStableId) = std::move(updated);
         } else if (consumer.kind == VariableConsumerKind::ContinuousGridAxis) {
             const auto* selection = host->comp<VSelection>();
-            if (!plan.after.selections.contains(host->guid)) {
-                plan.before.selections.insert(host->guid, selection->selections);
-                plan.after.selections.insert(host->guid, selection->selections);
+            if (!plan.after.selections.contains(host->guid())) {
+                plan.before.selections.insert(host->guid(), selection->selections);
+                plan.after.selections.insert(host->guid(), selection->selections);
             }
-            auto& data = plan.after.selections[host->guid];
+            auto& data = plan.after.selections[host->guid()];
             const auto rowGuid = data.blendAxes[consumer.axisIndex].guid;
             const auto adjust = [&](QVector<CurvePointDef>& points, QVector<CurveHandlePairDef>& handles) {
                 if (!validCurve(points, handles)) {
@@ -188,8 +188,8 @@ VariableRangeEditPlan prepare(const ProjectData& project, const ProjectItem& var
                     for (auto& curve : member.curves)
                         if (curve.rowGuid == rowGuid) adjust(curve.points, curve.handles);
         } else if (consumer.kind == VariableConsumerKind::ActionSetVariable
-                   && !seenActions.contains(host->guid)) {
-            seenActions.insert(host->guid);
+                   && !seenActions.contains(host->guid())) {
+            seenActions.insert(host->guid());
             const auto* action = host->comp<VAction>();
             auto steps = action->steps;
             bool changed = false;
@@ -201,8 +201,8 @@ VariableRangeEditPlan prepare(const ProjectData& project, const ProjectItem& var
                 step.value = updated;
             }
             if (changed) {
-                plan.before.actions.insert(host->guid, action->steps);
-                plan.after.actions.insert(host->guid, std::move(steps));
+                plan.before.actions.insert(host->guid(), action->steps);
+                plan.after.actions.insert(host->guid(), std::move(steps));
             }
         }
     }

@@ -14,8 +14,8 @@ std::optional<BusSendState> captureBusSendState(const ProjectItem& bus)
 {
     if (bus.type != ProjectItemType::Bus) return {};
     const auto* mix = bus.comp<VMixNode>();
-    if (!mix) return BusSendState{bus.guid, {}, {}};
-    return BusSendState{bus.guid, mix->sends, mix->sidechains};
+    if (!mix) return BusSendState{bus.guid(), {}, {}};
+    return BusSendState{bus.guid(), mix->sends, mix->sidechains};
 }
 
 std::optional<BusRoute> findBusRoute(const BusSendState& state, uint32_t targetBusID, SendType type, bool duckTarget)
@@ -29,7 +29,7 @@ std::optional<BusRoute> findBusRoute(const BusSendState& state, uint32_t targetB
 
 bool restoreBusSendState(ProjectItem& bus, const BusSendState& state)
 {
-    if (bus.type != ProjectItemType::Bus || bus.guid != state.bus) return false;
+    if (bus.type != ProjectItemType::Bus || bus.guid() != state.bus) return false;
     auto* mix = bus.compOrCreate<VMixNode>();
     mix->setHostItem(&bus);
     mix->sends = state.sends;
@@ -84,9 +84,9 @@ QString validateBusRouting(const ProjectData& project, const std::vector<BusSend
         visited.insert(item);
         if (item->type == ProjectItemType::Bus) {
             buses.insert(item->objectID, item);
-            byGuid.insert(item->guid, item);
+            byGuid.insert(item->guid(), item);
         }
-        for (const auto& child : item->children) collect(child.get());
+        for (const auto& child : item->children()) collect(child.get());
     };
     collect(project.root.get());
     for (const auto* binding : project.allFileBindings())
@@ -95,7 +95,7 @@ QString validateBusRouting(const ProjectData& project, const std::vector<BusSend
         if (!byGuid.contains(state.bus)) return QStringLiteral("Bus Send owner is unavailable");
     const auto stateFor = [&](const ProjectItem& bus) -> std::optional<BusSendState> {
         const auto found = std::find_if(replacements.begin(), replacements.end(), [&](const auto& state) {
-            return state.bus == bus.guid;
+            return state.bus == bus.guid();
         });
         return found == replacements.end() ? captureBusSendState(bus) : std::optional{*found};
     };
@@ -117,8 +117,8 @@ QString validateBusRouting(const ProjectData& project, const std::vector<BusSend
     for (const auto& scope : busRoutingScopes(project)) {
         BusRouteSnapshot routes;
         for (const auto* bus : buses) {
-            const auto parentOverride = parentOverrides.constFind(bus->guid);
-            const auto* parent = parentOverride == parentOverrides.constEnd() ? bus->parent
+            const auto parentOverride = parentOverrides.constFind(bus->guid());
+            const auto* parent = parentOverride == parentOverrides.constEnd() ? bus->parent()
                 : byGuid.value(parentOverride.value(), nullptr);
             const uint32_t output = parent && parent->type == ProjectItemType::Bus ? parent->objectID : 0u;
             routes.parentOf.insert(bus->objectID, output);

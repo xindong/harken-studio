@@ -47,8 +47,8 @@ QHash<QUuid, ProjectItem*> projectObjects(const ProjectData& project)
 {
     QHash<QUuid, ProjectItem*> objects;
     const auto collect = [&](auto&& self, ProjectItem& item) -> void {
-        objects.insert(item.guid, &item);
-        for (const auto& child : item.children) self(self, *child);
+        objects.insert(item.guid(), &item);
+        for (const auto& child : item.children()) self(self, *child);
     };
     for (const auto* binding : project.allFileBindings()) {
         if (binding->rootItem) collect(collect, *binding->rootItem);

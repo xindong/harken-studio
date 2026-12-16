@@ -370,7 +370,7 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
     result.undoFn = [apply, state = *before]() { apply(state, nullptr); };
     result.redoFn = [apply, after]() { apply(after, nullptr); };
     result.undoText = sidechain ? QObject::tr("Edit Sidechains") : QObject::tr("Edit Sends");
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 
@@ -410,7 +410,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
     const QJsonArray oldJson = ActionStepEditing::stepsToJson(oldSteps);
     const QJsonArray requestedJson = ActionStepEditing::stepsToJson(newSteps);
     std::vector<bool> retainedSteps(oldSteps.size(), false);
-    ProjectItem authoredAction(item->name, ProjectItem::Type::Action);
+    ProjectItem authoredAction(item->name(), ProjectItem::Type::Action);
     authoredAction.objectID = item->objectID;
     auto* authoredSteps = authoredAction.compOrCreate<VAction>();
 
@@ -516,7 +516,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
     ActionResult r;
     r.success = true;
     r.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", propertyName},
@@ -532,7 +532,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
     r.undoFn = [objID, oldSteps]() { applyStepsList(objID, oldSteps); };
     r.redoFn = [objID, newSteps]() { applyStepsList(objID, newSteps); };
     r.undoText = QObject::tr("Edit Steps");
-    r.authoringWriteSet = QSet<QUuid>{item->guid};
+    r.authoringWriteSet = QSet<QUuid>{item->guid()};
     return r;
 }
 
@@ -545,7 +545,7 @@ ActionResult handleBusItemProperty(ProjectManager* projectManager, ProjectItem* 
         || propertyName == QStringLiteral("output_bus")) {
         return {false, {}, "BUS_OUTPUT_READONLY",
                 QString("Output of bus '%1' derives from its parent bus; use move_item instead")
-                    .arg(item->name)};
+                    .arg(item->name())};
     }
     if (propertyName == QStringLiteral("outputBusVolume")
         && (args.contains(QStringLiteral("platform_ids"))
@@ -686,7 +686,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     };
     publish(item);
 
-    const QUuid ownerGuid = item->guid;
+    const QUuid ownerGuid = item->guid();
     const uint8_t propertyId = field->id;
     auto restoreAll = [ownerGuid, locator = *locator, propertyId](
                           const std::vector<ScopeSnapshot>& snaps, bool toOld) {
@@ -716,7 +716,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     };
     result.undoFn = [restoreAll, snapshots]() { restoreAll(snapshots, true); };
     result.redoFn = [restoreAll, snapshots]() { restoreAll(snapshots, false); };
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     result.undoText = operation == QLatin1String("set_override")
         ? QObject::tr("Set Property Override")
         : QObject::tr("Clear Property Override");
@@ -747,7 +747,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         || (!needsMix && !needsSpatial && !audio))
         return {false, {}, "UNKNOWN_PROPERTY",
                 QString("Property '%1' not applicable to '%2'")
-                    .arg(propertyName, item->name)};
+                    .arg(propertyName, item->name())};
 
     QVariant undoOldValue;
     QVariant undoNewValue;
@@ -791,7 +791,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         if (newBusId != 0 && !projectManager->outputBusSelectable(item->objectID, newBusId))
             return {false, {}, "OUTPUT_BUS_REJECTED",
                     QString("Output bus %1 -> %2 rejected: unknown bus or send conflict")
-                        .arg(item->name).arg(newBusId)};
+                        .arg(item->name()).arg(newBusId)};
         undoOldValue = mix->outputBusId; undoNewValue = newBusId;
         applied = projectManager->writeAudioPropertySilent(item, propertyName, newBusId);
         undoTracked = true;
@@ -806,7 +806,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
 
     if (!applied)
         return {false, {}, "SET_PROPERTY_FAILED",
-                QString("Failed to set '%1' on '%2'").arg(propertyName, item->name)};
+                QString("Failed to set '%1' on '%2'").arg(propertyName, item->name())};
 
     ProjectManager::resyncItemToRuntime(item);
 
@@ -818,7 +818,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
     ActionResult r;
     r.success = true;
     r.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", propertyName},
@@ -850,7 +850,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         r.undoText = QString("Set %1").arg(propertyName);
     }
 
-    r.authoringWriteSet = QSet<QUuid>{item->guid};
+    r.authoringWriteSet = QSet<QUuid>{item->guid()};
     return r;
 }
 
@@ -921,7 +921,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
         })) return result;
     item->markDirty();
     emit projectManager->itemPropertyChanged(item, propertyName, originator);
-    const auto restore = [guid = item->guid, propertyName, snapshots](bool before) {
+    const auto restore = [guid = item->guid(), propertyName, snapshots](bool before) {
         auto& manager = ProjectManager::instance();
         auto* target = manager.findItemByGuid(guid);
         if (!target) return;
@@ -934,7 +934,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     result.redoFn = [restore]() { restore(false); };
     result.undoText = operation == QLatin1String("set_override")
         ? QObject::tr("Set Property Override") : QObject::tr("Clear Property Override");
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 
@@ -1091,7 +1091,7 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
     ActionResult result;
     result.success = true;
     result.data = QJsonObject{
-        {QStringLiteral("name"), item->name},
+        {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
         {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
         {QStringLiteral("property"), propertyName},
@@ -1101,7 +1101,7 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
         && newState.distinguishLanguage == oldState.distinguishLanguage)
         return result;
     const uint32_t objectID = item->objectID;
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     if (namesOnly) {
         applySoundSourceNames(objectID, newState.sources, originator);
         result.undoFn = [objectID, sources = oldState.sources] { applySoundSourceNames(objectID, sources); };
@@ -1139,7 +1139,7 @@ ActionResult handleColorItemProperty(ProjectManager* projectManager, ProjectItem
     ActionResult r;
     r.success = true;
     r.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", propertyName},
@@ -1163,7 +1163,7 @@ ActionResult handleNotesItemProperty(ProjectManager* projectManager, ProjectItem
     ActionResult r;
     r.success = true;
     r.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", propertyName},
@@ -1191,7 +1191,7 @@ ActionResult handleNotesItemProperty(ProjectManager* projectManager, ProjectItem
     r.undoFn = [applyFn, objID, oldNotes]() { applyFn(objID, oldNotes); };
     r.redoFn = [applyFn, objID, newNotes]() { applyFn(objID, newNotes); };
     r.undoText = QObject::tr("Edit Notes");
-    r.authoringWriteSet = QSet<QUuid>{item->guid};
+    r.authoringWriteSet = QSet<QUuid>{item->guid()};
     return r;
 }
 
@@ -1238,12 +1238,12 @@ QJsonArray invalidDiscreteGridCellDetails(
             projectManager->currentProject()->platforms, *invalid.platform) : nullptr;
         details.append(QJsonObject{
             {QStringLiteral("grid_name"),
-             host ? host->name : QObject::tr("Missing Grid")},
+             host ? host->name() : QObject::tr("Missing Grid")},
             {QStringLiteral("grid_guid"),
              invalid.hostGuid.toString(QUuid::WithoutBraces)},
             {QStringLiteral("row"), invalid.rowIndex + 1},
             {QStringLiteral("row_name"),
-             target ? target->name : QObject::tr("Missing target")},
+             target ? target->name() : QObject::tr("Missing target")},
             {QStringLiteral("column"), invalid.axisIndex + 1},
             {QStringLiteral("value"), invalid.value},
             {QStringLiteral("platform"), platform ? platform->name : QObject::tr("Shared")},
@@ -1351,7 +1351,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
                             "including after Step rounding.")};
         ActionResult failed;
         failed.errorCode = QStringLiteral("SET_PROPERTY_FAILED");
-        failed.errorMessage = QString("Failed to set '%1' on '%2'").arg(propertyName, item->name);
+        failed.errorMessage = QString("Failed to set '%1' on '%2'").arg(propertyName, item->name());
         return failed;
     }
 
@@ -1360,7 +1360,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
     ActionResult r;
     r.success = true;
     r.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", propertyName},
@@ -1373,7 +1373,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
 
     if (changedFields.contains(QStringLiteral("labels"))) {
         for (const auto& consumer : VariableConsumerSemantics::consumersOf(
-                 projectManager->currentProject(), item->guid)) {
+                 projectManager->currentProject(), item->guid())) {
             if (consumer.kind != VariableConsumerKind::DiscreteGridAxis) continue;
             const auto* host = projectManager->findItemByGuid(consumer.hostGuid);
             const auto* selection = host ? host->comp<VSelection>() : nullptr;
@@ -1390,7 +1390,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
                         return {false, {}, "VARIABLE_LABEL_REFERENCED",
                             QObject::tr("Label '%1' is referenced by Grid '%2', row %3.")
                                 .arg(previous->name.isEmpty() ? QString::number(previous->anchor) : previous->name,
-                                     host->name).arg(row + 1)};
+                                     host->name()).arg(row + 1)};
                     }
                 }
             }
@@ -1414,9 +1414,9 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
                 QObject::tr("Choose Stretch or Fix to change the Variable range.")};
 
         const auto consumers = VariableConsumerSemantics::consumersOf(
-            projectManager->currentProject(), item->guid);
+            projectManager->currentProject(), item->guid());
         const auto invalidCells = VariableConsumerSemantics::invalidDiscreteGridCells(
-            projectManager->currentProject(), item->guid,
+            projectManager->currentProject(), item->guid(),
             newState.rangeMin, newState.rangeMax, &newState.labels, &consumers);
         r.data[QStringLiteral("invalid_reference_count")] =
             static_cast<qint64>(invalidCells.size());
@@ -1452,7 +1452,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
         applyVariableDeclaration(objID, newState, changedFields, consumers);
     };
     r.undoText = QString("Set %1").arg(propertyName);
-    r.authoringWriteSet = QSet<QUuid>{item->guid};
+    r.authoringWriteSet = QSet<QUuid>{item->guid()};
     for (const auto& guid : rangePlan.after.selections.keys()) r.authoringWriteSet->insert(guid);
     for (const auto& guid : rangePlan.after.bindings.keys()) r.authoringWriteSet->insert(guid);
     for (const auto& guid : rangePlan.after.actions.keys()) r.authoringWriteSet->insert(guid);
@@ -1512,7 +1512,7 @@ ActionResult handleEffectParameterItemProperty(ProjectManager* manager, ProjectI
     const auto after = candidate.definition;
     if (before.toJson() == after.toJson()) return result;
     const auto projectId = manager->currentProject()->projectId;
-    const auto apply = [manager, projectId, guid = item->guid](
+    const auto apply = [manager, projectId, guid = item->guid()](
                            const EffectDefinition& definition, const QObject* origin) {
         const auto* project = manager->currentProject();
         if (!project || project->projectId != projectId) return;
@@ -1528,7 +1528,7 @@ ActionResult handleEffectParameterItemProperty(ProjectManager* manager, ProjectI
     result.undoFn = [apply, before] { apply(before, nullptr); };
     result.redoFn = [apply, after] { apply(after, nullptr); };
     result.undoText = QStringLiteral("Set %1").arg(propertyName);
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 
@@ -1650,7 +1650,7 @@ ActionResult handleSelectionTransitionsProperty(
                 || !TransitionSemantics::isEndpointCandidate(*item, *candidate)) {
                 return {false, {}, "INVALID_TARGET",
                         QStringLiteral("Owner '%1' (%2), Transition rule %3 endpoint %4: %5")
-                            .arg(item->name, item->guid.toString(QUuid::WithoutBraces))
+                            .arg(item->name(), item->guid().toString(QUuid::WithoutBraces))
                             .arg(index).arg((**endpoint).toString(QUuid::WithoutBraces),
                                 candidate ? QStringLiteral("target is not a legal direct child")
                                           : QStringLiteral("target does not exist"))};
@@ -1664,7 +1664,7 @@ ActionResult handleSelectionTransitionsProperty(
     ActionResult result;
     result.success = true;
     result.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", QStringLiteral("transitions")},
@@ -1689,7 +1689,7 @@ ActionResult handleSelectionTransitionsProperty(
     const QString undoText = args.value(QStringLiteral("undo_text")).toString();
     result.undoText = undoText.isEmpty()
         ? QStringLiteral("Set transitions") : undoText;
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 
@@ -1728,7 +1728,7 @@ ActionResult handleSelectionBehaviorProperty(ProjectManager* projectManager,
     ActionResult result;
     result.success = true;
     result.data = QJsonObject{
-        {QStringLiteral("name"), item->name},
+        {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
         {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
         {QStringLiteral("property"), QStringLiteral("behavior")},
@@ -1745,7 +1745,7 @@ ActionResult handleSelectionBehaviorProperty(ProjectManager* projectManager,
         applySelectionBehavior(objectID, newBehavior);
     };
     result.undoText = QStringLiteral("Set behavior");
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 
@@ -1858,7 +1858,7 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
     result.undoFn = [apply, before, oldLabels] { apply(before, oldLabels, nullptr); };
     result.redoFn = [apply, after, newLabels] { apply(after, newLabels, nullptr); };
     result.undoText = args.value(QStringLiteral("undo_text")).toString(QStringLiteral("Edit Selections"));
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     for (auto it = newLabels.cbegin(); it != newLabels.cend(); ++it)
         result.authoringWriteSet->insert(it.key());
     return result;
@@ -1900,7 +1900,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     {
         ActionResult failed;
         failed.errorCode = QStringLiteral("SET_PROPERTY_FAILED");
-        failed.errorMessage = QString("Failed to set '%1' on '%2'").arg(propertyName, item->name);
+        failed.errorMessage = QString("Failed to set '%1' on '%2'").arg(propertyName, item->name());
         return failed;
     }
     const auto activation = validateSelectionActivation(*item, candidate);
@@ -1914,7 +1914,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     ActionResult r;
     r.success = true;
     r.data = QJsonObject{
-        {"name", item->name},
+        {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"property", propertyName},
@@ -1942,7 +1942,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     r.undoFn = [applyFn, objID, previous]() { applyFn(objID, previous); };
     r.redoFn = [applyFn, objID, candidate]() { applyFn(objID, candidate); };
     r.undoText = QString("Set %1").arg(propertyName);
-    r.authoringWriteSet = QSet<QUuid>{item->guid};
+    r.authoringWriteSet = QSet<QUuid>{item->guid()};
     return r;
 }
 
@@ -2041,7 +2041,7 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     mix->effects = oldChain;
     mix->effectPlatforms = oldPlatforms;
     if (!valid) return {false, {}, "INVALID_ARGS", identityError};
-    const QUuid guid = item->guid;
+    const QUuid guid = item->guid();
     auto apply = [guid](const EffectChainLedger& chain,
                         const std::map<ProjectPlatformId, EffectChainLedger>& platforms,
                         const QObject* origin) {
@@ -2060,7 +2060,7 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     result.undoFn = [apply, oldChain, oldPlatforms]() { apply(oldChain, oldPlatforms, nullptr); };
     result.redoFn = [apply, newChain, newPlatforms]() { apply(newChain, newPlatforms, nullptr); };
     result.undoText = QStringLiteral("Set effects");
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 
@@ -2150,10 +2150,10 @@ void registerProjectActions(ActionManager& mgr,
                 if (!source.ok) return {false, {{"candidates", source.candidates}}, source.errorCode, source.errorMessage};
                 const auto destination = resolveProjectSelector(project, row.value("destination_track").toString(), ProjectItem::Type::Track);
                 if (!destination.ok) return {false, {{"candidates", destination.candidates}}, destination.errorCode, destination.errorMessage};
-                if (source.item != destination.item && (!source.item->parent || source.item->parent != destination.item->parent
-                        || source.item->parent->type != ProjectItem::Type::Segment))
+                if (source.item != destination.item && (!source.item->parent() || source.item->parent() != destination.item->parent()
+                        || source.item->parent()->type != ProjectItem::Type::Segment))
                     return {false, {}, "INVALID_ARGUMENTS", "A cross-track move requires tracks of the same Segment"};
-                moves.push_back({source.item->guid, destination.item->guid, QUuid(row.value("clip_guid").toString()),
+                moves.push_back({source.item->guid(), destination.item->guid(), QUuid(row.value("clip_guid").toString()),
                                  row.value("start").toInteger(-1)});
             }
             QString error;
@@ -2485,11 +2485,11 @@ void registerProjectActions(ActionManager& mgr,
                 r.success = true;
                 r.data = QJsonObject{
                     {"success", true},
-                    {"name", item->name},
+                    {"name", item->name()},
                     {"type", itemTypeToString(item->type)},
                     {"object_id", static_cast<qint64>(itemShortID(item))},
                     {"authoring_handle", static_cast<qint64>(item->objectID)},
-                    {"guid", item->guid.toString(QUuid::WithoutBraces)},
+                    {"guid", item->guid().toString(QUuid::WithoutBraces)},
                     {"path", buildItemFullPath(project, item)}
                 };
                 return r;
@@ -2542,7 +2542,7 @@ void registerProjectActions(ActionManager& mgr,
             if (!NameValidator::validateItemName(newName, item->type, &vr))
                 return {false, {}, "INVALID_NAME", NameValidator::resultMessage(vr)};
 
-            QString oldName = item->name;
+            QString oldName = item->name();
             if (!projectManager->renameItem(item, newName))
                 return {false, {}, "RENAME_FAILED",
                         QString("Failed to rename '%1' to '%2'").arg(oldName, newName)};
@@ -2552,7 +2552,7 @@ void registerProjectActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"success", true},
                 {"old_name", oldName},
-                {"new_name", item->name}
+                {"new_name", item->name()}
             };
             return r;
         };
@@ -2699,7 +2699,7 @@ void registerProjectActions(ActionManager& mgr,
                     || !parseFolderPath(args.value("folder").toString(), &bucket, &relative)
                     || !projectManager->moveEntriesToFolder({item}, {}, bucket, relative))
                     return {false, {}, "MOVE_FAILED", "Cannot move the item into the requested project directory"};
-                return {true, {{"guid", item->guid.toString(QUuid::WithoutBraces)},
+                return {true, {{"guid", item->guid().toString(QUuid::WithoutBraces)},
                                {"path", project->itemPath(item)}, {"folder", args.value("folder")}}};
             }
             ProjectItem* newParent = resolveItemByPathOrObjectID(project, newParentPath, newParentID);
@@ -2710,15 +2710,15 @@ void registerProjectActions(ActionManager& mgr,
             bool success = projectManager->moveItem(item, newParent);
             if (!success)
                 return {false, {}, "MOVE_FAILED",
-                        QString("Failed to move '%1' to '%2'").arg(item->name, newParent->name)};
+                        QString("Failed to move '%1' to '%2'").arg(item->name(), newParent->name())};
 
             ActionResult r;
             r.success = true;
             r.data = QJsonObject{
-                {"name", item->name},
+                {"name", item->name()},
                 {"object_id", static_cast<qint64>(itemShortID(item))},
                 {"authoring_handle", static_cast<qint64>(item->objectID)},
-                {"new_parent", newParent->name},
+                {"new_parent", newParent->name()},
                 {"new_parent_id", static_cast<qint64>(itemShortID(newParent))},
                 {"new_parent_authoring_handle", static_cast<qint64>(newParent->objectID)}
             };
@@ -2741,7 +2741,7 @@ void registerProjectActions(ActionManager& mgr,
             const auto resolved = resolveItemList(project, args.value("items").toArray(), items);
             if (!resolved.success) return resolved;
             const auto describe = [project](const ProjectItem* item) {
-                return QJsonObject{{"guid", item->guid.toString(QUuid::WithoutBraces)}, {"name", item->name},
+                return QJsonObject{{"guid", item->guid().toString(QUuid::WithoutBraces)}, {"name", item->name()},
                     {"path", project->itemPath(item)}, {"authoring_handle", static_cast<qint64>(item->objectID)}};
             };
             if (id == "create_parent") {
@@ -2810,7 +2810,7 @@ void registerProjectActions(ActionManager& mgr,
             };
             if (items.size() == 1) {
                 const auto* item = items.front();
-                r.data["name"] = item->name;
+                r.data["name"] = item->name();
                 r.data["object_id"] = static_cast<qint64>(itemShortID(item));
                 r.data["type"] = itemTypeToString(item->type);
             }
@@ -2859,7 +2859,7 @@ void registerProjectActions(ActionManager& mgr,
                     return {false, {}, "PASTE_FAILED", "Cut objects require an object destination"};
                 if (projectManager->setClipboard(QList<ProjectItem*>{ src }, op) == 0)
                     return {false, {}, "NOT_ELIGIBLE",
-                            QString("'%1' cannot be placed on the clipboard.").arg(src->name)};
+                            QString("'%1' cannot be placed on the clipboard.").arg(src->name())};
             }
 
             if (!bucket.isEmpty() && projectManager->clipboardOp() == ProjectManager::ClipboardOp::Cut)
@@ -2873,10 +2873,10 @@ void registerProjectActions(ActionManager& mgr,
             QJsonArray items;
             for (ProjectItem* it : created) {
                 items.append(QJsonObject{
-                    {"name", it->name},
+                    {"name", it->name()},
                     {"object_id", static_cast<qint64>(itemShortID(it))},
                     {"authoring_handle", static_cast<qint64>(it->objectID)},
-                    {"guid", it->guid.toString(QUuid::WithoutBraces)},
+                    {"guid", it->guid().toString(QUuid::WithoutBraces)},
                     {"path", buildItemFullPath(project, it)}
                 });
             }
@@ -2938,10 +2938,10 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "PASTE_PROPERTIES_FAILED", "Cannot paste properties to the selected objects"};
             QJsonArray guids;
             for (const auto* target : targets)
-                guids.append(target->guid.toString(QUuid::WithoutBraces));
-            QJsonObject result{{"source", source->name}, {"targets", guids}};
+                guids.append(target->guid().toString(QUuid::WithoutBraces));
+            QJsonObject result{{"source", source->name()}, {"targets", guids}};
             if (targets.size() == 1) {
-                result["target"] = targets.front()->name;
+                result["target"] = targets.front()->name();
                 result["target_object_id"] = static_cast<qint64>(itemShortID(targets.front()));
             }
             return {true, result};

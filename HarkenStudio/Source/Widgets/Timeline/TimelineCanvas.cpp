@@ -248,7 +248,7 @@ QString TimelineCanvas::clipTooltip(int laneIndex, int clipIndex) const
 {
     const auto* target = panel_->clipTarget(laneIndex, clipIndex);
     QStringList tooltip;
-    tooltip << (target ? target->name : tr("Missing"));
+    tooltip << (target ? target->name() : tr("Missing"));
     tooltip << tr("Scheduled start: %1").arg(
         panel_->formatCoordinate(laneIndex, panel_->clipStart(laneIndex, clipIndex)));
     tooltip << tr("Authored duration: %1").arg(
@@ -392,7 +392,7 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         if (entry == contents.end()) {
             ClipContent content;
             const auto* target = panel_->clipTarget(laneIndex, clipIndex);
-            content.label = target ? target->name : tr("Missing");
+            content.label = target ? target->name() : tr("Missing");
             if (target && target->color != 0)
                 content.color = QColor::fromRgba(target->color);
             if (target)
@@ -1320,7 +1320,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
         }
         setDropFeedback(true, dropX, hit.laneIndex,
                         tr("Import into %1 and place a Clip at %2")
-                            .arg(track ? track->name : tr("Track"),
+                            .arg(track ? track->name() : tr("Track"),
                                  panel_->formatCoordinate(hit.laneIndex, start)),
                         true);
         setCursor(Qt::DragCopyCursor);
@@ -1347,7 +1347,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     }
     setDropFeedback(true, dropX, hit.laneIndex,
                     tr("Place %1 at %2")
-                        .arg(target->name,
+                        .arg(target->name(),
                              panel_->formatCoordinate(hit.laneIndex, start)),
                     true);
     setCursor(Qt::DragCopyCursor);

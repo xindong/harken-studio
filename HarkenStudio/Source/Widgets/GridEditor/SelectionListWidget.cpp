@@ -49,7 +49,7 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
     box_ = new TableWidget(TableOptions{TableKind::Config, TableBodySizing::Expanding}, this);
     box_->setSelectionClearHandler([this] {
         selectRow(-1);
-        if (boundItem_) emit auditionTargetRequested(boundItem_->guid);
+        if (boundItem_) emit auditionTargetRequested(boundItem_->guid());
     });
     box_->setRowSelectionHandler([this](QWidget* row) {
         selectRow(row->property("rowIndex").toInt());
@@ -83,7 +83,7 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
             [this](RefDomain, uint32_t id) {
         const auto* item = ProjectManager::instance().findItemByObjectID(id);
         if (GridEditorWidget::acceptsItem(item))
-            emit drillRequested(item->guid);
+            emit drillRequested(item->guid());
         else
             emit navigateToItem(id);
     });
@@ -93,7 +93,7 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
             [this] { setBoundItem(nullptr); });
     connect(&manager, &ProjectManager::itemCreated, this,
             [this](ProjectItem* item) {
-        if (selfWriting_ || !boundItem_ || !item || item->parent != boundItem_)
+        if (selfWriting_ || !boundItem_ || !item || item->parent() != boundItem_)
             return;
         rebuildRows();
     });
@@ -103,22 +103,22 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
         if (selfWriting_ || !boundItem_) return;
         if (item == boundItem_ || oldParent == boundItem_
             || newParent == boundItem_
-            || (item && item->parent == boundItem_)) {
+            || (item && item->parent() == boundItem_)) {
             rebuildRows();
         }
     });
     connect(&manager, &ProjectManager::itemDeleted, this,
             [this](ProjectItem* item) {
         if (selfWriting_) return;
-        for (const auto* ancestor = boundItem_; ancestor; ancestor = ancestor->parent)
+        for (const auto* ancestor = boundItem_; ancestor; ancestor = ancestor->parent())
             if (ancestor == item) { setBoundItem(nullptr); return; }
-        if (boundItem_ && item && hasRowForChild(item->guid)) {
+        if (boundItem_ && item && hasRowForChild(item->guid())) {
             rebuildRows();
         }
     });
     connect(&manager, &ProjectManager::itemRenamed, this,
             [this](ProjectItem* item, const QString&) {
-        if (boundItem_ && item && hasRowForChild(item->guid)) {
+        if (boundItem_ && item && hasRowForChild(item->guid())) {
             rebuildRows();
         }
     });
@@ -225,7 +225,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     row->setAttribute(Qt::WA_StyledBackground, true);
     row->setProperty("rowIndex", index);
     row->setProperty("childGuid",
-                     child->guid.toString(QUuid::WithoutBraces));
+                     child->guid().toString(QUuid::WithoutBraces));
     row->setProperty("listRow", true);
     row->setProperty("selected", false);
     DebugTint::tint(row, DebugTint::Role::Row);
@@ -252,7 +252,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     reference->setFilterTypes(ItemTypeCatalog::userFacingChildTypesOf(
         ProjectItem::Type::Container));
     reference->setSelectorTitle(tr("Select Child"));
-    reference->setDirectChildParentGuid(boundItem_->guid);
+    reference->setDirectChildParentGuid(boundItem_->guid());
     reference->setEditGuard([this, generation] { return boundItem_ && generation == generation_; });
     reference->setIsSelectable(
         [this](uint32_t objectId) {
@@ -304,7 +304,7 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
 
     auto* activeSourceCell = box_->createCell(row);
     activeSourceCell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* activeSource = new ActiveSourcePreview(child->guid, activeSourceCell);
+    auto* activeSource = new ActiveSourcePreview(child->guid(), activeSourceCell);
     connect(activeSource, &ActiveSourcePreview::sourceEditorRequested,
             this, &SelectionListWidget::sourceEditorRequested);
     activeSourceCell->addWidget(activeSource);
@@ -335,7 +335,7 @@ bool SelectionListWidget::canSelectChild(uint32_t objectId) const
     if (!boundItem_) return false;
     ProjectItem* candidate =
         ProjectManager::instance().findItemByObjectID(objectId);
-    if (!candidate || candidate->parent != boundItem_
+    if (!candidate || candidate->parent() != boundItem_
         || !ItemTypeCatalog::isUserFacingType(candidate->type)
         || !ItemTypeCatalog::canBeChildOf(
             candidate->type, ProjectItem::Type::Container))
@@ -351,7 +351,7 @@ void SelectionListWidget::showAddSelector()
     const auto generation = generation_;
     SelectorRequest request;
     request.title = tr("Add Child");
-    request.directChildParentGuid = boundItem_->guid;
+    request.directChildParentGuid = boundItem_->guid();
     request.filterTypes = ItemTypeCatalog::userFacingChildTypesOf(
         ProjectItem::Type::Container);
     if (!request.filterTypes.empty())
@@ -382,7 +382,7 @@ bool SelectionListWidget::addChildren(const QList<uint32_t>& objectIds)
     SelectionTable table = modeTable();
     for (uint32_t objectId : objectIds) {
         const auto* child = ProjectManager::instance().findItemByObjectID(objectId);
-        if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(*boundItem_, table, child->guid))
+        if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(*boundItem_, table, child->guid()))
             return false;
     }
     if (!commitOccurrences(table.occurrenceRows())) return false;
@@ -398,14 +398,14 @@ bool SelectionListWidget::replaceOccurrence(uint32_t stableOccurrenceOrdinal, ui
     if (!child) return false;
     SelectionTable table = modeTable();
     if (!PlayablePropertyAuthoringV1::replaceContainerChildOccurrence(
-            *boundItem_, table, stableOccurrenceOrdinal, child->guid))
+            *boundItem_, table, stableOccurrenceOrdinal, child->guid()))
         return false;
     const bool updateAudition = selected_ >= 0
         && selected_ < static_cast<int>(rowWidgets_.size())
         && rowWidgets_[selected_]->property("stableOccurrenceOrdinal").toUInt() == stableOccurrenceOrdinal;
     if (!commitOccurrences(table.occurrenceRows())) return false;
     rebuildRows();
-    if (updateAudition) emit auditionTargetRequested(child->guid);
+    if (updateAudition) emit auditionTargetRequested(child->guid());
     return true;
 }
 
@@ -521,11 +521,11 @@ ProjectItem* SelectionListWidget::occurrenceTarget(const QUuid& childGuid) const
         return item;
     if (!boundItem_) return nullptr;
     const auto it = std::find_if(
-        boundItem_->children.cbegin(), boundItem_->children.cend(),
+        boundItem_->children().cbegin(), boundItem_->children().cend(),
         [&](const auto& child) {
-            return child && child->guid == childGuid;
+            return child && child->guid() == childGuid;
         });
-    return it == boundItem_->children.cend() ? nullptr : it->get();
+    return it == boundItem_->children().cend() ? nullptr : it->get();
 }
 
 void SelectionListWidget::rebuildRows()

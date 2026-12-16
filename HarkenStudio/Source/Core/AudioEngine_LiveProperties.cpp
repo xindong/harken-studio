@@ -114,8 +114,8 @@ void AudioEngine::bindProjectPropertyPreview(ProjectManager& project)
     connect(&project, &ProjectManager::fieldGroupsPreviewed, this,
         [this](ProjectItem* item, const DefinitionFieldGroups& groups) {
             if (!item) return;
-            if (groups == item->fieldGroups) livePropertyPreview_->groups.remove(item->guid);
-            else livePropertyPreview_->groups[item->guid] = groups;
+            if (groups == item->fieldGroups) livePropertyPreview_->groups.remove(item->guid());
+            else livePropertyPreview_->groups[item->guid()] = groups;
             livePropertyPreview_->dirty = true;
         });
     connect(&project, &ProjectManager::bindingCurvePreviewed, this,
@@ -180,7 +180,7 @@ void AudioEngine::applyLivePropertyPreview()
         const auto scope = currentWorldPlatformScope(PlatformContextService::instance().context());
         const auto snapshot = buildFieldGroupEffectiveSnapshot(*project, toFieldGroupScope(scope),
             [&preview](const ProjectItem& item) {
-                const auto found = preview.groups.constFind(item.guid);
+                const auto found = preview.groups.constFind(item.guid());
                 return found == preview.groups.cend() ? &item.fieldGroups : &*found;
             });
         if (!snapshot.ok()) return;
@@ -240,7 +240,7 @@ void AudioEngine::applyLivePropertyPreview()
                 const auto* effect = EffectChainSemantics::resolve(entry, *project);
                 if (!effect) continue;
                 const auto definitionId = toFieldGroupGuid(
-                    entry.mode == EffectMode::Preset ? entry.effectGuid : item->guid);
+                    entry.mode == EffectMode::Preset ? entry.effectGuid : item->guid());
                 preview.busEffects.push_back({item->runtimeId(), definitionId,
                     {entry.runtimeId(), {}, static_cast<uint32_t>(effect->type),
                         effect->parameters, entry.bypass}});

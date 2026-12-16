@@ -128,7 +128,7 @@ ActionTargetLookup makeProjectTargetLookup(const ProjectData& project)
     std::function<void(const ProjectItem*)> visit = [&](const ProjectItem* item) {
         if (!item) return;
         lookup.add(*item);
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             visit(child.get());
     };
     for (const auto* binding : project.allFileBindings())
@@ -143,7 +143,7 @@ void ActionTargetLookup::add(const ProjectItem& item)
         std::erase_if(byLeafName_[previous->name], [&](const auto& record) {
             return record.objectID == item.objectID;
         });
-    const ActionTargetRecord record{item.objectID, item.type, item.name};
+    const ActionTargetRecord record{item.objectID, item.type, item.name()};
     byObjectID_.insert(record.objectID, record);
     byLeafName_[record.name].push_back(record);
     if (item.type == ProjectItem::Type::Action) {

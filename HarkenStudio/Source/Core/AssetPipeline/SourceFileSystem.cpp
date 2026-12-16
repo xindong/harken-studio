@@ -93,7 +93,7 @@ void syncSoundPaths()
                 ProjectManager::resyncItemToRuntime(item);
             }
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             self(self, child.get());
     };
     for (const auto* binding : project->allFileBindings())
@@ -350,7 +350,7 @@ public:
     {
         const auto collect = [&](auto&& self, ProjectItem* item) -> void {
             if (const auto* sound = item->comp<VSound>()) {
-                Reference reference{item->guid, sound->sources, sound->sources};
+                Reference reference{item->guid(), sound->sources, sound->sources};
                 const auto replace = [&](SoundSourceSet& set) {
                     for (auto& entry : set.entries) {
                         if (entry.sourceId != missing_.sourceID) continue;
@@ -362,7 +362,7 @@ public:
                 for (auto& set : reference.after.localized) replace(set);
                 if (reference.before != reference.after) references_.append(reference);
             }
-            for (const auto& child : item->children) self(self, child.get());
+            for (const auto& child : item->children()) self(self, child.get());
         };
         for (const auto* binding : ProjectManager::instance().currentProject()->allFileBindings())
             if (binding->rootItem) collect(collect, binding->rootItem.get());
@@ -696,9 +696,9 @@ std::unique_ptr<TransactionalUndoCommand> replaceFiles(
                         if (source.sourceId != asset->sourceID) continue;
                         SoundSourceDef adjusted = source;
                         if (!SoundSourceSemantics::clampFadesToAsset(adjusted, &replacement)) continue;
-                        before->fades.append({item->guid, source.entryId,
+                        before->fades.append({item->guid(), source.entryId,
                             source.fadeIn.durationFrames, source.fadeOut.durationFrames});
-                        after->fades.append({item->guid, source.entryId,
+                        after->fades.append({item->guid(), source.entryId,
                             adjusted.fadeIn.durationFrames, adjusted.fadeOut.durationFrames});
                     }
                 }

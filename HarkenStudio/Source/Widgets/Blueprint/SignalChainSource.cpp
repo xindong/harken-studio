@@ -66,7 +66,7 @@ ProjectItem* findNonBusItem(ProjectData* project, uint32_t id)
     std::function<ProjectItem*(ProjectItem*)> walk = [&](ProjectItem* node) -> ProjectItem* {
         if (!node) return nullptr;
         if (node->objectID == id) return node;
-        for (auto const& child : node->children) {
+        for (auto const& child : node->children()) {
             if (auto* hit = walk(child.get())) return hit;
         }
         return nullptr;
@@ -336,7 +336,7 @@ SignalChainSource::SignalChainSource(QObject* parent)
         std::function<bool(ProjectItem*)> contains = [&](ProjectItem* n) -> bool {
             if (!n) return false;
             if (n == currentItem_) return true;
-            for (auto const& c : n->children) {
+            for (auto const& c : n->children()) {
                 if (contains(c.get())) return true;
             }
             return false;
@@ -359,7 +359,7 @@ const SignalChainView& SignalChainSource::cachedView() const
 void SignalChainSource::loadItem(ProjectItem* item)
 {
     currentItem_  = item;
-    currentItemGuid_ = item ? item->guid : QUuid{};
+    currentItemGuid_ = item ? item->guid() : QUuid{};
     currentBusID_ = 0;
     currentItemObjectID_ = (item != nullptr) ? item->objectID : 0;
     placementContext_.reset();
@@ -371,7 +371,7 @@ void SignalChainSource::loadItem(ProjectItem* item,
                                  const PlacementContext& placement)
 {
     currentItem_ = item;
-    currentItemGuid_ = item ? item->guid : QUuid{};
+    currentItemGuid_ = item ? item->guid() : QUuid{};
     currentBusID_ = 0;
     currentItemObjectID_ = item ? item->objectID : 0;
     placementContext_ = placement;
@@ -767,10 +767,10 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
                 return r;
             }
             const uint32_t oldParentId =
-                fromBus->parent ? fromBus->parent->objectID : 0;
+                fromBus->parent() ? fromBus->parent()->objectID : 0;
             QString oldParentName;
             if (oldParentId != 0 && oldParentId != toId) {
-                if (auto* op = pm.findBusItem(oldParentId)) oldParentName = op->name;
+                if (auto* op = pm.findBusItem(oldParentId)) oldParentName = op->name();
             }
             undoMgr.beginMacro(QStringLiteral("Blueprint Connect (Bus Route)"));
             const bool moved = pm.moveItem(fromBus, toBus);
@@ -792,7 +792,7 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
 
     if (eff == QStringLiteral("normal")) {
         if (!toItem) { r.error = QStringLiteral("containment_target_invalid"); return r; }
-        if (fromItem->parent == toItem) {
+        if (fromItem->parent() == toItem) {
             r.error = QStringLiteral("duplicate");
             r.effectiveType = QStringLiteral("containment");
             return r;
@@ -843,7 +843,7 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
             return r;
         }
         const bool hasParent =
-            (fromItem->parent != nullptr && fromItem->parent->objectID != 0);
+            (fromItem->parent() != nullptr && fromItem->parent()->objectID != 0);
         const auto* fromMc = fromItem->comp<VMixNode>();
         const uint32_t curBusId = fromMc ? fromMc->outputBusId : 0;
         if (hasParent) {
@@ -954,7 +954,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(fromItem->type)) {
         if (kind.isEmpty()) {
             if (toBus) kind = QStringLiteral("bus_route");
-            else if (fromItem->parent && fromItem->parent->objectID == toId)
+            else if (fromItem->parent() && fromItem->parent()->objectID == toId)
                 kind = QStringLiteral("containment");
         }
         if (kind == QStringLiteral("containment")) {
@@ -980,7 +980,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
         if (toBus != nullptr && (fromMc ? fromMc->outputBusId : 0) == toId) {
             kind = fromItem->isOutputBusOverride() ? QStringLiteral("override")
                                                    : QStringLiteral("bus_route");
-        } else if (fromItem->parent && fromItem->parent->objectID == toId) {
+        } else if (fromItem->parent() && fromItem->parent()->objectID == toId) {
             kind = QStringLiteral("containment");
         }
     }

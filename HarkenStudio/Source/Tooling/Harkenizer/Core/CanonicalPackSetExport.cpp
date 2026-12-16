@@ -521,7 +521,7 @@ const ProjectItem* findAction(const ProjectData& project, harken::studio::types:
                 return;
             if (item->objectID == objectId)
                 found = item;
-            for (const auto& child : item->children)
+            for (const auto& child : item->children())
                 walk(child.get());
         };
         walk(binding->rootItem.get());
@@ -535,9 +535,9 @@ const ProjectItem* findItemByGuid(const ProjectData& project, const QUuid& guid)
     std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
         if (!item || found)
             return;
-        if (item->guid == guid)
+        if (item->guid() == guid)
             found = item;
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             walk(child.get());
     };
     if (project.root)
@@ -559,7 +559,7 @@ const ProjectItem* findItemByStableId(const ProjectData& project, harken::studio
             item->runtimeId();
         if (itemId == stableId)
             found = item;
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             walk(child.get());
     };
     if (project.root)
@@ -608,7 +608,7 @@ bool validateVariableDeclarationForExport(const ProjectItem* item,
     const harken::studio::types::ObjectId id = itemStableId(*item);
     QString labelsError;
     if (source->rangeMin < 0.0f || !VariableSemantics::validateLabels(source->labels, &labelsError)) {
-        if (error) *error = QStringLiteral("Variable '%1': %2").arg(item->name,
+        if (error) *error = QStringLiteral("Variable '%1': %2").arg(item->name(),
             labelsError.isEmpty() ? QStringLiteral("rangeMin must be non-negative") : labelsError);
         return false;
     }
@@ -785,7 +785,7 @@ bool encodeVariablePolicyOverlay(
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto& def = world.variables[i];
         const ProjectItem* item = findItemByStableId(project, def.variableId);
-        if (!item || !NameValidator::validateItemName(item->name, ProjectItem::Type::Variable)) {
+        if (!item || !NameValidator::validateItemName(item->name(), ProjectItem::Type::Variable)) {
             if (error) *error = QStringLiteral("Variable has an invalid callable name");
             return false;
         }
@@ -886,19 +886,19 @@ bool fillInitPackMetadata(const harken::studio::build::ContainerWorldInstallView
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto* item = findItemByStableId(project, world.variables[i].variableId);
         if (!item || item->type != ProjectItem::Type::Variable
-            || !NameValidator::validateItemName(item->name, item->type)
-            || names.contains(item->name)) {
+            || !NameValidator::validateItemName(item->name(), item->type)
+            || names.contains(item->name())) {
             if (error) *error = QStringLiteral("Invalid Variable publication identity or name");
             return false;
         }
-        names.insert(item->name);
+        names.insert(item->name());
         QJsonArray labels;
         for (const auto& label : VariableSemantics::effectiveLabels(*item->comp<VVariable>())) {
             if (label.name.isEmpty()) continue;
             labels.append(QJsonObject{{QStringLiteral("name"), label.name},
                 {QStringLiteral("guid"), objectIdString(runtimeObjectId(label.id))}});
         }
-        variables.append(QJsonObject{{QStringLiteral("name"), item->name},
+        variables.append(QJsonObject{{QStringLiteral("name"), item->name()},
             {QStringLiteral("guid"), objectIdString(item->runtimeId())},
             {QStringLiteral("labels"), labels}});
     }
@@ -1010,7 +1010,7 @@ bool fillPackMetadata(const ProjectData& project, const PackMeta& pack,
         const auto& item = *found->second;
         objects.append(QJsonObject{
             {QStringLiteral("guid"), objectIdString(id)},
-            {QStringLiteral("name"), item.name},
+            {QStringLiteral("name"), item.name()},
             {QStringLiteral("type"), ItemTypeCatalog::canonicalName(item.type)},
             {QStringLiteral("path"), item.objectPath()}});
     }
@@ -2885,7 +2885,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     ? exporter.exportSingleActionPack(
                         project, *action, path, contentOpts, entries)
                     : exporter.ExportActionPack(
-                        project, action->name, path, contentOpts, entries);
+                        project, action->name(), path, contentOpts, entries);
                 appendMedia(member.media);
                 if (!member.success) {
                     member.media = std::move(unit.media);
@@ -3024,7 +3024,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         if (!item) return false;
         bool required = requiredDefinitions.count(item->runtimeId()) != 0
             || previousInitLayerIds.count(item->runtimeId()) != 0;
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             required = collectLayers(child.get()) || required;
         if (required && item->type == ProjectItem::Type::Layer)
             sharedLayerIds.insert(item->runtimeId());
@@ -3122,8 +3122,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                                     continue;
                                 const auto item = buildOptions.sourceIndex->byObjectId.find(member.objectId);
                                 for (const ProjectItem* ancestor = item == buildOptions.sourceIndex->byObjectId.end()
-                                         ? nullptr : item->second->parent;
-                                     ancestor; ancestor = ancestor->parent)
+                                         ? nullptr : item->second->parent();
+                                     ancestor; ancestor = ancestor->parent())
                                     if (ancestor->runtimeId() == diagnostic.stableId)
                                         return true;
                             }
@@ -3499,7 +3499,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                         continue;
                     for (const auto& consumer :
                          VariableConsumerSemantics::consumersOf(
-                             &project, variable->guid)) {
+                             &project, variable->guid())) {
                         const ProjectItem* host =
                             findItemByGuid(project, consumer.hostGuid);
                         if (host && hostOwnedByPack(*host, pack, owners))
@@ -3794,7 +3794,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         const auto indexItem = [&](auto&& self, const ProjectItem* item) -> void {
             if (!item || !visited.insert(item).second) return;
             metadataItems.emplace(item->runtimeId(), item);
-            for (const auto& child : item->children) self(self, child.get());
+            for (const auto& child : item->children()) self(self, child.get());
         };
         indexItem(indexItem, project.root.get());
         for (const auto* binding : project.allFileBindings())
@@ -3923,7 +3923,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                     unit.error = QStringLiteral("Action publication identity is unavailable for '%1'").arg(pack.name);
                 } else {
                     pack.packMetadata = QJsonObject{{QStringLiteral("packMetadataVersion"), HARKEN_PACK_METADATA_VERSION},
-                        {QStringLiteral("name"), action->name}, {QStringLiteral("guid"), objectIdString(action->runtimeId())}};
+                        {QStringLiteral("name"), action->name()}, {QStringLiteral("guid"), objectIdString(action->runtimeId())}};
                 }
             }
             if (unit.success && project.buildExportPackMetadata && !pack.externalMedia.isEmpty())

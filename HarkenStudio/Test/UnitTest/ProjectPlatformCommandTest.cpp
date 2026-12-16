@@ -61,7 +61,7 @@ protected:
         EXPECT_TRUE(serializer.prepareReferenceWrite(project()));
         QJsonObject items;
         for (const auto* item : Platforms::referenceOwners(project()))
-            items.insert(item->guid.toString(), serializer.projectItemToJson(*item));
+            items.insert(item->guid().toString(), serializer.projectItemToJson(*item));
         QJsonArray targeting;
         for (const auto& row : manager().getActionPackTargeting()) targeting.append(row.toJson());
         QJsonObject defaults;
@@ -159,11 +159,11 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
     ASSERT_NE(preset, nullptr);
-    const QVector<QUuid> definitions{first->guid, second->guid};
-    const QVector<FieldGroupDefinitionSnapshot> before{{first->guid, first->fieldGroups}, {second->guid, second->fieldGroups}};
+    const QVector<QUuid> definitions{first->guid(), second->guid()};
+    const QVector<FieldGroupDefinitionSnapshot> before{{first->guid(), first->fieldGroups}, {second->guid(), second->fieldGroups}};
     undo().clear();
     QString error;
-    ASSERT_TRUE(ConversionEditing::setObjects(manager(), definitions, false, preset->guid, {}, before, nullptr, &error))
+    ASSERT_TRUE(ConversionEditing::setObjects(manager(), definitions, false, preset->guid(), {}, before, nullptr, &error))
         << error.toStdString();
     const auto changed = authoredState();
     EXPECT_EQ(undo().undoStack()->count(), 1);
@@ -174,21 +174,21 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     EXPECT_EQ(second->fieldGroups, before.back().groups);
     ASSERT_TRUE(undo().redo());
     EXPECT_EQ(authoredState(), changed);
-    EXPECT_FALSE(ConversionEditing::setObjects(manager(), {first->guid, preset->guid}, false,
+    EXPECT_FALSE(ConversionEditing::setObjects(manager(), {first->guid(), preset->guid()}, false,
         QUuid{}, {}, {}, nullptr, &error));
     EXPECT_EQ(authoredState(), changed);
     auto& actions = ActionManager::instance();
-    const auto effective = actions.execute("get_effective_conversion", {{"object", first->guid.toString(QUuid::WithoutBraces)}});
+    const auto effective = actions.execute("get_effective_conversion", {{"object", first->guid().toString(QUuid::WithoutBraces)}});
     ASSERT_TRUE(effective.success) << effective.errorMessage.toStdString();
-    EXPECT_EQ(effective.data.value("conversion").toString(), preset->guid.toString(QUuid::WithoutBraces));
+    EXPECT_EQ(effective.data.value("conversion").toString(), preset->guid().toString(QUuid::WithoutBraces));
     const auto platform = project().platforms.front().id;
     const auto previousDefault = project().defaultConversionFor(platform);
     ASSERT_TRUE(actions.execute("set_default_conversion", {{"platform_id", Platforms::idString(platform)},
-        {"conversion", preset->guid.toString(QUuid::WithoutBraces)}}).success);
+        {"conversion", preset->guid().toString(QUuid::WithoutBraces)}}).success);
     ASSERT_TRUE(undo().undo());
     EXPECT_EQ(project().defaultConversionFor(platform), previousDefault);
     ASSERT_TRUE(undo().redo());
-    EXPECT_EQ(project().defaultConversionFor(platform), preset->guid);
+    EXPECT_EQ(project().defaultConversionFor(platform), preset->guid());
 }
 
 TEST_F(ProjectPlatformCommand, LocalPreviewModeFollowsProjectIdentityBeforeOpenedNotification)
@@ -260,9 +260,9 @@ TEST_F(ProjectPlatformCommand, PlatformMembershipEditsRoundTripAllAuthoredOwners
     auto* conversion = preset->comp<VConversion>();
     ASSERT_NE(conversion, nullptr);
     conversion->config.rules = {{1024, 32000}, {std::nullopt, 22050}};
-    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(preset->guid)};
+    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(preset->guid())};
     layer->fieldGroups.output.platforms[toFieldGroupGuid(project().platforms.front().id)] = {
-        FieldGroupMode::UseShared, OutputFieldGroup{toFieldGroupGuid(manager().getMasterBusItem()->guid), -6.0f},
+        FieldGroupMode::UseShared, OutputFieldGroup{toFieldGroupGuid(manager().getMasterBusItem()->guid()), -6.0f},
         FieldGroupPlatformMask(FieldGroupId::Output)};
     undo().clear();
     const auto initial = authoredState();
@@ -309,7 +309,7 @@ TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheri
 {
     auto* preset = manager().createItem(nullptr, "Doomed", ProjectItem::Type::Conversion);
     ASSERT_NE(preset, nullptr);
-    const auto presetGuid = preset->guid;
+    const auto presetGuid = preset->guid();
     const auto platform = project().platforms.front().id;
     ASSERT_TRUE(manager().setDefaultConversion(platform, presetGuid));
     auto* layer = manager().createItem(nullptr, "Layer", ProjectItem::Type::Layer);
@@ -331,7 +331,7 @@ TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheri
     ASSERT_TRUE(effective.ok());
     for (const auto* item : {layer, inherited, local})
         EXPECT_TRUE(harken::studio::project_schema::IsNull(
-            effective.definitions.at(toFieldGroupGuid(item->guid)).conversion.settingsRef));
+            effective.definitions.at(toFieldGroupGuid(item->guid())).conversion.settingsRef));
     const auto deleted = authoredState();
     ASSERT_TRUE(manager().saveProject());
     ASSERT_TRUE(undo().undo());
@@ -404,7 +404,7 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
         combined.append(QJsonObject{{"cmd", "set_bus_properties"}, {"args", allBusFields}});
         for (auto it = containerPatch.begin(); it != containerPatch.end(); ++it) {
             const QJsonObject request{{"cmd", "set_container_property"},
-                {"args", QJsonObject{{"container_path", container->guid.toString(QUuid::WithoutBraces)},
+                {"args", QJsonObject{{"container_path", container->guid().toString(QUuid::WithoutBraces)},
                     {"property", it.key()}, {"value", it.value()}}}};
             cases.append(QJsonArray{request});
             combined.append(request);
@@ -429,7 +429,7 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
     }
     const QJsonObject unavailable{{"spatializationMix", 0.5}, {"attenuationDistanceScaling", 2.0}, {"is3DEnabled", true}};
     for (auto it = unavailable.begin(); it != unavailable.end(); ++it) {
-        const QJsonObject args{{"container_path", container->guid.toString(QUuid::WithoutBraces)},
+        const QJsonObject args{{"container_path", container->guid().toString(QUuid::WithoutBraces)},
             {"property", it.key()}, {"value", it.value()}};
         const auto before = snapshot();
         EXPECT_EQ(server.dispatchCommand("set_container_property", args).value("status"), "error");

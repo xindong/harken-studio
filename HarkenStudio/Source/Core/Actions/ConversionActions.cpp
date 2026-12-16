@@ -70,8 +70,8 @@ QJsonObject describeConfig(const ConversionConfig& config)
 QJsonObject describePreset(const ProjectData& project, const ProjectItem& item)
 {
     auto result = describeConfig(item.comp<VConversion>()->config);
-    result.insert("guid", item.guid.toString(QUuid::WithoutBraces));
-    result.insert("name", item.name);
+    result.insert("guid", item.guid().toString(QUuid::WithoutBraces));
+    result.insert("name", item.name());
     result.insert("path", project.itemPath(&item));
     return result;
 }
@@ -142,16 +142,16 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
             if (maximum < 0) return invalid(QStringLiteral("max_bytes must fit a nonnegative 64-bit integer"));
             next.rules[index].maxBytes = static_cast<std::uint64_t>(maximum);
         }
-        if (!ConversionEditing::setConfig(manager, item->guid, next, before, originator, &error))
+        if (!ConversionEditing::setConfig(manager, item->guid(), next, before, originator, &error))
             return invalid(error);
         return success(describePreset(*project, *item));
     }
     if (name == QStringLiteral("set_default_conversion")) {
         const auto platform = platformFor(*project, args);
         if (!platform) return invalid(QStringLiteral("Unknown project platform ID"));
-        if (!manager.setDefaultConversion(*platform, item->guid)) return invalid(QStringLiteral("Cannot set default Conversion"));
+        if (!manager.setDefaultConversion(*platform, item->guid())) return invalid(QStringLiteral("Cannot set default Conversion"));
         return success({{"platform_id", ProjectPlatformSemantics::idString(*platform)},
-            {"conversion", item->guid.toString(QUuid::WithoutBraces)}});
+            {"conversion", item->guid().toString(QUuid::WithoutBraces)}});
     }
     if (name == QStringLiteral("set_object_conversion")) {
         std::optional<QUuid> settings;
@@ -162,7 +162,7 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
                     ProjectItem::Type::Conversion);
                 if (!preset.ok)
                     return failure(preset.errorCode, preset.errorMessage, {{"candidates", preset.candidates}});
-                settings = preset.item->guid;
+                settings = preset.item->guid();
             }
         }
         PlatformScope platform;
@@ -170,14 +170,14 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
             platform = platformFor(*project, args);
             if (!platform) return invalid(QStringLiteral("Unknown project platform ID"));
         }
-        if (!ConversionEditing::setObject(manager, item->guid, args.value(QStringLiteral("inherit")).toBool(),
+        if (!ConversionEditing::setObject(manager, item->guid(), args.value(QStringLiteral("inherit")).toBool(),
             settings, platform, originator, &error)) return invalid(error);
         const auto& groups = item->fieldGroups.conversion;
         const auto found = platform ? groups.platforms.find(toFieldGroupGuid(*platform)) : groups.platforms.end();
         const auto* group = platform ? (found == groups.platforms.end() ? nullptr : &found->second) : &groups.shared;
         const auto local = group && group->localHistory
             ? group->localHistory->settingsRef : harken::studio::project_schema::AuthoringGuid{};
-        QJsonObject result{{"object", item->guid.toString(QUuid::WithoutBraces)},
+        QJsonObject result{{"object", item->guid().toString(QUuid::WithoutBraces)},
             {"inherit", group && group->mode == FieldGroupMode::Inherit},
             {"settings", harken::studio::project_schema::IsNull(local) ? QJsonValue(QJsonValue::Null)
                 : QJsonValue(fromFieldGroupGuid(local).toString(QUuid::WithoutBraces))}};
@@ -208,7 +208,7 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         }
         const auto parsed = ConversionConfig::fromJson({{"rules", rules}}, &error);
         if (!parsed) return invalid(error);
-        if (!ConversionEditing::setConfig(manager, item->guid, *parsed, before, originator, &error))
+        if (!ConversionEditing::setConfig(manager, item->guid(), *parsed, before, originator, &error))
             return invalid(error);
         return success(describePreset(*project, *item));
     }
@@ -218,11 +218,11 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         const auto resolved = ReferenceSlotResolution::resolveEffectiveConversion(
             ReferenceSlotResolution::buildResolutionScope(*project, item, toFieldGroupGuid(*platform)));
         if (!resolved.valid) return invalid(resolved.error);
-        QJsonObject result{{"object", item->guid.toString(QUuid::WithoutBraces)},
+        QJsonObject result{{"object", item->guid().toString(QUuid::WithoutBraces)},
             {"platform_id", ProjectPlatformSemantics::idString(*platform)},
-            {"conversion", resolved.target ? QJsonValue(resolved.target->guid.toString(QUuid::WithoutBraces))
+            {"conversion", resolved.target ? QJsonValue(resolved.target->guid().toString(QUuid::WithoutBraces))
                 : QJsonValue(QJsonValue::Null)},
-            {"owner", resolved.owner ? QJsonValue(resolved.owner->guid.toString(QUuid::WithoutBraces))
+            {"owner", resolved.owner ? QJsonValue(resolved.owner->guid().toString(QUuid::WithoutBraces))
                 : QJsonValue(QJsonValue::Null)}, {"sample_rate", QJsonValue(QJsonValue::Null)}};
         if (resolved.target) result.insert(QStringLiteral("preset"), describePreset(*project, *resolved.target));
         if (item->type == ProjectItem::Type::Sound) {
@@ -243,21 +243,21 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         }
         return success(result);
     }
-    QJsonObject result{{"conversion", item->guid.toString(QUuid::WithoutBraces)},
+    QJsonObject result{{"conversion", item->guid().toString(QUuid::WithoutBraces)},
         {"platform_id", ProjectPlatformSemantics::idString(*platform)}};
     if (name == QStringLiteral("convert")) {
-        const auto batch = ConversionResults::Batch::create(*project, item->guid, *platform, &error);
+        const auto batch = ConversionResults::Batch::create(*project, item->guid(), *platform, &error);
         if (!batch) return invalid(error);
         const auto converted = batch->run();
         result.insert(QStringLiteral("conversion_result"), converted.toJson());
-        const auto rows = ConversionResults::query(*project, item->guid, *platform, &error);
+        const auto rows = ConversionResults::query(*project, item->guid(), *platform, &error);
         result.insert(QStringLiteral("sources"), ConversionResults::toJson(rows));
         if (!converted.errors.isEmpty() || !error.isEmpty())
             return failure(QStringLiteral("CONVERSION_FAILED"),
                 error.isEmpty() ? converted.errors.join(QLatin1Char('\n')) : error, result);
         return success(result);
     }
-    const auto rows = ConversionResults::query(*project, item->guid, *platform, &error);
+    const auto rows = ConversionResults::query(*project, item->guid(), *platform, &error);
     if (!error.isEmpty()) return invalid(error);
     result.insert(QStringLiteral("sources"), ConversionResults::toJson(rows));
     return success(result);

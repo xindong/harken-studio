@@ -50,7 +50,7 @@ ProjectItem* findStable(ProjectData* project, harken::studio::types::ObjectId st
         std::function<ProjectItem*(ProjectItem*)> visit = [&](ProjectItem* item) -> ProjectItem* {
             if (!item) return nullptr;
             if (item->runtimeId() == stableId) return item;
-            for (auto& child : item->children)
+            for (auto& child : item->children())
                 if (auto* found = visit(child.get())) return found;
             return nullptr;
         };
@@ -384,13 +384,13 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
     for (const auto* binding : project->allFileBindings())
     {
         if (!binding || !binding->rootItem) continue;
-        int childrenCount = static_cast<int>(binding->rootItem->children.size());
+        int childrenCount = static_cast<int>(binding->rootItem->children().size());
         int mediaCount = static_cast<int>(collectMediaFiles(binding->rootItem.get()).size());
         packs.append(QJsonObject{
-            {"name", binding->rootItem->name},
+            {"name", binding->rootItem->name()},
             {"path", project->objectFilePath(binding->rootItem.get())},
             {"parent_folder", binding->parentFolder},
-            {"guid", binding->rootItem->guid.toString(QUuid::WithoutBraces)},
+            {"guid", binding->rootItem->guid().toString(QUuid::WithoutBraces)},
             {"is_dirty", binding->rootItem->isDirtyObject()},
             {"children_count", childrenCount},
             {"media_count", mediaCount}
@@ -449,10 +449,10 @@ QJsonObject IPCServer::handleListPacks(const QJsonObject& args)
     {
         if (!binding || !binding->rootItem) continue;
         packs.append(QJsonObject{
-            {"name", binding->rootItem->name},
+            {"name", binding->rootItem->name()},
             {"path", project->objectFilePath(binding->rootItem.get())},
             {"parent_folder", binding->parentFolder},
-            {"guid", binding->rootItem->guid.toString(QUuid::WithoutBraces)},
+            {"guid", binding->rootItem->guid().toString(QUuid::WithoutBraces)},
             {"is_dirty", binding->rootItem->isDirtyObject()}
         });
     }
@@ -467,8 +467,8 @@ ProjectItem* findItemByPath(ProjectItem* root, const QString& path)
     for (const auto& part : path.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
         std::vector<ProjectItem*> next;
         for (const auto* item : matches)
-            for (const auto& child : item->children)
-                if (child && child->name == part) next.push_back(child.get());
+            for (const auto& child : item->children())
+                if (child && child->name() == part) next.push_back(child.get());
         matches = std::move(next);
     }
     return matches.size() == 1 ? matches.front() : nullptr;
@@ -483,11 +483,11 @@ ProjectItem* findItemByNameRecursive(ProjectItem* item, const QString& name)
         auto* current = pending.back();
         pending.pop_back();
         if (!current) continue;
-        if (current->name == name) {
+        if (current->name() == name) {
             if (match) return nullptr;
             match = current;
         }
-        for (const auto& child : current->children) pending.push_back(child.get());
+        for (const auto& child : current->children()) pending.push_back(child.get());
     }
     return match;
 }
@@ -497,7 +497,7 @@ ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path)
     return project ? project->findItemBySelector(path) : nullptr;
 }
 
-ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder)
+const ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder)
 {
     if (!project) return nullptr;
     for (auto* binding : project->allFileBindings())
@@ -511,7 +511,7 @@ ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& fol
 
 uint32_t itemShortID(const ProjectItem* item)
 {
-    return item ? fnv1a_hash(item->name) : 0u;
+    return item ? fnv1a_hash(item->name()) : 0u;
 }
 
 ProjectItem* findItemByShortID(ProjectItem* root, uint32_t shortID)
@@ -527,7 +527,7 @@ ProjectItem* findItemByShortID(ProjectItem* root, uint32_t shortID)
             if (match) return nullptr;
             match = item;
         }
-        for (const auto& child : item->children) pending.push_back(child.get());
+        for (const auto& child : item->children()) pending.push_back(child.get());
     }
     return match;
 }
@@ -545,7 +545,7 @@ static std::vector<ProjectItem*> findItemsByShortIDInProject(ProjectData* projec
         pending.pop_back();
         if (!item) continue;
         if (itemShortID(item) == shortID) matches.push_back(item);
-        for (const auto& child : item->children) pending.push_back(child.get());
+        for (const auto& child : item->children()) pending.push_back(child.get());
     }
     return matches;
 }
@@ -591,7 +591,7 @@ std::vector<ProjectItem*> findItemsByObjectIDInProject(
         if (auto match = matches.find(item->objectID); match != matches.end()) {
             if (!match->authoringHandle) match->authoringHandle = item;
         }
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     for (const auto* binding : project->allFileBindings())
         if (binding) collect(collect, binding->rootItem.get());
@@ -610,7 +610,7 @@ bool containsProjectItemPointer(const ProjectItem* root, const ProjectItem* targ
     if (!root || !target) return false;
     if (root == target) return true;
 
-    for (const auto& child : root->children)
+    for (const auto& child : root->children())
     {
         if (containsProjectItemPointer(child.get(), target))
         {
@@ -620,7 +620,7 @@ bool containsProjectItemPointer(const ProjectItem* root, const ProjectItem* targ
     return false;
 }
 
-ProjectFileBinding* findOwnerBindingForItem(ProjectData* project, ProjectItem* item)
+const ProjectFileBinding* findOwnerBindingForItem(ProjectData* project, ProjectItem* item)
 {
     if (!project || !item) return nullptr;
 
@@ -718,11 +718,11 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
             if (binding && binding->rootItem) {
                 const QString fullPath = buildItemFullPath(project, binding->rootItem.get());
                 QJsonObject listed{
-                    {"name", binding->rootItem->name},
+                    {"name", binding->rootItem->name()},
                     {"type", itemTypeToString(binding->rootItem->type)},
                     {"path", fullPath},
                     {"full_path", fullPath},
-                    {"has_children", !binding->rootItem->children.empty()},
+                    {"has_children", !binding->rootItem->children().empty()},
                     {"source_id", static_cast<qint64>(binding->rootItem->sourceID)},
                     {"object_id", static_cast<qint64>(itemShortID(binding->rootItem.get()))},
                     {"authoring_handle", static_cast<qint64>(binding->rootItem->objectID)}
@@ -745,17 +745,17 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
     }
 
     QJsonArray items;
-    for (const auto& child : parent->children)
+    for (const auto& child : parent->children())
     {
         const QString fullPath = buildItemFullPath(project, child.get());
         QJsonObject listed{
-            {"name", child->name},
+            {"name", child->name()},
             {"type", itemTypeToString(child->type)},
             {"path", fullPath},
             {"full_path", fullPath},
             {"asset_path", child->type == ProjectItem::Type::Sound
                                ? child->sourcePath : QString{}},
-            {"has_children", !child->children.empty()},
+            {"has_children", !child->children().empty()},
             {"source_id", static_cast<qint64>(child->sourceID)},
             {"object_id", static_cast<qint64>(itemShortID(child.get()))},
             {"authoring_handle", static_cast<qint64>(child->objectID)}
@@ -820,11 +820,11 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
     }
 
     QJsonArray children;
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
     {
         const QString childFullPath = buildItemFullPath(project, child.get());
         QJsonObject listed{
-            {"name", child->name},
+            {"name", child->name()},
             {"type", itemTypeToString(child->type)},
             {"source_id", static_cast<qint64>(child->sourceID)},
             {"object_id", static_cast<qint64>(itemShortID(child.get()))},
@@ -836,13 +836,13 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
     }
 
     QJsonObject info{
-        {"name", item->name},
+        {"name", item->name()},
         {"notes", item->notes},
         {"type", itemTypeToString(item->type)},
         {"path", buildItemFullPath(project, item)},
         {"asset_path", item->type == ProjectItem::Type::Sound
                            ? item->sourcePath
-                           : item->parent ? QString{} : project->itemFolderPath(item)},
+                           : item->parent() ? QString{} : project->itemFolderPath(item)},
         {"object_id", static_cast<qint64>(itemShortID(item))},
         {"authoring_handle", static_cast<qint64>(item->objectID)},
         {"source_id", static_cast<qint64>(item->sourceID)},

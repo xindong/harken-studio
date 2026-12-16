@@ -131,7 +131,7 @@ void appendDiagnostic(ProjectInputCompileResult& result,
                       const ProjectItem* item, const QUuid& entity,
                       const QString& field)
 {
-    result.diagnostics.push_back({code, message, item ? item->guid : QUuid{}, entity, field});
+    result.diagnostics.push_back({code, message, item ? item->guid() : QUuid{}, entity, field});
 }
 
 void appendDiagnostic(std::vector<ProjectInputDiagnostic>& diagnostics,
@@ -140,7 +140,7 @@ void appendDiagnostic(std::vector<ProjectInputDiagnostic>& diagnostics,
                       const QString& field)
 {
     diagnostics.push_back(
-        {code, message, item ? item->guid : QUuid{}, entity, field});
+        {code, message, item ? item->guid() : QUuid{}, entity, field});
 }
 
 std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
@@ -152,7 +152,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
         QString path = QDir::fromNativeSeparators(project.objectFilePath(item));
         if (path.isEmpty()) {
             path = QStringLiteral("Project/%1.vp").arg(
-                item->guid.toString(QUuid::WithoutBraces));
+                item->guid().toString(QUuid::WithoutBraces));
         }
         if (QDir::isAbsolutePath(path) && !project.projectPath.isEmpty()) {
             if (!projectDirectory) {
@@ -172,7 +172,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
             pending.pop_back();
             if (!current || !visited.insert(current).second) continue;
             index->documentPaths[current] = canonicalBindingPath(current).toStdString();
-            for (const auto& child : current->children)
+            for (const auto& child : current->children())
                 pending.push_back(child.get());
         }
     };
@@ -195,7 +195,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
         index->valid = false;
         appendDiagnostic(index->structureDiagnostics,
                          ProjectInputDiagnosticCode::FrontEndRejected,
-                         message, item, related ? related->guid : QUuid{},
+                         message, item, related ? related->guid() : QUuid{},
                          QStringLiteral("parent"));
     };
     while (!pending.empty()) {
@@ -203,10 +203,10 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
         pending.pop_back();
         if (!item || !visited.insert(item).second) continue;
         items.push_back(item);
-        if (!item->guid.isNull()) {
-            if (!index->byQtGuid.emplace(item->guid, item).second)
-                index->duplicateGuids.insert(item->guid);
-            if (!index->byGuid.emplace(toAuthoringGuid(item->guid), item).second)
+        if (!item->guid().isNull()) {
+            if (!index->byQtGuid.emplace(item->guid(), item).second)
+                index->duplicateGuids.insert(item->guid());
+            if (!index->byGuid.emplace(toAuthoringGuid(item->guid()), item).second)
                 index->valid = false;
         }
         if (item->objectID != 0
@@ -220,7 +220,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
             index->actions.push_back(item);
         if (item->type == ProjectItem::Type::Bus)
             index->buses.push_back(item);
-        for (const auto& child : item->children) {
+        for (const auto& child : item->children()) {
             if (!child) {
                 structureError(item, nullptr,
                                QStringLiteral("Project ownership contains a missing child"));
@@ -230,13 +230,13 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
                 structureError(child.get(), item,
                                QStringLiteral("Project item has duplicate ownership edges"));
         }
-        for (auto child = item->children.rbegin(); child != item->children.rend(); ++child)
+        for (auto child = item->children().rbegin(); child != item->children().rend(); ++child)
             if (*child) pending.push_back(child->get());
     }
     std::set<ProjectItem*> checked;
     for (ProjectItem* item : items) {
         const auto owner = owners.find(item);
-        if (item->parent && (owner == owners.end() || owner->second != item->parent))
+        if (item->parent() && (owner == owners.end() || owner->second != item->parent()))
             structureError(item, nullptr,
                            QStringLiteral("Project parent is not its ownership parent"));
         std::set<ProjectItem*> path;
@@ -272,7 +272,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
     for (ProjectItem* parent : index->definitions) {
         std::vector<ProjectItem*> descendants;
         const auto appendChildren = [&](ProjectItem* item) {
-            for (auto child = item->children.rbegin(); child != item->children.rend(); ++child)
+            for (auto child = item->children().rbegin(); child != item->children().rend(); ++child)
                 descendants.push_back(child->get());
         };
         appendChildren(parent);
@@ -289,7 +289,7 @@ std::shared_ptr<CanonicalRuntimeProjectSourceIndexV1> buildSourceIndex(
               [](const auto* a, const auto* b) {
         if (a->runtimeId() != b->runtimeId())
             return a->runtimeId() < b->runtimeId();
-        return a->guid.toString() < b->guid.toString();
+        return a->guid().toString() < b->guid().toString();
     });
     std::sort(index->buses.begin(), index->buses.end(),
               [](const auto* a, const auto* b) {
@@ -331,7 +331,7 @@ buildRuntimeIdentityIndex(const ProjectData& project,
         const auto kind = identityKindForItem(item->type);
         if (kind != RuntimeIdentityKindV1::Invalid) {
             const harken::studio::types::ObjectId id = item->runtimeId();
-            const auto guid = toAuthoringGuid(item->guid);
+            const auto guid = toAuthoringGuid(item->guid());
             claims.push_back({item->objectID,
                               {id, kind, guid, {guid, kind, 0, id}}});
         }
@@ -343,7 +343,7 @@ buildRuntimeIdentityIndex(const ProjectData& project,
             const auto addEffects = [&](const EffectChainLedger& effects) {
                 for (const auto& effect : effects.entries()) {
                     if (!effectGuids.insert(effect.guid).second) continue;
-                    const auto owner = toAuthoringGuid(item->guid);
+                    const auto owner = toAuthoringGuid(item->guid());
                     claims.push_back({0,
                                       {effect.runtimeId(), effectKind, toAuthoringGuid(effect.guid),
                                        {owner, effectKind, 0,
@@ -360,7 +360,7 @@ buildRuntimeIdentityIndex(const ProjectData& project,
                     addEffects(effects);
             }
             for (const auto& binding : mix->bindings.entries()) {
-                const auto owner = toAuthoringGuid(item->guid);
+                const auto owner = toAuthoringGuid(item->guid());
                 claims.push_back({0,
                                   {binding.runtimeId(),
                                    RuntimeIdentityKindV1::Binding, toAuthoringGuid(binding.guid),
@@ -370,7 +370,7 @@ buildRuntimeIdentityIndex(const ProjectData& project,
         }
         if (const auto* timeline = item->comp<VTrack>()) {
             for (const auto& clip : timeline->clips.items) {
-                const auto owner = toAuthoringGuid(item->guid);
+                const auto owner = toAuthoringGuid(item->guid());
                 claims.push_back({0,
                                   {clip.runtimeId(),
                                    RuntimeIdentityKindV1::TimelineClip, toAuthoringGuid(clip.clipGuid),
@@ -380,7 +380,7 @@ buildRuntimeIdentityIndex(const ProjectData& project,
         }
         if (const auto* timeline = item->comp<VSegment>()) {
             for (const auto& marker : timeline->markers.items) {
-                const auto owner = toAuthoringGuid(item->guid);
+                const auto owner = toAuthoringGuid(item->guid());
                 claims.push_back({0,
                                   {marker.runtimeId(),
                                    RuntimeIdentityKindV1::TimelineMarker, toAuthoringGuid(marker.markerGuid),
@@ -388,7 +388,7 @@ buildRuntimeIdentityIndex(const ProjectData& project,
                                     marker.runtimeId()}}});
             }
         }
-        for (const auto& child : item->children) visit(child.get());
+        for (const auto& child : item->children()) visit(child.get());
     };
     if (project.root) visit(project.root.get());
     for (const auto* binding : project.allFileBindings())
@@ -414,7 +414,7 @@ buildCanonicalRuntimeIdentityIndex(ProjectData& project)
         if (item->type == ProjectItem::Type::Bus) {
             buses.push_back(item);
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             self(child.get(), self);
     };
     if (project.root)
@@ -477,15 +477,15 @@ compileBusResult(
     std::vector<ProjectInputDiagnostic>& diagnostics,
     PlatformScope scope)
 {
-    if (project.busses.size() != 1 || !project.busses.front().rootItem
-        || project.busses.front().rootItem->type != ProjectItem::Type::Bus) {
+    if (project.busses().size() != 1 || !project.busses().front().rootItem
+        || project.busses().front().rootItem->type != ProjectItem::Type::Bus) {
         appendDiagnostic(diagnostics,
                          ProjectInputDiagnosticCode::UnsupportedField,
                          QStringLiteral("Project must contain exactly one structural Bus root"),
                          nullptr, {}, QStringLiteral("bus"));
         return {};
     }
-    const ProjectItem* master = project.busses.front().rootItem.get();
+    const ProjectItem* master = project.busses().front().rootItem.get();
     if (index.buses.empty()) return {};
     if (master->runtimeId() == harken::studio::types::kMasterBusObjectId) {
         appendDiagnostic(diagnostics,
@@ -553,9 +553,9 @@ compileBusResult(
         const std::string documentPath = sourcePath != index.documentPaths.end()
             ? sourcePath->second
             : QStringLiteral("Project/%1.vp")
-                  .arg(item->guid.toString(QUuid::WithoutBraces))
+                  .arg(item->guid().toString(QUuid::WithoutBraces))
                   .toStdString();
-        bus.source = {toAuthoringGuid(item->guid), documentPath, "/volume"};
+        bus.source = {toAuthoringGuid(item->guid()), documentPath, "/volume"};
         const uint32_t effectFirst = static_cast<uint32_t>(input.effects.size());
         if (mix) {
             const auto& effects = mix->effectsForPlatform(scope).entries();
@@ -580,7 +580,7 @@ compileBusResult(
                 const uint32_t parameterFirst =
                     static_cast<uint32_t>(input.effectParameters.size());
                 const bool preset = effect.mode == EffectMode::Preset;
-                const QUuid definitionGuid = preset ? effect.effectGuid : item->guid;
+                const QUuid definitionGuid = preset ? effect.effectGuid : item->guid();
                 const auto& definitionPath = preset
                     ? index.documentPaths.at(index.byQtGuid.at(effect.effectGuid)) : documentPath;
                 const auto parameterPath = preset ? std::string("/parameters/")
@@ -653,7 +653,7 @@ compileBusResult(
         bus.effectFirst = effectFirst;
         bus.effectCount = static_cast<uint32_t>(input.effects.size()) - effectFirst;
         input.buses.push_back(bus);
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (child && child->type == ProjectItem::Type::Bus)
                 add(child.get(), id);
     };
@@ -708,8 +708,8 @@ std::vector<ProjectInputDiagnostic> validateBusPublicationSupport(
             const auto reject = [&](const QString& field, const QString& reason) {
                 appendDiagnostic(diagnostics, ProjectInputDiagnosticCode::UnsupportedField,
                     QStringLiteral("Bus '%1' (%2): %3 %4 cannot be published")
-                        .arg(item->name,
-                             item->guid.toString(QUuid::WithoutBraces),
+                        .arg(item->name(),
+                             item->guid().toString(QUuid::WithoutBraces),
                              field, reason),
                     item, {}, field);
             };
@@ -731,10 +731,10 @@ std::vector<ProjectInputDiagnostic> validateBusPublicationSupport(
             else if (pitch->value.toDouble() != 0.0)
                 reject(QStringLiteral("pitch"), QStringLiteral("is non-neutral"));
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             self(child.get(), self);
     };
-    for (const auto& binding : project.busses)
+    for (const auto& binding : project.busses())
         inspect(binding.rootItem.get(), inspect);
     return diagnostics;
 }
@@ -820,7 +820,7 @@ bool copyStudioDefinitionPayload(
         if (error) *error = message;
         return false;
     };
-    const auto found = groups.definitions.find(toFieldGroupGuid(item.guid));
+    const auto found = groups.definitions.find(toFieldGroupGuid(item.guid()));
     const auto locator = PlayablePropertyAuthoringV1::definitionLocator(item);
     if (!output || !groups.ok() || found == groups.definitions.end() || !locator
         || (item.playablePropertyPresence.bits & kFieldGroupPropertyMask) != 0)
@@ -1032,7 +1032,7 @@ CanonicalRuntimeProjectContextV1 canonicalRuntimeProjectContext(
             return context;
         }
         const auto wrapperGuid = transientPreviewSegmentGuid(
-            *sourceIndex, toAuthoringGuid((*track)->guid));
+            *sourceIndex, toAuthoringGuid((*track)->guid()));
         if (!wrapperGuid.has_value()) {
             appendDiagnostic(
                 context.diagnostics,
@@ -1109,7 +1109,7 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                 bus->objectID);
             if (claim)
                 result.legacyPackBusDisplayRows.push_back(
-                    {claim->stableId, bus->name});
+                    {claim->stableId, bus->name()});
         }
         std::sort(result.legacyPackBusDisplayRows.begin(),
                   result.legacyPackBusDisplayRows.end(),
@@ -1142,11 +1142,11 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
     input.compileTargetProfile = result.compileTargetProfile;
     std::set<QUuid> owned;
     for (const ProjectItem* item : index.definitions)
-        for (const auto& child : item->children)
-            if (child && isContentType(child->type)) owned.insert(child->guid);
+        for (const auto& child : item->children())
+            if (child && isContentType(child->type)) owned.insert(child->guid());
 
     for (ProjectItem* item : index.definitions) {
-        if (item->guid.isNull() || harken::studio::types::IsNull(item->runtimeId())) {
+        if (item->guid().isNull() || harken::studio::types::IsNull(item->runtimeId())) {
             appendDiagnostic(result, ProjectInputDiagnosticCode::MissingIdentity,
                              QStringLiteral("Content object has no stable identity"), item,
                              {}, QStringLiteral("identity"));
@@ -1154,7 +1154,7 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
         }
         InputNode node;
         node.kind = contentKind(item->type);
-        node.guid = toAuthoringGuid(item->guid);
+        node.guid = toAuthoringGuid(item->guid());
         node.editorOrder = item->objectID;
         QString payloadError;
         if (!copyStudioDefinitionPayload(*item, scope, index, groups, *result.identityIndex,
@@ -1163,9 +1163,9 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
                              payloadError, item, {}, QStringLiteral("properties"));
             continue;
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (child && isContentType(child->type))
-                node.ownedChildren.push_back(toAuthoringGuid(child->guid));
+                node.ownedChildren.push_back(toAuthoringGuid(child->guid()));
         if (item->type == ProjectItem::Type::Container) {
             for (const auto& row : item->comp<VSelection>()->activeRows(scope)) {
                 const auto locator = PlayablePropertyAuthoringV1::containerChildLocator(
@@ -1284,8 +1284,8 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
             }
         }
         input.nodes.push_back(std::move(node));
-        if (owned.count(item->guid) == 0)
-            input.roots.push_back(toAuthoringGuid(item->guid));
+        if (owned.count(item->guid()) == 0)
+            input.roots.push_back(toAuthoringGuid(item->guid()));
     }
     if (previewTrackStableId) {
         const ProjectItem* track = context.previewTrack;
@@ -1296,9 +1296,9 @@ ProjectInputCompileResult compileStudioProjectInputForContext(
         wrapper.kind = ContentKind::Segment;
         wrapper.guid = context.previewRootGuid;
         wrapper.presence.bits = kFieldGroupPropertyMask;
-        wrapper.outputBusRef = project.busses.front().rootItem->runtimeId();
+        wrapper.outputBusRef = project.busses().front().rootItem->runtimeId();
         wrapper.hasSignalGraph = true;
-        const AuthoringGuid trackGuid = toAuthoringGuid(track->guid);
+        const AuthoringGuid trackGuid = toAuthoringGuid(track->guid());
         for (InputNode& node : input.nodes) {
             if (node.kind != ContentKind::Segment) continue;
             node.ownedChildren.erase(

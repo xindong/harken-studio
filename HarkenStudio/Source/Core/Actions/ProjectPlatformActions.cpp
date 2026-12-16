@@ -66,7 +66,7 @@ RootState captureRoot(const ProjectData& project)
 OwnerState captureOwner(const ProjectItem& item)
 {
     OwnerState state;
-    state.guid = item.guid;
+    state.guid = item.guid();
     state.definition = item.platformOverrides;
     state.fieldGroups = item.fieldGroups;
     if (const auto* mix = item.comp<VMixNode>(); mix && item.type == ProjectItem::Type::Bus)

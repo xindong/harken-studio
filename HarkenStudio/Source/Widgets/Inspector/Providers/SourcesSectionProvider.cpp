@@ -443,7 +443,7 @@ private:
             if (source.entry.entryId == targetEntry && source.language == language)
                 restoreEntry = targetEntry;
         ProjectData* project = ProjectManager::instance().currentProject();
-        ProjectFileBinding* binding = project
+        const ProjectFileBinding* binding = project
             ? findFileBindingForItem(*project, boundItem_) : nullptr;
         if (binding)
             ImportSoundSourcesCommand::pushImport(
@@ -766,7 +766,7 @@ private:
             auto* inspector = qobject_cast<InspectorPanel*>(parent);
             if (!inspector) continue;
             inspector->requestExternalEditor(
-                ExternalEditorSelection::source(boundItem_->guid, sources_[index].entry.entryId));
+                ExternalEditorSelection::source(boundItem_->guid(), sources_[index].entry.entryId));
             return;
         }
     }

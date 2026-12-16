@@ -35,7 +35,7 @@ namespace {
 
 CoordinateResult initialClipDuration(const ProjectItem& track)
 {
-    const auto* segment = track.parent ? track.parent->comp<VSegment>() : nullptr;
+    const auto* segment = track.parent() ? track.parent()->comp<VSegment>() : nullptr;
     auto duration = TimelineCoordinates::fromSeconds(
         1.0, segment ? segment->segmentTime : SegmentTimeSpec{});
     if (duration) duration.value = std::max<int64_t>(1, duration.value);
@@ -110,7 +110,7 @@ public:
 
     void bind(ProjectItem* item)
     {
-        const QUuid guid = item ? item->guid : QUuid{};
+        const QUuid guid = item ? item->guid() : QUuid{};
         if (boundGuid_ != guid) table_->clearSelection();
         boundGuid_ = guid;
         if (!inspector_) {
@@ -169,14 +169,14 @@ private:
         if (replacing.isNull()) {
             const auto duration = initialClipDuration(*track);
             if (!duration) return false;
-            Clip clip{QUuid::createUuid(), target->guid, 0, duration.value};
+            Clip clip{QUuid::createUuid(), target->guid(), 0, duration.value};
             if (!clips.mintOccurrenceOrdinal(&clip)) return false;
             clips.items.push_back(clip);
         } else {
             auto found = std::find_if(clips.items.begin(), clips.items.end(),
                 [&](const Clip& clip) { return clip.clipGuid == replacing; });
             if (found == clips.items.end()) return false;
-            found->targetGuid = target->guid;
+            found->targetGuid = target->guid();
         }
         return TimelineEditing::validateClipPlacement(&project, track, clips).ok();
     }
@@ -210,7 +210,7 @@ private:
             const auto duration = initialClipDuration(*track);
             if (!duration) return;
             auto clips = track->comp<VTrack>()->clips;
-            Clip clip{QUuid::createUuid(), target->guid, 0, duration.value};
+            Clip clip{QUuid::createUuid(), target->guid(), 0, duration.value};
             if (!clips.mintOccurrenceOrdinal(&clip)) return;
             clips.items.push_back(clip);
             if (self->commit(clips)) self->selected_ = clip.clipGuid;
@@ -247,7 +247,7 @@ private:
                 row->setProperty("lastRow", index + 1 == clips.size());
                 row->setProperty("clipGuid", clip.clipGuid);
                 row->setProperty("searchText", tr("Clip Child") + QLatin1Char(' ')
-                    + (target ? target->name : tr("Missing")));
+                    + (target ? target->name() : tr("Missing")));
                 auto* rowLayout = new QHBoxLayout(row);
                 rowLayout->setContentsMargins(0, 0, 0, 0);
                 rowLayout->setSpacing(0);
@@ -273,7 +273,7 @@ private:
                         auto clips = boundItem()->comp<VTrack>()->clips;
                         for (auto& clip : clips.items)
                             if (clip.clipGuid == guid)
-                                clip.targetGuid = ProjectManager::instance().findItemByObjectID(id)->guid;
+                                clip.targetGuid = ProjectManager::instance().findItemByObjectID(id)->guid();
                         if (commit(clips)) return;
                     }
                     reference->setCurrentObjectID(oldId);

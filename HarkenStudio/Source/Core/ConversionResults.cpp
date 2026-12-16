@@ -35,7 +35,7 @@ QVector<const ProjectItem*> projectItems(const ProjectData& project)
         if (!item || visited.contains(item)) return;
         visited.insert(item);
         items.push_back(item);
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     visit(visit, project.root.get());
     for (const auto* binding : project.allFileBindings()) visit(visit, binding->rootItem.get());
@@ -65,7 +65,7 @@ SourceSelection selectedSources(const ProjectData& project, const QUuid& presetG
     }
     const auto items = projectItems(project);
     const auto preset = std::find_if(items.begin(), items.end(), [&](const auto* item) {
-        return item->guid == presetGuid && item->type == ProjectItem::Type::Conversion;
+        return item->guid() == presetGuid && item->type == ProjectItem::Type::Conversion;
     });
     if (preset == items.end()) {
         if (error) *error = QStringLiteral("Conversion preset is unavailable");
@@ -83,7 +83,7 @@ SourceSelection selectedSources(const ProjectData& project, const QUuid& presetG
             if (error) *error = resolved.error;
             return {};
         }
-        if (!resolved.target || resolved.target->guid != presetGuid) continue;
+        if (!resolved.target || resolved.target->guid() != presetGuid) continue;
         const auto languages = sound->distinguishLanguage ? project.projectLanguages : QStringList{QString()};
         for (const auto& language : languages) {
             const auto* sourceSet = SoundSourceSemantics::sourceSet(*sound, language);
@@ -148,9 +148,9 @@ SourceResult describeSource(const ProjectItem& sound, const SoundSourceDef& sour
     const std::optional<ResolvedConversion>& conversion, const QString& directory)
 {
     SourceResult result;
-    result.soundGuid = sound.guid;
+    result.soundGuid = sound.guid();
     result.source = source;
-    result.soundName = sound.name;
+    result.soundName = sound.name();
     result.sourcePath = asset.relativePath;
     result.language = language;
     result.original = FileProperties::fromSource(asset);

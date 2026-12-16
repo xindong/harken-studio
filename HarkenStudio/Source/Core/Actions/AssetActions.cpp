@@ -218,7 +218,7 @@ void registerAssetActions(ActionManager& mgr,
                             {"duration_sec", info->metadata.durationSec},
                             {"target_parent_id", static_cast<qint64>(rootItem ? itemShortID(rootItem) : 0)},
                             {"target_parent_authoring_handle", static_cast<qint64>(rootItem ? rootItem->objectID : 0)},
-                            {"target_parent_name", rootItem ? rootItem->name : QString()},
+                            {"target_parent_name", rootItem ? rootItem->name() : QString()},
                             {"is_music_source", asMusicSource}};
                         if (asMusicSource)
                             resp["music_source_id"] = static_cast<qint64>(sourceID);
@@ -233,7 +233,7 @@ void registerAssetActions(ActionManager& mgr,
             if (packName.isEmpty())
                 return {false, {}, "HARKEN_ERR_MISSING_PARAM", "Pack name is required"};
 
-            ProjectFileBinding* targetBinding = nullptr;
+            const ProjectFileBinding* targetBinding = nullptr;
             const auto matches = project->findItemsBySelector(packName);
             if (matches.size() > 1)
                 return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple objects match this pack name; provide its GUID."};
@@ -271,7 +271,7 @@ void registerAssetActions(ActionManager& mgr,
             if (!targetParent)
                 return {false, {}, "PARENT_NOT_FOUND", "Target binding root is not available"};
 
-            ProjectFileBinding* parentBinding = nullptr;
+            const ProjectFileBinding* parentBinding = nullptr;
             if (ProjectData* curProject = ProjectManager::instance().currentProject())
             {
                 parentBinding = findFileBindingForItem(*curProject, targetParent);
@@ -281,7 +281,7 @@ void registerAssetActions(ActionManager& mgr,
                     "Import target parent must belong to the target Pack"};
             if (!ProjectManager::canAcceptImportedAudioParent(targetParent))
                 return {false, {}, "INVALID_PARENT",
-                    QString("Item '%1' cannot contain imported audio children").arg(targetParent->name)};
+                    QString("Item '%1' cannot contain imported audio children").arg(targetParent->name())};
 
             QStringList files;
             files << path;
@@ -313,7 +313,7 @@ void registerAssetActions(ActionManager& mgr,
                             {"duration_sec", info->metadata.durationSec},
                             {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
                             {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-                            {"target_parent_name", targetParent->name},
+                            {"target_parent_name", targetParent->name()},
                             {"is_music_source", asMusicSource}};
                         if (asMusicSource) {
                             resp["music_source_id"] = static_cast<qint64>(sourceID);
@@ -325,7 +325,7 @@ void registerAssetActions(ActionManager& mgr,
                     {"success", true}, {"count", successCount},
                     {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
                     {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-                    {"target_parent_name", targetParent->name},
+                    {"target_parent_name", targetParent->name()},
                     {"is_music_source", asMusicSource}}};
             }
             return {false, {}, "IMPORT_FAILED", "Failed to import audio file"};
@@ -427,7 +427,7 @@ void registerAssetActions(ActionManager& mgr,
                     ? ImportAssetsCommand::pushImport(files,
                         findFileBindingForItem(*project, targetParent), targetParent)
                     : ImportAssetsCommand::pushImportAtRoot(files,
-                        targetBus ? targetBus->guid : QUuid{});
+                        targetBus ? targetBus->guid() : QUuid{});
                 successCount = command->successCount();
                 failCount = command->failCount();
                 duplicateCount = command->duplicateCount();

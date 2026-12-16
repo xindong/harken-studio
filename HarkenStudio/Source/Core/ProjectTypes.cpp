@@ -85,6 +85,7 @@ ProjectData::RegistryHolder& ProjectData::RegistryHolder::operator=(RegistryHold
 
 ObjectRegistry& ProjectData::registry()
 {
+    registry_.value->bindProject(this);
     return *registry_.value;
 }
 
@@ -93,14 +94,14 @@ const ObjectRegistry& ProjectData::registry() const
     return *registry_.value;
 }
 
-ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid)
+const ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid)
 {
     if (guid.isEmpty()) return nullptr;
     const QUuid parsed = QUuid::fromString(guid);
     if (parsed.isNull()) return nullptr;
     ProjectItem* root = project.registry().item(parsed);
-    if (!root || root->parent != nullptr) return nullptr;
-    auto* bucket = project.getBucketForType(root->type);
+    if (!root || root->parent() != nullptr) return nullptr;
+    const auto* bucket = project.getBucketForType(root->type);
     if (!bucket) return nullptr;
     if (const auto idx = project.registry().rootBindingIndex(parsed)) {
         if (*idx < bucket->size() && (*bucket)[*idx].rootItem.get() == root)
@@ -120,8 +121,8 @@ QString ProjectData::itemPath(const ProjectItem* item) const
     if (!item) return {};
     QStringList segments;
     const ProjectItem* rootItem = item;
-    for (const ProjectItem* current = item; current; current = current->parent) {
-        segments.prepend(current->name);
+    for (const ProjectItem* current = item; current; current = current->parent()) {
+        segments.prepend(current->name());
         rootItem = current;
     }
     for (const auto* binding : allFileBindings()) {
@@ -153,15 +154,15 @@ std::vector<ProjectItem*> ProjectData::findItemsBySelector(
         const auto sensitivity = (item->type == ProjectItem::Type::Attenuation
             || item->type == ProjectItem::Type::Effect
             || item->type == ProjectItem::Type::Conversion) ? Qt::CaseInsensitive : Qt::CaseSensitive;
-        const QString name = item->name.normalized(QString::NormalizationForm_C);
+        const QString name = item->name().normalized(QString::NormalizationForm_C);
         const bool pathMatches = parentMatches && depth < segments.size()
             && name.compare(segments[depth], sensitivity) == 0;
         if ((!type || item->type == *type)
-            && (!guid.isNull() ? item->guid == guid
+            && (!guid.isNull() ? item->guid() == guid
                 : (isPath ? pathMatches && depth + 1 == segments.size()
                           : name.compare(key, sensitivity) == 0)))
             matches.push_back(item);
-        for (const auto& child : item->children) self(self, child.get(), depth + 1, pathMatches);
+        for (const auto& child : item->children()) self(self, child.get(), depth + 1, pathMatches);
     };
     const auto visitRoot = [&](ProjectItem* root, const QString& parentPath) {
         const auto folders = parentPath.normalized(QString::NormalizationForm_C)
@@ -312,27 +313,27 @@ const PhysicalFolder* ProjectData::folderForItem(const ProjectItem* item) const
 QString ProjectData::objectFilePath(const ProjectItem* item) const
 {
     if (!item) return {};
-    const auto it = documentBindings.constFind(item->guid);
+    const auto it = documentBindings.constFind(item->guid());
     return it == documentBindings.cend() ? QString() : it->filePath;
 }
 
 PhysicalFolder* ProjectData::objectFolder(const ProjectItem* item) const
 {
     if (!item) return nullptr;
-    const auto it = documentBindings.constFind(item->guid);
+    const auto it = documentBindings.constFind(item->guid());
     return it == documentBindings.cend() ? nullptr : it->folder;
 }
 
 void ProjectData::setObjectFileLocation(const ProjectItem* item, PhysicalFolder* folder,
                                       const QString& filePath)
 {
-    if (!item || item->guid.isNull()) return;
+    if (!item || item->guid().isNull()) return;
     ProjectDocumentBinding binding;
-    binding.guid = item->guid;
+    binding.guid = item->guid();
     binding.parentFolder = ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(item->type));
     binding.folder = folder;
     binding.filePath = filePath.isEmpty() ? QString() : QDir::cleanPath(filePath);
-    documentBindings.insert(item->guid, std::move(binding));
+    documentBindings.insert(item->guid(), std::move(binding));
 }
 
 std::vector<ProjectDocumentBinding*> ProjectData::allDocumentBindings()
@@ -406,17 +407,6 @@ std::vector<const ProjectFileBinding*> ProjectData::fileBindingsUnderFolder(
     return result;
 }
 
-std::vector<ProjectFileBinding*> ProjectData::fileBindingsUnderFolder(
-    const PhysicalFolder* folder)
-{
-    std::vector<ProjectFileBinding*> result;
-    for (const ProjectFileBinding* binding :
-         static_cast<const ProjectData&>(*this).fileBindingsUnderFolder(folder)) {
-        result.push_back(const_cast<ProjectFileBinding*>(binding));
-    }
-    return result;
-}
-
 std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root)
 {
     std::vector<MediaFileRef> result;
@@ -426,7 +416,7 @@ std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root)
             auto refs = mediaFilesForItem(*item);
             result.insert(result.end(), refs.begin(), refs.end());
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             collect(child.get());
     };
     collect(root);
@@ -461,8 +451,8 @@ const MediaFileRef* getMediaRef(const ProjectItem* root, uint32_t sourceID)
 QString ProjectItem::objectPath() const
 {
     QStringList names;
-    for (const auto* item = this; item; item = item->parent)
-        names.prepend(item->name);
+    for (const auto* item = this; item; item = item->parent_)
+        names.prepend(item->name_);
     return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
 }
 
@@ -471,7 +461,7 @@ ProjectItem* findItemByObjectID(ProjectItem* root, uint32_t objectID)
     if (!root) return nullptr;
     if (root->objectID == objectID) return root;
 
-    for (const auto& child : root->children)
+    for (const auto& child : root->children())
     {
         if (ProjectItem* found = findItemByObjectID(child.get(), objectID))
         {

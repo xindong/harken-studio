@@ -19,6 +19,7 @@
 #include "Core/ItemTypeCatalog.h"
 #include "Core/LanguageContextService.h"
 #include "Core/NumericFormat.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectTypes.h"
@@ -105,7 +106,7 @@ int laneIndexFromWidget(const TimelineEditorPanel* panel, const QWidget* widget)
 
 bool isOrDescendsFrom(const ProjectItem* item, const ProjectItem* ancestor)
 {
-    for (const ProjectItem* current = item; current; current = current->parent) {
+    for (const ProjectItem* current = item; current; current = current->parent()) {
         if (current == ancestor)
             return true;
     }
@@ -127,7 +128,7 @@ int64_t coordinateUnit(const SegmentTimeSpec& spec)
 
 std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting)
 {
-    if (!item || visiting.contains(item->guid))
+    if (!item || visiting.contains(item->guid()))
         return std::nullopt;
     using Property = harkenplayableproperties::PlayablePropertyIdV1;
     const auto changesSpan = [](const PlayablePropertyOccurrenceV1& properties) {
@@ -157,7 +158,7 @@ std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting
         return duration && duration.value > 0
             ? std::optional<int64_t>(duration.value) : std::nullopt;
     }
-    visiting.insert(item->guid);
+    visiting.insert(item->guid());
     int64_t end = 0;
     bool known = true;
     if (const auto* track = item->comp<VTrack>()) {
@@ -165,7 +166,7 @@ std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting
             const auto duration = sourceSpan(
                 ProjectManager::instance().findItemByGuid(clip.targetGuid), visiting);
             const auto start = TimelineCoordinates::toNanoseconds(clip.start,
-                TimelineEditing::timeSpecForTrackParent(item->parent));
+                TimelineEditing::timeSpecForTrackParent(item->parent()));
             if (!duration || !start || start.value > std::numeric_limits<int64_t>::max() - *duration) {
                 known = false;
                 break;
@@ -174,7 +175,7 @@ std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting
         }
     } else if (const auto* segment = item->comp<VSegment>();
                segment && AuthoringPolicy::validateSegmentTime(segment->segmentTime)) {
-        for (const auto& track : item->children) {
+        for (const auto& track : item->children()) {
             const auto duration = sourceSpan(track.get(), visiting);
             if (!duration) {
                 known = false;
@@ -185,7 +186,7 @@ std::optional<int64_t> sourceSpan(const ProjectItem* item, QSet<QUuid>& visiting
     } else {
         known = false;
     }
-    visiting.remove(item->guid);
+    visiting.remove(item->guid());
     return known && end > 0 ? std::optional<int64_t>(end) : std::nullopt;
 }
 
@@ -517,8 +518,8 @@ bool TimelineEditorPanel::acceptsItem(const ProjectItem* item)
 ProjectItem* TimelineEditorPanel::timelineOwner(ProjectItem* item)
 {
     if (item && item->type == ProjectItem::Type::Track
-        && item->parent && item->parent->type == ProjectItem::Type::Segment)
-        item = item->parent;
+        && item->parent() && item->parent()->type == ProjectItem::Type::Segment)
+        item = item->parent();
     return acceptsItem(item) ? item : nullptr;
 }
 
@@ -1145,19 +1146,19 @@ QVariantMap TimelineEditorPanel::snapshotState() const
 void TimelineEditorPanel::bindItem(ProjectItem* item)
 {
     if (suppressSelectionPush_) return;
-    const QUuid track = item && item->type == ProjectItem::Type::Track ? item->guid : QUuid();
+    const QUuid track = item && item->type == ProjectItem::Type::Track ? item->guid() : QUuid();
     item = timelineOwner(item);
     if (!item) {
         clearEditor();
         return;
     }
     pendingRestoreState_.clear();
-    if (boundItem_ != item || boundGuid_ != item->guid) {
+    if (boundItem_ != item || boundGuid_ != item->guid()) {
         drillPath_.clear();
         selectedMarkerGuid_ = QUuid();
         canvas_->restoreSelectedClips({}, {});
         boundItem_ = item;
-        boundGuid_ = item->guid;
+        boundGuid_ = item->guid();
         resetView();
         rebuild();
     }
@@ -1630,7 +1631,7 @@ void TimelineEditorPanel::restoreState(const QVariantMap& state)
         const auto* track = ProjectManager::instance().findItemByGuid(frame.ownerTrackGuid);
         const auto* timeline = track ? track->comp<VTrack>() : nullptr;
         const bool valid = acceptsItem(timelineItem) && timeline
-            && (timelineItem == track || track->parent == timelineItem)
+            && (timelineItem == track || track->parent() == timelineItem)
             && std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
                            [&frame](const Clip& clip) {
                                return clip.clipGuid == frame.clipGuid
@@ -1651,7 +1652,7 @@ void TimelineEditorPanel::restoreState(const QVariantMap& state)
 SegmentTimeSpec TimelineEditorPanel::effectiveTimeSpec(int laneIndex) const
 {
     ProjectItem* track = laneItem(laneIndex);
-    return TimelineEditing::timeSpecForTrackParent(track ? track->parent : boundItem_);
+    return TimelineEditing::timeSpecForTrackParent(track ? track->parent() : boundItem_);
 }
 
 QString TimelineEditorPanel::formatCoordinate(int laneIndex, int64_t coordinate) const
@@ -2114,31 +2115,28 @@ TimelineSemanticsResult TimelineEditorPanel::timelineSemantics() const
     if (!bound)
         return TimelineSemanticsResult::unknown(
             TimelineError::MissingTimeline, QStringLiteral("Timeline item is unavailable"));
-    const auto displayTrack = [](const ProjectItem& track) {
-        auto display = std::make_shared<ProjectItem>(track.name, ProjectItem::Type::Track);
-        display->guid = track.guid;
+    ObjectRegistry scratch;
+    const auto displayTrack = [&scratch](const ProjectItem& track) {
+        auto display = scratch.create(ProjectItem::Type::Track, track.name(), track.guid());
         display->compOrCreate<VTrack>()->clips = track.comp<VTrack>()->clips;
         return display;
     };
     if (bound->type == ProjectItem::Type::Segment) {
-        ProjectItem display(bound->name, ProjectItem::Type::Segment);
-        display.guid = bound->guid;
-        auto* timeline = display.compOrCreate<VSegment>();
+        auto display = scratch.create(ProjectItem::Type::Segment, bound->name(), bound->guid());
+        auto* timeline = display->compOrCreate<VSegment>();
         const auto* original = bound->comp<VSegment>();
         timeline->segmentTime = original->segmentTime;
         timeline->markers = original->markers;
-        for (const auto& child : bound->children) {
+        for (const auto& child : bound->children()) {
             if (!child || child->type != ProjectItem::Type::Track)
                 continue;
-            auto track = displayTrack(*child);
-            track->parent = &display;
-            display.children.push_back(std::move(track));
+            scratch.attachDetachedChild(*display, displayTrack(*child));
         }
-        return TimelineSemantics::segmentNominalSpan(display, resolver);
+        return TimelineSemantics::segmentNominalSpan(*display, resolver);
     }
     if (bound->type == ProjectItem::Type::Track) {
         SegmentTimeSpec time;
-        if (const auto* segment = bound->parent ? bound->parent->comp<VSegment>() : nullptr)
+        if (const auto* segment = bound->parent() ? bound->parent()->comp<VSegment>() : nullptr)
             time = segment->segmentTime;
         return TimelineSemantics::trackNominalSpan(*displayTrack(*bound), resolver, time);
     }
@@ -2247,12 +2245,12 @@ bool TimelineEditorPanel::validateClipTarget(ProjectItem* target, int laneIndex,
         if (error) *error = tr("Drop onto a Track lane.");
         return false;
     }
-    if (!target || ProjectManager::instance().findItemByGuid(target->guid) != target) {
+    if (!target || ProjectManager::instance().findItemByGuid(target->guid()) != target) {
         if (error) *error = tr("The dropped target no longer exists.");
         return false;
     }
     ClipLedger clips = track->comp<VTrack>()->clips;
-    Clip clip{QUuid::createUuid(), target->guid, 0, 1};
+    Clip clip{QUuid::createUuid(), target->guid(), 0, 1};
     if (!clips.mintOccurrenceOrdinal(&clip)) {
         if (error) *error = tr("The Track occurrence ordinal space is exhausted.");
         return false;
@@ -2382,7 +2380,7 @@ bool TimelineEditorPanel::placeItem(ProjectItem* target, int laneIndex, int64_t 
         rejectInteraction(tr("The Clip position cannot be represented in this timeline."));
         return false;
     }
-    Clip clip{QUuid::createUuid(), target->guid, std::max<int64_t>(0, start), authoredDuration(target, laneIndex)};
+    Clip clip{QUuid::createUuid(), target->guid(), std::max<int64_t>(0, start), authoredDuration(target, laneIndex)};
     return commitTimelineAction(TimelineEditing::addClip(
         &ProjectManager::instance(), track, clip, this));
 }
@@ -2403,7 +2401,7 @@ bool TimelineEditorPanel::moveClip(int sourceLaneIndex, const QUuid& guid,
         rejectInteraction(tr("The Clip position cannot be represented in the destination Track."));
         return false;
     }
-    return commitClipMoves({{source->guid, destination->guid, guid, std::max<int64_t>(0, start)}});
+    return commitClipMoves({{source->guid(), destination->guid(), guid, std::max<int64_t>(0, start)}});
 }
 
 bool TimelineEditorPanel::resizeClip(int laneIndex, const QUuid& guid,
@@ -2485,8 +2483,8 @@ void TimelineEditorPanel::addTrack()
     auto* track = ProjectManager::instance().createItem(
         boundItem_, QStringLiteral("Track"), ProjectItem::Type::Track);
     if (!track) return;
-    selectLane(track->guid, true);
-    QTimer::singleShot(0, this, [this, guid = track->guid] {
+    selectLane(track->guid(), true);
+    QTimer::singleShot(0, this, [this, guid = track->guid()] {
         if (selectedLaneGuid_ != guid) return;
         headerColumn_->renameLane(guid);
     });
@@ -2577,7 +2575,7 @@ bool TimelineEditorPanel::drillIntoClip(int laneIndex, const QUuid& guid)
     }
     auto viewport = snapshotState();
     viewport.remove(QStringLiteral("drillFrames"));
-    drillPath_.push_back({boundGuid_, ownerTrack->guid, guid, target->guid, viewport});
+    drillPath_.push_back({boundGuid_, ownerTrack->guid(), guid, target->guid(), viewport});
     bindDrillItem(target);
     return true;
 }
@@ -2630,7 +2628,7 @@ PlacementContext TimelineEditorPanel::placementContextForClip(
     if (it == timeline->clips.items.end())
         return {};
     return drillPlacementContext().withNearestOccurrence(
-        {track->guid, it->clipGuid, it->targetGuid});
+        {track->guid(), it->clipGuid, it->targetGuid});
 }
 
 PlacementContext TimelineEditorPanel::placementContextForLane(int laneIndex) const
@@ -2711,19 +2709,19 @@ bool TimelineEditorPanel::reorderLane(int from, int to)
 {
     if (viewKind_ != ViewKind::Segment || from < 0 || to < 0
         || from >= laneCount() || to >= laneCount() || from == to) return false;
-    auto order = boundItem_->children;
+    auto order = boundItem_->children();
     const auto moving = std::find_if(order.begin(), order.end(), [this, from](const auto& child) {
-        return child->guid == laneGuid(from);
+        return child->guid() == laneGuid(from);
     });
     const auto destination = std::find_if(order.begin(), order.end(), [this, to](const auto& child) {
-        return child->guid == laneGuid(to);
+        return child->guid() == laneGuid(to);
     });
     const auto target = std::distance(order.begin(), destination);
     const auto track = *moving;
     order.erase(moving);
     order.insert(order.begin() + target, track);
     QJsonArray guids;
-    for (const auto& child : order) guids.append(child->guid.toString());
+    for (const auto& child : order) guids.append(child->guid().toString());
     const auto result = ActionManager::instance().execute(QStringLiteral("reorder_container_children"),
         {{QStringLiteral("container_path"), boundGuid_.toString()},
          {QStringLiteral("child_order"), guids}}, ActionSource::Internal, this);
@@ -2731,9 +2729,9 @@ bool TimelineEditorPanel::reorderLane(int from, int to)
         rejectInteraction(result.errorMessage);
         return false;
     }
-    selectedLaneGuid_ = track->guid;
+    selectedLaneGuid_ = track->guid();
     rebuild();
-    selectLane(track->guid, true);
+    selectLane(track->guid(), true);
     return true;
 }
 
@@ -2820,7 +2818,7 @@ bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneInd
         return false;
     }
     ProjectData* project = ProjectManager::instance().currentProject();
-    ProjectFileBinding* binding = project
+    const ProjectFileBinding* binding = project
         ? findFileBindingForItem(*project, placement.parent) : nullptr;
     if (!binding) {
         rejectInteraction(tr("Could not resolve an import target for the dropped files."));
@@ -2838,7 +2836,7 @@ bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneInd
             continue;
         const auto& clips = track->comp<VTrack>()->clips.items;
         const auto clip = std::find_if(clips.begin(), clips.end(),
-            [sound](const Clip& entry) { return entry.targetGuid == sound->guid; });
+            [sound](const Clip& entry) { return entry.targetGuid == sound->guid(); });
         if (clip == clips.end()
             || !moveClip(laneIndex, clip->clipGuid, laneIndex, start, disableSnap))
             return false;
@@ -2848,7 +2846,7 @@ bool TimelineEditorPanel::importAudioFiles(const QStringList& files, int laneInd
         rejectInteraction(tr("Imported audio could not be placed as a Clip."));
         return false;
     }
-    setStatusMessage(tr("Imported into %1").arg(track->name), false);
+    setStatusMessage(tr("Imported into %1").arg(track->name()), false);
     return true;
 }
 
@@ -2893,7 +2891,7 @@ void TimelineEditorPanel::publishClipSelection()
 
 void TimelineEditorPanel::bindDrillItem(ProjectItem* item)
 {
-    boundGuid_ = item ? item->guid : QUuid();
+    boundGuid_ = item ? item->guid() : QUuid();
     boundItem_ = item;
     resetView();
     rebuild();
@@ -2921,19 +2919,19 @@ void TimelineEditorPanel::refreshBreadcrumbs()
     if (!drillPath_.empty())
         rootGuid = drillPath_.front().timelineGuid;
     else if (boundItem_)
-        rootGuid = boundItem_->guid;
+        rootGuid = boundItem_->guid();
     if (const ProjectItem* root = manager.findItemByGuid(rootGuid))
-        crumbs.push_back({root->name, 0, drillPath_.empty()});
+        crumbs.push_back({root->name(), 0, drillPath_.empty()});
     else if (boundItem_ && drillPath_.empty())
-        crumbs.push_back({boundItem_->name, 0, true});
+        crumbs.push_back({boundItem_->name(), 0, true});
     for (size_t i = 0; i < drillPath_.size(); ++i) {
         const ProjectItem* item = manager.findItemByGuid(drillPath_[i].targetGuid);
-        crumbs.push_back({item ? item->name : tr("Missing"),
+        crumbs.push_back({item ? item->name() : tr("Missing"),
                           static_cast<int>(i + 1),
                           i + 1 == drillPath_.size()});
     }
     if (crumbs.empty())
-        crumbs.push_back({boundItem_ ? boundItem_->name : tr("Timeline"), 0, true});
+        crumbs.push_back({boundItem_ ? boundItem_->name() : tr("Timeline"), 0, true});
 
     const bool collapse = crumbs.size() > 4
         || (crumbs.size() > 2 && breadcrumbBar_->width() < 320);
@@ -3258,16 +3256,16 @@ void TimelineEditorPanel::rebuild()
     }
 
     if (boundItem_->type == ProjectItem::Type::Track) {
-        lanes_.push_back({boundItem_->guid, boundItem_->objectID, boundItem_->name, boundItem_});
+        lanes_.push_back({boundItem_->guid(), boundItem_->objectID, boundItem_->name(), boundItem_});
         viewKind_ = ViewKind::Track;
         rebuildTimelinePage();
         return;
     }
 
     if (boundItem_->type == ProjectItem::Type::Segment) {
-        for (const auto& child : boundItem_->children) {
+        for (const auto& child : boundItem_->children()) {
             if (child && child->type == ProjectItem::Type::Track)
-                lanes_.push_back({child->guid, child->objectID, child->name, child.get()});
+                lanes_.push_back({child->guid(), child->objectID, child->name(), child.get()});
         }
         viewKind_ = ViewKind::Segment;
         rebuildTimelinePage();
@@ -3276,7 +3274,7 @@ void TimelineEditorPanel::rebuild()
 
     showState(ViewKind::Unsupported,
               tr("%1 cannot be edited in Timeline. Select a Segment or Track.")
-                  .arg(boundItem_->name));
+                  .arg(boundItem_->name()));
 }
 
 void TimelineEditorPanel::refreshTimeControls()
@@ -3390,7 +3388,7 @@ void TimelineEditorPanel::refreshLaneChrome()
     for (int index = 0; index < laneCount(); ++index) {
         if (index < static_cast<int>(lanes_.size()) && laneItem(index)) {
             ProjectItem* track = laneItem(index);
-            lanes_[index].name = track->name;
+            lanes_[index].name = track->name();
         }
     }
     if (hasTimeline()) {

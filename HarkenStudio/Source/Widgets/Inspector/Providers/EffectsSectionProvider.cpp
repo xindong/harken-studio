@@ -125,7 +125,7 @@ public:
 
     void bind(ProjectItem* item, const FieldGroupInspectorView* supplied = nullptr)
     {
-        const QUuid guid = item ? item->guid : QUuid{};
+        const QUuid guid = item ? item->guid() : QUuid{};
         const auto* mix = item ? item->comp<VMixNode>() : nullptr;
         const auto* project = ProjectManager::instance().currentProject();
         const bool grouped = item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type);
@@ -301,7 +301,7 @@ private:
             EffectEntry effect;
             effect.guid = QUuid::createUuid();
             effect.mode = EffectMode::Preset;
-            effect.effectGuid = target->guid;
+            effect.effectGuid = target->guid();
             effects.push_back(effect);
             if (self->commit(std::move(effects))) {
                 self->selected_ = effect.guid;
@@ -319,10 +319,10 @@ private:
         const auto found = std::find_if(effects.begin(), effects.end(),
             [&guid](const EffectEntry& effect) { return effect.guid == guid; });
         if (found == effects.end()
-            || (found->mode == EffectMode::Preset && found->effectGuid == target->guid)) return;
+            || (found->mode == EffectMode::Preset && found->effectGuid == target->guid())) return;
         found->mode = EffectMode::Preset;
         found->custom = EffectDefinition{};
-        found->effectGuid = target->guid;
+        found->effectGuid = target->guid();
         if (!commit(std::move(effects))) rebuild();
     }
 
@@ -394,7 +394,7 @@ private:
                 created->markDirty();
                 emit manager.itemPropertyChanged(created, QStringLiteral("parameters"));
                 found->mode = EffectMode::Preset;
-                found->effectGuid = created->guid;
+                found->effectGuid = created->guid();
                 found->custom = EffectDefinition{};
                 if (!self || self->generation_ != generation || !self->commit(std::move(effects), command.get())) {
                     command->undo();
@@ -428,7 +428,7 @@ private:
         if (effect.mode == EffectMode::Custom)
             return tr("%1 (Local)").arg(EffectChainSemantics::displayName(effect.custom.type));
         const auto* target = presetTarget(effect);
-        return target ? target->name : tr("Missing");
+        return target ? target->name() : tr("Missing");
     }
 
     static QString parameterText(const EffectDefinition& definition)

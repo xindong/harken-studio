@@ -1,6 +1,7 @@
 #include "AssetPipeline/AssetRegistry.h"
 #include "AssetPipeline/PathUtils.h"
 #include "NameValidator.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
@@ -51,7 +52,7 @@ protected:
     QString actionFile(const ProjectItem* item) const
     {
         return QDir(projectRoot_).filePath(QStringLiteral("Actions/")
-            + NameValidator::objectFileName(item->name, item->guid));
+            + NameValidator::objectFileName(item->name(), item->guid()));
     }
 
     QTemporaryDir tempDir_;
@@ -77,7 +78,7 @@ TEST_F(FolderAddressingTest, FailedSaveKeepsCommittedProjectFile)
         nullptr, QStringLiteral("Play_Blocked"), ProjectItem::Type::Action,
         QStringLiteral("Uncommitted"));
     ASSERT_NE(action, nullptr);
-    ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(action->name, action->guid),
+    ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(action->name(), action->guid()),
                                QStringLiteral("Actions")), nullptr);
 
     EXPECT_FALSE(pm.saveProject());
@@ -103,11 +104,11 @@ TEST_F(FolderAddressingTest, FailedSaveRestoresEarlierPackWrites)
     const QByteArray committedPack = firstFile.readAll();
     firstFile.close();
 
-    first->name = QStringLiteral("Play_First_Changed");
+    ASSERT_TRUE(pm.currentProject()->registry().rename(first->guid(), QStringLiteral("Play_First_Changed")));
     first->markDirty();
     auto* folder = pm.currentProject()->findFolderByPath(QStringLiteral("Actions"), QStringLiteral("Blocked"));
     ASSERT_NE(folder, nullptr);
-    ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(blocked->name, blocked->guid),
+    ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(blocked->name(), blocked->guid()),
                                QStringLiteral("Actions")), nullptr);
 
     EXPECT_FALSE(pm.saveProject());
@@ -159,7 +160,7 @@ TEST_F(FolderAddressingTest, FailedSaveRestoresAssetRegistry)
     ASSERT_NE(blocked, nullptr);
     auto* folder = pm.currentProject()->findFolderByPath(QStringLiteral("Actions"), QStringLiteral("Blocked"));
     ASSERT_NE(folder, nullptr);
-    ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(blocked->name, blocked->guid),
+    ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(blocked->name(), blocked->guid()),
                                QStringLiteral("Actions")), nullptr);
 
     EXPECT_FALSE(pm.saveProject());

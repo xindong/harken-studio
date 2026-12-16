@@ -85,7 +85,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         QJsonArray changed;
         *rollbackStep = QJsonObject{
             {"kind", "restore_playable_properties"},
-            {"item_guid", item->guid.toString(QUuid::WithoutBraces)}
+            {"item_guid", item->guid().toString(QUuid::WithoutBraces)}
         };
         const auto locator = PlayablePropertyAuthoringV1::definitionLocator(*item);
         for (const auto* name : {"volume", "pitch", "outputBusVolume", "pan", "mute", "solo"}) {
@@ -114,7 +114,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         rollbackStep->insert("playable", playable);
 
         (*previewEntry)["bus_id"] = static_cast<qint64>(busID);
-        (*previewEntry)["bus_name"] = item->name;
+        (*previewEntry)["bus_name"] = item->name();
         (*previewEntry)["changed_fields"] = changed;
         (*previewEntry)["before"] = before;
         (*previewEntry)["after"] = after;
@@ -145,8 +145,8 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             if (error) *error = QString("Send source '%1' not found").arg(srcBusName);
             return false;
         }
-        const QString srcName = srcItem->name;
-        const QString srcSelector = srcItem->guid.toString(QUuid::WithoutBraces);
+        const QString srcName = srcItem->name();
+        const QString srcSelector = srcItem->guid().toString(QUuid::WithoutBraces);
         const uint32_t srcID  = srcItem->objectID;
 
         const uint32_t targetBusID = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
@@ -246,7 +246,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
                 return false;
             }
             (*previewEntry)["parent_bus_id"] = static_cast<qint64>(parentBusID);
-            (*previewEntry)["parent_bus_name"] = parentItem->name;
+            (*previewEntry)["parent_bus_name"] = parentItem->name();
         }
 
         *rollbackStep = QJsonObject{
@@ -298,28 +298,28 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
                                          buildItemFullPath(project, child));
             return false;
         }
-        if (cmd == QLatin1String("remove_child_from_container") && child->parent != container)
+        if (cmd == QLatin1String("remove_child_from_container") && child->parent() != container)
         {
             if (error) *error = "Child is not currently under the specified container.";
             return false;
         }
-        if (!child->parent)
+        if (!child->parent())
         {
             if (error) *error = "Child has no parent to restore.";
             return false;
         }
 
-        ProjectItem* oldParent = child->parent;
+        ProjectItem* oldParent = child->parent();
 
         *rollbackStep = QJsonObject{
             {"kind", "restore_item_parent"},
             {"child_id", static_cast<qint64>(child->objectID)},
             {"old_parent_id", static_cast<qint64>(oldParent->objectID)}
         };
-        const auto position = std::find_if(oldParent->children.begin(), oldParent->children.end(),
+        const auto position = std::find_if(oldParent->children().begin(), oldParent->children().end(),
             [child](const auto& entry) { return entry.get() == child; });
         (*rollbackStep)["old_child_index"] = static_cast<qint64>(
-            std::distance(oldParent->children.begin(), position));
+            std::distance(oldParent->children().begin(), position));
         if (const auto* selection = oldParent->comp<VSelection>())
             (*rollbackStep)["old_selection"] = selection->toJson();
         if (const auto* timeline = oldParent->comp<VTrack>())
@@ -345,7 +345,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         }
         else
         {
-            ProjectItem* fallbackParent = container->parent;
+            ProjectItem* fallbackParent = container->parent();
             if (!fallbackParent)
             {
                 if (error) *error = "Container has no parent to detach child into.";
@@ -413,7 +413,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         const QJsonObject after{{"value", args.value("value")}, {"present", true}};
         *rollbackStep = QJsonObject{
             {"kind", "restore_playable_properties"},
-            {"item_guid", container->guid.toString(QUuid::WithoutBraces)},
+            {"item_guid", container->guid().toString(QUuid::WithoutBraces)},
             {"playable", QJsonObject{{propertyName, snapshots}}}
         };
 
@@ -456,10 +456,10 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
 
         QJsonArray oldOrderIDs;
         QJsonArray oldOrderGuids;
-        for (const auto& child : container->children)
+        for (const auto& child : container->children())
         {
             oldOrderIDs.append(static_cast<qint64>(itemShortID(child.get())));
-            oldOrderGuids.append(child->guid.toString(QUuid::WithoutBraces));
+            oldOrderGuids.append(child->guid().toString(QUuid::WithoutBraces));
         }
 
         QJsonArray newOrderIDs;
@@ -469,24 +469,24 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             for (const QJsonValue& val : orderIDs)
             {
                 const uint32_t childObjectID = static_cast<uint32_t>(val.toInteger(0));
-                if (std::count_if(container->children.begin(), container->children.end(),
+                if (std::count_if(container->children().begin(), container->children().end(),
                         [childObjectID](const auto& child) { return itemShortID(child.get()) == childObjectID; }) > 1) {
                     if (error) *error = "Ambiguous child name hash; use GUIDs in child_order.";
                     return false;
                 }
-                auto it = std::find_if(container->children.begin(), container->children.end(),
+                auto it = std::find_if(container->children().begin(), container->children().end(),
                     [childObjectID](const std::shared_ptr<ProjectItem>& child) { return itemShortID(child.get()) == childObjectID; });
-                if (it == container->children.end())
+                if (it == container->children().end())
                 {
                     if (error) *error = QString("Child object_id %1 not found in container").arg(childObjectID);
                     return false;
                 }
-                if (selected.contains((*it)->guid))
+                if (selected.contains((*it)->guid()))
                 {
                     if (error) *error = QString("Duplicate child object_id %1 in child_order_ids").arg(childObjectID);
                     return false;
                 }
-                selected.insert((*it)->guid);
+                selected.insert((*it)->guid());
                 newOrderIDs.append(static_cast<qint64>(childObjectID));
             }
         }
@@ -496,35 +496,35 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             {
                 const QString childRef = val.toString();
                 auto matches = project->findItemsBySelector(childRef);
-                std::erase_if(matches, [container](const auto* child) { return child->parent != container; });
+                std::erase_if(matches, [container](const auto* child) { return child->parent() != container; });
                 if (matches.size() > 1) {
                     if (error) *error = "Ambiguous child name or path; use GUIDs in child_order.";
                     return false;
                 }
-                auto it = std::find_if(container->children.begin(), container->children.end(),
+                auto it = std::find_if(container->children().begin(), container->children().end(),
                     [&matches](const std::shared_ptr<ProjectItem>& child) {
                         return matches.size() == 1 && child.get() == matches.front();
                     });
-                if (it == container->children.end())
+                if (it == container->children().end())
                 {
                     if (error) *error = QString("Child '%1' not found in container").arg(childRef);
                     return false;
                 }
                 const uint32_t childShortID = itemShortID(it->get());
-                if (selected.contains((*it)->guid))
+                if (selected.contains((*it)->guid()))
                 {
                     if (error) *error = QString("Duplicate child '%1' in child_order").arg(childRef);
                     return false;
                 }
-                selected.insert((*it)->guid);
+                selected.insert((*it)->guid());
                 newOrderIDs.append(static_cast<qint64>(childShortID));
             }
         }
 
-        for (const auto& child : container->children)
+        for (const auto& child : container->children())
         {
             const uint32_t childShortID = itemShortID(child.get());
-            if (!selected.contains(child->guid))
+            if (!selected.contains(child->guid()))
             {
                 newOrderIDs.append(static_cast<qint64>(childShortID));
             }
@@ -534,7 +534,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             {"kind", "command"},
             {"cmd", "reorder_container_children"},
             {"args", QJsonObject{
-                {"container_path", container->guid.toString(QUuid::WithoutBraces)},
+                {"container_path", container->guid().toString(QUuid::WithoutBraces)},
                 {"child_order", oldOrderGuids}
             }}
         };
@@ -652,7 +652,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
             return false;
         }
 
-        ProjectItem* currentParent = child->parent;
+        ProjectItem* currentParent = child->parent();
         if (currentParent != oldParent)
         {
             if (!ProjectManager::instance().moveItemInternal(

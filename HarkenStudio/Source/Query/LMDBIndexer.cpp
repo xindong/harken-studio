@@ -89,7 +89,7 @@ QStringList LMDBIndexer::generateTrigrams(const QString& word)
 QByteArray LMDBIndexer::packObjectMeta(const ProjectItem* item, const QString& searchText)
 {
     QByteArray packed;
-    QByteArray nameUtf8 = item->name.toUtf8();
+    QByteArray nameUtf8 = item->name().toUtf8();
 
     packed.resize(4 + 2 + 2 + nameUtf8.size());
     char* p = packed.data();
@@ -120,10 +120,10 @@ QString LMDBIndexer::buildSearchText(const ProjectItem* item, const ProjectData*
 {
     if (!item) return {};
 
-    QString searchText = item->name;
+    QString searchText = item->name();
     const QString path = item->type == ProjectItem::Type::Sound
         ? item->sourcePath
-        : project && !item->parent ? project->itemFolderPath(item) : QString{};
+        : project && !item->parent() ? project->itemFolderPath(item) : QString{};
     if (!path.isEmpty())
         searchText += QLatin1Char(' ') + path;
 
@@ -219,7 +219,7 @@ void LMDBIndexer::collectAllItems(const ProjectItem* root,
 {
     if (!root) return;
     out.push_back(root);
-    for (const auto& child : root->children)
+    for (const auto& child : root->children())
         collectAllItems(child.get(), out);
 }
 

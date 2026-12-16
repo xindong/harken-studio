@@ -48,7 +48,7 @@ const PropertyDescriptor& selectionModeDescriptor()
 QString itemName(const QUuid& guid)
 {
     const auto* item = ProjectManager::instance().findItemByGuid(guid);
-    return item ? item->name : QObject::tr("(missing)");
+    return item ? item->name() : QObject::tr("(missing)");
 }
 
 QString cellText(const QUuid& axis, const DiscreteGridCell& cell)
@@ -76,7 +76,7 @@ public:
 
     void bind(const ProjectItem* item)
     {
-        item_ = item ? item->guid : QUuid{};
+        item_ = item ? item->guid() : QUuid{};
         refresh();
     }
 
@@ -327,7 +327,7 @@ public:
         selections_ = new SelectionsPreview(this);
         selectionsMark_ = new PlatformLocalMarker(this);
         selectionsMark_->setValuesView([this](QGridLayout* grid, QWidget* popup, const QList<PlatformMarkValue>& values) {
-            showSelectionDifferences(boundItem_ ? boundItem_->guid : QUuid{}, grid, popup, values);
+            showSelectionDifferences(boundItem_ ? boundItem_->guid() : QUuid{}, grid, popup, values);
         });
         selectionsRow_ = makeInspectorFormRow(
             this, QStringLiteral("selections"), tr("Selections"),
@@ -501,9 +501,9 @@ public:
         ensurePanelConnections();
         boundItem_ = item;
         const PropertyDescriptor& descriptor = selectionModeDescriptor();
-        const QUuid guid = item ? item->guid : QUuid();
+        const QUuid guid = item ? item->guid() : QUuid();
         const auto type = item ? item->type : ProjectItem::Type::Container;
-        const QString name = item ? item->name : QString();
+        const QString name = item ? item->name() : QString();
         ContextInfo::tag(
             modeRow_, ContextTopic::forField(
                 descriptor.ownerComponent, descriptor.field, descriptor.label,

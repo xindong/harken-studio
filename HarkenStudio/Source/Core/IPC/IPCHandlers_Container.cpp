@@ -42,10 +42,10 @@ QJsonObject IPCServer::handleGetContainerInfo(const QJsonObject& args)
     }
 
     QJsonArray children;
-    for (const auto& child : container->children)
+    for (const auto& child : container->children())
     {
         QJsonObject childObj;
-        childObj["name"] = child->name;
+        childObj["name"] = child->name();
         childObj["type"] = itemTypeToString(child->type);
         childObj["object_id"] = static_cast<qint64>(itemShortID(child.get()));
         childObj["authoring_handle"] = static_cast<qint64>(child->objectID);
@@ -55,15 +55,15 @@ QJsonObject IPCServer::handleGetContainerInfo(const QJsonObject& args)
     }
 
     QJsonObject result;
-    result["name"] = container->name;
+    result["name"] = container->name();
     result["type"] = itemTypeToString(container->type);
     result["object_id"] = static_cast<qint64>(itemShortID(container));
     result["authoring_handle"] = static_cast<qint64>(container->objectID);
     result["path"] = buildItemFullPath(project, container);
     result["asset_path"] = container->type == ProjectItem::Type::Sound ? container->sourcePath
-        : container->parent ? QString{} : project->itemFolderPath(container);
+        : container->parent() ? QString{} : project->itemFolderPath(container);
     result["children"] = children;
-    result["child_count"] = static_cast<int>(container->children.size());
+    result["child_count"] = static_cast<int>(container->children().size());
 
     return successResponse(result);
 }

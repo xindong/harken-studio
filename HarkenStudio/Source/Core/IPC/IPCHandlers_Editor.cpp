@@ -174,7 +174,7 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
     }
 
     return successResponse(QJsonObject{
-        {"name", actionItem->name},
+        {"name", actionItem->name()},
         {"found", true},
         {"actions", actionsArray},
         {"steps", actionComponent ? ActionStepEditing::stepsToJson(actionComponent->steps) : QJsonArray{}},
@@ -201,8 +201,8 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
     std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
         if (!item) return;
         if (item->type == ProjectItem::Type::Action)
-            actions.append(item->name);
-        for (const auto& child : item->children)
+            actions.append(item->name());
+        for (const auto& child : item->children())
             collect(child.get());
     };
     for (const auto* binding : project->allFileBindings()) {

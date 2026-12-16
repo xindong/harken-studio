@@ -354,7 +354,7 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
     }
     harken::studio::project_schema::InputNode node;
     node.kind = *kind;
-    node.guid = authoringGuid(item.guid);
+    node.guid = authoringGuid(item.guid());
     node.editorOrder = editorOrder;
     if (!harken::studio::bridge::copyStudioDefinitionPayload(
             item, scope, index, groups, *request->identityIndex, &node, error,
@@ -363,7 +363,7 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
     }
     if (!exportPresetReferences) {
         auto& effects = request->previewEffects[item.runtimeId()];
-        const auto& entries = groups.definitions.at(toFieldGroupGuid(item.guid)).effects.effects.entries();
+        const auto& entries = groups.definitions.at(toFieldGroupGuid(item.guid())).effects.effects.entries();
         for (std::size_t i = 0; i < node.signalGraph.nodes.size(); ++i) {
             const auto& compiled = node.signalGraph.nodes[i];
             const auto& authored = entries[i];
@@ -394,11 +394,11 @@ bool buildDefinitionNode(ProjectItem& item, const ProjectIndex& index,
     std::sort(ownedChildren.begin(), ownedChildren.end(), [](const auto* a, const auto* b) {
         if (a->runtimeId() != b->runtimeId())
             return a->runtimeId() < b->runtimeId();
-        return a->guid.toString() < b->guid.toString();
+        return a->guid().toString() < b->guid().toString();
     });
     for (ProjectItem* child : ownedChildren) {
         harken::studio::project_schema::InputOwnershipEdge edge;
-        edge.childGuid = authoringGuid(child->guid);
+        edge.childGuid = authoringGuid(child->guid());
         node.ownedChildren.push_back(std::move(edge));
     }
     if (*kind == ContentKind::Container) {
@@ -724,7 +724,7 @@ bool appendBasicTransitionProgram(
         const auto found = std::find_if(
             children->second.begin(), children->second.end(),
             [&](const ProjectItem* child) {
-                return child != nullptr && child->guid == guid;
+                return child != nullptr && child->guid() == guid;
             });
         if (found == children->second.end() || *found == nullptr ||
             harken::studio::types::IsNull((*found)->runtimeId())) {
@@ -1049,7 +1049,7 @@ bool buildContainerAuthoring(ProjectItem& item, const ProjectIndex& index,
                     const auto value = GridSemantics::discreteCellValue(*sourceCell, variable);
                     if (!value || !variable || *value < variable->rangeMin || *value > variable->rangeMax) {
                         setError(error, QStringLiteral("Grid '%1' row %2 axis %3 references a missing or out-of-range Label")
-                            .arg(item.name).arg(rowIndex + 1).arg(axis + 1));
+                            .arg(item.name()).arg(rowIndex + 1).arg(axis + 1));
                         return false;
                     }
                     cell.kind = harken::studio::build::DiscreteCellKindV1::Exact;
@@ -1283,12 +1283,12 @@ ActionBuildClosure actionBuildClosure(
             } else if (item->type == ProjectItem::Type::Variable) {
                 closure.variables.insert(item->runtimeId());
             } else if (contentKind(item->type)) {
-                self(item->parent, false, self);
+                self(item->parent(), false, self);
                 if (const auto* mix = item->comp<VMixNode>())
                     for (const auto& binding : mix->bindings.entries())
                         self(byGuid(binding.variable), true, self);
             } else if (item->type == ProjectItem::Type::None) {
-                self(item->parent, false, self);
+                self(item->parent(), false, self);
             }
         }
         if (!descendants || !contentKind(item->type)
@@ -1367,7 +1367,7 @@ bool appendActionPrograms(
                         : QString::number(sourceStep.targetObjectID);
                     setError(error, QStringLiteral(
                         "Action '%1' step %2 (%3 target '%4'): %5")
-                        .arg(item->name).arg(stepIndex)
+                        .arg(item->name()).arg(stepIndex)
                         .arg(sourceStep.typeString(), target, reason));
                     if (options && options->isolateUnavailable) {
                         unavailableActions.insert(action.actionStableId);
@@ -1389,7 +1389,7 @@ bool appendActionPrograms(
                         setStatus(status, CurrentWorldBuildStatus::CapabilityUnavailable);
                         setError(error, QStringLiteral(
                             "Action '%1' step %2 (%3 target '%4'): %5 requires an updated Engine marker scheduling contract")
-                            .arg(item->name).arg(stepIndex)
+                            .arg(item->name()).arg(stepIndex)
                             .arg(sourceStep.typeString(), target)
                             .arg(sourceStep.quantize.timing == QuantizeTiming::EntryMarker
                                      ? QStringLiteral("Entry Marker") : QStringLiteral("Exit Marker")));
@@ -1408,7 +1408,7 @@ bool appendActionPrograms(
                         setStatus(status, CurrentWorldBuildStatus::CapabilityUnavailable);
                         setError(error, QStringLiteral(
                             "Action '%1' step %2 (%3 target '%4', timing %5): timing is not supported for this opcode")
-                            .arg(item->name).arg(stepIndex)
+                            .arg(item->name()).arg(stepIndex)
                             .arg(sourceStep.typeString(), target)
                             .arg(static_cast<std::uint32_t>(*timing)));
                         return false;
@@ -1428,7 +1428,7 @@ bool appendActionPrograms(
                             : QString::number(sourceStep.quantize.referenceObjectID);
                         setError(error, QStringLiteral(
                             "Action '%1' step %2 (%3 quantize reference '%4'): %5")
-                            .arg(item->name).arg(stepIndex)
+                            .arg(item->name()).arg(stepIndex)
                             .arg(sourceStep.typeString(), reference, reason));
                         if (options && options->isolateUnavailable) {
                             unavailableActions.insert(action.actionStableId);
@@ -1680,7 +1680,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
                 ? nullptr : parentIt->second;
         }
         if (parent == nullptr)
-            request->project.roots.push_back(authoringGuid(item->guid));
+            request->project.roots.push_back(authoringGuid(item->guid()));
     }
 
     std::unordered_set<ProjectItem*> visited;
@@ -1706,12 +1706,12 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
             variable.defaultValue = source->defaultValue;
             request->variables.push_back(variable);
         }
-        for (const auto& child : root->children)
+        for (const auto& child : root->children())
             self(child.get(), self);
     };
     if (project.root)
         collectVariables(project.root.get(), collectVariables);
-    for (ProjectFileBinding* binding : project.allFileBindings()) {
+    for (const ProjectFileBinding* binding : project.allFileBindings()) {
         if (binding != nullptr && binding->rootItem)
             collectVariables(binding->rootItem.get(), collectVariables);
     }
@@ -1731,7 +1731,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         const auto targetBytes = harken::studio::types::ObjectIdBytes(target);
         QByteArray name("harken-preview-ducking-v1:");
         name.append(reinterpret_cast<const char*>(targetBytes.data()), static_cast<qsizetype>(targetBytes.size()));
-        const auto relation = runtimeObjectId(QUuid::createUuidV5(source.guid, name));
+        const auto relation = runtimeObjectId(QUuid::createUuidV5(source.guid(), name));
         request->duckingSends.push_back({relation, kind, source.runtimeId(), target, level});
     };
     // Send inheritance is resolved at the Sound, just as for ordinary Mix.
@@ -1760,7 +1760,7 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
             const auto handle = route.targetBusID;
             const auto* target = request->identityIndex->findBySourceHandle(
                 harken::studio::project_schema::RuntimeIdentityKindV1::Bus,
-                handle == kMasterBusID ? project.busses.front().rootItem->objectID : static_cast<std::uint32_t>(handle));
+                handle == kMasterBusID ? project.busses().front().rootItem->objectID : static_cast<std::uint32_t>(handle));
             if (!target) {
                 setError(error, QStringLiteral("Bus Ducking target identity is missing"));
                 return {};
@@ -1898,7 +1898,7 @@ bool readCurrentWorldScalarUpdate(
         : std::nullopt;
     if (!state || harken::studio::types::IsNull(item.runtimeId()))
         return false;
-    *output = {authoringGuid(item.guid), item.runtimeId(), propertyId,
+    *output = {authoringGuid(item.guid()), item.runtimeId(), propertyId,
                state->present,
                state->present ? static_cast<float>(state->value.toDouble()) : 0.0f};
     return true;

@@ -45,18 +45,32 @@ void ensureApp()
     static QApplication app(argc, argv);
 }
 
-std::shared_ptr<ProjectItem> addChild(ProjectItem& parent,
+std::shared_ptr<ProjectItem> addDetachedChild(ProjectItem& parent,
+                                              const char* name,
+                                              ProjectItem::Type type)
+{
+    harken::studio::ObjectRegistry detached;
+    auto child = detached.create(type, QLatin1String(name), QUuid::createUuid());
+    child->attachDefaultComponents();
+    EXPECT_TRUE(detached.attachDetachedChild(parent, child));
+    if (parent.type == ProjectItem::Type::Container) {
+        EXPECT_TRUE(harken::studio::PlayablePropertyAuthoringV1::addContainerChildOccurrence(
+            parent, child->guid()));
+    }
+    return child;
+}
+
+std::shared_ptr<ProjectItem> addChild(ProjectData& project,
+                                      ProjectItem& parent,
                                       const char* name,
                                       ProjectItem::Type type)
 {
-    auto child = std::make_shared<ProjectItem>(QLatin1String(name), type);
+    auto child = project.registry().create(type, QLatin1String(name), QUuid::createUuid());
     child->attachDefaultComponents();
-    child->guid = QUuid::createUuid();
-    child->parent = &parent;
-    parent.children.push_back(child);
+    EXPECT_TRUE(project.registry().attach(child, parent.guid()));
     if (parent.type == ProjectItem::Type::Container) {
         EXPECT_TRUE(harken::studio::PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-            parent, child->guid));
+            parent, child->guid()));
     }
     return child;
 }
@@ -93,11 +107,12 @@ TEST(ProjectSerialization, NewProjectIdentityRemainsStableAcrossSaves)
     ProjectData project = HarkenTest::projectWithPlatforms();
     project.name = QStringLiteral("Identity");
     project.projectPath = QDir(tempDir.path()).filePath(QStringLiteral("Identity.hsp"));
-    auto master = std::make_shared<ProjectItem>(QStringLiteral("Master"), ProjectItem::Type::Bus);
+    auto master = project.registry().create(
+        ProjectItem::Type::Bus, QStringLiteral("Master"),
+        harken::studio::authoringUuid(harkentest::StudioObjectId(1)));
     master->objectID = 1;
-    master->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(1));
     master->attachDefaultComponents();
-    project.busses.push_back({master, QStringLiteral("Busses")});
+    ASSERT_TRUE(project.registry().attachRoot(master, harken::studio::ItemTypeCatalog::Bucket::Busses));
 
     harken::studio::ProjectSerializer serializer;
     ASSERT_TRUE(serializer.prepareProjectSave(project.projectPath, project))
@@ -230,7 +245,8 @@ TEST(ProjectSerialization, DuplicateTransitionEndpointsRejectItemLoad)
 {
     ProjectItem container(QStringLiteral("Container"),
                           ProjectItem::Type::Container);
-    container.guid = QUuid::createUuid();
+    harken::studio::ObjectRegistry detached;
+    ASSERT_TRUE(detached.setDetachedIdentity(container, QUuid::createUuid(), container.name()));
     container.attachDefaultComponents();
     harken::studio::TransitionRuleDef override = harken::studio::canonicalTransitionRule();
     override.source = QUuid::createUuid();
@@ -259,15 +275,16 @@ TEST(ProjectSerialization, NestedTreeDeserializationRestoresParentLinks)
 {
     ProjectItem layer(QStringLiteral("Amb_Field"), ProjectItem::Type::Layer);
     layer.attachDefaultComponents();
-    layer.guid = QUuid::createUuid();
+    harken::studio::ObjectRegistry detached;
+    ASSERT_TRUE(detached.setDetachedIdentity(layer, QUuid::createUuid(), layer.name()));
 
-    addChild(layer, "Amb_Rain", ProjectItem::Type::Sound);
-    auto birds = addChild(layer, "Birds", ProjectItem::Type::Container);
-    addChild(*birds, "Chirp_A", ProjectItem::Type::Sound);
-    auto seq   = addChild(*birds, "Seq", ProjectItem::Type::Track);
-    auto intro = addChild(*seq, "Intro", ProjectItem::Type::Segment);
-    auto tail  = addChild(*intro, "Tail", ProjectItem::Type::Track);
-    addChild(*tail, "Tail_Hit", ProjectItem::Type::Sound);
+    addDetachedChild(layer, "Amb_Rain", ProjectItem::Type::Sound);
+    auto birds = addDetachedChild(layer, "Birds", ProjectItem::Type::Container);
+    addDetachedChild(*birds, "Chirp_A", ProjectItem::Type::Sound);
+    auto seq   = addDetachedChild(*birds, "Seq", ProjectItem::Type::Track);
+    auto intro = addDetachedChild(*seq, "Intro", ProjectItem::Type::Segment);
+    auto tail  = addDetachedChild(*intro, "Tail", ProjectItem::Type::Track);
+    addDetachedChild(*tail, "Tail_Hit", ProjectItem::Type::Sound);
 
     harken::studio::ProjectSerializer serializer;
 
@@ -275,7 +292,7 @@ TEST(ProjectSerialization, NestedTreeDeserializationRestoresParentLinks)
         [&](const ProjectItem& node) {
             QJsonObject json = serializer.audioItemToJson(node);
             QJsonArray children;
-            for (const auto& child : node.children)
+            for (const auto& child : node.children())
                 children.append(inlineWindowForm(*child));
             json[QStringLiteral("children")] = children;
             return json;
@@ -286,21 +303,21 @@ TEST(ProjectSerialization, NestedTreeDeserializationRestoresParentLinks)
     ProjectItem reloaded(QString(), ProjectItem::Type::Layer);
     ASSERT_TRUE(serializer.audioItemFromJson(json, reloaded));
 
-    ASSERT_EQ(reloaded.children.size(), 2u);
-    const auto& birds2 = reloaded.children[1];
-    EXPECT_EQ(birds2->parent, &reloaded);
+    ASSERT_EQ(reloaded.children().size(), 2u);
+    const auto& birds2 = reloaded.children()[1];
+    EXPECT_EQ(birds2->parent(), &reloaded);
 
-    ASSERT_EQ(birds2->children.size(), 2u);
-    const auto& seq2 = birds2->children[1];
+    ASSERT_EQ(birds2->children().size(), 2u);
+    const auto& seq2 = birds2->children()[1];
 
-    ASSERT_EQ(seq2->children.size(), 1u);
-    const auto& intro2 = seq2->children[0];
-    EXPECT_EQ(intro2->parent, seq2.get());
+    ASSERT_EQ(seq2->children().size(), 1u);
+    const auto& intro2 = seq2->children()[0];
+    EXPECT_EQ(intro2->parent(), seq2.get());
 
-    ASSERT_EQ(intro2->children.size(), 1u);
-    const auto& tail2 = intro2->children[0];
-    ASSERT_EQ(tail2->children.size(), 1u);
-    EXPECT_EQ(tail2->children[0]->parent, tail2.get());
+    ASSERT_EQ(intro2->children().size(), 1u);
+    const auto& tail2 = intro2->children()[0];
+    ASSERT_EQ(tail2->children().size(), 1u);
+    EXPECT_EQ(tail2->children()[0]->parent(), tail2.get());
 }
 
 TEST(ProjectSerialization, RejectsOrphanContentPackWithoutChangingDisk)
@@ -362,15 +379,11 @@ namespace {
 std::shared_ptr<ProjectItem> addSaveStateRoot(
     ProjectData& project, const QString& name, ProjectItem::Type type, uint32_t objectId)
 {
-    auto item = std::make_shared<ProjectItem>(name, type);
+    auto item = project.registry().create(type, name, QUuid::createUuid());
     item->objectID = objectId;
-    item->guid = QUuid::createUuid();
     item->attachDefaultComponents();
-    auto* bucket = project.getBucketForType(type);
-    const size_t idx = bucket->size();
-    bucket->push_back({item, project.folderNameForBucket(bucket)});
-    project.registry().registerSubtree(item.get());
-    project.registry().setRootBindingIndex(item->guid, idx);
+    EXPECT_TRUE(project.registry().attachRoot(
+        item, harken::studio::ItemTypeCatalog::bucketOf(type)));
     return item;
 }
 
@@ -388,9 +401,9 @@ protected:
                 == harken::studio::ItemTypeCatalog::Bucket::Layers) {
                 auto json = serializer.audioItemToJson(item);
                 if (json.isEmpty()) return false;
-                serializedItems.insert(item.guid, std::move(json));
+                serializedItems.insert(item.guid(), std::move(json));
             }
-            for (const auto& child : item.children)
+            for (const auto& child : item.children())
                 if (!self(self, *child)) return false;
             return true;
         };
@@ -459,29 +472,29 @@ TEST_P(ProjectSerializationSavedState, SavedContentFollowsPersistentIdentityAndH
     ProjectData project = HarkenTest::projectWithPlatforms();
     const auto left = addSaveStateRoot(project, QStringLiteral("Left"), ProjectItem::Type::Layer, 1);
     const auto right = addSaveStateRoot(project, QStringLiteral("Right"), ProjectItem::Type::Layer, 2);
-    auto sound = addChild(*left, "Tone", ProjectItem::Type::Sound);
+    auto sound = addChild(project, *left, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 3;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
-    const auto sibling = addChild(*left, "Tail", ProjectItem::Type::Sound);
+    const auto sibling = addChild(project, *left, "Tail", ProjectItem::Type::Sound);
     sibling->objectID = 4;
     sibling->parentRef.kind = harken::studio::ParentRef::Kind::Item;
     const auto action = addSaveStateRoot(project, QStringLiteral("PlayTone"), ProjectItem::Type::Action, 5);
     harken::studio::VActionStep step;
     step.targetObjectID = sound->objectID;
-    step.targetName = sound->name;
+    step.targetName = sound->name();
     action->comp<harken::studio::VAction>()->steps.push_back(step);
     auto& target = action->comp<harken::studio::VAction>()->steps.front();
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
 
-    sound->name = QStringLiteral("RenamedTone");
-    target.targetName = sound->name;
+    ASSERT_TRUE(project.registry().rename(sound->guid(), QStringLiteral("RenamedTone")));
+    target.targetName = sound->name();
     saved.refresh(project);
     EXPECT_TRUE(sound->isDirtyObject());
     EXPECT_FALSE(left->isDirtyObject());
     EXPECT_FALSE(action->isDirtyObject());
-    sound->name = QStringLiteral("Tone");
-    target.targetName = sound->name;
+    ASSERT_TRUE(project.registry().rename(sound->guid(), QStringLiteral("Tone")));
+    target.targetName = sound->name();
     sound->objectID = 103;
     target.targetObjectID = sound->objectID;
     saved.refresh(project);
@@ -494,53 +507,50 @@ TEST_P(ProjectSerializationSavedState, SavedContentFollowsPersistentIdentityAndH
     ASSERT_FALSE(content.isEmpty());
     auto restored = std::make_shared<ProjectItem>();
     ASSERT_TRUE(serializer.projectItemFromJson(content, *restored));
-    restored->parent = left.get();
     restored->markDirty();
-    left->children[0] = restored;
+    ASSERT_NE(project.registry().detach(sound->guid()), nullptr);
+    ASSERT_TRUE(project.registry().attach(restored, left->guid(), 0));
     sound = restored;
     saved.refresh(project);
     EXPECT_FALSE(sound->isDirtyObject());
     EXPECT_FALSE(left->isDirtyObject());
     EXPECT_FALSE(action->isDirtyObject());
 
-    std::swap(left->children[0], left->children[1]);
+    ASSERT_TRUE(project.registry().reorderChildren(left->guid(), {sibling, sound}));
     saved.refresh(project);
     EXPECT_TRUE(left->isDirtyObject());
     EXPECT_FALSE(sound->isDirtyObject());
     EXPECT_FALSE(sibling->isDirtyObject());
-    std::swap(left->children[0], left->children[1]);
+    ASSERT_TRUE(project.registry().reorderChildren(left->guid(), {sound, sibling}));
     saved.refresh(project);
     EXPECT_FALSE(left->isDirtyObject());
 
-    left->children.erase(left->children.begin());
-    right->children.push_back(sound);
-    sound->parent = right.get();
+    ASSERT_TRUE(project.registry().move(sound->guid(), right->guid()));
     saved.refresh(project);
     EXPECT_TRUE(left->isDirtyObject());
     EXPECT_TRUE(right->isDirtyObject());
     EXPECT_TRUE(sound->isDirtyObject());
     EXPECT_FALSE(action->isDirtyObject());
-    right->children.clear();
-    left->children.insert(left->children.begin(), sound);
-    sound->parent = left.get();
+    ASSERT_TRUE(project.registry().move(sound->guid(), left->guid(), 0));
     saved.refresh(project);
     EXPECT_FALSE(left->isDirtyObject());
     EXPECT_FALSE(right->isDirtyObject());
     EXPECT_FALSE(sound->isDirtyObject());
 
     target.targetObjectID = sibling->objectID;
-    target.targetName = sibling->name;
+    target.targetName = sibling->name();
     saved.refresh(project);
     EXPECT_TRUE(action->isDirtyObject());
     target.targetObjectID = sound->objectID;
-    target.targetName = sound->name;
+    target.targetName = sound->name();
     saved.refresh(project);
     EXPECT_FALSE(action->isDirtyObject());
 
-    left->children.pop_back();
+    auto detachedSibling = project.registry().detach(sibling->guid());
+    ASSERT_EQ(detachedSibling, sibling);
     saved.refresh(project);
     EXPECT_TRUE(left->isDirtyObject());
-    left->children.push_back(sibling);
+    ASSERT_TRUE(project.registry().attach(detachedSibling, left->guid()));
     saved.refresh(project);
     EXPECT_FALSE(left->isDirtyObject());
     EXPECT_FALSE(sibling->isDirtyObject());
@@ -550,24 +560,25 @@ TEST_P(ProjectSerializationSavedState, FailedContentCapturePreservesTheLastSucce
 {
     ProjectData project = HarkenTest::projectWithPlatforms();
     const auto layer = addSaveStateRoot(project, QStringLiteral("Layer"), ProjectItem::Type::Layer, 1);
-    const auto sound = addChild(*layer, "Tone", ProjectItem::Type::Sound);
+    const auto sound = addChild(project, *layer, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 2;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
-    project.registry().registerSubtree(sound.get());
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
     sound->notes = QStringLiteral("Pending content");
     saved.refresh(project);
     EXPECT_TRUE(sound->isDirtyObject());
 
-    const QUuid identity = sound->guid;
-    sound->guid = layer->guid;
+    const QUuid identity = sound->guid();
+    project.registry().clear();
+    ASSERT_TRUE(project.registry().setDetachedIdentity(*sound, layer->guid(), sound->name()));
     layer->notes = QStringLiteral("Pending parent content");
     EXPECT_TRUE(saved.refresh(project).isEmpty());
     EXPECT_FALSE(layer->isDirtyObject());
     EXPECT_TRUE(sound->isDirtyObject());
     EXPECT_FALSE(markSaved(saved, project));
-    sound->guid = identity;
+    ASSERT_TRUE(project.registry().setDetachedIdentity(*sound, identity, sound->name()));
+    ASSERT_TRUE(project.registry().loadFromProject(project));
     layer->notes.clear();
     sound->notes.clear();
     saved.refresh(project);
@@ -599,17 +610,16 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
 {
     ProjectData project = HarkenTest::projectWithPlatforms();
     const auto layer = addSaveStateRoot(project, QStringLiteral("Layer"), ProjectItem::Type::Layer, 1);
-    const auto sound = addChild(*layer, "Tone", ProjectItem::Type::Sound);
+    const auto sound = addChild(project, *layer, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 2;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
-    project.registry().registerSubtree(sound.get());
     const auto other = addSaveStateRoot(project, QStringLiteral("Other"), ProjectItem::Type::Sound, 3);
     const QList<ProjectItem*> items{layer.get(), sound.get(), other.get()};
     harken::studio::ProjectItemSaveState scoped;
     harken::studio::ProjectItemSaveState full;
     ASSERT_TRUE(markSaved(scoped, project));
     ASSERT_TRUE(full.markSaved(project));
-    const QSet<QUuid> writes{sound->guid};
+    const QSet<QUuid> writes{sound->guid()};
     const auto compare = [&](bool exact = true) {
         QList<bool> before;
         for (auto* item : items) before.append(item->dirtyBit);
@@ -649,11 +659,11 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
     compare();
     EXPECT_FALSE(other->dirtyBit);
     other->notes = QStringLiteral("Temporary authoring preview");
-    scoped.recordPreview(other->guid);
+    scoped.recordPreview(other->guid());
     compare();
     EXPECT_TRUE(other->dirtyBit);
     other->notes.clear();
-    scoped.recordPreview(other->guid);
+    scoped.recordPreview(other->guid());
     compare();
     EXPECT_FALSE(other->dirtyBit);
     sound->notes = QStringLiteral("Previously dirty owner");
@@ -670,20 +680,22 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
     sound->notes.clear();
     compare();
     EXPECT_FALSE(sound->dirtyBit);
-    other->name = QStringLiteral("Renamed");
+    ASSERT_TRUE(project.registry().rename(other->guid(), QStringLiteral("Renamed")));
     scoped.invalidate();
     compare();
-    other->name = QStringLiteral("Other");
+    ASSERT_TRUE(project.registry().rename(other->guid(), QStringLiteral("Other")));
     compare(false);
     layer->color = 0x123456;
     compare(false);
     layer->color = 0;
     compare();
-    const auto otherGuid = other->guid;
-    other->guid = sound->guid;
+    const auto otherGuid = other->guid();
+    project.registry().clear();
+    ASSERT_TRUE(project.registry().setDetachedIdentity(*other, sound->guid(), other->name()));
     layer->color = 0x654321;
     compare(false);
-    other->guid = otherGuid;
+    ASSERT_TRUE(project.registry().setDetachedIdentity(*other, otherGuid, other->name()));
+    ASSERT_TRUE(project.registry().loadFromProject(project));
     compare();
 }
 
@@ -702,23 +714,23 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     EXPECT_FALSE(saved.refreshPending(project).isEmpty());
     EXPECT_FALSE(sound->dirtyBit);
     EXPECT_TRUE(action->dirtyBit);
-    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid}));
+    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid()}));
 
     sound->notes = QStringLiteral("Saved content");
     saved.recordChange(project, sound.get());
     saved.refreshPending(project);
     EXPECT_TRUE(sound->dirtyBit);
     const QHash<QUuid, QJsonObject> captured{
-        {sound->guid, saved.serializer().projectItemToJson(*sound, false)}};
-    EXPECT_FALSE(saved.acceptSaved(project, {sound->guid, QUuid::createUuid()},
+        {sound->guid(), saved.serializer().projectItemToJson(*sound, false)}};
+    EXPECT_FALSE(saved.acceptSaved(project, {sound->guid(), QUuid::createUuid()},
                                    saved.serializer(), captured));
-    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid, action->guid}));
+    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid(), action->guid()}));
     QHash<QUuid, QJsonObject> accepted;
-    ASSERT_TRUE(saved.prepareAccepted(project, {sound->guid}, saved.serializer(), captured, &accepted));
-    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid, action->guid}));
+    ASSERT_TRUE(saved.prepareAccepted(project, {sound->guid()}, saved.serializer(), captured, &accepted));
+    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid(), action->guid()}));
     EXPECT_TRUE(sound->dirtyBit);
     saved.publishAccepted(accepted);
-    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid}));
+    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid()}));
     saved.recordChange(project, sound.get());
     saved.refreshPending(project);
     EXPECT_FALSE(sound->dirtyBit);
@@ -728,12 +740,12 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     EXPECT_TRUE(saved.candidates().isEmpty());
 
     sound->notes.clear();
-    saved.recordPreview(sound->guid);
+    saved.recordPreview(sound->guid());
     saved.refreshPending(project);
     EXPECT_TRUE(sound->dirtyBit);
-    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid}));
+    EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid()}));
     sound->notes = QStringLiteral("Saved content");
-    saved.recordPreview(sound->guid);
+    saved.recordPreview(sound->guid());
     saved.refreshPending(project);
     EXPECT_FALSE(sound->dirtyBit);
     EXPECT_TRUE(saved.candidates().isEmpty());
@@ -743,21 +755,18 @@ TEST_P(ProjectSerializationSavedState, StructuralInvalidationRefreshesIdentityWi
 {
     ProjectData project = HarkenTest::projectWithPlatforms();
     const auto layer = addSaveStateRoot(project, QStringLiteral("Layer"), ProjectItem::Type::Layer, 1);
-    auto sound = addChild(*layer, "Tone", ProjectItem::Type::Sound);
+    auto sound = addChild(project, *layer, "Tone", ProjectItem::Type::Sound);
     sound->objectID = 2;
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
-    project.registry().registerSubtree(sound.get());
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
-    const auto identity = sound->guid;
+    const auto identity = sound->guid();
     const auto content = saved.serializer().projectItemToJson(*sound, false);
     auto restored = std::make_shared<ProjectItem>();
     ASSERT_TRUE(saved.serializer().projectItemFromJson(content, *restored));
-    restored->parent = layer.get();
     restored->markDirty();
-    project.registry().unregisterSubtree(sound.get());
-    layer->children[0] = restored;
-    project.registry().registerSubtree(restored.get());
+    ASSERT_NE(project.registry().detach(sound->guid()), nullptr);
+    ASSERT_TRUE(project.registry().attach(restored, layer->guid(), 0));
     sound.reset();
     saved.invalidate();
     EXPECT_EQ(saved.findItem(project, identity), nullptr);
@@ -780,7 +789,8 @@ INSTANTIATE_TEST_SUITE_P(SerializationSources, ProjectSerializationSavedState,
 TEST(ProjectSerialization, ReusedSerializerObservesAuthoringChangesAndOwnsReturnedDocuments)
 {
     ProjectItem item(QStringLiteral("Layer"), ProjectItem::Type::Layer);
-    item.guid = QUuid::createUuid();
+    harken::studio::ObjectRegistry detached;
+    ASSERT_TRUE(detached.setDetachedIdentity(item, QUuid::createUuid(), item.name()));
     item.attachDefaultComponents();
     harken::studio::ProjectSerializer reused;
     const auto compare = [&](bool valid) {

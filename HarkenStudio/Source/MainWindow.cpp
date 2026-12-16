@@ -230,8 +230,8 @@ constexpr int mainWindowStateVersion = 1;
 QStringList itemTitlePath(const ProjectItem* item)
 {
     QStringList path;
-    for (; item; item = item->parent)
-        path.prepend(item->name);
+    for (; item; item = item->parent())
+        path.prepend(item->name());
     return path;
 }
 
@@ -1146,7 +1146,7 @@ void MainWindow::setupAudioEngine()
     connect(&ProjectManager::instance(), &ProjectManager::itemPropertyChanged,
             this, [this](ProjectItem* item, const QString& property, const QObject*) {
         if ((property == QStringLiteral("mode") || property == QStringLiteral("playType"))
-            && item && item->guid == auditionTargetGuid_)
+            && item && item->guid() == auditionTargetGuid_)
             refreshPlaybackResetEnabled();
         if ((property == QStringLiteral("mode") || property == QStringLiteral("playType")) && item
             && item == currentStandaloneEditorSelection())
@@ -2789,7 +2789,7 @@ DockInstanceSpec MainWindow::snapshotDockInstance(const QString& type, int id, Q
             spec.params = info.snapshotParams(widget);
         } else if (info.boundItem) {
             if (ProjectItem* item = info.boundItem(widget))
-                spec.params["bindingGuid"] = item->guid.toString(QUuid::WithoutBraces);
+                spec.params["bindingGuid"] = item->guid().toString(QUuid::WithoutBraces);
         }
         if (info.isPinned)
             spec.params["pinned"] = info.isPinned(widget);
@@ -2922,7 +2922,7 @@ QWidget* MainWindow::createStandaloneEditorPanel(const QString& type)
         if (ti.accepts && ti.accepts(item) && ti.bind)
             ti.bind(editor, item);
         if (track)
-            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid);
+            if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid());
     }
     return editor;
 }
@@ -3069,7 +3069,7 @@ QWidget* MainWindow::openStandaloneEditor(const QString& type, ProjectItem* item
     if (item && ti.bind)
         ti.bind(editor, item);
     if (track)
-        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid);
+        if (auto* timeline = qobject_cast<TimelineEditorPanel*>(editor)) timeline->selectLane(track->guid());
     setStandaloneEditorVisible(editor, true);
     editor->setFocus(Qt::OtherFocusReason);
     return editor;
@@ -3084,7 +3084,7 @@ void MainWindow::pushSelectionToStandaloneEditors(ProjectItem* item,
             if (reason == StandaloneEditorPushReason::PinToggled)
                 pushEffectSelectionToEditors(effectSelectionOwnerGuid_, effectSelectionRowGuid_);
             else if (item && item->type == ProjectItem::Type::Effect)
-                pushEffectSelectionToEditors(item->guid, {});
+                pushEffectSelectionToEditors(item->guid(), {});
             continue;
         }
         if (type == QLatin1String("TimelineEditor") && item && item->type == ProjectItem::Type::Track) {
@@ -3093,7 +3093,7 @@ void MainWindow::pushSelectionToStandaloneEditors(ProjectItem* item,
             for (auto* timeline : allTimelineEditorPanels()) {
                 auto* dock = dockOfPanel(timeline);
                 if (!owner || timeline->boundItem() != owner || !dock || dock->isClosed()) continue;
-                timeline->selectLane(item->guid);
+                timeline->selectLane(item->guid());
                 if (!matchingDock || timeline->panelId() == panelRegistry_->lastFocusedPanelId(type))
                     matchingDock = dock;
             }
@@ -3194,7 +3194,7 @@ InspectorPanel* MainWindow::inspectorShowingItem(ProjectItem* item, bool include
         ads::CDockWidget* d = dockOfPanel(p);
         if (!d || (!includeClosed && d->isClosed())) continue;
         ProjectItem* ctx = p->currentContextItem();
-        if (!ctx || ctx->guid != item->guid) continue;
+        if (!ctx || ctx->guid() != item->guid()) continue;
         if (p->isPinned()) return p;
         if (!fallback) fallback = p;
     }
@@ -3245,7 +3245,7 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
 
         std::function<ProjectItem*(ProjectItem*)> findByID = [&](ProjectItem* pi) -> ProjectItem* {
             if (pi->objectID == actionObjectID) return pi;
-            for (auto& child : pi->children) {
+            for (auto& child : pi->children()) {
                 if (auto* found = findByID(child.get())) return found;
             }
             return nullptr;
@@ -3265,8 +3265,8 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
         [this](const QString& attenuationName) {
         auto* project = ProjectManager::instance().currentProject();
         const auto* attenuation = AttenuationStore::find(project, QUuid(), attenuationName);
-        ProjectItem* item = attenuation && !attenuation->hostItem()->guid.isNull()
-            ? ProjectManager::instance().findItemByGuid(attenuation->hostItem()->guid)
+        ProjectItem* item = attenuation && !attenuation->hostItem()->guid().isNull()
+            ? ProjectManager::instance().findItemByGuid(attenuation->hostItem()->guid())
             : nullptr;
         if (item)
             selectionRouter_->selectItem(item, true);
@@ -3680,9 +3680,9 @@ void MainWindow::refreshInspectorDockTitles()
         const QString leaf = p->titleObjectName();
         if (!leaf.isEmpty()) {
             QStringList anc;
-            for (ProjectItem* a = p->currentContextItem() ? p->currentContextItem()->parent : nullptr;
-                 a; a = a->parent)
-                anc << a->name;
+            for (ProjectItem* a = p->currentContextItem() ? p->currentContextItem()->parent() : nullptr;
+                 a; a = a->parent())
+                anc << a->name();
             for (int j = anc.size() - 1; j >= 0; --j)
                 path << anc[j];
             path << leaf;
@@ -4840,7 +4840,7 @@ ExternalEditorPanel* MainWindow::openCurveEditor(const CurveSelection& selection
     CurveSelection resolved = selection;
     if (selection.hasBinding()) {
         if (ProjectItem* host = ProjectManager::instance().findItemByGuid(selection.hostGuid)) {
-            resolved.hostGuid = host->guid;
+            resolved.hostGuid = host->guid();
             if (const auto* mix = BindingEditing::ledgerHost(host, selection.address)) {
                 const ParameterBindingDef* binding = !harken::studio::types::IsNull(selection.bindingStableId)
                     ? mix->bindings.find(selection.bindingStableId)
@@ -4855,8 +4855,8 @@ ExternalEditorPanel* MainWindow::openCurveEditor(const CurveSelection& selection
         QUuid resolvedGuid = selection.attenuationGuid;
         QString resolvedName = selection.attenuationName.trimmed();
         if (const auto* attenuation = AttenuationStore::find(project, resolvedGuid, resolvedName)) {
-            resolvedGuid = attenuation->hostItem()->guid;
-            resolvedName = attenuation->hostItem()->name;
+            resolvedGuid = attenuation->hostItem()->guid();
+            resolvedName = attenuation->hostItem()->name();
         }
         resolved = CurveSelection::attenuation(resolvedGuid, resolvedName, selection.dimension);
     }
@@ -5029,7 +5029,7 @@ void MainWindow::onPlayRequested()
             || !isCurrentWorldPlayable(*project, *selectedItem)) {
             const QString message =
                 tr("Cannot play '%1': the Container is empty.")
-                    .arg(selectedItem->name);
+                    .arg(selectedItem->name());
             setStatusMessage(message);
             if (auto* log = logPanel())
                 log->logInfo(LogCategory::Audio, message);
@@ -5046,19 +5046,19 @@ void MainWindow::onPlayRequested()
             if (!audition.bIsPlaying) {
                 setStatusMessage(
                     tr("Waiting for Runtime synchronization: %1")
-                        .arg(selectedItem->name));
+                        .arg(selectedItem->name()));
                 if (auto* log = logPanel())
                     log->logInfo(
                         LogCategory::Audio,
                         tr("Preview queued while Runtime synchronizes: %1")
-                            .arg(selectedItem->name));
+                            .arg(selectedItem->name()));
             } else {
                 setStatusMessage(
-                    tr("Playing: %1").arg(selectedItem->name));
+                    tr("Playing: %1").arg(selectedItem->name()));
                 if (auto* log = logPanel())
                     log->logInfo(
                         LogCategory::Audio,
-                        tr("Play triggered: %1").arg(selectedItem->name));
+                        tr("Play triggered: %1").arg(selectedItem->name()));
             }
         }
         else
@@ -5079,17 +5079,17 @@ void MainWindow::onPlayRequested()
                               .arg(static_cast<int32_t>(detail.result));
             } else if (failure == PlaybackFailure::RuntimeRefused) {
                 message = tr("Playback was refused for '%1' (engine result %2).")
-                              .arg(selectedItem->name)
+                              .arg(selectedItem->name())
                               .arg(static_cast<int32_t>(
                                   auditionManager_->lastPlayEngineResult()));
             } else if (failure == PlaybackFailure::NotPlayable) {
                 message = auditionManager_->lastPlayReason() == QLatin1String("empty")
                     ? tr("Cannot play '%1': the Action has no playable step.")
-                          .arg(selectedItem->name)
+                          .arg(selectedItem->name())
                     : tr("Cannot play '%1': it is not in the current preview world.")
-                          .arg(selectedItem->name);
+                          .arg(selectedItem->name());
             } else {
-                message = tr("No voice produced: %1").arg(selectedItem->name);
+                message = tr("No voice produced: %1").arg(selectedItem->name());
             }
             setStatusMessage(message);
             if (auto* log = logPanel()) {
@@ -5101,7 +5101,7 @@ void MainWindow::onPlayRequested()
                         LogCategory::Audio,
                         tr("Action produced no voice: %1 (empty or unresolved "
                            "step target, target-object instance limit, or queued "
-                           "with delay)").arg(selectedItem->name));
+                           "with delay)").arg(selectedItem->name()));
                 } else {
                     log->logError(LogCategory::Audio, message);
                 }
@@ -5133,7 +5133,7 @@ ProjectItem* MainWindow::auditionTarget() const
 void MainWindow::requestAuditionTarget(ProjectItem* item)
 {
     if (!item || !ItemTypeCatalog::isAuditionable(item->type)) return;
-    followedAuditionTargetGuid_ = item->guid;
+    followedAuditionTargetGuid_ = item->guid();
     if (!auditionTargetLocked_) setAuditionTarget(item);
 }
 
@@ -5162,7 +5162,7 @@ void MainWindow::refreshAuditionTargetMarkers()
 
 void MainWindow::setAuditionTarget(ProjectItem* item)
 {
-    auditionTargetGuid_ = item ? item->guid : QUuid();
+    auditionTargetGuid_ = item ? item->guid() : QUuid();
     if (!item) auditionTargetLocked_ = false;
     refreshAuditionTargetMarkers();
     if (playbackControls_)
@@ -5199,11 +5199,11 @@ void MainWindow::onResetPressed()
           static_cast<qint64>(selectedItem->objectID)}},
         ActionSource::GUI, this);
     if (result.success) {
-        setStatusMessage(tr("Reset: %1").arg(selectedItem->name));
+        setStatusMessage(tr("Reset: %1").arg(selectedItem->name()));
         return;
     }
     const QString message = result.errorMessage.isEmpty()
-        ? tr("Reset failed: %1").arg(selectedItem->name)
+        ? tr("Reset failed: %1").arg(selectedItem->name())
         : result.errorMessage;
     setStatusMessage(message);
 }

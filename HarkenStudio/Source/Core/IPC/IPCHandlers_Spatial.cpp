@@ -37,7 +37,7 @@ void IPCServer::registerSpatialHandlers()
         const auto snapshot = buildFieldGroupEffectiveSnapshot(*project, scope);
         if (!snapshot.ok())
             return errorResponse("INVALID_FIELD_GROUPS", snapshot.diagnostics.front().message);
-        const auto definition = snapshot.definitions.find(toFieldGroupGuid(item->guid));
+        const auto definition = snapshot.definitions.find(toFieldGroupGuid(item->guid()));
         if (definition == snapshot.definitions.end())
             return errorResponse("NO_COMPONENT", "Item has no spatial field group");
         QJsonObject result{{"path", path},

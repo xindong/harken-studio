@@ -20,7 +20,7 @@ namespace harken::studio {
 
 VariableRehearsalRow::VariableRehearsalRow(const ProjectItem* item, TableWidget* table)
     : QWidget(table->rowsWidget())
-    , variableId_(item->guid)
+    , variableId_(item->guid())
 {
     setObjectName(QStringLiteral("auditionRehearsalRow"));
     setProperty("variableGuid", variableId_.toString(QUuid::WithoutBraces));

@@ -90,7 +90,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
         r.success = true;
         r.data = QJsonObject{
             {"path", path},
-            {"name", item->name},
+            {"name", item->name()},
             {"type", itemTypeToString(item->type)},
             {"selected", true}
         };
@@ -116,7 +116,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                             std::function<bool(ProjectItem*)> walk = [&](ProjectItem* n) -> bool {
                                 if (!n) return false;
                                 if (n->objectID == id) return true;
-                                for (auto const& c : n->children) if (walk(c.get())) return true;
+                                for (auto const& c : n->children()) if (walk(c.get())) return true;
                                 return false;
                             };
                             for (const auto* wu : project->allFileBindings())
@@ -180,7 +180,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                             std::function<bool(ProjectItem*)> walk = [&](ProjectItem* n) -> bool {
                                 if (!n) return false;
                                 if (n->objectID == id) return true;
-                                for (auto const& c : n->children) if (walk(c.get())) return true;
+                                for (auto const& c : n->children()) if (walk(c.get())) return true;
                                 return false;
                             };
                             for (const auto* wu : project->allFileBindings())
@@ -419,13 +419,13 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 return {false, {}, "NOT_FOUND", "Attenuation not found"};
             const auto* item = attenuation->hostItem();
             const CurveSelection selection = CurveSelection::attenuation(
-                item->guid, item->name, dimension);
+                item->guid(), item->name(), dimension);
             if (!mainWindow->openCurveEditor(selection))
                 return {false, {}, "OPEN_EDITOR_FAILED", "Failed to open the curve editor"};
             return {true, QJsonObject{
                 {"opened", true},
-                {"name", item->name},
-                {"guid", item->guid.toString(QUuid::WithoutBraces)},
+                {"name", item->name()},
+                {"guid", item->guid().toString(QUuid::WithoutBraces)},
                 {"dimension", QLatin1String(attenuationDimensionName(dimension))}
             }};
         });

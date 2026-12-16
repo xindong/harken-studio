@@ -115,8 +115,8 @@ TEST_F(ProjectTreePanelAnchorTest, ColorDialogDoesNotUseDestroyedTargets)
 TEST_F(ProjectTreePanelAnchorTest, InlineRenameDoesNotTouchADeletedTarget)
 {
     auto& pm = ProjectManager::instance();
-    const QUuid guid = contextLayer_->guid;
-    const QString survivingName = selectedLayer_->name;
+    const QUuid guid = contextLayer_->guid();
+    const QString survivingName = selectedLayer_->name();
     panel_->armMenuContext(contextLayer_);
     panel_->onRename();
     QPointer<InlineRenameEdit> editor = panel_->findChild<InlineRenameEdit*>();
@@ -127,7 +127,7 @@ TEST_F(ProjectTreePanelAnchorTest, InlineRenameDoesNotTouchADeletedTarget)
     if (editor) editor->finish(true);
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     EXPECT_EQ(pm.findItemByGuid(guid), nullptr);
-    EXPECT_EQ(selectedLayer_->name, survivingName);
+    EXPECT_EQ(selectedLayer_->name(), survivingName);
 }
 
 TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAuthoringAndThemeChanges)
@@ -149,7 +149,7 @@ TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAu
         explorer.onProjectSaved();
         explorer.onProjectSaved();
         for (auto* item : {selectedLayer_, container}) {
-            SCOPED_TRACE(item->name.toStdString());
+            SCOPED_TRACE(item->name().toStdString());
             auto* row = explorer.treeItemForProjectItem(item);
             ASSERT_NE(row, nullptr);
             QTreeWidgetItem fresh;
@@ -222,8 +222,8 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     ASSERT_TRUE(pm.saveProject());
     const QString projectPath = pm.currentProject()->projectPath;
     const QString projectId = pm.currentProject()->projectId;
-    const QUuid rootGuid = contextLayer_->guid;
-    const QUuid nestedGuid = nested->guid;
+    const QUuid rootGuid = contextLayer_->guid();
+    const QUuid nestedGuid = nested->guid();
     const auto cleanup = qScopeGuard([&] {
         QSettings settings;
         settings.remove(QStringLiteral("ProjectTree/Items/") + projectId);
@@ -270,7 +270,7 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     nested = pm.findItemByGuid(nestedGuid);
     ASSERT_NE(contextLayer_, nullptr);
     ASSERT_NE(nested, nullptr);
-    EXPECT_EQ(nested->name, QStringLiteral("Renamed"));
+    EXPECT_EQ(nested->name(), QStringLiteral("Renamed"));
     EXPECT_FALSE(panel_->treeItemForProjectItem(contextLayer_)->isExpanded());
     EXPECT_TRUE(panel_->treeItemForProjectItem(nested)->isExpanded());
     EXPECT_TRUE(explorer->treeItemForProjectItem(contextLayer_)->isExpanded());

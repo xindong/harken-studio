@@ -19,9 +19,9 @@ QString viaText(ResolutionSource source, const ProjectItem* item)
     case ResolutionSource::Self:
         return QStringLiteral("via self");
     case ResolutionSource::Placement:
-        return QStringLiteral("via placement %1").arg(item ? item->name : QString());
+        return QStringLiteral("via placement %1").arg(item ? item->name() : QString());
     case ResolutionSource::Organization:
-        return QStringLiteral("via organization %1").arg(item ? item->name : QString());
+        return QStringLiteral("via organization %1").arg(item ? item->name() : QString());
     case ResolutionSource::None:
         return {};
     }
@@ -45,14 +45,14 @@ public:
 private:
     bool seen(const ProjectItem* item) const
     {
-        return item->guid.isNull() ? pointerIds_.contains(item)
-                                   : guids_.contains(item->guid);
+        return item->guid().isNull() ? pointerIds_.contains(item)
+                                   : guids_.contains(item->guid());
     }
 
     void remember(const ProjectItem* item)
     {
-        if (item->guid.isNull()) pointerIds_.insert(item);
-        else guids_.insert(item->guid);
+        if (item->guid().isNull()) pointerIds_.insert(item);
+        else guids_.insert(item->guid());
     }
 
     QSet<QUuid> guids_;
@@ -82,11 +82,11 @@ PlacementMaterialization materializePlacement(
         return result;
     }
 
-    QUuid expectedTarget = subject->guid;
-    if (subject->type == ProjectItem::Type::Track && subject->parent
-        && subject->parent->type == ProjectItem::Type::Segment) {
-        result.items.push_back(subject->parent);
-        expectedTarget = subject->parent->guid;
+    QUuid expectedTarget = subject->guid();
+    if (subject->type == ProjectItem::Type::Track && subject->parent()
+        && subject->parent()->type == ProjectItem::Type::Segment) {
+        result.items.push_back(subject->parent());
+        expectedTarget = subject->parent()->guid();
     }
 
     const auto& occurrences = placement.occurrences();
@@ -141,9 +141,9 @@ PlacementMaterialization materializePlacement(
         }
 
         result.items.push_back(track);
-        const ProjectItem* segment = track->parent
-            && track->parent->type == ProjectItem::Type::Segment
-            ? track->parent : nullptr;
+        const ProjectItem* segment = track->parent()
+            && track->parent()->type == ProjectItem::Type::Segment
+            ? track->parent() : nullptr;
         if (segment) result.items.push_back(segment);
 
         if (index + 1 < occurrences.size()) {
@@ -153,7 +153,7 @@ PlacementMaterialization materializePlacement(
                 result.items.clear();
                 return result;
             }
-            expectedTarget = segment->guid;
+            expectedTarget = segment->guid();
         }
     }
     return result;
@@ -179,8 +179,8 @@ ResolutionScope makeScope(const ProjectItem* item,
     }
 
     QSet<const ProjectItem*> ancestors;
-    for (const ProjectItem* current = item ? item->parent : nullptr;
-         current; current = current->parent) {
+    for (const ProjectItem* current = item ? item->parent() : nullptr;
+         current; current = current->parent()) {
         if (ancestors.contains(current)) break;
         ancestors.insert(current);
         if (ItemTypeCatalog::hasMixingCapability(current->type))
@@ -215,7 +215,7 @@ const EffectiveDefinitionFieldGroups* effectiveDefinition(
         result.error = snapshot.diagnostics.front().message;
         return nullptr;
     }
-    const auto guid = toFieldGroupGuid(scope.subject->guid);
+    const auto guid = toFieldGroupGuid(scope.subject->guid());
     const auto object = snapshot.objects.find(guid);
     const auto definition = snapshot.definitions.find(guid);
     if (object == snapshot.objects.end() || object->second != scope.subject

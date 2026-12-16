@@ -314,7 +314,7 @@ bool ProjectTreeWidget::canDropSelectionOn(ProjectItem* target) const
     for (ProjectItem* source : dragged) {
         if (ProjectTreePanel::wouldCreateCycle(source, target))
             continue;
-        if (source->parent == target)
+        if (source->parent() == target)
             continue;
         if (source == ProjectManager::instance().getMasterBusItem())
             continue;
@@ -337,7 +337,7 @@ bool ProjectTreeWidget::canDropSelectionIntoFolderRow(QTreeWidgetItem* row) cons
     for (ProjectItem* source : draggedItems()) {
         if (source == panel_->projectItemForTreeItem(row)) continue;
         if (ProjectTreePanel::canAddressItemAt(source, address)
-            && (source->parent
+            && (source->parent()
                 || ProjectManager::instance().currentProject()->itemFolderPath(source) != address.relPath))
             return true;
     }
@@ -368,7 +368,7 @@ bool ProjectTreeWidget::canDropSelectionAtBucketRoot(const QString& bucketKey) c
             return false;
         if (std::find(allowed.begin(), allowed.end(), source->type) == allowed.end())
             return false;
-        anyMoved |= source->parent != nullptr
+        anyMoved |= source->parent() != nullptr
             || (ItemTypeCatalog::isFolderAddressable(source->type)
                 && ProjectManager::instance().currentProject()->folderForItem(source));
     }
@@ -447,7 +447,7 @@ ContextTopic ProjectTreeWidget::contextTopicAt(const QPoint& pos) const
     }
     ProjectItem* item = projectItemAt(local);
     if (!item) return {};
-    return ContextTopic::forObject(item->guid, item->type, item->name);
+    return ContextTopic::forObject(item->guid(), item->type, item->name());
 }
 
 void ProjectTreeWidget::dragEnterEvent(QDragEnterEvent* event)
@@ -716,27 +716,27 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
     }
     for (ProjectItem* sourceProjItem : items) {
         if (sourceProjItem == targetProjItem
-            || (targetProjItem && sourceProjItem->parent == targetProjItem))
+            || (targetProjItem && sourceProjItem->parent() == targetProjItem))
             continue;
         if (sourceProjItem == ProjectManager::instance().getMasterBusItem()) {
             rejected << QString("'%1' is the fixed root of the Bus hierarchy and cannot be moved.")
-                            .arg(sourceProjItem->name);
+                            .arg(sourceProjItem->name());
             continue;
         }
         if (ProjectTreePanel::canAddressItemAt(sourceProjItem, folderTarget)) {
-            if (sourceProjItem->parent
+            if (sourceProjItem->parent()
                 || ProjectManager::instance().currentProject()->itemFolderPath(sourceProjItem)
                 != folderTarget.relPath)
                 acceptable.append(sourceProjItem);
             continue;
         }
         if (bucketRowTarget && !targetProjItem) {
-            if (!sourceProjItem->parent)
+            if (!sourceProjItem->parent())
                 continue;
             if (std::find(allowedAtRoot.begin(), allowedAtRoot.end(),
                           sourceProjItem->type) == allowedAtRoot.end()) {
                 rejected << QString("'%1' cannot be placed at the top level of '%2'.")
-                                .arg(sourceProjItem->name)
+                                .arg(sourceProjItem->name())
                                 .arg(panel_->bucketKeyForTreeItem(targetItem));
                 continue;
             }
@@ -745,18 +745,18 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
         }
         if (!targetProjItem) {
             rejected << QString("'%1' cannot be placed in '%2'.")
-                            .arg(sourceProjItem->name)
+                            .arg(sourceProjItem->name())
                             .arg(targetItem->text(0));
             continue;
         }
         if (!ProjectManager::canBeChildOf(sourceProjItem->type, targetProjItem->type)) {
             rejected << QString("'%1' cannot be a child of '%2'.")
-                            .arg(sourceProjItem->name)
-                            .arg(targetProjItem->name);
+                            .arg(sourceProjItem->name())
+                            .arg(targetProjItem->name());
             continue;
         }
         QString structuralReason;
-        if (sourceProjItem->parent != targetProjItem
+        if (sourceProjItem->parent() != targetProjItem
             && !ProjectManager::instance().validateStructuralPlacement(
                    sourceProjItem->type, targetProjItem, &structuralReason, sourceProjItem)) {
             rejected << structuralReason;

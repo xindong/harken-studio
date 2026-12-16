@@ -64,7 +64,7 @@ void IPCServer::registerMixerHandlers()
         const auto* item = selected.item;
         return errorResponse("PROPERTY_NOT_SUPPORTED",
             QString("Send Filter on Bus '%1' (%2), slot %3 is not supported")
-                .arg(item->name, item->guid.toString(QUuid::WithoutBraces))
+                .arg(item->name(), item->guid().toString(QUuid::WithoutBraces))
                 .arg(slot));
     };
 
@@ -91,8 +91,8 @@ void IPCServer::registerMixerHandlers()
             return errorResponse("NO_AUDIO_COMPONENT", "Item has no VMixNode");
 
         QJsonObject result;
-        result["bus_name"] = item->name;
-        result["bus_guid"] = item->guid.toString(QUuid::WithoutBraces);
+        result["bus_name"] = item->name();
+        result["bus_guid"] = item->guid().toString(QUuid::WithoutBraces);
         result["db"] = mcomp->outputBusVolume;
         return successResponse(result);
     };
@@ -130,10 +130,10 @@ void IPCServer::registerMixerHandlers()
             props["id"] = static_cast<qint64>(item->objectID);
             props["bus_id"] =
                 objectIdString(item->runtimeId());
-            props["name"] = item->name;
-            const ProjectItem* parentBus = item->parent
-                    && item->parent->type == ProjectItem::Type::Bus
-                ? item->parent : item;
+            props["name"] = item->name();
+            const ProjectItem* parentBus = item->parent()
+                    && item->parent()->type == ProjectItem::Type::Bus
+                ? item->parent() : item;
             props["parent_bus_id"] = static_cast<qint64>(parentBus->objectID);
             props["parent_bus_ref"] = objectIdString(
                 parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
@@ -195,10 +195,10 @@ void IPCServer::registerMixerHandlers()
             busObj["id"] = static_cast<qint64>(item->objectID);
             busObj["bus_id"] =
                 objectIdString(item->runtimeId());
-            busObj["name"] = item->name;
-            const ProjectItem* parentBus = item->parent
-                    && item->parent->type == ProjectItem::Type::Bus
-                ? item->parent : item;
+            busObj["name"] = item->name();
+            const ProjectItem* parentBus = item->parent()
+                    && item->parent()->type == ProjectItem::Type::Bus
+                ? item->parent() : item;
             busObj["parent_bus_id"] = static_cast<qint64>(parentBus->objectID);
             busObj["parent_bus_ref"] = objectIdString(
                 parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
@@ -234,10 +234,10 @@ void IPCServer::registerMixerHandlers()
             busObj["id"] = static_cast<qint64>(item->objectID);
             busObj["bus_id"] =
                 objectIdString(item->runtimeId());
-            busObj["name"] = item->name;
-            const ProjectItem* parentBus = item->parent
-                    && item->parent->type == ProjectItem::Type::Bus
-                ? item->parent : item;
+            busObj["name"] = item->name();
+            const ProjectItem* parentBus = item->parent()
+                    && item->parent()->type == ProjectItem::Type::Bus
+                ? item->parent() : item;
             busObj["parent_bus_id"] = static_cast<qint64>(parentBus->objectID);
             busObj["parent_bus_ref"] = objectIdString(
                 parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
@@ -249,7 +249,7 @@ void IPCServer::registerMixerHandlers()
             busObj["color"] = static_cast<qint64>(item->color);
 
             QJsonArray children;
-            for (const auto& child : item->children) {
+            for (const auto& child : item->children()) {
                 if (!child) continue;
                 if (child->type != ProjectItem::Type::Bus) continue;
                 children.append(buildTree(child.get()));
@@ -295,7 +295,7 @@ QJsonObject IPCServer::handleGetMixerLevels(const QJsonObject& args)
     if (masterStatus != bridge::IpcQueryStatus::Ok)
         return errorResponse("UNAVAILABLE", "Mixer levels unavailable");
     const double masterDb = linearToDb((std::max)(peakL, peakR));
-    buses.append(QJsonObject{{"name", master->name}, {"level_db", masterDb},
+    buses.append(QJsonObject{{"name", master->name()}, {"level_db", masterDb},
                              {"peak_l", linearToDb(peakL)}, {"peak_r", linearToDb(peakR)}});
 
     for (size_t i = 1; i < busItems.size(); ++i) {
@@ -307,7 +307,7 @@ QJsonObject IPCServer::handleGetMixerLevels(const QJsonObject& args)
             != bridge::IpcQueryStatus::Ok)
             continue;
         const double bDb = linearToDb((std::max)(bPeakL, bPeakR));
-        buses.append(QJsonObject{{"name", item->name}, {"level_db", bDb},
+        buses.append(QJsonObject{{"name", item->name()}, {"level_db", bDb},
                                  {"peak_l", linearToDb(bPeakL)}, {"peak_r", linearToDb(bPeakR)}});
     }
 

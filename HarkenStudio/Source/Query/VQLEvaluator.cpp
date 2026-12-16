@@ -76,8 +76,8 @@ void VQLEvaluator::applyPathSteps(const std::vector<VQLPathStep>& steps,
         }
         case VQLPathStep::Kind::Name: {
             for (auto* item : candidates) {
-                if (item->name.compare(step.value, Qt::CaseInsensitive) == 0 ||
-                    wildcardMatch(step.value, item->name))
+                if (item->name().compare(step.value, Qt::CaseInsensitive) == 0 ||
+                    wildcardMatch(step.value, item->name()))
                     nextCandidates.push_back(item);
             }
             break;

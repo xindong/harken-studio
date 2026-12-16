@@ -77,7 +77,7 @@ TEST_F(OutputSendExclusionTest, MasterKeepsItsOwnUuidAcrossSaveAndOpen)
     auto& pm = harken::studio::ProjectManager::instance();
     harken::studio::ProjectItem* masterRoot = pm.getMasterBusItem();
     ASSERT_NE(masterRoot, nullptr);
-    harken::studio::ProjectItem* master = pm.findBusItem(masterRoot->guid);
+    harken::studio::ProjectItem* master = pm.findBusItem(masterRoot->guid());
     ASSERT_NE(master, nullptr);
 
     const auto masterId = master->runtimeId();
@@ -104,7 +104,7 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
                                       ProjectItem::Type::Bus);
     ASSERT_NE(source, nullptr);
     ASSERT_NE(target, nullptr);
-    ASSERT_TRUE(restoreBusSendState(*source, {source->guid, {route(target->objectID, -9.0f)},
+    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(), {route(target->objectID, -9.0f)},
                                               {route(target->objectID, -3.0f)}}));
     const auto before = captureBusSendState(*source);
     ASSERT_TRUE(before);
@@ -116,7 +116,7 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
         const auto* definition = actions.findAction(QLatin1String(action));
         ASSERT_NE(definition, nullptr);
         const auto result = definition->handler({
-            {"src_bus", source->guid.toString(QUuid::WithoutBraces)},
+            {"src_bus", source->guid().toString(QUuid::WithoutBraces)},
             {"target_bus_id", static_cast<qint64>(target->objectID)}, {"level", 0.5}});
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
         ASSERT_TRUE(result.undoFn);
@@ -206,8 +206,8 @@ TEST_F(OutputSendExclusionTest, RoutingEditsRejectCyclesAtomicallyAcrossLandingS
     ASSERT_NE(other, nullptr);
     const auto windows = manager.currentProject()->platforms[0].id;
     const auto android = manager.currentProject()->platforms[1].id;
-    ASSERT_TRUE(restoreBusSendState(*source, {source->guid, {route(other->objectID, -6.0f)}, {}}));
-    ASSERT_TRUE(restoreBusSendState(*target, {target->guid,
+    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(), {route(other->objectID, -6.0f)}, {}}));
+    ASSERT_TRUE(restoreBusSendState(*target, {target->guid(),
         {route(source->objectID, -9.0f)}, {}}));
     ASSERT_TRUE(validateBusRouting(*manager.currentProject()).isEmpty());
     const auto snapshot = [&] {
@@ -269,13 +269,13 @@ TEST_F(OutputSendExclusionTest, CombinedGraphRouteAndParentEditsReplayCompleteSc
     ASSERT_NE(source, nullptr);
     ASSERT_NE(other, nullptr);
     const auto windows = manager.currentProject()->platforms[0].id;
-    ASSERT_TRUE(restoreBusSendState(*source, {source->guid,
+    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(),
         {route(master->objectID, -6.0f), route(other->objectID, -9.0f)}, {}}));
     PlatformContextService::instance().setPrimary(windows);
     const auto snapshot = [&] { return *captureBusSendState(*source); };
     const auto before = snapshot();
     for (const auto* removedTarget : {master, other}) {
-        SCOPED_TRACE(removedTarget->name.toStdString());
+        SCOPED_TRACE(removedTarget->name().toStdString());
         const auto graph = buildSignalPathGraph(*manager.currentProject(), {}, toFieldGroupGuid(windows),
             {source->objectID, other->objectID});
         ASSERT_TRUE(graph.ok());
@@ -293,17 +293,17 @@ TEST_F(OutputSendExclusionTest, CombinedGraphRouteAndParentEditsReplayCompleteSc
         ASSERT_TRUE(plan.ok()) << plan.error.toStdString();
         undo.clear();
         ASSERT_TRUE(applySignalPathConnect(std::move(plan)));
-        EXPECT_EQ(source->parent, master);
+        EXPECT_EQ(source->parent(), master);
         EXPECT_TRUE(validateBusRouting(*manager.currentProject()).isEmpty());
         const auto after = snapshot();
         ASSERT_TRUE(undo.undo());
-        EXPECT_EQ(source->parent, parent);
+        EXPECT_EQ(source->parent(), parent);
         EXPECT_EQ(snapshot(), before);
         ASSERT_TRUE(undo.redo());
-        EXPECT_EQ(source->parent, master);
+        EXPECT_EQ(source->parent(), master);
         EXPECT_EQ(snapshot(), after);
         ASSERT_TRUE(undo.undo());
-        EXPECT_EQ(source->parent, parent);
+        EXPECT_EQ(source->parent(), parent);
         EXPECT_EQ(snapshot(), before);
     }
 }

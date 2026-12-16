@@ -170,12 +170,12 @@ ProjectItem* findItem(ProjectData& project, const QUuid& guid)
 {
     const auto find = [&](auto&& self, ProjectItem* item) -> ProjectItem* {
         if (!item) return nullptr;
-        if (item->guid == guid) return item;
-        for (const auto& child : item->children)
+        if (item->guid() == guid) return item;
+        for (const auto& child : item->children())
             if (ProjectItem* found = self(self, child.get())) return found;
         return nullptr;
     };
-    for (ProjectFileBinding* binding : project.allFileBindings())
+    for (const ProjectFileBinding* binding : project.allFileBindings())
         if (ProjectItem* item = find(find, binding->rootItem.get())) return item;
     return nullptr;
 }
@@ -248,7 +248,7 @@ protected:
         auto* segment = manager.createItem(layer, QStringLiteral("Piece"),
                                            ProjectItem::Type::Segment);
         ASSERT_NE(segment, nullptr);
-        segmentGuid_ = segment->guid;
+        segmentGuid_ = segment->guid();
         ASSERT_NE(manager.createItem(segment, QStringLiteral("Timeline"),
                                      ProjectItem::Type::Track), nullptr);
         segment->comp<VSegment>()->markers.items.push_back(
@@ -257,7 +257,7 @@ protected:
         ASSERT_NE(container, nullptr);
         for (const auto& name : {QStringLiteral("First"), QStringLiteral("Second")})
             ASSERT_NE(manager.createItem(container, name, ProjectItem::Type::Sound), nullptr);
-        containerGuid_ = container->guid;
+        containerGuid_ = container->guid();
         for (const auto& [name, type] : {
                  std::pair{QStringLiteral("Trigger"), ProjectItem::Type::Action},
                  std::pair{QStringLiteral("Space"), ProjectItem::Type::Attenuation},
@@ -265,7 +265,7 @@ protected:
              }) {
             auto* item = manager.createItem(nullptr, name, type);
             ASSERT_NE(item, nullptr);
-            if (type == ProjectItem::Type::Variable) variableGuid_ = item->guid;
+            if (type == ProjectItem::Type::Variable) variableGuid_ = item->guid();
         }
         if (includeEffectDocuments_)
             ASSERT_NE(manager.createItem(nullptr, QStringLiteral("Limiter"),
@@ -383,7 +383,7 @@ TEST_F(ProjectDocumentRoundTripTest, AllDocumentMetadataSurvivesEditingSavingAnd
         ProjectItem* item = findItem(project, QUuid::fromString(it.key()));
         ASSERT_NE(item, nullptr);
         if (item == manager.getMasterBusItem()) continue;
-        const QString name = QStringLiteral("Edited_") + item->name;
+        const QString name = QStringLiteral("Edited_") + item->name();
         ASSERT_TRUE(manager.renameItem(item, name));
     }
     ASSERT_TRUE(manager.saveProject());
@@ -881,7 +881,7 @@ TEST_P(ProjectDocumentVersionRoundTripTest, SupportedDocumentVersionsPreserveCon
     auto* segment = manager.findItemByGuid(segmentGuid_);
     ASSERT_NE(segment, nullptr);
     EXPECT_EQ(segment->type, ProjectItem::Type::Segment);
-    EXPECT_EQ(segment->name, QStringLiteral("Piece"));
+    EXPECT_EQ(segment->name(), QStringLiteral("Piece"));
     ASSERT_NE(segment->comp<VSegment>(), nullptr);
     const auto originalSegment = HarkenTest::projectContent(
         documentsById_.value(segmentGuid_.toString(QUuid::WithoutBraces)))
@@ -976,9 +976,9 @@ TEST_F(ProjectDocumentRoundTripTest, RenamingAnAncestorDoesNotRewriteDescendantD
     UndoRedoManager::instance().clearHistory();
     auto* segment = manager.findItemByGuid(segmentGuid_);
     ASSERT_NE(segment, nullptr);
-    auto* ancestor = segment->parent;
+    auto* ancestor = segment->parent();
     ASSERT_NE(ancestor, nullptr);
-    const auto ancestorId = ancestor->guid.toString(QUuid::WithoutBraces);
+    const auto ancestorId = ancestor->guid().toString(QUuid::WithoutBraces);
     const auto committed = savedDocumentContent();
     QMap<QString, QDateTime> modificationTimes;
     for (auto it = pathsById_.cbegin(); it != pathsById_.cend(); ++it)
@@ -1001,8 +1001,8 @@ TEST_F(ProjectDocumentRoundTripTest, RenamingAnAncestorDoesNotRewriteDescendantD
     ASSERT_TRUE(manager.loadProject(projectPath_));
     segment = manager.findItemByGuid(segmentGuid_);
     ASSERT_NE(segment, nullptr);
-    ASSERT_NE(segment->parent, nullptr);
-    EXPECT_EQ(segment->parent->name, QStringLiteral("RenamedMain"));
+    ASSERT_NE(segment->parent(), nullptr);
+    EXPECT_EQ(segment->parent()->name(), QStringLiteral("RenamedMain"));
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), renamed);
 }
@@ -1137,9 +1137,9 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             == QStringLiteral("project.root")) continue;
         auto* item = manager.findItemByGuid(QUuid(it.key()));
         ASSERT_NE(item, nullptr);
-        SCOPED_TRACE(item->name.toStdString());
+        SCOPED_TRACE(item->name().toStdString());
         QList<std::pair<QString, QJsonValue>> properties{
-            {QStringLiteral("notes"), QStringLiteral("Edited after opening\n") + item->name}};
+            {QStringLiteral("notes"), QStringLiteral("Edited after opening\n") + item->name()}};
         if (item->type == ProjectItem::Type::Bus) {
             properties.append({QStringLiteral("volume"), -6.0});
             if (item != manager.getMasterBusItem())
@@ -1153,7 +1153,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             ASSERT_NE(target, nullptr);
             VActionStep step;
             step.targetObjectID = target->objectID;
-            step.targetName = target->name;
+            step.targetName = target->name();
             properties.append({QStringLiteral("steps"), ActionStepEditing::stepsToJson({step})});
         }
         for (const auto& [property, value] : properties) {
@@ -1164,7 +1164,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             ++editCount;
         }
         EXPECT_TRUE(item->dirtyBit);
-        edited.append(item->guid);
+        edited.append(item->guid());
     }
     ASSERT_FALSE(edited.isEmpty());
     for (qsizetype i = 0; i < editCount; ++i) ASSERT_TRUE(undo.undo());

@@ -11,10 +11,10 @@ bool refreshFieldGroupDerivedViews(ProjectData& project)
 {
     const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(project);
     const auto view = buildFieldGroupProjectView(project, *source);
-    if (!view.ok() || !source->valid || project.busses.empty()
-        || !project.busses.front().rootItem)
+    if (!view.ok() || !source->valid || project.busses().empty()
+        || !project.busses().front().rootItem)
         return false;
-    const auto* master = project.busses.front().rootItem.get();
+    const auto* master = project.busses().front().rootItem.get();
     harken::studio::project_schema::AuthoringGuid masterGuid{};
     for (const auto& [guid, item] : source->byGuid)
         if (item == master) masterGuid = guid;

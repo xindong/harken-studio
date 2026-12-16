@@ -58,13 +58,13 @@ ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
 
 ProjectItem* findItemByPath(ProjectItem* root, const QString& path);
 ProjectItem* findItemByNameRecursive(ProjectItem* item, const QString& name);
-ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
+const ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
 ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
 uint32_t itemShortID(const ProjectItem* item);
 ProjectItem* findItemByShortID(ProjectItem* root, uint32_t shortID);
 ProjectItem* findItemByShortIDInProject(ProjectData* project, uint32_t shortID);
 bool containsProjectItemPointer(const ProjectItem* root, const ProjectItem* target);
-ProjectFileBinding* findOwnerBindingForItem(ProjectData* project, ProjectItem* item);
+const ProjectFileBinding* findOwnerBindingForItem(ProjectData* project, ProjectItem* item);
 QString buildItemFullPath(ProjectData* project, ProjectItem* item);
 ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
                                           const QString& path, uint32_t objectID);

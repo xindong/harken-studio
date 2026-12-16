@@ -501,7 +501,7 @@ void registerSpatialActions(ActionManager& mgr,
                 return {false, {}, "INVALID_PARAM", "Invalid Attenuation definition"};
 
             const QJsonObject createdJson = created->snapshot().toJson();
-            const QString createdName = created->hostItem()->name;
+            const QString createdName = created->hostItem()->name();
             ActionResult r;
             r.success = true;
             r.data = QJsonObject{{"name", createdName}, {"guid", attenuationGuidString(attenuation.guid)}, {"definition", createdJson}};
@@ -539,11 +539,11 @@ void registerSpatialActions(ActionManager& mgr,
             const auto selected = resolveProjectSelector(project, oldName, ProjectItem::Type::Attenuation);
             if (!selected.ok)
                 return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-            const QString previousName = selected.item->name;
+            const QString previousName = selected.item->name();
             if (previousName == newName)
                 return {false, {}, "NO_CHANGE", "New Attenuation name matches the old name"};
             auto* attenuation = selected.item->comp<VAttenuation>();
-            const QUuid guid = attenuation->hostItem()->guid;
+            const QUuid guid = attenuation->hostItem()->guid();
             QString referenceError;
             const QJsonArray references = attenuationReferences(project, *attenuation, &referenceError);
             if (!referenceError.isEmpty())
@@ -556,7 +556,7 @@ void registerSpatialActions(ActionManager& mgr,
             r.success = true;
             r.data = QJsonObject{
                 {"old_name", previousName},
-                {"new_name", attenuation->hostItem()->name},
+                {"new_name", attenuation->hostItem()->name()},
                 {"guid", attenuationGuidString(guid)},
                 {"updated_reference_count", references.size()},
                 {"references", references}
@@ -590,8 +590,8 @@ void registerSpatialActions(ActionManager& mgr,
             if (!referenceError.isEmpty())
                 return {false, {}, "INVALID_PROJECT", referenceError};
 
-            const QString resolvedName = attenuation->hostItem()->name;
-            const QUuid resolvedGuid = attenuation->hostItem()->guid;
+            const QString resolvedName = attenuation->hostItem()->name();
+            const QUuid resolvedGuid = attenuation->hostItem()->guid();
             const QJsonObject deletedJson = attenuation->snapshot().toJson();
             auto& manager = projectManager ? *projectManager : ProjectManager::instance();
             if (!manager.deleteItem(attenuation->hostItem()))
@@ -697,8 +697,8 @@ void registerSpatialActions(ActionManager& mgr,
             attenuationNormalizeCurve(dimensionType, parsed, parsedHandles);
 
             auto candidate = attenuation ? attenuation->snapshot() : AttenuationSnapshot{};
-            candidate.name = attenuation ? attenuation->hostItem()->name : name;
-            candidate.guid = attenuation ? attenuation->hostItem()->guid : guid;
+            candidate.name = attenuation ? attenuation->hostItem()->name() : name;
+            candidate.guid = attenuation ? attenuation->hostItem()->guid() : guid;
             auto& dimension = candidate.ensureDimension(dimensionType);
             dimension.curve = parsed;
             dimension.handles = parsedHandles;
@@ -739,7 +739,7 @@ void registerSpatialActions(ActionManager& mgr,
                 };
             }
             auto resultData = r.data;
-            resultData.insert("name", attenuation->hostItem()->name);
+            resultData.insert("name", attenuation->hostItem()->name());
             resultData.insert("curve", QLatin1String(attenuationDimensionName(dimensionType)));
             resultData.insert("point_count", parsed.size());
             r.data = resultData;
@@ -787,7 +787,7 @@ void registerSpatialActions(ActionManager& mgr,
                 QStringLiteral("Add Attenuation Dimension"), ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             auto data = r.data;
-            data.insert("name", attenuation->hostItem()->name);
+            data.insert("name", attenuation->hostItem()->name());
             data.insert("dimension", QLatin1String(attenuationDimensionName(dimensionType)));
             r.data = data;
             return r;
@@ -832,7 +832,7 @@ void registerSpatialActions(ActionManager& mgr,
                 QStringLiteral("Remove Attenuation Dimension"), ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             auto data = r.data;
-            data.insert("name", attenuation->hostItem()->name);
+            data.insert("name", attenuation->hostItem()->name());
             data.insert("dimension", QLatin1String(attenuationDimensionName(dimensionType)));
             r.data = data;
             return r;
@@ -877,7 +877,7 @@ void registerSpatialActions(ActionManager& mgr,
             if (!selected.ok)
                 return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             auto* attenuation = selected.item->comp<VAttenuation>();
-            const QString resolvedName = attenuation->hostItem()->name;
+            const QString resolvedName = attenuation->hostItem()->name();
 
             auto* spatialComp = item->comp<VSpatial>();
             if (!spatialComp)
@@ -902,7 +902,7 @@ void registerSpatialActions(ActionManager& mgr,
                 {"object_id", static_cast<qint64>(itemShortID(item))},
                 {"authoring_handle", static_cast<qint64>(capObjectID)},
                 {"attenuation", resolvedName},
-                {"attenuation_guid", attenuationGuidString(attenuation->hostItem()->guid)}
+                {"attenuation_guid", attenuationGuidString(attenuation->hostItem()->guid())}
             };
             r.undoText = QStringLiteral("Bind Attenuation");
             r.undoFn = [projectManager, capObjectID, previous = *previous]() {
@@ -958,8 +958,8 @@ void registerSpatialActions(ActionManager& mgr,
 
             const auto* attenuation = AttenuationStore::findByStableId(
                 project, spatialComp->attenuationRef);
-            const QString oldName = attenuation ? attenuation->hostItem()->name : QString();
-            const QUuid oldGuid = attenuation ? attenuation->hostItem()->guid : QUuid();
+            const QString oldName = attenuation ? attenuation->hostItem()->name() : QString();
+            const QUuid oldGuid = attenuation ? attenuation->hostItem()->guid() : QUuid();
             const uint32_t capObjectID = item->objectID;
             if (!AttenuationStore::applyBinding(projectManager, capObjectID, {}))
                 return {false, {}, "INVALID_STATE", "Attenuation override could not be cleared"};

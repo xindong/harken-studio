@@ -487,7 +487,7 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     auto& undo = harken::studio::UndoRedoManager::instance();
     auto* sound = manager.createItem(nullptr, QStringLiteral("LayoutNode"), harken::studio::ProjectItem::Type::Sound);
     ASSERT_NE(sound, nullptr);
-    const auto guid = sound->guid;
+    const auto guid = sound->guid();
     const auto id = sound->objectID;
     ASSERT_TRUE(manager.saveProject());
     undo.clearHistory();
@@ -605,18 +605,18 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     auto* panel = qobject_cast<harken::studio::GridEditorPanel*>(
         window_->activeStandaloneEditorPanel(QStringLiteral("GridEditor")));
     ASSERT_NE(panel, nullptr);
-    panel->drillInto(nested->guid);
+    panel->drillInto(nested->guid());
     drainEvents();
     selectChildRow(panel, 0);
     ASSERT_EQ(window_->auditionTarget(), child);
     auto* hierarchy = window_->createHierarchyPanel();
     ASSERT_NE(hierarchy, nullptr);
-    emit hierarchy->auditionTargetLockRequested(child->guid);
+    emit hierarchy->auditionTargetLockRequested(child->guid());
     selectChildRow(panel, 1);
     ASSERT_EQ(window_->auditionTarget(), child);
-    emit hierarchy->auditionTargetLockRequested(child->guid);
+    emit hierarchy->auditionTargetLockRequested(child->guid());
     ASSERT_EQ(window_->auditionTarget(), otherChild);
-    emit hierarchy->auditionTargetLockRequested(otherChild->guid);
+    emit hierarchy->auditionTargetLockRequested(otherChild->guid());
     ASSERT_TRUE(manager.deleteItem(nested));
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
@@ -698,7 +698,7 @@ TEST_F(EditorDockLayoutTest, AuditionTargetMarkerLocksAndResumesFollowingAcrossV
         movePointer(tree->viewport(), namePos);
         EXPECT_EQ(tree->viewport()->grab(treeBadge).toImage(), followingBadge);
         sendHelp(tree->viewport(), namePos);
-        EXPECT_TRUE(ToolTip::text().contains(first->name));
+        EXPECT_TRUE(ToolTip::text().contains(first->name()));
 
         const auto selection = panel->selectedItems();
         clickWidget(tree->viewport(), treeBadge.center());
@@ -721,7 +721,7 @@ TEST_F(EditorDockLayoutTest, AuditionTargetMarkerLocksAndResumesFollowingAcrossV
         EXPECT_EQ(router->activeItem(), second);
         EXPECT_EQ(window_->auditionTarget(), second);
         sendHelp(tree->viewport(), treeBadge.center());
-        EXPECT_TRUE(ToolTip::text().contains(first->name));
+        EXPECT_TRUE(ToolTip::text().contains(first->name()));
     }
     router->selectItem(first, false);
     drainEvents();
@@ -1232,7 +1232,7 @@ TEST_F(EditorDockLayoutTest, LocalTimelineSelectionPreservesNavigationUntilExpli
     ASSERT_TRUE(timeline->placeItem(sound, 0, 0, true));
     ASSERT_EQ(timeline->clipCount(0), 1);
     const QUuid clip = timeline->clipGuid(0, 0);
-    ASSERT_TRUE(timeline->selectLane(track->guid));
+    ASSERT_TRUE(timeline->selectLane(track->guid()));
     timeline->setEditCursorVisible(false);
     timeline->fitClips();
     ASSERT_TRUE(explorer->selectProjectItem(parked));
@@ -1290,7 +1290,7 @@ TEST_F(EditorDockLayoutTest, EventIdentityIndexSurvivesObjectEdits)
     ASSERT_NE(variable, nullptr);
     harken::studio::Monitor::CapturedEvent event;
     event.header.stableId = variable->runtimeId();
-    event.objectGuid = variable->guid;
+    event.objectGuid = variable->guid();
     event.projectGuid = QUuid(manager.currentProject()->projectId);
     auto* capture = window_->eventCaptureController();
     ASSERT_NE(capture, nullptr);
@@ -1302,7 +1302,7 @@ TEST_F(EditorDockLayoutTest, EventIdentityIndexSurvivesObjectEdits)
     EXPECT_NE(copy->runtimeId(), event.header.stableId);
     auto copiedEvent = event;
     copiedEvent.header.stableId = copy->runtimeId();
-    copiedEvent.objectGuid = copy->guid;
+    copiedEvent.objectGuid = copy->guid();
     EXPECT_EQ(capture->matchingProjectObject(copiedEvent), copy->objectID);
     ASSERT_TRUE(manager.deleteItem(variable));
     EXPECT_EQ(capture->matchingProjectObject(event), 0u);

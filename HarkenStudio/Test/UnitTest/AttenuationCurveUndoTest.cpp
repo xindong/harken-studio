@@ -86,7 +86,7 @@ TEST_F(AttenuationCurveUndoTest, DuplicatedAttenuationHasIndependentIdentityAndC
     ASSERT_NE(copy, nullptr);
     auto* component = copy->comp<harken::studio::VAttenuation>();
     ASSERT_NE(component, nullptr);
-    EXPECT_NE(copy->guid, original->hostItem()->guid);
+    EXPECT_NE(copy->guid(), original->hostItem()->guid());
     EXPECT_EQ(component->toJson(), data);
     ASSERT_TRUE(component->setDimensions({}));
     EXPECT_EQ(original->toJson(), data);

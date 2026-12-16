@@ -32,7 +32,7 @@ struct FieldDescriptor
     Reader read;
 };
 
-VQLValue name(const ProjectItem& item, const ProjectData*) { return item.name; }
+VQLValue name(const ProjectItem& item, const ProjectData*) { return item.name(); }
 VQLValue type(const ProjectItem& item, const ProjectData*) { return ItemTypeCatalog::canonicalName(item.type); }
 VQLValue objectId(const ProjectItem& item, const ProjectData*) { return static_cast<double>(item.objectID); }
 VQLValue sourceId(const ProjectItem& item, const ProjectData*)
@@ -96,12 +96,12 @@ VQLValue scheduleOffsetSec(const ProjectItem& item, const ProjectData*)
 }
 VQLValue childCount(const ProjectItem& item, const ProjectData*)
 {
-    return static_cast<double>(item.children.size());
+    return static_cast<double>(item.children().size());
 }
 VQLValue path(const ProjectItem& item, const ProjectData* projectData)
 {
     if (item.type == ProjectItem::Type::Sound) return item.sourcePath;
-    return projectData && !item.parent ? projectData->itemFolderPath(&item) : QString{};
+    return projectData && !item.parent() ? projectData->itemFolderPath(&item) : QString{};
 }
 VQLValue isContentObject(const ProjectItem& item, const ProjectData*)
 {

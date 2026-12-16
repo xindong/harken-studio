@@ -29,7 +29,7 @@ static ProjectItem* findItemByObjectIDRecursive(ProjectItem* root, uint32_t obje
     if (!root || objectID == 0) return nullptr;
     if (root->objectID == objectID) return root;
 
-    for (const auto& child : root->children)
+    for (const auto& child : root->children())
     {
         if (ProjectItem* found = findItemByObjectIDRecursive(child.get(), objectID))
         {
@@ -53,7 +53,7 @@ static ImportAssetsCommand* pushCollected(std::unique_ptr<ImportAssetsCommand> c
 }
 
 ImportAssetsCommand::ImportAssetsCommand(const QStringList& externalPaths,
-                                         ProjectFileBinding* targetBinding,
+                                         const ProjectFileBinding* targetBinding,
                                          ProjectItem* targetParent,
                                          UndoCommand* parent)
     : TransactionalUndoCommand({}, parent, false)
@@ -84,7 +84,7 @@ ImportAssetsCommand::ImportAssetsCommand(const QStringList& externalPaths,
 ImportAssetsCommand::~ImportAssetsCommand() = default;
 
 ImportAssetsCommand* ImportAssetsCommand::pushImport(const QStringList& externalPaths,
-                                                     ProjectFileBinding* targetBinding,
+                                                     const ProjectFileBinding* targetBinding,
                                                      ProjectItem* targetParent)
 {
     auto command = std::make_unique<ImportAssetsCommand>(
@@ -107,7 +107,7 @@ ImportAssetsCommand* ImportAssetsCommand::pushImportResources(const QStringList&
                                                               const QMap<QString, QString>& replacements)
 {
     auto command = std::make_unique<ImportAssetsCommand>(
-        externalPaths, static_cast<ProjectFileBinding*>(nullptr));
+        externalPaths, static_cast<const ProjectFileBinding*>(nullptr));
     command->resourceFolder_ = resourceFolder;
     command->resourcesOnly_ = true;
     QString recoveryError;
@@ -258,15 +258,15 @@ void ImportAssetsCommand::collectParentEntries()
                 ++failCount_;
                 LogService::logError(LogCategory::Import,
                     QString("Failed: %1 - the object could not be created under '%2'")
-                        .arg(path, importParent->name));
+                        .arg(path, importParent->name()));
                 if (result.fileChange)
                     result.fileChange->tryReplay(false);
                 continue;
             }
 
-            entry.itemGuid = newItem->guid;
-            entry.itemName = newItem->name;
-            const auto item = std::find_if(importParent->children.begin(), importParent->children.end(),
+            entry.itemGuid = newItem->guid();
+            entry.itemName = newItem->name();
+            const auto item = std::find_if(importParent->children().begin(), importParent->children().end(),
                 [newItem](const auto& child) { return child.get() == newItem; });
             entry.itemCreation = std::make_shared<CreateProjectItemCommand>(importParent, *item);
             entry.itemCreation->redo();
@@ -300,8 +300,8 @@ void ImportAssetsCommand::collectParentEntries()
     if (targetBinding_ && targetBinding_->rootItem) {
         targetBinding_->rootItem->markDirty();
         qDebug() << "[ImportAssetsCommand] Marked binding root dirty:"
-                 << targetBinding_->rootItem->name
-                 << "rootItem children count:" << targetBinding_->rootItem->children.size()
+                 << targetBinding_->rootItem->name()
+                 << "rootItem children count:" << targetBinding_->rootItem->children().size()
                  << "filePath:" << ProjectManager::instance().currentProject()->objectFilePath(targetBinding_->rootItem.get());
     }
 }
@@ -382,11 +382,11 @@ void ImportAssetsCommand::collectRootEntries()
             continue;
         }
 
-        entry.itemGuid = newItem->guid;
+        entry.itemGuid = newItem->guid();
 
         if (!result.deduplicated) {
             if (AssetInfo* info = AssetRegistry::instance().getAsset(entry.sourceID)) {
-                info->ownerObjectGuid = newItem->guid.toString(QUuid::WithoutBraces);
+                info->ownerObjectGuid = newItem->guid().toString(QUuid::WithoutBraces);
             }
         }
 

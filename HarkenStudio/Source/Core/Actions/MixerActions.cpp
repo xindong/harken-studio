@@ -145,7 +145,7 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
         else if (hasObv) propKey = "outputBusVolume";
     }
 
-    const QUuid busGuid = busItem->guid;
+    const QUuid busGuid = busItem->guid();
     auto restorePlayable = [busGuid](const QString& propertyName,
                                      const std::optional<PlayablePropertyStateV1>& state) {
         ProjectItem* item = ProjectManager::instance().findItemByGuid(busGuid);
@@ -248,7 +248,7 @@ void registerMixerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"bus", selected.name}, {"bus_guid", selected.item->guid.toString(QUuid::WithoutBraces)},
+            r.data = QJsonObject{{"bus", selected.name}, {"bus_guid", selected.item->guid().toString(QUuid::WithoutBraces)},
                                  {"mute", mute}, {"success", true}};
             return r;
         };
@@ -276,7 +276,7 @@ void registerMixerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"bus", selected.name}, {"bus_guid", selected.item->guid.toString(QUuid::WithoutBraces)},
+            r.data = QJsonObject{{"bus", selected.name}, {"bus_guid", selected.item->guid().toString(QUuid::WithoutBraces)},
                                  {"solo", solo}, {"success", true}};
             return r;
         };
@@ -321,7 +321,7 @@ void registerMixerActions(ActionManager& mgr,
             r.success = true;
             r.data = QJsonObject{
                 {"bus_id", static_cast<qint64>(busItem->objectID)},
-                {"name", busItem->name},
+                {"name", busItem->name()},
                 {"parent_bus_id", static_cast<qint64>(parentBusId)}
             };
             return r;
@@ -422,7 +422,7 @@ void registerMixerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"bus_id", static_cast<qint64>(busId)}, {"new_name", busItem->name}};
+            r.data = QJsonObject{{"bus_id", static_cast<qint64>(busId)}, {"new_name", busItem->name()}};
             return r;
         };
         mgr.registerAction(def);
@@ -479,7 +479,7 @@ void registerMixerActions(ActionManager& mgr,
             r.success = true;
             r.data = QJsonObject{
                 {"src_bus", srcBusName},
-                {"src_bus_guid", srcBusItem->guid.toString(QUuid::WithoutBraces)},
+                {"src_bus_guid", srcBusItem->guid().toString(QUuid::WithoutBraces)},
                 {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
                 {"src_bus_id", static_cast<qint64>(srcBusId)},
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
@@ -535,7 +535,7 @@ void registerMixerActions(ActionManager& mgr,
             r.success = true;
             r.data = QJsonObject{
                 {"src_bus", srcBusName},
-                {"src_bus_guid", srcBusItem->guid.toString(QUuid::WithoutBraces)},
+                {"src_bus_guid", srcBusItem->guid().toString(QUuid::WithoutBraces)},
                 {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
                 {"src_bus_id", static_cast<qint64>(srcBusId)},
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
@@ -605,7 +605,7 @@ void registerMixerActions(ActionManager& mgr,
             r.success = true;
             r.data = QJsonObject{
                 {"src_bus", srcBusName},
-                {"src_bus_guid", srcBusItem->guid.toString(QUuid::WithoutBraces)},
+                {"src_bus_guid", srcBusItem->guid().toString(QUuid::WithoutBraces)},
                 {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
                 {"src_bus_id", static_cast<qint64>(srcBusId)},
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
@@ -656,7 +656,7 @@ void registerMixerActions(ActionManager& mgr,
             ActionResult r = applyBusPropertiesArgs(
                 busArgs, ActionManager::instance().executeOriginator());
             if (r.success)
-                r.data = QJsonObject{{"bus", busItem->name}, {"bus_guid", busItem->guid.toString(QUuid::WithoutBraces)},
+                r.data = QJsonObject{{"bus", busItem->name()}, {"bus_guid", busItem->guid().toString(QUuid::WithoutBraces)},
                                      {"cents", cents}};
             return r;
         };
@@ -686,7 +686,7 @@ void registerMixerActions(ActionManager& mgr,
                 {{"bus_id", static_cast<qint64>(busItem->objectID)}, {"volume", db}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
-            r.data = QJsonObject{{"bus", busItem->name}, {"bus_guid", busItem->guid.toString(QUuid::WithoutBraces)},
+            r.data = QJsonObject{{"bus", busItem->name()}, {"bus_guid", busItem->guid().toString(QUuid::WithoutBraces)},
                                  {"bus_volume_db", busItem->comp<VMixNode>()->volume}};
             return r;
         };
@@ -725,7 +725,7 @@ void registerMixerActions(ActionManager& mgr,
             return {false, {}, "PROPERTY_NOT_SUPPORTED",
                     QString("Send Filter on Bus '%1' (%2), slot %3 is not supported")
                         .arg(selected.name,
-                             selected.item->guid.toString(QUuid::WithoutBraces))
+                             selected.item->guid().toString(QUuid::WithoutBraces))
                         .arg(slot)};
         };
         mgr.registerAction(def);
@@ -779,8 +779,8 @@ void registerMixerActions(ActionManager& mgr,
             if (!r.success) return r;
 
             QJsonObject result;
-            result["bus_name"] = item->name;
-            result["bus_guid"] = item->guid.toString(QUuid::WithoutBraces);
+            result["bus_name"] = item->name();
+            result["bus_guid"] = item->guid().toString(QUuid::WithoutBraces);
             result["db"] = mcomp->outputBusVolume;
             r.data = result;
             return r;

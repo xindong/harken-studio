@@ -183,8 +183,8 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     const auto firstBefore = first->fieldGroups;
     const auto secondBefore = second->fieldGroups;
     const auto parentBefore = parent->fieldGroups;
-    ASSERT_FALSE(manager.currentProject()->conversionItems.empty());
-    auto* preset = manager.currentProject()->conversionItems.front().rootItem.get();
+    ASSERT_FALSE(manager.currentProject()->conversionItems().empty());
+    auto* preset = manager.currentProject()->conversionItems().front().rootItem.get();
     ASSERT_NE(preset, nullptr);
     history.clear();
     InspectorPanel panel;
@@ -230,7 +230,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     const auto firstStable = first->fieldGroups;
     const auto secondStable = second->fieldGroups;
     const QVector<FieldGroupDefinitionSnapshot> expected{
-        {first->guid, firstStable}, {second->guid, secondStable}};
+        {first->guid(), firstStable}, {second->guid(), secondStable}};
     second->fieldGroups.conversion.shared.localHistory->settingsRef = {};
     const auto secondChanged = second->fieldGroups;
     const int historyIndex = history.undoStack()->index();
@@ -238,7 +238,7 @@ TEST(PropertyEditorEngineSelection, SharedReferencesKeepMixedInheritanceAndAtomi
     EXPECT_EQ(first->fieldGroups, firstStable);
     EXPECT_EQ(second->fieldGroups, secondChanged);
     QString error;
-    EXPECT_FALSE(ConversionEditing::setObjects(manager, {first->guid, second->guid},
+    EXPECT_FALSE(ConversionEditing::setObjects(manager, {first->guid(), second->guid()},
         std::nullopt, QUuid{}, {}, expected, nullptr, &error));
     EXPECT_FALSE(error.isEmpty());
     EXPECT_EQ(first->fieldGroups, firstStable);

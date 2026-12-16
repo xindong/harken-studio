@@ -128,7 +128,7 @@ CurveEditorWidget::CurveEditorWidget(QWidget* parent)
                     refreshFromProject();
                 else if (selection_.hasBinding()
                          && item
-                         && (item->guid == selection_.hostGuid
+                         && (item->guid() == selection_.hostGuid
                              || item->type == ProjectItem::Type::Variable))
                     refreshFromProject();
             }, Qt::QueuedConnection);
@@ -235,13 +235,13 @@ void CurveEditorWidget::refreshFromProject()
     }
 
     const bool reloadingSame =
-        (!attenuation_.guid.isNull() && attenuation_.guid == def->hostItem()->guid)
+        (!attenuation_.guid.isNull() && attenuation_.guid == def->hostItem()->guid())
         || (!attenuation_.name.isEmpty()
-            && attenuation_.name.compare(def->hostItem()->name, Qt::CaseInsensitive) == 0);
+            && attenuation_.name.compare(def->hostItem()->name(), Qt::CaseInsensitive) == 0);
 
     attenuation_ = def->snapshot();
-    selection_.attenuationGuid = def->hostItem()->guid;
-    selection_.attenuationName = def->hostItem()->name;
+    selection_.attenuationGuid = def->hostItem()->guid();
+    selection_.attenuationName = def->hostItem()->name();
     reloadAttenuationView(reloadingSame);
 }
 

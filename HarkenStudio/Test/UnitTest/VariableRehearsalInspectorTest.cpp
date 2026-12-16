@@ -83,8 +83,8 @@ protected:
         auto* selection = container_->compOrCreate<harken::studio::VSelection>();
         selection->mode = harken::studio::SelectionMode::Match;
         auto grid = selection->matchGrid();
-        ASSERT_TRUE(grid.addAxis(smooth_->guid));
-        ASSERT_TRUE(grid.addRow(child_->guid));
+        ASSERT_TRUE(grid.addAxis(smooth_->guid()));
+        ASSERT_TRUE(grid.addRow(child_->guid()));
         ASSERT_TRUE(grid.setCell(0, 0, harken::studio::DiscreteGridCell(smoothVariable->labels.front().id)));
         ASSERT_TRUE(selection->selections.setMatchGrid(grid));
 
@@ -134,10 +134,10 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     auto* selection = container_->comp<harken::studio::VSelection>();
     selection->mode = harken::studio::SelectionMode::Blend;
     selection->selections = {};
-    harken::studio::MixingChildDef curve{child_->guid,
+    harken::studio::MixingChildDef curve{child_->guid(),
         {{0.0f, 0.0f}, {40.0f, 0.8f}, {100.0f, 0.2f}},
         {{10.0f, 0.1f, 30.0f, 0.7f}, {55.0f, 0.9f, 80.0f, 0.4f}}};
-    harken::studio::MixingDef mixing{{{smooth_->guid, {curve}}}};
+    harken::studio::MixingDef mixing{{{smooth_->guid(), {curve}}}};
     ASSERT_TRUE(selection->selections.setMixing(mixing));
     const auto platform = manager.currentProject()->platforms.front().id;
     auto platformMixing = selection->selections.mixing();
@@ -152,7 +152,7 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     ASSERT_NE(otherChild, nullptr);
     auto* otherSelection = otherContainer->comp<harken::studio::VSelection>();
     auto otherMixing = mixing;
-    otherMixing.rows.front().children.front().target = otherChild->guid;
+    otherMixing.rows.front().children.front().target = otherChild->guid();
     ASSERT_TRUE(otherSelection->selections.setMixing(otherMixing));
     const auto otherBefore = otherSelection->selections.toJson();
 
@@ -200,10 +200,10 @@ TEST_F(VariableRehearsalInspectorTest, UnrepresentableRangeChangesLeaveNoPartial
 {
     auto* selection = container_->comp<harken::studio::VSelection>();
     selection->selections = {};
-    harken::studio::MixingChildDef curve{child_->guid,
+    harken::studio::MixingChildDef curve{child_->guid(),
         {{0.0f, 0.0f}, {50.0f, 1.0f}, {100.0f, 0.0f}}, {}};
     curve.normalize();
-    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid, {curve}}}}));
+    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
     const auto before = selection->selections.toJson();
     const auto declaration = smooth_->comp<harken::studio::VVariable>()->toJson();
     harken::studio::UndoRedoManager::instance().clear();
@@ -231,7 +231,7 @@ TEST_F(VariableRehearsalInspectorTest, RehearsalDoesNotTouchDirtyUndoOrProjectBy
     const bool containerDirty = container_->isDirtyObject();
     const bool variableDirty = smooth_->isDirtyObject();
 
-    ASSERT_TRUE(projectManager.variableRehearsal().setOverride(smooth_->guid, 62.5f));
+    ASSERT_TRUE(projectManager.variableRehearsal().setOverride(smooth_->guid(), 62.5f));
 
     EXPECT_EQ(undo->count(), count);
     EXPECT_EQ(undo->index(), index);
@@ -250,10 +250,10 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     variable->defaultValue = 75.0f;
     selection->mode = harken::studio::SelectionMode::Blend;
     selection->selections = {};
-    harken::studio::MixingChildDef curve{child_->guid,
+    harken::studio::MixingChildDef curve{child_->guid(),
         {{0.0f, 0.1f}, {40.0f, 0.8f}, {100.0f, 0.3f}},
         {{10.0f, 0.2f, 30.0f, 0.7f}, {55.0f, 0.9f, 80.0f, 0.4f}}};
-    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid, {curve}}}}));
+    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
     const auto platform = manager.currentProject()->platforms.front().id;
     auto outside = curve;
     outside.points = {{70.0f, 1.0f}, {100.0f, 0.5f}};
@@ -265,7 +265,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     const auto oldSelection = selection->selections;
 
     auto* mix = child_->comp<harken::studio::VMixNode>();
-    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::volumeAddress(), smooth_->guid);
+    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::volumeAddress(), smooth_->guid());
     binding.guid = QUuid::createUuid();
     binding.curve = {{0.0f, -48.0f}, {0.4f, -6.0f}, {1.0f, -24.0f}};
     binding.handles = {{0.1f, -72.0f, 0.3f, 0.0f}, {0.5f, -3.0f, 0.8f, -48.0f}};
@@ -353,10 +353,10 @@ TEST_F(VariableRehearsalInspectorTest, InspectorCancelIsReadOnlyAndEachChoiceCom
     auto* selection = container_->comp<harken::studio::VSelection>();
     selection->selections = {};
     selection->mode = harken::studio::SelectionMode::Blend;
-    auto curve = harken::studio::MixingChildDef::unity(child_->guid, 0.0f, 100.0f);
+    auto curve = harken::studio::MixingChildDef::unity(child_->guid(), 0.0f, 100.0f);
     curve.points.back().value = 0.0f;
     curve.handles = {{0.0f, 1.0f, 100.0f, 0.0f}};
-    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid, {curve}}}}));
+    ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
     ASSERT_TRUE(manager.saveProject());
     harken::studio::UndoRedoManager::instance().clear();
     const auto before = selection->selections.toJson();
@@ -417,7 +417,7 @@ TEST_F(VariableRehearsalInspectorTest, FixedBindingDomainsPreserveEndpointExtens
     variable->defaultValue = 150.0f;
     container_->comp<harken::studio::VSelection>()->selections = {};
     auto* mix = child_->comp<harken::studio::VMixNode>();
-    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::pitchAddress(), smooth_->guid);
+    auto binding = harken::studio::BindingSemantics::defaultBinding(harken::studio::BindingSemantics::pitchAddress(), smooth_->guid());
     binding.guid = QUuid::createUuid();
     binding.curve = {{0.0f, -100.0f}, {0.5f, 50.0f}, {1.0f, 100.0f}};
     binding.handles = {{0.0f, -100.0f, 0.3f, 50.0f}, {0.7f, -50.0f, 1.0f, 100.0f}};

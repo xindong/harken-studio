@@ -48,14 +48,14 @@ void registerContainerActions(ActionManager& mgr,
             if (!containerPath.isEmpty()) {
                 const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
                 if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid.toString(QUuid::WithoutBraces);
+                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
             }
             uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
             QString childPath = args["child_path"].toString();
             if (!childPath.isEmpty()) {
                 const auto sel = resolveProjectSelector(projectManager->currentProject(), childPath);
                 if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                childPath = sel.item->guid.toString(QUuid::WithoutBraces);
+                childPath = sel.item->guid().toString(QUuid::WithoutBraces);
             }
             uint32_t childID = static_cast<uint32_t>(args["child_id"].toInteger(0));
 
@@ -142,14 +142,14 @@ void registerContainerActions(ActionManager& mgr,
             if (!containerPath.isEmpty()) {
                 const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
                 if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid.toString(QUuid::WithoutBraces);
+                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
             }
             uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
             QString childPath = args["child_path"].toString();
             if (!childPath.isEmpty()) {
                 const auto sel = resolveProjectSelector(projectManager->currentProject(), childPath);
                 if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                childPath = sel.item->guid.toString(QUuid::WithoutBraces);
+                childPath = sel.item->guid().toString(QUuid::WithoutBraces);
             }
             uint32_t childID = static_cast<uint32_t>(args["child_id"].toInteger(0));
 
@@ -199,7 +199,7 @@ void registerContainerActions(ActionManager& mgr,
                             .arg(buildItemFullPath(project, container),
                                  buildItemFullPath(project, child))};
 
-            auto& children = container->children;
+            auto& children = container->children();
             auto it = std::find_if(children.begin(), children.end(),
                 [child](const std::shared_ptr<ProjectItem>& c) { return c.get() == child; });
             if (it == children.end())
@@ -208,7 +208,7 @@ void registerContainerActions(ActionManager& mgr,
                             .arg(buildItemFullPath(project, child),
                                  buildItemFullPath(project, container))};
 
-            ProjectItem* fallbackParent = container->parent;
+            ProjectItem* fallbackParent = container->parent();
             if (!fallbackParent)
                 return {false, {}, "INVALID_CONTAINER_STATE",
                         QString("Container '%1' has no parent to receive detached child")
@@ -254,7 +254,7 @@ void registerContainerActions(ActionManager& mgr,
             if (!containerPath.isEmpty()) {
                 const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
                 if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid.toString(QUuid::WithoutBraces);
+                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
             }
             uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
             QJsonArray orderArray = args["child_order"].toArray();
@@ -283,20 +283,20 @@ void registerContainerActions(ActionManager& mgr,
                             ? QString("Container with object_id '%1' not found").arg(containerID)
                             : QString("Container '%1' not found").arg(containerPath)};
 
-            const std::vector<std::shared_ptr<ProjectItem>> oldOrder = container->children;
+            const std::vector<std::shared_ptr<ProjectItem>> oldOrder = container->children();
 
             std::vector<std::shared_ptr<ProjectItem>> newOrder;
             if (!orderIDs.isEmpty()) {
                 for (const auto& val : orderIDs) {
                     const uint32_t childObjectID = static_cast<uint32_t>(val.toInteger(0));
-                    if (std::count_if(container->children.begin(), container->children.end(),
+                    if (std::count_if(container->children().begin(), container->children().end(),
                             [childObjectID](const auto& child) { return itemShortID(child.get()) == childObjectID; }) > 1)
                         return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple children match this name hash; use GUIDs in child_order."};
-                    auto cit = std::find_if(container->children.begin(), container->children.end(),
+                    auto cit = std::find_if(container->children().begin(), container->children().end(),
                         [childObjectID](const std::shared_ptr<ProjectItem>& c) {
                             return itemShortID(c.get()) == childObjectID;
                         });
-                    if (cit != container->children.end()) {
+                    if (cit != container->children().end()) {
                         newOrder.push_back(*cit);
                     } else {
                         return {false, {}, "CHILD_NOT_FOUND",
@@ -308,14 +308,14 @@ void registerContainerActions(ActionManager& mgr,
                 for (const auto& val : orderArray) {
                     const QString childRef = val.toString();
                     auto matches = project->findItemsBySelector(childRef);
-                    std::erase_if(matches, [container](const auto* child) { return child->parent != container; });
+                    std::erase_if(matches, [container](const auto* child) { return child->parent() != container; });
                     if (matches.size() > 1)
                         return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple children match this name or path; use GUIDs in child_order."};
-                    auto cit = std::find_if(container->children.begin(), container->children.end(),
+                    auto cit = std::find_if(container->children().begin(), container->children().end(),
                         [&matches](const std::shared_ptr<ProjectItem>& c) {
                             return matches.size() == 1 && c.get() == matches.front();
                         });
-                    if (cit != container->children.end()) {
+                    if (cit != container->children().end()) {
                         newOrder.push_back(*cit);
                     } else {
                         return {false, {}, "CHILD_NOT_FOUND",
@@ -324,7 +324,7 @@ void registerContainerActions(ActionManager& mgr,
                 }
             }
 
-            for (auto& ch : container->children) {
+            for (auto& ch : container->children()) {
                 auto fit = std::find(newOrder.begin(), newOrder.end(), ch);
                 if (fit == newOrder.end())
                     newOrder.push_back(ch);
@@ -344,7 +344,7 @@ void registerContainerActions(ActionManager& mgr,
                 {"container_id", static_cast<qint64>(itemShortID(container))},
                 {"container_authoring_handle", static_cast<qint64>(container->objectID)},
                 {"container_path", buildItemFullPath(project, container)},
-                {"new_child_count", static_cast<int>(container->children.size())}
+                {"new_child_count", static_cast<int>(container->children().size())}
             };
             return r;
         };
@@ -367,7 +367,7 @@ void registerContainerActions(ActionManager& mgr,
             if (!containerPath.isEmpty()) {
                 const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
                 if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid.toString(QUuid::WithoutBraces);
+                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
             }
             uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
             QString propertyName = args["property"].toString();

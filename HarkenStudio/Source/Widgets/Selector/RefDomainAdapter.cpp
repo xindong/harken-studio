@@ -37,7 +37,7 @@ public:
     QString displayName(uint32_t id) const override
     {
         ProjectItem* item = ProjectManager::instance().findItemByObjectID(id);
-        return item ? item->name : QString();
+        return item ? item->name() : QString();
     }
 
     QString tooltip(uint32_t id) const override
@@ -46,7 +46,7 @@ public:
         if (!item)
             return {};
         const auto* project = ProjectManager::instance().currentProject();
-        QString tip = project ? project->itemPath(item) : item->name;
+        QString tip = project ? project->itemPath(item) : item->name();
         if (const auto* sound = item->comp<VSound>()) {
             const auto appendSources = [&](const SoundSourceSet& sources, const QString& language) {
                 for (const auto& source : sources.entries) {
@@ -84,7 +84,7 @@ public:
             return false;
         return TypeFilter::matches(item->type, filter.single, filter.multi)
             && (filter.directChildParentGuid.isNull()
-                || (item->parent && item->parent->guid == filter.directChildParentGuid))
+                || (item->parent() && item->parent()->guid() == filter.directChildParentGuid))
             && AuthoringPolicy::validateNewSubtree(*item, nullptr, [](const QUuid& guid) {
                 return ProjectManager::instance().findItemByGuid(guid);
             }, [](uint32_t objectID) {
@@ -153,8 +153,8 @@ public:
         std::function<QTreeWidgetItem*(ProjectItem*)> build =
             [&](ProjectItem* item) -> QTreeWidgetItem* {
             std::vector<QTreeWidgetItem*> childRows;
-            if (request.directChildParentGuid.isNull() || item->guid == request.directChildParentGuid) {
-                for (const auto& child : item->children)
+            if (request.directChildParentGuid.isNull() || item->guid() == request.directChildParentGuid) {
+                for (const auto& child : item->children())
                     if (auto* row = build(child.get()))
                         childRows.push_back(row);
             }
@@ -162,7 +162,7 @@ public:
             const bool matchesFilter =
                 TypeFilter::matches(item->type, request.filterType, request.filterTypes)
                 && (request.directChildParentGuid.isNull()
-                    || (item->parent && item->parent->guid == request.directChildParentGuid));
+                    || (item->parent() && item->parent()->guid() == request.directChildParentGuid));
             if (!matchesFilter && childRows.empty())
                 return nullptr;
 
@@ -179,7 +179,7 @@ public:
                 && (!request.isSelectable || request.isSelectable(item->objectID));
 
             auto* row = new QTreeWidgetItem;
-            row->setText(0, item->name);
+            row->setText(0, item->name());
             row->setToolTip(0, tooltip(item->objectID));
             if (!authoring)
                 row->setToolTip(0, row->toolTip(0) + QLatin1Char('\n') + authoring.message);

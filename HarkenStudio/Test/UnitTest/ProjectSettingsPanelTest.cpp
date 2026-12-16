@@ -83,8 +83,8 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     ASSERT_NE(exported, nullptr);
     ASSERT_NE(conversion, nullptr);
     EXPECT_EQ(conversion->currentObjectID(), 0u);
-    ASSERT_FALSE(project->conversionItems.empty());
-    const auto* preset = project->conversionItems.front().rootItem.get();
+    ASSERT_FALSE(project->conversionItems().empty());
+    const auto* preset = project->conversionItems().front().rootItem.get();
     ASSERT_NE(preset, nullptr);
     const QString originalName = ProjectManager::instance().currentProject()->platforms.first().name;
 
@@ -108,7 +108,7 @@ TEST_F(ProjectSettingsPanelTest, CompletedEditsUseProjectHistoryAndExternalChang
     EXPECT_FALSE(exported->isChecked());
     EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 3);
     emit conversion->objectChanged(preset->objectID);
-    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid);
+    EXPECT_EQ(project->defaultConversionFor(platform), preset->guid());
     EXPECT_EQ(conversion->currentObjectID(), preset->objectID);
     UndoRedoManager::instance().undo();
     EXPECT_EQ(conversion->currentObjectID(), 0u);

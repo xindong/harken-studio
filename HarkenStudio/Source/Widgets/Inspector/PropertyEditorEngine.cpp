@@ -405,7 +405,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
         drawer = nullptr;
         connect(preview, &PreviewField::clicked, this, [this] {
             if (currentItem_)
-                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid));
+                emit externalEditorRequested(ExternalEditorSelection::filter(currentItem_->guid()));
         });
     }
     else if (drawer)
@@ -711,9 +711,9 @@ void PropertyEditorEngine::tagFieldTopic(const FieldBinding& binding, ProjectIte
 
     ContextInfo::tag(binding.topicHost,
                      ContextTopic::forField(binding.ownerComponent, binding.widget->property("inspectorField").toString(), binding.fieldLabel,
-                                            owner ? owner->guid : QUuid(),
+                                            owner ? owner->guid() : QUuid(),
                                             owner ? owner->type : itemType_,
-                                            owner ? owner->name : QString()));
+                                            owner ? owner->name() : QString()));
 }
 
 void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
@@ -735,8 +735,8 @@ void PropertyEditorEngine::tagCustomFields(ProjectItem* owner)
                 throw std::invalid_argument("Custom Inspector field has no editor");
             ContextInfo::tag(*found, ContextTopic::forField(
                 field.ownerComponent, field.field, field.label,
-                owner ? owner->guid : QUuid(), owner ? owner->type : itemType_,
-                owner ? owner->name : QString()));
+                owner ? owner->guid() : QUuid(), owner ? owner->type : itemType_,
+                owner ? owner->name() : QString()));
         }
     }
 }
@@ -1362,7 +1362,7 @@ void PropertyEditorEngine::bindItem(ProjectItem* item)
             // bound object, so the context lands before the value does.
             if (auto* seg = qobject_cast<ValueSegmentedControl*>(b.widget.data()))
                 seg->setContext(item
-                    ? item->guid.toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
+                    ? item->guid().toString(QUuid::WithoutBraces) + QLatin1Char('/') + b.field
                     : QString());
             const bool handled = (PlayablePropertyAuthoringV1::fieldByName(b.field) || FilterAuthoring::isField(b.field))
                 && !preserveActiveEdit
@@ -1490,9 +1490,9 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
         && (field == QLatin1String("fieldGroups") || field == QLatin1String("mediaLoading") || fieldGroup(field))) {
         for (const auto& guid : fieldGroupSelection_)
             for (auto* ancestor = ProjectManager::instance().findItemByGuid(guid);
-                 ancestor; ancestor = ancestor->parent)
+                 ancestor; ancestor = ancestor->parent())
                 if (ancestor == owner) return true;
-        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent)
+        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent())
             if (ancestor == owner) return true;
         return false;
     }

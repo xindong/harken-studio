@@ -60,7 +60,7 @@ void indexItem(const ProjectItem* item, Index& index, std::set<const ProjectItem
         index.diagnostics.push_back({
             ActionClosureDiagnosticCode::MissingStableIdentity,
             QStringLiteral("%1 '%2' has no runtimeStableId")
-                .arg(itemTypeName(item->type), item->name),
+                .arg(itemTypeName(item->type), item->name()),
             {}, -1, {}, QStringLiteral("runtimeStableId"), {}});
     } else if (!index.stable.emplace(item->runtimeId(), item).second) {
         index.diagnostics.push_back({
@@ -71,10 +71,10 @@ void indexItem(const ProjectItem* item, Index& index, std::set<const ProjectItem
     if (item->objectID != 0
         && !index.object.emplace(item->objectID, item).second)
         index.duplicateObjectIds.insert(item->objectID);
-    if (!item->guid.isNull()
-        && !index.guid.emplace(item->guid, item).second)
-        index.duplicateGuids.insert(item->guid);
-    for (const auto& child : item->children)
+    if (!item->guid().isNull()
+        && !index.guid.emplace(item->guid(), item).second)
+        index.duplicateGuids.insert(item->guid());
+    for (const auto& child : item->children())
         indexItem(child.get(), index, seen);
 }
 
@@ -199,8 +199,8 @@ struct Builder
     ActionClosureMember member(const ProjectItem& item,
                                const std::vector<harken::studio::types::ObjectId>& path) const
     {
-        return {item.runtimeId(), item.objectID, item.guid, item.type,
-                item.name, path};
+        return {item.runtimeId(), item.objectID, item.guid(), item.type,
+                item.name(), path};
     }
 
     const ProjectItem* byObject(uint32_t objectId, harken::studio::types::ObjectId actionId,
@@ -288,7 +288,7 @@ struct Builder
             }
         }
         if (const auto* mix = item.comp<VMixNode>()) {
-            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid));
+            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid()));
             const auto platform = effectiveGroups->scope
                 ? PlatformScope{fromFieldGroupGuid(*effectiveGroups->scope)} : PlatformScope{};
             const auto& effects = definition == effectiveGroups->definitions.end()
@@ -459,7 +459,7 @@ struct Builder
     {
         if (!isContentType(item.type)) {
             diagnostic(ActionClosureDiagnosticCode::InvalidReferenceType,
-                       QStringLiteral("%1 is not a content object").arg(item.name),
+                       QStringLiteral("%1 is not a content object").arg(item.name()),
                        plan.rootActionStableId, -1, item.runtimeId(),
                        QStringLiteral("content"), path);
             return;
@@ -481,7 +481,7 @@ struct Builder
             visitTrack(item, path, control);
             break;
         case ProjectItem::Type::Segment:
-            for (const auto& child : item.children) {
+            for (const auto& child : item.children()) {
                 if (!child || child->type != ProjectItem::Type::Track)
                     continue;
                 std::vector<harken::studio::types::ObjectId> childPath = path;
@@ -503,7 +503,7 @@ struct Builder
             return;
         if (actionActive.count(action.runtimeId())) {
             diagnostic(ActionClosureDiagnosticCode::PostActionCycle,
-                       QStringLiteral("PostAction cycle reaches '%1'").arg(action.name),
+                       QStringLiteral("PostAction cycle reaches '%1'").arg(action.name()),
                        action.runtimeId(), -1, action.runtimeId(),
                        QStringLiteral("steps"), path);
             return;
@@ -607,7 +607,7 @@ struct Builder
                      QStringLiteral("steps[%1]").arg(i), targetPath);
                 if (actionActive.count(target->runtimeId())) {
                     diagnostic(ActionClosureDiagnosticCode::PostActionCycle,
-                               QStringLiteral("PostAction cycle reaches '%1'").arg(target->name),
+                               QStringLiteral("PostAction cycle reaches '%1'").arg(target->name()),
                                action.runtimeId(), static_cast<int>(i),
                                target->runtimeId(), QStringLiteral("steps"), targetPath);
                     continue;

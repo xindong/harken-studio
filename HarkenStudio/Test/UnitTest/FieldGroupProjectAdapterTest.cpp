@@ -7,6 +7,7 @@
 #include "TemplateApplyService.h"
 
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 
 #include <gtest/gtest.h>
@@ -24,23 +25,23 @@ using States = std::map<QUuid, DefinitionFieldGroups>;
 
 std::shared_ptr<ProjectItem> item(std::uint64_t id, ProjectItem::Type type)
 {
-    auto result = std::make_shared<ProjectItem>(QString::number(id), type);
-    result->guid = QUuid(QStringLiteral("00000000-0000-0000-0000-%1")
-                            .arg(id, 12, 16, QLatin1Char('0')));
-    return result;
+    ObjectRegistry detached;
+    return detached.create(type, QString::number(id),
+                           QUuid(QStringLiteral("00000000-0000-0000-0001-%1")
+                                     .arg(id, 12, 16, QLatin1Char('0'))));
 }
 
 void own(const std::shared_ptr<ProjectItem>& parent,
          const std::shared_ptr<ProjectItem>& child)
 {
-    parent->children.push_back(child);
-    child->parent = parent.get();
+    ObjectRegistry detached;
+    detached.attachDetachedChild(*parent, child);
 }
 
 FieldGroupProjectView projectView(ProjectData& project, const States& states)
 {
     return buildFieldGroupProjectView(project, [&](const ProjectItem& definition) {
-        const auto found = states.find(definition.guid);
+        const auto found = states.find(definition.guid());
         return found == states.end() ? nullptr : &found->second;
     });
 }
@@ -51,11 +52,13 @@ TEST(FieldGroupProjectAdapter, FileBindingEnumerationDoesNotCreateRootsOrReorder
     auto segment = item(1, ProjectItem::Type::Segment);
     auto first = item(2, ProjectItem::Type::Track);
     auto second = item(3, ProjectItem::Type::Track);
+    project.registry().appendLoadedRoot(second, ItemTypeCatalog::Bucket::Layers);
+    project.registry().appendLoadedRoot(first, ItemTypeCatalog::Bucket::Layers);
+    project.registry().appendLoadedRoot(segment, ItemTypeCatalog::Bucket::Layers);
     own(segment, first);
     own(segment, second);
-    project.layers = {{second, {}}, {first, {}}, {segment, {}}};
-    States states{{segment->guid, MakeRootFieldGroups({0, 100})},
-                  {first->guid, {}}, {second->guid, {}}};
+    States states{{segment->guid(), MakeRootFieldGroups({0, 100})},
+                  {first->guid(), {}}, {second->guid(), {}}};
     const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(project);
     ASSERT_TRUE(index->valid);
     EXPECT_EQ(index->parentDefinition.at(first.get()), segment.get());
@@ -74,9 +77,9 @@ TEST(FieldGroupProjectAdapter, RefusesDetachedParentReferences)
     ProjectData project = HarkenTest::projectWithPlatforms({"Windows", "Android", "macOS", "Linux", "iOS"});
     auto sound = item(1, ProjectItem::Type::Sound);
     sound->parentRef.kind = ParentRef::Kind::Item;
-    sound->parentRef.guid = item(2, ProjectItem::Type::Layer)->guid;
-    project.layers.push_back({sound, {}});
-    const auto view = projectView(project, {{sound->guid, {}}});
+    sound->parentRef.guid = item(2, ProjectItem::Type::Layer)->guid();
+    project.registry().attachRoot(sound, ItemTypeCatalog::Bucket::Layers);
+    const auto view = projectView(project, {{sound->guid(), {}}});
     EXPECT_FALSE(view.ok());
     EXPECT_TRUE(view.definitions.empty());
     ASSERT_FALSE(view.diagnostics.empty());
@@ -90,9 +93,9 @@ TEST(FieldGroupProjectAdapter, NumericPreviewMatchesPreparedEditsAcrossScopesAnd
     const auto layer = item(2, ProjectItem::Type::Layer);
     const auto sound = item(3, ProjectItem::Type::Sound);
     own(layer, sound);
-    project.busses.push_back({bus, {}});
-    project.layers.push_back({layer, {}});
-    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(bus->guid));
+    project.registry().attachRoot(bus, ItemTypeCatalog::Bucket::Busses);
+    project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers);
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(bus->guid()));
     const std::array ancestry{fieldGroupDefinitionView(*sound), fieldGroupDefinitionView(*layer)};
     const auto windows = toFieldGroupGuid(project.platforms[0].id);
     const auto android = toFieldGroupGuid(project.platforms[1].id);
@@ -103,7 +106,7 @@ TEST(FieldGroupProjectAdapter, NumericPreviewMatchesPreparedEditsAcrossScopesAnd
         SCOPED_TRACE(::testing::Message() << "field=" << static_cast<int>(field)
                      << " shared=" << scopes.shared << " value=" << value);
         const auto before = sound->fieldGroups;
-        const auto prepared = prepareFieldGroupEdit(project, {sound->guid, *FieldGroupForProperty(field),
+        const auto prepared = prepareFieldGroupEdit(project, {sound->guid(), *FieldGroupForProperty(field),
             scopes, SetFieldGroupField{field, value}, before});
         const auto preview = previewFieldGroupNumber(project, *sound, scopes, field, value, ancestry);
         EXPECT_EQ(prepared.after.has_value(), editable);
@@ -138,26 +141,26 @@ TEST(FieldGroupProjectAdapter, PlatformEditsPreserveTheOtherValueOfAnAtomicGroup
     const auto layer = item(2, ProjectItem::Type::Layer);
     const auto sound = item(3, ProjectItem::Type::Sound);
     own(layer, sound);
-    project.busses.push_back({master, {}});
-    project.layers.push_back({layer, {}});
-    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
+    project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses);
+    project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers);
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
     const auto windows = toFieldGroupGuid(project.platforms[0].id);
     const auto android = toFieldGroupGuid(project.platforms[1].id);
     layer->fieldGroups.mediaLoading.shared.localHistory = MediaLoadingValues{true, false};
     layer->fieldGroups.mediaLoading.platforms[windows] = {FieldGroupMode::UseShared, MediaLoadingValues{}};
     const FieldGroupEditScopes platforms{false, {windows, android}};
-    const FieldGroupEditRequest edit{layer->guid, FieldGroupId::MediaLoading, platforms,
+    const FieldGroupEditRequest edit{layer->guid(), FieldGroupId::MediaLoading, platforms,
                                     SetMediaLoadingField{MediaLoadingField::Stream, true}, layer->fieldGroups};
     const auto result = prepareFieldGroupEdit(project, edit);
     ASSERT_TRUE(result.ok());
     layer->fieldGroups = *result.after;
     const auto effective = [&](AuthoringGuid platform) {
         const auto snapshot = buildFieldGroupEffectiveSnapshot(project, platform);
-        return snapshot.definitions.at(toFieldGroupGuid(sound->guid)).mediaLoading;
+        return snapshot.definitions.at(toFieldGroupGuid(sound->guid())).mediaLoading;
     };
     EXPECT_EQ(effective(windows), (MediaLoadingValues{false, true}));
     EXPECT_EQ(effective(android), (MediaLoadingValues{true, true}));
-    const auto cleared = prepareFieldGroupEdit(project, {layer->guid, FieldGroupId::MediaLoading,
+    const auto cleared = prepareFieldGroupEdit(project, {layer->guid(), FieldGroupId::MediaLoading,
         {false, {windows}}, ClearMediaLoadingOverride{}, layer->fieldGroups});
     ASSERT_TRUE(cleared.ok());
     layer->fieldGroups = *cleared.after;
@@ -173,10 +176,12 @@ TEST(FieldGroupProjectAdapter, RefusesMultipleOwnersAndDuplicateEdges)
         auto second = item(2, ProjectItem::Type::Layer);
         auto sound = item(3, ProjectItem::Type::Sound);
         own(first, sound);
-        (duplicateEdge ? first : second)->children.push_back(sound);
-        project.layers = {{first, {}}, {second, {}}};
+        own(duplicateEdge ? first : second, sound);
+        project.registry().setDetachedParent(*sound, first.get());
+        project.registry().appendLoadedRoot(first, ItemTypeCatalog::Bucket::Layers);
+        project.registry().appendLoadedRoot(second, ItemTypeCatalog::Bucket::Layers);
         const auto view = projectView(project,
-            {{first->guid, {}}, {second->guid, {}}, {sound->guid, {}}});
+            {{first->guid(), {}}, {second->guid(), {}}, {sound->guid(), {}}});
         EXPECT_FALSE(view.ok());
         EXPECT_TRUE(view.definitions.empty());
         EXPECT_TRUE(view.referenceTargets.empty());
@@ -188,16 +193,16 @@ TEST(FieldGroupProjectAdapter, RefusesCyclesWithoutRecursingThroughDocumentPaths
     ProjectData project = HarkenTest::projectWithPlatforms({"Windows", "Android", "macOS", "Linux", "iOS"});
     auto first = item(1, ProjectItem::Type::Layer);
     auto second = item(2, ProjectItem::Type::Layer);
+    project.registry().appendLoadedRoot(first, ItemTypeCatalog::Bucket::Layers);
     own(first, second);
     own(second, first);
-    project.layers.push_back({first, {}});
-    const auto view = projectView(project, {{first->guid, {}}, {second->guid, {}}});
+    const auto view = projectView(project, {{first->guid(), {}}, {second->guid(), {}}});
     EXPECT_FALSE(view.ok());
     EXPECT_TRUE(view.definitions.empty());
-    first->children.clear();
-    second->children.clear();
-    first->parent = nullptr;
-    second->parent = nullptr;
+    project.registry().clearDetachedChildren(*first);
+    project.registry().clearDetachedChildren(*second);
+    project.registry().setDetachedParent(*first, nullptr);
+    project.registry().setDetachedParent(*second, nullptr);
 }
 
 TEST(FieldGroupProjectAdapter, RefusesMismatchedBackPointersAndDuplicateGuids)
@@ -206,13 +211,14 @@ TEST(FieldGroupProjectAdapter, RefusesMismatchedBackPointersAndDuplicateGuids)
     auto layer = item(1, ProjectItem::Type::Layer);
     auto sound = item(2, ProjectItem::Type::Sound);
     auto wrong = item(3, ProjectItem::Type::Layer);
+    project.registry().appendLoadedRoot(layer, ItemTypeCatalog::Bucket::Layers);
+    project.registry().appendLoadedRoot(wrong, ItemTypeCatalog::Bucket::Layers);
     own(layer, sound);
-    sound->parent = wrong.get();
-    project.layers = {{layer, {}}, {wrong, {}}};
-    States states{{layer->guid, {}}, {sound->guid, {}}, {wrong->guid, {}}};
+    project.registry().setDetachedParent(*sound, wrong.get());
+    States states{{layer->guid(), {}}, {sound->guid(), {}}, {wrong->guid(), {}}};
     EXPECT_FALSE(projectView(project, states).ok());
-    sound->parent = layer.get();
-    wrong->guid = sound->guid;
+    project.registry().setDetachedParent(*sound, layer.get());
+    project.registry().setDetachedIdentity(*wrong, sound->guid(), wrong->name());
     EXPECT_FALSE(projectView(project, states).ok());
 }
 
@@ -228,49 +234,49 @@ TEST(FieldGroupProjectAdapter, TemplateInstancesUseDestinationDefaultsThroughout
         value->attachDefaultComponents();
         value->objectID = project.generateObjectID();
     }
-    master->name = QStringLiteral("Master Bus");
-    project.busses.push_back({master, {}});
+    project.registry().setDetachedName(*master, QStringLiteral("Master Bus"));
+    project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses);
     const auto platform = project.platforms.front().id;
     for (const auto& preset : {original, destination}) {
         preset->comp<VConversion>()->config = ConversionDefaults::newPreset();
-        project.conversionItems.push_back({preset, {}});
+        project.registry().attachRoot(preset, ItemTypeCatalog::Bucket::Conversions);
     }
-    project.defaultConversionRefs.insert(platform, original->guid);
-    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
-    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(original->guid)};
+    project.defaultConversionRefs.insert(platform, original->guid());
+    layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
+    layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(original->guid())};
     own(layer, sound);
-    project.layers.push_back({layer, {}});
+    project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers);
     ProjectSerializer serializer;
     ASSERT_TRUE(serializer.prepareReferenceWrite(project));
     ProjectTemplateData data;
     data.displayName = QStringLiteral("Ownership Tree");
-    data.bus.name = master->name;
+    data.bus.name = master->name();
     data.bus.authoring = serializer.projectItemToJson(*master);
     data.content = {serializer.projectItemToJson(*layer)};
     ASSERT_FALSE(data.bus.authoring.isEmpty());
     ASSERT_FALSE(data.content.first().toObject().isEmpty());
-    project.layers.clear();
-    for (const auto& defaultRef : {destination->guid, QUuid{}}) {
+    project.registry().clearBucket(ItemTypeCatalog::Bucket::Layers);
+    for (const auto& defaultRef : {destination->guid(), QUuid{}}) {
         SCOPED_TRACE(defaultRef.toString().toStdString());
         project.defaultConversionRefs.clear();
         if (!defaultRef.isNull()) project.defaultConversionRefs.insert(platform, defaultRef);
         QString error;
         ASSERT_TRUE(TemplateApplyService::seedTemplateInto(project, data, &error)) << error.toStdString();
-        ASSERT_EQ(project.layers.size(), 1u);
-        const auto root = project.layers.front().rootItem;
+        ASSERT_EQ(project.layers().size(), 1u);
+        const auto root = project.layers().front().rootItem;
         ASSERT_NE(root, nullptr);
-        ASSERT_EQ(root->children.size(), 1u);
-        EXPECT_NE(root->guid, layer->guid);
+        ASSERT_EQ(root->children().size(), 1u);
+        EXPECT_NE(root->guid(), layer->guid());
         const auto effective = std::make_shared<const FieldGroupEffectiveSnapshot>(
             buildFieldGroupEffectiveSnapshot(project, toFieldGroupGuid(platform)));
         ASSERT_TRUE(effective->ok());
-        for (const auto* instance : {root.get(), root->children.front().get()}) {
+        for (const auto* instance : {root.get(), root->children().front().get()}) {
             const auto resolved = ReferenceSlotResolution::resolveEffectiveConversion(
                 ReferenceSlotResolution::buildResolutionScope(instance, effective));
             ASSERT_TRUE(resolved.valid) << resolved.error.toStdString();
             EXPECT_EQ(resolved.target, defaultRef.isNull() ? nullptr : destination.get());
         }
-        project.layers.clear();
+        project.registry().clearBucket(ItemTypeCatalog::Bucket::Layers);
     }
 }
 

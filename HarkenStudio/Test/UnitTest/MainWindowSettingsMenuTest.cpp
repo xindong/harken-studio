@@ -60,7 +60,7 @@ TEST(MainWindowSettingsMenu, ExternalChangeChoiceKeepsOrDiscardsTheWholePendingP
                                       QStringLiteral("Pending"));
     ASSERT_NE(folder, nullptr);
     ASSERT_NE(action, nullptr);
-    const QUuid actionGuid = action->guid;
+    const QUuid actionGuid = action->guid();
     const int history = UndoRedoManager::instance().undoStack()->count();
     const auto answer = [&](QMessageBox::StandardButton response) {
         QEventLoop events;

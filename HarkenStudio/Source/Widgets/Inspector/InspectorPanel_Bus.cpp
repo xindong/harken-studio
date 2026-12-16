@@ -47,7 +47,7 @@ void InspectorPanel::showBusInspector(uint32_t busID)
     d->currentBusItem_ = item;
 
     d->ensurePageBuilt(InspectorPanelPrivate::PageBus);
-    d->updateContext(ItemTypeCatalog::displayName(ProjectItem::Type::Bus), item->name);
+    d->updateContext(ItemTypeCatalog::displayName(ProjectItem::Type::Bus), item->name());
 
     d->busEngine_->bindItem(item);
     d->stack_->setCurrentIndex(InspectorPanelPrivate::PageBus);

@@ -50,7 +50,7 @@ void walk(const ProjectItem& item,
           std::vector<BlueprintEdgeView>& out)
 {
     appendItemEdges(item, parent, out);
-    for (const auto& childPtr : item.children)
+    for (const auto& childPtr : item.children())
     {
         if (!childPtr) continue;
         walk(*childPtr, &item, out);
@@ -62,7 +62,7 @@ void walk(const ProjectItem& item,
 std::vector<BlueprintEdgeView> deriveAllEdges(const ProjectItem& root)
 {
     std::vector<BlueprintEdgeView> out;
-    for (const auto& childPtr : root.children)
+    for (const auto& childPtr : root.children())
     {
         if (!childPtr) continue;
         walk(*childPtr, &root, out);
@@ -113,7 +113,7 @@ std::vector<BlueprintEdgeView> deriveAllEdges(const ProjectData& project)
         if (!binding || !binding->rootItem) continue;
         walk(*binding->rootItem, nullptr, out);
     }
-    if (!project.busses.empty() && project.busses[0].rootItem)
+    if (!project.busses().empty() && project.busses()[0].rootItem)
     {
         std::function<void(const ProjectItem*)> walkBus =
             [&](const ProjectItem* node) {
@@ -121,9 +121,9 @@ std::vector<BlueprintEdgeView> deriveAllEdges(const ProjectData& project)
                 if (node->comp<harken::studio::VBus>())
                     if (const auto* mix = node->comp<harken::studio::VMixNode>())
                         appendBusSendEdges(*mix, node->objectID, out);
-                for (auto const& child : node->children) walkBus(child.get());
+                for (auto const& child : node->children()) walkBus(child.get());
             };
-        walkBus(project.busses[0].rootItem.get());
+        walkBus(project.busses()[0].rootItem.get());
     }
     return out;
 }

@@ -289,7 +289,7 @@ std::optional<float> signalPathGainValue(
 {
     const auto snapshot = buildFieldGroupEffectiveSnapshot(project, graph.platform,
         [&](const ProjectItem& item) {
-            return previewItem && previewGroups && item.guid == previewItem->guid
+            return previewItem && previewGroups && item.guid() == previewItem->guid()
                 ? previewGroups : &item.fieldGroups;
         });
     return signalPathGainValue(snapshot, graph, edgeIndex, previewItem && previewGroups);
@@ -313,7 +313,7 @@ std::optional<float> signalPathGainValue(
         const PlatformScope scope = graph.platform
             ? PlatformScope(fromFieldGroupGuid(*graph.platform)) : std::nullopt;
         if (edge.kind == SignalPathEdgeKind::Output) {
-            if (provider->parent != bus) return {};
+            if (provider->parent() != bus) return {};
             const auto value = readBusProperty(*const_cast<ProjectItem*>(provider),
                 static_cast<uint8_t>(Property::OutputBusVolume), scope);
             return value ? std::optional(static_cast<float>(value->effective.toDouble())) : std::nullopt;
@@ -373,7 +373,7 @@ struct SignalPathGainEditSession::State {
             || PlatformContextService::instance().context() != context) return false;
         for (const auto& entry : observed) {
             const auto* item = manager.findItemByGuid(entry.guid);
-            if (!item || (item->parent ? item->parent->guid : QUuid{}) != entry.parent
+            if (!item || (item->parent() ? item->parent()->guid() : QUuid{}) != entry.parent
                 || item->fieldGroups != entry.groups) return false;
         }
         if (!bus.isNull()) {
@@ -408,13 +408,13 @@ SignalPathGainEditSession::SignalPathGainEditSession(
     const auto current = currentWorldPlatformScope(state.context);
     std::set<QUuid> observed;
     const auto observe = [&](const ProjectItem* item) {
-        for (; item; item = item->parent)
-            if (observed.insert(item->guid).second)
-                state.observed.push_back({item->guid, item->parent ? item->parent->guid : QUuid{}, item->fieldGroups});
+        for (; item; item = item->parent())
+            if (observed.insert(item->guid()).second)
+                state.observed.push_back({item->guid(), item->parent() ? item->parent()->guid() : QUuid{}, item->fieldGroups});
     };
     observe(target);
     if (provider->type == ProjectItemType::Bus && state.kind == SignalPathEdgeKind::Send) {
-        state.bus = provider->guid;
+        state.bus = provider->guid();
         observe(provider);
         const auto routes = captureBusSendState(*provider);
         const PlatformScope platform = graph.platform
@@ -429,7 +429,7 @@ SignalPathGainEditSession::SignalPathGainEditSession(
         state.routesBefore = routes;
         state.routesAfter = routes;
     } else if (provider->type == ProjectItemType::Bus) {
-        state.bus = provider->guid;
+        state.bus = provider->guid();
         state.property = static_cast<uint8_t>(Property::OutputBusVolume);
         observe(provider);
         const auto value = readBusProperty(*provider, state.property, PlatformLocalState::editScope(*project,

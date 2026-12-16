@@ -3,6 +3,7 @@
 #include "LMDBService.h"
 #include "LMDBIndexer.h"
 #include "LMDBQueryPipeline.h"
+#include "../Core/ObjectRegistry.h"
 #include "../Core/ProjectTypes.h"
 
 #include <QElapsedTimer>
@@ -37,7 +38,7 @@ static int countItems(const ProjectItem* root)
 {
     if (!root) return 0;
     int count = 1;
-    for (const auto& c : root->children)
+    for (const auto& c : root->children())
         count += countItems(c.get());
     return count;
 }
@@ -136,31 +137,21 @@ LMDBBenchmark::runSynthetic(int objectCount)
     constexpr int nPre = 5, nMid = 7, nSuf = 7;
 
     ProjectData syntheticProject;
-    auto syntheticRoot = std::make_shared<ProjectItem>();
-    syntheticRoot->name = "Root";
-    syntheticRoot->type = ProjectItem::Type::None;
+    auto syntheticRoot = syntheticProject.registry().create(ProjectItem::Type::Layer, QStringLiteral("Root"));
     syntheticRoot->objectID = 1;
+    syntheticProject.registry().attachRoot(syntheticRoot, ItemTypeCatalog::Bucket::Layers);
 
     std::mt19937 rng(42);
-    syntheticRoot->children.reserve(static_cast<size_t>(objectCount));
-
     for (int i = 0; i < objectCount; ++i) {
-        auto child = std::make_shared<ProjectItem>();
+        auto child = syntheticProject.registry().create(
+            ProjectItem::Type::Sound,
+            QString("%1 %2 %3 %4")
+                .arg(prefixes[rng() % nPre])
+                .arg(middles[rng() % nMid])
+                .arg(suffixes[rng() % nSuf])
+                .arg(i));
         child->objectID = static_cast<uint32_t>(100 + i);
-        child->type     = ProjectItem::Type::Sound;
-        child->name     = QString("%1 %2 %3 %4")
-                              .arg(prefixes[rng() % nPre])
-                              .arg(middles[rng() % nMid])
-                              .arg(suffixes[rng() % nSuf])
-                              .arg(i);
-        child->parent   = syntheticRoot.get();
-        syntheticRoot->children.push_back(child);
-    }
-    {
-        ProjectFileBinding binding;
-        binding.rootItem     = syntheticRoot;
-        binding.parentFolder = QStringLiteral("Layers");
-        syntheticProject.layers.push_back(std::move(binding));
+        syntheticProject.registry().attach(child, syntheticRoot->guid());
     }
 
     QElapsedTimer timer;
@@ -189,10 +180,9 @@ LMDBBenchmark::runSynthetic(int objectCount)
     result.trigramResultCount = static_cast<int>(triRes.size());
 
     {
-        auto newItem = std::make_shared<ProjectItem>();
+        auto newItem = syntheticProject.registry().create(
+            ProjectItem::Type::Sound, QStringLiteral("Benchmark_Incremental_Test"));
         newItem->objectID = 999999;
-        newItem->name     = "Benchmark_Incremental_Test";
-        newItem->type     = ProjectItem::Type::Sound;
 
         timer.restart();
         indexer.indexObject(newItem.get());
@@ -203,10 +193,8 @@ LMDBBenchmark::runSynthetic(int objectCount)
     bool batchOk = true;
     timer.restart();
     for (int i = 0; i < kBoundedBatchCount; ++i) {
-        ProjectItem item;
+        ProjectItem item(QString("Batch_Weapon_Shot_%1").arg(i), ProjectItem::Type::Sound);
         item.objectID = static_cast<uint32_t>(1000000 + i);
-        item.name = QString("Batch_Weapon_Shot_%1").arg(i);
-        item.type = ProjectItem::Type::Sound;
         batchOk = indexer.indexObject(&item) && batchOk;
     }
     result.boundedBatchMs = timer.nsecsElapsed() / 1.0e6;

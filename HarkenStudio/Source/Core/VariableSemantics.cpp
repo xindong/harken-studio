@@ -217,15 +217,15 @@ std::vector<ProjectItem*> fileBoundVariables(ProjectData* project)
         if (!item) return;
         if (item->comp<VVariable>())
             variables.push_back(item);
-        for (auto& child : item->children)
+        for (auto& child : item->children())
             visit(child.get());
     };
-    for (ProjectFileBinding* binding : project->allFileBindings())
+    for (const ProjectFileBinding* binding : project->allFileBindings())
         if (binding && binding->rootItem)
             visit(binding->rootItem.get());
     std::sort(variables.begin(), variables.end(),
         [](ProjectItem* a, ProjectItem* b) {
-            return a->name.localeAwareCompare(b->name) < 0;
+            return a->name().localeAwareCompare(b->name()) < 0;
         });
     return variables;
 }
@@ -236,7 +236,7 @@ QStringList restoreLoadedLabelReferences(ProjectData& project)
     QHash<QUuid, VVariable*> variables;
     const auto variableItems = fileBoundVariables(&project);
     for (auto* item : variableItems)
-        variables.insert(item->guid, item->comp<VVariable>());
+        variables.insert(item->guid(), item->comp<VVariable>());
     const auto restore = [&](auto&& self, ProjectItem* item) -> void {
         if (!item) return;
         if (auto* selection = item->comp<VSelection>()) {
@@ -252,7 +252,7 @@ QStringList restoreLoadedLabelReferences(ProjectData& project)
                             [&](const auto& label) { return label.anchor == cell.legacyValue; }) : 0;
                         if (!variable || matches > 1) {
                             diagnostics.append(QStringLiteral("Grid '%1' index %2 has a missing or ambiguous Label; its numeric condition is retained")
-                                .arg(item->name).arg(cell.legacyValue));
+                                .arg(item->name()).arg(cell.legacyValue));
                             continue;
                         }
                         const auto* label = labelAtIndex(variable->labels, cell.legacyValue);
@@ -266,7 +266,7 @@ QStringList restoreLoadedLabelReferences(ProjectData& project)
                 }
             }
         }
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     for (const auto* binding : project.allFileBindings())
         if (binding) restore(restore, binding->rootItem.get());
@@ -275,9 +275,9 @@ QStringList restoreLoadedLabelReferences(ProjectData& project)
         QString error;
         if (variable->rangeMin < 0)
             diagnostics.append(QStringLiteral("Variable '%1' has a negative range; original values are retained")
-                .arg(item->name));
+                .arg(item->name()));
         if (!validateLabels(variable->labels, &error))
-            diagnostics.append(QStringLiteral("Variable '%1': %2").arg(item->name, error));
+            diagnostics.append(QStringLiteral("Variable '%1': %2").arg(item->name(), error));
     }
     return diagnostics;
 }
