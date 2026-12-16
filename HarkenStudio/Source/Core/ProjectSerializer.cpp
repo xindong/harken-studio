@@ -227,18 +227,18 @@ void ProjectSerializer::recordLoadedDocument(const QString& path, const QByteArr
 bool ProjectSerializer::registerWriteItem(const ProjectItem& item,
                                           const QUuid& documentId)
 {
-    if (!NameValidator::validateItemName(item.name, item.type)) {
-        lastError_ = QStringLiteral("Project contains an invalid object name: %1").arg(item.name);
+    if (!NameValidator::validateItemName(item.name(), item.type)) {
+        lastError_ = QStringLiteral("Project contains an invalid object name: %1").arg(item.name());
         return false;
     }
-    if (!registerCallableName(item.name, item.type, item.guid)) return false;
-    if (item.guid.isNull() || item.objectID == 0) {
+    if (!registerCallableName(item.name(), item.type, item.guid())) return false;
+    if (item.guid().isNull() || item.objectID == 0) {
         lastError_ = QStringLiteral("Project contains an object without a valid identity");
         return false;
     }
-    if (referencesByGuid_.contains(item.guid)) {
+    if (referencesByGuid_.contains(item.guid())) {
         lastError_ = QStringLiteral("Project contains a duplicate object GUID: %1")
-                         .arg(item.guid.toString(QUuid::WithoutBraces));
+                         .arg(item.guid().toString(QUuid::WithoutBraces));
         return false;
     }
     if (referencesByObjectId_.contains(item.objectID)) {
@@ -247,8 +247,8 @@ bool ProjectSerializer::registerWriteItem(const ProjectItem& item,
         return false;
     }
     const ReferenceTarget target{item.objectID, item.type,
-                                 item.guid, documentId, item.name};
-    referencesByGuid_.insert(item.guid, target);
+                                 item.guid(), documentId, item.name()};
+    referencesByGuid_.insert(item.guid(), target);
     referencesByObjectId_.insert(item.objectID, target);
     if (!harken::studio::types::IsNull(item.runtimeId())) {
         if (referencesByRuntimeStableId_.contains(item.runtimeId())) {
@@ -279,13 +279,13 @@ bool ProjectSerializer::prepareReferenceWrite(const ProjectData& project)
                 if (!ItemTypeCatalog::isFolderAddressable(item->type)
                     || project.folderBucket(folder) != ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(item->type))) {
                     lastError_ = QStringLiteral("Project object '%1' is stored in a folder that is not registered in its bucket")
-                                     .arg(item->name);
+                                     .arg(item->name());
                     return false;
                 }
             }
             if (!registerWriteItem(*item, documentId)) return false;
-            for (const auto& child : item->children) {
-                const QUuid childDocument = child ? child->guid : documentId;
+            for (const auto& child : item->children()) {
+                const QUuid childDocument = child ? child->guid() : documentId;
                 if (!registerTree(child.get(), childDocument)) return false;
             }
             return true;
@@ -293,13 +293,13 @@ bool ProjectSerializer::prepareReferenceWrite(const ProjectData& project)
 
     for (const ProjectFileBinding* binding : project.allFileBindings()) {
         if (!binding || !binding->rootItem) continue;
-        if (!registerTree(binding->rootItem.get(), binding->rootItem->guid))
+        if (!registerTree(binding->rootItem.get(), binding->rootItem->guid()))
             return false;
         ProjectItem& root = *binding->rootItem;
         ParentRef parent = root.parentRef;
         if (root.type == ProjectItem::Type::Bus) {
-            parent.kind = root.parent ? ParentRef::Kind::Bus : ParentRef::Kind::Root;
-            parent.guid = root.parent ? root.parent->guid : QUuid{};
+            parent.kind = root.parent() ? ParentRef::Kind::Bus : ParentRef::Kind::Root;
+            parent.guid = root.parent() ? root.parent()->guid() : QUuid{};
         } else if (ItemTypeCatalog::isFolderAddressable(root.type)) {
             parent = ParentRef{};
         }
@@ -307,12 +307,12 @@ bool ProjectSerializer::prepareReferenceWrite(const ProjectData& project)
             const auto target = referencesByGuid_.constFind(parent.guid);
             if (target == referencesByGuid_.cend()) {
                 lastError_ = QStringLiteral("Project object '%1' points to a missing parent")
-                                 .arg(root.name);
+                                 .arg(root.name());
                 return false;
             }
             parent.documentId = target->documentId;
         }
-        parentOverrides_.insert(root.guid, parent);
+        parentOverrides_.insert(root.guid(), parent);
     }
     return true;
 }
@@ -605,18 +605,18 @@ bool ProjectSerializer::transientRuntimeReference(
 
 QJsonObject ProjectSerializer::persistentParentReference(const ProjectItem& item) const
 {
-    ParentRef ref = parentOverrides_.value(item.guid, item.parentRef);
+    ParentRef ref = parentOverrides_.value(item.guid(), item.parentRef);
     if ((item.type == ProjectItem::Type::Bus || ref.kind == ParentRef::Kind::Item)
-        && item.parent) {
+        && item.parent()) {
         ref.kind = item.type == ProjectItem::Type::Bus
             ? ParentRef::Kind::Bus : ParentRef::Kind::Item;
-        ref.guid = item.parent->guid;
+        ref.guid = item.parent()->guid();
     }
     if (ref.hasGuid()) {
         const auto target = referencesByGuid_.constFind(ref.guid);
         if (target == referencesByGuid_.cend()) {
             lastError_ = QStringLiteral("Project object '%1' points to a missing parent")
-                             .arg(item.name);
+                             .arg(item.name());
             return {};
         }
         ref.documentId = target->documentId;
@@ -1675,10 +1675,10 @@ QJsonObject ProjectSerializer::projectItemToJson(const ProjectItem& item, bool i
 {
     QJsonObject json;
     if (!writeFieldGroups(item, json)) return {};
-    json["name"] = item.name;
+    json["name"] = item.name();
     json["type"] = ItemTypeCatalog::canonicalName(item.type);
 
-    json["guid"] = item.guid.toString(QUuid::WithoutBraces);
+    json["guid"] = item.guid().toString(QUuid::WithoutBraces);
 
     json["parentRef"] = persistentParentReference(item);
     if (json.value(QStringLiteral("parentRef")).toObject().isEmpty()) return {};
@@ -1715,7 +1715,7 @@ QJsonObject ProjectSerializer::projectItemToJson(const ProjectItem& item, bool i
 
     QJsonArray children;
     if (includeChildren)
-        for (const auto& child : item.children)
+        for (const auto& child : item.children())
         {
             const auto childJson = projectItemToJson(*child);
             if (childJson.isEmpty()) return {};
@@ -1729,24 +1729,24 @@ QJsonObject ProjectSerializer::projectItemToJson(const ProjectItem& item, bool i
 bool ProjectSerializer::projectItemFromJson(const QJsonObject& json, ProjectItem& item) const
 {
     if (!ProjectDocument::validateFieldGroupAuthoring(json, &lastError_)) return false;
-    item.name = json["name"].toString();
+    item.name_ = json["name"].toString();
     const auto type = itemTypeFromJson(json);
     if (!type) return false;
     item.type = *type;
-    if (!NameValidator::validateItemName(item.name, item.type)) {
-        lastError_ = QStringLiteral("Invalid object name: %1").arg(item.name);
+    if (!NameValidator::validateItemName(item.name(), item.type)) {
+        lastError_ = QStringLiteral("Invalid object name: %1").arg(item.name());
         return false;
     }
     if (!readFieldGroups(json, item)) return false;
     item.sourcePath.clear();
 
     if (!json.value(QStringLiteral("guid")).isString()) return false;
-    item.guid = QUuid::fromString(json["guid"].toString());
-    if (item.guid.isNull()) return false;
-    if (!referencesByGuid_.contains(item.guid)
-        && !registerReadGuid(item.guid, item.type, item.guid, item.name))
+    item.guid_ = QUuid::fromString(json["guid"].toString());
+    if (item.guid().isNull()) return false;
+    if (!referencesByGuid_.contains(item.guid())
+        && !registerReadGuid(item.guid(), item.type, item.guid(), item.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(item.guid);
+    const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
     item.objectID = registered->objectId;
@@ -1754,7 +1754,7 @@ bool ProjectSerializer::projectItemFromJson(const QJsonObject& json, ProjectItem
     if (json.contains("parentRef")) {
         if (!loadParentReference(json["parentRef"].toObject(), &item.parentRef)) {
             qWarning() << "[ProjectSerializer] Invalid parentRef for item"
-                       << item.name << "-- rejecting.";
+                       << item.name() << "-- rejecting.";
             return false;
         }
     } else return false;
@@ -1810,12 +1810,12 @@ bool ProjectSerializer::projectItemFromJson(const QJsonObject& json, ProjectItem
         if (!projectItemFromJson(val.toObject(), childItem)) return false;
         auto childPtr = std::make_shared<ProjectItem>(std::move(childItem));
         childPtr->components.forEach([&childPtr](IComponent& c) { c.setHostItem(childPtr.get()); });
-        childPtr->parent = &item;
-        item.children.push_back(childPtr);
+        childPtr->parent_ = &item;
+        item.children_.push_back(childPtr);
 
         std::function<void(ProjectItem*)> fixChildParents = [&fixChildParents](ProjectItem* parent) {
-            for (auto& grandChild : parent->children) {
-                grandChild->parent = parent;
+            for (const auto& grandChild : parent->children_) {
+                grandChild->parent_ = parent;
                 fixChildParents(grandChild.get());
             }
         };
@@ -1941,7 +1941,7 @@ QJsonObject ProjectSerializer::itemDocument(const ProjectItem& item,
         return {};
     }
     if (content.isEmpty()) return {};
-    return ProjectDocument::create(type, item.guid.toString(QUuid::WithoutBraces),
+    return ProjectDocument::create(type, item.guid().toString(QUuid::WithoutBraces),
                                    projectId, content, item.documentHeader);
 }
 
@@ -1952,7 +1952,7 @@ QJsonObject ProjectSerializer::audioItemToJson(const ProjectItem& layer) const
     if (!isBucketRoot)
     {
         qWarning() << "[AudioPack] audioItemToJson called on non-Layers-bucket type:"
-                   << layer.name << "type=" << static_cast<int>(layer.type);
+                   << layer.name() << "type=" << static_cast<int>(layer.type);
         return {};
     }
     return audioBranchToJson(layer);
@@ -1976,16 +1976,16 @@ QJsonObject ProjectSerializer::audioBranchToJson(const ProjectItem& node, QJsonO
     if (json.isEmpty()) return {};
 
     QJsonArray children;
-    for (const auto& child : node.children)
+    for (const auto& child : node.children())
     {
         if (!child) continue;
         if (ItemTypeCatalog::bucketOf(child->type) == ItemTypeCatalog::Bucket::Layers)
             continue;
         if (!ItemTypeCatalog::canBeChildOf(child->type, node.type))
         {
-            qWarning() << "[AudioPack] Child" << child->name
+            qWarning() << "[AudioPack] Child" << child->name()
                        << "type=" << static_cast<int>(child->type)
-                       << "is not allowed under" << node.name
+                       << "is not allowed under" << node.name()
                        << "type=" << static_cast<int>(node.type);
             return {};
         }
@@ -2003,12 +2003,12 @@ bool ProjectSerializer::audioBranchFromJson(
     ProjectItem& node) const
 {
     if (!ProjectDocument::validateFieldGroupAuthoring(json, &lastError_)) return false;
-    node.name     = json["name"].toString();
+    node.name_     = json["name"].toString();
     const auto type = itemTypeFromJson(json);
     if (!type) return false;
     node.type     = *type;
-    if (!NameValidator::validateItemName(node.name, node.type)) {
-        lastError_ = QStringLiteral("Invalid object name: %1").arg(node.name);
+    if (!NameValidator::validateItemName(node.name(), node.type)) {
+        lastError_ = QStringLiteral("Invalid object name: %1").arg(node.name());
         return false;
     }
     if (!readFieldGroups(json, node)) return false;
@@ -2016,20 +2016,20 @@ bool ProjectSerializer::audioBranchFromJson(
 
     if (!json.value(QStringLiteral("guid")).isString())
         return false;
-    node.guid = QUuid::fromString(json["guid"].toString());
-    if (node.guid.isNull())
+    node.guid_ = QUuid::fromString(json["guid"].toString());
+    if (node.guid().isNull())
         return false;
-    if (!referencesByGuid_.contains(node.guid)
-        && !registerReadGuid(node.guid, node.type, node.guid, node.name))
+    if (!referencesByGuid_.contains(node.guid())
+        && !registerReadGuid(node.guid(), node.type, node.guid(), node.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(node.guid);
+    const auto registered = referencesByGuid_.constFind(node.guid());
     if (registered == referencesByGuid_.cend() || registered->type != node.type)
         return false;
     node.objectID = registered->objectId;
     if (json.contains("parentRef")) {
         if (!loadParentReference(json["parentRef"].toObject(), &node.parentRef)) {
             qWarning() << "[AudioPack] Invalid parentRef for item"
-                       << node.name << "-- rejecting.";
+                       << node.name() << "-- rejecting.";
             return false;
         }
     } else return false;
@@ -2086,25 +2086,25 @@ bool ProjectSerializer::audioBranchFromJson(
         if (childItem.type == ProjectItem::Type::Layer)
         {
             qWarning() << "[AudioPack] Nested Layer entry inside"
-                       << node.name << "subtree (boundary violation)";
+                       << node.name() << "subtree (boundary violation)";
             return false;
         }
         if (!ItemTypeCatalog::canBeChildOf(childItem.type, node.type))
         {
-            qWarning() << "[AudioPack] Child" << childItem.name
+            qWarning() << "[AudioPack] Child" << childItem.name()
                        << "type=" << static_cast<int>(childItem.type)
-                       << "is not allowed under" << node.name
+                       << "is not allowed under" << node.name()
                        << "type=" << static_cast<int>(node.type);
             return false;
         }
         auto childPtr = std::make_shared<ProjectItem>(std::move(childItem));
         childPtr->components.forEach([&childPtr](IComponent& c) { c.setHostItem(childPtr.get()); });
-        childPtr->parent = &node;
-        node.children.push_back(childPtr);
+        childPtr->parent_ = &node;
+        node.children_.push_back(childPtr);
 
         std::function<void(ProjectItem*)> fixChildParents = [&fixChildParents](ProjectItem* parent) {
-            for (auto& grandChild : parent->children) {
-                grandChild->parent = parent;
+            for (const auto& grandChild : parent->children_) {
+                grandChild->parent_ = parent;
                 fixChildParents(grandChild.get());
             }
         };
@@ -2121,16 +2121,16 @@ QJsonObject ProjectSerializer::actionPackToJson(const ProjectItem& event) const
 {
     if (event.type != ProjectItem::Type::Action)
     {
-        qWarning() << "[ActionPack] actionPackToJson called on non-Action:" << event.name
+        qWarning() << "[ActionPack] actionPackToJson called on non-Action:" << event.name()
                    << "type=" << static_cast<int>(event.type);
         return {};
     }
 
     QJsonObject obj;
     if (!writeFieldGroups(event, obj)) return {};
-    obj[QStringLiteral("guid")]     = event.guid.toString(QUuid::WithoutBraces);
+    obj[QStringLiteral("guid")]     = event.guid().toString(QUuid::WithoutBraces);
     obj[QStringLiteral("type")]     = QStringLiteral("Action");
-    obj[QStringLiteral("name")]     = event.name;
+    obj[QStringLiteral("name")]     = event.name();
     if (!event.notes.isEmpty())
         obj[QStringLiteral("notes")] = event.notes;
     obj[QStringLiteral("parentRef")] = persistentParentReference(event);
@@ -2167,18 +2167,18 @@ bool ProjectSerializer::actionPackFromJson(const QJsonObject& json, ProjectItem&
         return false;
     }
 
-    event.name = name;
+    event.name_ = name;
     event.notes = json.value(QStringLiteral("notes")).toString();
     event.type = ProjectItem::Type::Action;
     if (!json.value(QStringLiteral("guid")).isString())
         return false;
-    event.guid = QUuid::fromString(json.value(QStringLiteral("guid")).toString());
-    if (event.guid.isNull())
+    event.guid_ = QUuid::fromString(json.value(QStringLiteral("guid")).toString());
+    if (event.guid().isNull())
         return false;
-    if (!referencesByGuid_.contains(event.guid)
-        && !registerReadGuid(event.guid, event.type, event.guid, event.name))
+    if (!referencesByGuid_.contains(event.guid())
+        && !registerReadGuid(event.guid(), event.type, event.guid(), event.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(event.guid);
+    const auto registered = referencesByGuid_.constFind(event.guid());
     if (registered == referencesByGuid_.cend()
         || registered->type != ProjectItem::Type::Action)
         return false;
@@ -2189,7 +2189,7 @@ bool ProjectSerializer::actionPackFromJson(const QJsonObject& json, ProjectItem&
         if (!loadParentReference(json.value(QStringLiteral("parentRef")).toObject(),
                                  &event.parentRef))
         {
-            qWarning() << "[ActionPack] Invalid parentRef for" << event.name
+            qWarning() << "[ActionPack] Invalid parentRef for" << event.name()
                        << "-- rejecting.";
             return false;
         }
@@ -2218,16 +2218,18 @@ namespace {
 
 void writeS3RootIdentity(QJsonObject& obj, const ProjectItem& item)
 {
-    obj[QStringLiteral("guid")]       = item.guid.toString(QUuid::WithoutBraces);
+    obj[QStringLiteral("guid")]       = item.guid().toString(QUuid::WithoutBraces);
     obj[QStringLiteral("type")]       = ItemTypeCatalog::canonicalName(item.type);
-    obj[QStringLiteral("name")]       = item.name;
+    obj[QStringLiteral("name")]       = item.name();
     if (!item.notes.isEmpty())
         obj[QStringLiteral("notes")] = item.notes;
     if (item.color != 0)
         obj[QStringLiteral("color")] = static_cast<qint64>(item.color);
 }
 
-bool readS3RootIdentity(const QJsonObject& json, ProjectItem& item, const char* tag)
+}
+
+bool ProjectSerializer::readS3RootIdentity(const QJsonObject& json, ProjectItem& item, const char* tag)
 {
     const QString name = json.value(QStringLiteral("name")).toString();
     NameValidator::Result vr;
@@ -2238,16 +2240,18 @@ bool readS3RootIdentity(const QJsonObject& json, ProjectItem& item, const char* 
         return false;
     }
 
-    item.name     = name;
+    item.name_     = name;
     if (!json.value(QStringLiteral("guid")).isString())
         return false;
-    item.guid = QUuid::fromString(json.value(QStringLiteral("guid")).toString());
-    if (item.guid.isNull())
+    item.guid_ = QUuid::fromString(json.value(QStringLiteral("guid")).toString());
+    if (item.guid_.isNull())
         return false;
     item.notes = json.value(QStringLiteral("notes")).toString();
     item.color = static_cast<uint32_t>(json.value(QStringLiteral("color")).toInteger(0));
     return true;
 }
+
+namespace {
 
 QJsonObject componentsToJsonDict(const ProjectItem& item)
 {
@@ -2275,7 +2279,7 @@ QJsonObject ProjectSerializer::attenuationPackToJson(const ProjectItem& item) co
     if (item.type != ProjectItem::Type::Attenuation)
     {
         qWarning() << "[AttenuationPack] called on non-Attenuation:"
-                   << item.name << "type=" << static_cast<int>(item.type);
+                   << item.name() << "type=" << static_cast<int>(item.type);
         return {};
     }
 
@@ -2305,11 +2309,11 @@ bool ProjectSerializer::attenuationPackFromJson(const QJsonObject& json, Project
     }
     item.type = ProjectItem::Type::Attenuation;
     if (!readS3RootIdentity(json, item, "Attenuation")) return false;
-    if (item.guid.isNull()) return false;
-    if (!referencesByGuid_.contains(item.guid)
-        && !registerReadGuid(item.guid, item.type, item.guid, item.name))
+    if (item.guid().isNull()) return false;
+    if (!referencesByGuid_.contains(item.guid())
+        && !registerReadGuid(item.guid(), item.type, item.guid(), item.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(item.guid);
+    const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
     item.objectID = registered->objectId;
@@ -2331,7 +2335,7 @@ bool ProjectSerializer::attenuationPackFromJson(const QJsonObject& json, Project
         }
     }
 
-    item.children.clear();
+    item.children_.clear();
     return true;
 }
 
@@ -2355,11 +2359,11 @@ bool ProjectSerializer::conversionPackFromJson(const QJsonObject& json, ProjectI
         || json.value(QStringLiteral("type")).toString() != QStringLiteral("Conversion"))
         return false;
     item.type = ProjectItem::Type::Conversion;
-    if (!readS3RootIdentity(json, item, "Conversion") || item.guid.isNull()) return false;
-    if (!referencesByGuid_.contains(item.guid)
-        && !registerReadGuid(item.guid, item.type, item.guid, item.name))
+    if (!readS3RootIdentity(json, item, "Conversion") || item.guid().isNull()) return false;
+    if (!referencesByGuid_.contains(item.guid())
+        && !registerReadGuid(item.guid(), item.type, item.guid(), item.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(item.guid);
+    const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type) return false;
     item.objectID = registered->objectId;
     if (!json.value(QStringLiteral("parentRef")).isObject()
@@ -2372,7 +2376,7 @@ bool ProjectSerializer::conversionPackFromJson(const QJsonObject& json, ProjectI
         lastError_ = QStringLiteral("Invalid Conversion fields");
         return false;
     }
-    item.children.clear();
+    item.children_.clear();
     return true;
 }
 
@@ -2381,7 +2385,7 @@ QJsonObject ProjectSerializer::effectPackToJson(const ProjectItem& item) const
     if (item.type != ProjectItem::Type::Effect)
     {
         qWarning() << "[EffectPack] called on non-Effect:"
-                   << item.name << "type=" << static_cast<int>(item.type);
+                   << item.name() << "type=" << static_cast<int>(item.type);
         return {};
     }
 
@@ -2411,11 +2415,11 @@ bool ProjectSerializer::effectPackFromJson(const QJsonObject& json, ProjectItem&
     }
     item.type = ProjectItem::Type::Effect;
     if (!readS3RootIdentity(json, item, "Effect")) return false;
-    if (item.guid.isNull()) return false;
-    if (!referencesByGuid_.contains(item.guid)
-        && !registerReadGuid(item.guid, item.type, item.guid, item.name))
+    if (item.guid().isNull()) return false;
+    if (!referencesByGuid_.contains(item.guid())
+        && !registerReadGuid(item.guid(), item.type, item.guid(), item.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(item.guid);
+    const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
     item.objectID = registered->objectId;
@@ -2437,7 +2441,7 @@ bool ProjectSerializer::effectPackFromJson(const QJsonObject& json, ProjectItem&
         }
     }
 
-    item.children.clear();
+    item.children_.clear();
     return true;
 }
 
@@ -2446,7 +2450,7 @@ QJsonObject ProjectSerializer::variablePackToJson(const ProjectItem& item) const
     if (item.type != ProjectItem::Type::Variable)
     {
         qWarning() << "[VariablePack] called on non-Variable:"
-                   << item.name << "type=" << static_cast<int>(item.type);
+                   << item.name() << "type=" << static_cast<int>(item.type);
         return {};
     }
 
@@ -2476,11 +2480,11 @@ bool ProjectSerializer::variablePackFromJson(const QJsonObject& json, ProjectIte
     }
     item.type = ProjectItem::Type::Variable;
     if (!readS3RootIdentity(json, item, "Variable")) return false;
-    if (item.guid.isNull()) return false;
-    if (!referencesByGuid_.contains(item.guid)
-        && !registerReadGuid(item.guid, item.type, item.guid, item.name))
+    if (item.guid().isNull()) return false;
+    if (!referencesByGuid_.contains(item.guid())
+        && !registerReadGuid(item.guid(), item.type, item.guid(), item.name()))
         return false;
-    const auto registered = referencesByGuid_.constFind(item.guid);
+    const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
     item.objectID = registered->objectId;
@@ -2499,7 +2503,7 @@ bool ProjectSerializer::variablePackFromJson(const QJsonObject& json, ProjectIte
         for (int i = 0; i < labels.size(); ++i) {
             auto label = labels[i].toObject();
             if (!label.contains(QStringLiteral("id"))) {
-                label.insert(QStringLiteral("id"), QUuid::createUuidV5(item.guid,
+                label.insert(QStringLiteral("id"), QUuid::createUuidV5(item.guid(),
                     QByteArray("variable-label-") + QByteArray::number(i)).toString(QUuid::WithoutBraces));
                 labels[i] = label;
             }
@@ -2511,7 +2515,7 @@ bool ProjectSerializer::variablePackFromJson(const QJsonObject& json, ProjectIte
         readComponentsFromJsonDict(components, item);
     }
 
-    item.children.clear();
+    item.children_.clear();
     return true;
 }
 
@@ -2523,15 +2527,15 @@ QJsonObject ProjectSerializer::busPackToJson(
     if (!bc)
     {
         qWarning() << "[BusPack] Bus ProjectItem missing VBus:"
-                   << busItem.name;
+                   << busItem.name();
         return {};
     }
 
     QJsonObject root;
     if (!writeFieldGroups(busItem, root)) return {};
     root[QStringLiteral("type")]       = QStringLiteral("Bus");
-    root[QStringLiteral("guid")]       = busItem.guid.toString(QUuid::WithoutBraces);
-    root[QStringLiteral("name")]       = busItem.name;
+    root[QStringLiteral("guid")]       = busItem.guid().toString(QUuid::WithoutBraces);
+    root[QStringLiteral("name")]       = busItem.name();
     if (!busItem.notes.isEmpty())
         root[QStringLiteral("notes")] = busItem.notes;
 
@@ -2579,12 +2583,12 @@ ProjectItem* ProjectSerializer::busPackFromJson(
 
     if (!json.value(QStringLiteral("guid")).isString())
         return nullptr;
-    item->guid = QUuid::fromString(json.value(QStringLiteral("guid")).toString());
-    if (item->guid.isNull())
+    item->guid_ = QUuid::fromString(json.value(QStringLiteral("guid")).toString());
+    if (item->guid_.isNull())
         return nullptr;
-    item->name = json.value(QStringLiteral("name")).toString(item->name);
+    item->name_ = json.value(QStringLiteral("name")).toString(item->name_);
     item->notes = json.value(QStringLiteral("notes")).toString();
-    const auto registered = referencesByGuid_.constFind(item->guid);
+    const auto registered = referencesByGuid_.constFind(item->guid_);
     if (registered == referencesByGuid_.cend()
         || registered->type != ProjectItem::Type::Bus)
         return nullptr;
@@ -2597,7 +2601,7 @@ ProjectItem* ProjectSerializer::busPackFromJson(
     {
         qWarning() << "[BusPack] Unknown parent_ref.kind '"
                    << parentRef.value(QStringLiteral("kind")).toString()
-                   << "' for Bus" << item->name << "-- rejecting.";
+                   << "' for Bus" << item->name() << "-- rejecting.";
         return nullptr;
     }
     item->parentRef = ref;
@@ -2609,14 +2613,14 @@ ProjectItem* ProjectSerializer::busPackFromJson(
     }
     else if (!ref.isRoot())
     {
-        qWarning() << "[BusPack] Unexpected parent_ref.kind for Bus" << item->name
+        qWarning() << "[BusPack] Unexpected parent_ref.kind for Bus" << item->name()
                    << "-- rejecting.";
         return nullptr;
     }
     if (!decodeComponentReferences(&compsObj)) return nullptr;
     if (hasPlayableDefinitionComponentAuthority(item->type, compsObj)) {
         qWarning() << "[BusPack] Playable fields remain in components for Bus"
-                   << item->name << "-- rejecting.";
+                   << item->name() << "-- rejecting.";
         return nullptr;
     }
     readComponentsFromJsonDict(compsObj, *item);
@@ -2633,8 +2637,8 @@ ProjectItem* ProjectSerializer::busPackFromJson(
     if (auto* mix = item->comp<VMixNode>())
         mix->outputBusId = 0;
 
-    item->parent = &bucketParent;
-    bucketParent.children.push_back(item);
+    item->parent_ = &bucketParent;
+    bucketParent.children_.push_back(item);
 
     return item.get();
 }

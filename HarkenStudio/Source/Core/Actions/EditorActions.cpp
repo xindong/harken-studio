@@ -33,7 +33,7 @@ uint32_t itemShortID(const ProjectItem* item);
 ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
                                          const QString& path,
                                          uint32_t objectID);
-ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
+const ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
 
 
 void registerEditorActions(ActionManager& mgr,
@@ -141,8 +141,8 @@ void registerEditorActions(ActionManager& mgr,
 
             return {true, QJsonObject{
                 {"success", true},
-                {"name", actionItem->name},
-                {"guid", actionItem->guid.toString(QUuid::WithoutBraces)},
+                {"name", actionItem->name()},
+                {"guid", actionItem->guid().toString(QUuid::WithoutBraces)},
                 {"object_id", static_cast<qint64>(itemShortID(actionItem))},
                 {"authoring_handle", static_cast<qint64>(actionItem->objectID)}
             }};

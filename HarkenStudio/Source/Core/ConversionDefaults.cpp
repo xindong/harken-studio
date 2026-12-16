@@ -12,21 +12,10 @@ namespace harken::studio::ConversionDefaults {
 void createProjectPresets(ProjectData& project)
 {
     const auto addPreset = [&project](const QString& name, ConversionConfig config) {
-        auto item = std::make_shared<ProjectItem>(name, ProjectItem::Type::Conversion);
-        item->attachDefaultComponents();
-        item->objectID = project.generateObjectID();
-        item->guid = QUuid::createUuid();
+        auto item = project.registry().create(ProjectItem::Type::Conversion, name);
         item->comp<VConversion>()->config = std::move(config);
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QStringLiteral("Conversions");
-        binding.rootItem = item;
-        const size_t bindingIndex = project.conversionItems.size();
-        project.conversionItems.push_back(std::move(binding));
-        project.setObjectFileLocation(item.get(), nullptr, {});
-        project.registry().registerSubtree(item.get());
-        project.registry().setRootBindingIndex(item->guid, bindingIndex);
-        return item->guid;
+        project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Conversions);
+        return item->guid();
     };
 
     constexpr std::uint64_t KiB = 1024;

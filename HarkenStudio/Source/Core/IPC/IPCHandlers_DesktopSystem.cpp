@@ -82,7 +82,7 @@ void IPCServer::registerDesktopSystemHandlers()
         if (!item || item->type != ProjectItem::Type::Bus)
             return successResponse(QJsonObject{{"selected", false}});
         return successResponse(QJsonObject{{"selected", true},
-            {"bus_id", static_cast<qint64>(item->objectID)}, {"name", item->name}});
+            {"bus_id", static_cast<qint64>(item->objectID)}, {"name", item->name()}});
     });
     registerDesktopHandler("get_panel_rect", [this](const QJsonObject& args) { return handleGetPanelRect(args); });
     registerDesktopHandler("get_current_layout", [this](const QJsonObject& args) { return handleGetCurrentLayout(args); });

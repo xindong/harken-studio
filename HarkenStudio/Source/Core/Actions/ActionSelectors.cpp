@@ -22,7 +22,7 @@ ResolvedSelector resolveProjectSelector(ProjectData* project, const QString& sel
     const auto matches = project->findItemsBySelector(selector, type);
     if (matches.size() == 1) {
         result.item = matches.front();
-        result.name = result.item->name;
+        result.name = result.item->name();
         return result;
     }
     result.ok = false;
@@ -31,8 +31,8 @@ ResolvedSelector resolveProjectSelector(ProjectData* project, const QString& sel
         ? QStringLiteral("Object not found: %1").arg(selector)
         : QStringLiteral("Multiple objects match '%1'; select an object by GUID.").arg(selector);
     for (const auto* item : matches)
-        result.candidates.append(QJsonObject{{QStringLiteral("guid"), item->guid.toString(QUuid::WithoutBraces)},
-                                            {QStringLiteral("name"), item->name},
+        result.candidates.append(QJsonObject{{QStringLiteral("guid"), item->guid().toString(QUuid::WithoutBraces)},
+                                            {QStringLiteral("name"), item->name()},
                                             {QStringLiteral("path"), project->itemPath(item)}});
     return result;
 }

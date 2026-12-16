@@ -108,8 +108,8 @@ FieldGroupInspectorRead::FieldGroupInspectorRead(const ProjectData& project)
     : project_(project)
     , source_(bridge::canonicalRuntimeProjectSourceIndex(project))
     , view_(buildFieldGroupProjectView(project, *source_))
-    , resolver_(view_.definitions, project.busses.empty() || !project.busses.front().rootItem
-        ? project_schema::AuthoringGuid{} : toFieldGroupGuid(project.busses.front().rootItem->guid))
+    , resolver_(view_.definitions, project.busses().empty() || !project.busses().front().rootItem
+        ? project_schema::AuthoringGuid{} : toFieldGroupGuid(project.busses().front().rootItem->guid()))
 {}
 
 FieldGroupInspectorView FieldGroupInspectorRead::read(
@@ -143,9 +143,9 @@ FieldGroupInspectorView FieldGroupInspectorRead::read(
     result.expectedBefore = *authored->groups;
     result.canInherit = !harken::studio::project_schema::IsNull(authored->parentGuid);
     for (auto* item = source_->byQtGuid.at(definition); item; item = source_->parentDefinition.at(item))
-        result.ancestry.append(item->guid);
-    const auto* master = project.busses.empty() ? nullptr : project.busses.front().rootItem.get();
-    if (!master || master->type != ProjectItem::Type::Bus || master->guid.isNull()) {
+        result.ancestry.append(item->guid());
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull()) {
         result.diagnostics.append(QStringLiteral("Project Master Bus must have a valid persistent GUID"));
         return result;
     }

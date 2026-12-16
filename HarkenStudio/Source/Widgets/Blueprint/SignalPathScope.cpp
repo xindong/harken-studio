@@ -53,10 +53,10 @@ void collectPaths(const ProjectItem& item, const Occurrences& outer,
         collectPaths(*findDirectPlaybackChild(item, occurrence.targetGuid), uses, result, scope);
         placed.insert(occurrence.targetGuid);
     }
-    for (const auto& child : item.children) {
-        if (!placed.contains(child->guid)) collectPaths(*child, outer, result, scope);
+    for (const auto& child : item.children()) {
+        if (!placed.contains(child->guid())) collectPaths(*child, outer, result, scope);
     }
-    if (result.size() == before) result.push_back({item.guid, outer});
+    if (result.size() == before) result.push_back({item.guid(), outer});
 }
 
 std::vector<Occurrences> ancestorOccurrences(const ProjectItem& item, const Occurrences& constraints,
@@ -64,11 +64,11 @@ std::vector<Occurrences> ancestorOccurrences(const ProjectItem& item, const Occu
 {
     std::vector<Occurrences> result(1);
     size_t constrained = 0;
-    for (const auto* child = &item; child->parent; child = child->parent) {
-        const auto& owner = *child->parent;
+    for (const auto* child = &item; child->parent(); child = child->parent()) {
+        const auto& owner = *child->parent();
         Occurrences uses = playbackOccurrences(owner, scope);
-        std::erase_if(uses, [&](const auto& use) { return use.targetGuid != child->guid; });
-        if (constrained < constraints.size() && constraints[constrained].ownerGuid == owner.guid) {
+        std::erase_if(uses, [&](const auto& use) { return use.targetGuid != child->guid(); });
+        if (constrained < constraints.size() && constraints[constrained].ownerGuid == owner.guid()) {
             const auto& required = constraints[constrained++];
             std::erase_if(uses, [&](const auto& use) { return use != required; });
             if (uses.empty()) return {};
@@ -121,8 +121,8 @@ SignalPathGraph buildSignalPathGraphForScopes(
     QHash<QUuid, const ProjectItem*> objects;
     std::vector<SignalPathIdentity> allSources;
     const std::function<void(const ProjectItem&)> collect = [&](const ProjectItem& item) {
-        objects.insert(item.guid, &item);
-        for (const auto& child : item.children) collect(*child);
+        objects.insert(item.guid(), &item);
+        for (const auto& child : item.children()) collect(*child);
     };
     for (const auto* binding : project.allFileBindings()) {
         if (binding->rootItem) {
@@ -138,7 +138,7 @@ SignalPathGraph buildSignalPathGraphForScopes(
         if (!root) continue;
         if (root->type == ProjectItemType::Bus) {
             busRoots.push_back(root->objectID);
-            busGuids.insert(root->guid);
+            busGuids.insert(root->guid());
             continue;
         }
         const auto contexts = ancestorOccurrences(*root, scope.occurrences, platformScope);

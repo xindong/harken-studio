@@ -187,7 +187,7 @@ inline const PropertySchema& VMixNode::schema()
               const ProjectItem* h = m->hostItem();
               if (h && h->type == ProjectItem::Type::Bus)
               {
-                  const ProjectItem* p = h->parent;
+                  const ProjectItem* p = h->parent();
                   return QVariant(static_cast<qint64>(p ? p->objectID : 0));
               }
               return QVariant(static_cast<qint64>(m->outputBusId));

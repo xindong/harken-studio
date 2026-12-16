@@ -114,7 +114,7 @@ void resolveMediaReferences(PackBuildPlan& plan, const MediaBuildSnapshot& snaps
                     const auto* source = sound ? SoundSourceSemantics::findEntry(*sound, entry.sourceEntryId) : nullptr;
                     QString error;
                     const auto input = source ? snapshot.inspectRequest(
-                        item->guid, source->sourceId, variant.platformDefinition.id, &error) : std::nullopt;
+                        item->guid(), source->sourceId, variant.platformDefinition.id, &error) : std::nullopt;
                     QString conversionKey;
                     if (input)
                         conversionKey = SoundSourceDerivative::cacheKey(input->asset.contentHash,
@@ -148,7 +148,7 @@ std::vector<const ProjectItem*> actions(const ProjectData& project,
             if (item->type == ProjectItem::Type::Action && !harken::studio::types::IsNull(item->runtimeId())
                 && (harken::studio::types::IsNull(actionStableId) || item->runtimeId() == actionStableId))
                 result.push_back(item);
-            for (const auto& child : item->children) visit(child.get());
+            for (const auto& child : item->children()) visit(child.get());
         };
         visit(binding->rootItem.get());
     }
@@ -234,7 +234,7 @@ PackBuildPlan buildImpl(const ProjectData& project, harken::studio::types::Objec
     const auto localization = localizedActionsFor(actionItems, *closures);
     for (const auto* action : actionItems) {
         const QString artifactName = singleActionArtifactName.isEmpty()
-            ? action->name : singleActionArtifactName;
+            ? action->name() : singleActionArtifactName;
         const bool localized = localization.at(action->runtimeId());
         const QStringList variantLanguages = localized ? languages : QStringList{QString()};
         if (!includeUnchecked && std::none_of(platforms.begin(), platforms.end(), [&](const auto& platform) {

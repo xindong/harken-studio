@@ -94,8 +94,8 @@ ProjectItem* resolveBindingHost(const QJsonObject& args)
 QJsonObject hostData(const ProjectItem* item)
 {
     return QJsonObject{
-        {QStringLiteral("guid"), item->guid.toString(QUuid::WithoutBraces)},
-        {QStringLiteral("name"), item->name},
+        {QStringLiteral("guid"), item->guid().toString(QUuid::WithoutBraces)},
+        {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
         {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)}
     };
@@ -112,7 +112,7 @@ ActionResult snapshotResult(ProjectItem* item, const BindingLedger& oldLedger,
     result.data[QStringLiteral("count")] = newValue.size();
     if (oldValue == newValue)
         return result;
-    const QUuid guid = item->guid;
+    const QUuid guid = item->guid();
     auto apply = [guid](const QJsonArray& value) {
         ProjectItem* target = ProjectManager::instance().findItemByGuid(guid);
         BindingEditing::apply(target, BindingLedger::fromJson(value));
@@ -121,7 +121,7 @@ ActionResult snapshotResult(ProjectItem* item, const BindingLedger& oldLedger,
     result.redoFn = [apply, newValue]() { apply(newValue); };
     result.undoText = undoText;
     result.mergeId = 0;
-    result.authoringWriteSet = QSet<QUuid>{item->guid};
+    result.authoringWriteSet = QSet<QUuid>{item->guid()};
     return result;
 }
 

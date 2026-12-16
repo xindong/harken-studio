@@ -25,14 +25,14 @@ ProjectObjectIndex ProjectObjectIndex::fromProject(const ProjectData* project,
     std::function<void(const ProjectItem*)> exclude = [&](const ProjectItem* item) {
         if (!item || excluded.contains(item)) return;
         excluded.insert(item);
-        for (const auto& child : item->children) exclude(child.get());
+        for (const auto& child : item->children()) exclude(child.get());
     };
     exclude(excludedSubtree);
     QSet<harken::studio::types::ObjectId> ambiguous;
     auto add = [&](harken::studio::types::ObjectId id, const ProjectItem& owner,
                    ProjectObjectLocation::Kind kind, const QString& name) {
         if (harken::studio::types::IsNull(id) || id == harken::studio::types::kMasterBusObjectId
-            || runtimeObjectId(owner.guid) == harken::studio::types::kMasterBusObjectId
+            || runtimeObjectId(owner.guid()) == harken::studio::types::kMasterBusObjectId
             || ambiguous.contains(id)) return;
         if (index.objects_.contains(id)) {
             index.objects_.remove(id);
@@ -51,15 +51,15 @@ ProjectObjectIndex ProjectObjectIndex::fromProject(const ProjectData* project,
             default: break;
             }
         }
-        index.objects_.insert(id, {kind, owner.guid, owner.objectID, name, businessKind,
+        index.objects_.insert(id, {kind, owner.guid(), owner.objectID, name, businessKind,
                                   QString::fromLatin1(iconLogicalIdForItem(owner))});
     };
     std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
         if (!item || visited.contains(item) || excluded.contains(item)) return;
         visited.insert(item);
-        items.insert(item->guid, item);
-        add(item->runtimeId(), *item, ProjectObjectLocation::Kind::Item, item->name);
-        for (const auto& child : item->children) collect(child.get());
+        items.insert(item->guid(), item);
+        add(item->runtimeId(), *item, ProjectObjectLocation::Kind::Item, item->name());
+        for (const auto& child : item->children()) collect(child.get());
     };
     collect(project->root.get());
     for (const auto* binding : project->allFileBindings())
@@ -69,7 +69,7 @@ ProjectObjectIndex ProjectObjectIndex::fromProject(const ProjectData* project,
             for (const auto& binding : mix->bindings.entries()) {
                 if (!binding.typed) continue;
                 add(binding.runtimeId(), *item, ProjectObjectLocation::Kind::Binding,
-                    item->name + QStringLiteral(" / ") + BindingSemantics::addressKey(binding.address));
+                    item->name() + QStringLiteral(" / ") + BindingSemantics::addressKey(binding.address));
             }
             QSet<QUuid> effectGuids;
             const auto addEffects = [&](const EffectChainLedger& effects, FieldGroupScope) {
@@ -79,9 +79,9 @@ ProjectObjectIndex ProjectObjectIndex::fromProject(const ProjectData* project,
                     const auto* target = items.value(effect.effectGuid);
                     const QString label = effect.mode == EffectMode::Custom
                         ? EffectChainSemantics::displayName(effect.custom.type)
-                        : target ? target->name : effect.effectGuid.toString(QUuid::WithoutBraces);
+                        : target ? target->name() : effect.effectGuid.toString(QUuid::WithoutBraces);
                     add(effect.runtimeId(), *item, ProjectObjectLocation::Kind::Effect,
-                        item->name + QStringLiteral(" / ") + label);
+                        item->name() + QStringLiteral(" / ") + label);
                 }
             };
             addEffects(mix->effects, {});
@@ -93,14 +93,14 @@ ProjectObjectIndex ProjectObjectIndex::fromProject(const ProjectData* project,
             for (const auto& clip : timeline->clips.items) {
                 const auto* target = items.value(clip.targetGuid);
                 add(clip.runtimeId(), *item, ProjectObjectLocation::Kind::Clip,
-                    item->name + QStringLiteral(" / ") +
-                    (target ? target->name : clip.targetGuid.toString(QUuid::WithoutBraces)));
+                    item->name() + QStringLiteral(" / ") +
+                    (target ? target->name() : clip.targetGuid.toString(QUuid::WithoutBraces)));
             }
         }
         if (const auto* timeline = item->comp<VSegment>()) {
             for (const auto& marker : timeline->markers.items)
                 add(marker.runtimeId(), *item, ProjectObjectLocation::Kind::Marker,
-                    item->name + QStringLiteral(" / ") + marker.name);
+                    item->name() + QStringLiteral(" / ") + marker.name);
         }
     }
     for (auto it = index.objects_.begin(); it != index.objects_.end();) {

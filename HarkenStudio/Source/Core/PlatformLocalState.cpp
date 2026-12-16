@@ -60,10 +60,10 @@ std::optional<ResolvedFieldGroup> resolveGroup(const ProjectData& project, const
                                                FieldGroupId group, PlatformScope platform)
 {
     const auto view = buildFieldGroupProjectView(project);
-    if (!view.ok() || project.busses.empty()) return {};
+    if (!view.ok() || project.busses().empty()) return {};
     const FieldGroupResolver resolver(view.definitions,
-        toFieldGroupGuid(project.busses.front().rootItem->guid));
-    return resolver.Resolve(toFieldGroupGuid(item.guid), toFieldGroupScope(platform), group).value;
+        toFieldGroupGuid(project.busses().front().rootItem->guid()));
+    return resolver.Resolve(toFieldGroupGuid(item.guid()), toFieldGroupScope(platform), group).value;
 }
 
 const ProjectItem* valueSource(const ProjectData& project, const ProjectItem& item,
@@ -112,7 +112,7 @@ QJsonObject overrideArgs(const ProjectItem& item, const QString& property,
 
 QJsonObject groupArgs(const ProjectItem& item, FieldGroupId group, const ProjectPlatformId& platform)
 {
-    return {{QStringLiteral("definition_guid"), item.guid.toString(QUuid::WithoutBraces)},
+    return {{QStringLiteral("definition_guid"), item.guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(group).data())},
             {QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(platform)}}};
 }
@@ -189,7 +189,7 @@ ActionResult commitRows(const ProjectItem& item, const PlatformLocalAddress& add
     }
     const auto action = address.field == QLatin1String("sidechains") ? QStringLiteral("replace_field_group_sidechains")
         : QStringLiteral("replace_field_group_sends");
-    return execute(action, {{QStringLiteral("definition_guid"), item.guid.toString(QUuid::WithoutBraces)},
+    return execute(action, {{QStringLiteral("definition_guid"), item.guid().toString(QUuid::WithoutBraces)},
                             {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(address.group).data())},
                             {QStringLiteral("scope"), QStringLiteral("Shared")},
                             {address.field, rows}}, originator);

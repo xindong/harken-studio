@@ -66,7 +66,7 @@ private:
         if (!validateBus(id, {}, active)) return;
         std::set<uint32_t> visited;
         appendBus(id, {}, visited);
-        for (const auto& child : buses_.at(id)->children) {
+        for (const auto& child : buses_.at(id)->children()) {
             if (child->type == ProjectItemType::Bus) appendBusHierarchy(child->objectID);
         }
     }
@@ -117,9 +117,9 @@ private:
 
     size_t node(const ProjectItem& item)
     {
-        const auto [entry, inserted] = nodes_.try_emplace(item.guid, graph_.nodes.size());
+        const auto [entry, inserted] = nodes_.try_emplace(item.guid(), graph_.nodes.size());
         if (inserted)
-            graph_.nodes.push_back({{item.guid}, item.objectID, item.type, item.name, {{{}, {}}}});
+            graph_.nodes.push_back({{item.guid()}, item.objectID, item.type, item.name(), {{{}, {}}}});
         return entry->second;
     }
 
@@ -170,8 +170,8 @@ private:
             return false;
         }
         const auto* bus = found->second;
-        if (bus->parent && bus->parent->type == ProjectItemType::Bus
-            && !validateBus(bus->parent->objectID, path, active))
+        if (bus->parent() && bus->parent()->type == ProjectItemType::Bus
+            && !validateBus(bus->parent()->objectID, path, active))
             return false;
         const auto sends = Slots::resolveEffectiveSends(
             Slots::buildResolutionScope(bus, groups_));
@@ -198,9 +198,9 @@ private:
         const auto from = busEndpoint(id, pathIndex);
         if (!visited.insert(id).second) return;
         const auto* bus = buses_.at(id);
-        const SignalPathRoutingSource routingSource{bus->guid, {}};
-        if (bus->parent && bus->parent->type == ProjectItemType::Bus) {
-            const auto parentID = bus->parent->objectID;
+        const SignalPathRoutingSource routingSource{bus->guid(), {}};
+        if (bus->parent() && bus->parent()->type == ProjectItemType::Bus) {
+            const auto parentID = bus->parent()->objectID;
             edge(from, busEndpoint(parentID, pathIndex), SignalPathEdgeKind::Output,
                  pathIndex, 0.0f, routingSource);
             appendBus(parentID, pathIndex, visited);
@@ -210,7 +210,7 @@ private:
         for (const auto& send : sends.sends) {
             edge(from, busEndpoint(send.targetBusID, pathIndex),
                  SignalPathEdgeKind::Send, pathIndex, send.sendLevel,
-                 SignalPathRoutingSource{bus->guid, sends.authoringScope}, send.type, send.duckTarget);
+                 SignalPathRoutingSource{bus->guid(), sends.authoringScope}, send.type, send.duckTarget);
             appendBus(send.targetBusID, pathIndex, visited);
         }
     }
@@ -255,7 +255,7 @@ private:
         }
 
         const auto terminal = graph_.paths[pathIndex].computation.back();
-        const auto& effective = groups_->definitions.at(toFieldGroupGuid(source->guid));
+        const auto& effective = groups_->definitions.at(toFieldGroupGuid(source->guid()));
         const SignalPathRoutingSource outputSource{
             fromFieldGroupGuid(effective.outputSource.definition), effective.outputSource.scope};
         const SignalPathRoutingSource sendSource{

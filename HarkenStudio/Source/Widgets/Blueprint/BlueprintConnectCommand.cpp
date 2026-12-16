@@ -25,7 +25,7 @@ ProjectItem* findItem(uint32_t objectID)
     std::function<ProjectItem*(ProjectItem*)> walk = [&](ProjectItem* node) -> ProjectItem* {
         if (!node) return nullptr;
         if (node->objectID == objectID) return node;
-        for (auto const& child : node->children) {
+        for (auto const& child : node->children()) {
             if (auto* hit = walk(child.get())) return hit;
         }
         return nullptr;
@@ -53,7 +53,7 @@ harken::studio::project_schema::AuthoringGuid authoringGuid(const QUuid& guid)
 FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
 {
     FieldGroupEditRequest request;
-    request.definition = item.guid;
+    request.definition = item.guid();
     request.group = FieldGroupId::Output;
     request.scopes.shared = true;
     request.expectedBefore = item.fieldGroups;
@@ -66,7 +66,7 @@ FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
                                           QStringLiteral("Target Bus does not exist")});
             return result;
         }
-        target = authoringGuid(bus->guid);
+        target = authoringGuid(bus->guid());
     }
     request.operation = SetFieldGroupField{
         harkenplayableproperties::PlayablePropertyIdV1::OutputBusRef, target};
@@ -83,7 +83,7 @@ FieldGroupEditResult prepareSendEdit(ProjectItem& item, uint32_t targetBusId, bo
                                       QStringLiteral("Target Bus does not exist")});
         return result;
     }
-    const auto target = authoringGuid(bus->guid);
+    const auto target = authoringGuid(bus->guid());
     const auto edit = [&](auto rows) {
         using Row = typename decltype(rows)::value_type;
         const auto existing = std::find_if(rows.begin(), rows.end(), [&](const Row& row) {
@@ -102,7 +102,7 @@ FieldGroupEditResult prepareSendEdit(ProjectItem& item, uint32_t targetBusId, bo
         return rows;
     };
     FieldGroupEditRequest request;
-    request.definition = item.guid;
+    request.definition = item.guid();
     request.scopes.shared = true;
     request.expectedBefore = item.fieldGroups;
     if (type == SendType::Sidechain) {
@@ -131,7 +131,7 @@ QString groupEditError(const FieldGroupEditResult& edit)
 bool restoreGroupEdit(ProjectItem* item, const QUuid& definition,
                       const FieldGroupEditResult& edit, bool forward)
 {
-    if (!item || item->guid != definition || !edit.ok() || !edit.before) return false;
+    if (!item || item->guid() != definition || !edit.ok() || !edit.before) return false;
     return ProjectManager::instance().restoreFieldGroupsInternal(
         item, forward ? *edit.after : *edit.before,
         forward ? edit.before : edit.after);
@@ -165,7 +165,7 @@ BlueprintConnectCommand::BlueprintConnectCommand(uint32_t fromItemId,
     if (!item) return;
 
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
-        groupDefinition_ = item->guid;
+        groupDefinition_ = item->guid();
         groupEdit_ = effective_ == Effective::Containment
             ? FieldGroupEditResult{} : prepareRouteEdit(*item, toId_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
@@ -177,7 +177,7 @@ BlueprintConnectCommand::BlueprintConnectCommand(uint32_t fromItemId,
     const auto* ac = item->comp<VAudio>();
     oldOverrideBits_ = ac ? ac->overrideBits : 0;
     oldOutputBusOverride_ = item->outputBusOverride;
-    oldParentRaw_    = item->parent;
+    oldParentRaw_    = item->parent();
 }
 
 void BlueprintConnectCommand::redo()
@@ -247,13 +247,13 @@ BlueprintDisconnectCommand::BlueprintDisconnectCommand(uint32_t fromItemId,
     if (!item) return;
 
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
-        groupDefinition_ = item->guid;
+        groupDefinition_ = item->guid();
         groupEdit_ = kind_ == Kind::Containment
             ? FieldGroupEditResult{} : prepareRouteEdit(*item, 0);
         if (groupEdit_->ok()) {
             const auto* bus = ProjectManager::instance().findBusItem(toId_);
             const auto& output = groupEdit_->before->output.shared.localHistory;
-            if (!bus || !output || output->outputBusRef != authoringGuid(bus->guid)) {
+            if (!bus || !output || output->outputBusRef != authoringGuid(bus->guid())) {
                 groupEdit_->after.reset();
                 groupEdit_->diagnostics.push_back({FieldGroupEditDiagnosticCode::StaleState,
                     QStringLiteral("Output no longer targets this Bus")});
@@ -263,7 +263,7 @@ BlueprintDisconnectCommand::BlueprintDisconnectCommand(uint32_t fromItemId,
         return;
     }
 
-    oldParentRaw_    = item->parent;
+    oldParentRaw_    = item->parent();
     const auto* mc = item->comp<VMixNode>();
     oldOutputBusId_  = mc ? mc->outputBusId : 0;
     const auto* ac = item->comp<VAudio>();
@@ -384,7 +384,7 @@ BlueprintSendConnectCommand::BlueprintSendConnectCommand(uint32_t fromBusId,
 {
     auto* item = findItem(fromBusId_);
     if (item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
-        groupDefinition_ = item->guid;
+        groupDefinition_ = item->guid();
         groupEdit_ = prepareSendEdit(*item, targetBusId_, true, type_, duckTarget_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;
@@ -435,7 +435,7 @@ BlueprintSendDisconnectCommand::BlueprintSendDisconnectCommand(uint32_t fromBusI
 {
     auto* item = findItem(fromBusId_);
     if (item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
-        groupDefinition_ = item->guid;
+        groupDefinition_ = item->guid();
         groupEdit_ = prepareSendEdit(*item, targetBusId_, false, type_, duckTarget_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;

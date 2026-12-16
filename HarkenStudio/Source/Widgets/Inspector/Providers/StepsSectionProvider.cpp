@@ -72,7 +72,7 @@ ProjectItem* findItemByObjectID(uint32_t objectID)
     std::function<ProjectItem*(ProjectItem*)> dfs = [&](ProjectItem* it) -> ProjectItem* {
         if (!it) return nullptr;
         if (it->objectID == objectID) return it;
-        for (const auto& child : it->children)
+        for (const auto& child : it->children())
             if (auto* hit = dfs(child.get())) return hit;
         return nullptr;
     };
@@ -358,7 +358,7 @@ private:
                     return QObject::tr("The action step is no longer available.");
                 candidate[index].targetObjectID = id;
                 const ProjectItem* target = findItemByObjectID(id);
-                candidate[index].targetName = target ? target->name : QString();
+                candidate[index].targetName = target ? target->name() : QString();
                 return EditorUtils::postActionCycleError(
                     currentActionObjectID, candidate, targetLookup());
             });
@@ -654,7 +654,7 @@ private:
                     steps_[index].targetName.clear();
                 } else {
                     ProjectItem* it = findItemByObjectID(id);
-                    steps_[index].targetName = it ? it->name : QString();
+                    steps_[index].targetName = it ? it->name() : QString();
                 }
                 retargetValueDetail(accordion, index);
                 updateTargetValidation(orw, steps_[index], targetLookup());

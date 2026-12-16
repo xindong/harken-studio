@@ -102,15 +102,15 @@ static uint32_t counterToFNV(const ProjectData& project, uint32_t counter)
     if (counter == 0u) return 0u;
     if (auto* item = findItemByAuthoringHandleInProject(
             const_cast<ProjectData*>(&project), counter))
-        return fnvOfName(item->name);
+        return fnvOfName(item->name());
     return 0u;
 }
 
 static harken::studio::types::ObjectId busIdentityForHandle(const ProjectData& project, uint32_t counter)
 {
     if (counter == kMasterBusID)
-        return project.busses.empty() || !project.busses.front().rootItem
-            ? harken::studio::types::ObjectId{} : project.busses.front().rootItem->runtimeId();
+        return project.busses().empty() || !project.busses().front().rootItem
+            ? harken::studio::types::ObjectId{} : project.busses().front().rootItem->runtimeId();
     const auto* item = findItemByAuthoringHandleInProject(
         const_cast<ProjectData*>(&project), counter);
     return item && item->type == ProjectItem::Type::Bus ? item->runtimeId() : harken::studio::types::ObjectId{};
@@ -124,10 +124,10 @@ static void forEachBusItem(const ProjectData& project,
         if (item->type == ProjectItem::Type::Bus &&
             item->comp<VBus>() && item->comp<VMixNode>())
             fn(item);
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             walk(child.get());
     };
-    for (const auto& binding : project.busses)
+    for (const auto& binding : project.busses())
         walk(binding.rootItem.get());
 }
 
@@ -144,7 +144,7 @@ static std::vector<const ProjectItem*> collectAllActionItems(const ProjectData& 
             {
                 actions.push_back(item);
             }
-            for (const auto& child : item->children)
+            for (const auto& child : item->children())
                 walk(child.get());
         };
         walk(binding->rootItem.get());
@@ -186,7 +186,7 @@ static QString actionCapabilityError(
         : QStringLiteral("runtime capability is %1")
               .arg(RuntimeCapabilityMatrix::stateName(capability.state));
     return QStringLiteral("Action '%1' cannot be exported: %2")
-        .arg(action.name, reason);
+        .arg(action.name(), reason);
 }
 
 static QString actionClosureExportError(const ActionClosurePlan& closure,
@@ -226,7 +226,7 @@ ProjectPackExporter::CollectActionPackUnits(const ProjectData& project)
 {
     std::vector<ActionPackUnit> units;
     for (const ProjectItem* action : collectAllActionItems(project))
-        units.push_back({actionIdentity(action), action->objectID, action->name});
+        units.push_back({actionIdentity(action), action->objectID, action->name()});
     return units;
 }
 
@@ -561,7 +561,7 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
             && diagnostic.code != ActionClosureDiagnosticCode::InvalidPackName) continue;
         const auto action = actionsByStableId.find(diagnostic.actionStableId);
         if (action != actionsByStableId.end()
-            && actionRequested(project, effectiveOpts, action->first, action->second->name)) {
+            && actionRequested(project, effectiveOpts, action->first, action->second->name())) {
             bool hasVariant = false;
             for (const auto& variant : buildPlan.variants) {
                 if (variant.actionStableId != action->first) continue;
@@ -582,17 +582,17 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
         const auto cycle = std::find_if(variant.closure.diagnostics.begin(), variant.closure.diagnostics.end(),
             [](const auto& diagnostic) { return diagnostic.code == ActionClosureDiagnosticCode::PostActionCycle; });
         if (cycle != variant.closure.diagnostics.end())
-            reject(QStringLiteral("PostAction dependency cycle for '%1': %2").arg(action->second->name, cycle->message));
+            reject(QStringLiteral("PostAction dependency cycle for '%1': %2").arg(action->second->name(), cycle->message));
         if (const QString error = actionClosureExportError(variant.closure, true); !error.isEmpty())
-            reject(QStringLiteral("Action '%1' cannot be exported: %2").arg(action->second->name, error));
+            reject(QStringLiteral("Action '%1' cannot be exported: %2").arg(action->second->name(), error));
         for (auto dependencyId : variant.dependencyOrder) {
             const auto dependency = actionsByStableId.find(dependencyId);
             if (dependency == actionsByStableId.end())
                 reject(QStringLiteral("PostAction dependency %1 for '%2' does not resolve to an Action")
-                    .arg(harken::studio::objectIdString(dependencyId), action->second->name));
+                    .arg(harken::studio::objectIdString(dependencyId), action->second->name()));
             else if (dependencyId != variant.actionStableId && !actionHasSteps(dependency->second))
                 reject(QStringLiteral("PostAction dependency '%1' for '%2' has no steps")
-                    .arg(dependency->second->name, action->second->name));
+                    .arg(dependency->second->name(), action->second->name()));
         }
         if (actionHasSteps(action->second) && !variant.capability.permitted())
             reject(actionCapabilityError(*action->second, variant.capability));
@@ -623,8 +623,8 @@ ProjectPackExporter::ExportAllPacks(const ProjectData& project,
             effectiveOpts.progressCallback({effectiveOpts.platform, language, key, 100, PackGenerationStage::Failed});
         if (!outRecords) continue;
         const auto& platform = *ProjectPlatformSemantics::find(project.platforms, QUuid(effectiveOpts.platform));
-        outRecords->push_back({action->second->name, action->second->objectID, PackBuildRecord::Source::Action,
-            false, dir.filePath(PackBuildPlanning::packFileName(language, action->second->name, packExt)),
+        outRecords->push_back({action->second->name(), action->second->objectID, PackBuildRecord::Source::Action,
+            false, dir.filePath(PackBuildPlanning::packFileName(language, action->second->name(), packExt)),
             error, 0, effectiveOpts.platform, {}, -1, language, platform.name, platform.basePlatform,
             platform.toJson(), false, key, false});
     }
@@ -787,7 +787,7 @@ ProjectPackExporter::ExportActionPack(const ProjectData& project,
 
     std::vector<const ProjectItem*> matches;
     for (const ProjectItem* action : options.buildContext->capabilities->sourceIndex()->actions)
-        if (action->name == actionName)
+        if (action->name() == actionName)
             matches.push_back(action);
 
     if (matches.empty())
@@ -866,7 +866,7 @@ ProjectPackExporter::exportSingleActionPack(
     });
     if (planned == buildPlan->variants.end()) {
         result.error = QStringLiteral("Action pack export failed for '%1': %2")
-                           .arg(action.name, buildPlan->diagnostics.empty()
+                           .arg(action.name(), buildPlan->diagnostics.empty()
                                ? QStringLiteral("build plan is missing")
                                : buildPlan->diagnostics.front().message);
         return result;
@@ -874,18 +874,18 @@ ProjectPackExporter::exportSingleActionPack(
     if (language.isEmpty() && !planned->variant.language.isEmpty()) {
         result.error = QStringLiteral(
             "Action pack export failed for '%1': a localized single-pack export requires an explicit project language")
-                           .arg(action.name);
+                           .arg(action.name());
         return result;
     }
     if (const QString sourceError = actionClosureExportError(planned->closure, true);
         !sourceError.isEmpty()) {
         result.error = QStringLiteral("Action pack export failed for '%1': %2")
-                           .arg(action.name, sourceError);
+                           .arg(action.name(), sourceError);
         return result;
     }
     if (!planned->capability.permitted()) {
         result.error = QStringLiteral("Action pack export failed for '%1': %2")
-                           .arg(action.name,
+                           .arg(action.name(),
                                 actionCapabilityError(action, planned->capability));
         return result;
     }
@@ -926,7 +926,7 @@ ProjectPackExporter::exportSingleActionPack(
         result.canceled = result.error == QStringLiteral("Export canceled");
         if (!result.canceled)
             result.error = QStringLiteral("Action pack export failed for '%1': %2")
-                               .arg(action.name, result.error);
+                               .arg(action.name(), result.error);
         return result;
     }
     ApplyMediaCollectionStats(result, mediaStats);
@@ -936,7 +936,7 @@ ProjectPackExporter::exportSingleActionPack(
     if (!buildPackResources(builder, outputPath, options, result, resourceEntries))
     {
         result.error = QStringLiteral("Action pack export failed for '%1': %2")
-                           .arg(action.name, result.error);
+                           .arg(action.name(), result.error);
         return result;
     }
 
@@ -952,7 +952,7 @@ void buildObjectIndex(const ProjectItem* item, ObjectIndex& outIndex)
     if (!item) return;
     if (item->objectID != 0)
         outIndex.emplace(item->objectID, item);
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         buildObjectIndex(child.get(), outIndex);
 }
 
@@ -1054,7 +1054,7 @@ void ProjectPackExporter::CollectContentInputsFromItem(const ProjectItem* item,
          && item->type != ProjectItem::Type::Container)
         || item->objectID == 0)
     {
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             CollectContentInputsFromItem(child.get(), builder, visitedObjects, requiredMedia,
                                          project, platform, language, excludedObjectIds);
         return;
@@ -1129,7 +1129,7 @@ void ProjectPackExporter::CollectContentInputsFromItem(const ProjectItem* item,
         }
     }
 
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         CollectContentInputsFromItem(child.get(), builder, visitedObjects, requiredMedia,
                                      project, platform, language, excludedObjectIds);
 }
@@ -1330,7 +1330,7 @@ bool ProjectPackExporter::CollectMedia(const ProjectData& project,
                 if (!harken::studio::types::IsNull(soundId) && processedSounds.count(soundId) == 0)
                     sounds.emplace(soundId, item);
             }
-            for (const auto& child : item->children)
+            for (const auto& child : item->children())
                 scan(child.get());
         };
         if (project.root)
@@ -1374,9 +1374,9 @@ bool ProjectPackExporter::CollectBuses(const ProjectData& project,
         if (!valid) return;
         bridge::PackBus bd;
         bd.id = item->runtimeId();
-        bd.parentId = (item->parent && item->parent->type == ProjectItem::Type::Bus)
-                          ? item->parent->runtimeId() : harken::studio::types::kMasterBusObjectId;
-        bd.name     = item->name;
+        bd.parentId = (item->parent() && item->parent()->type == ProjectItem::Type::Bus)
+                          ? item->parent()->runtimeId() : harken::studio::types::kMasterBusObjectId;
+        bd.name     = item->name();
         if (const auto* mix = item->comp<VMixNode>()) {
             for (const auto& effect : mix->effectsForPlatform(scope).entries()) {
                 const auto* asset = EffectChainSemantics::resolve(effect, project);
@@ -1384,7 +1384,7 @@ bool ProjectPackExporter::CollectBuses(const ProjectData& project,
                 if (!EffectChainSemantics::validate(effect, &diagnostic)
                     || !asset || !EffectChainSemantics::validate(*asset, &diagnostic)) {
                     valid = false;
-                    if (errorOut) *errorOut = QStringLiteral("Bus '%1': %2").arg(item->name,
+                    if (errorOut) *errorOut = QStringLiteral("Bus '%1': %2").arg(item->name(),
                         diagnostic.isEmpty() ? QStringLiteral("Effect reference does not resolve")
                                              : diagnostic);
                     return;
@@ -1397,7 +1397,7 @@ bool ProjectPackExporter::CollectBuses(const ProjectData& project,
         if (!locator) {
             builder.addWarning(
                 QStringLiteral("Bus '%1': authored mix is not readable")
-                    .arg(item->name));
+                    .arg(item->name()));
             builder.addBus(bd);
             return;
         }
@@ -1419,7 +1419,7 @@ bool ProjectPackExporter::CollectBuses(const ProjectData& project,
             *out = 0.0f;
             builder.addWarning(
                 QStringLiteral("Bus '%1': authored %2 is not readable")
-                    .arg(item->name, QString::fromUtf8(slotName)));
+                    .arg(item->name(), QString::fromUtf8(slotName)));
         };
         readMixSlot(harkenplayableproperties::PlayablePropertyIdV1::Volume,
                     &bd.volume, "volume");
@@ -1440,7 +1440,7 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
         const auto locator = PlayablePropertyAuthoringV1::definitionLocator(*item);
         if (!locator) {
             if (errorOut) *errorOut = QStringLiteral("Bus '%1' sends are not readable")
-                .arg(item->name);
+                .arg(item->name());
             valid = false;
             return;
         }
@@ -1451,7 +1451,7 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
             scope);
         if (!state || !state->value.isArray()) {
             if (errorOut) *errorOut = QStringLiteral("Bus '%1' sends are not readable")
-                .arg(item->name);
+                .arg(item->name());
             valid = false;
             return;
         }
@@ -1479,7 +1479,7 @@ bool ProjectPackExporter::CollectSends(const ProjectData& project,
                 : harken::studio::types::ObjectId{};
             if (!wellFormed || harken::studio::types::IsNull(to) || to == from) {
                 if (errorOut) *errorOut = QStringLiteral("Bus '%1' send row %2 is invalid")
-                    .arg(item->name).arg(index);
+                    .arg(item->name()).arg(index);
                 valid = false;
                 return;
             }
@@ -1505,7 +1505,7 @@ bool ProjectPackExporter::CollectEffectPresets(const ProjectData& project,
             QString diagnostic;
             if (!effect || harken::studio::types::IsNull(item->runtimeId())
                 || !EffectChainSemantics::validate(effect->definition, &diagnostic)) {
-                if (errorOut) *errorOut = QStringLiteral("Effect preset '%1': %2").arg(item->name,
+                if (errorOut) *errorOut = QStringLiteral("Effect preset '%1': %2").arg(item->name(),
                     diagnostic.isEmpty() ? QStringLiteral("Effect definition or identity is invalid")
                                          : diagnostic);
                 return false;
@@ -1513,11 +1513,11 @@ bool ProjectPackExporter::CollectEffectPresets(const ProjectData& project,
             builder.addEffectPreset({item->runtimeId(),
                 static_cast<uint32_t>(effect->definition.type), effect->definition.parameters});
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (!self(self, child.get())) return false;
         return true;
     };
-    for (const auto& binding : project.effectItems)
+    for (const auto& binding : project.effectItems())
         if (!collect(collect, binding.rootItem.get())) return false;
     return true;
 }
@@ -1527,7 +1527,7 @@ void ProjectPackExporter::CollectAttenuations(const ProjectData& project,
 {
     for (const auto* def : AttenuationStore::all(project))
     {
-        if (def->hostItem()->name.isEmpty()) continue;
+        if (def->hostItem()->name().isEmpty()) continue;
 
         bridge::PackAttenuation att;
         att.id = AttenuationStore::runtimeId(project, *def);
@@ -1589,7 +1589,7 @@ ProjectPackExporter::ValidateBeforeBuild(const ProjectData& project)
                     result.issues.push_back({ValidationIssue::Warning,
                         QString("Duplicate objectID 0x%1 for '%2'")
                             .arg(item->objectID, 8, 16, QChar('0'))
-                            .arg(item->name),
+                            .arg(item->name()),
                         item->objectID});
                     ++result.warningCount;
                 }
@@ -1622,7 +1622,7 @@ ProjectPackExporter::ValidateBeforeBuild(const ProjectData& project)
                 if (!found) {
                     result.issues.push_back({ValidationIssue::Error,
                         QString("Media file missing for Sound '%1' (sourceID=0x%2)")
-                            .arg(item->name)
+                            .arg(item->name())
                             .arg(sourceId, 8, 16, QChar('0')),
                         item->objectID});
                     ++result.errorCount;
@@ -1630,7 +1630,7 @@ ProjectPackExporter::ValidateBeforeBuild(const ProjectData& project)
                 }
             }
 
-            for (const auto& child : item->children)
+            for (const auto& child : item->children())
                 collectAndValidate(child.get());
         };
         collectAndValidate(wu->rootItem.get());
@@ -1645,13 +1645,13 @@ ProjectPackExporter::ValidateBeforeBuild(const ProjectData& project)
 
             if (item->type == ProjectItem::Type::Action) {
                 const auto* evtC = item->comp<VAction>();
-                if (!evtC) { for (const auto& child : item->children) validateRefs(child.get()); return; }
+                if (!evtC) { for (const auto& child : item->children()) validateRefs(child.get()); return; }
                 for (const auto& action : evtC->steps) {
                     if (action.targetObjectID != 0 &&
                         !allObjectIDs.count(action.targetObjectID)) {
                         result.issues.push_back({ValidationIssue::Warning,
                             QString("Action '%1' action targets unknown object 0x%2")
-                                .arg(item->name)
+                                .arg(item->name())
                                 .arg(action.targetObjectID, 8, 16, QChar('0')),
                             item->objectID});
                         ++result.warningCount;
@@ -1659,7 +1659,7 @@ ProjectPackExporter::ValidateBeforeBuild(const ProjectData& project)
                 }
             }
 
-            for (const auto& child : item->children)
+            for (const auto& child : item->children())
                 validateRefs(child.get());
         };
         validateRefs(wu->rootItem.get());
@@ -1746,7 +1746,7 @@ ProjectPackExporter::ValidatePackBuildReadiness(const ProjectData& project,
                 !sourceIndex->byObjectId.count(action.targetObjectID)) {
                 result.issues.push_back({ValidationIssue::Warning,
                     QStringLiteral("Action '%1' step targets unknown object 0x%2")
-                        .arg(evt->name)
+                        .arg(evt->name())
                         .arg(action.targetObjectID, 8, 16, QChar('0')),
                     evt->objectID});
                 ++result.warningCount;
@@ -1775,10 +1775,10 @@ ProjectPackExporter::GetDependencyTree(const ProjectData& project)
     buildNode = [&](const ProjectItem* item) -> DependencyNode {
         DependencyNode node;
         node.objectID = item->objectID;
-        node.name     = item->name;
+        node.name     = item->name();
         node.type     = typeToString(item->type);
 
-        for (const auto& child : item->children) {
+        for (const auto& child : item->children()) {
             if (!child) continue;
             QString childType = typeToString(child->type);
             if (!childType.isEmpty()) {

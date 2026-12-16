@@ -25,7 +25,7 @@ namespace harken::studio {
 
 ImportSoundSourcesCommand::ImportSoundSourcesCommand(
     const QStringList& externalPaths,
-    ProjectFileBinding* targetBinding,
+    const ProjectFileBinding* targetBinding,
     ProjectItem* targetSound,
     QString language,
     UndoCommand* parent)
@@ -42,7 +42,7 @@ ImportSoundSourcesCommand::ImportSoundSourcesCommand(
 
 ImportSoundSourcesCommand* ImportSoundSourcesCommand::pushImport(
     const QStringList& externalPaths,
-    ProjectFileBinding* targetBinding,
+    const ProjectFileBinding* targetBinding,
     ProjectItem* targetSound,
     const QString& language,
     const QUuid& targetEntry)

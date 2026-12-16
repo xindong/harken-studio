@@ -25,7 +25,7 @@ void visitItem(const ProjectItem* item, const std::function<void(const ProjectIt
 {
     if (!item) return;
     fn(*item);
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         visitItem(child.get(), fn);
 }
 
@@ -61,7 +61,7 @@ const ProjectItem* findByGuid(const ProjectData& project, const QUuid& guid)
     const ProjectItem* found = nullptr;
     if (guid.isNull()) return nullptr;
     visitProject(project, [&](const ProjectItem& item) {
-        if (!found && item.guid == guid)
+        if (!found && item.guid() == guid)
             found = &item;
     });
     return found;
@@ -84,7 +84,7 @@ void collectAncestorBindings(const ProjectItem& leaf,
 {
     if (!out) return;
     std::set<harken::studio::types::ObjectId> seen;
-    for (const ProjectItem* ancestor = &leaf; ancestor; ancestor = ancestor->parent) {
+    for (const ProjectItem* ancestor = &leaf; ancestor; ancestor = ancestor->parent()) {
         if (!isContentHost(ancestor->type))
             continue;
         const auto* mix = ancestor->comp<VMixNode>();

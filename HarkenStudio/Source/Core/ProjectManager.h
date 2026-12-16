@@ -151,7 +151,7 @@ public:
     // binding and hands its whole record to the caller for safekeeping;
     // attach reinserts a previously detached record. Neither emits signals
     // or touches parentRef.
-    static ProjectFileBinding*   findRootBinding(ProjectData* project, const ProjectItem* item);
+    static const ProjectFileBinding* findRootBinding(ProjectData* project, const ProjectItem* item);
     static bool                  detachRootBinding(ProjectData* project, const ProjectItem* item, RootBindingSlot* out);
     static bool                  attachRootBinding(ProjectData* project, const RootBindingSlot& slot);
 

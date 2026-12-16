@@ -84,7 +84,7 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
         const auto platform = platformEditor_->platform().id;
         if (hasCurrentProject() && ProjectPlatformSemantics::find(platforms_, platform)
             && (id == 0 || (item && item->type == ProjectItem::Type::Conversion)))
-            manager.setDefaultConversion(platform, item ? item->guid : QUuid{});
+            manager.setDefaultConversion(platform, item ? item->guid() : QUuid{});
         syncDefaultConversion();
     });
     body->addWidget(platformsGroup);

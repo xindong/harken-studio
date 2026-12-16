@@ -294,7 +294,7 @@ TEST_F(ObjectRefDropTest, PickerSubscriptionsFollowTheActiveRequestAndVisibility
     ASSERT_NE(tree->currentItem(), nullptr);
     EXPECT_TRUE(tree->currentItem()->toolTip(0).contains(first.relativePath));
 
-    ASSERT_TRUE(manager.renameItem(sound_->parent, QStringLiteral("RenamedLayer")));
+    ASSERT_TRUE(manager.renameItem(sound_->parent(), QStringLiteral("RenamedLayer")));
     sound->sources.plain.entries.front().sourceId = second.sourceID;
     emit manager.itemPropertyChanged(sound_, QStringLiteral("sources"), nullptr);
     QApplication::processEvents();
@@ -314,7 +314,7 @@ TEST_F(ObjectRefDropTest, PickerSubscriptionsFollowTheActiveRequestAndVisibility
     int rebuilds = 0;
     QObject observer;
     QObject::connect(tree->model(), &QAbstractItemModel::modelReset, &observer, [&] { ++rebuilds; });
-    ASSERT_TRUE(manager.renameItem(sound_->parent, QStringLiteral("AnotherLayer")));
+    ASSERT_TRUE(manager.renameItem(sound_->parent(), QStringLiteral("AnotherLayer")));
     QApplication::processEvents();
     EXPECT_EQ(rebuilds, 0);
 

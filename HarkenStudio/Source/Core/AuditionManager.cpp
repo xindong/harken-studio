@@ -155,7 +155,7 @@ AuditionManager::AuditionManager(harken::studio::AudioEngine* engine, QObject* p
             this, invalidateMedia);
     connect(&harken::studio::ProjectManager::instance(), &harken::studio::ProjectManager::itemPropertyChanged,
             this, [invalidateMedia](harken::studio::ProjectItem* item, const QString& property) {
-        if (item && property == QStringLiteral("sources")) invalidateMedia(item->guid);
+        if (item && property == QStringLiteral("sources")) invalidateMedia(item->guid());
     });
 
     if (engine_) {
@@ -211,7 +211,7 @@ uint32_t AuditionManager::play(const QString& objectPath, uint64_t gameObjectId)
 uint32_t AuditionManager::playItem(const harken::studio::ProjectItem& item,
                                     uint64_t gameObjectId)
 {
-    return playResolved(item.name, &item, gameObjectId);
+    return playResolved(item.name(), &item, gameObjectId);
 }
 
 void AuditionManager::failImmediatePlay(
@@ -337,7 +337,7 @@ bool AuditionManager::startPreviewNow(AuditionInfo& info)
             removePreviewSlot(playingId, info.objectName, 0, reportFailure);
             return false;
         }
-        const auto result = engine_->playByNameWithPreviewContext(item->name);
+        const auto result = engine_->playByNameWithPreviewContext(item->name());
         if (result.previewVariablesPending
             || result.engineResult == bridge::kEngineBackpressure)
             return queuePreviewStart(info, false, result.previewVariablesPending
@@ -519,7 +519,7 @@ uint32_t AuditionManager::playResolved(const QString& objectName,
         return 0;
     }
 
-    QString dispatchName = item != nullptr ? item->name : objectName;
+    QString dispatchName = item != nullptr ? item->name() : objectName;
     if (item == nullptr) {
         const int leafStart = objectName.lastIndexOf('/') + 1;
         if (leafStart > 0 && leafStart < objectName.size())

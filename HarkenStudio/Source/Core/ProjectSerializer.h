@@ -155,6 +155,7 @@ private:
                                    bool allowFieldGroupFields = false) const;
     bool encodeActionReferences(QJsonArray* actions) const;
     bool decodeActionReferences(QJsonArray* actions) const;
+    static bool readS3RootIdentity(const QJsonObject& json, ProjectItem& item, const char* tag);
 
     mutable std::optional<CachedFieldGroups> cachedFieldGroups_;
     mutable QJsonObject validatedOccurrenceProperties_;

@@ -45,27 +45,25 @@ struct TemplateIdentityMap
     QHash<QUuid, QUuid> guids;
 };
 
+void syncParentRefs(ProjectItem* item, ProjectItem* parent)
+{
+    if (!item) return;
+    item->parentRef = ParentRef{};
+    if (parent) {
+        item->parentRef.kind = ParentRef::Kind::Item;
+        item->parentRef.guid = parent->guid();
+    }
+    for (const auto& child : item->children())
+        syncParentRefs(child.get(), item);
+}
+
 void remintTree(ProjectData& project, ProjectItem* item, ProjectItem* parent,
                 TemplateIdentityMap& identities)
 {
     if (!item) return;
-    const uint32_t oldObjectId = item->objectID;
-    const harken::studio::types::ObjectId oldStableId = item->runtimeId();
-    const QUuid oldGuid = item->guid;
-    item->objectID = project.generateObjectID();
-    item->guid = QUuid::createUuid();
-    item->name = item->name.normalized(QString::NormalizationForm_C);
-    item->parent = parent;
-    item->parentRef = ParentRef{};
-    if (parent) {
-        item->parentRef.kind = ParentRef::Kind::Item;
-        item->parentRef.guid = parent->guid;
-    }
-    if (oldObjectId != 0) identities.objects.insert(oldObjectId, item->objectID);
-    if (!harken::studio::types::IsNull(oldStableId)) identities.stableIds.insert(oldStableId, item->runtimeId());
-    if (!oldGuid.isNull()) identities.guids.insert(oldGuid, item->guid);
-    for (auto& child : item->children)
-        remintTree(project, child.get(), item, identities);
+    project.registry().remintDetachedSubtree(
+        *item, &identities.guids, &identities.objects, &identities.stableIds);
+    syncParentRefs(item, parent);
 }
 
 void remapAttenuationReference(PlayablePropertyOccurrenceV1& properties,
@@ -174,7 +172,7 @@ void remapTree(ProjectItem* item, const TemplateIdentityMap& identities)
         for (auto& marker : timeline->markers.items) {
             marker.markerGuid = QUuid::createUuid();
         }
-    for (auto& child : item->children) remapTree(child.get(), identities);
+    for (auto& child : item->children()) remapTree(child.get(), identities);
 }
 
 void remintSubentityStableIds(ProjectData& project, ProjectItem* item)
@@ -207,7 +205,7 @@ void remintSubentityStableIds(ProjectData& project, ProjectItem* item)
     if (auto* timeline = item->comp<VSegment>())
         for (auto& marker : timeline->markers.items)
             marker.markerGuid = QUuid::createUuid();
-    for (auto& child : item->children)
+    for (auto& child : item->children())
         remintSubentityStableIds(project, child.get());
 }
 
@@ -215,6 +213,8 @@ void remintSubentityStableIds(ProjectData& project, ProjectItem* item)
 
 bool TemplateApplyService::seedBusBranch(ProjectData& project,
                                          ProjectItem* parentBus,
+                                         const ProjectItem* rootBus,
+                                         size_t existingRootChildren,
                                          const QJsonObject& nodeJson,
                                          ProjectSerializer& serializer,
                                          QString* error)
@@ -229,9 +229,13 @@ bool TemplateApplyService::seedBusBranch(ProjectData& project,
         return false;
     }
     QString reason;
-    if (!validateBusHierarchyPlacement(
-            parentBus, project.busses[0].rootItem.get(), &reason)) {
+    if (!validateBusHierarchyPlacement(parentBus, rootBus, &reason)) {
         if (error) *error = reason;
+        return false;
+    }
+    if (parentBus == rootBus
+        && existingRootChildren + rootBus->children().size() >= 16) {
+        if (error) *error = QStringLiteral("Maximum children per bus (16) exceeded.");
         return false;
     }
 
@@ -248,15 +252,13 @@ bool TemplateApplyService::seedBusBranch(ProjectData& project,
         childItem = std::make_shared<ProjectItem>(name, ProjectItem::Type::Bus);
         childItem->attachDefaultComponents();
     }
-    childItem->name = name;
-    childItem->parent     = parentBus;
-
-    parentBus->children.push_back(std::move(childItem));
-    ProjectItem* childRaw = parentBus->children.back().get();
+    project.registry().setDetachedName(*childItem, name);
+    ProjectItem* childRaw = childItem.get();
+    project.registry().attachDetachedChild(*parentBus, std::move(childItem));
 
     for (const auto& c : nodeJson.value("children").toArray()) {
         if (!c.isObject()) continue;
-        if (!seedBusBranch(project, childRaw, c.toObject(), serializer, error))
+        if (!seedBusBranch(project, childRaw, rootBus, existingRootChildren, c.toObject(), serializer, error))
             return false;
     }
     return true;
@@ -387,13 +389,11 @@ bool TemplateApplyService::seedTemplateInto(
 
     struct PendingBinding {
         std::shared_ptr<ProjectItem> item;
-        std::vector<ProjectFileBinding>* bucket = nullptr;
-        QString folder;
+        ItemTypeCatalog::Bucket bucket = ItemTypeCatalog::Bucket::None;
     };
     std::vector<PendingBinding> pending;
     auto parseItems = [&](const QJsonArray& source, ProjectItem::Type expected,
-                          std::vector<ProjectFileBinding>* bucket,
-                          const QString& folder) -> bool {
+                          ItemTypeCatalog::Bucket bucket) -> bool {
         for (const auto& value : source) {
             if (!value.isObject()) return setErr(QStringLiteral("template item must be an object"));
             auto item = std::make_shared<ProjectItem>();
@@ -403,7 +403,7 @@ bool TemplateApplyService::seedTemplateInto(
                     : serializer.lastError());
             if (item->type != expected)
                 return setErr(QStringLiteral("template item type mismatch"));
-            pending.push_back({std::move(item), bucket, folder});
+            pending.push_back({std::move(item), bucket});
         }
         return true;
     };
@@ -416,15 +416,12 @@ bool TemplateApplyService::seedTemplateInto(
                 : serializer.lastError());
         if (ItemTypeCatalog::bucketOf(item->type) != ItemTypeCatalog::Bucket::Layers)
             return setErr(QStringLiteral("template content root has invalid type"));
-        pending.push_back({std::move(item), &project.layers,
-                           QString::fromLatin1(ItemTypeCatalog::kLayersFolderName)});
+        pending.push_back({std::move(item), ItemTypeCatalog::Bucket::Layers});
     }
     if (!parseItems(templateData.variables, ProjectItem::Type::Variable,
-                    &project.variables,
-                    QString::fromLatin1(ItemTypeCatalog::kVariablesFolderName))
+                    ItemTypeCatalog::Bucket::Variables)
         || !parseItems(templateData.actions, ProjectItem::Type::Action,
-                       &project.actions,
-                       QString::fromLatin1(ItemTypeCatalog::kActionsFolderName)))
+                       ItemTypeCatalog::Bucket::Actions))
         return false;
 
     for (const auto& a : templateData.attenuations) {
@@ -438,7 +435,7 @@ bool TemplateApplyService::seedTemplateInto(
                     : serializer.lastError());
             if (item->type != ProjectItem::Type::Attenuation)
                 return setErr(QStringLiteral("template attenuation type mismatch"));
-            item->name = name;
+            project.registry().setDetachedName(*item, name);
             auto* attenuation = item->comp<VAttenuation>();
             if (!attenuation)
                 return setErr(QStringLiteral("template attenuation component missing"));
@@ -450,8 +447,7 @@ bool TemplateApplyService::seedTemplateInto(
                 *attenuation,
                 QJsonObject{{QStringLiteral("points"), points}},
                 QStringLiteral("volume"));
-            pending.push_back({std::move(item), &project.attenuationItems,
-                               QString::fromLatin1(ItemTypeCatalog::kAttenuationsFolderName)});
+            pending.push_back({std::move(item), ItemTypeCatalog::Bucket::Attenuations});
             continue;
         }
         auto item = std::make_shared<ProjectItem>(name, ProjectItem::Type::Attenuation);
@@ -466,17 +462,16 @@ bool TemplateApplyService::seedTemplateInto(
         seedAttenuationCurveFromJson(*attenuation,
                                      QJsonObject{{QStringLiteral("points"), points}},
                                      QStringLiteral("volume"));
-        pending.push_back({std::move(item), &project.attenuationItems,
-                           QString::fromLatin1(ItemTypeCatalog::kAttenuationsFolderName)});
+        pending.push_back({std::move(item), ItemTypeCatalog::Bucket::Attenuations});
     }
 
     QHash<QUuid, ProjectItem*> authoredByGuid;
     QHash<uint32_t, const ProjectItem*> authoredByObject;
     const auto collect = [&](auto&& self, ProjectItem* item) -> void {
         if (!item) return;
-        authoredByGuid.insert(item->guid, item);
+        authoredByGuid.insert(item->guid(), item);
         authoredByObject.insert(item->objectID, item);
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     for (const auto& value : pending) collect(collect, value.item.get());
     for (const auto* item : authoredByGuid) {
@@ -484,7 +479,7 @@ bool TemplateApplyService::seedTemplateInto(
         if (!variable) continue;
         QString labelError;
         if (variable->rangeMin < 0 || !VariableSemantics::validateLabels(variable->labels, &labelError))
-            return setErr(QStringLiteral("Variable '%1': %2").arg(item->name,
+            return setErr(QStringLiteral("Variable '%1': %2").arg(item->name(),
                 labelError.isEmpty() ? QStringLiteral("range minimum must be nonnegative") : labelError));
     }
     for (auto* item : authoredByGuid) {
@@ -534,35 +529,28 @@ bool TemplateApplyService::seedTemplateInto(
         if (!cycleError.isEmpty()) return setErr(cycleError);
     }
 
-    if (project.busses.empty() || !project.busses[0].rootItem)
+    if (project.busses().empty() || !project.busses()[0].rootItem)
         return setErr(QStringLiteral(
             "Master Bus not seeded — call ensureDefaultMasterBus first"));
 
-    ProjectItem* master = project.busses[0].rootItem.get();
+    ProjectItem* master = project.busses()[0].rootItem.get();
 
     const auto rootJson = templateData.toJson().value("bus").toObject();
 
-    const size_t seededBefore = master->children.size();
     const auto oldObjectId = project.nextObjectID;
-    const auto layerCount = project.layers.size();
-    const auto actionCount = project.actions.size();
-    const auto variableCount = project.variables.size();
-    const auto attenuationCount = project.attenuationItems.size();
-    const auto rollbackGroups = [&] {
-        master->children.resize(seededBefore);
-        project.layers.resize(layerCount);
-        project.actions.resize(actionCount);
-        project.variables.resize(variableCount);
-        project.attenuationItems.resize(attenuationCount);
-        project.nextObjectID = oldObjectId;
-    };
+    ProjectItem scratchMaster(master->name(), ProjectItem::Type::Bus);
+    scratchMaster.attachDefaultComponents();
     for (const auto& c : rootJson.value("children").toArray()) {
         if (!c.isObject()) continue;
-        if (!seedBusBranch(project, master, c.toObject(), serializer, error)) {
-            rollbackGroups();
+        if (!seedBusBranch(project, &scratchMaster, &scratchMaster,
+                           master->children().size(), c.toObject(), serializer, error)) {
+            project.nextObjectID = oldObjectId;
             return false;
         }
     }
+    std::vector<std::shared_ptr<ProjectItem>> seededBusses(
+        scratchMaster.children().begin(), scratchMaster.children().end());
+    project.registry().clearDetachedChildren(scratchMaster);
 
     TemplateIdentityMap identities;
     const QJsonObject masterAuthoring = templateData.bus.authoring;
@@ -577,24 +565,43 @@ bool TemplateApplyService::seedTemplateInto(
     if (!harken::studio::types::IsNull(sourceMasterStableId))
         identities.stableIds.insert(sourceMasterStableId, master->runtimeId());
     if (!sourceMasterGuid.isNull())
-        identities.guids.insert(sourceMasterGuid, master->guid);
-    for (size_t index = seededBefore; index < master->children.size(); ++index)
-        remintTree(project, master->children[index].get(), master, identities);
+        identities.guids.insert(sourceMasterGuid, master->guid());
+    for (auto& branch : seededBusses)
+        remintTree(project, branch.get(), master, identities);
     for (auto& value : pending)
         remintTree(project, value.item.get(), nullptr, identities);
-    for (size_t index = seededBefore; index < master->children.size(); ++index) {
-        remapTree(master->children[index].get(), identities);
-        remintSubentityStableIds(project, master->children[index].get());
+    for (auto& branch : seededBusses) {
+        remapTree(branch.get(), identities);
+        remintSubentityStableIds(project, branch.get());
     }
     for (auto& value : pending) {
         remapTree(value.item.get(), identities);
         remintSubentityStableIds(project, value.item.get());
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(value.item->type))
             ConversionDefaults::applyRootDefaults(project, value.item->fieldGroups.conversion);
-        ProjectFileBinding binding;
-        binding.parentFolder = value.folder;
-        binding.rootItem = std::move(value.item);
-        value.bucket->push_back(std::move(binding));
+    }
+
+    std::vector<QUuid> attachedGuids;
+    const auto rollbackGroups = [&] {
+        for (auto it = attachedGuids.rbegin(); it != attachedGuids.rend(); ++it)
+            project.registry().detach(*it);
+        project.nextObjectID = oldObjectId;
+    };
+    for (auto& branch : seededBusses) {
+        const QUuid guid = branch->guid();
+        if (!project.registry().attach(std::move(branch), master->guid())) {
+            rollbackGroups();
+            return setErr(QStringLiteral("Cannot attach template bus branch"));
+        }
+        attachedGuids.push_back(guid);
+    }
+    for (auto& value : pending) {
+        const QUuid guid = value.item->guid();
+        if (!project.registry().attachRoot(std::move(value.item), value.bucket)) {
+            rollbackGroups();
+            return setErr(QStringLiteral("Cannot attach template root item"));
+        }
+        attachedGuids.push_back(guid);
     }
 
     const auto groupValidation = validateFieldGroupProject(project);
@@ -605,18 +612,6 @@ bool TemplateApplyService::seedTemplateInto(
     if (!refreshFieldGroupDerivedViews(project)) {
         rollbackGroups();
         return setErr(QStringLiteral("Cannot derive field group references"));
-    }
-    for (size_t index = seededBefore; index < master->children.size(); ++index)
-        project.registry().registerSubtree(master->children[index].get());
-    for (const ItemTypeCatalog::Bucket bucket : ItemTypeCatalog::allBuckets()) {
-        if (auto* list = project.getBucketForFolder(ItemTypeCatalog::folderNameOf(bucket))) {
-            for (size_t i = 0; i < list->size(); ++i) {
-                if ((*list)[i].rootItem) {
-                    project.registry().registerSubtree((*list)[i].rootItem.get());
-                    project.registry().setRootBindingIndex((*list)[i].rootItem->guid, i);
-                }
-            }
-        }
     }
     return true;
 }

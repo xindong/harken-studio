@@ -21,18 +21,44 @@ const std::vector<ProjectFileBinding>* bucketFor(const ProjectData& project,
                                                  ItemTypeCatalog::Bucket bucket)
 {
     switch (bucket) {
-    case ItemTypeCatalog::Bucket::Layers:       return &project.layers;
-    case ItemTypeCatalog::Bucket::Busses:       return &project.busses;
-    case ItemTypeCatalog::Bucket::Actions:      return &project.actions;
-    case ItemTypeCatalog::Bucket::Variables:    return &project.variables;
-    case ItemTypeCatalog::Bucket::Attenuations: return &project.attenuationItems;
-    case ItemTypeCatalog::Bucket::Effects:      return &project.effectItems;
-    case ItemTypeCatalog::Bucket::Conversions:  return &project.conversionItems;
+    case ItemTypeCatalog::Bucket::Layers:       return &project.layers();
+    case ItemTypeCatalog::Bucket::Busses:       return &project.busses();
+    case ItemTypeCatalog::Bucket::Actions:      return &project.actions();
+    case ItemTypeCatalog::Bucket::Variables:    return &project.variables();
+    case ItemTypeCatalog::Bucket::Attenuations: return &project.attenuationItems();
+    case ItemTypeCatalog::Bucket::Effects:      return &project.effectItems();
+    case ItemTypeCatalog::Bucket::Conversions:  return &project.conversionItems();
     case ItemTypeCatalog::Bucket::None:         return nullptr;
     }
     return nullptr;
 }
 
+}
+
+ObjectRegistry::ObjectRegistry(ProjectData* project)
+    : project_(project)
+{
+}
+
+void ObjectRegistry::bindProject(ProjectData* project)
+{
+    project_ = project;
+}
+
+std::vector<ProjectFileBinding>* ObjectRegistry::mutableBucket(ItemTypeCatalog::Bucket bucket) const
+{
+    if (!project_) return nullptr;
+    switch (bucket) {
+    case ItemTypeCatalog::Bucket::Layers:       return &project_->layers_;
+    case ItemTypeCatalog::Bucket::Busses:       return &project_->busses_;
+    case ItemTypeCatalog::Bucket::Actions:      return &project_->actions_;
+    case ItemTypeCatalog::Bucket::Variables:    return &project_->variables_;
+    case ItemTypeCatalog::Bucket::Attenuations: return &project_->attenuationItems_;
+    case ItemTypeCatalog::Bucket::Effects:      return &project_->effectItems_;
+    case ItemTypeCatalog::Bucket::Conversions:  return &project_->conversionItems_;
+    case ItemTypeCatalog::Bucket::None:         return nullptr;
+    }
+    return nullptr;
 }
 
 size_t ObjectRegistry::typeIndex(ProjectItem::Type type)
@@ -90,20 +116,372 @@ void ObjectRegistry::clear()
     rootBindingIndices_.clear();
 }
 
+void ObjectRegistry::updateBucketIndices(const std::vector<ProjectFileBinding>& bucket,
+                                         size_t fromIndex)
+{
+    for (size_t i = fromIndex; i < bucket.size(); ++i) {
+        if (bucket[i].rootItem && !bucket[i].rootItem->guid().isNull())
+            rootBindingIndices_.insert(bucket[i].rootItem->guid(), i);
+    }
+}
+
+bool ObjectRegistry::canRegisterSubtree(const ProjectItem* root) const
+{
+    if (!root) return false;
+    QSet<QUuid> localGuids;
+    QSet<QString> localCallables;
+    std::function<bool(const ProjectItem*)> check = [&](const ProjectItem* node) -> bool {
+        if (!node) return false;
+        const QUuid guid = node->guid();
+        if (guid.isNull() || runtimeObjectId(guid) == harken::studio::types::kMasterBusObjectId)
+            return false;
+        if (entries_.contains(guid) || localGuids.contains(guid))
+            return false;
+        localGuids.insert(guid);
+        if (isCallableType(node->type) && !node->name().isEmpty()) {
+            const QString key = callableKey(node->type, node->name());
+            if (callableNames_.contains(key) || localCallables.contains(key))
+                return false;
+            localCallables.insert(key);
+        }
+        for (const auto& child : node->children()) {
+            if (!check(child.get())) return false;
+        }
+        return true;
+    };
+    return check(root);
+}
+
+std::shared_ptr<ProjectItem> ObjectRegistry::create(ProjectItem::Type type, const QString& name,
+                                                    const QUuid& guid)
+{
+    const QUuid targetGuid = guid.isNull() ? QUuid::createUuid() : guid;
+    if (runtimeObjectId(targetGuid) == harken::studio::types::kMasterBusObjectId)
+        return nullptr;
+    if (entries_.contains(targetGuid))
+        return nullptr;
+    auto created = std::make_shared<ProjectItem>(name, type);
+    created->guid_ = targetGuid;
+    created->parent_ = nullptr;
+    created->attachDefaultComponents();
+    if (project_) created->objectID = project_->generateObjectID();
+    return created;
+}
+
+bool ObjectRegistry::attach(std::shared_ptr<ProjectItem> child, const QUuid& parentGuid, int index)
+{
+    ProjectItem* parent = item(parentGuid);
+    if (!child || !parent || child->parent_ != nullptr) return false;
+    if (!canRegisterSubtree(child.get())) return false;
+    const int count = static_cast<int>(parent->children_.size());
+    const int insertAt = (index >= 0 && index <= count) ? index : count;
+    child->parent_ = parent;
+    parent->children_.insert(parent->children_.begin() + insertAt, child);
+    registerSubtree(child.get());
+    return true;
+}
+
+bool ObjectRegistry::attachRoot(std::shared_ptr<ProjectItem> root, ItemTypeCatalog::Bucket bucket,
+                                PhysicalFolder* folder, int index)
+{
+    auto* targetBucket = mutableBucket(bucket);
+    if (!targetBucket || !root || root->parent_ != nullptr) return false;
+    if (!canRegisterSubtree(root.get())) return false;
+    const int count = static_cast<int>(targetBucket->size());
+    const int insertAt = (index >= 0 && index <= count) ? index : count;
+    ProjectFileBinding binding;
+    binding.parentFolder = ItemTypeCatalog::folderNameOf(bucket);
+    binding.rootItem = root;
+    targetBucket->insert(targetBucket->begin() + insertAt, std::move(binding));
+    if (project_) {
+        const QString existingPath = project_->objectFilePath(root.get());
+        if (folder != nullptr || existingPath.isEmpty())
+            project_->setObjectFileLocation(root.get(), folder, existingPath);
+    }
+    registerSubtree(root.get());
+    updateBucketIndices(*targetBucket, static_cast<size_t>(insertAt));
+    return true;
+}
+
+bool ObjectRegistry::move(const QUuid& guid, const QUuid& newParentGuid, int index)
+{
+    ProjectItem* node = item(guid);
+    ProjectItem* newParent = item(newParentGuid);
+    if (!node || !newParent) return false;
+    for (const ProjectItem* ancestor = newParent; ancestor; ancestor = ancestor->parent_) {
+        if (ancestor == node) return false;
+    }
+
+    std::shared_ptr<ProjectItem> owned;
+    ProjectItem* oldParent = node->parent_;
+    if (oldParent) {
+        auto& siblings = oldParent->children_;
+        const auto it = std::find_if(siblings.begin(), siblings.end(),
+                                     [node](const std::shared_ptr<ProjectItem>& ptr) {
+                                         return ptr.get() == node;
+                                     });
+        if (it == siblings.end()) return false;
+        const int oldIndex = static_cast<int>(std::distance(siblings.begin(), it));
+        owned = std::move(*it);
+        siblings.erase(it);
+        if (oldParent == newParent && index > oldIndex)
+            --index;
+    } else {
+        auto* bucket = mutableBucket(ItemTypeCatalog::bucketOf(node->type));
+        if (!bucket) return false;
+        size_t foundIndex = bucket->size();
+        if (const auto cached = rootBindingIndex(guid)) {
+            if (*cached < bucket->size() && (*bucket)[*cached].rootItem.get() == node)
+                foundIndex = *cached;
+        }
+        if (foundIndex == bucket->size()) {
+            for (size_t i = 0; i < bucket->size(); ++i) {
+                if ((*bucket)[i].rootItem.get() == node) {
+                    foundIndex = i;
+                    break;
+                }
+            }
+        }
+        if (foundIndex == bucket->size()) return false;
+        owned = std::move((*bucket)[foundIndex].rootItem);
+        bucket->erase(bucket->begin() + static_cast<std::ptrdiff_t>(foundIndex));
+        rootBindingIndices_.remove(guid);
+        updateBucketIndices(*bucket, foundIndex);
+    }
+
+    const int count = static_cast<int>(newParent->children_.size());
+    const int insertAt = (index >= 0 && index <= count) ? index : count;
+    owned->parent_ = newParent;
+    newParent->children_.insert(newParent->children_.begin() + insertAt, std::move(owned));
+    return true;
+}
+
+bool ObjectRegistry::rename(const QUuid& guid, const QString& name)
+{
+    ProjectItem* node = item(guid);
+    if (!node) return false;
+    if (node->name_ == name) return true;
+    if (isCallableType(node->type)) {
+        if (!name.isEmpty()) {
+            const QString newKey = callableKey(node->type, name);
+            const auto existing = callableNames_.constFind(newKey);
+            if (existing != callableNames_.cend() && existing.value() != guid)
+                return false;
+        }
+        if (!node->name_.isEmpty()) {
+            const QString oldKey = callableKey(node->type, node->name_);
+            const auto oldIt = callableNames_.constFind(oldKey);
+            if (oldIt != callableNames_.cend() && oldIt.value() == guid)
+                callableNames_.erase(oldIt);
+        }
+        if (!name.isEmpty())
+            callableNames_.insert(callableKey(node->type, name), guid);
+    }
+    node->name_ = name;
+    return true;
+}
+
+std::shared_ptr<ProjectItem> ObjectRegistry::detach(const QUuid& guid)
+{
+    ProjectItem* node = item(guid);
+    if (!node) return nullptr;
+
+    std::shared_ptr<ProjectItem> owned;
+    if (ProjectItem* parent = node->parent_) {
+        auto& siblings = parent->children_;
+        const auto it = std::find_if(siblings.begin(), siblings.end(),
+                                     [node](const std::shared_ptr<ProjectItem>& ptr) {
+                                         return ptr.get() == node;
+                                     });
+        if (it == siblings.end()) return nullptr;
+        owned = std::move(*it);
+        siblings.erase(it);
+        owned->parent_ = nullptr;
+    } else {
+        auto* bucket = mutableBucket(ItemTypeCatalog::bucketOf(node->type));
+        if (!bucket) return nullptr;
+        size_t foundIndex = bucket->size();
+        if (const auto cached = rootBindingIndex(guid)) {
+            if (*cached < bucket->size() && (*bucket)[*cached].rootItem.get() == node)
+                foundIndex = *cached;
+        }
+        if (foundIndex == bucket->size()) {
+            for (size_t i = 0; i < bucket->size(); ++i) {
+                if ((*bucket)[i].rootItem.get() == node) {
+                    foundIndex = i;
+                    break;
+                }
+            }
+        }
+        if (foundIndex == bucket->size()) return nullptr;
+        owned = std::move((*bucket)[foundIndex].rootItem);
+        bucket->erase(bucket->begin() + static_cast<std::ptrdiff_t>(foundIndex));
+        rootBindingIndices_.remove(guid);
+        updateBucketIndices(*bucket, foundIndex);
+    }
+
+    unregisterSubtree(owned.get());
+    return owned;
+}
+
+bool ObjectRegistry::reorderChildren(
+    const QUuid& parentGuid,
+    const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren)
+{
+    ProjectItem* parent = item(parentGuid);
+    if (!parent || parent->children_.size() != orderedChildren.size()) return false;
+    std::vector<ProjectItem*> remaining;
+    remaining.reserve(parent->children_.size());
+    for (const auto& child : parent->children_)
+        remaining.push_back(child.get());
+    for (const auto& child : orderedChildren) {
+        if (!child || child->parent_ != parent) return false;
+        const auto it = std::find(remaining.begin(), remaining.end(), child.get());
+        if (it == remaining.end()) return false;
+        remaining.erase(it);
+    }
+    if (!remaining.empty()) return false;
+    parent->children_ = orderedChildren;
+    return true;
+}
+
+bool ObjectRegistry::isRegisteredItem(const ProjectItem* node) const
+{
+    if (!node || node->guid_.isNull()) return false;
+    const auto it = entries_.constFind(node->guid_);
+    return it != entries_.cend() && it->kind == ObjectKind::Item && it->item == node;
+}
+
+bool ObjectRegistry::attachDetachedChild(ProjectItem& parent, std::shared_ptr<ProjectItem> child,
+                                         int index)
+{
+    if (!child) return false;
+    if (isRegisteredItem(&parent) || isRegisteredItem(child.get())) return false;
+    const int count = static_cast<int>(parent.children_.size());
+    const int insertAt = (index >= 0 && index <= count) ? index : count;
+    child->parent_ = &parent;
+    parent.children_.insert(parent.children_.begin() + insertAt, std::move(child));
+    return true;
+}
+
+bool ObjectRegistry::clearDetachedChildren(ProjectItem& parent)
+{
+    if (isRegisteredItem(&parent)) return false;
+    parent.children_.clear();
+    return true;
+}
+
+bool ObjectRegistry::sortDetachedChildren(
+    ProjectItem& parent,
+    const std::function<bool(const std::shared_ptr<ProjectItem>&,
+                             const std::shared_ptr<ProjectItem>&)>& less)
+{
+    if (isRegisteredItem(&parent) || !less) return false;
+    std::stable_sort(parent.children_.begin(), parent.children_.end(), less);
+    return true;
+}
+
+bool ObjectRegistry::setDetachedIdentity(ProjectItem& target, const QUuid& guid, const QString& name)
+{
+    if (isRegisteredItem(&target)) return false;
+    target.guid_ = guid;
+    target.name_ = name;
+    return true;
+}
+
+bool ObjectRegistry::setDetachedName(ProjectItem& target, const QString& name)
+{
+    if (isRegisteredItem(&target)) return false;
+    target.name_ = name;
+    return true;
+}
+
+bool ObjectRegistry::setDetachedParent(ProjectItem& target, ProjectItem* parent)
+{
+    if (isRegisteredItem(&target)) return false;
+    target.parent_ = parent;
+    return true;
+}
+
+bool ObjectRegistry::rebindDetachedTree(ProjectItem& root, ProjectItem* parent)
+{
+    if (isRegisteredItem(&root)) return false;
+    std::function<void(ProjectItem&, ProjectItem*)> rebind =
+        [&](ProjectItem& node, ProjectItem* expectedParent) {
+            node.parent_ = expectedParent;
+            for (const auto& child : node.children_) {
+                if (child) rebind(*child, &node);
+            }
+        };
+    rebind(root, parent);
+    return true;
+}
+
+bool ObjectRegistry::remintDetachedSubtree(
+    ProjectItem& root,
+    QHash<QUuid, QUuid>* guidMap,
+    QHash<uint32_t, uint32_t>* objectIdMap,
+    QHash<harken::studio::types::ObjectId, harken::studio::types::ObjectId>* stableIdMap)
+{
+    if (isRegisteredItem(&root)) return false;
+    std::function<void(ProjectItem*, ProjectItem*)> walk =
+        [&](ProjectItem* node, ProjectItem* expectedParent) {
+            if (!node) return;
+            const QUuid oldGuid = node->guid_;
+            const uint32_t oldObjectId = node->objectID;
+            const auto oldStableId = node->runtimeId();
+            node->guid_ = QUuid::createUuid();
+            node->name_ = node->name_.normalized(QString::NormalizationForm_C);
+            node->parent_ = expectedParent;
+            if (project_) node->objectID = project_->generateObjectID();
+            if (guidMap && !oldGuid.isNull()) guidMap->insert(oldGuid, node->guid_);
+            if (objectIdMap && oldObjectId != 0) objectIdMap->insert(oldObjectId, node->objectID);
+            if (stableIdMap && !harken::studio::types::IsNull(oldStableId))
+                stableIdMap->insert(oldStableId, node->runtimeId());
+            for (const auto& child : node->children_)
+                walk(child.get(), node);
+        };
+    walk(&root, nullptr);
+    return true;
+}
+
+bool ObjectRegistry::appendLoadedRoot(std::shared_ptr<ProjectItem> root,
+                                      ItemTypeCatalog::Bucket bucket)
+{
+    auto* targetBucket = mutableBucket(bucket);
+    if (!targetBucket || !root) return false;
+    root->parent_ = nullptr;
+    ProjectFileBinding binding;
+    binding.parentFolder = ItemTypeCatalog::folderNameOf(bucket);
+    binding.rootItem = std::move(root);
+    targetBucket->push_back(std::move(binding));
+    return true;
+}
+
+void ObjectRegistry::clearBucket(ItemTypeCatalog::Bucket bucket)
+{
+    auto* targetBucket = mutableBucket(bucket);
+    if (!targetBucket) return;
+    for (const auto& binding : *targetBucket) {
+        if (binding.rootItem) unregisterSubtree(binding.rootItem.get());
+    }
+    targetBucket->clear();
+}
+
 void ObjectRegistry::addTypeEntry(ProjectItem* item)
 {
-    if (!item || item->guid.isNull()) return;
+    if (!item || item->guid_.isNull()) return;
     const size_t idx = typeIndex(item->type);
     if (idx >= kTypeCount) return;
     auto& list = itemsByType_[idx];
-    typePositions_.insert(item->guid, list.size());
+    typePositions_.insert(item->guid_, list.size());
     list.push_back(item);
 }
 
 void ObjectRegistry::removeTypeEntry(const ProjectItem* item)
 {
-    if (!item || item->guid.isNull()) return;
-    const auto posIt = typePositions_.constFind(item->guid);
+    if (!item || item->guid_.isNull()) return;
+    const auto posIt = typePositions_.constFind(item->guid_);
     if (posIt == typePositions_.cend()) return;
     const size_t pos = posIt.value();
     const size_t idx = typeIndex(item->type);
@@ -114,21 +492,21 @@ void ObjectRegistry::removeTypeEntry(const ProjectItem* item)
             if (pos != last) {
                 ProjectItem* moved = list[last];
                 list[pos] = moved;
-                if (moved) typePositions_.insert(moved->guid, pos);
+                if (moved) typePositions_.insert(moved->guid_, pos);
             }
             list.pop_back();
         }
     }
-    typePositions_.remove(item->guid);
+    typePositions_.remove(item->guid_);
 }
 
 void ObjectRegistry::registerSubobjectsUnchecked(ProjectItem* item)
 {
-    if (!item || item->guid.isNull()) return;
+    if (!item || item->guid_.isNull()) return;
     QVector<QUuid> subobjects;
     const auto addSub = [&](const QUuid& guid, ObjectKind kind) {
         if (guid.isNull()) return;
-        entries_.insert(guid, ObjectEntry{guid, kind, item, item->guid});
+        entries_.insert(guid, ObjectEntry{guid, kind, item, item->guid_});
         subobjects.push_back(guid);
     };
     if (const auto* mix = item->comp<VMixNode>()) {
@@ -159,7 +537,7 @@ void ObjectRegistry::registerSubobjectsUnchecked(ProjectItem* item)
             addSub(marker.markerGuid, ObjectKind::Marker);
     }
     if (!subobjects.isEmpty())
-        ownedSubobjects_.insert(item->guid, std::move(subobjects));
+        ownedSubobjects_.insert(item->guid_, std::move(subobjects));
 }
 
 void ObjectRegistry::unregisterSubobjects(const QUuid& ownerGuid)
@@ -176,8 +554,8 @@ void ObjectRegistry::unregisterSubobjects(const QUuid& ownerGuid)
 
 void ObjectRegistry::registerItemUnchecked(ProjectItem* item)
 {
-    if (!item || item->guid.isNull()) return;
-    const auto existing = entries_.constFind(item->guid);
+    if (!item || item->guid_.isNull()) return;
+    const auto existing = entries_.constFind(item->guid_);
     if (existing != entries_.cend() && existing->kind == ObjectKind::Item) {
         if (existing->item == item) {
             refreshSubobjects(item);
@@ -185,71 +563,58 @@ void ObjectRegistry::registerItemUnchecked(ProjectItem* item)
         }
         removeTypeEntry(existing->item);
     }
-    entries_.insert(item->guid, ObjectEntry{item->guid, ObjectKind::Item, item, {}});
+    entries_.insert(item->guid_, ObjectEntry{item->guid_, ObjectKind::Item, item, {}});
     addTypeEntry(item);
-    if (isCallableType(item->type) && !item->name.isEmpty())
-        callableNames_.insert(callableKey(item->type, item->name), item->guid);
+    if (isCallableType(item->type) && !item->name_.isEmpty())
+        callableNames_.insert(callableKey(item->type, item->name_), item->guid_);
     registerSubobjectsUnchecked(item);
 }
 
 void ObjectRegistry::unregisterItemUnchecked(const ProjectItem* item)
 {
-    if (!item || item->guid.isNull()) return;
-    unregisterSubobjects(item->guid);
-    const auto existing = entries_.constFind(item->guid);
+    if (!item || item->guid_.isNull()) return;
+    unregisterSubobjects(item->guid_);
+    const auto existing = entries_.constFind(item->guid_);
     if (existing != entries_.cend() && existing->kind == ObjectKind::Item
         && existing->item == item) {
         entries_.erase(existing);
     }
     removeTypeEntry(item);
     if (isCallableType(item->type)) {
-        const QString key = callableKey(item->type, item->name);
+        const QString key = callableKey(item->type, item->name_);
         const auto callableIt = callableNames_.constFind(key);
-        if (callableIt != callableNames_.cend() && callableIt.value() == item->guid)
+        if (callableIt != callableNames_.cend() && callableIt.value() == item->guid_)
             callableNames_.erase(callableIt);
     }
-    rootBindingIndices_.remove(item->guid);
+    rootBindingIndices_.remove(item->guid_);
 }
 
 void ObjectRegistry::registerSubtree(ProjectItem* root)
 {
     if (!root) return;
     registerItemUnchecked(root);
-    for (const auto& child : root->children)
+    for (const auto& child : root->children_)
         registerSubtree(child.get());
 }
 
 void ObjectRegistry::unregisterSubtree(const ProjectItem* root)
 {
     if (!root) return;
-    for (const auto& child : root->children)
+    for (const auto& child : root->children_)
         unregisterSubtree(child.get());
     unregisterItemUnchecked(root);
 }
 
 void ObjectRegistry::refreshSubobjects(ProjectItem* item)
 {
-    if (!item || item->guid.isNull()) return;
-    const auto existing = entries_.constFind(item->guid);
+    if (!item || item->guid_.isNull()) return;
+    const auto existing = entries_.constFind(item->guid_);
     if (existing == entries_.cend() || existing->kind != ObjectKind::Item
         || existing->item != item) {
         return;
     }
-    unregisterSubobjects(item->guid);
+    unregisterSubobjects(item->guid_);
     registerSubobjectsUnchecked(item);
-}
-
-void ObjectRegistry::updateCallableName(ProjectItem* item, const QString& oldName)
-{
-    if (!item || !isCallableType(item->type) || item->guid.isNull()) return;
-    if (!oldName.isEmpty()) {
-        const QString oldKey = callableKey(item->type, oldName);
-        const auto oldIt = callableNames_.constFind(oldKey);
-        if (oldIt != callableNames_.cend() && oldIt.value() == item->guid)
-            callableNames_.erase(oldIt);
-    }
-    if (!item->name.isEmpty())
-        callableNames_.insert(callableKey(item->type, item->name), item->guid);
 }
 
 void ObjectRegistry::setRootBindingIndex(const QUuid& guid, size_t index)
@@ -273,7 +638,7 @@ std::optional<size_t> ObjectRegistry::rootBindingIndex(const QUuid& guid) const
 bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                                      bool strictObjectIds)
 {
-    ObjectRegistry next;
+    ObjectRegistry next(project_);
     qsizetype estimatedRoots = 0;
     for (const ItemTypeCatalog::Bucket bucket : ItemTypeCatalog::allBuckets()) {
         if (const auto* bindings = bucketFor(project, bucket))
@@ -321,7 +686,7 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         visited.insert(item);
 
         if (strictObjectIds) {
-            if (item->parent != expectedParent) {
+            if (item->parent_ != expectedParent) {
                 if (error) *error = QStringLiteral("Project item parent links are inconsistent");
                 return false;
             }
@@ -330,7 +695,7 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                     || ItemTypeCatalog::bucketOf(item->type) != expectedBucket) {
                     if (error) {
                         *error = QStringLiteral("Project object '%1' has type '%2' incompatible with bucket '%3'")
-                                     .arg(item->name,
+                                     .arg(item->name_,
                                           ItemTypeCatalog::canonicalName(item->type),
                                           ItemTypeCatalog::folderNameOf(expectedBucket));
                     }
@@ -345,31 +710,31 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
             maxObjectId = std::max(maxObjectId, item->objectID);
         }
 
-        if (!claim(item->guid, ObjectKind::Item, item, {}))
+        if (!claim(item->guid_, ObjectKind::Item, item, {}))
             return false;
         next.addTypeEntry(item);
 
         if (isCallableType(item->type)) {
-            if (strictObjectIds && !NameValidator::validateItemName(item->name, item->type)) {
+            if (strictObjectIds && !NameValidator::validateItemName(item->name_, item->type)) {
                 if (error) {
                     *error = QStringLiteral("Project contains an invalid callable object name: %1")
-                                 .arg(item->name);
+                                 .arg(item->name_);
                 }
                 return false;
             }
-            if (!item->name.isEmpty()) {
-                const QString key = callableKey(item->type, item->name);
+            if (!item->name_.isEmpty()) {
+                const QString key = callableKey(item->type, item->name_);
                 const auto existing = next.callableNames_.constFind(key);
-                if (existing != next.callableNames_.cend() && existing.value() != item->guid) {
+                if (existing != next.callableNames_.cend() && existing.value() != item->guid_) {
                     if (strictObjectIds) {
                         if (error) {
                             *error = QStringLiteral("Project contains a duplicate %1 name: %2")
-                                         .arg(ItemTypeCatalog::canonicalName(item->type), item->name);
+                                         .arg(ItemTypeCatalog::canonicalName(item->type), item->name_);
                         }
                         return false;
                     }
                 } else {
-                    next.callableNames_.insert(key, item->guid);
+                    next.callableNames_.insert(key, item->guid_);
                 }
             }
         }
@@ -380,11 +745,11 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                 if (!binding.typed) {
                     if (error) {
                         *error = QStringLiteral("Project contains an invalid binding in %1")
-                                     .arg(item->name);
+                                     .arg(item->name_);
                     }
                     return false;
                 }
-                if (!claim(binding.guid, ObjectKind::Binding, item, item->guid))
+                if (!claim(binding.guid, ObjectKind::Binding, item, item->guid_))
                     return false;
                 subobjects.push_back(binding.guid);
             }
@@ -397,14 +762,14 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                     if (!effect.typed || chainGuids.contains(effect.guid)) {
                         if (error) {
                             *error = QStringLiteral("Project contains an invalid effect in %1")
-                                         .arg(item->name);
+                                         .arg(item->name_);
                         }
                         validEffects = false;
                         return;
                     }
                     chainGuids.insert(effect.guid);
                     if (effectGuids.contains(effect.guid)) continue;
-                    validEffects = claim(effect.guid, ObjectKind::Effect, item, item->guid);
+                    validEffects = claim(effect.guid, ObjectKind::Effect, item, item->guid_);
                     if (!validEffects) return;
                     effectGuids.insert(effect.guid);
                     subobjects.push_back(effect.guid);
@@ -418,22 +783,22 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         }
         if (const auto* timeline = item->comp<VTrack>()) {
             for (const auto& clip : timeline->clips.items) {
-                if (!claim(clip.clipGuid, ObjectKind::Clip, item, item->guid))
+                if (!claim(clip.clipGuid, ObjectKind::Clip, item, item->guid_))
                     return false;
                 subobjects.push_back(clip.clipGuid);
             }
         }
         if (const auto* timeline = item->comp<VSegment>()) {
             for (const auto& marker : timeline->markers.items) {
-                if (!claim(marker.markerGuid, ObjectKind::Marker, item, item->guid))
+                if (!claim(marker.markerGuid, ObjectKind::Marker, item, item->guid_))
                     return false;
                 subobjects.push_back(marker.markerGuid);
             }
         }
         if (!subobjects.isEmpty())
-            next.ownedSubobjects_.insert(item->guid, std::move(subobjects));
+            next.ownedSubobjects_.insert(item->guid_, std::move(subobjects));
 
-        for (const auto& child : item->children) {
+        for (const auto& child : item->children_) {
             if (!visit(child.get(), item, expectedBucket))
                 return false;
         }
@@ -460,13 +825,13 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                 && binding.parentFolder != expectedFolder) {
                 if (error) {
                     *error = QStringLiteral("Project object '%1' is in unexpected folder '%2'")
-                                 .arg(binding.rootItem->name, binding.parentFolder);
+                                 .arg(binding.rootItem->name_, binding.parentFolder);
                 }
                 return false;
             }
             if (!visit(binding.rootItem.get(), nullptr, bucket))
                 return false;
-            next.rootBindingIndices_.insert(binding.rootItem->guid, i);
+            next.rootBindingIndices_.insert(binding.rootItem->guid_, i);
         }
     }
 

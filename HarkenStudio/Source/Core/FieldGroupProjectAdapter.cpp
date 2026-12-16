@@ -27,8 +27,8 @@ harken::studio::project_schema::ContentKind definitionKind(ProjectItem::Type typ
 
 FieldGroupDefinitionView fieldGroupDefinitionView(const ProjectItem& item)
 {
-    return {toFieldGroupGuid(item.guid), definitionKind(item.type),
-            item.parent ? toFieldGroupGuid(item.parent->guid) : harken::studio::project_schema::AuthoringGuid{},
+    return {toFieldGroupGuid(item.guid()), definitionKind(item.type),
+            item.parent() ? toFieldGroupGuid(item.parent()->guid()) : harken::studio::project_schema::AuthoringGuid{},
             &item.fieldGroups};
 }
 
@@ -182,7 +182,7 @@ FieldGroupProjectView buildFieldGroupProjectView(
     const auto fail = [&](ProjectInputDiagnosticCode code, const QString& message,
                           const ProjectItem* item, const QString& field) {
         result.diagnostics.push_back(
-            {code, message, item ? item->guid : QUuid{}, {}, field});
+            {code, message, item ? item->guid() : QUuid{}, {}, field});
     };
     if (!source.valid || !source.duplicateGuids.empty()) {
         if (result.diagnostics.empty())
@@ -228,7 +228,7 @@ FieldGroupProjectView buildFieldGroupProjectView(
         }
         if (item->parentRef.hasGuid()
             && (item->parentRef.kind != ParentRef::Kind::Item
-                || !parent || item->parentRef.guid != parent->guid)) {
+                || !parent || item->parentRef.guid != parent->guid())) {
             fail(ProjectInputDiagnosticCode::MissingReference,
                  QStringLiteral("Field group parent reference is not attached to its ownership parent"),
                  item, QStringLiteral("parentRef"));
@@ -333,9 +333,9 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
         fail(QStringLiteral("Field group platform is invalid"));
         return result;
     }
-    const auto* master = project.busses.empty() ? nullptr : project.busses.front().rootItem.get();
-    if (!master || master->type != ProjectItem::Type::Bus || master->guid.isNull()
-        || !source.byGuid.contains(toFieldGroupGuid(master->guid))) {
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull()
+        || !source.byGuid.contains(toFieldGroupGuid(master->guid()))) {
         fail(QStringLiteral("Project Master Bus must have a valid persistent GUID"));
         return result;
     }
@@ -349,7 +349,7 @@ FieldGroupEffectiveSnapshot buildFieldGroupEffectiveSnapshot(
                                    static_cast<qsizetype>(diagnostic.field.size())));
         }
     };
-    const FieldGroupResolver resolver(view.definitions, toFieldGroupGuid(master->guid));
+    const FieldGroupResolver resolver(view.definitions, toFieldGroupGuid(master->guid()));
     append(resolver.diagnostics(), {});
     if (!result.ok()) return result;
     const FieldGroupReferenceCatalog references(view.referenceTargets);

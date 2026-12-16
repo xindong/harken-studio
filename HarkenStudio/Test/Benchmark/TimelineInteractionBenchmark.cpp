@@ -234,7 +234,7 @@ int main(int argc, char* argv[])
         end = std::max(end, start + duration);
         harken::studio::Clip clip;
         clip.clipGuid = QUuid::createUuid();
-        clip.targetGuid = sounds[i]->guid;
+        clip.targetGuid = sounds[i]->guid();
         clip.start = int64_t(std::llround(start * 1e9));
         clip.duration = int64_t(std::llround(duration * 1e9));
         auto& ledger = tracks[lane]->comp<harken::studio::VTrack>()->clips;

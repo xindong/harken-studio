@@ -53,10 +53,10 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
     for (const auto& [key, node] : nodeMap_) {
         const auto* item = key.kind == NodeKind::Bus ? manager.findBusItem(key.id)
             : items[itemIndex++];
-        const bool isTarget = item && !auditionTarget_.isNull() && item->guid == auditionTarget_;
+        const bool isTarget = item && !auditionTarget_.isNull() && item->guid() == auditionTarget_;
         node->setAuditionTarget(isTarget, isTarget && auditionTargetLocked_);
         if (!item) continue;
-        node->setTitle(item->name);
+        node->setTitle(item->name());
         node->setTitleDirty(item->isDirtyObject());
         QColor color;
         if (item->type == ProjectItemType::Sound) {

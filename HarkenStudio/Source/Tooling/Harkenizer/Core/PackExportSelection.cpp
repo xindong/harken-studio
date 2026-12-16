@@ -52,7 +52,7 @@ void reconcile(const ProjectData& project, PackExportSelection& selection)
     const auto visit = [&](const auto& self, const ProjectItem* item) -> void {
         if (!item) return;
         if (item->type == ProjectItem::Type::Action) actions.insert(item->runtimeId());
-        for (const auto& child : item->children) self(self, child.get());
+        for (const auto& child : item->children()) self(self, child.get());
     };
     for (const auto* binding : project.allFileBindings()) visit(visit, binding->rootItem.get());
     const auto languages = ProjectLanguageSemantics::buildLanguages(project);

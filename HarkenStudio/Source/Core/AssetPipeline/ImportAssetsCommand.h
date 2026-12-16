@@ -23,7 +23,7 @@ class ImportAssetsCommand : public TransactionalUndoCommand
 {
 public:
     ImportAssetsCommand(const QStringList& externalPaths,
-                        ProjectFileBinding* targetBinding,
+                        const ProjectFileBinding* targetBinding,
                         ProjectItem* targetParent = nullptr,
                         UndoCommand* parent = nullptr);
 
@@ -41,7 +41,7 @@ public:
     // undo stack. A failed command is not pushed and is retained by this
     // module until process exit; do not delete it.
     static ImportAssetsCommand* pushImport(const QStringList& externalPaths,
-                                           ProjectFileBinding* targetBinding,
+                                           const ProjectFileBinding* targetBinding,
                                            ProjectItem* targetParent = nullptr);
 
     // Same chokepoint for root-level imports (no target binding/parent).
@@ -85,7 +85,7 @@ private:
     void undoRootMode();
 
     QStringList externalPaths_;
-    ProjectFileBinding* targetBinding_ = nullptr;
+    const ProjectFileBinding* targetBinding_ = nullptr;
     uint32_t targetParentObjectID_ = 0;
     bool rootMode_ = false;
     QUuid rootOutputBusGuid_;

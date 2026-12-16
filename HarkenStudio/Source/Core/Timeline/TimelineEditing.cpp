@@ -6,6 +6,7 @@
 #include "../Components/VSelection.h"
 #include "../Components/VMixNode.h"
 #include "../Components/VTrack.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
 #include "../PhysicalFolderOperations.h"
 #include "../UndoCommands.h"
@@ -34,7 +35,7 @@ QJsonObject propertyResult(const ProjectItem* item,
                            const QJsonValue& value)
 {
     return {
-        {QStringLiteral("name"), item->name},
+        {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
         {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
         {QStringLiteral("property"), property},
@@ -46,7 +47,7 @@ std::vector<ProjectItem*> projectRoots(ProjectData* project)
 {
     std::vector<ProjectItem*> roots;
     if (!project) return roots;
-    for (ProjectFileBinding* binding : project->allFileBindings())
+    for (const ProjectFileBinding* binding : project->allFileBindings())
         if (binding && binding->rootItem)
             roots.push_back(binding->rootItem.get());
     return roots;
@@ -75,7 +76,7 @@ TimelineValidation validateEntityIdentities(ProjectData* project,
             identities.insert(guid);
             return TimelineValidation::success();
         };
-        if (const TimelineValidation validity = insert(item->guid); !validity)
+        if (const TimelineValidation validity = insert(item->guid()); !validity)
             return validity;
         if (const auto* mix = item->comp<VMixNode>()) {
             for (const auto& binding : mix->bindings.entries())
@@ -117,7 +118,7 @@ TimelineValidation validateEntityIdentities(ProjectData* project,
                 if (const TimelineValidation validity = insert(marker.markerGuid); !validity)
                     return validity;
         }
-        for (auto& child : item->children) stack.push_back(child.get());
+        for (auto& child : item->children()) stack.push_back(child.get());
     }
     return TimelineValidation::success();
 }
@@ -167,9 +168,9 @@ SegmentTimeSnapshot captureSegmentTime(ProjectItem* segment)
     const auto* timeline = segment->comp<VSegment>();
     snapshot.segmentTime = timeline->segmentTime;
     snapshot.markers = timeline->markers;
-    for (const auto& child : segment->children)
+    for (const auto& child : segment->children())
         if (const auto* track = child->comp<VTrack>())
-            snapshot.tracks.insert(child->guid, track->clips);
+            snapshot.tracks.insert(child->guid(), track->clips);
     return snapshot;
 }
 
@@ -188,10 +189,10 @@ bool segmentReaches(ProjectManager* projectManager,
         stack.pop_back();
         if (current == target)
             return true;
-        if (!current || visited.contains(current->guid))
+        if (!current || visited.contains(current->guid()))
             continue;
-        visited.insert(current->guid);
-        for (const auto& child : current->children) {
+        visited.insert(current->guid());
+        for (const auto& child : current->children()) {
             if (!child || child->type != ProjectItem::Type::Track)
                 continue;
             const auto* timeline = child->comp<VTrack>();
@@ -302,8 +303,8 @@ TimelineValidation validateClipPlacement(ProjectManager* projectManager,
                 QStringLiteral("Clip start must be at or after zero"),
                 static_cast<int>(index));
     }
-    ProjectItem* hostSegment = track->parent && track->parent->type == ProjectItem::Type::Segment
-        ? track->parent : nullptr;
+    ProjectItem* hostSegment = track->parent() && track->parent()->type == ProjectItem::Type::Segment
+        ? track->parent() : nullptr;
     if (!hostSegment)
         return TimelineValidation::success();
     for (const Clip& clip : clips.items) {
@@ -367,7 +368,7 @@ ActionResult replaceClips(ProjectManager* projectManager,
         track, QStringLiteral("clips"), normalized.toJsonObject());
     if (oldClips == normalized) return result;
 
-    const QUuid trackGuid = track->guid;
+    const QUuid trackGuid = track->guid();
     applyClips(trackGuid, normalized, originator);
     result.undoFn = [trackGuid, oldClips] { applyClips(trackGuid, oldClips); };
     result.redoFn = [trackGuid, normalized] { applyClips(trackGuid, normalized); };
@@ -502,7 +503,7 @@ private:
         if (blocked_ || manager.currentProject() != project_)
             return false;
         for (const auto& state : tracks_) {
-            const auto* track = manager.findItemByGuid(state.track->guid);
+            const auto* track = manager.findItemByGuid(state.track->guid());
             if (track != state.track || !track->comp<VTrack>()
                 || track->comp<VTrack>()->clips != (redo ? state.before : state.after)) {
                 emit manager.errorOccurred(QStringLiteral("The tracks changed after this clip move was prepared."));
@@ -520,12 +521,12 @@ private:
                 auto* item = pending.back();
                 pending.pop_back();
                 dirty.insert(item, item->dirtyBit);
-                for (const auto& child : item->children)
+                for (const auto& child : item->children())
                     pending.push_back(child.get());
             }
             const auto install = [&](bool after) {
                 for (const auto& state : tracks_)
-                    applyClips(state.track->guid, after ? state.after : state.before);
+                    applyClips(state.track->guid(), after ? state.after : state.before);
             };
             const bool hierarchyApplied = !hierarchy_ || hierarchy_->tryReplay(redo);
             if (!hierarchyApplied) {
@@ -597,8 +598,8 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
     QHash<QUuid, size_t> trackIndices;
     QSet<QUuid> requestedClips;
     const auto includeTrack = [&](ProjectItem* track) {
-        if (trackIndices.contains(track->guid)) return;
-        trackIndices.insert(track->guid, tracks.size());
+        if (trackIndices.contains(track->guid())) return;
+        trackIndices.insert(track->guid(), tracks.size());
         const auto& clips = track->comp<VTrack>()->clips;
         tracks.push_back({track, clips, clips});
     };
@@ -620,7 +621,7 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
     }
     for (const auto& state : tracks) {
         const auto authoring = AuthoringPolicy::validateNewSubtree(
-            *state.track, state.track->parent, resolve);
+            *state.track, state.track->parent(), resolve);
         if (!authoring) return fail(authoring.message);
         const auto validity = validateClipPlacement(projectManager, state.track, state.before);
         if (!validity) return fail(validity.message);
@@ -672,7 +673,7 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
     QHash<QUuid, QSet<QString>> reservedNames;
     for (auto targetIt = targetDestinations.cbegin(); targetIt != targetDestinations.cend(); ++targetIt) {
         auto* target = resolve(targetIt.key());
-        const auto& source = tracks[trackIndices.value(target->parent->guid)];
+        const auto& source = tracks[trackIndices.value(target->parent()->guid())];
         const bool remains = std::any_of(source.after.items.begin(), source.after.items.end(),
             [&](const Clip& clip) { return clip.targetGuid == targetIt.key(); });
         for (const auto& destinationGuid : targetIt.value()) {
@@ -684,18 +685,20 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
                     target, destination, &clone, &reason);
                 if (!command) return fail(reason);
                 auto& names = reservedNames[destinationGuid];
-                clone->name = projectManager->suggestUniqueName(target->type, target->name,
-                    nullptr, names, destination);
-                names.insert(clone->name);
+                project->registry().setDetachedName(
+                    *clone,
+                    projectManager->suggestUniqueName(target->type, target->name(),
+                        nullptr, names, destination));
+                names.insert(clone->name());
                 auto& clips = tracks[trackIndices.value(destinationGuid)].after;
                 for (auto& clip : clips.items)
-                    if (clip.targetGuid == targetIt.key()) clip.targetGuid = clone->guid;
+                    if (clip.targetGuid == targetIt.key()) clip.targetGuid = clone->guid();
                 targets.push_back({clone, nullptr, destination, true});
                 commands.push_back(std::move(command));
             } else {
                 if (!projectManager->validateMoveConstraints(target, destination, &reason))
                     return fail(reason);
-                targets.push_back({target, target->parent, destination, false});
+                targets.push_back({target, target->parent(), destination, false});
                 commands.push_back(std::make_unique<MoveItemCommand>(target, destination));
                 physicalMoves.push_back({target, project->objectFolder(destination)});
             }
@@ -749,7 +752,7 @@ ActionResult replaceMarkers(ProjectManager* projectManager,
     result.success = true;
     result.data = propertyResult(segment, QStringLiteral("markers"), normalized.toJson());
     if (oldMarkers == normalized) return result;
-    const QUuid segmentGuid = segment->guid;
+    const QUuid segmentGuid = segment->guid();
     applyMarkers(segmentGuid, normalized, originator);
     result.undoFn = [segmentGuid, oldMarkers] { applyMarkers(segmentGuid, oldMarkers); };
     result.redoFn = [segmentGuid, normalized] { applyMarkers(segmentGuid, normalized); };
@@ -867,7 +870,7 @@ ActionResult replaceSegmentTime(ProjectManager* projectManager,
     result.success = true;
     result.data = propertyResult(segment, QStringLiteral("segmentTime"), segmentTime.toJson());
     if (oldSnapshot.segmentTime == segmentTime) return result;
-    const QUuid segmentGuid = segment->guid;
+    const QUuid segmentGuid = segment->guid();
     applySegmentTime(segmentGuid, newSnapshot, coordinatesChanged, originator);
     result.undoFn = [segmentGuid, oldSnapshot, coordinatesChanged] {
         applySegmentTime(segmentGuid, oldSnapshot, coordinatesChanged);
@@ -903,7 +906,7 @@ ActionResult setSpliceByMarker(ProjectManager* projectManager,
     result.data = propertyResult(container, QStringLiteral("spliceByMarker"), spliceByMarker);
     if (oldValue == spliceByMarker) return result;
 
-    const QUuid containerGuid = container->guid;
+    const QUuid containerGuid = container->guid();
     auto apply = [](const QUuid& guid, bool value, const QObject* source = nullptr) {
         auto& manager = ProjectManager::instance();
         ProjectItem* item = manager.findItemByGuid(guid);

@@ -66,7 +66,7 @@ QJsonObject hostArgs(const ProjectItem* item, const QString& text)
 {
     QJsonObject args;
     if (item)
-        args[QStringLiteral("guid")] = item->guid.toString(QUuid::WithoutBraces);
+        args[QStringLiteral("guid")] = item->guid().toString(QUuid::WithoutBraces);
     if (!text.isEmpty())
         args[QStringLiteral("undo_text")] = text;
     return args;

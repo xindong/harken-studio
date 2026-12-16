@@ -40,7 +40,7 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
                 continue;
             VariableConsumerRef ref;
             ref.kind = VariableConsumerKind::ActionSetVariable;
-            ref.hostGuid = item->guid;
+            ref.hostGuid = item->guid();
             out.push_back(ref);
         }
     }
@@ -51,7 +51,7 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
                 continue;
             VariableConsumerRef ref;
             ref.kind = VariableConsumerKind::Binding;
-            ref.hostGuid = item->guid;
+            ref.hostGuid = item->guid();
             ref.address = binding.address;
             ref.bindingStableId = binding.runtimeId();
             out.push_back(ref);
@@ -63,7 +63,7 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
             if (variable != variableId) return;
             VariableConsumerRef ref;
             ref.kind = kind;
-            ref.hostGuid = item->guid;
+            ref.hostGuid = item->guid();
             ref.axisIndex = static_cast<int>(index);
             out.push_back(ref);
         };
@@ -75,7 +75,7 @@ void visitItem(const ProjectItem* item, const QUuid& variableId,
             axis(blend[i].variable, i, VariableConsumerKind::ContinuousGridAxis);
     }
 
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         visitItem(child.get(), variableId, variableObjectId, out);
 }
 
@@ -83,9 +83,9 @@ ProjectItem* findItemInTree(ProjectItem* item, const QUuid& guid)
 {
     if (!item)
         return nullptr;
-    if (item->guid == guid)
+    if (item->guid() == guid)
         return item;
-    for (auto& child : item->children) {
+    for (auto& child : item->children()) {
         if (ProjectItem* found = findItemInTree(child.get(), guid))
             return found;
     }
@@ -105,7 +105,7 @@ ProjectItem* findItem(ProjectData* project, const QUuid& guid)
 {
     if (!project || guid.isNull())
         return nullptr;
-    for (ProjectFileBinding* binding : project->allFileBindings()) {
+    for (const ProjectFileBinding* binding : project->allFileBindings()) {
         if (binding && binding->rootItem) {
             if (ProjectItem* found = findItemInTree(binding->rootItem.get(), guid))
                 return found;
@@ -156,10 +156,10 @@ AuditionVariableDependencies dependenciesForAudition(
     QHash<uint32_t, const ProjectItem*> byObject;
     QHash<QUuid, const ProjectItem*> byGuid;
     const auto index = [&](const ProjectItem* item, const auto& self) -> void {
-        if (!item || byGuid.contains(item->guid)) return;
+        if (!item || byGuid.contains(item->guid())) return;
         byObject.insert(item->objectID, item);
-        byGuid.insert(item->guid, item);
-        for (const auto& child : item->children)
+        byGuid.insert(item->guid(), item);
+        for (const auto& child : item->children())
             self(child.get(), self);
     };
     index(project->root.get(), index);
@@ -214,16 +214,16 @@ AuditionVariableDependencies dependenciesForAudition(
                 if (!variable || !variable->comp<VVariable>()) continue;
                 self(variable, self);
                 VariableConsumerRef ref;
-                ref.hostGuid = candidate.item->guid;
+                ref.hostGuid = candidate.item->guid();
                 ref.address = binding.address;
                 ref.bindingStableId = binding.runtimeId();
-                result.consumers.push_back({variable->guid, ref});
+                result.consumers.push_back({variable->guid(), ref});
             }
         }
 
         if (item->type == ProjectItem::Type::Bus) {
-            if (item->parent && item->parent->type == ProjectItem::Type::Bus)
-                self(item->parent, self);
+            if (item->parent() && item->parent()->type == ProjectItem::Type::Bus)
+                self(item->parent(), self);
         } else {
             self(byObject.value(
                 ReferenceSlotResolution::resolveEffectiveOutputBusId(scope)), self);
@@ -233,7 +233,7 @@ AuditionVariableDependencies dependenciesForAudition(
                 self(byObject.value(send.targetBusID), self);
         if (item->type == ProjectItem::Type::Bus) return;
 
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (child && ItemTypeCatalog::hasMixingCapability(child->type))
                 self(child.get(), self);
         if (const auto* selection = item->comp<VSelection>())
@@ -252,10 +252,10 @@ AuditionVariableDependencies dependenciesForAudition(
                         self(variable, self);
                         VariableConsumerRef ref;
                         ref.kind = kind;
-                        ref.hostGuid = item->guid;
+                        ref.hostGuid = item->guid();
                         ref.axisIndex = static_cast<int>(i);
                         ref.platform = selectionScope;
-                        result.consumers.push_back({variable->guid, ref});
+                        result.consumers.push_back({variable->guid(), ref});
                     }
                 };
                 if (selection->mode == SelectionMode::Match) {
@@ -275,8 +275,8 @@ AuditionVariableDependencies dependenciesForAudition(
     };
     visit(root, visit);
     const auto compareItems = [](const ProjectItem* a, const ProjectItem* b) {
-        const int order = a->name.localeAwareCompare(b->name);
-        return order == 0 ? a->guid < b->guid : order < 0;
+        const int order = a->name().localeAwareCompare(b->name());
+        return order == 0 ? a->guid() < b->guid() : order < 0;
     };
     std::sort(result.variables.begin(), result.variables.end(), compareItems);
     std::stable_sort(result.consumers.begin(), result.consumers.end(),

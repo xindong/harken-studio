@@ -447,7 +447,7 @@ void AudioEngine::bindCurrentWorldPlatformContext()
                         ? item->comp<VSound>() : nullptr;
                     if (sound && sound->distinguishLanguage)
                         sounds.push_back(item);
-                    for (const auto& child : item->children)
+                    for (const auto& child : item->children())
                         self(child.get(), self);
                 };
                 for (auto* binding : project->allFileBindings())
@@ -1250,7 +1250,7 @@ void AudioEngine::consumeRuntimeNotifications()
     auto resolveName = [project](uint32_t shortID) -> QString {
         if (project && shortID != 0)
             if (auto* item = findItemByShortIDInProject(project, shortID))
-                return item->name;
+                return item->name();
         return QString();
     };
 

@@ -813,7 +813,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
                     {"duration_sec", info->metadata.durationSec},
                     {"target_parent_id", static_cast<qint64>(rootItem ? itemShortID(rootItem) : 0)},
                     {"target_parent_authoring_handle", static_cast<qint64>(rootItem ? rootItem->objectID : 0)},
-                    {"target_parent_name", rootItem ? rootItem->name : QString()}
+                    {"target_parent_name", rootItem ? rootItem->name() : QString()}
                 });
             }
         }
@@ -831,7 +831,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
                              "Provide 'pack' parameter");
     }
 
-    ProjectFileBinding* targetBinding = nullptr;
+    const ProjectFileBinding* targetBinding = nullptr;
     const auto matches = project->findItemsBySelector(packName);
     if (matches.size() > 1)
         return errorResponse("AMBIGUOUS_SELECTOR", "Multiple objects match this pack name; provide its GUID.");
@@ -890,7 +890,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
                              "Target binding root is not available");
     }
 
-    ProjectFileBinding* parentBinding = nullptr;
+    const ProjectFileBinding* parentBinding = nullptr;
     if (ProjectData* curProject = projectManager_->currentProject())
     {
         parentBinding = findFileBindingForItem(*curProject, targetParent);
@@ -905,7 +905,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
     {
         return errorResponse("INVALID_PARENT",
                              QString("Item '%1' cannot contain imported audio children")
-                                 .arg(targetParent->name));
+                                 .arg(targetParent->name()));
     }
 
     QStringList files;
@@ -932,7 +932,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
                     {"duration_sec", info->metadata.durationSec},
                     {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
                     {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-                    {"target_parent_name", targetParent->name}
+                    {"target_parent_name", targetParent->name()}
                 });
             }
         }
@@ -942,7 +942,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
             {"count", cmd->successCount()},
             {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
             {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
-            {"target_parent_name", targetParent->name}
+            {"target_parent_name", targetParent->name()}
         });
     }
     else

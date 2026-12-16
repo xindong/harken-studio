@@ -301,9 +301,9 @@ const EffectDefinition* resolve(const EffectEntry& entry, const ProjectData& pro
     if (!validate(entry)) return nullptr;
     if (entry.mode == EffectMode::Custom) return &entry.custom;
     const EffectDefinition* result = nullptr;
-    for (const auto& binding : project.effectItems) {
+    for (const auto& binding : project.effectItems()) {
         const auto* item = binding.rootItem.get();
-        if (!item || item->guid != entry.effectGuid) continue;
+        if (!item || item->guid() != entry.effectGuid) continue;
         if (result || item->type != ProjectItem::Type::Effect) return nullptr;
         const auto* effect = item->comp<VEffect>();
         if (!effect || !validate(effect->definition)) return nullptr;

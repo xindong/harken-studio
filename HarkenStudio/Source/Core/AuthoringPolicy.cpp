@@ -34,8 +34,8 @@ TimelineValidation validateDependencies(const ProjectItem& item,
         }
         if (const auto* track = current->comp<VTrack>()) {
             const ProjectItem* parent = current == &item
-                ? destinationParent : current->parent;
-            const ProjectItem* sourceParent = current->parent;
+                ? destinationParent : current->parent();
+            const ProjectItem* sourceParent = current->parent();
             for (const ProjectItem* context : {sourceParent, parent}) {
                 const auto* segment = context ? context->comp<VSegment>() : nullptr;
                 if (segment) {
@@ -87,7 +87,7 @@ TimelineValidation validateDependencies(const ProjectItem& item,
                 }
             }
         }
-        for (const auto& child : current->children)
+        for (const auto& child : current->children())
             pending.push_back(child.get());
     }
     return TimelineValidation::success();
@@ -181,7 +181,7 @@ TimelineValidation validateTimeline(const ProjectItem& item,
                                     const TimelineItemResolver& resolve,
                                     const ObjectResolver& resolveObject)
 {
-    return validateDependencies(item, item.parent, resolve, resolveObject, false);
+    return validateDependencies(item, item.parent(), resolve, resolveObject, false);
 }
 
 TimelineValidation validateNewSubtree(const ProjectItem& item,
@@ -224,7 +224,7 @@ TimelineValidation validateTransitionActivation(const ProjectItem& container,
     if (!previous || TransitionSemantics::transitionMountState(container, scope)
             == TransitionMountState::Editable)
         return TimelineValidation::success();
-    ProjectItem candidate(container.name, container.type);
+    ProjectItem candidate(container.name(), container.type);
     auto* selection = candidate.compOrCreate<VSelection>();
     *selection = replacement;
     if (TransitionSemantics::transitionMountState(candidate, scope) != TransitionMountState::Editable)

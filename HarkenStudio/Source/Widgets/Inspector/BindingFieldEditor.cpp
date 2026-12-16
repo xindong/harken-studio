@@ -226,7 +226,7 @@ void BindingFieldEditor::bind(ProjectItem* item, const BindingAddress& address)
 
 void BindingFieldEditor::selectBinding(const QUuid& owner, harken::studio::types::ObjectId stableId)
 {
-    if (!item_ || owner != item_->guid) return;
+    if (!item_ || owner != item_->guid()) return;
     for (int i = 0; i < static_cast<int>(entries_.size()); ++i)
         if (entries_[i].binding.runtimeId() == stableId) {
             selectRow(i);
@@ -322,7 +322,7 @@ void BindingFieldEditor::selectRow(int index)
             QtControlSkin::setSemanticProperty(entries_[i].widget, "selected", i == selected_);
     remove_->setEnabled(selected_ >= 0);
     emit curveSelectionChanged(selected_ >= 0
-        ? CurveSelection::binding(item_->guid, address_, selectedId_) : CurveSelection{});
+        ? CurveSelection::binding(item_->guid(), address_, selectedId_) : CurveSelection{});
 }
 
 void BindingFieldEditor::refreshCurves()
@@ -344,7 +344,7 @@ void BindingFieldEditor::changeVariable(int index, uint32_t objectId)
     const auto* stored = mix ? mix->bindings.find(row.binding.runtimeId()) : nullptr;
     if (!stored) return;
     ParameterBindingDef binding = *stored;
-    binding.variable = variable->guid;
+    binding.variable = variable->guid();
     ActionManager::instance().execute(QStringLiteral("set_binding"),
         BindingEditing::upsertArgs(item_, binding, editText(address_, tr("Change"))),
         ActionSource::GUI, this);

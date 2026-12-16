@@ -113,16 +113,11 @@ bool loadActions(const QString& projectRoot, ProjectData& project,
             ++failed;
             continue;
         }
-        ev->parent = nullptr;
         ev->parentRef = ParentRef{};
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QString::fromLatin1(kActionsFolder);
-        binding.rootItem     = std::move(ev);
         PhysicalFolder* folder = project.findFolderByPath(
-            binding.parentFolder, QDir(rootDir).relativeFilePath(fi.absolutePath()));
-        project.setObjectFileLocation(binding.rootItem.get(), folder, fi.absoluteFilePath());
-        project.actions.push_back(std::move(binding));
+            QString::fromLatin1(kActionsFolder), QDir(rootDir).relativeFilePath(fi.absolutePath()));
+        project.setObjectFileLocation(ev.get(), folder, fi.absoluteFilePath());
+        project.registry().appendLoadedRoot(std::move(ev), ItemTypeCatalog::Bucket::Actions);
         ++loaded;
     }
 
@@ -164,12 +159,9 @@ QString s3DocumentType(const SingleObjHierarchySpec& spec)
     }
 }
 
-void rebindOwner(ProjectItem& node, ProjectItem* parent)
+void rebindOwner(ObjectRegistry& registry, ProjectItem& node, ProjectItem* parent)
 {
-    node.parent = parent;
-    for (const auto& c : node.children) {
-        if (c) rebindOwner(*c, &node);
-    }
+    registry.rebindDetachedTree(node, parent);
 }
 
 bool loadS3PayloadByType(const SingleObjHierarchySpec& spec,
@@ -237,7 +229,6 @@ std::shared_ptr<ProjectItem> loadOneS3File(const SingleObjHierarchySpec& spec,
 
     item->documentHeader = document.header;
 
-    rebindOwner(*item, nullptr);
     serializer.recordLoadedDocument(fileInfo.absoluteFilePath(), data);
     return item;
 }
@@ -258,12 +249,13 @@ bool loadS3Hierarchy(const QString& projectRoot,
                            std::make_move_iterator(folders.begin()),
                            std::make_move_iterator(folders.end()));
 
-    auto* bucket = project.getBucketForFolder(spec.folderName);
+    const auto* bucket = project.getBucketForFolder(spec.folderName);
     if (!bucket) {
         qCritical() << "[S3Loader] No bucket for folder" << spec.folderName
                     << "-- bindings would be dropped on the floor.";
         return false;
     }
+    const ItemTypeCatalog::Bucket targetBucket = ItemTypeCatalog::bucketOf(spec.topType);
 
     QDirIterator it(rootDir,
                     QStringList() << QStringLiteral("*.vp"),
@@ -279,16 +271,12 @@ bool loadS3Hierarchy(const QString& projectRoot,
             ++failed;
             continue;
         }
-        top->parent = nullptr;
+        rebindOwner(project.registry(), *top, nullptr);
         top->parentRef = ParentRef{};
-
-        ProjectFileBinding binding;
-        binding.parentFolder = spec.folderName;
-        binding.rootItem     = std::move(top);
         PhysicalFolder* folder = project.findFolderByPath(
-            binding.parentFolder, QDir(rootDir).relativeFilePath(fi.absolutePath()));
-        project.setObjectFileLocation(binding.rootItem.get(), folder, fi.absoluteFilePath());
-        bucket->push_back(std::move(binding));
+            spec.folderName, QDir(rootDir).relativeFilePath(fi.absolutePath()));
+        project.setObjectFileLocation(top.get(), folder, fi.absoluteFilePath());
+        project.registry().appendLoadedRoot(std::move(top), targetBucket);
         ++loaded;
     }
     qDebug() << "[S3Loader]" << spec.folderName << "loaded" << loaded << "top-level objects";
@@ -361,7 +349,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
                               ProjectSerializer& serializer,
                               QString* errOut)
 {
-    project.busses.clear();
+    project.registry().clearBucket(ItemTypeCatalog::Bucket::Busses);
 
     QDir dir(busFolderAbs(projectRoot));
     if (!dir.exists()) {
@@ -402,7 +390,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     QSet<QString> seenGuids;
     std::shared_ptr<ProjectItem> masterPtr;
     int rootCount = 0;
-    for (const auto& child : scratchRoot->children) {
+    for (const auto& child : scratchRoot->children()) {
         if (!child) continue;
         if (!child->comp<harken::studio::VBus>()) continue;
         if (child->objectID == 0 || !byObjectID.emplace(child->objectID, child).second) {
@@ -411,8 +399,8 @@ bool loadBussesPacksImpl(const QString& projectRoot,
                 *errOut = QStringLiteral("Busses contains a missing or duplicate object ID");
             continue;
         }
-        const QString guid = child->guid.toString(QUuid::WithoutBraces);
-        if (child->guid.isNull() || seenGuids.contains(guid)) {
+        const QString guid = child->guid().toString(QUuid::WithoutBraces);
+        if (child->guid().isNull() || seenGuids.contains(guid)) {
             ++failed;
             if (errOut)
                 *errOut = QStringLiteral("Busses contains a missing or duplicate guid");
@@ -431,7 +419,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
         if (!node) return;
         if (node->objectID >= project.nextObjectID)
             project.nextObjectID = node->objectID + 1;
-        for (const auto& child : node->children) walkMaxObjId(child.get());
+        for (const auto& child : node->children()) walkMaxObjId(child.get());
     };
     walkMaxObjId(scratchRoot.get());
     if (project.nextObjectID == 0) project.nextObjectID = 1;
@@ -458,8 +446,8 @@ bool loadBussesPacksImpl(const QString& projectRoot,
 
     if (masterPtr) {
         std::vector<std::shared_ptr<ProjectItem>> packs(
-            scratchRoot->children.begin(), scratchRoot->children.end());
-        scratchRoot->children.clear();
+            scratchRoot->children().begin(), scratchRoot->children().end());
+        project.registry().clearDetachedChildren(*scratchRoot);
         for (auto& pack : packs) {
             if (pack.get() == masterPtr.get()) continue;
             auto eit = parentEdges.find(pack->objectID);
@@ -468,22 +456,16 @@ bool loadBussesPacksImpl(const QString& projectRoot,
             const bool resolved =
                 (pit != byObjectID.end() && pit->second.get() != pack.get());
             if (!resolved) {
-                qWarning() << "[BussesPack] Bus" << pack->name
+                qWarning() << "[BussesPack] Bus" << pack->name()
                            << "has unresolved parent objectID" << parentObjId;
                 if (errOut)
                     *errOut = QStringLiteral("Busses contains an unresolved parent object ID");
                 return false;
             }
             ProjectItem* parentItem = pit->second.get();
-            pack->parent = parentItem;
-            parentItem->children.push_back(pack);
+            project.registry().attachDetachedChild(*parentItem, pack);
         }
-        masterPtr->parent = nullptr;
-
-        ProjectFileBinding binding;
-        binding.parentFolder = QStringLiteral("Busses");
-        binding.rootItem     = masterPtr;
-        project.busses.push_back(std::move(binding));
+        project.registry().appendLoadedRoot(masterPtr, ItemTypeCatalog::Bucket::Busses);
     }
 
     return true;
@@ -500,6 +482,7 @@ bool isLayersBucketRootType(ProjectItem::Type t)
 }
 
 bool loadOneLayerPack(const QFileInfo& fileInfo,
+                          ObjectRegistry& registry,
                           ProjectSerializer& serializer,
                           std::shared_ptr<ProjectItem>& outLayer,
                           QUuid& outParentGuid,
@@ -575,8 +558,9 @@ bool loadOneLayerPack(const QFileInfo& fileInfo,
                    << fileInfo.absoluteFilePath();
         return false;
     }
-    layer->guid = QUuid::fromString(root.value(QStringLiteral("guid")).toString());
-    if (layer->guid.isNull()) {
+    const QUuid parsedGuid = QUuid::fromString(root.value(QStringLiteral("guid")).toString());
+    registry.setDetachedIdentity(*layer, parsedGuid, layer->name());
+    if (layer->guid().isNull()) {
         qWarning() << "[LayersPack] Invalid Layer guid in"
                    << fileInfo.absoluteFilePath();
         return false;
@@ -659,7 +643,7 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     int failed = 0;
     for (const QFileInfo& fi : files) {
         LoadedLayer ll;
-        if (!loadOneLayerPack(fi, serializer, ll.layer, ll.parentGuid, ll.isRoot,
+        if (!loadOneLayerPack(fi, project.registry(), serializer, ll.layer, ll.parentGuid, ll.isRoot,
                               ll.order)) {
             ++failed;
             continue;
@@ -668,7 +652,7 @@ bool loadLayersPacksImpl(const QString& projectRoot,
             ++failed;
             continue;
         }
-        const QString key = ll.layer->guid.toString(QUuid::WithoutBraces);
+        const QString key = ll.layer->guid().toString(QUuid::WithoutBraces);
         if (guidToItem.contains(key)) {
             qWarning() << "[LayersPack] Duplicate Layer GUID" << key
                        << "in" << fi.absoluteFilePath();
@@ -687,7 +671,7 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     int orphanCount = 0;
     for (auto& ll : loaded) {
         if (ll.isRoot) {
-            ll.layer->parent = nullptr;
+            project.registry().setDetachedParent(*ll.layer, nullptr);
             ++rootCount;
             continue;
         }
@@ -695,12 +679,11 @@ bool loadLayersPacksImpl(const QString& projectRoot,
         auto it = guidToItem.find(key);
         if (it != guidToItem.end()) {
             ProjectItem* parent = it.value();
-            ll.layer->parent = parent;
-            parent->children.push_back(ll.layer);
+            project.registry().attachDetachedChild(*parent, ll.layer);
             ++childCount;
         } else {
-            qWarning() << "[LayersPack] Orphan Layer" << ll.layer->name
-                       << "guid=" << ll.layer->guid.toString(QUuid::WithoutBraces)
+            qWarning() << "[LayersPack] Orphan Layer" << ll.layer->name()
+                       << "guid=" << ll.layer->guid().toString(QUuid::WithoutBraces)
                        << "missing parent_guid=" << key;
             ++orphanCount;
         }
@@ -716,12 +699,11 @@ bool loadLayersPacksImpl(const QString& projectRoot,
              < orderOf.value(b.get(), std::numeric_limits<int>::max());
     };
     for (auto& ll : loaded) {
-        std::stable_sort(ll.layer->children.begin(), ll.layer->children.end(),
-                         byOrder);
+        project.registry().sortDetachedChildren(*ll.layer, byOrder);
     }
 
     for (auto& ll : loaded) {
-        rebindOwner(*ll.layer, ll.layer->parent);
+        rebindOwner(project.registry(), *ll.layer, ll.layer->parent());
     }
 
     std::vector<LoadedLayer*> rootPacks;
@@ -734,10 +716,7 @@ bool loadLayersPacksImpl(const QString& projectRoot,
                      });
 
     for (LoadedLayer* ll : rootPacks) {
-        ProjectFileBinding binding;
-        binding.parentFolder = QString::fromLatin1(ItemTypeCatalog::kLayersFolderName);
-        binding.rootItem     = std::move(ll->layer);
-        project.layers.push_back(std::move(binding));
+        project.registry().appendLoadedRoot(std::move(ll->layer), ItemTypeCatalog::Bucket::Layers);
     }
 
     qDebug() << "[LayersPack] loadLayersPacks scanned" << files.size()
@@ -981,14 +960,14 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
                             asset->ownerObjectGuid = ownerGuid;
                     }
                 }
-                for (const auto& child : item->children)
+                for (const auto& child : item->children())
                     collect(child.get(), ownerGuid);
             };
         for (const auto* binding : prepared.project->allFileBindings()) {
             if (!binding || !binding->rootItem)
                 continue;
             collect(binding->rootItem.get(),
-                    binding->rootItem->guid.toString(QUuid::WithoutBraces));
+                    binding->rootItem->guid().toString(QUuid::WithoutBraces));
         }
         QList<uint32_t> sourceIds = referenced.values();
         std::sort(sourceIds.begin(), sourceIds.end());

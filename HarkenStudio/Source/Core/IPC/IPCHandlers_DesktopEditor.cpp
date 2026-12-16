@@ -96,12 +96,12 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                 QJsonArray bpNodes;
                 std::function<void(ProjectItem*)> walkNode = [&](ProjectItem* node) {
                     if (!node) return;
-                    for (auto const& child : node->children) {
+                    for (auto const& child : node->children()) {
                         ProjectItem* c = child.get();
                         if (!c) continue;
                         QJsonObject obj;
                         obj["id"]    = static_cast<qint64>(c->objectID);
-                        obj["title"] = c->name;
+                        obj["title"] = c->name();
                         obj["kind"]  = QStringLiteral("project_item");
                         if (const auto position = bp->nodePosition(c->objectID)) {
                             obj["x"] = position->x();
@@ -124,10 +124,10 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                     if (!bc) continue;
                     QJsonObject obj;
                     obj["id"]    = static_cast<qint64>(busItem->objectID);
-                    obj["title"] = busItem->name;
+                    obj["title"] = busItem->name();
                     obj["kind"]  = ProjectManager::instance().busHasIncomingSends(busItem->objectID)
                                        ? QStringLiteral("receive_bus") : QStringLiteral("bus");
-                    obj["parent_bus_id"] = static_cast<qint64>(busItem->parent ? busItem->parent->objectID : busItem->objectID);
+                    obj["parent_bus_id"] = static_cast<qint64>(busItem->parent() ? busItem->parent()->objectID : busItem->objectID);
                     bpNodes.append(obj);
                 }
 

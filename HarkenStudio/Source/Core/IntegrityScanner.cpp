@@ -60,7 +60,7 @@ void collectIdsRecursive(const ProjectItem* item, LookupTables& tbl)
             tbl.buses.push_back(item);
         }
     }
-    for (const auto& child : item->children) {
+    for (const auto& child : item->children()) {
         collectIdsRecursive(child.get(), tbl);
     }
 }
@@ -89,8 +89,8 @@ void scanItemRecursive(const ProjectItem* item,
         {
             IntegrityScanner::Issue iss;
             iss.kind          = IntegrityScanner::RefKind::OutputBus;
-            iss.sourceGuid    = item->guid;
-            iss.sourceName    = item->name;
+            iss.sourceGuid    = item->guid();
+            iss.sourceName    = item->name();
             iss.detail        = QStringLiteral("outputBusId");
             iss.missingTarget = QString::number(mix->outputBusId);
             out.push_back(std::move(iss));
@@ -106,8 +106,8 @@ void scanItemRecursive(const ProjectItem* item,
                 if (tbl.sourceIDs.contains(source.sourceId)) continue;
                 IntegrityScanner::Issue iss;
                 iss.kind = IntegrityScanner::RefKind::ItemSourceID;
-                iss.sourceGuid = item->guid;
-                iss.sourceName = item->name;
+                iss.sourceGuid = item->guid();
+                iss.sourceName = item->name();
                 iss.detail = source.entryId.toString(QUuid::WithoutBraces);
                 iss.missingTarget = QString::number(source.sourceId);
                 out.push_back(std::move(iss));
@@ -123,8 +123,8 @@ void scanItemRecursive(const ProjectItem* item,
             {
                 IntegrityScanner::Issue iss;
                 iss.kind          = IntegrityScanner::RefKind::ActionStep;
-                iss.sourceGuid    = item->guid;
-                iss.sourceName    = item->name;
+                iss.sourceGuid    = item->guid();
+                iss.sourceName    = item->name();
                 iss.detail        = action.typeString();
                 iss.missingTarget = QString::number(action.targetObjectID);
                 out.push_back(std::move(iss));
@@ -133,7 +133,7 @@ void scanItemRecursive(const ProjectItem* item,
     }
 
 
-    for (const auto& child : item->children) {
+    for (const auto& child : item->children()) {
         scanItemRecursive(child.get(), tbl, out);
     }
 }
@@ -145,16 +145,16 @@ void scanBuses(const LookupTables& tbl,
         const auto* mix = item->comp<VMixNode>();
         if (!mix) continue;
 
-        if (item->parent &&
-            tbl.busIDs.find(item->parent->objectID) == tbl.busIDs.end())
+        if (item->parent() &&
+            tbl.busIDs.find(item->parent()->objectID) == tbl.busIDs.end())
         {
             IntegrityScanner::Issue iss;
             iss.kind          = IntegrityScanner::RefKind::BusParent;
             iss.sourceBusId   = item->objectID;
             iss.sourceGuid    = busSyntheticGuid(item->objectID);
-            iss.sourceName    = item->name;
+            iss.sourceName    = item->name();
             iss.detail        = QStringLiteral("parent");
-            iss.missingTarget = QString::number(item->parent->objectID);
+            iss.missingTarget = QString::number(item->parent()->objectID);
             out.push_back(std::move(iss));
         }
 
@@ -165,7 +165,7 @@ void scanBuses(const LookupTables& tbl,
                 iss.kind          = IntegrityScanner::RefKind::BusSend;
                 iss.sourceBusId   = item->objectID;
                 iss.sourceGuid    = busSyntheticGuid(item->objectID);
-                iss.sourceName    = item->name;
+                iss.sourceName    = item->name();
                 iss.detail        = QStringLiteral("sends.targetBusID");
                 iss.missingTarget = QString::number(send.targetBusID);
                 out.push_back(std::move(iss));
@@ -182,10 +182,10 @@ void scanBuses(const LookupTables& tbl,
         if (!item || item->objectID == 0) continue;
         const auto* mix = item->comp<VMixNode>();
         if (!mix) continue;
-        busNames.insert(item->objectID, item->name);
+        busNames.insert(item->objectID, item->name());
         const bool hasBusParent =
-            item->parent && tbl.busIDs.find(item->parent->objectID) != tbl.busIDs.end();
-        g.parentOf.insert(item->objectID, hasBusParent ? item->parent->objectID : 0u);
+            item->parent() && tbl.busIDs.find(item->parent()->objectID) != tbl.busIDs.end();
+        g.parentOf.insert(item->objectID, hasBusParent ? item->parent()->objectID : 0u);
         QVector<uint32_t> targets;
         for (const auto& send : mix->sends) {
             if (send.targetBusID != 0 && tbl.busIDs.find(send.targetBusID) != tbl.busIDs.end())

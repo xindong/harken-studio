@@ -44,7 +44,7 @@ BindingAddMenu::~BindingAddMenu()
 
 void BindingAddMenu::bind(ProjectItem* item, const BindingAddress& address)
 {
-    const QUuid guid = item ? item->guid : QUuid{};
+    const QUuid guid = item ? item->guid() : QUuid{};
     if (guid != ownerGuid_ || address != address_) {
         ++generation_;
         menu_->close();
@@ -81,7 +81,7 @@ QString BindingAddMenu::addBinding(uint32_t objectId, harken::studio::UndoComman
     const auto* variable = manager.findItemByObjectID(objectId);
     if (!item || !anchor_->isEnabled() || !variable || !variable->comp<VVariable>())
         return tr("The binding target is no longer available.");
-    auto binding = BindingSemantics::defaultBinding(address_, variable->guid);
+    auto binding = BindingSemantics::defaultBinding(address_, variable->guid());
     binding.guid = QUuid::createUuid();
     QString label = BindingSemantics::slotName(address_);
     if (!label.isEmpty())

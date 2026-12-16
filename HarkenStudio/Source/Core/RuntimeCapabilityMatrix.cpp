@@ -53,7 +53,7 @@ const ProjectItem* findByStableId(const ProjectData& project, harken::studio::ty
             result = item;
             return;
         }
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             visit(child.get());
     };
     if (project.root) visit(project.root.get());
@@ -86,7 +86,7 @@ void appendIssue(RuntimeCapabilityAssessment& assessment,
     issue.state = state;
     issue.diagnostic = diagnostic;
     issue.locator.objectStableId = item.runtimeId();
-    issue.locator.itemGuid = item.guid;
+    issue.locator.itemGuid = item.guid();
     issue.locator.field = field;
     issue.locator.stepIndex = stepIndex;
     assessment.issues.push_back(std::move(issue));
@@ -262,7 +262,7 @@ RuntimeCapabilityEntry compileCurrentWorldCapability(const ProjectItem& item,
             if (dependencyFeature == F::TypedEffect) {
                 const auto* mix = dependency->comp<VMixNode>();
                 if (!mix) continue;
-                const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(dependency->guid));
+                const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(dependency->guid()));
                 if (definition == effectiveGroups->definitions.end())
                     return refuse(S::InvalidAuthoring,
                                   QStringLiteral("Effect field group is unavailable"));
@@ -504,7 +504,7 @@ RuntimeCapabilityEntry evaluateForContext(const ProjectItem& item,
         return result;
     };
     if (feature == F::StableIdentity) {
-        if (harken::studio::types::IsNull(item.runtimeId()) || item.guid.isNull())
+        if (harken::studio::types::IsNull(item.runtimeId()) || item.guid().isNull())
             return refuse(S::InvalidAuthoring,
                           QStringLiteral("Object requires a GUID and runtime stable identity"));
         return result;
@@ -536,7 +536,7 @@ RuntimeCapabilityEntry evaluateForContext(const ProjectItem& item,
             return refuse(S::UnavailableEngineContract,
                           QStringLiteral("Attenuation exposes its resource capability only"));
         const auto* attenuation = item.comp<VAttenuation>();
-        if (!attenuation || item.guid.isNull() || harken::studio::types::IsNull(item.runtimeId())
+        if (!attenuation || item.guid().isNull() || harken::studio::types::IsNull(item.runtimeId())
             || !std::isfinite(attenuation->maxDistance)
             || attenuation->maxDistance <= 0.0f)
             return refuse(S::InvalidAuthoring,
@@ -602,7 +602,7 @@ RuntimeCapabilityEntry evaluateForContext(const ProjectItem& item,
                         buildFieldGroupEffectiveSnapshot(project, toFieldGroupScope(scope)));
                 effectiveGroups = ownedGroups.get();
             }
-            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid));
+            const auto definition = effectiveGroups->definitions.find(toFieldGroupGuid(item.guid()));
             if (!effectiveGroups->ok() || definition == effectiveGroups->definitions.end())
                 return refuse(S::InvalidAuthoring,
                               QStringLiteral("Effect field group is unavailable"));

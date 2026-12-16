@@ -125,7 +125,7 @@ bool SelectionRouter::revealProjectObject(harken::studio::types::ObjectId id)
         const auto* mix = owner->comp<VMixNode>();
         const auto* binding = mix ? mix->bindings.find(id) : nullptr;
         if (!binding) return false;
-        const auto selection = CurveSelection::binding(owner->guid, binding->address, id);
+        const auto selection = CurveSelection::binding(owner->guid(), binding->address, id);
         selectCurve(selection);
         return host_->openCurveEditor(selection) != nullptr;
     }
@@ -153,10 +153,10 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
         return;
     }
 
-    activeItemGuid_ = item->guid;
+    activeItemGuid_ = item->guid();
     emit selectionChanged(item);
     emit auditionTargetRequested(item);
-    emit statusMessage(tr("Selected: %1").arg(item->name));
+    emit statusMessage(tr("Selected: %1").arg(item->name()));
     reconcileCurveSelection(item);
 
     if (host_) {
@@ -258,7 +258,7 @@ void SelectionRouter::selectCurve(const CurveSelection& selection)
         if (!binding)
             return;
         curveSelection_ = CurveSelection::binding(
-            host->guid, binding->address, binding->runtimeId());
+            host->guid(), binding->address, binding->runtimeId());
         emit curveSelectionChanged(curveSelection_);
         return;
     }
@@ -278,14 +278,14 @@ void SelectionRouter::selectCurve(const CurveSelection& selection)
     if (!attenuation || !attenuation->dimension(selection.dimension))
         return;
     curveSelection_ = CurveSelection::attenuation(
-        attenuation->hostItem()->guid, attenuation->hostItem()->name, selection.dimension);
+        attenuation->hostItem()->guid(), attenuation->hostItem()->name(), selection.dimension);
     emit curveSelectionChanged(curveSelection_);
 }
 
 void SelectionRouter::reconcileCurveSelection(ProjectItem* item)
 {
     if (curveSelection_.hasBinding()) {
-        if (item && item->guid == curveSelection_.hostGuid)
+        if (item && item->guid() == curveSelection_.hostGuid)
             return;
         curveSelection_ = {};
         emit curveSelectionChanged({});

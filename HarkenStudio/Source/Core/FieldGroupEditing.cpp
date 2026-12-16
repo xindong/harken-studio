@@ -106,7 +106,7 @@ void validateLegacyGroupState(const ProjectItem& item, Diagnostics& diagnostics)
         if ((bits & kFieldGroupPropertyMask) != 0)
             addDiagnostic(diagnostics, EditCode::InvalidGroups,
                 QStringLiteral("Field group fields cannot use legacy property slots"),
-                item.guid, {}, scope, field, row);
+                item.guid(), {}, scope, field, row);
     };
     const auto validatePlatforms = [&](const PlatformOverrideLedgerV1& ledger,
                                        const QString& field, std::optional<std::size_t> row = {}) {
@@ -120,7 +120,7 @@ void validateLegacyGroupState(const ProjectItem& item, Diagnostics& diagnostics)
     } else if (item.fieldGroups != DefinitionFieldGroups{}) {
         addDiagnostic(diagnostics, EditCode::UnsupportedDefinition,
             QStringLiteral("This object type cannot author field groups"),
-            item.guid, {}, {}, QStringLiteral("fieldGroups"));
+            item.guid(), {}, {}, QStringLiteral("fieldGroups"));
     }
     if (const auto* track = item.comp<VTrack>()) {
         for (std::size_t row = 0; row < track->clips.items.size(); ++row) {
@@ -173,7 +173,7 @@ EditingContext buildContext(ProjectData& project,
     }
     if (!context.diagnostics.empty()) return context;
     context.view = buildFieldGroupProjectView(project, *context.source, [&](const ProjectItem& item) {
-        const auto replacement = authored.find(item.guid);
+        const auto replacement = authored.find(item.guid());
         return replacement == authored.end() ? &item.fieldGroups : replacement->second;
     });
     for (const auto& diagnostic : context.view.diagnostics)
@@ -191,8 +191,8 @@ EditingContext buildContext(ProjectData& project,
             found->parentGuid = toFieldGroupGuid(replacement.parent);
         }
     }
-    const auto* master = project.busses.empty() ? nullptr : project.busses.front().rootItem.get();
-    if (!master || master->type != ProjectItem::Type::Bus || master->guid.isNull() ||
+    const auto* master = project.busses().empty() ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull() ||
         !context.identities.contains(master)) {
         addDiagnostic(context.diagnostics, EditCode::InvalidMasterBus,
                       QStringLiteral("Project Master Bus must have a valid persistent GUID"));
@@ -228,7 +228,7 @@ Diagnostics validateView(const EditingContext& context,
         identities.emplace(toFieldGroupGuid(identity), std::nullopt);
     };
     for (const auto& [guid, item] : context.source->byGuid) {
-        claimObject(item->guid);
+        claimObject(item->guid());
         if (const auto* mix = item->comp<VMixNode>())
             for (const auto& binding : mix->bindings.entries()) claimObject(binding.guid);
         if (const auto* track = item->comp<VTrack>())
@@ -629,14 +629,14 @@ std::optional<DefinitionFieldGroups> previewFieldGroupNumber(
 {
     const auto group = FieldGroupForProperty(property);
     if (!group || (*group != FieldGroupId::Output && *group != FieldGroupId::SpatialRating)
-        || ancestry.empty() || ancestry.front().guid != toFieldGroupGuid(item.guid)
-        || project.busses.empty() || !project.busses.front().rootItem) return {};
-    FieldGroupEditRequest request{item.guid, *group, editScopes, SetFieldGroupField{property, value}, {}};
+        || ancestry.empty() || ancestry.front().guid != toFieldGroupGuid(item.guid())
+        || project.busses().empty() || !project.busses().front().rootItem) return {};
+    FieldGroupEditRequest request{item.guid(), *group, editScopes, SetFieldGroupField{property, value}, {}};
     Diagnostics diagnostics;
     const auto scopes = targetScopes(project, request, diagnostics);
     if (!diagnostics.empty()) return {};
     EditingContext context;
-    context.masterBus = toFieldGroupGuid(project.busses.front().rootItem->guid);
+    context.masterBus = toFieldGroupGuid(project.busses().front().rootItem->guid());
     for (const auto& platform : project.platforms)
         context.platforms.push_back(toFieldGroupGuid(platform.id));
     const FieldGroupResolver resolver(ancestry, context.masterBus);
@@ -834,7 +834,7 @@ FieldGroupProjectValidation validateFieldGroupProject(
                         == context.platforms.end())
                         addDiagnostic(diagnostics, EditCode::InvalidScopes,
                             QStringLiteral("Copied field group platform does not belong to the project"),
-                            item.guid);
+                            item.guid());
             };
             validatePlatforms(definition.groups->output);
             validatePlatforms(definition.groups->send);
@@ -842,7 +842,7 @@ FieldGroupProjectValidation validateFieldGroupProject(
             validatePlatforms(definition.groups->spatialRating);
             validatePlatforms(definition.groups->effects);
             definitions.push_back(definition);
-            for (const auto& child : item.children)
+            for (const auto& child : item.children())
                 self(self, *child, definition.guid);
         };
         collect(collect, *copy.root, toFieldGroupGuid(copy.parent));

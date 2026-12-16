@@ -41,7 +41,7 @@ inline PropertyDescriptor effectsInspectorDescriptor()
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
             const auto* project = ProjectManager::instance().currentProject();
             if (!project) return rows;
-            const auto view = buildFieldGroupInspectorView(*project, item->guid,
+            const auto view = buildFieldGroupInspectorView(*project, item->guid(),
                 FieldGroupId::Effect, PlatformContextService::instance().context());
             const auto effective = view.effectChain();
             if (!effective) return rows;

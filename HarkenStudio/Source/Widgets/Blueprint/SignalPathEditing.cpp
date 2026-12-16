@@ -61,7 +61,7 @@ bool validBusRouting(const SignalPathConnectPlan& plan, bool redo)
     if (!master || !project) return false;
     QHash<QUuid, QUuid> parents;
     for (const auto& reset : plan.busOutputResets)
-        parents.insert(reset.definition, redo ? master->guid : reset.parent);
+        parents.insert(reset.definition, redo ? master->guid() : reset.parent);
     for (const auto& move : plan.moves) {
         const auto* item = manager.findItemByGuid(move.object);
         if (item && item->type == ProjectItemType::Bus)
@@ -74,7 +74,7 @@ bool stageBusSends(SignalPathConnectPlan& plan, const ProjectItem& bus,
                    const std::function<void(BusSendState&)>& edit)
 {
     const auto existing = std::find_if(plan.busSendsAfter.begin(), plan.busSendsAfter.end(),
-        [&](const auto& state) { return state.bus == bus.guid; });
+        [&](const auto& state) { return state.bus == bus.guid(); });
     if (existing != plan.busSendsAfter.end()) {
         edit(*existing);
         return true;
@@ -154,7 +154,7 @@ protected:
                 [&](const auto& entry) { return entry.object == snapshot.definition; });
             const auto parent = !redo && changed != plan_.moves.end() ? changed->afterParent : snapshot.parent;
             const auto* item = manager.findItemByGuid(snapshot.definition);
-            if (!item || (item->parent ? item->parent->guid : QUuid{}) != parent) return false;
+            if (!item || (item->parent() ? item->parent()->guid() : QUuid{}) != parent) return false;
         }
         for (size_t index = 0; index < plan_.observedClips.size(); ++index) {
             const auto& snapshot = plan_.observedClips[index];
@@ -179,7 +179,7 @@ protected:
             QString reason;
             if (destination && !manager.validateMoveConstraints(item, destination, &reason)) return false;
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
-                parents.push_back({item->guid, destinationGuid});
+                parents.push_back({item->guid(), destinationGuid});
         }
         const auto& expectedSends = redo ? plan_.busSendsBefore : plan_.busSendsAfter;
         const auto& replacementSends = redo ? plan_.busSendsAfter : plan_.busSendsBefore;
@@ -213,16 +213,16 @@ protected:
             const auto index = redo ? step : moves_.size() - step - 1;
             const auto& move = plan_.moves[index];
             auto* item = manager.findItemByGuid(move.object);
-            const auto parentBefore = item->parent;
+            const auto parentBefore = item->parent();
             if (redo) moves_[index]->redo();
             else moves_[index]->undo();
-            if (item->parent != parentBefore) {
+            if (item->parent() != parentBefore) {
                 rollbackSteps.push_back([&, index] {
                     if (redo) moves_[index]->undo();
                     else moves_[index]->redo();
                 });
             }
-            if ((item->parent ? item->parent->guid : QUuid{}) != (redo ? move.afterParent : move.beforeParent))
+            if ((item->parent() ? item->parent()->guid() : QUuid{}) != (redo ? move.afterParent : move.beforeParent))
                 return false;
         }
         std::vector<FieldGroupDefinitionSnapshot> movedGroups;
@@ -305,9 +305,9 @@ protected:
             const auto reset = std::find_if(plan_.busOutputResets.begin(), plan_.busOutputResets.end(),
                 [&](const auto& entry) { return entry.definition == snapshot.definition; });
             const auto parent = !redo && detached != plan_.detachments.end() ? QUuid{}
-                : !redo && reset != plan_.busOutputResets.end() ? master->guid : snapshot.parent;
+                : !redo && reset != plan_.busOutputResets.end() ? master->guid() : snapshot.parent;
             const auto* item = manager.findItemByGuid(snapshot.definition);
-            if (!item || (item->parent ? item->parent->guid : QUuid{}) != parent) return false;
+            if (!item || (item->parent() ? item->parent()->guid() : QUuid{}) != parent) return false;
         }
         for (const auto& snapshot : expected) {
             const auto* item = manager.findItemByGuid(snapshot.definition);
@@ -333,14 +333,14 @@ protected:
         for (const auto& detach : plan_.detachments) {
             const auto* item = manager.findItemByGuid(detach.object);
             const auto* parent = manager.findItemByGuid(detach.parent);
-            if (!item || !parent || item->parent != (redo ? parent : nullptr)) return false;
+            if (!item || !parent || item->parent() != (redo ? parent : nullptr)) return false;
             parents.push_back({detach.object, redo ? QUuid{} : detach.parent});
         }
         for (const auto& reset : plan_.busOutputResets) {
             const auto* item = manager.findItemByGuid(reset.definition);
             const auto* parent = manager.findItemByGuid(reset.parent);
             if (!item || !parent || item->type != ProjectItemType::Bus
-                || item->parent != (redo ? parent : master)) return false;
+                || item->parent() != (redo ? parent : master)) return false;
         }
         const auto& expectedSends = redo ? plan_.busSendsBefore : plan_.busSendsAfter;
         const auto& replacementSends = redo ? plan_.busSendsAfter : plan_.busSendsBefore;
@@ -382,11 +382,11 @@ protected:
                 const bool detach = index < plan_.detachments.size();
                 const auto guid = detach ? plan_.detachments[index].object
                     : plan_.busOutputResets[index - plan_.detachments.size()].definition;
-                const auto parent = forward ? (detach ? QUuid{} : master->guid)
+                const auto parent = forward ? (detach ? QUuid{} : master->guid())
                     : detach ? plan_.detachments[index].parent
                              : plan_.busOutputResets[index - plan_.detachments.size()].parent;
                 const auto* item = manager.findItemByGuid(guid);
-                if (!item || (item->parent ? item->parent->guid : QUuid{}) != parent) return false;
+                if (!item || (item->parent() ? item->parent()->guid() : QUuid{}) != parent) return false;
             }
             return true;
         };
@@ -466,7 +466,7 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
         if (!source) return fail(QObject::tr("Object no longer exists"));
         if (!supported(source)) return fail(QObject::tr("This object cannot be connected"));
         if (source == to) return fail(QObject::tr("Cannot connect an object to itself"));
-        if (selected.insert(source->guid).second) sources.push_back(source);
+        if (selected.insert(source->guid()).second) sources.push_back(source);
         affectedPaths.pathIndices.insert(affectedPaths.pathIndices.end(),
             sourcePort->pathIndices.begin(), sourcePort->pathIndices.end());
     }
@@ -474,36 +474,36 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
         return fail(QObject::tr("The signal path changed during the connection; try again"));
     if (nodeDrop) {
         std::erase_if(sources, [&](const auto* item) {
-            for (auto* parent = item->parent; parent; parent = parent->parent)
-                if (selected.contains(parent->guid)) return true;
+            for (auto* parent = item->parent(); parent; parent = parent->parent())
+                if (selected.contains(parent->guid())) return true;
             return false;
         });
     }
     const auto view = buildFieldGroupProjectView(*project);
     if (!view.ok()) return fail(view.diagnostics.front().message);
-    const FieldGroupResolver resolver(view.definitions, toFieldGroupGuid(master->guid));
+    const FieldGroupResolver resolver(view.definitions, toFieldGroupGuid(master->guid()));
     std::set<QUuid> observed;
     const auto observe = [&](const ProjectItem* item) {
-        for (; item; item = item->parent) {
-            if (!observed.insert(item->guid).second) continue;
-            plan.observedParents.push_back({item->guid, item->parent ? item->parent->guid : QUuid{}});
+        for (; item; item = item->parent()) {
+            if (!observed.insert(item->guid()).second) continue;
+            plan.observedParents.push_back({item->guid(), item->parent() ? item->parent()->guid() : QUuid{}});
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
-                plan.observedGroups.push_back({item->guid, item->fieldGroups});
+                plan.observedGroups.push_back({item->guid(), item->fieldGroups});
             if (const auto* timeline = item->comp<VTrack>())
-                plan.observedClips.push_back({item->guid, timeline->clips});
+                plan.observedClips.push_back({item->guid(), timeline->clips});
             if (const auto* selection = item->comp<VSelection>())
-                plan.observedSelections.push_back({item->guid, item->comp<VSelection>()->selections,
+                plan.observedSelections.push_back({item->guid(), item->comp<VSelection>()->selections,
                     selection->mode, selection->behavior});
         }
     };
     observe(to);
     for (auto* from : sources) {
-        if (plan.from.isNull()) plan.from = from->guid;
+        if (plan.from.isNull()) plan.from = from->guid();
         observe(from);
         const bool fromBus = from->type == ProjectItemType::Bus;
         if (fromBus && !toBus) return fail(QObject::tr("A Bus must output to another Bus"));
         if (fromBus && addSend) {
-            if (from->parent == to)
+            if (from->parent() == to)
                 return fail(QObject::tr("Send rejected: output conflict"));
             bool duplicate = false;
             if (!stageBusSends(plan, *from, [&](BusSendState& state) {
@@ -518,12 +518,12 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
         }
         const bool root = nodeDrop && toBus && !fromBus;
         auto* destination = root ? nullptr : to;
-        const bool move = !addSend && (!toBus || fromBus || root) && from->parent != destination;
+        const bool move = !addSend && (!toBus || fromBus || root) && from->parent() != destination;
         DefinitionFieldGroups groups = from->fieldGroups;
         if (move) {
             if (from == master) return fail(QObject::tr("Master Bus cannot be reparented"));
-            SignalPathReparent change{from->guid, from->parent ? from->parent->guid : QUuid{},
-                destination ? destination->guid : QUuid{}, {}};
+            SignalPathReparent change{from->guid(), from->parent() ? from->parent()->guid() : QUuid{},
+                destination ? destination->guid() : QUuid{}, {}};
             if (root) {
                 const auto allowed = ProjectManager::allowedTopLevelTypesForBucket(
                     QString::fromLatin1(ItemTypeCatalog::kLayersFolderName));
@@ -538,8 +538,8 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
                 return fail(QObject::tr("The Bus routing is unavailable"));
         }
         if (fromBus || !toBus) continue;
-        const auto guid = toFieldGroupGuid(from->guid);
-        const auto bus = toFieldGroupGuid(to->guid);
+        const auto guid = toFieldGroupGuid(from->guid());
+        const auto bus = toFieldGroupGuid(to->guid());
         if (addSend) {
             const auto resolved = resolver.Resolve(guid, {}, FieldGroupId::Send);
             if (!resolved.ok()) return fail(QObject::tr("The inherited Send configuration cannot be resolved"));
@@ -561,8 +561,8 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
             }
         }
         if (groups != from->fieldGroups) {
-            plan.before.push_back({from->guid, from->fieldGroups});
-            plan.after.push_back({from->guid, std::move(groups)});
+            plan.before.push_back({from->guid(), from->fieldGroups});
+            plan.after.push_back({from->guid(), std::move(groups)});
         }
     }
     std::vector<FieldGroupParentSnapshot> parents;
@@ -635,7 +635,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
     if (edgeIndices.empty()) return fail(QObject::tr("Select a connection to delete"));
     const auto view = buildFieldGroupProjectView(*project);
     if (!view.ok()) return fail(view.diagnostics.front().message);
-    const FieldGroupResolver resolver(view.definitions, toFieldGroupGuid(master->guid));
+    const FieldGroupResolver resolver(view.definitions, toFieldGroupGuid(master->guid()));
     std::map<QUuid, std::set<std::tuple<QUuid, SendType, bool>>> removedSends;
     std::map<QUuid, OutputFieldGroup> resetOutputs;
     std::set<QUuid> playbackOwners;
@@ -663,7 +663,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
         affectedPaths.pathIndices.insert(affectedPaths.pathIndices.end(),
             edge.pathIndices.begin(), edge.pathIndices.end());
         if (edge.kind == SignalPathEdgeKind::Through) {
-            if (from->parent != to
+            if (from->parent() != to
                 || ItemTypeCatalog::bucketOf(from->type) != ItemTypeCatalog::Bucket::Layers)
                 return fail(QObject::tr("The parent connection has changed"));
             const auto allowed = manager.allowedTopLevelTypesForBucket(
@@ -680,7 +680,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
             return fail(QObject::tr("Output to Master cannot be deleted"));
         if (from->type == ProjectItemType::Bus) {
             if (edge.kind == SignalPathEdgeKind::Output) {
-                if (from == master || from->parent != to)
+                if (from == master || from->parent() != to)
                     return fail(QObject::tr("The Bus output connection has changed"));
                 if (!manager.validateMoveConstraints(from, master, &plan.error)) return plan;
                 if (resetBuses.insert(fromGuid).second)
@@ -730,7 +730,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
             const auto provider = fromFieldGroupGuid(resolved.value->source.definition);
             observed.insert(provider);
             auto output = std::get<OutputFieldGroup>(resolved.value->payload);
-            output.outputBusRef = toFieldGroupGuid(master->guid);
+            output.outputBusRef = toFieldGroupGuid(master->guid());
             resetOutputs[provider] = output;
         }
     }
@@ -793,19 +793,19 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
         const auto rootGroups = manager.captureRootFieldGroups(item, &plan.error, routedGroups);
         if (!rootGroups) return plan;
         candidates[guid] = *rootGroups;
-        plan.detachments.push_back({guid, item->parent->guid, *rootGroups});
+        plan.detachments.push_back({guid, item->parent()->guid(), *rootGroups});
     }
     const auto beforeInHierarchy = [&](const QUuid& first, const QUuid& second) {
         const auto* left = manager.findItemByGuid(first);
         const auto* right = manager.findItemByGuid(second);
         const auto depth = [](const ProjectItem* item) {
             size_t value = 0;
-            for (; item->parent; item = item->parent) ++value;
+            for (; item->parent(); item = item->parent()) ++value;
             return value;
         };
         if (depth(left) != depth(right)) return depth(left) > depth(right);
-        if (left->parent != right->parent) return left->parent->guid < right->parent->guid;
-        const auto& children = left->parent->children;
+        if (left->parent() != right->parent()) return left->parent()->guid() < right->parent()->guid();
+        const auto& children = left->parent()->children();
         const auto position = [&](const auto* item) {
             return std::find_if(children.begin(), children.end(),
                 [&](const auto& child) { return child.get() == item; });
@@ -828,7 +828,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
         const auto* item = manager.findItemByGuid(guid);
         if (!item) return fail(QObject::tr("Path object no longer exists"));
         plan.observedGroups.push_back({guid, item->fieldGroups});
-        plan.observedParents.push_back({guid, item->parent ? item->parent->guid : QUuid{}});
+        plan.observedParents.push_back({guid, item->parent() ? item->parent()->guid() : QUuid{}});
     }
     for (const auto& [guid, groups] : candidates) {
         const auto& original = manager.findItemByGuid(guid)->fieldGroups;

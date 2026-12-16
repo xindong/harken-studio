@@ -325,7 +325,7 @@ bool saveOneAction(const QString& targetDirPath, const QString& projectId,
                   ProjectSerializer& serializer, ProjectSaveSnapshot* snapshot)
 {
     if (ev.type != ProjectItem::Type::Action) {
-        qWarning() << "[ActionLoader] saveOneAction called on non-Action:" << ev.name;
+        qWarning() << "[ActionLoader] saveOneAction called on non-Action:" << ev.name();
         return false;
     }
 
@@ -334,18 +334,18 @@ bool saveOneAction(const QString& targetDirPath, const QString& projectId,
         return false;
     }
 
-    const QString filePath = QDir(targetDirPath).filePath(NameValidator::objectFileName(ev.name, ev.guid));
+    const QString filePath = QDir(targetDirPath).filePath(NameValidator::objectFileName(ev.name(), ev.guid()));
 
     const QJsonObject content = serializer.actionPackToJson(ev);
     if (content.isEmpty()) {
         qWarning() << "[ActionLoader] actionPackToJson returned empty payload for"
-                   << ev.name << "-- refusing to write empty .vp";
+                   << ev.name() << "-- refusing to write empty .vp";
         return false;
     }
 
     const QJsonObject document = createPackDocument(
         filePath, QStringLiteral("project.action"),
-        ev.guid.toString(QUuid::WithoutBraces), projectId, content,
+        ev.guid().toString(QUuid::WithoutBraces), projectId, content,
         ev.documentHeader, snapshot);
     if (!writePackFile(filePath, document, snapshot)) {
         qWarning() << "[ActionLoader] Short write to:" << filePath;
@@ -356,7 +356,7 @@ bool saveOneAction(const QString& targetDirPath, const QString& projectId,
 
 bool saveActionsBucket(const QString& projectRoot, const QString& projectId,
                        ProjectData& project,
-                       std::vector<ProjectFileBinding>& bucket,
+                       const std::vector<ProjectFileBinding>& bucket,
 
                        ProjectSerializer& serializer,
                        ProjectSaveSnapshot* snapshot = nullptr)
@@ -372,7 +372,7 @@ bool saveActionsBucket(const QString& projectRoot, const QString& projectId,
         const ProjectItem& ev = *binding.rootItem;
         const QString targetDirPath = eventsDir.filePath(project.itemFolderPath(&ev));
         const QString fullPath =
-            QDir(targetDirPath).filePath(NameValidator::objectFileName(ev.name, ev.guid));
+            QDir(targetDirPath).filePath(NameValidator::objectFileName(ev.name(), ev.guid()));
         writtenAbsPaths.insert(BucketFolderStore::pathComparisonKey(fullPath));
 
         if (saveOneAction(targetDirPath, projectId, ev, serializer, snapshot)) {
@@ -455,7 +455,7 @@ bool saveOneS3File(const QString& targetDirPath,
 {
     if (top.type != spec.topType) {
         qWarning() << "[S3Saver] type mismatch in" << spec.folderName << ":"
-                   << top.name << "type=" << static_cast<int>(top.type);
+                   << top.name() << "type=" << static_cast<int>(top.type);
         return false;
     }
 
@@ -464,7 +464,7 @@ bool saveOneS3File(const QString& targetDirPath,
         return false;
     }
 
-    const QString filePath = QDir(targetDirPath).filePath(NameValidator::objectFileName(top.name, top.guid));
+    const QString filePath = QDir(targetDirPath).filePath(NameValidator::objectFileName(top.name(), top.guid()));
     const QJsonObject content = writeS3PayloadByType(top, serializer);
     if (content.isEmpty()) {
         qWarning() << "[S3Saver] serializer returned empty payload for:" << filePath
@@ -473,7 +473,7 @@ bool saveOneS3File(const QString& targetDirPath,
     }
 
     const QJsonObject document = createPackDocument(
-        filePath, ProjectLoaderInternal::s3DocumentType(spec), top.guid.toString(QUuid::WithoutBraces),
+        filePath, ProjectLoaderInternal::s3DocumentType(spec), top.guid().toString(QUuid::WithoutBraces),
         projectId, content, top.documentHeader, snapshot);
     if (!writePackFile(filePath, document, snapshot)) {
         qWarning() << "[S3Saver] short write:" << filePath;
@@ -486,7 +486,7 @@ bool saveS3HierarchyBucket(const QString& projectRoot,
                            const QString& projectId,
                            ProjectData& project,
                            const ProjectLoaderInternal::SingleObjHierarchySpec& spec,
-                           std::vector<ProjectFileBinding>& bucket,
+                           const std::vector<ProjectFileBinding>& bucket,
 
                            ProjectSerializer& serializer,
                            ProjectSaveSnapshot* snapshot = nullptr)
@@ -502,7 +502,7 @@ bool saveS3HierarchyBucket(const QString& projectRoot,
         const ProjectItem& top = *binding.rootItem;
         const QString targetDirPath = hierDir.filePath(project.itemFolderPath(&top));
         const QString fullPath =
-            QDir(targetDirPath).filePath(NameValidator::objectFileName(top.name, top.guid));
+            QDir(targetDirPath).filePath(NameValidator::objectFileName(top.name(), top.guid()));
         writtenAbsPaths.insert(BucketFolderStore::pathComparisonKey(fullPath));
 
         if (saveOneS3File(targetDirPath, projectId, spec, top, serializer, snapshot)) {
@@ -571,7 +571,7 @@ namespace {
 
 QString busPackFileName(const ProjectItem& busItem)
 {
-    return NameValidator::objectFileName(busItem.name, busItem.guid);
+    return NameValidator::objectFileName(busItem.name(), busItem.guid());
 }
 
 bool saveOneBusPack(const QString& projectRoot,
@@ -590,13 +590,13 @@ bool saveOneBusPack(const QString& projectRoot,
     const QJsonObject content = serializer.busPackToJson(busItem);
     if (content.isEmpty()) {
         qWarning() << "[BussesPack] Serializer returned empty payload for bus:"
-                   << busItem.name << "id=" << busItem.objectID;
+                   << busItem.name() << "id=" << busItem.objectID;
         return false;
     }
 
     const QJsonObject document = createPackDocument(
         filePath, QStringLiteral("project.bus"),
-        busItem.guid.toString(QUuid::WithoutBraces), projectId, content,
+        busItem.guid().toString(QUuid::WithoutBraces), projectId, content,
         busItem.documentHeader, snapshot);
     if (!writePackFile(filePath, document, snapshot)) {
         qWarning() << "[BussesPack] Short write to:" << filePath;
@@ -636,10 +636,10 @@ bool saveBussesPacksImpl(const QString& projectRoot,
                 allOk = false;
             }
         }
-        for (const auto& child : node->children) walkAndSave(child.get());
+        for (const auto& child : node->children()) walkAndSave(child.get());
     };
-    if (!project.busses.empty() && project.busses[0].rootItem)
-        walkAndSave(project.busses[0].rootItem.get());
+    if (!project.busses().empty() && project.busses()[0].rootItem)
+        walkAndSave(project.busses()[0].rootItem.get());
 
     const QFileInfoList existing =
         dir.entryInfoList(QStringList() << QStringLiteral("*.vp"), QDir::Files);
@@ -679,31 +679,21 @@ bool saveBussesPacksImpl(const QString& projectRoot,
 // walks the tree via the T3 runtime hooks.
 void ensureDefaultMasterBus(ProjectData& project)
 {
-    if (!project.busses.empty() && project.busses[0].rootItem) {
+    if (!project.busses().empty() && project.busses()[0].rootItem) {
         return;
     }
-    project.busses.clear();
+    project.registry().clearBucket(ItemTypeCatalog::Bucket::Busses);
 
-    auto masterItem = std::make_shared<ProjectItem>(
-        QStringLiteral("Master Bus"), ProjectItem::Type::Bus);
-    masterItem->attachDefaultComponents();
-    masterItem->objectID = project.generateObjectID();
-    masterItem->guid = QUuid::createUuid();
-
-    ProjectFileBinding binding;
-    binding.parentFolder = QStringLiteral("Busses");
-    binding.rootItem     = masterItem;
-    project.setObjectFileLocation(masterItem.get(), nullptr, {});
-    project.busses.push_back(std::move(binding));
-    project.registry().registerSubtree(masterItem.get());
-    project.registry().setRootBindingIndex(masterItem->guid, 0);
+    auto masterItem = project.registry().create(
+        ProjectItem::Type::Bus, QStringLiteral("Master Bus"));
+    project.registry().attachRoot(masterItem, ItemTypeCatalog::Bucket::Busses);
 }
 
 namespace {
 
 QString layerPackFileName(const ProjectItem& layer)
 {
-    return NameValidator::objectFileName(layer.name, layer.guid);
+    return NameValidator::objectFileName(layer.name(), layer.guid());
 }
 
 bool saveOneLayerPack(const QString& directory,
@@ -716,7 +706,7 @@ bool saveOneLayerPack(const QString& directory,
 {
     if (!ProjectLoaderInternal::isLayersBucketRootType(layer.type)) {
         qWarning() << "[LayersPack] saveOneLayerPack called on type not in"
-                   << "Layers bucket:" << layer.name
+                   << "Layers bucket:" << layer.name()
                    << "type=" << static_cast<int>(layer.type);
         return false;
     }
@@ -736,7 +726,7 @@ bool saveOneLayerPack(const QString& directory,
                    << filePath;
         return false;
     }
-    if (serializedItems) serializedItems->insert(layer.guid, data);
+    if (serializedItems) serializedItems->insert(layer.guid(), data);
     if (!parentGuid.isNull()) {
         ParentRef pr;
         pr.kind = ParentRef::Kind::Item;
@@ -748,7 +738,7 @@ bool saveOneLayerPack(const QString& directory,
 
     const QJsonObject document = createPackDocument(
         filePath, QStringLiteral("project.layer"),
-        layer.guid.toString(QUuid::WithoutBraces), projectId, data,
+        layer.guid().toString(QUuid::WithoutBraces), projectId, data,
         layer.documentHeader, snapshot);
     if (!writePackFile(filePath, document, snapshot)) {
         qWarning() << "[LayersPack] Short write to:" << filePath;
@@ -784,10 +774,10 @@ void saveLayerRecursive(const QString& bucketDirectory,
         allOk = false;
     }
 
-    for (size_t i = 0; i < node.children.size(); ++i) {
-        const auto& child = node.children[i];
+    for (size_t i = 0; i < node.children().size(); ++i) {
+        const auto& child = node.children()[i];
         if (!child) continue;
-        saveLayerRecursive(bucketDirectory, projectId, project, *child, node.guid, static_cast<int>(i),
+        saveLayerRecursive(bucketDirectory, projectId, project, *child, node.guid(), static_cast<int>(i),
                                 serializer, snapshot, serializedItems, writtenAbsPaths, wroteCount, allOk);
     }
 }
@@ -795,7 +785,7 @@ void saveLayerRecursive(const QString& bucketDirectory,
 bool saveLayersBucket(const QString& projectRoot,
                               const QString& projectId,
                               ProjectData& project,
-                              std::vector<ProjectFileBinding>& bucket,
+                              const std::vector<ProjectFileBinding>& bucket,
 
                               ProjectSerializer& serializer,
                               QString* errOut,
@@ -859,7 +849,7 @@ bool saveProjectBuckets(const QString& root, ProjectData& project, ProjectSerial
                        QString& error, ProjectSaveSnapshot* snapshot = nullptr,
                        QHash<QUuid, QJsonObject>* serializedItems = nullptr)
 {
-    if (!saveActionsBucket(root, project.projectId, project, project.actions, serializer, snapshot)) {
+    if (!saveActionsBucket(root, project.projectId, project, project.actions(), serializer, snapshot)) {
         error = QStringLiteral("Cannot save Action documents");
         return false;
     }
@@ -870,7 +860,7 @@ bool saveProjectBuckets(const QString& root, ProjectData& project, ProjectSerial
             return false;
         }
     }
-    return saveLayersBucket(root, project.projectId, project, project.layers, serializer, &error, snapshot, serializedItems)
+    return saveLayersBucket(root, project.projectId, project, project.layers(), serializer, &error, snapshot, serializedItems)
         && saveBussesPacksImpl(root, project, serializer, &error, snapshot);
 }
 
@@ -907,7 +897,7 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(this, &ProjectManager::itemMoved, this, refreshGroups);
     initializeRuntimeSync();
     connect(this, &ProjectManager::itemPropertyPreviewed, this, [this](ProjectItem* item) {
-        if (m_itemSaveState && item) m_itemSaveState->recordPreview(item->guid);
+        if (m_itemSaveState && item) m_itemSaveState->recordPreview(item->guid());
     });
     const auto invalidateSaveState = [this] {
         if (m_itemSaveState) m_itemSaveState->invalidate();
@@ -1036,11 +1026,11 @@ const ProjectItem* ProjectManager::findNameConflict(const QString& name,
         if (conflict || !item) return;
         if (item != excludeItem
             && namespaceForType(item->type) == ns
-            && item->name == name) {
+            && item->name() == name) {
             conflict = item;
             return;
         }
-        for (const auto& child : item->children) {
+        for (const auto& child : item->children()) {
             if (conflict) return;
             walk(child.get());
         }
@@ -1082,17 +1072,17 @@ QString ProjectManager::suggestUniqueName(ProjectItem::Type type,
     const auto siblingConflict = [&](const QString& candidate) {
         const auto conflicts = [&](const ProjectItem* item) {
             return item && item != excludeItem && namespaceForType(item->type) == ns
-                && item->name.compare(candidate, sensitivity) == 0;
+                && item->name().compare(candidate, sensitivity) == 0;
         };
         if (parent) {
-            return std::any_of(parent->children.begin(), parent->children.end(),
+            return std::any_of(parent->children().begin(), parent->children().end(),
                 [&](const auto& child) { return conflicts(child.get()); });
         }
         if (!m_currentProject) return false;
         const auto* bucket = m_currentProject->getBucketForType(type);
         if (!bucket) return false;
         return std::any_of(bucket->begin(), bucket->end(), [&](const auto& binding) {
-            return conflicts(binding.rootItem.get()) && !binding.rootItem->parent
+            return conflicts(binding.rootItem.get()) && !binding.rootItem->parent()
                 && (ns == NameNamespace::AudioNode || !ItemTypeCatalog::isFolderAddressable(type)
                     || m_currentProject->itemFolderPath(binding.rootItem.get())
                            .compare(folderPath, Qt::CaseInsensitive) == 0);
@@ -1150,10 +1140,10 @@ QString ProjectManager::suggestUniqueFolderName(
 ProjectItem* ProjectManager::findDirectoryItem(const QString& dirName) const
 {
     if (!m_currentProject || !m_currentProject->root) return nullptr;
-    for (auto& child : m_currentProject->root->children) {
-        if (child->name == dirName) return child.get();
-        for (auto& wuChild : child->children) {
-            if (wuChild->name == dirName) return wuChild.get();
+    for (auto& child : m_currentProject->root->children()) {
+        if (child->name() == dirName) return child.get();
+        for (auto& wuChild : child->children()) {
+            if (wuChild->name() == dirName) return wuChild.get();
         }
     }
     return nullptr;
@@ -1417,7 +1407,7 @@ static bool wouldCreateHierarchyCycle(const ProjectItem* item, const ProjectItem
         if (cursor == item) {
             return true;
         }
-        cursor = cursor->parent;
+        cursor = cursor->parent();
     }
     return false;
 }
@@ -1430,7 +1420,7 @@ static int countContainerAncestors(const ProjectItem* node)
         if (cursor->type == ProjectItem::Type::Layer) {
             ++depth;
         }
-        cursor = cursor->parent;
+        cursor = cursor->parent();
     }
     return depth;
 }
@@ -1441,7 +1431,7 @@ static int computeMaxContainerDepthAfterAttach(const ProjectItem* node, int base
 
     const int currentDepth = baseDepth + (node->type == ProjectItem::Type::Layer ? 1 : 0);
     int maxDepth = currentDepth;
-    for (const auto& child : node->children) {
+    for (const auto& child : node->children()) {
         maxDepth = std::max(maxDepth, computeMaxContainerDepthAfterAttach(child.get(), currentDepth));
     }
     return maxDepth;
@@ -1470,13 +1460,13 @@ static bool validatePlacement(ProjectItem::Type childType,
     }
 
     if (!canProjectItemAcceptChildren(parent)) {
-        return fail(QString("'%1' cannot contain child items.").arg(parent->name));
+        return fail(QString("'%1' cannot contain child items.").arg(parent->name()));
     }
 
     if (!ItemTypeCatalog::canBeChildOf(childType, parent->type)) {
         return fail(instance
-            ? QString("'%1' cannot be placed under '%2'.").arg(instance->name, parent->name)
-            : QString("This item cannot be placed under '%1'.").arg(parent->name));
+            ? QString("'%1' cannot be placed under '%2'.").arg(instance->name(), parent->name())
+            : QString("This item cannot be placed under '%1'.").arg(parent->name()));
     }
 
     const int baseContainerDepth = countContainerAncestors(parent);
@@ -1499,9 +1489,9 @@ TimelineValidation validateNewAuthoring(const ProjectManager& manager,
 {
     QHash<QUuid, const ProjectItem*> subtree;
     const auto collect = [&](auto&& self, const ProjectItem* node) -> void {
-        if (!node || subtree.contains(node->guid)) return;
-        subtree.insert(node->guid, node);
-        for (const auto& child : node->children)
+        if (!node || subtree.contains(node->guid())) return;
+        subtree.insert(node->guid(), node);
+        for (const auto& child : node->children())
             self(self, child.get());
     };
     collect(collect, &item);
@@ -1540,7 +1530,7 @@ bool ProjectManager::validateMoveConstraints(const ProjectItem* item, const Proj
     if (wouldCreateHierarchyCycle(item, newParent)) {
         if (reason) {
             *reason = QString("Move failed: '%1' cannot be moved into itself or its descendants.")
-                          .arg(item->name);
+                          .arg(item->name());
         }
         return false;
     }
@@ -2077,13 +2067,13 @@ std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
     const auto checkItem = [&](auto&& self, ProjectItem& item, int order) -> bool {
         const QString path = root.relativeFilePath(project.objectFilePath(&item));
         auto document = serializer.itemDocument(item, project.projectId, order,
-                                                itemSaveState.savedItem(item.guid));
+                                                itemSaveState.savedItem(item.guid()));
         if (document.isEmpty()) {
             if (error) *error = serializer.lastError();
             return {};
         }
         if (!upgraded) {
-            const auto id = item.guid.toString(QUuid::WithoutBraces);
+            const auto id = item.guid().toString(QUuid::WithoutBraces);
             const auto source = baseline->validation.documentById(id);
             const auto preserved = ProjectSerializer::preserveOmittedDefaults(document, source);
             if (preserved != document) {
@@ -2092,9 +2082,9 @@ std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
             }
         }
         if (!documents.contains(path)) missingDocument = true;
-        else if (documents.value(path) != document) baseline->normalizedDocuments.insert(item.guid);
-        for (size_t i = 0; i < item.children.size(); ++i)
-            if (!self(self, *item.children[i], static_cast<int>(i))) return {};
+        else if (documents.value(path) != document) baseline->normalizedDocuments.insert(item.guid());
+        for (size_t i = 0; i < item.children().size(); ++i)
+            if (!self(self, *item.children()[i], static_cast<int>(i))) return {};
         return true;
     };
     for (const auto bucket : ItemTypeCatalog::allBuckets()) {
@@ -2291,8 +2281,8 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
             const auto serialized = serializer.projectItemToJson(*item, false);
             if (serialized.isEmpty()) return fail(serializer.lastError());
             plan.serializedItems.insert(guid, serialized);
-            while (item && stagedProject.objectFilePath(item).isEmpty()) item = item->parent;
-            if (item) documentItems.insert(item->guid);
+            while (item && stagedProject.objectFilePath(item).isEmpty()) item = item->parent();
+            if (item) documentItems.insert(item->guid());
         }
         for (const auto& path : m_externalSavePaths) {
             const auto document = baseline->validation.documents().value(path);
@@ -2633,11 +2623,11 @@ bool initializeRootFieldGroups(ProjectData& project, ProjectItem& item)
 {
     if (!PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.type))
         return true;
-    const auto* master = project.busses.empty()
-        ? nullptr : project.busses.front().rootItem.get();
-    if (!master || master->type != ProjectItem::Type::Bus || master->guid.isNull())
+    const auto* master = project.busses().empty()
+        ? nullptr : project.busses().front().rootItem.get();
+    if (!master || master->type != ProjectItem::Type::Bus || master->guid().isNull())
         return false;
-    item.fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
+    item.fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
     ConversionDefaults::applyRootDefaults(project, item.fieldGroups.conversion);
     return true;
 }
@@ -2785,7 +2775,7 @@ bool ProjectManager::moveEntriesToFolder(const QList<ProjectItem*>& items,
         const auto* binding = findFileBindingForItem(*m_currentProject, item);
         if (!binding || binding->parentFolder != bucket
             || !ItemTypeCatalog::isFolderAddressable(item->type)) return false;
-        if (item->parent) {
+        if (item->parent()) {
             if (std::find(allowed.begin(), allowed.end(), item->type) == allowed.end()) return false;
             const auto authoring = validateNewAuthoring(*this, *item, nullptr);
             if (!authoring) {
@@ -2798,7 +2788,7 @@ bool ProjectManager::moveEntriesToFolder(const QList<ProjectItem*>& items,
     for (auto* folder : folders) folderMoves.push_back({folder, destination, bucket});
     std::vector<std::unique_ptr<TransactionalUndoCommand>> commands;
     for (auto* item : unique)
-        if (item->parent) commands.push_back(std::make_unique<MoveItemCommand>(item, bucket));
+        if (item->parent()) commands.push_back(std::make_unique<MoveItemCommand>(item, bucket));
     return executePhysicalMoves(itemMoves, folderMoves,
         makeMoveCommand(std::move(commands), tr("Move items")));
 }
@@ -2833,7 +2823,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
     }
 
     const bool isTopLevelCreate = (parent == nullptr);
-    std::vector<ProjectFileBinding>* targetBucket = nullptr;
+    const std::vector<ProjectFileBinding>* targetBucket = nullptr;
     QString targetFolderName;
     if (isTopLevelCreate) {
         if (!m_currentProject) {
@@ -2899,8 +2889,11 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
     const QString createName = suggestUniqueName(type, name, nullptr, {}, parent, path);
     if (createName.isEmpty()) return nullptr;
 
-    auto newItem = std::make_shared<ProjectItem>(createName, type);
-    newItem->attachDefaultComponents();
+    auto newItem = m_currentProject
+        ? m_currentProject->registry().create(type, createName)
+        : std::make_shared<ProjectItem>(createName, type);
+    if (!newItem) return nullptr;
+    if (!m_currentProject) newItem->attachDefaultComponents();
     if (auto* conversion = newItem->comp<VConversion>())
         conversion->config = ConversionDefaults::newPreset();
     if (auto* variable = newItem->comp<VVariable>())
@@ -2928,9 +2921,9 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             emit errorOccurred(targets.message);
             return nullptr;
         }
-        newItem->parent = parent;
+        if (m_currentProject) m_currentProject->registry().setDetachedParent(*newItem, parent);
         const auto placement = TimelineEditing::validateClipPlacement(this, newItem.get(), timeline->clips);
-        newItem->parent = nullptr;
+        if (m_currentProject) m_currentProject->registry().setDetachedParent(*newItem, nullptr);
         if (!placement) {
             emit errorOccurred(placement.message);
             return nullptr;
@@ -2943,24 +2936,14 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
     }
     auto identityGuard = guardFieldGroupIdentities(m_currentProject, type);
 
-    if (m_currentProject) {
-        newItem->objectID = m_currentProject->generateObjectID();
-    }
-
-    newItem->guid = QUuid::createUuid();
-
     if (isTopLevelCreate) {
         if (!initializeRootFieldGroups(*m_currentProject, *newItem))
             return nullptr;
-        newItem->parent = nullptr;
         if (ProjectLoaderInternal::isLayersBucketRootType(type)) {
             newItem->parentRef = ParentRef{};
             newItem->parentRef.kind = ParentRef::Kind::Root;
         }
 
-        ProjectFileBinding binding;
-        binding.parentFolder = targetFolderName;
-        binding.rootItem = newItem;
         PhysicalFolder* parentFolder = nullptr;
         if (!path.isEmpty()) {
             const QString normalized = QDir::fromNativeSeparators(path);
@@ -2984,14 +2967,13 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
                 parentFolder = folder;
             }
         }
-        targetBucket->push_back(std::move(binding));
-        m_currentProject->registry().registerSubtree(newItem.get());
-        m_currentProject->registry().setRootBindingIndex(newItem->guid, targetBucket->size() - 1);
+        if (!m_currentProject->registry().attachRoot(
+                newItem, ItemTypeCatalog::bucketOf(type), parentFolder))
+            return nullptr;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type)
             && (!validateFieldGroupProject(*m_currentProject).ok()
                 || !refreshFieldGroupDerivedViews(*m_currentProject))) {
-            m_currentProject->registry().unregisterSubtree(newItem.get());
-            targetBucket->pop_back();
+            m_currentProject->registry().detach(newItem->guid());
             return nullptr;
         }
 
@@ -3039,8 +3021,13 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
     }
 
     const QString createName = suggestUniqueName(ProjectItem::Type::Sound, name, nullptr, {}, parent);
-    auto newItem = std::make_shared<ProjectItem>(createName, ProjectItem::Type::Sound, relativePath, sourceID);
-    newItem->attachDefaultComponents();
+    auto newItem = m_currentProject
+        ? m_currentProject->registry().create(ProjectItem::Type::Sound, createName)
+        : std::make_shared<ProjectItem>(createName, ProjectItem::Type::Sound, relativePath, sourceID);
+    if (!newItem) return nullptr;
+    newItem->sourcePath = relativePath;
+    newItem->sourceID = sourceID;
+    if (!m_currentProject) newItem->attachDefaultComponents();
     const auto authoring = validateNewAuthoring(*this, *newItem, parent);
     if (!authoring) {
         emit errorOccurred(authoring.message);
@@ -3057,12 +3044,6 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
                 *newItem, LanguageContextService::instance().language()));
     }
 
-    if (m_currentProject) {
-        newItem->objectID = m_currentProject->generateObjectID();
-    }
-
-    newItem->guid = QUuid::createUuid();
-
     if (!restoreItemInternal(parent, newItem)) {
         return nullptr;
     }
@@ -3071,15 +3052,15 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
 
     QString ownerName = QStringLiteral("NULL");
     if (m_currentProject) {
-        if (auto* binding = findFileBindingForItem(*m_currentProject, newItem.get())) {
-            if (binding->rootItem) ownerName = binding->rootItem->name;
+        if (const auto* binding = findFileBindingForItem(*m_currentProject, newItem.get())) {
+            if (binding->rootItem) ownerName = binding->rootItem->name();
         }
     }
     qDebug() << "[ProjectManager::createAudioItem] Created item:" << name
              << "sourceID:" << sourceID
-             << "parent:" << parent->name
+             << "parent:" << parent->name()
              << "ownerPack:" << ownerName
-             << "parent->children.size():" << parent->children.size();
+             << "parent->children.size():" << parent->children().size();
     
     emit itemCreated(newItem.get());
     return newItem.get();
@@ -3098,14 +3079,15 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
         return nullptr;
     }
 
-    std::vector<ProjectFileBinding>* targetBucket =
+    const std::vector<ProjectFileBinding>* targetBucket =
         m_currentProject->getBucketForType(ProjectItem::Type::Sound);
     if (!targetBucket) return nullptr;
-    const QString targetFolderName = m_currentProject->folderNameForBucket(targetBucket);
 
     const QString createName = suggestUniqueName(ProjectItem::Type::Sound, name);
-    auto newItem = std::make_shared<ProjectItem>(createName, ProjectItem::Type::Sound, relativePath, sourceID);
-    newItem->attachDefaultComponents();
+    auto newItem = m_currentProject->registry().create(ProjectItem::Type::Sound, createName);
+    if (!newItem) return nullptr;
+    newItem->sourcePath = relativePath;
+    newItem->sourceID = sourceID;
     if (!initializeRootFieldGroups(*m_currentProject, *newItem))
         return nullptr;
     auto identityGuard = guardFieldGroupIdentities(m_currentProject, ProjectItem::Type::Sound);
@@ -3119,24 +3101,15 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
                 *newItem, LanguageContextService::instance().language()));
     }
 
-    newItem->objectID = m_currentProject->generateObjectID();
-    newItem->guid = QUuid::createUuid();
-
-    newItem->parent = nullptr;
     newItem->markDirty();
     newItem->parentRef = ParentRef{};
     newItem->parentRef.kind = ParentRef::Kind::Root;
 
-    ProjectFileBinding binding;
-    binding.parentFolder = targetFolderName;
-    binding.rootItem = newItem;
-    targetBucket->push_back(std::move(binding));
-    m_currentProject->registry().registerSubtree(newItem.get());
-    m_currentProject->registry().setRootBindingIndex(newItem->guid, targetBucket->size() - 1);
+    if (!m_currentProject->registry().attachRoot(newItem, ItemTypeCatalog::Bucket::Layers))
+        return nullptr;
     if (!validateFieldGroupProject(*m_currentProject).ok()
         || !refreshFieldGroupDerivedViews(*m_currentProject)) {
-        m_currentProject->registry().unregisterSubtree(newItem.get());
-        targetBucket->pop_back();
+        m_currentProject->registry().detach(newItem->guid());
         return nullptr;
     }
 
@@ -3176,9 +3149,9 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
             std::vector<ProjectItem::Type> residualClaimants;
             std::function<void(ProjectItem*)> collectClaimants = [&](ProjectItem* pi) {
                 if (!pi) return;
-                if (pi != item && pi->name == fromName)
+                if (pi != item && pi->name() == fromName)
                     residualClaimants.push_back(pi->type);
-                for (auto& child : pi->children) collectClaimants(child.get());
+                for (auto& child : pi->children()) collectClaimants(child.get());
             };
             for (auto* binding : project->allFileBindings())
                 if (binding && binding->rootItem)
@@ -3227,7 +3200,7 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
                             resyncItemToRuntime(pi);
                     }
                 }
-                for (auto& child : pi->children) relinkActions(child.get());
+                for (auto& child : pi->children()) relinkActions(child.get());
             };
             for (auto* binding : project->allFileBindings())
                 if (binding && binding->rootItem)
@@ -3240,17 +3213,17 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
         ProjectData* project = self.currentProject();
         if (project)
             AttenuationStore::notifyReferencesChanged(
-                project, item->guid, &self, {QStringLiteral("attenuationRef")});
+                project, item->guid(), &self, {QStringLiteral("attenuationRef")});
     }
 }
 
 bool ProjectManager::renameItem(ProjectItem* item, const QString& newName, QString* error)
 {
     if (!item) return false;
-    const QString oldName = item->name;
+    const QString oldName = item->name();
     if (!renameItemInternal(item, newName, RenamePolicy::ResolveConflicts, error)) return false;
-    if (oldName != item->name)
-        UndoRedoManager::instance().push(new RenameProjectItemCommand(item, oldName, item->name));
+    if (oldName != item->name())
+        UndoRedoManager::instance().push(new RenameProjectItemCommand(item, oldName, item->name()));
     return true;
 }
 
@@ -3269,11 +3242,11 @@ bool ProjectManager::prepareItemRename(ProjectItem* item, const QString& request
         if (error) *error = message;
         return false;
     };
-    if (!item || !m_currentProject || findItemByGuid(item->guid) != item)
+    if (!item || !m_currentProject || findItemByGuid(item->guid()) != item)
         return fail(tr("The object no longer exists."));
     const bool resolveConflicts = policy == RenamePolicy::ResolveConflicts;
     newName = requestedName.normalized(QString::NormalizationForm_C);
-    if (item->name == newName) return true;
+    if (item->name() == newName) return true;
 
     NameValidator::Result vr;
     if (!NameValidator::validateItemName(newName, item->type, &vr)) {
@@ -3284,7 +3257,7 @@ bool ProjectManager::prepareItemRename(ProjectItem* item, const QString& request
                             || item->type == ProjectItem::Type::Variable)) {
         newName = suggestUniqueName(item->type, newName, item);
     }
-    if (item->name == newName) return true;
+    if (item->name() == newName) return true;
 
     if (const ProjectItem* conflict = findNameConflict(newName, item->type, item)) {
         return fail(nameConflictMessage(newName, item->type, *conflict));
@@ -3317,7 +3290,7 @@ bool ProjectManager::prepareItemRename(ProjectItem* item, const QString& request
                     current->objectID, {after[index]}, renamedLookup);
                 if (!cycleError.isEmpty()) return fail(cycleError);
             }
-            for (const auto& child : current->children)
+            for (const auto& child : current->children())
                 if (child) pending.push_back(child.get());
         }
     }
@@ -3327,7 +3300,7 @@ bool ProjectManager::prepareItemRename(ProjectItem* item, const QString& request
 bool ProjectManager::renameItemInternal(ProjectItem* item, const QString& requestedName,
                                        RenamePolicy policy, QString* error)
 {
-    if (!item || !m_currentProject || findItemByGuid(item->guid) != item) return false;
+    if (!item || !m_currentProject || findItemByGuid(item->guid()) != item) return false;
     QString newName;
     QString reason;
     if (!prepareItemRename(item, requestedName, policy, newName, &reason)) {
@@ -3336,11 +3309,11 @@ bool ProjectManager::renameItemInternal(ProjectItem* item, const QString& reques
         return false;
     }
     if (error) error->clear();
-    if (item->name == newName) return true;
+    if (item->name() == newName) return true;
 
-    QString oldName = item->name;
-    item->name = newName;
-    m_currentProject->registry().updateCallableName(item, oldName);
+    QString oldName = item->name();
+    if (!m_currentProject->registry().rename(item->guid(), newName))
+        return false;
 
     applyRenameSideEffects(item, oldName, newName);
 
@@ -3361,7 +3334,7 @@ bool ProjectManager::isReferencedAttenuation(ProjectItem* item, int* refCount, Q
     if (!project)
         return false;
     const VAttenuation* def =
-        AttenuationStore::find(project, item->guid, item->name);
+        AttenuationStore::find(project, item->guid(), item->name());
     if (!def)
         return false;
     const int refs = AttenuationStore::referenceCount(project, *def->hostItem(), error);
@@ -3379,11 +3352,11 @@ QList<ProjectItem*> ProjectManager::uniqueItemsByGuid(const QList<ProjectItem*>&
     QList<ProjectItem*> unique;
     QSet<QUuid> seen;
     for (ProjectItem* item : items) {
-        if (!item || item->guid.isNull() || findItemByGuid(item->guid) != item)
+        if (!item || item->guid().isNull() || findItemByGuid(item->guid()) != item)
             return {};
-        if (seen.contains(item->guid))
+        if (seen.contains(item->guid()))
             continue;
-        seen.insert(item->guid);
+        seen.insert(item->guid());
         unique.append(item);
     }
     return unique;
@@ -3396,7 +3369,7 @@ QList<ProjectItem*> ProjectManager::normalizeSubtreeItems(const QList<ProjectIte
     QList<ProjectItem*> roots;
     for (ProjectItem* item : unique) {
         bool covered = false;
-        for (ProjectItem* parent = item->parent; parent; parent = parent->parent) {
+        for (ProjectItem* parent = item->parent(); parent; parent = parent->parent()) {
             if (selected.contains(parent)) {
                 covered = true;
                 break;
@@ -3492,7 +3465,7 @@ private:
             std::vector<std::pair<ProjectItem*, bool>> dirtyState;
             const auto capture = [&](const auto& self, ProjectItem* item) -> void {
                 dirtyState.emplace_back(item, item->dirtyBit);
-                for (const auto& child : item->children) self(self, child.get());
+                for (const auto& child : item->children()) self(self, child.get());
             };
             for (const auto* binding : project_->allFileBindings())
                 capture(capture, binding->rootItem.get());
@@ -3507,14 +3480,14 @@ private:
             };
             for (size_t index = 0; index < static_cast<size_t>(items_.size()); ++index) {
                 auto* item = items_.at(static_cast<qsizetype>(index));
-                if (manager.findItemByGuid(item->guid) != item) {
+                if (manager.findItemByGuid(item->guid()) != item) {
                     revert();
                     return false;
                 }
                 if (index == deletions_.size())
                     deletions_.push_back(std::make_unique<DeleteProjectItemCommand>(item));
                 deletions_[index]->redo();
-                if (manager.findItemByGuid(item->guid)) {
+                if (manager.findItemByGuid(item->guid())) {
                     revert();
                     return false;
                 }
@@ -3567,13 +3540,13 @@ bool ProjectManager::deleteEntries(const QList<ProjectItem*>& items,
         for (const auto* binding : project.documentBindingsUnderFolder(folder)) {
             if (auto* item = findItemByGuid(binding->guid)) {
                 selected.append(item);
-                contained.insert(item->guid);
+                contained.insert(item->guid());
             }
         }
     }
     const auto gather = [&](const ProjectItem* item, QSet<QUuid>& guids, const auto& self) -> void {
-        guids.insert(item->guid);
-        for (const auto& child : item->children) self(child.get(), guids, self);
+        guids.insert(item->guid());
+        for (const auto& child : item->children()) self(child.get(), guids, self);
     };
     for (auto* item : items) gather(item, contained, gather);
     const auto roots = normalizeSubtreeItems(selected);
@@ -3643,7 +3616,7 @@ bool ProjectManager::moveItem(ProjectItem* item, ProjectItem* newParent)
 
 bool ProjectManager::moveItems(const QList<ProjectItem*>& items, ProjectItem* newParent)
 {
-    if (!m_currentProject || !newParent || findItemByGuid(newParent->guid) != newParent)
+    if (!m_currentProject || !newParent || findItemByGuid(newParent->guid()) != newParent)
         return false;
     const auto unique = uniqueItemsByGuid(items);
     if (!items.isEmpty() && unique.isEmpty()) return false;
@@ -3651,10 +3624,10 @@ bool ProjectManager::moveItems(const QList<ProjectItem*>& items, ProjectItem* ne
     std::vector<PhysicalItemMove> physicalMoves;
     for (auto* item : unique) {
         if (isMonoRootBucketRoot(item)) {
-            emit errorOccurred(QString("Cannot move '%1': it is the root of a single-root bucket").arg(item->name));
+            emit errorOccurred(QString("Cannot move '%1': it is the root of a single-root bucket").arg(item->name()));
             return false;
         }
-        if (item->parent == newParent) continue;
+        if (item->parent() == newParent) continue;
         QString reason;
         if (!validateMoveConstraints(item, newParent, &reason)) {
             emit errorOccurred(reason);
@@ -3682,24 +3655,24 @@ bool ProjectManager::moveItemToBucketRoot(ProjectItem* item, const QString& buck
     }
 
     if (isMonoRootBucketRoot(item)) {
-        emit errorOccurred(QString("Cannot move '%1': it is the root of a single-root bucket").arg(item->name));
+        emit errorOccurred(QString("Cannot move '%1': it is the root of a single-root bucket").arg(item->name()));
         return false;
     }
 
     const std::vector<ProjectItem::Type> allowed = allowedTopLevelTypesForBucket(bucketFolder);
     if (std::find(allowed.begin(), allowed.end(), item->type) == allowed.end()) {
         emit errorOccurred(QString("'%1' cannot be placed at the top level of '%2'.")
-                               .arg(item->name, bucketFolder));
+                               .arg(item->name(), bucketFolder));
         return false;
     }
 
-    ProjectFileBinding* owner = findFileBindingForItem(*m_currentProject, item);
+    const ProjectFileBinding* owner = findFileBindingForItem(*m_currentProject, item);
     if (!owner || owner->parentFolder != bucketFolder) {
         emit errorOccurred(QString("'%1' belongs to a different section than '%2'.")
-                               .arg(item->name, bucketFolder));
+                               .arg(item->name(), bucketFolder));
         return false;
     }
-    if (!item->parent) return true;
+    if (!item->parent()) return true;
 
     if (ItemTypeCatalog::isFolderAddressable(item->type))
         return moveEntriesToFolder({item}, {}, bucketFolder, {});
@@ -3751,7 +3724,7 @@ bool ProjectManager::canCreateItem(ProjectItem* parent, ProjectItem::Type type,
         const auto* facts = ItemTypeCatalog::factsOrNull(type);
         return facts && facts->topLevelCreatable && m_currentProject->getBucketForType(type);
     }
-    if (findItemByGuid(parent->guid) != parent
+    if (findItemByGuid(parent->guid()) != parent
         || !validatePlacement(type, parent, nullptr, nullptr)
         || !validateStructuralPlacement(type, parent)) return false;
     if (parent->type == ProjectItem::Type::Track || parent->type == ProjectItem::Type::Segment) {
@@ -3772,11 +3745,11 @@ bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selecti
     };
     if (!m_currentProject || selection.isEmpty())
         return fail(QStringLiteral("Select objects to group in an open project."));
-    ProjectItem* commonParent = selection.front() ? selection.front()->parent : nullptr;
+    ProjectItem* commonParent = selection.front() ? selection.front()->parent() : nullptr;
     if (!commonParent || !canCreateItem(commonParent, containerType))
         return fail(QStringLiteral("That parent cannot be created here."));
     for (ProjectItem* sel : selection) {
-        if (!sel || findItemByGuid(sel->guid) != sel || sel->parent != commonParent
+        if (!sel || findItemByGuid(sel->guid()) != sel || sel->parent() != commonParent
             || !canBeChildOf(sel->type, containerType))
             return fail(QStringLiteral("Select compatible sibling objects under one parent to group."));
         const auto authoring = validateNewAuthoring(*this, *sel, commonParent);
@@ -3789,12 +3762,12 @@ bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selecti
         if (containerType == ProjectItem::Type::Bus) {
             std::function<bool(const ProjectItem*, int)> fits = [&](const ProjectItem* node, int level) {
                 if (level > 8) return false;
-                for (const auto& child : node->children)
+                for (const auto& child : node->children())
                     if (!fits(child.get(), level + 1)) return false;
                 return true;
             };
             int level = 2;
-            for (auto* parent = commonParent; parent; parent = parent->parent) ++level;
+            for (auto* parent = commonParent; parent; parent = parent->parent()) ++level;
             if (!fits(sel, level))
                 return fail(QStringLiteral("Bus hierarchy depth limit (8) exceeded."));
         }
@@ -3812,7 +3785,7 @@ ProjectItem* ProjectManager::createParentContainer(const QList<ProjectItem*>& se
         return nullptr;
     }
     const auto targets = uniqueItemsByGuid(selection);
-    ProjectItem* commonParent = targets.front()->parent;
+    ProjectItem* commonParent = targets.front()->parent();
     NameValidator::Result validity;
     if (!NameValidator::validateItemName(name, containerType, &validity)) {
         emit errorOccurred(NameValidator::resultMessage(validity));
@@ -3874,7 +3847,7 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
     VActionStep action;
     action.type = actionType;
     action.targetObjectID = target->objectID;
-    action.targetName = target->name;
+    action.targetName = target->name();
 
     const uint32_t actionObjectID = actionItem->objectID;
     const std::vector<VActionStep> newSteps{action};
@@ -3952,7 +3925,7 @@ std::vector<ProjectItem*> ProjectManager::createActionsTargeting(
     }
     for (ProjectItem* target : unique) {
         QString name = QStringLiteral("%1_%2")
-                                 .arg(actionNamePrefix(actionType), target->name)
+                                 .arg(actionNamePrefix(actionType), target->name())
                                  .left(NameValidator::MAX_NAME_LENGTH - 5);
         name.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_]+")), QStringLiteral("_"));
         while (name.endsWith(QLatin1Char('_'))) name.chop(1);
@@ -3975,27 +3948,27 @@ std::vector<ProjectItem*> ProjectManager::createActionsTargeting(
 bool ProjectManager::isMonoRootBucketRoot(const ProjectItem* item) const
 {
     if (!item) return false;
-    if (item->parent != nullptr) return false;
+    if (item->parent() != nullptr) return false;
     if (!m_currentProject) return false;
-    if (m_currentProject->busses.empty()) return false;
-    return item == m_currentProject->busses[0].rootItem.get();
+    if (m_currentProject->busses().empty()) return false;
+    return item == m_currentProject->busses()[0].rootItem.get();
 }
 
 bool ProjectManager::ensureTrackChildClip(ProjectItem* track, ProjectItem* child)
 {
     const auto* timeline = track->comp<VTrack>();
     if (!timeline || std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
-            [child](const Clip& clip) { return clip.targetGuid == child->guid; }))
+            [child](const Clip& clip) { return clip.targetGuid == child->guid(); }))
         return true;
     const auto duration = TimelineCoordinates::fromSeconds(
-        1.0, TimelineEditing::timeSpecForTrackParent(track->parent));
+        1.0, TimelineEditing::timeSpecForTrackParent(track->parent()));
     if (!duration) {
         emit errorOccurred(duration.validation.message);
         return false;
     }
     Clip clip;
     clip.clipGuid = QUuid::createUuid();
-    clip.targetGuid = child->guid;
+    clip.targetGuid = child->guid();
     clip.duration = std::max<int64_t>(1, duration.value);
     const auto result = TimelineEditing::addClip(this, track, std::move(clip));
     if (!result.success)
@@ -4028,23 +4001,35 @@ bool ProjectManager::restoreItemInternal(
         return false;
     const auto* parentSelection = parent->comp<VSelection>();
     const auto oldSelections = parentSelection ? std::optional(parentSelection->selections) : std::nullopt;
-    ProjectItem* oldParent = item->parent;
     const ParentRef oldParentRef = item->parentRef;
-    item->parent = parent;
-    const int childCount = static_cast<int>(parent->children.size());
+    const int childCount = static_cast<int>(parent->children().size());
     const int installedIndex = insertIndex >= 0 && insertIndex <= childCount
         ? insertIndex : childCount;
     const bool wasRegistered = m_currentProject
-        && m_currentProject->registry().item(item->guid) == item.get();
-    parent->children.insert(parent->children.begin() + installedIndex, item);
-    if (m_currentProject && !wasRegistered)
-        m_currentProject->registry().registerSubtree(item.get());
+        && m_currentProject->registry().item(item->guid()) == item.get();
+    const bool wasRoot = wasRegistered && item->parent() == nullptr;
+    const auto oldRootIndex = wasRoot ? m_currentProject->registry().rootBindingIndex(item->guid()) : std::nullopt;
+    PhysicalFolder* oldRootFolder = wasRoot ? m_currentProject->objectFolder(item.get()) : nullptr;
+    if (!m_currentProject) return false;
+    if (wasRegistered) {
+        if (!m_currentProject->registry().move(item->guid(), parent->guid(), installedIndex))
+            return false;
+    } else {
+        if (!m_currentProject->registry().attach(item, parent->guid(), installedIndex))
+            return false;
+    }
     const auto rollback = [&] {
-        parent->children.erase(parent->children.begin() + installedIndex);
-        if (m_currentProject && !wasRegistered)
-            m_currentProject->registry().unregisterSubtree(item.get());
+        if (wasRoot) {
+            auto detached = m_currentProject->registry().detach(item->guid());
+            if (detached) {
+                m_currentProject->registry().attachRoot(
+                    std::move(detached), ItemTypeCatalog::bucketOf(item->type),
+                    oldRootFolder, oldRootIndex ? static_cast<int>(*oldRootIndex) : -1);
+            }
+        } else if (!wasRegistered) {
+            m_currentProject->registry().detach(item->guid());
+        }
         if (oldSelections) parent->comp<VSelection>()->selections = *oldSelections;
-        item->parent = oldParent;
         item->parentRef = oldParentRef;
     };
     if (parent->type == ProjectItem::Type::Container) {
@@ -4060,14 +4045,14 @@ bool ProjectManager::restoreItemInternal(
         if (rows.empty()) {
             if (!restoreExactRows
                 && !PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-                    *parent, item->guid)) {
+                    *parent, item->guid())) {
                 rollback();
                 return false;
             }
         } else {
             for (const auto& row : rows) {
                 if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-                        *parent, item->guid, row)) {
+                        *parent, item->guid(), row)) {
                     rollback();
                     return false;
                 }
@@ -4081,8 +4066,8 @@ bool ProjectManager::restoreItemInternal(
         item->parentRef = ParentRef{};
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(parent->type)) {
             item->parentRef.kind = ParentRef::Kind::Item;
-            item->parentRef.guid = parent->guid;
-            item->parentRef.documentId = parent->guid;
+            item->parentRef.guid = parent->guid();
+            item->parentRef.documentId = parent->guid();
         }
     }
 
@@ -4150,7 +4135,7 @@ ProjectItem* ProjectManager::findItemByRuntimeStableId(harken::studio::types::Ob
             }
             found = item;
         }
-        for (auto& child : item->children) walk(child.get());
+        for (auto& child : item->children()) walk(child.get());
     };
     for (auto* binding : m_currentProject->allFileBindings())
         if (binding && binding->rootItem && !ambiguous)
@@ -4175,7 +4160,7 @@ bool ProjectManager::canSetClipboard(const QList<ProjectItem*>& items) const
     if (roots.isEmpty())
         return false;
     for (ProjectItem* it : roots) {
-        if (!isClipboardEligible(it) || it->guid.isNull())
+        if (!isClipboardEligible(it) || it->guid().isNull())
             return false;
         if (!validateNewAuthoring(*this, *it, nullptr))
             return false;
@@ -4205,7 +4190,7 @@ int ProjectManager::setClipboard(const QList<ProjectItem*>& items, ClipboardOp o
     }
     guids.reserve(static_cast<size_t>(roots.size()));
     for (ProjectItem* it : roots) {
-        guids.push_back(it->guid);
+        guids.push_back(it->guid());
         if (serializer) {
             const auto json = serializer->projectItemToJson(*it);
             auto snapshot = std::make_shared<ProjectItem>();
@@ -4255,8 +4240,8 @@ ProjectItem* ProjectManager::resolvePasteParent(ProjectItem* target, ProjectItem
 {
     if (!target) return nullptr;
     if (canBeChildOf(childType, target->type)) return target;
-    if (target->parent && canBeChildOf(childType, target->parent->type))
-        return target->parent;
+    if (target->parent() && canBeChildOf(childType, target->parent()->type))
+        return target->parent();
     return nullptr;
 }
 
@@ -4293,28 +4278,19 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
     }
 
     QHash<QUuid, QUuid> guidMap;
-    std::function<void(const ProjectItem*, ProjectItem*)> remint =
-        [&](const ProjectItem* source, ProjectItem* node) {
-        if (!source || !node) return;
-        const QUuid oldGuid = source->guid;
-        node->guid     = QUuid::createUuid();
-        guidMap.insert(oldGuid, node->guid);
-        node->objectID = m_currentProject->generateObjectID();
-        const size_t count = std::min(source->children.size(), node->children.size());
-        for (size_t i = 0; i < count; ++i)
-            remint(source->children[i].get(), node->children[i].get());
-    };
-    remint(src, clone.get());
-    clone->name = suggestUniqueName(src->type, src->name, nullptr, {}, parent, folderPath);
+    QHash<uint32_t, uint32_t> objectIdMap;
+    m_currentProject->registry().remintDetachedSubtree(*clone, &guidMap, &objectIdMap);
+    m_currentProject->registry().setDetachedName(
+        *clone, suggestUniqueName(src->type, src->name(), nullptr, {}, parent, folderPath));
     std::function<void(ProjectItem*)> remintInternalEntities = [&](ProjectItem* node) {
         if (!node) return;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node->type)) {
             node->parentRef = ParentRef{};
-            if (node->parent
-                && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node->parent->type)) {
+            if (node->parent()
+                && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node->parent()->type)) {
                 node->parentRef.kind = ParentRef::Kind::Item;
-                node->parentRef.guid = node->parent->guid;
-                node->parentRef.documentId = node->parent->guid;
+                node->parentRef.guid = node->parent()->guid();
+                node->parentRef.documentId = node->parent()->guid();
             }
         }
         if (node->type == ProjectItem::Type::Container) {
@@ -4349,8 +4325,19 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
         if (auto* sound = node->comp<VSound>())
             SoundSourceSemantics::remintEntries(*sound);
         if (auto* mix = node->comp<VMixNode>()) {
+            for (auto& send : mix->sends) {
+                send.id = QUuid::createUuid();
+                send.targetBusID = objectIdMap.value(send.targetBusID, send.targetBusID);
+            }
+            for (auto& sidechain : mix->sidechains) {
+                sidechain.id = QUuid::createUuid();
+                sidechain.targetBusID = objectIdMap.value(sidechain.targetBusID, sidechain.targetBusID);
+            }
             auto bindings = mix->bindings.entries();
-            for (auto& binding : bindings) binding.guid = QUuid::createUuid();
+            for (auto& binding : bindings) {
+                binding.guid = QUuid::createUuid();
+                binding.variable = guidMap.value(binding.variable, binding.variable);
+            }
             mix->bindings.replace(std::move(bindings));
             remintEffectIdentities(*node);
         }
@@ -4365,7 +4352,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             for (Marker& marker : timeline->markers.items) {
                 marker.markerGuid = QUuid::createUuid();
             }
-        for (auto& child : node->children)
+        for (const auto& child : node->children())
             remintInternalEntities(child.get());
     };
     remintInternalEntities(clone.get());
@@ -4373,7 +4360,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
         emit errorOccurred(referenceError);
         return nullptr;
     }
-    clone->parent = nullptr;
+    m_currentProject->registry().setDetachedParent(*clone, nullptr);
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type))
         clone->parentRef = ParentRef{};
     PhysicalFolder* folder = parent ? m_currentProject->objectFolder(parent)
@@ -4381,7 +4368,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
             ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(clone->type)), folderPath);
     const auto locate = [&](auto&& self, const ProjectItem* item) -> void {
         m_currentProject->setObjectFileLocation(item, folder, {});
-        for (const auto& child : item->children)
+        for (const auto& child : item->children())
             if (child) self(self, child.get());
     };
     locate(locate, clone.get());
@@ -4397,7 +4384,7 @@ public:
         : TransactionalUndoCommand(QObject::tr("Copy clip target"), nullptr, false)
         , manager_(manager)
         , projectId_(manager.currentProject()->projectId)
-        , parentGuid_(parent->guid)
+        , parentGuid_(parent->guid())
         , item_(std::move(item))
         , locations_(std::move(locations))
     {}
@@ -4412,7 +4399,7 @@ private:
         if (!parent || parent->type != ProjectItem::Type::Track)
             return false;
         if (redo) {
-            if (manager_.findItemByGuid(item_->guid))
+            if (manager_.findItemByGuid(item_->guid()))
                 return false;
             std::vector<QUuid> installed;
             for (auto it = locations_.cbegin(); it != locations_.cend(); ++it) {
@@ -4427,8 +4414,8 @@ private:
             ProjectManager::restoreReferencesFromLog(references_, project);
             emit manager_.itemCreated(item_.get());
         } else {
-            if (manager_.findItemByGuid(item_->guid) != item_.get()
-                || item_->parent != parent
+            if (manager_.findItemByGuid(item_->guid()) != item_.get()
+                || item_->parent() != parent
                 || !manager_.deleteItemInternal(parent, item_, &index_, &references_))
                 return false;
             emit manager_.itemDeleted(item_.get());
@@ -4454,8 +4441,8 @@ std::unique_ptr<TransactionalUndoCommand> ProjectManager::makeClipTargetCloneCom
     if (!m_currentProject || !source || !destinationTrack
         || destinationTrack->type != ProjectItem::Type::Track
         || !ItemTypeCatalog::isTimelineClipTarget(source->type)
-        || findItemByGuid(source->guid) != source
-        || findItemByGuid(destinationTrack->guid) != destinationTrack) {
+        || findItemByGuid(source->guid()) != source
+        || findItemByGuid(destinationTrack->guid()) != destinationTrack) {
         if (error) *error = tr("The clip target or destination Track is unavailable.");
         return {};
     }
@@ -4476,8 +4463,8 @@ std::unique_ptr<TransactionalUndoCommand> ProjectManager::makeClipTargetCloneCom
     while (!pending.empty()) {
         auto* item = pending.back();
         pending.pop_back();
-        locations.insert(item->guid, m_currentProject->documentBindings.take(item->guid));
-        for (const auto& child : item->children) pending.push_back(child.get());
+        locations.insert(item->guid(), m_currentProject->documentBindings.take(item->guid()));
+        for (const auto& child : item->children()) pending.push_back(child.get());
     }
     if (clone) *clone = copy.get();
     return std::make_unique<CloneClipTargetCommand>(
@@ -4503,9 +4490,9 @@ bool ProjectManager::canPasteClipboard(ProjectItem* target) const
         if (!PlayablePropertyAuthoringV1::validateContainerOccurrences(*parent)) return false;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(src->type)) {
             if (m_clipboardOp == ClipboardOp::Cut)
-                placements.push_back({src->guid, parent->guid});
+                placements.push_back({src->guid(), parent->guid()});
             else
-                copies.push_back({src, parent->guid});
+                copies.push_back({src, parent->guid()});
         }
         if (m_clipboardOp == ClipboardOp::Cut) {
             QString reason;
@@ -4581,12 +4568,12 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
         std::vector<PastePair> pairs;
         pairs.reserve(sources.size());
         for (const ProjectItem* source : sources) {
-            ProjectItem* src = findItemByGuid(source->guid);
+            ProjectItem* src = findItemByGuid(source->guid());
             ProjectItem* parent = resolvePasteParent(target, src->type);
             QString reason;
             if (!parent || !validateMoveConstraints(src, parent, &reason)) {
                 emit errorOccurred(reason.isEmpty()
-                    ? QString("Cannot paste '%1' here.").arg(src->name)
+                    ? QString("Cannot paste '%1' here.").arg(src->name())
                     : reason);
                 return result;
             }
@@ -4594,12 +4581,12 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
         }
         std::vector<PhysicalItemMove> physicalMoves;
         for (const PastePair& p : pairs) {
-            if (p.src->parent != p.parent && ItemTypeCatalog::isFolderAddressable(p.src->type))
+            if (p.src->parent() != p.parent && ItemTypeCatalog::isFolderAddressable(p.src->type))
                 physicalMoves.push_back({p.src, m_currentProject->objectFolder(p.parent)});
         }
         std::vector<std::unique_ptr<TransactionalUndoCommand>> moves;
         for (const PastePair& p : pairs)
-            if (p.src->parent != p.parent)
+            if (p.src->parent() != p.parent)
                 moves.push_back(std::make_unique<MoveItemCommand>(p.src, p.parent));
         if (!executePhysicalMoves(physicalMoves, {},
                 makeMoveCommand(std::move(moves), tr("Cut / Paste")))) return result;
@@ -4619,7 +4606,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
             return result;
         }
         if (!parent) {
-            emit errorOccurred(QString("Cannot paste '%1' here.").arg(src->name));
+            emit errorOccurred(QString("Cannot paste '%1' here.").arg(src->name()));
             return result;
         }
         // Bus fan-out / depth limits apply to a pasted clone exactly as they do
@@ -4644,7 +4631,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
         auto identityGuard = guardFieldGroupIdentities(m_currentProject, p.src->type);
         auto clone = cloneSubtreeDetached(p.src, p.parent, {}, m_clipboardSerializer.get());
         if (!clone || !restoreItemInternal(p.parent, clone)) {
-            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(p.src->name));
+            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(p.src->name()));
             break;
         }
         identityGuard.dismiss();
@@ -4689,7 +4676,7 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
         auto identityGuard = guardFieldGroupIdentities(m_currentProject, src->type);
         auto clone = cloneSubtreeDetached(src, nullptr, {}, m_clipboardSerializer.get());
         if (!clone) {
-            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name));
+            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name()));
             break;
         }
         if (copy.rootGroups) {
@@ -4701,18 +4688,18 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
             clone->parentRef = ParentRef{};
             clone->parentRef.kind = ParentRef::Kind::Root;
         }
-        ProjectFileBinding binding;
-        binding.parentFolder = bucketFolder;
-        binding.rootItem     = clone;
-        bucket->push_back(std::move(binding));
-        m_currentProject->registry().registerSubtree(clone.get());
-        m_currentProject->registry().setRootBindingIndex(clone->guid, bucket->size() - 1);
+        const auto* bucketFacts = ItemTypeCatalog::bucketFactsForFolder(bucketFolder);
+        if (!bucketFacts
+            || !m_currentProject->registry().attachRoot(
+                clone, bucketFacts->bucket, m_currentProject->objectFolder(clone.get()))) {
+            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name()));
+            break;
+        }
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type)
             && (!validateFieldGroupProject(*m_currentProject).ok()
                 || !refreshFieldGroupDerivedViews(*m_currentProject))) {
-            m_currentProject->registry().unregisterSubtree(clone.get());
-            bucket->pop_back();
-            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name));
+            m_currentProject->registry().detach(clone->guid());
+            emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name()));
             break;
         }
 
@@ -4743,17 +4730,17 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
     if (!m_currentProject || !item
         || !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
         return fail(QStringLiteral("A field group definition is required"));
-    if (findItemByGuid(item->guid) != item)
+    if (findItemByGuid(item->guid()) != item)
         return fail(QStringLiteral("Field group definition is not in the project"));
     const auto validation = validateFieldGroupProject(*m_currentProject, replacements);
     if (!validation.ok()) return fail(validation.diagnostics.front().message);
     const auto groupsFor = [&](const ProjectItem& definition) {
         const auto replacement = std::find_if(replacements.begin(), replacements.end(),
-            [&](const auto& snapshot) { return snapshot.definition == definition.guid; });
+            [&](const auto& snapshot) { return snapshot.definition == definition.guid(); });
         return replacement == replacements.end() ? &definition.fieldGroups : &replacement->groups;
     };
     const auto view = buildFieldGroupProjectView(*m_currentProject, groupsFor);
-    const auto identity = toFieldGroupGuid(item->guid);
+    const auto identity = toFieldGroupGuid(item->guid());
     const auto found = std::find_if(view.definitions.begin(), view.definitions.end(),
         [&](const auto& definition) {
             return definition.guid == identity;
@@ -4761,7 +4748,7 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
     if (found == view.definitions.end())
         return fail(QStringLiteral("Field group definition is not in the project"));
     const FieldGroupResolver resolver(view.definitions,
-        toFieldGroupGuid(m_currentProject->busses.front().rootItem->guid));
+        toFieldGroupGuid(m_currentProject->busses().front().rootItem->guid()));
     std::vector<FieldGroupScope> scopes{std::nullopt};
     for (const auto& platform : m_currentProject->platforms)
         scopes.push_back(toFieldGroupGuid(platform.id));
@@ -4832,22 +4819,22 @@ bool ProjectManager::canDuplicateItems(const QList<ProjectItem*>& items) const
     if (roots.isEmpty())
         return false;
     for (ProjectItem* src : roots) {
-        if (!isDuplicable(src) || src->guid.isNull())
+        if (!isDuplicable(src) || src->guid().isNull())
             return false;
-        if (!validateNewAuthoring(*this, *src, src->parent))
+        if (!validateNewAuthoring(*this, *src, src->parent()))
             return false;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(src->type)
             && !validateFieldGroupProject(*m_currentProject).ok()) return false;
         if (!validatePlaybackReferences(*src, nullptr)) return false;
-        if (src->parent && !validatePlacement(src->type, src->parent, src, nullptr))
+        if (src->parent() && !validatePlacement(src->type, src->parent(), src, nullptr))
             return false;
-        if (!src->parent) {
+        if (!src->parent()) {
             const ProjectFileBinding* owner = findFileBindingForItem(*m_currentProject, src);
             if (!owner || !m_currentProject->getBucketForFolder(owner->parentFolder))
                 return false;
         } else if (src->type == ProjectItem::Type::Bus) {
             QString reason;
-            if (!validateStructuralPlacement(src->type, src->parent, &reason, nullptr))
+            if (!validateStructuralPlacement(src->type, src->parent(), &reason, nullptr))
                 return false;
         }
     }
@@ -4886,18 +4873,18 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
 {
     if (!m_currentProject) { emit errorOccurred("No project loaded."); return nullptr; }
     if (!src) return nullptr;
-    const auto authoring = validateNewAuthoring(*this, *src, src->parent);
+    const auto authoring = validateNewAuthoring(*this, *src, src->parent());
     if (!authoring) {
         emit errorOccurred(authoring.message);
         return nullptr;
     }
 
     auto identityGuard = guardFieldGroupIdentities(m_currentProject, src->type);
-    auto clone = cloneSubtreeDetached(src, src->parent,
+    auto clone = cloneSubtreeDetached(src, src->parent(),
                                      m_currentProject->itemFolderPath(src));
     if (!clone) return nullptr;
 
-    if (ProjectItem* parent = src->parent) {
+    if (ProjectItem* parent = src->parent()) {
         if (src->type == ProjectItem::Type::Bus) {
             QString reason;
             if (!validateStructuralPlacement(src->type, parent, &reason, nullptr)) {
@@ -4915,11 +4902,13 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
         return clone.get();
     }
 
-    ProjectFileBinding* owner = findFileBindingForItem(*m_currentProject, src);
-    auto* bucket = owner ? m_currentProject->getBucketForFolder(owner->parentFolder)
+    const ProjectFileBinding* owner = findFileBindingForItem(*m_currentProject, src);
+    const auto* bucket = owner ? m_currentProject->getBucketForFolder(owner->parentFolder)
                          : nullptr;
-    if (!bucket) {
-        emit errorOccurred(QString("Cannot duplicate '%1': it has no owning section.").arg(src->name));
+    const auto* bucketFacts = owner ? ItemTypeCatalog::bucketFactsForFolder(owner->parentFolder)
+                                    : nullptr;
+    if (!bucket || !bucketFacts) {
+        emit errorOccurred(QString("Cannot duplicate '%1': it has no owning section.").arg(src->name()));
         return nullptr;
     }
 
@@ -4927,17 +4916,13 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
         clone->parentRef = ParentRef{};
         clone->parentRef.kind = ParentRef::Kind::Root;
     }
-    ProjectFileBinding binding;
-    binding.parentFolder = owner->parentFolder;
-    binding.rootItem     = clone;
-    bucket->push_back(std::move(binding));
-    m_currentProject->registry().registerSubtree(clone.get());
-    m_currentProject->registry().setRootBindingIndex(clone->guid, bucket->size() - 1);
+    if (!m_currentProject->registry().attachRoot(
+            clone, bucketFacts->bucket, m_currentProject->objectFolder(clone.get())))
+        return nullptr;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type)
         && (!validateFieldGroupProject(*m_currentProject).ok()
             || !refreshFieldGroupDerivedViews(*m_currentProject))) {
-        m_currentProject->registry().unregisterSubtree(clone.get());
-        bucket->pop_back();
+        m_currentProject->registry().detach(clone->guid());
         return nullptr;
     }
 
@@ -4969,13 +4954,13 @@ bool ProjectManager::canPasteProperties(const ProjectItem* source, const QList<P
 {
     if (!m_currentProject || !source || !source->comp<VMixNode>() || targets.isEmpty())
         return false;
-    if (findItemByGuid(source->guid) != source
+    if (findItemByGuid(source->guid()) != source
         && std::none_of(m_clipboardCopies.begin(), m_clipboardCopies.end(),
             [source](const auto& copy) { return copy.item.get() == source; }))
         return false;
     for (ProjectItem* target : targets) {
         if (!target || target->type != source->type || !target->comp<VMixNode>()
-            || findItemByGuid(target->guid) != target)
+            || findItemByGuid(target->guid()) != target)
             return false;
     }
     return true;
@@ -5008,14 +4993,14 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
     std::set<harken::studio::project_schema::AuthoringGuid> deleted;
     std::function<void(ProjectItem*)> collect = [&](ProjectItem* item) {
         if (!item) return;
-        deleted.insert(toFieldGroupGuid(item->guid));
-        for (const auto& child : item->children) collect(child.get());
+        deleted.insert(toFieldGroupGuid(item->guid()));
+        for (const auto& child : item->children()) collect(child.get());
     };
     collect(deletedRoot);
     const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(project);
-    const auto* fallback = deletedRoot->parent && deletedRoot->parent->type == ProjectItem::Type::Bus
-        ? deletedRoot->parent : (project.busses.empty() ? nullptr : project.busses.front().rootItem.get());
-    const auto fallbackGuid = fallback ? toFieldGroupGuid(fallback->guid) : harken::studio::project_schema::AuthoringGuid{};
+    const auto* fallback = deletedRoot->parent() && deletedRoot->parent()->type == ProjectItem::Type::Bus
+        ? deletedRoot->parent() : (project.busses().empty() ? nullptr : project.busses().front().rootItem.get());
+    const auto fallbackGuid = fallback ? toFieldGroupGuid(fallback->guid()) : harken::studio::project_schema::AuthoringGuid{};
     std::vector<DeletedSubtreeRefLog::FieldGroupRef> result;
     const auto editActive = [](auto& group, bool root, const auto& edit) {
         bool sharedActive = root || group.shared.mode == FieldGroupMode::Local;
@@ -5032,7 +5017,7 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
         if (sharedActive && group.shared.localHistory) edit(*group.shared.localHistory);
     };
     for (auto* item : source->definitions) {
-        if (deleted.contains(toFieldGroupGuid(item->guid))) continue;
+        if (deleted.contains(toFieldGroupGuid(item->guid()))) continue;
         const bool root = source->parentDefinition.at(item) == nullptr;
         auto after = item->fieldGroups;
         editActive(after.output, root, [&](OutputFieldGroup& output) {
@@ -5064,7 +5049,7 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
             ledger.replace(std::move(effects));
         });
         if (after != item->fieldGroups)
-            result.push_back({item->guid, item->fieldGroups, std::move(after)});
+            result.push_back({item->guid(), item->fieldGroups, std::move(after)});
     }
     return result;
 }
@@ -5078,8 +5063,8 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     if (!PlayablePropertyAuthoringV1::validateContainerOccurrences(*parent))
         return false;
 
-    auto it = std::find(parent->children.begin(), parent->children.end(), item);
-    if (it == parent->children.end()) return false;
+    auto it = std::find(parent->children().begin(), parent->children().end(), item);
+    if (it == parent->children().end()) return false;
 
     if (auto* project = currentProject()) {
         std::vector<FieldGroupDefinitionSnapshot> candidates;
@@ -5099,11 +5084,11 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     if (parent->type == ProjectItem::Type::Container) {
         removedOccurrences =
             PlayablePropertyAuthoringV1::removeContainerChildOccurrences(
-                *parent, item->guid);
+                *parent, item->guid());
     }
 
     if (removedIndex) {
-        *removedIndex = static_cast<int>(std::distance(parent->children.begin(), it));
+        *removedIndex = static_cast<int>(std::distance(parent->children().begin(), it));
     }
 
     // Extension point ④: detach the bus subtree from the engine BusTree while
@@ -5113,29 +5098,25 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     if (item->type == ProjectItem::Type::Bus) {
         std::function<void(ProjectItem*)> demat = [&](ProjectItem* node) {
             if (!node) return;
-            for (auto& child : node->children) demat(child.get());
+            for (auto& child : node->children()) demat(child.get());
             if (node->type == ProjectItem::Type::Bus)
                 dematerializeRuntime(node);
         };
         demat(item.get());
     }
 
-    parent->children.erase(it);
+    ProjectData* project = currentProject();
+    if (!project) return false;
+    auto detached = project->registry().detach(item->guid());
+    if (!detached) return false;
     parent->markDirty();
 
-    ProjectData* project = currentProject();
-    if (project)
     {
-        project->registry().unregisterSubtree(item.get());
-        DeletedSubtreeRefLog log = cleanupReferencesToDeletedSubtree(item.get(), project);
+        DeletedSubtreeRefLog log = cleanupReferencesToDeletedSubtree(detached.get(), project);
         if (previousSelections)
             log.selections.push_back({parent->objectID, *previousSelections});
         log.containerChildOccurrences = std::move(removedOccurrences);
         if (outLog) *outLog = std::move(log);
-    } else if (outLog) {
-        if (previousSelections)
-            outLog->selections.push_back({parent->objectID, *previousSelections});
-        outLog->containerChildOccurrences = std::move(removedOccurrences);
     }
 
     return true;
@@ -5151,7 +5132,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
     };
     auto clipTargetIllegal = [&](const ProjectItem* owner, const Clip& clip) {
         const ProjectItem* target = resolve(clip.targetGuid);
-        return !target || target->parent != owner
+        return !target || target->parent() != owner
             || !ItemTypeCatalog::isTimelineClipTarget(target->type);
     };
     auto gridTargetIllegal = [](const ProjectItem& owner, const QUuid& target) {
@@ -5206,7 +5187,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
                 emit self.itemPropertyChanged(owner, QStringLiteral("transitions"));
             }
         }
-        for (auto& child : owner->children) scrubPlaybackRefs(child.get());
+        for (auto& child : owner->children()) scrubPlaybackRefs(child.get());
     };
     for (auto* binding : project->allFileBindings())
         if (binding && binding->rootItem)
@@ -5336,9 +5317,9 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
     {
         std::function<void(ProjectItem*)> gather = [&](ProjectItem* pi) {
             if (!pi) return;
-            deletedGuids.insert(pi->guid);
+            deletedGuids.insert(pi->guid());
             if (pi->objectID != 0) deletedObjects.insert(pi->objectID, pi);
-            for (auto& child : pi->children) gather(child.get());
+            for (auto& child : pi->children()) gather(child.get());
         };
         gather(deletedRoot);
     }
@@ -5362,7 +5343,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
     // master bus when the root has no parent. Only meaningful for bus deletes,
     // but harmless otherwise since no output ref will match a non-bus id set.
     const uint32_t fallbackBusID =
-        deletedRoot->parent ? deletedRoot->parent->objectID : kMasterBusID;
+        deletedRoot->parent() ? deletedRoot->parent()->objectID : kMasterBusID;
 
     std::function<void(ProjectItem*)> scrub = [&](ProjectItem* pi) {
         if (!pi) return;
@@ -5416,7 +5397,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
             }
         }
 
-        for (auto& child : pi->children) scrub(child.get());
+        for (auto& child : pi->children()) scrub(child.get());
     };
 
     for (auto* binding : project->allFileBindings())
@@ -5453,7 +5434,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(ProjectIt
             std::erase_if(rows, [&](const BusRoute& row) { return deletedObjects.contains(row.targetBusID); });
             return rows;
         };
-        const BusSendState after{owner->guid, keep(before->sends), keep(before->sidechains)};
+        const BusSendState after{owner->guid(), keep(before->sends), keep(before->sidechains)};
         if (after == *before || !restoreBusSendState(*owner, after)) return;
         log.sends.push_back({owner->objectID, before->sends, before->sidechains, after.sends, after.sidechains});
         owner->markDirty();
@@ -5485,7 +5466,7 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
                 stack.pop_back();
                 if (!item) continue;
                 if (item->objectID == objectID) return item;
-                for (auto& child : item->children)
+                for (auto& child : item->children())
                     stack.push_back(child.get());
             }
         }
@@ -5536,7 +5517,7 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
         auto* owner = findById(ref.ownerObjectID);
         const auto current = owner ? captureBusSendState(*owner) : std::nullopt;
         if (!current || current->sends != ref.sendsAfter || current->sidechains != ref.sidechainsAfter
-            || !restoreBusSendState(*owner, {owner->guid, ref.sendsBefore, ref.sidechainsBefore})) continue;
+            || !restoreBusSendState(*owner, {owner->guid(), ref.sendsBefore, ref.sidechainsBefore})) continue;
         owner->markDirty();
         self.applyBusRuntimeState(owner);
         emit self.busChanged(owner->objectID, QStringLiteral("send"));
@@ -5607,87 +5588,44 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
     }
 }
 
-ProjectFileBinding* ProjectManager::findRootBinding(ProjectData* project, const ProjectItem* item)
+const ProjectFileBinding* ProjectManager::findRootBinding(ProjectData* project, const ProjectItem* item)
 {
     if (!project || !item) return nullptr;
-    // Bindings register by bucket folder, so scan the file buckets instead of
-    // inferring ownership from the root type.
-    std::vector<ProjectFileBinding>* buckets[] = {
-        &project->layers, &project->actions, &project->attenuationItems,
-        &project->busses, &project->variables, &project->effectItems, &project->conversionItems };
-    for (auto* bucket : buckets) {
-        for (auto& binding : *bucket) {
-            if (binding.rootItem.get() == item) return &binding;
-        }
-    }
-    return nullptr;
+    return findFileBindingByRootGuid(*project, item->guid().toString(QUuid::WithoutBraces));
 }
 
 bool ProjectManager::detachRootBinding(ProjectData* project, const ProjectItem* item, RootBindingSlot* out)
 {
     if (!project || !item || !out) return false;
-    std::vector<ProjectFileBinding>* buckets[] = {
-        &project->layers, &project->actions, &project->attenuationItems,
-        &project->busses, &project->variables, &project->effectItems, &project->conversionItems };
-    for (auto* bucket : buckets) {
-        for (size_t i = 0; i < bucket->size(); ++i) {
-            if ((*bucket)[i].rootItem.get() == item) {
-                out->binding = (*bucket)[i];
-                out->index = static_cast<int>(i);
-                bucket->erase(bucket->begin() + i);
-                if (out->binding.rootItem) {
-                    if (out->binding.rootItem->parent == nullptr)
-                        project->registry().unregisterSubtree(out->binding.rootItem.get());
-                    else
-                        project->registry().removeRootBindingIndex(out->binding.rootItem->guid);
-                }
-                for (size_t j = i; j < bucket->size(); ++j) {
-                    if ((*bucket)[j].rootItem)
-                        project->registry().setRootBindingIndex((*bucket)[j].rootItem->guid, j);
-                }
-                return true;
-            }
-        }
-    }
-    return false;
+    const ProjectFileBinding* binding = findRootBinding(project, item);
+    if (!binding) return false;
+    const auto idx = project->registry().rootBindingIndex(item->guid());
+    out->binding = *binding;
+    out->index = idx ? static_cast<int>(*idx) : -1;
+    return project->registry().detach(item->guid()) != nullptr;
 }
 
 bool ProjectManager::attachRootBinding(ProjectData* project, const RootBindingSlot& slot)
 {
     if (!project || !slot.valid()) return false;
-    auto* bucket = project->getBucketForFolder(slot.binding.parentFolder);
-    if (!bucket) return false;
+    const auto* facts = ItemTypeCatalog::bucketFactsForFolder(slot.binding.parentFolder);
+    if (!facts) return false;
     const auto& root = *slot.binding.rootItem;
     if (root.type == ProjectItem::Type::Action || root.type == ProjectItem::Type::Variable) {
-        if (!NameValidator::validateItemName(root.name, root.type)
-            || !project->findItemsBySelector(root.name, root.type).empty())
+        if (!NameValidator::validateItemName(root.name(), root.type)
+            || !project->findItemsBySelector(root.name(), root.type).empty())
             return false;
     }
-    const int insertAt = slot.index < 0 ? static_cast<int>(bucket->size())
-        : std::min(slot.index, static_cast<int>(bucket->size()));
     ProjectItem* item = slot.binding.rootItem.get();
-    ProjectItem* oldParent = item->parent;
     const ParentRef oldParentRef = item->parentRef;
-    const bool wasRegistered = project->registry().item(item->guid) == item;
-    bucket->insert(bucket->begin() + insertAt, slot.binding);
-    item->parent = nullptr;
-    if (!wasRegistered) project->registry().registerSubtree(item);
-    for (size_t j = static_cast<size_t>(insertAt); j < bucket->size(); ++j) {
-        if ((*bucket)[j].rootItem)
-            project->registry().setRootBindingIndex((*bucket)[j].rootItem->guid, j);
-    }
+    if (!project->registry().attachRoot(
+            slot.binding.rootItem, facts->bucket, project->objectFolder(item), slot.index))
+        return false;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         item->parentRef = ParentRef{};
         if (!validateFieldGroupProject(*project).ok()
             || !refreshFieldGroupDerivedViews(*project)) {
-            bucket->erase(bucket->begin() + insertAt);
-            if (!wasRegistered) project->registry().unregisterSubtree(item);
-            else project->registry().removeRootBindingIndex(item->guid);
-            for (size_t j = static_cast<size_t>(insertAt); j < bucket->size(); ++j) {
-                if ((*bucket)[j].rootItem)
-                    project->registry().setRootBindingIndex((*bucket)[j].rootItem->guid, j);
-            }
-            item->parent = oldParent;
+            project->registry().detach(item->guid());
             item->parentRef = oldParentRef;
             return false;
         }
@@ -5745,7 +5683,7 @@ bool ProjectManager::moveItemInternal(
     bool createDefaultClip)
 {
     if (!item || !newParent) return false;
-    if (item->parent == newParent) return true;
+    if (item->parent() == newParent) return true;
 
     QString reason;
     if (!validateMoveConstraints(item, newParent, &reason)) {
@@ -5753,7 +5691,7 @@ bool ProjectManager::moveItemInternal(
         return false;
     }
 
-    ProjectItem* oldParent = item->parent;
+    ProjectItem* oldParent = item->parent();
     if (!oldParent) return false;
     if (newParent->type != ProjectItem::Type::Container
         && restoredDestination)
@@ -5762,12 +5700,12 @@ bool ProjectManager::moveItemInternal(
         || !PlayablePropertyAuthoringV1::validateContainerOccurrences(*newParent))
         return false;
 
-    auto it = std::find_if(oldParent->children.begin(), oldParent->children.end(),
+    auto it = std::find_if(oldParent->children().begin(), oldParent->children().end(),
                            [item](const std::shared_ptr<ProjectItem>& ptr) { return ptr.get() == item; });
-    if (it == oldParent->children.end()) return false;
+    if (it == oldParent->children().end()) return false;
 
     std::shared_ptr<ProjectItem> itemRef = *it;
-    const auto originalIndex = std::distance(oldParent->children.begin(), it);
+    const auto originalIndex = std::distance(oldParent->children().begin(), it);
     const ParentRef oldParentRef = item->parentRef;
     const auto* oldSelection = oldParent->comp<VSelection>();
     const auto* newSelection = newParent->comp<VSelection>();
@@ -5778,7 +5716,7 @@ bool ProjectManager::moveItemInternal(
     if (oldParent->type == ProjectItem::Type::Container) {
         removedRows =
             PlayablePropertyAuthoringV1::removeContainerChildOccurrences(
-                *oldParent, item->guid);
+                *oldParent, item->guid());
     }
 
     // Extension point ④: buses commit the reparent to the engine BusTree
@@ -5791,26 +5729,29 @@ bool ProjectManager::moveItemInternal(
         }
     }
 
-    oldParent->children.erase(it);
-    itemRef->parent = newParent;
     const bool hasFieldGroups =
         PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type);
     if (hasFieldGroups) {
         itemRef->parentRef = ParentRef{};
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(newParent->type)) {
             itemRef->parentRef.kind = ParentRef::Kind::Item;
-            itemRef->parentRef.guid = newParent->guid;
-            itemRef->parentRef.documentId = newParent->guid;
+            itemRef->parentRef.guid = newParent->guid();
+            itemRef->parentRef.documentId = newParent->guid();
         }
     }
-    const int childCount = static_cast<int>(newParent->children.size());
+    const int childCount = static_cast<int>(newParent->children().size());
     const int installedIndex = insertIndex >= 0 && insertIndex <= childCount
         ? insertIndex : childCount;
-    newParent->children.insert(newParent->children.begin() + installedIndex, itemRef);
+    if (!m_currentProject
+        || !m_currentProject->registry().move(item->guid(), newParent->guid(), installedIndex)) {
+        itemRef->parentRef = oldParentRef;
+        if (oldSelections) oldParent->comp<VSelection>()->selections = *oldSelections;
+        if (newSelections) newParent->comp<VSelection>()->selections = *newSelections;
+        return false;
+    }
     const auto rollback = [&] {
-        newParent->children.erase(newParent->children.begin() + installedIndex);
-        oldParent->children.insert(oldParent->children.begin() + originalIndex, itemRef);
-        itemRef->parent = oldParent;
+        m_currentProject->registry().move(
+            item->guid(), oldParent->guid(), static_cast<int>(originalIndex));
         itemRef->parentRef = oldParentRef;
         if (oldSelections) oldParent->comp<VSelection>()->selections = *oldSelections;
         if (newSelections) newParent->comp<VSelection>()->selections = *newSelections;
@@ -5819,7 +5760,7 @@ bool ProjectManager::moveItemInternal(
         && (!restoreEmptySourceOccurrences || restoredDestination)) {
         SelectionEntry row;
         if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(
-            *newParent, item->guid, restoredDestination, &row)) {
+            *newParent, item->guid(), restoredDestination, &row)) {
             rollback();
             return false;
         }
@@ -5901,9 +5842,9 @@ bool ProjectManager::restoreFieldGroupsInternal(
 {
     if (!item || !m_currentProject) return false;
     const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*m_currentProject);
-    const auto found = source->byQtGuid.find(item->guid);
+    const auto found = source->byQtGuid.find(item->guid());
     if (found == source->byQtGuid.end() || found->second != item) return false;
-    const auto prepared = prepareFieldGroupRestore(*m_currentProject, item->guid,
+    const auto prepared = prepareFieldGroupRestore(*m_currentProject, item->guid(),
                                                      replacement, expectedBefore);
     if (!prepared.ok()) return false;
     if (!prepared.changed) return true;
@@ -5979,7 +5920,7 @@ uint32_t outputBusIdFromSnapshot(
     const ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot)
 {
     if (!item || !snapshot.ok()) return 0;
-    const auto guid = toFieldGroupGuid(item->guid);
+    const auto guid = toFieldGroupGuid(item->guid());
     const auto owner = snapshot.objects.find(guid);
     const auto effective = snapshot.definitions.find(guid);
     if (owner == snapshot.objects.end() || owner->second != item
@@ -5999,7 +5940,7 @@ float ProjectManager::aggregatePitchForItem(
     const ProjectItem* item, const ProjectItem* outputBus) const
 {
     float accum = 0.0f;
-    for (const ProjectItem* p = item; p; p = p->parent) {
+    for (const ProjectItem* p = item; p; p = p->parent()) {
         if (const auto* m = p->comp<VMixNode>())
             accum += m->pitch;
     }
@@ -6007,7 +5948,7 @@ float ProjectManager::aggregatePitchForItem(
     while (bus && bus->comp<VBus>()) {
         if (const auto* m = bus->comp<VMixNode>())
             accum += m->pitch;
-        bus = bus->parent;
+        bus = bus->parent();
     }
     return accum;
 }
@@ -6015,7 +5956,7 @@ float ProjectManager::aggregatePitchForItem(
 void ProjectManager::pushItemPitchLive(ProjectItem* item)
 {
     if (!item || item->type != ProjectItem::Type::Sound) return;
-    AudioEngine::instance().setVoicePitchByName(item->name, aggregatePitchForItem(item));
+    AudioEngine::instance().setVoicePitchByName(item->name(), aggregatePitchForItem(item));
 }
 
 void ProjectManager::pushItemPitchLive(
@@ -6023,7 +5964,7 @@ void ProjectManager::pushItemPitchLive(
 {
     if (!item || item->type != ProjectItem::Type::Sound) return;
     AudioEngine::instance().setVoicePitchByName(
-        item->name, aggregatePitchForItem(item, findBusItem(outputBusIdFromSnapshot(item, snapshot))));
+        item->name(), aggregatePitchForItem(item, findBusItem(outputBusIdFromSnapshot(item, snapshot))));
 }
 
 void ProjectManager::propagateItemPitchLive(ProjectItem* item)
@@ -6032,7 +5973,7 @@ void ProjectManager::propagateItemPitchLive(ProjectItem* item)
     const auto snapshot = currentFieldGroupSnapshot(m_currentProject.get());
     const auto visit = [&](ProjectItem* node, const auto& self) -> void {
         pushItemPitchLive(node, snapshot);
-        for (const auto& child : node->children)
+        for (const auto& child : node->children())
             self(child.get(), self);
     };
     visit(item, visit);
@@ -6041,7 +5982,7 @@ void ProjectManager::propagateItemPitchLive(ProjectItem* item)
 float ProjectManager::aggregateVolumeDbForItem(const ProjectItem* item) const
 {
     float accum = 0.0f;
-    for (const ProjectItem* p = item; p; p = p->parent) {
+    for (const ProjectItem* p = item; p; p = p->parent()) {
         if (p->type == ProjectItem::Type::Bus) break;
         if (const auto* m = p->comp<VMixNode>())
             accum += m->volume;
@@ -6065,7 +6006,7 @@ float ProjectManager::effectiveOutputVolumeDbForItem(const ProjectItem* item) co
 float ProjectManager::effectiveOutputVolumeDbForItem(
     const ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot) const
 {
-    const auto guid = toFieldGroupGuid(item->guid);
+    const auto guid = toFieldGroupGuid(item->guid());
     const auto owner = snapshot.objects.find(guid);
     const auto effective = snapshot.definitions.find(guid);
     if (!snapshot.ok() || owner == snapshot.objects.end() || owner->second != item
@@ -6093,9 +6034,9 @@ void ProjectManager::pushItemVolumeLive(
 {
     if (!item || (item->type != ProjectItem::Type::Sound
         && item->type != ProjectItem::Type::Layer)) return;
-    AudioEngine::instance().setVoiceVolumeByName(item->name, aggregateVolumeDbForItem(item));
+    AudioEngine::instance().setVoiceVolumeByName(item->name(), aggregateVolumeDbForItem(item));
     AudioEngine::instance().setVoiceOutputVolumeByName(
-        item->name, effectiveOutputVolumeDbForItem(item, snapshot));
+        item->name(), effectiveOutputVolumeDbForItem(item, snapshot));
 }
 
 void ProjectManager::propagateItemVolumeLive(ProjectItem* item)
@@ -6105,7 +6046,7 @@ void ProjectManager::propagateItemVolumeLive(ProjectItem* item)
     const auto visit = [&](ProjectItem* node, const auto& self) -> void {
         if (!node || node->type == ProjectItem::Type::Bus) return;
         pushItemVolumeLive(node, snapshot);
-        for (const auto& child : node->children)
+        for (const auto& child : node->children())
             self(child.get(), self);
     };
     visit(item, visit);
@@ -6122,7 +6063,7 @@ std::vector<Send> ProjectManager::aggregateVoiceSendsForItem(
     const ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot) const
 {
     std::vector<Send> out;
-    const auto guid = toFieldGroupGuid(item->guid);
+    const auto guid = toFieldGroupGuid(item->guid());
     const auto owner = snapshot.objects.find(guid);
     const auto effective = snapshot.definitions.find(guid);
     if (!snapshot.ok() || owner == snapshot.objects.end() || owner->second != item
@@ -6154,7 +6095,7 @@ void ProjectManager::pushItemSendsLive(
         runtimeSends.emplace_back(busRuntimeHandleForId(s.targetBusID),
                                   VMixNode::linearToDb(s.sendLevel));
     }
-    AudioEngine::instance().setVoiceSendsByName(item->name, runtimeSends);
+    AudioEngine::instance().setVoiceSendsByName(item->name(), runtimeSends);
 }
 
 void ProjectManager::propagateItemSendsLive(ProjectItem* item)
@@ -6167,7 +6108,7 @@ void ProjectManager::propagateItemSendsLive(ProjectItem* item)
             pushItemSendsLive(node, snapshot);
             return;
         }
-        for (const auto& child : node->children)
+        for (const auto& child : node->children())
             self(child.get(), self);
     };
     visit(item, visit);
@@ -6183,14 +6124,14 @@ void ProjectManager::pushItemSpatMixLive(ProjectItem* item)
     if (!item || item->type != ProjectItem::Type::Sound) return;
     const auto* sp = item->comp<VSpatial>();
     AudioEngine::instance().setVoiceSpatMixByName(
-        item->name, runtimeSpatMixForValue(sp ? sp->spatializationMix : 1.0f));
+        item->name(), runtimeSpatMixForValue(sp ? sp->spatializationMix : 1.0f));
 }
 
 void ProjectManager::propagateItemSpatMixLive(ProjectItem* item)
 {
     if (!item || item->type == ProjectItem::Type::Bus) return;
     pushItemSpatMixLive(item);
-    for (auto& child : item->children)
+    for (auto& child : item->children())
         propagateItemSpatMixLive(child.get());
 }
 
@@ -6209,11 +6150,11 @@ void ProjectManager::pushItemDistanceScaleLive(
     ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot)
 {
     if (!item || item->type != ProjectItem::Type::Sound) return;
-    const auto effective = snapshot.definitions.find(toFieldGroupGuid(item->guid));
+    const auto effective = snapshot.definitions.find(toFieldGroupGuid(item->guid()));
     if (!snapshot.ok() || effective == snapshot.definitions.end())
         return;
     AudioEngine::instance().setVoiceDistanceScaleByName(
-        item->name,
+        item->name(),
         runtimeDistanceScaleForValue(
             effective->second.spatialRating.spatialAttenuationDistanceScaling));
 }
@@ -6225,7 +6166,7 @@ void ProjectManager::propagateItemDistanceScaleLive(ProjectItem* item)
     const auto visit = [&](ProjectItem* node, const auto& self) -> void {
         if (!node || node->type == ProjectItem::Type::Bus) return;
         pushItemDistanceScaleLive(node, snapshot);
-        for (const auto& child : node->children)
+        for (const auto& child : node->children())
             self(child.get(), self);
     };
     visit(item, visit);
@@ -6299,24 +6240,8 @@ bool ProjectManager::reorderItemChildrenInternal(
     if (!parent) return false;
     if (!PlayablePropertyAuthoringV1::validateContainerOccurrences(*parent))
         return false;
-    if (parent->children.size() != orderedChildren.size()) return false;
-
-    std::vector<ProjectItem*> remaining;
-    remaining.reserve(parent->children.size());
-    for (const auto& child : parent->children) {
-        remaining.push_back(child.get());
-    }
-
-    for (const auto& child : orderedChildren) {
-        if (!child || child->parent != parent) return false;
-        auto it = std::find(remaining.begin(), remaining.end(), child.get());
-        if (it == remaining.end()) return false;
-        remaining.erase(it);
-    }
-
-    if (!remaining.empty()) return false;
-
-    parent->children = orderedChildren;
+    if (!m_currentProject || !m_currentProject->registry().reorderChildren(parent->guid(), orderedChildren))
+        return false;
     parent->markDirty();
     emit itemPropertyChanged(parent, QStringLiteral("childOrder"));
     return true;
@@ -6325,8 +6250,8 @@ bool ProjectManager::reorderItemChildrenInternal(
 ProjectItem* ProjectManager::getMasterBusItem() const
 {
     if (!m_currentProject) return nullptr;
-    if (m_currentProject->busses.empty()) return nullptr;
-    return m_currentProject->busses[0].rootItem.get();
+    if (m_currentProject->busses().empty()) return nullptr;
+    return m_currentProject->busses()[0].rootItem.get();
 }
 
 ProjectItem* ProjectManager::findBusItem(const QUuid& guid) const
@@ -6378,7 +6303,7 @@ std::vector<ProjectItem*> ProjectManager::collectBusItems() const
     std::function<void(ProjectItem*)> walk = [&](ProjectItem* node) {
         if (!node) return;
         out.push_back(node);
-        for (auto& child : node->children) walk(child.get());
+        for (auto& child : node->children()) walk(child.get());
     };
     walk(master);
     return out;
@@ -6400,7 +6325,7 @@ std::vector<ProjectItem*> ProjectManager::getChildBusItems(uint32_t parentBusID)
     std::vector<ProjectItem*> out;
     ProjectItem* parent = findBusItem(parentBusID);
     if (!parent) return out;
-    for (const auto& child : parent->children) {
+    for (const auto& child : parent->children()) {
         if (child && child->comp<VBus>())
             out.push_back(child.get());
     }
@@ -6415,7 +6340,7 @@ void ProjectManager::forEachMixNodeItem(const std::function<void(ProjectItem*, V
         if (!item || seen.contains(item)) return;
         seen.insert(item);
         if (auto* mix = item->comp<VMixNode>()) fn(item, mix);
-        for (auto& child : item->children) walk(child.get());
+        for (auto& child : item->children()) walk(child.get());
     };
     for (auto* binding : m_currentProject->allFileBindings())
         if (binding && binding->rootItem)
@@ -6440,22 +6365,22 @@ std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(uint32_t busI
             if (!sends) return;
             for (const auto& send : *sends) {
                 if (send.targetBusID == busId)
-                    out.push_back({item->objectID, item->guid, item->name, send.sendLevel, send.type, send.duckTarget});
+                    out.push_back({item->objectID, item->guid(), item->name(), send.sendLevel, send.type, send.duckTarget});
             }
             return;
         }
-        const auto guid = toFieldGroupGuid(item->guid);
+        const auto guid = toFieldGroupGuid(item->guid());
         const auto effective = snapshot.definitions.find(guid);
         if (effective == snapshot.definitions.end()) return;
         if (effective->second.sendSource.definition == guid)
             for (const auto& send : effective->second.send.sends)
                 if (snapshot.objects.at(send.targetBusID)->objectID == busId)
-                    out.push_back({item->objectID, item->guid, item->name,
+                    out.push_back({item->objectID, item->guid(), item->name(),
                                    VMixNode::dbToLinear(send.sendLevel), SendType::Send, false});
         if (effective->second.sidechainSource.definition == guid)
             for (const auto& sidechain : effective->second.sidechain.sidechains)
                 if (snapshot.objects.at(sidechain.targetBusID)->objectID == busId)
-                    out.push_back({item->objectID, item->guid, item->name,
+                    out.push_back({item->objectID, item->guid(), item->name(),
                                    VMixNode::dbToLinear(sidechain.sendLevel), SendType::Sidechain, sidechain.duckTarget});
     });
     return out;
@@ -6472,18 +6397,18 @@ std::vector<MainInputInfo> ProjectManager::collectMainInputs(uint32_t busId) con
         if (!locator) continue;
         const auto state = PlayablePropertyAuthoringV1::readProperty(*bus, *locator, gain, scope);
         if (state && state->value.isDouble())
-            out.push_back({bus->objectID, static_cast<float>(state->value.toDouble()), bus->guid, bus->name});
+            out.push_back({bus->objectID, static_cast<float>(state->value.toDouble()), bus->guid(), bus->name()});
     }
     const auto snapshot = buildFieldGroupEffectiveSnapshot(*m_currentProject, toFieldGroupScope(scope));
     forEachMixNodeItem([&](ProjectItem* item, VMixNode*) {
-        const auto guid = toFieldGroupGuid(item->guid);
+        const auto guid = toFieldGroupGuid(item->guid());
         const auto effective = snapshot.definitions.find(guid);
         if (effective == snapshot.definitions.end()
             || effective->second.outputSource.definition != guid)
             return;
         const auto& output = effective->second.output;
         if (snapshot.objects.at(output.outputBusRef)->objectID == busId)
-            out.push_back({item->objectID, output.outputBusVolume, item->guid, item->name});
+            out.push_back({item->objectID, output.outputBusVolume, item->guid(), item->name()});
     });
     return out;
 }
@@ -6494,9 +6419,9 @@ QString ProjectManager::getBusPath(uint32_t busID) const
     ProjectItem* master  = getMasterBusItem();
     ProjectItem* current = findBusItem(busID);
     while (current) {
-        path.prepend(current->name);
-        if (current == master || !current->parent) break;
-        current = current->parent;
+        path.prepend(current->name());
+        if (current == master || !current->parent()) break;
+        current = current->parent();
     }
     return path.join("/");
 }
@@ -6505,8 +6430,8 @@ bool ProjectManager::isDescendantOfBus(uint32_t busID, uint32_t ancestorID) cons
 {
     ProjectItem* master  = getMasterBusItem();
     ProjectItem* current = findBusItem(busID);
-    while (current && current != master && current->parent) {
-        current = current->parent;
+    while (current && current != master && current->parent()) {
+        current = current->parent();
         if (current && current->objectID == ancestorID) return true;
     }
     return false;
@@ -6528,8 +6453,8 @@ BusRouteSnapshot buildBusRouteSnapshot(const ProjectManager& pm, PlatformScope s
     for (const ProjectItem* item : buses) {
         if (!item || item->objectID == 0) continue;
         const bool hasBusParent =
-            item != master && item->parent && busIDs.contains(item->parent->objectID);
-        g.parentOf.insert(item->objectID, hasBusParent ? item->parent->objectID : 0u);
+            item != master && item->parent() && busIDs.contains(item->parent()->objectID);
+        g.parentOf.insert(item->objectID, hasBusParent ? item->parent()->objectID : 0u);
 
         const auto sends = effectiveBusSends(*item, scope);
         if (!sends) continue;
@@ -6590,7 +6515,7 @@ bool ProjectManager::validateStructuralPlacement(ProjectItem::Type type,
     if (instance && busMoveWouldCycle(instance, parent))
         return fail(QStringLiteral("Cannot move '%1' under '%2': the move would close a send loop "
                                    "(audio would feed back into itself through a send).")
-                        .arg(instance->name, parent->name));
+                        .arg(instance->name(), parent->name()));
 
     return true;
 }
@@ -6739,9 +6664,9 @@ void ProjectManager::propagateBusPitchLive(ProjectItem* busItem)
             if (routed && (routed == busItem ||
                            isDescendantOfBus(routed->objectID, changedBusID)))
                 AudioEngine::instance().setVoicePitchByName(
-                    item->name, aggregatePitchForItem(item, routed));
+                    item->name(), aggregatePitchForItem(item, routed));
         }
-        for (auto& child : item->children)
+        for (auto& child : item->children())
             visit(child.get());
     };
     if (m_currentProject->root)
@@ -6866,7 +6791,7 @@ bool ProjectManager::sendTargetStructurallySelectable(
     if (!mix) return false;
 
     const ProjectItem* mainOut = src->type == ProjectItem::Type::Bus
-        ? src->parent
+        ? src->parent()
         : findBusItem(resolveEffectiveOutputBusId(src));
     if ((type == SendType::Send || duckTarget) && mainOut && mainOut->objectID == targetBusID) return false;
 
@@ -6944,12 +6869,12 @@ SignalChainNode itemToChainNode(const ProjectItem* item,
     SignalChainNode node;
     if (!item) return node;
     node.objectID   = item->objectID;
-    node.name       = item->name;
+    node.name       = item->name();
     node.type       = projectItemTypeString(item->type);
     node.itemType   = item->type;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         if (groups && groups->ok()) {
-            const auto guid = toFieldGroupGuid(item->guid);
+            const auto guid = toFieldGroupGuid(item->guid());
             const auto owner = groups->objects.find(guid);
             const auto definition = groups->definitions.find(guid);
             if (owner != groups->objects.end() && owner->second == item
@@ -6965,7 +6890,7 @@ SignalChainNode itemToChainNode(const ProjectItem* item,
         node.volume = mc->volume;
         node.pitch  = mc->pitch;
     }
-    node.childCount = static_cast<int>(item->children.size());
+    node.childCount = static_cast<int>(item->children().size());
 
     const QString mediaPath = item->type == ProjectItem::Type::Sound
         ? SoundSourceEditing::activeRelativePath(
@@ -6981,14 +6906,14 @@ SignalChainNode itemToChainNode(const ProjectItem* item,
 
 const ProjectItem* findBusItemInProject(const ProjectData* project, uint32_t busID)
 {
-    if (project->busses.empty() || !project->busses[0].rootItem) return nullptr;
-    const ProjectItem* root = project->busses[0].rootItem.get();
+    if (project->busses().empty() || !project->busses()[0].rootItem) return nullptr;
+    const ProjectItem* root = project->busses()[0].rootItem.get();
     if (busID == 0) return root;
     std::function<const ProjectItem*(const ProjectItem*)> walk =
         [&](const ProjectItem* node) -> const ProjectItem* {
             if (!node) return nullptr;
             if (node->objectID == busID) return node;
-            for (const auto& child : node->children) {
+            for (const auto& child : node->children()) {
                 if (auto* found = walk(child.get())) return found;
             }
             return nullptr;
@@ -7009,10 +6934,10 @@ void appendBusChain(const ProjectData* project, const ProjectItem* busItem,
 
         BusChainNode bNode;
         bNode.busID  = busItem->objectID;
-        bNode.name   = busItem->name;
+        bNode.name   = busItem->name();
         bNode.volume = mix->volume;
 
-        if (!busItem->parent)
+        if (!busItem->parent())
             bNode.type = QStringLiteral("Master");
         else if (ProjectManager::instance().busHasIncomingSends(busItem->objectID))
             bNode.type = QStringLiteral("Receive");
@@ -7029,15 +6954,15 @@ void appendBusChain(const ProjectData* project, const ProjectItem* busItem,
             info.type = send.type;
             info.duckTarget = send.duckTarget;
             const ProjectItem* targetItem = findBusItemInProject(project, send.targetBusID);
-            info.targetBusName = targetItem ? targetItem->name : QStringLiteral("(unknown)");
+            info.targetBusName = targetItem ? targetItem->name() : QStringLiteral("(unknown)");
             bNode.sends.push_back(info);
         }
 
         view.busChain.push_back(bNode);
 
-        if (!busItem->parent) break;
+        if (!busItem->parent()) break;
 
-        busItem = busItem->parent;
+        busItem = busItem->parent();
     }
 }
 
@@ -7050,7 +6975,7 @@ void appendSlotSource(SignalChainView& view, const QString& slot,
     view.slotSources.push_back({
         slot,
         owner->objectID,
-        owner->name,
+        owner->name(),
         ReferenceSlotResolution::resolutionSourceName(source),
         via,
     });
@@ -7070,7 +6995,7 @@ SignalChainView buildSignalChainViewFromScope(
 
     view.self = itemToChainNode(item, scope.effectiveGroups.get(), AudioSourcesDir);
 
-    for (const auto& child : item->children)
+    for (const auto& child : item->children())
         view.children.push_back(itemToChainNode(child.get(), scope.effectiveGroups.get(), AudioSourcesDir));
 
     for (const ProjectItem* parent : scope.placementChain)
@@ -7079,8 +7004,8 @@ SignalChainView buildSignalChainViewFromScope(
         view.organizationChain.push_back(itemToChainNode(parent, scope.effectiveGroups.get()));
 
     std::vector<QString> crumbs;
-    for (const ProjectItem* current = item; current; current = current->parent)
-        crumbs.push_back(current->name);
+    for (const ProjectItem* current = item; current; current = current->parent())
+        crumbs.push_back(current->name());
     for (auto it = crumbs.rbegin(); it != crumbs.rend(); ++it)
         view.breadcrumb.push_back(*it);
 
@@ -7200,7 +7125,7 @@ ProjectManager::findReferencingActions(const ProjectData* project, uint32_t obje
                 for (const auto& action : actionComponent->steps) {
                     if (action.targetObjectID == objectID) {
                         ActionReference ref;
-                        ref.actionName = item->name;
+                        ref.actionName = item->name();
                         ref.actionObjectID = item->objectID;
                         ref.actionType = action.typeString();
                         refs.push_back(ref);
@@ -7210,7 +7135,7 @@ ProjectManager::findReferencingActions(const ProjectData* project, uint32_t obje
             }
         }
 
-        for (const auto& child : item->children) {
+        for (const auto& child : item->children()) {
             traverse(child.get());
         }
     };

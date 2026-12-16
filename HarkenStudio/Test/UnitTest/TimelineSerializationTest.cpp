@@ -1,4 +1,5 @@
 #include "Core/Components/VTrack.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ProjectSerializer.h"
 #include "Core/ProjectTypes.h"
 
@@ -25,15 +26,14 @@ ClipLedger makeClipLedger(std::initializer_list<Clip> clips)
 TEST(TimelineSerialization, PreservesIntegersBeyondDoublePrecision)
 {
     ProjectSerializer serializer;
-    ProjectItem track(QStringLiteral("Track"), ProjectItem::Type::Track);
-    track.guid = QUuid::createUuid();
-    track.attachDefaultComponents();
+    ObjectRegistry registry;
+    auto track = registry.create(ProjectItem::Type::Track, QStringLiteral("Track"));
     const QUuid target = QUuid::createUuid();
-    track.comp<VTrack>()->clips = makeClipLedger({
+    track->comp<VTrack>()->clips = makeClipLedger({
         {QUuid::createUuid(), target, -9007199254740993LL, 9007199254740994LL}
     });
 
-    const QJsonObject saved = serializer.projectItemToJson(track);
+    const QJsonObject saved = serializer.projectItemToJson(*track);
     for (const bool retiredPlayback : {false, true}) {
         SCOPED_TRACE(retiredPlayback);
         auto input = saved;
@@ -56,9 +56,9 @@ TEST(TimelineSerialization, PreservesIntegersBeyondDoublePrecision)
         ASSERT_NE(loaded.comp<VTrack>(), nullptr);
         ASSERT_EQ(loaded.comp<VTrack>()->clips.items.size(), 1u);
         EXPECT_EQ(loaded.comp<VTrack>()->clips.items.front().start,
-                  track.comp<VTrack>()->clips.items.front().start);
+                  track->comp<VTrack>()->clips.items.front().start);
         EXPECT_EQ(loaded.comp<VTrack>()->clips.items.front().duration,
-                  track.comp<VTrack>()->clips.items.front().duration);
+                  track->comp<VTrack>()->clips.items.front().duration);
         EXPECT_EQ(serializer.projectItemToJson(loaded), saved);
     }
 }

@@ -42,8 +42,8 @@ void MemoryDataSource::collectRoots(const QString& rootSelector,
 
     for (const auto* binding : project_->allFileBindings()) {
         if (!binding || !binding->rootItem) continue;
-        if (binding->rootItem->name.compare(rootSelector, Qt::CaseInsensitive) == 0 ||
-            wildcardMatch(rootSelector, binding->rootItem->name))
+        if (binding->rootItem->name().compare(rootSelector, Qt::CaseInsensitive) == 0 ||
+            wildcardMatch(rootSelector, binding->rootItem->name()))
         {
             collectAllDescendants(binding->rootItem.get(), out);
         }
@@ -56,7 +56,7 @@ void MemoryDataSource::collectAllDescendants(ProjectItem* root,
 {
     if (!root) return;
     out.push_back(root);
-    for (const auto& child : root->children)
+    for (const auto& child : root->children())
         collectAllDescendants(child.get(), out);
 }
 

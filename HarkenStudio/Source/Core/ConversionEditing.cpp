@@ -118,7 +118,7 @@ bool setObjects(ProjectManager& manager, const QVector<QUuid>& objects,
                 return fail(error, QStringLiteral("Expected Conversion state does not include every object"));
             request.expectedBefore = expected->groups;
         }
-        const bool root = !item->parent;
+        const bool root = !item->parent();
         const auto prepared = item->fieldGroups.conversion.shared.mode == mode
             || (root && mode == FieldGroupMode::Local)
             ? prepareFieldGroupRestore(*project, object, item->fieldGroups, request.expectedBefore)

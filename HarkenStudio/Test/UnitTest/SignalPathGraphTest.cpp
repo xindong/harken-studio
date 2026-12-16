@@ -6,6 +6,7 @@
 #include "Core/BusRouteGraph.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/FieldGroupProjectAdapter.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ReferenceSlotResolution.h"
 #include "Support/ProjectPlatformTestUtils.h"
 
@@ -51,7 +52,7 @@ protected:
         output(s5, b3);
         output(l2, b1);
         const auto row = [] { return toFieldGroupGuid(QUuid::createUuid()); };
-        const auto bus = toFieldGroupGuid(b2->guid);
+        const auto bus = toFieldGroupGuid(b2->guid());
         c1->fieldGroups.send.shared = {FieldGroupMode::Local, SendFieldGroup{{{row(), bus, -6.0f}}}};
         c1->fieldGroups.sidechain.shared = {FieldGroupMode::Local,
             SidechainFieldGroup{{{row(), bus, 3.0f, true}, {row(), bus, -12.0f, false}}}};
@@ -59,22 +60,22 @@ protected:
 
     ProjectItem* create(const char* name, T type, ProjectItem* parent = nullptr)
     {
-        auto item = std::make_shared<ProjectItem>(QString::fromLatin1(name), type);
-        item->guid = QUuid::createUuid();
-        item->objectID = nextID++;
-        item->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(item->objectID));
-        item->attachDefaultComponents();
+        const uint32_t id = nextID++;
+        auto item = project.registry().create(
+            type, QString::fromLatin1(name),
+            harken::studio::authoringUuid(harkentest::StudioObjectId(id)));
+        item->objectID = id;
         auto* result = item.get();
         if (parent) {
-            item->parent = parent;
             item->parentRef = {type == T::Bus ? ParentRef::Kind::Bus : ParentRef::Kind::Item,
-                               parent->guid};
-            parent->children.push_back(std::move(item));
+                               parent->guid()};
+            project.registry().attach(std::move(item), parent->guid());
         } else {
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type))
-                item->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
-            auto& bucket = type == T::Bus ? project.busses : project.layers;
-            bucket.push_back({std::move(item), {}});
+                item->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
+            project.registry().attachRoot(
+                std::move(item),
+                type == T::Bus ? ItemTypeCatalog::Bucket::Busses : ItemTypeCatalog::Bucket::Layers);
         }
         return result;
     }
@@ -82,13 +83,13 @@ protected:
     void output(ProjectItem* item, ProjectItem* bus)
     {
         item->fieldGroups.output.shared = {FieldGroupMode::Local,
-            OutputFieldGroup{toFieldGroupGuid(bus->guid), 0.0f}};
+            OutputFieldGroup{toFieldGroupGuid(bus->guid()), 0.0f}};
     }
 
     std::vector<SignalPathIdentity> inputs() const
     {
         std::vector<SignalPathIdentity> result;
-        for (const auto* sound : sounds) result.push_back({sound->guid, {}});
+        for (const auto* sound : sounds) result.push_back({sound->guid(), {}});
         return result;
     }
 
@@ -170,7 +171,7 @@ TEST_F(SignalPathGraphTest, IncrementalContentsMatchReloadAcrossScopesAndGraphRe
         s1->comp<VSound>()->scheduleOffsetSec = 1.25;
         incremental.refreshNodeContents(*s1, QStringLiteral("scheduleOffsetSec"));
         expectReloadEquivalent(inputs());
-        const std::vector<SignalPathIdentity> replacement{{s2->guid, {}}};
+        const std::vector<SignalPathIdentity> replacement{{s2->guid(), {}}};
         incremental.clear();
         incremental.loadGraph(project, buildSignalPathGraph(project, replacement, fieldScope));
         incremental.refreshNodeContents(*s1, QStringLiteral("volume"));

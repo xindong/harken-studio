@@ -55,7 +55,7 @@ inline ProjectItem* findItemByObjectId(ProjectData* project, uint32_t objectId)
     std::function<void(ProjectItem*)> walk = [&](ProjectItem* pi) {
         if (!pi || hit) return;
         if (pi->objectID == objectId) { hit = pi; return; }
-        for (auto& c : pi->children) walk(c.get());
+        for (auto& c : pi->children()) walk(c.get());
     };
     for (auto* wu : project->allFileBindings())
         if (wu && wu->rootItem && !hit) walk(wu->rootItem.get());
@@ -212,7 +212,7 @@ void InspectorPanelPrivate::refreshBoundPages(ProjectItem* item, const QString& 
             related = engine->playablePropertyEventRelated(item, prop);
         if (!related && (prop == QLatin1String("bindings")
                          || prop.startsWith(QLatin1String("bindings.")))) {
-            for (ProjectItem* ancestor = current->parent; ancestor; ancestor = ancestor->parent)
+            for (ProjectItem* ancestor = current->parent(); ancestor; ancestor = ancestor->parent())
                 if (ancestor == item) {
                     related = true;
                     break;
@@ -252,7 +252,7 @@ void InspectorPanelPrivate::rebindHierarchyPages(ProjectItem* createdChild)
 {
     const auto rebind = [&](PropertyEditorEngine* engine, ProjectItem* current) {
         if (!engine || !current) return;
-        if (createdChild && createdChild->parent != current
+        if (createdChild && createdChild->parent() != current
             && current->type != ProjectItem::Type::Bus) return;
         engine->bindItem(current);
     };
@@ -294,7 +294,7 @@ bool InspectorPanelPrivate::currentContextContains(ProjectItem* item) const
     if (!item) return false;
     ProjectItem* current = q_ptr->currentContextItem();
     if (!current) return false;
-    for (ProjectItem* ancestor = current; ancestor; ancestor = ancestor->parent)
+    for (ProjectItem* ancestor = current; ancestor; ancestor = ancestor->parent())
         if (ancestor == item) return true;
     return false;
 }
@@ -576,7 +576,7 @@ void InspectorPanel::setFieldGroupSelection(const QList<ProjectItem*>& items)
 {
     fieldGroupSelection_.clear();
     for (const auto* item : items)
-        if (item) fieldGroupSelection_.append(item->guid);
+        if (item) fieldGroupSelection_.append(item->guid());
     for (auto* engine : {d->soundEngine_, d->layerEngine_, d->containerEngine_,
                         d->trackEngine_, d->segmentEngine_})
         if (engine && engine->currentItem()) engine->setFieldGroupSelection(items);
@@ -602,7 +602,7 @@ void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
     }
 
     d->ensurePageBuilt(page);
-    d->updateContext(ItemTypeCatalog::displayName(item->type), item->name);
+    d->updateContext(ItemTypeCatalog::displayName(item->type), item->name());
     d->stack_->setCurrentIndex(page);
 
     PropertyEditorEngine* engine = nullptr;
@@ -705,7 +705,7 @@ ProjectItem* InspectorPanel::currentContextItem() const
 QString InspectorPanel::pinnedObjectGuid() const
 {
     ProjectItem* item = currentContextItem();
-    return item ? item->guid.toString(QUuid::WithoutBraces) : QString();
+    return item ? item->guid().toString(QUuid::WithoutBraces) : QString();
 }
 
 void InspectorPanel::wireEngineLaunch(PropertyEditorEngine* engine)
@@ -752,8 +752,8 @@ void InspectorPanel::showEmbeddedEffectEditor()
         d->effectEditor_->hide();
     }
     const bool wasHidden = d->effectEditor_->isHidden();
-    if (d->effectEditor_->ownerGuid() != item->guid)
-        d->effectEditor_->bindEffect(item->guid);
+    if (d->effectEditor_->ownerGuid() != item->guid())
+        d->effectEditor_->bindEffect(item->guid());
     d->effectEditor_->show();
     if (wasHidden)
         d->contentSplitter_->setSizes(d->effectEditorSizes_.isEmpty()

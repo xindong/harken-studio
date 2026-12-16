@@ -626,18 +626,24 @@ struct ParentRef
     }
 };
 
+class ObjectRegistry;
+class ProjectSerializer;
+
 struct ProjectItem
 {
     using Type = ProjectItemType;
 
-    QString name;
+    const QString& name() const { return name_; }
+    const QUuid& guid() const { return guid_; }
+    ProjectItem* parent() const { return parent_; }
+    const std::vector<std::shared_ptr<ProjectItem>>& children() const { return children_; }
+
     Type type;
     QString sourcePath;
     uint32_t sourceID = 0;
     uint32_t objectID = 0;
-    harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid); }
+    harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid_); }
 
-    QUuid    guid;
     QJsonObject documentHeader;
 
     QString objectPath() const;
@@ -649,8 +655,6 @@ struct ProjectItem
     harkenplayableproperties::ChassisPresenceV1 playablePropertyPresence;
     DefinitionFieldGroups fieldGroups;
     PlatformOverrideLedgerV1 platformOverrides;
-    std::vector<std::shared_ptr<ProjectItem>> children;
-    ProjectItem* parent = nullptr;
 
     ParentRef parentRef;
 
@@ -660,7 +664,7 @@ struct ProjectItem
     void clearDirty()
     {
         dirtyBit = false;
-        for (auto& child : children)
+        for (auto& child : children_)
             if (child) child->clearDirty();
     }
     bool isDirtyObject() const { return dirtyBit; }
@@ -683,7 +687,7 @@ struct ProjectItem
     ProjectItem() : type(Type::None) {}
 
     ProjectItem(const QString& n, Type t, const QString& source = QString(), uint32_t sid = 0)
-        : name(n), type(t), sourcePath(source), sourceID(sid) {}
+        : type(t), sourcePath(source), sourceID(sid), name_(n) {}
         
     virtual ~ProjectItem() = default;
 
@@ -696,6 +700,15 @@ struct ProjectItem
     }
 
     void attachDefaultComponents();
+
+private:
+    friend class ObjectRegistry;
+    friend class ProjectSerializer;
+
+    QString name_;
+    QUuid guid_;
+    std::vector<std::shared_ptr<ProjectItem>> children_;
+    ProjectItem* parent_ = nullptr;
 };
 
 
@@ -917,8 +930,6 @@ struct AttenuationSnapshot
 };
 
 
-class ObjectRegistry;
-
 struct ProjectData
 {
     struct RegistryHolder
@@ -936,6 +947,14 @@ struct ProjectData
     ObjectRegistry& registry();
     const ObjectRegistry& registry() const;
 
+    const std::vector<ProjectFileBinding>& layers() const { return layers_; }
+    const std::vector<ProjectFileBinding>& actions() const { return actions_; }
+    const std::vector<ProjectFileBinding>& attenuationItems() const { return attenuationItems_; }
+    const std::vector<ProjectFileBinding>& effectItems() const { return effectItems_; }
+    const std::vector<ProjectFileBinding>& conversionItems() const { return conversionItems_; }
+    const std::vector<ProjectFileBinding>& busses() const { return busses_; }
+    const std::vector<ProjectFileBinding>& variables() const { return variables_; }
+
     QString projectId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QJsonObject documentHeader;
 
@@ -945,17 +964,9 @@ struct ProjectData
 
     QMap<uint32_t, QString> sourceAssets;
     
-    std::vector<ProjectFileBinding> layers;
-    std::vector<ProjectFileBinding> actions;
-    std::vector<ProjectFileBinding> attenuationItems;
-    std::vector<ProjectFileBinding> effectItems;
-    std::vector<ProjectFileBinding> conversionItems;
-    std::vector<ProjectFileBinding> busses;
-    std::vector<ProjectFileBinding> variables;
     std::vector<ProjectFolderBinding> folders;
     QHash<QUuid, ProjectDocumentBinding> documentBindings;
 
-    std::vector<ProjectFileBinding*>       allFileBindings();
     std::vector<const ProjectFileBinding*> allFileBindings() const;
     std::vector<ProjectDocumentBinding*> allDocumentBindings();
     std::vector<const ProjectDocumentBinding*> allDocumentBindings() const;
@@ -970,8 +981,8 @@ struct ProjectData
         const QString& selector, std::optional<ProjectItem::Type> type = std::nullopt) const;
     ProjectItem* findItemBySelector(
         const QString& selector, std::optional<ProjectItem::Type> type = std::nullopt) const;
-    std::vector<ProjectFileBinding>*       getBucketForType(ProjectItem::Type t);
-    std::vector<ProjectFileBinding>*       getBucketForFolder(const QString& parentFolder);
+    const std::vector<ProjectFileBinding>* getBucketForType(ProjectItem::Type t) const;
+    const std::vector<ProjectFileBinding>* getBucketForFolder(const QString& parentFolder) const;
 
     std::vector<PhysicalFolder*>           folderRootsForBucket(const QString& parentFolder);
     std::vector<const PhysicalFolder*>     folderRootsForBucket(const QString& parentFolder) const;
@@ -985,7 +996,6 @@ struct ProjectData
     QString                                folderBucket(const PhysicalFolder* folder) const;
     const PhysicalFolder*                  folderForItem(const ProjectItem* item) const;
     QString                                itemFolderPath(const ProjectItem* item) const;
-    std::vector<ProjectFileBinding*>       fileBindingsUnderFolder(const PhysicalFolder* folder);
     std::vector<const ProjectFileBinding*> fileBindingsUnderFolder(const PhysicalFolder* folder) const;
 
     QString                                folderNameForBucket(const std::vector<ProjectFileBinding>* bucket) const;
@@ -1026,6 +1036,15 @@ struct ProjectData
     }
 
 private:
+    friend class ObjectRegistry;
+
+    std::vector<ProjectFileBinding> layers_;
+    std::vector<ProjectFileBinding> actions_;
+    std::vector<ProjectFileBinding> attenuationItems_;
+    std::vector<ProjectFileBinding> effectItems_;
+    std::vector<ProjectFileBinding> conversionItems_;
+    std::vector<ProjectFileBinding> busses_;
+    std::vector<ProjectFileBinding> variables_;
     RegistryHolder registry_;
 };
 
@@ -1048,25 +1067,25 @@ inline void collectDirtyObjects(ProjectItem* root, std::vector<ProjectItem*>& ou
     if (root->isDirtyObject()) {
         out.push_back(root);
     }
-    for (auto& child : root->children) {
+    for (const auto& child : root->children()) {
         collectDirtyObjects(child.get(), out);
     }
 }
 
-ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid);
+const ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid);
 
 inline ProjectItem* findPackRoot(ProjectItem* item)
 {
     if (!item) return nullptr;
-    while (item->parent) item = item->parent;
+    while (item->parent()) item = item->parent();
     return item;
 }
 
-inline ProjectFileBinding* findFileBindingForItem(ProjectData& project, ProjectItem* item)
+inline const ProjectFileBinding* findFileBindingForItem(ProjectData& project, ProjectItem* item)
 {
     ProjectItem* root = findPackRoot(item);
     if (!root) return nullptr;
-    return findFileBindingByRootGuid(project, root->guid.toString(QUuid::WithoutBraces));
+    return findFileBindingByRootGuid(project, root->guid().toString(QUuid::WithoutBraces));
 }
 
 std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root);
@@ -1081,14 +1100,14 @@ inline bool validateProjectTree(const ProjectItem* root)
     std::function<bool(const std::shared_ptr<ProjectItem>&, const ProjectItem*)> checkParents =
         [&](const std::shared_ptr<ProjectItem>& item, const ProjectItem* expectedParent) -> bool {
         if (!item) return false;
-        if (item->parent != expectedParent) return false;
-        for (const auto& child : item->children) {
+        if (item->parent() != expectedParent) return false;
+        for (const auto& child : item->children()) {
             if (!checkParents(child, item.get())) return false;
         }
         return true;
     };
 
-    for (const auto& child : root->children) {
+    for (const auto& child : root->children()) {
         if (!checkParents(child, root)) return false;
     }
     return true;
@@ -1104,12 +1123,12 @@ inline ObjectIdRepairResult ensureUniqueObjectIds(ProjectData& project)
 
     const auto forEachRootInLoadOrder = [&project](auto&& fn) {
         if (project.root) fn(project.root.get());
-        std::vector<ProjectFileBinding>* buckets[] = {
-            &project.busses, &project.actions,
-            &project.attenuationItems, &project.effectItems, &project.conversionItems, &project.variables,
-            &project.layers };
-        for (auto* bucket : buckets)
-            for (auto& binding : *bucket) {
+        const std::vector<ProjectFileBinding>* buckets[] = {
+            &project.busses(), &project.actions(),
+            &project.attenuationItems(), &project.effectItems(), &project.conversionItems(), &project.variables(),
+            &project.layers() };
+        for (const auto* bucket : buckets)
+            for (const auto& binding : *bucket) {
                 if (!binding.rootItem) continue;
                 if (binding.rootItem->parentRef.hasGuid())
                     continue;
@@ -1121,7 +1140,7 @@ inline ObjectIdRepairResult ensureUniqueObjectIds(ProjectData& project)
     auto visitMax = [&maxExisting](ProjectItem* item, auto&& visitRef) -> void {
         if (!item) return;
         if (item->objectID > maxExisting) maxExisting = item->objectID;
-        for (auto& child : item->children) visitRef(child.get(), visitRef);
+        for (const auto& child : item->children()) visitRef(child.get(), visitRef);
     };
     forEachRootInLoadOrder([&](ProjectItem* root) { visitMax(root, visitMax); });
 
@@ -1138,14 +1157,14 @@ inline ObjectIdRepairResult ensureUniqueObjectIds(ProjectData& project)
             if (!ins.second && ins.first->second != item) {
                 ObjectIdRemap remap;
                 remap.oldObjectID = item->objectID;
-                remap.itemName = item->name;
+                remap.itemName = item->name();
                 item->objectID = project.generateObjectID();
                 used.emplace(item->objectID, item);
                 remap.newObjectID = item->objectID;
                 result.remaps.push_back(std::move(remap));
             }
         }
-        for (auto& child : item->children) repairRef(child.get(), repairRef);
+        for (const auto& child : item->children()) repairRef(child.get(), repairRef);
     };
     forEachRootInLoadOrder([&](ProjectItem* root) { repair(root, repair); });
 

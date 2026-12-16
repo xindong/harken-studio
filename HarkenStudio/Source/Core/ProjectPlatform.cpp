@@ -341,7 +341,7 @@ QVector<ProjectItem*> referenceOwners(const ProjectData& project)
         if (!item || visited.contains(item)) return;
         visited.insert(item);
         owners.append(item);
-        for (const auto& child : item->children) self(child.get(), self);
+        for (const auto& child : item->children()) self(child.get(), self);
     };
     visit(project.root.get(), visit);
     for (const auto* binding : project.allFileBindings()) visit(binding->rootItem.get(), visit);
@@ -387,7 +387,7 @@ bool validateProject(const ProjectData& project, QString* error)
         if (const auto* sound = item->comp<VSound>()) {
             json.insert(QStringLiteral("sound"), sound->toJson());
         }
-        documents.insert(item->guid.toString() + QChar('/') + item->name, json);
+        documents.insert(item->guid().toString() + QChar('/') + item->name(), json);
     }
     if (error) error->clear();
     const auto errors = validateDocuments(root, documents);

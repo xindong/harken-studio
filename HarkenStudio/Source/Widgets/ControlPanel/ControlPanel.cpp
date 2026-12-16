@@ -42,7 +42,7 @@ ControlPanel::ControlPanel(QWidget* parent)
 
 void ControlPanel::setItem(harken::studio::ProjectItem* item)
 {
-    selectedItemId_ = item ? item->guid : QUuid();
+    selectedItemId_ = item ? item->guid() : QUuid();
     if (pinned_) return;
     boundItemId_ = selectedItemId_;
     refreshVariables();
@@ -76,7 +76,7 @@ void ControlPanel::restoreState(const QVariantMap& state)
 {
     const auto* item = harken::studio::ProjectManager::instance().findItemByGuid(
         QUuid(state.value(QStringLiteral("pinnedObjectGuid")).toString()));
-    boundItemId_ = item ? item->guid : selectedItemId_;
+    boundItemId_ = item ? item->guid() : selectedItemId_;
     const bool pinned = item != nullptr;
     if (pinned_ != pinned) {
         pinned_ = pinned;

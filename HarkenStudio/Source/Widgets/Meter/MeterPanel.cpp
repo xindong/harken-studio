@@ -268,7 +268,7 @@ QVariantMap MeterPanel::saveState() const
 {
     QVariantMap state;
     if (const auto* bus = ProjectManager::instance().findBusItem(busObjectID_))
-        state["busGuid"] = bus->guid.toString(QUuid::WithoutBraces);
+        state["busGuid"] = bus->guid().toString(QUuid::WithoutBraces);
     state["mode"] = static_cast<int>(mode_);
     state["loudnessMeasurement"] = static_cast<int>(loudnessMeasurement_);
     state["peakAmplitudeExponent"] = peakAmplitudeExponent_;

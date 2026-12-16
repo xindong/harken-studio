@@ -2,6 +2,7 @@
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "FieldGroupProjectAdapter.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ProjectTypes.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/RuntimeCapabilityMatrix.h"
@@ -19,27 +20,24 @@ using namespace harken::studio::bridge;
 
 namespace {
 
-std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, uint32_t objectId,
+std::shared_ptr<ProjectItem> makeItem(ObjectRegistry& registry,
+                                      ProjectItem::Type type, uint32_t objectId,
                                       harken::studio::types::ObjectId stableId)
 {
-    auto value = std::make_shared<ProjectItem>(QStringLiteral("Item"), type);
+    auto value = registry.create(
+        type, QStringLiteral("Item"),
+        harken::studio::authoringUuid(harkentest::StudioObjectId(stableId)));
     value->objectID = objectId;
-    value->guid = harken::studio::authoringUuid(harkentest::StudioObjectId(stableId));
-    value->attachDefaultComponents();
     return value;
 }
 
 ProjectData projectWithRoot(const std::shared_ptr<ProjectItem>& root)
 {
     ProjectData project;
-    auto master = makeItem(ProjectItem::Type::Bus, 1000, harkentest::StudioObjectId(1000));
-    root->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid));
-    ProjectFileBinding busBinding;
-    busBinding.rootItem = std::move(master);
-    project.busses.push_back(std::move(busBinding));
-    ProjectFileBinding binding;
-    binding.rootItem = root;
-    project.layers.push_back(std::move(binding));
+    auto master = makeItem(project.registry(), ProjectItem::Type::Bus, 1000, harkentest::StudioObjectId(1000));
+    root->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
+    project.registry().appendLoadedRoot(std::move(master), ItemTypeCatalog::Bucket::Busses);
+    project.registry().appendLoadedRoot(root, ItemTypeCatalog::Bucket::Layers);
     return project;
 }
 
@@ -47,12 +45,12 @@ ProjectData projectWithRoot(const std::shared_ptr<ProjectItem>& root)
 
 TEST(CanonicalRuntimeProjectAdapterTest, RejectsDuplicateStableIdentity)
 {
-    auto layer = makeItem(ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
-    auto first = makeItem(ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
-    auto second = makeItem(ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(12));
-    layer->children = {first, second};
-    first->parent = layer.get();
-    second->parent = layer.get();
+    ObjectRegistry scratch;
+    auto layer = makeItem(scratch, ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
+    auto first = makeItem(scratch, ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
+    auto second = makeItem(scratch, ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(12));
+    scratch.attachDetachedChild(*layer, first);
+    scratch.attachDetachedChild(*layer, second);
     const auto result = compileStudioProjectInput(projectWithRoot(layer));
     ASSERT_FALSE(result.ok());
     EXPECT_EQ(result.diagnostics.front().code,
@@ -63,12 +61,14 @@ TEST(CanonicalRuntimeProjectAdapterTest, SourcePathsPreserveIndependentDocuments
 {
     QTemporaryDir directory(QDir::current().filePath(QStringLiteral("harken-source-index-XXXXXX")));
     ASSERT_TRUE(directory.isValid());
-    auto layer = makeItem(ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
-    auto first = makeItem(ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
-    auto relative = makeItem(ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(13));
-    auto missing = makeItem(ProjectItem::Type::Sound, 4, harkentest::StudioObjectId(14));
-    layer->children = {first, relative, missing};
-    for (const auto& child : layer->children) child->parent = layer.get();
+    ObjectRegistry scratch;
+    auto layer = makeItem(scratch, ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
+    auto first = makeItem(scratch, ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
+    auto relative = makeItem(scratch, ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(13));
+    auto missing = makeItem(scratch, ProjectItem::Type::Sound, 4, harkentest::StudioObjectId(14));
+    scratch.attachDetachedChild(*layer, first);
+    scratch.attachDetachedChild(*layer, relative);
+    scratch.attachDetachedChild(*layer, missing);
     auto project = projectWithRoot(layer);
     const QDir root(directory.path());
     const QString layerPath = root.filePath(QStringLiteral("Layers/Layer.vp"));
@@ -78,7 +78,7 @@ TEST(CanonicalRuntimeProjectAdapterTest, SourcePathsPreserveIndependentDocuments
     project.setObjectFileLocation(relative.get(), nullptr,
                                   QStringLiteral("Layers/Nested/../Relative.vp"));
     const QString fallback = QStringLiteral("Project/%1.vp")
-        .arg(missing->guid.toString(QUuid::WithoutBraces));
+        .arg(missing->guid().toString(QUuid::WithoutBraces));
     const QString filePath = root.filePath(QStringLiteral("Session.hsp"));
     const QString relativeDirectory = QDir::current().relativeFilePath(directory.path());
     const QString relativeFile = QDir::current().relativeFilePath(filePath);
@@ -112,10 +112,10 @@ TEST(CanonicalRuntimeProjectAdapterTest, SourcePathsPreserveIndependentDocuments
 
 TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAcrossPlatformProjections)
 {
-    auto layer = makeItem(ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
-    auto sound = makeItem(ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
-    layer->children = {sound};
-    sound->parent = layer.get();
+    ObjectRegistry scratch;
+    auto layer = makeItem(scratch, ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
+    auto sound = makeItem(scratch, ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
+    scratch.attachDetachedChild(*layer, sound);
     auto project = projectWithRoot(layer);
     project.platforms = HarkenTest::platforms({QStringLiteral("Windows"), QStringLiteral("Android")});
     EffectEntry shared;
@@ -140,7 +140,7 @@ TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAc
     sound->fieldGroups.effects.shared = {FieldGroupMode::Inherit, dormantEffects};
     auto busEffect = shared;
     busEffect.guid = QUuid::createUuid();
-    auto* busMix = project.busses.front().rootItem->comp<VMixNode>();
+    auto* busMix = project.busses().front().rootItem->comp<VMixNode>();
     ASSERT_TRUE(busMix->effects.replace({busEffect}));
     busMix->effectPlatforms[HarkenTest::PlatformIds::Android] = EffectChainLedger{};
     busEffect.bypass = true;
@@ -149,10 +149,10 @@ TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAc
     ASSERT_TRUE(identity);
     const auto* inheritedIdentity = identity->find(shared.runtimeId());
     ASSERT_NE(nullptr, inheritedIdentity);
-    EXPECT_EQ(inheritedIdentity->sourceKey.owningGuid, toFieldGroupGuid(layer->guid));
+    EXPECT_EQ(inheritedIdentity->sourceKey.owningGuid, toFieldGroupGuid(layer->guid()));
     const auto* dormantIdentity = identity->find(dormant.runtimeId());
     ASSERT_NE(nullptr, dormantIdentity);
-    EXPECT_EQ(dormantIdentity->sourceKey.owningGuid, toFieldGroupGuid(sound->guid));
+    EXPECT_EQ(dormantIdentity->sourceKey.owningGuid, toFieldGroupGuid(sound->guid()));
     const auto source = canonicalRuntimeProjectSourceIndex(project);
     ASSERT_TRUE(source->valid);
     for (const PlatformScope scope : {PlatformScope{}, PlatformScope{HarkenTest::PlatformIds::Windows},
@@ -163,7 +163,7 @@ TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAc
         QString error;
         ASSERT_TRUE(copyStudioDefinitionPayload(*sound, scope, *source, groups, *identity, &node, &error))
             << error.toStdString();
-        EXPECT_EQ(node.outputBusRef, project.busses.front().rootItem->runtimeId());
+        EXPECT_EQ(node.outputBusRef, project.busses().front().rootItem->runtimeId());
         EXPECT_EQ(node.signalGraph.nodes.size(), scope == HarkenTest::PlatformIds::Android ? 0u : 1u);
         if (!node.signalGraph.nodes.empty()) {
             EXPECT_EQ(node.signalGraph.nodes.front().effectId, shared.runtimeId());

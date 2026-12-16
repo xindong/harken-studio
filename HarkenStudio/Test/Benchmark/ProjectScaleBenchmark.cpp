@@ -82,8 +82,8 @@ void collectGuids(const ProjectItem* item, std::vector<QUuid>& out)
 {
     if (!item)
         return;
-    out.push_back(item->guid);
-    for (const auto& child : item->children)
+    out.push_back(item->guid());
+    for (const auto& child : item->children())
         collectGuids(child.get(), out);
 }
 
@@ -97,7 +97,7 @@ ProjectItem* findFirstOfType(const ProjectData& project, ProjectItem::Type type)
             found = node;
             return;
         }
-        for (const auto& child : node->children)
+        for (const auto& child : node->children())
             walk(child.get());
     };
     for (const ProjectFileBinding* binding : project.allFileBindings()) {
@@ -234,14 +234,14 @@ PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& 
                         }
                     }
                 }
-                for (const auto& child : item->children)
+                for (const auto& child : item->children())
                     collect(child.get(), ownerGuid);
             };
         for (const auto* binding : prepared.project->allFileBindings()) {
             if (!binding || !binding->rootItem)
                 continue;
             collect(binding->rootItem.get(),
-                    binding->rootItem->guid.toString(QUuid::WithoutBraces));
+                    binding->rootItem->guid().toString(QUuid::WithoutBraces));
         }
     }
     const double folderAndViewsMs = elapsedMs(stageTimer);
