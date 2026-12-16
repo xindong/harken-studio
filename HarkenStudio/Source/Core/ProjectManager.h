@@ -141,9 +141,11 @@ public:
     static bool hasRuntimePresence(const ProjectItem* item);
     static void unregisterItemFromRuntime(ProjectItem* item);
 
-    static DeletedSubtreeRefLog cleanupIllegalPlaybackReferences(ProjectData* project);
-    static DeletedSubtreeRefLog cleanupReferencesToDeletedSubtree(ProjectItem* deletedRoot,
-                                                                  ProjectData* project);
+    static DeletedSubtreeRefLog cleanupIllegalPlaybackReferences(
+        ProjectData* project, const QSet<QUuid>* affectedTargets = nullptr);
+    static DeletedSubtreeRefLog cleanupReferencesToDeletedSubtree(
+        ProjectItem* deletedRoot, ProjectData* project,
+        const ProjectItem* fallbackParent = nullptr);
     static void restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
                                          ProjectData* project);
 

@@ -1,7 +1,6 @@
 #include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "ProjectTypes.h"
-#include "ProjectObjectIndex.h"
 #include "Components/VMixNode.h"
 #include "Support/ProjectPlatformTestUtils.h"
 
@@ -59,7 +58,7 @@ TEST(EditorStableIds, DuplicateIdentityIsRejectedWithoutReminting)
     QString error;
     EXPECT_FALSE(harken::studio::ObjectRegistry::validateProject(project, &error));
     EXPECT_EQ(first->guid(), second->guid());
-    EXPECT_EQ(harken::studio::ProjectObjectIndex::fromProject(&project).find(first->runtimeId()), nullptr);
+    EXPECT_FALSE(registry.loadFromProject(project, &error));
     registry.setDetachedIdentity(*second, QUuid::createUuid(), second->name());
     EXPECT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
 }
@@ -94,11 +93,11 @@ TEST(EditorStableIds, EmbeddedEntitiesShareTheProjectIdentityDomain)
     binding.guid = QUuid::createUuid();
     ASSERT_TRUE(sound->comp<harken::studio::VMixNode>()->bindings.replace({binding}));
     EXPECT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
-    const auto index = harken::studio::ProjectObjectIndex::fromProject(&project);
-    const auto* location = index.find(binding.runtimeId());
+    ASSERT_TRUE(registry.loadFromProject(project, &error));
+    const auto* location = registry.entry(harken::studio::authoringUuid(binding.runtimeId()));
     ASSERT_NE(location, nullptr);
-    EXPECT_EQ(location->kind, harken::studio::ProjectObjectLocation::Kind::Binding);
-    EXPECT_EQ(location->ownerGuid, sound->guid());
+    EXPECT_EQ(location->kind, harken::studio::ObjectKind::Binding);
+    EXPECT_EQ(location->owner, sound->guid());
 }
 
 TEST(EditorStableIds, ProjectItemJsonRoundTripHasOneUuidIdentity)
@@ -129,11 +128,11 @@ TEST(EditorStableIds, EqualLowHalvesRemainDistinctInProjectIndex)
     appendChild(registry, project.root, first);
     appendChild(registry, project.root, second);
     ASSERT_EQ(first->runtimeId().low, second->runtimeId().low);
-    const auto index = harken::studio::ProjectObjectIndex::fromProject(&project);
-    ASSERT_NE(index.find(first->runtimeId()), nullptr);
-    ASSERT_NE(index.find(second->runtimeId()), nullptr);
-    EXPECT_EQ(index.find(first->runtimeId())->name, first->name());
-    EXPECT_EQ(index.find(second->runtimeId())->name, second->name());
+    ASSERT_TRUE(registry.loadFromProject(project));
+    ASSERT_NE(registry.entry(harken::studio::authoringUuid(first->runtimeId())), nullptr);
+    ASSERT_NE(registry.entry(harken::studio::authoringUuid(second->runtimeId())), nullptr);
+    EXPECT_EQ(registry.displayName(harken::studio::authoringUuid(first->runtimeId())), first->name());
+    EXPECT_EQ(registry.displayName(harken::studio::authoringUuid(second->runtimeId())), second->name());
 }
 
 TEST(EditorStableIds, JsonWithoutUuidCannotUseDestinationIdentity)

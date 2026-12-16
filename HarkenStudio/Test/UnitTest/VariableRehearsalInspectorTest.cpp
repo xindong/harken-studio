@@ -3,6 +3,7 @@
 #include "Components/VMixNode.h"
 #include "Components/VSelection.h"
 #include "Components/VVariable.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
@@ -87,6 +88,7 @@ protected:
         ASSERT_TRUE(grid.addRow(child_->guid()));
         ASSERT_TRUE(grid.setCell(0, 0, harken::studio::DiscreteGridCell(smoothVariable->labels.front().id)));
         ASSERT_TRUE(selection->selections.setMatchGrid(grid));
+        projectManager.currentProject()->registry().touch(container_->guid());
 
         harken::studio::UndoRedoManager::instance().clear();
     }
@@ -154,6 +156,7 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     auto otherMixing = mixing;
     otherMixing.rows.front().children.front().target = otherChild->guid();
     ASSERT_TRUE(otherSelection->selections.setMixing(otherMixing));
+    manager.currentProject()->registry().touch({container_->guid(), otherContainer->guid()});
     const auto otherBefore = otherSelection->selections.toJson();
 
     harken::studio::MixingEditorWidget editor;
@@ -204,6 +207,7 @@ TEST_F(VariableRehearsalInspectorTest, UnrepresentableRangeChangesLeaveNoPartial
         {{0.0f, 0.0f}, {50.0f, 1.0f}, {100.0f, 0.0f}}, {}};
     curve.normalize();
     ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
+    harken::studio::ProjectManager::instance().currentProject()->registry().touch(container_->guid());
     const auto before = selection->selections.toJson();
     const auto declaration = smooth_->comp<harken::studio::VVariable>()->toJson();
     harken::studio::UndoRedoManager::instance().clear();
@@ -285,6 +289,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
         step.value = value;
         action->steps.push_back(step);
     }
+    manager.currentProject()->registry().touch({container_->guid(), child_->guid(), actionItem->guid()});
     const auto snapshot = [&] {
         return QJsonObject{{"variable", variable->toJson()}, {"selection", selection->selections.toJson()},
                            {"bindings", mix->bindings.toJson()}, {"action", action->toJson()}};
@@ -357,6 +362,7 @@ TEST_F(VariableRehearsalInspectorTest, InspectorCancelIsReadOnlyAndEachChoiceCom
     curve.points.back().value = 0.0f;
     curve.handles = {{0.0f, 1.0f, 100.0f, 0.0f}};
     ASSERT_TRUE(selection->selections.setMixing({{{smooth_->guid(), {curve}}}}));
+    manager.currentProject()->registry().touch(container_->guid());
     ASSERT_TRUE(manager.saveProject());
     harken::studio::UndoRedoManager::instance().clear();
     const auto before = selection->selections.toJson();
@@ -422,6 +428,7 @@ TEST_F(VariableRehearsalInspectorTest, FixedBindingDomainsPreserveEndpointExtens
     binding.curve = {{0.0f, -100.0f}, {0.5f, 50.0f}, {1.0f, 100.0f}};
     binding.handles = {{0.0f, -100.0f, 0.3f, 50.0f}, {0.7f, -50.0f, 1.0f, 100.0f}};
     ASSERT_TRUE(mix->bindings.upsert(binding));
+    harken::studio::ProjectManager::instance().currentProject()->registry().touch({container_->guid(), child_->guid()});
     const auto original = *mix->bindings.find(binding.runtimeId());
     for (const auto bounds : {QJsonArray{0.0, 300.0}, QJsonArray{10.0, 20.0}, QJsonArray{250.0, 300.0}}) {
         const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
@@ -479,6 +486,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesKeepDiscreteWritesLegalWitho
     step.targetObjectID = smooth_->objectID;
     step.value = 50.0f;
     action->steps = {step};
+    manager.currentProject()->registry().touch(actionItem->guid());
     harken::studio::UndoRedoManager::instance().clear();
     for (const auto& policy : {QStringLiteral("stretch"), QStringLiteral("fix")}) {
         const auto declaration = variable->toJson();

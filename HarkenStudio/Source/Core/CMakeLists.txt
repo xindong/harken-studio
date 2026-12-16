@@ -44,8 +44,6 @@ add_library(harken_studio_core STATIC
     FileWatcher.h
     IPCBinaryProtocol.h
     ProjectManager_RuntimeSync.cpp
-    ProjectObjectIndex.cpp
-    ProjectObjectIndex.h
     RuntimeSyncCoordinator.cpp
     RuntimeSyncCoordinator.h
     RuntimeCapabilityTypes.h

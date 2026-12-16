@@ -3,6 +3,7 @@
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/IPC/IPCServer.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/PlatformContextService.h"
@@ -322,6 +323,7 @@ TEST_F(ProjectPlatformCommand, DeletingReferencedAssetsRestoresDefaultsAndInheri
     const ConversionFieldGroup reference{toFieldGroupGuid(presetGuid)};
     inherited->fieldGroups.conversion.shared.localHistory = reference;
     local->fieldGroups.conversion.shared = {FieldGroupMode::Local, reference};
+    project().registry().touch({inherited->guid(), local->guid()});
     undo().clear();
     const auto before = authoredState();
     ASSERT_TRUE(manager().deleteItem(preset));

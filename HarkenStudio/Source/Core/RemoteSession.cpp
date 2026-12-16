@@ -2,7 +2,6 @@
 
 #include "AudioEngine.h"
 #include "ProjectManager.h"
-#include "ProjectObjectIndex.h"
 #include "Monitor/EventCaptureController.h"
 #include "RuntimeBridge/RemoteConnection.h"
 
@@ -87,7 +86,10 @@ void RemoteSession::ensure()
     auto& project = ProjectManager::instance();
     auto& engine = AudioEngine::instance();
     const auto refreshProject = [this] {
-        capture_->setProjectObjects(ProjectObjectIndex::fromProject(ProjectManager::instance().currentProject()));
+        capture_->setProject(ProjectManager::instance().currentProject());
+    };
+    const auto notifyProjectObjects = [this] {
+        capture_->notifyProjectObjectsChanged();
     };
     const auto refreshRuntime = [this] {
         const auto& audio = AudioEngine::instance();
@@ -95,14 +97,12 @@ void RemoteSession::ensure()
     };
     connect(&project, &ProjectManager::projectOpened, capture_, refreshProject);
     connect(&project, &ProjectManager::projectClosed, capture_, refreshProject);
-    connect(&project, &ProjectManager::itemRenamed, capture_, refreshProject);
-    connect(&project, &ProjectManager::itemCreated, capture_, refreshProject);
-    connect(&project, &ProjectManager::itemDeleted, capture_, [this](ProjectItem* item) {
-        capture_->setProjectObjects(ProjectObjectIndex::fromProject(ProjectManager::instance().currentProject(), item));
-    });
-    connect(&project, &ProjectManager::itemMoved, capture_, refreshProject);
-    connect(&project, &ProjectManager::itemPropertyChanged, capture_, refreshProject);
-    connect(&project, &ProjectManager::externalFilesModified, capture_, refreshProject);
+    connect(&project, &ProjectManager::itemRenamed, capture_, notifyProjectObjects);
+    connect(&project, &ProjectManager::itemCreated, capture_, notifyProjectObjects);
+    connect(&project, &ProjectManager::itemDeleted, capture_, notifyProjectObjects);
+    connect(&project, &ProjectManager::itemMoved, capture_, notifyProjectObjects);
+    connect(&project, &ProjectManager::itemPropertyChanged, capture_, notifyProjectObjects);
+    connect(&project, &ProjectManager::externalFilesModified, capture_, notifyProjectObjects);
     connect(&project, &ProjectManager::projectClosed, capture_, [this] {
         if (capture_->target() == Monitor::EventCaptureTarget::Local) capture_->stop();
     });

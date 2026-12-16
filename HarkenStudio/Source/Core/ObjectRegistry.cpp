@@ -1,11 +1,19 @@
 #include "ObjectRegistry.h"
 
+#include "BindingSemantics.h"
+#include "Components/VAction.h"
 #include "Components/VMixNode.h"
 #include "Components/VSegment.h"
+#include "Components/VSelection.h"
 #include "Components/VTrack.h"
+#include "EffectChainSemantics.h"
+#include "FieldGroupProjectAdapter.h"
 #include "ItemTypeCatalog.h"
 #include "NameValidator.h"
+#include "PlayablePropertyAuthoringV1.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSet>
 
 #include <algorithm>
@@ -16,6 +24,25 @@ namespace harken::studio {
 namespace {
 
 const std::vector<ProjectItem*> kEmptyItems;
+const std::vector<ObjectReference> kEmptyReferences;
+
+constexpr std::array<RefFieldDescriptor, 15> kRefFieldDescriptors{{
+    {RefRole::Parent,            "parent",             "item",      "parentRef",        ProjectItem::Type::None},
+    {RefRole::OutputBus,         "output_bus",         "mixnode",   "outputBusRef",     ProjectItem::Type::Bus},
+    {RefRole::Send,              "send",               "mixnode",   "sends",            ProjectItem::Type::Bus},
+    {RefRole::Sidechain,         "sidechain",          "mixnode",   "sidechains",       ProjectItem::Type::Bus},
+    {RefRole::Effect,            "effect",             "mixnode",   "effects",          ProjectItem::Type::Effect},
+    {RefRole::Attenuation,       "attenuation",        "spatial",   "attenuationRef",   ProjectItem::Type::Attenuation},
+    {RefRole::Conversion,        "conversion",         "conversion","settingsRef",      ProjectItem::Type::Conversion},
+    {RefRole::ActionTarget,      "action_target",      "action",    "steps.target",     ProjectItem::Type::None},
+    {RefRole::ActionVariable,    "action_variable",    "action",    "steps.variable",   ProjectItem::Type::Variable},
+    {RefRole::QuantizeReference, "quantize_reference", "action",    "steps.quantize",   ProjectItem::Type::None},
+    {RefRole::BindingVariable,   "binding_variable",   "mixnode",   "bindings",         ProjectItem::Type::Variable},
+    {RefRole::SelectionMember,   "selection_member",   "selection", "selections",       ProjectItem::Type::None},
+    {RefRole::MixingMember,      "mixing_member",      "selection", "axes",             ProjectItem::Type::Variable},
+    {RefRole::ClipTarget,        "clip_target",        "track",     "clips.targetGuid", ProjectItem::Type::None},
+    {RefRole::Label,             "label",              "selection", "matchRows.cells",  ProjectItem::Type::Variable},
+}};
 
 const std::vector<ProjectFileBinding>* bucketFor(const ProjectData& project,
                                                  ItemTypeCatalog::Bucket bucket)
@@ -33,6 +60,28 @@ const std::vector<ProjectFileBinding>* bucketFor(const ProjectData& project,
     return nullptr;
 }
 
+}
+
+const char* refRoleName(RefRole role)
+{
+    const auto idx = static_cast<size_t>(role);
+    if (idx < kRefFieldDescriptors.size())
+        return kRefFieldDescriptors[idx].name;
+    return "";
+}
+
+std::optional<RefRole> parseRefRole(QStringView name)
+{
+    for (const auto& desc : kRefFieldDescriptors) {
+        if (name == QLatin1StringView(desc.name))
+            return desc.role;
+    }
+    return std::nullopt;
+}
+
+std::span<const RefFieldDescriptor> refFieldDescriptors()
+{
+    return kRefFieldDescriptors;
 }
 
 ObjectRegistry::ObjectRegistry(ProjectData* project)
@@ -106,6 +155,87 @@ ProjectItem* ObjectRegistry::callable(ProjectItem::Type type, const QString& nam
     return item(it.value());
 }
 
+const std::vector<ObjectReference>& ObjectRegistry::referencesFrom(const QUuid& guid) const
+{
+    if (guid.isNull()) return kEmptyReferences;
+    const auto it = forwardRefs_.constFind(guid);
+    return it == forwardRefs_.cend() ? kEmptyReferences : it->refs;
+}
+
+const std::vector<ObjectReference>& ObjectRegistry::referencesTo(const QUuid& guid) const
+{
+    if (guid.isNull()) return kEmptyReferences;
+    const auto it = reverseRefs_.constFind(guid);
+    return it == reverseRefs_.cend() ? kEmptyReferences : it->refs;
+}
+
+QUuid ObjectRegistry::guidForObjectId(uint32_t objectId) const
+{
+    if (objectId == 0) return {};
+    return objectIdToGuid_.value(objectId);
+}
+
+QString ObjectRegistry::displayName(const QUuid& guid) const
+{
+    const ObjectEntry* found = entry(guid);
+    if (!found || !found->item) return {};
+    const ProjectItem* owner = found->item;
+    switch (found->kind) {
+    case ObjectKind::Item:
+        return owner->name();
+    case ObjectKind::Binding:
+        if (const auto* mix = owner->comp<VMixNode>()) {
+            for (const auto& binding : mix->bindings.entries()) {
+                if (binding.guid == guid)
+                    return owner->name() + QStringLiteral(" / ") + BindingSemantics::addressKey(binding.address);
+            }
+        }
+        return owner->name();
+    case ObjectKind::Effect:
+        if (const auto* mix = owner->comp<VMixNode>()) {
+            QString foundLabel;
+            const auto findEffect = [&](const EffectChainLedger& effects, FieldGroupScope) {
+                if (!foundLabel.isEmpty()) return;
+                for (const auto& effect : effects.entries()) {
+                    if (effect.guid != guid) continue;
+                    const ProjectItem* target = item(effect.effectGuid);
+                    foundLabel = effect.mode == EffectMode::Custom
+                        ? EffectChainSemantics::displayName(effect.custom.type)
+                        : target ? target->name() : effect.effectGuid.toString(QUuid::WithoutBraces);
+                    return;
+                }
+            };
+            findEffect(mix->effects, {});
+            for (const auto& [platform, effects] : mix->effectPlatforms)
+                findEffect(effects, {});
+            VisitAuthoredEffectChains(owner->fieldGroups, findEffect);
+            if (!foundLabel.isEmpty())
+                return owner->name() + QStringLiteral(" / ") + foundLabel;
+        }
+        return owner->name();
+    case ObjectKind::Clip:
+        if (const auto* timeline = owner->comp<VTrack>()) {
+            for (const auto& clip : timeline->clips.items) {
+                if (clip.clipGuid == guid) {
+                    const ProjectItem* target = item(clip.targetGuid);
+                    return owner->name() + QStringLiteral(" / ")
+                        + (target ? target->name() : clip.targetGuid.toString(QUuid::WithoutBraces));
+                }
+            }
+        }
+        return owner->name();
+    case ObjectKind::Marker:
+        if (const auto* timeline = owner->comp<VSegment>()) {
+            for (const auto& marker : timeline->markers.items) {
+                if (marker.markerGuid == guid)
+                    return owner->name() + QStringLiteral(" / ") + marker.name;
+            }
+        }
+        return owner->name();
+    }
+    return owner->name();
+}
+
 void ObjectRegistry::clear()
 {
     entries_.clear();
@@ -114,6 +244,9 @@ void ObjectRegistry::clear()
     callableNames_.clear();
     ownedSubobjects_.clear();
     rootBindingIndices_.clear();
+    objectIdToGuid_.clear();
+    forwardRefs_.clear();
+    reverseRefs_.clear();
 }
 
 void ObjectRegistry::updateBucketIndices(const std::vector<ProjectFileBinding>& bucket,
@@ -253,6 +386,7 @@ bool ObjectRegistry::move(const QUuid& guid, const QUuid& newParentGuid, int ind
     const int insertAt = (index >= 0 && index <= count) ? index : count;
     owned->parent_ = newParent;
     newParent->children_.insert(newParent->children_.begin() + insertAt, std::move(owned));
+    refreshReferencesUnchecked(node);
     return true;
 }
 
@@ -343,6 +477,202 @@ bool ObjectRegistry::reorderChildren(
     if (!remaining.empty()) return false;
     parent->children_ = orderedChildren;
     return true;
+}
+
+void ObjectRegistry::touch(const QUuid& guid)
+{
+    ProjectItem* node = item(guid);
+    if (!node) return;
+    if (node->objectID != 0)
+        objectIdToGuid_.insert(node->objectID, guid);
+    unregisterSubobjects(guid);
+    registerSubobjectsUnchecked(node);
+    refreshReferencesUnchecked(node);
+}
+
+void ObjectRegistry::touch(const QSet<QUuid>& guids)
+{
+    for (const QUuid& guid : guids)
+        touch(guid);
+}
+
+void ObjectRegistry::forEachItemReference(
+    const ProjectItem& node,
+    const std::function<QUuid(uint32_t)>& resolveObjectId,
+    const std::function<void(const ObjectReference&)>& visitor)
+{
+    if (node.guid_.isNull() || !visitor) return;
+    const QUuid source = node.guid_;
+    const auto emitRef = [&](const QUuid& sourceObject, RefRole role, const QUuid& target) {
+        if (!target.isNull())
+            visitor(ObjectReference{source, sourceObject, role, target});
+    };
+    const auto emitFieldGroupGuid = [&](const QUuid& sourceObject, RefRole role,
+                                        harken::studio::project_schema::AuthoringGuid target) {
+        if (target.high != 0 || target.low != 0)
+            emitRef(sourceObject, role, fromFieldGroupGuid(target));
+    };
+    const auto extractPlayableOccurrence = [&](const QUuid& sourceObject,
+                                               const PlayablePropertyOccurrenceV1& occurrence) {
+        using Prop = harkenplayableproperties::PlayablePropertyIdV1;
+        if (occurrence.presence.Has(Prop::OutputBusRef)) {
+            if (const auto* val = occurrence.value(Prop::OutputBusRef)) {
+                if (const auto* id = std::get_if<harken::studio::types::ObjectId>(val)) {
+                    if (!harken::studio::types::IsNull(*id))
+                        emitRef(sourceObject, RefRole::OutputBus, authoringUuid(*id));
+                }
+            }
+        }
+        if (occurrence.presence.Has(Prop::SpatialAttenuationRef)) {
+            if (const auto* val = occurrence.value(Prop::SpatialAttenuationRef)) {
+                if (const auto* id = std::get_if<harken::studio::types::ObjectId>(val)) {
+                    if (!harken::studio::types::IsNull(*id))
+                        emitRef(sourceObject, RefRole::Attenuation, authoringUuid(*id));
+                }
+            }
+        }
+        if (occurrence.presence.Has(Prop::Sends)) {
+            if (const auto* val = occurrence.value(Prop::Sends)) {
+                if (const auto* rows = std::get_if<QJsonArray>(val)) {
+                    for (const QJsonValue& rowVal : *rows) {
+                        const QJsonObject row = rowVal.toObject();
+                        const auto targetId = static_cast<uint32_t>(
+                            row.value(QStringLiteral("targetBusID")).toInteger(0));
+                        if (targetId != 0 && resolveObjectId) {
+                            const QUuid rowId(row.value(QStringLiteral("id")).toString());
+                            emitRef(rowId.isNull() ? sourceObject : rowId,
+                                    RefRole::Send, resolveObjectId(targetId));
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    if (node.parentRef.hasGuid())
+        emitRef({}, RefRole::Parent, node.parentRef.guid);
+
+    const auto visitOutputGroup = [&](const GroupState<OutputFieldGroup>& state) {
+        if (state.localHistory)
+            emitFieldGroupGuid({}, RefRole::OutputBus, state.localHistory->outputBusRef);
+    };
+    visitOutputGroup(node.fieldGroups.output.shared);
+    for (const auto& [platform, state] : node.fieldGroups.output.platforms)
+        visitOutputGroup(state);
+
+    const auto visitSendGroup = [&](const GroupState<SendFieldGroup>& state) {
+        if (!state.localHistory) return;
+        for (const auto& row : state.localHistory->sends)
+            emitFieldGroupGuid(fromFieldGroupGuid(row.id), RefRole::Send, row.targetBusID);
+    };
+    visitSendGroup(node.fieldGroups.send.shared);
+    for (const auto& [platform, state] : node.fieldGroups.send.platforms)
+        visitSendGroup(state);
+
+    const auto visitSidechainGroup = [&](const GroupState<SidechainFieldGroup>& state) {
+        if (!state.localHistory) return;
+        for (const auto& row : state.localHistory->sidechains)
+            emitFieldGroupGuid(fromFieldGroupGuid(row.id), RefRole::Sidechain, row.targetBusID);
+    };
+    visitSidechainGroup(node.fieldGroups.sidechain.shared);
+    for (const auto& [platform, state] : node.fieldGroups.sidechain.platforms)
+        visitSidechainGroup(state);
+
+    const auto visitSpatialGroup = [&](const GroupState<SpatialRatingFieldGroup>& state) {
+        if (state.localHistory)
+            emitFieldGroupGuid({}, RefRole::Attenuation, state.localHistory->spatialAttenuationRef);
+    };
+    visitSpatialGroup(node.fieldGroups.spatialRating.shared);
+    for (const auto& [platform, state] : node.fieldGroups.spatialRating.platforms)
+        visitSpatialGroup(state);
+
+    const auto visitConversionGroup = [&](const GroupState<ConversionFieldGroup>& state) {
+        if (state.localHistory)
+            emitFieldGroupGuid({}, RefRole::Conversion, state.localHistory->settingsRef);
+    };
+    visitConversionGroup(node.fieldGroups.conversion.shared);
+    for (const auto& [platform, state] : node.fieldGroups.conversion.platforms)
+        visitConversionGroup(state);
+
+    VisitAuthoredEffectChains(node.fieldGroups, [&](const EffectChainLedger& ledger, FieldGroupScope) {
+        for (const auto& effect : ledger.entries()) {
+            if (effect.mode == EffectMode::Preset)
+                emitRef(effect.guid, RefRole::Effect, effect.effectGuid);
+        }
+    });
+
+    for (const auto& row : node.platformOverrides.rows)
+        extractPlayableOccurrence({}, row.properties);
+
+    if (const auto* mix = node.comp<VMixNode>()) {
+        if (!PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node.type)) {
+            if (mix->outputBusId != 0 && resolveObjectId)
+                emitRef({}, RefRole::OutputBus, resolveObjectId(mix->outputBusId));
+            if (!harken::studio::types::IsNull(mix->outputBusRef))
+                emitRef({}, RefRole::OutputBus, authoringUuid(mix->outputBusRef));
+            for (const auto& row : mix->sends) {
+                if (row.targetBusID != 0 && resolveObjectId)
+                    emitRef(row.id, RefRole::Send, resolveObjectId(row.targetBusID));
+            }
+            for (const auto& row : mix->sidechains) {
+                if (row.targetBusID != 0 && resolveObjectId)
+                    emitRef(row.id, RefRole::Sidechain, resolveObjectId(row.targetBusID));
+            }
+            const auto visitEffects = [&](const EffectChainLedger& ledger) {
+                for (const auto& effect : ledger.entries()) {
+                    if (effect.mode == EffectMode::Preset)
+                        emitRef(effect.guid, RefRole::Effect, effect.effectGuid);
+                }
+            };
+            visitEffects(mix->effects);
+            for (const auto& [platform, ledger] : mix->effectPlatforms)
+                visitEffects(ledger);
+        }
+        for (const auto& binding : mix->bindings.entries())
+            emitRef(binding.guid, RefRole::BindingVariable, binding.variable);
+    }
+
+    if (const auto* action = node.comp<VAction>()) {
+        for (const auto& step : action->steps) {
+            if (step.targetObjectID != 0 && resolveObjectId) {
+                const RefRole role = step.type == VActionStep::Type::SetVariable
+                    ? RefRole::ActionVariable : RefRole::ActionTarget;
+                emitRef({}, role, resolveObjectId(step.targetObjectID));
+            }
+            if (step.quantize.referenceObjectID != 0 && resolveObjectId)
+                emitRef({}, RefRole::QuantizeReference, resolveObjectId(step.quantize.referenceObjectID));
+        }
+    }
+
+    if (const auto* timeline = node.comp<VTrack>()) {
+        for (const auto& clip : timeline->clips.items) {
+            emitRef(clip.clipGuid, RefRole::ClipTarget, clip.targetGuid);
+            for (const auto& row : clip.platformOverrides.rows)
+                extractPlayableOccurrence(clip.clipGuid, row.properties);
+        }
+    }
+
+    if (const auto* selection = node.comp<VSelection>()) {
+        for (const auto* table : selection->selections.tables()) {
+            for (const auto& entry : table->entries)
+                emitRef({}, RefRole::SelectionMember, entry.childGuid);
+            for (const auto& row : table->matchRows) {
+                emitRef({}, RefRole::SelectionMember, row.target);
+                for (const auto& [axisGuid, cell] : row.cells) {
+                    if (!cell.labelId.isNull())
+                        emitRef({}, RefRole::Label, axisGuid);
+                }
+            }
+        }
+        for (const auto& axisGuid : selection->selections.matchAxes)
+            emitRef({}, RefRole::MixingMember, axisGuid);
+        for (const auto& axis : selection->selections.blendAxes)
+            emitRef(axis.guid, RefRole::MixingMember, axis.variable);
+        for (const auto& rule : selection->transitions.rules) {
+            if (rule.source) emitRef({}, RefRole::SelectionMember, *rule.source);
+            if (rule.target) emitRef({}, RefRole::SelectionMember, *rule.target);
+        }
+    }
 }
 
 bool ObjectRegistry::isRegisteredItem(const ProjectItem* node) const
@@ -552,32 +882,113 @@ void ObjectRegistry::unregisterSubobjects(const QUuid& ownerGuid)
     ownedSubobjects_.erase(it);
 }
 
-void ObjectRegistry::registerItemUnchecked(ProjectItem* item)
+void ObjectRegistry::removeForwardReferences(const QUuid& sourceGuid)
+{
+    const auto fwdIt = forwardRefs_.find(sourceGuid);
+    if (fwdIt == forwardRefs_.end()) return;
+    ForwardRefBucket& fwd = fwdIt.value();
+    for (size_t i = 0; i < fwd.refs.size(); ++i) {
+        const QUuid target = fwd.refs[i].target;
+        const size_t revIdx = fwd.reverseIndices[i];
+        const auto revIt = reverseRefs_.find(target);
+        if (revIt == reverseRefs_.end()) continue;
+        ReverseRefBucket& rev = revIt.value();
+        if (revIdx < rev.refs.size()) {
+            const size_t last = rev.refs.size() - 1;
+            if (revIdx != last) {
+                const ObjectReference moved = rev.refs[last];
+                const size_t movedFwdIdx = rev.forwardIndices[last];
+                rev.refs[revIdx] = moved;
+                rev.forwardIndices[revIdx] = movedFwdIdx;
+                if (moved.source == sourceGuid) {
+                    if (movedFwdIdx < fwd.reverseIndices.size())
+                        fwd.reverseIndices[movedFwdIdx] = revIdx;
+                } else {
+                    const auto otherFwdIt = forwardRefs_.find(moved.source);
+                    if (otherFwdIt != forwardRefs_.end()
+                        && movedFwdIdx < otherFwdIt->reverseIndices.size()) {
+                        otherFwdIt->reverseIndices[movedFwdIdx] = revIdx;
+                    }
+                }
+            }
+            rev.refs.pop_back();
+            rev.forwardIndices.pop_back();
+        }
+        if (rev.refs.empty())
+            reverseRefs_.erase(revIt);
+    }
+    forwardRefs_.erase(fwdIt);
+}
+
+void ObjectRegistry::refreshReferencesUnchecked(const ProjectItem* node)
+{
+    if (!node || node->guid_.isNull()) return;
+    std::vector<ObjectReference> extracted;
+    forEachItemReference(
+        *node,
+        [this](uint32_t objectId) { return guidForObjectId(objectId); },
+        [&](const ObjectReference& ref) { extracted.push_back(ref); });
+    const auto existing = forwardRefs_.constFind(node->guid_);
+    if (existing != forwardRefs_.cend() && existing->refs == extracted)
+        return;
+    if (existing == forwardRefs_.cend() && extracted.empty())
+        return;
+    removeForwardReferences(node->guid_);
+    if (extracted.empty()) return;
+    ForwardRefBucket fwd;
+    fwd.refs.reserve(extracted.size());
+    fwd.reverseIndices.reserve(extracted.size());
+    for (size_t i = 0; i < extracted.size(); ++i) {
+        const ObjectReference& ref = extracted[i];
+        ReverseRefBucket& rev = reverseRefs_[ref.target];
+        const size_t revIdx = rev.refs.size();
+        rev.refs.push_back(ref);
+        rev.forwardIndices.push_back(i);
+        fwd.refs.push_back(ref);
+        fwd.reverseIndices.push_back(revIdx);
+    }
+    forwardRefs_.insert(node->guid_, std::move(fwd));
+}
+
+void ObjectRegistry::registerItemUnchecked(ProjectItem* item, bool extractRefs)
 {
     if (!item || item->guid_.isNull()) return;
     const auto existing = entries_.constFind(item->guid_);
     if (existing != entries_.cend() && existing->kind == ObjectKind::Item) {
         if (existing->item == item) {
+            if (item->objectID != 0)
+                objectIdToGuid_.insert(item->objectID, item->guid_);
             refreshSubobjects(item);
+            if (extractRefs) refreshReferencesUnchecked(item);
             return;
         }
         removeTypeEntry(existing->item);
     }
     entries_.insert(item->guid_, ObjectEntry{item->guid_, ObjectKind::Item, item, {}});
     addTypeEntry(item);
+    if (item->objectID != 0)
+        objectIdToGuid_.insert(item->objectID, item->guid_);
     if (isCallableType(item->type) && !item->name_.isEmpty())
         callableNames_.insert(callableKey(item->type, item->name_), item->guid_);
     registerSubobjectsUnchecked(item);
+    if (extractRefs)
+        refreshReferencesUnchecked(item);
 }
 
 void ObjectRegistry::unregisterItemUnchecked(const ProjectItem* item)
 {
     if (!item || item->guid_.isNull()) return;
+    removeForwardReferences(item->guid_);
     unregisterSubobjects(item->guid_);
     const auto existing = entries_.constFind(item->guid_);
     if (existing != entries_.cend() && existing->kind == ObjectKind::Item
         && existing->item == item) {
         entries_.erase(existing);
+    }
+    if (item->objectID != 0) {
+        const auto objIt = objectIdToGuid_.constFind(item->objectID);
+        if (objIt != objectIdToGuid_.cend() && objIt.value() == item->guid_)
+            objectIdToGuid_.erase(objIt);
     }
     removeTypeEntry(item);
     if (isCallableType(item->type)) {
@@ -592,9 +1003,17 @@ void ObjectRegistry::unregisterItemUnchecked(const ProjectItem* item)
 void ObjectRegistry::registerSubtree(ProjectItem* root)
 {
     if (!root) return;
-    registerItemUnchecked(root);
-    for (const auto& child : root->children_)
-        registerSubtree(child.get());
+    std::vector<ProjectItem*> nodes;
+    std::function<void(ProjectItem*)> collect = [&](ProjectItem* node) {
+        if (!node) return;
+        registerItemUnchecked(node, false);
+        nodes.push_back(node);
+        for (const auto& child : node->children_)
+            collect(child.get());
+    };
+    collect(root);
+    for (ProjectItem* node : nodes)
+        refreshReferencesUnchecked(node);
 }
 
 void ObjectRegistry::unregisterSubtree(const ProjectItem* root)
@@ -636,7 +1055,7 @@ std::optional<size_t> ObjectRegistry::rootBindingIndex(const QUuid& guid) const
 }
 
 bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
-                                     bool strictObjectIds)
+                                     bool strictObjectIds, bool buildReferences)
 {
     ObjectRegistry next(project_);
     qsizetype estimatedRoots = 0;
@@ -648,14 +1067,22 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         next.entries_.reserve(estimatedRoots * 2);
         next.typePositions_.reserve(estimatedRoots * 2);
         next.rootBindingIndices_.reserve(estimatedRoots);
+        next.objectIdToGuid_.reserve(estimatedRoots * 2);
+        if (buildReferences) {
+            next.forwardRefs_.reserve(estimatedRoots * 2);
+            next.reverseRefs_.reserve(estimatedRoots);
+        }
     }
 
     QSet<const ProjectItem*> visited;
+    std::vector<const ProjectItem*> orderedItems;
     QSet<uint32_t> objectIds;
     uint32_t maxObjectId = 0;
-    if (strictObjectIds && estimatedRoots > 0) {
+    if (estimatedRoots > 0) {
         visited.reserve(estimatedRoots * 2);
-        objectIds.reserve(estimatedRoots * 2);
+        orderedItems.reserve(static_cast<size_t>(estimatedRoots * 2));
+        if (strictObjectIds)
+            objectIds.reserve(estimatedRoots * 2);
     }
 
     auto claim = [&](const QUuid& guid, ObjectKind kind, ProjectItem* ownerItem,
@@ -713,6 +1140,9 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         if (!claim(item->guid_, ObjectKind::Item, item, {}))
             return false;
         next.addTypeEntry(item);
+        if (item->objectID != 0)
+            next.objectIdToGuid_.insert(item->objectID, item->guid_);
+        orderedItems.push_back(item);
 
         if (isCallableType(item->type)) {
             if (strictObjectIds && !NameValidator::validateItemName(item->name_, item->type)) {
@@ -840,6 +1270,11 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         return false;
     }
 
+    if (buildReferences) {
+        for (const ProjectItem* item : orderedItems)
+            next.refreshReferencesUnchecked(item);
+    }
+
     *this = std::move(next);
     return true;
 }
@@ -848,7 +1283,7 @@ bool ObjectRegistry::validateProject(const ProjectData& project, QString* error,
                                      bool strictObjectIds)
 {
     ObjectRegistry probe;
-    return probe.loadFromProject(project, error, strictObjectIds);
+    return probe.loadFromProject(project, error, strictObjectIds, false);
 }
 
 }

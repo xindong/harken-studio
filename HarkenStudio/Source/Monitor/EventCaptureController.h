@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Monitor/MonitorTypes.h"
-#include "Core/ProjectObjectIndex.h"
+#include "Utils/ObjectId.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -16,6 +16,7 @@
 #include <tuple>
 #include <vector>
 
+namespace harken::studio { struct ProjectData; }
 namespace harken::studio::bridge { class RemoteConnection; }
 
 namespace harken::studio::Monitor {
@@ -87,9 +88,10 @@ public:
     void stop();
     void clear();
     void pollLocal();
-    void setProjectObjects(ProjectObjectIndex objects);
+    void setProject(const harken::studio::ProjectData* project);
+    void notifyProjectObjectsChanged();
     quint32 matchingProjectObject(const CapturedEvent& event) const;
-    const ProjectObjectLocation* matchingProjectObjectLocation(const CapturedEvent& event) const;
+    QString matchingProjectObjectIconId(const CapturedEvent& event) const;
 
 signals:
     void stateChanged();
@@ -151,7 +153,7 @@ private:
     EmitterIdentities emitterIdentities_;
     std::deque<CapturedEvent> records_;
     std::size_t retainedBytes_ = 0;
-    ProjectObjectIndex projectObjects_;
+    const harken::studio::ProjectData* project_ = nullptr;
     std::vector<std::uint8_t> pollBuffer_;
     QTimer timer_;
     QElapsedTimer transitionTimer_;

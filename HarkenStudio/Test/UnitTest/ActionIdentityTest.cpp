@@ -2,8 +2,8 @@
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
-#include "ProjectObjectIndex.h"
 #include "FieldGroupProjectAdapter.h"
+#include "Components/VAction.h"
 #include "Components/VMixNode.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
@@ -129,38 +129,37 @@ TEST_F(ActionIdentityTest, NestedObjectIndexRejectsAmbiguousOwners)
     track->comp<VTrack>()->clips.items.push_back(clip);
     Marker marker{QUuid::createUuid(), MarkerKind::Custom, QStringLiteral("Accent"), 0};
     segment->comp<VSegment>()->markers.items.push_back(marker);
-    const auto index = ProjectObjectIndex::fromProject(manager.currentProject());
+    auto& registry = manager.currentProject()->registry();
+    registry.touch({sound->guid(), track->guid(), segment->guid()});
     for (const auto id : {sound->runtimeId(), effect.runtimeId(), binding.runtimeId(),
                            clip.runtimeId(), marker.runtimeId()})
-        ASSERT_NE(index.find(id), nullptr);
-    EXPECT_EQ(index.find(effect.runtimeId())->kind, ProjectObjectLocation::Kind::Effect);
-    EXPECT_EQ(index.find(binding.runtimeId())->kind, ProjectObjectLocation::Kind::Binding);
-    EXPECT_EQ(index.find(clip.runtimeId())->kind, ProjectObjectLocation::Kind::Clip);
-    EXPECT_EQ(index.find(marker.runtimeId())->kind, ProjectObjectLocation::Kind::Marker);
-    EXPECT_EQ(index.find(effect.runtimeId())->ownerGuid, sound->guid());
-    EXPECT_EQ(index.find(clip.runtimeId())->ownerGuid, track->guid());
-    EXPECT_EQ(index.find(marker.runtimeId())->ownerGuid, segment->guid());
-    const auto excluded = ProjectObjectIndex::fromProject(manager.currentProject(), sound);
-    EXPECT_EQ(excluded.find(sound->runtimeId()), nullptr);
-    EXPECT_EQ(excluded.find(effect.runtimeId()), nullptr);
-    EXPECT_EQ(excluded.find(binding.runtimeId()), nullptr);
-    ASSERT_NE(excluded.find(clip.runtimeId()), nullptr);
+        ASSERT_NE(registry.entry(authoringUuid(id)), nullptr);
+    EXPECT_EQ(registry.entry(authoringUuid(effect.runtimeId()))->kind, ObjectKind::Effect);
+    EXPECT_EQ(registry.entry(authoringUuid(binding.runtimeId()))->kind, ObjectKind::Binding);
+    EXPECT_EQ(registry.entry(authoringUuid(clip.runtimeId()))->kind, ObjectKind::Clip);
+    EXPECT_EQ(registry.entry(authoringUuid(marker.runtimeId()))->kind, ObjectKind::Marker);
+    EXPECT_EQ(registry.entry(authoringUuid(effect.runtimeId()))->owner, sound->guid());
+    EXPECT_EQ(registry.entry(authoringUuid(clip.runtimeId()))->owner, track->guid());
+    EXPECT_EQ(registry.entry(authoringUuid(marker.runtimeId()))->owner, segment->guid());
+    auto detachedSound = registry.detach(sound->guid());
+    ASSERT_NE(detachedSound, nullptr);
+    EXPECT_EQ(registry.entry(authoringUuid(sound->runtimeId())), nullptr);
+    EXPECT_EQ(registry.entry(authoringUuid(effect.runtimeId())), nullptr);
+    EXPECT_EQ(registry.entry(authoringUuid(binding.runtimeId())), nullptr);
+    ASSERT_NE(registry.entry(authoringUuid(clip.runtimeId())), nullptr);
+    ASSERT_TRUE(registry.attachRoot(detachedSound, ItemTypeCatalog::Bucket::Layers));
     auto* duplicate = manager.createItem(nullptr, QStringLiteral("Duplicate"), ProjectItem::Type::Sound);
     ASSERT_NE(duplicate, nullptr);
-    auto detachedDuplicate = manager.currentProject()->registry().detach(duplicate->guid());
+    auto detachedDuplicate = registry.detach(duplicate->guid());
     ASSERT_NE(detachedDuplicate, nullptr);
-    ASSERT_TRUE(manager.currentProject()->registry().setDetachedIdentity(
+    ASSERT_TRUE(registry.setDetachedIdentity(
         *detachedDuplicate, sound->guid(), detachedDuplicate->name()));
-    ASSERT_TRUE(manager.currentProject()->registry().appendLoadedRoot(
+    ASSERT_TRUE(registry.appendLoadedRoot(
         detachedDuplicate, ItemTypeCatalog::Bucket::Layers));
-    const auto ambiguous = ProjectObjectIndex::fromProject(manager.currentProject());
-    EXPECT_EQ(ambiguous.find(sound->runtimeId()), nullptr);
-    EXPECT_EQ(ambiguous.find(effect.runtimeId()), nullptr);
-    EXPECT_EQ(ambiguous.find(binding.runtimeId()), nullptr);
     QString error;
     EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
     EXPECT_EQ(detachedDuplicate->guid(), sound->guid());
-    manager.currentProject()->registry().clearBucket(ItemTypeCatalog::Bucket::Layers);
+    registry.clearBucket(ItemTypeCatalog::Bucket::Layers);
 }
 
 TEST_F(ActionIdentityTest, DuplicateMintsNestedUuidsAndSaveReloadKeepsThem)
@@ -215,4 +214,99 @@ TEST_F(ActionIdentityTest, DuplicateMintsNestedUuidsAndSaveReloadKeepsThem)
     EXPECT_EQ(copy->fieldGroups.effects.platforms.at(platform).localHistory->effects.entries().front().runtimeId(), copiedEffect);
     EXPECT_TRUE(ObjectRegistry::validateProject(*manager.currentProject()));
     EXPECT_EQ(copiedMix->bindings.entries().front().runtimeId(), copiedBinding);
+}
+
+TEST_F(ActionIdentityTest, ReferenceIndexMatchesRebuildAcrossDeleteAndUndo)
+{
+    auto& manager = ProjectManager::instance();
+    auto* layer = manager.createItem(nullptr, QStringLiteral("Layer"), ProjectItem::Type::Layer);
+    auto* sound = manager.createItem(layer, QStringLiteral("TargetSound"), ProjectItem::Type::Sound);
+    auto* bus = manager.createItem(manager.getMasterBusItem(), QStringLiteral("SubBus"), ProjectItem::Type::Bus);
+    auto* action = manager.createItem(nullptr, QStringLiteral("PlayTarget"), ProjectItem::Type::Action);
+    auto* variable = manager.createItem(nullptr, QStringLiteral("GainVar"), ProjectItem::Type::Variable);
+    auto* effectAsset = manager.createItem(nullptr, QStringLiteral("Verb"), ProjectItem::Type::Effect);
+    ASSERT_NE(layer, nullptr);
+    ASSERT_NE(sound, nullptr);
+    ASSERT_NE(bus, nullptr);
+    ASSERT_NE(action, nullptr);
+    ASSERT_NE(variable, nullptr);
+    ASSERT_NE(effectAsset, nullptr);
+
+    VActionStep playStep;
+    playStep.type = VActionStep::Type::Play;
+    playStep.targetObjectID = sound->objectID;
+    playStep.targetName = sound->name();
+    playStep.quantize.referenceObjectID = sound->objectID;
+    playStep.quantize.referenceName = sound->name();
+    VActionStep varStep;
+    varStep.type = VActionStep::Type::SetVariable;
+    varStep.targetObjectID = variable->objectID;
+    varStep.targetName = variable->name();
+    action->comp<VAction>()->steps = {playStep, varStep};
+    emit manager.itemPropertyChanged(action, QStringLiteral("steps"));
+
+    layer->fieldGroups.output.shared.mode = FieldGroupMode::Local;
+    layer->fieldGroups.output.shared.localHistory = OutputFieldGroup{toFieldGroupGuid(bus->guid()), 0.0f};
+    EffectEntry preset;
+    preset.guid = QUuid::createUuid();
+    preset.mode = EffectMode::Preset;
+    preset.effectGuid = effectAsset->guid();
+    ASSERT_TRUE(layer->fieldGroups.effects.shared.localHistory->effects.replace({preset}));
+    auto binding = BindingSemantics::defaultBinding(BindingSemantics::volumeAddress(), variable->guid());
+    binding.guid = QUuid::createUuid();
+    ASSERT_TRUE(layer->comp<VMixNode>()->bindings.upsert(binding));
+    emit manager.itemPropertyChanged(layer, QStringLiteral("fieldGroups"));
+
+    auto sortedRefs = [](std::vector<ObjectReference> refs) {
+        std::sort(refs.begin(), refs.end(), [](const ObjectReference& a, const ObjectReference& b) {
+            if (a.source != b.source) return a.source < b.source;
+            if (a.sourceObject != b.sourceObject) return a.sourceObject < b.sourceObject;
+            if (a.role != b.role) return static_cast<uint8_t>(a.role) < static_cast<uint8_t>(b.role);
+            return a.target < b.target;
+        });
+        return refs;
+    };
+
+    const auto assertParity = [&](const std::vector<QUuid>& guids) {
+        ObjectRegistry rebuilt;
+        ASSERT_TRUE(rebuilt.loadFromProject(*manager.currentProject()));
+        const auto& live = manager.currentProject()->registry();
+        for (const QUuid& guid : guids) {
+            EXPECT_EQ(sortedRefs(live.referencesTo(guid)), sortedRefs(rebuilt.referencesTo(guid)));
+            EXPECT_EQ(sortedRefs(live.referencesFrom(guid)), sortedRefs(rebuilt.referencesFrom(guid)));
+        }
+    };
+
+    const std::vector<QUuid> tracked{
+        layer->guid(), sound->guid(), bus->guid(), action->guid(), variable->guid(), effectAsset->guid()
+    };
+    assertParity(tracked);
+    EXPECT_EQ(ProjectManager::findReferencingActions(manager.currentProject(), sound->objectID).size(), 1u);
+
+    const QUuid soundGuid = sound->guid();
+    const uint32_t soundObjectId = sound->objectID;
+    ASSERT_TRUE(manager.deleteItem(sound));
+    EXPECT_EQ(action->comp<VAction>()->steps[0].targetObjectID, 0u);
+    EXPECT_EQ(action->comp<VAction>()->steps[0].quantize.referenceObjectID, 0u);
+    EXPECT_TRUE(manager.currentProject()->registry().referencesTo(soundGuid).empty());
+    assertParity(tracked);
+
+    UndoRedoManager::instance().undo();
+    EXPECT_EQ(action->comp<VAction>()->steps[0].targetObjectID, soundObjectId);
+    EXPECT_EQ(action->comp<VAction>()->steps[0].quantize.referenceObjectID, soundObjectId);
+    EXPECT_EQ(ProjectManager::findReferencingActions(manager.currentProject(), soundObjectId).size(), 1u);
+    assertParity(tracked);
+
+    const QUuid varGuid = variable->guid();
+    const uint32_t varObjectId = variable->objectID;
+    ASSERT_TRUE(manager.deleteItem(variable));
+    EXPECT_EQ(action->comp<VAction>()->steps[1].targetObjectID, 0u);
+    EXPECT_TRUE(layer->comp<VMixNode>()->bindings.isEmpty());
+    EXPECT_TRUE(manager.currentProject()->registry().referencesTo(varGuid).empty());
+    assertParity(tracked);
+
+    UndoRedoManager::instance().undo();
+    EXPECT_EQ(action->comp<VAction>()->steps[1].targetObjectID, varObjectId);
+    EXPECT_EQ(layer->comp<VMixNode>()->bindings.size(), 1u);
+    assertParity(tracked);
 }
