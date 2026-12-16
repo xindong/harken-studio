@@ -116,18 +116,18 @@ def require_probe_present(label: str, text: str) -> None:
 
 
 def object_path(build: Path, target: str, source: str) -> Path:
-    return build / f"{target}.dir" / "Release" / f"{source}.obj"
+    return build / "HarkenEngine" / f"{target}.dir" / "Release" / f"{source}.obj"
 
 
 def project_text(build: Path, target: str) -> str:
-    path = build / f"{target}.vcxproj"
+    path = build / "HarkenEngine" / f"{target}.vcxproj"
     if not path.is_file():
         raise CompileoutError(f"required project is missing: {path}")
     return path.read_text(encoding="utf-8-sig", errors="replace")
 
 
 def validate(off_build: Path, all_build: Path) -> dict:
-    repo = Path(__file__).resolve().parents[2]
+    repo = Path(__file__).resolve().parents[3]
     dumpbin = find_dumpbin()
     off_qualification = (
         off_build / "lib" / "Release" /

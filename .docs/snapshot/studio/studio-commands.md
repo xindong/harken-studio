@@ -83,13 +83,6 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 
 本轮新增共享 `audition_get_seek_status`，公开目录以运行产物为准，全部声明参数契约；真实桌面会话与独立 CLI 的共享描述逐字段相同。
 
-仓库 [PowerShell 客户端](../../../.scripts/studio/harken_ipc.ps1) 可调用：
-
-```powershell
-& .\.scripts\studio\harken_ipc.ps1 -Command list_commands
-& .\.scripts\studio\harken_ipc.ps1 -Command get_command_schema -ArgsJson '{"command":"set_bus_volume_db"}'
-```
-
 ## 共享业务组织
 
 沿用 `动词_对象` 的命令标识，按目录 `category` 浏览；工程身份、运行时身份与 GUI 选择显式区分。
