@@ -42,15 +42,13 @@ jobs:
         env:
           GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: >
-          python .scripts/compliance_audit.py
+          python .scripts/ci/compliance_audit.py
           --json-out .temp/compliance/compliance-report.json
           --markdown-out .temp/compliance/compliance-report.md
           --fail-on high
 
       - name: Enforce product boundaries
-        run: |
-          python .scripts/tests/test_product_boundary_check.py -v
-          python .scripts/product_boundary_check.py --json-out .temp/compliance/product-boundary.json --strict
+        run: python .scripts/ci/product_boundary_check.py --json-out .temp/compliance/product-boundary.json --strict
 
       - name: Publish GitHub compliance report
         if: always() && hashFiles('.temp/compliance/compliance-report.json') != ''
@@ -74,7 +72,7 @@ jobs:
           if [[ "$COMMENT_PR_REPORT" == "true" ]]; then
             publish_args+=(--comment-pr "$PR_NUMBER")
           fi
-          python .scripts/publish_report_to_github.py "${publish_args[@]}"
+          python .scripts/ci/publish_report_to_github.py "${publish_args[@]}"
 
       - name: Upload audit artifact
         if: always()

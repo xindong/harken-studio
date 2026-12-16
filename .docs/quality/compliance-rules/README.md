@@ -2,7 +2,7 @@
 
 本目录记录合规巡检的运行方式。巡检主体面向完整已跟踪代码树；PR 事件还会检查 PR 描述是否保留目标分支模板的完整骨架，以及 PR 引入的 commit 是否带有效 DCO trailer。
 
-规则标准见 [COMPLIANCE_AUDIT_RULES.md](COMPLIANCE_AUDIT_RULES.md)。新增或调整规则时，先更新规则目录，再同步 `.scripts/compliance_audit.py` 的实现。
+规则标准见 [COMPLIANCE_AUDIT_RULES.md](COMPLIANCE_AUDIT_RULES.md)。新增或调整规则时，先更新规则目录，再同步 `.scripts/ci/compliance_audit.py` 的实现。
 
 ## 触发方式
 
@@ -12,7 +12,7 @@
 - 本地触发：
 
 ```powershell
-python .scripts/compliance_audit.py `
+python .scripts/ci/compliance_audit.py `
   --json-out .temp/compliance/compliance-report.json `
   --markdown-out .temp/compliance/compliance-report.md
 ```
@@ -25,7 +25,7 @@ PR 专属规则：`GOV-001` 校验章节与条目条数是否完整，`GOV-002` 
 
 ## GitHub 发布
 
-巡检脚本先生成本地 JSON/Markdown 报告。GitHub Actions 随后以 `if: always()` 运行 `.scripts/publish_report_to_github.py`，因此即使高风险门禁把 job 标记为失败，报告发布步骤仍会执行：
+巡检脚本先生成本地 JSON/Markdown 报告。GitHub Actions 随后以 `if: always()` 运行 `.scripts/ci/publish_report_to_github.py`，因此即使高风险门禁把 job 标记为失败，报告发布步骤仍会执行：
 
 - 将风险统计和全部 findings 写入 GitHub Actions Summary 页面。
 - 上传完整报告 artifact。
