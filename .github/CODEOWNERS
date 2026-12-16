@@ -7,7 +7,7 @@
 /.docs/snapshot/hub/ @liuxin2-sys
 /.docs/snapshot/integration/ @Probus-XD @zqm-web
 /.docs/snapshot/studio/ @Probus-XD
-/.scripts/ @liuxin2-sys @Probus-XD
+/scripts/ @liuxin2-sys @Probus-XD
 /HarkenEngine/ @zqm-web
 /HarkenHub/ @liuxin2-sys
 /HarkenIntegration/ @Probus-XD @zqm-web

@@ -11,7 +11,7 @@ The list is the whole configuration: an entry is either present or the gate
 fails. There is no baseline, no occurrence count and no free-text justification
 field, because a script can check none of those.
 
-  py -3 .scripts/ci/studio_local_qss_gate.py
+  py -3 scripts/ci/studio_local_qss_gate.py
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def report(found: dict[str, list[tuple[int, str]]], stream) -> int:
             "Prefer a semantic property plus a rule in\n"
             "HarkenStudio/Resources/styles/dark_theme.qss. If the call really owns a\n"
             "runtime-computed visual, add the file to LOCAL_QSS_OWNERS in\n"
-            ".scripts/ci/studio_local_qss_gate.py together with the owning category.",
+            "scripts/ci/studio_local_qss_gate.py together with the owning category.",
             file=stream,
         )
 

@@ -187,7 +187,7 @@ def package_tables(files, input_dir, version, license_rtf, privacy_rtf):
         ("ARPPRODUCTICON", "HubIcon.ico"), ("REBOOT", "ReallySuppress"),
         ("SecureCustomProperties", "HARKENBRIDGE;HARKENSELFUPDATE;INSTALLFOLDER;HARKENPREVIOUSINSTALLDIR;HARKEN_UPGRADE_DETECTED;HARKEN_DOWNGRADE_DETECTED"),
     ]
-    tables["Icon"] = [("HubIcon.ico", Path(__file__).resolve().parents[3] / "HarkenHub/Resources/icons/HubIcon.ico")]
+    tables["Icon"] = [("HubIcon.ico", Path(__file__).resolve().parents[2] / "HarkenHub/Resources/icons/HubIcon.ico")]
     tables["Directory"] = [
         ("TARGETDIR", None, "SourceDir"), ("ProgramFiles64Folder", "TARGETDIR", "PFiles64"),
         ("INSTALLFOLDER", "ProgramFiles64Folder", "Hub|HarkenHub"),

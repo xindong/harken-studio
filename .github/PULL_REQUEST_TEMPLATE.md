@@ -22,7 +22,7 @@
 - [ ] `HarkenEngine/*`
 - [ ] `HarkenHub/*`
 - [ ] `HarkenIntegration/*`
-- [ ] 公共文档与脚本 / Shared docs & scripts (`.agents` `.claude` `.codex` `CLAUDE.md` `AGENTS.md` `.docs` `.github` `.scripts`)
+- [ ] 公共文档与脚本 / Shared docs & scripts (`.agents` `.claude` `.codex` `CLAUDE.md` `AGENTS.md` `.docs` `.github` `scripts`)
     > （波及本项时，需诚实说明改动内容与动机 / If checked, honestly describe what changed and why:）
 - [ ] 其他根目录文件及 `cmake/*` / Other root files and `cmake/*`
     > （波及本项时，需诚实说明改动内容与动机 / If checked, honestly describe what changed and why:）

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 TERMS_FILES = {"en": "USER_TERMS.md", "zh-CN": "USER_TERMS.zh-CN.md"}
 SECTION_SEPARATOR = "\n---\n\n"
 

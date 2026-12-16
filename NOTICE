@@ -76,7 +76,7 @@ complete corresponding source accessible to binary recipients.
 
 - **Release artifacts** bundle a `Legal/` directory (the root `LICENSE`, this
   `NOTICE`, and the third-party license texts for the shipped closure),
-  assembled by `.scripts/ci/release/collect_legal_texts.py` from the release
+  assembled by `scripts/release/collect_legal_texts.py` from the release
   workflows. The Qt LGPL-3.0/GPL-3.0, QWindowKit, Heroicons, Ooura FFT,
   minizip-ng, ed25519 (orlp) and zlib license/notice texts it needs are
   maintained for each product at `HarkenStudio/Resources/Legal/` or

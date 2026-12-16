@@ -12,21 +12,17 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "HarkenStudio" / "Source" / "Tooling" / "SchemaArchive"))
-import check_integration_version
-import schema_archive
-import schema_release_audit
-from release import collect_legal_texts, integration_layout, release_evidence
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from release import (
+    check_integration_version, collect_legal_texts, integration_layout, release_evidence, schema_release_audit,
+)
+from release.schema_lock import SCHEMA_ROOT as SCHEMA_SOURCE, schema_archive
 
 STUDIO_BINARIES = ("HarkenStudio.exe", "HarkenStudio.app/Contents/MacOS/HarkenStudio")
 PACKAGE_MANIFEST_NAME = "package-manifest.json"
 RETIRED_CAPABILITIES_NAME = "capabilities.json"
-SCHEMA_SOURCE = (
-    Path(__file__).resolve().parents[3]
-    / "HarkenStudio"
-    / "Schema"
-)
 
 
 def sha256_file(path: Path) -> str:

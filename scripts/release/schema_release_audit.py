@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import copy
 import fnmatch
-import hashlib
 import json
 import os
 import re
@@ -17,33 +16,18 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, NamedTuple
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_TOOL_DIR = REPO_ROOT / "HarkenStudio" / "Source" / "Tooling" / "SchemaArchive"
-if str(SCHEMA_TOOL_DIR) not in sys.path:
-    sys.path.insert(0, str(SCHEMA_TOOL_DIR))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import schema_archive
+from release.schema_lock import (
+    PACK_BINARY, PACK_BINARY_ROOT_PATH, REPO_ROOT, SCHEMA_NAMES, SCHEMA_ROOT_PATH,
+    TREE_NAMES, canonical_bytes, canonical_text, digest, files_digest, load_pack_binary,
+    read_object, schema_archive,
+)
 
-SCHEMA_ROOT_PATH = "HarkenStudio/Schema"
-PACK_BINARY_ROOT_PATH = "HarkenEngine/Schema/Pack"
-PACK_BINARY = "PackBinary"
-RELEASE_SCOPE_CONFIG_PATH = ".scripts/ci/schema-release-scopes.json"
-TREE_NAMES = ("Editor", "Pack")
-SCHEMA_NAMES = {"Editor": "ProjectSerializedSchema.json", "Pack": "PackMetadataSchema.json"}
+RELEASE_SCOPE_CONFIG_PATH = "scripts/release/schema-release-scopes.json"
 STUDIO_BINARIES = ("HarkenStudio.exe", "HarkenStudio.app/Contents/MacOS/HarkenStudio")
 EDIT_PATHS = {"/content/metadata/name", "/content/name"}
-
-
-def canonical_bytes(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-
-
-def canonical_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-
-
-def digest(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
 
 
 def json_equal(left: Any, right: Any) -> bool:
@@ -56,13 +40,6 @@ def json_equal(left: Any, right: Any) -> bool:
         return isinstance(left, list) and isinstance(right, list) and len(left) == len(right) \
             and all(json_equal(a, b) for a, b in zip(left, right))
     return left == right
-
-
-def read_object(path: Path) -> dict[str, Any]:
-    value = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(value, dict):
-        raise ValueError(f"{path} must contain a JSON object")
-    return value
 
 
 def run_git(args: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -125,50 +102,6 @@ def schema_root_at(revision: str, root_path: str = SCHEMA_ROOT_PATH) -> Iterator
         yield root
 
 
-def load_pack_binary(root: Path) -> dict[str, Any] | None:
-    if not (root / "manifest.json").is_file():
-        return None
-    manifest = read_object(root / "manifest.json")
-    published = manifest.get("published")
-    if set(manifest) != {"manifestVersion", "tip", "published", "supportedHistorical"} \
-            or manifest["manifestVersion"] != 1 or manifest["tip"] != "current" \
-            or not isinstance(published, list) or not published \
-            or any(type(version) is not int or version < 1 for version in published) \
-            or published != sorted(set(published)) \
-            or not isinstance(manifest["supportedHistorical"], list) \
-            or not set(manifest["supportedHistorical"]).issubset(published[:-1]):
-        raise ValueError(f"{PACK_BINARY} manifest is invalid")
-    folders = ["current", *map(str, published)]
-    unexpected = {path.name for path in root.iterdir()} - {"manifest.json", *folders}
-    if unexpected:
-        raise ValueError(f"{PACK_BINARY} contains unexpected paths: {sorted(unexpected)}")
-    files: dict[str, dict[str, bytes]] = {}
-    for folder in folders:
-        directory = root / folder
-        entries = sorted(directory.iterdir()) if directory.is_dir() else []
-        if not entries or any(not path.is_file() for path in entries):
-            raise ValueError(f"{PACK_BINARY}/{folder} must be a non-empty directory of files")
-        files[folder] = {path.name: path.read_bytes().replace(b"\r\n", b"\n") for path in entries}
-    return {"manifest": manifest, "current": files["current"], "currentVersion": published[-1],
-            "published": {version: files[str(version)] for version in published}}
-
-
-def files_digest(files: dict[str, bytes]) -> str:
-    return digest(canonical_bytes({name: digest(data) for name, data in files.items()}))
-
-
-def tree_summary(root: Path, pack_binary_root: Path | None = None) -> dict[str, Any]:
-    result = {}
-    for tree in TREE_NAMES:
-        data = schema_archive.load_tree(tree, root)
-        result[tree] = {"generation": data["currentVersion"],
-                        "sha256": digest(canonical_bytes(data["current"]))}
-    pack = load_pack_binary(pack_binary_root) if pack_binary_root else None
-    if pack:
-        result[PACK_BINARY] = {"generation": pack["currentVersion"], "sha256": files_digest(pack["current"])}
-    return result
-
-
 class ReleasedTree(NamedTuple):
     filename: str
     current_version: int
@@ -215,7 +148,10 @@ def released_tree_summary(tag: str) -> dict[str, Any]:
 def release_scope_config(revision: str) -> dict[str, list[str]]:
     config = revision_json(revision, RELEASE_SCOPE_CONFIG_PATH)
     if config is None and revision != "WORKTREE":
-        config = revision_json(revision, ".scripts/schema-release-scopes.json")
+        for path in (".scripts/ci/schema-release-scopes.json", ".scripts/schema-release-scopes.json"):
+            config = revision_json(revision, path)
+            if config is not None:
+                break
     if not config or config.get("scopeMapVersion") != 2:
         raise ValueError("Studio Schema release scope map is missing or unsupported")
     trees = config.get("trees")
