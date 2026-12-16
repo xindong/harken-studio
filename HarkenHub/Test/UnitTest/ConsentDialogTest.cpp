@@ -48,8 +48,8 @@ TEST_F(ConsentDialogTest, BothLanguagesIncludePrivacyAndRenewOldConsent)
         for (const QString& id : {harken::hub::ConsentDialog::hubDocumentId(),
                                   harken::hub::ConsentDialog::studioDocumentId()}) {
             ASSERT_TRUE(harken::hub::ConsentStore::recordConsent(
-                id, QStringLiteral("2026-09-30-r2"), QStringLiteral("old-text"),
-                QStringLiteral("0.1.0"), QDateTime::currentDateTimeUtc()));
+                id, QStringLiteral("2026-10-28"), QStringLiteral("old-text"),
+                QStringLiteral("0.2.4"), QDateTime::currentDateTimeUtc()));
             QStringList shownTexts;
             QTimer::singleShot(0, [&shownTexts]() {
                 auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -74,10 +74,10 @@ TEST_F(ConsentDialogTest, BothLanguagesIncludePrivacyAndRenewOldConsent)
             const QString hash = QString::fromLatin1(QCryptographicHash::hash(
                 content, QCryptographicHash::Sha256).toHex());
             EXPECT_EQ(hash, language == QStringLiteral("en")
-                ? QStringLiteral("370b273640c25743bb4a51eecc019bda785385e526a1076520f0f8e42dd8d3f7")
-                : QStringLiteral("e3f7dd8901a56b49d2f5731cbbce61d2081ab87177b30666740e4703b88fe528"));
+                ? QStringLiteral("0d06f69aeece5086da1cc52f7d83a6ed6f6fee08460ef968f106151cf138cb30")
+                : QStringLiteral("bcbec6f751303b40e2895527a800dec203d765a75e6164d90b963327c938520a"));
             EXPECT_TRUE(harken::hub::ConsentStore::hasConsent(
-                id, QStringLiteral("2026-10-28"), hash));
+                id, QStringLiteral("2026-12-10"), hash));
             EXPECT_TRUE(harken::hub::ConsentDialog::requestConsent(nullptr, id));
             QFile consent(harken::hub::ConsentStore::filePath());
             ASSERT_TRUE(consent.open(QIODevice::ReadOnly));
