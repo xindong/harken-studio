@@ -641,8 +641,6 @@ ResolvedPlayablePropertyCutStorageV1::ResolveInto(
     output.view.spatial.attenuationRef = ObjectId(payload, PropertyId::SpatialAttenuationRef);
     if (Present(payload, PropertyId::LoopCount))
         output.view.loopCount = U32(payload, PropertyId::LoopCount);
-    if (Present(payload, PropertyId::StreamingMode))
-        output.view.streamingMode = U32(payload, PropertyId::StreamingMode);
     if (payload.sendCount != 0) {
         if (memguard::IsAudioTagged() && payload.sendCount > output.sends.capacity())
             return ResolvedPlayablePropertyCutStatusV1::Capacity;

@@ -97,7 +97,7 @@ public:
         });
         v->addWidget(box_);
         buildHeader();
-        marker_ = new PlatformLocalMarker(this);
+        marker_ = new PlatformLocalMarker(this, PlatformLocalMarker::Surface::TableHeader);
         marker_->setEdges(Qt::LeftEdge);
         box_->setHeaderTrailingWidget(kActiveColumn, marker_);
         rows_ = box_->rowsWidget();
@@ -778,8 +778,8 @@ private:
         auto* sound = boundItem_->comp<VSound>();
         if (!sound)
             return;
-        const PlatformContext& context = PlatformContextService::instance().context();
-        if (context.selected.isEmpty())
+        const auto current = currentWorldPlatformScope(PlatformContextService::instance().context());
+        if (!current)
             return;
         if (distinguishLanguage() && !buildLanguages().contains(sources_[index].language))
             return;
@@ -788,8 +788,8 @@ private:
         const QUuid entryId = sources_[index].entry.entryId;
         auto sources = sound->sources;
         auto& set = distinguishLanguage() ? sources.localized[language] : sources.plain;
-        SoundSourceSemantics::assignActive(set, entryId, context.all ? QString()
-            : ProjectPlatformSemantics::idString(context.primary));
+        const QString platform = ProjectPlatformSemantics::idString(*current);
+        SoundSourceSemantics::assignActive(set, entryId, set.platforms.contains(platform) ? platform : QString());
         commit(sources);
     }
 
@@ -1042,7 +1042,7 @@ private:
             auto* header = box_->createGroupHeader(language);
             header->setObjectName(QStringLiteral("sourceLanguageGroup"));
             header->setProperty("groupLanguage", language);
-            auto* marker = new PlatformLocalMarker(header);
+            auto* marker = new PlatformLocalMarker(header, PlatformLocalMarker::Surface::TableHeader);
             marker->setEdges(Qt::LeftEdge);
             header->setTrailingWidget(marker);
             groupMarkers_.insert(language, marker);

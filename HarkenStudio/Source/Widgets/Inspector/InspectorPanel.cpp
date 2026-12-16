@@ -157,7 +157,7 @@ InspectorPanel::InspectorPanel(QWidget* parent)
             this, [this](QStringList) {
         ProjectItem* current = currentContextItem();
         const std::optional<PlacementContext> placement = placementContext_;
-        const auto selection = conversionSelection_;
+        const auto selection = fieldGroupSelection_;
         d->invalidateBuiltPages();
         if (!current)
             return;
@@ -168,7 +168,7 @@ InspectorPanel::InspectorPanel(QWidget* parent)
         QList<ProjectItem*> items;
         for (const auto& guid : selection)
             if (auto* item = ProjectManager::instance().findItemByGuid(guid)) items.append(item);
-        setConversionSelection(items);
+        setFieldGroupSelection(items);
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::itemCreated,
@@ -309,13 +309,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
         [this, engine](const QString& field, const QVariant&, const QVariant& newVal) {
             ProjectItem* item = engine->currentItem();
             if (!item) return;
-            const auto& context = PlatformContextService::instance().context();
-            QJsonObject actionArgs = engine->buildSetItemPropertyArgs(
-                field, newVal,
-                context.all || context.selected.isEmpty()
-                    ? std::nullopt
-                    : std::optional<QVector<ProjectPlatformId>>(
-                          PlatformContextService::instance().context().selected));
+            QJsonObject actionArgs = engine->buildSetItemPropertyArgs(field, newVal);
             ActionResult result = ActionManager::instance().execute(
                 "set_item_property", actionArgs, ActionSource::Internal, engine);
             if (!result.success
@@ -415,6 +409,7 @@ bool InspectorPanel::eventFilter(QObject* watched, QEvent* event)
 
 void InspectorPanelPrivate::setupUI()
 {
+    q_ptr->setAttribute(Qt::WA_StyledBackground);
     QVBoxLayout* mainLayout = new QVBoxLayout(q_ptr);
     mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->setSpacing(0);
@@ -448,6 +443,7 @@ void InspectorPanelPrivate::setupUI()
 
     scrollArea_ = new QScrollArea();
     scrollArea_->setWidgetResizable(true);
+    scrollArea_->viewport()->setAutoFillBackground(false);
     scrollArea_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
     stack_ = new QStackedWidget();
@@ -455,6 +451,7 @@ void InspectorPanelPrivate::setupUI()
     registerPages();
 
     scrollArea_->setWidget(stack_);
+    stack_->setAutoFillBackground(false);
     inspectorLayout->addWidget(scrollArea_);
 
     stack_->setCurrentIndex(PageEmpty);
@@ -534,7 +531,7 @@ void InspectorPanelPrivate::setupEmptyPage()
 
 void InspectorPanel::showEmpty()
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     placementContext_.reset();
     d->clearItemBindings();
     d->updateContext(QString(), QString());
@@ -562,7 +559,7 @@ InspectorPanelPrivate::Page pageForItemType(ProjectItem::Type type)
 
 void InspectorPanel::showItemInspector(ProjectItem* item)
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     placementContext_.reset();
     showItemInspectorImpl(item);
 }
@@ -570,19 +567,19 @@ void InspectorPanel::showItemInspector(ProjectItem* item)
 void InspectorPanel::showItemInspector(ProjectItem* item,
                                        const PlacementContext& placement)
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     placementContext_ = placement;
     showItemInspectorImpl(item);
 }
 
-void InspectorPanel::setConversionSelection(const QList<ProjectItem*>& items)
+void InspectorPanel::setFieldGroupSelection(const QList<ProjectItem*>& items)
 {
-    conversionSelection_.clear();
+    fieldGroupSelection_.clear();
     for (const auto* item : items)
-        if (item) conversionSelection_.append(item->guid);
+        if (item) fieldGroupSelection_.append(item->guid);
     for (auto* engine : {d->soundEngine_, d->layerEngine_, d->containerEngine_,
                         d->trackEngine_, d->segmentEngine_})
-        if (engine && engine->currentItem()) engine->setConversionSelection(items);
+        if (engine && engine->currentItem()) engine->setFieldGroupSelection(items);
 }
 
 void InspectorPanel::showItemInspectorImpl(ProjectItem* item)

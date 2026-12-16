@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "HarkenApiInternal.h"
 #include "harken/render/BusActivityPlan.h"
+#include <algorithm>
 #include <map>
 
 namespace harken {
@@ -73,11 +74,48 @@ bool CanCommitSignals(const Engine& engine, const PreparedSignalPublication& pre
     return prepared.predecessor == engine.acceptedSignalRevision;
 }
 
+static bool CanReuseBusSignals(const Engine& engine, const PackComposition::PublishedView& next) noexcept {
+    const auto* prior = engine.packComposition.Published();
+    const auto& plan = engine.acceptedSignalPlan;
+    if (!prior || !plan || prior->projectId != next.projectId || prior->initHandle != next.initHandle ||
+        plan->NodeCount() != engine.BusCapacity() || plan->BusNodeCount() != plan->NodeCount())
+        return false;
+
+    // Sound and container endpoints need fresh ownership proofs even when their IDs match.
+    const auto sameRoute = [](const SignalRelationV1& a, const SignalRelationV1& b) {
+        return a.source.kind == SignalEndpointKindV1::Bus && a.target.kind == SignalEndpointKindV1::Bus &&
+            a.stableId == b.stableId && a.source == b.source && a.target == b.target &&
+            a.consumer == b.consumer && a.sendGainDb == b.sendGainDb;
+    };
+    const auto sameReceiver = [](const SignalReceiverV1& a, const SignalReceiverV1& b) {
+        return a.target.kind == SignalEndpointKindV1::Bus && a.target == b.target &&
+            a.algorithm == b.algorithm && a.attackMs == b.attackMs && a.releaseMs == b.releaseMs &&
+            a.reserved == b.reserved;
+    };
+    if (!std::ranges::equal(prior->signalRelations, next.signalRelations, sameRoute) ||
+        !std::ranges::equal(prior->signalReceivers, next.signalReceivers, sameReceiver))
+        return false;
+
+    // The full plan includes dormant slots. A recycled slot must bind its new generation.
+    for (std::uint32_t i = 0; i < plan->NodeCount(); ++i) {
+        const auto node = plan->NodeDefinition(i);
+        const bool alive = i < engine.buses.BusCount() && engine.buses.AliveAt(i);
+        if (node.busIndex != i || node.busId != (alive ? engine.buses.IdAt(i) : VnBusId{}) ||
+            node.busGeneration != (alive ? engine.buses.GenerationAt(i) : 0)) return false;
+    }
+    return true;
+}
+
 WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::PublishedView* published,
     const TopologyPlanView* topology, PreparedSignalPublication& out) noexcept {
     try {
         if (published == nullptr)
             return PrepareSignalPublication(engine, {}, {}, {}, 1, topology, out);
+        if (!topology && CanReuseBusSignals(engine, *published)) {
+            out = {};
+            out.predecessor = engine.acceptedSignalRevision;
+            return WorldInstallStatus::Ok;
+        }
         std::vector<SignalPropertyInput> properties;
         std::vector<SignalEndpointRefV1> endpoints;
         // Keep the published route once, but prove membership with each owner's
@@ -99,6 +137,9 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
             return std::pair(a.kind, a.stableId) < std::pair(b.kind, b.stableId);
         });
         endpoints.erase(std::unique(endpoints.begin(), endpoints.end()), endpoints.end());
+        const bool busOnly = !endpoints.empty() && std::ranges::all_of(endpoints, [](const auto& endpoint) {
+            return endpoint.kind == SignalEndpointKindV1::Bus;
+        });
         // Content identity deliberately excludes owner revision and signal
         // parameters. Exact playback ownership remains in each scalar proof.
         std::uint64_t content = 14695981039346656037ull;
@@ -107,6 +148,9 @@ WorldInstallStatus PreparePackSignals(Engine& engine, const PackComposition::Pub
         };
         for (const auto& owner : published->owners) {
             if (owner.readiness != PackOwnerReadiness::Active) continue;
+            // A skipped content-only publication must not break continuity on the next parameter edit.
+            if (busOnly && owner.packStableId != published->initPackStableId &&
+                !owner.view.signalRelationCount && !owner.view.signalReceiverCount) continue;
             hash(owner.packStableId); hash(ComputeCurrentWorldFingerprintV5(owner.view));
             if (!endpoints.empty()) {
                 const ProgramSourceIdentityV1 source{published->compositeGeneration, owner.packStableId,
@@ -527,6 +571,27 @@ void ServiceBusActivity(Engine& engine) noexcept {
     const auto topology = engine.buses.AcceptedTopology();
     const auto* current = engine.buses.AcceptedActivity();
     if (!topology.valid || current == nullptr) return;
+    const auto hold = engine.config.mixRate.SampleRate() / 2;
+    const auto locallyReady = [hold](const BusTree::WorkObservation& fact) {
+        return fact.rendered && fact.localRecoveryReady && !fact.inputActive &&
+            !fact.detectorActive && !fact.physicalVoice && fact.quietFrames >= hold;
+    };
+    if ((!topology.signals || topology.signals->NodeCount() == 0) &&
+        (!current->signals || current->signals->NodeCount() == 0) &&
+        current->order.size() == topology.orderCount &&
+        std::equal(current->order.begin(), current->order.end(), topology.order)) {
+        // All buses already have work. Only a non-master bus ready to sleep
+        // can change this selection, regardless of other owners or routes.
+        const bool needsSelection = std::any_of(current->working.begin(), current->working.end(),
+            [&](const auto& binding) {
+                if (engine.buses.AcceptedWorkRef(binding.bus) != binding.work) return true;
+                BusTree::WorkObservation fact;
+                return binding.bus.index != 0 &&
+                    engine.buses.CaptureWorkObservation(binding.bus, binding.work, fact) &&
+                    locallyReady(fact);
+            });
+        if (!needsSelection) return;
+    }
     CommandQueue::BatchReservation reservation;
     CommandQueue::PreparedBatchProof proof;
     try {
@@ -543,11 +608,9 @@ void ServiceBusActivity(Engine& engine) noexcept {
         const bool signalFacts = current->signals && current->signals->CaptureActivityObservation(signals);
         if (signalFacts) block = std::max(block, signals.blockSequence);
         if (block == 0) return;
-        const auto hold = engine.config.mixRate.SampleRate() / 2;
         for (std::size_t i = 0; i < facts.size(); ++i) {
             const auto& fact = facts[i];
-            if (fact.blockSequence != block || !fact.rendered || !fact.localRecoveryReady ||
-                fact.inputActive || fact.detectorActive || fact.physicalVoice || fact.quietFrames < hold)
+            if (fact.blockSequence != block || !locallyReady(fact))
                 roots.buses.push_back(current->working[i].bus);
         }
         std::vector<std::uint32_t> formalDefinitions;

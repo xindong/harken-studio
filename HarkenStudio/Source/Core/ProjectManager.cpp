@@ -4782,6 +4782,8 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
             if (original != before.platforms.end() && original->second.localHistory)
                 fields |= original->second.localFields;
             if (fields != 0) {
+                if constexpr (std::is_same_v<Payload, MediaLoadingValues>)
+                    fields = FieldGroupPropertyMask(group);
                 Payload payload;
                 CopyFieldGroupFields(payload, values[i], fields);
                 after.platforms.emplace(platform, GroupState<Payload>{FieldGroupMode::UseShared, std::move(payload), fields});
@@ -4794,7 +4796,8 @@ std::optional<DefinitionFieldGroups> ProjectManager::captureRootFieldGroups(
         || !capture(authored.sidechain, result.sidechain, FieldGroupId::Sidechain)
         || !capture(authored.spatialRating, result.spatialRating, FieldGroupId::SpatialRating)
         || !capture(authored.effects, result.effects, FieldGroupId::Effect)
-        || !capture(authored.conversion, result.conversion, FieldGroupId::Conversion))
+        || !capture(authored.conversion, result.conversion, FieldGroupId::Conversion)
+        || !capture(authored.mediaLoading, result.mediaLoading, FieldGroupId::MediaLoading))
         return fail(QStringLiteral("Cannot preserve the current field group values"));
     return result;
 }
@@ -5840,7 +5843,6 @@ QString canonicalAudioProperty(const QString& propertyName)
 {
     static const QHash<QString, QString> kAliases = {
         {QStringLiteral("loop_count"),        QStringLiteral("loopCount")},
-        {QStringLiteral("streaming_mode"),    QStringLiteral("streamingMode")},
         {QStringLiteral("outputBus"),         QStringLiteral("outputBusId")},
         {QStringLiteral("output_bus"),        QStringLiteral("outputBusId")},
     };
@@ -5862,13 +5864,19 @@ bool ProjectManager::restoreFieldGroupsInternal(
                                                      replacement, expectedBefore);
     if (!prepared.ok()) return false;
     if (!prepared.changed) return true;
-    item->fieldGroups = *prepared.after;
-    if (!refreshFieldGroupDerivedViews(*m_currentProject)) {
-        item->fieldGroups = *prepared.before;
-        return false;
+    const auto& validated = *prepared.after;
+    item->fieldGroups.mediaLoading = validated.mediaLoading;
+    const bool mediaLoadingOnly = item->fieldGroups == validated;
+    if (!mediaLoadingOnly) {
+        item->fieldGroups = validated;
+        if (!refreshFieldGroupDerivedViews(*m_currentProject)) {
+            item->fieldGroups = *prepared.before;
+            return false;
+        }
     }
     item->markDirty();
-    emit itemPropertyChanged(item, QStringLiteral("fieldGroups"), originator);
+    emit itemPropertyChanged(item, mediaLoadingOnly ? QStringLiteral("mediaLoading") : QStringLiteral("fieldGroups"),
+                            originator);
     return true;
 }
 
@@ -6491,14 +6499,6 @@ BusRouteSnapshot buildBusRouteSnapshot(const ProjectManager& pm, PlatformScope s
     return g;
 }
 
-std::vector<PlatformScope> editedRoutingScopes(const ProjectData& project)
-{
-    const auto& context = PlatformContextService::instance().context();
-    return context.all || context.selected.isEmpty()
-        ? busRoutingScopes(project)
-        : std::vector<PlatformScope>(context.selected.begin(), context.selected.end());
-}
-
 }
 
 bool ProjectManager::sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const
@@ -6506,7 +6506,7 @@ bool ProjectManager::sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const
     if (fromBusID == 0 || toBusID == 0) return false;
     if (fromBusID == toBusID) return true;
     if (!m_currentProject) return false;
-    for (const auto& scope : editedRoutingScopes(*m_currentProject))
+    for (const auto& scope : busRoutingScopes(*m_currentProject))
         if (busFlowReaches(buildBusRouteSnapshot(*this, scope), toBusID, fromBusID)) return true;
     return false;
 }
@@ -6840,7 +6840,7 @@ bool ProjectManager::outputBusSelectable(uint32_t srcObjectID, uint32_t candidat
     const auto* mix = src ? src->comp<VMixNode>() : nullptr;
     if (!mix || !m_currentProject) return true;
 
-    for (const auto& scope : editedRoutingScopes(*m_currentProject))
+    for (const auto& scope : busRoutingScopes(*m_currentProject))
         for (const auto& send : mix->effectiveSends(scope))
             if ((send.type == SendType::Send || send.duckTarget) && send.targetBusID == candidateBusID) return false;
     return true;

@@ -274,23 +274,22 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
     const QFontMetrics captionMetrics(FontManager::instance().getFont(FontRole::Caption), this);
     const TimeAxisTicks ticks = buildTimeAxisTicks(viewStart_, viewSpan_, plot.width(), 0.001, 3, captionMetrics);
 
-    painter.fillRect(rulerRect(), colors.bgSecondary);
-    drawTimeAxisRuler(painter, colors, metrics.timeAxis, rulerRect(), ticks);
+    const QRect ruler = rulerRect();
+    painter.fillRect(ruler, theme->domains.timeline.rulerBackground);
+    drawTimeAxisRuler(painter, theme->domains.timeline.grid, colors.textSecondary, metrics.timeAxis,
+                      ruler, ruler.bottom(), ticks);
 
     TimelineStyleView style;
-    style.canvasBackground = colors.bgPrimary;
-    style.canvasBorder = colors.borderPrimary;
+    style.canvasBackground = colors.canvasBackground;
+    style.canvasBorder = theme->domains.timeline.border;
     style.placeholderText = colors.textSecondary;
     style.axisText = colors.textSecondary;
-    style.axisTick = colors.borderTick;
-    style.trackBackground = colors.trackBackground;
-    style.trackBackgroundAlt = colors.trackBackgroundAlt;
     style.timeline = theme->domains.timeline;
     style.music = theme->domains.music;
     style.waveform = theme->domains.waveform;
     style.curve = theme->domains.curve;
     style.metrics = metrics;
-    style.accent = colors.accent;
+    style.accent = colors.activated;
     style.textPrimary = colors.textPrimary;
 
     TimelineRenderData data;
@@ -302,7 +301,6 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
         const TransitionPreviewClip& source = *clips[side];
         TimelineLaneRect lane;
         lane.rect = laneRect(side);
-        lane.alternate = side == kIn;
         data.laneRects.append(lane);
         const double left = xAt(source.start);
         const double right = xAt(source.end);
@@ -352,7 +350,7 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
     veil(kIn, preview_.target.playedEnd, preview_.target.end);
     painter.restore();
 
-    TimelineRenderer::drawVerticalLine(painter, style.timeline.transition,
+    TimelineRenderer::drawVerticalLine(painter, colors.textPrimary,
                                        int(std::lround(xAt(0.0))), plot);
 
     painter.save();

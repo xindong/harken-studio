@@ -73,9 +73,11 @@ LinearSliderPresenter::LinearSliderPresenter(ParameterBinding* binding,
             &LinearSliderPresenter::syncValue);
     connect(binding_, &ParameterBinding::metadataChanged, this,
             &LinearSliderPresenter::syncMetadata);
+    connect(binding_, &ParameterBinding::metadataChanged, this, &LinearSliderPresenter::syncFill);
 
     syncMetadata();
     syncValue(binding_->value());
+    syncFill();
     applyTheme();
     theme.bindMetrics(this, [this, layout](const ThemeMetrics& metrics) {
         layout->setContentsMargins(0, 0, 0, 0);
@@ -203,6 +205,11 @@ void LinearSliderPresenter::onSliderChanged(int position)
         binding_->previewEdit(value);
     else
         binding_->commitValue(value);
+}
+
+void LinearSliderPresenter::syncFill()
+{
+    slider_->setFillOrigin(binding_->positionOf(0.0, slider_->maximum()));
 }
 
 }

@@ -486,8 +486,8 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
             {"max_bytes": None, "sample_rate": 24000, "format": "Vorbis", "quality": 6}]}, save=True)
         preset_args = {"conversion": conversion}
         saved_rules = execute("get_conversion_fields", preset_args)["result"]["rules"]
-        preview = execute("set_preview_context", {"platform_id": platform, "all_platforms": False, "media_mode": "Converted"})["result"]
-        assert preview["platform_id"] == platform and preview["all_platforms"] is False
+        preview = execute("set_preview_context", {"platform_id": platform, "media_mode": "Converted"})["result"]
+        assert preview["platform_id"] == platform
         assert execute("get_preview_context")["result"] == preview
         boundary = call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "set_conversion_rule_range", "args": {

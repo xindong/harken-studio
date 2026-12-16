@@ -73,3 +73,8 @@ if(WIN32)
         ole32
     )
 endif()
+
+add_executable(harken_extract_media ExtractMedia.cpp)
+target_include_directories(harken_extract_media PRIVATE ${HARKEN_RUNTIME_PRIVATE_INCLUDES})
+target_link_libraries(harken_extract_media PRIVATE harken_core)
+install(TARGETS harken_extract_media RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

@@ -1,15 +1,19 @@
 
 #include "NodeItem.h"
+#include "BlueprintCanvasWidget.h"
 #include "NodeContentEditor.h"
 #include "ConnectionPath.h"
 #include "Core/FontManager.h"
+#include "Core/HarkenStyle.h"
 #include "Core/Components/VMixNode.h"
-#include "Core/ItemTypeIcons.h"
 #include "Core/NumericFormat.h"
+#include "Core/ThemeAssetCatalog.h"
 #include "Core/ThemeManager.h"
 #include <QObject>
 #include <QApplication>
+#include <QConicalGradient>
 #include <QPainter>
+#include <QtMath>
 #include <QPainterPath>
 #include <QStyleOptionGraphicsItem>
 #include <QGraphicsScene>
@@ -28,6 +32,8 @@ namespace harken::studio {
 
 namespace {
 
+constexpr qreal maximumInverseZoom = 10.0;
+
 const ThemeMetrics::Node& nodeMetrics()
 {
     return ThemeManager::instance().metrics().node;
@@ -40,11 +46,25 @@ float nodeHeaderHeight()
     return std::max(nodeMetrics().headerHeight, float(font.height() + metrics.spacingSmall));
 }
 
+qreal nodeShadowMargin(const ThemeMetrics& metrics)
+{
+    return metrics.spacingCompact * 4.0 + metrics.spacingXSmall;
+}
+
+qreal nodeSelectionWidth(const ThemeMetrics& metrics, qreal overviewBorderWidth)
+{
+    return std::max(metrics.accentBorderWidth * 2.0,
+                    std::min(overviewBorderWidth * 3.0, nodeShadowMargin(metrics) * 2.0));
+}
+
 float nodePaintMargin()
 {
     const auto& metrics = ThemeManager::instance().metrics();
-    return std::max(nodeMetrics().badgeExtent / 2 + metrics.accentBorderWidth,
-                    float(metrics.spacingCompact * 4 + metrics.spacingXSmall));
+    const qreal overviewBorderWidth = metrics.borderWidth * maximumInverseZoom;
+    const qreal maximumBorderWidth = std::max(2.0 * overviewBorderWidth, qreal(metrics.accentBorderWidth));
+    const qreal selectionMargin = maximumBorderWidth * 0.5 + maximumInverseZoom
+        + nodeSelectionWidth(metrics, overviewBorderWidth);
+    return std::max(nodeShadowMargin(metrics), selectionMargin);
 }
 
 float subtitleRowHeight()
@@ -89,11 +109,11 @@ public:
     {
         const auto theme = ThemeManager::instance().snapshot();
         const bool invalid = node_->dropFeedback() == NodeItem::DropFeedback::Invalid;
-        const QColor accent = invalid ? theme->ui.colors.error : theme->ui.colors.accent;
+        const QColor accent = invalid ? theme->ui.colors.error : theme->ui.colors.activated;
         QColor veil = theme->domains.nodeGraphNode.bodyNormal;
         veil.setAlphaF(veil.alphaF() * 230 / 255.0);
         painter->fillRect(rect(), veil);
-        QColor tint = theme->ui.colors.bgDropTarget;
+        QColor tint = theme->ui.colors.dropTargetOverlay;
         if (invalid) {
             tint = accent;
             tint.setAlphaF(tint.alphaF() * 20 / 255.0);
@@ -118,7 +138,7 @@ NodePin::NodePin(Type type, QGraphicsItem* parent)
     setFlag(ItemSendsScenePositionChanges);
     setAcceptHoverEvents(true);
     setZValue(3.0);
-    setDomain(Domain::Audio);
+    updateToolTip_();
     refreshMetrics();
 }
 
@@ -155,37 +175,9 @@ void NodePin::refreshMetrics()
     update();
 }
 
-namespace {
-QColor pinDomainColor(NodePin::Domain d)
-{
-    const auto theme = ThemeManager::instance().snapshot();
-    const auto& pd = theme->domains.pinDomain;
-    switch (d) {
-    case NodePin::Domain::Audio:   return pd.audio;
-    case NodePin::Domain::Control: return pd.control;
-    case NodePin::Domain::Value:   return pd.value;
-    }
-    return pd.audio;
-}
-}
-
-void NodePin::setDomain(Domain domain)
-{
-    domain_ = domain;
-    updateToolTip_();
-    update();
-}
-
 void NodePin::updateToolTip_()
 {
-    const QString dir = (type_ == Input) ? QObject::tr("Input") : QObject::tr("Output");
-    QString label;
-    switch (domain_) {
-    case Domain::Audio:   label = QObject::tr("Audio · Sample-level"); break;
-    case Domain::Control: label = QObject::tr("Control flow"); break;
-    case Domain::Value:   label = QObject::tr("Value · Variable-level"); break;
-    }
-    QString text = QStringLiteral("%1 · %2").arg(label, dir);
+    QString text = type_ == Input ? QObject::tr("Input") : QObject::tr("Output");
     if (chainVisibility_ && chainToggleEnabled_) {
         text += QLatin1Char('\n');
         text += *chainVisibility_ == Qt::Checked ? QObject::tr("Click to collapse inputs; drag to connect")
@@ -258,14 +250,12 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
     painter->setRenderHint(QPainter::Antialiasing, true);
 
     const auto theme = ThemeManager::instance().snapshot();
-    const auto&   pd    = theme->domains.pinDomain;
-    const QColor  fill  = playbackActive_ ? theme->ui.colors.success : pinDomainColor(domain_);
-
-    QColor outline = fill;
+    const auto& blueprint = theme->domains.blueprint;
+    QColor outline = blueprint.nodePortBackground;
     if (connectState_ == ConnectState::Ok) {
-        outline = theme->ui.colors.accent;
+        outline = theme->ui.colors.success;
     } else if (connectState_ == ConnectState::Bad) {
-        outline = pd.targetBad;
+        outline = theme->ui.colors.error;
     }
 
     qreal angle = type_ == Input ? 180.0 : 0.0;
@@ -284,10 +274,10 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
     if (chainVisibility_ && (*chainVisibility_ != Qt::Checked || (hovered_ && chainToggleEnabled_))
         && !connectionDragging_ && connectState_ == ConnectState::None) {
         painter->setPen(Qt::NoPen);
-        painter->setBrush(pinDomainColor(domain_));
+        painter->setBrush(blueprint.nodePortBackground);
         painter->drawRect(QRectF(-4.0, -4.0, 8.0, 8.0));
         painter->rotate(-angle);
-        painter->setPen(QPen(pd.ring, 1.25, Qt::SolidLine, Qt::SquareCap));
+        painter->setPen(QPen(blueprint.nodePortForeground, 1.25, Qt::SolidLine, Qt::SquareCap));
         if (*chainVisibility_ == Qt::PartiallyChecked) {
             painter->setBrush(Qt::NoBrush);
             painter->drawEllipse(QPointF(0.0, 0.0), 2.0, 2.0);
@@ -296,16 +286,10 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
             if (*chainVisibility_ == Qt::Unchecked)
                 painter->drawLine(QPointF(0.0, -2.0), QPointF(0.0, 2.0));
         }
-        if (playbackActive_) {
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(fill, 1.0));
-            painter->drawRect(QRectF(-4.5, -4.5, 9.0, 9.0));
-        }
         painter->restore();
         painter->restore();
         return;
     }
-    painter->fillRect(QRectF(-4.0, -4.0, 8.0, 8.0), pd.ring);
     QPainterPath socket;
     socket.moveTo(3.25, -3.25);
     socket.lineTo(-3.25, -3.25);
@@ -315,23 +299,19 @@ void NodePin::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, Q
     painter->setPen(QPen(outline, hovered_ || connectState_ != ConnectState::None ? 2.0 : 1.5,
         Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
     painter->drawPath(socket);
+    const QRectF wireEnd(-1.5, -1.5, 5.5, 3.0);
     if (connectState_ == ConnectState::Ok) {
-        painter->fillRect(QRectF(-1.5, -1.5, 5.5, 3.0), ConnectionPath::defaultColor());
+        painter->fillRect(wireEnd, ConnectionPath::defaultColor());
     } else if (!connections_.isEmpty()) {
-        const ConnectionPath* highlighted = connections_.front();
+        const ConnectionPath* wire = connections_.front();
         for (const auto* connection : connections_) {
-            if (connection->playbackActive()) {
-                highlighted = connection;
+            if (connection->isSelected()) {
+                wire = connection;
                 break;
             }
-            if (connection->isSelected()) highlighted = connection;
+            if (connection->playbackActive()) wire = connection;
         }
-        painter->fillRect(QRectF(-1.5, -1.5, 5.5, 3.0), highlighted->displayColor());
-    }
-    if (playbackActive_) {
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(fill, 1.0));
-        painter->drawRect(QRectF(-4.5, -4.5, 9.0, 9.0));
+        painter->fillRect(wireEnd, wire->displayColor());
     }
     if (connectState_ != ConnectState::None) {
         painter->setBrush(Qt::NoBrush);
@@ -361,7 +341,7 @@ float NodeItem::defaultWidth()
 
 QSizeF NodeItem::sceneBodySize() const
 {
-    return shape().boundingRect().size() * scale();
+    return QSizeF(width_, height_) * scale();
 }
 
 NodeItem::NodeItem(const QString& title, QGraphicsItem* parent)
@@ -369,11 +349,11 @@ NodeItem::NodeItem(const QString& title, QGraphicsItem* parent)
     , title_(title)
     , width_(defaultWidth())
     , paintMargin_(nodePaintMargin())
+    , portShellThickness_(nodeMetrics().portShellThickness)
 {
     setFlag(ItemIsMovable);
     setFlag(ItemIsSelectable);
     setFlag(ItemSendsGeometryChanges);
-    setAcceptHoverEvents(true);
     setScale(1.0 / ThemeManager::instance().snapshot()->uiScale);
     dropOverlay_ = new NodeDropOverlay(this);
     updateContentHeight();
@@ -394,18 +374,55 @@ QRectF NodeItem::titleRect() const
     QFont font = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
     font.setItalic(titleDirty_);
     const QFontMetricsF metrics(font);
-    const qreal x = nodeMetrics().bodyPadding + ThemeManager::instance().metrics().iconExtent + ThemeManager::instance().metrics().spacingSmall;
-    const qreal available = width_ - x - nodeMetrics().bodyPadding;
-    const auto text = metrics.elidedText(displayTitle(), Qt::ElideMiddle, available);
-    return {x, (nodeHeaderHeight() - metrics.height()) * 0.5,
+    const auto content = titleContentRect();
+    const auto text = metrics.elidedText(displayTitle(), Qt::ElideMiddle, content.width());
+    return {content.left(), (content.height() - metrics.height()) * 0.5,
         metrics.horizontalAdvance(text), metrics.height()};
+}
+
+void NodeItem::setAuditionTarget(bool target, bool locked)
+{
+    if (auditionTarget_ == target && auditionTargetLocked_ == locked) return;
+    auditionTarget_ = target;
+    auditionTargetLocked_ = locked;
+    if (titleEditing_) titleProxy_->setGeometry(titleEditorRect());
+    update();
+}
+
+qreal NodeItem::overviewTitleScale(const QFont& font) const
+{
+    const auto& metrics = ThemeManager::instance().metrics();
+    return std::min(2.0, (height_ - nodeMetrics().bodyPadding * 2.0)
+        / std::max(qreal(metrics.iconExtent), QFontMetricsF(font).height()));
+}
+
+QRectF NodeItem::auditionIconRect() const
+{
+    if (!auditionTarget_ || routeGainMode_) return {};
+    const bool overview = effectiveDetailLevel() == BlueprintDetailLevel::Overview;
+    qreal extent = ThemeManager::instance().metrics().iconExtent;
+    if (overview) {
+        QFont font = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
+        font.setItalic(titleDirty_);
+        extent *= overviewTitleScale(font);
+    }
+    const qreal rowHeight = overview ? height_ : nodeHeaderHeight();
+    return {width_ - nodeMetrics().bodyPadding - extent, (rowHeight - extent) * 0.5, extent, extent};
+}
+
+QRectF NodeItem::titleContentRect() const
+{
+    const auto& metrics = ThemeManager::instance().metrics();
+    const qreal x = nodeMetrics().bodyPadding + metrics.iconExtent + metrics.spacingSmall;
+    const qreal right = width_ - nodeMetrics().bodyPadding
+        - (auditionTarget_ ? metrics.iconExtent + metrics.spacingSmall : 0);
+    return {x, 0.0, std::max(0.0, right - x), nodeHeaderHeight()};
 }
 
 QRectF NodeItem::titleEditorRect() const
 {
-    const qreal x = nodeMetrics().bodyPadding + ThemeManager::instance().metrics().iconExtent + ThemeManager::instance().metrics().spacingSmall;
     const qreal padding = ThemeManager::instance().metrics().spacingXSmall;
-    return {x - padding, padding, width_ - x - nodeMetrics().bodyPadding + padding * 2, nodeHeaderHeight() - padding * 2};
+    return titleContentRect().adjusted(-padding, padding, padding, -padding);
 }
 
 QLineEdit* NodeItem::titleEditor() const
@@ -488,6 +505,7 @@ void NodeItem::setRouteGainMode(bool enabled)
 
 void NodeItem::addInputPin()
 {
+    if (inputs_.isEmpty()) prepareGeometryChange();
     NodePin* pin = new NodePin(NodePin::Input, this);
     inputs_.append(pin);
     updateContentHeight();
@@ -496,6 +514,7 @@ void NodeItem::addInputPin()
 
 void NodeItem::addOutputPin()
 {
+    if (outputs_.isEmpty()) prepareGeometryChange();
     NodePin* pin = new NodePin(NodePin::Output, this);
     outputs_.append(pin);
     updateContentHeight();
@@ -528,16 +547,19 @@ void NodeItem::repositionAllPins_()
 {
     if (titleProxy_) titleProxy_->setGeometry(titleEditorRect());
     const int count = std::max(inputs_.size(), outputs_.size());
-    const QSizeF size(width_, height_);
+    const QRectF bounds = nodeRectWithShells();
     for (int index = 0; index < inputs_.size(); ++index)
-        inputs_[index]->setPos(pinCenter(NodePin::Input, index, count, size, flowDir_, routeGainMode_));
+        inputs_[index]->setPos(bounds.topLeft()
+            + pinCenter(NodePin::Input, index, count, bounds.size(), flowDir_, routeGainMode_));
     for (int index = 0; index < outputs_.size(); ++index)
-        outputs_[index]->setPos(pinCenter(NodePin::Output, index, count, size, flowDir_, routeGainMode_));
+        outputs_[index]->setPos(bounds.topLeft()
+            + pinCenter(NodePin::Output, index, count, bounds.size(), flowDir_, routeGainMode_));
 }
 
 void NodeItem::setCanvasFlowDirection(CanvasFlowDirection dir)
 {
     if (flowDir_ == dir) return;
+    prepareGeometryChange();
     flowDir_ = dir;
     updateContentHeight();
     repositionAllPins_();
@@ -666,6 +688,7 @@ void NodeItem::refreshContentPresentation()
     prepareGeometryChange();
     setScale(1.0 / ThemeManager::instance().snapshot()->uiScale);
     paintMargin_ = nodePaintMargin();
+    portShellThickness_ = nodeMetrics().portShellThickness;
     if (auto* editor = titleEditor())
         editor->setFont(FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong));
     for (auto* pin : inputs_) pin->refreshMetrics();
@@ -679,16 +702,6 @@ void NodeItem::refreshContentPresentation()
 void NodeItem::refreshContentAppearance()
 {
     if (contentPresentationFactory_) contentPresentation_ = contentPresentationFactory_();
-    update();
-}
-
-void NodeItem::setWaveformPeaks(const std::vector<float>& peaks)
-{
-    waveformPeaks_ = peaks;
-    waveformPeakData_.reset();
-    waveformView_.reset();
-    updateContentHeight();
-    repositionAllPins_();
     update();
 }
 
@@ -707,10 +720,9 @@ void NodeItem::setContentFields(NodeContentFields fields)
 
 void NodeItem::setWaveformPeakData(std::shared_ptr<const WaveformPeakData> data, std::optional<SourceWaveformView> view)
 {
-    if (waveformPeakData_ == data && waveformView_ == view && waveformPeaks_.empty()) return;
+    if (waveformPeakData_ == data && waveformView_ == view) return;
     waveformPeakData_ = std::move(data);
     waveformView_ = std::move(view);
-    waveformPeaks_.clear();
     updateContentHeight();
     repositionAllPins_();
     update();
@@ -744,7 +756,7 @@ void NodeItem::updateContentHeight()
     const bool vertical = flowDir_ == CanvasFlowDirection::TB || flowDir_ == CanvasFlowDirection::BT;
     float width = vertical ? std::max(defaultWidth(), 2 * nodeMetrics().pinColumnWidth + (count - 1) * nodeMetrics().pinSpacing) : defaultWidth();
     float height = heightForContent(contentInfo_, !subtitle_.isEmpty(),
-                                  blueprintWaveformMode_ || (waveformPeakData_ && waveformPeakData_->isValid()) || !waveformPeaks_.empty(),
+                                  blueprintWaveformMode_ || (waveformPeakData_ && waveformPeakData_->isValid()),
                                   blueprintWaveformMode_, count, contentFields_);
     if (contentWidget() || contentPresentation_) {
         const QSize size = contentWidget() ? contentWidget()->size() : contentPresentation_->size;
@@ -814,71 +826,184 @@ void NodeItem::setSubtitle(const QString& s)
 
 QRectF NodeItem::boundingRect() const
 {
-    return QRectF(-paintMargin_, -paintMargin_, width_ + 2 * paintMargin_, height_ + 2 * paintMargin_);
+    return QRectF(-paintMargin_, -paintMargin_, width_ + 2 * paintMargin_, height_ + 2 * paintMargin_)
+        .united(nodeRectWithShells());
 }
 
 QPainterPath NodeItem::shape() const
 {
-    if (routeGainMode_) return routeGainShape(0.0);
     QPainterPath path;
-    path.addRect(QRectF(0.0, 0.0, width_, height_));
+    path.addRect(nodeRectWithShells());
     return path;
 }
 
-QPainterPath NodeItem::routeGainShape(qreal inset) const
+QRectF NodeItem::portShellRect(NodePin::Type type) const
 {
-    QPainterPath path;
-    path.addRect(QRectF(inset, inset, width_ - 2.0 * inset, height_ - 2.0 * inset));
-    return path;
+    const bool input = type == NodePin::Input;
+    if ((input ? inputs_ : outputs_).isEmpty()) return {};
+    const qreal thickness = portShellThickness_;
+    switch (flowDir_) {
+    case CanvasFlowDirection::LR:
+        return {input ? -thickness : width_, 0.0, thickness, height_};
+    case CanvasFlowDirection::RL:
+        return {input ? width_ : -thickness, 0.0, thickness, height_};
+    case CanvasFlowDirection::TB:
+        return {0.0, input ? -thickness : height_, width_, thickness};
+    case CanvasFlowDirection::BT:
+        return {0.0, input ? height_ : -thickness, width_, thickness};
+    }
+    return {};
 }
 
-static QColor blendColors(const QColor& base, const QColor& tint, float ratio)
+QRectF NodeItem::nodeRectWithShells() const
 {
-    return QColor(
-        base.red()   + int((tint.red()   - base.red())   * ratio),
-        base.green() + int((tint.green() - base.green()) * ratio),
-        base.blue()  + int((tint.blue()  - base.blue())  * ratio),
-        base.alpha() + int((tint.alpha() - base.alpha()) * ratio));
+    return QRectF(0.0, 0.0, width_, height_)
+        .united(portShellRect(NodePin::Input))
+        .united(portShellRect(NodePin::Output));
 }
 
 void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
-    Q_UNUSED(widget)
-
     const auto theme = ThemeManager::instance().snapshot();
     const auto& ngn = theme->domains.nodeGraphNode;
     const auto& metrics = theme->ui.metrics;
-    const qreal inset = metrics.spacingXSmall;
-    const qreal badgeRadius = nodeMetrics().badgeExtent / 2;
-    if (effectiveDetailLevel() == BlueprintDetailLevel::Overview) {
-        const qreal scale = QStyleOptionGraphicsItem::levelOfDetailFromTransform(painter->worldTransform());
-        const qreal lineWidth = std::clamp(metrics.borderWidth / scale, qreal(metrics.borderWidth), qreal(metrics.borderWidth * 10));
-        QColor borderColor = ngn.borderNormal;
-        if (isSelected()) borderColor = theme->ui.colors.accent;
-        else if (hovered_) borderColor = blendColors(ngn.borderNormal, ngn.borderHoverMix, 0.35f);
-        painter->setBrush(ngn.bodyNormal);
-        painter->setPen(QPen(borderColor, lineWidth * (isSelected() ? 2.0 : 1.0),
-            Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        painter->drawRect(QRectF(0, 0, width_, height_));
-        if (playbackActive_) {
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(theme->ui.colors.success, lineWidth * 2.0,
-                Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-            painter->drawRect(QRectF(inset, inset, width_ - inset * 2, height_ - inset * 2));
+    const QRectF nodeRect(0, 0, width_, height_);
+    const bool overview = effectiveDetailLevel() == BlueprintDetailLevel::Overview;
+    const qreal scale = QStyleOptionGraphicsItem::levelOfDetailFromTransform(painter->worldTransform());
+    const qreal inverseZoom = std::min(1.0 / scale, maximumInverseZoom);
+    const qreal borderWidth = metrics.borderWidth * (overview ? std::max(1.0, inverseZoom) : 1.0);
+    if (!overview && !routeGainMode_) {
+        const QColor shadowBase = theme->domains.blueprint.shadow;
+        for (int i = 3; i >= 1; --i) {
+            QColor layer = shadowBase;
+            layer.setAlpha(shadowBase.alpha() / (i + 1));
+            const qreal pad = i * metrics.spacingCompact;
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(layer);
+            painter->drawRect(QRectF(metrics.spacingCompact - pad, metrics.spacingXSmall - pad,
+                                     width_ + pad * 2.0, height_ + pad * 2.0));
         }
+    }
+    const QColor shellBackground = theme->domains.blueprint.nodeShellBackground;
+    painter->fillRect(portShellRect(NodePin::Input), shellBackground);
+    painter->fillRect(portShellRect(NodePin::Output), shellBackground);
+    const auto paintBorders = [&] {
+        const qreal strokeWidth = playbackActive_
+            ? (overview ? borderWidth * 2.0 : metrics.accentBorderWidth) : borderWidth;
+        const QColor strokeColor = playbackActive_ ? theme->ui.colors.play : theme->domains.blueprint.nodeBorder;
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(strokeColor, strokeWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        painter->drawRect(nodeRect);
+        if (isSelected()) {
+            const qreal edge = borderWidth * 0.5;
+            const qreal halo = nodeSelectionWidth(metrics, overview ? borderWidth : 0.0);
+            QPainterPath connections;
+            connections.setFillRule(Qt::WindingFill);
+            if (auto* graphScene = scene()) {
+                const QRectF sceneOutline = mapRectToScene(nodeRect.adjusted(-edge - halo, -edge - halo, edge + halo, edge + halo));
+                for (const auto* item : graphScene->items()) {
+                    const auto* connection = dynamic_cast<const ConnectionPath*>(item);
+                    if (!connection || !connection->isVisible() || connection->effectiveOpacity() == 0.0
+                        || !sceneOutline.intersects(connection->sceneBoundingRect()))
+                        continue;
+                    const QTransform toNode = connection->itemTransform(this);
+                    const QTransform toPainter = toNode * painter->worldTransform();
+                    connections.addPath(toNode.map(connection->strokeArea(toPainter)));
+                }
+            }
+            const auto band = [&](qreal inner, qreal outer) {
+                QPainterPath path;
+                path.addRect(nodeRect.adjusted(-outer, -outer, outer, outer));
+                path.addRect(nodeRect.adjusted(-inner, -inner, inner, inner));
+                return path.subtracted(connections);
+            };
+            const auto& blueprint = theme->domains.blueprint;
+            const qreal perimeter = 2.0 * (nodeRect.width() + nodeRect.height());
+            const auto pointAt = [&](qreal distance) {
+                if (distance < nodeRect.height()) return QPointF(nodeRect.left(), nodeRect.bottom() - distance);
+                distance -= nodeRect.height();
+                if (distance < nodeRect.width()) return QPointF(nodeRect.left() + distance, nodeRect.top());
+                distance -= nodeRect.width();
+                if (distance < nodeRect.height()) return QPointF(nodeRect.right(), nodeRect.top() + distance);
+                distance -= nodeRect.height();
+                return QPointF(nodeRect.right() - distance, nodeRect.bottom());
+            };
+            const auto positionOf = [&](const QPointF& point) {
+                const qreal angle = std::atan2(nodeRect.center().y() - point.y(), point.x() - nodeRect.center().x());
+                return std::fmod(qRadiansToDegrees(angle) + 360.0, 360.0) / 360.0;
+            };
+            const auto ring = [&](qreal opacity) {
+                const auto colorAt = [&](qreal distance) {
+                    const qreal reach = std::min(distance, perimeter - distance) / (perimeter * 0.4);
+                    const auto smooth = [](qreal from, qreal to, qreal value) {
+                        const qreal t = std::clamp((value - from) / (to - from), 0.0, 1.0);
+                        return t * t * (3.0 - 2.0 * t);
+                    };
+                    const qreal strength = 1.0 - smooth(0.65, 1.0, reach);
+                    const qreal mix = smooth(0.0, 0.8, reach);
+                    const QColor& first = blueprint.nodeSelectedFirst;
+                    const QColor& second = blueprint.nodeSelectedSecond;
+                    return QColor::fromRgbF(first.redF() + (second.redF() - first.redF()) * mix,
+                        first.greenF() + (second.greenF() - first.greenF()) * mix,
+                        first.blueF() + (second.blueF() - first.blueF()) * mix,
+                        (first.alphaF() + (second.alphaF() - first.alphaF()) * mix) * opacity * strength);
+                };
+                QConicalGradient gradient(nodeRect.center(), 0.0);
+                const qreal wrap = nodeRect.height() * 1.5 + nodeRect.width();
+                gradient.setColorAt(0.0, colorAt(wrap));
+                gradient.setColorAt(1.0, colorAt(wrap));
+                const qreal corners[] = {0.0, nodeRect.height(), nodeRect.height() + nodeRect.width(),
+                                         nodeRect.height() * 2.0 + nodeRect.width()};
+                for (const qreal corner : corners)
+                    gradient.setColorAt(positionOf(pointAt(corner)), colorAt(corner));
+                constexpr int samples = 120;
+                for (int index = 0; index < samples; ++index) {
+                    const qreal distance = perimeter * index / samples;
+                    gradient.setColorAt(positionOf(pointAt(distance)), colorAt(distance));
+                }
+                return gradient;
+            };
+            painter->fillPath(band(edge, edge + halo), ring(0.12));
+            painter->fillPath(band(edge, edge + halo * 0.5), ring(0.2));
+            painter->fillPath(band(-edge, edge), ring(1.0));
+        }
+    };
+    const QColor titleColor = titleColor_.isValid() ? titleColor_ : ngn.titleText;
+    const QRectF auditionIcon = auditionIconRect();
+    const auto paintAuditionIcon = [&] {
+        if (auditionIcon.isEmpty()) return;
+        const auto size = auditionIcon.size().toSize();
+        const auto dpr = scale * painter->device()->devicePixelRatioF();
+        const auto& colors = theme->ui.colors;
+        const auto* canvas = widget ? qobject_cast<const BlueprintCanvasWidget*>(widget->parentWidget()) : nullptr;
+        const bool hovered = canvas && canvas->auditionMarkerPointer_
+            && canvas->auditionMarkerNodeAt_(*canvas->auditionMarkerPointer_) == this;
+        HarkenStyle::paintFlatIconButtonBackground(*painter, auditionIcon, *theme,
+            auditionTargetLocked_ ? colors.toolLockAudition : QColor(), hovered);
+        const auto& tint = auditionTargetLocked_ ? colors.activatedText : colors.textPrimary;
+        const auto icon = ThemeManager::instance().resolveIcon(QString::fromLatin1(ThemeAssetIds::AuditionTarget),
+            ThemeAssetVariant{size, dpr, 0, tint}).icon;
+        const auto pixmap = icon.pixmap(size, dpr);
+        const bool smooth = painter->testRenderHint(QPainter::SmoothPixmapTransform);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter->drawPixmap(auditionIcon, pixmap, QRectF(pixmap.rect()));
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth);
+    };
+    if (overview) {
+        painter->fillRect(nodeRect, ngn.headerBackground);
+        paintBorders();
         const qreal padding = nodeMetrics().bodyPadding;
-        const QColor titleColor = titleColor_.isValid() ? titleColor_ : ngn.titleText;
         QFont nameFont = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
         nameFont.setItalic(titleDirty_);
-        const qreal titleScale = std::min(2.0, (height_ - padding * 2.0)
-            / std::max(qreal(metrics.iconExtent), QFontMetricsF(nameFont).height()));
+        const qreal titleScale = overviewTitleScale(nameFont);
         nameFont.setPointSizeF(nameFont.pointSizeF() * titleScale);
         qreal textX = padding;
-        if (itemType_) {
+        if (!iconLogicalId_.isEmpty()) {
             const qreal side = metrics.iconExtent * titleScale;
             const QRectF iconRect(padding, (height_ - side) * 0.5, side, side);
             const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
-            const QPixmap icon = iconForItemType(*itemType_, titleColor)
+            const QPixmap icon = ThemeManager::instance()
+                .resolveIcon(iconLogicalId_, ThemeAssetVariant{QSize(), 1.0, 0, titleColor}).icon
                 .pixmap(iconRect.size().toSize(), scale * dpr);
             const bool smooth = painter->testRenderHint(QPainter::SmoothPixmapTransform);
             painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -886,91 +1011,39 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
             painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth);
             textX += side + metrics.spacingSmall * titleScale;
         }
-        const qreal textWidth = width_ - textX - padding;
+        const qreal textRight = auditionIcon.isEmpty() ? width_ - padding
+            : auditionIcon.left() - metrics.spacingSmall * titleScale;
+        const qreal textWidth = std::max(0.0, textRight - textX);
         const QString elidedName = QFontMetricsF(nameFont).elidedText(displayTitle(), Qt::ElideMiddle, textWidth);
         painter->setFont(nameFont);
         painter->setPen(titleColor);
         painter->drawText(QRectF(textX, 0.0, textWidth, height_), Qt::AlignVCenter | Qt::AlignLeft, elidedName);
-        painter->setPen(QPen(theme->domains.blueprint.canvasBackground, metrics.accentBorderWidth));
-        if (sandboxBypassed_) {
-            painter->setBrush(ngn.sandboxBadgeBg);
-            painter->drawEllipse(QPointF(width_ - badgeRadius, badgeRadius), badgeRadius / 2, badgeRadius / 2);
-        }
-        if (overrideBadge_) {
-            painter->setBrush(ngn.badgeOverride);
-            painter->drawEllipse(QPointF(width_, 0.0), badgeRadius, badgeRadius);
-        }
-        if (receiveBadge_ > 0) {
-            painter->setBrush(ngn.badgeReceive);
-            painter->drawEllipse(QPointF(0.0, 0.0), badgeRadius, badgeRadius);
-        }
+        paintAuditionIcon();
         return;
     }
 
     if (routeGainMode_) {
-        QColor borderColor = ngn.borderNormal;
-        if (isSelected()) borderColor = theme->ui.colors.accent;
-        else if (hovered_) borderColor = blendColors(ngn.borderNormal, ngn.borderHoverMix, 0.35f);
-        painter->setBrush(ngn.bodyNormal);
-        painter->setPen(QPen(borderColor, isSelected() ? metrics.accentBorderWidth : metrics.borderWidth,
-            Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        painter->drawPath(routeGainShape(0.0));
-        if (playbackActive_) {
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(theme->ui.colors.success, metrics.accentBorderWidth,
-                Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-            painter->drawPath(routeGainShape(inset));
-        }
+        painter->fillRect(nodeRect, ngn.bodyNormal);
+        paintBorders();
         paintContentBody(painter, nodeMetrics().routePadding - nodeMetrics().bodyPadding);
         return;
     }
 
-    const QColor shadowBase = ngn.shadow;
-    for (int i = 3; i >= 1; --i) {
-        QColor layer = shadowBase;
-        layer.setAlpha(shadowBase.alpha() / (i + 1));
-        const qreal pad = i * metrics.spacingCompact;
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(layer);
-        painter->drawRect(QRectF(metrics.spacingCompact - pad, metrics.spacingXSmall - pad,
-                                 width_ + pad * 2.0, height_ + pad * 2.0));
-    }
-
-    painter->setBrush(ngn.bodyNormal);
-
-    QColor borderColor = ngn.borderNormal;
-    qreal  borderWidth = metrics.borderWidth;
-    if (isSelected()) {
-        borderColor = theme->ui.colors.accent;
-        borderWidth = metrics.accentBorderWidth;
-    } else if (hovered_) {
-        borderColor = blendColors(ngn.borderNormal, ngn.borderHoverMix, 0.35f);
-    }
-    QPen borderPen(borderColor);
-    borderPen.setWidthF(borderWidth);
-    borderPen.setJoinStyle(Qt::MiterJoin);
-    painter->setPen(borderPen);
-    painter->drawRect(QRectF(0, 0, width_, height_));
-
-    painter->setBrush(theme->ui.colors.headerBackground);
-    painter->setPen(Qt::NoPen);
-    painter->drawRect(QRectF(metrics.borderWidth, metrics.borderWidth, width_ - metrics.borderWidth * 2, nodeHeaderHeight()));
-    if (playbackActive_) {
-        painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(theme->ui.colors.success, metrics.accentBorderWidth, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
-        painter->drawRect(QRectF(inset, inset, width_ - inset * 2, height_ - inset * 2));
-    }
+    painter->fillRect(nodeRect, ngn.bodyNormal);
+    painter->fillRect(QRectF(metrics.borderWidth, metrics.borderWidth, width_ - metrics.borderWidth * 2, nodeHeaderHeight()),
+        ngn.headerBackground);
+    paintBorders();
 
     const float headPad  = nodeMetrics().bodyPadding;
     const float iconSize = theme->ui.metrics.iconExtent;
-    const QColor titleColor = titleColor_.isValid() ? titleColor_ : ngn.titleText;
-    if (itemType_.has_value()) {
+    if (!iconLogicalId_.isEmpty()) {
         const int iconY = static_cast<int>((nodeHeaderHeight() - iconSize) * 0.5f);
         const QRect iconRect(static_cast<int>(headPad), iconY,
                              static_cast<int>(iconSize), static_cast<int>(iconSize));
         const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
         const qreal effectiveScale = painter->worldTransform().m11() * dpr;
-        const QPixmap iconPx = iconForItemType(*itemType_, titleColor)
+        const QPixmap iconPx = ThemeManager::instance()
+                                   .resolveIcon(iconLogicalId_, ThemeAssetVariant{QSize(), 1.0, 0, titleColor}).icon
                                    .pixmap(iconRect.size(), effectiveScale);
         if (!iconPx.isNull()) {
             const bool smooth = painter->testRenderHint(QPainter::SmoothPixmapTransform);
@@ -980,18 +1053,16 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
         }
     }
 
-    const float textX = headPad + iconSize + theme->ui.metrics.spacingSmall;
-    const float textW = width_ - textX - headPad;
-
+    const auto titleContent = titleContentRect();
     painter->setPen(titleColor);
     QFont nameFont = FontManager::instance().getFont(FontRole::Body, FontEmphasis::Strong);
     nameFont.setItalic(titleDirty_);
     painter->setFont(nameFont);
     QFontMetricsF nameFm(nameFont);
-    const QString elidedName = nameFm.elidedText(displayTitle(), Qt::ElideMiddle, textW);
+    const QString elidedName = nameFm.elidedText(displayTitle(), Qt::ElideMiddle, titleContent.width());
     if (!titleEditing_)
-        painter->drawText(QRectF(textX, 0, textW, nodeHeaderHeight()),
-                          Qt::AlignVCenter | Qt::AlignLeft, elidedName);
+        painter->drawText(titleContent, Qt::AlignVCenter | Qt::AlignLeft, elidedName);
+    paintAuditionIcon();
 
     float bodyTop = nodeHeaderHeight();
     if (!subtitle_.isEmpty()) {
@@ -1007,46 +1078,6 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, 
     }
 
     paintContentBody(painter, bodyTop);
-
-    if (sandboxBypassed_) {
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(ngn.sandboxBadgeBg);
-        const QRectF badge(width_ - nodeMetrics().badgeExtent + inset, inset,
-                           nodeMetrics().badgeExtent - inset * 2, nodeMetrics().badgeExtent - inset * 2);
-        painter->drawEllipse(badge);
-
-        painter->setPen(ngn.sandboxBadgeText);
-        painter->setFont(FontManager::instance().getFont(FontRole::Caption, FontEmphasis::Strong));
-        painter->drawText(badge, Qt::AlignCenter, QStringLiteral("!"));
-    }
-
-    {
-        QFont badgeFont = FontManager::instance().getFont(FontRole::Caption, FontEmphasis::Strong);
-        const QColor badgeText = ngn.sandboxBadgeText;
-        const QPen badgeRim(theme->domains.blueprint.canvasBackground, metrics.accentBorderWidth);
-
-        if (overrideBadge_) {
-            const QRectF rect(width_ - badgeRadius, -badgeRadius, badgeRadius * 2, badgeRadius * 2);
-            painter->setPen(badgeRim);
-            painter->setBrush(ngn.badgeOverride);
-            painter->drawEllipse(rect);
-            painter->setPen(badgeText);
-            painter->setFont(badgeFont);
-            painter->drawText(rect, Qt::AlignCenter, QString(QChar(0x26A1)));
-        }
-
-        const bool hasReceives = (receiveBadge_    > 0);
-
-        if (hasReceives) {
-            const QRectF rect(-badgeRadius, -badgeRadius, badgeRadius * 2, badgeRadius * 2);
-            painter->setPen(badgeRim);
-            painter->setBrush(ngn.badgeReceive);
-            painter->drawEllipse(rect);
-            painter->setPen(badgeText);
-            painter->setFont(badgeFont);
-            painter->drawText(rect, Qt::AlignCenter, QString::number(receiveBadge_));
-        }
-    }
 }
 
 
@@ -1152,7 +1183,7 @@ void NodeItem::paintContentBody(QPainter* painter, float bodyTop) const
     }
 
     if (contentFields_.testFlag(NodeContentField::Waveform)
-        && (blueprintWaveformMode_ || (waveformPeakData_ && waveformPeakData_->isValid()) || !waveformPeaks_.empty())) {
+        && (blueprintWaveformMode_ || (waveformPeakData_ && waveformPeakData_->isValid()))) {
         y += nodeMetrics().waveformSpacing;
         const float waveH = blueprintWaveformMode_ ? nodeMetrics().expandedWaveformHeight : nodeMetrics().waveformHeight;
         QRectF waveRect(padLeft, y, width_ - padLeft - padRight, waveH);
@@ -1163,38 +1194,23 @@ void NodeItem::paintContentBody(QPainter* painter, float bodyTop) const
 void NodeItem::paintWaveform(QPainter* painter, const QRectF& rect) const
 {
     const auto theme = ThemeManager::instance().snapshot();
-    const auto& ngnWf = theme->domains.nodeGraphNode;
     painter->setPen(Qt::NoPen);
-    painter->setBrush(ngnWf.waveformBg);
-    const int radius = ThemeManager::instance().metrics().radiusCompact;
+    painter->setBrush(theme->ui.colors.inputBackground);
+    const int radius = theme->ui.metrics.radiusCompact;
     painter->drawRoundedRect(rect, radius, radius);
-    QColor waveColor = ngnWf.blueprintWaveform;
-    if (!blueprintWaveformMode_)
-        waveColor.setAlphaF(waveColor.alphaF() * (isSelected() ? 1.0 : 140 / 255.0));
+    const qreal waveformOpacity = blueprintWaveformMode_ || isSelected() ? 1.0 : 140 / 255.0;
 
-    if (waveformPeakData_ && waveformPeakData_->isValid()) {
-        QRect intRect(static_cast<int>(rect.x()), static_cast<int>(rect.y()),
-                      static_cast<int>(rect.width()), static_cast<int>(rect.height()));
-        WaveformRenderOptions options;
-        options.accentColor = waveColor;
-        options.sourceView = waveformView_;
-        options.sourceExtent = WaveformSourceExtent::Trimmed;
-        WaveformRenderer::render(*painter, intRect, *waveformPeakData_, theme->domains.waveform, options);
+    if (!waveformPeakData_ || !waveformPeakData_->isValid()) return;
 
-        float midY = rect.y() + rect.height() / 2.0f;
-        painter->setPen(QPen(ngnWf.waveformCenter, theme->ui.metrics.borderWidth * 0.5));
-        painter->drawLine(QPointF(rect.x(), midY), QPointF(rect.x() + rect.width(), midY));
-        return;
-    }
-
-    if (waveformPeaks_.empty()) return;
-
-    const int numPeaks = static_cast<int>(waveformPeaks_.size()) / 2;
-    if (numPeaks == 0) return;
-
-    WaveformRenderer::renderRawPeaks(
-        *painter, rect, waveformPeaks_.data(), numPeaks,
-        theme->domains.waveform, waveColor);
+    const QRect intRect(static_cast<int>(rect.x()), static_cast<int>(rect.y()),
+                        static_cast<int>(rect.width()), static_cast<int>(rect.height()));
+    WaveformRenderOptions options;
+    options.sourceView = waveformView_;
+    options.sourceExtent = WaveformSourceExtent::Trimmed;
+    painter->save();
+    painter->setOpacity(painter->opacity() * waveformOpacity);
+    WaveformRenderer::render(*painter, intRect, *waveformPeakData_, theme->domains.waveform, options);
+    painter->restore();
 }
 
 QVariant NodeItem::itemChange(GraphicsItemChange change, const QVariant& value)
@@ -1203,20 +1219,6 @@ QVariant NodeItem::itemChange(GraphicsItemChange change, const QVariant& value)
         positionChangedCallback_(value.toPointF());
     }
     return QGraphicsItem::itemChange(change, value);
-}
-
-void NodeItem::hoverEnterEvent(QGraphicsSceneHoverEvent* event)
-{
-    hovered_ = true;
-    update();
-    QGraphicsItem::hoverEnterEvent(event);
-}
-
-void NodeItem::hoverLeaveEvent(QGraphicsSceneHoverEvent* event)
-{
-    hovered_ = false;
-    update();
-    QGraphicsItem::hoverLeaveEvent(event);
 }
 
 void NodeItem::mousePressEvent(QGraphicsSceneMouseEvent* event)

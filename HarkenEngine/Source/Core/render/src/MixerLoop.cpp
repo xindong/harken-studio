@@ -10,6 +10,7 @@
 #include "harken/core/ChannelLayout.h"
 #include "harken/core/CpuClock.h"
 #include "harken/core/FloatMode.h"
+#include "harken/core/StreamServiceWake.h"
 #include "harken/media/VorbisDecoder.h"
 #include "harken/dsp/DownmixSum.h"
 
@@ -1708,10 +1709,12 @@ std::uint64_t MixerLoop::JobDeadlineForRequest(std::uint64_t entryTicks,
 }
 
 void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
-                            std::uint32_t channels, std::uint64_t workerDeadlineAt) {
+                            std::uint32_t channels, std::uint64_t workerDeadlineAt, bool notifyTimeline) {
     const std::uint64_t ticksEntry = CpuClockTicks();
     floatmode::ScopedFlushDenormals floatModeScope;
     memguard::AudioThreadScope audioScope;
+
+    StreamRefillWakeBatch refillWakeBatch;
 
     if (interleavedOut == nullptr || frames == 0 || channels == 0) {
         return;
@@ -2134,6 +2137,9 @@ void MixerLoop::RenderBlock(float* interleavedOut, std::uint32_t frames,
     m_voices.EndAudioBlock();
     const std::uint64_t renderedSequence = blockIndex + 1;
     m_blocksRendered.store(renderedSequence, std::memory_order_release);
+    if (notifyTimeline) {
+        if (auto* wake = m_timelineWake.load(std::memory_order_acquire)) wake->Signal();
+    }
 #if defined(HARKEN_RT_PROBE_MIX_PUBLICATION)
     if (publicationRecord != nullptr) {
         publicationRecord->relatedIndex = renderedSequence;

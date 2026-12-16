@@ -37,6 +37,7 @@
 
 namespace harken {
 class VorbisCodec;
+class StreamServiceWake;
 namespace detail {
 struct OriginalControlOriginTestAccess;
 struct MixerCurrentSliceStorageTestAccess;
@@ -65,10 +66,15 @@ public:
     // A device callback can share one absolute worker-wait cutoff across its
     // internal blocks. Zero preserves the standalone block-period budget.
     void RenderBlock(float* interleavedOut, std::uint32_t frames,
-                     std::uint32_t channels, std::uint64_t workerDeadlineAt = 0);
+                     std::uint32_t channels, std::uint64_t workerDeadlineAt = 0,
+                     bool notifyTimeline = true);
 
     std::uint64_t BlocksRendered() const {
         return m_blocksRendered.load(std::memory_order_acquire);
+    }
+    // The owning engine keeps the wake alive until rendering has joined.
+    void SetTimelineWake(StreamServiceWake* wake) noexcept {
+        m_timelineWake.store(wake, std::memory_order_release);
     }
     const BlockArena& Arena() const { return m_arena; }
     BlockArena& ArenaForTests() { return m_arena; }
@@ -365,6 +371,7 @@ private:
     std::uint32_t m_deviceLayout;
     std::uint32_t m_sampleRate;
     std::atomic<std::uint64_t> m_blocksRendered{0};
+    std::atomic<StreamServiceWake*> m_timelineWake{nullptr};
     // Audio-owned elapsed frames for recovery holds, including variable quanta.
     std::uint64_t m_workObservationFrames = 0;
     // QPC tick rate, fetched once at construction (logic thread) so the

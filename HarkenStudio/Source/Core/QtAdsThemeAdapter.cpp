@@ -2,6 +2,7 @@
 
 #include "ThemeAssetCatalog.h"
 #include "FontManager.h"
+#include "HighlightLine.h"
 #include "ThemeAssetResolver.h"
 
 #include <DockManager.h>
@@ -55,12 +56,13 @@ QString QtAdsThemeAdapter::styleSheet() const
 
 /* --- Container & Dock Widget -------------------------------------------- */
 
-ads--CDockContainerWidget {
+ads--CDockContainerWidget,
+ads--CDockSplitter {
     background-color: @CHROME_BACKGROUND@;
 }
 
 ads--CDockWidget {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
     border: none;
 }
 
@@ -72,15 +74,15 @@ QScrollArea#dockWidgetScrollArea {
 /* --- Dock Area ---------------------------------------------------------- */
 
 ads--CDockAreaWidget {
-    background-color: @BG_PRIMARY@;
-    border: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
+    border: @BORDER_WIDTH@px solid @BORDER_PANEL@;
 }
 
 /* --- Title Bar ---------------------------------------------------------- */
 
 ads--CDockAreaTitleBar {
-    background-color: @BG_SECONDARY@;
-    border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    background-color: @DOCK_HEADER_BACKGROUND@;
+    border-bottom: @BORDER_WIDTH@px solid @BORDER_PANEL@;
     min-height: @TITLE_BAR_HEIGHT@px;
     padding: 0 0 -@BORDER_WIDTH@px 0;
 }
@@ -111,16 +113,16 @@ ads--CTitleBarButton,
 
 ads--CDockAreaTabBar,
 #tabsContainerWidget {
-    background-color: @BG_SECONDARY@;
+    background-color: @DOCK_HEADER_BACKGROUND@;
     border: none;
 }
 
 ads--CDockWidgetTab {
-    background-color: @BG_SECONDARY@;
+    background-color: @DOCK_HEADER_BACKGROUND@;
     border: none;
     border-top: @ACCENT_BORDER_WIDTH@px solid transparent;
-    border-right: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
-    border-bottom: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border-right: @BORDER_WIDTH@px solid @BORDER_PANEL@;
+    border-bottom: @BORDER_WIDTH@px solid @BORDER_PANEL@;
     padding: 0 @SPACING_XSMALL@px @TAB_BOTTOM_PADDING@px @SPACING_XSMALL@px;
     qproperty-iconSize: @ICON_EXTENT@px @ICON_EXTENT@px;
 }
@@ -130,13 +132,13 @@ ads--CDockWidgetTab[activeTab="false"]:hover {
 }
 
 ads--CDockWidgetTab[activeTab="true"] {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
     border-top-color: @ACTIVE_TAB_ACCENT@;
     border-bottom-color: transparent;
 }
 
 ads--CDockWidgetTab[activeTab="true"][focused="true"] {
-    border-top-color: @ACCENT@;
+    border-top-color: @ACTIVATED@;
 }
 
 /* --- Tab Label (CElidingLabel) — explicit color per state --------------- */
@@ -148,7 +150,7 @@ ads--CDockWidgetTab QLabel {
 }
 
 ads--CDockWidgetTab[activeTab="true"][focused="true"] QLabel {
-    color: @ACCENT@;
+    color: @ACTIVATED@;
 }
 
 #dockWidgetTabLabel,
@@ -165,24 +167,18 @@ ads--CDockWidgetTab[activeTab="true"][focused="true"] QLabel {
     background-color: @CLOSE_BUTTON_HOVER@;
 }
 
-#dockAreaCloseButton:pressed:enabled,
-#startupLoadingCloseButton:pressed:enabled,
-#tabCloseButton:pressed:enabled {
-    background-color: @CLOSE_BUTTON_PRESSED@;
-}
-
 /* --- Floating Container ------------------------------------------------- */
 
 ads--CFloatingDockContainer {
     background-color: @CHROME_BACKGROUND@;
-    border: @BORDER_WIDTH@px solid @BORDER_PRIMARY@;
+    border: @BORDER_WIDTH@px solid @BORDER_PANEL@;
 }
 
 /* --- Drop Overlay ------------------------------------------------------- */
 
 ads--CDockOverlay {
     background-color: @DROP_OVERLAY@;
-    border: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
+    border: @ACCENT_BORDER_WIDTH@px solid @ACTIVATED@;
 }
 
 /* --- Splitter ----------------------------------------------------------- */
@@ -193,8 +189,14 @@ ads--CDockSplitter::handle {
     width: @SPLITTER_EXTENT@px;
 }
 
-ads--CDockSplitter::handle:hover {
-    background-color: @ACCENT@;
+ads--CDockSplitter::handle:horizontal:hover {
+    background-overlay: qlineargradient(x1:0, y1:0, x2:0, y2:1, @HIGHLIGHT_STOPS@);
+    margin: 0 @SPLITTER_LINE_INSET@px;
+}
+
+ads--CDockSplitter::handle:vertical:hover {
+    background-overlay: qlineargradient(x1:0, y1:0, x2:1, y2:0, @HIGHLIGHT_STOPS@);
+    margin: @SPLITTER_LINE_INSET@px 0;
 }
 
 /* --- Auto-Hide Tabs ----------------------------------------------------- */
@@ -211,11 +213,11 @@ ads--CAutoHideTab {
 }
 
 ads--CAutoHideTab:hover {
-    color: @ACCENT@;
+    color: @ACTIVATED@;
 }
 
 ads--CAutoHideSideBar {
-    background-color: @CHROME_BACKGROUND@;
+    background-color: @DOCK_HEADER_BACKGROUND@;
     border: none;
     qproperty-spacing: @SPACING_MEDIUM@;
 }
@@ -225,19 +227,19 @@ ads--CAutoHideSideBar {
 }
 
 ads--CAutoHideDockContainer {
-    background-color: @BG_PRIMARY@;
+    background-color: @PANEL_BACKGROUND@;
 }
 
 ads--CAutoHideDockContainer ads--CDockAreaTitleBar {
-    background-color: @BG_SECONDARY@;
-    border-bottom: @ACCENT_BORDER_WIDTH@px solid @ACCENT@;
+    background-color: @DOCK_HEADER_BACKGROUND@;
+    border-bottom: @ACCENT_BORDER_WIDTH@px solid @ACTIVATED@;
     min-height: @AUTO_HIDE_TAB_ROW_CONTENT_HEIGHT@px;
     padding: @ACCENT_BORDER_WIDTH@px 0 0 0;
 }
 
 #autoHideTitleLabel {
     padding-left: @SPACING_XSMALL@px;
-    color: @ACCENT@;
+    color: @ACTIVATED@;
 }
 
 /* --- Resize Handle ------------------------------------------------------ */
@@ -248,17 +250,17 @@ ads--CResizeHandle {
 )");
 
     result.replace(QStringLiteral("@CHROME_BACKGROUND@"), colorValue(style.chromeBackground));
-    result.replace(QStringLiteral("@BG_PRIMARY@"), colorValue(colors.bgPrimary));
-    result.replace(QStringLiteral("@BG_SECONDARY@"), colorValue(colors.bgSecondary));
-    result.replace(QStringLiteral("@BORDER_PRIMARY@"), colorValue(colors.borderPrimary));
+    result.replace(QStringLiteral("@PANEL_BACKGROUND@"), colorValue(colors.panelBackground));
+    result.replace(QStringLiteral("@DOCK_HEADER_BACKGROUND@"), colorValue(colors.dockHeaderBackground));
+    result.replace(QStringLiteral("@BORDER_PANEL@"), colorValue(colors.borderPanel));
     result.replace(QStringLiteral("@HOVER_OVERLAY@"), colorValue(colors.hoverOverlay));
     result.replace(QStringLiteral("@ACTIVE_TAB_ACCENT@"), colorValue(style.activeTabAccent));
-    result.replace(QStringLiteral("@ACCENT@"), colorValue(colors.accent));
+    result.replace(QStringLiteral("@ACTIVATED@"), colorValue(colors.activated));
     result.replace(QStringLiteral("@INACTIVE_TAB_TEXT@"), colorValue(colors.textSecondary));
     result.replace(QStringLiteral("@TEXT_PRIMARY@"), colorValue(colors.textPrimary));
-    result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.shellCloseHover));
-    result.replace(QStringLiteral("@CLOSE_BUTTON_PRESSED@"), colorValue(colors.shellClosePressed));
-    result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.accent, style.dropOverlayOpacity));
+    result.replace(QStringLiteral("@CLOSE_BUTTON_HOVER@"), colorValue(colors.error));
+    result.replace(QStringLiteral("@DROP_OVERLAY@"), rgba(colors.activated, style.dropOverlayOpacity));
+    result.replace(QStringLiteral("@HIGHLIGHT_STOPS@"), highlightLineStyleStops(colors.highlightFirst, colors.highlightSecond));
 
     const auto number = [&result](const char* token, int value) {
         result.replace(QLatin1String(token), QString::number(value));
@@ -277,6 +279,7 @@ ads--CResizeHandle {
     number("@SMALL_ICON_EXTENT@", metrics.control.smallIconExtent);
     number("@CLOSE_BUTTON_EXTENT@", metrics.iconExtent + metrics.spacingCompact);
     number("@SPLITTER_EXTENT@", metrics.control.splitterExtent);
+    number("@SPLITTER_LINE_INSET@", (metrics.control.splitterExtent - metrics.borderWidth) / 2);
     result.replace(QStringLiteral("@TAB_FONT@"), FontManager::instance().styleSheet(snapshot_, FontRole::Body));
     return result;
 }

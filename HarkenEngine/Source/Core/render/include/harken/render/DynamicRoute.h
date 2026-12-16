@@ -117,8 +117,6 @@ public:
           m_routeGenerations(m_routeCapacity, 0),
           m_busTaps(std::make_unique<TapSlot[]>(m_busTapCapacity)),
           m_voiceTaps(std::make_unique<TapSlot[]>(m_voiceTapCapacity)),
-          m_planRows(static_cast<std::size_t>(m_planCapacity) *
-                     m_routeCapacity),
           m_planRowCounts(m_planCapacity, 0),
           m_planRevisions(m_planCapacity, 0),
           m_planGenerations(m_planCapacity, 1),
@@ -138,7 +136,8 @@ public:
           m_tapGenerationMismatch(m_routeCapacity, 0),
           m_audioRouteGeneration(m_routeCapacity, 0),
           m_audioRouteRevision(m_routeCapacity, 0) {
-        if (!m_busTapSamples.Reserve(static_cast<std::size_t>(m_busTapCapacity) *
+        if (!m_planRows.Reserve(static_cast<std::size_t>(m_planCapacity) * m_routeCapacity) ||
+            !m_busTapSamples.Reserve(static_cast<std::size_t>(m_busTapCapacity) *
                 kMaxChannels * m_blockFrames) ||
             !m_voiceTapSamples.Reserve(static_cast<std::size_t>(m_voiceTapCapacity) * 2u *
                 kMaxChannels * m_blockFrames)) throw harken::detail::LogicPreparationFailure{};
@@ -439,6 +438,8 @@ public:
             return kInvalidDynamicRoutePlanIndex;
         }
         const std::uint32_t index = m_planFree.back();
+        if (!m_planRows.ConstructThrough(PlanRowBase(index) + m_routeCapacity))
+            return kInvalidDynamicRoutePlanIndex;
         m_planFree.pop_back();
         ++m_planInUse;
         m_planHighWater = (std::max)(m_planHighWater, m_planInUse);
@@ -909,8 +910,8 @@ public:
         if (index >= m_planCapacity) {
             return view;
         }
-        view.rows = m_planRows.data() + PlanRowBase(index);
         view.rowCount = m_planRowCounts[index];
+        if (view.rowCount != 0) view.rows = m_planRows.data() + PlanRowBase(index);
         view.revision = m_planRevisions[index];
         view.valid = true;
         return view;
@@ -1527,7 +1528,7 @@ private:
     std::uint64_t m_routeOrderRefusalCount = 0;
     std::uint64_t m_staleReadCount = 0;
 
-    std::vector<DynamicRoutePlanRow> m_planRows;
+    StableRowStorage<DynamicRoutePlanRow, std::size_t> m_planRows;
     std::vector<std::uint32_t> m_planRowCounts;
     std::vector<std::uint64_t> m_planRevisions;
     std::vector<std::uint64_t> m_planGenerations;

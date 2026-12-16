@@ -5,6 +5,8 @@
 #include "harken/core/CurrentWorldCodec.h"
 #include "harken/core/VariableExecutionFingerprint.h"
 #include "harken/media/PackFormat.h"
+#include "harken/core/MediaContentRevision.h"
+#include "harken/media/PackMediaRange.h"
 #include "harken/media/PackFormatV2.h"
 #include "harken/media/PackLogicImage.h"
 #include "harken/media/CanonicalAttenuationFingerprint.h"
@@ -634,6 +636,7 @@ std::filesystem::path CanonicalReadTestPath(const char* filename) {
     std::filesystem::create_directories(directory);
     return directory / filename;
 }
+
 
 TEST(PackCanonicalFormat, BoundedFileKeepsDirectoryOrderAndFinalSampleIdentity) {
     auto bytes = BuildCanonicalMediaFixture({40006, 17000, 90001});

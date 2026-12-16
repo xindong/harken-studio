@@ -437,7 +437,6 @@ void MixingEditorWidget::loadCurves(int index)
     profile.valueMinimum = 0.0f;
     profile.valueMaximum = 100.0f;
     profile.defaultEndValue = 100.0f;
-    profile.colorRole = CurveColorRole::GridFade;
     profile.xAxisLabel = variable ? item->name : QString{};
     profile.yAxisLabel = tr("Mix (%)");
     profile.xAxisVisible = variable != nullptr;
@@ -447,7 +446,7 @@ void MixingEditorWidget::loadCurves(int index)
     profile.clipboardFamily = QStringLiteral("blend");
     profile.endpointsFollowDomain = false;
     if (validChild(index, view.selected))
-        profile.color = ThemeManager::instance().colors().categoricalColor(view.selected);
+        profile.seriesIndex = view.selected;
     if (variable) profile.setVariableAxis(variable->kind, variable->labels);
     view.canvas->setProfile(profile);
     view.canvas->setEnabled(variable != nullptr);
@@ -540,10 +539,10 @@ bool MixingEditorWidget::commit(const MixingDef& next, const QString& text)
 {
     if (!boundItem_ || !boundItem_->comp<VSelection>() || updating_) return false;
     preview_.reset();
-    const auto& context = PlatformContextService::instance().context();
     SelectionData candidate = boundItem_->comp<VSelection>()->selections;
-    if (!candidate.canEdit(SelectionMode::Blend, currentWorldPlatformScope(context), platformEditScope(context))
-        || !candidate.setMixing(next, platformEditScope(context)))
+    const auto target = candidate.editTarget(SelectionMode::Blend,
+        currentWorldPlatformScope(PlatformContextService::instance().context()));
+    if (!candidate.setMixing(next, target))
         return false;
     const auto result = ActionManager::instance().execute(QStringLiteral("set_item_property"), QJsonObject{
         {QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},

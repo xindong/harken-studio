@@ -53,6 +53,7 @@ public:
                         const QWidget* widget) const;
     void paintPopupItem(QPainter& painter, const QStyleOptionMenuItem& item,
                         const QWidget* widget, Qt::Alignment alignment = Qt::AlignLeft) const;
+    static bool isUnavailable(const QWidget* widget);
     static void setSemanticProperty(QWidget* widget, const char* name,
                                     const QVariant& value);
     static void paintFieldFrame(QPainter& painter, const QWidget* widget);
@@ -67,22 +68,21 @@ public:
     QString collapsibleIndicatorStyle(const QColor& color, int alpha,
                                       bool rail) const;
     QString collapsibleHeaderStyle(const QColor& indicator, bool custom, int level,
-                                     bool topSeparator, const QColor& backgroundTint = {}) const;
+                                   bool topSeparator, QColor background, const QColor& backgroundTint) const;
     static QString rgba(const QColor& color, int alpha);
 
 private:
     const ThemeColors& colors() const { return snapshot_->ui.colors; }
     const ThemeMetrics& metrics() const { return snapshot_->ui.metrics; }
 
-    QString accent() const { return colors().accent.name(QColor::HexArgb); }
-    QString bgPrimary() const { return colors().bgPrimary.name(QColor::HexArgb); }
-    QString bgSecondary() const { return colors().bgSecondary.name(QColor::HexArgb); }
-    QString bgTertiary() const { return colors().bgTertiary.name(QColor::HexArgb); }
-    QString borderPrimary() const { return colors().borderPrimary.name(QColor::HexArgb); }
-    QString borderSecondary() const { return colors().borderSecondary.name(QColor::HexArgb); }
+    QString accent() const { return colors().activated.name(QColor::HexArgb); }
+    QString workspaceBackground() const { return colors().workspaceBackground.name(QColor::HexArgb); }
+    QString inputBackground() const { return colors().inputBackground.name(QColor::HexArgb); }
+    QString popupBackground() const { return colors().popupBackground.name(QColor::HexArgb); }
+    QString borderZone() const { return colors().borderZone.name(QColor::HexArgb); }
+    QString inputBorder() const { return colors().inputBorder.name(QColor::HexArgb); }
     QString textPrimary() const { return colors().textPrimary.name(QColor::HexArgb); }
     QString textSecondary() const { return colors().textSecondary.name(QColor::HexArgb); }
-    QString textDisabled() const { return colors().textDisabled.name(QColor::HexArgb); }
 
     ThemeSnapshotPtr snapshot_;
     ThemeAssetResolver* assetResolver_ = nullptr;

@@ -31,9 +31,9 @@ protected:
         const int stroke = theme.metrics().borderWidth;
         QPainter painter(this);
         if (geometry().left() > 0)
-            painter.fillRect(0, 0, stroke, height(), theme.colors().borderPrimary);
+            painter.fillRect(0, 0, stroke, height(), theme.colors().borderZone);
         if (geometry().right() < parentWidget()->rect().right())
-            painter.fillRect(width() - stroke, 0, stroke, height(), theme.colors().borderPrimary);
+            painter.fillRect(width() - stroke, 0, stroke, height(), theme.colors().borderZone);
     }
 };
 
@@ -44,7 +44,7 @@ InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement fra
 {
     if (frame_ == FramePlacement::Group) {
         setFrameShape(QFrame::StyledPanel);
-        setProperty("surfaceRole", QStringLiteral("panel"));
+        setProperty("surfaceRole", QStringLiteral("framedFields"));
     }
     bar_ = new QWidget(this);
     bar_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -64,6 +64,8 @@ InspectorTabContainer::InspectorTabContainer(QWidget* parent, FramePlacement fra
 
     content_ = new QWidget(this);
     content_->setObjectName(QStringLiteral("inspectorTabContent"));
+    if (frame_ == FramePlacement::Page)
+        content_->setProperty("surfaceRole", QStringLiteral("content"));
     content_->setAttribute(Qt::WA_StyledBackground, true);
 
     auto* layout = new QVBoxLayout(this);
@@ -92,9 +94,12 @@ void InspectorTabContainer::addTab(QWidget* contentWidget,
     auto* scroll = new QScrollArea(stack_);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->viewport()->setAutoFillBackground(false);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    scroll->setProperty("inspectorTabPage", frame_ == FramePlacement::Page);
+    if (frame_ == FramePlacement::Page)
+        scroll->setProperty("surfaceRole", QStringLiteral("framedFields"));
     scroll->setWidget(contentWidget);
+    contentWidget->setAutoFillBackground(false);
 
     const int index = stack_->addWidget(scroll);
 
@@ -180,10 +185,21 @@ QWidget* InspectorTabContainer::tabWidget(int index) const
     return scroll ? scroll->widget() : nullptr;
 }
 
+void InspectorTabContainer::setPreferredHeight(int height)
+{
+    if (preferredHeight_ == height) return;
+    preferredHeight_ = height;
+    updateGeometry();
+}
+
 QSize InspectorTabContainer::sizeHint() const
 {
     QSize hint = QFrame::sizeHint();
     if (frame_ != FramePlacement::Group || currentTabIndex() < 0) return hint;
+    if (hasPreferredHeight()) {
+        hint.setHeight(preferredHeight_);
+        return hint;
+    }
     const auto* scroll = static_cast<QScrollArea*>(stack_->currentWidget());
     const auto* page = scroll->widget();
     const auto padding = content_->layout()->contentsMargins();

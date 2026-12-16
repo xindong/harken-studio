@@ -8,6 +8,13 @@ class QWidget;
 
 namespace harken::studio {
 
+class IItemViewToolTipSource
+{
+public:
+    virtual ~IItemViewToolTipSource() = default;
+    virtual QString itemToolTipAt(const QPoint& pos, QRect& area) const = 0;
+};
+
 class ToolTip
 {
 public:

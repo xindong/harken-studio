@@ -89,8 +89,9 @@
 #include "Widgets/Assistant/AssistantPanel.h"
 #include "Widgets/Publisher/PublisherPanel.h"
 #include "Widgets/ControlPanel/ControlPanel.h"
-#include "Widgets/PlatformBar/PlatformBar.h"
-#include "Widgets/PlatformBar/PlaybackControls.h"
+#include "Widgets/MainToolBar/MainToolBar.h"
+#include "Widgets/MainToolBar/PlaybackControls.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Widgets/Common/ToolBarComboBox.h"
 #include "Monitor/MonitorAdapter.h"
 #include "Monitor/MonitorCaptureControlHost.h"
@@ -223,6 +224,8 @@ void applyFramelessFloatingChrome(ads::CFloatingDockContainer* fw)
 #endif
 
 namespace {
+
+constexpr int mainWindowStateVersion = 1;
 
 QStringList itemTitlePath(const ProjectItem* item)
 {
@@ -714,7 +717,7 @@ void MainWindow::initializeStructure(
             connect(ed, &GridEditorPanel::locateItem, this, &MainWindow::locateProjectItem);
             connect(ed, &GridEditorPanel::auditionTargetRequested, this,
                     [this](const QUuid& target) {
-                setAuditionTarget(ProjectManager::instance().findItemByGuid(target));
+                requestAuditionTarget(ProjectManager::instance().findItemByGuid(target));
             });
             connect(ed, &GridEditorPanel::sourceEditorRequested, this,
                     [this](const QUuid& soundGuid, const QUuid& entryId) {
@@ -882,7 +885,7 @@ void MainWindow::initializeStructure(
         pushSelectionToStandaloneEditors(item, StandaloneEditorPushReason::SelectionChanged);
     });
     connect(selectionRouter_, &SelectionRouter::auditionTargetRequested,
-            this, &MainWindow::setAuditionTarget);
+            this, &MainWindow::requestAuditionTarget);
     {
         LayoutController::Docks d;
         d.dockManager          = dockManager_;
@@ -1129,12 +1132,16 @@ void MainWindow::setupAudioEngine()
         if (aiService_)
             aiService_->setConversationScope(
                 aiConversationScope(nullptr));
+        followedAuditionTargetGuid_ = QUuid();
         setAuditionTarget(nullptr);
     });
     connect(&ProjectManager::instance(), &ProjectManager::itemDeleted,
             this, [this](ProjectItem*) {
         if (!currentStandaloneEditorSelection())
             busController_->clearSelection();
+        if (!followedAuditionTargetGuid_.isNull()
+            && !ProjectManager::instance().findItemByGuid(followedAuditionTargetGuid_))
+            followedAuditionTargetGuid_ = QUuid();
         if (!auditionTargetGuid_.isNull() && !auditionTarget())
             setAuditionTarget(nullptr);
     });
@@ -1390,7 +1397,7 @@ void MainWindow::setupMenuBar()
 
 void MainWindow::setupMainToolBar()
 {
-    auto* toolbar = new PlatformBar(this);
+    auto* toolbar = new MainToolBar(this);
     addToolBar(toolbar);
     playbackControls_ = new PlaybackControls(toolbar);
     toolbar->addCenterWidget(playbackControls_);
@@ -1420,6 +1427,7 @@ void MainWindow::setupMainToolBar()
     auto* remoteAction = new QAction(tr("Remote Connection"), toolbar);
     remoteAction->setCheckable(true);
     auto* button = toolbar->addLeadingAction(remoteAction, QStringLiteral("remoteConnectButton"));
+    button->setProperty("tone", QStringLiteral("remote"));
 
     const auto refresh = [this, button, remoteAction] {
         using harken::studio::bridge::RemoteConnectionState;
@@ -1443,6 +1451,7 @@ void MainWindow::setupMainToolBar()
     captureAction->setObjectName(QStringLiteral("captureAction"));
     captureAction->setCheckable(true);
     auto* captureButton = toolbar->addLeadingAction(captureAction, QStringLiteral("captureButton"));
+    captureButton->setProperty("tone", QStringLiteral("capture"));
     const auto refreshCapture = [this, captureAction, captureButton] {
         const bool capturing = eventCaptureController_->canStop();
         const bool canStart = eventCaptureController_->canStart();
@@ -1541,6 +1550,7 @@ void MainWindow::setupTitleBarToggles()
 void MainWindow::setupStatusBar()
 {
     QStatusBar* status = statusBar();
+    status->setAttribute(Qt::WA_StyledBackground);
     
     statusButton_ = new QPushButton(status);
     statusButton_->setObjectName(QStringLiteral("statusLogButton"));
@@ -1590,6 +1600,9 @@ void MainWindow::setupCentralDocks()
 {
     auto* blueprintPanel = new BlueprintPanel();
     blueprintCanvas_ = blueprintPanel->canvas();
+    blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    connect(blueprintCanvas_, &BlueprintCanvasWidget::auditionTargetLockRequested,
+            this, &MainWindow::toggleAuditionTargetLock);
     connect(blueprintPanel, &BlueprintPanel::meterDetachRequested, this,
         [this](const QVariantMap& state) {
             auto* panel = createMeterPanelWithId(panelRegistry_->allocatePanelId(QStringLiteral("Meter")), false);
@@ -1637,6 +1650,9 @@ void MainWindow::configureDockManager()
     QtAdsThemeAdapter::applyIcons(
         themeManager.assetResolver(), themeManager.snapshot());
     dockManager_ = QtAdsThemeAdapter(themeManager.snapshot()).createDockManager(this);
+    AmbientLightLayer::install(this);
+    connect(dockManager_, &ads::CDockManager::floatingWidgetCreated,
+            this, [](ads::CFloatingDockContainer* fw) { AmbientLightLayer::install(fw); });
 
 #if defined(HARKEN_HAS_QWINDOWKIT) && defined(Q_OS_WIN)
     connect(dockManager_, &ads::CDockManager::floatingWidgetCreated,
@@ -3750,6 +3766,8 @@ Hierarchy* MainWindow::createHierarchyPanelWithId(int id, bool deferShow, bool d
 {
     auto* panel = new Hierarchy();
     panel->setPanelId(id);
+    panel->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    connect(panel, &Hierarchy::auditionTargetLockRequested, this, &MainWindow::toggleAuditionTargetLock);
 
     auto* dock = WorkspaceDockFactory::createDock(dockManager_, {
         tr("Hierarchy"),
@@ -3841,6 +3859,8 @@ void MainWindow::connectSignals()
 {
     connect(projectExplorer_, &ProjectExplorer::itemSelected,
             selectionRouter_, &SelectionRouter::onProjectItemSelected);
+    connect(projectExplorer_, &ProjectExplorer::auditionTargetLockRequested,
+            this, &MainWindow::toggleAuditionTargetLock);
     connect(projectExplorer_, &ProjectExplorer::itemDoubleClicked,
             selectionRouter_, &SelectionRouter::onProjectItemDoubleClicked);
     connect(projectExplorer_, &ProjectExplorer::audioFileSelected,
@@ -4092,8 +4112,14 @@ void MainWindow::loadSettings()
     QSettings settings;
     settings.beginGroup("MainWindow");
 
-    if (settings.contains("windowState"))
-        restoreState(settings.value("windowState").toByteArray());
+    const auto state = settings.value("windowState").toByteArray();
+    if (!state.isEmpty() && !restoreState(state, mainWindowStateVersion)) {
+        auto* toolbar = findChild<MainToolBar*>(Qt::FindDirectChildrenOnly);
+        const auto currentName = toolbar->objectName();
+        toolbar->setObjectName(QStringLiteral("platformBar"));
+        restoreState(state);
+        toolbar->setObjectName(currentName);
+    }
 
     settings.endGroup();
 
@@ -4116,7 +4142,7 @@ void MainWindow::saveSettings()
     QSettings settings;
     settings.beginGroup("MainWindow");
     saveWindowPresentation(settings, *this, normalWindowSize_);
-    settings.setValue("windowState", saveState());
+    settings.setValue("windowState", saveState(mainWindowStateVersion));
     settings.endGroup();
 }
 
@@ -5013,8 +5039,7 @@ void MainWindow::onPlayRequested()
         }
     }
 
-    if (ItemTypeCatalog::isTriggerable(selectedItem->type)
-        && ItemTypeCatalog::isUserFacingType(selectedItem->type))
+    if (ItemTypeCatalog::isAuditionable(selectedItem->type))
     {
         uint32_t id = auditionManager_->playItem(*selectedItem);
         if (id != 0)
@@ -5107,9 +5132,41 @@ ProjectItem* MainWindow::auditionTarget() const
     return ProjectManager::instance().findItemByGuid(auditionTargetGuid_);
 }
 
+void MainWindow::requestAuditionTarget(ProjectItem* item)
+{
+    if (!item || !ItemTypeCatalog::isAuditionable(item->type)) return;
+    followedAuditionTargetGuid_ = item->guid;
+    if (!auditionTargetLocked_) setAuditionTarget(item);
+}
+
+void MainWindow::toggleAuditionTargetLock(const QUuid& target)
+{
+    if (target != auditionTargetGuid_ || !auditionTarget()) return;
+    auditionTargetLocked_ = !auditionTargetLocked_;
+    if (!auditionTargetLocked_ && followedAuditionTargetGuid_ != auditionTargetGuid_) {
+        if (auto* followed = ProjectManager::instance().findItemByGuid(followedAuditionTargetGuid_)) {
+            setAuditionTarget(followed);
+            return;
+        }
+    }
+    refreshAuditionTargetMarkers();
+}
+
+void MainWindow::refreshAuditionTargetMarkers()
+{
+    if (projectExplorer_)
+        projectExplorer_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    for (auto* hierarchy : allHierarchyPanels())
+        hierarchy->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+    if (blueprintCanvas_)
+        blueprintCanvas_->setAuditionTarget(auditionTargetGuid_, auditionTargetLocked_);
+}
+
 void MainWindow::setAuditionTarget(ProjectItem* item)
 {
     auditionTargetGuid_ = item ? item->guid : QUuid();
+    if (!item) auditionTargetLocked_ = false;
+    refreshAuditionTargetMarkers();
     if (playbackControls_)
         playbackControls_->setAuditionTarget(item);
     refreshPlaybackResetEnabled();

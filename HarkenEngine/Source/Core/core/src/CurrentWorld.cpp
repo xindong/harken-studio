@@ -257,7 +257,7 @@ void HashPayloadHeader(Fnv64& hash,
     hash.U32(static_cast<std::uint32_t>(payload.values[0].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[1].bits));
     hash.U32(static_cast<std::uint32_t>(payload.values[5].bits));
-    hash.U32(static_cast<std::uint32_t>(payload.values[4].bits));
+    hash.U32(0);
     hash.U32(static_cast<std::uint32_t>(payload.values[3].bits));
     hash.Byte(static_cast<std::uint8_t>(payload.values[10].bits));
     hash.U16(0);
@@ -387,6 +387,7 @@ bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::Pa
     if ((payload.presentMask &
          ~playableproperties::kPlayablePropertyKnownMaskV1) != 0 ||
         !PointerMatches(payload.sendCount, payload.sends) ||
+        payload.values[4].bits != 0 || payload.values[4].objectId != VnObjectId{} ||
         payload.values[12].bits != 0 || payload.values[14].bits != 0 ||
         !PointerMatches(payload.effectNodeCount, payload.effectNodes) ||
         !PointerMatches(payload.effectEdgeCount, payload.effectEdges)) {
@@ -443,10 +444,6 @@ bool ValidPayload(const PlayablePropertyPayloadViewV1& payload, const detail::Pa
             !InPublishedPropertyRange(meta.id, bits)) {
             return false;
         }
-    }
-    if ((payload.presentMask & (UINT64_C(1) << 4)) != 0 &&
-        payload.values[4].bits > 1) {
-        return false;
     }
     for (std::uint32_t i = 0; i < payload.sendCount; ++i) {
         const SendV1& row = payload.sends[i];
@@ -4076,17 +4073,27 @@ WorldInstallStatus ValidateCurrentWorldImpl(
             }
         }
     }
-    std::vector<std::uint8_t> containerState;
-    detail::DecodeResize(containerState, world.containerCount, scratch);
+    std::vector<std::uint8_t> containerHeights;
+    detail::DecodeResize(containerHeights, world.containerCount, scratch);
+    constexpr std::uint8_t visiting = UINT8_MAX;
     bool containerDepthExceeded = false;
     const auto visitContainer = [&](auto&& self, std::uint32_t index, std::uint32_t depth) -> bool {
             if (depth > world.capacity.maxContainerDepth) {
                 containerDepthExceeded = true;
                 return false;
             }
-            if (containerState[index] == 1) return false;
-            if (containerState[index] == 2) return true;
-            containerState[index] = 1;
+            auto& recordedHeight = containerHeights[index];
+            if (recordedHeight == visiting) return false;
+            if (recordedHeight != 0) {
+                // A previously visited subtree still contributes its full depth.
+                if (recordedHeight > world.capacity.maxContainerDepth - depth + 1u) {
+                    containerDepthExceeded = true;
+                    return false;
+                }
+                return true;
+            }
+            recordedHeight = visiting;
+            std::uint8_t height = 1;
             const auto& container = world.containers[index];
             for (std::uint32_t child = 0; child < container.childCount; ++child) {
                 if (container.children[child].playable.kind !=
@@ -4106,13 +4113,11 @@ WorldInstallStatus ValidateCurrentWorldImpl(
                     if (IsPartitionLocal(scope)) continue;
                     return false;
                 }
-                if (!self(self, static_cast<std::uint32_t>(
-                                        found - world.containers),
-                                    depth + 1)) {
-                    return false;
-                }
+                const auto childIndex = static_cast<std::uint32_t>(found - world.containers);
+                if (!self(self, childIndex, depth + 1)) return false;
+                height = std::max(height, static_cast<std::uint8_t>(1u + containerHeights[childIndex]));
             }
-            containerState[index] = 2;
+            recordedHeight = height;
             return true;
         };
     for (std::uint32_t i = 0; i < world.containerCount; ++i) {

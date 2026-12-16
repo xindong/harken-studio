@@ -508,6 +508,7 @@ bool CheckOccurrence(const JsonValue& value, const std::string& path,
         if (name == "fieldGroups" || name == "sectionGroups" || name == "output" || name == "send"
             || name == "sidechain" || name == "sidechains"
             || name == "spatialRating" || name == "effect" || name == "effects" || name == "conversion"
+            || name == "mediaLoading"
             || name == "outputBusId" || name == "outputBusRef"
             || name == "outputBusOverride" || name == "overrideBits"
             || IsFieldGroupPropertyJsonKey(name))
@@ -543,8 +544,9 @@ bool ReadFieldGroupsJson(const std::string& text,
     if (!CheckMembers(root, "fieldGroups", {"shared", "platforms"}, {"shared"}, error))
         return false;
     const auto& shared = *root.Find("shared");
-    if (!CheckMembers(shared, "fieldGroups.shared", {"output", "send", "sidechain", "spatialRating", "effect", "conversion"},
-                      {"output", "send", "sidechain", "spatialRating", "effect", "conversion"}, error))
+    const std::initializer_list<std::string_view> groupsRequired =
+        {"output", "send", "sidechain", "spatialRating", "effect", "conversion", "mediaLoading"};
+    if (!CheckMembers(shared, "fieldGroups.shared", groupsRequired, groupsRequired, error))
         return false;
     DefinitionFieldGroups parsed;
     if (!ReadState(*shared.Find("output"), parsed.output.shared,
@@ -558,7 +560,9 @@ bool ReadFieldGroupsJson(const std::string& text,
         || !ReadState(*shared.Find("effect"), parsed.effects.shared,
                       "fieldGroups.shared.effect", error, true)
         || !ReadState(*shared.Find("conversion"), parsed.conversion.shared,
-                      "fieldGroups.shared.conversion", error, true))
+                      "fieldGroups.shared.conversion", error, true)
+        || !ReadState(*shared.Find("mediaLoading"), parsed.mediaLoading.shared,
+                      "fieldGroups.shared.mediaLoading", error, true))
         return false;
     if (const auto* platforms = root.Find("platforms")) {
         if (platforms->kind != JsonValue::Kind::Object)
@@ -567,11 +571,12 @@ bool ReadFieldGroupsJson(const std::string& text,
             const auto path = "fieldGroups.platforms." + name;
             AuthoringGuid platform;
             if (!ReadPlatformKey(name, platform, path, error)) return false;
-            if (!CheckMembers(value, path, {"output", "spatialRating", "effect", "conversion"}, {}, error)
+            if (!CheckMembers(value, path, {"output", "spatialRating", "effect", "conversion", "mediaLoading"}, {}, error)
                 || !ReadPlatformState(value, "output", platform, parsed.output, path, error)
                 || !ReadPlatformState(value, "spatialRating", platform, parsed.spatialRating, path, error)
                 || !ReadPlatformState(value, "effect", platform, parsed.effects, path, error)
-                || !ReadPlatformState(value, "conversion", platform, parsed.conversion, path, error))
+                || !ReadPlatformState(value, "conversion", platform, parsed.conversion, path, error)
+                || !ReadPlatformState(value, "mediaLoading", platform, parsed.mediaLoading, path, error))
                 return false;
         }
     }
@@ -602,9 +607,11 @@ bool WriteFieldGroupsJson(const DefinitionFieldGroups& groups,
     WriteState(writer, groups.effects.shared);
     writer.Key("conversion");
     WriteState(writer, groups.conversion.shared);
+    writer.Key("mediaLoading");
+    WriteState(writer, groups.mediaLoading.shared);
     writer.EndObject();
     if (!groups.output.platforms.empty() || !groups.spatialRating.platforms.empty()
-        || !groups.effects.platforms.empty() || !groups.conversion.platforms.empty()) {
+        || !groups.effects.platforms.empty() || !groups.conversion.platforms.empty() || !groups.mediaLoading.platforms.empty()) {
         writer.Key("platforms");
         writer.BeginObject();
         std::set<AuthoringGuid> platforms;
@@ -612,6 +619,7 @@ bool WriteFieldGroupsJson(const DefinitionFieldGroups& groups,
         for (const auto& [platform, state] : groups.spatialRating.platforms) platforms.insert(platform);
         for (const auto& [platform, state] : groups.effects.platforms) platforms.insert(platform);
         for (const auto& [platform, state] : groups.conversion.platforms) platforms.insert(platform);
+        for (const auto& [platform, state] : groups.mediaLoading.platforms) platforms.insert(platform);
         for (const auto platform : platforms) {
             writer.Key(WriteGuid(platform).c_str());
             writer.BeginObject();
@@ -619,6 +627,7 @@ bool WriteFieldGroupsJson(const DefinitionFieldGroups& groups,
             WritePlatformState(writer, "spatialRating", platform, groups.spatialRating);
             WritePlatformState(writer, "effect", platform, groups.effects);
             WritePlatformState(writer, "conversion", platform, groups.conversion);
+            WritePlatformState(writer, "mediaLoading", platform, groups.mediaLoading);
             writer.EndObject();
         }
         writer.EndObject();

@@ -1,6 +1,7 @@
 #include "SpectrogramMeterRenderer.h"
 #include "MeterScale.h"
 #include "Core/FontManager.h"
+#include "Widgets/Common/ChartBackground.h"
 
 #include <QPainter>
 #include <QPen>
@@ -24,14 +25,13 @@ void SpectrogramMeterRenderer::render(
     const auto& spectrogram = style.spectrogramMeter;
     const auto& colors = spectrogram.colors;
     const auto& metrics = spectrogram.metrics;
-    painter.fillRect(frame.canvasBounds, colors.canvasBackground);
+    drawChartCanvas(painter, frame.canvasBounds, frame.hasPlot ? frame.plotBounds : QRect{},
+        colors.canvasBackground, style.rulerBackground);
     if (!frame.hasPlot)
         return;
 
     if (!frame.waterfallImage.isNull())
         painter.drawImage(frame.plotBounds, frame.waterfallImage);
-    else
-        painter.fillRect(frame.plotBounds, colors.emptyHistory);
 
     painter.setFont(FontManager::instance().getFont(FontRole::Caption));
     const QFontMetrics font(painter.font());

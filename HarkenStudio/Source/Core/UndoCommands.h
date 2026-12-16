@@ -19,6 +19,13 @@
 
 namespace harken::studio {
 
+class ProjectManager;
+struct FieldGroupDefinitionSnapshot;
+
+bool commitFieldGroupSnapshots(ProjectManager& manager, const QString& text,
+    QVector<FieldGroupDefinitionSnapshot> before, QVector<FieldGroupDefinitionSnapshot> after,
+    const QObject* originator);
+
 class TransactionalUndoCommand : public UndoCommand
 {
 public:

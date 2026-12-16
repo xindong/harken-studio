@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -22,7 +23,6 @@
 #include "BlueprintCanvasView.h"
 #include "BlueprintEditTypes.h"
 #include "Core/ContextInfo.h"
-#include "Core/TransitionSemantics.h"
 #include "IBlueprintSource.h"
 #include "SignalChainSource.h"
 #include "SignalPathSource.h"
@@ -59,6 +59,7 @@ class PropertyEditSession;
 class BlueprintCanvasWidget : public BlueprintCanvasView, public IContextInfoSource
 {
     Q_OBJECT
+    friend class NodeItem;
 
 public:
     explicit BlueprintCanvasWidget(QWidget* parent = nullptr);
@@ -73,6 +74,7 @@ public:
     void useSignalPaths(const ProjectData& project, SignalPathGraph graph);
     bool focusItem(ProjectItem* item, const PlacementContext* placement = nullptr);
     bool pingProjectItem(ProjectItem* item);
+    void setAuditionTarget(const QUuid& guid, bool locked);
     void setNavigationViewportMargins(const QMargins& margins);
     QList<ProjectItem*> selectedProjectItems() const;
     void setSelectedProjectItems(const QList<ProjectItem*>& items,
@@ -92,8 +94,6 @@ public:
     NodeItem* signalPathGainNode(size_t edgeIndex) const;
     ConnectionPath* signalPathGainOutputEdge(size_t edgeIndex) const;
 
-    void setTransitionWatch(const TransitionSemantics::TransitionWatchView& view);
-    const TransitionSemantics::TransitionWatchView& transitionWatch() const { return transitionWatch_; }
 
     using ConnectResult = BlueprintConnectResult;
 
@@ -144,6 +144,7 @@ public:
     void zoomToFit();
 
 signals:
+    void auditionTargetLockRequested(const QUuid& target);
     void nodeSelected(uint32_t anchorId);
     void nodeDoubleClicked(uint32_t anchorId);
     void selectionCleared();
@@ -158,6 +159,7 @@ signals:
 
 protected:
     bool viewportEvent(QEvent* event) override;
+    void scrollContentsBy(int dx, int dy) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -312,7 +314,6 @@ private:
                              const DefinitionFieldGroups* previewGroups = nullptr);
     void finishNodeEdits_(bool committed);
 
-    void refreshTransitionWatch_();
     void materializeFromSource_();
 
     void populateNodeContextMenu_(QMenu& menu, NodeItem* node);
@@ -323,14 +324,18 @@ private:
     void populateCreationMenu_(QMenu& menu, const QPointF& position);
     void showCreatedItem_(ProjectItem* item, std::optional<QPointF> position);
 
-    void paintTransitionWatch_(QPainter* painter);
     void paintLocationPing_(QPainter* painter);
 
     QVariantAnimation* locationPing_ = nullptr;
     uint32_t locationPingObjectID_ = 0;
     QMargins navigationViewportMargins_;
-
-    TransitionSemantics::TransitionWatchView transitionWatch_;
+    QUuid auditionTarget_;
+    QUuid auditionMarkerPressed_;
+    bool auditionTargetLocked_ = false;
+    std::optional<QPoint> auditionMarkerPointer_;
+    const NodeItem* auditionMarkerNodeAt_(const QPoint& pos) const;
+    QRect auditionMarkerAt_(const QPoint& pos) const;
+    void updateAuditionMarkerPointer_(std::optional<QPoint> position);
 
     NodeItem* hoverDropTarget_ = nullptr;
     bool externalDragActive_ = false;

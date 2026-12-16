@@ -99,8 +99,9 @@ Result run(const Request& request)
                     options.platformLocks.insert(platform, std::move(lock));
                     options.buildPlan = ProjectPackExporter::createBuildPlan(project, options);
                     options.packBuildState->select(options, built.outputDir);
-                    if (!options.forceReexport
-                        && options.packBuildState->restore(&built.result, &built.records)) {
+                    const bool restored = !options.forceReexport
+                        && options.packBuildState->restore(&built.result, &built.records);
+                    if (restored) {
                         if (options.progressCallback)
                             for (const auto& record : built.records)
                                 options.progressCallback({platform, record.language, record.unitKey,
@@ -108,8 +109,9 @@ Result run(const Request& request)
                     } else {
                         cacheUsed = true;
                         built.result = exporter.ExportAllPacks(project, built.outputDir, options, &built.records);
-                        options.packBuildState->save(built.result, built.records);
                     }
+                    built.result.publicationPlan = options.packBuildState->publicationPlan();
+                    if (!restored) options.packBuildState->save(built.result, built.records);
                     if (built.result.success) options.packBuildState->applyCounts(built.result);
                 }
             }

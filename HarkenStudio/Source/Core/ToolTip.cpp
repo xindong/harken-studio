@@ -225,9 +225,13 @@ private:
                     : QRect(0, header->sectionViewportPosition(section), owner->width(), header->sectionSize(section));
             }
         } else if (view && view->viewport() == widget) {
-            const QModelIndex index = view->indexAt(event->pos());
-            tip = index.data(Qt::ToolTipRole).toString();
-            area = view->visualRect(index);
+            if (const auto* source = dynamic_cast<const IItemViewToolTipSource*>(view))
+                tip = source->itemToolTipAt(event->pos(), area);
+            if (tip.isEmpty()) {
+                const QModelIndex index = view->indexAt(event->pos());
+                tip = index.data(Qt::ToolTipRole).toString();
+                area = view->visualRect(index);
+            }
         } else if (auto* tabs = qobject_cast<QTabBar*>(widget)) {
             const int tab = tabs->tabAt(event->pos());
             if (tab >= 0) {

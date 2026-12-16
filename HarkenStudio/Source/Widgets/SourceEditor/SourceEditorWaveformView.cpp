@@ -1,4 +1,5 @@
 #include "SourceEditorWaveformView.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/AssetPipeline/MediaPool.h"
 
 #include "Core/SoundSourceSemantics.h"
@@ -264,25 +265,30 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     const ThemeSnapshotPtr theme = ThemeManager::instance().snapshot();
-    painter.fillRect(rect(), theme->ui.colors.bgPrimary);
-
     if (presentation_ == Presentation::TrimEditor) {
         paintTimeline(painter);
         drawAxisCrosshair(painter, theme->domains.curve, crosshairRect(), crosshair());
-        painter.setPen(theme->ui.colors.borderPrimary);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(rect().adjusted(0, 0, -1, -1));
+        const QRect plot = waveformRect();
+        const int border = theme->ui.metrics.borderWidth;
+        QRegion borders = QRegion(rect()).subtracted(rect().adjusted(border, border, -border, -border));
+        borders += QRect(plot.left() - border, 0, border, height());
+        borders += QRect(plot.right() + 1, 0, border, height());
+        borders += QRect(0, plot.top() - border, width(), border);
+        borders += QRect(0, plot.bottom() + 1, width(), border);
+        painter.setClipRegion(borders);
+        painter.fillRect(rect(), theme->domains.waveform.border);
         return;
     }
 
-    painter.setPen(theme->ui.colors.borderPrimary);
+    painter.fillRect(rect(), theme->domains.waveform.canvasBackground);
+    AmbientLightLayer::excludeArea(painter, rect(), rect());
+    painter.setPen(theme->domains.waveform.border);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 
     if (state_ == State::Ready && peaks_.isValid()) {
         const QRect waveformRect = rect().adjusted(timeAxisMetrics().waveformInset, timeAxisMetrics().waveformInset,
                                                    -timeAxisMetrics().waveformInset, -timeAxisMetrics().waveformInset);
         WaveformRenderOptions options;
-        options.colorMode = WaveColorMode::MultiBand;
         options.amplitudeExponent = amplitudeExponent_;
         options.sourceView = SourceWaveformView(previewSource_, totalFrames());
         WaveformRenderer::render(painter, waveformRect, peaks_, theme->domains.waveform, options);
@@ -290,7 +296,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
         if (totalFrames() != 0) {
             const int trimStart = handlePosition(static_cast<int>(Handle::TrimStart));
             const int trimEnd = handlePosition(static_cast<int>(Handle::TrimEnd));
-            QColor trimmedColor = theme->ui.colors.bgPrimary;
+            QColor trimmedColor = theme->domains.waveform.canvasBackground;
             trimmedColor.setAlphaF(trimmedColor.alphaF() * 178 / 255.0);
             if (trimStart > waveformRect.left())
                 painter.fillRect(QRect(waveformRect.left(), waveformRect.top(),
@@ -339,7 +345,7 @@ void SourceEditorWaveformView::paintEvent(QPaintEvent*)
             }
             const int playheadX = playheadPosition();
             if (playheadX >= 0) {
-                painter.setPen(QPen(theme->ui.colors.success, 1));
+                painter.setPen(QPen(theme->ui.colors.play, 1));
                 painter.drawLine(playheadX, waveformRect.top(),
                                  playheadX, waveformRect.bottom());
             }

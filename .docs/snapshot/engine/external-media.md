@@ -1,0 +1,41 @@
+# Pack 的媒体位置与读取方式
+
+游戏激活 Init 和 Content Pack，再触发 Action。每个 Sound 在 Content Pack 里指定媒体 ID、包内或包外、常驻或流式。PCM 与 Vorbis 使用相同的四种组合。两个 Sound 可以引用同一个媒体 ID，分别选择读取方式。
+
+| Sound 的设置 | 音频存放位置 | 引擎何时读取 |
+|---|---|---|
+| 包内常驻 | Content Pack 中的完整媒体字节 | 激活时载入 |
+| 包内流式 | 同一份包内媒体字节 | 登记包内范围，按播放位置读块 |
+| 包外常驻 | 平台的 Media 目录 | 激活时读完并关文件，下次重新加载 Content Pack 时更新 |
+| 包外流式 | 同一个目录 | 激活时查文件是否存在，准备播放时打开。多个声部共享文件，各自推进播放位置 |
+
+**集成接法。** 使用 `Vn_ActivateCanonicalPackSetV2` 激活整组 Pack，使用 `Vn_PostAction` 播放。给 Init 的是文件路径时，默认媒体目录是该文件旁的 `Media/`。也可以在引擎初始化后先调用 `Vn_SetMediaRoot`，传入媒体目录的绝对 UTF-8 路径。Unity 由 `PackBootstrap` 设置媒体根或注册 APK 读取器。默认语言直接查媒体根，本地化媒体查对应的语言子目录。目录解析器用媒体 ID 的 36 字符 `ObjectIdString` 匹配文件基名，读取时校验媒体内容。同一目录中多个媒体文件匹配同一 ID 时返回 `VN_BAD_PACK`。
+
+Unity 通过 `PackBootstrap.StartDirectory` 加载平台目录时，会自动使用同目录下的 `Media/`。Init 可以是普通文件或 gzip 压缩文件。普通 Action 的 `.bytes` 文件按路径检查和加载，包内流式媒体从该文件按需读取。gzip Action 会解压为内存来源，适用于常驻媒体或包外流式媒体。
+
+当前 ABI 2.0 提供 `Vn_InspectPackExternalMediaV1`。第一次用空缓冲取条目数与语言字符串总字节数，第二次填充结果。ID 和语言一起区分文件。检查包内目录时无需打开外置文件。
+
+**写包合同。** kind 30 的目录 ID 是 Sound ID，记录媒体 ID、位置、读取方式与 UTF-8 语言。kind 31 的目录 ID 是媒体 ID，记录内嵌媒体在 Pack 中的绝对偏移、长度和媒体元数据校验值。多个 Sound 可以只写一份 kind 31。嵌入字节和外置文件来自同一份转换输出。[Pack 结构定义](../../../HarkenEngine/Schema/Pack/current/PackMedia.h)
+
+**运行时媒体编码。** Pack 内嵌和外置文件使用同一种格式，读取器按内容识别。Studio 默认以 `.smf`（separate media file）作为文件后缀。固定头为 104 字节，采用小端，记录标识 `HARKMED1`、版本、编码、采样率、声道数、总帧数、循环起止帧，以及校验表和音频数据的偏移、长度与校验值。各偏移相对当前媒体的首字节。头后是每 16 KiB 音频数据的 64 位校验值。PCM 每 4,096 帧组成一块，块内各声道依次存放，末块缺的采样补零。Vorbis 保存编码设置、定位表和压缩音频包。声音起播沿用引擎已有的预读缓冲。[媒体布局](../../../HarkenEngine/Schema/Pack/current/PackMedia.h) · [媒体读写实现](../../../HarkenEngine/Source/PackFormat/include/harken_pack/RuntimeMediaImage.h)
+
+**加载失败。** 包内流式需要文件路径或可按偏移读取的 Pack 来源。把含包内流式引用的 Pack 当作整块内存提供会返回 `VN_CAPABILITY_UNAVAILABLE`。包外文件缺失、常驻文件损坏或常驻预算不足时，激活失败，上一批声音仍可使用。包外流式在准备时读取文件头，播放时校验实际读取的块。
+
+## 按媒体 ID 提供外置媒体
+
+使用当前 ABI 2.0 时，在 `Vn_Init` 成功后用 `Vn_SetMediaSourceResolverV1` 注册媒体来源，再用 `Vn_ActivateCanonicalPackSetV2` 加载 Pack。Init 和内容 Pack 可以用 `VN_CANONICAL_PACK_SET_MEMBER_BYTE_SOURCE` 提供。Pack 和包外媒体共用 `VnByteSourceDescV1` 描述长度、按偏移读取和释放方式。容器适配的长度和偏移相对于该条目的首字节。
+
+- `resolve(userData, mediaId, utf8Language, outSource)` 使用 Pack 里的媒体 ID 与语言。默认语言是空字符串。查不到返回 `VN_CONTENT_NOT_LOADED`。引擎检查流式资源是否存在时传空的 `outSource`，此时只查目录，不打开资源。
+- 常驻资源在激活时打开并读全。流式资源在准备播放时打开，已有准备或在播声音共享同一份来源，各自维护播放位置。一次成功打开交给引擎一份独立租约，写入来源描述的 `structSize`、零标志、`byteLength`、`userData`、`readAt` 和 `release`。即使后续校验失败，引擎也会释放成功交付的来源。失败的打开由提供方自行清理。
+- 同一来源的读取可能并发。每次读取都按给定偏移执行，可以返回正数短读。借用的目标缓冲和取消视图只在该次调用内有效。等待期间轮询 `isCancelled`，取消后返回 `VN_BYTE_READ_CANCELLED`。读取全部结束后引擎调用一次来源的 `release`。回调不得重入引擎或跨 C ABI 抛异常。
+- 注册成功交付一份解析器租约，注册失败仍归调用方。更换解析器或调用 `Vn_SetMediaRoot` 选择目录后，已激活的 Pack 继续使用原有来源。平台保留解析器上下文及回调函数，直到引擎调用解析器自身的 `release`。引擎关闭也会排空在途读取并释放租约。
+
+## 流式解码与音乐切入
+
+流式 Vorbis 由流线程读取并校验压缩包，再交给渲染线程解码。音乐 Clip 中段切入需要在排程时确定被裁切媒体的可用时长。需要这一步预测的入口目前对包内和包外流式媒体返回 `VN_CAPABILITY_UNAVAILABLE`。
+
+## 流式起播的字头
+
+[需求 #296 第 4 节](https://github.com/xindong/harken-studio/issues/296) 中的字头是一段随 Pack 加载的可播音频。它要覆盖作者指定的时长，记录字节数和可播帧数。Vorbis 需要包含解码头和完整的音频包。外部文件尚未打开时应能从 Pack 起播，随后从正确位置接入外部数据。
+
+当前正式 Pack 没有保存这段音频及覆盖范围的字段。Runtime 从外部文件预先读入播放缓冲后才开始出声。旧原型验证过从字头跨到外部文件，正式导出和游戏播放仍缺这条链路。

@@ -1209,14 +1209,16 @@ VnResult Spatializer::PreparePackProfiles(const PackProfileInput* profiles,
         if (nativeCount > INT32_MAX - count) return VN_PACK_RESIDENT_CAPACITY;
         const auto slots = static_cast<std::uint32_t>(std::max<std::size_t>(
             m_profiles.Capacity(), nativeCount + count));
+        // Empty pack sets keep the initial address range available for later registration.
+        const auto profileRows = count == 0 ? m_profiles.size() : slots;
         if (!prepared.m_profiles.Reserve(slots) ||
-            !prepared.m_profiles.ConstructThrough(slots)) return VN_BACKPRESSURE;
+            !prepared.m_profiles.ConstructThrough(profileRows)) return VN_BACKPRESSURE;
         std::copy(m_profiles.begin(), m_profiles.end(), prepared.m_profiles.begin());
         prepared.m_generations = m_profileGenerations;
         prepared.m_generations.resize(slots);
         prepared.m_occupied = m_profileOccupied;
         prepared.m_occupied.resize(slots);
-        if (m_prepareRetainedStorage != nullptr &&
+        if (profileRows != 0 && m_prepareRetainedStorage != nullptr &&
             !m_prepareRetainedStorage(m_retainedStorageContext, slots, m_retainRing.Capacity()))
             return VN_BACKPRESSURE;
         detail::LogicAllocCheckpoint(detail::LogicAllocSite::None);
@@ -1298,7 +1300,7 @@ VnResult Spatializer::PreparePackProfiles(const PackProfileInput* profiles,
             if (needed) retainIds.push_back(m_profiles[slot].id);
         }
         if (!PrepareRetainSlots(retainIds.size())) return VN_BACKPRESSURE;
-        if (m_prepareRetainedStorage != nullptr &&
+        if (profileRows != 0 && m_prepareRetainedStorage != nullptr &&
             !m_prepareRetainedStorage(m_retainedStorageContext, slots, m_retainRing.Capacity()))
             return VN_BACKPRESSURE;
         for (const auto id : retainIds) {

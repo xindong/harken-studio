@@ -43,6 +43,8 @@ struct ThemePackageCandidate
     QMap<QString, QString> assetRoots;
     QStringList inheritanceOrder;
     QVector<ThemeColorRole> colorRoles;
+    QVector<ThemeColorPreviewItem> colorPreview;
+    QSet<QString> retiredColorRoles;
     bool usesStudioDefaultColorRoles = true;
     QList<ColorPalette> palettes;
     QString defaultPaletteId;
@@ -75,6 +77,8 @@ struct ThemePackageDiscoveryResult
 };
 
 QString builtinThemeId();
+
+const QList<std::pair<QString, QStringList>>& legacyStudioColorRoles();
 
 bool applyThemeColor(ThemeSnapshot& theme, const QString& key, const QColor& color);
 QColor readThemeColor(const ThemeSnapshot& theme, const QString& key);

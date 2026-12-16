@@ -1,5 +1,12 @@
 set(HARKENIZER_SHARED_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
 
+set(HARKEN_STUDIO_MEDIA_FILE_SUFFIX "smf" CACHE STRING "Filename suffix for converted Studio media, without the leading dot")
+if(NOT "${HARKEN_STUDIO_MEDIA_FILE_SUFFIX}" MATCHES "^[A-Za-z0-9_-]*$")
+    message(FATAL_ERROR "HARKEN_STUDIO_MEDIA_FILE_SUFFIX must contain only letters, digits, underscores or hyphens")
+endif()
+set_source_files_properties(${HARKENIZER_SHARED_SOURCE_DIR}/Core/AssetPipeline/CacheArtifactWriter.cpp
+    PROPERTIES COMPILE_DEFINITIONS "HARKEN_STUDIO_MEDIA_FILE_SUFFIX=\"${HARKEN_STUDIO_MEDIA_FILE_SUFFIX}\"")
+
 add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ActionClosureSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ActionStepEditing.cpp
@@ -227,6 +234,7 @@ target_link_libraries(harkenizer_core PUBLIC
     vorbisenc
     ogg
     r8brain
+    PRIVATE Harken::EngineDev harkenizer_resource_compiler
 )
 
 if(WIN32)

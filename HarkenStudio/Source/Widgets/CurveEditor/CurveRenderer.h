@@ -50,17 +50,11 @@ struct CurveRenderHandle
     bool active = false;
 };
 
-struct CurveRenderGhost
-{
-    bool visible = false;
-    QPointF from;
-    QPointF to;
-};
-
 struct CurveRenderLasso
 {
     bool visible = false;
     QRectF rect;
+    QColor color;
 };
 
 using CurveRenderCrosshair = AxisCrosshair;
@@ -69,7 +63,6 @@ struct CurveRenderOverlay
 {
     QPainterPath path;
     std::optional<QPainterPath> discretePath;
-    CurveColorRole colorRole = CurveColorRole::ParameterBinding;
     QColor color;
     bool selectable = false;
 };
@@ -99,7 +92,6 @@ struct CurveRenderData
     QVector<CurveRenderOverlay> overlays;
     QVector<CurveRenderPoint> points;
     QVector<CurveRenderHandle> handles;
-    CurveRenderGhost ghost;
     CurveRenderLasso lasso;
     CurveRenderCrosshair crosshair;
     CurveRenderPlayhead playhead;
@@ -110,10 +102,9 @@ class CurveRenderer
 public:
     static void renderBackground(QPainter& painter, const CurveStyle& style, const CurveRenderData& data);
     static void renderForeground(QPainter& painter, const CurveStyle& style,
-                                 CurveColorRole colorRole, const CurveRenderData& data);
+                                 const CurveRenderData& data);
     static void render(QPainter& painter,
                        const CurveStyle& style,
-                       CurveColorRole colorRole,
                        const CurveRenderData& data);
 };
 

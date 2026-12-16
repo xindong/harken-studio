@@ -17,7 +17,6 @@ struct WaveformPeakData;
 
 enum class WaveColorMode {
     Static,
-    MultiBand,
     ColorMap
 };
 
@@ -65,22 +64,11 @@ public:
                                   WaveColorMode colorMode = WaveColorMode::Static,
                                   double amplitudeExponent = 1.0);
 
-    static void renderRawPeaks(QPainter& painter,
-                               const QRectF& rect,
-                               const float* peaks,
-                               int numPeaks,
-                               const WaveformStyle& style,
-                               const QColor& accentColor,
-                               double amplitudeExponent = 1.0);
-
     static void drawDbScale(QPainter& painter, const QRect& rect,
                             const WaveformStyle& style, double amplitudeExponent = 1.0);
 
     static AmplitudeScale amplitudeScale(const WaveformStyle& style,
                                          double exponent = 1.0);
-
-    static QColor bandToColor(float low, float mid, float high,
-                              const WaveformStyle::MultiBandMode& style);
 
 private:
     struct ResolvedChannel {

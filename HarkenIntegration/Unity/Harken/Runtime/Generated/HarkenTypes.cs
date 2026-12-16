@@ -774,8 +774,8 @@ namespace Harken
     /// <summary>Harken.h #define constants.</summary>
     public static class VnConstants
     {
-        public const uint VN_ABI_VERSION_MAJOR = 1u;
-        public const uint VN_ABI_VERSION_MINOR = 6u;
+        public const uint VN_ABI_VERSION_MAJOR = 2u;
+        public const uint VN_ABI_VERSION_MINOR = 0u;
         internal const uint VN_EMITTER_CREATE_STATE_ONLY = 1u;
         public const uint VN_REMOTE_DEFAULT_DISCOVERY_PORT = 37840u;
         public static readonly VnObjectId VN_BUS_MASTER = new VnObjectId(0UL, 1UL);
@@ -807,11 +807,6 @@ namespace Harken
         public const uint VN_CANONICAL_PACK_SET_MEMBER_RESULT_INIT = 4u;
         internal const uint VN_MONITOR_RECORD_ENVELOPE_PACKED_BYTES = 316u;
         internal const uint VN_MONITOR_PLAYABLE_PROVENANCE_KNOWN = 1u;
-        public const uint VN_STREAM_SOURCE_REGISTER = 0u;
-        public const uint VN_STREAM_SOURCE_REPLACE = 1u;
-        public const uint VN_STREAM_SOURCE_PREPARING = 1u;
-        public const uint VN_STREAM_SOURCE_READY = 2u;
-        public const uint VN_STREAM_SOURCE_FAILED = 3u;
         public const int VN_BYTE_READ_OK = 0;
         public const int VN_BYTE_READ_CANCELLED = 1;
         public const int VN_BYTE_READ_IO_ERROR = 2;
@@ -842,6 +837,9 @@ namespace Harken
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate VnResult VnResidentPackVisitorFn(IntPtr userData, IntPtr rows, uint memberCount);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate VnResult VnResolveMediaSourceFn(IntPtr userData, VnObjectId mediaId, IntPtr utf8Language, IntPtr outSource);
 
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
@@ -1681,6 +1679,7 @@ namespace Harken
     public uint outputMemberCapacity;
     public uint outputMemberStructSize;
     public IntPtr outputMembers;
+    public IntPtr expectedFileHashes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1754,6 +1753,8 @@ namespace Harken
     public IntPtr labels;
     public IntPtr occurrences;
     public IntPtr media;
+    public IntPtr utf8ContainmentRoot;
+    public ulong expectedFileBytes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -2447,15 +2448,6 @@ namespace Harken
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct VnStreamSourceInfoV1
-    {
-    public uint structSize;
-    public uint state;
-    public int result;
-    public uint reserved0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     internal struct VnResidentPackRowV1
     {
     public VnPackInspectReportV1 facts;
@@ -2544,6 +2536,47 @@ namespace Harken
     public ulong repeatCount;
     public IntPtr file;
     public IntPtr function;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaRowV1
+    {
+    public VnObjectId mediaId;
+    public uint languageOffset;
+    public uint languageBytes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaInspectDescV1
+    {
+    public uint structSize;
+    public uint flags;
+    public IntPtr utf8Path;
+    public VnPackByteSpan pack;
+    public ulong maxMetadataBytes;
+    public uint rowCapacity;
+    public uint languageCapacity;
+    public IntPtr rows;
+    public IntPtr languages;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VnPackExternalMediaInspectReportV1
+    {
+    public uint structSize;
+    public uint rowCount;
+    public uint languageBytes;
+    public uint reserved0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VnMediaSourceResolverV1
+    {
+    public uint structSize;
+    public uint flags;
+    public IntPtr userData;
+    public IntPtr resolve;
+    public IntPtr release;
     }
 
 }

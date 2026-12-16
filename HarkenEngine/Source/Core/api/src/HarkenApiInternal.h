@@ -10,6 +10,7 @@
 #include "harken/core/LogicAllocCheckpoint.h"
 
 #include "PlayableRuntime.h"
+#include "TimelineControl.h"
 #include "TraceSeam.h"
 #include "harken/media/PackTable.h"
 #include "harken/core/QueueRuntime.h"
@@ -145,7 +146,7 @@ namespace harken::detail {
 extern Engine* g_engine;
 
 // One call owns its allocation evidence and the preexisting fault snapshot.
-class ApiCallScope final : public LogicAllocCallScope {
+class ApiCallScope final : private TimelineControlScope, public LogicAllocCallScope {
 public:
     ApiCallScope() noexcept;
     ~ApiCallScope();

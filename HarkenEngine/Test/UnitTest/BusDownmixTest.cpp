@@ -129,6 +129,44 @@ TEST(BusDownmix, MonoOutputBusPlacesToCenterWhenMixHasIt) {
     EXPECT_NEAR(0.0f, cap.channels[5][s], kTol);     // BR
 }
 
+TEST(BusDownmix, CreatingUnrelatedBusPreservesLiveLayoutsAndCustomMatrix) {
+    EngineSession session(MakeNullConfigLayout(2, kBlockFrames, 48000,
+                                               VN_CHANNEL_LAYOUT_5_1,
+                                               VN_CHANNEL_LAYOUT_5_1));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    const auto dc = harkentest::MakeDC(48000, kAmp);
+    const auto desc = MonoDesc(dc, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(harkentest::ObjectId(1), &desc));
+    const auto monoBus = harkentest::ObjectId(11);
+    ASSERT_EQ(VN_OK, Vn_CreateBus(kSubBus, VN_BUS_MASTER));
+    ASSERT_EQ(VN_OK, Vn_CreateBus(monoBus, VN_BUS_MASTER));
+    session.Engine()->nullBackend.Pump(1);
+    ASSERT_EQ(VN_OK, Vn_SetBusOutputLayout(kSubBus, VN_CHANNEL_LAYOUT_STEREO));
+    const auto custom = MakeStereoFold(2.0f, 3.0f);
+    ASSERT_EQ(VN_OK, Vn_SetBusDownmixMatrix(kSubBus, &custom));
+    ASSERT_EQ(VN_OK, Vn_SetBusOutputLayout(monoBus, VN_CHANNEL_LAYOUT_MONO));
+    for (const auto bus : {kSubBus, monoBus}) {
+        auto play = harkentest::MakePlayDesc(harkentest::ObjectId(1));
+        play.busId = bus;
+        VnVoiceHandle handle = 0;
+        ASSERT_EQ(VN_OK, harkentest::PlayRaw(&play, &handle));
+    }
+
+    const auto checkOutput = [&](const char* stage) {
+        SCOPED_TRACE(stage);
+        CaptureMulti cap;
+        harkentest::PumpAndCaptureMulti(session.Engine(), 2, cap);
+        ASSERT_EQ(6u, cap.channelCount);
+        const auto s = kBlockFrames + kBlockFrames / 2;
+        EXPECT_NEAR(2.0f * kAmp, cap.channels[0][s], kTol);
+        EXPECT_NEAR(3.0f * kAmp, cap.channels[1][s], kTol);
+        EXPECT_NEAR(2.0f * kInv2 * kAmp, cap.channels[2][s], kTol);
+    };
+    checkOutput("before unrelated bus creation");
+    ASSERT_EQ(VN_OK, Vn_CreateBus(harkentest::ObjectId(12), VN_BUS_MASTER));
+    checkOutput("after unrelated bus creation");
+}
+
 TEST(BusDownmix, MonoOutputBusDroppedWhenMixHasNoCenter) {
     // The QUAD mix has no FC channel, so the mono output's center role matches
     // nothing and name placement drops it (no upmix synthesis) — the bus is

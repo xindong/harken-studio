@@ -1502,7 +1502,8 @@ TEST(CapacityContract, PlayableStoragePartitionsAllMemberAndScheduleVectors) {
     EXPECT_EQ(320u + stopFrameBytes, frontierEventBytes);
     // Cropped fades retain their elapsed phase in each scheduled event.
     EXPECT_EQ(264u + frontierEventBytes + monitorControlBytes + envelopePhaseBytes, currentEventBytesPerSlot);
-    EXPECT_EQ(192u + immediateEntryBytes + programFenceBytes, initialProgramBytesPerSlot);
+    const auto cancelledStartBytes = sizeof(harken::TimelineProgramView::cancelledStartGeneration);
+    EXPECT_EQ(192u + immediateEntryBytes + programFenceBytes + cancelledStartBytes, initialProgramBytesPerSlot);
     const auto playbackPathBytes = sizeof(harken::PlaybackPath);
     EXPECT_EQ(8u + harken::kPlaybackPathRowCapacity * sizeof(harken::PlaybackPathRow), playbackPathBytes);
     EXPECT_EQ(sizeof(harken::CapturedTimelineVoiceInstall),

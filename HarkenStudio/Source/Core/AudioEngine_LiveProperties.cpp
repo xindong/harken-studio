@@ -84,7 +84,7 @@ void AudioEngine::bindProjectPropertyPreview(ProjectManager& project)
     livePropertyPreview_ = std::make_shared<LivePropertyPreview>();
     const auto invalidate = [this] { livePropertyPreview_->dirty = true; };
     const auto updateProperty = [this](ProjectItem* item, const QString& property) {
-        if (property == QLatin1String("dirty")) return;
+        if (property == QLatin1String("dirty") || property == QLatin1String("mediaLoading")) return;
         auto& preview = *livePropertyPreview_;
         if (preview.dirty) return;
         if (item && (property == QLatin1String("volume")

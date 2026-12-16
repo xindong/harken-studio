@@ -1,6 +1,9 @@
 #include "harken/media/VorbisDecoder.h"
+#include "harken/media/RuntimeMedia.h"
+#include "harken/core/StreamRing.h"
 #include "harken/media/VorbisSetupBatch.h"
 #include "harken/media/PackFormat.h"
+#include "harken/media/PackMediaRange.h"
 #include "harken/core/CpuClock.h"
 #include "../../../../ThirdParty/vorbis-decoder/decoder.h"
 #include <algorithm>
@@ -10,12 +13,19 @@
 
 namespace harken {
 VorbisCodec::VorbisCodec(unsigned workers, bool compactCodebooks) : settings(compactCodebooks) {
-    if (!settings.Initialize(256 * 1024)) throw std::bad_alloc{};
-    for (unsigned i = 0; i <= workers; ++i) {
-        auto workspace = std::make_unique<VorbisWorkspace>();
-        if (!workspace->Initialize()) throw std::bad_alloc{};
-        workspaces.push_back(std::move(workspace));
-    }
+    for (unsigned i = 0; i <= workers; ++i)
+        workspaces.push_back(std::make_unique<VorbisWorkspace>());
+}
+
+// Both registration paths finish decoder preparation on the logic thread
+// before publishing any media that can be used by a render worker.
+static bool PrepareCodec(VorbisCodec& codec) {
+    return codec.settings.Initialize(256 * 1024) && codec.PrepareWorkspaces();
+}
+bool VorbisCodec::PrepareWorkspaces() {
+    for (auto& workspace : workspaces)
+        if (!workspace->Initialize()) return false;
+    return true;
 }
 
 #if HARKEN_ENGINE_DEV
@@ -56,6 +66,7 @@ std::shared_ptr<VorbisResident> VorbisResident::Prepare(VorbisCodec& codec,
     const auto overhead = source->ResidentBytes();
     result = VorbisPrepareResult::OutOfMemory;
     if (overhead > budget) return {};
+    if (!PrepareCodec(codec)) return {};
     source->settings_ = codec.settings.Prepare(source->media_, budget - overhead, result);
     if (!source->settings_) return {};
     result = VorbisPrepareResult::Invalid;
@@ -103,8 +114,8 @@ bool VorbisStatePool::State::Read(std::uint64_t frame, std::uint32_t requested,
         const auto* point = media.Seek(frame);
         if (!point) return false;
         Restart(); decodedFrames = decodedOffset = 0;
-        packetOffset = point->packetOffset;
-        const auto skip = frame - point->frame + point->discardFrames;
+        packetOffset = point->PacketOffset();
+        const auto skip = frame % media.seekGranularity + point->discardFrames;
         if (skip > UINT32_MAX) return false;
         discard = static_cast<std::uint32_t>(skip);
         if (media.loopEnd && frame == media.loopStart) {
@@ -173,8 +184,9 @@ std::uint64_t SetupBucket(const VorbisMedia& media, bool compact) noexcept {
 std::size_t AlignCount(std::size_t bytes) noexcept {
     return (bytes + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t);
 }
-bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup) noexcept {
-    if (!media.packets || !media.packetBytes || !media.frames || !media.seekGranularity ||
+template<class PacketReader>
+bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup, PacketReader&& read) {
+    if (!media.packetBytes || !media.frames || !media.seekGranularity ||
         media.seek.size() != 1 + (media.frames - 1) / media.seekGranularity ||
         media.channels != hv_setup_channels(setup) || media.blockLong != hv_setup_blocksize(setup)) return false;
     std::uint64_t produced = 0, previousOffset = 0, lastStart = 0;
@@ -183,7 +195,7 @@ bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup) noexcept 
     bool loopStart = media.loopEnd == 0, loopEnd = loopStart || media.packetPrefixBytes == 4;
     for (std::uint64_t at = 0; at < media.packetBytes;) {
         const std::uint8_t* packet; std::uint32_t bytes;
-        if (!media.Packet(at, packet, bytes)) return false;
+        if (!read(at, packet, bytes) || (packet[0] & 1)) return false;
         const auto block = hv_packet_blocksize(setup, packet, bytes);
         if (block <= 0) return false;
         if (previousBlock) {
@@ -191,10 +203,10 @@ bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup) noexcept 
             const auto frames = static_cast<std::uint64_t>(previousBlock / 4 + block / 4);
             if (frames > UINT64_MAX - produced) return false;
             produced += frames;
-            while (seek < media.seek.size() && media.seek[seek].frame + media.prerollFrames < produced) {
+            while (seek < media.seek.size() && static_cast<std::uint64_t>(seek) * media.seekGranularity + media.prerollFrames < produced) {
+                const auto rawFrame = static_cast<std::uint64_t>(seek) * media.seekGranularity + media.prerollFrames;
                 const auto& point = media.seek[seek++];
-                const auto rawFrame = point.frame + media.prerollFrames;
-                if (rawFrame < lastStart || point.packetOffset != previousOffset ||
+                if (rawFrame < lastStart || point.PacketOffset() != previousOffset ||
                     point.discardFrames != rawFrame - lastStart) return false;
             }
             const auto rawLoopStart = media.loopStart + media.prerollFrames;
@@ -215,6 +227,12 @@ bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup) noexcept 
         : media.frames > lastStart && media.frames <= produced;
     return seek == media.seek.size() && loopStart && loopEnd && lengthValid;
 }
+bool ValidatePositions(const VorbisMedia& media, const HvSetup* setup) noexcept {
+    return ValidatePositions(media, setup, [&](auto at, auto& data, auto& bytes) {
+        return media.Packet(at, data, bytes);
+    });
+}
+
 }
 thread_local VorbisSetupBatch* VorbisSetupBatch::current = nullptr;
 VorbisSetupBatch::Scope::Scope(VorbisSetupBatch* batch) noexcept : previous_(current) { current = batch; }
@@ -340,6 +358,249 @@ bool VorbisWorkspace::Initialize() {
     storage_ = std::move(storage); count_ = count; return true;
 }
 std::size_t VorbisWorkspace::HighWater() const noexcept { return hv_workspace_high_water(workspace_); }
+StreamDecodeResult VorbisStatePool::State::ReadStream(StreamRing& ring,
+    std::uint32_t requested, std::uint32_t thread, PCMView& output) noexcept {
+    output = {};
+    if (!codec || thread >= codec->workspaces.size() || !requested ||
+        ring.channelCount != settings->Channels()) return StreamDecodeResult::Invalid;
+    // Positive output needs committed frame coverage. Zero-output preroll can
+    // consume published bytes alone, allowing a small ring to make progress.
+    const auto coverage = ring.ReadAvailable();
+    auto& workspace = *codec->workspaces[thread];
+    while (decodedOffset == decodedFrames) {
+        const auto available = ring.packetWrite.load(std::memory_order_acquire) - ring.packetRead.load(std::memory_order_relaxed);
+        if (!available) return coverage ? StreamDecodeResult::Invalid : StreamDecodeResult::Dry;
+        if (available < sizeof(StreamPacketHeader)) return StreamDecodeResult::Invalid;
+        const auto at = ring.packetRead.load(std::memory_order_relaxed);
+        StreamPacketHeader header;
+        ring.CopyOut(at, &header, sizeof(header));
+        if (!header.packetBytes || header.packetBytes > ring.packetScratch.size() ||
+            header.restart > 1 || header.packetBytes > available - sizeof(header))
+            return StreamDecodeResult::Invalid;
+        if (header.frames > coverage) return StreamDecodeResult::Dry;
+        if (header.restart) Restart();
+        const auto offset = static_cast<std::size_t>((at + sizeof(header)) % ring.packetStorage.size());
+        const auto* packet = ring.packetStorage.data() + offset;
+        if (header.packetBytes > ring.packetStorage.size() - offset) {
+            ring.CopyOut(at + sizeof(header), ring.packetScratch.data(), header.packetBytes);
+            packet = ring.packetScratch.data();
+        }
+        unsigned decoded = 0;
+        if (!Decode(workspace, packet, header.packetBytes, planes, decoded) ||
+            header.discardFrames > decoded || header.frames > decoded - header.discardFrames)
+            return StreamDecodeResult::Invalid;
+        decodedOffset = header.discardFrames;
+        decodedFrames = decodedOffset + header.frames;
+        ring.packetRead.store(at + sizeof(header) + header.packetBytes, std::memory_order_release);
+    }
+    if (!coverage) return StreamDecodeResult::Dry;
+    const auto count = std::min({requested, coverage, decodedFrames - decodedOffset});
+    output.channelCount = settings->Channels(); output.frames = count;
+    for (unsigned ch = 0; ch < output.channelCount; ++ch)
+        output.channels[ch] = planes[ch] + decodedOffset;
+    decodedOffset += count;
+    return StreamDecodeResult::Ready;
+}
+MediaDecoder* VorbisStreamMedia::Acquire() const noexcept {
+    auto* state = codec_->states.Acquire(settings_);
+    if (state) state->codec = codec_;
+    return state;
+}
+long VorbisSettings::PacketBlock(const std::uint8_t* packet, std::size_t bytes) const noexcept {
+    return hv_packet_blocksize(setup_, packet, bytes);
+}
+std::size_t VorbisStreamMedia::MetadataBytes() const noexcept {
+    return sizeof(*this) + media_.seek.capacity() * sizeof(VorbisSeekPoint) +
+        media_.segmentChecksums.capacity() * sizeof(std::uint64_t) + settings_->Bytes();
+}
+std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::Prepare(VorbisCodec& codec, const StreamByteSource& source,
+    std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum, std::size_t budget, VorbisPrepareResult& result,
+    std::uint64_t* artifactHash) {
+    auto stream = PrepareWithSettings(codec, codec.settings, source, offset, bytes, checksum, budget, result, {}, artifactHash);
+    if (stream && !codec.PrepareWorkspaces()) { result = VorbisPrepareResult::OutOfMemory; return {}; }
+    return stream;
+}
+std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareRuntimeMedia(VorbisCodec& codec, const RuntimeMedia& runtimeMedia,
+    std::size_t budget, VorbisPrepareResult& result) {
+    result = VorbisPrepareResult::Invalid;
+    if (!runtimeMedia.payload || runtimeMedia.info.sampleFormat != HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT) return {};
+    auto stream = PrepareWithSettings(codec, codec.settings, *runtimeMedia.payload, 0, runtimeMedia.payload->ByteCount(),
+        runtimeMedia.metadataHash, budget, result, {}, nullptr, &runtimeMedia);
+    if (stream && !codec.PrepareWorkspaces()) { result = VorbisPrepareResult::OutOfMemory; return {}; }
+    return stream;
+}
+std::shared_ptr<VorbisStreamMedia> VorbisStreamMedia::PrepareWithSettings(VorbisCodec& owner, VorbisSettingsCache& cache,
+    const StreamByteSource& source, std::uint64_t offset, std::uint64_t bytes, std::uint64_t checksum,
+    std::size_t budget, VorbisPrepareResult& result, StreamReadCancellation cancellation, std::uint64_t* artifactHash,
+    const RuntimeMedia* runtimeMedia) {
+    result = VorbisPrepareResult::Invalid;
+    std::array<std::uint8_t, sizeof(HkPackVorbisHeader)> header{};
+    if (offset > source.ByteCount() || bytes > source.ByteCount() - offset || bytes < header.size() ||
+        ReadStreamBytes(source, offset, header.data(), header.size(), cancellation) != StreamReadStatus::Ok) return {};
+    const std::uint64_t prefixSize = header.size() +
+        std::uint64_t(LoadLE32(header.data() + offsetof(HkPackVorbisHeader, identificationBytes))) +
+        LoadLE32(header.data() + offsetof(HkPackVorbisHeader, setupBytes)) +
+        std::uint64_t(LoadLE32(header.data() + offsetof(HkPackVorbisHeader, seekCount))) * sizeof(HkPackVorbisSeek);
+    if (prefixSize >= bytes) return {};
+    if (prefixSize > budget) { result = VorbisPrepareResult::OutOfMemory; return {}; }
+    auto stream = std::make_shared<VorbisStreamMedia>();
+    std::vector<std::uint8_t> prefix(static_cast<std::size_t>(prefixSize));
+    auto& media = stream->media_;
+    if (ReadStreamBytes(source, offset, prefix.data(), prefix.size(), cancellation) != StreamReadStatus::Ok ||
+        !ParsePackVorbisPrefix(prefix.data(), prefix.size(), bytes, media, budget - prefix.size()) ||
+        media.seek.empty()) return {};
+    stream->codec_ = &owner;
+    stream->prefixBytes = prefix.size();
+    media.revision = checksum ? checksum : 1;
+    const auto rows = media.seek.size();
+    const auto rowBytes = sizeof(VorbisSeekPoint) + (runtimeMedia ? 0 : sizeof(std::uint64_t));
+    if (rows > (budget - prefix.size()) / rowBytes) {
+        result = VorbisPrepareResult::OutOfMemory; return {};
+    }
+    const auto remaining = budget - prefix.size() - rows * rowBytes;
+    result = VorbisPrepareResult::OutOfMemory;
+    if (!cache.Initialize(256 * 1024)) return {};
+    stream->settings_ = cache.Prepare(media, remaining, result);
+    if (!stream->settings_) return {};
+    result = VorbisPrepareResult::Invalid;
+    if (runtimeMedia) {
+        if (media.channels != runtimeMedia->info.channelCount || media.frames != runtimeMedia->info.frameCount ||
+            media.sampleRate != runtimeMedia->info.sampleRate || media.loopStart != runtimeMedia->info.loopStartFrame ||
+            media.loopEnd != runtimeMedia->info.loopEndFrame || stream->settings_->Channels() != media.channels ||
+            stream->settings_->LongBlock() != media.blockLong) return {};
+        for (std::size_t i = 0; i < rows; ++i) {
+            const auto begin = i ? media.seek[i].PacketOffset() : 0;
+            const auto end = i + 1 == rows ? media.packetBytes : media.seek[i + 1].PacketOffset();
+            const auto raw = i * std::uint64_t(media.seekGranularity) + media.prerollFrames;
+            if (media.seek[i].discardFrames > raw || end <= begin || end - begin <= 4 ||
+                media.seek[i].PacketOffset() >= end) return {};
+            if (end - begin > remaining - stream->settings_->Bytes()) {
+                result = VorbisPrepareResult::OutOfMemory; return {};
+            }
+            stream->maxSegmentBytes = std::max(stream->maxSegmentBytes, static_cast<std::size_t>(end - begin));
+        }
+        // The codec accepts at most 65535 bytes per packet. No packet scan is needed for scratch sizing.
+        stream->maxPacketBytes = static_cast<std::uint32_t>(std::min<std::size_t>(65535, stream->maxSegmentBytes - 4));
+        stream->maxWindowRecordBytes_ = SIZE_MAX;
+        media.ident = media.setup = nullptr;
+        result = VorbisPrepareResult::Ok;
+        return stream;
+    }
+    media.segmentChecksums.resize(rows);
+    std::vector<std::uint8_t> segment;
+    std::uint64_t hash = Fnv1a64(prefix.data(), prefix.size());
+    if (artifactHash) *artifactHash = Fnv1a64(prefix.data(), prefix.size(), *artifactHash);
+    std::uint64_t begin = 0, end = 0;
+    std::size_t next = 0;
+    // The seek table already divides the validated stream into contiguous segments.
+    // Count each packet with its in-ring header instead of its on-disk length prefix.
+    std::array<std::size_t, VorbisStreamMedia::kMeasuredSegments> recent{};
+    std::size_t windowBytes = 0, packetsInSegment = 0;
+    const auto finishSegment = [&] {
+        if (stream->maxWindowRecordBytes_ == SIZE_MAX) return;
+        constexpr auto extra = sizeof(StreamPacketHeader) - sizeof(std::uint32_t);
+        const auto slot = (next - 1) % recent.size();
+        // A disk record has a four-byte length prefix. Expansion is at most
+        // fourfold including the ring header, even with one-byte packets.
+        constexpr auto expansion = sizeof(StreamPacketHeader) / sizeof(std::uint32_t);
+        if (segment.size() > SIZE_MAX / expansion / recent.size()) {
+            stream->maxWindowRecordBytes_ = SIZE_MAX;
+            return;
+        }
+        windowBytes -= recent[slot];
+        recent[slot] = segment.size() + packetsInSegment * extra;
+        windowBytes += recent[slot];
+        stream->maxWindowRecordBytes_ = std::max(stream->maxWindowRecordBytes_, windowBytes);
+        packetsInSegment = 0;
+    };
+    const bool valid = ValidatePositions(media, stream->settings_->setup_,
+        [&](std::uint64_t at, const std::uint8_t*& packet, std::uint32_t& size) {
+            if (cancellation.IsCancelled()) return false;
+            if (at == end) {
+                if (next >= rows || (next && media.seek[next].PacketOffset() != at)) return false;
+                if (next != 0) finishSegment();
+                begin = at;
+                end = next + 1 == rows ? media.packetBytes : media.seek[next + 1].PacketOffset();
+                if (end <= begin) return false;
+                if (end - begin > remaining - stream->settings_->Bytes()) {
+                    result = VorbisPrepareResult::OutOfMemory;
+                    return false;
+                }
+                segment.resize(static_cast<std::size_t>(end - begin));
+                if (ReadStreamBytes(source, offset + prefixSize + begin, segment.data(), segment.size(), cancellation) != StreamReadStatus::Ok)
+                    return false;
+                if (artifactHash) {
+                    const auto hashes = Fnv1a64Pair(segment.data(), segment.size(), segment.data(), segment.size(),
+                        hash, *artifactHash);
+                    hash = hashes[0];
+                    *artifactHash = hashes[1];
+                } else {
+                    hash = Fnv1a64(segment.data(), segment.size(), hash);
+                }
+                media.segmentChecksums[next++] = PackStreamSegmentFingerprint(segment.data(), segment.size());
+                stream->maxSegmentBytes = std::max(stream->maxSegmentBytes, segment.size());
+            }
+            if (at > end || end - at < 4) return false;
+            packet = segment.data() + (at - begin);
+            size = LoadLE32(packet); packet += 4;
+            ++packetsInSegment;
+            stream->maxPacketBytes = std::max(stream->maxPacketBytes, size);
+            return size > 0 && size <= end - at - 4;
+        });
+    if (!valid || hash != checksum || next != rows) return {};
+    finishSegment();
+    media.ident = media.setup = nullptr;
+    result = VorbisPrepareResult::Ok;
+    return stream;
+}
+bool VorbisStreamMedia::ValidateRuntimeMediaSegment(std::uint32_t index, const std::uint8_t* bytes, std::size_t count) const {
+    const auto& m = media_;
+    if (index >= m.seek.size()) return false;
+    const auto& point = m.seek[index];
+    const auto begin = index ? point.PacketOffset() : 0;
+    const bool last = index + 1u == m.seek.size();
+    const auto end = last ? m.packetBytes : m.seek[index + 1u].PacketOffset();
+    const auto segmentBytes = static_cast<std::size_t>(end - begin);
+    if (!bytes || count < segmentBytes || count - segmentBytes < RuntimeMediaLookaheadBytes(index)) return false;
+    const auto raw = std::uint64_t(index) * m.seekGranularity + m.prerollFrames;
+    const auto loop = m.loopStart + m.prerollFrames;
+    auto produced = index ? raw - point.discardFrames : 0;
+    std::uint64_t previousOffset = 0;
+    long previousBlock = 0;
+    bool sawSeek = false;
+    const auto consume = [&](std::uint64_t offset, long block) {
+        if (block <= 0) return false;
+        if (previousBlock) {
+            const auto frames = static_cast<unsigned>(previousBlock / 4 + block / 4);
+            if (produced > UINT64_MAX - frames) return false;
+            const auto positionMatches = [&](std::uint64_t frame, std::uint64_t warmup, unsigned discard) {
+                const bool inside = frame >= produced && frame - produced < frames;
+                return inside == (previousOffset == warmup) && (!inside || discard == frame - produced);
+            };
+            if (!positionMatches(raw, point.PacketOffset(), point.discardFrames) ||
+                (m.loopEnd && !positionMatches(loop, m.loopStartPacket, m.loopDiscard))) return false;
+            sawSeek |= previousOffset == point.PacketOffset();
+            produced += frames;
+        }
+        previousBlock = block;
+        previousOffset = offset;
+        return true;
+    };
+    for (std::size_t at = 0; at < segmentBytes;) {
+        if (segmentBytes - at <= 4) return false;
+        const auto n = LoadLE32(bytes + at);
+        if (!n || n > segmentBytes - at - 4 || !consume(begin + at, settings_->PacketBlock(bytes + at + 4, n))) return false;
+        at += 4u + n;
+    }
+    if (last) return sawSeek && produced == m.prerollFrames + m.frames + m.tailFrames;
+    // The next warmup packet completes the last overlap of this segment.
+    // Its first byte contains the packet type and all six possible mode bits.
+    const auto* next = bytes + segmentBytes;
+    if (!LoadLE32(next) || !consume(end, settings_->PacketBlock(next + 4, 1))) return false;
+    const auto nextRaw = raw + m.seekGranularity;
+    return sawSeek && produced == nextRaw - m.seek[index + 1u].discardFrames;
+}
+
 void VorbisStatePool::State::Restart() noexcept {
     hv_state_restart(decoder);
     packetOffset = 0;
@@ -371,9 +632,22 @@ std::size_t VorbisStatePool::RequiredBytes(const VorbisSettings& settings) noexc
 VorbisStatePool::~VorbisStatePool() {
     while (all_) { auto* next = all_->next; delete all_; all_ = next; }
 }
+void VorbisStatePool::State::Retire() noexcept {
+    // Collection may destroy this state as soon as it sees the release.
+    // The pool outlives its render threads.
+    auto* owner = pool;
+    retired.store(true, std::memory_order_release);
+    // RMWs from independent render workers form one release sequence. A
+    // collector clearing the flag observes every retirement in that sequence.
+    owner->retirementsPending_.exchange(true, std::memory_order_release);
+}
 void VorbisStatePool::Collect() noexcept {
+    if (!retirementsPending_.load(std::memory_order_acquire)) return;
+    retirementsPending_.exchange(false, std::memory_order_acquire);
     for (auto* state = all_; state; state = state->next) {
-        if (!state->available && state->retired.exchange(false, std::memory_order_acquire)) {
+        // Leave live decoders read-only on the logic thread.
+        if (!state->available && state->retired.load(std::memory_order_relaxed) &&
+            state->retired.exchange(false, std::memory_order_acquire)) {
             activeBytes_.store(ActiveBytes() - (state->backingBytes + sizeof(State)), std::memory_order_relaxed);
             state->settings.reset(); state->decoder = nullptr; state->available = true;
             state->nextFree = free_[state->key]; free_[state->key] = state;
@@ -406,6 +680,7 @@ VorbisStatePool::State* VorbisStatePool::Acquire(std::shared_ptr<const VorbisSet
         const auto count = AlignCount(settings->StateBytes());
         created->storage.reset(new (std::nothrow) std::max_align_t[count]);
         if (!created->storage) return nullptr;
+        created->pool = this;
         created->backingBytes = count * sizeof(std::max_align_t); created->key = key;
         state = created.release(); state->next = all_; all_ = state;
         bytes_ += required; highWater_ = std::max(highWater_, bytes_);

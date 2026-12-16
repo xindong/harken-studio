@@ -35,7 +35,6 @@ namespace Harken.Test
             }
             bool requireNative = false;
             string exportRoot = null;
-            string archiveRoot = null;
             string residentBudgetRoot = null;
             string residentMemberRoot = null;
             string residentLanguageRoot = null;
@@ -45,11 +44,6 @@ namespace Harken.Test
                 if (arg == "--require-native")
                 {
                     requireNative = true;
-                    continue;
-                }
-                if (arg == "--archive-root" && i + 1 < args.Length)
-                {
-                    archiveRoot = args[++i];
                     continue;
                 }
                 if (arg == "--resident-language-budget-root" && i + 1 < args.Length)
@@ -73,7 +67,7 @@ namespace Harken.Test
                     continue;
                 }
                 Console.Error.WriteLine("Unknown argument: " + arg);
-                Console.Error.WriteLine("Usage: dotnet run --project HarkenIntegration/Test/ContractTest -- [--require-native] [--export-root path | --archive-root path | --resident-budget-root path | --resident-member-root path | --resident-language-budget-root path]");
+                Console.Error.WriteLine("Usage: dotnet run --project HarkenIntegration/Test/ContractTest -- [--require-native] [--export-root path | --resident-budget-root path | --resident-member-root path | --resident-language-budget-root path]");
                 return 2;
             }
 
@@ -81,11 +75,12 @@ namespace Harken.Test
             if (residentLanguageRoot != null) return ExportedPackContract.RunResidentLanguageBudget(residentLanguageRoot) ? 0 : 1;
             if (residentMemberRoot != null) return ExportedPackContract.RunResidentMember(residentMemberRoot) ? 0 : 1;
             if (residentBudgetRoot != null) return ExportedPackContract.RunResidentBudget(residentBudgetRoot) ? 0 : 1;
-            if (archiveRoot != null) return ArchivePublicationContract.Run(archiveRoot) ? 0 : 1;
             if (exportRoot != null) return ExportedPackContract.Run(exportRoot) ? 0 : 1;
 
             Console.WriteLine("== Harken C# binding gates ==");
             Console.WriteLine("Native mode : " + (requireNative ? "REQUIRED" : "OPTIONAL"));
+            bool apkOk = ApkRangeContract.Run();
+            Console.WriteLine("APK range reads: " + (apkOk ? "PASS" : "FAIL"));
             bool abiOk = RunAbiFidelity();
             bool variableApiOk = VariableApiContract.Run();
             bool coordinatesOk = RunCoordinateConversions();
@@ -114,7 +109,7 @@ namespace Harken.Test
                 }
             }
 
-            bool ok = metadataVersionOk && variableApiOk && abiOk && coordinatesOk && bootstrapOk &&
+            bool ok = apkOk && metadataVersionOk && variableApiOk && abiOk && coordinatesOk && bootstrapOk &&
                 (namePost == 0 || (!requireNative && namePost == 2)) &&
                 (zeroGc == 0 || (!requireNative && zeroGc == 2)) &&
                 (remoteNative == 0 || (!requireNative && remoteNative == 2));

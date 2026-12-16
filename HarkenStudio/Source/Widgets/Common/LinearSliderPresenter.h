@@ -43,6 +43,7 @@ protected:
 private:
     void syncMetadata();
     void syncValue(double value);
+    void syncFill();
     void onSliderChanged(int position);
 
     ParameterBinding* binding_;

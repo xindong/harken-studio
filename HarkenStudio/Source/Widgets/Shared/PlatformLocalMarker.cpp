@@ -11,6 +11,7 @@
 #include "Widgets/Common/TableWidget.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QContextMenuEvent>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -20,6 +21,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegion>
 #include <QScreen>
 #include <QtMath>
 
@@ -28,8 +30,8 @@
 
 namespace harken::studio {
 
-PlatformLocalMarker::PlatformLocalMarker(QWidget* parent)
-    : QWidget(parent)
+PlatformLocalMarker::PlatformLocalMarker(QWidget* parent, Surface surface)
+    : QWidget(parent), surface_(surface)
 {
     setObjectName(QStringLiteral("platformLocalMarker"));
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -70,6 +72,22 @@ void PlatformLocalMarker::bind(const ProjectItem* item, const std::optional<Plat
     item_ = item && address ? item->guid : QUuid{};
     address_ = address;
     refresh();
+}
+
+void PlatformLocalMarker::setField(QWidget* field)
+{
+    if (field_) field_->removeEventFilter(this);
+    field_ = field;
+    if (field) field->installEventFilter(this);
+    update();
+}
+
+bool PlatformLocalMarker::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == field_
+        && (event->type() == QEvent::EnabledChange || event->type() == QEvent::DynamicPropertyChange))
+        update();
+    return QWidget::eventFilter(watched, event);
 }
 
 void PlatformLocalMarker::setEditable(bool editable)
@@ -137,12 +155,9 @@ void PlatformLocalMarker::changeLocal(bool local)
     auto* item = boundItem();
     const auto* project = ProjectManager::instance().currentProject();
     if (!item || !project || !address_) return;
-    auto& service = PlatformContextService::instance();
-    const auto platform = service.context().primary;
-    const auto result = local
-        ? PlatformLocalState::setLocal(*project, *item, *address_, platform, this)
-        : PlatformLocalState::clearLocal(*item, *address_, platform, this);
-    if (result.success && local && service.context().all) service.setAll(false);
+    const auto platform = PlatformContextService::instance().context().primary;
+    if (local) PlatformLocalState::setLocal(*project, *item, *address_, platform, this);
+    else PlatformLocalState::clearLocal(*item, *address_, platform, this);
     refresh();
     emit localChanged();
 }
@@ -221,20 +236,31 @@ void PlatformLocalMarker::paintEvent(QPaintEvent*)
 {
     const auto snapshot = ThemeManager::instance().snapshot();
     const auto& colors = snapshot->ui.colors;
-    QPainter painter(this);
-    painter.fillRect(rect(), colors.panelBackground);
-    if (state_ != State::None) {
-        QColor fill = editable_ ? colors.accent : colors.textDisabled;
-        if (editable_ && state_ == State::OtherPlatform)
-            fill = snapshot->thirdParty.qtAds.activeTabAccent;
-        painter.fillRect(rect(), fill);
+    const bool available = isEnabled() && !(field_ && QtControlSkin::isUnavailable(field_));
+    const auto shown = [&](const QColor& color) { return available ? color : colors.disabled(color); };
+    QColor background = colors.inputBackground;
+    QColor edge = colors.tableBorder;
+    if (surface_ == Surface::Field) {
+        const bool dropdown = qobject_cast<QComboBox*>(field_.data());
+        const bool segmented = field_ && field_->property("segmentedControl").toBool();
+        background = shown(background);
+        edge = shown(dropdown ? colors.dropdownBorder
+            : segmented ? colors.buttonBorder : colors.inputBorder);
     }
-    if (hovered_ && interactive()) painter.fillRect(rect(), colors.hoverOverlay);
     const int border = snapshot->ui.metrics.borderWidth;
-    if (edges_ & Qt::TopEdge) painter.fillRect(0, 0, width(), border, colors.borderSecondary);
-    if (edges_ & Qt::BottomEdge) painter.fillRect(0, height() - border, width(), border, colors.borderSecondary);
-    if (edges_ & Qt::RightEdge) painter.fillRect(width() - border, 0, border, height(), colors.borderSecondary);
-    if (edges_ & Qt::LeftEdge) painter.fillRect(0, 0, border, height(), colors.borderSecondary);
+    const QMargins margins(edges_.testFlag(Qt::LeftEdge) ? border : 0,
+                           edges_.testFlag(Qt::TopEdge) ? border : 0,
+                           edges_.testFlag(Qt::RightEdge) ? border : 0,
+                           edges_.testFlag(Qt::BottomEdge) ? border : 0);
+    const QRect interior = rect().marginsRemoved(margins);
+    const QRect fillRect = surface_ == Surface::Field ? rect() : interior;
+    QPainter painter(this);
+    painter.fillRect(fillRect, background);
+    if (state_ != State::None)
+        painter.fillRect(fillRect, shown(state_ == State::OtherPlatform ? colors.marked : colors.activated));
+    if (hovered_ && interactive()) painter.fillRect(fillRect, colors.hoverOverlay);
+    painter.setClipRegion(QRegion(rect()).subtracted(interior));
+    painter.fillRect(rect(), edge);
 }
 
 std::function<QString(const QVariant&)> PlatformLocalMarker::formatterFor(const PropertyDescriptor& descriptor)
@@ -314,6 +340,7 @@ QWidget* attachPlatformMarker(QWidget* control, PlatformLocalMarker* marker, QWi
     layout->setSpacing(0);
     host->setSizePolicy(control->sizePolicy());
     layout->addWidget(control, control->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding ? 1 : 0);
+    marker->setField(control);
     if (height == PlatformMarkerHeight::Control) {
         layout->addWidget(marker);
     } else {

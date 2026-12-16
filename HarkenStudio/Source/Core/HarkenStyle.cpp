@@ -26,6 +26,7 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QSplitter>
+#include <QStyleOptionRubberBand>
 #include <QStyleOptionSlider>
 #include <QTabWidget>
 #include <QToolBar>
@@ -138,13 +139,12 @@ QPainterPath roundedPath(const QRectF& outer, const std::array<QSizeF, 4>& input
     return path;
 }
 
-void paintVisual(QPainter* painter, QRect rect, const ControlVisual& visual,
+void paintVisual(QPainter* painter, const QRectF& rect, const ControlVisual& visual,
                  bool margins = false)
 {
-    if (margins) rect = rect.marginsRemoved(visual.margin);
-    if (rect.isEmpty()) return;
+    const QRectF bounds = margins ? rect.marginsRemoved(QMarginsF(visual.margin)) : rect;
+    if (bounds.isEmpty()) return;
     painter->save();
-    const QRectF bounds(rect);
     const auto radii = normalizedRadii(bounds, visual.radii);
     const bool rounded = std::any_of(radii.begin(), radii.end(), [](const QSizeF& radius) { return !radius.isNull(); });
     painter->setRenderHint(QPainter::Antialiasing, rounded);
@@ -153,8 +153,11 @@ void paintVisual(QPainter* painter, QRect rect, const ControlVisual& visual,
         const QMarginsF inset(visual.borders.left() / 2.0, visual.borders.top() / 2.0,
                               visual.borders.right() / 2.0, visual.borders.bottom() / 2.0);
         const auto fill = rounded ? roundedPath(bounds, radii, inset) : outer;
-        if (visual.background.isValid()) painter->fillPath(fill, visual.background);
-        if (visual.backgroundOverlay.isValid()) painter->fillPath(fill, visual.backgroundOverlay);
+        if (visual.background.isValid())
+            painter->fillPath(fill, visual.backgroundGradient ? QBrush(*visual.backgroundGradient) : QBrush(visual.background));
+        if (visual.backgroundOverlay.isValid())
+            painter->fillPath(fill, visual.backgroundOverlayGradient ? QBrush(*visual.backgroundOverlayGradient)
+                                                                     : QBrush(visual.backgroundOverlay));
     }
     if (!visual.borders.isNull()) {
         painter->setRenderHint(QPainter::Antialiasing);
@@ -233,8 +236,9 @@ void paintVisual(QPainter* painter, QRect rect, const ControlVisual& visual,
         const QPixmap pixmap(visual.image);
         if (!pixmap.isNull()) {
             QSize size = pixmap.deviceIndependentSize().toSize();
-            size.scale(size.boundedTo(rect.size()), Qt::KeepAspectRatio);
-            painter->drawPixmap(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size, rect), pixmap);
+            const QRect target = bounds.toRect();
+            size.scale(size.boundedTo(target.size()), Qt::KeepAspectRatio);
+            painter->drawPixmap(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size, target), pixmap);
         }
     }
 }
@@ -317,7 +321,7 @@ void refreshPalette(QWidget* widget, ThemeManager& manager, QStyle::State state)
         combo && !combo->isEditable() && combo->currentIndex() < 0) {
         const auto& colors = manager.snapshot()->qtPalette;
         palette.setColor(QPalette::Text, colors.placeholderText);
-        palette.setColor(QPalette::Disabled, QPalette::Text, colors.disabledText);
+        palette.setColor(QPalette::Disabled, QPalette::Text, manager.colors().disabled(colors.placeholderText));
     }
     if (palette != widget->palette()) widget->setPalette(palette);
 }
@@ -369,6 +373,19 @@ private:
     QLineEdit* editor_;
 };
 
+}
+
+void HarkenStyle::paintFlatIconButtonBackground(QPainter& painter, const QRectF& rect,
+                                                const ThemeSnapshot& theme, const QColor& background,
+                                                bool hovered)
+{
+    if (!background.isValid() && !hovered) return;
+    const qreal radius = theme.ui.metrics.radiusCompact;
+    ControlVisual visual;
+    visual.background = background;
+    if (hovered) visual.backgroundOverlay = theme.ui.colors.hoverOverlay;
+    visual.radii.fill(QSizeF(radius, radius));
+    paintVisual(&painter, rect, visual);
 }
 
 HarkenStyle::HarkenStyle(QStyle* baseStyle, ThemeManager* themeManager)
@@ -551,9 +568,6 @@ bool HarkenStyle::eventFilter(QObject* watched, QEvent* event)
             if (qobject_cast<QAbstractButton*>(widget)) { state &= ~State_Sunken; refresh = true; }
             break;
         case QEvent::EnabledChange:
-            if (widget->property("readOnlyNumbers").toBool())
-                scheduleAppearanceRefresh(widget);
-            [[fallthrough]];
         case QEvent::Show:
             refresh = true;
             break;
@@ -610,6 +624,11 @@ int HarkenStyle::styleHint(StyleHint hint, const QStyleOption* option,
     }
     if (hint == SH_UnderlineShortcut || hint == SH_ComboBox_Popup)
         return 0;
+    if (hint == SH_RubberBand_Mask) {
+        const auto* rubber = qstyleoption_cast<const QStyleOptionRubberBand*>(option);
+        if (rubber && rubber->shape == QRubberBand::Rectangle)
+            return 0;
+    }
     return QProxyStyle::styleHint(hint, option, widget, returnData);
 }
 
@@ -941,7 +960,6 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
             return;
         }
     }
-    const bool iconButton = widget && widget->property("flatIconButton").toBool();
     const char* asset = ThemeAssetIds::NavigationChevronDown;
     bool reverse = false;
     switch (element) {
@@ -983,10 +1001,11 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
         return;
     const int extent = theme().metrics().iconExtent;
     const auto& colors = theme().colors();
-    const QColor tint = !(option->state & State_Enabled) ? colors.textDisabled
-        : (option->state & State_Selected)
-            ? option->palette.color(QPalette::HighlightedText)
-            : (option->state & State_Sunken) && !iconButton ? colors.accentText : colors.textPrimary;
+    const QColor normal = (option->state & State_Selected)
+            ? option->palette.color(QPalette::HighlightedText) : colors.textPrimary;
+    const QColor base = widget && widget->property("onSwitchTarget").toBool()
+        ? colors.textPrimary : normal;
+    const QColor tint = option->state & State_Enabled ? base : colors.disabled(base);
     const QIcon icon = theme().resolveIcon(
         QString::fromLatin1(asset), ThemeAssetVariant{QSize(), 1.0, 0, tint}).icon;
     const QRect rect = alignedRect(option->direction, Qt::AlignCenter,
@@ -1005,6 +1024,13 @@ void HarkenStyle::drawPrimitive(PrimitiveElement element,
 void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option,
                              QPainter* painter, const QWidget* widget) const
 {
+    if (element == CE_RubberBand) {
+        const auto* rubber = qstyleoption_cast<const QStyleOptionRubberBand*>(option);
+        if (!rubber || rubber->shape == QRubberBand::Rectangle) {
+            paintThemeLasso(*painter, QRectF(option->rect), theme().snapshot()->ui.colors.lasso);
+            return;
+        }
+    }
     if (!widget) {
         QProxyStyle::drawControl(element, option, painter, widget);
         return;
@@ -1024,7 +1050,10 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
         if (const auto* scroll = qobject_cast<const QAbstractScrollArea*>(widget)) {
             painter->save();
             painter->setClipRegion(QRegion(option->rect).subtracted(QRegion(scroll->viewport()->geometry())), Qt::IntersectClip);
-            paintVisual(painter, option->rect, visual);
+            auto frame = visual;
+            if (widget->property("tableBody").toBool() || widget->property("tableRole") == QLatin1String("data"))
+                frame.background = QColor();
+            paintVisual(painter, option->rect, frame);
             painter->restore();
         }
         else if (!widget->testAttribute(Qt::WA_StyledBackground)) paintVisual(painter, option->rect, visual);
@@ -1170,7 +1199,7 @@ void HarkenStyle::drawControl(ControlElement element, const QStyleOption* option
         break;
     case CE_Splitter: {
         const QWidget* owner = qobject_cast<const QSplitterHandle*>(widget) ? widget->parentWidget() : widget;
-        paintVisual(painter, option->rect, theme().widgetAppearance().visual(owner, option->state, u"handle"));
+        paintVisual(painter, option->rect, theme().widgetAppearance().visual(owner, option->state, u"handle"), true);
         return;
     }
     case CE_ProgressBarGroove:
@@ -1259,25 +1288,8 @@ void HarkenStyle::drawComplexControl(ComplexControl control,
             label.rect = tool->rect.marginsRemoved(visual.padding + visual.borders);
             label.features &= ~(QStyleOptionToolButton::HasMenu | QStyleOptionToolButton::MenuButtonPopup);
             drawControl(CE_ToolButtonLabel, &label, painter, widget);
-            if ((tool->features & QStyleOptionToolButton::MenuButtonPopup)
-                && (tool->subControls & SC_ToolButtonMenu)) {
-                QStyleOption arrow = *tool;
-                arrow.rect = widget->style()->subControlRect(control, tool, SC_ToolButtonMenu, widget);
-                QStyleOptionToolButton dropdown = *tool;
-                dropdown.rect = arrow.rect;
-                configurePalette(dropdown.palette, visual);
-                if (visual.background.isValid()) {
-                    dropdown.palette.setColor(QPalette::Button, visual.background);
-                    dropdown.palette.setColor(QPalette::Window, visual.background);
-                    dropdown.palette.setColor(QPalette::Light, visual.background.lighter(115));
-                    dropdown.palette.setColor(QPalette::Midlight, visual.background.lighter(107));
-                    dropdown.palette.setColor(QPalette::Dark, visual.background.darker(150));
-                    dropdown.palette.setColor(QPalette::Shadow, visual.background.darker(300));
-                }
-                QProxyStyle::drawPrimitive(PE_PanelButtonCommand, &dropdown, painter, widget);
-                drawPrimitive(PE_IndicatorArrowDown, &arrow, painter, widget);
-            } else if (!(tool->features & QStyleOptionToolButton::MenuButtonPopup)
-                       && (tool->features & QStyleOptionToolButton::HasMenu)) {
+            if (!(tool->features & QStyleOptionToolButton::MenuButtonPopup)
+                && (tool->features & QStyleOptionToolButton::HasMenu)) {
                 const auto indicator = theme().widgetAppearance().visual(widget, option->state, u"menu-indicator");
                 if (indicator.image.isNull() || !indicator.image.isEmpty()) {
                     QStyleOption arrow = *tool;

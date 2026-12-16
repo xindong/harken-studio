@@ -18,6 +18,7 @@
 #include <QJsonValue>
 #include <QPainter>
 #include <QRect>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QThread>
@@ -30,8 +31,192 @@
 namespace harken::studio {
 namespace {
 
-const QStringList retiredStudioDefaultColorRoles{QStringLiteral("accent.hover"), QStringLiteral("background.hover"),
-                                                QStringLiteral("slider.track")};
+const QString markedRole = QStringLiteral("global.state.marked");
+const QStringList retiredStudioDefaultColorRoles{
+    QStringLiteral("track.backgroundAlternate"), QStringLiteral("timeline.trackBackgroundAlternate"),
+    QStringLiteral("accent.hover"), QStringLiteral("background.hover"), QStringLiteral("slider.track"),
+    QStringLiteral("knob.indicator"), QStringLiteral("meter.lufsMomentary"), QStringLiteral("meter.lufsShortTerm"),
+    QStringLiteral("meter.lufsIntegrated"), QStringLiteral("bus.background"), QStringLiteral("timeline.clipBorder"),
+    QStringLiteral("timeline.clipSelectedBorder"), QStringLiteral("component.switchTargetBackground"),
+    QStringLiteral("timeline.clipSelected"), QStringLiteral("timeline.clipText"),
+    QStringLiteral("timeline.transition"), QStringLiteral("waveform.loopHandle"),
+    QStringLiteral("waveform.multiBand.color0"), QStringLiteral("waveform.multiBand.color1"),
+    QStringLiteral("waveform.multiBand.color2"),
+    QStringLiteral("curve.parameterBinding"),
+    QStringLiteral("startup.wave.shadow"), QStringLiteral("startup.wave.low"),
+    QStringLiteral("startup.wave.high"), QStringLiteral("startup.wave.highlight")};
+
+const QList<std::pair<QString, QStringList>>& replacedStudioDefaultColorRoles()
+{
+    static const auto replacements = [] {
+        QList<std::pair<QString, QStringList>> result;
+        for (const auto& role : studioDefaultColorRoles())
+        {
+            QStringList keys{role.key};
+            const QString& oldKey = role.bindings.first().target;
+            if (oldKey == QStringLiteral("content.background"))
+                keys.append(QStringLiteral("global.background.container.fields"));
+            if (oldKey == QStringLiteral("border.layout"))
+                keys.append(QStringLiteral("global.background.border.zone"));
+            result.append({oldKey, keys});
+        }
+        result.append({
+            {QStringLiteral("component.border"), {QStringLiteral("global.component.input.border"), QStringLiteral("global.component.dropdown.border"), QStringLiteral("global.component.table.border")}},
+            {QStringLiteral("component.background"), {QStringLiteral("global.component.input.background"), QStringLiteral("global.component.dropdown.background"), QStringLiteral("global.component.button.background")}},
+            {QStringLiteral("accent.secondary"), {markedRole}},
+            {QStringLiteral("status.info"), {markedRole}},
+            {QStringLiteral("text.muted"), {QStringLiteral("global.foreground.secondary")}},
+            {QStringLiteral("border.view"), {QStringLiteral("global.component.grid")}},
+            {QStringLiteral("tableHeader.background"), {QStringLiteral("global.component.table.background.shell")}},
+            {QStringLiteral("header.tertiary"), {QStringLiteral("global.component.table.background.shell")}},
+            {QStringLiteral("header.background"), {QStringLiteral("global.component.table.background.shell")}},
+            {QStringLiteral("track.background"), {QStringLiteral("local.timeline.track.background.body")}},
+            {QStringLiteral("ruler.background"), {}}
+        });
+        return result;
+    }();
+    return replacements;
+}
+
+void migrateBorderRoleEdits(ThemeAppearance& appearance, const QString& owner,
+                            const ThemePackageCandidate& base)
+{
+    if (!appearance.pendingBorderRoleMigrations.remove(owner) || !base.usesStudioDefaultColorRoles)
+        return;
+    auto& colors = appearance.colors[owner];
+    auto& sources = appearance.colorSources[owner];
+    auto paletteIds = colors.keys() + sources.keys();
+    paletteIds.removeDuplicates();
+    for (const auto& id : paletteIds)
+        migrateV7StudioBorders(colors[id], sources[id]);
+}
+
+bool migrateLocalRoleEdits(ThemeAppearance& appearance, const ThemePackageCandidate& base,
+                          const QString& owner, const QString& paletteId,
+                          const ThemeAppearance* saved = nullptr)
+{
+    auto colors = appearance.colors.value(owner).value(paletteId);
+    auto sources = appearance.colorSources.value(owner).value(paletteId);
+    const auto savedColors = saved ? saved->colors.value(owner).value(paletteId) : colors;
+    const auto savedSources = saved ? saved->colorSources.value(owner).value(paletteId) : sources;
+    bool changed = false;
+    const auto migrate = [&](const QString& oldKey, const QStringList& keys) {
+        const bool hasColor = colors.contains(oldKey) && colors.value(oldKey) == savedColors.value(oldKey);
+        const bool hasSource = sources.contains(oldKey) && savedSources.contains(oldKey)
+            && sources.value(oldKey) == savedSources.value(oldKey);
+        if (!hasColor && !hasSource) return;
+        const QColor color = hasColor ? colors.take(oldKey) : QColor();
+        const QString source = hasSource ? sources.take(oldKey) : QString();
+        for (const auto& key : keys)
+        {
+            if (colors.contains(key) || sources.contains(key)) continue;
+            if (hasColor) colors.insert(key, color);
+            if (hasSource) sources.insert(key, source);
+        }
+        changed = true;
+    };
+    const auto& replacements = legacyStudioColorRoles();
+    if (base.usesStudioDefaultColorRoles)
+        for (const auto& [oldKey, keys] : replacements)
+            migrate(oldKey, keys);
+    for (const auto& key : base.retiredColorRoles)
+        migrate(key, {});
+    for (auto it = sources.begin(); it != sources.end(); ) {
+        const auto legacy = std::find_if(replacements.cbegin(), replacements.cend(),
+            [&](const auto& replacement) { return replacement.first == it.value(); });
+        const bool rename = base.usesStudioDefaultColorRoles && legacy != replacements.cend();
+        if ((!rename && !base.retiredColorRoles.contains(it.value()))
+            || (saved && savedSources.value(it.key()) != it.value())) {
+            ++it;
+            continue;
+        }
+        if (rename && !legacy->second.isEmpty()) {
+            it.value() = legacy->second.first();
+            ++it;
+        } else {
+            it = sources.erase(it);
+        }
+        changed = true;
+    }
+    if (changed)
+    {
+        if (appearance.colors.contains(owner) || !colors.isEmpty())
+            appearance.colors[owner].insert(paletteId, colors);
+        if (appearance.colorSources.contains(owner) || !sources.isEmpty())
+            appearance.colorSources[owner].insert(paletteId, sources);
+    }
+    return changed;
+}
+
+bool migrateStoredColorRoles(ThemeColorOverrides& colors, const ThemeColorOverrides* saved = nullptr)
+{
+    bool changed = false;
+    for (const auto& [oldKey, replacements] : replacedStudioDefaultColorRoles())
+    {
+        const auto prior = colors.constFind(oldKey);
+        if (prior == colors.cend() || (saved && *prior != saved->value(oldKey)))
+            continue;
+        const QColor value = colors.take(oldKey);
+        for (const QString& replacement : replacements)
+            if (!colors.contains(replacement))
+                colors.insert(replacement, value);
+        changed = true;
+    }
+    return changed;
+}
+
+void migrateStoredLocalSources(ThemeAppearance& appearance, const ThemeAppearance* committed,
+                               const ColorPalette& palette)
+{
+    auto owner = appearance.colorSources.find(appearance.themeId);
+    if (owner == appearance.colorSources.end()) return;
+    auto edits = owner->find(palette.id);
+    if (edits == owner->end()) return;
+    const auto stored = committed ? committed->colorSources.value(appearance.themeId).value(palette.id) : *edits;
+    auto links = palette.sources;
+    links.insert(*edits);
+    const auto colors = appearance.colors.value(appearance.themeId).value(palette.id);
+    for (const auto& [key, source] : stored.asKeyValueRange()) {
+        if (source.isEmpty() || source.startsWith(QStringLiteral("global.")) || edits->value(key) != source)
+            continue;
+        edits->remove(key);
+        if (!palette.colors.contains(key)) continue;
+        QString target = source;
+        QColor fixed = colors.value(key);
+        QSet<QString> seen{key};
+        while (palette.colors.contains(target) && !seen.contains(target)) {
+            if (target.startsWith(QStringLiteral("global."))) {
+                edits->insert(key, target);
+                break;
+            }
+            seen.insert(target);
+            const QString next = links.value(target);
+            if (!fixed.isValid())
+                fixed = next.isEmpty() ? colors.value(target, palette.colors.value(target)) : colors.value(target);
+            target = next;
+        }
+        if (fixed.isValid())
+            appearance.colors[appearance.themeId][palette.id].insert(key, fixed);
+    }
+}
+
+QVariantMap storedPaletteSources(const ThemeAppearance& appearance)
+{
+    QVariantMap themes;
+    for (const auto& [owner, palettes] : appearance.colorSources.asKeyValueRange())
+    {
+        QVariantMap sourcePalettes;
+        for (const auto& [id, sources] : palettes.asKeyValueRange())
+        {
+            QVariantMap entries;
+            for (const auto& [key, source] : sources.asKeyValueRange())
+                entries.insert(key, source);
+            if (!entries.isEmpty()) sourcePalettes.insert(id, entries);
+        }
+        if (!sourcePalettes.isEmpty()) themes.insert(owner, sourcePalettes);
+    }
+    return themes;
+}
 
 void writeStyleOverrides(ISettingsStorage& storage, const ThemeAppearance& appearance)
 {
@@ -374,6 +559,7 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
             QStringLiteral("The selected palette does not belong to this theme.")});
         return result;
     }
+    migrateBorderRoleEdits(appearance, appearance.themeId, *result.candidate);
     auto themeColors = appearance.colors.find(appearance.themeId);
     if (themeColors != appearance.colors.end() && themeColors->contains(QString()))
     {
@@ -383,6 +569,8 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
             colors.insert(color.key(), color.value());
         themeColors->insert(result.candidate->defaultPaletteId, colors);
     }
+    for (const auto& palette : result.candidate->palettes)
+        migrateLocalRoleEdits(appearance, *result.candidate, appearance.themeId, palette.id, &committedAppearance_);
     for (auto [owner, palettes] : appearance.colors.asKeyValueRange())
     {
         const ThemePackageCandidate* base = &*result.candidate;
@@ -391,7 +579,7 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
         {
             if (palettes == committedAppearance_.colors.value(owner) ||
                 std::none_of(palettes.cbegin(), palettes.cend(), [](const auto& colors) {
-                    const auto color = colors.constFind(QStringLiteral("accent.secondary"));
+                    const auto color = colors.constFind(markedRole);
                     return color != colors.cend() && color->alphaF() != 1.0f;
                 }))
                 continue;
@@ -407,8 +595,6 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
                 continue;
             if (base->usesStudioDefaultColorRoles && owner == appearance.themeId)
             {
-                const QString info = QStringLiteral("status.info");
-                const QString secondary = QStringLiteral("accent.secondary");
                 const auto committed = committedAppearance_.colors.value(owner);
                 auto saved = palette.id == base->defaultPaletteId ? committed.value(QString())
                                                                  : ThemeColorOverrides{};
@@ -416,52 +602,92 @@ ThemePackageLoadResult ThemeManager::customizedCandidate(
                 for (const auto& key : retiredStudioDefaultColorRoles)
                     if (saved.contains(key) && overrides->value(key) == saved.value(key))
                         overrides->remove(key);
-                const auto oldInfo = saved.constFind(info);
-                if (oldInfo != saved.cend() && overrides->value(info) == *oldInfo)
-                {
-                    if (!overrides->contains(secondary))
-                        overrides->insert(secondary, *oldInfo);
-                    overrides->remove(info);
-                }
-                const auto prior = saved.value(secondary, saved.value(info));
-                if (prior.isValid() && prior.alphaF() != 1.0f && overrides->value(secondary) == prior)
-                    normalizeOpaqueThemeColors(base->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
+                migrateStoredColorRoles(*overrides, &saved);
+                migrateStoredColorRoles(saved);
+                const auto prior = saved.value(markedRole);
+                if (prior.isValid() && prior.alphaF() != 1.0f && overrides->value(markedRole) == prior)
+                    normalizeOpaqueThemeColors(base->colorRoles, *overrides, palette.snapshot->ui.colors.workspaceBackground);
             }
             normalizeOpaqueThemeColors(base->colorRoles, *overrides);
         }
     }
+    QSet<QString> roleKeys;
+    for (const auto& role : result.candidate->colorRoles)
+        roleKeys.insert(role.key);
+    if (auto themeEdits = appearance.colors.find(appearance.themeId); themeEdits != appearance.colors.end())
+        for (auto& edits : *themeEdits)
+            edits.removeIf([&](auto it) { return !roleKeys.contains(it.key()); });
     for (auto theme = appearance.colors.cbegin(); theme != appearance.colors.cend(); ++theme)
     {
         for (auto palette = theme->cbegin(); palette != theme->cend(); ++palette)
         {
             for (auto color = palette->cbegin(); color != palette->cend(); ++color)
             {
-                const bool active = theme.key() == appearance.themeId
-                    && palette.key() == appearance.paletteId;
-                const bool known = !active
-                    || findThemeColorRole(result.candidate->colorRoles, color.key());
-                if (known && color->isValid())
+                if (color->isValid())
                     continue;
-                result.diagnostics.append({known ? ThemePackageErrorCode::InvalidColor
-                                                : ThemePackageErrorCode::UnknownSemanticKey,
+                result.diagnostics.append({ThemePackageErrorCode::InvalidColor,
                     QStringLiteral("settings"),
                     QStringLiteral("Appearance.ThemePaletteColors.%1.%2.%3")
                         .arg(theme.key(), palette.key(), color.key()),
-                    known ? QStringLiteral("The custom color is invalid.")
-                          : QStringLiteral("This theme does not define the custom color role.")});
+                    QStringLiteral("The custom color is invalid.")});
             }
         }
     }
     if (!result.diagnostics.isEmpty())
         return result;
+    for (const auto& palette : result.candidate->palettes)
+        migrateStoredLocalSources(appearance, previous ? &committedAppearance_ : nullptr, palette);
+    if (auto themeSources = appearance.colorSources.find(appearance.themeId); themeSources != appearance.colorSources.end())
+        for (auto& links : *themeSources)
+            links.removeIf([&](auto it) {
+                return !roleKeys.contains(it.key()) || (!it.value().isEmpty() && !roleKeys.contains(it.value()));
+            });
+    for (auto& palettes : appearance.colorSources)
+        palettes.removeIf([](auto it) { return it.value().isEmpty(); });
+    appearance.colorSources.removeIf([](auto it) { return it.value().isEmpty(); });
     ThemeSnapshot customized = *selected->snapshot;
     if (!applyStyleOverrides(appearance, customized, result.diagnostics))
         return result;
-    auto colors = selected->colors;
     const auto overrides = appearance.colors.value(appearance.themeId).value(appearance.paletteId);
-    for (auto color = overrides.cbegin(); color != overrides.cend(); ++color)
-        colors.insert(color.key(), color.value());
-    if (!resolveThemeColors(customized, result.candidate->colorRoles, colors))
+    const auto sources = appearance.colorSources.value(appearance.themeId).value(appearance.paletteId);
+    const auto invalidSources = [&](const QString& owner, const QString& paletteId) {
+        result.diagnostics.append({ThemePackageErrorCode::InvalidValue,
+            QStringLiteral("settings"), QStringLiteral("Appearance.ThemePaletteColorSources.%1.%2")
+                .arg(owner, paletteId),
+            QStringLiteral("Local color roles can inherit only declared global color roles.")});
+    };
+    const auto colors = resolvePaletteRoleColors(result.candidate->colorRoles, *selected, sources, overrides);
+    if (!colors)
+    {
+        invalidSources(appearance.themeId, appearance.paletteId);
+        return result;
+    }
+    if (previous && appearance.colorSources != committedAppearance_.colorSources)
+    {
+        for (const auto& [owner, palettes] : std::as_const(appearance.colorSources).asKeyValueRange())
+        {
+            const auto committed = committedAppearance_.colorSources.value(owner);
+            if (palettes == committed) continue;
+            const ThemePackageCandidate* base = &*result.candidate;
+            ThemePackageLoadResult other;
+            if (owner != appearance.themeId) {
+                other = loadBaseTheme(owner);
+                if (!other.ok()) continue;
+                base = &*other.candidate;
+            }
+            for (const auto& palette : base->palettes)
+            {
+                if (owner == appearance.themeId && palette.id == appearance.paletteId) continue;
+                const auto links = palettes.value(palette.id);
+                if (links.isEmpty() || links == committed.value(palette.id)) continue;
+                if (!resolvePaletteRoleColors(base->colorRoles, palette, links, {})) {
+                    invalidSources(owner, palette.id);
+                    return result;
+                }
+            }
+        }
+    }
+    if (!resolveThemeColors(customized, result.candidate->colorRoles, *colors))
     {
         result.diagnostics.append({ThemePackageErrorCode::UnknownSemanticKey,
             QStringLiteral("settings"), QStringLiteral("Appearance.ThemePaletteColors"),
@@ -618,6 +844,8 @@ bool ThemeManager::persistAppearance(
     storage_->setValue(QStringLiteral("ThemeId"), appearance.themeId);
     storage_->setValue(QStringLiteral("PaletteId"), appearance.paletteId);
     storage_->setValue(QStringLiteral("ThemePaletteColors"), storedPaletteColors(appearance));
+    storage_->setValue(QStringLiteral("ThemePaletteColorSources"), storedPaletteSources(appearance));
+    storage_->setValue(QStringLiteral("PendingBorderRoleMigrations"), appearance.pendingBorderRoleMigrations.values());
     writeStyleOverrides(*storage_, appearance);
     storage_->remove(QStringLiteral("Colors"));
     storage_->remove(QStringLiteral("PaletteColors"));
@@ -631,10 +859,9 @@ QVariantMap ThemeManager::storedPaletteColors(const ThemeAppearance& appearance)
     QVariantMap customizations;
     for (auto theme = appearance.colors.cbegin(); theme != appearance.colors.cend(); ++theme)
     {
-        const QString secondary = QStringLiteral("accent.secondary");
         bool inherited = theme.key() == builtinThemeId();
         if (!inherited && std::any_of(theme->cbegin(), theme->cend(), [&](const auto& entries) {
-                return entries.contains(secondary);
+                return entries.contains(markedRole);
             }))
         {
             const auto loaded = loadBaseTheme(theme.key());
@@ -645,7 +872,7 @@ QVariantMap ThemeManager::storedPaletteColors(const ThemeAppearance& appearance)
         {
             QVariantMap overrides;
             for (auto color = palette->cbegin(); color != palette->cend(); ++color)
-                overrides.insert(color.key(), color->name(inherited && color.key() == secondary
+                overrides.insert(color.key(), color->name(inherited && color.key() == markedRole
                     && color->alphaF() == 1.0f ? QColor::HexRgb : QColor::HexArgb));
             if (!overrides.isEmpty())
                 palettes.insert(palette.key(), overrides);
@@ -683,6 +910,18 @@ ThemeAppearance ThemeManager::persistedAppearance() const
         appearance.themeId = themeId(id);
     appearance.paletteId = storage_->value(QStringLiteral("PaletteId")).toString();
     readStyleOverrides(*storage_, appearance);
+    const auto sourceThemes = storage_->value(QStringLiteral("ThemePaletteColorSources")).toMap();
+    for (const auto& [owner, palettes] : sourceThemes.asKeyValueRange())
+    {
+        const auto sourcePalettes = palettes.toMap();
+        for (const auto& [paletteId, entries] : sourcePalettes.asKeyValueRange())
+        {
+            const auto sources = entries.toMap();
+            for (const auto& [key, source] : sources.asKeyValueRange())
+                if (source.metaType().id() == QMetaType::QString)
+                    appearance.colorSources[owner][paletteId].insert(key, source.toString());
+        }
+    }
     const bool currentFormat = storage_->contains(QStringLiteral("ThemePaletteColors"));
     const auto storedThemes = storage_->value(QStringLiteral("ThemePaletteColors")).toMap();
     if (currentFormat)
@@ -713,75 +952,59 @@ ThemeAppearance ThemeManager::persistedAppearance() const
         }
         appearance.paletteId.clear();
     }
+    const auto pendingBorders = storage_->value(QStringLiteral("PendingBorderRoleMigrations"));
     storage_->endGroup();
-    const QString retiredInfo = QStringLiteral("status.info");
-    const QString secondary = QStringLiteral("accent.secondary");
     bool normalized = false;
-    for (auto [owner, palettes] : appearance.colors.asKeyValueRange())
+    QSet<QString> owners;
+    for (const auto& [owner, palettes] : std::as_const(appearance.colors).asKeyValueRange())
+        owners.insert(owner);
+    for (const auto& [owner, palettes] : std::as_const(appearance.colorSources).asKeyValueRange())
+        owners.insert(owner);
+    const auto pendingOwners = pendingBorders.toStringList();
+    appearance.pendingBorderRoleMigrations = pendingBorders.isValid()
+        ? QSet<QString>(pendingOwners.cbegin(), pendingOwners.cend()) : owners;
+    for (const auto& owner : owners)
     {
-        if (std::none_of(palettes.cbegin(), palettes.cend(), [&](const auto& colors) {
-                return colors.contains(retiredInfo) || colors.contains(secondary)
-                    || std::any_of(retiredStudioDefaultColorRoles.cbegin(), retiredStudioDefaultColorRoles.cend(),
-                                   [&](const QString& key) { return colors.contains(key); });
-            }))
-            continue;
         const auto base = loadBaseTheme(owner);
-        if (!base.ok() || !base.candidate->usesStudioDefaultColorRoles)
+        if (!base.ok()) continue;
+        if (appearance.pendingBorderRoleMigrations.contains(owner)) {
+            migrateBorderRoleEdits(appearance, owner, *base.candidate);
+            normalized = true;
+        }
+        const auto colors = appearance.colors.value(owner);
+        const auto sources = appearance.colorSources.value(owner);
+        auto paletteIds = colors.keys() + sources.keys();
+        paletteIds.removeDuplicates();
+        for (const auto& paletteId : paletteIds)
+            if (migrateLocalRoleEdits(appearance, *base.candidate, owner, paletteId))
+                normalized = true;
+        if (!base.candidate->usesStudioDefaultColorRoles || !appearance.colors.contains(owner))
             continue;
+        auto& palettes = appearance.colors[owner];
         for (auto& colors : palettes)
         {
             for (const auto& key : retiredStudioDefaultColorRoles)
                 if (colors.remove(key))
                     normalized = true;
-            auto info = colors.find(retiredInfo);
-            if (info == colors.end())
-                continue;
-            if (!colors.contains(secondary))
-                colors.insert(secondary, *info);
-            colors.remove(retiredInfo);
-            normalized = true;
+            if (migrateStoredColorRoles(colors))
+                normalized = true;
         }
         for (const auto& palette : base.candidate->palettes)
         {
             auto overrides = palettes.find(palette.id);
-            if (overrides == palettes.end() || !overrides->contains(secondary))
+            if (overrides == palettes.end() || !overrides->contains(markedRole))
                 continue;
-            normalizeOpaqueThemeColors(base.candidate->colorRoles, *overrides, palette.snapshot->ui.colors.bgPrimary);
+            normalizeOpaqueThemeColors(base.candidate->colorRoles, *overrides, palette.snapshot->ui.colors.workspaceBackground);
             const auto stored = storedThemes.value(owner).toMap().value(palette.id).toMap();
-            if (stored.value(secondary).toString() != overrides->value(secondary).name(QColor::HexRgb))
+            if (stored.value(markedRole).toString() != overrides->value(markedRole).name(QColor::HexRgb))
                 normalized = true;
-        }
-    }
-    auto studioColors = appearance.colors.find(builtinThemeId());
-    if (studioColors != appearance.colors.end())
-    {
-        for (auto& colors : *studioColors)
-        {
-            colors.remove(QStringLiteral("knob.indicator"));
-            colors.remove(QStringLiteral("meter.lufsMomentary"));
-            colors.remove(QStringLiteral("meter.lufsShortTerm"));
-            colors.remove(QStringLiteral("meter.lufsIntegrated"));
-            colors.remove(QStringLiteral("bus.background"));
-            colors.remove(QStringLiteral("timeline.clipBorder"));
-            colors.remove(QStringLiteral("timeline.clipSelectedBorder"));
-            const auto view = colors.find(QStringLiteral("border.view"));
-            if (view != colors.end())
-            {
-                if (!colors.contains(QStringLiteral("border.tick")))
-                    colors.insert(QStringLiteral("border.tick"), *view);
-                colors.remove(QStringLiteral("border.view"));
-            }
-            const auto muted = colors.find(QStringLiteral("text.muted"));
-            if (muted == colors.end())
-                continue;
-            if (!colors.contains(QStringLiteral("text.secondary")))
-                colors.insert(QStringLiteral("text.secondary"), *muted);
-            colors.remove(QStringLiteral("text.muted"));
         }
     }
     if (normalized && storage_->isWritable())
     {
         storage_->setValue(QStringLiteral("Appearance/ThemePaletteColors"), storedPaletteColors(appearance));
+        storage_->setValue(QStringLiteral("Appearance/ThemePaletteColorSources"), storedPaletteSources(appearance));
+        storage_->setValue(QStringLiteral("Appearance/PendingBorderRoleMigrations"), appearance.pendingBorderRoleMigrations.values());
         if (!currentFormat)
             storage_->remove(QStringLiteral("Appearance/PaletteId"));
         storage_->remove(QStringLiteral("Appearance/Colors"));
@@ -798,8 +1021,8 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
 
     const auto& themeColors = colors();
     const auto& geometry = metrics();
-    const QColor fg = !enabled ? themeColors.textDisabled
-                               : (active ? themeColors.accent : themeColors.textPrimary);
+    const QColor normal = active ? themeColors.activated : themeColors.textPrimary;
+    const QColor fg = enabled ? normal : themeColors.disabled(normal);
 
     if (hover && enabled) {
         p.setPen(Qt::NoPen);
@@ -824,10 +1047,10 @@ void ThemeManager::paintBindAffordance(QPainter& p, const QRect& rect, BindGlyph
     p.drawRoundedRect(back, radius, radius);
 
     p.setPen(Qt::NoPen);
-    p.setBrush(themeColors.bgPrimary);
+    p.setBrush(themeColors.inputBackground);
     p.drawRoundedRect(front, radius, radius);
     if (active) {
-        QColor fill = themeColors.accent;
+        QColor fill = themeColors.activated;
         fill.setAlphaF(fill.alphaF() * 200 / 255.0);
         p.setBrush(fill);
         p.drawRoundedRect(front, radius, radius);

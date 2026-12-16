@@ -378,6 +378,34 @@ TEST(BindingPool, DefinitionPoolGrowsBeyondInitialReservation) {
         ASSERT_NE(nullptr, engine->bindings.Find(harkentest::ObjectId(1000 + i)));
 }
 
+TEST(BindingPool, InitialReservationBacksLastPreparedSlotsWithoutGrowth) {
+    harken::BindingTable table(128, 256, 1);
+    table.SetCommitPageLimitForTests(0);
+    const auto binding = harkentest::ObjectId(41);
+    const auto variable = harkentest::ObjectId(71);
+    const auto bus = harkentest::ObjectId(81);
+    const harken::CurvePoint point{0.0f, 0.0f};
+    const auto definitionSlot = table.DefinitionCapacity() - 1u;
+    const auto attachmentSlot = table.AttachmentCapacity() - 1u;
+    ASSERT_EQ(127u, definitionSlot);
+    ASSERT_EQ(255u, attachmentSlot);
+    ASSERT_FALSE(table.DefinitionUsedAt(definitionSlot));
+    ASSERT_FALSE(table.AttachmentUsedAt(attachmentSlot));
+
+    harken::BindingTable::PreparedDefinitionToken definition;
+    ASSERT_EQ(VN_OK, table.PrepareRegisterDefinition(binding, variable,
+        harken::kTargetScopeBus, harken::kBusTargetBusVolume, &point,
+        nullptr, 1, 0, definitionSlot, 0, &definition));
+    table.CommitPreparedDefinition(&definition);
+
+    harken::BindingTable::PreparedAttachmentToken attachment;
+    ASSERT_EQ(VN_OK, table.PrepareAttach(binding, harken::kTargetScopeBus, bus,
+        0, attachmentSlot, 0, &attachment));
+    table.CommitPreparedAttachment(&attachment, nullptr);
+    EXPECT_TRUE(table.DefinitionUsedAt(definitionSlot));
+    EXPECT_TRUE(table.AttachmentUsedAt(attachmentSlot));
+}
+
 TEST(BindingPool, FailedGrowthPreservesRowsAndIndexedAttachmentOrder) {
     harken::BindingTable table(1, 1, 1);
     const auto binding = harkentest::ObjectId(41);

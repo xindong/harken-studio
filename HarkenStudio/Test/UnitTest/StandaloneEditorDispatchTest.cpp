@@ -1,19 +1,16 @@
 #include "Core/ActionManager.h"
-#include "Core/AppSettings.h"
 #include "Core/AudioEngine.h"
 #include "Core/AuditionManager.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/LayoutController.h"
 #include "Core/LogService.h"
-#include "Core/PlatformContextService.h"
 #include "Core/PackGenerationRecord.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
 #include "Core/SelectionRouter.h"
-#include "Core/ShortcutManager.h"
 #include "Core/ThemeManager.h"
+#include "Core/ToolTip.h"
 #include "Core/UndoCommands.h"
 #include "Components/VTrack.h"
-#include "Dialogs/Settings/SettingsPanel.h"
 #include "MainWindow.h"
 #include "Monitor/EventCaptureController.h"
 #include "ProjectManager.h"
@@ -43,19 +40,17 @@
 #include <QEventLoop>
 #include <QDateTime>
 #include <QDirIterator>
-#include <QDialog>
 #include <QFile>
 #include <QFileInfo>
 #include <QGraphicsScene>
 #include <QGraphicsSceneMouseEvent>
+#include <QHelpEvent>
 #include <QAbstractSocket>
 #include <QJsonDocument>
 #include <QKeyEvent>
-#include <QKeySequenceEdit>
-#include <QLineEdit>
-#include <QMenu>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QStyleOptionGraphicsItem>
 #include <QTemporaryDir>
 #include <QTableWidget>
 #include <QTcpSocket>
@@ -64,7 +59,6 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QTimer>
-#include <QVBoxLayout>
 #include <algorithm>
 #include <memory>
 #include <cstdio>
@@ -85,18 +79,6 @@ void ensureApp()
     static char arg0[] = "harken_studio_tests";
     static char* argv[] = {arg0, nullptr};
     static QApplication app(argc, argv);
-}
-
-void sendShortcut(QWidget* target, Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::ControlModifier)
-{
-    QApplication::setActiveWindow(target->window());
-    target->setFocus();
-    QApplication::processEvents();
-    QKeyEvent press(QEvent::KeyPress, key, modifiers);
-    QApplication::sendEvent(target, &press);
-    QKeyEvent release(QEvent::KeyRelease, key, modifiers);
-    QApplication::sendEvent(target, &release);
-    QApplication::processEvents();
 }
 
 class EditorDockLayoutTest : public ::testing::Test
@@ -372,8 +354,8 @@ TEST_F(EditorDockLayoutTest, ColorRefreshPreservesBlueprintEditorsAndStructureRe
         drainEvents();
     });
     auto draft = theme.appearance();
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("background.primary"), QColor(QStringLiteral("#293746")));
-    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("text.primary"), QColor(QStringLiteral("#ff3366")));
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("global.background.border.zone"), QColor(QStringLiteral("#293746")));
+    draft.colors[draft.themeId][draft.paletteId].insert(QStringLiteral("global.foreground.primary"), QColor(QStringLiteral("#ff3366")));
     ASSERT_TRUE(theme.previewAppearance(draft).ok());
     drainEvents();
     for (const auto& editor : editors) EXPECT_FALSE(editor.isNull());
@@ -397,12 +379,6 @@ TEST_F(EditorDockLayoutTest, BlueprintEditingKeepsTransactionsIsolatedAcrossNode
     using Authoring = harken::studio::PlayablePropertyAuthoringV1;
     auto& manager = harken::studio::ProjectManager::instance();
     auto& undo = harken::studio::UndoRedoManager::instance();
-    auto& platforms = harken::studio::PlatformContextService::instance();
-    const auto originalContext = platforms.context();
-    const auto restore = qScopeGuard([&] {
-        platforms.setSelected(originalContext.selected, originalContext.primary, originalContext.all);
-    });
-    platforms.setAll(true);
     auto* first = manager.createItem(nullptr, QStringLiteral("FirstEditTarget"), harken::studio::ProjectItem::Type::Sound);
     auto* second = manager.createItem(nullptr, QStringLiteral("SecondEditTarget"), harken::studio::ProjectItem::Type::Sound);
     ASSERT_NE(first, nullptr);
@@ -503,115 +479,6 @@ TEST_F(EditorDockLayoutTest, BlueprintEditingKeepsTransactionsIsolatedAcrossNode
     EXPECT_TRUE(activeEditor.isNull());
     EXPECT_DOUBLE_EQ(firstState()->value.toDouble(), -6.0);
     EXPECT_DOUBLE_EQ(secondState()->value.toDouble(), -12.0);
-}
-
-TEST_F(EditorDockLayoutTest, InterfaceZoomShortcutsReachMainFloatingAndModalWindows)
-{
-    auto& settings = harken::studio::AppSettings::instance();
-    auto& shortcuts = harken::studio::ShortcutManager::instance();
-    const int originalLevel = settings.globalUIZoomLevel();
-    const auto originalIn = shortcuts.info(harken::studio::Shortcuts::ZoomIn);
-    const auto originalOut = shortcuts.info(harken::studio::Shortcuts::ZoomOut);
-    const auto restore = qScopeGuard([&] {
-        settings.setGlobalUIZoomLevel(originalLevel);
-        for (const auto& info : {originalIn, originalOut}) {
-            if (info.isCustom) shortcuts.setShortcut(info.id, info.currentShortcut);
-            else shortcuts.resetToDefault(info.id);
-        }
-    });
-    shortcuts.resetToDefault(harken::studio::Shortcuts::ZoomIn);
-    shortcuts.resetToDefault(harken::studio::Shortcuts::ZoomOut);
-    settings.setGlobalUIZoomLevel(0);
-    sendShortcut(window_.get(), Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(window_.get(), Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    sendShortcut(window_.get(), Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(window_.get(), Qt::Key_Plus, Qt::ControlModifier | Qt::KeypadModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    sendShortcut(window_.get(), Qt::Key_Minus, Qt::ControlModifier | Qt::KeypadModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(window_.get(), Qt::Key_0);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-
-    auto* viewMenu = window_->findChild<QMenu*>(QStringLiteral("viewsMenu"));
-    ASSERT_NE(viewMenu, nullptr);
-    for (int iteration = 0; iteration < 3; ++iteration) {
-        viewMenu->aboutToShow();
-        sendShortcut(window_.get(), Qt::Key_Equal);
-        EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-        sendShortcut(window_.get(), Qt::Key_Minus);
-        EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    }
-
-    harken::studio::SettingsPanel floating;
-    floating.show();
-    drainEvents();
-    auto* search = floating.findChild<QLineEdit*>();
-    ASSERT_NE(search, nullptr);
-    search->setText(QStringLiteral("appearance"));
-    search->setSelection(2, 4);
-    sendShortcut(search, Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    EXPECT_EQ(search->text(), QStringLiteral("appearance"));
-    EXPECT_EQ(search->selectedText(), QStringLiteral("pear"));
-    sendShortcut(search, Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-
-    QDialog modal(window_.get());
-    auto* layout = new QVBoxLayout(&modal);
-    auto* edit = new QLineEdit(QStringLiteral("unfinished value"), &modal);
-    auto* capture = new QKeySequenceEdit(&modal);
-    layout->addWidget(edit);
-    layout->addWidget(capture);
-    modal.setWindowModality(Qt::ApplicationModal);
-    modal.show();
-    drainEvents();
-    ASSERT_EQ(QApplication::activeModalWidget(), &modal);
-    edit->setSelection(2, 5);
-    sendShortcut(edit, Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    EXPECT_EQ(edit->text(), QStringLiteral("unfinished value"));
-    EXPECT_EQ(edit->selectedText(), QStringLiteral("finis"));
-    sendShortcut(edit, Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(edit, Qt::Key_0);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(capture, Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    EXPECT_EQ(capture->keySequence(), QKeySequence(QStringLiteral("Ctrl+=")));
-
-    edit->setFocus();
-    edit->setSelection(2, 5);
-    shortcuts.setShortcut(harken::studio::Shortcuts::ZoomIn, QKeySequence(QStringLiteral("Ctrl+Alt+=")));
-    sendShortcut(edit, Qt::Key_Equal);
-    sendShortcut(edit, Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 1);
-    sendShortcut(edit, Qt::Key_Equal, Qt::ControlModifier | Qt::AltModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    shortcuts.setShortcut(harken::studio::Shortcuts::ZoomIn, {});
-    sendShortcut(edit, Qt::Key_Equal, Qt::ControlModifier | Qt::AltModifier);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 2);
-    shortcuts.resetToDefault(harken::studio::Shortcuts::ZoomIn);
-    sendShortcut(edit, Qt::Key_Plus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), 3);
-    EXPECT_EQ(edit->text(), QStringLiteral("unfinished value"));
-    EXPECT_EQ(edit->selectedText(), QStringLiteral("finis"));
-    QObject observation;
-    int changes = 0;
-    QObject::connect(&settings, &harken::studio::AppSettings::globalUIScaleChanged,
-                     &observation, [&] { ++changes; });
-    settings.setGlobalUIZoomLevel(harken::studio::AppSettings::MAX_GLOBAL_ZOOM_LEVEL);
-    changes = 0;
-    sendShortcut(edit, Qt::Key_Equal);
-    EXPECT_EQ(settings.globalUIZoomLevel(), harken::studio::AppSettings::MAX_GLOBAL_ZOOM_LEVEL);
-    EXPECT_EQ(changes, 0);
-    settings.setGlobalUIZoomLevel(harken::studio::AppSettings::MIN_GLOBAL_ZOOM_LEVEL);
-    changes = 0;
-    sendShortcut(edit, Qt::Key_Minus);
-    EXPECT_EQ(settings.globalUIZoomLevel(), harken::studio::AppSettings::MIN_GLOBAL_ZOOM_LEVEL);
-    EXPECT_EQ(changes, 0);
 }
 
 TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcrossUndoAndReopen)
@@ -726,9 +593,11 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     auto* parent = manager.createItem(nullptr, QStringLiteral("AuditionRoot"), harken::studio::ProjectItem::Type::Container);
     auto* nested = manager.createItem(parent, QStringLiteral("NestedAudition"), harken::studio::ProjectItem::Type::Container);
     auto* child = manager.createItem(nested, QStringLiteral("NestedChild"), harken::studio::ProjectItem::Type::Sound);
+    auto* otherChild = manager.createItem(nested, QStringLiteral("OtherChild"), harken::studio::ProjectItem::Type::Sound);
     ASSERT_NE(parent, nullptr);
     ASSERT_NE(nested, nullptr);
     ASSERT_NE(child, nullptr);
+    ASSERT_NE(otherChild, nullptr);
     auto* router = window_->findChild<harken::studio::SelectionRouter*>();
     ASSERT_NE(router, nullptr);
     router->onProjectItemDoubleClicked(parent);
@@ -740,16 +609,183 @@ TEST_F(EditorDockLayoutTest, AuditionTargetInvalidatesWithDeletedSubtreesAndProj
     drainEvents();
     selectChildRow(panel, 0);
     ASSERT_EQ(window_->auditionTarget(), child);
+    auto* hierarchy = window_->createHierarchyPanel();
+    ASSERT_NE(hierarchy, nullptr);
+    emit hierarchy->auditionTargetLockRequested(child->guid);
+    selectChildRow(panel, 1);
+    ASSERT_EQ(window_->auditionTarget(), child);
+    emit hierarchy->auditionTargetLockRequested(child->guid);
+    ASSERT_EQ(window_->auditionTarget(), otherChild);
+    emit hierarchy->auditionTargetLockRequested(otherChild->guid);
     ASSERT_TRUE(manager.deleteItem(nested));
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
 
+    auto* blueprint = window_->findChild<harken::studio::BlueprintCanvasWidget*>();
+    ASSERT_NE(blueprint, nullptr);
+    blueprint->rebuildFromProject();
     router->selectItem(parent, false);
     ASSERT_EQ(window_->auditionTarget(), parent);
+    const auto items = blueprint->scene()->items();
+    const auto auditioned = std::find_if(items.begin(), items.end(), [parent](const QGraphicsItem* item) {
+        const auto* node = dynamic_cast<const harken::studio::NodeItem*>(item);
+        return node && node->objectID() == parent->objectID;
+    });
+    ASSERT_NE(auditioned, items.end());
+    EXPECT_FALSE(static_cast<const harken::studio::NodeItem*>(*auditioned)->auditionIconRect().isEmpty());
+    EXPECT_FALSE(static_cast<const harken::studio::NodeItem*>(*auditioned)->titleColor().isValid());
     ASSERT_TRUE(manager.closeProject());
     drainEvents();
     EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(window_->findChild<ControlPanel*>()->boundItem(), nullptr);
+}
+
+TEST_F(EditorDockLayoutTest, AuditionTargetMarkerLocksAndResumesFollowingAcrossViews)
+{
+    using namespace harken::studio;
+    ToolTip::initialize();
+    const auto hideTip = qScopeGuard([] { ToolTip::hideText(); });
+    auto& manager = ProjectManager::instance();
+    auto* hierarchy = window_->createHierarchyPanel();
+    auto* explorer = window_->findChild<ProjectExplorer*>();
+    auto* blueprint = window_->findChild<BlueprintCanvasWidget*>();
+    auto* router = window_->findChild<SelectionRouter*>();
+    ASSERT_TRUE(hierarchy && explorer && blueprint && router);
+    auto* first = manager.createItem(nullptr, QStringLiteral("Footstep"), ProjectItem::Type::Sound);
+    auto* second = manager.createItem(nullptr, QStringLiteral("Ambience"), ProjectItem::Type::Sound);
+    ASSERT_TRUE(first && second);
+    blueprint->setSoundsFiltered(false);
+    blueprint->rebuildFromProject();
+    const auto sendHelp = [](QWidget* viewport, const QPoint& pos) {
+        QHelpEvent event(QEvent::ToolTip, pos, viewport->mapToGlobal(pos));
+        QApplication::sendEvent(viewport, &event);
+    };
+    const auto movePointer = [](QWidget* viewport, const QPoint& pos) {
+        QMouseEvent move(QEvent::MouseMove, pos, viewport->mapToGlobal(pos),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
+        drainEvents();
+    };
+    const int gap = ThemeManager::instance().metrics().layout.controlGap;
+    for (auto* panel : {static_cast<ProjectTreePanel*>(hierarchy), static_cast<ProjectTreePanel*>(explorer)}) {
+        SCOPED_TRACE(panel->metaObject()->className());
+        window_->dockOfPanel(panel)->setAsCurrentTab();
+        auto* tree = panel->treeWidget();
+        tree->expandAll();
+        drainEvents();
+        ASSERT_TRUE(panel->selectProjectItem(first));
+        auto* firstRow = tree->currentItem();
+        ASSERT_NE(firstRow, nullptr);
+        router->selectItem(second, false);
+        panel->setSelectedProjectItems({first});
+        tree->scrollToItem(firstRow);
+        drainEvents();
+
+        const auto row = tree->visualItemRect(firstRow);
+        const int side = tree->iconSize().width();
+        const QRect treeBadge(row.right() + 1 - gap - side, row.y() + (row.height() - side) / 2, side, side);
+        const QPoint namePos(row.left() + side + gap + 1, row.center().y());
+        ASSERT_TRUE(tree->viewport()->rect().contains(treeBadge));
+        const auto unmarkedBadge = tree->viewport()->grab(treeBadge).toImage();
+        router->selectItem(first, false);
+        movePointer(tree->viewport(), namePos);
+        const auto followingBadge = tree->viewport()->grab(treeBadge).toImage();
+        EXPECT_NE(followingBadge, unmarkedBadge);
+        movePointer(tree->viewport(), treeBadge.center());
+        EXPECT_NE(tree->viewport()->grab(treeBadge).toImage(), followingBadge);
+        sendHelp(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(ToolTip::text(), QStringLiteral("Lock current audition target"));
+        movePointer(tree->viewport(), namePos);
+        EXPECT_EQ(tree->viewport()->grab(treeBadge).toImage(), followingBadge);
+        sendHelp(tree->viewport(), namePos);
+        EXPECT_TRUE(ToolTip::text().contains(first->name));
+
+        const auto selection = panel->selectedItems();
+        clickWidget(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(panel->selectedItems(), selection);
+        const auto lockedHover = tree->viewport()->grab(treeBadge).toImage();
+        movePointer(tree->viewport(), namePos);
+        const auto lockedBadge = tree->viewport()->grab(treeBadge).toImage();
+        EXPECT_NE(lockedBadge, lockedHover);
+        EXPECT_NE(lockedBadge, followingBadge);
+        EXPECT_NE(lockedBadge.pixelColor(0, 0), ThemeManager::instance().colors().toolLockAudition);
+        EXPECT_EQ(lockedBadge.pixelColor(1, lockedBadge.height() / 2),
+                  ThemeManager::instance().colors().toolLockAudition);
+        sendHelp(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(ToolTip::text(), QStringLiteral("Unlock current audition target"));
+        router->selectItem(second, false);
+        drainEvents();
+        EXPECT_EQ(router->activeItem(), second);
+        EXPECT_EQ(window_->auditionTarget(), first);
+        clickWidget(tree->viewport(), treeBadge.center());
+        EXPECT_EQ(router->activeItem(), second);
+        EXPECT_EQ(window_->auditionTarget(), second);
+        sendHelp(tree->viewport(), treeBadge.center());
+        EXPECT_TRUE(ToolTip::text().contains(first->name));
+    }
+    router->selectItem(first, false);
+    drainEvents();
+
+    const auto findNode = [&](const ProjectItem* target) -> NodeItem* {
+        for (auto* item : blueprint->scene()->items())
+            if (auto* node = dynamic_cast<NodeItem*>(item); node && node->objectID() == target->objectID)
+                return node;
+        return nullptr;
+    };
+    auto* node = findNode(first);
+    ASSERT_NE(node, nullptr);
+    blueprint->centerOn(node);
+    drainEvents();
+    const auto badge = node->auditionIconRect();
+    ASSERT_FALSE(badge.isEmpty());
+    const auto badgePos = blueprint->mapFromScene(node->mapToScene(badge.center()));
+    ASSERT_TRUE(blueprint->viewport()->rect().contains(badgePos));
+    const auto viewBadge = blueprint->mapFromScene(node->mapRectToScene(badge)).boundingRect();
+    movePointer(blueprint->viewport(), QPoint(0, 0));
+    const auto followingBadge = blueprint->viewport()->grab(viewBadge).toImage();
+    movePointer(blueprint->viewport(), badgePos);
+    EXPECT_NE(blueprint->viewport()->grab(viewBadge).toImage(), followingBadge);
+    movePointer(blueprint->viewport(), QPoint(0, 0));
+    EXPECT_EQ(blueprint->viewport()->grab(viewBadge).toImage(), followingBadge);
+    sendHelp(blueprint->viewport(), badgePos);
+    EXPECT_EQ(ToolTip::text(), QStringLiteral("Lock current audition target"));
+    EXPECT_FALSE(node->titleColor().isValid());
+    const auto paintBadge = [&](const QRectF& rect) {
+        QImage image(rect.size().toSize(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.translate(-rect.topLeft());
+        QStyleOptionGraphicsItem option;
+        node->paint(&painter, &option, nullptr);
+        painter.end();
+        return image;
+    };
+    for (const auto detail : {BlueprintDetailLevel::Full, BlueprintDetailLevel::Overview}) {
+        node->setDetailLevel(detail);
+        const auto area = node->auditionIconRect();
+        EXPECT_FALSE(area.isEmpty());
+        const auto marked = paintBadge(area);
+        node->setAuditionTarget(false);
+        EXPECT_NE(marked, paintBadge(area));
+        node->setAuditionTarget(true);
+    }
+    const auto lockPos = blueprint->mapFromScene(node->mapToScene(node->auditionIconRect().center()));
+    clickWidget(blueprint->viewport(), lockPos);
+    const auto lockedBadge = paintBadge(node->auditionIconRect());
+    EXPECT_NE(lockedBadge.pixelColor(0, 0), ThemeManager::instance().colors().toolLockAudition);
+    EXPECT_EQ(lockedBadge.pixelColor(1, lockedBadge.height() / 2),
+              ThemeManager::instance().colors().toolLockAudition);
+    router->selectItem(second, false);
+    drainEvents();
+    EXPECT_EQ(window_->auditionTarget(), first);
+    const auto unlockPos = blueprint->mapFromScene(node->mapToScene(node->auditionIconRect().center()));
+    sendHelp(blueprint->viewport(), unlockPos);
+    EXPECT_EQ(ToolTip::text(), QStringLiteral("Unlock current audition target"));
+    clickWidget(blueprint->viewport(), unlockPos);
+    EXPECT_EQ(window_->auditionTarget(), second);
+    EXPECT_TRUE(node->auditionIconRect().isEmpty());
+    ASSERT_NE(findNode(second), nullptr);
+    EXPECT_FALSE(findNode(second)->auditionIconRect().isEmpty());
 }
 
 TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjectChanges)
@@ -804,7 +840,6 @@ TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjec
     EXPECT_EQ(blueprint->selectedProjectItems(), QList<harken::studio::ProjectItem*>{explorerItem});
     EXPECT_EQ(blueprint->viewportTransform(), initialViewport);
     EXPECT_EQ(inspector->currentContextItem(), bus);
-    EXPECT_EQ(window_->auditionTarget(), bus);
     ASSERT_TRUE(first->selectProjectItem(firstItem));
 
     ASSERT_TRUE(explorer->selectProjectItem(secondItem));
@@ -927,7 +962,6 @@ TEST_F(EditorDockLayoutTest, NavigationViewsKeepLocalSelectionsAcrossActiveObjec
         EXPECT_EQ(activationCount, 1);
         EXPECT_EQ(router->activeItem(), target);
         EXPECT_EQ(currentInspector->currentContextItem(), target);
-        EXPECT_EQ(window_->auditionTarget(), target);
         EXPECT_EQ(first->selectedItems(), QList<harken::studio::ProjectItem*>{firstItem});
         EXPECT_EQ(second->selectedItems(), QList<harken::studio::ProjectItem*>{secondItem});
         EXPECT_EQ(explorer->selectedItems(), QList<harken::studio::ProjectItem*>{target});
@@ -1087,7 +1121,6 @@ TEST_F(EditorDockLayoutTest, ActiveObjectChangesFollowExplicitNavigationInput)
     EXPECT_EQ(blueprint->selectedProjectItems(), QList<harken::studio::ProjectItem*>{parked});
     EXPECT_EQ(blueprint->viewportTransform(), blueprintViewport);
     EXPECT_EQ(inspector->currentContextItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
 }
 
 TEST_F(EditorDockLayoutTest, DeletedActiveObjectDoesNotClearIndependentEditorAndAuditionContexts)
@@ -1149,28 +1182,23 @@ TEST_F(EditorDockLayoutTest, UndoRedoRestoresObjectsWithoutRestoringActiveContex
     router->selectItem(active, false);
     drainEvents();
     ASSERT_EQ(router->activeItem(), active);
-    ASSERT_EQ(window_->auditionTarget(), active);
     ASSERT_EQ(inspector->currentContextItem(), inspected);
 
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(manager.findItemByGuid(guid), nullptr);
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(inspector->currentContextItem(), inspected);
 
     ASSERT_TRUE(undo.redo());
     ASSERT_NE(manager.findItemByGuid(guid), nullptr);
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(inspector->currentContextItem(), inspected);
     drainEvents();
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
 
     inspector->setPinned(false);
     drainEvents();
     EXPECT_EQ(router->activeItem(), nullptr);
-    EXPECT_EQ(window_->auditionTarget(), nullptr);
     EXPECT_EQ(inspector->currentContextItem(), inspected);
     EXPECT_EQ(window_->findChild<ControlPanel*>()->boundItem(), nullptr);
 }

@@ -11,6 +11,7 @@ PanelScrollArea::PanelScrollArea(QWidget* parent)
 {
     setWidgetResizable(true);
     setFrameShape(QFrame::NoFrame);
+    viewport()->setAutoFillBackground(false);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     QtControlSkin::setSemanticProperty(this, "scrollRole", QStringLiteral("panel"));

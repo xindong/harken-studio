@@ -13,16 +13,19 @@ namespace Harken
         private readonly string[] names;
         private readonly PackBootstrapSession.SharedPack[] owners;
         private bool refresh;
+        private HashSet<string> refreshedNames;
         private int count;
         private bool prepared;
         private bool preparing;
 
-        internal ActionPreparation(PackBootstrapSession owner, string[] names, bool refresh = false)
+        internal ActionPreparation(PackBootstrapSession owner, string[] names, bool refresh = false,
+            HashSet<string> refreshedNames = null)
         {
             this.owner = owner;
             this.names = names;
             owners = new PackBootstrapSession.SharedPack[names.Length];
             this.refresh = refresh;
+            this.refreshedNames = refreshedNames;
         }
 
         internal VnResult PrepareNamedDirectory()
@@ -51,12 +54,13 @@ namespace Harken
             preparing = true;
             try
             {
-                VnResult result = owner.AcquireActionPacks(names, owners, refresh);
+                VnResult result = owner.AcquireActionPacks(names, owners, refresh, 0, refreshedNames);
                 if (result == VnResult.VN_OK)
                 {
                     count = owners.Length;
                     prepared = true;
                     refresh = false;
+                    refreshedNames = null;
                 }
                 return result;
             }
@@ -78,12 +82,13 @@ namespace Harken
             preparing = true;
             try
             {
-                VnResult result = await owner.AcquireActionPacksAsync(names, owners, refresh, cancellation);
+                VnResult result = await owner.AcquireActionPacksAsync(names, owners, refresh, cancellation, refreshedNames);
                 if (result == VnResult.VN_OK)
                 {
                     count = owners.Length;
                     prepared = true;
                     refresh = false;
+                    refreshedNames = null;
                 }
                 return result;
             }
@@ -151,7 +156,7 @@ namespace Harken
             internal ulong NameRevision;
             internal ulong StableId { get => Binding.packStableId; set => Binding.packStableId = value; }
             internal ulong ContentHash { get => Binding.contentHash; set => Binding.contentHash = value; }
-            internal int ByteCount { get => (int)Binding.byteCount; set => Binding.byteCount = (ulong)value; }
+            internal long ByteCount { get => (long)Binding.byteCount; set => Binding.byteCount = (ulong)value; }
             internal ulong CallableFingerprint { get => Binding.executionFingerprint; set => Binding.executionFingerprint = value; }
             internal Pack Handle { get => new Pack(Binding.handle); set => Binding.handle = value.Handle; }
             public int Requests;
@@ -308,8 +313,6 @@ namespace Harken
                     packSource = null;
                     actionSources.Clear();
                     pendingActionSources.Clear();
-                    ownedArchive?.Dispose();
-                    ownedArchive = null;
                     packLocators = null;
                     directoryLease = null;
                     packOwners = Array.Empty<SharedPack>();

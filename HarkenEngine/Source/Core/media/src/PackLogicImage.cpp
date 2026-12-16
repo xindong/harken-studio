@@ -2,6 +2,7 @@
 #include <harken/core/BindingTransition.h>
 #include <harken_pack/PackBus.h>
 #include "harken/media/PackLogicImage.h"
+#include "harken/core/StableRowStorage.h"
 #include "harken/media/VorbisDecoder.h"
 
 #include "harken/core/CurrentWorldCodec.h"
@@ -14,6 +15,9 @@
 #include "harken/core/PlayablePropertyRuntime.h"
 #include "harken/media/PackMediaRange.h"
 #include "harken/media/StreamByteSource.h"
+#include "harken/media/ExternalMediaRoot.h"
+#include "harken/media/RuntimeMediaPlayback.h"
+#include "harken/media/RuntimeMedia.h"
 
 #include <algorithm>
 #include <exception>
@@ -26,6 +30,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <tuple>
 #include "harken/core/VariableExecutionFingerprint.h"
 #include <utility>
 
@@ -1040,6 +1045,8 @@ bool CanonicalKindLegal(std::uint32_t entryKind, std::uint32_t packKind,
                         bool sharedResidentOwner) {
     switch (entryKind) {
     case HK_PACK_ENTRY_KIND_MEDIA:
+    case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE:
+    case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA:
         return packKind == HK_PACK_KIND_CANONICAL_CONTENT;
     case HK_PACK_ENTRY_KIND_BUS:
     case HK_PACK_ENTRY_KIND_BUS_SEND:
@@ -1119,6 +1126,10 @@ struct SpanCanonicalSource {
     bool prepareVorbisAfterParse = false;
     std::uint32_t pairedMediaEntry = UINT32_MAX;
     std::uint64_t pairedMediaChecksum = 0;
+    void SetRuntimeMediaIdentity(std::uint64_t identity) noexcept {
+        artifact.hash = identity;
+        artifact.cursor = artifact.byteCount;
+    }
     std::uint64_t ByteCount() const noexcept { return artifact.byteCount; }
     const std::uint8_t* Data(std::uint64_t offset, std::uint64_t size) const noexcept {
         if (artifact.bytes == nullptr || offset > artifact.byteCount ||
@@ -1207,15 +1218,6 @@ struct SpanCanonicalSource {
 
 constexpr std::size_t kCanonicalReadWindowBytes = 63 * 1024;
 
-PackMediaDemand ResolvePackMediaDemand(const PackMediaDemandResolver* demand,
-    const PackCanonicalImage& image, VnSoundId soundId) {
-    if (demand != nullptr && demand->resolve != nullptr)
-        return demand->resolve(demand->ctx, image, soundId);
-    bool streamed = false;
-    return FindSoundStreaming(image.soundStreaming, soundId, &streamed) && streamed
-        ? PackMediaDemand::Stream : PackMediaDemand::Resident;
-}
-
 struct FileCanonicalSource {
     std::shared_ptr<const StreamByteSource> file;
     std::uint64_t fileBytes;
@@ -1224,8 +1226,9 @@ struct FileCanonicalSource {
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates;
     std::vector<PCMRegistry::PreparedPackSamples>* output;
     const PackCanonicalReadHooksForTests* hooks;
-    const PackMediaDemandResolver* demand = nullptr;
     bool metadataOnly = false;
+    ExternalMediaRoot* mediaRoot = nullptr;
+    PackRuntimeMediaReadObserver* observer = nullptr;
     std::filesystem::path path;
     std::uint64_t hash = kFnv1a64OffsetBasis;
     bool retryWithBytes = false;
@@ -1235,6 +1238,7 @@ struct FileCanonicalSource {
     detail::PackDecodeCharge* outputStaging = nullptr;
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::vector<std::uint8_t>> metadata;
 
+    void SetRuntimeMediaIdentity(std::uint64_t identity) noexcept { hash = identity; }
     std::uint64_t ByteCount() const noexcept { return fileBytes; }
     const std::uint8_t* Data(std::uint64_t offset, std::uint64_t size) {
         if (offset > fileBytes || size > fileBytes - offset || size > SIZE_MAX)
@@ -1261,67 +1265,6 @@ struct FileCanonicalSource {
         // bytes are consumed into unpublished sample owners in Finish.
         return true;
     }
-    // Second bounded pass over one streamed blob: proves each chunk equals the
-    // bytes checked by the sequential pass and computes the PCM revision in
-    // frame/channel order.
-    VnResult PrepareStreamRange(const PackTocEntry& media, std::vector<std::uint64_t>&& checksums,
-                                std::vector<float>& staging,
-                                PCMRegistry::PreparedPackSamples* out,
-                                detail::PackDecodeCharge& completedStaging) {
-        auto range = std::make_shared<PackMediaRange>();
-        range->source = file;
-        range->blobOffset = media.blobOffset;
-        range->sampleRate = media.sampleRate;
-        range->channelCount = media.channelCount;
-        range->frameCount = media.frameCount;
-        range->packFlags = media.flags;
-        range->loop = CanonicalPcmLoop(media);
-        range->chunkFrames = kPackMediaRangeChunkFrames;
-        range->chunkChecksums = std::move(checksums);
-        const MediaPcmContentRevisionInputV1 input{range->sampleRate, range->channelCount,
-            range->frameCount, nullptr, 1, range->loop.startFrame, range->loop.endFrame};
-        auto revision = detail::BeginMediaPcmRevisionV1(input);
-        VnResult status = VN_OK;
-        for (std::uint32_t chunk = 0; chunk < range->chunkChecksums.size(); ++chunk) {
-            if (ReadPlanarMediaChunk(*file, range->blobOffset, range->frameCount,
-                    range->channelCount, range->chunkFrames, chunk, staging.data(), {}) !=
-                    StreamReadStatus::Ok ||
-                Fnv1a64(staging.data(), static_cast<std::size_t>(range->ChunkBytes())) !=
-                    range->chunkChecksums[chunk])
-                return VN_BAD_PACK;
-            if (status != VN_OK) continue;
-            const std::uint64_t first = static_cast<std::uint64_t>(chunk) * range->chunkFrames;
-            const auto valid = std::min<std::uint64_t>(range->chunkFrames, range->frameCount - first);
-            for (std::uint64_t frame = 0; frame < valid && status == VN_OK; ++frame) {
-                for (std::uint32_t ch = 0; ch < range->channelCount; ++ch) {
-                    std::uint32_t bits = 0;
-                    if (!detail::ReadMediaPcmRevisionBitsV1(
-                            staging.data() + static_cast<std::size_t>(ch) * range->chunkFrames,
-                            frame, &bits)) {
-                        status = VN_INVALID_ARG;
-                        break;
-                    }
-                    revision.AddU32(bits);
-                }
-            }
-        }
-        if (status != VN_OK) return status;
-        range->contentRevision = detail::FinishMediaPcmRevisionV1(revision, input);
-        const PCMRegistry::PreparedPackSamples* equal = nullptr;
-        for (const auto* prior : equalCandidates) {
-            if (prior == nullptr || !prior->IsPrepared() || prior->SoundId() != media.soundId) continue;
-            const auto match = MatchMediaContent(prior->View(), prior->Range(), {}, range.get());
-            if (match == MediaContentMatch::LeftFailed || match == MediaContentMatch::RightFailed)
-                return VN_BAD_PACK;
-            if (match == MediaContentMatch::Equal) equal = prior;
-            break;
-        }
-        // The checksum table was charged before it was built; a shared entry
-        // drops this table and its charge.
-        if (equal == nullptr) completedStaging.Add(sizeof(PackMediaRange));
-        else completedStaging.Release(detail::DecodeBytes(range->chunkChecksums.size(), sizeof(std::uint64_t)));
-        return registry.PreparePackRangeSamples(media.soundId, std::move(range), out, equal);
-    }
     VnResult Finish(PackCanonicalImage& image,
                    std::vector<std::pair<std::uint64_t, std::uint64_t>>& ranges) {
         std::sort(ranges.begin(), ranges.end());
@@ -1336,30 +1279,20 @@ struct FileCanonicalSource {
             previousEnd = range.first + range.second;
         }
         if (metadataOnly) return VN_OK;
-        detail::PackDecodeCharge scanScratch(scratch.Budget());
-        std::vector<std::uint8_t> streamed;
-        detail::DecodeResize(streamed, image.media.size(), scanScratch);
-        std::uint64_t residentBytes = fileBytes;
-        std::uint32_t maxStreamChannels = 0;
-        for (std::size_t i = 0; i < image.media.size(); ++i) {
-            streamed[i] = image.media[i].sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR &&
-                ResolvePackMediaDemand(demand, image, image.media[i].soundId) ==
-                PackMediaDemand::Stream;
-            if (streamed[i] != 0) {
-                residentBytes -= image.media[i].blobBytes;
-                maxStreamChannels = std::max<std::uint32_t>(maxStreamChannels, image.media[i].channelCount);
-            }
+        if (!image.soundMediaReferences.empty()) {
+            detail::PackDecodeCharge local(scratch.Budget());
+            return PreparePackRuntimeMedia(image, file, registry, mediaRoot, *output,
+                outputStaging ? *outputStaging : local, maxResidentBytes, observer);
         }
-        if (residentBytes > maxResidentBytes) return VN_PACK_RESIDENT_CAPACITY;
-        encoded.Add(residentBytes);
+        detail::PackDecodeCharge scanScratch(scratch.Budget());
+        if (fileBytes > maxResidentBytes) return VN_PACK_RESIDENT_CAPACITY;
+        encoded.Add(fileBytes);
         std::vector<PCMRegistry::PackSampleBuilder> builders;
         detail::DecodeResize(builders, image.media.size(), scanScratch);
         std::vector<std::vector<std::uint8_t>> compressed;
         if (std::any_of(image.media.begin(), image.media.end(), [](const auto& row) {
                 return row.sampleFormat == HK_PACK_SAMPLE_FORMAT_VORBIS_RESIDENT;
             })) detail::DecodeResize(compressed, image.media.size(), scanScratch);
-        std::vector<PlanarChunkChecksumBuilder> chunkSums;
-        detail::DecodeResize(chunkSums, image.media.size(), scanScratch);
         detail::PackDecodeCharge completedStaging(scratch.Budget());
         std::vector<PCMRegistry::PreparedPackSamples> completed;
         detail::DecodeResize(completed, image.media.size(), completedStaging);
@@ -1379,12 +1312,20 @@ struct FileCanonicalSource {
         });
         // Physical input and the builder's 1 KiB prefix workspace share the
         // same 64 KiB budget, independent of media size.
-        std::array<float, kCanonicalReadWindowBytes / sizeof(float)> window;
+        // Release the scan pages immediately instead of growing the caller's stack.
+        detail::StablePageReservation scanPages;
+        if (!scanPages.Reserve(kCanonicalReadWindowBytes, alignof(float)) ||
+            !scanPages.CommitThrough(kCanonicalReadWindowBytes)) {
+            retryWithBytes = true;
+            return VN_BACKPRESSURE;
+        }
+        const std::span<float, kCanonicalReadWindowBytes / sizeof(float)> window(
+            static_cast<float*>(scanPages.Address()), kCanonicalReadWindowBytes / sizeof(float));
         auto cached = metadata.begin();
         std::size_t currentMedia = 0;
         for (std::uint64_t offset = 0; offset < fileBytes;) {
-            const auto count = static_cast<std::size_t>(
-                std::min<std::uint64_t>(sizeof(window), fileBytes - offset));
+            auto count = static_cast<std::size_t>(
+                std::min<std::uint64_t>(kCanonicalReadWindowBytes, fileBytes - offset));
             if (hooks != nullptr && hooks->beforeSequentialRead != nullptr)
                 hooks->beforeSequentialRead(hooks->userData, offset);
             if (ReadStreamBytes(*file, offset, window.data(), count, {}) != StreamReadStatus::Ok)
@@ -1438,14 +1379,7 @@ struct FileCanonicalSource {
                     continue;
                 }
                 if (cursor % alignof(float) != 0 || step % sizeof(float) != 0) return VN_BAD_PACK;
-                if (position == media.blobOffset && streamed[index] != 0) {
-                    completedStaging.Add(detail::DecodeBytes(
-                        PackMediaChunkCount(media.frameCount, kPackMediaRangeChunkFrames),
-                        sizeof(std::uint64_t)));
-                    if (!chunkSums[index].Begin(media.frameCount, media.channelCount,
-                                                kPackMediaRangeChunkFrames))
-                        return VN_BAD_PACK;
-                } else if (position == media.blobOffset) {
+                if (position == media.blobOffset) {
                     VnPCMDesc shape{};
                     shape.structSize = sizeof(shape);
                     shape.sampleRate = media.sampleRate;
@@ -1456,7 +1390,7 @@ struct FileCanonicalSource {
                     const PCMRegistry::PreparedPackSamples* candidate = nullptr;
                     for (std::size_t priorOrder = 0; priorOrder < currentMedia; ++priorOrder) {
                         const auto prior = physicalOrder[priorOrder];
-                        if (image.media[prior].soundId != media.soundId || streamed[prior] != 0 ||
+                        if (image.media[prior].soundId != media.soundId ||
                             image.media[prior].sampleFormat != HK_PACK_SAMPLE_FORMAT_F32_PLANAR) continue;
                         if (!completed[prior].IsPrepared() && sampleStatus[prior] == VN_OK)
                             sampleStatus[prior] = builders[prior].Complete(&completed[prior]);
@@ -1482,9 +1416,7 @@ struct FileCanonicalSource {
                                                 hash, checksums[index]);
                 hash = hashes[0];
                 checksums[index] = hashes[1];
-                if (streamed[index] != 0) {
-                    chunkSums[index].Add(bytes + cursor, step);
-                } else if (sampleStatus[index] == VN_OK) {
+                if (sampleStatus[index] == VN_OK) {
                     const auto appended = builders[index].Append(window.data() + cursor / sizeof(float),
                                                                   step / sizeof(float));
                     if (appended != VN_OK && appended != VN_INVALID_ARG) {
@@ -1519,15 +1451,14 @@ struct FileCanonicalSource {
                     bool(view.loop.endFrame) != bool(media.flags & HK_PACK_MEDIA_FLAG_LOOPABLE)) return VN_BAD_PACK;
                 completedStaging.Add(view.encoded->ResidentBytes() - media.blobBytes);
             }
-            if (streamed[i] != 0 && !chunkSums[i].Complete()) return VN_BAD_PACK;
         }
         // Retain the existing independent revision chains across two final
         // owners. This never keeps another complete PCM representation.
         for (std::size_t order = 0; order < physicalOrder.size(); ++order) {
             const auto index = physicalOrder[order];
-            if (streamed[index] != 0 || sampleStatus[index] != VN_OK || completed[index].IsPrepared())
+            if (sampleStatus[index] != VN_OK || completed[index].IsPrepared())
                 continue;
-            if (order + 1 < physicalOrder.size() && streamed[physicalOrder[order + 1]] == 0 &&
+            if (order + 1 < physicalOrder.size() &&
                 image.media[physicalOrder[order + 1]].sampleFormat == HK_PACK_SAMPLE_FORMAT_F32_PLANAR) {
                 const auto following = physicalOrder[order + 1];
                 VnResult results[2]{};
@@ -1540,18 +1471,6 @@ struct FileCanonicalSource {
                 }
             }
             sampleStatus[index] = builders[index].Complete(&completed[index]);
-        }
-        if (maxStreamChannels != 0) {
-            std::vector<float> staging;
-            detail::DecodeResize(staging,
-                static_cast<std::size_t>(kPackMediaRangeChunkFrames) * maxStreamChannels, scanScratch);
-            for (const auto index : physicalOrder) {
-                if (streamed[index] == 0) continue;
-                const auto prepared = PrepareStreamRange(image.media[index], chunkSums[index].Take(),
-                    staging, &completed[index], completedStaging);
-                if (prepared == VN_BAD_PACK) return prepared;
-                sampleStatus[index] = prepared;
-            }
         }
         for (std::size_t i = 0; i < image.media.size(); ++i) {
             if (sampleStatus[i] != VN_OK) return sampleStatus[i];
@@ -1602,7 +1521,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
 
     PackCanonicalImage image;
     image.staging = detail::PackDecodeCharge(budget);
-    std::array<std::size_t, 10> requestedSlots{};
+    std::array<std::size_t, 12> requestedSlots{};
     image.packKind = header.packKind;
 
     std::uint64_t attachmentOrdinal = 0;
@@ -1610,6 +1529,7 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
     std::uint64_t busEffectOrdinal = 0;
     std::uint64_t dynamicRouteOrdinal = 0;
     std::uint64_t dependencyOrdinal = 0;
+    std::vector<VnObjectId> spatialSounds;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
     detail::DecodeReserve(ranges, static_cast<std::size_t>(header.entryCount) * 2, scratch);
 
@@ -1673,6 +1593,16 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return VN_BAD_PACK;
             }
             const ContainerWorldInstallViewV1 decodedView = *body.ProductionView();
+            constexpr auto spatialSlot = HK_PACK_PROPERTY_SPATIAL_IS3D_ENABLED - 1;
+            for (std::uint32_t j = 0; j < decodedView.playablePropertyCount; ++j) {
+                const auto& property = decodedView.playableProperties[j];
+                if (property.contentPropertyKind == playableproperties::ContentPropertyKindV1::Sound &&
+                    property.payload.values[spatialSlot].bits != 0) {
+                    scratch.AddRows<VnObjectId>(1);
+                    spatialSounds.push_back(property.stableId);
+                }
+            }
+            std::sort(spatialSounds.begin(), spatialSounds.end());
             if (binding != nullptr) {
                 const auto root = binding->rootActionId;
                 bool found = false;
@@ -1695,8 +1625,6 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 payload + partitionHeader.headerBytes,
                 payload + partitionHeader.headerBytes +
                     static_cast<std::size_t>(partitionHeader.bodyBytes));
-            detail::DecodeReserve(image.soundStreaming, decodedView.playablePropertyCount, image.staging);
-            CollectSoundStreaming(decodedView, &image.soundStreaming);
             image.hasPartition = true;
             break;
         }
@@ -1782,6 +1710,37 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
                 return parsed;
             }
             image.hasVariableRequirements = true;
+            break;
+        }
+        case HK_PACK_ENTRY_KIND_SOUND_MEDIA_REFERENCE: {
+            if (entry.id == VnObjectId{} || entry.relationOrdinal ||
+                entry.size < sizeof(HkPackSoundMediaReference)) return VN_BAD_PACK;
+            PackSoundMediaReference ref{entry.id, LoadObjectId(payload), LoadLE32(payload + 16), LoadLE32(payload + 20)};
+            const auto length = LoadLE32(payload + 24);
+            if (ref.mediaId == VnObjectId{} || LoadLE32(payload + 28) ||
+                ref.location > HK_PACK_MEDIA_LOCATION_EXTERNAL || ref.loadMode > HK_PACK_MEDIA_LOAD_STREAM ||
+                entry.size - sizeof(HkPackSoundMediaReference) != length) return VN_BAD_PACK;
+            if (length) {
+                image.staging.Add(length);
+                ref.language.assign(reinterpret_cast<const char*>(payload + sizeof(HkPackSoundMediaReference)), length);
+                std::filesystem::path component;
+                if (!TryMakeUtf8Path(ref.language.c_str(), &component) || ref.language.back() == '.' ||
+                    ref.language.back() == ' ' || std::any_of(ref.language.begin(), ref.language.end(), [](unsigned char ch) {
+                        return ch < 32 || ch == 127 || ch == '/' || ch == '\\' || ch == ':' ||
+                               ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|';
+                    })) return VN_BAD_PACK;
+            }
+            detail::DecodeAppend(image.soundMediaReferences, std::move(ref), image.staging, requestedSlots[10]);
+            break;
+        }
+        case HK_PACK_ENTRY_KIND_EMBEDDED_MEDIA: {
+            if (entry.id == VnObjectId{} || entry.relationOrdinal || entry.size != sizeof(HkPackEmbeddedMedia))
+                return VN_BAD_PACK;
+            PackEmbeddedMedia blob{entry.id, LoadLE64(payload), LoadLE64(payload + 8), LoadLE64(payload + 16)};
+            if (blob.offset < dirEnd || blob.offset % HK_PACK_BLOB_ALIGN || blob.offset > fileBytes ||
+                !blob.byteCount || blob.byteCount > fileBytes - blob.offset) return VN_BAD_PACK;
+            ranges.emplace_back(blob.offset, blob.byteCount);
+            detail::DecodeAppend(image.embeddedMedia, blob, image.staging, requestedSlots[11]);
             break;
         }
         case HK_PACK_ENTRY_KIND_MEDIA: {
@@ -2008,6 +1967,44 @@ VnResult ParsePackCanonicalCore(Source& source, PackCanonicalImage* out,
             return VN_BAD_PACK;
         }
     }
+    if (!image.embeddedMedia.empty() || !image.soundMediaReferences.empty()) {
+        if (!image.media.empty() || image.soundMediaReferences.empty()) return VN_BAD_PACK;
+        auto& refs = image.soundMediaReferences;
+        auto& embedded = image.embeddedMedia;
+        std::sort(refs.begin(), refs.end(), [](const auto& a, const auto& b) { return a.soundId < b.soundId; });
+        std::sort(embedded.begin(), embedded.end(), [](const auto& a, const auto& b) { return a.mediaId < b.mediaId; });
+        if (std::adjacent_find(refs.begin(), refs.end(), [](const auto& a, const auto& b) {
+                return a.soundId == b.soundId; }) != refs.end() ||
+            std::adjacent_find(embedded.begin(), embedded.end(), [](const auto& a, const auto& b) {
+                return a.mediaId == b.mediaId; }) != embedded.end()) return VN_BAD_PACK;
+        std::sort(ranges.begin(), ranges.end());
+        auto previousEnd = dirEnd;
+        for (const auto& [offset, count] : ranges) {
+            if (offset < previousEnd) return VN_BAD_PACK;
+            previousEnd = offset + count;
+        }
+        std::vector<std::uint8_t> used;
+        detail::DecodeResize(used, embedded.size(), scratch);
+        detail::DecodeReserve(image.media, refs.size(), image.staging);
+        for (auto& ref : refs) {
+            ref.spatialized = std::binary_search(spatialSounds.begin(), spatialSounds.end(), ref.soundId);
+            PackTocEntry row{};
+            row.soundId = ref.soundId;
+            row.explicitMediaReference = true;
+            if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED) {
+                auto found = std::lower_bound(embedded.begin(), embedded.end(), ref.mediaId,
+                    [](const auto& item, VnObjectId id) { return item.mediaId < id; });
+                if (found == embedded.end() || found->mediaId != ref.mediaId) return VN_BAD_PACK;
+                used[static_cast<std::size_t>(found - embedded.begin())] = 1;
+                row.blobOffset = found->offset;
+                row.blobBytes = found->byteCount;
+                row.blobChecksum = found->metadataHash;
+            }
+            image.media.push_back(row);
+        }
+        if (std::find(used.begin(), used.end(), 0) != used.end()) return VN_BAD_PACK;
+        source.SetRuntimeMediaIdentity(Fnv1a64(bytes, kPackBytes<HkPackFileHeader>));
+    }
     const auto finished = source.Finish(image, ranges);
     if (finished != VN_OK) return finished;
     *out = std::move(image);
@@ -2058,7 +2055,7 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    const PackMediaDemandResolver* demand, bool metadataOnly);
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer);
 
 } // namespace
 
@@ -2068,7 +2065,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    const PackMediaDemandResolver* demand, bool metadataOnly) try {
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer) try {
     if (budget != nullptr && sampleStaging == nullptr) return VN_INVALID_ARG;
     if (retryWithBytes != nullptr) *retryWithBytes = false;
     if (out == nullptr || samples == nullptr || byteCount == nullptr || artifactHash == nullptr)
@@ -2079,7 +2076,7 @@ VnResult ReadPackCanonicalFile(const char* utf8Path, PCMRegistry& registry,
     if (file == nullptr) return VN_BAD_PACK;
     return ReadPackCanonicalOpened(std::move(file), std::move(path), registry, out, samples,
         byteCount, artifactHash, maxBytes, equalCandidates, retryWithBytes, hooks, budget,
-        sampleStaging, demand, metadataOnly);
+        sampleStaging, metadataOnly, mediaRoot, observer);
 } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::PackStorage);
     return VN_PACK_RESIDENT_CAPACITY;
 }
@@ -2090,8 +2087,8 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
     std::uint64_t* byteCount, std::uint64_t* artifactHash, std::uint64_t maxBytes,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const detail::PackDecodeBudget& budget,
-    detail::PackDecodeCharge* sampleStaging, const PackMediaDemandResolver* demand,
-    bool metadataOnly) try {
+    detail::PackDecodeCharge* sampleStaging,
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer) try {
     if (budget != nullptr && sampleStaging == nullptr) return VN_INVALID_ARG;
     if (retryWithBytes != nullptr) *retryWithBytes = false;
     if (source == nullptr || out == nullptr || samples == nullptr || byteCount == nullptr ||
@@ -2099,7 +2096,7 @@ VnResult ReadPackCanonicalSource(std::shared_ptr<const StreamByteSource> source,
         return VN_INVALID_ARG;
     return ReadPackCanonicalOpened(std::move(source), {}, registry, out, samples, byteCount,
         artifactHash, maxBytes, equalCandidates, retryWithBytes, nullptr, budget, sampleStaging,
-        demand, metadataOnly);
+        metadataOnly, mediaRoot, observer);
 } catch (const std::bad_alloc&) { harken::detail::RecordCurrentLogicAllocFailure(harken::detail::LogicAllocSite::PackStorage);
     return VN_PACK_RESIDENT_CAPACITY;
 }
@@ -2113,11 +2110,13 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
     std::span<const PCMRegistry::PreparedPackSamples* const> equalCandidates,
     bool* retryWithBytes, const PackCanonicalReadHooksForTests* hooks,
     const detail::PackDecodeBudget& budget, detail::PackDecodeCharge* sampleStaging,
-    const PackMediaDemandResolver* demand, bool metadataOnly) {
+    bool metadataOnly, ExternalMediaRoot* mediaRoot, PackRuntimeMediaReadObserver* observer) {
     const auto size = file->ByteCount();
     if (size == 0 || size > SIZE_MAX) return VN_BAD_PACK;
     FileCanonicalSource source{std::move(file), size, maxBytes, registry, equalCandidates,
-                               samples, hooks, demand, metadataOnly};
+                               samples, hooks, metadataOnly, mediaRoot};
+    if (observer) observer->OnPackSource(source.file);
+    source.observer = observer;
     source.path = std::move(path);
     source.outputStaging = sampleStaging;
     source.scratch = detail::PackDecodeCharge(budget);
@@ -2133,30 +2132,155 @@ VnResult ReadPackCanonicalOpened(std::shared_ptr<const StreamByteSource> file,
 
 } // namespace
 
-void CollectSoundStreaming(const ContainerWorldInstallViewV1& view,
-                           std::vector<PackSoundStreamingRow>* out) {
-    using PropertyId = playableproperties::PlayablePropertyIdV1;
-    constexpr auto slot = static_cast<std::size_t>(PropertyId::StreamingMode) - 1;
-    for (std::uint32_t i = 0; i < view.playablePropertyCount; ++i) {
-        const auto& row = view.playableProperties[i];
-        if (row.contentPropertyKind != playableproperties::ContentPropertyKindV1::Sound) continue;
-        const bool present = (row.payload.presentMask & (UINT64_C(1) << slot)) != 0;
-        out->push_back({row.stableId,
-            present && static_cast<std::uint32_t>(row.payload.values[slot].bits) != 0});
+VnResult PreparePackRuntimeMedia(PackCanonicalImage& image, std::shared_ptr<const StreamByteSource> source,
+    PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes, PackRuntimeMediaReadObserver* observer) try {
+    if (image.soundMediaReferences.size() != image.media.size()) return VN_BAD_PACK;
+    detail::PackDecodeCharge ownership(staging.Budget()), scratch(staging.Budget());
+    std::vector<PCMRegistry::PreparedPackSamples> completed;
+    detail::DecodeResize(completed, image.media.size(), ownership);
+    using Identity = std::tuple<VnObjectId, std::uint32_t, std::uint32_t, std::string_view>;
+    std::map<Identity, std::size_t> prepared;
+    std::vector<std::uint16_t> formats;
+    detail::DecodeResize(formats, image.media.size(), scratch);
+    std::uint64_t residentBytes = 0;
+    std::set<const void*> sharedSettings;
+    ExternalMediaRoot::DirectoryIndex mediaDirectory;
+    for (std::size_t i = 0; i < completed.size(); ++i) {
+        const auto& ref = image.soundMediaReferences[i];
+        const auto& row = image.media[i];
+        const bool external = ref.location == HK_PACK_MEDIA_LOCATION_EXTERNAL;
+        const bool stream = ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM;
+        Identity identity{ref.mediaId, ref.location, ref.loadMode,
+            external ? std::string_view(ref.language) : std::string_view{}};
+        if (const auto prior = prepared.find(identity); prior != prepared.end()) {
+            completed[i] = completed[prior->second].ShareForSound(ref.soundId);
+            formats[i] = formats[prior->second];
+            continue;
+        }
+        std::shared_ptr<const PackMediaRange> range;
+        VnResult result;
+        if (external && stream) {
+            result = root ? root->Locate(ref.mediaId, ref.language, range, &mediaDirectory) : VN_CONTENT_NOT_LOADED;
+            if (observer) observer->OnLocate(ref, result, range);
+        } else {
+            auto bytes = source;
+            auto offset = row.blobOffset;
+            auto count = row.blobBytes;
+            if (external) {
+                result = root ? root->Open(ref.mediaId, ref.language, bytes, &mediaDirectory) : VN_CONTENT_NOT_LOADED;
+                if (observer) observer->OnOpen(ref, result, bytes);
+                if (result != VN_OK) return result;
+                offset = 0;
+                count = bytes->ByteCount();
+            }
+            if (!bytes) return VN_BAD_PACK;
+            const auto budget = staging.Budget();
+            const auto remaining = [&] {
+                return static_cast<std::size_t>(budget ? std::min<std::uint64_t>(budget->limit - budget->live, SIZE_MAX) : SIZE_MAX);
+            };
+            RuntimeMedia runtimeMedia;
+            const auto mediaBudget = remaining();
+            result = OpenRuntimeMedia(bytes, offset, count, mediaBudget, runtimeMedia);
+            if (result != VN_OK) return result;
+            if (!external && row.blobChecksum != runtimeMedia.metadataHash) return VN_BAD_PACK;
+            formats[i] = static_cast<std::uint16_t>(runtimeMedia.info.sampleFormat);
+            detail::PackDecodeCharge metadata(staging.Budget());
+            metadata.Add(runtimeMedia.metadataBytes);
+            if (stream) result = PrepareRuntimeMediaRange(registry.RuntimeMediaCodec(), runtimeMedia, mediaBudget, range, true);
+            else {
+                result = PrepareRuntimeMediaResident(registry, ref.soundId, runtimeMedia, completed[i], ownership);
+                if (result == VN_OK) {
+                    const auto cost = completed[i].Cost();
+                    if (cost.privateBytes > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
+                    residentBytes += cost.privateBytes;
+                    if (cost.settings && sharedSettings.insert(cost.settings).second) {
+                        scratch.AddRows<decltype(sharedSettings)::value_type>(1);
+                        if (cost.settingsBytes > maxResidentBytes - residentBytes) return VN_PACK_RESIDENT_CAPACITY;
+                        residentBytes += cost.settingsBytes;
+                    }
+                }
+            }
+            if (stream && result == VN_OK) ownership.Merge(std::move(metadata));
+        }
+        if (result != VN_OK) return result;
+        if (stream) {
+            result = registry.PreparePackRangeSamples(ref.soundId, std::move(range), &completed[i]);
+            if (result != VN_OK) return result;
+        }
+        scratch.AddRows<decltype(prepared)::value_type>(1);
+        prepared.emplace(identity, i);
     }
-    std::sort(out->begin(), out->end(),
-              [](const auto& a, const auto& b) { return a.soundId < b.soundId; });
+    for (std::size_t i = 0; i < completed.size(); ++i) {
+        const auto facts = completed[i].Facts();
+        if (!facts.Valid()) continue; // External stream metadata is resolved on first preparation.
+        const auto& ref = image.soundMediaReferences[i];
+        if (ref.location == HK_PACK_MEDIA_LOCATION_EXTERNAL && ref.loadMode == HK_PACK_MEDIA_LOAD_RESIDENT &&
+            ref.spatialized && facts.channelCount > 2) return VN_INVALID_ARG;
+        auto& row = image.media[i];
+        row.sampleFormat = formats[i];
+        row.sampleRate = facts.sampleRate;
+        row.channelCount = static_cast<std::uint16_t>(facts.channelCount);
+        row.frameCount = facts.frames;
+        row.flags = facts.loop.endFrame ? HK_PACK_MEDIA_FLAG_LOOPABLE : 0u;
+        row.loopStartFrame = facts.loop.startFrame;
+        row.loopEndFrame = facts.loop.endFrame;
+        if (image.soundMediaReferences[i].location == HK_PACK_MEDIA_LOCATION_EXTERNAL)
+            row.blobChecksum = facts.contentRevision;
+    }
+    samples = std::move(completed);
+    staging.Merge(std::move(ownership));
+    return VN_OK;
+} catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
+
+namespace {
+class PackSpanSource final : public StreamByteSource {
+public:
+    explicit PackSpanSource(std::span<const std::uint8_t> data,
+                            std::shared_ptr<const std::uint8_t[]> snapshot = {})
+        : data_(data), snapshot_(std::move(snapshot)) {}
+    std::uint64_t ByteCount() const noexcept override { return data_.size(); }
+    StreamReadResult ReadAt(std::uint64_t offset, void* out, std::size_t count,
+                            StreamReadCancellation cancel) const override {
+        if (cancel.IsCancelled()) return {StreamReadStatus::Cancelled, 0};
+        if (offset > data_.size() || count > data_.size() - offset) return {StreamReadStatus::IoError, 0};
+        if (count) std::memcpy(out, data_.data() + offset, count);
+        return {StreamReadStatus::Ok, count};
+    }
+private:
+    std::span<const std::uint8_t> data_;
+    std::shared_ptr<const std::uint8_t[]> snapshot_;
+};
 }
 
-bool FindSoundStreaming(const std::vector<PackSoundStreamingRow>& rows,
-                        VnSoundId soundId, bool* streamed) noexcept {
-    const auto found = std::lower_bound(rows.begin(), rows.end(), soundId,
-        [](const auto& row, VnSoundId id) { return row.soundId < id; });
-    if (found == rows.end() || found->soundId != soundId) return false;
-    if (streamed != nullptr) *streamed = found->streamed;
-    return true;
+std::shared_ptr<const StreamByteSource> MakePackSpanSource(std::span<const std::uint8_t> bytes,
+    std::shared_ptr<const std::uint8_t[]> lifetime) {
+    return std::make_shared<PackSpanSource>(bytes, std::move(lifetime));
 }
 
+VnResult ReadPackInspectionMetadata(const char* path, std::span<const std::uint8_t> bytes,
+    const detail::PackDecodeBudget& budget, PackCanonicalImage& image) {
+    auto source = path ? OpenStreamByteSource(path) : MakePackSpanSource(bytes);
+    if (!source) return VN_BAD_PACK;
+    PCMRegistry registry;
+    std::vector<PCMRegistry::PreparedPackSamples> unused;
+    detail::PackDecodeCharge staging(budget);
+    std::uint64_t fileBytes = 0, hash = 0;
+    return ReadPackCanonicalSource(std::move(source), registry, &image, &unused, &fileBytes,
+        &hash, 0, {}, nullptr, budget, &staging, true);
+}
+
+VnResult PreparePackRuntimeMediaSpan(PackCanonicalImage& image, std::span<const std::uint8_t> bytes,
+    PCMRegistry& registry, ExternalMediaRoot* root, std::vector<PCMRegistry::PreparedPackSamples>& samples,
+    detail::PackDecodeCharge& staging, std::uint64_t maxResidentBytes,
+    std::shared_ptr<const std::uint8_t[]> snapshot, PackRuntimeMediaReadObserver* observer) try {
+    if (!snapshot) for (const auto& ref : image.soundMediaReferences) {
+        if (ref.location == HK_PACK_MEDIA_LOCATION_EMBEDDED && ref.loadMode == HK_PACK_MEDIA_LOAD_STREAM)
+            return VN_CAPABILITY_UNAVAILABLE;
+    }
+    return PreparePackRuntimeMedia(image, MakePackSpanSource(bytes, std::move(snapshot)), registry,
+        root, samples, staging, maxResidentBytes, observer);
+} catch (const std::bad_alloc&) { return VN_PACK_RESIDENT_CAPACITY; }
 
 VnResult CheckPackClosure(const PackLogicImage& image,
                           const PackClosureResolver& resolver,

@@ -131,7 +131,6 @@ void AppendChassis(std::string* s, const ContentObject& obj) {
           " guid=" + Guid(c.guid) + " editorOrder=" + I(c.editorOrder) +
           " volume=" + F(c.volume) + " pitch=" + F(c.pitch) +
           " loopCount=" + U(c.loopCount) +
-          " streamingMode=" + U(c.streamingMode) +
           " outputBusVolume=" + F(c.outputBusVolume) + "\n";
     AppendSpatial(s, c.spatial);
     AppendReferenceSlots(s, c);

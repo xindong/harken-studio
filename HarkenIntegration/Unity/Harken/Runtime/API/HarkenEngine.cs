@@ -16,7 +16,7 @@ namespace Harken
     public static class HarkenEngine
     {
         private static int updateDepth;
-        internal static uint NativeAbiMinor { get; private set; }
+        internal static VnAbiVersionInfo NativeAbi { get; private set; }
         internal static bool IsUpdating => updateDepth != 0;
         internal static event Action OutermostUpdateReturned;
         internal static event Action Initialized;
@@ -40,6 +40,9 @@ namespace Harken
         public static VnResult QueryRuntimeFault(out RuntimeFaultInfo info)
             => RuntimeFaultDiagnostics.Query(out info);
 
+        internal static bool IsAtLeast(this VnAbiVersionInfo abi, uint major, uint minor) =>
+            abi.major > major || (abi.major == major && abi.minor >= minor);
+
         internal static bool TryGetAbi(out VnAbiVersionInfo abi)
         {
             abi = default;
@@ -57,7 +60,7 @@ namespace Harken
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             try
             {
-                if (TryGetAbi(out var abi) && abi.minor >= 5 &&
+                if (TryGetAbi(out var abi) && abi.IsAtLeast(1, 5) &&
                     HarkenNative.Vn_BeginOutputPreparation(config, out ulong ticket) == VnResult.VN_OK)
                     return ticket;
             }
@@ -95,7 +98,7 @@ namespace Harken
 #endif
                 result = HarkenNative.Vn_Init(config);
             if (result != VnResult.VN_OK) return result;
-            NativeAbiMinor = abi.minor;
+            NativeAbi = abi;
             VariableGameplay.NotifySessionChanged();
             Initialized?.Invoke();
             return result;

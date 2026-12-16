@@ -215,9 +215,12 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
             {QStringLiteral("built_pack_count"), result.builtPackCount},
             {QStringLiteral("skipped_pack_count"), result.skippedPackCount},
             {QStringLiteral("removed_pack_count"), result.removedPackCount},
+            {QStringLiteral("resident_media_count"), result.residentMediaCount},
+            {QStringLiteral("resident_media_bytes"), result.residentMediaBytes},
             {QStringLiteral("media_cache_hits"), result.mediaCacheHits},
             {QStringLiteral("media_conversions"), result.mediaConversions},
             {QStringLiteral("media"), result.media},
+            {QStringLiteral("publicationPlan"), result.publicationPlan},
             {QStringLiteral("outputs"), result.outputs},
             {QStringLiteral("records"), records}});
         if (!result.success && firstError.isEmpty()) firstError = result.error;

@@ -1,4 +1,5 @@
 #include "TimelineCanvas.h"
+#include "Widgets/Common/AmbientLightLayer.h"
 #include "Core/ThemeLayout.h"
 
 #include "TimelineEditorPanel.h"
@@ -12,6 +13,7 @@
 #include "Core/LanguageContextService.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
+#include "Core/QtControlSkin.h"
 #include "Core/ShortcutManager.h"
 #include "Core/SoundSourceEditing.h"
 #include "Core/ThemeManager.h"
@@ -78,6 +80,7 @@ TimelineCanvas::TimelineCanvas(TimelineEditorPanel* panel, QWidget* parent)
     : QWidget(parent)
     , panel_(panel)
 {
+    AmbientLightLayer::exclude(this);
     setObjectName(QStringLiteral("timelineLaneViewport"));
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
@@ -321,22 +324,19 @@ TimelineStyleView TimelineCanvas::styleView() const
 {
     TimelineStyleView style;
     const auto snapshot = ThemeManager::instance().snapshot();
-    style.canvasBackground = snapshot->ui.colors.bgPrimary;
-    style.canvasBorder = snapshot->ui.colors.borderPrimary;
+    style.canvasBackground = snapshot->ui.colors.canvasBackground;
+    style.canvasBorder = snapshot->domains.timeline.border;
     style.placeholderText = snapshot->ui.colors.textSecondary;
     style.axisText = snapshot->ui.colors.textSecondary;
-    style.axisTick = snapshot->ui.colors.borderTick;
-    style.trackBackground = snapshot->ui.colors.trackBackground;
-    style.trackBackgroundAlt = snapshot->ui.colors.trackBackgroundAlt;
     style.timeline = snapshot->domains.timeline;
     style.music = snapshot->domains.music;
     style.waveform = snapshot->domains.waveform;
     style.waveformExponent = panel_->viewKind() == TimelineEditorPanel::ViewKind::Track
         ? panel_->amplitudeExponent() : 1.0;
-    style.curve = snapshot->domains.curve;
     style.metrics = snapshot->ui.metrics;
-    style.accent = snapshot->ui.colors.accent;
+    style.accent = snapshot->ui.colors.activated;
     style.textPrimary = snapshot->ui.colors.textPrimary;
+    style.lasso = snapshot->ui.colors.lasso;
     return style;
 }
 
@@ -422,7 +422,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         }
         const ClipContent& content = *entry;
         item.rect = area;
-        item.laneIndex = laneIndex;
         item.clipIndex = clipIndex;
         item.guid = guid;
         item.label = content.label;
@@ -470,7 +469,6 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         rect.rect = laneRect(lane);
         if (rect.rect.bottom() < exposed.top() || rect.rect.top() > exposed.bottom())
             continue;
-        rect.alternate = lane % 2 == 1;
         rect.highlighted = !data.frameless && ((dropVisible_ && dropLegal_ && dropLane_ == lane)
             || (dragMode_ == DragMode::Move && previewLane_ == lane));
         rect.selected = false;
@@ -1407,6 +1405,7 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
     const QUuid target = panel_->clipTargetGuid(laneIndex, index);
     const int64_t initial = panel_->clipStart(laneIndex, index);
     auto* dialog = new QDialog(this, Qt::Popup);
+    QtControlSkin::setSemanticProperty(dialog, "surfaceRole", QStringLiteral("popup"));
     valueEditor_ = dialog;
     dialog->setObjectName(QStringLiteral("timelineClipStartEditor"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);

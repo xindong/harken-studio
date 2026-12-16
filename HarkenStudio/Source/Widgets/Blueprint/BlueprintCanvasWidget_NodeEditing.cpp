@@ -2,6 +2,7 @@
 #include "SignalPathGainEditing.h"
 
 #include "Core/PlatformContextService.h"
+#include "Core/PlatformLocalState.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/ProjectManager.h"
 #include "Core/FieldGroupProjectAdapter.h"
@@ -203,11 +204,10 @@ void BlueprintCanvasWidget::installNodeEditor_(NodeItem* node, const BlueprintNo
             case NodeContentField::Loop: value = info.loopCount.value_or(1); break;
             default: return;
             }
-            const auto& context = PlatformContextService::instance().context();
-            const auto platforms = context.all || context.selected.isEmpty()
-                ? std::nullopt : std::make_optional(context.selected);
-            nodeEditSession_ = std::make_unique<PropertyEditSession>(item,
-                nodeContentProperty(field).field, value, this, platforms);
+            const auto property = nodeContentProperty(field).field;
+            nodeEditSession_ = std::make_unique<PropertyEditSession>(item, property, value, this,
+                PlatformLocalState::editScope(*ProjectManager::instance().currentProject(), *item,
+                    {PlatformLocalAddress::Kind::Property, property}, PlatformContextService::instance().context()));
         };
         const auto preview = [this](NodeContentField, const QVariant& value) {
             if (nodeEditSession_ && nodeEditSession_->isActive())

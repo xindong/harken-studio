@@ -182,6 +182,14 @@ bool VoicePool::PrepareSlotWorkingSet(std::uint32_t renderSlot, std::uint32_t ch
         highRatioChannels > kMaxChannels) return false;
     if (profile != ResampleProfile::LegacyCompatibility &&
         profile != ResampleProfile::Professional44148) return false;
+    if (profile == ResampleProfile::Professional44148 && m_multirateTables == nullptr) {
+        if (memguard::IsAudioTagged()) return false;
+        auto tables = std::unique_ptr<MultirateResampleTables>(new (std::nothrow) MultirateResampleTables);
+        if (!tables) return false;
+        tables->Init();
+        m_ownedMultirateTables = std::move(tables);
+        m_multirateTables = m_ownedMultirateTables.get();
+    }
     highRatioChannels = std::max(channelCount, highRatioChannels);
     if (!m_slots.ConstructThrough(renderSlot + 1u, [this, channelCount, highRatioChannels](std::uint32_t required) noexcept {
         const bool held = m_slots.HasPreparedBacking();
@@ -489,7 +497,8 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
                                float outputBusVolumeDb,
                                bool prepared,
                                float spatializationMix,
-                               ExactSourcePhase sourcePhase) {
+                               ExactSourcePhase sourcePhase,
+                               bool prepareOwnedWeights, bool prepareTimelineCurves) {
     if ((sourcePhase.high != 0 || sourcePhase.low != 0) &&
         (resumeToken != nullptr || resampleProfile != ResampleProfile::LegacyCompatibility))
         return VN_INVALID_ARG;
@@ -534,8 +543,9 @@ VnResult VoicePool::PlayStream(StreamRing* ring, std::uint32_t channelCount,
     }
     if (slotIndex >= m_slots.Capacity() ||
         (slotIndex >= m_slots.ConstructedCount() && expectedGeneration > 1u) ||
-        !PrepareSlotWorkingSet(slotIndex, channelCount, resampleProfile, true,
-            saved != nullptr ? ResamplerView::RequiredHighRatioChannels(saved->resampler) : channelCount) ||
+        !PrepareSlotWorkingSet(slotIndex, channelCount, resampleProfile, prepareOwnedWeights,
+            saved != nullptr ? ResamplerView::RequiredHighRatioChannels(saved->resampler) : channelCount,
+            prepareTimelineCurves) ||
         !CanClaimSlot(m_slots[slotIndex]) ||
         (expectedGeneration != 0 &&
          m_slots[slotIndex].generation.load(std::memory_order_relaxed) !=
@@ -2224,7 +2234,7 @@ VariableReadCutStatus VoicePool::TimelineStreamStartStatus(std::uint32_t renderS
         terminal == StreamTerminalReason::ProducerFailure) return VariableReadCutStatus::Failed;
     return ring.startPromoted.load(std::memory_order_acquire) &&
         (terminal == StreamTerminalReason::NaturalEnd ||
-         ring.ReadAvailable() >= render.prebufferTargetFrames)
+         ring.ReadAvailable() >= ring.PrebufferTarget(render.prebufferTargetFrames))
         ? VariableReadCutStatus::Applied : VariableReadCutStatus::Waiting;
 }
 
@@ -2813,8 +2823,7 @@ bool VoicePool::CancelPreparedVoice(VnVoiceHandle handle) noexcept {
         slot->render.pcm.useCount->fetch_sub(1, std::memory_order_release);
     }
     if (slot->render.streamRing != nullptr) {
-        slot->render.streamRing->state.store(StreamSlotState::Retired,
-                                             std::memory_order_release);
+        slot->render.streamRing->Retire();
         slot->render.streamRing = nullptr;
     }
     slot->streamRingToken.store(0, std::memory_order_release);
@@ -2858,8 +2867,7 @@ bool VoicePool::CancelOriginalPreparedVoice(const OriginalVoiceOwner& owner) noe
         slot->render.pcm.useCount->fetch_sub(1, std::memory_order_release);
     }
     if (slot->render.streamRing != nullptr) {
-        slot->render.streamRing->state.store(StreamSlotState::Retired,
-                                             std::memory_order_release);
+        slot->render.streamRing->Retire();
         slot->render.streamRing = nullptr;
     }
     slot->streamRingToken.store(0, std::memory_order_release);
@@ -2940,7 +2948,7 @@ void VoicePool::PublishStreamObservation(Slot& slot, std::uint64_t blockIndex) n
     value.ringReadIndex = ring.readIndex.load(std::memory_order_relaxed);
     value.ringWriteIndex = ring.writeIndex.load(std::memory_order_acquire);
     value.bufferedFrames = static_cast<std::uint32_t>(value.ringWriteIndex - value.ringReadIndex);
-    value.prebufferTargetFrames = render.prebufferTargetFrames;
+    value.prebufferTargetFrames = ring.PrebufferTarget(render.prebufferTargetFrames);
     value.audioBlock = blockIndex + 1;
     value.frameBegin = blockIndex * m_blockFrames;
     value.frameEnd = value.frameBegin + m_blockFrames;
@@ -3180,7 +3188,7 @@ VnResult VoicePool::CanApplySeek(
         if ((terminal == StreamTerminalReason::IntegrityAbort ||
              terminal == StreamTerminalReason::ProducerFailure) ||
             (stream->replacementRing->ReadAvailable() <
-                 stream->prebufferTargetFrames &&
+                 stream->replacementRing->PrebufferTarget(stream->prebufferTargetFrames) &&
              terminal == StreamTerminalReason::None)) {
             return VN_DEVICE_ERROR;
         }
@@ -3272,7 +3280,8 @@ void VoicePool::CommitSeek(
     }
     render.resampler.Reset(rings, render.pcm.channelCount,
                            quality, currentRatio, m_tables,
-                           render.resampler.Profile(), m_multirateTables,
+                           render.resampler.Profile(),
+                           render.resampler.professional ? render.resampler.professional->tables : nullptr,
                            render.resampler.professional);
     if (rampRemaining != 0 && targetRatio != currentRatio) {
         render.resampler.UpdateRatio(targetRatio, rampRemaining);
@@ -3301,7 +3310,8 @@ void VoicePool::SwitchStreamRing(std::uint32_t slotIndex, Slot& slot,
     }
     render.resampler.Reset(rings, render.pcm.channelCount,
                            render.resampler.quality, currentRatio, m_tables,
-                           render.resampler.Profile(), m_multirateTables,
+                           render.resampler.Profile(),
+                           render.resampler.professional ? render.resampler.professional->tables : nullptr,
                            render.resampler.professional);
     if (rampRemaining != 0 && targetRatio != currentRatio) {
         render.resampler.UpdateRatio(targetRatio, rampRemaining);
@@ -3324,7 +3334,7 @@ void VoicePool::SwitchStreamRing(std::uint32_t slotIndex, Slot& slot,
         MakeHandle(slotIndex, slot.generation.load(std::memory_order_relaxed)), std::memory_order_release);
     slot.streamRingToken.store(stream.replacementRingToken,
                                std::memory_order_release);
-    oldRing->state.store(StreamSlotState::Retired, std::memory_order_release);
+    oldRing->Retire();
 }
 
 bool VoicePool::EnableStreamResync(VnVoiceHandle handle) noexcept {
@@ -3425,7 +3435,7 @@ void VoicePool::ServiceStreamResync(std::uint32_t slotIndex, Slot& slot,
         const StreamTerminalReason terminal = stream.replacementRing->TerminalReason();
         ready = terminal == StreamTerminalReason::NaturalEnd ||
             (terminal == StreamTerminalReason::None &&
-             stream.replacementRing->ReadAvailable() >= stream.prebufferTargetFrames);
+             stream.replacementRing->ReadAvailable() >= stream.replacementRing->PrebufferTarget(stream.prebufferTargetFrames));
     }
     if (ready) {
         stream.replacementRing->appliedReplacementSerial.store(serial, std::memory_order_relaxed);
@@ -4662,13 +4672,17 @@ bool VoicePool::UsesRemovedSignalNodes(const SignalRenderPlan& previous,
 }
 
 void VoicePool::MarkPhysicalBusUsers(BusTree& buses) const noexcept {
+    const bool singleBus = buses.AudioBusCount() == 1;
     for (const auto& slot : m_slots) {
         const auto state = slot.state.load(std::memory_order_relaxed);
         if (!IsAudioRenderingState(state) && state != SlotState::VariableStartWaiting) continue;
         const auto& render = slot.render;
-        buses.NoteAudioBusUser({render.busIndex, render.busGeneration});
-        for (const auto& send : render.voiceSends)
-            if (send.active) buses.NoteAudioBusUser({send.targetBusIndex, send.targetBusGeneration});
+        // Once the sole installed bus is marked, no other voice or send can add an observation.
+        if (buses.NoteAudioBusUser({render.busIndex, render.busGeneration}) && singleBus) return;
+        for (const auto& send : render.voiceSends) {
+            if (send.active && buses.NoteAudioBusUser({send.targetBusIndex, send.targetBusGeneration}) &&
+                singleBus) return;
+        }
     }
 }
 
@@ -5911,8 +5925,7 @@ void VoicePool::ReleaseSlot(Slot& slot, ReleaseThread thread) {
         // The release store publishes this thread's final ring reads (the
         // consumed read index) to the streaming thread, which detaches the
         // slot and returns it to Free.
-        slot.render.streamRing->state.store(StreamSlotState::Retired,
-                                            std::memory_order_release);
+        slot.render.streamRing->Retire();
         slot.render.streamRing = nullptr;
     }
     slot.streamRingToken.store(0, std::memory_order_release);

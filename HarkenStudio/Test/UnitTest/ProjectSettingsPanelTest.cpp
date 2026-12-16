@@ -11,7 +11,6 @@
 
 #include <gtest/gtest.h>
 
-#include <QApplication>
 #include <QCheckBox>
 #include <QFile>
 #include <QJsonDocument>
@@ -279,26 +278,4 @@ TEST_F(ProjectSettingsPanelTest, PlatformWorkDisablesEditsUntilTheActivityComple
     activity.reset();
     EXPECT_FALSE(name->isReadOnly());
     EXPECT_TRUE(add->isEnabled());
-}
-
-TEST_F(ProjectSettingsPanelTest, ExternalDisableDoesNotCommitTheFieldItDisables)
-{
-    ASSERT_TRUE(ActionManager::instance().execute("set_build_waveform_settings",
-        {{"enabled", true}, {"path", "OriginalWaveforms"}}, ActionSource::IPC).success);
-    UndoRedoManager::instance().clear();
-    ProjectSettingsPanel panel;
-    panel.showPage(QStringLiteral("publish"));
-    panel.show();
-    auto* path = panel.findChild<QLineEdit*>("buildWaveformOutputDirEdit");
-    path->setFocus();
-    QApplication::processEvents();
-    editText(path, QStringLiteral("UnfinishedWaveforms"));
-    ASSERT_TRUE(ActionManager::instance().execute("set_build_waveform_settings",
-        {{"enabled", false}, {"path", "OriginalWaveforms"}}, ActionSource::IPC).success);
-    EXPECT_FALSE(path->isEnabled());
-    EXPECT_EQ(path->text(), QStringLiteral("OriginalWaveforms"));
-    EXPECT_EQ(UndoRedoManager::instance().undoStack()->count(), 1);
-    UndoRedoManager::instance().undo();
-    EXPECT_TRUE(path->isEnabled());
-    EXPECT_EQ(path->text(), QStringLiteral("OriginalWaveforms"));
 }

@@ -431,9 +431,7 @@ SelectionTable SelectionListWidget::modeTable() const
 
 bool SelectionListWidget::canEditTable() const
 {
-    const auto* selection = boundItem_ ? boundItem_->comp<VSelection>() : nullptr;
-    return selection && selection->selections.canEdit(selection->mode, displayedPlatform(),
-        platformEditScope(PlatformContextService::instance().context()));
+    return boundItem_ && boundItem_->comp<VSelection>();
 }
 
 PlatformScope SelectionListWidget::displayedPlatform() const
@@ -447,7 +445,7 @@ bool SelectionListWidget::commitOccurrences(const std::vector<SelectionEntry>& e
     const auto* selection = boundItem_->comp<VSelection>();
     auto candidate = selection->selections;
     if (!canEditTable() || !candidate.setOccurrenceRows(selection->mode, edited,
-            platformEditScope(PlatformContextService::instance().context())))
+            candidate.editTarget(selection->mode, displayedPlatform())))
         return false;
     selfWriting_ = true;
     const ActionResult result = ActionManager::instance().execute(

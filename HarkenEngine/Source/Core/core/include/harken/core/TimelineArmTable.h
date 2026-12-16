@@ -1034,6 +1034,8 @@ public:
     bool AcknowledgeLogicalComplete(
         TimelineArmToken token,
         std::uint64_t completionSequence) noexcept;
+    TimelineArmOperationDisposition CancelUnclaimedPlainStarts(
+        const std::vector<TimelineArmToken>& starts) noexcept;
     bool RequestCancel(TimelineArmToken token, bool* newlyCancelled = nullptr) noexcept;
     bool RequestCancelNeverPublished(TimelineArmToken token) noexcept;
     void SetNeverPublishedCancelHookForTests(
@@ -1052,6 +1054,7 @@ public:
     bool State(TimelineArmToken token, ArmState* outState) const noexcept;
     bool AckSnapshot(TimelineArmToken token, ArmState* outState,
                      std::uint64_t* outCompletionSequence) const noexcept;
+    bool StartedWithoutLogicalCompletion(TimelineArmToken token) const noexcept;
     bool Observe(TimelineArmToken token,
                  TimelineArmObservation* out) const noexcept;
     // Producer-only query for a cancelled member with no audio publication.

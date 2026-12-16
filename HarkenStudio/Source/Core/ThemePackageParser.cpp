@@ -1,4 +1,5 @@
 #include "ThemePackageParser.h"
+#include "ColorPalette.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -224,12 +225,36 @@ bool readStringList(const QJsonObject& object,
     return true;
 }
 
+bool readColorSource(const QJsonObject& reference, const QString& key, const QString& file,
+                     const QString& path, ThemeColorSources& sources, QList<ThemePackageDiagnostic>& diagnostics)
+{
+    if (!key.startsWith(QStringLiteral("local.")))
+    {
+        diagnostics.append(diagnostic(ThemePackageErrorCode::InvalidValue, file, path,
+            QStringLiteral("Only local color roles may inherit a source.")));
+        return false;
+    }
+    QString source;
+    if (!rejectUnknownFields(reference, {QStringLiteral("source")}, file, path, diagnostics)
+        || !readRequiredString(reference, QStringLiteral("source"), file, path, source, diagnostics))
+        return false;
+    if (!source.startsWith(QStringLiteral("global.")))
+    {
+        diagnostics.append(diagnostic(ThemePackageErrorCode::InvalidValue, file, path + QStringLiteral(".source"),
+            QStringLiteral("A local color role must inherit a global color role.")));
+        return false;
+    }
+    sources.insert(key, source);
+    return true;
+}
+
 template<typename T>
 bool readSemanticValues(const QJsonObject& root,
                         const QString& file,
                         const QString& section,
                         QMap<QString, T>& output,
-                        QList<ThemePackageDiagnostic>& diagnostics)
+                        QList<ThemePackageDiagnostic>& diagnostics,
+                        ThemeColorSources* sources = nullptr)
 {
     if (!root.contains(section))
         return true;
@@ -259,6 +284,12 @@ bool readSemanticValues(const QJsonObject& root,
         }
         if constexpr (std::is_same_v<T, QString>)
         {
+            if (sources && it->isObject())
+            {
+                if (!readColorSource(it->toObject(), it.key(), file, valuePath, *sources, diagnostics))
+                    return false;
+                continue;
+            }
             if (!it.value().isString())
             {
                 diagnostics.append(diagnostic(
@@ -702,16 +733,18 @@ ThemePackageParseResult<ThemeManifestDto> parseThemeManifest(
 }
 
 ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
-    const QByteArray& json, const QString& file)
+    const QByteArray& json, const QString& file, int schemaVersion)
 {
     ParseResult<ThemeColorDefinitionDto> result;
     const auto root = parseRootObject(json, file, result);
     if (!root)
         return result;
     ThemeColorDefinitionDto dto;
-    if (!rejectUnknownFields(*root,
-            {QStringLiteral("roles"), QStringLiteral("palettes"),
-             QStringLiteral("defaultPalette")}, file, QStringLiteral("$"),
+    QSet<QString> rootFields{QStringLiteral("roles"), QStringLiteral("palettes"),
+                             QStringLiteral("defaultPalette")};
+    if (schemaVersion >= ThemePackageContract::colorPreviewSchemaVersion)
+        rootFields.insert(QStringLiteral("preview"));
+    if (!rejectUnknownFields(*root, rootFields, file, QStringLiteral("$"),
             result.diagnostics)
         || !readRequiredString(*root, QStringLiteral("defaultPalette"), file,
                                QStringLiteral("$"), dto.defaultPalette,
@@ -738,16 +771,17 @@ ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
                         QStringLiteral("Expected a role object."));
         const QJsonObject object = roles.at(index).toObject();
         ThemeColorRole role;
+        std::optional<QString> legacyField;
         if (!rejectUnknownFields(object,
                 {QStringLiteral("key"), QStringLiteral("group"),
                  QStringLiteral("label"), QStringLiteral("description"),
                  QStringLiteral("bindings")}, file, path, result.diagnostics)
             || !readRequiredString(object, QStringLiteral("key"), file, path,
                                    role.key, result.diagnostics)
-            || !readRequiredString(object, QStringLiteral("group"), file, path,
-                                   role.group, result.diagnostics)
-            || !readRequiredString(object, QStringLiteral("label"), file, path,
-                                   role.label, result.diagnostics)
+            || !readOptionalString(object, QStringLiteral("group"), file, path,
+                                   legacyField, result.diagnostics)
+            || !readOptionalString(object, QStringLiteral("label"), file, path,
+                                   legacyField, result.diagnostics)
             || !readRequiredString(object, QStringLiteral("description"), file, path,
                                    role.description, result.diagnostics))
             return result;
@@ -839,19 +873,71 @@ ThemePackageParseResult<ThemeColorDefinitionDto> parseThemeColorDefinition(
             if (!roleKeys.contains(color.key()))
                 return fail(ThemePackageErrorCode::UnknownSemanticKey, colorPath,
                             QStringLiteral("Palette color does not reference a declared role."));
+            if (color->isObject())
+            {
+                if (!readColorSource(color->toObject(), color.key(), file, colorPath, palette.sources, result.diagnostics))
+                    return result;
+                if (!roleKeys.contains(palette.sources.value(color.key())))
+                    return fail(ThemePackageErrorCode::UnknownSemanticKey, colorPath + QStringLiteral(".source"),
+                                QStringLiteral("The color source must reference a declared role."));
+                continue;
+            }
             if (!color->isString() || !colorPattern.match(color->toString()).hasMatch())
                 return fail(ThemePackageErrorCode::InvalidColor, colorPath,
                             QStringLiteral("Palette colors must use #RRGGBB or #AARRGGBB."));
             palette.colors.insert(color.key(), QColor(color->toString()));
         }
-        if (palette.colors.size() != roleKeys.size())
+        if (colors.size() != roleKeys.size())
             return fail(ThemePackageErrorCode::MissingField, path + QStringLiteral(".colors"),
                         QStringLiteral("Each palette must provide every declared color role."));
+        if (!palette.sources.isEmpty())
+        {
+            auto resolved = resolvePaletteRoleColors(dto.roles,
+                {palette.id, palette.displayName, palette.colors, {}, palette.sources}, {}, {});
+            if (!resolved)
+                return fail(ThemePackageErrorCode::InvalidValue, path + QStringLiteral(".colors"),
+                            QStringLiteral("The global source color could not be resolved."));
+            palette.colors = std::move(*resolved);
+        }
         dto.palettes.append(std::move(palette));
     }
     if (!paletteIds.contains(dto.defaultPalette))
         return fail(ThemePackageErrorCode::InvalidValue, QStringLiteral("$.defaultPalette"),
                     QStringLiteral("The default palette must reference a declared palette."));
+    if (root->contains(QStringLiteral("preview")))
+    {
+        if (!root->value(QStringLiteral("preview")).isArray())
+            return fail(ThemePackageErrorCode::FieldTypeMismatch, QStringLiteral("$.preview"),
+                        QStringLiteral("Preview must be an array."));
+        const QJsonArray entries = root->value(QStringLiteral("preview")).toArray();
+        QVector<ThemeColorPreviewItem> preview;
+        for (qsizetype index = 0; index < entries.size(); ++index)
+        {
+            const QString path = QStringLiteral("$.preview[%1]").arg(index);
+            if (!entries.at(index).isObject())
+                return fail(ThemePackageErrorCode::FieldTypeMismatch, path,
+                            QStringLiteral("Expected a preview object."));
+            const QJsonObject object = entries.at(index).toObject();
+            ThemeColorPreviewItem item;
+            if (!rejectUnknownFields(object, {QStringLiteral("role"), QStringLiteral("weight")},
+                                     file, path, result.diagnostics)
+                || !readRequiredString(object, QStringLiteral("role"), file, path,
+                                       item.role, result.diagnostics))
+                return result;
+            if (object.contains(QStringLiteral("weight")))
+            {
+                const QJsonValue weight = object.value(QStringLiteral("weight"));
+                const double value = weight.toDouble(-1.0);
+                if (!weight.isDouble() || !std::isfinite(value) || value < 1.0
+                    || value > 100.0 || std::floor(value) != value)
+                    return fail(ThemePackageErrorCode::InvalidValue, path + QStringLiteral(".weight"),
+                                QStringLiteral("Preview weight must be an integer from 1 to 100."));
+                item.weight = static_cast<int>(value);
+            }
+            preview.append(std::move(item));
+        }
+        dto.preview = std::move(preview);
+    }
     result.value = std::move(dto);
     return result;
 }
@@ -872,7 +958,7 @@ ThemePackageParseResult<ThemeTokenDto> parseThemeTokens(
         return result;
     ThemeTokenDto dto;
     if (!readSemanticValues(*root, file, QStringLiteral("colors"),
-                            dto.colors, result.diagnostics)
+                            dto.colors, result.diagnostics, &dto.sources)
         || !readSemanticValues(*root, file, QStringLiteral("metrics"),
                                dto.metrics, result.diagnostics)
         || !readFontRoles(*root, file, dto.fonts, result.diagnostics))

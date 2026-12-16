@@ -29,6 +29,10 @@
 
 namespace harken {
 
+// A V2 activation call of vintage 2 tags snapshots that require random access.
+inline constexpr std::uint64_t kTracePackRandomAccess = UINT64_C(1) << 63;
+// A deferred Pack image captures actual offset reads and can follow its activating call.
+inline constexpr std::uint64_t kTracePackObserved = UINT64_C(1) << 62;
 inline constexpr char kTraceMagic[4] = {'V', 'T', 'R', 'C'};
 // The replayer also accepts v7 and converts its dense Send rows.
 inline constexpr std::uint32_t kTraceFormatVersionV2 = 2;
@@ -103,6 +107,7 @@ inline constexpr std::uint16_t kTraceRecordSessionTerminate = 16; // empty paylo
 // u64 resource ID, u64 FNV64 checksum, u64 byte count, immutable Pack bytes.
 // Media is embedded in the Pack. Subsequent operations reference the ID.
 inline constexpr std::uint16_t kTraceRecordPackBytes = 17;
+inline constexpr std::uint16_t kTraceRecordRuntimeMediaOpen = 18; // locator, open result, content hash, bytes
 inline constexpr std::uint32_t kTracePreparedTopologyPlanVintage = 2;
 // Token U64×4 + publishedBusFingerprint + compileTargetProfileFingerprint +
 // U32 (publicationVintage or admission). The arithmetic is 52, not 60.
@@ -136,6 +141,8 @@ inline constexpr std::uint16_t kTraceFlagArgsUnreplayable = 0x0001;
 // aggregate — at least one such call exists in this journal.
 inline constexpr std::uint16_t kTraceFlagCallbackContext = 0x0002;
 inline constexpr std::uint16_t kTraceFlagRawReadableAttempt = 0x0004;
+// runtime media and Pack images with this flag contain observed reads, with zero-filled gaps.
+inline constexpr std::uint16_t kTraceFlagRuntimeMediaObservedReads = 0x0008;
 
 // VTRC v3+ argument encodings are field-wise, fixed-width little-endian. Every
 // descriptor begins with a semantic descriptor vintage; pointer values,
@@ -212,8 +219,6 @@ enum : std::uint16_t {
     kTraceCallClearVoiceEffect = 20, // u64 handle, u32 slot
     kTraceCallSetVoiceEffectParam = 21, // u64 handle, u32 slot,
                                         //   u32 paramIndex, f32 value
-    kTraceCallRegisterStreamFile = 22, // u64 soundId, fileref
-    kTraceCallUnregisterStreamFile = 23, // u64 soundId
     kTraceCallCreateEmitter = 24,  // v4: u64 trace-local emitter ordinal
     kTraceCallDestroyEmitter = 25, // u64 handle
     kTraceCallSetEmitterPosition = 26, // u64 handle, vec3
@@ -246,7 +251,6 @@ enum : std::uint16_t {
     kTraceCallReservedLegacyActionTriggerByName = 48,
     kTraceCallReplacePCM = 49,     // u64 soundId, desc(VnPCMDesc) + samples
                                    //   (the RegisterPCM encoding)
-    kTraceCallReplaceStreamFile = 50, // u64 soundId, fileref
     kTraceCallReplacePack = 51,    // u64 handle, desc(VnPackDesc), fileref
     kTraceCallReplaceAttenuation = 52, // u64 id, desc(VnAttenuationDesc)
     kTraceCallReservedLegacyActionReplace = 53,
@@ -327,13 +331,12 @@ enum : std::uint16_t {
     kTraceCallReleaseActionSeek = 134,
     kTraceCallActivateCanonicalPackSet = 135,
     kTraceCallReservedSetGameplayCatalog = 136,
+    // Vintages 3/4 capture external files/stream tokens. Vintage 5 additionally
+    // stores the signed resident-open and stream-probe results for each key.
+    // Vintage 6 records each access in order, including repeated keys.
     kTraceCallActivateCanonicalPackSetV2 = 137,
     kTraceCallUnloadCanonicalPackSet = 138,
     kTraceCallUnloadPackV2 = 139,
-    kTraceCallBeginStreamSource = 140, // local callback lease, unreplayable
-    kTraceCallBeginStreamFile = 141, // asynchronous request identity, unreplayable
-    kTraceCallCancelStreamSource = 142,
-    kTraceCallCommitStreamSource = 143,
     kTraceCallSetValues = 192,
     kTraceCallSetEmitterValues = 193,
     kTraceCallClearEmitterValues = 194,
@@ -344,6 +347,7 @@ enum : std::uint16_t {
     kTraceCallSetEmitterDistanceScale = 199, // u64 emitter ordinal, f32 scale
     kTraceCallSetListenerDistanceReference = 200, // u64 emitter ordinal (0 clears)
     kTraceCallRegisterResidentVorbis = 201,
+    kTraceCallRemoved202 = 202,
 };
 
 enum class TraceCurrentWorldImageTagV1 : std::uint32_t {

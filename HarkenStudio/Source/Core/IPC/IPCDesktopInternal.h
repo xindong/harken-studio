@@ -3,7 +3,6 @@
 #include "IPCServerInternal.h"
 #include "../../MainWindow.h"
 #include "../../Widgets/Common/ParameterSlider.h"
-#include "../../Widgets/Common/ToggleSwitch.h"
 #include "../../Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "../../Widgets/Blueprint/SignalChainSource.h"
 #include "../../Widgets/Blueprint/NodeItem.h"

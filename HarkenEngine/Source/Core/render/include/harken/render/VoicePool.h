@@ -193,7 +193,8 @@ public:
                         float outputBusVolumeDb = 0.0f,
                         bool prepared = false,
                         float spatializationMix = 1.0f,
-                        ExactSourcePhase sourcePhase = {});
+                        ExactSourcePhase sourcePhase = {},
+                        bool prepareOwnedWeights = true, bool prepareTimelineCurves = true);
 
     bool BindStreamRingToken(VnVoiceHandle handle, StreamRing* ring,
                              std::uint64_t ringToken) noexcept;
@@ -1343,6 +1344,8 @@ private:
     std::uint32_t m_mixLayout;
     const output_gain_detail::MonoStereoMixKernel m_monoStereoMix;
     const ResampleTables* m_tables;
+    // The logic thread builds this table before publishing the first professional voice.
+    std::unique_ptr<MultirateResampleTables> m_ownedMultirateTables;
     const MultirateResampleTables* m_multirateTables;
     const BiquadTrigTable* m_biquadTrig;
     EffectPoolBank& m_effectBank; // effect instance pools + retire channel

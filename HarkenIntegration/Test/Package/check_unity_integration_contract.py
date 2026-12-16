@@ -190,6 +190,7 @@ def verify_layout(
             errors.append(f"HarkenIntegration must not contain {forbidden}")
 
     native_files = set()
+    guid_owners = {}
     for path in integration.rglob("*"):
         relative = path.relative_to(integration).as_posix()
         suffix = path.suffix.lower()
@@ -206,6 +207,13 @@ def verify_layout(
         if suffix == ".meta":
             if not asset.exists():
                 errors.append(f"Unity .meta file has no matching asset: {relative}")
+            guid = re.search(r"^guid: ([0-9a-fA-F]{32})$", path.read_text(encoding="utf-8"), re.M)
+            if guid is None:
+                errors.append(f"Unity .meta file has no valid GUID: {relative}")
+            else:
+                owner = guid_owners.setdefault(guid.group(1).lower(), relative)
+                if owner != relative:
+                    errors.append(f"Duplicate Unity GUID in {relative} and {owner}")
         elif (relative != "Runtime/Plugins" and not relative.startswith("Runtime/Plugins/")
               and not path.with_name(path.name + ".meta").is_file()):
             errors.append(f"Unity asset is missing metadata: {relative}.meta")

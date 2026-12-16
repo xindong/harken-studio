@@ -88,6 +88,7 @@ void removeReferences(OwnerState& owner, const ProjectPlatformId& id)
     owner.fieldGroups.spatialRating.platforms.erase(scope);
     owner.fieldGroups.effects.platforms.erase(scope);
     owner.fieldGroups.conversion.platforms.erase(scope);
+    owner.fieldGroups.mediaLoading.platforms.erase(scope);
     if (auto& history = owner.fieldGroups.send.shared.localHistory)
         for (auto& row : history->sends) row.platforms.erase(scope);
     if (auto& history = owner.fieldGroups.sidechain.shared.localHistory)
@@ -109,7 +110,6 @@ void reconcileContext(RootState& state)
     auto& context = state.context;
     const auto ids = occupiedTargetPlatforms(Platforms::ids(state.platforms));
     if (!ids.contains(context.primary)) context.primary = ids.first();
-    context.selected = context.all ? ids : QVector<ProjectPlatformId>{context.primary};
 }
 
 bool canApply(const ProjectManager& manager, const EditState& state)
@@ -209,8 +209,7 @@ void apply(ProjectManager& manager, const EditState& state, const QStringList& p
         changed.append(item);
     }
     if (membershipChanged) {
-        const auto& context = state.root.context;
-        PlatformContextService::instance().setSelected(context.selected, context.primary, context.all);
+        PlatformContextService::instance().setPrimary(state.root.context.primary);
     }
     manager.notifyProjectPlatformEdits(changed, platformIds);
     QSet<ProjectPlatformId> defaultPlatforms;

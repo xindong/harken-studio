@@ -81,7 +81,7 @@ void TransitionFadePreviewField::paintPreview(QPainter& painter, const QRectF& b
     band(preview_.target.playedStart, 0.0, lower, timeline.entry);
 
     const qreal width = theme->domains.curve.metrics.curveLineWidth;
-    painter.setPen(QPen(timeline.transition, 1.0));
+    painter.setPen(QPen(colors.textPrimary, 1.0));
     painter.drawLine(QPointF(xAt(0.0), bounds.top()), QPointF(xAt(0.0), bounds.bottom()));
 
     const int samples = std::max(2, int(std::ceil(bounds.width())));
@@ -99,7 +99,7 @@ void TransitionFadePreviewField::paintPreview(QPainter& painter, const QRectF& b
         }
         return path;
     };
-    painter.setPen(QPen(active_ ? colors.accent : colors.textSecondary, width));
+    painter.setPen(QPen(active_ ? theme->domains.curve.colors.gridFade : colors.disabled(colors.textSecondary), width));
     painter.drawPath(curve(true));
     painter.drawPath(curve(false));
     painter.restore();

@@ -14,7 +14,6 @@ enum class PlayablePropertyIdV1 : std::uint8_t {
     Volume = HK_PACK_PROPERTY_VOLUME,
     Pitch = HK_PACK_PROPERTY_PITCH,
     LoopCount = HK_PACK_PROPERTY_LOOP_COUNT,
-    StreamingMode = HK_PACK_PROPERTY_STREAMING_MODE,
     OutputBusVolume = HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME,
     OutputBusRef = HK_PACK_PROPERTY_OUTPUT_BUS_REF,
     Sends = HK_PACK_PROPERTY_SENDS,
@@ -59,7 +58,6 @@ enum class PlayablePropertyReferenceRoleV1 : std::uint8_t {
 enum class PlayablePropertyCapabilityRoleV1 : std::uint8_t {
     Common = 0,
     Playback = 1,
-    Streaming = 2,
     Route = 3,
     Send = 4,
     Spatial = 5,
@@ -92,7 +90,6 @@ inline constexpr RuntimePropertyMetaV1 kRuntimeAndVtrcPropertyTableV1[] = {
     {PlayablePropertyIdV1::Volume, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_VOLUME), "volume", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_VOLUME_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::DbSum, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Common, PlayablePropertyPhaseRoleV1::FirstAudible, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_VOLUME_DEFAULT)},
     {PlayablePropertyIdV1::Pitch, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_PITCH), "pitch", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_PITCH_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::CentSumClamp, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Common, PlayablePropertyPhaseRoleV1::FirstAudible, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_PITCH_DEFAULT)},
     {PlayablePropertyIdV1::LoopCount, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_LOOP_COUNT), "loopCount", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_LOOP_COUNT_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::ObjectLocal, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Playback, PlayablePropertyPhaseRoleV1::PlaybackMaterialization, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_LOOP_COUNT_DEFAULT)},
-    {PlayablePropertyIdV1::StreamingMode, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_STREAMING_MODE), "streamingMode", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_STREAMING_MODE_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::NearestExplicit, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Streaming, PlayablePropertyPhaseRoleV1::LeafMaterialization, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_STREAMING_MODE_DEFAULT)},
     {PlayablePropertyIdV1::OutputBusVolume, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME), "outputBusVolume", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::NearestExplicit, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Route, PlayablePropertyPhaseRoleV1::FirstAudible, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_OUTPUT_BUS_VOLUME_DEFAULT)},
     {PlayablePropertyIdV1::OutputBusRef, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_OUTPUT_BUS_REF), "outputBusRef", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_OUTPUT_BUS_REF_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::NearestExplicit, PlayablePropertyReferenceRoleV1::OutputBus, PlayablePropertyCapabilityRoleV1::Route, PlayablePropertyPhaseRoleV1::Route, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_OUTPUT_BUS_REF_DEFAULT)},
     {PlayablePropertyIdV1::Sends, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_SENDS), "sends", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_SENDS_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::SendResolution, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Send, PlayablePropertyPhaseRoleV1::SameCutInstall, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_SENDS_DEFAULT)},
@@ -104,7 +101,7 @@ inline constexpr RuntimePropertyMetaV1 kRuntimeAndVtrcPropertyTableV1[] = {
     {PlayablePropertyIdV1::SignalGraph, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_SIGNAL_GRAPH), "signalGraph", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_SIGNAL_GRAPH_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::EffectSelection, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Effect, PlayablePropertyPhaseRoleV1::SameCutInstall, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_SIGNAL_GRAPH_DEFAULT)},
     {PlayablePropertyIdV1::SpatializationMix, HK_PACK_PROPERTY_BIT(HK_PACK_PROPERTY_SPATIALIZATION_MIX), "spatializationMix", static_cast<PlayablePropertyWireV1>(HK_PACK_PROPERTY_SPATIALIZATION_MIX_WIRE), PlayablePropertyPresenceV1::MaskBit, PlayablePropertyCombineRoleV1::NearestExplicit, PlayablePropertyReferenceRoleV1::None, PlayablePropertyCapabilityRoleV1::Spatial, PlayablePropertyPhaseRoleV1::FirstAudible, static_cast<PlayablePropertyDefaultV1>(HK_PACK_PROPERTY_SPATIALIZATION_MIX_DEFAULT)},
 };
-static_assert(std::size(kRuntimeAndVtrcPropertyTableV1) == 14);
+static_assert(std::size(kRuntimeAndVtrcPropertyTableV1) == 13);
 
 } }
 
