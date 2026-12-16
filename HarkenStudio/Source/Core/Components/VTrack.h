@@ -5,7 +5,7 @@
 
 namespace harken::studio {
 
-class VTrack final : public IComponent
+class VTrack final : public IComponent, public TimelineBounds
 {
 public:
     static constexpr ComponentType kType = ComponentType::Track;

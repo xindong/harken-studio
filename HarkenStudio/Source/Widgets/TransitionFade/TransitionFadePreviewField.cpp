@@ -44,14 +44,12 @@ TransitionFadePreviewField::TransitionFadePreviewField(QWidget* parent)
     setObjectName(QStringLiteral("transitionFadePreview"));
     setCursor(Qt::PointingHandCursor);
     setToolTip(tr("Open Transition Fade Editor"));
-    setDimmed(true);
 }
 
 void TransitionFadePreviewField::setPreview(const TransitionPreview& preview, bool active)
 {
     preview_ = preview;
     active_ = active;
-    setDimmed(!active_);
     update();
 }
 
@@ -77,8 +75,10 @@ void TransitionFadePreviewField::paintPreview(QPainter& painter, const QRectF& b
     const QRectF lower(bounds.left(), bounds.center().y(), bounds.width(), bounds.height() / 2.0);
     painter.save();
     painter.setClipRect(bounds);
-    band(0.0, preview_.source.playedEnd, upper, timeline.exit);
-    band(preview_.target.playedStart, 0.0, lower, timeline.entry);
+    const auto& source = preview_.source;
+    const auto& target = preview_.target;
+    band(std::max(0.0, source.edgeStart), std::min(source.playedEnd, source.edgeEnd), upper, timeline.exit);
+    band(std::max(target.playedStart, target.edgeStart), std::min(0.0, target.edgeEnd), lower, timeline.entry);
 
     const qreal width = theme->domains.curve.metrics.curveLineWidth;
     painter.setPen(QPen(colors.textPrimary, 1.0));
@@ -86,12 +86,12 @@ void TransitionFadePreviewField::paintPreview(QPainter& painter, const QRectF& b
 
     const int samples = std::max(2, int(std::ceil(bounds.width())));
     const auto curve = [&](bool out) {
-        const TransitionPreviewClip& clip = out ? preview_.source : preview_.target;
+        const TransitionPreviewClip& clip = out ? source : target;
         const TransitionFadeDef& fade = out ? preview_.fadeOut : preview_.fadeIn;
         QPainterPath path;
         for (int step = 0; step <= samples; ++step) {
             const double seconds = -half + 2.0 * half * step / samples;
-            const bool playing = seconds >= clip.playedStart && seconds <= clip.playedEnd;
+            const bool playing = (out || seconds >= clip.playedStart) && (!out || seconds <= clip.playedEnd);
             const double gain = playing ? fadeGain(fade, out, seconds) : 0.0;
             const QPointF point(xAt(seconds), bounds.bottom() - gain * bounds.height());
             if (step == 0) path.moveTo(point);
@@ -100,8 +100,10 @@ void TransitionFadePreviewField::paintPreview(QPainter& painter, const QRectF& b
         return path;
     };
     painter.setPen(QPen(active_ ? theme->domains.curve.colors.gridFade : colors.disabled(colors.textSecondary), width));
-    painter.drawPath(curve(true));
-    painter.drawPath(curve(false));
+    if (source.kind != TransitionPreviewClip::Kind::None)
+        painter.drawPath(curve(true));
+    if (target.kind != TransitionPreviewClip::Kind::None)
+        painter.drawPath(curve(false));
     painter.restore();
 }
 

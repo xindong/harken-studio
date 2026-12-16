@@ -1,10 +1,9 @@
 #include "TransitionFieldGating.h"
 
 #include "AuthoringPolicy.h"
-#include "Components/VAudio.h"
-#include "PlacementContext.h"
+#include "Components/VSelection.h"
 #include "ProjectTypes.h"
-#include "Timeline/TimelineSemantics.h"
+#include "VoiceLayer.h"
 
 #include <QCoreApplication>
 
@@ -12,26 +11,7 @@
 #include <optional>
 #include <vector>
 
-namespace harken::studio {
-
-const TransitionOptionEffect& TransitionFieldGating::exit(TransitionExitTiming timing) const
-{
-    switch (timing) {
-        case TransitionExitTiming::Immediate:   return immediate;
-        case TransitionExitTiming::NaturalEnd:  return naturalEnd;
-        case TransitionExitTiming::NextBeat:    return nextBeat;
-        case TransitionExitTiming::NextMeasure: return nextMeasure;
-        case TransitionExitTiming::ExitMarker:  return exitMarker;
-    }
-    return immediate;
-}
-
-const TransitionOptionEffect& TransitionFieldGating::entry(TransitionEntryMode mode) const
-{
-    return mode == TransitionEntryMode::EntryMarker ? entryMarker : initialPosition;
-}
-
-namespace TransitionSemantics {
+namespace harken::studio::TransitionSemantics {
 namespace {
 
 QString trText(const char* source)
@@ -39,147 +19,54 @@ QString trText(const char* source)
     return QCoreApplication::translate("TransitionFieldGating", source);
 }
 
-FieldAvail lift(bool present)
+TransitionFieldState locked(const char* reason)
 {
-    return present ? FieldAvail::Available : FieldAvail::Unavailable;
+    return {TransitionFieldState::Kind::Locked, trText(reason)};
 }
 
-FieldAvail merge(FieldAvail left, FieldAvail right)
+TransitionFieldState notApplicable(const char* reason)
 {
-    return left == right ? left : FieldAvail::Uncertain;
+    return {TransitionFieldState::Kind::NotApplicable, trText(reason)};
 }
 
-bool loopsForever(const ProjectItem& item)
-{
-    const auto* audio = item.comp<VAudio>();
-    return audio && audio->loopCount == 0;
 }
 
-struct EndpointTraits
+EffectiveTransition effectiveTransition(const ProjectItem& container, const TransitionRuleDef& rule)
 {
-    bool resolved = true;
-    FieldAvail clock = FieldAvail::Unavailable;
-    FieldAvail exitMarker = FieldAvail::Unavailable;
-    FieldAvail entryMarker = FieldAvail::Unavailable;
-    FieldAvail finiteEnd = FieldAvail::Available;
-};
+    const bool voice = VoiceLayer::owningSegment(container) != nullptr;
+    const auto* selection = container.comp<VSelection>();
+    const bool queue = selection && selection->isQueue() && !voice;
 
-EndpointTraits traitsOf(const ProjectItem& item);
-
-EndpointTraits childrenTraits(const ProjectItem& container)
-{
-    std::optional<EndpointTraits> merged;
-    for (const auto& child : container.children) {
-        if (!child) continue;
-        const EndpointTraits traits = traitsOf(*child);
-        if (!merged) {
-            merged = traits;
-            continue;
-        }
-        merged->clock = merge(merged->clock, traits.clock);
-        merged->exitMarker = merge(merged->exitMarker, traits.exitMarker);
-        merged->entryMarker = merge(merged->entryMarker, traits.entryMarker);
-        merged->finiteEnd = merge(merged->finiteEnd, traits.finiteEnd);
+    EffectiveTransition result;
+    result.defaultExitAt = voice ? TransitionExitTiming::NextBeat : TransitionExitTiming::ExitMarker;
+    result.exitAt = rule.exitAuthored ? rule.exitTiming : result.defaultExitAt;
+    result.enterAt = rule.entryMode;
+    if (queue) {
+        result.exitAt = TransitionExitTiming::ExitMarker;
+        result.exitField = locked("A Queue moves on when the source has finished, so it always leaves at the Exit Point.");
+        result.enterAt = TransitionEntryMode::EntryMarker;
+        result.enterField = locked("Every item of a Queue starts at its Entry Point.");
+    } else if (voice) {
+        result.enterAt = TransitionEntryMode::SamePosition;
+        result.enterField = locked("Voices of one Segment share its time, so the new voice always joins at the current position.");
     }
-    return merged.value_or(EndpointTraits{});
-}
-
-EndpointTraits traitsOf(const ProjectItem& item)
-{
-    EndpointTraits traits;
-    if (item.type == ProjectItem::Type::Segment) {
-        traits.clock = lift(TimelineSemantics::hasMusicalClock(item));
-        traits.exitMarker = lift(TimelineSemantics::hasMarkerKind(item, MarkerKind::Exit));
-        traits.entryMarker = lift(TimelineSemantics::hasMarkerKind(item, MarkerKind::Entry));
-    } else if (item.type == ProjectItem::Type::Container) {
-        traits = childrenTraits(item);
+    if (isNoneEndpoint(rule.source)) {
+        result.exitAt = TransitionExitTiming::Immediate;
+        result.exitField = locked("Nothing is playing yet, so there is nothing to wait for.");
+        result.enterAt = TransitionEntryMode::EntryMarker;
+        result.enterField = locked("Nothing is playing yet, so there is no position to match.");
+        result.postExit = notApplicable("The source is None.");
+        result.fadeOut = notApplicable("The source is None, so there is nothing to fade out.");
     }
-    if (loopsForever(item))
-        traits.finiteEnd = FieldAvail::Unavailable;
-    return traits;
-}
-
-EndpointTraits endpointTraits(const ProjectItem& container, const std::optional<QUuid>& endpoint,
-                              const TimelineItemResolver& resolve)
-{
-    if (!endpoint)
-        return childrenTraits(container);
-    const ProjectItem* item = resolve ? resolve(*endpoint) : nullptr;
-    if (!item) {
-        EndpointTraits traits;
-        traits.resolved = false;
-        return traits;
+    if (isNoneEndpoint(rule.target)) {
+        result.enterField = notApplicable("The target is None, so nothing enters.");
+        result.preEntry = notApplicable("The target is None.");
+        result.fadeIn = notApplicable("The target is None, so there is nothing to fade in.");
+        result.lateStart = notApplicable("The target is None, so nothing has to start early.");
+    } else if (result.exitAt == TransitionExitTiming::Immediate) {
+        result.lateStart = notApplicable("With Immediate, the sync point already waits for what the target plays first.");
     }
-    return traitsOf(*item);
-}
-
-bool inheritsClock(const ProjectItem& container, const PlacementContext* placement,
-                   const TimelineItemResolver& resolve)
-{
-    const ProjectItem* segment =
-        resolveWatchReference(nullptr, container, placement, resolve).referenceSegment;
-    return segment && TimelineSemantics::hasMusicalClock(*segment);
-}
-
-TransitionOptionEffect option(FieldAvail effect, const QString& unavailable, const QString& uncertain)
-{
-    if (effect == FieldAvail::Unavailable) return {effect, unavailable};
-    if (effect == FieldAvail::Uncertain) return {effect, uncertain};
-    return {};
-}
-
-}
-
-TransitionFieldGating gatingFor(const ProjectItem& container,
-                                const TransitionRuleDef& rule,
-                                const PlacementContext* placement,
-                                const TimelineItemResolver& resolve)
-{
-    EndpointTraits source = endpointTraits(container, rule.source, resolve);
-    const EndpointTraits target = endpointTraits(container, rule.target, resolve);
-    if (inheritsClock(container, placement, resolve))
-        source.clock = FieldAvail::Available;
-    TransitionFieldGating gating;
-
-    gating.naturalEnd = option(source.finiteEnd,
-        trText("The source loops forever and never reaches its end, so this transition never happens."),
-        trText("Depends on the playing child: for a child that loops forever, this transition never happens."));
-    const TransitionOptionEffect musical = source.resolved
-        ? option(source.clock,
-                 trText("No musical clock in reach of the source; acts as Immediate."),
-                 trText("Depends on the playing child: without a musical clock it acts as Immediate."))
-        : TransitionOptionEffect{FieldAvail::Unavailable,
-                                 trText("The source reference is missing; acts as Immediate.")};
-    gating.nextBeat = musical;
-    gating.nextMeasure = musical;
-    gating.exitMarker = source.resolved
-        ? option(source.exitMarker,
-                 trText("The source has no exit marker; acts as Natural End."),
-                 trText("Depends on the playing child: without an exit marker it acts as Natural End."))
-        : TransitionOptionEffect{FieldAvail::Unavailable,
-                                 trText("The source reference is missing; acts as Natural End.")};
-    gating.entryMarker = target.resolved
-        ? option(target.entryMarker,
-                 trText("The target has no entry marker; acts as Initial Position."),
-                 trText("Depends on the chosen child: without an entry marker it acts as Initial Position."))
-        : TransitionOptionEffect{FieldAvail::Unavailable,
-                                 trText("The target reference is missing; acts as Initial Position.")};
-
-    if (rule.exitTiming != TransitionExitTiming::ExitMarker)
-        gating.sourceTail = {FieldAvail::Unavailable,
-            trText("Source Tail only plays with the Exit Marker exit; here it counts as 0 seconds.")};
-    else
-        gating.sourceTail = option(gating.exitMarker.effect,
-            trText("The source has no exit marker, so its tail counts as 0 seconds."),
-            trText("Depends on the playing child: without an exit marker the tail counts as 0 seconds."));
-    if (rule.entryMode != TransitionEntryMode::EntryMarker)
-        gating.targetLeadIn = {FieldAvail::Unavailable,
-            trText("Target Lead-In only plays with the Entry Marker entry; here it counts as 0 seconds.")};
-    else
-        gating.targetLeadIn = option(gating.entryMarker.effect,
-            trText("The target has no entry marker, so its lead-in counts as 0 seconds."),
-            trText("Depends on the chosen child: without an entry marker the lead-in counts as 0 seconds."));
-    return gating;
+    return result;
 }
 
 QString defaultRuleEndpointReason()
@@ -208,11 +95,13 @@ std::optional<TransitionEndpoints> firstUnusedCombination(
             });
     };
 
-    for (const ProjectItem* source : children) {
-        for (const ProjectItem* target : children) {
-            const TransitionEndpoints combo{source->guid, target->guid};
-            if (!occupied(combo))
-                return combo;
+    for (const bool repeated : {false, true}) {
+        for (const ProjectItem* source : children) {
+            for (const ProjectItem* target : children) {
+                const TransitionEndpoints combo{source->guid, target->guid};
+                if ((source == target) == repeated && !occupied(combo))
+                    return combo;
+            }
         }
     }
     for (const ProjectItem* source : children) {
@@ -259,8 +148,6 @@ TransitionLedgerGating ledgerGatingFor(const ProjectItem& container,
         ledger.removeRule = FieldAvail::Available;
 
     return ledger;
-}
-
 }
 
 }

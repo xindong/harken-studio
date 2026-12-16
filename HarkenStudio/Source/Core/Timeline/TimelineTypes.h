@@ -169,6 +169,13 @@ struct MarkerLedger
     bool operator==(const MarkerLedger&) const = default;
 };
 
+struct TimelineBounds
+{
+    MarkerLedger markers;
+    bool exitFollows = false;
+    int64_t originShift = 0;
+};
+
 QString timelineDomainName(TimelineDomain domain);
 QString markerKindName(MarkerKind kind);
 

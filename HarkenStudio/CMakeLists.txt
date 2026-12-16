@@ -266,6 +266,8 @@ set(HARKEN_EDITOR_LIB_SOURCES
     # --- Source ---
     Source/MainWindow.cpp
     Source/MainWindow.h
+    Source/Trial/MusicTrialCases.cpp
+    Source/Trial/MusicTrialCases.h
     Source/Core/DesktopCommandRegistration.h
     Source/Core/Actions/DesktopActions.cpp
     Source/Core/IPC/IPCDesktopHost.cpp

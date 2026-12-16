@@ -3,6 +3,7 @@
 #include "Core/ActionManager.h"
 #include "Core/PlacementContext.h"
 #include "Core/ProjectTypes.h"
+#include "Core/SelectionData.h"
 #include "Core/ThemeSnapshot.h"
 #include "Core/Timeline/TimelineSemantics.h"
 #include "Widgets/Common/TimeAxis.h"
@@ -45,6 +46,7 @@ namespace harken::studio {
 
 struct ProjectItem;
 class HighlightLineOverlay;
+class ToastPresenter;
 class ThemeManager;
 class TimelineCanvas;
 class TimelineHeaderColumn;
@@ -68,6 +70,34 @@ public:
     static ProjectItem* timelineOwner(ProjectItem* item);
     bool selectLane(const QUuid& guid, bool publish = false);
     bool reorderLane(int from, int to);
+    bool canReorderLane(int from, int to) const;
+    bool laneIsGroup(int index) const;
+    bool laneCollapsed(int index) const;
+    int laneDepth(int index) const;
+    QString laneNumber(int index) const;
+    QString laneGroupSummary(int index) const;
+    void toggleLaneGroup(int index);
+    bool laneChosen(int index) const;
+    void toggleLaneChoice(int index);
+    QList<ProjectItem*> lanesToGroup(int index) const;
+    bool groupLanes(const QList<ProjectItem*>& items, SelectionMode mode);
+    bool laneAnnounced(int index) const { return announcedLanes_.contains(laneGuid(index)); }
+
+    struct VoicePreview
+    {
+        QString name;
+        QString detail;
+        int depth = 0;
+        bool created = false;
+    };
+
+    ProjectItem* voiceParentAt(int laneIndex) const;
+    bool canTakeVoice(const ProjectItem* item, const ProjectItem* parent) const;
+    std::vector<VoicePreview> previewVoices(const ProjectItem& item, const ProjectItem& parent) const;
+    bool exitFollowsContent() const;
+    bool setExitFollowsContent(bool follows);
+    int64_t previewedOrigin() const;
+    bool hasMarkerLane() const { return hasTimeline(); }
 
     int panelId() const { return panelId_; }
     void setPanelId(int id) { panelId_ = id; }
@@ -266,6 +296,10 @@ private:
         uint32_t objectID = 0;
         QString name;
         ProjectItem* item = nullptr;
+        int depth = 0;
+        bool group = false;
+        bool collapsed = false;
+        QString number;
     };
 
     struct TimeTickCache {
@@ -315,6 +349,9 @@ private:
     };
 
     void restoreViewport(const QVariantMap& state);
+    const TimelineBounds* markerBounds() const;
+    void followOriginShift();
+    void appendVoiceLanes(const ProjectItem& parent, int depth, const QString& prefix);
     void refreshTickCache() const;
     int markerIndex(const QUuid& guid) const;
     QString markerCaption(const QUuid& guid) const;
@@ -369,7 +406,12 @@ private:
     mutable std::optional<TimelineSpan> contentBounds_;
     mutable QHash<QUuid, ProjectItem*> clipTargets_;
     mutable std::optional<TimeTickCache> timeTickCache_;
-    AxisMode axisMode_ = AxisMode::MeasureBeats;
+    AxisMode axisMode_ = AxisMode::SecondsWithMeasureBeats;
+    QSet<QUuid> collapsedGroups_;
+    QSet<QUuid> chosenLanes_;
+    QSet<QUuid> announcedLanes_;
+    int64_t seenOriginShift_ = 0;
+    ToastPresenter* toast_ = nullptr;
     std::optional<SegmentTimeSpec> presentedTime_;
     std::vector<DrillFrame> drillPath_;
     QString lastInteractionError_;

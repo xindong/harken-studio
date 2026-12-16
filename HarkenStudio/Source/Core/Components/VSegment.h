@@ -5,7 +5,7 @@
 
 namespace harken::studio {
 
-class VSegment final : public IComponent
+class VSegment final : public IComponent, public TimelineBounds
 {
 public:
     static constexpr ComponentType kType = ComponentType::Segment;
@@ -16,7 +16,6 @@ public:
     bool fromJson(const QJsonObject& json) override;
 
     SegmentTimeSpec segmentTime;
-    MarkerLedger markers;
 };
 
 }

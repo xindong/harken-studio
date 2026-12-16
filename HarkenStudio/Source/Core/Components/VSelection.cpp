@@ -202,7 +202,7 @@ std::vector<SelectionEntry> SelectionTable::occurrenceRows() const
     for (const auto& entry : entries)
         for (const auto& occurrence : entry.occurrences)
             ordered.push_back({occurrence.order,
-                {entry.childGuid, occurrence.stableOccurrenceOrdinal, occurrence.weight}});
+                {entry.childGuid, occurrence.stableOccurrenceOrdinal, occurrence.weight, occurrence.repeat}});
     std::stable_sort(ordered.begin(), ordered.end(),
         [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<SelectionEntry> result;
@@ -281,7 +281,7 @@ bool SelectionTable::setOccurrenceRows(const std::vector<SelectionEntry>& rows)
             next.entries.push_back({row.childGuid, memberOrdinal, {}, {}});
             entry = &next.entries.back();
         }
-        entry->occurrences.push_back({row.stableOccurrenceOrdinal, static_cast<uint32_t>(index), row.weight});
+        entry->occurrences.push_back({row.stableOccurrenceOrdinal, static_cast<uint32_t>(index), row.weight, row.repeat});
         next.occurrenceOrdinalHighWater = std::max(next.occurrenceOrdinalHighWater,
             static_cast<uint64_t>(row.stableOccurrenceOrdinal) + 1);
     }
@@ -293,8 +293,9 @@ bool SelectionTable::setOccurrenceRows(const std::vector<SelectionEntry>& rows)
 void SelectionTable::removeMembers(const std::function<bool(const SelectionMember&)>& predicate)
 {
     std::erase_if(entries, predicate);
-    for (auto& row : matchRows)
-        if (!row.target.isNull() && !member(row.target)) row.target = QUuid{};
+    std::erase_if(matchRows, [this](const SelectionMatchRow& row) {
+        return !row.target.isNull() && !member(row.target);
+    });
 }
 
 DiscreteGridDef SelectionTable::matchGrid(const std::vector<QUuid>& axes) const
@@ -395,7 +396,8 @@ QJsonObject SelectionTable::toJson() const
             occurrences.append(QJsonObject{
                 {QStringLiteral("stableOccurrenceOrdinal"), static_cast<qint64>(occurrence.stableOccurrenceOrdinal)},
                 {QStringLiteral("order"), static_cast<qint64>(occurrence.order)},
-                {QStringLiteral("weight"), occurrence.weight}});
+                {QStringLiteral("weight"), occurrence.weight},
+                {QStringLiteral("repeat"), static_cast<qint64>(occurrence.repeat)}});
         for (const auto& curve : entry.curves) curves.append(curveJson(curve));
         values.append(QJsonObject{
             {QStringLiteral("childGuid"), entry.childGuid.toString(QUuid::WithoutBraces)},
@@ -455,7 +457,7 @@ std::optional<SelectionTable> SelectionTable::fromJson(const QJsonObject& json, 
         memberIds.insert(entry.stableMemberOrdinal);
         for (const auto& source : object.value(QStringLiteral("occurrences")).toArray()) {
             const auto row = source.toObject();
-            if (!source.isObject() || row.size() != 3
+            if (!source.isObject() || row.size() != (row.contains(QStringLiteral("repeat")) ? 4 : 3)
                 || !unsignedInteger(row.value(QStringLiteral("stableOccurrenceOrdinal")))
                 || !unsignedInteger(row.value(QStringLiteral("order")))
                 || !unsignedInteger(row.value(QStringLiteral("weight")), 100.0))
@@ -463,7 +465,8 @@ std::optional<SelectionTable> SelectionTable::fromJson(const QJsonObject& json, 
             SelectionOccurrence occurrence{
                 static_cast<uint32_t>(row.value(QStringLiteral("stableOccurrenceOrdinal")).toDouble()),
                 static_cast<uint32_t>(row.value(QStringLiteral("order")).toDouble()),
-                row.value(QStringLiteral("weight")).toInt()};
+                row.value(QStringLiteral("weight")).toInt(),
+                static_cast<uint32_t>(row.value(QStringLiteral("repeat")).toInteger(1))};
             if (occurrence.stableOccurrenceOrdinal >= parsed.occurrenceOrdinalHighWater
                 || occurrenceIds.contains(occurrence.stableOccurrenceOrdinal)
                 || occurrenceOrders.contains(occurrence.order))

@@ -11,6 +11,7 @@
 #include "Core/ProjectTypes.h"
 #include "Core/ThemeManager.h"
 #include "Core/VariableSemantics.h"
+#include "Core/VoiceLayer.h"
 #include "Widgets/Common/ListFooter.h"
 #include "Widgets/Common/StatusTip.h"
 #include "Widgets/Common/TableItemDelegate.h"
@@ -305,12 +306,21 @@ void DiscreteGridWidget::buildUi()
     removeBtn_->setObjectName(QStringLiteral("gridRemoveBtn"));
     auto* addMenu = new QMenu(addBtn_);
     auto* addRow = addMenu->addAction(tr("Add Row"));
+    auto* addNone = addMenu->addAction(tr("Add None Row"));
+    auto* addEmpty = addMenu->addAction(tr("Add Empty Track Row"));
+    addMenu->addSeparator();
     auto* addVariable = addMenu->addAction(tr("Add Variable"));
-    connect(addBtn_, &QToolButton::clicked, this, [this, addMenu, addRow, addVariable] {
+    connect(addBtn_, &QToolButton::clicked, this, [this, addMenu, addRow, addNone, addEmpty, addVariable] {
         const QPointer<DiscreteGridWidget> self(this);
+        const bool voice = boundItem_ && VoiceLayer::owningSegment(*boundItem_);
+        addNone->setVisible(!voice);
+        addEmpty->setVisible(voice);
+        addRow->setEnabled(boundItem_ && !boundItem_->children.empty());
         const auto* chosen = addMenu->exec(addBtn_->mapToGlobal(QPoint(0, addBtn_->height())));
         if (!self) return;
-        if (chosen == addRow) commitAddRow();
+        if (chosen == addRow) commitAddRow(firstUnlistedChild());
+        else if (chosen == addNone) commitAddRow({});
+        else if (chosen == addEmpty) addEmptyVoice();
         else if (chosen == addVariable) openAddAxisSelector();
     });
     connect(removeBtn_, &QToolButton::clicked, this, [this] {
@@ -535,11 +545,10 @@ void DiscreteGridWidget::refreshDerived()
                 warning = tr("Unreachable row: same conditions as row %1 with a different target. The earlier row always wins.")
                     .arg(finding->blockingRow + 1);
                 break;
-            case GridSemantics::GridLintKind::UnassignedRow:
-                warning = tr("No Child assigned. The row is skipped at playback.");
-                break;
             }
         }
+        if (warning.isEmpty() && grid_.rows[r].target.isNull() && VoiceLayer::owningSegment(*boundItem_))
+            warning = tr("A voice cannot be None. Choose a Track, or an empty Track for silence.");
         table_->item(r, 0)->setData(TableTextRole, static_cast<int>(
             warning.isEmpty() ? TableTextState::Normal : TableTextState::Warning));
         table_->item(r, 0)->setToolTip(warning);
@@ -547,6 +556,8 @@ void DiscreteGridWidget::refreshDerived()
         if (!warning.isEmpty()) targetDetails.append(warning);
         if (isNestedGridTarget(grid_.rows[r].target))
             targetDetails.append(tr("Double-click to open Selection Editor"));
+        if (grid_.rows[r].target.isNull() && !VoiceLayer::owningSegment(*boundItem_))
+            targetDetails.append(tr("None: nothing plays while this row matches. Right-click a child and clear it to get None."));
         if (r == winner_) targetDetails.append(tr("Current match"));
         targetRefs_[r]->setSupplementalToolTip(targetDetails.join(QLatin1Char('\n')));
         table_->item(r, 1)->setToolTip(targetRefs_[r]->toolTip());
@@ -678,10 +689,30 @@ bool DiscreteGridWidget::commitReplaceAxis(int axis, const QUuid& variableId)
     return true;
 }
 
-bool DiscreteGridWidget::commitAddRow()
+QUuid DiscreteGridWidget::firstUnlistedChild() const
+{
+    QUuid fallback;
+    for (const auto& child : boundItem_->children) {
+        if (!child || !GridSemantics::isGridTargetCandidate(*boundItem_, child->guid)) continue;
+        if (std::none_of(grid_.rows.begin(), grid_.rows.end(),
+                         [&](const auto& row) { return row.target == child->guid; }))
+            return child->guid;
+        if (fallback.isNull()) fallback = child->guid;
+    }
+    return fallback;
+}
+
+void DiscreteGridWidget::addEmptyVoice()
+{
+    auto* track = ProjectManager::instance().createItem(boundItem_, tr("Silence"), ProjectItem::Type::Track);
+    if (track) commitAddRow(track->guid);
+}
+
+bool DiscreteGridWidget::commitAddRow(const QUuid& target)
 {
     DiscreteGridDef next = grid_;
     next.addRow();
+    next.rows.back().target = target;
     if (!commitGrid(next, tr("Add Match Row"))) return false;
     requestedSelection_ = std::pair{static_cast<int>(next.rows.size()) - 1, (table_->currentColumn() - kFirstAxisColumn)};
     return true;
@@ -790,8 +821,10 @@ void DiscreteGridWidget::rebuildReferenceWidgets()
     for (int row = 0; row < static_cast<int>(grid_.rows.size()); ++row) {
         auto* ref = new ObjectRefWidget(matrix_);
         ref->setObjectName(QStringLiteral("gridTargetRef"));
-        ref->setRequired(false);
-        ref->setClearSupport(true);
+        const bool voice = VoiceLayer::owningSegment(*boundItem_) != nullptr;
+        ref->setRequired(voice);
+        ref->setClearSupport(!voice);
+        ref->setEmptyText(tr("None"));
         ref->setCompact(true);
         ref->setCompactPickable(true);
         ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));

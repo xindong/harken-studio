@@ -29,7 +29,14 @@ enum class TransitionExitTiming : uint8_t
 enum class TransitionEntryMode : uint8_t
 {
     InitialPosition = 0,
-    EntryMarker
+    EntryMarker,
+    SamePosition
+};
+
+enum class TransitionLateStart : uint8_t
+{
+    Postpone = 0,
+    OnTime
 };
 
 struct TransitionFadeDef
@@ -47,11 +54,13 @@ struct TransitionRuleDef
     std::optional<QUuid> source;
     std::optional<QUuid> target;
     TransitionExitTiming exitTiming = TransitionExitTiming::ExitMarker;
+    bool exitAuthored = false;
     TransitionFadeDef sourceFadeOut;
     TransitionEntryMode entryMode = TransitionEntryMode::EntryMarker;
     TransitionFadeDef targetFadeIn;
     bool sourceTail = true;
     bool targetLeadIn = true;
+    TransitionLateStart lateStart = TransitionLateStart::Postpone;
 
     bool isDefault() const { return !source && !target; }
     bool hasFade() const;
@@ -115,6 +124,9 @@ TransitionTableDef canonicalTransitionTable();
 enum class TransitionMountState : uint8_t { None = 0, Idle = 1, Editable = 2 };
 
 namespace TransitionSemantics {
+
+const QUuid& noneEndpoint();
+bool isNoneEndpoint(const std::optional<QUuid>& endpoint);
 
 TransitionMountState transitionMountState(const ProjectItem& item, PlatformScope scope = std::nullopt);
 bool isEndpointCandidate(const ProjectItem& container,

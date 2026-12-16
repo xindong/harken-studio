@@ -1635,14 +1635,14 @@ ActionResult handleSelectionTransitionsProperty(
         const bool retained = previous != oldTransitions.rules.end() && *previous == rule;
         if (!retained)
             for (const auto* reference : {&rule.source, &rule.target}) {
-                if (!*reference) continue;
+                if (!*reference || TransitionSemantics::isNoneEndpoint(*reference)) continue;
                 const auto validity = validateAuthoredReference(
                     projectManager, projectManager->findItemByGuid(**reference));
                 if (!validity)
                     return {false, {}, "AUTHORING_RESTRICTED", validity.message};
             }
         for (const auto* endpoint : {&rule.source, &rule.target}) {
-            if (!*endpoint) continue;
+            if (!*endpoint || TransitionSemantics::isNoneEndpoint(*endpoint)) continue;
             const ProjectItem* candidate = projectManager->findItemByGuid(**endpoint);
             if (!candidate
                 || !TransitionSemantics::isEndpointCandidate(*item, *candidate)) {

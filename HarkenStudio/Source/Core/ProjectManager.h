@@ -586,6 +586,7 @@ signals:
     void itemRenamed(ProjectItem* item, const QString& oldName);
     void itemDeleted(ProjectItem* item);
     void propertyEditsCancelling(ProjectItem* item, const QString& field);
+    void voiceLayerConverted(harken::studio::ProjectItem* item, const QStringList& summary);
     void itemMoved(ProjectItem* item, ProjectItem* oldParent, ProjectItem* newParent);
     void itemPropertyChanged(ProjectItem* item, const QString& propertyName,
                              const QObject* originator = nullptr);

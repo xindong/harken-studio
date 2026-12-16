@@ -31,6 +31,7 @@ struct SelectionEntry
     QUuid childGuid;
     uint32_t stableOccurrenceOrdinal = 0;
     int weight = 50;
+    uint32_t repeat = 1;
 
     bool operator==(const SelectionEntry&) const = default;
 };
@@ -40,6 +41,7 @@ struct SelectionOccurrence
     uint32_t stableOccurrenceOrdinal = 0;
     uint32_t order = 0;
     int weight = 50;
+    uint32_t repeat = 1;
 
     bool operator==(const SelectionOccurrence&) const = default;
 };

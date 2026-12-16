@@ -46,7 +46,7 @@ namespace {
 using T = ProjectItem::Type;
 
 constexpr T kSoundParents[]       = { T::Layer, T::Container, T::Track };
-constexpr T kContainerParents[]   = { T::Layer, T::Container, T::Track };
+constexpr T kContainerParents[]   = { T::Layer, T::Container, T::Track, T::Segment };
 constexpr T kTrackParents[]       = { T::Layer, T::Container, T::Segment };
 constexpr T kSegmentParents[]       = { T::Layer, T::Container, T::Track };
 constexpr T kLayerParents[]       = { T::Layer };
@@ -66,7 +66,7 @@ constexpr TypeFacts kTypeFacts[] = {
     { T::Container,   "Container",   "Container",
       { "projectItem.container" },
       Bucket::Layers,       true,  NameNamespace::AudioNode,
-      kContainerParents, 3,
+      kContainerParents, 4,
       true,  true,  true,  true,  true,  true,  true,  true  },
 
     { T::Track,       "Track",       "Track",

@@ -267,7 +267,6 @@ void GridEditorWidget::bindItem(ProjectItem* item)
 void GridEditorWidget::setPlacementContext(const std::optional<PlacementContext>& placement)
 {
     placement_ = placement;
-    transitionTable_->setPlacementContext(displayItem_ == boundItem_ ? placement_ : std::nullopt);
 }
 
 void GridEditorWidget::clearEditor()
@@ -332,7 +331,6 @@ void GridEditorWidget::refreshFromModel()
                                  : blend ? static_cast<QWidget*>(mixingEditor_)
                                          : static_cast<QWidget*>(selectionList_));
     transitionTable_->setBoundItem(displayItem_);
-    transitionTable_->setPlacementContext(displayItem_ == boundItem_ ? placement_ : std::nullopt);
     refreshTransitionSection();
     stack_->setCurrentWidget(gridPage_);
     refreshChrome();

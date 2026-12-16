@@ -53,10 +53,11 @@ TransitionFadeTimeline::TransitionFadeTimeline(QWidget* parent)
     });
 }
 
-void TransitionFadeTimeline::setPreview(const TransitionPreview& preview)
+void TransitionFadeTimeline::setPreview(const TransitionPreview& preview, const TransitionRuleDef& rule)
 {
     if (active_.side >= 0)
         return;
+    rule_ = rule;
     preview_ = preview;
     original_ = preview;
     update();
@@ -65,7 +66,11 @@ void TransitionFadeTimeline::setPreview(const TransitionPreview& preview)
 
 void TransitionFadeTimeline::fitView()
 {
-    double extent = std::max({1.0, preview_.sourceTailSeconds(), preview_.targetLeadInSeconds()});
+    double extent = 1.0;
+    if (!preview_.source.midBody)
+        extent = std::max(extent, std::min(preview_.source.edgeEnd, 8.0));
+    if (!preview_.target.midBody)
+        extent = std::max(extent, std::min(-preview_.target.edgeStart, 8.0));
     for (int side : {kOut, kIn}) {
         const TransitionFadeDef& definition = fade(side);
         extent = std::max({extent, std::abs(double(definition.offsetSeconds)),
@@ -80,7 +85,7 @@ void TransitionFadeTimeline::fitView()
 
 double TransitionFadeTimeline::contentStart() const
 {
-    double start = std::min({preview_.source.start, preview_.target.start, viewStart_});
+    double start = std::min({preview_.source.start, std::max(preview_.target.start, -60.0), viewStart_});
     for (int side : {kOut, kIn})
         start = std::min(start, double(fade(side).offsetSeconds));
     return start;
@@ -88,7 +93,7 @@ double TransitionFadeTimeline::contentStart() const
 
 double TransitionFadeTimeline::contentEnd() const
 {
-    double end = std::max({preview_.source.end, preview_.target.end, viewStart_ + viewSpan_});
+    double end = std::max({std::min(preview_.source.end, 60.0), preview_.target.end, viewStart_ + viewSpan_});
     for (int side : {kOut, kIn})
         end = std::max(end, double(fade(side).offsetSeconds + fade(side).durationSeconds));
     return end;
@@ -209,6 +214,16 @@ QPointF TransitionFadeTimeline::targetPoint(Hit target) const
     return fadePoint(target.side, point.x, point.value);
 }
 
+const TransitionPreviewClip& TransitionFadeTimeline::clipFor(int side) const
+{
+    return side == kOut ? preview_.source : preview_.target;
+}
+
+bool TransitionFadeTimeline::fadeApplies(int side) const
+{
+    return (side == kOut ? preview_.effective.fadeOut : preview_.effective.fadeIn).applies();
+}
+
 bool TransitionFadeTimeline::singleSegment(int side) const
 {
     return fade(side).curve.size() == 2 && fade(side).handles.size() == 1;
@@ -238,7 +253,7 @@ TransitionFadeTimeline::Hit TransitionFadeTimeline::hitTest(const QPoint& positi
         return QLineF(position, targetPoint(target)).length() <= radius;
     };
     for (int side : {first, 1 - first}) {
-        if (!laneRect(side).contains(position))
+        if (!laneRect(side).contains(position) || !fadeApplies(side))
             continue;
         for (Part part : {Part::End, Part::Start})
             if (near({side, part}, 9.0))
@@ -258,7 +273,8 @@ TransitionFadeTimeline::Hit TransitionFadeTimeline::hitTest(const QPoint& positi
 
 double TransitionFadeTimeline::snapped(double seconds) const
 {
-    for (double candidate : {0.0, preview_.source.end, preview_.target.start})
+    for (double candidate : {0.0, preview_.source.edgeStart, preview_.source.edgeEnd,
+                             preview_.target.edgeStart, preview_.target.edgeEnd})
         if (std::abs(xAt(seconds) - xAt(candidate)) <= kSnapPixels)
             return candidate;
     return seconds;
@@ -279,88 +295,24 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
     drawTimeAxisRuler(painter, theme->domains.timeline.grid, colors.textSecondary, metrics.timeAxis,
                       ruler, ruler.bottom(), ticks);
 
-    TimelineStyleView style;
-    style.canvasBackground = colors.canvasBackground;
-    style.canvasBorder = theme->domains.timeline.border;
-    style.placeholderText = colors.textSecondary;
-    style.axisText = colors.textSecondary;
-    style.timeline = theme->domains.timeline;
-    style.music = theme->domains.music;
-    style.waveform = theme->domains.waveform;
-    style.curve = theme->domains.curve;
-    style.metrics = metrics;
-    style.accent = colors.activated;
-    style.textPrimary = colors.textPrimary;
+    for (int side : {kOut, kIn})
+        paintLane(painter, *theme, ticks, side);
+    paintLead(painter, *theme);
 
-    TimelineRenderData data;
-    data.viewport = plot;
-    data.timeAxis = ticks;
-    const int titleHeight = TimelineRenderer::clipTitleHeight(metrics);
-    const TransitionPreviewClip* clips[] = {&preview_.source, &preview_.target};
-    for (int side : {kOut, kIn}) {
-        const TransitionPreviewClip& source = *clips[side];
-        TimelineLaneRect lane;
-        lane.rect = laneRect(side);
-        data.laneRects.append(lane);
-        const double left = xAt(source.start);
-        const double right = xAt(source.end);
-        TimelineClipItem clip;
-        clip.rect = QRect(int(std::floor(left)), lane.rect.top() + metrics.timeline.clipBottomInset,
-                          std::max(metrics.timeline.clipMinimumWidth, int(std::ceil(right - left))),
-                          lane.rect.height() - metrics.timeline.clipBottomInset * 2);
-        clip.label = source.name;
-        clip.typeIcon = source.icon;
-        clip.objectColor = source.color;
-        clip.state = selected_ == side ? TimelineClipVisualState::Selected : TimelineClipVisualState::Normal;
-        clip.laneIndex = side;
-        if (source.waveformView && right > left && clip.rect.height() > titleHeight) {
-            const double visibleLeft = std::clamp(left, double(plot.left()), double(plot.right()));
-            const double visibleRight = std::clamp(right, double(plot.left()), double(plot.right()));
-            if (visibleRight > visibleLeft) {
-                const double frames = double(source.waveformView->endFrame() - source.waveformView->startFrame());
-                clip.waveform = waveform(source.waveformPath);
-                clip.waveformPath = source.waveformPath;
-                clip.waveformView = source.waveformView;
-                clip.waveformViewport = clip.rect.adjusted(0, titleHeight, 0, 0);
-                clip.waveformRect = clip.waveformViewport;
-                clip.waveformRect.setLeft(int(std::lround(visibleLeft)));
-                clip.waveformRect.setWidth(int(std::lround(visibleRight)) - int(std::lround(visibleLeft)));
-                clip.waveformStartFrame = double(source.waveformView->startFrame())
-                    + frames * (visibleLeft - left) / (right - left);
-                clip.waveformFrameCount = frames * (visibleRight - visibleLeft) / (right - left);
-            }
-        }
-        data.clipItems.append(clip);
-    }
-    TimelineRenderer::render(painter, style, data);
-
-    painter.save();
-    painter.setClipRect(plot);
-    const auto veil = [&](int side, double start, double end) {
-        const QRect clip = data.clipItems[side].rect;
-        if (end <= start)
-            return;
-        const QRect region(int(std::floor(xAt(start))), clip.top(),
-                           int(std::ceil(xAt(end) - xAt(start))), clip.height());
-        painter.fillRect(region.intersected(clip), style.timeline.outOfSpanVeil);
-    };
-    veil(kOut, preview_.source.start, preview_.source.playedStart);
-    veil(kOut, preview_.source.playedEnd, preview_.source.end);
-    veil(kIn, preview_.target.start, preview_.target.playedStart);
-    veil(kIn, preview_.target.playedEnd, preview_.target.end);
-    painter.restore();
-
-    TimelineRenderer::drawVerticalLine(painter, colors.textPrimary,
-                                       int(std::lround(xAt(0.0))), plot);
+    const int sync = int(std::lround(xAt(0.0)));
+    painter.fillRect(QRect(sync - 1, ruler.bottom() - metrics.spacingSmall, 2,
+                           plot.bottom() - ruler.bottom() + metrics.spacingSmall + 1), colors.textPrimary);
 
     painter.save();
     painter.setClipRect(plot);
     for (int side : {kOut, kIn}) {
+        if (!fadeApplies(side))
+            continue;
         CurveRenderData curve;
         curve.frameVisible = false;
         curve.clipToPlot = true;
         curve.graphRect = fadeRect(side);
-        curve.curveColor = style.curve.colors.gridFade;
+        curve.curveColor = theme->domains.curve.colors.gridFade;
         const bool hasDuration = fade(side).durationSeconds > 0.0f;
         if (hasDuration)
             curve.continuousPath = fadePath(side);
@@ -372,9 +324,198 @@ void TransitionFadeTimeline::paintEvent(QPaintEvent*)
             curve.handles.append({targetPoint({side, Part::End}), targetPoint({side, Part::Handle2}),
                                   active_ == Hit{side, Part::Handle2}});
         }
-        CurveRenderer::renderForeground(painter, style.curve, CurveColorRole::GridFade, curve);
+        CurveRenderer::renderForeground(painter, theme->domains.curve, curve);
     }
     painter.restore();
+}
+
+void TransitionFadeTimeline::paintLane(QPainter& painter, const ThemeSnapshot& theme, const TimeAxisTicks& ticks, int side)
+{
+    const auto& colors = theme.ui.colors;
+    const auto& metrics = theme.ui.metrics;
+    const auto& timeline = theme.domains.timeline;
+    const TransitionPreviewClip& clip = clipFor(side);
+    const QRect plot = plotRect();
+    const QRect lane = laneRect(side);
+    const int title = TimelineRenderer::clipTitleHeight(metrics);
+    const QColor edge = side == kOut ? timeline.exit : timeline.entry;
+
+    painter.save();
+    painter.setClipRect(lane);
+    painter.fillRect(lane, timeline.trackBackground);
+    painter.fillRect(QRect(lane.left(), lane.bottom(), lane.width(), 1), timeline.border);
+    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
+    const QFontMetrics caption(painter.font());
+    const int sync = int(std::lround(xAt(0.0)));
+    const int padding = metrics.spacingSmall;
+
+    if (clip.kind == TransitionPreviewClip::Kind::None) {
+        painter.setPen(colors.textSecondary);
+        painter.drawText(side == kOut ? QRect(lane.left(), lane.top(), sync - lane.left(), lane.height())
+                                      : QRect(sync, lane.top(), lane.right() - sync, lane.height()),
+                         Qt::AlignCenter | Qt::TextWordWrap, side == kOut
+            ? tr("None: nothing is playing before the sync point")
+            : tr("None: nothing enters at the sync point"));
+        painter.restore();
+        return;
+    }
+
+    const bool openStart = clip.kind == TransitionPreviewClip::Kind::Varies || (side == kOut && clip.midBody);
+    const bool openEnd = clip.kind == TransitionPreviewClip::Kind::Varies && side == kIn;
+    const double left = openStart && side == kOut ? std::min(clip.start, viewStart_) : clip.start;
+    const double right = openEnd ? std::max(clip.end, viewStart_ + viewSpan_) : clip.end;
+    const QRect body(int(std::floor(xAt(left))), lane.top() + metrics.timeline.clipBottomInset,
+                     std::max(2, int(std::ceil(xAt(right) - xAt(left)))),
+                     lane.height() - metrics.timeline.clipBottomInset * 2);
+    const QRect visible = body.intersected(plot);
+    QColor fill = clip.color.isValid() ? clip.color : timeline.clip;
+    QColor surface = fill;
+    surface.setAlphaF(0.22f);
+    painter.fillRect(visible, surface);
+    QColor header = fill;
+    header.setAlphaF(0.55f);
+    painter.fillRect(QRect(visible.left(), body.top(), visible.width(), title), header);
+
+    const QRect content = body.adjusted(0, title, 0, 0);
+    if (clip.waveformView) {
+        if (const auto* peaks = waveform(clip.waveformPath)) {
+            TimelineRenderData data;
+            data.viewport = lane;
+            data.frameless = true;
+            TimelineStyleView style;
+            style.canvasBackground = Qt::transparent;
+            style.canvasBorder = Qt::transparent;
+            style.timeline = timeline;
+            style.timeline.trackBackground = Qt::transparent;
+            style.music = theme.domains.music;
+            style.waveform = theme.domains.waveform;
+            style.metrics = metrics;
+            style.accent = colors.activated;
+            style.textPrimary = colors.textPrimary;
+            TimelineClipItem item;
+            item.rect = body;
+            item.objectColor = clip.color;
+            item.waveform = peaks;
+            item.waveformPath = clip.waveformPath;
+            item.waveformView = clip.waveformView;
+            item.waveformViewport = content;
+            item.waveformRect = content.intersected(plot);
+            const double frames = double(clip.waveformView->endFrame() - clip.waveformView->startFrame());
+            const double scale = frames / std::max(1.0, xAt(clip.end) - xAt(clip.start));
+            item.waveformStartFrame = double(clip.waveformView->startFrame())
+                + (item.waveformRect.left() - xAt(clip.start)) * scale;
+            item.waveformFrameCount = item.waveformRect.width() * scale;
+            data.clipItems.append(item);
+            TimelineRenderer::render(painter, style, data);
+        }
+    } else if (clip.partRows > 0) {
+        const double rowHeight = double(content.height()) / clip.partRows;
+        QColor part = fill;
+        part.setAlphaF(0.5f);
+        for (const auto& entry : clip.parts) {
+            const double partLeft = std::max(xAt(entry.start), double(plot.left()) - 2);
+            const double partRight = std::min(xAt(entry.end), double(plot.right()) + 2);
+            if (partRight <= partLeft) continue;
+            painter.fillRect(QRectF(partLeft, content.top() + entry.row * rowHeight + 1,
+                                    partRight - partLeft - 1, std::max(2.0, rowHeight - 2)), part);
+        }
+    }
+
+    const auto range = [&](double from, double to) {
+        return QRect(int(std::floor(xAt(from))), body.top(),
+                     std::max(0, int(std::ceil(xAt(to) - xAt(from)))), body.height()).intersected(plot);
+    };
+    const auto silence = [&](double from, double to) {
+        if (to > from) painter.fillRect(range(from, to), timeline.outOfSpanVeil);
+    };
+    silence(left, clip.playedStart);
+    silence(clip.playedEnd, right);
+    drawTimeAxisGrid(painter, timeline.grid, lane, ticks);
+
+    if (clip.hasEdge()) {
+        const QRect area = range(clip.edgeStart, clip.edgeEnd);
+        if (!area.isEmpty()) {
+            QColor tint = edge;
+            tint.setAlphaF(0.20f);
+            painter.fillRect(area, clip.kind == TransitionPreviewClip::Kind::Varies
+                ? QBrush(tint, Qt::BDiagPattern) : QBrush(tint));
+            const double boundary = side == kOut ? clip.edgeStart : clip.edgeEnd;
+            if (std::abs(boundary) > 1e-6)
+                painter.fillRect(QRect(int(std::lround(xAt(boundary))), body.top(), 1, body.height()), edge);
+            const QString text = side == kOut
+                ? clip.kind == TransitionPreviewClip::Kind::Varies ? tr("Post-Exit, if any") : tr("Post-Exit")
+                : clip.kind == TransitionPreviewClip::Kind::Varies ? tr("Pre-Entry, if any") : tr("Pre-Entry");
+            painter.setPen(edge);
+            painter.drawText(area.adjusted(padding, 0, -padding, -padding),
+                (side == kOut ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignBottom,
+                caption.elidedText(text, Qt::ElideRight, std::max(0, area.width() - 2 * padding)));
+        }
+    }
+
+    const QString region = side == kOut ? tr("Post-Sync") : tr("Pre-Sync");
+    const QString role = side == kOut ? tr("Source") : tr("Target");
+    const QRect titleRow(plot.left() + padding, body.top(), plot.width() - 2 * padding, title);
+    painter.setPen(colors.textPrimary);
+    const int icon = std::min(title - 2, metrics.iconExtent);
+    const QRect name = side == kOut
+        ? QRect(titleRow.left(), titleRow.top(), std::max(0, sync - padding - titleRow.left()), title)
+        : QRect(sync + padding, titleRow.top(), std::max(0, titleRow.right() - sync - padding), title);
+    const QString label = QStringLiteral("%1 \u00b7 %2").arg(role, clip.name);
+    const QString elided = caption.elidedText(label, Qt::ElideRight, std::max(0, name.width() - icon - padding));
+    const int textWidth = caption.horizontalAdvance(elided);
+    const int iconLeft = side == kOut ? name.right() - textWidth - icon - padding : name.left();
+    if (!clip.icon.isNull() && name.width() > icon)
+        clip.icon.paint(&painter, QRect(iconLeft, name.top() + (title - icon) / 2, icon, icon));
+    painter.drawText(QRect(iconLeft + icon + padding, name.top(), textWidth + 1, title), Qt::AlignVCenter, elided);
+    painter.setPen(colors.textSecondary);
+    const QRect regionRect = side == kOut
+        ? QRect(sync + padding, titleRow.top(), std::max(0, titleRow.right() - sync - padding), title)
+        : QRect(titleRow.left(), titleRow.top(), std::max(0, sync - padding - titleRow.left()), title);
+    painter.drawText(regionRect, (side == kOut ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter,
+                     caption.elidedText(region, Qt::ElideRight, regionRect.width()));
+    painter.restore();
+}
+
+void TransitionFadeTimeline::paintLead(QPainter& painter, const ThemeSnapshot& theme)
+{
+    const double lead = preview_.leadSeconds();
+    if (lead <= 0.0 || !preview_.effective.preEntry.applies())
+        return;
+    const QRect lane = laneRect(kIn);
+    const auto& metrics = theme.ui.metrics;
+    const double left = std::max(xAt(-lead), double(plotRect().left()));
+    const double right = xAt(0.0);
+    if (right - left < 4.0)
+        return;
+    const double y = lane.bottom() - metrics.timeline.clipBottomInset - metrics.spacingXSmall;
+    painter.save();
+    painter.setPen(QPen(theme.ui.colors.activated, 2.0));
+    painter.drawLine(QPointF(left, y), QPointF(right, y));
+    painter.drawLine(QPointF(left, y - 4), QPointF(left, y + 2));
+    painter.restore();
+}
+
+QString TransitionFadeTimeline::laneTooltip(int side) const
+{
+    const TransitionPreviewClip& clip = clipFor(side);
+    if (clip.kind == TransitionPreviewClip::Kind::None)
+        return side == kOut ? preview_.effective.fadeOut.reason : preview_.effective.fadeIn.reason;
+    QStringList lines;
+    if (side == kOut) {
+        lines << tr("Post-Sync: everything the source has after the sync point. The shaded part stays silent.");
+        if (clip.midBody)
+            lines << tr("The source leaves in the middle of its body. While it fades out it keeps playing as usual, including its next loop or item. Where it is at that moment depends on playback; the picture assumes the middle.");
+    } else {
+        lines << tr("Pre-Sync: everything the target has before the sync point. The shaded part stays silent.");
+        if (clip.midBody)
+            lines << tr("The target joins somewhere inside its body. Where exactly depends on playback; the picture assumes the middle.");
+        if (preview_.leadSeconds() > 0.0)
+            lines << tr("The marked length of %1 has to play before the sync point. It is what can come too late.")
+                         .arg(secondsText(preview_.leadSeconds()));
+    }
+    if (clip.kind == TransitionPreviewClip::Kind::Varies)
+        lines << tr("This endpoint stands for more than one content, so its Pre-Entry and Post-Exit are only sketched.");
+    return lines.join(QStringLiteral("\n\n"));
 }
 
 void TransitionFadeTimeline::mousePressEvent(QMouseEvent* event)
@@ -483,6 +624,7 @@ void TransitionFadeTimeline::dragTo(const QPoint& position, Qt::KeyboardModifier
     case Part::None:
         return;
     }
+    refreshPlayedRange(&preview_, rule_);
     setToolTip(tooltipFor(active_));
     update();
     emit fadesPreviewed(preview_.fadeOut, preview_.fadeIn);
@@ -501,9 +643,13 @@ void TransitionFadeTimeline::mouseMoveEvent(QMouseEvent* event)
         return;
     }
     const Hit hit = hitTest(event->pos());
+    if (hit.side < 0) {
+        const int lane = laneRect(kOut).contains(event->pos()) ? kOut : laneRect(kIn).contains(event->pos()) ? kIn : -1;
+        setToolTip(lane >= 0 ? laneTooltip(lane) : tooltipFor(hit));
+    }
     if (!(hit == hovered_)) {
         hovered_ = hit;
-        setToolTip(tooltipFor(hit));
+        if (hit.side >= 0) setToolTip(tooltipFor(hit));
         setCursor(hit.part == Part::Start || hit.part == Part::End ? Qt::SizeHorCursor
                   : hit.part == Part::None ? Qt::ArrowCursor : Qt::PointingHandCursor);
         update();
@@ -568,7 +714,7 @@ void TransitionFadeTimeline::contextMenuEvent(QContextMenuEvent* event)
     const int side = hit.side >= 0 ? hit.side
         : laneRect(kOut).contains(event->pos()) ? kOut
         : laneRect(kIn).contains(event->pos()) ? kIn : -1;
-    if (side < 0)
+    if (side < 0 || !fadeApplies(side))
         return;
     selected_ = side;
     auto* menu = new QMenu(this);
@@ -600,6 +746,7 @@ void TransitionFadeTimeline::resetFade(int side)
 {
     original_ = preview_;
     fade(side) = canonicalTransitionFade();
+    refreshPlayedRange(&preview_, rule_);
     finishDrag(true);
 }
 
@@ -609,6 +756,7 @@ void TransitionFadeTimeline::resetCurve(int side)
     const TransitionFadeDef canonical = canonicalTransitionFade();
     fade(side).curve = canonical.curve;
     fade(side).handles = {{1.0f / 3.0f, 1.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f}};
+    refreshPlayedRange(&preview_, rule_);
     finishDrag(true);
 }
 

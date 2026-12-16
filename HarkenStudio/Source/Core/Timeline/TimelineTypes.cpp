@@ -65,6 +65,26 @@ void setError(QString* error, const QString& message)
     if (error) *error = message;
 }
 
+void writeBounds(const TimelineBounds& bounds, QJsonObject& json)
+{
+    if (!bounds.markers.empty()) json[QStringLiteral("markers")] = bounds.markers.toJson();
+    if (bounds.exitFollows) json[QStringLiteral("exitFollows")] = true;
+}
+
+bool readBounds(const QJsonObject& json, TimelineBounds& bounds)
+{
+    MarkerLedger parsed;
+    if (json.contains(QStringLiteral("markers"))) {
+        if (!json.value(QStringLiteral("markers")).isArray()) return false;
+        auto value = MarkerLedger::fromJson(json.value(QStringLiteral("markers")).toArray());
+        if (!value) return false;
+        parsed = std::move(*value);
+    }
+    bounds.markers = std::move(parsed);
+    bounds.exitFollows = json.value(QStringLiteral("exitFollows")).toBool();
+    return true;
+}
+
 }
 
 QString timelineDomainName(TimelineDomain domain)
@@ -514,6 +534,7 @@ QJsonObject VTrack::toJson() const
     if (clips.occurrenceOrdinalHighWater != 0)
         json[QStringLiteral("occurrenceOrdinalHighWater")] =
             static_cast<qint64>(clips.occurrenceOrdinalHighWater);
+    writeBounds(*this, json);
     return json;
 }
 
@@ -540,6 +561,7 @@ bool VTrack::fromJson(const QJsonObject& json)
         if (!value) return false;
         parsed = std::move(*value);
     }
+    if (!readBounds(json, *this)) return false;
     clips = std::move(parsed);
     return true;
 }
@@ -549,7 +571,7 @@ QJsonObject VSegment::toJson() const
     QJsonObject json;
     if (!segmentTime.isDefault())
         json[QStringLiteral("segmentTime")] = segmentTime.toJson();
-    if (!markers.empty()) json[QStringLiteral("markers")] = markers.toJson();
+    writeBounds(*this, json);
     return json;
 }
 
@@ -557,9 +579,9 @@ bool VSegment::fromJson(const QJsonObject& json)
 {
     for (auto it = json.begin(); it != json.end(); ++it)
         if (it.key() != QStringLiteral("segmentTime")
-            && it.key() != QStringLiteral("markers")) return false;
+            && it.key() != QStringLiteral("markers")
+            && it.key() != QStringLiteral("exitFollows")) return false;
     SegmentTimeSpec parsedTime;
-    MarkerLedger parsedMarkers;
     if (json.contains(QStringLiteral("segmentTime"))) {
         if (!json.value(QStringLiteral("segmentTime")).isObject()) return false;
         auto value = SegmentTimeSpec::fromJson(
@@ -567,14 +589,8 @@ bool VSegment::fromJson(const QJsonObject& json)
         if (!value) return false;
         parsedTime = std::move(*value);
     }
-    if (json.contains(QStringLiteral("markers"))) {
-        if (!json.value(QStringLiteral("markers")).isArray()) return false;
-        auto value = MarkerLedger::fromJson(json.value(QStringLiteral("markers")).toArray());
-        if (!value) return false;
-        parsedMarkers = std::move(*value);
-    }
+    if (!readBounds(json, *this)) return false;
     segmentTime = std::move(parsedTime);
-    markers = std::move(parsedMarkers);
     return true;
 }
 

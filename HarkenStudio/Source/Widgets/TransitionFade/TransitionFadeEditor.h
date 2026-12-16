@@ -11,6 +11,7 @@ class QToolButton;
 namespace harken::studio {
 
 class TransitionFadeTimeline;
+class TransitionLateField;
 
 class TransitionFadeEditor final : public QWidget
 {
@@ -35,6 +36,7 @@ private:
     QUuid containerGuid_;
     TransitionEndpoints endpoints_;
     TransitionFadeTimeline* timeline_ = nullptr;
+    TransitionLateField* late_ = nullptr;
     QScrollBar* scroll_ = nullptr;
     QToolButton* zoomIn_ = nullptr;
     QToolButton* zoomOut_ = nullptr;

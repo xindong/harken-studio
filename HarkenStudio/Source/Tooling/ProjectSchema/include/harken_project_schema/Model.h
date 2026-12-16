@@ -74,7 +74,7 @@ inline bool MayOwn(ContentKind owner, ContentKind child) {
                    child == ContentKind::Container ||
                    child == ContentKind::Segment;
         case ContentKind::Segment:
-            return child == ContentKind::Track;
+            return child == ContentKind::Track || child == ContentKind::Container;
         case ContentKind::Sound:
             return false;
     }

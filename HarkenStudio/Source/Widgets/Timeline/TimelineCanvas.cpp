@@ -8,6 +8,8 @@
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/Components/VSegment.h"
+#include "Core/Components/VSelection.h"
+#include "Core/Components/VTrack.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/LanguageContextService.h"
@@ -17,7 +19,7 @@
 #include "Core/ShortcutManager.h"
 #include "Core/SoundSourceEditing.h"
 #include "Core/ThemeManager.h"
-#include "Core/FontManager.h"
+#include "Core/VoiceLayer.h"
 #include "Core/Timeline/TimelineCoordinates.h"
 #include "Core/Timeline/TimelineEditing.h"
 #include "Core/Timeline/TimelineSemantics.h"
@@ -364,6 +366,8 @@ TimelineRenderData TimelineCanvas::buildRenderData(const QRect& exposed) const
         marker.kind = panel_->markerKind(index);
         marker.selected = panel_->markerGuid(index) == panel_->selectedMarkerGuid();
         marker.hovered = panel_->markerGuid(index) == panel_->hoveredMarkerGuid();
+        marker.following = marker.kind == MarkerKind::Exit && panel_->exitFollowsContent()
+            && panel_->draggingMarkerGuid() != panel_->markerGuid(index);
         data.markers.append(marker);
     }
     const auto theme = ThemeManager::instance().snapshot();
@@ -569,6 +573,173 @@ void TimelineCanvas::paintEvent(QPaintEvent* event)
     TimelineRenderer::render(painter, styleView(), lastRenderData_);
     for (TimelineClipItem& item : lastRenderData_.clipItems)
         item.waveform = nullptr;
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    paintGroupLanes(painter);
+    paintUnplayedPickups(painter);
+    paintVoicePreview(painter);
+}
+
+void TimelineCanvas::paintGroupLanes(QPainter& painter) const
+{
+    const auto theme = ThemeManager::instance().snapshot();
+    const auto& colors = theme->ui.colors;
+    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
+    const QFontMetrics caption(painter.font());
+    for (int lane = 0; lane < panel_->laneCount(); ++lane) {
+        const QRect row = laneRect(lane);
+        if (panel_->laneAnnounced(lane)) {
+            QColor glow = colors.activated;
+            glow.setAlphaF(0.16f);
+            painter.fillRect(row, glow);
+        }
+        if (!panel_->laneIsGroup(lane)) continue;
+        const ProjectItem* container = ProjectManager::instance().findItemByGuid(panel_->laneGuid(lane));
+        if (!container) continue;
+        painter.fillRect(row.adjusted(0, 0, 0, -1), theme->domains.timeline.trackHeaderBackground);
+        int voices = 0;
+        VoiceLayer::visitVoiceTracks(*container, [&voices](const ProjectItem&) { ++voices; });
+        if (voices > 0) {
+            const QRect area = row.adjusted(0, 2, 0, -3);
+            const double height = double(area.height()) / voices;
+            int index = 0;
+            VoiceLayer::visitVoiceTracks(*container, [&](const ProjectItem& track) {
+                QColor fill = track.color != 0 ? QColor::fromRgba(track.color) : theme->domains.timeline.clip;
+                fill.setAlphaF(panel_->laneCollapsed(lane) ? 0.6f : 0.3f);
+                for (const Clip& clip : track.comp<VTrack>()->clips.items) {
+                    const int left = panel_->viewportPixelAtCoordinate(lane, clip.start);
+                    const int right = panel_->viewportPixelAtCoordinate(lane, clip.start + clip.duration);
+                    const QRectF bar(left, area.top() + index * height, std::max(2, right - left - 1),
+                                     std::max(1.0, height - 1));
+                    painter.fillRect(bar.intersected(QRectF(area)), fill);
+                }
+                if (panel_->laneCollapsed(lane) && height >= caption.height()) {
+                    const QString condition = VoiceLayer::conditionOf(track).text;
+                    const int left = std::max(0, panel_->viewportPixelAtCoordinate(lane, 0))
+                        + theme->ui.metrics.spacingSmall;
+                    painter.setPen(colors.textPrimary);
+                    painter.drawText(QRectF(left, area.top() + index * height, row.width() - left, height - 1),
+                                     Qt::AlignVCenter | Qt::AlignLeft,
+                                     condition.isEmpty() ? track.name
+                                                         : QStringLiteral("%1   %2").arg(track.name, condition));
+                }
+                ++index;
+            });
+        }
+        const QString text = panel_->laneGroupSummary(lane);
+        const int padding = theme->ui.metrics.spacingSmall;
+        const QRect label(row.left() + padding, row.top(),
+                          std::min(caption.horizontalAdvance(text) + 2 * padding, row.width() - 2 * padding),
+                          row.height() - 1);
+        painter.fillRect(label.adjusted(0, 2, 0, -2), theme->domains.timeline.trackHeaderBackground);
+        painter.setPen(colors.textSecondary);
+        painter.drawText(label.adjusted(padding / 2, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                         caption.elidedText(text, Qt::ElideRight, label.width()));
+        for (const TimelineMarker& marker : lastRenderData_.markers) {
+            if (marker.kind == MarkerKind::Custom) continue;
+            painter.setPen(QPen(marker.kind == MarkerKind::Entry ? theme->domains.timeline.entry
+                                                                 : theme->domains.timeline.exit, 1,
+                                marker.following ? Qt::DashLine : Qt::SolidLine));
+            painter.drawLine(marker.x, row.top(), marker.x, row.bottom());
+        }
+        if (lastRenderData_.editCursor.visible)
+            TimelineRenderer::drawCursorLine(painter, theme->domains.music.cursor, lastRenderData_.editCursor.x, row);
+    }
+}
+
+void TimelineCanvas::paintUnplayedPickups(QPainter& painter) const
+{
+    const auto theme = ThemeManager::instance().snapshot();
+    const QColor entry = theme->domains.timeline.entry;
+    painter.setFont(FontManager::instance().getFont(FontRole::Caption));
+    const QFontMetrics caption(painter.font());
+    for (int lane = 0; lane < panel_->laneCount(); ++lane) {
+        for (int index = 0; index < panel_->clipCount(lane); ++index) {
+            const bool hovered = hoveredLane_ == lane && hoveredClip_ == index;
+            if (!hovered && !clipSelected(panel_->clipGuid(lane, index))) continue;
+            const ProjectItem* target = panel_->clipTarget(lane, index);
+            while (target && target->type == ProjectItem::Type::Container) {
+                const auto* selection = target->comp<VSelection>();
+                const auto rows = selection && selection->mode == SelectionMode::Sequence
+                    ? selection->activeRows() : std::vector<SelectionEntry>{};
+                target = rows.empty() ? nullptr : ProjectManager::instance().findItemByGuid(rows.front().childGuid);
+            }
+            const auto* segment = target ? target->comp<VSegment>() : nullptr;
+            const auto content = segment ? TimelineEditing::contentSpan(*target) : std::nullopt;
+            if (!content || content->start >= 0) continue;
+            const auto length = TimelineCoordinates::convert(-content->start, segment->segmentTime,
+                                                             panel_->effectiveTimeSpec(lane));
+            if (!length) continue;
+            const int64_t start = panel_->clipStart(lane, index);
+            const QRect ghost = rangeRect(lane, start - length.value, length.value);
+            if (ghost.isEmpty()) continue;
+            QColor tint = entry;
+            tint.setAlphaF(0.25f);
+            painter.fillRect(ghost, QBrush(tint, Qt::BDiagPattern));
+            painter.setPen(QPen(entry, 1, Qt::DashLine));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(ghost.adjusted(0, 0, -1, -1));
+            painter.drawText(ghost.adjusted(3, 0, -3, -2), Qt::AlignRight | Qt::AlignBottom,
+                             caption.elidedText(tr("Pre-Entry, not played"), Qt::ElideRight, ghost.width() - 6));
+        }
+    }
+}
+
+void TimelineCanvas::paintVoicePreview(QPainter& painter) const
+{
+    if (!dropVisible_ || !dropLegal_ || !droppedVoice_ || !droppedVoiceParent_) return;
+    const auto theme = ThemeManager::instance().snapshot();
+    const auto& colors = theme->ui.colors;
+    const auto& metrics = theme->ui.metrics;
+    const auto voices = panel_->previewVoices(*droppedVoice_, *droppedVoiceParent_);
+    painter.setFont(FontManager::instance().getFont(FontRole::Body));
+    const int rowHeight = painter.fontMetrics().height() + 2 * metrics.spacingSmall;
+    int top = blankRect().top();
+    for (int lane = 0; lane < panel_->laneCount(); ++lane)
+        if (panel_->laneGuid(lane) == droppedVoiceParent_->guid) top = laneRect(lane).bottom() + 1;
+    QColor surface = colors.popupBackground;
+    surface.setAlphaF(0.94f);
+    for (const auto& voice : voices) {
+        const int indent = metrics.spacingSmall + voice.depth * metrics.iconExtent;
+        const QRect row(indent, top, width() - indent - metrics.spacingSmall, rowHeight - 2);
+        painter.fillRect(row, surface);
+        painter.setPen(QPen(voice.created ? colors.activated : colors.textSecondary, 1,
+                            voice.created ? Qt::DashLine : Qt::SolidLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(row.adjusted(0, 0, -1, -1));
+        const QRect text = row.adjusted(metrics.spacingSmall, 0, -metrics.spacingSmall, 0);
+        painter.setPen(colors.textPrimary);
+        painter.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, voice.name);
+        painter.setPen(voice.created ? colors.activated : colors.textSecondary);
+        painter.drawText(text.adjusted(painter.fontMetrics().horizontalAdvance(voice.name) + metrics.iconExtent, 0, 0, 0),
+                         Qt::AlignLeft | Qt::AlignVCenter, voice.detail);
+        top += rowHeight;
+    }
+}
+
+bool TimelineCanvas::acceptVoice(ProjectItem* item, const Hit& hit, const QPoint& point, bool commit)
+{
+    ProjectItem* parent = panel_->voiceParentAt(hit.blank ? -1 : hit.laneIndex);
+    if (!panel_->canTakeVoice(item, parent)) return false;
+    droppedVoice_ = item;
+    droppedVoiceParent_ = parent;
+    QString message = tr("Add %1 to %2 as %3").arg(item->name, parent->name,
+        item->type == ProjectItem::Type::Container && !VoiceLayer::planMove(*item, parent).wrapsItself
+            ? tr("a group of voices") : tr("a voice"));
+    for (const QString& line : VoiceLayer::planMove(*item, parent).summary())
+        message += QLatin1Char('\n') + line;
+    setDropFeedback(true, point.x(), hit.laneIndex, message, true);
+    setCursor(Qt::DragMoveCursor);
+    if (!commit) return true;
+    droppedVoice_ = nullptr;
+    droppedVoiceParent_ = nullptr;
+    const QUuid guid = item->guid;
+    QTimer::singleShot(0, panel_, [guid, parentGuid = parent->guid] {
+        auto& manager = ProjectManager::instance();
+        auto* moving = manager.findItemByGuid(guid);
+        auto* destination = manager.findItemByGuid(parentGuid);
+        if (moving && destination) manager.moveItems({moving}, destination);
+    });
+    return true;
 }
 
 void TimelineCanvas::resizeEvent(QResizeEvent*)
@@ -620,7 +791,8 @@ void TimelineCanvas::mousePressEvent(QMouseEvent* event)
     }
     setFocus();
     clearHover();
-    if (hitsEditCursor(event->position().toPoint())) {
+    const QUuid marker = panel_->markerAtViewportPixel(int(event->position().x()));
+    if (marker.isNull() && hitsEditCursor(event->position().toPoint())) {
         dragMode_ = DragMode::Cursor;
         panel_->beginCursorDrag(int(event->position().x()),
             event->modifiers().testFlag(Qt::AltModifier), false);
@@ -628,7 +800,6 @@ void TimelineCanvas::mousePressEvent(QMouseEvent* event)
         event->accept();
         return;
     }
-    const QUuid marker = panel_->markerAtViewportPixel(int(event->position().x()));
     if (!marker.isNull()) {
         dragMode_ = DragMode::Marker;
         panel_->beginMarkerDrag(marker, int(event->position().x()),
@@ -1201,8 +1372,8 @@ int64_t TimelineCanvas::magnetSnap(int laneIndex, int64_t coordinate,
 
 void TimelineCanvas::updateHoverCursor(const QPoint& pos)
 {
-    const bool cursor = hitsEditCursor(pos);
-    const QUuid marker = !cursor && rect().contains(pos) ? panel_->markerAtViewportPixel(pos.x()) : QUuid{};
+    const QUuid marker = rect().contains(pos) ? panel_->markerAtViewportPixel(pos.x()) : QUuid{};
+    const bool cursor = marker.isNull() && hitsEditCursor(pos);
     panel_->setCursorHovered(cursor);
     panel_->setHoveredMarker(marker);
     const QString target = cursor ? QStringLiteral("cursor") : marker.toString(QUuid::WithoutBraces);
@@ -1277,8 +1448,7 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     const int coordinateLane = std::max(0, hit.laneIndex);
     const int64_t rawStart = panel_->coordinateAtViewportPixel(coordinateLane, point.x());
     const bool disableSnap = modifiers.testFlag(Qt::AltModifier);
-    const int64_t start = std::max<int64_t>(0,
-        panel_->snapCoordinate(coordinateLane, rawStart, disableSnap));
+    const int64_t start = panel_->snapCoordinate(coordinateLane, rawStart, disableSnap);
     const int dropX = panel_->viewportPixelAtCoordinate(coordinateLane, start);
     const bool blank = hit.blank
         || (hit.laneIndex < 0
@@ -1337,6 +1507,9 @@ bool TimelineCanvas::acceptDrop(const QMimeData* mime, const QPoint& point, bool
     }
     const uint32_t id = ProjectItemMime::readSingleObjectID(mime);
     ProjectItem* target = ProjectManager::instance().findItemByObjectID(id);
+    droppedVoice_ = nullptr;
+    droppedVoiceParent_ = nullptr;
+    if (target && acceptVoice(target, hit, point, commit)) return true;
     QString error;
     if (!panel_->validateClipTarget(target, blank ? -1 : hit.laneIndex, &error)) {
         setDropFeedback(true, dropX, hit.laneIndex, error, false);
@@ -1423,7 +1596,7 @@ void TimelineCanvas::editClipStart(int laneIndex, const QUuid& guid)
     const bool musical = panel_->timelineDomain() == TimelineDomain::Musical;
     const double divisor = musical ? TimelineCoordinates::kPpq : TimelineCoordinates::kNanosecondsPerSecond;
     const double limit = std::nextafter(double(std::numeric_limits<int64_t>::max()) / divisor, 0.0);
-    spin->setRange(0.0, limit);
+    spin->setRange(-limit, limit);
     spin->setSingleStep(musical ? 1.0 / TimelineCoordinates::kPpq : 0.001);
     spin->setSuffix(musical ? tr(" beats") : QStringLiteral(" s"));
     spin->setValue(double(initial) / divisor);
@@ -1474,7 +1647,7 @@ QMenu* TimelineCanvas::createLaneBlankMenu(int laneIndex, int64_t position)
     ProjectItem* track = laneIndex >= 0
         ? ProjectManager::instance().findItemByGuid(panel_->laneGuid(laneIndex))
         : nullptr;
-    if (track) {
+    if (track && track->type == ProjectItem::Type::Track) {
         QAction* add = menu->addAction(tr("Add Clip..."));
         add->setObjectName(QStringLiteral("timelineAddClip"));
         connect(add, &QAction::triggered, this, [this, menu, laneIndex, position] {

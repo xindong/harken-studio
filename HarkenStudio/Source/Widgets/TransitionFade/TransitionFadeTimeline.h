@@ -3,6 +3,8 @@
 #include "TransitionRuleEditing.h"
 
 #include "Core/AssetPipeline/WaveformCache.h"
+#include "Core/ThemeSnapshot.h"
+#include "Widgets/Common/TimeAxis.h"
 
 #include <QHash>
 #include <QPainterPath>
@@ -17,7 +19,7 @@ class TransitionFadeTimeline final : public QWidget
 public:
     explicit TransitionFadeTimeline(QWidget* parent = nullptr);
 
-    void setPreview(const TransitionPreview& preview);
+    void setPreview(const TransitionPreview& preview, const TransitionRuleDef& rule);
     void fitView();
     void setViewStart(double seconds);
     void zoomBy(double factor);
@@ -63,6 +65,11 @@ private:
     QPointF fadePoint(int side, float x, float progress) const;
     QPointF targetPoint(Hit target) const;
     bool singleSegment(int side) const;
+    const TransitionPreviewClip& clipFor(int side) const;
+    bool fadeApplies(int side) const;
+    void paintLane(QPainter& painter, const ThemeSnapshot& theme, const TimeAxisTicks& ticks, int side);
+    void paintLead(QPainter& painter, const ThemeSnapshot& theme);
+    QString laneTooltip(int side) const;
     QPainterPath fadePath(int side) const;
     Hit hitTest(const QPoint& position) const;
     double snapped(double seconds) const;
@@ -75,6 +82,7 @@ private:
 
     TransitionPreview preview_;
     TransitionPreview original_;
+    TransitionRuleDef rule_;
     double viewStart_ = -2.0;
     double viewSpan_ = 4.0;
     int selected_ = -1;

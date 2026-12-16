@@ -112,11 +112,11 @@ void TimelineRuler::refresh()
 void TimelineRuler::syncGeometry()
 {
     const bool segment = panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment;
-    const int markerHeight = segment ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
+    const int markerHeight = panel_->hasMarkerLane() ? ThemeManager::instance().metrics().timeAxis.handleBandHeight : 0;
     setFixedHeight(timeRulerHeight());
     markerLane_->setGeometry(panel_->laneHeaderWidth(), height() - markerHeight,
         panel_->timelineViewportWidth(), markerHeight);
-    markerLane_->setVisible(segment);
+    markerLane_->setVisible(panel_->hasMarkerLane());
     const auto& metrics = ThemeManager::instance().metrics();
     const int extent = metrics.iconExtent;
     const int x = segment
@@ -138,7 +138,7 @@ int TimelineRuler::timeRulerHeight() const
         return panel_->timelineMetrics().rulerHeight;
     const auto& metrics = ThemeManager::instance().metrics();
     const QFontMetrics primaryFont(FontManager::instance().getFont(FontRole::Body), this);
-    const int tickBandHeight = panel_->viewKind() == TimelineEditorPanel::ViewKind::Segment
+    const int tickBandHeight = panel_->hasMarkerLane()
         ? std::max(metrics.timeAxis.majorTickLength, metrics.timeAxis.handleBandHeight) + metrics.borderWidth
         : metrics.timeAxis.majorTickLength;
     const int primaryHeight = std::max(primaryFont.height() + tickBandHeight, metrics.iconExtent);

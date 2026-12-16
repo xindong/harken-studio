@@ -1,5 +1,6 @@
 #include "TransitionFadeEditor.h"
 #include "TransitionFadeTimeline.h"
+#include "TransitionLateField.h"
 
 #include "Core/ProjectManager.h"
 #include "Core/QtControlSkin.h"
@@ -98,9 +99,21 @@ TransitionFadeEditor::TransitionFadeEditor(QWidget* parent)
     }
     for (int column = 0; column < 4; ++column)
         grid->setColumnStretch(column, 1);
-    outStart_->setToolTip(tr("Fade-out start relative to the transition point"));
-    inStart_->setToolTip(tr("Fade-in start relative to the transition point"));
+    outStart_->setToolTip(tr("Fade-out start relative to the sync point"));
+    inStart_->setToolTip(tr("Fade-in start relative to the sync point"));
     layout->addWidget(fields);
+
+    auto* lateLabel = new QLabel(tr("When Late"), this);
+    lateLabel->setToolTip(tr("What to do when the change comes too late to play everything the target has before the sync point. The two pictures show the same late change."));
+    QtControlSkin::setSemanticProperty(lateLabel, "textRole", QStringLiteral("formLabel"));
+    layout->addWidget(lateLabel);
+    late_ = new TransitionLateField(this);
+    layout->addWidget(late_);
+    connect(late_, &TransitionLateField::picked, this, [this](TransitionLateStart late) {
+        TransitionRuleEditing::update(container(), endpoints_,
+            [late](TransitionRuleDef& rule) { rule.lateStart = late; }, tr("Set Transition When Late"), this);
+        refresh();
+    });
 
     connect(timeline_, &TransitionFadeTimeline::fadesPreviewed, this, &TransitionFadeEditor::refreshFields);
     connect(timeline_, &TransitionFadeTimeline::fadesCommitted, this, &TransitionFadeEditor::commit);
@@ -193,8 +206,17 @@ void TransitionFadeEditor::refresh()
     const TransitionRuleDef* rule = TransitionRuleEditing::find(owner, endpoints_);
     setEnabled(rule != nullptr);
     const TransitionPreview preview = rule ? buildTransitionPreview(*owner, *rule) : TransitionPreview{};
-    timeline_->setPreview(preview);
+    timeline_->setPreview(preview, rule ? *rule : canonicalTransitionRule());
+    late_->setPreview(preview);
     refreshFields(preview.fadeOut, preview.fadeIn);
+    for (auto* spin : {outStart_, outDuration_}) {
+        spin->setEnabled(preview.effective.fadeOut.applies());
+        if (!spin->isEnabled()) spin->setToolTip(preview.effective.fadeOut.reason);
+    }
+    for (auto* spin : {inStart_, inDuration_}) {
+        spin->setEnabled(preview.effective.fadeIn.applies());
+        if (!spin->isEnabled()) spin->setToolTip(preview.effective.fadeIn.reason);
+    }
 }
 
 void TransitionFadeEditor::refreshFields(const TransitionFadeDef& fadeOut, const TransitionFadeDef& fadeIn)
@@ -236,9 +258,11 @@ void TransitionFadeEditor::refreshTheme()
 
 void TransitionFadeEditor::commit(const TransitionFadeDef& fadeOut, const TransitionFadeDef& fadeIn)
 {
+    const ProjectItem* owner = container();
     TransitionRuleEditing::update(container(), endpoints_, [&](TransitionRuleDef& rule) {
-        rule.sourceFadeOut = fadeOut;
-        rule.targetFadeIn = fadeIn;
+        const auto effective = TransitionSemantics::effectiveTransition(*owner, rule);
+        if (effective.fadeOut.applies()) rule.sourceFadeOut = fadeOut;
+        if (effective.fadeIn.applies()) rule.targetFadeIn = fadeIn;
     }, tr("Set Transition Fade"), this);
     refresh();
 }

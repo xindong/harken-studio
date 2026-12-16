@@ -10,33 +10,33 @@
 
 namespace harken::studio {
 
-class PlacementContext;
 struct ProjectItem;
 
-enum class FieldAvail : uint8_t { Available, Uncertain, Unavailable };
+enum class FieldAvail : uint8_t { Available, Unavailable };
 
-struct TransitionOptionEffect
+struct TransitionFieldState
 {
-    FieldAvail effect = FieldAvail::Available;
-    QString note;
+    enum class Kind : uint8_t { Editable, Locked, NotApplicable };
 
-    bool effective() const { return effect == FieldAvail::Available; }
+    Kind kind = Kind::Editable;
+    QString reason;
+
+    bool editable() const { return kind == Kind::Editable; }
+    bool applies() const { return kind != Kind::NotApplicable; }
 };
 
-struct TransitionFieldGating
+struct EffectiveTransition
 {
-    TransitionOptionEffect immediate;
-    TransitionOptionEffect naturalEnd;
-    TransitionOptionEffect nextBeat;
-    TransitionOptionEffect nextMeasure;
-    TransitionOptionEffect exitMarker;
-    TransitionOptionEffect initialPosition;
-    TransitionOptionEffect entryMarker;
-    TransitionOptionEffect sourceTail;
-    TransitionOptionEffect targetLeadIn;
-
-    const TransitionOptionEffect& exit(TransitionExitTiming timing) const;
-    const TransitionOptionEffect& entry(TransitionEntryMode mode) const;
+    TransitionExitTiming exitAt = TransitionExitTiming::ExitMarker;
+    TransitionExitTiming defaultExitAt = TransitionExitTiming::ExitMarker;
+    TransitionEntryMode enterAt = TransitionEntryMode::EntryMarker;
+    TransitionFieldState exitField;
+    TransitionFieldState enterField;
+    TransitionFieldState postExit;
+    TransitionFieldState preEntry;
+    TransitionFieldState fadeOut;
+    TransitionFieldState fadeIn;
+    TransitionFieldState lateStart;
 };
 
 struct TransitionLedgerGating
@@ -49,10 +49,7 @@ struct TransitionLedgerGating
 
 namespace TransitionSemantics {
 
-TransitionFieldGating gatingFor(const ProjectItem& container,
-                                const TransitionRuleDef& rule,
-                                const PlacementContext* placement,
-                                const TimelineItemResolver& resolve);
+EffectiveTransition effectiveTransition(const ProjectItem& container, const TransitionRuleDef& rule);
 
 using TransitionEndpoints = std::pair<std::optional<QUuid>, std::optional<QUuid>>;
 

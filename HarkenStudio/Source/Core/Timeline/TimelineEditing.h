@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TimelineSemantics.h"
 #include "TimelineTypes.h"
 #include "../ActionManager.h"
 
@@ -15,6 +16,13 @@ class TransactionalUndoCommand;
 namespace TimelineEditing {
 
 SegmentTimeSpec timeSpecForTrackParent(const ProjectItem* parent);
+TimelineBounds* boundsOf(ProjectItem* item);
+const TimelineBounds* boundsOf(const ProjectItem* item);
+ProjectItem* boundsOwner(ProjectItem* item);
+std::optional<TimelineSpan> contentSpan(const ProjectItem& owner);
+void followContent(ProjectItem* track);
+ActionResult moveOrigin(ProjectItem* owner, int64_t delta, const QObject* originator = nullptr);
+ActionResult setExitFollows(ProjectItem* owner, bool follows, const QObject* originator = nullptr);
 std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
                                             const SegmentTimeSpec& sourceTime,
                                             const SegmentTimeSpec& destinationTime,

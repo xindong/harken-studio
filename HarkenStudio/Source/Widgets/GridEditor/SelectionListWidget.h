@@ -36,7 +36,8 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    void setWeightVisible(bool visible);
+    void refreshColumns();
+    void commitRepeat(uint32_t stableOccurrenceOrdinal, uint32_t value);
     QWidget* buildHeader();
     QWidget* buildFooter();
     QWidget* buildRow(int index, const SelectionEntry& occurrence, ProjectItem* child);
@@ -66,6 +67,7 @@ private:
     std::vector<QWidget*> rowWidgets_;
     int selected_ = -1;
     bool weightVisible_ = true;
+    bool repeatVisible_ = false;
     bool refreshingWeights_ = false;
     bool selfWriting_ = false;
     quint64 generation_ = 0;

@@ -1344,6 +1344,12 @@ void MainWindow::setupMenuBar()
         }
     });
 
+    trialMenu_ = menuBar->addMenu(tr("&Music Trial"));
+    trialMenu_->setObjectName(QStringLiteral("musicTrialMenu"));
+    trialMenu_->setToolTipsVisible(true);
+    connect(&ProjectManager::instance(), &ProjectManager::projectOpened, this,
+            [this] { QTimer::singleShot(0, this, &MainWindow::startMusicTrial); });
+
     QMenu* helpMenu = menuBar->addMenu(tr("&Help"));
 
     QAction* manageIntegrationsAction = helpMenu->addAction(
@@ -3316,6 +3322,45 @@ void MainWindow::locateProjectItem(uint32_t objectID)
     }
 }
 
+void MainWindow::startMusicTrial()
+{
+    auto& manager = ProjectManager::instance();
+    if (!trialCases_.isEmpty() || !manager.currentProject()) return;
+    const QString audio = QFileInfo(manager.currentProject()->projectPath).dir().filePath(QStringLiteral("../Audio"));
+    trialCases_ = buildMusicTrialCases(QDir::cleanPath(audio));
+    trialMenu_->clear();
+    for (int index = 0; index < trialCases_.size(); ++index) {
+        auto* action = trialMenu_->addAction(trialCases_[index].title, this, [this, index] { openMusicTrialCase(index); });
+        action->setToolTip(trialCases_[index].steps);
+    }
+    trialMenu_->addSeparator();
+    trialMenu_->addAction(tr("Open Audio Folder"), this, [audio] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QDir::cleanPath(audio)));
+    });
+    openMusicTrialCase(0);
+}
+
+void MainWindow::openMusicTrialCase(int index)
+{
+    auto& manager = ProjectManager::instance();
+    const MusicTrialCase& trial = trialCases_.at(index);
+    auto* selection = manager.findItemByGuid(trial.selectionItem);
+    auto* timeline = manager.findItemByGuid(trial.timelineItem);
+    if (!timeline)
+        for (auto* panel : allTimelineEditorPanels()) panel->clearEditor();
+    if (!trial.fadeRule)
+        for (QWidget* panel : panelRegistry_->allPanels(QStringLiteral("ExternalEditor")))
+            static_cast<ExternalEditorPanel*>(panel)->clearEditor();
+    if (timeline) openStandaloneEditor(QStringLiteral("TimelineEditor"), timeline);
+    if (selection) openStandaloneEditor(QStringLiteral("GridEditor"), selection);
+    if (selection && trial.fadeRule)
+        openExternalEditor(ExternalEditorSelection::transition(
+            selection->guid, trial.fadeRule->first, trial.fadeRule->second));
+    if (blueprintDock_ && !blueprintDock_->isClosed()) blueprintDock_->toggleView(false);
+    if (auto* item = selection ? selection : timeline) locateProjectItem(item->objectID);
+    statusBar()->showMessage(trial.steps, 20000);
+}
+
 void MainWindow::openEditorForSlot(const QString& slot, ProjectItem* item,
                                    const PlacementContext* placement)
 {
@@ -4270,6 +4315,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 
 bool MainWindow::maybeSave()
 {
+    if (trialMenu_) return true;
     finishProjectSettingsEditing();
     PropertyEditSession::finishAllActive(true);
     auto& projectManager = ProjectManager::instance();

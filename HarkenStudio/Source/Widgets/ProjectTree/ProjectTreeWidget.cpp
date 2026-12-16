@@ -7,6 +7,8 @@
 #include "Core/ItemTypeCatalog.h"
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/ThemeManager.h"
+#include "Core/ToolTip.h"
+#include "Core/VoiceLayer.h"
 
 #include "Core/MessageBox.h"
 #include <QDrag>
@@ -324,6 +326,27 @@ bool ProjectTreeWidget::canDropSelectionOn(ProjectItem* target) const
     return false;
 }
 
+void ProjectTreeWidget::previewVoiceLayer(ProjectItem* target, const QPoint& position)
+{
+    QStringList lines;
+    if (target) {
+        for (const ProjectItem* source : draggedItems()) {
+            const auto plan = VoiceLayer::planMove(*source, target);
+            if (!plan.changesLayer() && !plan.wrapsItself) continue;
+            const auto summary = plan.summary();
+            if (summary.isEmpty()) continue;
+            lines << (plan.leavesVoiceLayer ? tr("%1 leaves its Segment").arg(source->name)
+                                            : tr("%1 becomes part of %2").arg(source->name, target->name));
+            lines << summary;
+        }
+    }
+    const QString text = lines.join(QLatin1Char('\n'));
+    if (voicePreview_ == text) return;
+    voicePreview_ = text;
+    if (text.isEmpty()) ToolTip::hideText();
+    else ToolTip::showText(viewport()->mapToGlobal(position + QPoint(16, 16)), text, this);
+}
+
 bool ProjectTreeWidget::canDropSelectionIntoFolderRow(QTreeWidgetItem* row) const
 {
     if (!row || !panel_) return false;
@@ -377,6 +400,7 @@ bool ProjectTreeWidget::canDropSelectionAtBucketRoot(const QString& bucketKey) c
 
 void ProjectTreeWidget::clearDropHighlight()
 {
+    previewVoiceLayer(nullptr, {});
     if (highlightedItem_)
     {
         highlightedItem_ = nullptr;
@@ -591,6 +615,7 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
         return;
     }
 
+    previewVoiceLayer(canDropSelectionOn(target) ? target : nullptr, event->position().toPoint());
     if (canDropSelectionOn(target) || canDropSelectionIntoFolderRow(targetItem))
     {
         event->setDropAction(Qt::MoveAction);

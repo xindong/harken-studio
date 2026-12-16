@@ -8,6 +8,7 @@
 #include "../ItemTypeCatalog.h"
 #include "../NumericFormat.h"
 #include "../ProjectTypes.h"
+#include "../VoiceLayer.h"
 
 #include <QHash>
 #include <QObject>
@@ -114,16 +115,11 @@ TimelineValidation inspectSegment(const ProjectItem& segment,
     if (!timeValidity) return timeValidity;
     const TimelineValidation markerValidity = timeline->markers.validate();
     if (!markerValidity) return markerValidity;
-    for (const auto& child : segment.children) {
-        if (!child)
-            return TimelineValidation::failure(
-                TimelineError::InvalidTargetType,
-                QStringLiteral("Segment contains an invalid child"));
-        const TimelineValidation trackValidity = inspectTrack(
-            *child, resolve, segmentTargets);
-        if (!trackValidity) return trackValidity;
-    }
-    return TimelineValidation::success();
+    TimelineValidation result = TimelineValidation::success();
+    VoiceLayer::visitVoiceTracks(segment, [&](const ProjectItem& track) {
+        if (result) result = inspectTrack(track, resolve, segmentTargets);
+    });
+    return result;
 }
 
 TimelineValidation validateSegmentGraph(
@@ -198,7 +194,11 @@ TimelineSemanticsResult resolveTrack(const ProjectItem& track,
     TimelineSemanticsResult result = TimelineSemantics::contentBounds(
         timeline->clips, time);
     if (!result) return result;
-    result.nominal = {0, std::max<int64_t>(0, result.content.end)};
+    const Marker* entry = timeline->markers.find(MarkerKind::Entry);
+    const Marker* exit = timeline->markers.find(MarkerKind::Exit);
+    result.nominal = {entry ? entry->position : result.content.start, exit ? exit->position : result.content.end};
+    result.pickup = std::max<int64_t>(0, result.nominal.start - result.content.start);
+    result.tail = std::max<int64_t>(0, result.content.end - result.nominal.end);
     return result;
 }
 
@@ -212,8 +212,11 @@ TimelineSemanticsResult resolveSegment(const ProjectItem& segment,
     const VSegment* timeline = segment.comp<VSegment>();
     TimelineSpan content;
     bool hasContent = false;
-    for (const auto& child : segment.children) {
-        const VTrack* trackTimeline = child->comp<VTrack>();
+    std::vector<const VTrack*> voices;
+    VoiceLayer::visitVoiceTracks(segment, [&voices](const ProjectItem& track) {
+        voices.push_back(track.comp<VTrack>());
+    });
+    for (const VTrack* trackTimeline : voices) {
         const TimelineSemanticsResult track = TimelineSemantics::contentBounds(
             trackTimeline->clips, timeline->segmentTime);
         if (!track) return track;

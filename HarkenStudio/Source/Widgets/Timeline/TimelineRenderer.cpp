@@ -316,9 +316,17 @@ void drawMarkerHandle(QPainter& painter, const TimelineMarker& marker, const QCo
     switch (marker.shape) {
     case TimelineMarkerShape::EntryHandle:
     case TimelineMarkerShape::ExitHandle:
-        drawTimeAxisHandle(painter, color, grooveColor,
-            TimelineRenderer::markerHandleRect(x, marker.height, marker.shape, metrics.timeAxis));
+    {
+        const QRect grip = TimelineRenderer::markerHandleRect(x, marker.height, marker.shape, metrics.timeAxis);
+        if (marker.following) {
+            painter.setPen(QPen(color, 1));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(grip.adjusted(0, 0, -1, -1));
+        } else {
+            drawTimeAxisHandle(painter, color, grooveColor, grip);
+        }
         return;
+    }
     case TimelineMarkerShape::Diamond:
         flag << QPoint(x, 1) << QPoint(x + metrics.timeAxis.handleWidth / 2, h / 2)
              << QPoint(x, h - 1) << QPoint(x - metrics.timeAxis.handleWidth / 2, h / 2);
@@ -349,7 +357,8 @@ void drawMarker(QPainter& painter, const TimelineMarker& marker, const QColor& c
         ? themeStateColor(color, stateOverlay, ThemeStateLayer::Highlight) : color;
     painter.setRenderHint(QPainter::Antialiasing, false);
     if (marker.kind == MarkerKind::Entry || marker.kind == MarkerKind::Exit) {
-        painter.setPen(QPen(handleColor, marker.selected || marker.hovered ? 2 : 1));
+        painter.setPen(QPen(handleColor, marker.selected || marker.hovered ? 2 : 1,
+                            marker.following ? Qt::DashLine : Qt::SolidLine));
         painter.drawLine(marker.x, 0, marker.x, marker.height - 1);
     } else {
         const int lineAlpha = marker.shape == TimelineMarkerShape::Line

@@ -95,6 +95,8 @@ add_library(harken_studio_core STATIC
     BindingEditing.h
     TransitionFieldGating.cpp
     TransitionFieldGating.h
+    VoiceLayer.cpp
+    VoiceLayer.h
     TransitionRehearsal.cpp
     TransitionRehearsal.h
     Timeline/TimelineEditing.cpp

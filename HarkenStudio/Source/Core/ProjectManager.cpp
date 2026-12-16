@@ -70,6 +70,7 @@
 #include "Components/VSegment.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineEditing.h"
+#include "VoiceLayer.h"
 #include "ActionStepUtils.h"
 #include "HarkenMath.h"
 #include <QCryptographicHash>
@@ -2162,6 +2163,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         emit errorOccurred(message);
         return false;
     };
+    if (m_currentProject) return fail(tr("This is the Music trial build. Nothing is saved."));
     if (PackGenerationRecordStore::instance().isExporting())
         return fail(tr("A pack build is in progress."));
     if (!m_currentProject || !m_itemSaveState) return fail(tr("No project is ready to save."));
@@ -2899,15 +2901,20 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         conversion->config = ConversionDefaults::newPreset();
     if (auto* variable = newItem->comp<VVariable>())
         VariableSemantics::initializeNewVariable(*variable, variableKind);
-    if (auto* segment = newItem->comp<VSegment>()) {
-        segment->segmentTime = SegmentTimeSpec::musical();
-        const auto end = TimelineCoordinates::fromSeconds(
-            VSegment::kDefaultDurationSeconds, segment->segmentTime);
-        segment->markers.items = {
+    const auto initializeBounds = [](TimelineBounds& bounds, const SegmentTimeSpec& time) {
+        const auto end = TimelineCoordinates::fromSeconds(VSegment::kDefaultDurationSeconds, time);
+        bounds.markers.items = {
             {QUuid::createUuid(), MarkerKind::Entry, {}, 0},
             {QUuid::createUuid(), MarkerKind::Exit, {}, end.value}
         };
+        bounds.exitFollows = true;
+    };
+    if (auto* segment = newItem->comp<VSegment>()) {
+        segment->segmentTime = SegmentTimeSpec::musical();
+        initializeBounds(*segment, segment->segmentTime);
     }
+    if (auto* track = newItem->comp<VTrack>(); track && !VoiceLayer::owningSegmentUnder(parent))
+        initializeBounds(*track, {});
     if (initialClip) {
         auto* timeline = newItem->comp<VTrack>();
         if (!timeline) return nullptr;
@@ -3649,11 +3656,40 @@ bool ProjectManager::moveItems(const QList<ProjectItem*>& items, ProjectItem* ne
         if (ItemTypeCatalog::isFolderAddressable(item->type))
             physicalMoves.push_back({item, m_currentProject->objectFolder(newParent)});
     }
+    std::vector<std::pair<ProjectItem*, VoiceLayer::EntryPlan>> conversions;
+    std::vector<VoiceLayer::SegmentBefore> sources;
+    QStringList summary;
+    const auto destination = VoiceLayer::describeSegment(VoiceLayer::owningSegmentUnder(newParent));
+    for (auto* item : movedItems) {
+        auto plan = VoiceLayer::planMove(*item, newParent);
+        if (!plan.changesLayer() && !plan.wrapsItself) continue;
+        summary.append(plan.summary());
+        conversions.push_back({item, std::move(plan)});
+        sources.push_back(VoiceLayer::describeSegment(VoiceLayer::owningSegment(*item)));
+    }
     std::vector<std::unique_ptr<TransactionalUndoCommand>> commands;
     for (auto* item : movedItems)
         commands.push_back(std::make_unique<MoveItemCommand>(item, newParent));
-    return executePhysicalMoves(physicalMoves, {},
+    if (conversions.empty())
+        return executePhysicalMoves(physicalMoves, {},
+            makeMoveCommand(std::move(commands), tr("Move items")));
+    auto& undo = UndoRedoManager::instance();
+    undo.beginMacro(tr("Move items"));
+    bool converted = executePhysicalMoves(physicalMoves, {},
         makeMoveCommand(std::move(commands), tr("Move items")));
+    for (size_t index = 0; converted && index < conversions.size(); ++index)
+        converted = VoiceLayer::convertMoved(conversions[index].first, conversions[index].second,
+                                             sources[index], destination);
+    undo.endMacro();
+    if (!converted) {
+        undo.undo();
+        emit errorOccurred(tr("The move needs a Track conversion that could not be completed."));
+        return false;
+    }
+    summary.removeDuplicates();
+    if (!summary.isEmpty())
+        emit voiceLayerConverted(movedItems.front(), summary);
+    return true;
 }
 
 bool ProjectManager::moveItemToBucketRoot(ProjectItem* item, const QString& bucketFolder)
@@ -3972,16 +4008,10 @@ bool ProjectManager::ensureTrackChildClip(ProjectItem* track, ProjectItem* child
     if (!timeline || std::any_of(timeline->clips.items.begin(), timeline->clips.items.end(),
             [child](const Clip& clip) { return clip.targetGuid == child->guid; }))
         return true;
-    const auto duration = TimelineCoordinates::fromSeconds(
-        1.0, TimelineEditing::timeSpecForTrackParent(track->parent));
-    if (!duration) {
-        emit errorOccurred(duration.validation.message);
-        return false;
-    }
     Clip clip;
     clip.clipGuid = QUuid::createUuid();
     clip.targetGuid = child->guid;
-    clip.duration = std::max<int64_t>(1, duration.value);
+    clip.duration = VoiceLayer::initialClipLength(*track, *child);
     const auto result = TimelineEditing::addClip(this, track, std::move(clip));
     if (!result.success)
         emit errorOccurred(result.errorMessage);
@@ -4347,7 +4377,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
                 if (target != guidMap.cend()) clip.targetGuid = target.value();
             }
         }
-        if (auto* timeline = node->comp<VSegment>())
+        if (auto* timeline = TimelineEditing::boundsOf(node))
             for (Marker& marker : timeline->markers.items) {
                 marker.markerGuid = QUuid::createUuid();
             }
@@ -5138,7 +5168,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
     };
     auto transitionEndpointIllegal = [&](const ProjectItem& owner,
                                          const std::optional<QUuid>& endpoint) {
-        if (!endpoint) return false;
+        if (!endpoint || TransitionSemantics::isNoneEndpoint(endpoint)) return false;
         const ProjectItem* candidate = resolve(*endpoint);
         return !candidate
             || !TransitionSemantics::isEndpointCandidate(owner, *candidate);
@@ -5160,6 +5190,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(ProjectDat
             if (kept.size() != timeline->clips.items.size()) {
                 timeline->clips.items = std::move(kept);
                 owner->markDirty();
+                TimelineEditing::followContent(owner);
                 emit self.itemPropertyChanged(owner, QStringLiteral("clips"));
             }
         }

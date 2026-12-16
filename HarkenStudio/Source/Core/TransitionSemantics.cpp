@@ -9,6 +9,7 @@
 #include "ReferenceSlotResolution.h"
 #include "Timeline/TimelineCoordinates.h"
 #include "Timeline/TimelineSemantics.h"
+#include "VoiceLayer.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -76,6 +77,8 @@ std::optional<TransitionExitTiming> parseExitTiming(const QJsonValue& value)
 
 QString entryModeName(TransitionEntryMode mode)
 {
+    if (mode == TransitionEntryMode::SamePosition)
+        return QStringLiteral("SamePosition");
     return mode == TransitionEntryMode::InitialPosition
         ? QStringLiteral("InitialPosition") : QStringLiteral("EntryMarker");
 }
@@ -87,6 +90,8 @@ std::optional<TransitionEntryMode> parseEntryMode(const QJsonValue& value)
         return TransitionEntryMode::EntryMarker;
     if (value.toString() == QStringLiteral("InitialPosition"))
         return TransitionEntryMode::InitialPosition;
+    if (value.toString() == QStringLiteral("SamePosition"))
+        return TransitionEntryMode::SamePosition;
     return std::nullopt;
 }
 
@@ -247,7 +252,10 @@ QJsonObject ruleToJson(const TransitionRuleDef& rule)
         {QStringLiteral("entryMode"), entryModeName(rule.entryMode)},
         {QStringLiteral("targetFadeIn"), fadeToJson(rule.targetFadeIn)},
         {QStringLiteral("sourceTail"), rule.sourceTail},
-        {QStringLiteral("targetLeadIn"), rule.targetLeadIn}
+        {QStringLiteral("targetLeadIn"), rule.targetLeadIn},
+        {QStringLiteral("exitAuthored"), rule.exitAuthored},
+        {QStringLiteral("lateStart"), rule.lateStart == TransitionLateStart::OnTime
+            ? QStringLiteral("OnTime") : QStringLiteral("Postpone")}
     };
 }
 
@@ -274,6 +282,10 @@ std::optional<TransitionRuleDef> ruleFromJson(const QJsonValue& value)
     rule.targetFadeIn = *targetFade;
     rule.sourceTail = sourceTail.toBool();
     rule.targetLeadIn = targetLeadIn.toBool();
+    rule.exitAuthored = json.value(QStringLiteral("exitAuthored"))
+        .toBool(rule.exitTiming != TransitionExitTiming::ExitMarker);
+    rule.lateStart = json.value(QStringLiteral("lateStart")).toString() == QStringLiteral("OnTime")
+        ? TransitionLateStart::OnTime : TransitionLateStart::Postpone;
     return rule;
 }
 
@@ -448,6 +460,12 @@ TransitionValidation TransitionTableDef::validate() const
                 TransitionError::EmptyIdentity,
                 QStringLiteral("Transition target identity is empty"),
                 static_cast<int>(i));
+        if (TransitionSemantics::isNoneEndpoint(rule.source)
+            && TransitionSemantics::isNoneEndpoint(rule.target))
+            return TransitionValidation::failure(
+                TransitionError::DuplicateEndpoints,
+                QStringLiteral("None to None is not a transition"),
+                static_cast<int>(i));
         if (rule.isDefault()) ++defaults;
         const TransitionFadeDef* fades[] = {&rule.sourceFadeOut, &rule.targetFadeIn};
         for (const TransitionFadeDef* fade : fades) {
@@ -522,19 +540,27 @@ TransitionValidation TransitionTableDef::removeRule(int index)
 
 namespace TransitionSemantics {
 
-TransitionMountState transitionMountState(const ProjectItem& item, PlatformScope scope)
+const QUuid& noneEndpoint()
+{
+    static const QUuid guid(QStringLiteral("{00000000-0000-0000-0000-00000000a11e}"));
+    return guid;
+}
+
+bool isNoneEndpoint(const std::optional<QUuid>& endpoint)
+{
+    return endpoint && *endpoint == noneEndpoint();
+}
+
+TransitionMountState transitionMountState(const ProjectItem& item, PlatformScope)
 {
     if (item.type != ProjectItem::Type::Container)
         return TransitionMountState::None;
     const VSelection* selection = item.comp<VSelection>();
     if (!selection) return TransitionMountState::None;
-    if (selection->isQueue())
-        return TransitionMountState::Editable;
-    if (selection->mode != SelectionMode::Match
-        || selection->selections.matchAxes.empty())
-        return TransitionMountState::None;
-    return selection->variableResponse() == VariableResponse::Live
-        ? TransitionMountState::Editable : TransitionMountState::Idle;
+    const bool handsOver = selection->mode == SelectionMode::Match
+        ? selection->variableResponse() == VariableResponse::Live
+        : selection->isQueue() && !VoiceLayer::owningSegment(item);
+    return handsOver ? TransitionMountState::Editable : TransitionMountState::None;
 }
 
 bool isEndpointCandidate(const ProjectItem& container,

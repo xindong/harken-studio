@@ -123,6 +123,7 @@ struct TimelineMarker
     int labelMaxWidth = 0;
     bool selected = false;
     bool hovered = false;
+    bool following = false;
 };
 
 struct TimelineNominalBar

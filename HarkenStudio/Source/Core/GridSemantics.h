@@ -175,7 +175,7 @@ DiscreteGridResult evalDiscreteGrid(const DiscreteGridDef& grid,
                                     const std::vector<float>& axisValues,
                                     const VariableLookup& variables = {});
 
-enum class GridLintKind : uint8_t { DuplicateRow = 0, UnreachableRow = 1, UnassignedRow = 2 };
+enum class GridLintKind : uint8_t { DuplicateRow = 0, UnreachableRow = 1 };
 
 struct GridLintFinding
 {

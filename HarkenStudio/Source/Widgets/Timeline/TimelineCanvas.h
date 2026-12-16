@@ -19,6 +19,7 @@ class QKeyEvent;
 class QDialog;
 class QMenu;
 class QMimeData;
+class QPainter;
 
 namespace harken::studio {
 
@@ -88,6 +89,10 @@ private:
         int64_t duration = 1;
     };
 
+    void paintGroupLanes(QPainter& painter) const;
+    void paintUnplayedPickups(QPainter& painter) const;
+    void paintVoicePreview(QPainter& painter) const;
+    bool acceptVoice(ProjectItem* item, const Hit& hit, const QPoint& point, bool commit);
     TimelineStyleView styleView() const;
     TimelineRenderData buildRenderData(const QRect& exposed) const;
     QRect laneRect(int laneIndex) const;
@@ -154,6 +159,8 @@ private:
     bool snapGuideVisible_ = false;
     int snapGuideX_ = 0;
     QPointer<QDialog> valueEditor_;
+    ProjectItem* droppedVoice_ = nullptr;
+    ProjectItem* droppedVoiceParent_ = nullptr;
 };
 
 }

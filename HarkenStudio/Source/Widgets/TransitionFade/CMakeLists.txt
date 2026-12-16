@@ -5,6 +5,8 @@ add_library(harken_editor_transition_fade STATIC
     TransitionFadePreviewField.h
     TransitionFadeTimeline.cpp
     TransitionFadeTimeline.h
+    TransitionLateField.cpp
+    TransitionLateField.h
     TransitionRuleEditing.cpp
     TransitionRuleEditing.h
 )

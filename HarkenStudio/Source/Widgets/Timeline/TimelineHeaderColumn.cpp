@@ -3,13 +3,16 @@
 #include "TimelineEditorPanel.h"
 #include "TimelineRenderer.h"
 #include "Widgets/Common/AmplitudeCurvePopup.h"
+#include "Widgets/Common/ElidedLabel.h"
 #include "Widgets/Common/TableWidget.h"
 #include "Core/QtControlSkin.h"
 
 #include "Core/AuthoringPolicy.h"
 #include "Core/FontManager.h"
+#include "Core/ItemTypeIcons.h"
 #include "Core/ProjectManager.h"
 #include "Core/ThemeManager.h"
+#include "Core/VoiceLayer.h"
 #include "Widgets/Shared/InlineRenameEdit.h"
 #include "Widgets/Shared/RenameClickHandler.h"
 
@@ -26,6 +29,7 @@
 #include <QPaintEvent>
 #include <QScrollArea>
 #include <QStyle>
+#include <QToolButton>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -73,7 +77,8 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
     laneLayout_ = table_->rowsLayout();
     layout->addWidget(table_);
     layout->addStretch(1);
-    table_->setRowMoveHandler([this](int from, int to) { panel_->reorderLane(from, to); });
+    table_->setRowMoveHandler([this](int from, int to) { panel_->reorderLane(from, to); },
+                              [this](int from, int to) { return panel_->canReorderLane(from, to); });
     table_->setRowSelectionHandler([this](QWidget* row) {
         panel_->selectLane(QUuid::fromString(row->property("trackGuid").toString()), true);
     });
@@ -87,6 +92,10 @@ TimelineHeaderColumn::TimelineHeaderColumn(TimelineEditorPanel* panel, QWidget* 
         row->setFont(FontManager::instance().getFont(compact ? FontRole::Caption : FontRole::Body));
         const auto margins = row->contentsMargins();
         const int innerHeight = height - margins.top() - margins.bottom();
+        if (auto* when = row->findChild<QLabel*>(QStringLiteral("timelineLaneCondition"))) {
+            const int needed = row->fontMetrics().height() + when->sizeHint().height() + 2 * metrics.table.cellPaddingY;
+            when->setVisible(innerHeight >= needed);
+        }
         const int padding = compact ? std::max(0, (innerHeight - row->fontMetrics().height()) / 2)
             : metrics.table.cellPaddingY;
         auto* cell = row->findChild<TableCell*>();
@@ -128,12 +137,54 @@ void TimelineHeaderColumn::rebuildRows()
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(0);
+        const ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
+        const bool group = panel_->laneIsGroup(lane);
+        const auto& metrics = ThemeManager::instance().metrics();
         auto* number = table_->createRowNumber(row, lane);
+        number->setText(panel_->laneNumber(lane));
         number->installEventFilter(this);
         auto* cell = table_->createCell(row);
         cell->setFocusProxy(row);
         cell->installEventFilter(this);
-        auto* name = new QLabel(cell);
+        if (const int depth = panel_->laneDepth(lane); depth > 0) {
+            auto* indent = new QWidget(cell);
+            indent->setFixedWidth(depth * metrics.iconExtent);
+            cell->addWidget(indent, 0);
+        }
+        if (group) {
+            auto* toggle = new QToolButton(cell);
+            toggle->setObjectName(QStringLiteral("timelineLaneGroupToggle"));
+            toggle->setAutoRaise(true);
+            toggle->setProperty("flatIconButton", true);
+            toggle->setArrowType(panel_->laneCollapsed(lane) ? Qt::RightArrow : Qt::DownArrow);
+            toggle->setFixedSize(metrics.iconExtent, metrics.iconExtent);
+            toggle->setToolTip(panel_->laneCollapsed(lane) ? tr("Show voices") : tr("Hide voices"));
+            toggle->setCursor(Qt::PointingHandCursor);
+            connect(toggle, &QToolButton::clicked, this, [this, guid] {
+                for (int index = 0; index < panel_->laneCount(); ++index)
+                    if (panel_->laneGuid(index) == guid) {
+                        QMetaObject::invokeMethod(panel_, [panel = panel_, index] { panel->toggleLaneGroup(index); },
+                                                  Qt::QueuedConnection);
+                        return;
+                    }
+            });
+            cell->addWidget(toggle, 0);
+        }
+        if (item) {
+            auto* icon = new QLabel(cell);
+            icon->setPixmap(iconForItem(*item).pixmap(metrics.iconExtent, metrics.iconExtent));
+            icon->setFixedWidth(metrics.iconExtent);
+            icon->setFocusProxy(row);
+            icon->installEventFilter(this);
+            cell->addWidget(icon, 0);
+        }
+        auto* text = new QWidget(cell);
+        auto* textLayout = new QVBoxLayout(text);
+        textLayout->setContentsMargins(0, 0, 0, 0);
+        textLayout->setSpacing(0);
+        textLayout->addStretch(1);
+        text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto* name = new QLabel(text);
         name->setObjectName(QStringLiteral("timelineLaneName"));
         name->setTextFormat(Qt::PlainText);
         name->setText(panel_->laneName(lane));
@@ -141,7 +192,23 @@ void TimelineHeaderColumn::rebuildRows()
         name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         name->setFocusProxy(row);
         name->installEventFilter(this);
-        cell->addWidget(name);
+        textLayout->addWidget(name);
+        const auto condition = item ? VoiceLayer::conditionOf(*item) : VoiceLayer::Condition{};
+        if (!condition.text.isEmpty()) {
+            auto* when = new ElidedLabel(condition.text, text);
+            when->setObjectName(QStringLiteral("timelineLaneCondition"));
+            when->setFont(FontManager::instance().getFont(FontRole::Caption));
+            when->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            when->setToolTip(condition.unused ? tr("%1\nThis voice is never chosen.").arg(condition.text)
+                                              : tr("Plays when %1").arg(condition.text));
+            QtControlSkin::setSemanticProperty(when, "textRole",
+                condition.unused ? QStringLiteral("warning") : QStringLiteral("muted"));
+            when->setFocusProxy(row);
+            when->installEventFilter(this);
+            textLayout->addWidget(when);
+        }
+        textLayout->addStretch(1);
+        cell->addWidget(text, 1);
         layout->addWidget(number);
         layout->addWidget(cell, 1);
         laneLayout_->addWidget(row);
@@ -226,7 +293,10 @@ bool TimelineHeaderColumn::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::MouseButtonPress
             && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
             widget->setFocus(Qt::MouseFocusReason);
-            panel_->selectLane(panel_->laneGuid(laneIndexAt(panel_, widget)), true);
+            if (static_cast<QMouseEvent*>(event)->modifiers().testFlag(Qt::ControlModifier))
+                panel_->toggleLaneChoice(laneIndexAt(panel_, widget));
+            else
+                panel_->selectLane(panel_->laneGuid(laneIndexAt(panel_, widget)), true);
             return true;
         }
         if ((event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseButtonDblClick)
@@ -254,11 +324,11 @@ void TimelineHeaderColumn::renameLane(const QUuid& guid)
     for (auto* name : findChildren<QLabel*>(QStringLiteral("timelineLaneName"))) {
         const int lane = laneIndexAt(panel_, name);
         if (lane < 0 || panel_->laneGuid(lane) != guid) continue;
-        auto* cell = static_cast<TableCell*>(name->parentWidget());
+        auto* cell = name->parentWidget();
         auto* editor = cell->findChild<InlineRenameEdit*>();
         if (!editor) {
             editor = new InlineRenameEdit(track->name, InlineRenameEdit::projectItemHandler(guid), cell);
-            cell->addWidget(editor, 1, Qt::AlignVCenter);
+            static_cast<QVBoxLayout*>(cell->layout())->insertWidget(1, editor);
             connect(editor, &InlineRenameEdit::finished, name, [name, editor, cell] {
                 name->show();
                 cell->layout()->activate();
@@ -283,7 +353,21 @@ QMenu* TimelineHeaderColumn::createLaneMenu(int laneIndex)
         return nullptr;
 
     auto* menu = new QMenu(this);
-    QAction* rename = menu->addAction(tr("Rename Track"));
+    const auto items = panel_->lanesToGroup(laneIndex);
+    auto* group = menu->addMenu(items.size() > 1 ? tr("Group %n Voices", nullptr, int(items.size())) : tr("Group Voice"));
+    group->setObjectName(QStringLiteral("timelineGroupVoices"));
+    group->setToolTipsVisible(true);
+    const auto addGroup = [&](const QString& text, const QString& tip, SelectionMode mode) {
+        auto* action = group->addAction(text, this, [this, items, mode] { panel_->groupLanes(items, mode); });
+        action->setToolTip(tip);
+    };
+    addGroup(tr("Switch by Variable (Match Live)"), tr("One voice at a time, chosen by a Variable and changed while playing"), SelectionMode::Match);
+    addGroup(tr("Random"), tr("One voice for each pass of the Segment, drawn at random"), SelectionMode::Random);
+    addGroup(tr("Sequence"), tr("One voice for each pass of the Segment, in order"), SelectionMode::Sequence);
+    addGroup(tr("Blend"), tr("All voices together, with gains following Variables"), SelectionMode::Blend);
+    menu->addSeparator();
+    QAction* rename = menu->addAction(track->type == ProjectItem::Type::Container ? tr("Rename Container")
+                                                                                  : tr("Rename Track"));
     connect(rename, &QAction::triggered, this, [this, guid = track->guid] {
         renameLane(guid);
     });

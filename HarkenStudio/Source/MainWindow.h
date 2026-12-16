@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include "Trial/MusicTrialCases.h"
+
 #include <QMainWindow>
 #include <DockManager.h>
 #include <DockWidget.h>
@@ -427,11 +429,15 @@ private:
 
     void wireInspectorPanelSignals(InspectorPanel* panel);
     void locateProjectItem(uint32_t objectID);
+    void startMusicTrial();
+    void openMusicTrialCase(int index);
 
     void openEditorForSlot(const QString& slot, ProjectItem* item,
                            const PlacementContext* placement);
 
     void showInspectorForItem(InspectorPanel* panel, ProjectItem* item);
+    QMenu* trialMenu_ = nullptr;
+    QList<MusicTrialCase> trialCases_;
 
     void refreshInspectorDockTitles();
     void refreshBoundEditorDockTitles(

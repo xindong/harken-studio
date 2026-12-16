@@ -288,13 +288,22 @@ int main(int argc, char* argv[])
     QApplication::setEffectEnabled(Qt::UI_FadeTooltip, false);
 
     harken::studio::installFramelessChrome();
-    app.setApplicationName(QStringLiteral("HarkenStudio"));
+    app.setApplicationName(QStringLiteral("HarkenStudioMusicTrial"));
     app.setApplicationVersion(QString::fromUtf8(
         Harken::BuildInfo::Version.data(),
         static_cast<int>(Harken::BuildInfo::Version.size())));
     app.setOrganizationName(QStringLiteral("HarkenSound"));
     app.setOrganizationDomain(QStringLiteral("harkensound.com"));
     app.setWindowIcon(QIcon(QStringLiteral(":/Resources/icons/HarkenStudio.ico")));
+    {
+        QSettings own;
+        if (own.allKeys().isEmpty()) {
+            const QSettings installed(QSettings::defaultFormat(), QSettings::UserScope,
+                                      QStringLiteral("HarkenSound"), QStringLiteral("HarkenStudio"));
+            for (const QString& key : installed.allKeys())
+                if (key != QLatin1String("RecentProjects")) own.setValue(key, installed.value(key));
+        }
+    }
 
     harken::studio::ProjectTemplateLoader::ensureUserTemplatesSeeded();
     harken::studio::ThemeManager::instance();
@@ -315,7 +324,10 @@ int main(int argc, char* argv[])
         return 3;
     };
 
-    const QStringList args = app.arguments();
+    QTemporaryDir trialDirectory;
+    QStringList args{app.arguments().constFirst(), QStringLiteral("--create-project"),
+                     trialDirectory.filePath(QStringLiteral("MusicTrial"))};
+    if (shell) args << QStringLiteral("--shell") << QStringLiteral("--json");
     const harken::studio::StartupArguments startupArguments =
         harken::studio::StartupArguments::parse(args);
     if (startupArguments.createProject

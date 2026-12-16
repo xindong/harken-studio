@@ -1669,18 +1669,13 @@ void ProjectTreePanel::onItemMoved(ProjectItem* item, ProjectItem* oldParent, Pr
             }
         }
 
-        if (oldParent == newParent) {
-            int targetIndex = 0;
-            for (int i = 0; i < static_cast<int>(newParent->children.size()); ++i) {
-                if (newParent->children[static_cast<size_t>(i)].get() == item) {
-                    targetIndex = i;
-                    break;
-                }
-            }
-            newParentTreeItem->insertChild(targetIndex, treeItem);
-        } else {
-            newParentTreeItem->addChild(treeItem);
+        int targetIndex = 0;
+        for (const auto& sibling : newParent->children) {
+            if (sibling.get() == item) break;
+            if (QTreeWidgetItem* row = findTreeItem(sibling.get()); row && row->parent() == newParentTreeItem)
+                ++targetIndex;
         }
+        newParentTreeItem->insertChild(targetIndex, treeItem);
         restoreViewState(state);
     }
 }
