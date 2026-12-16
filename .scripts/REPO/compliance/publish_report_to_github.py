@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 FINDING_MARKER = "harken_quality_finding"
 FEED_MARKER = "harken_quality_report_feed"

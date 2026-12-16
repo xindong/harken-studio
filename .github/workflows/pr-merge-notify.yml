@@ -38,4 +38,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           PR_SENDER: ${{ github.event.sender.login }}
-        run: python .scripts/ci/slack_notify.py
+        run: python .scripts/REPO/slack_notify.py

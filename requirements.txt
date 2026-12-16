@@ -11,5 +11,5 @@
 aqtinstall==3.3.0
 
 # Ed25519 signing for release manifests
-# (.scripts/release/sign_release_manifest.py).
+# (.scripts/CD/sign_release_manifest.py).
 cryptography==50.0.0

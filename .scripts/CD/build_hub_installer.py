@@ -18,7 +18,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release import collect_legal_texts, hub_msi, product_legal, release_evidence
+from CD import collect_legal_texts, hub_msi, product_legal, release_evidence
 
 HUB_BINARY = "HarkenHub.exe"
 CLI_BINARY = "HarkenHubCLI.exe"

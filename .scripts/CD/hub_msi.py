@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from release.windows_installer import Database, file_metadata
+from CD.windows_installer import Database, file_metadata
 
 UPGRADE_CODE = "{4EA0003D-209E-45E6-8343-67529D7E7E5A}"
 COMPONENT_NAMESPACE = uuid.UUID("9b1a7f66-52a4-4f6e-9e01-0f30c2a7f4b3")
