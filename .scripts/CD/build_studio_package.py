@@ -15,10 +15,10 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release import (
+from CD import (
     check_integration_version, collect_legal_texts, integration_layout, release_evidence, schema_release_audit,
 )
-from release.schema_lock import SCHEMA_ROOT as SCHEMA_SOURCE, schema_archive
+from CD.schema_lock import SCHEMA_ROOT as SCHEMA_SOURCE, schema_archive
 
 STUDIO_BINARIES = ("HarkenStudio.exe", "HarkenStudio.app/Contents/MacOS/HarkenStudio")
 PACKAGE_MANIFEST_NAME = "package-manifest.json"

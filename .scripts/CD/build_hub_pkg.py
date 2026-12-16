@@ -15,7 +15,7 @@ from xml.sax.saxutils import escape
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release import collect_legal_texts, product_legal, release_evidence
+from CD import collect_legal_texts, product_legal, release_evidence
 
 BUNDLE_BINARY = Path("Contents/MacOS/HarkenHub")
 DAEMON_PLIST = Path(

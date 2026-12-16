@@ -284,7 +284,7 @@ Pack 的 `.bytes` 布局由 Engine 定义，唯一来源是 `HarkenEngine/Schema
 | 记录与取值域 | 固定宽度、小端、显式填充的 `HkPack*` 结构体；枚举、单位、可接受范围、世界能力位和硬上限与布局写在同一处 |
 | 布局锁 | 每条记录以 `HK_PACK_SIZE`／`HK_PACK_OFFSET` 静态断言锁定，编译期保证两侧读写布局一致 |
 | 读写映射 | Engine 读取端 `harken/media/PackWire.h` 与 Studio 写入端 `harken_studio_build/PackWire.h` 各自手写映射，不使用代码生成器；构建路径不运行 Python |
-| 版本 | 与 Studio 的两棵 Schema 树同一机制：`manifest.json` + `current/` + 冻结版本号目录（3、4 为旧 `HarkenSchema` 原文留档）。`HK_PACK_FORMAT_VERSION` 由构建按 manifest 最后一个已发布版本生成到 `harken_pack/PackVersion.h`，当前为 5。发布者经 `.scripts/release/schema_lock.py stage --pack same|next` 决定是否换代，`--pack` 同时冻结 PackMetadata 与 Pack 二进制。Engine 经 `Vn_QueryPackFormatVersion` 声明可读范围 |
+| 版本 | 与 Studio 的两棵 Schema 树同一机制：`manifest.json` + `current/` + 冻结版本号目录（3、4 为旧 `HarkenSchema` 原文留档）。`HK_PACK_FORMAT_VERSION` 由构建按 manifest 最后一个已发布版本生成到 `harken_pack/PackVersion.h`，当前为 5。发布者经 `.scripts/CD/schema_lock.py stage --pack same|next` 决定是否换代，`--pack` 同时冻结 PackMetadata 与 Pack 二进制。Engine 经 `Vn_QueryPackFormatVersion` 声明可读范围 |
 | 伴随 JSON | 由 Studio 定义，Schema 位于 `HarkenStudio/Schema/PackMetadata`；Engine 不读取伴随文件，Pack 激活只接收二进制 |
 
 当前合同定义 19 个有效目录 kind，其中 SoundMediaReference(30) 和 EmbeddedMedia(31) 记录媒体引用与内嵌范围。DiscreteVariable(5)、MeterWiring(6)、Action(10)、InitRoutingCatalog(20)、GameplayCatalog(25)、VariableNameCatalog(28) 已退役。Action 的当前生产数据位于分区 body。Engine 以 ID 识别创作内容，名称与 ID 的换算由 Studio 与 Integration 依据伴随 JSON 完成。

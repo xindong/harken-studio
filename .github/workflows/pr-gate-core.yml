@@ -82,7 +82,7 @@ jobs:
         env:
           HARKEN_TEST_MODE: ${{ github.event_name == 'pull_request' && 'pr' || 'full' }}
         run: >-
-          python .scripts/ci/run_test_groups.py
+          python .scripts/CI/run_test_groups.py
           --build-dir build-core/HarkenEngine/Test --config Release --product runtime
           --mode "$HARKEN_TEST_MODE" --exclude-label harken-daily --budget-seconds 2700
           --output-dir .temp/ci-core-${{ github.run_id }}-${{ github.run_attempt }}/groups
@@ -223,7 +223,7 @@ jobs:
       - name: Verify installed iOS Runtime evidence
         run: |
           cmake --install build-ios --config Release --prefix .temp/runtime/ios-arm64
-          python3 .scripts/release/release_evidence.py --build-dir build-ios \
+          python3 .scripts/CD/release_evidence.py --build-dir build-ios \
             --runtime-install-prefix .temp/runtime/ios-arm64 \
             --runtime-receipt .temp/runtime/ios-arm64/runtime-build.json
 

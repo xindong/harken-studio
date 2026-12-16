@@ -22,7 +22,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release import check_integration_version, collect_legal_texts
+from CD import check_integration_version, collect_legal_texts
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPONENT_INPUTS = (

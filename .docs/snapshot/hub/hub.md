@@ -68,4 +68,4 @@ Studio 使用的 Hub 接口同样只新增、不改含义、不删除：
 
 新增签名字段 `packageManifest` 包含 `fileName`、`size`、`sha256`。文件名固定为 `<version>-<buildId>.files.json`，最大 16 MiB；下载位置只从原发布包所在对象目录和同一 GitHub Release 推导。清单还需匹配产品、版本、构建和渠道；拒绝越界路径、设备名、ADS、大小写／Unicode 别名、重复文件与文件目录冲突。清单与 ZIP 共用 `Packaging/PackageInventory` 解析，下载过程中限制长度，缓存每次重新核验。
 
-构建脚本将独立清单加入发布证据与 CI 产物。独立调用 `.scripts/release/sign_release_manifest.py sign` 时传入 `--package-manifest`，脚本核对清单与 ZIP 字节及身份后纳入签名。正式发布入口位于 **audio-harken-managing-tool** 仓库的 `publishing/core.py`：从最终 ZIP 提取独立清单、签名、双源上传并验证，之后才更新公开版本目录。部署更新的发布器和 Hub 后，新发布启用节省下载量的路径；历史发布保持原签名与完整包回退行为。
+构建脚本将独立清单加入发布证据与 CI 产物。调用 `.scripts/CD/sign_release_manifest.py sign` 并传入 `--package-manifest` 时，脚本核对独立清单与 ZIP 内的 `package-manifest.json` 字节是否一致，并校验产品、版本、构建和渠道，再将 `packageManifest` 纳入签名。Hub 可根据已签名的清单减少下载量。历史发布保持原签名与完整包回退行为。

@@ -19,13 +19,13 @@ from typing import Any, Iterator, NamedTuple
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release.schema_lock import (
+from CD.schema_lock import (
     PACK_BINARY, PACK_BINARY_ROOT_PATH, REPO_ROOT, SCHEMA_NAMES, SCHEMA_ROOT_PATH,
     TREE_NAMES, canonical_bytes, canonical_text, digest, files_digest, load_pack_binary,
     read_object, schema_archive,
 )
 
-RELEASE_SCOPE_CONFIG_PATH = ".scripts/release/schema-release-scopes.json"
+RELEASE_SCOPE_CONFIG_PATH = ".scripts/CD/schema-release-scopes.json"
 STUDIO_BINARIES = ("HarkenStudio.exe", "HarkenStudio.app/Contents/MacOS/HarkenStudio")
 EDIT_PATHS = {"/content/metadata/name", "/content/name"}
 
@@ -148,7 +148,8 @@ def released_tree_summary(tag: str) -> dict[str, Any]:
 def release_scope_config(revision: str) -> dict[str, list[str]]:
     config = revision_json(revision, RELEASE_SCOPE_CONFIG_PATH)
     if config is None and revision != "WORKTREE":
-        for path in ("scripts/release/schema-release-scopes.json",
+        for path in (".scripts/release/schema-release-scopes.json",
+                     "scripts/release/schema-release-scopes.json",
                      ".scripts/ci/schema-release-scopes.json",
                      ".scripts/schema-release-scopes.json"):
             config = revision_json(revision, path)

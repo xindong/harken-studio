@@ -11,7 +11,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release import release_evidence as evidence
+from CD import release_evidence as evidence
 
 
 def deploy(build_dir: Path, bundle: Path, tool: Path, configuration: str) -> None:
