@@ -28,7 +28,6 @@ struct TransitionFieldState
 struct EffectiveTransition
 {
     TransitionExitTiming exitAt = TransitionExitTiming::ExitMarker;
-    TransitionExitTiming defaultExitAt = TransitionExitTiming::ExitMarker;
     TransitionEntryMode enterAt = TransitionEntryMode::EntryMarker;
     TransitionFieldState exitField;
     TransitionFieldState enterField;

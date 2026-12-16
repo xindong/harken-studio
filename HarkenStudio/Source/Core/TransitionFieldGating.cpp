@@ -38,8 +38,8 @@ EffectiveTransition effectiveTransition(const ProjectItem& container, const Tran
     const bool queue = selection && selection->isQueue() && !voice;
 
     EffectiveTransition result;
-    result.defaultExitAt = voice ? TransitionExitTiming::NextBeat : TransitionExitTiming::ExitMarker;
-    result.exitAt = rule.exitAuthored ? rule.exitTiming : result.defaultExitAt;
+    result.exitAt = rule.exitAuthored ? rule.exitTiming
+        : voice ? TransitionExitTiming::NextBeat : TransitionExitTiming::ExitMarker;
     result.enterAt = rule.entryMode;
     if (queue) {
         result.exitAt = TransitionExitTiming::ExitMarker;

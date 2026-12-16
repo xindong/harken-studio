@@ -342,7 +342,7 @@ QList<MusicTrialCase> buildMusicTrialCases(const QString& audioDirectory)
         auto* loop = build.segment(start, QStringLiteral("MainLoop"), {kBeat, 8 * kBar, 2.0, 262.0});
         build.match(phrase, zone, {{forest, 0}, {desert, 1}}, false);
         build.queue(start, {{intro, 1}, {phrase, 1}, {loop, 0}});
-        add("04 Level start: delete a child", "Delete ForestPhrase in the tree: its Match row goes with it. Undo brings both back.", phrase, loop);
+        add("04 Level start: delete a child", "Delete ForestPhrase in the tree: its Match row stays with the condition and an empty Child. Undo brings the child back.", phrase, loop);
     }
     const auto looped = [&build](ProjectItem* parent, const QString& name, const Shape& shape) {
         auto* queue = build.container(parent, name);

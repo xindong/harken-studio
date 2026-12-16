@@ -448,25 +448,20 @@ QWidget* TransitionTableWidget::buildChoiceCell(QWidget* row, const TransitionRu
 QWidget* TransitionTableWidget::buildExitCell(QWidget* row, const TransitionRuleDef& rule,
                                               const EffectiveTransition& effective)
 {
-    constexpr int kLayerDefault = -1;
-    const QString defaultText = tr("Default (%1)").arg(exitAtText(effective.defaultExitAt));
     ChoiceSpec spec;
     spec.name = QStringLiteral("transitionExitAt");
     spec.topic = QStringLiteral("transition.exit");
     spec.state = effective.exitField;
     spec.effectiveText = exitAtText(effective.exitAt);
-    spec.storedText = rule.exitAuthored ? exitAtText(rule.exitTiming) : defaultText;
-    spec.current = rule.exitAuthored ? static_cast<int>(rule.exitTiming) : kLayerDefault;
+    spec.storedText = rule.exitAuthored ? exitAtText(rule.exitTiming) : spec.effectiveText;
+    spec.current = static_cast<int>(effective.exitAt);
     spec.undoText = tr("Set Transition Exit At");
-    spec.choices.append({defaultText, kLayerDefault, exitAtDescription(effective.defaultExitAt)
-        + tr("\n\nNot set on this rule: Next Beat inside a Segment, Exit Point elsewhere.")});
     for (TransitionExitTiming timing : {TransitionExitTiming::Immediate, TransitionExitTiming::NextBeat,
                                         TransitionExitTiming::NextMeasure, TransitionExitTiming::ExitMarker})
         spec.choices.append({exitAtText(timing), static_cast<int>(timing), exitAtDescription(timing)});
     spec.apply = [](TransitionRuleDef& edited, int value) {
-        edited.exitAuthored = value != kLayerDefault;
-        edited.exitTiming = edited.exitAuthored ? static_cast<TransitionExitTiming>(value)
-                                                : TransitionExitTiming::ExitMarker;
+        edited.exitAuthored = true;
+        edited.exitTiming = static_cast<TransitionExitTiming>(value);
     };
     return buildChoiceCell(row, rule, spec);
 }

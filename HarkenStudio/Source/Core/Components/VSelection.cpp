@@ -293,9 +293,8 @@ bool SelectionTable::setOccurrenceRows(const std::vector<SelectionEntry>& rows)
 void SelectionTable::removeMembers(const std::function<bool(const SelectionMember&)>& predicate)
 {
     std::erase_if(entries, predicate);
-    std::erase_if(matchRows, [this](const SelectionMatchRow& row) {
-        return !row.target.isNull() && !member(row.target);
-    });
+    for (auto& row : matchRows)
+        if (!row.target.isNull() && !member(row.target)) row.target = QUuid{};
 }
 
 DiscreteGridDef SelectionTable::matchGrid(const std::vector<QUuid>& axes) const
