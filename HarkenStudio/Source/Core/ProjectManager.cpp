@@ -1,5 +1,4 @@
 #include "FieldGroupProjectAdapter.h"
-#include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "FieldGroupEditing.h"
 #include "FieldGroupDerivedView.h"
 
@@ -2928,11 +2927,8 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             emit errorOccurred(targets.message);
             return nullptr;
         }
-        const bool boundParent = DetachedItemBuilder::setParent(*newItem, parent);
-        Q_ASSERT(boundParent);
-        const auto placement = TimelineEditing::validateClipPlacement(this, newItem.get(), timeline->clips);
-        const bool clearedParent = DetachedItemBuilder::setParent(*newItem, nullptr);
-        Q_ASSERT(clearedParent);
+        const auto placement = TimelineEditing::validateClipPlacement(
+            this, newItem.get(), timeline->clips, parent);
         if (!placement) {
             emit errorOccurred(placement.message);
             return nullptr;
@@ -3718,6 +3714,8 @@ bool ProjectManager::setItemsColor(const QList<ProjectItem*>& items, uint32_t co
         const uint32_t oldColor = item->color;
         item->color = color;
         item->markDirty();
+        if (m_currentProject)
+            m_currentProject->registry().touch(item->guid());
         emit itemPropertyChanged(item, QStringLiteral("color"));
         UndoRedoManager::instance().push(new SetItemColorCommand(item, oldColor, color));
     }
@@ -5007,17 +5005,19 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
         for (const auto& child : item->children()) collect(child.get());
     };
     collect(deletedRoot);
+    const auto specs = refFieldSpecs();
+    uint32_t fieldGroupRoleMask = 0;
+    for (const RefFieldSpec& spec : specs) {
+        if (spec.scrubFieldGroup)
+            fieldGroupRoleMask |= 1u << static_cast<uint32_t>(spec.role);
+    }
     std::vector<ProjectItem*> candidates;
     QSet<QUuid> seen;
     const auto& registry = project.registry();
     for (const QUuid& targetGuid : deletedGuids) {
         for (const ObjectReference& ref : registry.referencesTo(targetGuid)) {
             if (deletedGuids.contains(ref.source) || seen.contains(ref.source)) continue;
-            if (ref.role != RefRole::OutputBus && ref.role != RefRole::Send
-                && ref.role != RefRole::Sidechain && ref.role != RefRole::Attenuation
-                && ref.role != RefRole::Conversion && ref.role != RefRole::Effect) {
-                continue;
-            }
+            if ((fieldGroupRoleMask & (1u << static_cast<uint32_t>(ref.role))) == 0) continue;
             ProjectItem* owner = registry.item(ref.source);
             if (!owner || !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(owner->type))
                 continue;
@@ -5032,55 +5032,20 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
     const auto* fallback = effectiveParent && effectiveParent->type == ProjectItem::Type::Bus
         ? effectiveParent : (project.busses().empty() ? nullptr : project.busses().front().rootItem.get());
     const auto fallbackGuid = fallback ? toFieldGroupGuid(fallback->guid()) : harken::studio::project_schema::AuthoringGuid{};
+    const QHash<uint32_t, const ProjectItem*> emptyDeletedObjects;
+    const RefDeleteContext deleteCtx{
+        deletedGuids, deleted, emptyDeletedObjects, fallbackGuid, 0, {}, {}, {}, {}};
     std::vector<DeletedSubtreeRefLog::FieldGroupRef> result;
-    const auto editActive = [](auto& group, bool root, const auto& edit) {
-        bool sharedActive = root || group.shared.mode == FieldGroupMode::Local;
-        for (auto& [platform, state] : group.platforms) {
-            const auto local = ResolveFieldGroupLocal(group, platform);
-            if (!root && local.mode != FieldGroupMode::Local) continue;
-            sharedActive = true;
-            if (state.localHistory) {
-                auto value = *state.localHistory;
-                edit(value);
-                CopyFieldGroupFields(*state.localHistory, value, state.localFields);
-            }
-        }
-        if (sharedActive && group.shared.localHistory) edit(*group.shared.localHistory);
-    };
     for (auto* item : candidates) {
         ProjectItem* ancestor = item->parent();
         while (ancestor && ancestor->type == ProjectItem::Type::None)
             ancestor = ancestor->parent();
         const bool root = !ancestor || !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(ancestor->type);
         auto after = item->fieldGroups;
-        editActive(after.output, root, [&](OutputFieldGroup& output) {
-            if (deleted.contains(output.outputBusRef)) output.outputBusRef = fallbackGuid;
-        });
-        editActive(after.send, root, [&](SendFieldGroup& send) {
-            std::erase_if(send.sends, [&](const auto& row) { return deleted.contains(row.targetBusID); });
-        });
-        const auto clearSpatialReference = [&](auto& state) {
-            if (state.localHistory && deleted.contains(state.localHistory->spatialAttenuationRef))
-                state.localHistory->spatialAttenuationRef = {};
-        };
-        clearSpatialReference(after.spatialRating.shared);
-        const auto clearConversionReference = [&](auto& state) {
-            if (state.localHistory && deleted.contains(state.localHistory->settingsRef))
-                state.localHistory->settingsRef = {};
-        };
-        clearConversionReference(after.conversion.shared);
-        for (auto& [platform, state] : after.conversion.platforms)
-            clearConversionReference(state);
-        for (auto& [platform, state] : after.spatialRating.platforms)
-            clearSpatialReference(state);
-        VisitAuthoredEffectChains(after, [&](EffectChainLedger& ledger, FieldGroupScope) {
-            auto effects = ledger.entries();
-            std::erase_if(effects, [&](const auto& row) {
-                return row.mode == EffectMode::Preset
-                    && deleted.contains(toFieldGroupGuid(row.effectGuid));
-            });
-            ledger.replace(std::move(effects));
-        });
+        for (const RefFieldSpec& spec : specs) {
+            if (spec.scrubFieldGroup)
+                spec.scrubFieldGroup(after, root, deleteCtx);
+        }
         if (after != item->fieldGroups)
             result.push_back({item->guid(), item->fieldGroups, std::move(after)});
     }
@@ -5268,74 +5233,6 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
 
 namespace {
 
-QJsonObject folderComponentReferences(const ProjectItem& item)
-{
-    QJsonObject components;
-    if (const auto* mix = item.comp<VMixNode>()) {
-        QJsonObject platforms;
-        for (const auto& [platform, effects] : mix->effectPlatforms)
-            platforms.insert(ProjectPlatformSemantics::idString(platform), effects.toJson());
-        components.insert(QStringLiteral("mixnode"), QJsonObject{
-            {QStringLiteral("bindings"), mix->bindings.toJson()},
-            {QStringLiteral("effects"), mix->effects.toJson()},
-            {QStringLiteral("effectsPlatforms"), platforms}});
-    }
-    if (const auto* selection = item.comp<VSelection>())
-        components.insert(QStringLiteral("selection"), QJsonObject{
-            {QStringLiteral("selections"), selection->selections.toJson()},
-            {QStringLiteral("transitions"), selection->transitions.toJson()}});
-    return {{QStringLiteral("components"), components}};
-}
-
-void applyFolderComponentReferences(ProjectItem& item, const QJsonObject& state)
-{
-    const auto components = state.value(QStringLiteral("components")).toObject();
-    QStringList changedProperties;
-    if (auto* mix = item.comp<VMixNode>()) {
-        const auto value = components.value(QStringLiteral("mixnode")).toObject();
-        const auto bindings = value.value(QStringLiteral("bindings")).toArray();
-        if (mix->bindings.toJson() != bindings) {
-            mix->bindings = BindingLedger::fromJson(bindings);
-            changedProperties.append(QStringLiteral("bindings"));
-        }
-        const auto effects = value.value(QStringLiteral("effects")).toArray();
-        if (mix->effects.toJson() != effects) {
-            mix->effects = EffectChainLedger::fromJson(effects);
-            changedProperties.append(QStringLiteral("effects"));
-        }
-        std::map<ProjectPlatformId, EffectChainLedger> effectPlatforms;
-        const auto platforms = value.value(QStringLiteral("effectsPlatforms")).toObject();
-        for (auto it = platforms.begin(); it != platforms.end(); ++it)
-            effectPlatforms.emplace(QUuid(it.key()), EffectChainLedger::fromJson(it.value().toArray()));
-        if (mix->effectPlatforms != effectPlatforms) {
-            mix->effectPlatforms = std::move(effectPlatforms);
-            if (!changedProperties.contains(QStringLiteral("effects")))
-                changedProperties.append(QStringLiteral("effects"));
-        }
-    }
-    if (auto* selection = item.comp<VSelection>()) {
-        const auto value = components.value(QStringLiteral("selection")).toObject();
-        if (const auto selections = value.value(QStringLiteral("selections")).toObject();
-            selection->selections.toJson() != selections) {
-            if (const auto parsed = SelectionData::fromJson(selections)) {
-                selection->selections = *parsed;
-                changedProperties.append(QStringLiteral("selections"));
-            }
-        }
-        if (const auto transitions = value.value(QStringLiteral("transitions")).toObject();
-            selection->transitions.toJson() != transitions) {
-            if (const auto parsed = TransitionTableDef::fromJson(transitions)) {
-                selection->transitions = *parsed;
-                changedProperties.append(QStringLiteral("transitions"));
-            }
-        }
-    }
-    if (changedProperties.isEmpty()) return;
-    item.markDirty();
-    for (const auto& property : changedProperties)
-        emit ProjectManager::instance().itemPropertyChanged(&item, property);
-}
-
 QJsonObject folderProjectReferences()
 {
     const auto* project = ProjectManager::instance().currentProject();
@@ -5384,10 +5281,12 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
 
     QHash<uint32_t, const ProjectItem*> deletedObjects;
     QSet<QUuid> deletedGuids;
+    std::set<harken::studio::project_schema::AuthoringGuid> deletedFieldGroupGuids;
     {
         std::function<void(ProjectItem*)> gather = [&](ProjectItem* pi) {
             if (!pi) return;
             deletedGuids.insert(pi->guid());
+            deletedFieldGroupGuids.insert(toFieldGroupGuid(pi->guid()));
             if (pi->objectID != 0) deletedObjects.insert(pi->objectID, pi);
             for (auto& child : pi->children()) gather(child.get());
         };
@@ -5397,12 +5296,10 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
     struct ReferencerRoles
     {
         ProjectItem* item = nullptr;
-        bool outputBus = false;
-        bool actionSteps = false;
-        bool folderComponent = false;
-        bool busRoutes = false;
+        uint32_t roleMask = 0;
     };
 
+    const auto specs = refFieldSpecs();
     auto collectReferencers = [&]() {
         std::vector<ReferencerRoles> candidates;
         QHash<QUuid, size_t> indexByGuid;
@@ -5417,37 +5314,11 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
                     if (!owner) continue;
                     idx = candidates.size();
                     indexByGuid.insert(ref.source, idx);
-                    candidates.push_back(ReferencerRoles{owner});
+                    candidates.push_back(ReferencerRoles{owner, 0});
                 } else {
                     idx = existing.value();
                 }
-                ReferencerRoles& entry = candidates[idx];
-                switch (ref.role) {
-                case RefRole::Parent:
-                case RefRole::Attenuation:
-                case RefRole::Conversion:
-                case RefRole::ClipTarget:
-                    break;
-                case RefRole::OutputBus:
-                    entry.outputBus = true;
-                    break;
-                case RefRole::Send:
-                case RefRole::Sidechain:
-                    entry.busRoutes = true;
-                    break;
-                case RefRole::ActionTarget:
-                case RefRole::ActionVariable:
-                case RefRole::QuantizeReference:
-                    entry.actionSteps = true;
-                    break;
-                case RefRole::Effect:
-                case RefRole::BindingVariable:
-                case RefRole::SelectionMember:
-                case RefRole::MixingMember:
-                case RefRole::Label:
-                    entry.folderComponent = true;
-                    break;
-                }
+                candidates[idx].roleMask |= 1u << static_cast<uint32_t>(ref.role);
             }
         }
         std::sort(candidates.begin(), candidates.end(),
@@ -5479,6 +5350,32 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
     const ProjectItem* effectiveParent = fallbackParent ? fallbackParent : deletedRoot->parent();
     const uint32_t fallbackBusID =
         effectiveParent ? effectiveParent->objectID : kMasterBusID;
+    const auto* fallbackBus = effectiveParent && effectiveParent->type == ProjectItem::Type::Bus
+        ? effectiveParent : (project->busses().empty() ? nullptr : project->busses().front().rootItem.get());
+    const auto fallbackBusGuid = fallbackBus
+        ? toFieldGroupGuid(fallbackBus->guid())
+        : harken::studio::project_schema::AuthoringGuid{};
+
+    const RefDeleteContext deleteCtx{
+        deletedGuids,
+        deletedFieldGroupGuids,
+        deletedObjects,
+        fallbackBusGuid,
+        fallbackBusID,
+        [&self](ProjectItem* target, uint32_t busId) {
+            self.setItemOutputBusRefInternal(target, busId);
+        },
+        [&self](ProjectItem* target, const QString& prop) {
+            emit self.itemPropertyChanged(target, prop);
+        },
+        [](ProjectItem* target, const QString& prop) {
+            PropertyEditSession::cancelActiveFor(target, prop);
+        },
+        [&self](ProjectItem* target) {
+            AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
+            emit self.busChanged(target->objectID, QStringLiteral("send"));
+        }
+    };
 
     const std::vector<ReferencerRoles> referencers = collectReferencers();
 
@@ -5486,80 +5383,12 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
         ProjectItem* pi = entry.item;
         if (!pi) continue;
         bool touched = false;
-
-        if (entry.outputBus) {
-            if (auto* mix = pi->comp<VMixNode>();
-                mix && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(pi->type)
-                && deletedObjects.contains(mix->outputBusId))
-            {
-                log.outputBusRefs.push_back({pi->objectID, mix->outputBusId});
-                self.setItemOutputBusRefInternal(pi, fallbackBusID);
+        for (const RefFieldSpec& spec : specs) {
+            if (!spec.scrubItem) continue;
+            if ((entry.roleMask & (1u << static_cast<uint32_t>(spec.role))) == 0) continue;
+            if (spec.scrubItem(*pi, deleteCtx, log))
                 touched = true;
-            }
         }
-
-        if (entry.actionSteps) {
-            if (auto* action = pi->comp<VAction>();
-                action && !deletedObjects.contains(pi->objectID)) {
-                bool changed = false;
-                for (size_t index = 0; index < action->steps.size(); ++index) {
-                    auto& step = action->steps[index];
-                    if (deletedObjects.contains(step.quantize.referenceObjectID)) {
-                        log.actionTimingRefs.push_back(
-                            {pi->objectID, index, step.quantize.referenceObjectID, step.quantize.referenceName});
-                        step.quantize.referenceObjectID = 0;
-                        step.quantize.referenceName.clear();
-                        changed = true;
-                    }
-                    const ProjectItem* target = deletedObjects.value(step.targetObjectID, nullptr);
-                    if (!target || !EditorUtils::canActionStepReferenceObject(
-                            step.type, target->type, target->objectID, pi->objectID))
-                        continue;
-                    log.actionTargetRefs.push_back(
-                        {pi->objectID, index, step.targetObjectID, step.targetName});
-                    step.targetObjectID = 0;
-                    step.targetName.clear();
-                    changed = true;
-                }
-                if (changed) {
-                    pi->markDirty();
-                    touched = true;
-                    emit self.itemPropertyChanged(pi, QStringLiteral("steps"));
-                }
-            }
-        }
-
-        if (entry.folderComponent) {
-            if (pi->comp<VMixNode>())
-                PropertyEditSession::cancelActiveFor(pi, QStringLiteral("effects"));
-            const auto before = folderComponentReferences(*pi);
-            const auto after = PhysicalFolderReferenceEdits::removeReferences(before, deletedGuids);
-            if (before != after) {
-                log.folderComponentRefs.push_back({pi->objectID, before, after});
-                applyFolderComponentReferences(*pi, after);
-                touched = true;
-            }
-        }
-
-        if (entry.busRoutes && pi->type == ProjectItem::Type::Bus
-            && !deletedObjects.contains(pi->objectID)
-            && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(pi->type)) {
-            if (const auto before = captureBusSendState(*pi)) {
-                const auto keep = [&](std::vector<BusRoute> rows) {
-                    std::erase_if(rows, [&](const BusRoute& row) { return deletedObjects.contains(row.targetBusID); });
-                    return rows;
-                };
-                const BusSendState after{pi->guid(), keep(before->sends), keep(before->sidechains)};
-                if (after != *before && restoreBusSendState(*pi, after)) {
-                    log.sends.push_back({pi->objectID, before->sends, before->sidechains, after.sends, after.sidechains});
-                    pi->markDirty();
-                    touched = true;
-                    AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-                    emit self.busChanged(pi->objectID, QStringLiteral("send"));
-                }
-            }
-        }
-
         if (touched)
             project->registry().touch(pi->guid());
     }
@@ -5585,7 +5414,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
     DeletedSubtreeRefLog playback = cleanupIllegalPlaybackReferences(project, &deletedGuids);
     log.clips = std::move(playback.clips);
     log.selections.insert(log.selections.end(), playback.selections.begin(), playback.selections.end());
-    log.transitions = std::move(playback.transitions);
+    log.transitions.insert(log.transitions.end(), playback.transitions.begin(), playback.transitions.end());
 
     return log;
 }
@@ -5596,26 +5425,11 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
     if (!project) return;
     auto& self = ProjectManager::instance();
 
-    auto findById = [project](uint32_t objectID) -> ProjectItem* {
-        if (objectID == 0) return nullptr;
-        return project->registry().item(project->registry().guidForObjectId(objectID));
-    };
-
     if (!log.folderProjectReferencesBefore.isEmpty()) {
         auto current = folderProjectReferences();
         if (PhysicalFolderReferenceEdits::mergeReferences(current,
                 log.folderProjectReferencesAfter, log.folderProjectReferencesBefore))
             applyFolderProjectReferences(current);
-    }
-    for (const auto& ref : log.folderComponentRefs) {
-        auto* item = findById(ref.ownerObjectID);
-        if (!item) continue;
-        PropertyEditSession::cancelActiveFor(item, QStringLiteral("effects"));
-        auto current = folderComponentReferences(*item);
-        if (PhysicalFolderReferenceEdits::mergeReferences(current, ref.after, ref.before)) {
-            applyFolderComponentReferences(*item, current);
-            project->registry().touch(item->guid());
-        }
     }
 
     if (!log.fieldGroups.empty()) {
@@ -5642,89 +5456,32 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
         }
     }
 
-    for (const auto& ref : log.outputBusRefs) {
-        if (ProjectItem* item = findById(ref.itemObjectID)) {
-            self.setItemOutputBusRefInternal(item, ref.oldBusID);
-            project->registry().touch(item->guid());
+    const RefRestoreContext restoreCtx{
+        [project](uint32_t objectID) -> ProjectItem* {
+            if (objectID == 0) return nullptr;
+            return project->registry().item(project->registry().guidForObjectId(objectID));
+        },
+        [&self](ProjectItem* target, uint32_t busId) {
+            self.setItemOutputBusRefInternal(target, busId);
+        },
+        [&self](ProjectItem* target, const QString& prop) {
+            emit self.itemPropertyChanged(target, prop);
+        },
+        [](ProjectItem* target, const QString& prop) {
+            PropertyEditSession::cancelActiveFor(target, prop);
+        },
+        [&self](ProjectItem* target) {
+            self.applyBusRuntimeState(target);
+            emit self.busChanged(target->objectID, QStringLiteral("send"));
+        },
+        [project](const QUuid& guid) {
+            project->registry().touch(guid);
         }
-    }
+    };
 
-    for (const auto& ref : log.sends) {
-        auto* owner = findById(ref.ownerObjectID);
-        const auto current = owner ? captureBusSendState(*owner) : std::nullopt;
-        if (!current || current->sends != ref.sendsAfter || current->sidechains != ref.sidechainsAfter
-            || !restoreBusSendState(*owner, {owner->guid(), ref.sendsBefore, ref.sidechainsBefore})) continue;
-        owner->markDirty();
-        project->registry().touch(owner->guid());
-        self.applyBusRuntimeState(owner);
-        emit self.busChanged(owner->objectID, QStringLiteral("send"));
-    }
-
-    for (const auto& ref : log.selections) {
-        auto* owner = findById(ref.ownerObjectID);
-        auto* selection = owner ? owner->comp<VSelection>() : nullptr;
-        if (!selection) continue;
-        selection->selections = ref.selections;
-        owner->markDirty();
-        project->registry().touch(owner->guid());
-        emit self.itemPropertyChanged(owner, QStringLiteral("selections"));
-    }
-
-    QSet<uint32_t> changedActionIDs;
-    for (const auto& ref : log.actionTimingRefs) {
-        ProjectItem* owner = findById(ref.ownerObjectID);
-        auto* action = owner ? owner->comp<VAction>() : nullptr;
-        if (!action || ref.stepIndex >= action->steps.size()) continue;
-        auto& quantize = action->steps[ref.stepIndex].quantize;
-        if (quantize.referenceObjectID != 0 || !quantize.referenceName.isEmpty()) continue;
-        quantize.referenceObjectID = ref.targetObjectID;
-        quantize.referenceName = ref.targetName;
-        changedActionIDs.insert(ref.ownerObjectID);
-    }
-    for (const auto& ref : log.actionTargetRefs) {
-        ProjectItem* owner = findById(ref.ownerObjectID);
-        auto* action = owner ? owner->comp<VAction>() : nullptr;
-        if (!action || ref.stepIndex >= action->steps.size()) continue;
-        auto& step = action->steps[ref.stepIndex];
-        if (step.targetObjectID != 0 || !step.targetName.isEmpty()) continue;
-        step.targetObjectID = ref.targetObjectID;
-        step.targetName = ref.targetName;
-        changedActionIDs.insert(ref.ownerObjectID);
-    }
-    for (uint32_t objectID : changedActionIDs) {
-        if (ProjectItem* owner = findById(objectID)) {
-            owner->markDirty();
-            project->registry().touch(owner->guid());
-            emit self.itemPropertyChanged(owner, QStringLiteral("steps"));
-        }
-    }
-
-    QSet<uint32_t> changedTrackIDs;
-    for (const auto& ref : log.clips) {
-        ProjectItem* owner = findById(ref.ownerObjectID);
-        auto* timeline = owner ? owner->comp<VTrack>() : nullptr;
-        if (!timeline) continue;
-        const int index = std::clamp(
-            ref.originalIndex, 0, static_cast<int>(timeline->clips.items.size()));
-        timeline->clips.items.insert(timeline->clips.items.begin() + index, ref.clip);
-        changedTrackIDs.insert(ref.ownerObjectID);
-    }
-    for (uint32_t objectID : changedTrackIDs) {
-        if (ProjectItem* owner = findById(objectID)) {
-            owner->markDirty();
-            project->registry().touch(owner->guid());
-            emit self.itemPropertyChanged(owner, QStringLiteral("clips"));
-        }
-    }
-
-    for (const auto& ref : log.transitions) {
-        ProjectItem* owner = findById(ref.ownerObjectID);
-        auto* selection = owner ? owner->comp<VSelection>() : nullptr;
-        if (!selection) continue;
-        selection->transitions = ref.table;
-        owner->markDirty();
-        project->registry().touch(owner->guid());
-        emit self.itemPropertyChanged(owner, QStringLiteral("transitions"));
+    for (const RefFieldSpec& spec : refFieldSpecs()) {
+        if (spec.restoreLog)
+            spec.restoreLog(log, restoreCtx);
     }
 }
 
@@ -5986,9 +5743,7 @@ bool ProjectManager::restoreFieldGroupsInternal(
     const QObject* originator)
 {
     if (!item || !m_currentProject) return false;
-    const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*m_currentProject);
-    const auto found = source->byQtGuid.find(item->guid());
-    if (found == source->byQtGuid.end() || found->second != item) return false;
+    if (m_currentProject->registry().item(item->guid()) != item) return false;
     const auto prepared = prepareFieldGroupRestore(*m_currentProject, item->guid(),
                                                      replacement, expectedBefore);
     if (!prepared.ok()) return false;

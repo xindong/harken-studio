@@ -285,7 +285,8 @@ std::optional<ClipLedger> convertClipLedger(const ClipLedger& source,
 
 TimelineValidation validateClipPlacement(ProjectManager* projectManager,
                                          ProjectItem* track,
-                                         const ClipLedger& clips)
+                                         const ClipLedger& clips,
+                                         ProjectItem* parentOverride)
 {
     if (!projectManager || !track || track->type != ProjectItem::Type::Track)
         return TimelineValidation::failure(
@@ -304,8 +305,9 @@ TimelineValidation validateClipPlacement(ProjectManager* projectManager,
                 QStringLiteral("Clip start must be at or after zero"),
                 static_cast<int>(index));
     }
-    ProjectItem* hostSegment = track->parent() && track->parent()->type == ProjectItem::Type::Segment
-        ? track->parent() : nullptr;
+    ProjectItem* effectiveParent = parentOverride ? parentOverride : track->parent();
+    ProjectItem* hostSegment = effectiveParent && effectiveParent->type == ProjectItem::Type::Segment
+        ? effectiveParent : nullptr;
     if (!hostSegment)
         return TimelineValidation::success();
     for (const Clip& clip : clips.items) {

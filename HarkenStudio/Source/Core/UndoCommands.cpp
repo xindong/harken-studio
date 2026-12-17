@@ -123,18 +123,6 @@ bool canReplayCommand(const UndoCommand* command)
     return true;
 }
 
-const ProjectFileBinding* findBindingByRootGuid(ProjectData* proj, const QString& guidStr)
-{
-    if (!proj || guidStr.isEmpty()) return nullptr;
-    for (auto* binding : proj->allFileBindings()) {
-        if (binding && binding->rootItem
-            && binding->rootItem->guid().toString(QUuid::WithoutBraces) == guidStr) {
-            return binding;
-        }
-    }
-    return nullptr;
-}
-
 }
 
 
@@ -523,8 +511,8 @@ DeleteProjectItemCommand::DeleteProjectItemCommand(
 
 bool DeleteProjectItemCommand::isPackValid() const
 {
-    return findBindingByRootGuid(ProjectManager::instance().currentProject(),
-                                 packGuid_) != nullptr;
+    ProjectData* project = ProjectManager::instance().currentProject();
+    return project && findFileBindingByRootGuid(*project, packGuid_) != nullptr;
 }
 
 void DeleteProjectItemCommand::undo()
@@ -710,10 +698,13 @@ SetItemColorCommand::SetItemColorCommand(
 
 void SetItemColorCommand::undo()
 {
-    if (!item_) return;
-    item_->color = oldColor_;
-    item_->markDirty();
-    emit ProjectManager::instance().itemPropertyChanged(item_, QStringLiteral("color"));
+    if (item_) {
+        item_->color = oldColor_;
+        item_->markDirty();
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(item_->guid());
+        emit ProjectManager::instance().itemPropertyChanged(item_, QStringLiteral("color"));
+    }
 }
 
 void SetItemColorCommand::redo()
@@ -725,6 +716,8 @@ void SetItemColorCommand::redo()
     }
     item_->color = newColor_;
     item_->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(item_->guid());
     emit ProjectManager::instance().itemPropertyChanged(item_, QStringLiteral("color"));
 }
 
@@ -760,6 +753,8 @@ void putPasteProps(ProjectItem* it, const QJsonObject& o)
     it->playablePropertyPresence.bits = (it->playablePropertyPresence.bits & ~kPastePropertyMask)
         | o["presence"].toString().toULongLong();
     it->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(it->guid());
     emit ProjectManager::instance().itemPropertyChanged(it, QStringLiteral("pasteProperties"));
 }
 }
@@ -1357,7 +1352,8 @@ bool MoveItemCommand::redoHierarchy()
         if (!ProjectManager::instance().restoreItemInternal(
                 newParent_, itemRef_, -1, newOccurrence_, nullptr,
                 createDefaultClip)) {
-            ProjectManager::attachRootBinding(project, savedBindingSlot_);
+            const bool restoredRoot = ProjectManager::attachRootBinding(project, savedBindingSlot_);
+            Q_ASSERT(restoredRoot);
             item_->dirtyBit = wasDirty;
                 return false;
         }

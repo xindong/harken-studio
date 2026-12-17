@@ -5,6 +5,7 @@
 #include "AssetPipeline/MediaBuildSnapshot.h"
 #include "AssetPipeline/PathUtils.h"
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ReferenceSlotResolution.h"
 #include "SoundSourceSemantics.h"
 #include "Tooling/Harkenizer/Core/PackMediaPreparation.h"
@@ -25,21 +26,6 @@ QString cacheDirectory(const ProjectData& project)
 {
     return QDir(PathUtils::getDotCacheDir(QFileInfo(project.projectPath).absolutePath()))
         .filePath(QStringLiteral("pack/media"));
-}
-
-QVector<const ProjectItem*> projectItems(const ProjectData& project)
-{
-    QVector<const ProjectItem*> items;
-    QSet<const ProjectItem*> visited;
-    const auto visit = [&](const auto& self, const ProjectItem* item) -> void {
-        if (!item || visited.contains(item)) return;
-        visited.insert(item);
-        items.push_back(item);
-        for (const auto& child : item->children()) self(self, child.get());
-    };
-    visit(visit, project.root.get());
-    for (const auto* binding : project.allFileBindings()) visit(visit, binding->rootItem.get());
-    return items;
 }
 
 struct SelectedSource
@@ -63,18 +49,19 @@ SourceSelection selectedSources(const ProjectData& project, const QUuid& presetG
         if (error) *error = QStringLiteral("Conversion platform does not belong to the project");
         return {};
     }
-    const auto items = projectItems(project);
-    const auto preset = std::find_if(items.begin(), items.end(), [&](const auto* item) {
-        return item->guid() == presetGuid && item->type == ProjectItem::Type::Conversion;
-    });
-    if (preset == items.end()) {
+    const auto& registry = project.registry();
+    const ProjectItem* preset = registry.item(presetGuid);
+    if (!preset || preset->type != ProjectItem::Type::Conversion) {
         if (error) *error = QStringLiteral("Conversion preset is unavailable");
         return {};
     }
-    SourceSelection selected{*preset, {}};
+    SourceSelection selected{preset, {}};
     const auto effective = std::make_shared<const FieldGroupEffectiveSnapshot>(
         buildFieldGroupEffectiveSnapshot(project, toFieldGroupGuid(platform)));
-    for (const auto* item : items) {
+    std::vector<ProjectItem*> sounds = registry.itemsOfType(ProjectItem::Type::Sound);
+    std::sort(sounds.begin(), sounds.end(),
+              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    for (const auto* item : sounds) {
         const auto* sound = item->comp<VSound>();
         if (!sound) continue;
         const auto resolved = ReferenceSlotResolution::resolveEffectiveConversion(
