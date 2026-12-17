@@ -37,6 +37,7 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ConversionResolution.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ConversionMigration.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/CurveSemantics.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/DetachedItemBuilder.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/EffectChainSemantics.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/FieldGroupDerivedView.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/FieldGroupEditing.cpp

@@ -13,8 +13,10 @@ void createProjectPresets(ProjectData& project)
 {
     const auto addPreset = [&project](const QString& name, ConversionConfig config) {
         auto item = project.registry().create(ProjectItem::Type::Conversion, name);
+        Q_ASSERT(item != nullptr);
         item->comp<VConversion>()->config = std::move(config);
-        project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Conversions);
+        const bool attached = project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Conversions);
+        Q_ASSERT(attached);
         return item->guid();
     };
 

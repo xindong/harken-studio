@@ -15,7 +15,6 @@ add_library(harken_studio_core STATIC
     CurrentWorldEditorAdapter.cpp
     ReferenceSlotEditorAdapter.cpp
     RuntimeCapabilityEditorAdapter.cpp
-    VariableConsumerEditing.cpp
     AppSettings.cpp
     AppSettings.h
     AuthoringPolicy.cpp

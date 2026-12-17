@@ -62,23 +62,18 @@ VAttenuation* attenuationComponent(ProjectItem* item)
     return item->comp<VAttenuation>();
 }
 
-const ProjectFileBinding* findBindingByGuid(ProjectData& project, const QUuid& guid)
+ProjectItem* findAttenuationItemByGuid(ProjectData& project, const QUuid& guid)
 {
     if (guid.isNull())
         return nullptr;
-
-    for (const auto& binding : project.attenuationItems())
-    {
-        if (binding.rootItem && binding.rootItem->guid() == guid)
-            return &binding;
-    }
-    return nullptr;
+    ProjectItem* item = project.registry().item(guid);
+    return (item && item->type == ProjectItem::Type::Attenuation) ? item : nullptr;
 }
 
-const ProjectFileBinding* findBindingByName(ProjectData& project, const QString& name)
+ProjectItem* findAttenuationItemByName(ProjectData& project, const QString& name)
 {
-    const auto* item = project.findItemBySelector(name, ProjectItem::Type::Attenuation);
-    return item ? findBindingByGuid(project, item->guid()) : nullptr;
+    ProjectItem* item = project.findItemBySelector(name, ProjectItem::Type::Attenuation);
+    return (item && item->type == ProjectItem::Type::Attenuation) ? item : nullptr;
 }
 
 ProjectItem* createItem(ProjectData& project, const AttenuationSnapshot& def)
@@ -110,12 +105,7 @@ VAttenuation* AttenuationStore::find(ProjectData* project, const QString& name)
     if (!project || trimmedName(name).isEmpty())
         return nullptr;
 
-    if (auto* binding = findBindingByName(*project, name))
-    {
-        if (auto* comp = attenuationComponent(binding->rootItem.get()))
-            return comp;
-    }
-    return nullptr;
+    return attenuationComponent(findAttenuationItemByName(*project, name));
 }
 
 const VAttenuation* AttenuationStore::find(const ProjectData* project, const QString& name)
@@ -128,12 +118,7 @@ VAttenuation* AttenuationStore::findByGuid(ProjectData* project, const QUuid& gu
     if (!project || guid.isNull())
         return nullptr;
 
-    if (auto* binding = findBindingByGuid(*project, guid))
-    {
-        if (auto* comp = attenuationComponent(binding->rootItem.get()))
-            return comp;
-    }
-    return nullptr;
+    return attenuationComponent(findAttenuationItemByGuid(*project, guid));
 }
 
 const VAttenuation* AttenuationStore::findByGuid(const ProjectData* project, const QUuid& guid)
@@ -145,14 +130,7 @@ ProjectItem* AttenuationStore::findItemByStableId(ProjectData* project, harken::
 {
     if (!project || harken::studio::types::IsNull(stableId))
         return nullptr;
-    for (auto& binding : project->attenuationItems())
-    {
-        auto* item = binding.rootItem.get();
-        if (item && item->type == ProjectItem::Type::Attenuation
-            && item->runtimeId() == stableId)
-            return item;
-    }
-    return nullptr;
+    return findAttenuationItemByGuid(*project, authoringUuid(stableId));
 }
 
 const ProjectItem* AttenuationStore::findItemByStableId(const ProjectData* project, harken::studio::types::ObjectId stableId)
@@ -235,7 +213,7 @@ VAttenuation* AttenuationStore::create(ProjectData* project,
     if (!NameValidator::validateItemName(def.name, ProjectItem::Type::Attenuation)) return nullptr;
     ensureGuid(def);
 
-    if (!findBindingByGuid(*project, def.guid)) {
+    if (!findAttenuationItemByGuid(*project, def.guid)) {
         def.name = NameValidator::makeUniqueName(def.name, [&](const QString& candidate) {
             return std::none_of(project->attenuationItems().begin(), project->attenuationItems().end(),
                 [&](const auto& binding) {
@@ -257,9 +235,8 @@ VAttenuation* AttenuationStore::upsertJson(ProjectData* project, const QString& 
     if (!NameValidator::validateItemName(def.name, ProjectItem::Type::Attenuation)) return nullptr;
     ensureGuid(def);
 
-    if (auto* existing = findBindingByGuid(*project, def.guid))
+    if (ProjectItem* item = findAttenuationItemByGuid(*project, def.guid))
     {
-        ProjectItem* item = existing->rootItem.get();
         auto* comp = item->compOrCreate<VAttenuation>();
         if (!comp)
             return nullptr;
@@ -267,7 +244,8 @@ VAttenuation* AttenuationStore::upsertJson(ProjectData* project, const QString& 
             return nullptr;
         if (item->name() != def.name)
         {
-            project->registry().rename(item->guid(), def.name);
+            if (!project->registry().rename(item->guid(), def.name))
+                return nullptr;
             item->markDirty();
         }
         item->markDirty();
@@ -302,9 +280,11 @@ bool AttenuationStore::erase(ProjectData* project,
     if (!project)
         return false;
 
-    const auto* target = guid.isNull() ? findBindingByName(*project, name) : findBindingByGuid(*project, guid);
-    if (!target || !target->rootItem) return false;
-    const auto removed = project->registry().detach(target->rootItem->guid());
+    ProjectItem* target = guid.isNull()
+        ? findAttenuationItemByName(*project, name)
+        : findAttenuationItemByGuid(*project, guid);
+    if (!target) return false;
+    const auto removed = project->registry().detach(target->guid());
     if (!removed) return false;
     if (projectManager)
         emit projectManager->itemDeleted(removed.get());
@@ -428,10 +408,9 @@ bool AttenuationStore::rename(ProjectData* project,
     if (!project || trimmedName(newName).isEmpty())
         return false;
 
-    const ProjectFileBinding* binding = findBindingByName(*project, oldName);
-    if (!binding)
+    ProjectItem* item = findAttenuationItemByName(*project, oldName);
+    if (!item)
         return false;
-    ProjectItem* item = binding->rootItem.get();
     auto* comp = item->compOrCreate<VAttenuation>();
     if (!comp)
         return false;
@@ -441,7 +420,8 @@ bool AttenuationStore::rename(ProjectData* project,
     if (item->name() != displayName)
     {
         const QString previous = item->name();
-        project->registry().rename(item->guid(), displayName);
+        if (!project->registry().rename(item->guid(), displayName))
+            return false;
         item->markDirty();
         if (projectManager)
             emit projectManager->itemRenamed(item, previous);

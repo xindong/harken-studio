@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "ProjectTypes.h"
+#include "ObjectRegistry.h"
 #include "ProjectUpgradeManager.h"
 #include "Core/Build/PackagingBridge.h"
 
@@ -39,11 +40,12 @@ public:
     bool saveProject(const QString& filePath, ProjectData& project);
     bool saveProject(const QString& filePath, const ProjectData& project);
     bool prepareReferenceWrite(const ProjectData& project);
-    QJsonObject projectDocument(const QString& filePath, const ProjectData& project);
+    QJsonObject projectDocument(const QString& filePath, const ProjectData& project,
+                                const QMap<uint32_t, QString>* sourceAssetsOverride = nullptr);
     QJsonObject itemDocument(const ProjectItem& item, const QString& projectId,
                               int order = 0, const QJsonObject& serializedItem = {}) const;
     static QJsonObject preserveOmittedDefaults(QJsonObject document, const QJsonObject& previous);
-    bool prepareProjectSave(const QString& filePath, ProjectData& project,
+    bool prepareProjectSave(const QString& filePath, const ProjectData& project,
                             const QString& stagingFilePath = {});
     bool commitProjectSave(QJsonObject* savedHeader = nullptr);
     void cancelProjectSave();
@@ -142,19 +144,14 @@ private:
                                    harken::studio::types::ObjectId* runtimeStableId) const;
     QJsonObject persistentParentReference(const ProjectItem& item) const;
     bool loadParentReference(const QJsonObject& json, ParentRef* ref) const;
-    bool encodeComponentReferences(QJsonObject* components) const;
-    bool decodeComponentReferences(QJsonObject* components) const;
-    bool rewriteEffectReferences(QJsonArray* effects, bool encode) const;
-    bool rewriteRouteReferences(QJsonArray* rows, bool encode) const;
-    bool rewriteFieldGroupEffectReferences(QJsonObject* groups, bool encode) const;
+    RefJsonCodec makeRefJsonCodec() const;
+    bool rewriteReferences(RefJsonScope scope, QJsonValue* target, bool encode) const;
+    bool rewriteComponentReferences(QJsonObject* components, bool encode) const;
     bool removeRetiredPlayableProperties(QJsonObject* properties) const;
-    bool rewritePlayableReferenceFields(QJsonObject* properties, bool encode) const;
     bool encodePlayableReferences(QJsonObject* properties,
                                    bool allowFieldGroupFields = false) const;
     bool decodePlayableReferences(QJsonObject* properties,
                                    bool allowFieldGroupFields = false) const;
-    bool encodeActionReferences(QJsonArray* actions) const;
-    bool decodeActionReferences(QJsonArray* actions) const;
     static bool readS3RootIdentity(const QJsonObject& json, ProjectItem& item, const char* tag);
 
     mutable std::optional<CachedFieldGroups> cachedFieldGroups_;

@@ -1,5 +1,6 @@
 #include "Core/Components/VSelection.h"
 #include "SignalPathEditing.h"
+#include "../../Core/ObjectRegistry.h"
 
 #include "Core/BusRouteGraph.h"
 #include "Core/Components/VMixNode.h"
@@ -250,9 +251,12 @@ protected:
             }
         }
         rollback.dismiss();
+        for (const auto& state : replacementSends)
+            project->registry().touch(state.bus);
         for (const auto& snapshot : replacement) {
             auto* item = manager.findItemByGuid(snapshot.definition);
             item->markDirty();
+            project->registry().touch(item->guid());
             emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
         return true;
@@ -414,9 +418,12 @@ protected:
             }
         }
         rollback.dismiss();
+        for (const auto& state : replacementSends)
+            project->registry().touch(state.bus);
         for (const auto& snapshot : replacement) {
             auto* item = manager.findItemByGuid(snapshot.definition);
             item->markDirty();
+            project->registry().touch(item->guid());
             emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
         return true;

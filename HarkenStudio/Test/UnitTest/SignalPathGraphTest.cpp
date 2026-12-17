@@ -69,13 +69,13 @@ protected:
         if (parent) {
             item->parentRef = {type == T::Bus ? ParentRef::Kind::Bus : ParentRef::Kind::Item,
                                parent->guid()};
-            project.registry().attach(std::move(item), parent->guid());
+            EXPECT_TRUE(project.registry().attach(std::move(item), parent->guid()));
         } else {
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type))
                 item->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
-            project.registry().attachRoot(
+            EXPECT_TRUE(project.registry().attachRoot(
                 std::move(item),
-                type == T::Bus ? ItemTypeCatalog::Bucket::Busses : ItemTypeCatalog::Bucket::Layers);
+                type == T::Bus ? ItemTypeCatalog::Bucket::Busses : ItemTypeCatalog::Bucket::Layers));
         }
         return result;
     }

@@ -21,6 +21,7 @@
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "PlayablePropertyAuthoringV1.h"
+#include "DetachedItemBuilder.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
@@ -191,7 +192,7 @@ void addChild(harken::studio::ProjectData& project,
     if (project.registry().item(parent->guid()) != nullptr) {
         ASSERT_TRUE(project.registry().attach(child, parent->guid()));
     } else {
-        ASSERT_TRUE(project.registry().attachDetachedChild(*parent, child));
+        ASSERT_TRUE(harken::studio::DetachedItemBuilder::attachChild(*parent, child));
     }
 }
 
@@ -266,7 +267,7 @@ void buildProject(harken::studio::ProjectData& project,
     }
 
     auto master = makeItem(QStringLiteral("MasterBus"), harken::studio::ProjectItem::Type::Bus, 201);
-    ASSERT_TRUE(project.registry().setDetachedIdentity(
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(
         *master, harken::studio::authoringUuid(harkentest::StudioObjectId(0x4d4153544552)),
         master->name()));
     ASSERT_TRUE(project.registry().attachRoot(master, harken::studio::ItemTypeCatalog::Bucket::Busses));
@@ -1291,7 +1292,7 @@ TEST(ProjectPackExport, ActionNameCollisionRejectsBothConflictingPacks)
          {QStringLiteral("Clash"), 22, kSoloSoundObjectId}}));
 
     project.registry().clear();
-    ASSERT_TRUE(project.registry().setDetachedName(
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setName(
         *project.actions().front().rootItem->children().front(), QStringLiteral("Clash")));
     ASSERT_TRUE(project.registry().loadFromProject(project, nullptr, false));
 
@@ -1397,12 +1398,13 @@ TEST(ProjectPackExport, UnsupportedBusPropertiesKeepPublishedPackSetUnchanged)
         EXPECT_TRUE(result.error.contains(field)) << result.error.toStdString();
         EXPECT_TRUE(result.error.contains(master->guid().toString(QUuid::WithoutBraces)));
         EXPECT_EQ(outputBytes(), published);
-        auto freshProject = project;
+        const QString savedOutputDir = project.packBuildOutputDir;
         const QString freshRoot = QDir(output.path()).filePath(QStringLiteral("fresh-") + field);
-        freshProject.packBuildOutputDir = freshRoot;
-        const auto fresh = exporter.ExportAllPacks(freshProject, {},
+        project.packBuildOutputDir = freshRoot;
+        const auto fresh = exporter.ExportAllPacks(project, {},
             {.platform = options.platform,
              .currentWorldOutputPath = QDir(freshRoot).filePath(QStringLiteral("current-world.bin"))});
+        project.packBuildOutputDir = savedOutputDir;
         EXPECT_FALSE(fresh.success);
         EXPECT_TRUE(fresh.error.contains(field)) << fresh.error.toStdString();
         EXPECT_FALSE(QFileInfo::exists(freshRoot));
@@ -1498,7 +1500,7 @@ TEST(ProjectPackExport, LegacySnapshotRequestFieldsDoNotOverrideBusProjection)
     auto snapshotAction = project.registry().detach(
         project.actions().front().rootItem->children().front()->guid());
     ASSERT_NE(snapshotAction, nullptr);
-    ASSERT_TRUE(project.registry().setDetachedIdentity(
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(
         *snapshotAction, harken::studio::authoringUuid(harkentest::StudioObjectId(4)),
         snapshotAction->name()));
     ASSERT_TRUE(project.registry().attach(snapshotAction, project.actions().front().rootItem->guid(), 0));
@@ -1760,7 +1762,7 @@ TEST(ProjectPackExport, ProductionPackPairGoldenIsRepeatable)
     auto snapshotAction = project.registry().detach(
         project.actions().front().rootItem->children().front()->guid());
     ASSERT_NE(snapshotAction, nullptr);
-    ASSERT_TRUE(project.registry().setDetachedIdentity(
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(
         *snapshotAction, harken::studio::authoringUuid(harkentest::StudioObjectId(4)),
         snapshotAction->name()));
     ASSERT_TRUE(project.registry().attach(snapshotAction, project.actions().front().rootItem->guid(), 0));
@@ -3274,7 +3276,9 @@ TEST(ProjectPackExport, CleanupRemovesOnlyRecognizedRedundantExports)
     ASSERT_TRUE(QFile::copy(selected.filePath(QStringLiteral("One.json")), obsoleteMetadata));
     const auto orphanMetadata = selected.filePath(QStringLiteral("One.json"));
     ASSERT_TRUE(QFile::remove(selected.filePath(QStringLiteral("One.bytes"))));
-    context.project.registry().clearBucket(harken::studio::ItemTypeCatalog::Bucket::Actions);
+    while (!context.project.actions().empty()) {
+        ASSERT_NE(context.project.registry().detach(context.project.actions().back().rootItem->guid()), nullptr);
+    }
     context.project.platforms.removeLast();
     context.project.buildExportWaveforms = false;
     const QDir newWaveforms(root.filePath(QStringLiteral("CurrentWaveforms")));
@@ -3348,7 +3352,9 @@ TEST(ProjectPackExport, CleanupUsesOnlyRecordsFromTheSameOutputRoot)
     const auto originalSidecar = readFileBytes(context.live.filePath(QStringLiteral("One.json")));
     ASSERT_FALSE(originalSidecar.isEmpty());
 
-    context.project.registry().clearBucket(harken::studio::ItemTypeCatalog::Bucket::Actions);
+    while (!context.project.actions().empty()) {
+        ASSERT_NE(context.project.registry().detach(context.project.actions().back().rootItem->guid()), nullptr);
+    }
     context.options.cleanRedundantExports = true;
     const auto cleaned = buildPersistedPackSet(context.project, differentlyCasedRoot, context.options);
     ASSERT_TRUE(cleaned.success) << cleaned.error.toStdString();
@@ -3795,9 +3801,11 @@ TEST(ProjectPackExport, ProjectBuildReuseRestoresRowsAfterReload)
     auto actions = context.project.actions().front().rootItem->children();
     actions.push_back(makeItem(QStringLiteral("Empty"), harken::studio::ProjectItem::Type::Action, 55));
     actions.push_back(makeItem(QStringLiteral("OtherEmpty"), harken::studio::ProjectItem::Type::Action, 56));
-    context.project.registry().clearBucket(harken::studio::ItemTypeCatalog::Bucket::Actions);
+    while (!context.project.actions().empty()) {
+        ASSERT_NE(context.project.registry().detach(context.project.actions().back().rootItem->guid()), nullptr);
+    }
     for (auto& action : actions) {
-        ASSERT_TRUE(context.project.registry().setDetachedParent(*action, nullptr));
+        ASSERT_TRUE(harken::studio::DetachedItemBuilder::setParent(*action, nullptr));
         ASSERT_TRUE(context.project.registry().attachRoot(
             action, harken::studio::ItemTypeCatalog::Bucket::Actions));
     }
@@ -3845,15 +3853,31 @@ TEST(ProjectPackExport, ProjectBuildReuseRestoresRowsAfterReload)
     }
     harken::studio::ProjectSerializer reader;
     ASSERT_TRUE(reader.prepareStandaloneReferenceRead(roots)) << reader.lastError().toStdString();
-    auto reloaded = context.project;
+    harken::studio::ProjectData reloaded;
+    reloaded.projectId = context.project.projectId;
+    reloaded.documentHeader = context.project.documentHeader;
+    reloaded.name = context.project.name;
+    reloaded.projectPath = context.project.projectPath;
+    reloaded.sourceAssets = context.project.sourceAssets;
+    reloaded.projectLanguages = context.project.projectLanguages;
+    reloaded.defaultLanguage = context.project.defaultLanguage;
+    reloaded.platforms = context.project.platforms;
+    reloaded.sampleRate = context.project.sampleRate;
+    reloaded.channelConfig = context.project.channelConfig;
+    reloaded.defaultConversionRefs = context.project.defaultConversionRefs;
+    reloaded.packBuildOutputDir = context.project.packBuildOutputDir;
+    reloaded.buildAutoCleanRedundantExports = context.project.buildAutoCleanRedundantExports;
+    reloaded.buildExportProjectData = context.project.buildExportProjectData;
+    reloaded.buildExportPackMetadata = context.project.buildExportPackMetadata;
+    reloaded.buildExportWaveforms = context.project.buildExportWaveforms;
+    reloaded.buildWaveformOutputDir = context.project.buildWaveformOutputDir;
+    reloaded.audioSources = context.project.audioSources;
     std::vector<harken::studio::ItemTypeCatalog::Bucket> buckets;
     for (const auto* binding : context.project.allFileBindings()) {
         const auto* facts = harken::studio::ItemTypeCatalog::bucketFactsForFolder(binding->parentFolder);
         ASSERT_NE(facts, nullptr);
         buckets.push_back(facts->bucket);
     }
-    for (const auto bucket : harken::studio::ItemTypeCatalog::allBuckets())
-        reloaded.registry().clearBucket(bucket);
     for (size_t index = 0; index < buckets.size(); ++index) {
         auto item = std::make_shared<harken::studio::ProjectItem>();
         ASSERT_TRUE(reader.projectItemFromJson(roots.at(static_cast<qsizetype>(index)).toObject(),

@@ -6,6 +6,7 @@
 #include "Components/VSelection.h"
 #include "EffectChainSemantics.h"
 #include "ItemTypeCatalog.h"
+#include "ObjectRegistry.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "Tooling/Harkenizer/Core/CurrentWorldProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
@@ -41,25 +42,6 @@ RuntimeCapabilityEntry row(T objectType, O operation, F feature, S state,
                            const QString& diagnostic = {})
 {
     return {objectType, operation, feature, state, diagnostic};
-}
-
-const ProjectItem* findByStableId(const ProjectData& project, harken::studio::types::ObjectId stableId)
-{
-    const ProjectItem* result = nullptr;
-    std::set<const ProjectItem*> visited;
-    std::function<void(const ProjectItem*)> visit = [&](const ProjectItem* item) {
-        if (!item || result || !visited.insert(item).second) return;
-        if (item->runtimeId() == stableId) {
-            result = item;
-            return;
-        }
-        for (const auto& child : item->children())
-            visit(child.get());
-    };
-    if (project.root) visit(project.root.get());
-    for (const auto* binding : project.allFileBindings())
-        if (binding && binding->rootItem) visit(binding->rootItem.get());
-    return result;
 }
 
 S worstState(S left, S right)
@@ -256,7 +238,7 @@ RuntimeCapabilityEntry compileCurrentWorldCapability(const ProjectItem& item,
         return refuse(S::InvalidAuthoring,
                       QStringLiteral("Action has no playable steps in the selected language closure"));
     for (const auto& node : request->project.nodes) {
-        const auto* dependency = findByStableId(project, node.guid);
+        const auto* dependency = project.registry().item(authoringUuid(node.guid));
         if (!dependency) continue;
         for (const F dependencyFeature : {F::TypedBinding, F::TypedEffect}) {
             if (dependencyFeature == F::TypedEffect) {
@@ -729,7 +711,7 @@ RuntimeCapabilityAssessment assessForContext(const ProjectData& project,
     result.operation = operation;
     result.rootStableId = rootStableId;
     result.variant = std::move(variant);
-    const ProjectItem* item = findByStableId(project, rootStableId);
+    const ProjectItem* item = project.registry().item(authoringUuid(rootStableId));
     if (!item) {
         result.state = S::InvalidAuthoring;
         result.issues.push_back({F::StableIdentity, S::InvalidAuthoring,

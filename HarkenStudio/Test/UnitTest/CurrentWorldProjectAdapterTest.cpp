@@ -53,7 +53,7 @@ ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
     auto& registry = project.registry();
     auto master = makeItem(registry, QStringLiteral("Master"), ProjectItem::Type::Bus,
                            5, harkentest::StudioObjectId(0x4d4153544552));
-    registry.attachRoot(master, ItemTypeCatalog::Bucket::Busses);
+    EXPECT_TRUE(registry.attachRoot(master, ItemTypeCatalog::Bucket::Busses));
 
     auto layer = makeItem(registry, QStringLiteral("Layer"), ProjectItem::Type::Layer,
                           1, harkentest::StudioObjectId(2));
@@ -64,10 +64,10 @@ ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
                           3, harkentest::StudioObjectId(4));
     auto second = makeItem(registry, QStringLiteral("Second"), ProjectItem::Type::Sound,
                            4, harkentest::StudioObjectId(5));
-    registry.attachRoot(layer, ItemTypeCatalog::Bucket::Layers);
-    registry.attach(container, layer->guid());
-    registry.attach(first, container->guid());
-    registry.attach(second, container->guid());
+    EXPECT_TRUE(registry.attachRoot(layer, ItemTypeCatalog::Bucket::Layers));
+    EXPECT_TRUE(registry.attach(container, layer->guid()));
+    EXPECT_TRUE(registry.attach(first, container->guid()));
+    EXPECT_TRUE(registry.attach(second, container->guid()));
     HarkenTest::setSharedSoundSource(*first, 101);
     HarkenTest::setSharedSoundSource(*second, 102);
     EXPECT_TRUE(PlayablePropertyAuthoringV1::addContainerChildOccurrence(

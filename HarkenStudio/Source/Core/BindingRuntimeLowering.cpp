@@ -4,6 +4,7 @@
 
 #include "Components/VMixNode.h"
 #include "Components/VVariable.h"
+#include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 
 #include <harken_studio_build/BindingTargets.h>
@@ -56,17 +57,6 @@ bool bindingShapedUntypedHasIllegalTransitionMs(const ParameterBindingDef& sourc
     return !std::isfinite(ms) || std::trunc(ms) != ms || ms < 0.0 || ms > harken::studio::build::kMaxBindingTransitionMs;
 }
 
-const ProjectItem* findByGuid(const ProjectData& project, const QUuid& guid)
-{
-    const ProjectItem* found = nullptr;
-    if (guid.isNull()) return nullptr;
-    visitProject(project, [&](const ProjectItem& item) {
-        if (!found && item.guid() == guid)
-            found = &item;
-    });
-    return found;
-}
-
 }
 
 bool isContentHost(ProjectItem::Type type)
@@ -116,7 +106,7 @@ QVector<CurveHandlePairDef> storedHandlesToEngineX(
 
 const VVariable* variableOf(const ProjectData& project, const QUuid& variableId)
 {
-    const ProjectItem* item = findByGuid(project, variableId);
+    const ProjectItem* item = project.registry().item(variableId);
     return item && item->type == ProjectItem::Type::Variable
         ? item->comp<VVariable>() : nullptr;
 }
@@ -151,7 +141,7 @@ BindingLowerStatus appendLoweredBinding(const ProjectData& project,
         || !targetId)
         return BindingLowerStatus::Skip;
 
-    const ProjectItem* variableItem = findByGuid(project, source.variable);
+    const ProjectItem* variableItem = project.registry().item(source.variable);
     const auto* variable = variableItem ? variableItem->comp<VVariable>() : nullptr;
     if (!variableItem || variableItem->type != ProjectItem::Type::Variable
         || harken::studio::types::IsNull(variableItem->runtimeId()) || !variable)

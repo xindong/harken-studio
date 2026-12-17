@@ -1,6 +1,7 @@
 #include "UnitTest/StudioObjectIdTestSupport.h"
 #include "ProjectManager.h"
 #include "ProjectSerializer.h"
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "ProjectItemSaveState.h"
 #include "AssetPipeline/AssetRegistry.h"
@@ -49,10 +50,8 @@ std::shared_ptr<ProjectItem> addDetachedChild(ProjectItem& parent,
                                               const char* name,
                                               ProjectItem::Type type)
 {
-    harken::studio::ObjectRegistry detached;
-    auto child = detached.create(type, QLatin1String(name), QUuid::createUuid());
-    child->attachDefaultComponents();
-    EXPECT_TRUE(detached.attachDetachedChild(parent, child));
+    auto child = harken::studio::DetachedItemBuilder::create(type, QLatin1String(name), QUuid::createUuid());
+    EXPECT_TRUE(harken::studio::DetachedItemBuilder::attachChild(parent, child));
     if (parent.type == ProjectItem::Type::Container) {
         EXPECT_TRUE(harken::studio::PlayablePropertyAuthoringV1::addContainerChildOccurrence(
             parent, child->guid()));
@@ -246,7 +245,7 @@ TEST(ProjectSerialization, DuplicateTransitionEndpointsRejectItemLoad)
     ProjectItem container(QStringLiteral("Container"),
                           ProjectItem::Type::Container);
     harken::studio::ObjectRegistry detached;
-    ASSERT_TRUE(detached.setDetachedIdentity(container, QUuid::createUuid(), container.name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(container, QUuid::createUuid(), container.name()));
     container.attachDefaultComponents();
     harken::studio::TransitionRuleDef override = harken::studio::canonicalTransitionRule();
     override.source = QUuid::createUuid();
@@ -276,7 +275,7 @@ TEST(ProjectSerialization, NestedTreeDeserializationRestoresParentLinks)
     ProjectItem layer(QStringLiteral("Amb_Field"), ProjectItem::Type::Layer);
     layer.attachDefaultComponents();
     harken::studio::ObjectRegistry detached;
-    ASSERT_TRUE(detached.setDetachedIdentity(layer, QUuid::createUuid(), layer.name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(layer, QUuid::createUuid(), layer.name()));
 
     addDetachedChild(layer, "Amb_Rain", ProjectItem::Type::Sound);
     auto birds = addDetachedChild(layer, "Birds", ProjectItem::Type::Container);
@@ -571,13 +570,13 @@ TEST_P(ProjectSerializationSavedState, FailedContentCapturePreservesTheLastSucce
 
     const QUuid identity = sound->guid();
     project.registry().clear();
-    ASSERT_TRUE(project.registry().setDetachedIdentity(*sound, layer->guid(), sound->name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*sound, layer->guid(), sound->name()));
     layer->notes = QStringLiteral("Pending parent content");
     EXPECT_TRUE(saved.refresh(project).isEmpty());
     EXPECT_FALSE(layer->isDirtyObject());
     EXPECT_TRUE(sound->isDirtyObject());
     EXPECT_FALSE(markSaved(saved, project));
-    ASSERT_TRUE(project.registry().setDetachedIdentity(*sound, identity, sound->name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*sound, identity, sound->name()));
     ASSERT_TRUE(project.registry().loadFromProject(project));
     layer->notes.clear();
     sound->notes.clear();
@@ -691,10 +690,10 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
     compare();
     const auto otherGuid = other->guid();
     project.registry().clear();
-    ASSERT_TRUE(project.registry().setDetachedIdentity(*other, sound->guid(), other->name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*other, sound->guid(), other->name()));
     layer->color = 0x654321;
     compare(false);
-    ASSERT_TRUE(project.registry().setDetachedIdentity(*other, otherGuid, other->name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*other, otherGuid, other->name()));
     ASSERT_TRUE(project.registry().loadFromProject(project));
     compare();
 }
@@ -789,8 +788,7 @@ INSTANTIATE_TEST_SUITE_P(SerializationSources, ProjectSerializationSavedState,
 TEST(ProjectSerialization, ReusedSerializerObservesAuthoringChangesAndOwnsReturnedDocuments)
 {
     ProjectItem item(QStringLiteral("Layer"), ProjectItem::Type::Layer);
-    harken::studio::ObjectRegistry detached;
-    ASSERT_TRUE(detached.setDetachedIdentity(item, QUuid::createUuid(), item.name()));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(item, QUuid::createUuid(), item.name()));
     item.attachDefaultComponents();
     harken::studio::ProjectSerializer reused;
     const auto compare = [&](bool valid) {

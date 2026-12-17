@@ -150,7 +150,7 @@ FieldGroupEditResult prepareFieldGroupRestore(
     const std::optional<DefinitionFieldGroups>& expectedBefore = {});
 
 FieldGroupProjectValidation validateFieldGroupProject(
-    ProjectData& project,
+    const ProjectData& project,
     std::span<const FieldGroupDefinitionSnapshot> replacements = {},
     std::span<const FieldGroupParentSnapshot> parents = {},
     std::span<const FieldGroupCopySnapshot> copies = {});

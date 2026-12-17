@@ -19,6 +19,7 @@
 #include "Core/ItemTypeCatalog.h"
 #include "Core/LanguageContextService.h"
 #include "Core/NumericFormat.h"
+#include "Core/DetachedItemBuilder.h"
 #include "Core/ObjectRegistry.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
@@ -2115,14 +2116,13 @@ TimelineSemanticsResult TimelineEditorPanel::timelineSemantics() const
     if (!bound)
         return TimelineSemanticsResult::unknown(
             TimelineError::MissingTimeline, QStringLiteral("Timeline item is unavailable"));
-    ObjectRegistry scratch;
-    const auto displayTrack = [&scratch](const ProjectItem& track) {
-        auto display = scratch.create(ProjectItem::Type::Track, track.name(), track.guid());
+    const auto displayTrack = [](const ProjectItem& track) {
+        auto display = DetachedItemBuilder::create(ProjectItem::Type::Track, track.name(), track.guid());
         display->compOrCreate<VTrack>()->clips = track.comp<VTrack>()->clips;
         return display;
     };
     if (bound->type == ProjectItem::Type::Segment) {
-        auto display = scratch.create(ProjectItem::Type::Segment, bound->name(), bound->guid());
+        auto display = DetachedItemBuilder::create(ProjectItem::Type::Segment, bound->name(), bound->guid());
         auto* timeline = display->compOrCreate<VSegment>();
         const auto* original = bound->comp<VSegment>();
         timeline->segmentTime = original->segmentTime;
@@ -2130,7 +2130,8 @@ TimelineSemanticsResult TimelineEditorPanel::timelineSemantics() const
         for (const auto& child : bound->children()) {
             if (!child || child->type != ProjectItem::Type::Track)
                 continue;
-            scratch.attachDetachedChild(*display, displayTrack(*child));
+            const bool attached = DetachedItemBuilder::attachChild(*display, displayTrack(*child));
+            Q_ASSERT(attached);
         }
         return TimelineSemantics::segmentNominalSpan(*display, resolver);
     }
@@ -2287,7 +2288,9 @@ bool TimelineEditorPanel::commitTimelineAction(ActionResult result)
     lastInteractionError_.clear();
     if (result.undoFn) {
         UndoRedoManager::instance().push(new RuntimeActionCommand(
-            result.undoText, std::move(result.undoFn), std::move(result.redoFn)));
+            result.undoText, std::move(result.undoFn), std::move(result.redoFn),
+            result.mergeId, nullptr, std::move(result.canReplay),
+            std::move(result.authoringWriteSet), result.projectMetadataWrite));
     }
     setStatusMessage({}, false);
     refreshStatusBar();
@@ -2311,6 +2314,8 @@ bool TimelineEditorPanel::commitTimelineActions(std::vector<ActionResult> result
     }
     std::vector<std::function<void()>> undos;
     std::vector<std::function<void()>> redos;
+    QSet<QUuid> writes;
+    bool projectMetadataWrite = false;
     undos.reserve(results.size());
     redos.reserve(results.size());
     for (ActionResult& result : results) {
@@ -2318,6 +2323,8 @@ bool TimelineEditorPanel::commitTimelineActions(std::vector<ActionResult> result
             continue;
         undos.push_back(std::move(result.undoFn));
         redos.push_back(std::move(result.redoFn));
+        writes |= result.authoringWriteSet;
+        projectMetadataWrite = projectMetadataWrite || result.projectMetadataWrite;
     }
     if (!undos.empty()) {
         UndoRedoManager::instance().push(new RuntimeActionCommand(
@@ -2329,7 +2336,8 @@ bool TimelineEditorPanel::commitTimelineActions(std::vector<ActionResult> result
             [redos]() {
                 for (const auto& redo : redos)
                     redo();
-            }));
+            },
+            0, nullptr, {}, std::move(writes), projectMetadataWrite));
     }
     lastInteractionError_.clear();
     setStatusMessage({}, false);

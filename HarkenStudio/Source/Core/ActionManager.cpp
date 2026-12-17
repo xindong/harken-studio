@@ -2,6 +2,8 @@
 #include "ActionManager.h"
 #include "CommandArgumentValidator.h"
 #include "CommandSchemas.h"
+#include "ObjectRegistry.h"
+#include "ProjectManager.h"
 #include "UndoCommands.h"
 #include <QCoreApplication>
 #include <QDebug>
@@ -94,6 +96,11 @@ ActionResult ActionManager::execute(const QString& actionId,
                    << result.errorCode << result.errorMessage;
     }
 
+    if (result.success && !result.authoringWriteSet.isEmpty()) {
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(result.authoringWriteSet);
+    }
+
     if (result.success && def->undoable && result.undoFn) {
         auto* command = new RuntimeActionCommand(
             result.undoText.isEmpty() ? def->displayName : result.undoText,
@@ -102,7 +109,8 @@ ActionResult ActionManager::execute(const QString& actionId,
             result.mergeId,
             undoParent,
             std::move(result.canReplay),
-            std::move(result.authoringWriteSet));
+            std::move(result.authoringWriteSet),
+            result.projectMetadataWrite);
         if (!undoParent)
             UndoRedoManager::instance().push(command);
     }

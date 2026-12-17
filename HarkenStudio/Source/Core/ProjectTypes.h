@@ -626,6 +626,7 @@ struct ParentRef
     }
 };
 
+class DetachedItemBuilder;
 class ObjectRegistry;
 class ProjectSerializer;
 
@@ -691,8 +692,10 @@ struct ProjectItem
         
     virtual ~ProjectItem() = default;
 
-    ProjectItem(ProjectItem&&) = default;
-    ProjectItem& operator=(ProjectItem&&) = default;
+    ProjectItem(const ProjectItem&) = delete;
+    ProjectItem& operator=(const ProjectItem&) = delete;
+    ProjectItem(ProjectItem&&) = delete;
+    ProjectItem& operator=(ProjectItem&&) = delete;
 
 
     bool isSpatialObject() const {
@@ -702,6 +705,7 @@ struct ProjectItem
     void attachDefaultComponents();
 
 private:
+    friend class DetachedItemBuilder;
     friend class ObjectRegistry;
     friend class ProjectSerializer;
 
@@ -709,6 +713,7 @@ private:
     QUuid guid_;
     std::vector<std::shared_ptr<ProjectItem>> children_;
     ProjectItem* parent_ = nullptr;
+    ObjectRegistry* ownerRegistry_ = nullptr;
 };
 
 
@@ -936,13 +941,20 @@ struct ProjectData
     {
         RegistryHolder();
         ~RegistryHolder();
-        RegistryHolder(const RegistryHolder& other);
-        RegistryHolder& operator=(const RegistryHolder& other);
+        RegistryHolder(const RegistryHolder&) = delete;
+        RegistryHolder& operator=(const RegistryHolder&) = delete;
         RegistryHolder(RegistryHolder&& other) noexcept;
         RegistryHolder& operator=(RegistryHolder&& other) noexcept;
 
         std::unique_ptr<ObjectRegistry> value;
     };
+
+    ProjectData();
+    ~ProjectData();
+    ProjectData(const ProjectData&) = delete;
+    ProjectData& operator=(const ProjectData&) = delete;
+    ProjectData(ProjectData&& other) noexcept;
+    ProjectData& operator=(ProjectData&& other) noexcept;
 
     ObjectRegistry& registry();
     const ObjectRegistry& registry() const;

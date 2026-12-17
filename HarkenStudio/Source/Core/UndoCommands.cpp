@@ -51,11 +51,17 @@ private:
         for (qsizetype index = 0; index < replacement.size(); ++index) {
             auto* item = manager_.findItemByGuid(replacement[index].definition);
             if (item && manager_.restoreFieldGroupsInternal(item, replacement[index].groups,
-                expected[index].groups, originator_)) continue;
+                expected[index].groups, originator_)) {
+                project->registry().touch(item->guid());
+                continue;
+            }
             while (index > 0) {
                 --index;
-                manager_.restoreFieldGroupsInternal(manager_.findItemByGuid(expected[index].definition),
-                    expected[index].groups, replacement[index].groups, originator_);
+                if (auto* rolled = manager_.findItemByGuid(expected[index].definition)) {
+                    manager_.restoreFieldGroupsInternal(rolled,
+                        expected[index].groups, replacement[index].groups, originator_);
+                    project->registry().touch(rolled->guid());
+                }
             }
             return false;
         }
@@ -85,6 +91,24 @@ std::optional<QSet<QUuid>> authoringWriteSet(const UndoCommand* command)
         combined |= *childWrites;
     }
     return combined;
+}
+
+void collectItemWriteSet(const UndoCommand* command, QSet<QUuid>& out)
+{
+    if (!command) return;
+    if (const auto* action = dynamic_cast<const RuntimeActionCommand*>(command))
+        out |= action->itemWriteSet();
+    for (int i = 0; i < command->childCount(); ++i)
+        collectItemWriteSet(command->child(i), out);
+}
+
+void touchCommandWrites(const UndoCommand* command)
+{
+    QSet<QUuid> writes;
+    collectItemWriteSet(command, writes);
+    if (writes.isEmpty()) return;
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(writes);
 }
 
 bool canReplayCommand(const UndoCommand* command)
@@ -216,6 +240,7 @@ bool UndoRedoManager::replay(bool redo)
     }
     if (redo) undoStack_.redo();
     else undoStack_.undo();
+    touchCommandWrites(command);
     return true;
 }
 
@@ -243,6 +268,7 @@ void UndoRedoManager::push(UndoCommand* command)
             macroWrites.reset();
     }
     if (macroWriteSets_.empty() && isClean()) undoStack_.setClean();
+    touchCommandWrites(command);
     undoStack_.push(command);
 }
 
@@ -1067,6 +1093,8 @@ void MoveItemCommand::applyTrackTimeline(const std::optional<ClipLedger>& clips)
     if (!timeline) return;
     timeline->clips = *clips;
     item_->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(item_->guid());
     emit ProjectManager::instance().itemPropertyChanged(item_, QStringLiteral("clips"));
 }
 
@@ -1084,6 +1112,8 @@ void MoveItemCommand::applySelections(ProjectItem* parent, const std::optional<S
     if (!selection || !value) return;
     selection->selections = *value;
     parent->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(parent->guid());
     emit ProjectManager::instance().itemPropertyChanged(parent, QStringLiteral("selections"));
 }
 
@@ -1166,13 +1196,19 @@ bool MoveItemCommand::undoHierarchy()
         if (!ProjectManager::attachRootBinding(project, savedBindingSlot_)) {
             item_->parentRef = previousParentRef;
             if (currentParent && detached) {
-                project->registry().attach(std::move(detached), currentParent->guid(), previousIndex);
+                const bool restored = project->registry().attach(
+                    std::move(detached), currentParent->guid(), previousIndex);
+                Q_ASSERT(restored);
                 if (previousSelections) currentParent->comp<VSelection>()->selections = *previousSelections;
             }
             return false;
         }
         if (removedOccurrence) newOccurrence_ = std::move(removedOccurrence);
-        if (currentParent) currentParent->markDirty();
+        if (currentParent) {
+            currentParent->markDirty();
+            project->registry().touch(currentParent->guid());
+        }
+        project->registry().touch(item_->guid());
         redoPlaybackRefLog_ = ProjectManager::cleanupIllegalPlaybackReferences(project);
         applySelections(newParent_, newParentSelections_);
         applyTrackTimeline(oldTrackClips_);
@@ -1197,6 +1233,8 @@ bool MoveItemCommand::undoHierarchy()
                         *oldParent_, item_->guid(), oldOccurrences_[i]))
                     return false;
             }
+            if (auto* project = ProjectManager::instance().currentProject())
+                project->registry().touch(oldParent_->guid());
         }
         applySelections(oldParent_, oldParentSelections_);
         applySelections(newParent_, newParentSelections_);
@@ -1277,9 +1315,11 @@ bool MoveItemCommand::redoHierarchy()
         if (!valid) {
             item_->parentRef = previousParentRef;
             if (oldFieldGroups_) item_->fieldGroups = *oldFieldGroups_;
-            project->registry().attach(std::move(detached), currentParent->guid(), previousIndex);
+            const bool restored = project->registry().attach(
+                std::move(detached), currentParent->guid(), previousIndex);
+            Q_ASSERT(restored);
             if (previousSelections) currentParent->comp<VSelection>()->selections = *previousSelections;
-                return false;
+            return false;
         }
 
         if (attached) createdBinding_ = true;
@@ -1380,6 +1420,8 @@ void ContainerPropertyChangeCommand::undo()
     if (item_ && applyFn_)
     {
         applyFn_(item_, oldValue_);
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(item_->guid());
         emit ProjectManager::instance().itemPropertyChanged(item_, propertyName_);
     }
 }
@@ -1395,6 +1437,8 @@ void ContainerPropertyChangeCommand::redo()
     if (item_ && applyFn_)
     {
         applyFn_(item_, newValue_);
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(item_->guid());
         emit ProjectManager::instance().itemPropertyChanged(item_, propertyName_);
     }
 }
@@ -1432,8 +1476,11 @@ BusPropertyChangeCommand::BusPropertyChangeCommand(
 
 void BusPropertyChangeCommand::undo()
 {
-    if (applyFn_)
+    if (applyFn_) {
         applyFn_(objectID_, oldValue_);
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(project->registry().guidForObjectId(objectID_));
+    }
 }
 
 void BusPropertyChangeCommand::redo()
@@ -1442,8 +1489,11 @@ void BusPropertyChangeCommand::redo()
         firstRedo_ = false;
         return;
     }
-    if (applyFn_)
+    if (applyFn_) {
         applyFn_(objectID_, newValue_);
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(project->registry().guidForObjectId(objectID_));
+    }
 }
 
 bool BusPropertyChangeCommand::mergeWith(const UndoCommand* other)
@@ -1480,6 +1530,8 @@ void BusSendCommand::undo()
     } else {
         addFn_(objectID_, targetBusId_, sendLevel_);
     }
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(project->registry().guidForObjectId(objectID_));
 }
 
 void BusSendCommand::redo()
@@ -1494,6 +1546,8 @@ void BusSendCommand::redo()
     } else {
         removeFn_(objectID_, targetBusId_);
     }
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(project->registry().guidForObjectId(objectID_));
 }
 
 
@@ -1551,6 +1605,8 @@ void SpatialPropertyChangeCommand::undo()
     if (!item_ || !applyFn_) return;
     applyFn_(item_, oldValue_);
     item_->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(item_->guid());
 }
 
 void SpatialPropertyChangeCommand::redo()
@@ -1559,6 +1615,8 @@ void SpatialPropertyChangeCommand::redo()
     if (!item_ || !applyFn_) return;
     applyFn_(item_, newValue_);
     item_->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(item_->guid());
 }
 
 bool SpatialPropertyChangeCommand::mergeWith(const UndoCommand* other)

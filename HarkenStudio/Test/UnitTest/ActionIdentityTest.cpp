@@ -1,19 +1,36 @@
 #include "UnitTest/StudioObjectIdTestSupport.h"
+#include "ActionManager.h"
+#include "ActionStepEditing.h"
+#include "BindingSemantics.h"
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
 #include "Components/VAction.h"
 #include "Components/VMixNode.h"
+#include "Components/VSelection.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
+#include "Components/VVariable.h"
+#include "Timeline/TimelineEditing.h"
 #include "UndoCommands.h"
 
 #include "Support/AITestSupport.h"
 
 #include <gtest/gtest.h>
 
+#include <QDirIterator>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
+
+#include <algorithm>
+#include <array>
+#include <random>
 
 using namespace harken::studio;
 
@@ -70,20 +87,29 @@ TEST_F(ActionIdentityTest, ActionDuplicateStableIdsRefuse)
     ProjectItem* second = createAction(QStringLiteral("Play_Two"));
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
-    const harken::studio::types::ObjectId firstId = first->runtimeId();
-    const harken::studio::types::ObjectId secondId = second->runtimeId();
-    ASSERT_NE(firstId, secondId);
-    auto detached = manager.currentProject()->registry().detach(second->guid());
-    ASSERT_NE(detached, nullptr);
-    ASSERT_TRUE(manager.currentProject()->registry().setDetachedIdentity(
-        *detached, harken::studio::authoringUuid(harkentest::StudioObjectId(firstId)), detached->name()));
-    ASSERT_TRUE(manager.currentProject()->registry().appendLoadedRoot(
-        detached, ItemTypeCatalog::Bucket::Actions));
-    QString error;
-    EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
-    EXPECT_EQ(first->runtimeId(), firstId);
-    EXPECT_EQ(detached->runtimeId(), firstId);
-    manager.currentProject()->registry().clearBucket(ItemTypeCatalog::Bucket::Actions);
+    const QString firstGuidStr = first->guid().toString(QUuid::WithoutBraces);
+    const QString secondGuidStr = second->guid().toString(QUuid::WithoutBraces);
+    ASSERT_NE(firstGuidStr, secondGuidStr);
+    ASSERT_TRUE(manager.saveProject());
+    const QString secondPath = manager.currentProject()->objectFilePath(second);
+    ASSERT_FALSE(secondPath.isEmpty());
+    ASSERT_TRUE(manager.closeProject());
+
+    QFile file(secondPath);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    QJsonObject doc = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonObject header = doc.value(QStringLiteral("harkenDocument")).toObject();
+    header.insert(QStringLiteral("id"), firstGuidStr);
+    doc.insert(QStringLiteral("harkenDocument"), header);
+    QJsonObject content = doc.value(QStringLiteral("content")).toObject();
+    content.insert(QStringLiteral("guid"), firstGuidStr);
+    doc.insert(QStringLiteral("content"), content);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    ASSERT_GT(file.write(QJsonDocument(doc).toJson(QJsonDocument::Indented)), 0);
+    file.close();
+
+    EXPECT_FALSE(manager.loadProject(projectPath_));
 }
 
 TEST_F(ActionIdentityTest, MissingPublishedActionIdRefuses)
@@ -91,18 +117,23 @@ TEST_F(ActionIdentityTest, MissingPublishedActionIdRefuses)
     auto& manager = ProjectManager::instance();
     ProjectItem* action = createAction(QStringLiteral("Play_Published"));
     ASSERT_NE(action, nullptr);
-    const harken::studio::types::ObjectId publishedId = action->runtimeId();
-    ASSERT_NE(publishedId, harken::studio::types::ObjectId{});
-    auto detached = manager.currentProject()->registry().detach(action->guid());
-    ASSERT_NE(detached, nullptr);
-    ASSERT_TRUE(manager.currentProject()->registry().setDetachedIdentity(
-        *detached, harken::studio::authoringUuid(harkentest::StudioObjectId(0)), detached->name()));
-    ASSERT_TRUE(manager.currentProject()->registry().appendLoadedRoot(
-        detached, ItemTypeCatalog::Bucket::Actions));
-    QString error;
-    EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
-    EXPECT_EQ(detached->runtimeId(), harken::studio::types::ObjectId{});
-    manager.currentProject()->registry().clearBucket(ItemTypeCatalog::Bucket::Actions);
+    ASSERT_TRUE(manager.saveProject());
+    const QString actionPath = manager.currentProject()->objectFilePath(action);
+    ASSERT_FALSE(actionPath.isEmpty());
+    ASSERT_TRUE(manager.closeProject());
+
+    QFile file(actionPath);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    QJsonObject doc = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonObject content = doc.value(QStringLiteral("content")).toObject();
+    content.insert(QStringLiteral("guid"), QStringLiteral("00000000-0000-0000-0000-000000000000"));
+    doc.insert(QStringLiteral("content"), content);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    ASSERT_GT(file.write(QJsonDocument(doc).toJson(QJsonDocument::Indented)), 0);
+    file.close();
+
+    EXPECT_FALSE(manager.loadProject(projectPath_));
 }
 
 TEST_F(ActionIdentityTest, NestedObjectIndexRejectsAmbiguousOwners)
@@ -152,14 +183,9 @@ TEST_F(ActionIdentityTest, NestedObjectIndexRejectsAmbiguousOwners)
     ASSERT_NE(duplicate, nullptr);
     auto detachedDuplicate = registry.detach(duplicate->guid());
     ASSERT_NE(detachedDuplicate, nullptr);
-    ASSERT_TRUE(registry.setDetachedIdentity(
+    ASSERT_TRUE(DetachedItemBuilder::setIdentity(
         *detachedDuplicate, sound->guid(), detachedDuplicate->name()));
-    ASSERT_TRUE(registry.appendLoadedRoot(
-        detachedDuplicate, ItemTypeCatalog::Bucket::Layers));
-    QString error;
-    EXPECT_FALSE(ObjectRegistry::validateProject(*manager.currentProject(), &error));
-    EXPECT_EQ(detachedDuplicate->guid(), sound->guid());
-    registry.clearBucket(ItemTypeCatalog::Bucket::Layers);
+    EXPECT_FALSE(registry.attachRoot(detachedDuplicate, ItemTypeCatalog::Bucket::Layers));
 }
 
 TEST_F(ActionIdentityTest, DuplicateMintsNestedUuidsAndSaveReloadKeepsThem)
@@ -216,46 +242,47 @@ TEST_F(ActionIdentityTest, DuplicateMintsNestedUuidsAndSaveReloadKeepsThem)
     EXPECT_EQ(copiedMix->bindings.entries().front().runtimeId(), copiedBinding);
 }
 
-TEST_F(ActionIdentityTest, ReferenceIndexMatchesRebuildAcrossDeleteAndUndo)
+TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
 {
     auto& manager = ProjectManager::instance();
-    auto* layer = manager.createItem(nullptr, QStringLiteral("Layer"), ProjectItem::Type::Layer);
-    auto* sound = manager.createItem(layer, QStringLiteral("TargetSound"), ProjectItem::Type::Sound);
-    auto* bus = manager.createItem(manager.getMasterBusItem(), QStringLiteral("SubBus"), ProjectItem::Type::Bus);
-    auto* action = manager.createItem(nullptr, QStringLiteral("PlayTarget"), ProjectItem::Type::Action);
-    auto* variable = manager.createItem(nullptr, QStringLiteral("GainVar"), ProjectItem::Type::Variable);
-    auto* effectAsset = manager.createItem(nullptr, QStringLiteral("Verb"), ProjectItem::Type::Effect);
-    ASSERT_NE(layer, nullptr);
-    ASSERT_NE(sound, nullptr);
-    ASSERT_NE(bus, nullptr);
-    ASSERT_NE(action, nullptr);
-    ASSERT_NE(variable, nullptr);
-    ASSERT_NE(effectAsset, nullptr);
+    auto& actions = ActionManager::instance();
+    auto& undo = UndoRedoManager::instance();
+    actions.clearAllForTesting();
+    const auto cleanup = qScopeGuard([&] {
+        undo.clear();
+        actions.clearAllForTesting();
+    });
+    registerProjectActions(actions, &manager, nullptr);
+    registerMixerActions(actions, nullptr, &manager, nullptr);
+    registerBindingActions(actions);
+    registerContainerActions(actions, &manager);
+    registerSpatialActions(actions, nullptr, &manager);
 
-    VActionStep playStep;
-    playStep.type = VActionStep::Type::Play;
-    playStep.targetObjectID = sound->objectID;
-    playStep.targetName = sound->name();
-    playStep.quantize.referenceObjectID = sound->objectID;
-    playStep.quantize.referenceName = sound->name();
-    VActionStep varStep;
-    varStep.type = VActionStep::Type::SetVariable;
-    varStep.targetObjectID = variable->objectID;
-    varStep.targetName = variable->name();
-    action->comp<VAction>()->steps = {playStep, varStep};
-    emit manager.itemPropertyChanged(action, QStringLiteral("steps"));
+    auto* project = manager.currentProject();
+    ASSERT_NE(project, nullptr);
 
-    layer->fieldGroups.output.shared.mode = FieldGroupMode::Local;
-    layer->fieldGroups.output.shared.localHistory = OutputFieldGroup{toFieldGroupGuid(bus->guid()), 0.0f};
-    EffectEntry preset;
-    preset.guid = QUuid::createUuid();
-    preset.mode = EffectMode::Preset;
-    preset.effectGuid = effectAsset->guid();
-    ASSERT_TRUE(layer->fieldGroups.effects.shared.localHistory->effects.replace({preset}));
-    auto binding = BindingSemantics::defaultBinding(BindingSemantics::volumeAddress(), variable->guid());
-    binding.guid = QUuid::createUuid();
-    ASSERT_TRUE(layer->comp<VMixNode>()->bindings.upsert(binding));
-    emit manager.itemPropertyChanged(layer, QStringLiteral("fieldGroups"));
+    QSet<QUuid> seenGuids;
+    std::array<bool, 15> seenRoles{};
+    auto recordLiveGuids = [&]() {
+        constexpr std::array<ProjectItem::Type, 11> kTypes{
+            ProjectItem::Type::Layer, ProjectItem::Type::Sound, ProjectItem::Type::Container,
+            ProjectItem::Type::Track, ProjectItem::Type::Segment, ProjectItem::Type::Bus,
+            ProjectItem::Type::Action, ProjectItem::Type::Variable,
+            ProjectItem::Type::Attenuation, ProjectItem::Type::Effect,
+            ProjectItem::Type::Conversion
+        };
+        const auto& reg = project->registry();
+        for (ProjectItem::Type type : kTypes) {
+            for (const ProjectItem* item : reg.itemsOfType(type)) {
+                seenGuids.insert(item->guid());
+                for (const auto& ref : reg.referencesFrom(item->guid())) {
+                    seenRoles[static_cast<size_t>(ref.role)] = true;
+                    seenGuids.insert(ref.target);
+                    if (!ref.sourceObject.isNull()) seenGuids.insert(ref.sourceObject);
+                }
+            }
+        }
+    };
 
     auto sortedRefs = [](std::vector<ObjectReference> refs) {
         std::sort(refs.begin(), refs.end(), [](const ObjectReference& a, const ObjectReference& b) {
@@ -267,46 +294,562 @@ TEST_F(ActionIdentityTest, ReferenceIndexMatchesRebuildAcrossDeleteAndUndo)
         return refs;
     };
 
-    const auto assertParity = [&](const std::vector<QUuid>& guids) {
+    auto assertFullParity = [&](int stepIndex) {
+        recordLiveGuids();
         ObjectRegistry rebuilt;
-        ASSERT_TRUE(rebuilt.loadFromProject(*manager.currentProject()));
-        const auto& live = manager.currentProject()->registry();
-        for (const QUuid& guid : guids) {
-            EXPECT_EQ(sortedRefs(live.referencesTo(guid)), sortedRefs(rebuilt.referencesTo(guid)));
-            EXPECT_EQ(sortedRefs(live.referencesFrom(guid)), sortedRefs(rebuilt.referencesFrom(guid)));
+        ASSERT_TRUE(rebuilt.loadFromProject(*project)) << "step=" << stepIndex;
+        const auto& live = project->registry();
+        ASSERT_EQ(live.size(), rebuilt.size()) << "step=" << stepIndex;
+
+        constexpr std::array<ProjectItem::Type, 11> kTypes{
+            ProjectItem::Type::Layer, ProjectItem::Type::Sound, ProjectItem::Type::Container,
+            ProjectItem::Type::Track, ProjectItem::Type::Segment, ProjectItem::Type::Bus,
+            ProjectItem::Type::Action, ProjectItem::Type::Variable,
+            ProjectItem::Type::Attenuation, ProjectItem::Type::Effect,
+            ProjectItem::Type::Conversion
+        };
+        for (ProjectItem::Type type : kTypes) {
+            auto collectSorted = [](const std::vector<ProjectItem*>& items) {
+                QVector<QUuid> guids;
+                guids.reserve(static_cast<qsizetype>(items.size()));
+                for (const ProjectItem* item : items) guids.push_back(item->guid());
+                std::sort(guids.begin(), guids.end());
+                return guids;
+            };
+            const auto liveGuids = collectSorted(live.itemsOfType(type));
+            const auto rebuiltGuids = collectSorted(rebuilt.itemsOfType(type));
+            ASSERT_EQ(liveGuids, rebuiltGuids)
+                << "step=" << stepIndex << " type=" << static_cast<int>(type);
+
+            for (const QUuid& guid : rebuiltGuids) {
+                const auto* liveEntry = live.entry(guid);
+                const auto* rebuiltEntry = rebuilt.entry(guid);
+                ASSERT_NE(liveEntry, nullptr) << "step=" << stepIndex;
+                ASSERT_NE(rebuiltEntry, nullptr) << "step=" << stepIndex;
+                EXPECT_EQ(liveEntry->kind, rebuiltEntry->kind) << "step=" << stepIndex;
+                EXPECT_EQ(liveEntry->item, rebuiltEntry->item) << "step=" << stepIndex;
+                EXPECT_EQ(liveEntry->owner, rebuiltEntry->owner) << "step=" << stepIndex;
+                if (type == ProjectItem::Type::Action || type == ProjectItem::Type::Variable) {
+                    EXPECT_EQ(live.callable(type, rebuiltEntry->item->name()),
+                              rebuilt.callable(type, rebuiltEntry->item->name()))
+                        << "step=" << stepIndex;
+                }
+            }
+        }
+
+        for (const QUuid& guid : seenGuids) {
+            const auto* liveEntry = live.entry(guid);
+            const auto* rebuiltEntry = rebuilt.entry(guid);
+            ASSERT_EQ(liveEntry != nullptr, rebuiltEntry != nullptr) << "step=" << stepIndex;
+            if (liveEntry && rebuiltEntry) {
+                EXPECT_EQ(liveEntry->kind, rebuiltEntry->kind) << "step=" << stepIndex;
+                EXPECT_EQ(liveEntry->item, rebuiltEntry->item) << "step=" << stepIndex;
+                EXPECT_EQ(liveEntry->owner, rebuiltEntry->owner) << "step=" << stepIndex;
+            }
+            EXPECT_EQ(sortedRefs(live.referencesFrom(guid)),
+                      sortedRefs(rebuilt.referencesFrom(guid)))
+                << "step=" << stepIndex;
+            EXPECT_EQ(sortedRefs(live.referencesTo(guid)),
+                      sortedRefs(rebuilt.referencesTo(guid)))
+                << "step=" << stepIndex;
         }
     };
 
-    const std::vector<QUuid> tracked{
-        layer->guid(), sound->guid(), bus->guid(), action->guid(), variable->guid(), effectAsset->guid()
+    auto guidStr = [](const QUuid& guid) {
+        return guid.toString(QUuid::WithoutBraces);
     };
-    assertParity(tracked);
-    EXPECT_EQ(ProjectManager::findReferencingActions(manager.currentProject(), sound->objectID).size(), 1u);
 
-    const QUuid soundGuid = sound->guid();
-    const uint32_t soundObjectId = sound->objectID;
-    ASSERT_TRUE(manager.deleteItem(sound));
-    EXPECT_EQ(action->comp<VAction>()->steps[0].targetObjectID, 0u);
-    EXPECT_EQ(action->comp<VAction>()->steps[0].quantize.referenceObjectID, 0u);
-    EXPECT_TRUE(manager.currentProject()->registry().referencesTo(soundGuid).empty());
-    assertParity(tracked);
+    auto* masterBus = manager.getMasterBusItem();
+    ASSERT_NE(masterBus, nullptr);
+    auto* layerA = manager.createItem(nullptr, QStringLiteral("LayerA"), ProjectItem::Type::Layer);
+    auto* layerB = manager.createItem(nullptr, QStringLiteral("LayerB"), ProjectItem::Type::Layer);
+    auto* soundA = manager.createItem(layerA, QStringLiteral("SoundA"), ProjectItem::Type::Sound);
+    auto* soundB = manager.createItem(layerA, QStringLiteral("SoundB"), ProjectItem::Type::Sound);
+    auto* matchContainer = manager.createItem(layerA, QStringLiteral("MatchC"), ProjectItem::Type::Container);
+    auto* matchChild = manager.createItem(matchContainer, QStringLiteral("MatchChild"), ProjectItem::Type::Sound);
+    auto* blendContainer = manager.createItem(layerB, QStringLiteral("BlendC"), ProjectItem::Type::Container);
+    auto* blendChild = manager.createItem(blendContainer, QStringLiteral("BlendChild"), ProjectItem::Type::Sound);
+    auto* segment = manager.createItem(layerB, QStringLiteral("SegA"), ProjectItem::Type::Segment);
+    auto* track = manager.createItem(segment, QStringLiteral("TrackA"), ProjectItem::Type::Track);
+    auto* trackSound = manager.createItem(track, QStringLiteral("TrackSoundA"), ProjectItem::Type::Sound);
+    auto* busA = manager.createItem(masterBus, QStringLiteral("BusA"), ProjectItem::Type::Bus);
+    auto* busB = manager.createItem(masterBus, QStringLiteral("BusB"), ProjectItem::Type::Bus);
+    auto* actA = manager.createItem(nullptr, QStringLiteral("ActA"), ProjectItem::Type::Action);
+    auto* varDiscrete = manager.createItem(nullptr, QStringLiteral("VarDiscrete"), ProjectItem::Type::Variable);
+    auto* varContinuous = manager.createItem(nullptr, QStringLiteral("VarContinuous"), ProjectItem::Type::Variable);
+    auto* attenA = manager.createItem(nullptr, QStringLiteral("AttenA"), ProjectItem::Type::Attenuation);
+    auto* fxA = manager.createItem(nullptr, QStringLiteral("FxA"), ProjectItem::Type::Effect);
+    auto* convA = manager.createItem(nullptr, QStringLiteral("ConvA"), ProjectItem::Type::Conversion);
+    ASSERT_TRUE(layerA && layerB && soundA && soundB && matchContainer && matchChild
+                && blendContainer && blendChild && segment && track && trackSound
+                && busA && busB && actA && varDiscrete && varContinuous
+                && attenA && fxA && convA);
 
-    UndoRedoManager::instance().undo();
-    EXPECT_EQ(action->comp<VAction>()->steps[0].targetObjectID, soundObjectId);
-    EXPECT_EQ(action->comp<VAction>()->steps[0].quantize.referenceObjectID, soundObjectId);
-    EXPECT_EQ(ProjectManager::findReferencingActions(manager.currentProject(), soundObjectId).size(), 1u);
-    assertParity(tracked);
+    ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(varDiscrete->objectID)},
+        {QStringLiteral("property"), QStringLiteral("kind")},
+        {QStringLiteral("value"), static_cast<int>(VariableKind::Step)}
+    }).success);
+    const QUuid labelGuid = QUuid::createUuid();
+    ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(varDiscrete->objectID)},
+        {QStringLiteral("property"), QStringLiteral("labels")},
+        {QStringLiteral("value"), QJsonArray{QJsonObject{
+            {QStringLiteral("anchor"), 0},
+            {QStringLiteral("id"), guidStr(labelGuid)},
+            {QStringLiteral("name"), QStringLiteral("Default")}
+        }}}
+    }).success);
 
-    const QUuid varGuid = variable->guid();
-    const uint32_t varObjectId = variable->objectID;
-    ASSERT_TRUE(manager.deleteItem(variable));
-    EXPECT_EQ(action->comp<VAction>()->steps[1].targetObjectID, 0u);
-    EXPECT_TRUE(layer->comp<VMixNode>()->bindings.isEmpty());
-    EXPECT_TRUE(manager.currentProject()->registry().referencesTo(varGuid).empty());
-    assertParity(tracked);
+    ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(matchContainer->objectID)},
+        {QStringLiteral("property"), QStringLiteral("mode")},
+        {QStringLiteral("value"), static_cast<int>(SelectionMode::Match)}
+    }).success);
+    ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(blendContainer->objectID)},
+        {QStringLiteral("property"), QStringLiteral("mode")},
+        {QStringLiteral("value"), static_cast<int>(SelectionMode::Blend)}
+    }).success);
+    assertFullParity(-1);
 
-    UndoRedoManager::instance().undo();
-    EXPECT_EQ(action->comp<VAction>()->steps[1].targetObjectID, varObjectId);
-    EXPECT_EQ(layer->comp<VMixNode>()->bindings.size(), 1u);
-    assertParity(tracked);
+    std::mt19937 rng(20261216u);
+    int nameCounter = 1;
+    auto pickItem = [&](ProjectItem::Type type, bool excludeMaster = true) -> ProjectItem* {
+        std::vector<ProjectItem*> candidates;
+        for (ProjectItem* candidate : project->registry().itemsOfType(type)) {
+            if (excludeMaster && candidate->objectID == kMasterBusID) continue;
+            candidates.push_back(candidate);
+        }
+        if (candidates.empty()) return nullptr;
+        std::sort(candidates.begin(), candidates.end(), [](const ProjectItem* a, const ProjectItem* b) {
+            return a->guid() < b->guid();
+        });
+        return candidates[rng() % candidates.size()];
+    };
+
+    auto pickFieldGroupHost = [&]() -> ProjectItem* {
+        std::vector<ProjectItem*> candidates;
+        for (ProjectItem::Type type : {ProjectItem::Type::Layer, ProjectItem::Type::Sound,
+                                       ProjectItem::Type::Container, ProjectItem::Type::Track,
+                                       ProjectItem::Type::Segment}) {
+            for (ProjectItem* candidate : project->registry().itemsOfType(type))
+                candidates.push_back(candidate);
+        }
+        if (candidates.empty()) return nullptr;
+        std::sort(candidates.begin(), candidates.end(), [](const ProjectItem* a, const ProjectItem* b) {
+            return a->guid() < b->guid();
+        });
+        return candidates[rng() % candidates.size()];
+    };
+
+    auto applySelectionEdit = [&](ProjectItem* container, bool blendMode) {
+        if (!container || container->children().empty()) return;
+        auto* sel = container->comp<VSelection>();
+        const auto* child = container->children().front().get();
+        if (!sel || !child) return;
+        SelectionData data = sel->selections;
+        if (blendMode) {
+            ProjectItem* var = nullptr;
+            for (ProjectItem* candidate : project->registry().itemsOfType(ProjectItem::Type::Variable)) {
+                if (candidate->comp<VVariable>() && candidate->comp<VVariable>()->kind == VariableKind::Smooth) {
+                    var = candidate;
+                    break;
+                }
+            }
+            if (!var) return;
+            MixingDef mixing = data.mixing();
+            mixing.rows.clear();
+            MixingRowDef row;
+            row.guid = QUuid::createUuid();
+            row.variable = var->guid();
+            row.children.push_back(MixingChildDef::unity(child->guid(), 0.0f, 100.0f));
+            mixing.rows.push_back(std::move(row));
+            if (!data.setMixing(mixing)) return;
+        } else {
+            ProjectItem* discreteVar = nullptr;
+            QUuid chosenLabel;
+            for (ProjectItem* candidate : project->registry().itemsOfType(ProjectItem::Type::Variable)) {
+                auto* comp = candidate->comp<VVariable>();
+                if (comp && comp->kind == VariableKind::Step && !comp->labels.empty()) {
+                    discreteVar = candidate;
+                    chosenLabel = comp->labels.front().id;
+                    break;
+                }
+            }
+            if (!discreteVar || chosenLabel.isNull()) return;
+            DiscreteGridDef grid = data.matchGrid();
+            grid.axes = {discreteVar->guid()};
+            DiscreteGridDef::Row row;
+            row.target = child->guid();
+            row.cells = {DiscreteGridCell(chosenLabel)};
+            grid.rows = {row};
+            if (!data.setMatchGrid(grid)) return;
+        }
+        actions.execute(QStringLiteral("set_item_property"), {
+            {QStringLiteral("authoring_handle"), static_cast<qint64>(container->objectID)},
+            {QStringLiteral("property"), QStringLiteral("selections")},
+            {QStringLiteral("value"), data.toJson()}
+        });
+    };
+
+    for (int step = 0; step < 500; ++step) {
+        const int op = step < 15 ? step : static_cast<int>(rng() % 24);
+        switch (op) {
+        case 0: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
+                    actions.execute(QStringLiteral("set_field_group_mode"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("output")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("mode"), QStringLiteral("Local")}
+                    });
+                    actions.execute(QStringLiteral("set_field_group_field"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("output")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("field"), QStringLiteral("outputBusRef")},
+                        {QStringLiteral("value"), guidStr(bus->guid())}
+                    });
+                }
+            }
+            break;
+        }
+        case 1: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
+                    actions.execute(QStringLiteral("set_field_group_mode"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("send")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("mode"), QStringLiteral("Local")}
+                    });
+                    actions.execute(QStringLiteral("replace_field_group_sends"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("send")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("sends"), QJsonArray{QJsonObject{
+                            {QStringLiteral("id"), guidStr(QUuid::createUuid())},
+                            {QStringLiteral("targetBusID"), guidStr(bus->guid())},
+                            {QStringLiteral("sendLevel"), -6.0}
+                        }}}
+                    });
+                }
+            }
+            break;
+        }
+        case 2: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
+                    actions.execute(QStringLiteral("set_field_group_mode"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("sidechain")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("mode"), QStringLiteral("Local")}
+                    });
+                    actions.execute(QStringLiteral("replace_field_group_sidechains"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("sidechain")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("sidechains"), QJsonArray{QJsonObject{
+                            {QStringLiteral("id"), guidStr(QUuid::createUuid())},
+                            {QStringLiteral("targetBusID"), guidStr(bus->guid())},
+                            {QStringLiteral("sendLevel"), -3.0},
+                            {QStringLiteral("duckTarget"), false}
+                        }}}
+                    });
+                }
+            }
+            break;
+        }
+        case 3: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* fx = pickItem(ProjectItem::Type::Effect)) {
+                    EffectEntry entry;
+                    entry.guid = QUuid::createUuid();
+                    entry.mode = EffectMode::Preset;
+                    entry.effectGuid = fx->guid();
+                    actions.execute(QStringLiteral("set_field_group_mode"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("effect")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("mode"), QStringLiteral("Local")}
+                    });
+                    actions.execute(QStringLiteral("replace_field_group_effects"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("effect")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("effects"), QJsonArray{entry.toJson()}}
+                    });
+                }
+            }
+            break;
+        }
+        case 4: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* atten = pickItem(ProjectItem::Type::Attenuation)) {
+                    actions.execute(QStringLiteral("set_field_group_mode"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("spatialRating")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("mode"), QStringLiteral("Local")}
+                    });
+                    actions.execute(QStringLiteral("set_field_group_field"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("spatialRating")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("field"), QStringLiteral("spatial.attenuationRef")},
+                        {QStringLiteral("value"), guidStr(atten->guid())}
+                    });
+                }
+            }
+            break;
+        }
+        case 5: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* conv = pickItem(ProjectItem::Type::Conversion)) {
+                    actions.execute(QStringLiteral("set_field_group_mode"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("conversion")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("mode"), QStringLiteral("Local")}
+                    });
+                    actions.execute(QStringLiteral("set_field_group_field"), {
+                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("group"), QStringLiteral("conversion")},
+                        {QStringLiteral("scope"), QStringLiteral("Shared")},
+                        {QStringLiteral("field"), QStringLiteral("settingsRef")},
+                        {QStringLiteral("value"), guidStr(conv->guid())}
+                    });
+                }
+            }
+            break;
+        }
+        case 6: {
+            auto* act = pickItem(ProjectItem::Type::Action);
+            auto* target = pickItem(ProjectItem::Type::Sound);
+            auto* var = pickItem(ProjectItem::Type::Variable);
+            if (act && target && var) {
+                VActionStep playStep;
+                playStep.type = VActionStep::Type::Play;
+                playStep.targetObjectID = target->objectID;
+                playStep.targetName = target->name();
+                playStep.quantize.referenceObjectID = target->objectID;
+                playStep.quantize.referenceName = target->name();
+                VActionStep varStep;
+                varStep.type = VActionStep::Type::SetVariable;
+                varStep.targetObjectID = var->objectID;
+                varStep.targetName = var->name();
+                const QJsonArray steps = ActionStepEditing::stepsToJson({playStep, varStep});
+                actions.execute(QStringLiteral("set_item_property"), {
+                    {QStringLiteral("authoring_handle"), static_cast<qint64>(act->objectID)},
+                    {QStringLiteral("property"), QStringLiteral("steps")},
+                    {QStringLiteral("value"), steps}
+                });
+            }
+            break;
+        }
+        case 7: {
+            auto* host = pickFieldGroupHost();
+            auto* var = pickItem(ProjectItem::Type::Variable);
+            if (host && var) {
+                auto binding = BindingSemantics::defaultBinding(
+                    BindingSemantics::volumeAddress(), var->guid());
+                binding.guid = QUuid::createUuid();
+                actions.execute(QStringLiteral("set_binding"), {
+                    {QStringLiteral("guid"), guidStr(host->guid())},
+                    {QStringLiteral("binding"), binding.toJson()}
+                });
+            }
+            break;
+        }
+        case 8: {
+            for (ProjectItem* c : project->registry().itemsOfType(ProjectItem::Type::Container)) {
+                auto* sel = c->comp<VSelection>();
+                if (sel && sel->mode == SelectionMode::Match && !c->children().empty()) {
+                    applySelectionEdit(c, false);
+                    break;
+                }
+            }
+            break;
+        }
+        case 9: {
+            for (ProjectItem* c : project->registry().itemsOfType(ProjectItem::Type::Container)) {
+                auto* sel = c->comp<VSelection>();
+                if (sel && sel->mode == SelectionMode::Blend && !c->children().empty()) {
+                    applySelectionEdit(c, true);
+                    break;
+                }
+            }
+            break;
+        }
+        case 10: {
+            auto* trk = pickItem(ProjectItem::Type::Track);
+            if (trk && !trk->children().empty()) {
+                const auto* child = trk->children().front().get();
+                Clip clip;
+                clip.clipGuid = QUuid::createUuid();
+                clip.targetGuid = child->guid();
+                clip.start = static_cast<int64_t>((step + 1) * 10000);
+                clip.duration = 500;
+                const auto res = TimelineEditing::addClip(&manager, trk, clip);
+                if (res.success && res.undoFn && res.redoFn) {
+                    undo.push(new RuntimeActionCommand(
+                        res.undoText, res.undoFn, res.redoFn, 0, nullptr, {}, res.authoringWriteSet));
+                }
+            }
+            break;
+        }
+        case 11: {
+            auto* bus = pickItem(ProjectItem::Type::Bus);
+            auto* fx = pickItem(ProjectItem::Type::Effect);
+            if (bus && fx) {
+                EffectEntry entry;
+                entry.guid = QUuid::createUuid();
+                entry.mode = EffectMode::Preset;
+                entry.effectGuid = fx->guid();
+                actions.execute(QStringLiteral("set_item_property"), {
+                    {QStringLiteral("authoring_handle"), static_cast<qint64>(bus->objectID)},
+                    {QStringLiteral("property"), QStringLiteral("effects")},
+                    {QStringLiteral("value"), QJsonArray{entry.toJson()}}
+                });
+            }
+            break;
+        }
+        case 12: {
+            const QString name = QStringLiteral("DynBus_%1").arg(nameCounter++);
+            actions.execute(QStringLiteral("create_bus"), {
+                {QStringLiteral("name"), name},
+                {QStringLiteral("parent_id"), static_cast<qint64>(masterBus->objectID)}
+            });
+            break;
+        }
+        case 13: {
+            if (auto* snd = pickItem(ProjectItem::Type::Sound)) {
+                manager.duplicateItem(snd);
+            }
+            break;
+        }
+        case 14: {
+            if (auto* snd = pickItem(ProjectItem::Type::Sound)) {
+                if (auto* layer = pickItem(ProjectItem::Type::Layer)) {
+                    manager.setClipboard({snd}, ProjectManager::ClipboardOp::Copy);
+                    manager.pasteClipboard(layer);
+                }
+            }
+            break;
+        }
+        case 15: {
+            const std::array<ProjectItem::Type, 7> types{
+                ProjectItem::Type::Sound, ProjectItem::Type::Layer,
+                ProjectItem::Type::Bus, ProjectItem::Type::Action,
+                ProjectItem::Type::Variable, ProjectItem::Type::Effect,
+                ProjectItem::Type::Attenuation
+            };
+            const ProjectItem::Type type = types[rng() % types.size()];
+            ProjectItem* parent = nullptr;
+            if (type == ProjectItem::Type::Sound) parent = pickItem(ProjectItem::Type::Layer);
+            else if (type == ProjectItem::Type::Bus) parent = masterBus;
+            const QString name = QStringLiteral("Created_%1").arg(nameCounter++);
+            if ((rng() & 1u) == 0u) {
+                manager.createItem(parent, name, type);
+            } else {
+                QJsonObject args{
+                    {QStringLiteral("name"), name},
+                    {QStringLiteral("type"), ItemTypeCatalog::canonicalName(type)}
+                };
+                if (parent) args.insert(QStringLiteral("parent_id"), static_cast<qint64>(parent->objectID));
+                actions.execute(QStringLiteral("create_item"), args);
+            }
+            break;
+        }
+        case 16: {
+            auto* snd = pickItem(ProjectItem::Type::Sound);
+            auto* layer = pickItem(ProjectItem::Type::Layer);
+            if (snd && layer && snd->parent() != layer) {
+                if ((rng() & 1u) == 0u) {
+                    manager.moveItem(snd, layer);
+                } else {
+                    actions.execute(QStringLiteral("move_item"), {
+                        {QStringLiteral("object_id"), static_cast<qint64>(snd->objectID)},
+                        {QStringLiteral("new_parent_id"), static_cast<qint64>(layer->objectID)}
+                    });
+                }
+            }
+            break;
+        }
+        case 17: {
+            const std::array<ProjectItem::Type, 4> types{
+                ProjectItem::Type::Sound, ProjectItem::Type::Action,
+                ProjectItem::Type::Variable, ProjectItem::Type::Bus
+            };
+            if (auto* target = pickItem(types[rng() % types.size()])) {
+                const QString newName = QStringLiteral("Renamed_%1").arg(nameCounter++);
+                if ((rng() & 1u) == 0u) {
+                    manager.renameItem(target, newName);
+                } else {
+                    actions.execute(QStringLiteral("rename_item"), {
+                        {QStringLiteral("object_id"), static_cast<qint64>(target->objectID)},
+                        {QStringLiteral("new_name"), newName}
+                    });
+                }
+            }
+            break;
+        }
+        case 18: {
+            const std::array<ProjectItem::Type, 6> types{
+                ProjectItem::Type::Sound, ProjectItem::Type::Bus,
+                ProjectItem::Type::Effect, ProjectItem::Type::Variable,
+                ProjectItem::Type::Attenuation, ProjectItem::Type::Conversion
+            };
+            const ProjectItem::Type type = types[rng() % types.size()];
+            if (project->registry().itemsOfType(type).size() > 2u) {
+                if (auto* target = pickItem(type)) {
+                    if ((rng() & 1u) == 0u) {
+                        manager.deleteItem(target);
+                    } else {
+                        actions.execute(QStringLiteral("delete_item"), {
+                            {QStringLiteral("object_id"), static_cast<qint64>(target->objectID)}
+                        });
+                    }
+                }
+            }
+            break;
+        }
+        case 19:
+        case 20: {
+            if (undo.canUndo()) undo.undo();
+            break;
+        }
+        case 21:
+        case 22: {
+            if (undo.canRedo()) undo.redo();
+            break;
+        }
+        case 23: {
+            if (auto* snd = pickItem(ProjectItem::Type::Sound)) {
+                if (auto* layer = pickItem(ProjectItem::Type::Layer)) {
+                    manager.setClipboard({snd}, ProjectManager::ClipboardOp::Copy);
+                    actions.execute(QStringLiteral("paste_item"), {
+                        {QStringLiteral("target_object_id"), static_cast<qint64>(layer->objectID)}
+                    });
+                }
+            }
+            break;
+        }
+        }
+
+        assertFullParity(step);
+    }
+
+    while (undo.canUndo()) {
+        undo.undo();
+        assertFullParity(999);
+    }
+
+    for (size_t roleIdx = 0; roleIdx < seenRoles.size(); ++roleIdx) {
+        EXPECT_TRUE(seenRoles[roleIdx])
+            << "RefRole not exercised: " << refRoleName(static_cast<RefRole>(roleIdx));
+    }
 }

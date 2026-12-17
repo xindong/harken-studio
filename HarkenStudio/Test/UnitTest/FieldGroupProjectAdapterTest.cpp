@@ -7,6 +7,7 @@
 #include "TemplateApplyService.h"
 
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 
@@ -25,17 +26,15 @@ using States = std::map<QUuid, DefinitionFieldGroups>;
 
 std::shared_ptr<ProjectItem> item(std::uint64_t id, ProjectItem::Type type)
 {
-    ObjectRegistry detached;
-    return detached.create(type, QString::number(id),
-                           QUuid(QStringLiteral("00000000-0000-0000-0001-%1")
-                                     .arg(id, 12, 16, QLatin1Char('0'))));
+    return DetachedItemBuilder::create(type, QString::number(id),
+                                       QUuid(QStringLiteral("00000000-0000-0000-0001-%1")
+                                                 .arg(id, 12, 16, QLatin1Char('0'))));
 }
 
 void own(const std::shared_ptr<ProjectItem>& parent,
          const std::shared_ptr<ProjectItem>& child)
 {
-    ObjectRegistry detached;
-    detached.attachDetachedChild(*parent, child);
+    EXPECT_TRUE(DetachedItemBuilder::attachChild(*parent, child));
 }
 
 FieldGroupProjectView projectView(ProjectData& project, const States& states)
@@ -52,9 +51,10 @@ TEST(FieldGroupProjectAdapter, FileBindingEnumerationDoesNotCreateRootsOrReorder
     auto segment = item(1, ProjectItem::Type::Segment);
     auto first = item(2, ProjectItem::Type::Track);
     auto second = item(3, ProjectItem::Type::Track);
-    project.registry().appendLoadedRoot(second, ItemTypeCatalog::Bucket::Layers);
-    project.registry().appendLoadedRoot(first, ItemTypeCatalog::Bucket::Layers);
-    project.registry().appendLoadedRoot(segment, ItemTypeCatalog::Bucket::Layers);
+    ASSERT_TRUE(project.registry().attachRoot(second, ItemTypeCatalog::Bucket::Layers));
+    ASSERT_TRUE(project.registry().attachRoot(first, ItemTypeCatalog::Bucket::Layers));
+    ASSERT_TRUE(project.registry().attachRoot(segment, ItemTypeCatalog::Bucket::Layers));
+    project.registry().clear();
     own(segment, first);
     own(segment, second);
     States states{{segment->guid(), MakeRootFieldGroups({0, 100})},
@@ -175,11 +175,13 @@ TEST(FieldGroupProjectAdapter, RefusesMultipleOwnersAndDuplicateEdges)
         auto first = item(1, ProjectItem::Type::Layer);
         auto second = item(2, ProjectItem::Type::Layer);
         auto sound = item(3, ProjectItem::Type::Sound);
+        ASSERT_TRUE(project.registry().attachRoot(first, ItemTypeCatalog::Bucket::Layers));
+        ASSERT_TRUE(project.registry().attachRoot(second, ItemTypeCatalog::Bucket::Layers));
+        project.registry().clear();
         own(first, sound);
+        ASSERT_TRUE(DetachedItemBuilder::setParent(*sound, nullptr));
         own(duplicateEdge ? first : second, sound);
-        project.registry().setDetachedParent(*sound, first.get());
-        project.registry().appendLoadedRoot(first, ItemTypeCatalog::Bucket::Layers);
-        project.registry().appendLoadedRoot(second, ItemTypeCatalog::Bucket::Layers);
+        ASSERT_TRUE(DetachedItemBuilder::setParent(*sound, first.get()));
         const auto view = projectView(project,
             {{first->guid(), {}}, {second->guid(), {}}, {sound->guid(), {}}});
         EXPECT_FALSE(view.ok());
@@ -193,16 +195,18 @@ TEST(FieldGroupProjectAdapter, RefusesCyclesWithoutRecursingThroughDocumentPaths
     ProjectData project = HarkenTest::projectWithPlatforms({"Windows", "Android", "macOS", "Linux", "iOS"});
     auto first = item(1, ProjectItem::Type::Layer);
     auto second = item(2, ProjectItem::Type::Layer);
-    project.registry().appendLoadedRoot(first, ItemTypeCatalog::Bucket::Layers);
+    ASSERT_TRUE(project.registry().attachRoot(first, ItemTypeCatalog::Bucket::Layers));
+    project.registry().clear();
     own(first, second);
+    ASSERT_TRUE(DetachedItemBuilder::setParent(*first, nullptr));
     own(second, first);
     const auto view = projectView(project, {{first->guid(), {}}, {second->guid(), {}}});
     EXPECT_FALSE(view.ok());
     EXPECT_TRUE(view.definitions.empty());
-    project.registry().clearDetachedChildren(*first);
-    project.registry().clearDetachedChildren(*second);
-    project.registry().setDetachedParent(*first, nullptr);
-    project.registry().setDetachedParent(*second, nullptr);
+    EXPECT_TRUE(DetachedItemBuilder::clearChildren(*first));
+    EXPECT_TRUE(DetachedItemBuilder::clearChildren(*second));
+    EXPECT_TRUE(DetachedItemBuilder::setParent(*first, nullptr));
+    EXPECT_TRUE(DetachedItemBuilder::setParent(*second, nullptr));
 }
 
 TEST(FieldGroupProjectAdapter, RefusesMismatchedBackPointersAndDuplicateGuids)
@@ -211,14 +215,15 @@ TEST(FieldGroupProjectAdapter, RefusesMismatchedBackPointersAndDuplicateGuids)
     auto layer = item(1, ProjectItem::Type::Layer);
     auto sound = item(2, ProjectItem::Type::Sound);
     auto wrong = item(3, ProjectItem::Type::Layer);
-    project.registry().appendLoadedRoot(layer, ItemTypeCatalog::Bucket::Layers);
-    project.registry().appendLoadedRoot(wrong, ItemTypeCatalog::Bucket::Layers);
+    ASSERT_TRUE(project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers));
+    ASSERT_TRUE(project.registry().attachRoot(wrong, ItemTypeCatalog::Bucket::Layers));
+    project.registry().clear();
     own(layer, sound);
-    project.registry().setDetachedParent(*sound, wrong.get());
+    ASSERT_TRUE(DetachedItemBuilder::setParent(*sound, wrong.get()));
     States states{{layer->guid(), {}}, {sound->guid(), {}}, {wrong->guid(), {}}};
     EXPECT_FALSE(projectView(project, states).ok());
-    project.registry().setDetachedParent(*sound, layer.get());
-    project.registry().setDetachedIdentity(*wrong, sound->guid(), wrong->name());
+    ASSERT_TRUE(DetachedItemBuilder::setParent(*sound, layer.get()));
+    ASSERT_TRUE(DetachedItemBuilder::setIdentity(*wrong, sound->guid(), wrong->name()));
     EXPECT_FALSE(projectView(project, states).ok());
 }
 
@@ -234,18 +239,18 @@ TEST(FieldGroupProjectAdapter, TemplateInstancesUseDestinationDefaultsThroughout
         value->attachDefaultComponents();
         value->objectID = project.generateObjectID();
     }
-    project.registry().setDetachedName(*master, QStringLiteral("Master Bus"));
-    project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses);
+    ASSERT_TRUE(DetachedItemBuilder::setName(*master, QStringLiteral("Master Bus")));
+    ASSERT_TRUE(project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses));
     const auto platform = project.platforms.front().id;
     for (const auto& preset : {original, destination}) {
         preset->comp<VConversion>()->config = ConversionDefaults::newPreset();
-        project.registry().attachRoot(preset, ItemTypeCatalog::Bucket::Conversions);
+        ASSERT_TRUE(project.registry().attachRoot(preset, ItemTypeCatalog::Bucket::Conversions));
     }
     project.defaultConversionRefs.insert(platform, original->guid());
     layer->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
     layer->fieldGroups.conversion.shared.localHistory = ConversionFieldGroup{toFieldGroupGuid(original->guid())};
     own(layer, sound);
-    project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers);
+    ASSERT_TRUE(project.registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers));
     ProjectSerializer serializer;
     ASSERT_TRUE(serializer.prepareReferenceWrite(project));
     ProjectTemplateData data;
@@ -255,7 +260,9 @@ TEST(FieldGroupProjectAdapter, TemplateInstancesUseDestinationDefaultsThroughout
     data.content = {serializer.projectItemToJson(*layer)};
     ASSERT_FALSE(data.bus.authoring.isEmpty());
     ASSERT_FALSE(data.content.first().toObject().isEmpty());
-    project.registry().clearBucket(ItemTypeCatalog::Bucket::Layers);
+    while (!project.layers().empty()) {
+        ASSERT_NE(project.registry().detach(project.layers().back().rootItem->guid()), nullptr);
+    }
     for (const auto& defaultRef : {destination->guid(), QUuid{}}) {
         SCOPED_TRACE(defaultRef.toString().toStdString());
         project.defaultConversionRefs.clear();
@@ -276,7 +283,9 @@ TEST(FieldGroupProjectAdapter, TemplateInstancesUseDestinationDefaultsThroughout
             ASSERT_TRUE(resolved.valid) << resolved.error.toStdString();
             EXPECT_EQ(resolved.target, defaultRef.isNull() ? nullptr : destination.get());
         }
-        project.registry().clearBucket(ItemTypeCatalog::Bucket::Layers);
+        while (!project.layers().empty()) {
+            ASSERT_NE(project.registry().detach(project.layers().back().rootItem->guid()), nullptr);
+        }
     }
 }
 

@@ -488,6 +488,7 @@ void registerMixerActions(ActionManager& mgr,
             r.undoFn = [state = *before]() { restoreSendState(state); };
             r.redoFn = [state = *captureBusSendState(*srcBusItem)]() { restoreSendState(state); };
             r.undoText = QObject::tr("Add Send");
+            r.authoringWriteSet = QSet<QUuid>{srcBusItem->guid()};
             return r;
         };
         mgr.registerAction(def);
@@ -544,6 +545,7 @@ void registerMixerActions(ActionManager& mgr,
             r.undoFn = [state = *before]() { restoreSendState(state); };
             r.redoFn = [state = *captureBusSendState(*srcBusItem)]() { restoreSendState(state); };
             r.undoText = QObject::tr("Remove Send");
+            r.authoringWriteSet = QSet<QUuid>{srcBusItem->guid()};
             return r;
         };
         mgr.registerAction(def);
@@ -611,6 +613,7 @@ void registerMixerActions(ActionManager& mgr,
                 {"target_bus_id", static_cast<qint64>(targetBusId)},
                 {"level", *level}
             };
+            r.authoringWriteSet = QSet<QUuid>{srcBusItem->guid()};
             return r;
         };
         mgr.registerAction(def);
