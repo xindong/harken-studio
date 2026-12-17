@@ -11,6 +11,8 @@
 #include "FieldGroupProjectAdapter.h"
 #include "Components/VAction.h"
 #include "Components/VMixNode.h"
+#include "Components/VSpatial.h"
+#include "FieldGroupDerivedView.h"
 #include "Components/VSelection.h"
 #include "Components/VTrack.h"
 #include "Components/VSegment.h"
@@ -37,6 +39,50 @@
 using namespace harken::studio;
 
 namespace {
+
+struct DerivedSnapshot
+{
+    QUuid busGuid;
+    types::ObjectId busRef{};
+    float volume = 0.0f;
+    std::vector<BusRoute> sends;
+    std::vector<BusRoute> sidechains;
+    float panning = 0.0f;
+    bool is3D = false;
+    float distanceScale = 1.0f;
+    types::ObjectId attenuation{};
+
+    bool operator==(const DerivedSnapshot&) const = default;
+};
+
+QHash<QUuid, DerivedSnapshot> captureDerived(const ProjectData& project)
+{
+    QHash<QUuid, DerivedSnapshot> snapshots;
+    const auto& registry = project.registry();
+    for (ProjectItem::Type type : {ProjectItem::Type::Layer, ProjectItem::Type::Sound,
+                                   ProjectItem::Type::Container, ProjectItem::Type::Track,
+                                   ProjectItem::Type::Segment}) {
+        for (ProjectItem* item : registry.itemsOfType(type)) {
+            if (!item) continue;
+            DerivedSnapshot snapshot;
+            if (const auto* mix = item->comp<VMixNode>()) {
+                snapshot.busGuid = mix->outputBusGuid;
+                snapshot.busRef = mix->outputBusRef;
+                snapshot.volume = mix->outputBusVolume;
+                snapshot.sends = mix->sends;
+                snapshot.sidechains = mix->sidechains;
+            }
+            if (const auto* spatial = item->comp<VSpatial>()) {
+                snapshot.panning = spatial->panning;
+                snapshot.is3D = spatial->is3DEnabled;
+                snapshot.distanceScale = spatial->attenuationDistanceScaling;
+                snapshot.attenuation = spatial->attenuationRef;
+            }
+            snapshots.insert(item->guid(), snapshot);
+        }
+    }
+    return snapshots;
+}
 
 using TestSupport::ensureApp;
 
@@ -373,6 +419,10 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             EXPECT_EQ(live.isMediaReferenced(id), !rebuilt.mediaOwners(id).empty())
                 << "step=" << stepIndex << " source=" << id;
         }
+
+        const auto derivedBefore = captureDerived(*project);
+        ASSERT_TRUE(rebuildFieldGroupDerivedViews(*project)) << "step=" << stepIndex;
+        EXPECT_EQ(derivedBefore, captureDerived(*project)) << "step=" << stepIndex;
     };
 
     auto guidStr = [](const QUuid& guid) {

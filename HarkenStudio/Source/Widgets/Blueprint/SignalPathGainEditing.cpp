@@ -188,11 +188,15 @@ protected:
             if (!item || item->fieldGroups != entry.groups) return false;
         }
         if (!validateFieldGroupProject(*project, replacement).ok()) return false;
-        for (const auto& entry : replacement)
+        for (const auto& entry : replacement) {
             manager.findItemByGuid(entry.definition)->fieldGroups = entry.groups;
+            project->registry().touch(entry.definition);
+        }
         if (!refreshFieldGroupDerivedViews(*project)) {
-            for (const auto& entry : expected)
+            for (const auto& entry : expected) {
                 manager.findItemByGuid(entry.definition)->fieldGroups = entry.groups;
+                project->registry().touch(entry.definition);
+            }
             refreshFieldGroupDerivedViews(*project);
             return false;
         }

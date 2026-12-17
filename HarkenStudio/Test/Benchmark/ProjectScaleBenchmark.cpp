@@ -14,6 +14,7 @@
 #include "Core/ProjectPlatform.h"
 #include "Core/ProjectSerializer.h"
 #include "Core/SoundSourceSemantics.h"
+#include "Core/UndoCommands.h"
 #include "Core/VariableSemantics.h"
 #include "Tooling/Harkenizer/Core/ProjectLoader.h"
 #include "Tooling/Harkenizer/Core/ProjectLoaderPrivate.h"
@@ -291,6 +292,69 @@ PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& 
     return prepared;
 }
 
+constexpr double kCreateSoundRefreshCalls = 1.0;
+constexpr double kMoveSoundRefreshCalls = 2.0;
+
+bool measureFieldGroupOps(ProjectManager& pm, ProjectData& project, QJsonObject& out)
+{
+    QElapsedTimer timer;
+    timer.start();
+    if (!refreshFieldGroupDerivedViews(project)) {
+        QTextStream(stderr) << "refreshFieldGroupDerivedViews failed\n";
+        return false;
+    }
+    const double refreshMs = elapsedMs(timer);
+
+    const auto& layers = project.registry().itemsOfType(ProjectItem::Type::Layer);
+    if (layers.size() < 2) {
+        QTextStream(stderr) << "Need two layers for field group benchmark\n";
+        return false;
+    }
+    ProjectItem* const createParent = layers.front();
+    ProjectItem* const moveParent = layers[1];
+    ProjectItem* moving = nullptr;
+    for (ProjectItem* sound : project.registry().itemsOfType(ProjectItem::Type::Sound)) {
+        if (sound && sound->parent() && sound->parent() != moveParent) {
+            moving = sound;
+            break;
+        }
+    }
+    if (!moving) {
+        QTextStream(stderr) << "No movable Sound found\n";
+        return false;
+    }
+
+    timer.restart();
+    ProjectItem* created = pm.createItem(createParent, QStringLiteral("FieldGroupBenchSound"),
+                                         ProjectItem::Type::Sound);
+    const double createMs = elapsedMs(timer);
+    if (!created) {
+        QTextStream(stderr) << "createItem failed for field group benchmark\n";
+        return false;
+    }
+
+    timer.restart();
+    if (!pm.moveItem(moving, moveParent)) {
+        QTextStream(stderr) << "moveItem failed for field group benchmark\n";
+        return false;
+    }
+    const double moveMs = elapsedMs(timer);
+
+    const auto ratio = [](double part, double total) {
+        return total > 0.0 ? part / total : 0.0;
+    };
+    out.insert(QStringLiteral("field_group_refresh_ms"), refreshMs);
+    out.insert(QStringLiteral("create_sound_ms"), createMs);
+    out.insert(QStringLiteral("create_sound_refresh_ms"), kCreateSoundRefreshCalls * refreshMs);
+    out.insert(QStringLiteral("create_sound_refresh_ratio"),
+               ratio(kCreateSoundRefreshCalls * refreshMs, createMs));
+    out.insert(QStringLiteral("move_sound_ms"), moveMs);
+    out.insert(QStringLiteral("move_sound_refresh_ms"), kMoveSoundRefreshCalls * refreshMs);
+    out.insert(QStringLiteral("move_sound_refresh_ratio"),
+               ratio(kMoveSoundRefreshCalls * refreshMs, moveMs));
+    return true;
+}
+
 }
 
 int main(int argc, char* argv[])
@@ -305,9 +369,13 @@ int main(int argc, char* argv[])
     QCommandLineOption projectOption(QStringLiteral("project"), QStringLiteral("Project .hsp path"), QStringLiteral("path"));
     QCommandLineOption lookupsOption(QStringLiteral("lookups"), QStringLiteral("Random findItemByGuid count"), QStringLiteral("count"), QStringLiteral("10000"));
     QCommandLineOption outputOption(QStringLiteral("output"), QStringLiteral("Optional JSON output path"), QStringLiteral("path"));
+    QCommandLineOption scenarioOption(QStringLiteral("scenario"),
+                                      QStringLiteral("full or field-group"),
+                                      QStringLiteral("name"), QStringLiteral("full"));
     parser.addOption(projectOption);
     parser.addOption(lookupsOption);
     parser.addOption(outputOption);
+    parser.addOption(scenarioOption);
     parser.process(app);
 
     const QString projectPath = QFileInfo(parser.value(projectOption)).absoluteFilePath();
@@ -316,6 +384,7 @@ int main(int argc, char* argv[])
         return 2;
     }
     const int lookups = std::max(1, parser.value(lookupsOption).toInt());
+    const bool fieldGroupOnly = parser.value(scenarioOption) == QLatin1String("field-group");
 
     QJsonObject stages;
     PreparedProject prepared = prepareProjectMeasured(projectPath, stages);
@@ -347,61 +416,77 @@ int main(int argc, char* argv[])
             collectGuids(binding->rootItem.get(), guids);
     }
 
-    std::mt19937_64 rng(20261215ULL);
-    std::uniform_int_distribution<size_t> dist(0, guids.size() - 1);
-    std::vector<QUuid> sampleGuids;
-    sampleGuids.reserve(static_cast<size_t>(lookups));
-    for (int i = 0; i < lookups; ++i)
-        sampleGuids.push_back(guids[dist(rng)]);
-
-    uintptr_t checksum = 0;
+    QJsonObject fieldGroup;
+    double findGuidTotalMs = 0.0;
+    double findGuidAvgUs = 0.0;
     int hits = 0;
-    timer.restart();
-    for (const QUuid& guid : sampleGuids) {
-        ProjectItem* item = pm.findItemByGuid(guid);
-        if (item) {
-            ++hits;
-            checksum ^= reinterpret_cast<uintptr_t>(item);
+    uintptr_t checksum = 0;
+    double saveAfterPropertyMs = 0.0;
+    double saveAfterStructureMs = 0.0;
+    if (!fieldGroupOnly) {
+        std::mt19937_64 rng(20261215ULL);
+        std::uniform_int_distribution<size_t> dist(0, guids.size() - 1);
+        std::vector<QUuid> sampleGuids;
+        sampleGuids.reserve(static_cast<size_t>(lookups));
+        for (int i = 0; i < lookups; ++i)
+            sampleGuids.push_back(guids[dist(rng)]);
+
+        timer.restart();
+        for (const QUuid& guid : sampleGuids) {
+            ProjectItem* item = pm.findItemByGuid(guid);
+            if (item) {
+                ++hits;
+                checksum ^= reinterpret_cast<uintptr_t>(item);
+            }
         }
-    }
-    const double findGuidTotalMs = elapsedMs(timer);
-    const double findGuidAvgUs = (findGuidTotalMs * 1000.0) / static_cast<double>(lookups);
+        findGuidTotalMs = elapsedMs(timer);
+        findGuidAvgUs = (findGuidTotalMs * 1000.0) / static_cast<double>(lookups);
 
-    ProjectItem* targetSound = findFirstOfType(*project, ProjectItem::Type::Sound);
-    if (!targetSound) {
-        QTextStream(stderr) << "No Sound item found for property save benchmark\n";
-        return 1;
-    }
-    const uint32_t nextColor = (targetSound->color == 0xFF336699u) ? 0xFF669933u : 0xFF336699u;
-    if (!pm.setItemColor(targetSound, nextColor)) {
-        QTextStream(stderr) << "Failed to modify Sound property\n";
-        return 1;
-    }
-    timer.restart();
-    if (!pm.saveProject()) {
-        QTextStream(stderr) << "saveProject failed after property edit\n";
-        return 1;
-    }
-    const double saveAfterPropertyMs = elapsedMs(timer);
+        ProjectItem* targetSound = findFirstOfType(*project, ProjectItem::Type::Sound);
+        if (!targetSound) {
+            QTextStream(stderr) << "No Sound item found for property save benchmark\n";
+            return 1;
+        }
+        const uint32_t nextColor = (targetSound->color == 0xFF336699u) ? 0xFF669933u : 0xFF336699u;
+        if (!pm.setItemColor(targetSound, nextColor)) {
+            QTextStream(stderr) << "Failed to modify Sound property\n";
+            return 1;
+        }
+        timer.restart();
+        if (!pm.saveProject()) {
+            QTextStream(stderr) << "saveProject failed after property edit\n";
+            return 1;
+        }
+        saveAfterPropertyMs = elapsedMs(timer);
 
-    ProjectItem* targetContainer = findFirstOfType(*project, ProjectItem::Type::Container);
-    if (!targetContainer) {
-        QTextStream(stderr) << "No Container item found for structural save benchmark\n";
-        return 1;
+        ProjectItem* targetContainer = findFirstOfType(*project, ProjectItem::Type::Container);
+        if (!targetContainer) {
+            QTextStream(stderr) << "No Container item found for structural save benchmark\n";
+            return 1;
+        }
+        ProjectItem* created = pm.createItem(targetContainer,
+                                             QStringLiteral("ScaleBenchmarkCreatedSound"),
+                                             ProjectItem::Type::Sound);
+        if (!created) {
+            QTextStream(stderr) << "createItem failed for structural save benchmark\n";
+            return 1;
+        }
+        timer.restart();
+        if (!pm.saveProject()) {
+            QTextStream(stderr) << "saveProject failed after structural edit\n";
+            return 1;
+        }
+        saveAfterStructureMs = elapsedMs(timer);
     }
-    ProjectItem* created = pm.createItem(targetContainer,
-                                         QStringLiteral("ScaleBenchmarkCreatedSound"),
-                                         ProjectItem::Type::Sound);
-    if (!created) {
-        QTextStream(stderr) << "createItem failed for structural save benchmark\n";
+
+    const int undoBase = UndoRedoManager::instance().undoStack()->index();
+    if (!measureFieldGroupOps(pm, *project, fieldGroup))
         return 1;
+    auto& undo = UndoRedoManager::instance();
+    while (undo.undoStack()->index() > undoBase) {
+        if (!undo.undo())
+            break;
     }
-    timer.restart();
-    if (!pm.saveProject()) {
-        QTextStream(stderr) << "saveProject failed after structural edit\n";
-        return 1;
-    }
-    const double saveAfterStructureMs = elapsedMs(timer);
 
     pm.closeProject();
 
@@ -420,8 +505,12 @@ int main(int argc, char* argv[])
     result.insert(QStringLiteral("find_guid_checksum"), static_cast<qint64>(checksum));
     result.insert(QStringLiteral("find_guid_total_ms"), findGuidTotalMs);
     result.insert(QStringLiteral("find_guid_avg_us"), findGuidAvgUs);
-    result.insert(QStringLiteral("save_after_property_ms"), saveAfterPropertyMs);
-    result.insert(QStringLiteral("save_after_structure_ms"), saveAfterStructureMs);
+    if (!fieldGroupOnly) {
+        result.insert(QStringLiteral("save_after_property_ms"), saveAfterPropertyMs);
+        result.insert(QStringLiteral("save_after_structure_ms"), saveAfterStructureMs);
+    }
+    for (auto it = fieldGroup.begin(); it != fieldGroup.end(); ++it)
+        result.insert(it.key(), it.value());
 
     const QByteArray payload = QJsonDocument(result).toJson(QJsonDocument::Indented);
     QTextStream(stdout) << QString::fromUtf8(payload);

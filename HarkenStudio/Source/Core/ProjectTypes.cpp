@@ -109,6 +109,7 @@ ProjectData::ProjectData(ProjectData&& other) noexcept
     , conversionItems_(std::move(other.conversionItems_))
     , busses_(std::move(other.busses_))
     , variables_(std::move(other.variables_))
+    , fieldGroupDerivedRevision(other.fieldGroupDerivedRevision)
     , registry_(std::move(other.registry_))
 {
     if (!registry_.value) registry_.value = std::make_unique<ObjectRegistry>();
@@ -149,6 +150,7 @@ ProjectData& ProjectData::operator=(ProjectData&& other) noexcept
     conversionItems_ = std::move(other.conversionItems_);
     busses_ = std::move(other.busses_);
     variables_ = std::move(other.variables_);
+    fieldGroupDerivedRevision = other.fieldGroupDerivedRevision;
     registry_ = std::move(other.registry_);
     if (!registry_.value) registry_.value = std::make_unique<ObjectRegistry>();
     registry_.value->bindProject(this);
