@@ -28,6 +28,8 @@ namespace {
 
 const std::vector<ProjectItem*> kEmptyItems;
 const std::vector<ObjectReference> kEmptyReferences;
+const std::vector<uint32_t> kEmptySourceIds;
+const std::vector<QUuid> kEmptyOwners;
 
 using VisitReferenceFn = std::function<void(const ObjectReference&)>;
 
@@ -1346,8 +1348,12 @@ ObjectRegistry::ObjectRegistry(ObjectRegistry&& other) noexcept
     , rootBindingIndices_(std::move(other.rootBindingIndices_))
     , forwardRefs_(std::move(other.forwardRefs_))
     , reverseRefs_(std::move(other.reverseRefs_))
+    , mediaFrom_(std::move(other.mediaFrom_))
+    , mediaOwners_(std::move(other.mediaOwners_))
+    , mediaRevision_(other.mediaRevision_)
 {
     other.project_ = nullptr;
+    other.mediaRevision_ = 0;
     restartJournal(other.revision_);
     for (auto it = entries_.cbegin(); it != entries_.cend(); ++it) {
         if (it->kind == ObjectKind::Item && it->item && it->item->ownerRegistry_ == &other)
@@ -1368,7 +1374,11 @@ ObjectRegistry& ObjectRegistry::operator=(ObjectRegistry&& other) noexcept
     rootBindingIndices_ = std::move(other.rootBindingIndices_);
     forwardRefs_ = std::move(other.forwardRefs_);
     reverseRefs_ = std::move(other.reverseRefs_);
+    mediaFrom_ = std::move(other.mediaFrom_);
+    mediaOwners_ = std::move(other.mediaOwners_);
+    mediaRevision_ = other.mediaRevision_;
     other.project_ = nullptr;
+    other.mediaRevision_ = 0;
     restartJournal(other.revision_);
     for (auto it = entries_.cbegin(); it != entries_.cend(); ++it) {
         if (it->kind == ObjectKind::Item && it->item && it->item->ownerRegistry_ == &other)
@@ -1457,6 +1467,25 @@ const std::vector<ObjectReference>& ObjectRegistry::referencesTo(const QUuid& gu
     return it == reverseRefs_.cend() ? kEmptyReferences : it->refs;
 }
 
+const std::vector<uint32_t>& ObjectRegistry::mediaReferencesFrom(const QUuid& guid) const
+{
+    if (guid.isNull()) return kEmptySourceIds;
+    const auto it = mediaFrom_.constFind(guid);
+    return it == mediaFrom_.cend() ? kEmptySourceIds : it.value();
+}
+
+const std::vector<QUuid>& ObjectRegistry::mediaOwners(uint32_t sourceId) const
+{
+    if (sourceId == 0) return kEmptyOwners;
+    const auto it = mediaOwners_.constFind(sourceId);
+    return it == mediaOwners_.cend() ? kEmptyOwners : it.value();
+}
+
+bool ObjectRegistry::isMediaReferenced(uint32_t sourceId) const
+{
+    return sourceId != 0 && mediaOwners_.contains(sourceId);
+}
+
 QString ObjectRegistry::displayName(const QUuid& guid) const
 {
     const ObjectEntry* found = entry(guid);
@@ -1532,6 +1561,9 @@ void ObjectRegistry::clear()
     rootBindingIndices_.clear();
     forwardRefs_.clear();
     reverseRefs_.clear();
+    mediaRevision_ += static_cast<quint64>(mediaOwners_.size());
+    mediaFrom_.clear();
+    mediaOwners_.clear();
     restartJournal(revision_);
 }
 
@@ -2068,9 +2100,67 @@ void ObjectRegistry::removeForwardReferences(const QUuid& sourceGuid)
     forwardRefs_.erase(fwdIt);
 }
 
+void ObjectRegistry::setMediaReferences(const QUuid& guid, const std::vector<uint32_t>& sourceIds)
+{
+    if (guid.isNull()) return;
+    const auto existing = mediaFrom_.constFind(guid);
+    const bool had = existing != mediaFrom_.cend();
+    if (had && existing.value() == sourceIds) return;
+    if (!had && sourceIds.empty()) return;
+
+    const std::vector<uint32_t> previous = had ? existing.value() : std::vector<uint32_t>{};
+    QSet<uint32_t> affected;
+    const auto collect = [&](const std::vector<uint32_t>& ids) {
+        for (uint32_t id : ids)
+            if (id != 0) affected.insert(id);
+    };
+    collect(previous);
+    collect(sourceIds);
+
+    QHash<uint32_t, bool> wasReferenced;
+    wasReferenced.reserve(affected.size());
+    for (uint32_t id : affected) {
+        const auto it = mediaOwners_.constFind(id);
+        wasReferenced.insert(id, it != mediaOwners_.cend() && !it.value().empty());
+    }
+
+    for (uint32_t id : previous) {
+        if (id == 0) continue;
+        const auto it = mediaOwners_.find(id);
+        if (it == mediaOwners_.end()) continue;
+        const auto pos = std::lower_bound(it.value().begin(), it.value().end(), guid);
+        if (pos != it.value().end() && *pos == guid)
+            it.value().erase(pos);
+        if (it.value().empty())
+            mediaOwners_.erase(it);
+    }
+    if (sourceIds.empty())
+        mediaFrom_.remove(guid);
+    else
+        mediaFrom_.insert(guid, sourceIds);
+    for (uint32_t id : sourceIds) {
+        if (id == 0) continue;
+        auto& owners = mediaOwners_[id];
+        const auto pos = std::lower_bound(owners.begin(), owners.end(), guid);
+        owners.insert(pos, guid);
+    }
+
+    for (uint32_t id : affected) {
+        const auto it = mediaOwners_.constFind(id);
+        const bool now = it != mediaOwners_.cend() && !it.value().empty();
+        if (wasReferenced.value(id) != now)
+            ++mediaRevision_;
+    }
+}
+
 void ObjectRegistry::refreshReferencesUnchecked(const ProjectItem* node)
 {
     if (!node || node->guid_.isNull()) return;
+    std::vector<uint32_t> mediaIds;
+    for (const MediaFileRef& ref : mediaFilesForItem(*node))
+        mediaIds.push_back(ref.sourceID);
+    setMediaReferences(node->guid_, mediaIds);
+
     std::vector<ObjectReference> extracted;
     forEachItemReference(
         *node,
@@ -2124,6 +2214,7 @@ void ObjectRegistry::unregisterItemUnchecked(const ProjectItem* item)
 {
     if (!item || item->guid_.isNull()) return;
     removeForwardReferences(item->guid_);
+    setMediaReferences(item->guid_, {});
     unregisterSubobjects(item->guid_);
     const auto existing = entries_.constFind(item->guid_);
     if (existing != entries_.cend() && existing->kind == ObjectKind::Item
@@ -2212,6 +2303,7 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         if (buildReferences) {
             next.forwardRefs_.reserve(estimatedRoots * 2);
             next.reverseRefs_.reserve(estimatedRoots);
+            next.mediaFrom_.reserve(estimatedRoots);
         }
     }
 
@@ -2397,6 +2489,22 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
     if (buildReferences) {
         for (const ProjectItem* item : orderedItems)
             next.refreshReferencesUnchecked(item);
+        quint64 rev = mediaRevision_;
+        QSet<uint32_t> before;
+        for (auto it = mediaOwners_.cbegin(); it != mediaOwners_.cend(); ++it)
+            before.insert(it.key());
+        QSet<uint32_t> after;
+        for (auto it = next.mediaOwners_.cbegin(); it != next.mediaOwners_.cend(); ++it)
+            after.insert(it.key());
+        for (uint32_t id : before) {
+            if (!after.contains(id))
+                ++rev;
+        }
+        for (uint32_t id : after) {
+            if (!before.contains(id))
+                ++rev;
+        }
+        next.mediaRevision_ = rev;
     }
 
     *this = std::move(next);

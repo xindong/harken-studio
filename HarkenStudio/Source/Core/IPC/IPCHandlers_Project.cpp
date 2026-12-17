@@ -36,6 +36,19 @@ namespace {
 constexpr qsizetype kMaximumPackPlanDimensionValues = 64;
 constexpr qsizetype kMaximumPackPlanVariants = 64;
 
+int indexedMediaCount(const ObjectRegistry& registry, const ProjectItem* root)
+{
+    int count = 0;
+    const auto walk = [&](const auto& self, const ProjectItem* item) -> void {
+        if (!item) return;
+        count += static_cast<int>(registry.mediaReferencesFrom(item->guid()).size());
+        for (const auto& child : item->children())
+            self(self, child.get());
+    };
+    walk(walk, root);
+    return count;
+}
+
 void setRuntimeStableIdField(QJsonObject& object, const ProjectItem* item)
 {
     object.insert(
@@ -370,7 +383,7 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
     {
         if (!binding || !binding->rootItem) continue;
         int childrenCount = static_cast<int>(binding->rootItem->children().size());
-        int mediaCount = static_cast<int>(collectMediaFiles(binding->rootItem.get()).size());
+        int mediaCount = indexedMediaCount(project->registry(), binding->rootItem.get());
         packs.append(QJsonObject{
             {"name", binding->rootItem->name()},
             {"path", project->objectFilePath(binding->rootItem.get())},

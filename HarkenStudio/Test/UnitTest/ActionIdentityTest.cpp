@@ -355,6 +355,24 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                       sortedRefs(rebuilt.referencesTo(guid)))
                 << "step=" << stepIndex;
         }
+
+        QSet<uint32_t> sourceIds;
+        for (const QUuid& guid : seenGuids) {
+            const auto& liveMedia = live.mediaReferencesFrom(guid);
+            const auto& rebuiltMedia = rebuilt.mediaReferencesFrom(guid);
+            EXPECT_EQ(liveMedia, rebuiltMedia) << "step=" << stepIndex;
+            for (uint32_t id : liveMedia) {
+                if (id != 0) sourceIds.insert(id);
+            }
+            for (uint32_t id : rebuiltMedia) {
+                if (id != 0) sourceIds.insert(id);
+            }
+        }
+        for (uint32_t id : sourceIds) {
+            EXPECT_EQ(live.mediaOwners(id), rebuilt.mediaOwners(id)) << "step=" << stepIndex << " source=" << id;
+            EXPECT_EQ(live.isMediaReferenced(id), !rebuilt.mediaOwners(id).empty())
+                << "step=" << stepIndex << " source=" << id;
+        }
     };
 
     auto guidStr = [](const QUuid& guid) {
@@ -419,6 +437,26 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 && blendContainer && blendChild && segment && track && trackSound
                 && busA && busB && actA && varDiscrete && varContinuous
                 && attenA && fxA && convA);
+
+    const auto addSource = [](SoundSourceSet& set, uint32_t sourceId) {
+        SoundSourceDef entry;
+        entry.entryId = QUuid::createUuid();
+        entry.sourceId = sourceId;
+        set.entries.push_back(entry);
+    };
+    addSource(soundA->comp<VSound>()->sources.plain, 11);
+    addSource(soundA->comp<VSound>()->sources.plain, 11);
+    addSource(soundA->comp<VSound>()->sources.plain, 0);
+    addSource(soundB->comp<VSound>()->sources.plain, 22);
+    addSource(soundB->comp<VSound>()->sources.localized[QStringLiteral("en")], 33);
+    addSource(trackSound->comp<VSound>()->sources.plain, 22);
+    soundA->touch();
+    soundB->touch();
+    trackSound->touch();
+    ASSERT_TRUE(project->registry().isMediaReferenced(11));
+    ASSERT_TRUE(project->registry().isMediaReferenced(22));
+    ASSERT_TRUE(project->registry().isMediaReferenced(33));
+    ASSERT_FALSE(project->registry().isMediaReferenced(0));
 
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
         {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, varDiscrete))},

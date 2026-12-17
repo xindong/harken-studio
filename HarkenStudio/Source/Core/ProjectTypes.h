@@ -1056,6 +1056,7 @@ inline const ProjectFileBinding* findFileBindingForItem(ProjectData& project, Pr
     return findFileBindingByRootGuid(project, root->guid().toString(QUuid::WithoutBraces));
 }
 
+std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item);
 std::vector<MediaFileRef> collectMediaFiles(const ProjectItem* root);
 std::vector<uint32_t> getOwnedMedia(const ProjectItem* root);
 bool ownsMedia(const ProjectItem* root, uint32_t sourceID);
