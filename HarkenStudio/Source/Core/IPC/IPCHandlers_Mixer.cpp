@@ -112,9 +112,11 @@ void IPCServer::registerMixerHandlers()
         if (parseObjectIdJson(busValue, &busId) && !harken::studio::types::IsNull(busId)) {
             item = pm.findItemByRuntimeStableId(busId);
         } else if (busValue.isDouble()) {
-            const qint64 objectId = busValue.toInteger(-1);
-            if (objectId > 0 && objectId <= UINT32_MAX)
-                item = pm.findBusItem(static_cast<uint32_t>(objectId));
+            const qint64 rawHandle = busValue.toInteger(-1);
+            if (rawHandle > 0 && rawHandle <= UINT32_MAX) {
+                item = LegacySessionHandles::findBusInCurrentProject(
+                    static_cast<uint32_t>(rawHandle));
+            }
         }
         if (!item) {
             result["status"] = "error";
@@ -127,31 +129,33 @@ void IPCServer::registerMixerHandlers()
         const auto* mix  = item ? item->comp<VMixNode>() : nullptr;
         if (bc && mix) {
             QJsonObject props;
-            props["id"] = static_cast<qint64>(item->objectID);
+            props["id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item));
             props["bus_id"] =
                 objectIdString(item->runtimeId());
             props["name"] = item->name();
             const ProjectItem* parentBus = item->parent()
                     && item->parent()->type == ProjectItem::Type::Bus
                 ? item->parent() : item;
-            props["parent_bus_id"] = static_cast<qint64>(parentBus->objectID);
+            props["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(parentBus));
             props["parent_bus_ref"] = objectIdString(
                 parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
             QJsonArray inputs;
-            for (const auto& input : pm.collectMainInputs(item->objectID)) {
+            for (const auto& input : pm.collectMainInputs(item->guid())) {
+                const ProjectItem* src = pm.findItemByGuid(input.sourceGuid);
                 inputs.append(QJsonObject{
                     {"source_guid", input.sourceGuid.toString(QUuid::WithoutBraces)},
-                    {"source_authoring_handle", static_cast<qint64>(input.sourceID)},
+                    {"source_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(src))},
                     {"source_name", input.sourceName},
                     {"level_db", input.levelDb}
                 });
             }
             props["inputs"] = inputs;
             QJsonArray receives;
-            for (const auto& incoming : pm.collectIncomingSends(item->objectID)) {
+            for (const auto& incoming : pm.collectIncomingSends(item->guid())) {
+                const ProjectItem* src = pm.findItemByGuid(incoming.sourceGuid);
                 QJsonObject row{
                     {"source_guid", incoming.sourceGuid.toString(QUuid::WithoutBraces)},
-                    {"source_authoring_handle", static_cast<qint64>(incoming.fromBusID)},
+                    {"source_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(src))},
                     {"source_name", incoming.fromName},
                     {"level_db", VMixNode::linearToDb(incoming.level)}
                 };
@@ -192,17 +196,17 @@ void IPCServer::registerMixerHandlers()
             const auto* mix = item->comp<VMixNode>();
             if (!item->comp<VBus>() || !mix) continue;
             QJsonObject busObj;
-            busObj["id"] = static_cast<qint64>(item->objectID);
+            busObj["id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item));
             busObj["bus_id"] =
                 objectIdString(item->runtimeId());
             busObj["name"] = item->name();
             const ProjectItem* parentBus = item->parent()
                     && item->parent()->type == ProjectItem::Type::Bus
                 ? item->parent() : item;
-            busObj["parent_bus_id"] = static_cast<qint64>(parentBus->objectID);
+            busObj["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(parentBus));
             busObj["parent_bus_ref"] = objectIdString(
                 parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
-            busObj["has_receives"] = pm.busHasIncomingSends(item->objectID);
+            busObj["has_receives"] = pm.busHasIncomingSends(item->guid());
             busObj["volume"] = mix->volume;
             busObj["mute"] = pm.auditionOverlay().isMuted(item->runtimeId());
             busObj["solo"] = pm.auditionOverlay().isSoloed(item->runtimeId());
@@ -231,17 +235,17 @@ void IPCServer::registerMixerHandlers()
             const auto* bc = item->comp<VBus>();
             const auto* mix = item->comp<VMixNode>();
             if (!bc || !mix) return busObj;
-            busObj["id"] = static_cast<qint64>(item->objectID);
+            busObj["id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item));
             busObj["bus_id"] =
                 objectIdString(item->runtimeId());
             busObj["name"] = item->name();
             const ProjectItem* parentBus = item->parent()
                     && item->parent()->type == ProjectItem::Type::Bus
                 ? item->parent() : item;
-            busObj["parent_bus_id"] = static_cast<qint64>(parentBus->objectID);
+            busObj["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(parentBus));
             busObj["parent_bus_ref"] = objectIdString(
                 parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
-            busObj["has_receives"] = ProjectManager::instance().busHasIncomingSends(item->objectID);
+            busObj["has_receives"] = ProjectManager::instance().busHasIncomingSends(item->guid());
             busObj["volume"] = mix->volume;
             busObj["pan"] = bc->pan;
             busObj["mute"] = ProjectManager::instance().auditionOverlay().isMuted(item->runtimeId());

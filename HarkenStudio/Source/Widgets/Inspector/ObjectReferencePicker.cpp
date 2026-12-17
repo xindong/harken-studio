@@ -23,8 +23,8 @@ ObjectReferencePicker::ObjectReferencePicker(QWidget* parent)
     refWidget_->setFilterType(ProjectItem::Type::Sound);
     layout->addWidget(refWidget_, 1);
 
-    connect(refWidget_, &ObjectRefWidget::objectChanged,
-            this, &ObjectReferencePicker::onObjectPicked);
+    connect(refWidget_, &ObjectRefWidget::refChanged, this,
+            [this](const RefId& ref) { onObjectPicked(ref.guid); });
 }
 
 ObjectReferencePicker::~ObjectReferencePicker() = default;
@@ -40,29 +40,29 @@ ProjectItem::Type ObjectReferencePicker::filterType() const noexcept
     return refWidget_->filterType();
 }
 
-void ObjectReferencePicker::setCurrentObjectID(uint32_t objectID)
+void ObjectReferencePicker::setCurrentGuid(const QUuid& guid)
 {
-    refWidget_->setCurrentObjectID(objectID);
+    refWidget_->setCurrentGuid(guid);
 }
 
-uint32_t ObjectReferencePicker::currentObjectID() const noexcept
+QUuid ObjectReferencePicker::currentGuid() const noexcept
 {
-    return refWidget_->currentObjectID();
+    return refWidget_->currentGuid();
 }
 
 
 void ObjectReferencePicker::bindProjectItem(ProjectItem* item)
 {
-    boundObjectID_ = (item ? item->objectID : 0u);
+    boundObjectGuid_ = item ? item->guid() : QUuid();
 }
 
 
-void ObjectReferencePicker::onObjectPicked(uint32_t id)
+void ObjectReferencePicker::onObjectPicked(const QUuid& guid)
 {
-    emit objectChanged(id);
+    emit objectChanged(guid);
 
     if (actionFieldName_.isEmpty() || actionId_.isEmpty()) return;
-    if (boundObjectID_ == 0) return;
+    if (boundObjectGuid_.isNull()) return;
 
     auto camelToSnake = [](const QString& camel) -> QString {
         QString out;
@@ -78,8 +78,8 @@ void ObjectReferencePicker::onObjectPicked(uint32_t id)
     const QString argKey = camelToSnake(actionFieldName_);
 
     QJsonObject args;
-    args.insert(QStringLiteral("object_id"), static_cast<qint64>(boundObjectID_));
-    args.insert(argKey,                       static_cast<qint64>(id));
+    args.insert(QStringLiteral("guid"), boundObjectGuid_.toString(QUuid::WithoutBraces));
+    args.insert(argKey, guid.isNull() ? QString() : guid.toString(QUuid::WithoutBraces));
 
     ActionManager::instance().execute(
         actionId_, args, ActionSource::Internal);

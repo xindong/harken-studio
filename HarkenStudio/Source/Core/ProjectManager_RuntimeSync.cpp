@@ -362,15 +362,15 @@ static void syncGeneralAudioProperties(ProjectItem* item, harken::studio::types:
     if (item->comp<VMixNode>())
         manager.pushItemPitchLive(item, snapshot);
     bridge::setObjectOutputBus(objectId,
-        manager.busRuntimeHandleForId(
-            snapshot.objects.at(groups.output.outputBusRef)->objectID));
+        manager.busRuntimeHandleForGuid(
+            snapshot.objects.at(groups.output.outputBusRef)->guid()));
     engine.setVoiceVolumeByName(item->name(), manager.aggregateVolumeDbForItem(item));
     engine.setVoiceOutputVolumeByName(item->name(), groups.output.outputBusVolume);
     if (item->type == ProjectItem::Type::Sound) {
         std::vector<std::pair<harken::studio::types::ObjectId, float>> sends;
         for (const auto& send : groups.send.sends) {
-            sends.emplace_back(manager.busRuntimeHandleForId(
-                snapshot.objects.at(send.targetBusID)->objectID), send.sendLevel);
+            sends.emplace_back(manager.busRuntimeHandleForGuid(
+                snapshot.objects.at(send.targetBusID)->guid()), send.sendLevel);
         }
         engine.setVoiceSendsByName(item->name(), sends);
     }
@@ -390,7 +390,7 @@ static harken::studio::types::ObjectId syncItemToRuntimeOne(ProjectItem* item, h
     if (!item)
         return parentRuntimeId;
 
-    if (item->objectID == 0)
+    if (item->guid().isNull())
         return parentRuntimeId;
 
     auto& engine = AudioEngine::instance();
@@ -542,7 +542,7 @@ void ProjectManager::syncPlayablePropertyToRuntime(ProjectItem* item, uint8_t pr
     const auto* project = manager.currentProject();
     if (!item || !project) return;
     const auto registered = [&](const ProjectItem* node, const auto& self) -> bool {
-        if (node->objectID != 0 && findSyncHandler(node->type)
+        if (!node->guid().isNull() && findSyncHandler(node->type)
             && !bridge::runtimeObjectExists(runtimeStableIdForItem(node)))
             return false;
         return std::all_of(node->children().begin(), node->children().end(),
@@ -559,7 +559,7 @@ void ProjectManager::syncPlayablePropertyToRuntime(ProjectItem* item, uint8_t pr
         return;
     }
     const auto update = [&](ProjectItem* node, const auto& self) -> void {
-        if (node->objectID != 0 && findSyncHandler(node->type))
+        if (!node->guid().isNull() && findSyncHandler(node->type))
             syncGeneralAudioProperties(node, runtimeStableIdForItem(node), snapshot);
         for (const auto& child : node->children())
             self(child.get(), self);
@@ -573,7 +573,7 @@ void ProjectManager::resyncItemsToRuntime(std::span<ProjectItem* const> items)
 
     std::optional<FieldGroupEffectiveSnapshot> snapshot;
     for (auto* item : items) {
-        if (!item || item->objectID == 0) continue;
+        if (!item || item->guid().isNull()) continue;
 
         if (item->type == ProjectItem::Type::Action)
         {
@@ -613,10 +613,10 @@ void ProjectManager::resyncItemsToRuntime(std::span<ProjectItem* const> items)
 
         if (findSyncHandler(item->type))
             qDebug() << "[IncrementalSync] Re-synced" << item->name()
-                     << "(objectID:" << item->objectID << ") to Runtime";
+                     << "(guid:" << item->guid() << ") to Runtime";
         else
             qDebug() << "[IncrementalSync] Skipped (no sync handler)" << item->name()
-                     << "(objectID:" << item->objectID << ")";
+                     << "(guid:" << item->guid() << ")";
 
         if (affectsCurrentWorld(item->type,
                                 CurrentWorldMutationKind::Structure)) {
@@ -895,7 +895,7 @@ void ProjectManager::syncProjectToRuntimeAsync(ProjectData* project,
         std::function<void(ProjectItem*)> collectActions = [&](ProjectItem* item) {
             if (!item)
                 return;
-            if (item->type == ProjectItem::Type::Action && item->objectID != 0)
+            if (item->type == ProjectItem::Type::Action && !item->guid().isNull())
                 state->actions.append(item);
             for (const auto& child : item->children())
                 collectActions(child.get());
@@ -1032,7 +1032,7 @@ void ProjectManager::syncProjectToRuntime(ProjectData* project)
     startupTrace(QStringLiteral("RuntimeSync: before sync action names"));
     std::function<void(const ProjectItem*)> syncActionNames = [&](const ProjectItem* item) {
         if (!item) return;
-        if (item->type == ProjectItem::Type::Action && item->objectID != 0)
+        if (item->type == ProjectItem::Type::Action && !item->guid().isNull())
         {
             ProjectManager::syncActionNameForPreview(const_cast<ProjectItem*>(item));
         }
@@ -1087,7 +1087,7 @@ void ProjectManager::requestResync(ProjectItem* item)
         m_resyncTimerScheduled = false;
         return;
     }
-    if (!item || item->objectID == 0) return;
+    if (!item || item->guid().isNull()) return;
 
     m_pendingResyncs.insert(item);
 

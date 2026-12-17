@@ -31,10 +31,7 @@ public:
     [[nodiscard]] static bool rebindTree(ProjectItem& root, ProjectItem* parent = nullptr);
     [[nodiscard]] static bool remintSubtree(
         ProjectItem& root,
-        const std::function<uint32_t()>& nextObjectId = {},
-        QHash<QUuid, QUuid>* guidMap = nullptr,
-        QHash<uint32_t, uint32_t>* objectIdMap = nullptr,
-        QHash<harken::studio::types::ObjectId, harken::studio::types::ObjectId>* stableIdMap = nullptr);
+        QHash<QUuid, QUuid>* guidMap = nullptr);
 };
 
 }

@@ -25,14 +25,14 @@
 namespace harken::studio {
 
 
-static ProjectItem* findItemByObjectIDRecursive(ProjectItem* root, uint32_t objectID)
+static ProjectItem* findItemByGuidRecursive(ProjectItem* root, const QUuid& guid)
 {
-    if (!root || objectID == 0) return nullptr;
-    if (root->objectID == objectID) return root;
+    if (!root || guid.isNull()) return nullptr;
+    if (root->guid() == guid) return root;
 
     for (const auto& child : root->children())
     {
-        if (ProjectItem* found = findItemByObjectIDRecursive(child.get(), objectID))
+        if (ProjectItem* found = findItemByGuidRecursive(child.get(), guid))
         {
             return found;
         }
@@ -60,7 +60,7 @@ ImportAssetsCommand::ImportAssetsCommand(const QStringList& externalPaths,
     : TransactionalUndoCommand({}, parent, false)
     , externalPaths_(externalPaths)
     , targetBinding_(targetBinding)
-    , targetParentObjectID_(targetParent ? targetParent->objectID : 0)
+    , targetParentGuid_(targetParent ? targetParent->guid() : QUuid())
 {
     if (externalPaths.size() == 1) {
         setText(QObject::tr("Import %1").arg(QFileInfo(externalPaths.first()).fileName()));
@@ -175,7 +175,7 @@ ProjectItem* ImportAssetsCommand::resolveParentForRedo() const
         return nullptr;
     }
     ProjectItem* root = targetBinding_->rootItem.get();
-    ProjectItem* preferred = findItemByObjectIDRecursive(root, targetParentObjectID_);
+    ProjectItem* preferred = findItemByGuidRecursive(root, targetParentGuid_);
     const auto placement = AudioImportGate::resolveImportParent(preferred ? preferred : root);
     return placement.kind == ImportPlacementKind::Parent ? placement.parent : nullptr;
 }
@@ -189,8 +189,7 @@ void ImportAssetsCommand::collectParentEntries()
         candidate.attachDefaultComponents();
         const auto authoring = AuthoringPolicy::validateNewSubtree(
             candidate, importParent,
-            [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); },
-            [&manager](uint32_t objectID) { return manager.findItemByObjectID(objectID); });
+            [&manager](const QUuid& guid) { return manager.findItemByGuid(guid); });
         if (!authoring) {
             failCount_ = externalPaths_.size();
             setObsolete(true);

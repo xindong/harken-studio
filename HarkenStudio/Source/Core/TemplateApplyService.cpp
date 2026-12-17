@@ -41,9 +41,15 @@ namespace {
 
 struct TemplateIdentityMap
 {
-    QHash<uint32_t, uint32_t> objects;
-    QHash<harken::studio::types::ObjectId, harken::studio::types::ObjectId> stableIds;
     QHash<QUuid, QUuid> guids;
+
+    harken::studio::types::ObjectId remapStableId(harken::studio::types::ObjectId id) const
+    {
+        const QUuid oldGuid = authoringUuid(id);
+        if (oldGuid.isNull()) return id;
+        const auto it = guids.constFind(oldGuid);
+        return it == guids.cend() ? id : runtimeObjectId(*it);
+    }
 };
 
 void syncParentRefs(ProjectItem* item, ProjectItem* parent)
@@ -58,13 +64,11 @@ void syncParentRefs(ProjectItem* item, ProjectItem* parent)
         syncParentRefs(child.get(), item);
 }
 
-void remintTree(ProjectData& project, ProjectItem* item, ProjectItem* parent,
+void remintTree(ProjectItem* item, ProjectItem* parent,
                 TemplateIdentityMap& identities)
 {
     if (!item) return;
-    const bool ok = DetachedItemBuilder::remintSubtree(
-        *item, [&project]() { return project.generateObjectID(); },
-        &identities.guids, &identities.objects, &identities.stableIds);
+    const bool ok = DetachedItemBuilder::remintSubtree(*item, &identities.guids);
     Q_ASSERT(ok);
     syncParentRefs(item, parent);
 }
@@ -79,7 +83,7 @@ void remapAttenuationReference(PlayablePropertyOccurrenceV1& properties,
     const auto* value = properties.value(propertyId);
     const auto* reference = value ? std::get_if<harken::studio::types::ObjectId>(value) : nullptr;
     if (reference)
-        properties.setValue(propertyId, identities.stableIds.value(*reference, *reference));
+        properties.setValue(propertyId, identities.remapStableId(*reference));
 }
 
 void remapAttenuationReferences(PlatformOverrideLedgerV1& ledger,
@@ -94,16 +98,17 @@ void remapTree(ProjectItem* item, const TemplateIdentityMap& identities)
     if (!item) return;
     if (auto* action = item->comp<VAction>()) {
         for (auto& step : action->steps) {
-            step.targetObjectID = identities.objects.value(
-                step.targetObjectID, step.targetObjectID);
-            step.quantize.referenceObjectID = identities.objects.value(
-                step.quantize.referenceObjectID, step.quantize.referenceObjectID);
+            step.targetGuid = identities.guids.value(step.targetGuid, step.targetGuid);
+            step.quantize.referenceGuid = identities.guids.value(
+                step.quantize.referenceGuid, step.quantize.referenceGuid);
         }
     }
     if (auto* mix = item->comp<VMixNode>()) {
         if (item->type == ProjectItem::Type::Bus) {
             for (auto& send : mix->sends)
-                send.targetBusID = identities.objects.value(send.targetBusID, send.targetBusID);
+                send.targetBusGuid = identities.guids.value(send.targetBusGuid, send.targetBusGuid);
+            for (auto& sidechain : mix->sidechains)
+                sidechain.targetBusGuid = identities.guids.value(sidechain.targetBusGuid, sidechain.targetBusGuid);
         }
         std::vector<ParameterBindingDef> bindings = mix->bindings.entries();
         for (auto& binding : bindings) {
@@ -472,11 +477,9 @@ bool TemplateApplyService::seedTemplateInto(
     }
 
     QHash<QUuid, ProjectItem*> authoredByGuid;
-    QHash<uint32_t, const ProjectItem*> authoredByObject;
     const auto collect = [&](auto&& self, ProjectItem* item) -> void {
         if (!item) return;
         authoredByGuid.insert(item->guid(), item);
-        authoredByObject.insert(item->objectID, item);
         for (const auto& child : item->children()) self(self, child.get());
     };
     for (const auto& value : pending) collect(collect, value.item.get());
@@ -519,8 +522,7 @@ bool TemplateApplyService::seedTemplateInto(
     for (const auto& value : pending) {
         const auto authoring = AuthoringPolicy::validateNewSubtree(
             *value.item, nullptr,
-            [&](const QUuid& guid) { return authoredByGuid.value(guid, nullptr); },
-            [&](uint32_t objectID) { return authoredByObject.value(objectID, nullptr); });
+            [&](const QUuid& guid) { return authoredByGuid.value(guid, nullptr); });
         if (!authoring) return setErr(authoring.message);
     }
 
@@ -531,7 +533,7 @@ bool TemplateApplyService::seedTemplateInto(
         const auto* action = item->comp<VAction>();
         if (!action) continue;
         const QString cycleError = EditorUtils::postActionCycleError(
-            item->objectID, action->steps, actionLookup);
+            item->guid(), action->steps, actionLookup);
         if (!cycleError.isEmpty()) return setErr(cycleError);
     }
 
@@ -543,14 +545,12 @@ bool TemplateApplyService::seedTemplateInto(
 
     const auto rootJson = templateData.toJson().value("bus").toObject();
 
-    const auto oldObjectId = project.nextObjectID;
     ProjectItem scratchMaster(master->name(), ProjectItem::Type::Bus);
     scratchMaster.attachDefaultComponents();
     for (const auto& c : rootJson.value("children").toArray()) {
         if (!c.isObject()) continue;
         if (!seedBusBranch(project, &scratchMaster, &scratchMaster,
                            master->children().size(), c.toObject(), serializer, error)) {
-            project.nextObjectID = oldObjectId;
             return false;
         }
     }
@@ -563,20 +563,12 @@ bool TemplateApplyService::seedTemplateInto(
     const QJsonObject masterAuthoring = templateData.bus.authoring;
     const QUuid sourceMasterGuid = QUuid::fromString(
         masterAuthoring.value(QStringLiteral("guid")).toString());
-    const uint32_t sourceMasterObjectId =
-        serializer.transientObjectIdForGuid(sourceMasterGuid);
-    const harken::studio::types::ObjectId sourceMasterStableId =
-        serializer.transientRuntimeStableIdForGuid(sourceMasterGuid);
-    if (sourceMasterObjectId != 0)
-        identities.objects.insert(sourceMasterObjectId, master->objectID);
-    if (!harken::studio::types::IsNull(sourceMasterStableId))
-        identities.stableIds.insert(sourceMasterStableId, master->runtimeId());
     if (!sourceMasterGuid.isNull())
         identities.guids.insert(sourceMasterGuid, master->guid());
     for (auto& branch : seededBusses)
-        remintTree(project, branch.get(), master, identities);
+        remintTree(branch.get(), master, identities);
     for (auto& value : pending)
-        remintTree(project, value.item.get(), nullptr, identities);
+        remintTree(value.item.get(), nullptr, identities);
     for (auto& branch : seededBusses) {
         remapTree(branch.get(), identities);
         remintSubentityStableIds(project, branch.get());
@@ -594,7 +586,6 @@ bool TemplateApplyService::seedTemplateInto(
             auto detached = project.registry().detach(*it);
             Q_ASSERT(detached != nullptr);
         }
-        project.nextObjectID = oldObjectId;
     };
     for (auto& branch : seededBusses) {
         const QUuid guid = branch->guid();

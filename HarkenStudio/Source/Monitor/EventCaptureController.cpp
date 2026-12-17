@@ -693,14 +693,14 @@ void EventCaptureController::notifyProjectObjectsChanged()
     emit projectObjectsChanged();
 }
 
-quint32 EventCaptureController::matchingProjectObject(const CapturedEvent& event) const
+QUuid EventCaptureController::matchingProjectObject(const CapturedEvent& event) const
 {
     if (!project_ || event.projectGuid.isNull() || event.projectGuid != QUuid(project_->projectId)
         || event.objectGuid.isNull() || runtimeObjectId(event.objectGuid) != event.objectId()) {
-        return 0;
+        return {};
     }
     const ObjectEntry* found = project_->registry().entry(authoringUuid(event.objectId()));
-    return (found && found->item) ? found->item->objectID : 0;
+    return (found && found->item) ? found->item->guid() : QUuid{};
 }
 
 QString EventCaptureController::matchingProjectObjectIconId(const CapturedEvent& event) const
@@ -710,7 +710,7 @@ QString EventCaptureController::matchingProjectObjectIconId(const CapturedEvent&
         return {};
     }
     const ObjectEntry* found = project_->registry().entry(authoringUuid(event.objectId()));
-    if (!found || !found->item || !found->item->objectID) return {};
+    if (!found || !found->item) return {};
     return QString::fromLatin1(iconLogicalIdForItem(*found->item));
 }
 

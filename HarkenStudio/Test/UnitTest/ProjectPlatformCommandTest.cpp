@@ -2,6 +2,7 @@
 #include "Core/Components/VConversion.h"
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/ObjectRegistry.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
@@ -355,7 +356,7 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
     server.setAppState(IPCServer::AppState::Ready);
     const auto created = server.dispatchCommand("create_bus", {{"name", "TransactionBus"}});
     ASSERT_EQ(created.value("status"), "ok") << QJsonDocument(created).toJson().toStdString();
-    auto* bus = manager().findBusItem(static_cast<uint32_t>(
+    auto* bus = LegacySessionHandles::findItemInCurrentProject(static_cast<uint32_t>(
         created.value("result").toObject().value("bus_id").toInteger()));
     auto* container = manager().createItem(nullptr, "TransactionContainer", ProjectItem::Type::Container);
     ASSERT_NE(bus, nullptr);
@@ -390,16 +391,16 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
             }
         }
         const auto initialized = server.dispatchCommand("set_bus_properties", {
-            {"bus_id", static_cast<qint64>(bus->objectID)}, {"pan", initial ? -0.25 : 0.0},
+            {"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}, {"pan", initial ? -0.25 : 0.0},
             {"mute", initial != 0}, {"solo", initial != 0}});
         ASSERT_EQ(initialized.value("status"), "ok") << QJsonDocument(initialized).toJson().toStdString();
         QVector<QJsonArray> cases;
         QJsonArray combined;
-        QJsonObject allBusFields{{"bus_id", static_cast<qint64>(bus->objectID)}};
+        QJsonObject allBusFields{{"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}};
         for (auto it = busPatch.begin(); it != busPatch.end(); ++it) {
             const QJsonValue value = it.value().isBool() ? QJsonValue(initial == 0) : it.value();
             const QJsonObject request{{"cmd", "set_bus_properties"},
-                {"args", QJsonObject{{"bus_id", static_cast<qint64>(bus->objectID)}, {it.key(), value}}}};
+                {"args", QJsonObject{{"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}, {it.key(), value}}}};
             cases.append(QJsonArray{request});
             allBusFields.insert(it.key(), value);
         }

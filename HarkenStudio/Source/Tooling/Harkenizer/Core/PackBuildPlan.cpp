@@ -103,7 +103,7 @@ void resolveMediaReferences(PackBuildPlan& plan, const MediaBuildSnapshot& snaps
         for (const auto* members : {&variant.closure.objects, &variant.closure.controlObjects})
             for (const auto& member : *members)
                 if (member.type == ProjectItem::Type::Sound)
-                    sounds.insert(member.stableId, closures.findObject(member.objectId));
+                    sounds.insert(member.stableId, closures.findObject(member.guid));
         for (const auto* entries : {&variant.closure.media, &variant.closure.controlMedia}) {
             for (const auto& entry : *entries) {
                 const auto key = std::make_tuple(entry.platform, entry.language, entry.soundStableId, entry.sourceEntryId);
@@ -184,7 +184,7 @@ bool localizedClosure(const ActionClosurePlan& closure, const ActionClosureBuild
     const auto localized = [&](const auto& members) {
         return std::any_of(members.begin(), members.end(), [&](const auto& member) {
             if (member.type != ProjectItem::Type::Sound) return false;
-            const ProjectItem* item = context.findObject(member.objectId);
+            const ProjectItem* item = context.findObject(member.guid);
             const auto* sound = item ? item->comp<VSound>() : nullptr;
             return sound && sound->distinguishLanguage;
         });

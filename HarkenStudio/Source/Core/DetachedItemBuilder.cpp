@@ -106,26 +106,17 @@ bool DetachedItemBuilder::rebindTree(ProjectItem& root, ProjectItem* parent)
 
 bool DetachedItemBuilder::remintSubtree(
     ProjectItem& root,
-    const std::function<uint32_t()>& nextObjectId,
-    QHash<QUuid, QUuid>* guidMap,
-    QHash<uint32_t, uint32_t>* objectIdMap,
-    QHash<harken::studio::types::ObjectId, harken::studio::types::ObjectId>* stableIdMap)
+    QHash<QUuid, QUuid>* guidMap)
 {
     if (root.parent_ != nullptr || !isSubtreeDetached(root)) return false;
     std::function<void(ProjectItem*, ProjectItem*)> walk =
         [&](ProjectItem* node, ProjectItem* expectedParent) {
             if (!node) return;
             const QUuid oldGuid = node->guid_;
-            const uint32_t oldObjectId = node->objectID;
-            const auto oldStableId = node->runtimeId();
             node->guid_ = QUuid::createUuid();
             node->name_ = node->name_.normalized(QString::NormalizationForm_C);
             node->parent_ = expectedParent;
-            if (nextObjectId) node->objectID = nextObjectId();
             if (guidMap && !oldGuid.isNull()) guidMap->insert(oldGuid, node->guid_);
-            if (objectIdMap && oldObjectId != 0) objectIdMap->insert(oldObjectId, node->objectID);
-            if (stableIdMap && !harken::studio::types::IsNull(oldStableId))
-                stableIdMap->insert(oldStableId, node->runtimeId());
             for (const auto& child : node->children_)
                 walk(child.get(), node);
         };

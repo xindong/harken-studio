@@ -1,6 +1,7 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../ProjectManager.h"
 #include "../NameValidator.h"
@@ -28,11 +29,7 @@ namespace harken::studio {
 
 
 ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
 uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                         const QString& path,
-                                         uint32_t objectID);
 const ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
 
 
@@ -144,7 +141,7 @@ void registerEditorActions(ActionManager& mgr,
                 {"name", actionItem->name()},
                 {"guid", actionItem->guid().toString(QUuid::WithoutBraces)},
                 {"object_id", static_cast<qint64>(itemShortID(actionItem))},
-                {"authoring_handle", static_cast<qint64>(actionItem->objectID)}
+                {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(actionItem))}
             }};
         };
         mgr.registerAction(def);

@@ -74,21 +74,17 @@ void SelectionRouter::onProjectItemSelected(ProjectItem* item)
     routeSelection(item, false, nullptr, items, source);
 }
 
-void SelectionRouter::onBlueprintNodeSelected(uint32_t anchorId)
+void SelectionRouter::onBlueprintNodeSelected(const QUuid& anchorGuid)
 {
-    auto& manager = ProjectManager::instance();
-    auto* item = manager.findItemByObjectID(anchorId);
-    if (!item) item = manager.findBusItem(anchorId);
+    auto* item = ProjectManager::instance().findItemByGuid(anchorGuid);
     const auto placement = blueprintCanvas_->selectedPlacementContext();
     routeSelection(item, false, placement ? &*placement : nullptr,
                     blueprintCanvas_->selectedProjectItems(), blueprintCanvas_);
 }
 
-void SelectionRouter::onBlueprintNodeDoubleClicked(uint32_t anchorId)
+void SelectionRouter::onBlueprintNodeDoubleClicked(const QUuid& anchorGuid)
 {
-    auto& manager = ProjectManager::instance();
-    auto* item = manager.findItemByObjectID(anchorId);
-    if (!item) item = manager.findBusItem(anchorId);
+    auto* item = ProjectManager::instance().findItemByGuid(anchorGuid);
     const auto placement = blueprintCanvas_->selectedPlacementContext();
     activateItem(item, placement ? &*placement : nullptr);
 }
@@ -204,7 +200,7 @@ void SelectionRouter::routeSelection(ProjectItem* item, bool reveal,
                 case ProjectItem::Type::Bus:
                 {
                     if (item->comp<VBus>()) {
-                        host_->syncBusSelectionViews(item->objectID);
+                        host_->syncBusSelectionViews(item->guid());
                     } else {
                         surfaceInspector = false;
                     }

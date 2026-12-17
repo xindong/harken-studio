@@ -194,7 +194,7 @@ VariableRangeEditPlan prepare(const ProjectData& project, const ProjectItem& var
             auto steps = action->steps;
             bool changed = false;
             for (auto& step : steps) {
-                if (step.type != VActionStep::Type::SetVariable || step.targetObjectID != variable.objectID)
+                if (step.type != VActionStep::Type::SetVariable || step.targetGuid != variable.guid())
                     continue;
                 const float updated = valueFor(step.value);
                 changed |= updated != step.value;

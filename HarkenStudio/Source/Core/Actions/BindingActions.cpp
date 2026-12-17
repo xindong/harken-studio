@@ -1,6 +1,7 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../BindingEditing.h"
 #include "../CurveSemantics.h"
@@ -16,9 +17,9 @@
 namespace harken::studio {
 
 ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                         const QString& path,
-                                         uint32_t objectID);
+ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
+                                       const QString& path,
+                                       uint32_t handle);
 uint32_t itemShortID(const ProjectItem* item);
 
 namespace {
@@ -87,7 +88,7 @@ ProjectItem* resolveBindingHost(const QJsonObject& args)
         args.value(QStringLiteral("object_id")).toInteger(
             static_cast<qint64>(args.value(QStringLiteral("object_id")).toDouble(0))));
     if (!path.isEmpty() || objectId != 0)
-        return resolveItemByPathOrObjectID(project, path, objectId);
+        return resolveItemByPathOrHandle(project, path, objectId);
     return nullptr;
 }
 
@@ -97,7 +98,7 @@ QJsonObject hostData(const ProjectItem* item)
         {QStringLiteral("guid"), item->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)}
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))}
     };
 }
 

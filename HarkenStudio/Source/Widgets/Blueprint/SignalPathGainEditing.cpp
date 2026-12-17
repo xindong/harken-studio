@@ -2,6 +2,7 @@
 #include "../../Core/ObjectRegistry.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AudioEngine.h"
 #include "Core/BusRouteGraph.h"
 #include "Core/Components/VMixNode.h"
@@ -323,7 +324,7 @@ std::optional<float> signalPathGainValue(
         const auto sends = effectiveBusSends(*provider, scope);
         if (!sends) return {};
         for (const auto& send : *sends)
-            if (send.targetBusID == bus->objectID && send.type == edge.type && send.duckTarget == edge.duckTarget)
+            if (send.targetBusGuid == bus->guid() && send.type == edge.type && send.duckTarget == edge.duckTarget)
                 return send.sendLevel;
         return {};
     }
@@ -354,7 +355,6 @@ struct SignalPathGainEditSession::State {
     bool duckTarget = false;
     QUuid target;
     QUuid bus;
-    uint32_t targetBusID = 0;
     uint8_t property = 0;
     std::vector<GroupTarget> targets;
     std::vector<std::pair<QUuid, harken::studio::project_schema::AuthoringGuid>> routes;
@@ -406,7 +406,6 @@ SignalPathGainEditSession::SignalPathGainEditSession(
     auto* target = manager.findItemByGuid(state.target);
     auto* provider = manager.findItemByGuid(edge.routingSource->objectGuid);
     if (!provider || !target) return;
-    state.targetBusID = target->objectID;
     const auto current = currentWorldPlatformScope(state.context);
     std::set<QUuid> observed;
     const auto observe = [&](const ProjectItem* item) {
@@ -424,7 +423,7 @@ SignalPathGainEditSession::SignalPathGainEditSession(
         const auto& rows = state.type == SendType::Sidechain ? routes->sidechains : routes->sends;
         const auto row = std::find_if(rows.begin(), rows.end(), [&](const BusRoute& entry) {
             const auto route = entry.forPlatform(platform);
-            return route.targetBusID == target->objectID && route.duckTarget == state.duckTarget;
+            return route.targetBusGuid == target->guid() && route.duckTarget == state.duckTarget;
         });
         if (row == rows.end()) return;
         state.busRow = row->id;
@@ -608,7 +607,7 @@ void SignalPathGainEditSession::commit()
         if (*state.routesAfter == *state.routesBefore || !restoreBusSendState(*item, *state.routesBefore)) return;
         const bool sidechain = state.type == SendType::Sidechain;
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            QJsonObject{{QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+            QJsonObject{{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
                         {QStringLiteral("property"), sidechain ? QStringLiteral("sidechains") : QStringLiteral("sends")},
                         {QStringLiteral("value"), VMixNode::routesToVariant(
                              sidechain ? state.routesAfter->sidechains : state.routesAfter->sends, sidechain).toJsonArray()}},

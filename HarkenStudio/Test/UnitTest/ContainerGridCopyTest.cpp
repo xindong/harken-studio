@@ -2,6 +2,7 @@
 #include "Components/VSelection.h"
 #include "Components/VVariable.h"
 #include "GridSemantics.h"
+#include "IPC/LegacySessionHandles.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
 #include "UndoCommands.h"
@@ -94,7 +95,7 @@ protected:
             QStringLiteral("set_item_property"),
             QJsonObject{
                 {QStringLiteral("authoring_handle"),
-                 static_cast<qint64>(owner->objectID)},
+                 static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(owner))},
                 {QStringLiteral("property"), name},
                 {QStringLiteral("value"), value}},
             ActionSource::GUI);

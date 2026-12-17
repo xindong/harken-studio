@@ -1,6 +1,7 @@
 #include "EffectsSectionProvider.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VEffect.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/ItemTypeCatalog.h"
@@ -249,7 +250,7 @@ private:
         const auto platform = PlatformLocalState::editScope(
             *ProjectManager::instance().currentProject(), *item, chainAddress(), context_);
         auto args = grouped_ ? groupView_.actionArgs(platform) : QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+            {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
             {QStringLiteral("property"), QStringLiteral("effects")}};
         args.insert(grouped_ ? QStringLiteral("effects") : QStringLiteral("value"), ledger.toJson());
         if (!grouped_ && platform)
@@ -263,9 +264,9 @@ private:
         return success;
     }
 
-    bool canSelect(uint32_t objectID) const
+    bool canSelect(const QUuid& targetGuid) const
     {
-        const auto* target = ProjectManager::instance().findItemByObjectID(objectID);
+        const auto* target = ProjectManager::instance().findItemByGuid(targetGuid);
         return canEdit() && isCurrentContext() && target
             && target->type == ProjectItem::Type::Effect;
     }
@@ -286,17 +287,19 @@ private:
         SelectorRequest request;
         request.title = tr("Select Effect");
         request.filterType = ProjectItem::Type::Effect;
-        request.isSelectable = [self, generation](uint32_t objectID) {
-            return self && self->generation_ == generation && self->canSelect(objectID);
+        request.isSelectable = [self, generation](const RefId& ref) {
+            return self && self->generation_ == generation
+                && ref.domain == RefDomain::ProjectObject && self->canSelect(ref.guid);
         };
-        request.onSelected = [self, generation, guid](uint32_t objectID) {
-            if (!self || self->generation_ != generation || !self->canSelect(objectID)) return;
+        request.onSelected = [self, generation, guid](const RefId& ref) {
+            if (!self || self->generation_ != generation
+                || ref.domain != RefDomain::ProjectObject || !self->canSelect(ref.guid)) return;
             if (!guid.isNull()) {
-                self->replaceEffect(guid, objectID);
+                self->replaceEffect(guid, ref.guid);
                 return;
             }
             if (self->effects_.size() >= EffectChainLedger::kCapacity) return;
-            const auto* target = ProjectManager::instance().findItemByObjectID(objectID);
+            const auto* target = ProjectManager::instance().findItemByGuid(ref.guid);
             auto effects = self->effects_.entries();
             EffectEntry effect;
             effect.guid = QUuid::createUuid();
@@ -311,10 +314,10 @@ private:
         SelectorWindow::open(request, guid.isNull() ? static_cast<QWidget*>(add_) : this);
     }
 
-    void replaceEffect(const QUuid& guid, uint32_t objectID)
+    void replaceEffect(const QUuid& guid, const QUuid& targetGuid)
     {
-        if (!canSelect(objectID)) return;
-        const auto* target = ProjectManager::instance().findItemByObjectID(objectID);
+        if (!canSelect(targetGuid)) return;
+        const auto* target = ProjectManager::instance().findItemByGuid(targetGuid);
         auto effects = effects_.entries();
         const auto found = std::find_if(effects.begin(), effects.end(),
             [&guid](const EffectEntry& effect) { return effect.guid == guid; });
@@ -592,12 +595,15 @@ private:
                     reference->setEditGuard([this, generation] {
                         return generation == generation_ && canEdit() && isCurrentContext();
                     });
-                    reference->setIsSelectable([this](uint32_t id) { return canSelect(id); });
-                    if (target) reference->setCurrentObjectID(target->objectID);
+                    reference->setIsSelectable([this](const RefId& ref) {
+                        return ref.domain == RefDomain::ProjectObject && canSelect(ref.guid);
+                    });
+                    if (target) reference->setCurrentGuid(target->guid());
                     else reference->setUnresolvedReference(effect.effectGuid.toString(QUuid::WithoutBraces));
-                    connect(reference, &ObjectRefWidget::objectChanged, this,
-                        [this, generation, guid](uint32_t objectID) {
-                            if (generation == generation_) replaceEffect(guid, objectID);
+                    connect(reference, &ObjectRefWidget::refChanged, this,
+                        [this, generation, guid](const RefId& ref) {
+                            if (generation == generation_ && ref.domain == RefDomain::ProjectObject)
+                                replaceEffect(guid, ref.guid);
                         });
                     effectCell->addWidget(reference);
                 }

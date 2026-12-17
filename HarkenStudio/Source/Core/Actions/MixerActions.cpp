@@ -1,6 +1,7 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../AudioEngine.h"
 #include "../BusRouteGraph.h"
@@ -34,6 +35,11 @@ std::optional<float> readSendLevel(const QJsonObject& args)
     return level;
 }
 
+ProjectItem* findBusByLegacyHandle(ProjectManager& pm, uint32_t handle)
+{
+    return LegacySessionHandles::findBus(pm.currentProject(), handle);
+}
+
 void restoreSendState(const BusSendState& state)
 {
     auto& manager = ProjectManager::instance();
@@ -42,7 +48,7 @@ void restoreSendState(const BusSendState& state)
     item->markDirty();
     ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
         harkenplayableproperties::PlayablePropertyIdV1::Sends));
-    emit manager.busChanged(item->objectID, QStringLiteral("send"));
+    emit manager.busChanged(item->guid(), QStringLiteral("send"));
 }
 
 }
@@ -76,7 +82,7 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
         || std::trunc(busIdNumber) != busIdNumber)
         return {false, {}, "INVALID_ARGS", "bus_id must be a positive uint32 integer"};
     const auto busId = static_cast<uint32_t>(busIdNumber);
-    auto* busItem = pm.findBusItem(busId);
+    auto* busItem = findBusByLegacyHandle(pm, busId);
     auto* bus = busItem ? busItem->comp<VBus>() : nullptr;
     auto* mix = busItem ? busItem->comp<VMixNode>() : nullptr;
     if (!bus || !mix)
@@ -157,7 +163,7 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
             *item, *locator, field->id, *state, std::nullopt);
     };
 
-    auto undoFn = [busId, busGuid,
+    auto undoFn = [busGuid,
                    hasVolume, hasPitch, hasPan, hasObv,
                    oldVolume, oldPitch, oldPan, oldObv,
                    restorePlayable]() {
@@ -165,49 +171,49 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
         auto live = [&](const QString& propertyName) {
             if (ProjectItem* item = pmm.findItemByGuid(busGuid)) {
                 pmm.pushBusPropertyLive(item, propertyName);
-                emit pmm.busChanged(item->objectID, propertyName);
+                emit pmm.busChanged(item->guid(), propertyName);
             }
         };
         if (hasVolume) {
             if (!restorePlayable(QStringLiteral("volume"), oldVolume))
-                pmm.setBusVolumeInternal(busId, 0.0f);
+                pmm.setBusVolumeInternal(busGuid, 0.0f);
             else
                 live(QStringLiteral("volume"));
         }
         if (hasPitch) {
             if (!restorePlayable(QStringLiteral("pitch"), oldPitch))
-                pmm.setBusPitchInternal(busId, 0.0f);
+                pmm.setBusPitchInternal(busGuid, 0.0f);
             else
                 live(QStringLiteral("pitch"));
         }
-        if (hasPan) pmm.setBusPanInternal(busId, oldPan);
+        if (hasPan) pmm.setBusPanInternal(busGuid, oldPan);
         if (hasObv) {
             if (!restorePlayable(QStringLiteral("outputBusVolume"), oldObv))
-                pmm.setBusOutputBusVolumeInternal(busId, 0.0f);
+                pmm.setBusOutputBusVolumeInternal(busGuid, 0.0f);
             else
                 live(QStringLiteral("outputBusVolume"));
         }
     };
-    auto redoFn = [busId,
+    auto redoFn = [busGuid,
                    hasVolume, hasPitch, hasPan, hasObv,
                    newVolume, newPitch, newPan, newObv]() {
         auto& pmm = ProjectManager::instance();
-        if (hasVolume) pmm.setBusVolumeInternal(busId, newVolume);
-        if (hasPitch) pmm.setBusPitchInternal(busId, newPitch);
-        if (hasPan) pmm.setBusPanInternal(busId, newPan);
-        if (hasObv) pmm.setBusOutputBusVolumeInternal(busId, newObv);
+        if (hasVolume) pmm.setBusVolumeInternal(busGuid, newVolume);
+        if (hasPitch) pmm.setBusPitchInternal(busGuid, newPitch);
+        if (hasPan) pmm.setBusPanInternal(busGuid, newPan);
+        if (hasObv) pmm.setBusOutputBusVolumeInternal(busGuid, newObv);
     };
 
-    const bool applied = (!hasVolume || pm.setBusVolumeInternal(busId, newVolume, originator))
-        && (!hasPitch || pm.setBusPitchInternal(busId, newPitch, originator))
-        && (!hasPan || pm.setBusPanInternal(busId, newPan, originator))
-        && (!hasMute || pm.setBusMuteInternal(busId, args["mute"].toBool(), originator))
-        && (!hasSolo || pm.setBusSoloInternal(busId, args["solo"].toBool(), originator))
-        && (!hasObv || pm.setBusOutputBusVolumeInternal(busId, newObv, originator));
+    const bool applied = (!hasVolume || pm.setBusVolumeInternal(busGuid, newVolume, originator))
+        && (!hasPitch || pm.setBusPitchInternal(busGuid, newPitch, originator))
+        && (!hasPan || pm.setBusPanInternal(busGuid, newPan, originator))
+        && (!hasMute || pm.setBusMuteInternal(busGuid, args["mute"].toBool(), originator))
+        && (!hasSolo || pm.setBusSoloInternal(busGuid, args["solo"].toBool(), originator))
+        && (!hasObv || pm.setBusOutputBusVolumeInternal(busGuid, newObv, originator));
     if (!applied) {
         undoFn();
-        if (hasMute) pm.setBusMuteInternal(busId, oldMute, originator);
-        if (hasSolo) pm.setBusSoloInternal(busId, oldSolo, originator);
+        if (hasMute) pm.setBusMuteInternal(busGuid, oldMute, originator);
+        if (hasSolo) pm.setBusSoloInternal(busGuid, oldSolo, originator);
         return {false, {}, "SET_PROPERTY_FAILED", "Bus property update failed; previous values were restored"};
     }
     if (changedCount == 0) return r;
@@ -241,9 +247,9 @@ void registerMixerActions(ActionManager& mgr,
             if (!args["mute"].isBool())
                 return {false, {}, "INVALID_ARGS", "mute is required and must be a boolean"};
             bool mute = args["mute"].toBool();
-            const uint32_t busId = selected.item->objectID;
+            const QUuid busGuid = selected.item->guid();
 
-            if (!ProjectManager::instance().setBusMuteInternal(busId, mute))
+            if (!ProjectManager::instance().setBusMuteInternal(busGuid, mute))
                 return {false, {}, "SET_PROPERTY_FAILED", "Failed to write bus mute"};
 
             ActionResult r;
@@ -269,9 +275,9 @@ void registerMixerActions(ActionManager& mgr,
             if (!args["solo"].isBool())
                 return {false, {}, "INVALID_ARGS", "solo is required and must be a boolean"};
             bool solo = args["solo"].toBool();
-            const uint32_t busId = selected.item->objectID;
+            const QUuid busGuid = selected.item->guid();
 
-            if (!ProjectManager::instance().setBusSoloInternal(busId, solo))
+            if (!ProjectManager::instance().setBusSoloInternal(busGuid, solo))
                 return {false, {}, "SET_PROPERTY_FAILED", "Failed to write bus solo"};
 
             ActionResult r;
@@ -298,9 +304,9 @@ void registerMixerActions(ActionManager& mgr,
 
             QString name = args["name"].toString("New Bus");
             uint32_t parentBusId = static_cast<uint32_t>(args["parent_bus_id"].toInteger(
-                static_cast<qint64>(harken::studio::kMasterBusID)));
+                static_cast<qint64>(LegacySessionHandles::kMasterBusAlias)));
 
-            ProjectItem* parent = pm.findBusItem(parentBusId);
+            ProjectItem* parent = findBusByLegacyHandle(pm, parentBusId);
             if (!parent)
                 return {false, {}, "CREATE_FAILED",
                         QString("Parent bus ID %1 not found").arg(parentBusId)};
@@ -320,7 +326,7 @@ void registerMixerActions(ActionManager& mgr,
             ActionResult r;
             r.success = true;
             r.data = QJsonObject{
-                {"bus_id", static_cast<qint64>(busItem->objectID)},
+                {"bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(pm.currentProject(), busItem))},
                 {"name", busItem->name()},
                 {"parent_bus_id", static_cast<qint64>(parentBusId)}
             };
@@ -342,7 +348,7 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT", "No project open"};
 
             uint32_t busId = static_cast<uint32_t>(args["bus_id"].toInteger());
-            ProjectItem* busItem = pm.findBusItem(busId);
+            ProjectItem* busItem = findBusByLegacyHandle(pm, busId);
             if (!busItem)
                 return {false, {}, "DELETE_FAILED", QString("Bus ID %1 not found").arg(busId)};
 
@@ -372,9 +378,9 @@ void registerMixerActions(ActionManager& mgr,
             uint32_t busId = static_cast<uint32_t>(args["bus_id"].toInteger());
             uint32_t newParentId = static_cast<uint32_t>(args["new_parent_bus_id"].toInteger());
 
-            auto* busItem = pm.findBusItem(busId);
+            auto* busItem = findBusByLegacyHandle(pm, busId);
             if (!busItem) return {false, {}, "BUS_NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
-            auto* newParent = pm.findBusItem(newParentId);
+            auto* newParent = findBusByLegacyHandle(pm, newParentId);
             if (!newParent) return {false, {}, "BUS_NOT_FOUND", QString("Parent bus ID %1 not found").arg(newParentId)};
 
             if (!pm.moveItem(busItem, newParent))
@@ -406,12 +412,9 @@ void registerMixerActions(ActionManager& mgr,
             uint32_t busId = static_cast<uint32_t>(args["bus_id"].toInteger());
             QString newName = args["new_name"].toString();
 
-            auto* busItem = pm.findBusItem(busId);
+            auto* busItem = findBusByLegacyHandle(pm, busId);
             if (!busItem) return {false, {}, "BUS_NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
 
-            // Surface the specific validation reason (e.g. ASCII-only) so an AI
-            // caller can correct the name instead of only seeing a generic
-            // rename failure.
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(newName, ProjectItem::Type::Bus, &vr))
                 return {false, {}, "INVALID_NAME", NameValidator::resultMessage(vr)};
@@ -456,21 +459,22 @@ void registerMixerActions(ActionManager& mgr,
             bool duckTarget;
             if (!readSendRoute(args, type, duckTarget))
                 return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
-            auto* targetBus = ProjectManager::instance().findVBus(targetBusId);
-            if (!targetBus)
+            auto& pm = ProjectManager::instance();
+            auto* targetBusItem = findBusByLegacyHandle(pm, targetBusId);
+            if (!targetBusItem || !targetBusItem->comp<VBus>())
                 return {false, {}, "BUS_NOT_FOUND", QString("Send target bus %1 not found").arg(targetBusId)};
-            if (srcBusItem->objectID == targetBusId)
+            if (srcBusItem->guid() == targetBusItem->guid())
                 return {false, {}, "INVALID_ARGS", "src_bus and target_bus_id cannot be the same bus"};
 
             const auto level = readSendLevel(args);
             if (!level)
                 return {false, {}, "INVALID_ARGS", "level must be a finite, non-negative linear gain"};
-            const uint32_t srcBusId = srcBusItem->objectID;
+            const uint32_t srcBusId = LegacySessionHandles::handleFor(pm.currentProject(), srcBusItem);
             const auto before = captureBusSendState(*srcBusItem);
             if (!before)
                 return {false, {}, "INVALID_SEND_STATE", "Unable to read Send configuration"};
 
-            if (!ProjectManager::instance().upsertSendInternal(srcBusId, targetBusId, *level, type, duckTarget))
+            if (!pm.upsertSendInternal(srcBusItem->guid(), targetBusItem->guid(), *level, type, duckTarget))
                 return {false, {}, "SEND_REJECTED",
                         QString("Send %1 -> %2 rejected: invalid volume, target, output conflict, or routing cycle")
                             .arg(srcBusName).arg(targetBusId)};
@@ -522,14 +526,17 @@ void registerMixerActions(ActionManager& mgr,
             if (!readSendRoute(args, type, duckTarget))
                 return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
 
-            const uint32_t srcBusId = srcBusItem->objectID;
+            auto& pm = ProjectManager::instance();
+            auto* targetBusItem = findBusByLegacyHandle(pm, targetBusId);
+            const QUuid targetBusGuid = targetBusItem ? targetBusItem->guid() : QUuid();
+            const uint32_t srcBusId = LegacySessionHandles::handleFor(pm.currentProject(), srcBusItem);
             const auto before = captureBusSendState(*srcBusItem);
             if (!before)
                 return {false, {}, "INVALID_SEND_STATE", "Unable to read Send configuration"};
-            if (!findBusRoute(*before, targetBusId, type, duckTarget))
+            if (targetBusGuid.isNull() || !findBusRoute(*before, targetBusGuid, type, duckTarget))
                 return {false, {}, "SEND_NOT_FOUND",
                         QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
-            if (!ProjectManager::instance().removeSendInternal(srcBusId, targetBusId, type, duckTarget))
+            if (!pm.removeSendInternal(srcBusItem->guid(), targetBusGuid, type, duckTarget))
                 return {false, {}, "SEND_REJECTED", "Unable to remove Send"};
 
             ActionResult r;
@@ -582,24 +589,30 @@ void registerMixerActions(ActionManager& mgr,
             if (!level)
                 return {false, {}, "INVALID_ARGS", "level must be a finite, non-negative linear gain"};
 
+            auto& pm = ProjectManager::instance();
+            auto* targetBusItem = findBusByLegacyHandle(pm, targetBusId);
+            const QUuid targetBusGuid = targetBusItem ? targetBusItem->guid() : QUuid();
             const auto state = captureBusSendState(*srcBusItem);
-            const auto route = state ? findBusRoute(*state, targetBusId, type, duckTarget) : std::nullopt;
+            const auto route = (state && !targetBusGuid.isNull())
+                ? findBusRoute(*state, targetBusGuid, type, duckTarget) : std::nullopt;
             if (!route)
                 return {false, {}, "SEND_NOT_FOUND",
                         QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
             const float oldLevel = VMixNode::dbToLinear(route->sendLevelDb);
 
-            const uint32_t srcBusId = srcBusItem->objectID;
-            if (!ProjectManager::instance().upsertSendInternal(srcBusId, targetBusId, *level, type, duckTarget))
+            const uint32_t srcBusId = LegacySessionHandles::handleFor(pm.currentProject(), srcBusItem);
+            const QUuid srcBusGuid = srcBusItem->guid();
+            if (!pm.upsertSendInternal(srcBusGuid, targetBusGuid, *level, type, duckTarget))
                 return {false, {}, "SEND_REJECTED", "Unable to update Send"};
 
             UndoRedoManager::instance().push(
-                new BusPropertyChangeCommand(srcBusId,
-                    QString("sendLevel_%1_%2_%3").arg(targetBusId).arg(sendTypeName(type)).arg(duckTarget),
+                new BusPropertyChangeCommand(srcBusGuid,
+                    QString("sendLevel_%1_%2_%3").arg(targetBusGuid.toString(QUuid::WithoutBraces))
+                        .arg(sendTypeName(type)).arg(duckTarget),
                     static_cast<double>(oldLevel), static_cast<double>(*level),
-                    [targetBusId, type, duckTarget](uint32_t bID, const QVariant& val) {
+                    [targetBusGuid, type, duckTarget](const QUuid& bGuid, const QVariant& val) {
                         float lvl = val.toFloat();
-                        ProjectManager::instance().upsertSendInternal(bID, targetBusId, lvl, type, duckTarget);
+                        ProjectManager::instance().upsertSendInternal(bGuid, targetBusGuid, lvl, type, duckTarget);
                     },
                     QObject::tr("Set Send Level")));
 
@@ -654,7 +667,7 @@ void registerMixerActions(ActionManager& mgr,
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             auto* busItem = selected.item;
             QJsonObject busArgs;
-            busArgs.insert("bus_id", static_cast<qint64>(busItem->objectID));
+            busArgs.insert("bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(pm.currentProject(), busItem)));
             busArgs.insert("pitch", cents);
             ActionResult r = applyBusPropertiesArgs(
                 busArgs, ActionManager::instance().executeOriginator());
@@ -686,7 +699,7 @@ void registerMixerActions(ActionManager& mgr,
             if (!dbValue.isDouble() || !std::isfinite(db))
                 return {false, {}, "INVALID_ARGS", "db is required and must be a finite number"};
             ActionResult r = applyBusPropertiesArgs(
-                {{"bus_id", static_cast<qint64>(busItem->objectID)}, {"volume", db}},
+                {{"bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(pm.currentProject(), busItem))}, {"volume", db}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
             r.data = QJsonObject{{"bus", busItem->name()}, {"bus_guid", busItem->guid().toString(QUuid::WithoutBraces)},
@@ -777,7 +790,7 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "NO_AUDIO_COMPONENT", "Item has no VMixNode"};
 
             ActionResult r = applyBusPropertiesArgs(
-                {{"bus_id", static_cast<qint64>(item->objectID)}, {"outputBusVolume", volume}},
+                {{"bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))}, {"outputBusVolume", volume}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
 

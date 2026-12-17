@@ -34,13 +34,11 @@ namespace {
 std::shared_ptr<ProjectItem> makeItem(ObjectRegistry& registry,
                                       const QString& name,
                                       ProjectItem::Type type,
-                                      uint32_t objectId,
+                                      uint32_t,
                                       harken::studio::types::ObjectId stableId)
 {
-    auto item = registry.create(
+    return registry.create(
         type, name, harken::studio::authoringUuid(harkentest::StudioObjectId(stableId)));
-    item->objectID = objectId;
-    return item;
 }
 
 ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
@@ -48,7 +46,6 @@ ProjectData makeRandomProject(std::shared_ptr<ProjectItem>* outContainer,
 {
     ProjectData project = HarkenTest::projectWithPlatforms(
         {QStringLiteral("Windows"), QStringLiteral("Android")});
-    project.nextObjectID = 6;
 
     auto& registry = project.registry();
     auto master = makeItem(registry, QStringLiteral("Master"), ProjectItem::Type::Bus,
@@ -159,7 +156,7 @@ TEST(CurrentWorldProjectAdapter, BusDuckingUsesSelectedPlatformAndFullWidthHandl
     ASSERT_TRUE(project.registry().attach(target, master->guid()));
     const auto windows = HarkenTest::PlatformIds::Windows;
     source->comp<VMixNode>()->sidechains = {
-        {QUuid::createUuid(), target->objectID, -6.0f, true, {{windows, {.sendLevelDb = -12.0f}}}}};
+        {QUuid::createUuid(), target->guid(), -6.0f, true, {{windows, {.sendLevelDb = -12.0f}}}}};
     CurrentWorldBuildOptions options;
     QString error;
     const auto shared = buildCurrentWorldSyncRequest(project, std::nullopt, &error, nullptr, &options, 1);
@@ -199,32 +196,27 @@ TEST(CurrentWorldProjectAdapter, BusIdentityIndexIgnoresHandleValueAndSiblingOrd
     ASSERT_TRUE(project.registry().attach(matching, master->guid()));
     ASSERT_TRUE(project.registry().attach(distinct, master->guid()));
 
-    const auto verify = [&](std::uint32_t handle,
-                            harken::studio::types::ObjectId expectedId) {
+    const auto verify = [&](harken::studio::types::ObjectId expectedId) {
         QString error;
         const auto request = buildCurrentWorldSyncRequest(project, std::nullopt, &error);
         ASSERT_NE(request, nullptr) << error.toStdString();
         ASSERT_NE(request->identityIndex, nullptr);
-        const auto* byHandle = request->identityIndex->findBySourceHandle(
-            harken::studio::project_schema::RuntimeIdentityKindV1::Bus, handle);
         const auto* byStableId = request->identityIndex->find(expectedId);
-        ASSERT_NE(byHandle, nullptr);
         ASSERT_NE(byStableId, nullptr);
-        EXPECT_EQ(byHandle, byStableId);
-        EXPECT_EQ(byHandle->stableId, expectedId);
-        EXPECT_EQ(byHandle->authoringGuid, expectedId);
+        EXPECT_EQ(byStableId->stableId, expectedId);
+        EXPECT_EQ(byStableId->authoringGuid, expectedId);
         ASSERT_NE(request->busResult, nullptr);
         EXPECT_NE(std::find(request->busResult->idSet.ids.begin(),
                             request->busResult->idSet.ids.end(), expectedId),
                   request->busResult->idSet.ids.end());
     };
-    verify(kMatchingHandle, kMatchingId);
-    verify(kDistinctHandle, kDistinctId);
+    verify(kMatchingId);
+    verify(kDistinctId);
 
     ASSERT_TRUE(project.registry().reorderChildren(
         master->guid(), {master->children()[1], master->children()[0]}));
-    verify(kMatchingHandle, kMatchingId);
-    verify(kDistinctHandle, kDistinctId);
+    verify(kMatchingId);
+    verify(kDistinctId);
 }
 
 TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringBeyondDefaultCapacity)
@@ -243,7 +235,8 @@ TEST(CurrentWorldProjectAdapter, SelectionHistoryAndOccurrencesSurviveAuthoringB
     selection->behavior = *restored;
     EXPECT_EQ(64, ContainerBehaviorSemantics::effectiveAvoidRepeat(*selection, std::nullopt));
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
-    for (const auto& child : container->children()) revisions.emplace(child->runtimeId(), 100 + child->objectID);
+    std::uint64_t rev = 100;
+    for (const auto& child : container->children()) revisions.emplace(child->runtimeId(), ++rev);
     CurrentWorldBuildOptions options;
     options.soundContentRevisions = &revisions;
     QString error;
@@ -286,8 +279,9 @@ TEST(CurrentWorldProjectAdapter, PublicationSettingsPreservePreviewWorld)
     std::shared_ptr<ProjectItem> sound;
     auto project = makeRandomProject(&container, &sound);
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
+    std::uint64_t rev = 100;
     for (const auto& child : container->children())
-        revisions.emplace(child->runtimeId(), 100 + child->objectID);
+        revisions.emplace(child->runtimeId(), ++rev);
     CurrentWorldBuildOptions options;
     options.soundContentRevisions = &revisions;
     const auto scope = HarkenTest::PlatformIds::Windows;
@@ -327,8 +321,9 @@ TEST(CurrentWorldProjectAdapter, ScalarUpdatesMatchFullCompilationAcrossPlatform
     const auto original = Authoring::readProperty(*sound, *soundLocator, volume, std::nullopt);
     ASSERT_TRUE(original);
     std::unordered_map<harken::studio::types::ObjectId, std::uint64_t> revisions;
+    std::uint64_t rev = 100;
     for (const auto& child : container->children())
-        revisions.emplace(child->runtimeId(), 100 + child->objectID);
+        revisions.emplace(child->runtimeId(), ++rev);
     CurrentWorldBuildOptions options;
     options.soundContentRevisions = &revisions;
     bridge::CurrentWorldSyncToken token{17, 1, 3, 1};

@@ -42,6 +42,8 @@ add_library(harken_studio_core STATIC
     FileWatcher.cpp
     FileWatcher.h
     IPCBinaryProtocol.h
+    IPC/LegacySessionHandles.cpp
+    IPC/LegacySessionHandles.h
     ProjectManager_RuntimeSync.cpp
     RuntimeSyncCoordinator.cpp
     RuntimeSyncCoordinator.h

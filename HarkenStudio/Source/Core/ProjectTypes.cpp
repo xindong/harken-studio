@@ -102,7 +102,6 @@ ProjectData::ProjectData(ProjectData&& other) noexcept
     , actionNames(std::move(other.actionNames))
     , audioFiles(std::move(other.audioFiles))
     , root(std::move(other.root))
-    , nextObjectID(other.nextObjectID)
     , layers_(std::move(other.layers_))
     , actions_(std::move(other.actions_))
     , attenuationItems_(std::move(other.attenuationItems_))
@@ -143,7 +142,6 @@ ProjectData& ProjectData::operator=(ProjectData&& other) noexcept
     actionNames = std::move(other.actionNames);
     audioFiles = std::move(other.audioFiles);
     root = std::move(other.root);
-    nextObjectID = other.nextObjectID;
     layers_ = std::move(other.layers_);
     actions_ = std::move(other.actions_);
     attenuationItems_ = std::move(other.attenuationItems_);
@@ -527,41 +525,5 @@ QString ProjectItem::objectPath() const
         names.prepend(item->name_);
     return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
 }
-
-ProjectItem* findItemByObjectID(ProjectItem* root, uint32_t objectID)
-{
-    if (!root) return nullptr;
-    if (root->objectID == objectID) return root;
-
-    for (const auto& child : root->children())
-    {
-        if (ProjectItem* found = findItemByObjectID(child.get(), objectID))
-        {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
-ProjectItem* findItemByAuthoringHandle(ProjectItem* root, uint32_t authoringHandle)
-{
-    return findItemByObjectID(root, authoringHandle);
-}
-
-ProjectItem* findItemByAuthoringHandleInProject(ProjectData* project, uint32_t authoringHandle)
-{
-    if (!project || authoringHandle == 0) return nullptr;
-
-    for (const auto* binding : project->allFileBindings())
-    {
-        if (!binding || !binding->rootItem) continue;
-        if (ProjectItem* found = findItemByAuthoringHandle(binding->rootItem.get(), authoringHandle))
-        {
-            return found;
-        }
-    }
-    return nullptr;
-}
-
 
 }

@@ -308,7 +308,7 @@ SlotResolution resolveOutputBusSlot(const ResolutionScope& scope)
     }
     return resolveSlot(scope, [](const ProjectItem& candidate) {
         const auto* mix = candidate.comp<VMixNode>();
-        return mix && mix->outputBusId != 0;
+        return mix && !mix->outputBusGuid.isNull();
     });
 }
 
@@ -317,13 +317,13 @@ const ProjectItem* resolveOutputBusSlotOwner(const ResolutionScope& scope)
     return resolveOutputBusSlot(scope).owner;
 }
 
-uint32_t resolveEffectiveOutputBusId(const ResolutionScope& scope)
+QUuid resolveEffectiveOutputBusGuid(const ResolutionScope& scope)
 {
     const auto resolved = resolveOutputBusSlot(scope);
-    if (!resolved.valid) return 0;
-    if (resolved.target) return resolved.target->objectID;
+    if (!resolved.valid) return {};
+    if (resolved.target) return resolved.target->guid();
     const ProjectItem* owner = resolved.owner;
-    return owner ? owner->comp<VMixNode>()->outputBusId : kMasterBusID;
+    return owner ? owner->comp<VMixNode>()->outputBusGuid : QUuid();
 }
 
 AttenuationSlot resolveEffectiveAttenuation(const ResolutionScope& scope)
@@ -379,11 +379,11 @@ SendSlot resolveEffectiveSends(const ResolutionScope& scope)
         applySource(scope, effective->sendSource, result);
         for (const auto& row : effective->send.sends) {
             const auto* target = scope.effectiveGroups->objects.at(row.targetBusID);
-            result.sends.push_back({target->objectID, VMixNode::dbToLinear(row.sendLevel), SendType::Send, false});
+            result.sends.push_back({target->guid(), VMixNode::dbToLinear(row.sendLevel), SendType::Send, false});
         }
         for (const auto& row : effective->sidechain.sidechains) {
             const auto* target = scope.effectiveGroups->objects.at(row.targetBusID);
-            result.sends.push_back({target->objectID, VMixNode::dbToLinear(row.sendLevel),
+            result.sends.push_back({target->guid(), VMixNode::dbToLinear(row.sendLevel),
                                     SendType::Sidechain, row.duckTarget});
         }
     } else if (const auto* mix = scope.subject ? scope.subject->comp<VMixNode>() : nullptr) {

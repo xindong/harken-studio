@@ -27,17 +27,15 @@ namespace VariableConsumerSemantics {
 namespace {
 
 void visitSingleItem(const ProjectItem* item, const QUuid& variableId,
-                     uint32_t variableObjectId,
                      std::vector<VariableConsumerRef>& out)
 {
     if (!item || variableId.isNull())
         return;
 
-    if (const auto* action = item->comp<VAction>();
-        action && variableObjectId != 0) {
+    if (const auto* action = item->comp<VAction>()) {
         for (const auto& step : action->steps) {
             if (step.type != VActionStep::Type::SetVariable
-                || step.targetObjectID != variableObjectId)
+                || step.targetGuid != variableId)
                 continue;
             VariableConsumerRef ref;
             ref.kind = VariableConsumerKind::ActionSetVariable;
@@ -105,9 +103,6 @@ std::vector<VariableConsumerRef> consumersOf(
         return out;
 
     const auto& registry = project->registry();
-    const ProjectItem* variable = registry.item(variableId);
-    const uint32_t variableObjectId = variable ? variable->objectID : 0;
-
     std::vector<const ProjectItem*> owners;
     QSet<QUuid> seen;
     for (const ObjectReference& ref : registry.referencesTo(variableId)) {
@@ -120,7 +115,7 @@ std::vector<VariableConsumerRef> consumersOf(
     std::sort(owners.begin(), owners.end(),
               [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
     for (const ProjectItem* owner : owners)
-        visitSingleItem(owner, variableId, variableObjectId, out);
+        visitSingleItem(owner, variableId, out);
     return out;
 }
 
@@ -135,9 +130,6 @@ AuditionVariableDependencies dependenciesForAudition(
         return result;
 
     const auto& registry = project->registry();
-    const auto byObject = [&](uint32_t objectId) -> const ProjectItem* {
-        return registry.item(registry.guidForObjectId(objectId));
-    };
     const auto byGuid = [&](const QUuid& guid) -> const ProjectItem* {
         return registry.item(guid);
     };
@@ -157,19 +149,17 @@ AuditionVariableDependencies dependenciesForAudition(
         if (const auto* action = item->comp<VAction>()) {
             for (const auto& step : action->steps) {
                 const auto target = EditorUtils::resolveActionStepTarget(
-                    step.type, step.targetObjectID, step.targetName,
-                    actionLookup, item->objectID);
+                    step.type, step.targetGuid, actionLookup, item->guid());
                 if (target.state == EditorUtils::ActionTargetState::Resolved)
-                    self(byObject(target.objectID), self);
+                    self(byGuid(target.guid), self);
                 if ((step.type == VActionStep::Type::Play
                      || step.type == VActionStep::Type::Stop
                      || step.type == VActionStep::Type::PostAction)
                     && step.quantize.timing != QuantizeTiming::Immediate) {
                     const auto reference = EditorUtils::resolveActionStepTarget(
-                        VActionStep::Type::Play, step.quantize.referenceObjectID,
-                        step.quantize.referenceName, actionLookup);
+                        VActionStep::Type::Play, step.quantize.referenceGuid, actionLookup);
                     if (reference.state == EditorUtils::ActionTargetState::Resolved)
-                        self(byObject(reference.objectID), self);
+                        self(byGuid(reference.guid), self);
                 }
             }
             return;
@@ -201,12 +191,14 @@ AuditionVariableDependencies dependenciesForAudition(
             if (item->parent() && item->parent()->type == ProjectItem::Type::Bus)
                 self(item->parent(), self);
         } else {
-            self(byObject(
-                ReferenceSlotResolution::resolveEffectiveOutputBusId(scope)), self);
+            const QUuid busGuid = ReferenceSlotResolution::resolveEffectiveOutputBusGuid(scope);
+            self(busGuid.isNull()
+                ? (!project->busses().empty() ? project->busses().front().rootItem.get() : nullptr)
+                : byGuid(busGuid), self);
         }
         for (const auto& send : ReferenceSlotResolution::resolveEffectiveSends(scope).sends)
             if (send.type == SendType::Send)
-                self(byObject(send.targetBusID), self);
+                self(byGuid(send.targetBusGuid), self);
         if (item->type == ProjectItem::Type::Bus) return;
 
         for (const auto& child : item->children())

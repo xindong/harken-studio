@@ -25,13 +25,13 @@ TEST(RefIdMimeTest, CrossDomainRejected)
     ensureApp();
 
     QMimeData project;
-    RefIdMime::write(&project, RefDomain::ProjectObject, {42u});
+    RefIdMime::write(&project, RefDomain::ProjectObject, {RefId::projectObject(QUuid::createUuid())});
     ASSERT_TRUE(RefIdMime::has(&project, RefDomain::ProjectObject));
     EXPECT_FALSE(RefIdMime::has(&project, RefDomain::AudioAsset));
     EXPECT_TRUE(RefIdMime::read(&project, RefDomain::AudioAsset).isEmpty());
 
     QMimeData audio;
-    RefIdMime::write(&audio, RefDomain::AudioAsset, {42u});
+    RefIdMime::write(&audio, RefDomain::AudioAsset, {RefId::audioAsset(42u)});
     ASSERT_TRUE(RefIdMime::has(&audio, RefDomain::AudioAsset));
     EXPECT_FALSE(RefIdMime::has(&audio, RefDomain::ProjectObject));
     EXPECT_TRUE(RefIdMime::read(&audio, RefDomain::ProjectObject).isEmpty());

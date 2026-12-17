@@ -2,7 +2,7 @@
 #pragma once
 
 #include <QList>
-#include <cstdint>
+#include <QUuid>
 
 class QMimeData;
 
@@ -12,10 +12,10 @@ namespace ProjectItemMime {
 inline constexpr char kSingleFormat[] = "application/x-harken-project-item";
 inline constexpr char kListFormat[]   = "application/x-harken-project-items";
 
-void writeObjectIDs(QMimeData* mime, const QList<uint32_t>& objectIDs);
-bool hasObjectIDs(const QMimeData* mime);
-QList<uint32_t> readObjectIDs(const QMimeData* mime);
-uint32_t readSingleObjectID(const QMimeData* mime);
+void writeGuids(QMimeData* mime, const QList<QUuid>& guids);
+bool hasGuids(const QMimeData* mime);
+QList<QUuid> readGuids(const QMimeData* mime);
+QUuid readSingleGuid(const QMimeData* mime);
 
 }
 }

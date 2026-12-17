@@ -23,6 +23,7 @@
 #include "Widgets/FilterEditor/FilterPreviewField.h"
 #include "Core/BindingContract.h"
 #include "Core/BindingEditing.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ProjectManager.h"
 #include "Core/Component.h"
 #include "Core/Components/VAction.h"
@@ -149,13 +150,19 @@ std::optional<QJsonValue> editorWireValue(
 {
     if (!objectReferenceRole(field.referenceRole))
         return PlayablePropertyAuthoringV1::wireValueFromVariant(field.id, value);
-    bool ok = false;
-    const qulonglong authoredId = value.toULongLong(&ok);
-    if (!ok || authoredId > std::numeric_limits<uint32_t>::max())
+    QUuid guid;
+    if (value.metaType().id() == QMetaType::QUuid) {
+        guid = value.toUuid();
+    } else if (value.metaType().id() == QMetaType::QString) {
+        const QString text = value.toString();
+        if (text.isEmpty()) return QJsonValue(objectIdString({}));
+        guid = QUuid::fromString(text);
+        if (guid.isNull()) return std::nullopt;
+    } else {
         return std::nullopt;
-    if (authoredId == 0) return QJsonValue(objectIdString({}));
-    ProjectItem* item = ProjectManager::instance().findItemByObjectID(
-        static_cast<uint32_t>(authoredId));
+    }
+    if (guid.isNull()) return QJsonValue(objectIdString({}));
+    ProjectItem* item = ProjectManager::instance().findItemByGuid(guid);
     if (!item || harken::studio::types::IsNull(item->runtimeId())
         || !itemMatchesReferenceRole(*item, field.referenceRole)
         || ProjectManager::instance().findItemByRuntimeStableId(
@@ -171,11 +178,11 @@ std::optional<QVariant> editorValue(
     if (!value.isString()) return std::nullopt;
     harken::studio::types::ObjectId stableId{};
     if (!parseObjectIdJson(value, &stableId)) return std::nullopt;
-    if (harken::studio::types::IsNull(stableId)) return QVariant::fromValue(static_cast<uint32_t>(0));
+    if (harken::studio::types::IsNull(stableId)) return QVariant(QString());
     ProjectItem* item = ProjectManager::instance().findItemByRuntimeStableId(stableId);
     if (!item || !itemMatchesReferenceRole(*item, field.referenceRole))
         return QVariant(value.toString());
-    return QVariant::fromValue(item->objectID);
+    return QVariant(item->guid().toString(QUuid::WithoutBraces));
 }
 
 QVariant playableBaseEditorValue(ProjectItem& owner,
@@ -290,7 +297,7 @@ QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(const QString& field,
         : std::nullopt;
     QJsonObject args{
         {QStringLiteral("authoring_handle"),
-         owner ? static_cast<qint64>(owner->objectID) : 0},
+         static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(owner))},
         {QStringLiteral("property"), field},
         {QStringLiteral("value"), QJsonValue::fromVariant(value)}};
     if (const auto platform = fieldEditScope(field))
@@ -406,7 +413,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
     {
         auto descriptor = d;
         if (fieldGroup(field)) {
-            const auto selectable = [self = QPointer<PropertyEditorEngine>(this), field](uint32_t, uint32_t candidate) {
+            const auto selectable = [self = QPointer<PropertyEditorEngine>(this), field](const QUuid&, const QUuid& candidate) {
                 return self && self->groupReferenceSelectable(field, candidate);
             };
             if (d.type == PropType::ObjectRef) descriptor.refSelectable = selectable;
@@ -417,7 +424,7 @@ QWidget* PropertyEditorEngine::buildField(const PropertyDescriptor& d, QWidget* 
                     element.refSelectable = {};
                     element.refSelectableForElement =
                         [self = QPointer<PropertyEditorEngine>(this), field, type]
-                        (uint32_t, const QVariantMap& row, uint32_t candidate) {
+                        (const QUuid&, const QVariantMap& row, const QUuid& candidate) {
                             return self && self->groupReferenceSelectable(
                                 field, candidate, type, row.value(QStringLiteral("duckTarget")).toBool());
                         };

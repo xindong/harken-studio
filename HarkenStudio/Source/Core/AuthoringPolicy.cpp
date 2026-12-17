@@ -18,7 +18,6 @@ namespace {
 TimelineValidation validateDependencies(const ProjectItem& item,
                                         const ProjectItem* destinationParent,
                                         const TimelineItemResolver& resolve,
-                                        const ObjectResolver& resolveObject,
                                         bool newAuthoring)
 {
     QSet<const ProjectItem*> visited;
@@ -58,14 +57,14 @@ TimelineValidation validateDependencies(const ProjectItem& item,
                         if (*reference) pending.push_back(resolve(**reference));
         }
         if (const auto* action = current->comp<VAction>()) {
-            const auto reference = [&](uint32_t objectID, const QString& name,
-                                        VActionStep::Type stepType,
-                                        const QString& field) -> TimelineValidation {
-                const ProjectItem* target = objectID != 0 && resolveObject
-                    ? resolveObject(objectID) : nullptr;
-                if (newAuthoring && (objectID != 0 || !name.isEmpty())
+            const auto reference = [&](const QUuid& guid,
+                                       VActionStep::Type stepType,
+                                       const QString& field) -> TimelineValidation {
+                const ProjectItem* target = !guid.isNull() && resolve
+                    ? resolve(guid) : nullptr;
+                if (newAuthoring && !guid.isNull()
                     && (!target || !EditorUtils::canActionStepReferenceObject(
-                        stepType, target->type, target->objectID, current->objectID)))
+                        stepType, target->type, target->guid(), current->guid())))
                     return TimelineValidation::failure(
                         TimelineError::AuthoringRestricted,
                         QStringLiteral("New Action %1 must resolve to a compatible object identity; select the referenced object before authoring it.")
@@ -74,15 +73,14 @@ TimelineValidation validateDependencies(const ProjectItem& item,
                 return TimelineValidation::success();
             };
             for (const auto& step : action->steps) {
-                const auto target = reference(step.targetObjectID, step.targetName,
-                                              step.type, QStringLiteral("target"));
+                const auto target = reference(step.targetGuid, step.type,
+                                              QStringLiteral("target"));
                 if (!target) return target;
                 const auto* catalogEntry =
                     EditorUtils::actionStepCatalogEntry(step.type);
                 if (catalogEntry && catalogEntry->supportsQuantize) {
-                    const auto timing = reference(step.quantize.referenceObjectID,
-                        step.quantize.referenceName, VActionStep::Type::Play,
-                        QStringLiteral("timing reference"));
+                    const auto timing = reference(step.quantize.referenceGuid,
+                        VActionStep::Type::Play, QStringLiteral("timing reference"));
                     if (!timing) return timing;
                 }
             }
@@ -178,24 +176,22 @@ TimelineValidation validateTemplate(const QJsonObject& templateData)
 }
 
 TimelineValidation validateTimeline(const ProjectItem& item,
-                                    const TimelineItemResolver& resolve,
-                                    const ObjectResolver& resolveObject)
+                                    const TimelineItemResolver& resolve)
 {
-    return validateDependencies(item, item.parent(), resolve, resolveObject, false);
+    return validateDependencies(item, item.parent(), resolve, false);
 }
 
 TimelineValidation validateNewSubtree(const ProjectItem& item,
                                       const ProjectItem* destinationParent,
-                                      const TimelineItemResolver& resolve,
-                                      const ObjectResolver& resolveObject)
+                                      const TimelineItemResolver& resolve)
 {
     if (destinationParent
         && (destinationParent->type == ProjectItem::Type::Track
             || destinationParent->type == ProjectItem::Type::Segment)) {
-        const auto context = validateTimeline(*destinationParent, resolve, resolveObject);
+        const auto context = validateTimeline(*destinationParent, resolve);
         if (!context) return context;
     }
-    return validateDependencies(item, destinationParent, resolve, resolveObject, true);
+    return validateDependencies(item, destinationParent, resolve, true);
 }
 
 TimelineValidation validateTransitions(const TransitionTableDef& replacement,

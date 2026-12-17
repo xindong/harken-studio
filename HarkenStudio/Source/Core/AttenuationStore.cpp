@@ -2,6 +2,7 @@
 #include "AttenuationStore.h"
 #include "ObjectRegistry.h"
 #include "ActionManager.h"
+#include "IPC/LegacySessionHandles.h"
 
 #include "Components/VSpatial.h"
 #include "Components/VAttenuation.h"
@@ -23,36 +24,6 @@ namespace {
 QString trimmedName(const QString& name)
 {
     return name.trimmed();
-}
-
-ProjectItem* findItemByObjectID(ProjectData* project, uint32_t objectID)
-{
-    if (!project || objectID == 0)
-        return nullptr;
-
-    for (auto* binding : project->allFileBindings())
-    {
-        if (!binding || !binding->rootItem)
-            continue;
-
-        std::vector<ProjectItem*> stack;
-        stack.push_back(binding->rootItem.get());
-        while (!stack.empty())
-        {
-            ProjectItem* item = stack.back();
-            stack.pop_back();
-            if (item && item->objectID == objectID)
-                return item;
-            if (!item)
-                continue;
-            for (auto& child : item->children())
-            {
-                if (child)
-                    stack.push_back(child.get());
-            }
-        }
-    }
-    return nullptr;
 }
 
 VAttenuation* attenuationComponent(ProjectItem* item)
@@ -380,7 +351,7 @@ QJsonArray AttenuationStore::referencesJson(
     {
         const auto* item = reference.item;
         refs.append(QJsonObject{
-            {"object_id", static_cast<qint64>(item->objectID)},
+            {"object_id", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
             {"name", item->name()},
             {"object_path", item->objectPath()},
             {"binding", reference.binding},
@@ -467,13 +438,13 @@ void AttenuationStore::notifyReferencesChanged(ProjectData* project,
 }
 
 bool AttenuationStore::applyBinding(ProjectManager* projectManager,
-                                            uint32_t objectID,
+                                            const QUuid& itemGuid,
                                             const PlayablePropertyStateV1& state)
 {
     auto* project = projectManager && projectManager->isProjectOpen()
         ? projectManager->currentProject()
         : ProjectManager::instance().currentProject();
-    auto* item = findItemByObjectID(project, objectID);
+    auto* item = project ? project->registry().item(itemGuid) : nullptr;
     if (!item)
         return false;
 

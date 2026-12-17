@@ -541,52 +541,14 @@ ProjectItem* findItemByShortIDInProject(ProjectData* project, uint32_t shortID)
     return matches.size() == 1 ? matches.front() : nullptr;
 }
 
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID)
+ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle)
 {
-    if (!project || objectID == 0) return nullptr;
+    if (!project || handle == 0) return nullptr;
 
-    const auto matches = findItemsByShortIDInProject(project, objectID);
+    const auto matches = findItemsByShortIDInProject(project, handle);
     if (!matches.empty()) return matches.size() == 1 ? matches.front() : nullptr;
 
-    return findItemByAuthoringHandleInProject(project, objectID);
-}
-
-std::vector<ProjectItem*> findItemsByObjectIDInProject(
-    ProjectData* project, std::span<const uint32_t> objectIDs)
-{
-    std::vector<ProjectItem*> result(objectIDs.size(), nullptr);
-    if (!project || objectIDs.empty()) return result;
-
-    struct Matches
-    {
-        ProjectItem* shortId = nullptr;
-        ProjectItem* authoringHandle = nullptr;
-        bool ambiguous = false;
-    };
-    QHash<uint32_t, Matches> matches;
-    for (const auto id : objectIDs)
-        if (id != 0) matches.insert(id, {});
-
-    const auto collect = [&](auto&& self, ProjectItem* item) -> void {
-        if (!item) return;
-        if (auto match = matches.find(itemShortID(item)); match != matches.end()) {
-            match->ambiguous = match->shortId != nullptr;
-            match->shortId = item;
-        }
-        if (auto match = matches.find(item->objectID); match != matches.end()) {
-            if (!match->authoringHandle) match->authoringHandle = item;
-        }
-        for (const auto& child : item->children()) self(self, child.get());
-    };
-    for (const auto* binding : project->allFileBindings())
-        if (binding) collect(collect, binding->rootItem.get());
-
-    for (size_t index = 0; index < objectIDs.size(); ++index) {
-        const auto match = matches.constFind(objectIDs[index]);
-        if (match == matches.cend() || match->ambiguous) continue;
-        result[index] = match->shortId ? match->shortId : match->authoringHandle;
-    }
-    return result;
+    return LegacySessionHandles::findItem(project, handle);
 }
 
 
@@ -632,22 +594,18 @@ QString buildItemFullPath(ProjectData* project, ProjectItem* item)
     return project ? project->itemPath(item) : QString();
 }
 
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                                const QString& path,
-                                                uint32_t objectID)
+ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
+                                       const QString& path,
+                                       uint32_t handle)
 {
     if (!project) return nullptr;
     if (!path.isEmpty())
     {
         return findItemByPathInProject(project, path);
     }
-    if (objectID != 0)
+    if (handle != 0)
     {
-        // Accept both identifiers callers receive in read responses: the
-        // name-hash short id (object_id) and the authoring handle
-        // (authoring_handle). Short id is tried first, so this only adds
-        // resolution for handles that previously failed.
-        return findItemByObjectIDInProject(project, objectID);
+        return findItemByLegacyHandle(project, handle);
     }
     return nullptr;
 }
@@ -710,7 +668,7 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
                     {"has_children", !binding->rootItem->children().empty()},
                     {"source_id", static_cast<qint64>(binding->rootItem->sourceID)},
                     {"object_id", static_cast<qint64>(itemShortID(binding->rootItem.get()))},
-                    {"authoring_handle", static_cast<qint64>(binding->rootItem->objectID)}
+                    {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, binding->rootItem.get()))}
                 };
                 setRuntimeStableIdField(listed, binding->rootItem.get());
                 items.append(listed);
@@ -719,7 +677,7 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
         return successResponse(QJsonObject{{"items", items}});
     }
 
-    ProjectItem* parent = resolveItemByPathOrObjectID(project, parentPath, parentID);
+    ProjectItem* parent = resolveItemByPathOrHandle(project, parentPath, parentID);
 
     if (!parent)
     {
@@ -743,7 +701,7 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
             {"has_children", !child->children().empty()},
             {"source_id", static_cast<qint64>(child->sourceID)},
             {"object_id", static_cast<qint64>(itemShortID(child.get()))},
-            {"authoring_handle", static_cast<qint64>(child->objectID)}
+            {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child.get()))}
         };
         setRuntimeStableIdField(listed, child.get());
         items.append(listed);
@@ -775,16 +733,16 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
     }
     
     QString path = args["path"].toString();
-    uint32_t objectID = static_cast<uint32_t>(args["object_id"].toInteger(0));
+    uint32_t targetHandle = static_cast<uint32_t>(args["object_id"].toInteger(0));
 
-    if (path.isEmpty() && objectID == 0)
+    if (path.isEmpty() && targetHandle == 0)
     {
         return errorResponse("INVALID_ARGS", "path or object_id is required");
     }
-    if (!path.isEmpty() && objectID != 0)
+    if (!path.isEmpty() && targetHandle != 0)
     {
         ProjectItem* byPath = findItemByPathInProject(projectManager_->currentProject(), path);
-        ProjectItem* byID = findItemByShortIDInProject(projectManager_->currentProject(), objectID);
+        ProjectItem* byID = findItemByShortIDInProject(projectManager_->currentProject(), targetHandle);
         if (byPath && byID && byPath != byID)
         {
             return errorResponse("INVALID_ARGS", "path and object_id refer to different items");
@@ -794,13 +752,13 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
     ProjectData* project = projectManager_->currentProject();
     if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
 
-    ProjectItem* item = resolveItemByPathOrObjectID(project, path, objectID);
+    ProjectItem* item = resolveItemByPathOrHandle(project, path, targetHandle);
 
     if (!item)
     {
         return errorResponse("ITEM_NOT_FOUND",
-                             objectID != 0
-                                 ? QString("Item with object_id '%1' not found").arg(objectID)
+                             targetHandle != 0
+                                 ? QString("Item with object_id '%1' not found").arg(targetHandle)
                                  : QString("Item '%1' not found").arg(path));
     }
 
@@ -813,7 +771,7 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
             {"type", itemTypeToString(child->type)},
             {"source_id", static_cast<qint64>(child->sourceID)},
             {"object_id", static_cast<qint64>(itemShortID(child.get()))},
-            {"authoring_handle", static_cast<qint64>(child->objectID)},
+            {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child.get()))},
             {"path", childFullPath}
         };
         setRuntimeStableIdField(listed, child.get());
@@ -829,7 +787,7 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
                            ? item->sourcePath
                            : item->parent() ? QString{} : project->itemFolderPath(item)},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
         {"source_id", static_cast<qint64>(item->sourceID)},
         {"children", children}
     };

@@ -86,7 +86,7 @@ private:
 
     QStringList externalPaths_;
     const ProjectFileBinding* targetBinding_ = nullptr;
-    uint32_t targetParentObjectID_ = 0;
+    QUuid targetParentGuid_;
     bool rootMode_ = false;
     QUuid rootOutputBusGuid_;
     QString resourceFolder_;

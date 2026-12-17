@@ -289,8 +289,8 @@ void ProjectTreePanel::initPanel()
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::busChanged,
-            this, [this](uint32_t busID, const QString& propertyName, const QObject*) {
-        if (auto* item = ProjectManager::instance().findBusItem(busID))
+            this, [this](const QUuid& busGuid, const QString& propertyName, const QObject*) {
+        if (auto* item = ProjectManager::instance().findBusItem(busGuid))
             onItemPropertyChanged(item, propertyName);
         if ((propertyName == QLatin1String("send")
              || propertyName == QLatin1String("sends")) && treeWidget_)

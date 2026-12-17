@@ -3,6 +3,7 @@
 #include "Widgets/Inspector/TrackInspectorSchema.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AuthoringPolicy.h"
 #include "Core/Components/VSegment.h"
 #include "Core/Components/VTrack.h"
@@ -155,11 +156,11 @@ private:
         return item && item->comp<VTrack>() ? item : nullptr;
     }
 
-    bool canSelect(uint32_t objectID, const QUuid& replacing = {}) const
+    bool canSelect(const QUuid& targetGuid, const QUuid& replacing = {}) const
     {
         auto& project = ProjectManager::instance();
         auto* track = boundItem();
-        auto* target = project.findItemByObjectID(objectID);
+        auto* target = project.findItemByGuid(targetGuid);
         if (!track || !target || !ItemTypeCatalog::isTimelineClipTarget(target->type)) return false;
         if (inspector_ && inspector_->currentContextItem() != track) return false;
         const auto resolve = [&project](const QUuid& guid) { return project.findItemByGuid(guid); };
@@ -186,7 +187,7 @@ private:
         auto* track = boundItem();
         if (!track) return false;
         return ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(track->objectID)},
+            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(track))},
              {QStringLiteral("property"), QStringLiteral("clips")},
              {QStringLiteral("value"), clips.toJsonObject()}}, ActionSource::GUI, this).success;
     }
@@ -200,12 +201,14 @@ private:
         request.title = tr("Add Clip");
         request.directChildParentGuid = owner;
         request.filterTypes = ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track);
-        request.isSelectable = [self, owner](uint32_t objectID) {
-            return self && self->boundGuid_ == owner && self->canSelect(objectID);
+        request.isSelectable = [self, owner](const RefId& ref) {
+            return self && self->boundGuid_ == owner && ref.domain == RefDomain::ProjectObject
+                && self->canSelect(ref.guid);
         };
-        request.onSelected = [self, owner](uint32_t objectID) {
-            if (!self || self->boundGuid_ != owner || !self->canSelect(objectID)) return;
-            auto* target = ProjectManager::instance().findItemByObjectID(objectID);
+        request.onSelected = [self, owner](const RefId& ref) {
+            if (!self || self->boundGuid_ != owner || ref.domain != RefDomain::ProjectObject
+                || !self->canSelect(ref.guid)) return;
+            auto* target = ProjectManager::instance().findItemByGuid(ref.guid);
             auto* track = self->boundItem();
             const auto duration = initialClipDuration(*track);
             if (!duration) return;
@@ -264,19 +267,21 @@ private:
                 reference->setFilterTypes(ItemTypeCatalog::userFacingChildTypesOf(ProjectItem::Type::Track));
                 reference->setSelectorTitle(tr("Select Clip Child"));
                 reference->setDirectChildParentGuid(boundGuid_);
-                reference->setIsSelectable([this, guid = clip.clipGuid](uint32_t id) { return canSelect(id, guid); });
-                if (target) reference->setCurrentObjectID(target->objectID);
+                reference->setIsSelectable([this, guid = clip.clipGuid](const RefId& ref) {
+                    return ref.domain == RefDomain::ProjectObject && canSelect(ref.guid, guid);
+                });
+                if (target) reference->setCurrentGuid(target->guid());
                 else reference->setUnresolvedReference(clip.targetGuid.toString(QUuid::WithoutBraces));
-                connect(reference, &ObjectRefWidget::objectChanged, this,
-                        [this, reference, guid = clip.clipGuid, oldId = target ? target->objectID : 0](uint32_t id) {
-                    if (canSelect(id, guid)) {
+                connect(reference, &ObjectRefWidget::refChanged, this,
+                        [this, reference, guid = clip.clipGuid, oldGuid = target ? target->guid() : QUuid()](const RefId& ref) {
+                    if (ref.domain == RefDomain::ProjectObject && canSelect(ref.guid, guid)) {
                         auto clips = boundItem()->comp<VTrack>()->clips;
                         for (auto& clip : clips.items)
                             if (clip.clipGuid == guid)
-                                clip.targetGuid = ProjectManager::instance().findItemByObjectID(id)->guid();
+                                clip.targetGuid = ref.guid;
                         if (commit(clips)) return;
                     }
-                    reference->setCurrentObjectID(oldId);
+                    reference->setCurrentGuid(oldGuid);
                 });
                 cell->addWidget(reference);
                 rowLayout->addWidget(cell);

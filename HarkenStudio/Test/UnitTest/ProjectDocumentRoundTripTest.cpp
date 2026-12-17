@@ -13,6 +13,7 @@
 #include "Core/Components/VSelection.h"
 #include "Core/Components/VVariable.h"
 #include "Core/ObjectRegistry.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectOpenProtocol.h"
@@ -1106,7 +1107,7 @@ TEST_F(ProjectDocumentRoundTripTest, UnchangedDocumentsPreserveBytesAndModificat
     const auto clearActions = qScopeGuard([&] { actions.clearAllForTesting(); });
     registerProjectActions(actions, &manager, nullptr);
     const auto edit = actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(container->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(container))},
         {QStringLiteral("property"), QStringLiteral("filterLowPassFrequency")},
         {QStringLiteral("value"), 4812.0}});
     ASSERT_TRUE(edit.success) << edit.errorMessage.toStdString();
@@ -1147,20 +1148,19 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             if (item != manager.getMasterBusItem())
                 properties.append({QStringLiteral("sidechains"), QJsonArray{QJsonObject{
                     {QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                    {QStringLiteral("targetBusID"), static_cast<qint64>(manager.getMasterBusItem()->objectID)},
+                    {QStringLiteral("targetBusID"), manager.getMasterBusItem()->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("duckTarget"), false},
                     {QStringLiteral("sendLevel"), -6.0}}}});
         } else if (item->type == ProjectItem::Type::Action) {
             const auto* target = manager.findItemByGuid(segmentGuid_);
             ASSERT_NE(target, nullptr);
             VActionStep step;
-            step.targetObjectID = target->objectID;
-            step.targetName = target->name();
+            step.targetGuid = target->guid();
             properties.append({QStringLiteral("steps"), ActionStepEditing::stepsToJson({step})});
         }
         for (const auto& [property, value] : properties) {
             const auto result = actions.execute(QStringLiteral("set_item_property"), {
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+                {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
                 {QStringLiteral("property"), property}, {QStringLiteral("value"), value}});
             ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
             ++editCount;
@@ -1244,7 +1244,7 @@ TEST_F(ProjectDocumentRoundTripTest, FailedObjectSaveRetainsEditsForRetryAndSubs
         if (occupied != INVALID_HANDLE_VALUE) CloseHandle(occupied);
     });
     const auto result = actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
         {QStringLiteral("property"), QStringLiteral("notes")},
         {QStringLiteral("value"), QStringLiteral("Retained after failed save")}});
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();

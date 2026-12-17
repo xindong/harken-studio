@@ -1,6 +1,7 @@
 
 #include "LMDBIndexer.h"
 #include "LMDBService.h"
+#include "../Core/IPC/LegacySessionHandles.h"
 #include "../Core/ItemTypeCatalog.h"
 #include "../Core/ProjectTypes.h"
 
@@ -86,7 +87,15 @@ QStringList LMDBIndexer::generateTrigrams(const QString& word)
 }
 
 
-QByteArray LMDBIndexer::packObjectMeta(const ProjectItem* item, const QString& searchText)
+static uint32_t legacyHandle(const ProjectItem* item, const ProjectData* project)
+{
+    if (!item) return 0;
+    return project
+        ? LegacySessionHandles::handleFor(project, item)
+        : LegacySessionHandles::handleForCurrentProject(item);
+}
+
+QByteArray LMDBIndexer::packObjectMeta(uint32_t oid, const ProjectItem* item, const QString& searchText)
 {
     QByteArray packed;
     QByteArray nameUtf8 = item->name().toUtf8();
@@ -94,7 +103,6 @@ QByteArray LMDBIndexer::packObjectMeta(const ProjectItem* item, const QString& s
     packed.resize(4 + 2 + 2 + nameUtf8.size());
     char* p = packed.data();
 
-    uint32_t oid = item->objectID;
     std::memcpy(p, &oid, 4);       p += 4;
 
     uint16_t ty = static_cast<uint16_t>(item->type);
@@ -230,11 +238,11 @@ void LMDBIndexer::indexObjectInternal(const ProjectItem* item, void* txnOpaque,
 #ifdef HARKEN_HAS_LMDB
     if (!item || !txnOpaque) return;
     auto& txn = *static_cast<LMDBService::WriteTxn*>(txnOpaque);
-    uint32_t oid = item->objectID;
+    const uint32_t oid = legacyHandle(item, project);
     if (oid == 0) return;
 
     const QString searchText = buildSearchText(item, project);
-    QByteArray meta = packObjectMeta(item, searchText);
+    QByteArray meta = packObjectMeta(oid, item, searchText);
     txn.put(LMDBService::Object, &oid, sizeof(oid),
             meta.constData(), meta.size());
 
@@ -337,13 +345,13 @@ bool LMDBIndexer::rebuild(ProjectData* project)
     }
 
     std::sort(allItems.begin(), allItems.end(),
-              [](const ProjectItem* a, const ProjectItem* b) {
-                  return a->objectID < b->objectID;
+              [project](const ProjectItem* a, const ProjectItem* b) {
+                  return legacyHandle(a, project) < legacyHandle(b, project);
               });
     allItems.erase(
         std::unique(allItems.begin(), allItems.end(),
-                    [](const ProjectItem* a, const ProjectItem* b) {
-                        return a->objectID == b->objectID;
+                    [project](const ProjectItem* a, const ProjectItem* b) {
+                        return legacyHandle(a, project) == legacyHandle(b, project);
                     }),
         allItems.end());
 
@@ -358,7 +366,7 @@ bool LMDBIndexer::rebuild(ProjectData* project)
 
     uint32_t count = 0;
     for (const ProjectItem* item : allItems) {
-        if (item->objectID == 0) continue;
+        if (legacyHandle(item, project) == 0) continue;
         indexObjectInternal(item, &txn, project);
         ++count;
     }
@@ -379,7 +387,7 @@ bool LMDBIndexer::rebuild(ProjectData* project)
 bool LMDBIndexer::indexObject(const ProjectItem* item, const ProjectData* project)
 {
 #ifdef HARKEN_HAS_LMDB
-    if (!service_ || !service_->isOpen() || !item || item->objectID == 0)
+    if (!service_ || !service_->isOpen() || !item || legacyHandle(item, project) == 0)
         return false;
 
     auto txn = service_->beginWrite();
@@ -422,13 +430,14 @@ bool LMDBIndexer::removeObject(uint32_t objectID)
 bool LMDBIndexer::updateObject(const ProjectItem* item, const ProjectData* project)
 {
 #ifdef HARKEN_HAS_LMDB
-    if (!service_ || !service_->isOpen() || !item || item->objectID == 0)
+    const uint32_t oid = legacyHandle(item, project);
+    if (!service_ || !service_->isOpen() || !item || oid == 0)
         return false;
 
     auto txn = service_->beginWrite();
     if (!txn.valid()) return false;
 
-    removeObjectInternal(item->objectID, &txn);
+    removeObjectInternal(oid, &txn);
     indexObjectInternal(item, &txn, project);
 
     return txn.commit();
@@ -451,7 +460,7 @@ bool LMDBIndexer::updateFolder(const PhysicalFolder* folder, const ProjectData* 
 
     for (const auto* binding : project->fileBindingsUnderFolder(folder)) {
         const auto* item = binding->rootItem.get();
-        removeObjectInternal(item->objectID, &txn);
+        removeObjectInternal(legacyHandle(item, project), &txn);
         indexObjectInternal(item, &txn, project);
     }
 

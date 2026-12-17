@@ -3,6 +3,7 @@
 #include "LMDBService.h"
 #include "LMDBIndexer.h"
 #include "LMDBQueryPipeline.h"
+#include "../Core/IPC/LegacySessionHandles.h"
 #include "../Core/ObjectRegistry.h"
 #include "../Core/ProjectTypes.h"
 
@@ -138,7 +139,6 @@ LMDBBenchmark::runSynthetic(int objectCount)
 
     ProjectData syntheticProject;
     auto syntheticRoot = syntheticProject.registry().create(ProjectItem::Type::Layer, QStringLiteral("Root"));
-    syntheticRoot->objectID = 1;
     const bool rootAttached = syntheticProject.registry().attachRoot(
         syntheticRoot, ItemTypeCatalog::Bucket::Layers);
     Q_ASSERT(rootAttached);
@@ -152,7 +152,6 @@ LMDBBenchmark::runSynthetic(int objectCount)
                 .arg(middles[rng() % nMid])
                 .arg(suffixes[rng() % nSuf])
                 .arg(i));
-        child->objectID = static_cast<uint32_t>(100 + i);
         const bool childAttached = syntheticProject.registry().attach(child, syntheticRoot->guid());
         Q_ASSERT(childAttached);
     }
@@ -185,10 +184,9 @@ LMDBBenchmark::runSynthetic(int objectCount)
     {
         auto newItem = syntheticProject.registry().create(
             ProjectItem::Type::Sound, QStringLiteral("Benchmark_Incremental_Test"));
-        newItem->objectID = 999999;
 
         timer.restart();
-        indexer.indexObject(newItem.get());
+        indexer.indexObject(newItem.get(), &syntheticProject);
         result.incrementalIndexMs = timer.nsecsElapsed() / 1.0e6;
     }
 
@@ -196,14 +194,15 @@ LMDBBenchmark::runSynthetic(int objectCount)
     bool batchOk = true;
     timer.restart();
     for (int i = 0; i < kBoundedBatchCount; ++i) {
-        ProjectItem item(QString("Batch_Weapon_Shot_%1").arg(i), ProjectItem::Type::Sound);
-        item.objectID = static_cast<uint32_t>(1000000 + i);
-        batchOk = indexer.indexObject(&item) && batchOk;
+        auto item = syntheticProject.registry().create(
+            ProjectItem::Type::Sound, QString("Batch_Weapon_Shot_%1").arg(i));
+        batchOk = indexer.indexObject(item.get(), &syntheticProject) && batchOk;
     }
     result.boundedBatchMs = timer.nsecsElapsed() / 1.0e6;
     result.boundedBatchCount = batchOk ? kBoundedBatchCount : 0;
     result.complete = batchOk;
 
+    LegacySessionHandles::clear(&syntheticProject);
     service->close();
     QDir(tmpPath).removeRecursively();
 

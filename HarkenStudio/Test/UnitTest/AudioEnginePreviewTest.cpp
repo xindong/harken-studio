@@ -22,6 +22,7 @@
 #include "Widgets/Common/ParameterBinding.h"
 #include "Components/VAudio.h"
 #include "IPC/IPCServer.h"
+#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
@@ -672,7 +673,7 @@ TEST_F(AudioPlaybackRegression, EffectEditorExternalPresetEditEndsDragBeforeTaki
     slider->binding()->beginEdit();
     slider->binding()->previewEdit(-24);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -12.0}}, harken::studio::ActionSource::IPC).success);
     QCoreApplication::processEvents();
@@ -905,12 +906,10 @@ TEST_F(AuditionLifecycleTest, PlaybackMediaClosureExcludesControlAndQuantization
     const auto platform = projects.currentProject()->platforms.front().id;
     auto& steps = action->comp<harken::studio::VAction>()->steps;
     steps.front().quantize.timing = harken::studio::QuantizeTiming::NextBeat;
-    steps.front().quantize.referenceObjectID = sounds[1]->objectID;
-    steps.front().quantize.referenceName = sounds[1]->name();
+    steps.front().quantize.referenceGuid = sounds[1]->guid();
     harken::studio::VActionStep stop;
     stop.type = harken::studio::VActionStep::Type::Stop;
-    stop.targetObjectID = sounds[1]->objectID;
-    stop.targetName = sounds[1]->name();
+    stop.targetGuid = sounds[1]->guid();
     steps.push_back(stop);
     auto* parent = projects.createActionTargeting(action, harken::studio::VActionStep::Type::PostAction,
         QStringLiteral("PlayNested"));
@@ -1039,8 +1038,7 @@ TEST_F(AuditionLifecycleTest, QueuedStartsUsePublishedDefinitionsAcrossPlaybackK
         ASSERT_NE(added, nullptr);
         added->comp<harken::studio::VAudio>()->loopCount = 0;
         auto& step = action->comp<harken::studio::VAction>()->steps.front();
-        step.targetObjectID = sounds[1]->objectID;
-        step.targetName = sounds[1]->name();
+        step.targetGuid = sounds[1]->guid();
         coordinator.markCurrentWorldMutation();
 
         ASSERT_NE(audition.playItem(*added), 0u);
@@ -1352,7 +1350,7 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -24.0}}, harken::studio::ActionSource::GUI).success);
     EXPECT_NEAR(settledPeak(), limited, 0.002f);
@@ -1417,7 +1415,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
                                       harken::studio::ProjectItem::Type::Effect);
     ASSERT_NE(preset, nullptr);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
          {QStringLiteral("property"), QStringLiteral("releaseMs")},
          {QStringLiteral("value"), 1.0}}, harken::studio::ActionSource::GUI).success);
     harken::studio::EffectEntry effect;
@@ -1433,7 +1431,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
         QJsonArray effects{effect.toJson()};
         if (includeAdded) effects.append(added.toJson());
         return harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(bus->objectID)},
+            {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(bus))},
              {QStringLiteral("property"), QStringLiteral("effects")},
              {QStringLiteral("value"), effects}},
             harken::studio::ActionSource::GUI).success;
@@ -1477,7 +1475,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -24.0}}, harken::studio::ActionSource::GUI).success);
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
@@ -1487,7 +1485,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     engine.runtimeSyncCoordinator().flushPendingMutationNow();
     EXPECT_NEAR(settledPeak(), limited, 0.002f);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), 0.0}}, harken::studio::ActionSource::GUI).success);
     engine.runtimeSyncCoordinator().flushPendingMutationNow();
@@ -1615,7 +1613,7 @@ protected:
         ASSERT_NE(sound, nullptr);
         ASSERT_NE(action, nullptr);
         harken::studio::VActionStep play;
-        play.targetObjectID = sound->objectID;
+        play.targetGuid = sound->guid();
         action->comp<harken::studio::VAction>()->steps = {play};
 
         harken::studio::ProjectManager::syncProjectToRuntime(project);

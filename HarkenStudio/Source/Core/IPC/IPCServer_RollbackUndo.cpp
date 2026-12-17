@@ -64,7 +64,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
 
         const uint32_t busID = static_cast<uint32_t>(args.value("bus_id").toInteger());
         auto& pm = ProjectManager::instance();
-        auto* item = pm.findBusItem(busID);
+        ProjectItem* item = LegacySessionHandles::findBusInCurrentProject(busID);
         const auto* bc   = item ? item->comp<VBus>() : nullptr;
         const auto* mix  = item ? item->comp<VMixNode>() : nullptr;
         if (!bc || !mix || !item)
@@ -147,10 +147,12 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         }
         const QString srcName = srcItem->name();
         const QString srcSelector = srcItem->guid().toString(QUuid::WithoutBraces);
-        const uint32_t srcID  = srcItem->objectID;
+        const uint32_t srcID  = LegacySessionHandles::handleFor(pm.currentProject(), srcItem);
 
         const uint32_t targetBusID = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
-        const auto* targetBC = pm.findVBus(targetBusID);
+        ProjectItem* targetBusItem = LegacySessionHandles::findBusInCurrentProject(targetBusID);
+        const auto* targetBC = (targetBusItem && targetBusItem->type == ProjectItem::Type::Bus)
+            ? targetBusItem->comp<VBus>() : nullptr;
         if (!targetBC)
         {
             if (error) *error = QString("Send target bus %1 not found").arg(targetBusID);
@@ -169,7 +171,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             if (error) *error = "Unable to read Send configuration.";
             return false;
         }
-        const auto oldRoute = findBusRoute(*before, targetBusID, type, duckTarget);
+        const auto oldRoute = findBusRoute(*before, targetBusItem->guid(), type, duckTarget);
         const bool sendExists = oldRoute.has_value();
         const float oldLevel = sendExists ? VMixNode::dbToLinear(oldRoute->sendLevelDb) : 0.0f;
         *rollbackStep = QJsonObject{
@@ -239,8 +241,8 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         if (args.contains("parent_bus_id"))
         {
             const uint32_t parentBusID = static_cast<uint32_t>(args.value("parent_bus_id").toInteger());
-            auto* parentItem = ProjectManager::instance().findBusItem(parentBusID);
-            if (!parentItem)
+            ProjectItem* parentItem = LegacySessionHandles::findBusInCurrentProject(parentBusID);
+            if (!parentItem || parentItem->type != ProjectItem::Type::Bus)
             {
                 if (error) *error = QString("Parent bus ID %1 not found").arg(parentBusID);
                 return false;
@@ -279,8 +281,8 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             return false;
         }
 
-        ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
-        ProjectItem* child = resolveItemByPathOrObjectID(project, childPath, childID);
+        ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
+        ProjectItem* child = resolveItemByPathOrHandle(project, childPath, childID);
         if (!container || !child)
         {
             if (error) *error = "Container or child not found.";
@@ -313,8 +315,8 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
 
         *rollbackStep = QJsonObject{
             {"kind", "restore_item_parent"},
-            {"child_id", static_cast<qint64>(child->objectID)},
-            {"old_parent_id", static_cast<qint64>(oldParent->objectID)}
+            {"child_id", static_cast<qint64>(LegacySessionHandles::handleFor(project, child))},
+            {"old_parent_id", static_cast<qint64>(LegacySessionHandles::handleFor(project, oldParent))}
         };
         const auto position = std::find_if(oldParent->children().begin(), oldParent->children().end(),
             [child](const auto& entry) { return entry.get() == child; });
@@ -328,19 +330,19 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             if (const auto* selection = container->comp<VSelection>())
                 (*rollbackStep)["destination_selection"] = selection->toJson();
         (*previewEntry)["container_id"] = static_cast<qint64>(itemShortID(container));
-        (*previewEntry)["container_authoring_handle"] = static_cast<qint64>(container->objectID);
+        (*previewEntry)["container_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, container));
         (*previewEntry)["container_path"] = buildItemFullPath(project, container);
         (*previewEntry)["child_id"] = static_cast<qint64>(itemShortID(child));
-        (*previewEntry)["child_authoring_handle"] = static_cast<qint64>(child->objectID);
+        (*previewEntry)["child_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, child));
         (*previewEntry)["child_path"] = buildItemFullPath(project, child);
         (*previewEntry)["before_parent_id"] = static_cast<qint64>(itemShortID(oldParent));
-        (*previewEntry)["before_parent_authoring_handle"] = static_cast<qint64>(oldParent->objectID);
+        (*previewEntry)["before_parent_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, oldParent));
         (*previewEntry)["before_parent_path"] = buildItemFullPath(project, oldParent);
 
         if (cmd == QLatin1String("add_child_to_container"))
         {
             (*previewEntry)["after_parent_id"] = static_cast<qint64>(itemShortID(container));
-            (*previewEntry)["after_parent_authoring_handle"] = static_cast<qint64>(container->objectID);
+            (*previewEntry)["after_parent_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, container));
             (*previewEntry)["after_parent_path"] = buildItemFullPath(project, container);
         }
         else
@@ -352,7 +354,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
                 return false;
             }
             (*previewEntry)["after_parent_id"] = static_cast<qint64>(itemShortID(fallbackParent));
-            (*previewEntry)["after_parent_authoring_handle"] = static_cast<qint64>(fallbackParent->objectID);
+            (*previewEntry)["after_parent_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, fallbackParent));
             (*previewEntry)["after_parent_path"] = buildItemFullPath(project, fallbackParent);
         }
         return true;
@@ -377,7 +379,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             return false;
         }
 
-        ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
+        ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
         if (!container || container->type == ProjectItem::Type::Bus
             || !ItemTypeCatalog::canAcceptAnyChild(container->type))
         {
@@ -418,7 +420,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         };
 
         (*previewEntry)["container_id"] = static_cast<qint64>(itemShortID(container));
-        (*previewEntry)["container_authoring_handle"] = static_cast<qint64>(container->objectID);
+        (*previewEntry)["container_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, container));
         (*previewEntry)["container_path"] = buildItemFullPath(project, container);
         (*previewEntry)["property"] = propertyName;
         (*previewEntry)["before"] = before;
@@ -446,7 +448,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
             return false;
         }
 
-        ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
+        ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
         if (!container || container->type == ProjectItem::Type::Bus
             || !ItemTypeCatalog::canAcceptAnyChild(container->type))
         {
@@ -468,26 +470,26 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         {
             for (const QJsonValue& val : orderIDs)
             {
-                const uint32_t childObjectID = static_cast<uint32_t>(val.toInteger(0));
+                const uint32_t childHandle = static_cast<uint32_t>(val.toInteger(0));
                 if (std::count_if(container->children().begin(), container->children().end(),
-                        [childObjectID](const auto& child) { return itemShortID(child.get()) == childObjectID; }) > 1) {
+                        [childHandle](const auto& child) { return itemShortID(child.get()) == childHandle; }) > 1) {
                     if (error) *error = "Ambiguous child name hash; use GUIDs in child_order.";
                     return false;
                 }
                 auto it = std::find_if(container->children().begin(), container->children().end(),
-                    [childObjectID](const std::shared_ptr<ProjectItem>& child) { return itemShortID(child.get()) == childObjectID; });
+                    [childHandle](const std::shared_ptr<ProjectItem>& child) { return itemShortID(child.get()) == childHandle; });
                 if (it == container->children().end())
                 {
-                    if (error) *error = QString("Child object_id %1 not found in container").arg(childObjectID);
+                    if (error) *error = QString("Child object_id %1 not found in container").arg(childHandle);
                     return false;
                 }
                 if (selected.contains((*it)->guid()))
                 {
-                    if (error) *error = QString("Duplicate child object_id %1 in child_order_ids").arg(childObjectID);
+                    if (error) *error = QString("Duplicate child object_id %1 in child_order_ids").arg(childHandle);
                     return false;
                 }
                 selected.insert((*it)->guid());
-                newOrderIDs.append(static_cast<qint64>(childObjectID));
+                newOrderIDs.append(static_cast<qint64>(childHandle));
             }
         }
         else
@@ -540,7 +542,7 @@ bool IPCServer::prepareRollbackStepForAction(const QString& cmd,
         };
 
         (*previewEntry)["container_id"] = static_cast<qint64>(itemShortID(container));
-        (*previewEntry)["container_authoring_handle"] = static_cast<qint64>(container->objectID);
+        (*previewEntry)["container_authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, container));
         (*previewEntry)["container_path"] = buildItemFullPath(project, container);
         (*previewEntry)["before_order_ids"] = oldOrderIDs;
         (*previewEntry)["after_order_ids"] = newOrderIDs;
@@ -581,15 +583,15 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
             item->markDirty();
             if (item->type == ProjectItem::Type::Bus) {
                 manager.pushBusPropertyLive(item, it.key());
-                emit manager.busChanged(item->objectID, it.key());
+                emit manager.busChanged(item->guid(), it.key());
             } else {
                 ProjectManager::syncPlayablePropertyToRuntime(item, field->id);
                 emit manager.itemPropertyChanged(item, it.key());
             }
         }
-        if ((step.contains("pan") && !manager.setBusPanInternal(item->objectID, step.value("pan").toDouble()))
-            || (step.contains("mute") && !manager.setBusMuteInternal(item->objectID, step.value("mute").toBool()))
-            || (step.contains("solo") && !manager.setBusSoloInternal(item->objectID, step.value("solo").toBool()))) {
+        if ((step.contains("pan") && !manager.setBusPanInternal(item->guid(), step.value("pan").toDouble()))
+            || (step.contains("mute") && !manager.setBusMuteInternal(item->guid(), step.value("mute").toBool()))
+            || (step.contains("solo") && !manager.setBusSoloInternal(item->guid(), step.value("solo").toBool()))) {
             if (error) *error = "Unable to restore bus pan or audition state.";
             return false;
         }
@@ -610,7 +612,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
         item->markDirty();
         ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
             harkenplayableproperties::PlayablePropertyIdV1::Sends));
-        emit manager.busChanged(item->objectID, QStringLiteral("send"));
+        emit manager.busChanged(item->guid(), QStringLiteral("send"));
         return true;
     }
 
@@ -644,8 +646,8 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
         const uint32_t childID = static_cast<uint32_t>(step.value("child_id").toInteger());
         const uint32_t oldParentID = static_cast<uint32_t>(step.value("old_parent_id").toInteger());
 
-        ProjectItem* child = findItemByAuthoringHandleInProject(project, childID);
-        ProjectItem* oldParent = findItemByAuthoringHandleInProject(project, oldParentID);
+        ProjectItem* child = LegacySessionHandles::findItem(project, childID);
+        ProjectItem* oldParent = LegacySessionHandles::findItem(project, oldParentID);
         if (!child || !oldParent)
         {
             if (error) *error = "Rollback restore_item_parent failed: child or old parent not found.";

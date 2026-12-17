@@ -292,7 +292,7 @@ QWidget* BindingFieldEditor::buildRow(int index)
     variable->setClearSupport(false);
     const auto* source = ProjectManager::instance().findItemByGuid(entry.binding.variable);
     if (source)
-        variable->setCurrentObjectID(source->objectID);
+        variable->setCurrentGuid(source->guid());
     else
         variable->setUnresolvedReference(entry.binding.variable.toString(QUuid::WithoutBraces));
     variable->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -306,8 +306,8 @@ QWidget* BindingFieldEditor::buildRow(int index)
     thumbnailCell->addWidget(thumbnail);
     cells->addWidget(thumbnailCell);
     layout->addLayout(cells);
-    connect(variable, &ObjectRefWidget::objectChanged, this,
-            [this, index](uint32_t id) { changeVariable(index, id); });
+    connect(variable, &ObjectRefWidget::refChanged, this,
+            [this, index](const RefId& ref) { changeVariable(index, ref.guid); });
     table_->registerRow(row, {handle, variableCell, thumbnailCell});
     row->installEventFilter(this);
     return row;
@@ -334,11 +334,11 @@ void BindingFieldEditor::refreshCurves()
     }
 }
 
-void BindingFieldEditor::changeVariable(int index, uint32_t objectId)
+void BindingFieldEditor::changeVariable(int index, const QUuid& variableGuid)
 {
     if (!item_ || index < 0 || index >= static_cast<int>(entries_.size())) return;
     const Row row = entries_[index];
-    const auto* variable = ProjectManager::instance().findItemByObjectID(objectId);
+    const auto* variable = ProjectManager::instance().findItemByGuid(variableGuid);
     if (!variable || !variable->comp<VVariable>()) return;
     const auto* mix = BindingEditing::ledgerHost(item_, address_);
     const auto* stored = mix ? mix->bindings.find(row.binding.runtimeId()) : nullptr;

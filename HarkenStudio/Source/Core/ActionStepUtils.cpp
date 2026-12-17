@@ -68,15 +68,15 @@ std::vector<ProjectItem::Type> userFacingActionStepTargetTypes(VActionStep::Type
 
 bool canActionStepReferenceObject(VActionStep::Type type,
                                   ProjectItem::Type targetType,
-                                  uint32_t targetObjectID,
-                                  uint32_t currentActionObjectID)
+                                  const QUuid& targetGuid,
+                                  const QUuid& currentActionGuid)
 {
     const std::vector<ProjectItem::Type>& valid = actionStepTargetTypes(type);
     if (valid.empty())
         return false;
     if (type == VActionStep::Type::PostAction
-        && targetObjectID != 0
-        && targetObjectID == currentActionObjectID) {
+        && !targetGuid.isNull()
+        && targetGuid == currentActionGuid) {
         return false;
     }
     return std::find(valid.begin(), valid.end(), targetType) != valid.end();
@@ -108,8 +108,7 @@ bool defaultActionStepTypeForTarget(ProjectItem::Type targetType,
 
 bool isCanonicalActionQuantize(const ActionQuantizeDef& quantize)
 {
-    return quantize.referenceObjectID == 0
-        && quantize.referenceName.isEmpty()
+    return quantize.referenceGuid.isNull()
         && quantize.timing == QuantizeTiming::Immediate
         && quantize.ifSilent == QuantizeIfSilent::Immediate;
 }
@@ -139,15 +138,16 @@ ActionTargetLookup makeProjectTargetLookup(const ProjectData& project)
 
 void ActionTargetLookup::add(const ProjectItem& item)
 {
-    if (const auto* previous = findByObjectID(item.objectID))
+    const QUuid guid = item.guid();
+    if (const auto* previous = findByGuid(guid))
         std::erase_if(byLeafName_[previous->name], [&](const auto& record) {
-            return record.objectID == item.objectID;
+            return record.guid == guid;
         });
-    const ActionTargetRecord record{item.objectID, item.type, item.name()};
-    byObjectID_.insert(record.objectID, record);
+    const ActionTargetRecord record{guid, item.type, item.name()};
+    byGuid_.insert(record.guid, record);
     byLeafName_[record.name].push_back(record);
     if (item.type == ProjectItem::Type::Action) {
-        auto& steps = postActionSteps_[item.objectID];
+        auto& steps = postActionSteps_[guid];
         steps.clear();
         if (const auto* action = item.comp<VAction>())
             for (const auto& step : action->steps)
@@ -156,37 +156,23 @@ void ActionTargetLookup::add(const ProjectItem& item)
     }
 }
 
-void ActionTargetLookup::renameObject(uint32_t objectID, const QString& name)
+void ActionTargetLookup::renameObject(const QUuid& guid, const QString& name)
 {
-    auto action = byObjectID_.find(objectID);
-    if (action == byObjectID_.end() || action->name == name) return;
+    auto action = byGuid_.find(guid);
+    if (action == byGuid_.end() || action->name == name) return;
     const QString previousName = action->name;
-    const auto& previousTargets = findByLeafName(previousName);
-    const bool hasOtherAction = std::any_of(previousTargets.begin(), previousTargets.end(),
-        [&](const auto& target) {
-            return target.objectID != objectID && target.type == ProjectItem::Type::Action;
-        });
-    if (action->type == ProjectItem::Type::Action) {
-        for (auto steps = postActionSteps_.begin(); steps != postActionSteps_.end(); ++steps) {
-            if (steps.key() == objectID) continue;
-            for (auto& step : steps.value())
-                if ((step.targetObjectID == objectID
-                        || (step.targetObjectID == 0 && !hasOtherAction))
-                    && leafOf(step.targetName.trimmed()) == previousName)
-                    step.targetName = name;
-        }
-    }
     std::erase_if(byLeafName_[previousName], [&](const auto& target) {
-        return target.objectID == objectID;
+        return target.guid == guid;
     });
     action->name = name;
     byLeafName_[name].push_back(action.value());
 }
 
-const ActionTargetRecord* ActionTargetLookup::findByObjectID(uint32_t objectID) const
+const ActionTargetRecord* ActionTargetLookup::findByGuid(const QUuid& guid) const
 {
-    const auto it = byObjectID_.constFind(objectID);
-    return it == byObjectID_.cend() ? nullptr : &it.value();
+    if (guid.isNull()) return nullptr;
+    const auto it = byGuid_.constFind(guid);
+    return it == byGuid_.cend() ? nullptr : &it.value();
 }
 
 const std::vector<ActionTargetRecord>& ActionTargetLookup::findByLeafName(
@@ -197,111 +183,107 @@ const std::vector<ActionTargetRecord>& ActionTargetLookup::findByLeafName(
     return it == byLeafName_.cend() ? empty : it.value();
 }
 
-const std::vector<VActionStep>& ActionTargetLookup::postActionSteps(uint32_t objectID) const
+const std::vector<VActionStep>& ActionTargetLookup::postActionSteps(const QUuid& guid) const
 {
     static const std::vector<VActionStep> empty;
-    const auto it = postActionSteps_.constFind(objectID);
+    const auto it = postActionSteps_.constFind(guid);
     return it == postActionSteps_.cend() ? empty : it.value();
 }
 
 ActionStepTargetResolution resolveActionStepTarget(
     VActionStep::Type stepType,
-    uint32_t targetObjectID,
-    const QString& targetName,
+    const QUuid& targetGuid,
     const ActionTargetLookup& lookup,
-    uint32_t currentActionObjectID)
+    const QUuid& currentActionGuid)
 {
     ActionStepTargetResolution res;
-    res.displayName = targetName;
-
-    if (targetObjectID != 0) {
-        if (const ActionTargetRecord* item = lookup.findByObjectID(targetObjectID)) {
-            if (canActionStepReferenceObject(stepType, item->type, item->objectID,
-                                             currentActionObjectID)) {
-                res.state = ActionTargetState::Resolved;
-                res.objectID = item->objectID;
-                res.displayName = item->name;
-                return res;
-            }
-        }
-        res.state = ActionTargetState::Dangling;
-        return res;
-    }
-
-    if (!targetName.isEmpty()) {
-        std::vector<const ActionTargetRecord*> compatible;
-        for (const ActionTargetRecord& candidate : lookup.findByLeafName(leafOf(targetName))) {
-            if (canActionStepReferenceObject(stepType, candidate.type,
-                                             candidate.objectID, currentActionObjectID)) {
-                compatible.push_back(&candidate);
-            }
-        }
-
-        if (compatible.size() == 1) {
-            res.state = ActionTargetState::Resolved;
-            res.objectID = compatible.front()->objectID;
-            res.displayName = compatible.front()->name;
-            return res;
-        }
-        if (compatible.size() > 1) {
-            res.state = ActionTargetState::Dangling;
-            res.ambiguous = true;
-            return res;
-        }
-    }
-
-    if (targetObjectID == 0 && targetName.isEmpty()) {
+    if (targetGuid.isNull()) {
         res.state = ActionTargetState::Empty;
         return res;
     }
-
+    if (const ActionTargetRecord* item = lookup.findByGuid(targetGuid)) {
+        if (canActionStepReferenceObject(stepType, item->type, item->guid, currentActionGuid)) {
+            res.state = ActionTargetState::Resolved;
+            res.guid = item->guid;
+            res.displayName = item->name;
+            return res;
+        }
+    }
     res.state = ActionTargetState::Dangling;
     return res;
 }
 
-QString postActionCycleError(uint32_t currentActionObjectID,
-                              const std::vector<VActionStep>& replacementSteps,
-                              const ActionTargetLookup& lookup)
+ActionStepTargetResolution resolveActionStepTargetByName(
+    VActionStep::Type stepType,
+    const QString& targetName,
+    const ActionTargetLookup& lookup,
+    const QUuid& currentActionGuid)
 {
-    QHash<uint32_t, int> states;
+    ActionStepTargetResolution res;
+    res.displayName = targetName;
+    if (targetName.isEmpty()) {
+        res.state = ActionTargetState::Empty;
+        return res;
+    }
+    std::vector<const ActionTargetRecord*> compatible;
+    for (const ActionTargetRecord& candidate : lookup.findByLeafName(leafOf(targetName))) {
+        if (canActionStepReferenceObject(stepType, candidate.type,
+                                         candidate.guid, currentActionGuid)) {
+            compatible.push_back(&candidate);
+        }
+    }
+    if (compatible.size() == 1) {
+        res.state = ActionTargetState::Resolved;
+        res.guid = compatible.front()->guid;
+        res.displayName = compatible.front()->name;
+        return res;
+    }
+    res.state = ActionTargetState::Dangling;
+    res.ambiguous = compatible.size() > 1;
+    return res;
+}
+
+QString postActionCycleError(const QUuid& currentActionGuid,
+                             const std::vector<VActionStep>& replacementSteps,
+                             const ActionTargetLookup& lookup)
+{
+    QHash<QUuid, int> states;
     QStringList path;
     QString error;
-    const auto visit = [&](uint32_t objectID, const auto& self) -> bool {
-        if (states.value(objectID) == 2) return true;
-        const auto* action = lookup.findByObjectID(objectID);
-        path.append(action ? action->name : QString::number(objectID));
-        if (states.value(objectID) == 1) {
+    const auto visit = [&](const QUuid& guid, const auto& self) -> bool {
+        if (states.value(guid) == 2) return true;
+        const auto* action = lookup.findByGuid(guid);
+        path.append(action ? action->name : guid.toString(QUuid::WithoutBraces));
+        if (states.value(guid) == 1) {
             error = QStringLiteral("PostAction dependency cycle: %1")
                 .arg(path.join(QStringLiteral(" -> ")));
             return false;
         }
-        states.insert(objectID, 1);
-        const auto& steps = objectID == currentActionObjectID
-            ? replacementSteps : lookup.postActionSteps(objectID);
+        states.insert(guid, 1);
+        const auto& steps = guid == currentActionGuid
+            ? replacementSteps : lookup.postActionSteps(guid);
         for (const auto& step : steps) {
             if (step.type != VActionStep::Type::PostAction) continue;
-            const auto target = resolveActionStepTarget(
-                step.type, step.targetObjectID, step.targetName, lookup);
+            const auto target = resolveActionStepTarget(step.type, step.targetGuid, lookup);
             if (target.state == ActionTargetState::Resolved
-                && !self(target.objectID, self))
+                && !self(target.guid, self))
                 return false;
         }
-        states.insert(objectID, 2);
+        states.insert(guid, 2);
         path.removeLast();
         return true;
     };
-    visit(currentActionObjectID, visit);
+    visit(currentActionGuid, visit);
     return error;
 }
 
 void applyActionStepTypeChange(VActionStep& step,
                                VActionStep::Type newType,
                                const ActionTargetLookup& lookup,
-                               uint32_t currentActionObjectID)
+                               const QUuid& currentActionGuid)
 {
     const ActionStepTargetResolution current = resolveActionStepTarget(
-        step.type, step.targetObjectID, step.targetName, lookup,
-        currentActionObjectID);
+        step.type, step.targetGuid, lookup, currentActionGuid);
 
     const ActionStepCatalogEntry* oldEntry = actionStepCatalogEntry(step.type);
     const ActionStepCatalogEntry* newEntry = actionStepCatalogEntry(newType);
@@ -323,17 +305,14 @@ void applyActionStepTypeChange(VActionStep& step,
     if (current.state != ActionTargetState::Resolved)
         return;
 
-    const ActionTargetRecord* target = lookup.findByObjectID(current.objectID);
+    const ActionTargetRecord* target = lookup.findByGuid(current.guid);
     if (target && canActionStepReferenceObject(newType, target->type,
-                                               target->objectID,
-                                               currentActionObjectID)) {
-        step.targetObjectID = target->objectID;
-        step.targetName = target->name;
+                                               target->guid, currentActionGuid)) {
+        step.targetGuid = target->guid;
         return;
     }
 
-    step.targetObjectID = 0;
-    step.targetName.clear();
+    step.targetGuid = QUuid();
 }
 
 }

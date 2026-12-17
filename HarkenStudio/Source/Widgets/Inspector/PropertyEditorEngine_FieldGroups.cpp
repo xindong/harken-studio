@@ -55,21 +55,22 @@ QString groupName(FieldGroupId group)
 QVariant referenceEditorValue(const QVariant& value)
 {
     const auto guid = value.toUuid();
-    if (guid.isNull()) return QVariant::fromValue(uint32_t{0});
-    const auto* target = ProjectManager::instance().findItemByGuid(guid);
-    return target ? QVariant::fromValue(target->objectID)
-                  : QVariant(guid.toString(QUuid::WithoutBraces));
+    return guid.isNull() ? QVariant(QString()) : QVariant(guid.toString(QUuid::WithoutBraces));
 }
 
 std::optional<QJsonValue> referenceActionValue(const QVariant& value)
 {
-    bool ok = false;
-    const uint id = value.toUInt(&ok);
-    if (!ok) return {};
-    if (id == 0) return QJsonValue(QUuid().toString(QUuid::WithoutBraces));
-    const auto* item = ProjectManager::instance().findItemByObjectID(id);
-    if (!item) return {};
-    return QJsonValue(item->guid().toString(QUuid::WithoutBraces));
+    if (value.metaType().id() == QMetaType::QUuid)
+        return QJsonValue(value.toUuid().toString(QUuid::WithoutBraces));
+    if (value.metaType().id() == QMetaType::QString) {
+        const QString text = value.toString();
+        if (text.isEmpty())
+            return QJsonValue(QUuid().toString(QUuid::WithoutBraces));
+        const QUuid guid = QUuid::fromString(text);
+        if (guid.isNull()) return {};
+        return QJsonValue(guid.toString(QUuid::WithoutBraces));
+    }
+    return {};
 }
 
 const QString kRouteTarget = QStringLiteral("targetBusID");
@@ -585,10 +586,10 @@ QVariant PropertyEditorEngine::groupFieldValue(
     return *convertRouteTargets(value.value.toList(), editorTarget);
 }
 
-bool PropertyEditorEngine::groupReferenceSelectable(const QString& field, uint32_t candidate, SendType type, bool duckTarget) const
+bool PropertyEditorEngine::groupReferenceSelectable(const QString& field, const QUuid& candidate, SendType type, bool duckTarget) const
 {
     const auto group = fieldGroup(field);
-    const auto* target = ProjectManager::instance().findItemByObjectID(candidate);
+    const auto* target = ProjectManager::instance().findItemByGuid(candidate);
     if (!group || !target) return false;
     if (*group == FieldGroupId::SpatialRating)
         return target->type == ProjectItem::Type::Attenuation;

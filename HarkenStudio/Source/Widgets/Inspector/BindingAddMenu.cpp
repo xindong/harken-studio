@@ -67,18 +67,18 @@ void BindingAddMenu::openVariableSelector()
     request.title = tr("Variable");
     request.filterType = ProjectItem::Type::Variable;
     QPointer<BindingAddMenu> self(this);
-    request.onSelected = [self, guid = ownerGuid_, address = address_](uint32_t id) {
-        if (self && self->ownerGuid_ == guid && self->address_ == address)
-            self->addBinding(id);
+    request.onSelected = [self, guid = ownerGuid_, address = address_](const RefId& ref) {
+        if (self && self->ownerGuid_ == guid && self->address_ == address && ref.domain == RefDomain::ProjectObject)
+            self->addBinding(ref.guid);
     };
     SelectorWindow::open(request, anchor_);
 }
 
-QString BindingAddMenu::addBinding(uint32_t objectId, harken::studio::UndoCommand* undoParent)
+QString BindingAddMenu::addBinding(const QUuid& variableGuid, harken::studio::UndoCommand* undoParent)
 {
     auto& manager = ProjectManager::instance();
     auto* item = manager.findItemByGuid(ownerGuid_);
-    const auto* variable = manager.findItemByObjectID(objectId);
+    const auto* variable = manager.findItemByGuid(variableGuid);
     if (!item || !anchor_->isEnabled() || !variable || !variable->comp<VVariable>())
         return tr("The binding target is no longer available.");
     auto binding = BindingSemantics::defaultBinding(address_, variable->guid());
@@ -117,7 +117,7 @@ void BindingAddMenu::openVariableCreation(VariableKind kind)
                 nullptr, name, ProjectItem::Type::Variable, folderPath, {}, command.get(), kind);
             if (!created) return tr("Failed to create the Variable.");
             const QString error = self && generation == self->generation_
-                ? self->addBinding(created->objectID, command.get())
+                ? self->addBinding(created->guid(), command.get())
                 : tr("The binding target is no longer available.");
             if (!error.isEmpty()) {
                 command->undo();

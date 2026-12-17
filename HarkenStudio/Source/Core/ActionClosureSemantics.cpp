@@ -147,20 +147,19 @@ struct Builder
     ActionClosureMember member(const ProjectItem& item,
                                const std::vector<harken::studio::types::ObjectId>& path) const
     {
-        return {item.runtimeId(), item.objectID, item.guid(), item.type,
+        return {item.runtimeId(), item.guid(), item.type,
                 item.name(), path};
     }
 
-    const ProjectItem* byObject(uint32_t objectId, harken::studio::types::ObjectId actionId,
-                                int stepIndex, const QString& field,
-                                const std::vector<harken::studio::types::ObjectId>& path)
+    const ProjectItem* byActionGuid(const QUuid& guid, harken::studio::types::ObjectId actionId,
+                                    int stepIndex, const QString& field,
+                                    const std::vector<harken::studio::types::ObjectId>& path)
     {
-        const auto& registry = project.registry();
-        const ProjectItem* item = objectId != 0
-            ? registry.item(registry.guidForObjectId(objectId)) : nullptr;
+        const ProjectItem* item = project.registry().item(guid);
         if (!item) {
             diagnostic(ActionClosureDiagnosticCode::DanglingReference,
-                       QStringLiteral("Reference %1 does not resolve").arg(objectId),
+                       QStringLiteral("Reference '%1' does not resolve")
+                           .arg(guid.toString(QUuid::WithoutBraces)),
                        actionId, stepIndex, {}, field, path);
             return nullptr;
         }
@@ -198,8 +197,8 @@ struct Builder
                   ActionClosureEdgeReason::EffectiveAttenuation,
                   QStringLiteral("attenuation"), path);
         for (const auto& send : ReferenceSlotResolution::resolveEffectiveSends(scope).sends) {
-            const auto* target = byObject(send.targetBusID, plan.rootActionStableId, -1,
-                                          QStringLiteral("sends.targetBusID"), path);
+            const auto* target = byGuid(send.targetBusGuid, plan.rootActionStableId,
+                                        QStringLiteral("sends.targetBusID"), path);
             if (target)
                 edge(item.runtimeId(), target->runtimeId(),
                      ActionClosureEdgeReason::EffectiveSend,
@@ -466,15 +465,13 @@ struct Builder
                                     || step.type == VActionStep::Type::Stop
                                     || step.type == VActionStep::Type::PostAction)
                 && step.quantize.timing != QuantizeTiming::Immediate;
-            if (quantized && (step.quantize.referenceObjectID != 0
-                              || !step.quantize.referenceName.isEmpty())) {
-                const QString field = QStringLiteral("steps[%1].quantize.referenceObjectID").arg(i);
+            if (quantized && !step.quantize.referenceGuid.isNull()) {
+                const QString field = QStringLiteral("steps[%1].quantize.referenceGuid").arg(i);
                 const auto resolved = EditorUtils::resolveActionStepTarget(
-                    VActionStep::Type::Play, step.quantize.referenceObjectID,
-                    step.quantize.referenceName, targetLookup);
-                const ProjectItem* reference = byObject(
+                    VActionStep::Type::Play, step.quantize.referenceGuid, targetLookup);
+                const ProjectItem* reference = byActionGuid(
                     resolved.state == EditorUtils::ActionTargetState::Resolved
-                        ? resolved.objectID : step.quantize.referenceObjectID,
+                        ? resolved.guid : step.quantize.referenceGuid,
                     action.runtimeId(), static_cast<int>(i), field, path);
                 if (reference) {
                     std::vector<harken::studio::types::ObjectId> referencePath = path;
@@ -507,12 +504,12 @@ struct Builder
                 continue;
             }
             const auto resolution = EditorUtils::resolveActionStepTarget(
-                step.type, step.targetObjectID, step.targetName, targetLookup);
-            const uint32_t targetObjectId = resolution.state == EditorUtils::ActionTargetState::Resolved
-                ? resolution.objectID : step.targetObjectID;
-            const ProjectItem* target = byObject(targetObjectId, action.runtimeId(),
-                                                 static_cast<int>(i),
-                                                 QStringLiteral("steps.targetObjectID"), path);
+                step.type, step.targetGuid, targetLookup);
+            const QUuid targetGuid = resolution.state == EditorUtils::ActionTargetState::Resolved
+                ? resolution.guid : step.targetGuid;
+            const ProjectItem* target = byActionGuid(targetGuid, action.runtimeId(),
+                                                     static_cast<int>(i),
+                                                     QStringLiteral("steps.targetGuid"), path);
             if (!target)
                 continue;
             std::vector<harken::studio::types::ObjectId> targetPath = path;
@@ -662,10 +659,9 @@ ActionClosurePlan ActionClosureBuildContext::contentReferences(harken::studio::t
         impl_->targetLookup).build(actionStableId);
 }
 
-const ProjectItem* ActionClosureBuildContext::findObject(uint32_t objectId) const
+const ProjectItem* ActionClosureBuildContext::findObject(const QUuid& guid) const
 {
-    const auto& registry = impl_->project.registry();
-    return objectId != 0 ? registry.item(registry.guidForObjectId(objectId)) : nullptr;
+    return !guid.isNull() ? impl_->project.registry().item(guid) : nullptr;
 }
 
 const EditorUtils::ActionTargetLookup& ActionClosureBuildContext::targetLookup() const
@@ -676,7 +672,6 @@ const EditorUtils::ActionTargetLookup& ActionClosureBuildContext::targetLookup()
 QJsonObject ActionClosureMember::toJson() const
 {
     return {{QStringLiteral("stableId"), objectIdString(stableId)},
-            {QStringLiteral("objectId"), static_cast<qint64>(objectId)},
             {QStringLiteral("guid"), guid.toString(QUuid::WithoutBraces)},
             {QStringLiteral("type"), itemTypeName(type)},
             {QStringLiteral("name"), name},

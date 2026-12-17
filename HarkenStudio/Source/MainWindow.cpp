@@ -49,6 +49,7 @@
 #include "Core/WorkspaceWindowManager.h"
 #include "Core/WorkspaceDockFactory.h"
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AppSettings.h"
 #include "Core/Components/VAudio.h"
 #include "Core/Components/VBus.h"
@@ -438,32 +439,32 @@ void MainWindow::initializeStructure(
     selectionRouter_ = new SelectionRouter(this);
     auto* referenceNavigation = new ObjectRefNavigation(this);
     connect(referenceNavigation, &ObjectRefNavigation::locateRequested, this,
-        [this](RefDomain domain, uint32_t id) {
-            switch (domain) {
+        [this](const RefId& ref) {
+            switch (ref.domain) {
             case RefDomain::ProjectObject:
-                locateProjectItem(id);
+                locateProjectItem(ref.guid);
                 break;
             case RefDomain::AudioAsset:
                 if (projectExplorer_ && projectExplorerDock_
-                    && AssetRegistry::instance().contains(id)) {
+                    && AssetRegistry::instance().contains(ref.sourceId)) {
                     revealDock(projectExplorerDock_);
-                    projectExplorer_->pingResource(id);
+                    projectExplorer_->pingResource(ref.sourceId);
                 }
                 break;
             }
         });
     connect(referenceNavigation, &ObjectRefNavigation::navigateRequested, this,
-        [this](RefDomain domain, uint32_t id) {
-            switch (domain) {
+        [this](const RefId& ref) {
+            switch (ref.domain) {
             case RefDomain::ProjectObject:
-                if (auto* item = ProjectManager::instance().findItemByObjectID(id)) {
+                if (auto* item = ProjectManager::instance().findItemByGuid(ref.guid)) {
                     selectionRouter_->selectItem(item, true);
                     if (item->type == ProjectItem::Type::Conversion)
                         openStandaloneEditor(QStringLiteral("ConversionEditor"), item);
                 }
                 break;
             case RefDomain::AudioAsset:
-                openFileViewer(id);
+                openFileViewer(ref.sourceId);
                 break;
             }
         });
@@ -706,8 +707,8 @@ void MainWindow::initializeStructure(
             connect(ed, &GridEditorPanel::panelFocused, this, [this](int panelId) {
                 panelRegistry_->setLastFocusedPanelId(QStringLiteral("GridEditor"), panelId);
             });
-            connect(ed, &GridEditorPanel::navigateToItem, this, [this](uint32_t objectID) {
-                if (ProjectItem* item = ProjectManager::instance().findItemByObjectID(objectID)) {
+            connect(ed, &GridEditorPanel::navigateToItem, this, [this](const QUuid& itemGuid) {
+                if (ProjectItem* item = ProjectManager::instance().findItemByGuid(itemGuid)) {
                     if (selectionRouter_)
                         selectionRouter_->selectItem(item, true);
                     else if (projectExplorer_)
@@ -1854,9 +1855,9 @@ void MainWindow::registerWorkspaceSingletonFactories()
                 showProjectSettings(QString::fromLatin1(kSettingsPagePublish));
             });
             connect(panel, &PublisherPanel::revealActionRequested,
-                    this, [this](uint32_t objectID) {
+                    this, [this](const QUuid& actionGuid) {
                 if (auto* item =
-                        ProjectManager::instance().findItemByObjectID(objectID))
+                        ProjectManager::instance().findItemByGuid(actionGuid))
                     selectionRouter_->selectItem(item, true);
             });
         }
@@ -3239,26 +3240,10 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
 {
     if (!panel) return;
 
-    connect(panel, &InspectorPanel::navigateToAction, this, [this](uint32_t actionObjectID) {
-        auto* project = ProjectManager::instance().currentProject();
-        if (!project || !projectExplorer_) return;
-
-        std::function<ProjectItem*(ProjectItem*)> findByID = [&](ProjectItem* pi) -> ProjectItem* {
-            if (pi->objectID == actionObjectID) return pi;
-            for (auto& child : pi->children()) {
-                if (auto* found = findByID(child.get())) return found;
-            }
-            return nullptr;
-        };
-
-        for (auto* binding : project->allFileBindings()) {
-            if (binding && binding->rootItem) {
-                if (auto* actionItem = findByID(binding->rootItem.get())) {
-                    projectExplorer_->selectProjectItem(actionItem);
-                    return;
-                }
-            }
-        }
+    connect(panel, &InspectorPanel::navigateToAction, this, [this](const QUuid& actionGuid) {
+        if (!projectExplorer_) return;
+        if (auto* actionItem = ProjectManager::instance().findItemByGuid(actionGuid))
+            projectExplorer_->selectProjectItem(actionItem);
     });
 
     connect(panel, &InspectorPanel::navigateToAttenuation, this,
@@ -3304,9 +3289,9 @@ void MainWindow::wireInspectorPanelSignals(InspectorPanel* panel)
         });
 }
 
-void MainWindow::locateProjectItem(uint32_t objectID)
+void MainWindow::locateProjectItem(const QUuid& itemGuid)
 {
-    auto* item = ProjectManager::instance().findItemByObjectID(objectID);
+    auto* item = ProjectManager::instance().findItemByGuid(itemGuid);
     if (!item) return;
     if (projectExplorer_ && projectExplorerDock_) {
         revealDock(projectExplorerDock_);
@@ -3969,8 +3954,8 @@ void MainWindow::connectSignals()
     });
 
     connect(&ProjectManager::instance(), &ProjectManager::busChanged,
-            this, [this](uint32_t busID, const QString& parameterName, const QObject* origin) {
-        busController_->handleBusParameterChanged(busID, parameterName, origin);
+            this, [this](const QUuid& busGuid, const QString& parameterName, const QObject* origin) {
+        busController_->handleBusParameterChanged(busGuid, parameterName, origin);
     });
 
     auto scheduleBusRefreshOnLifecycle = [this]() {
@@ -4431,7 +4416,7 @@ static QString packBuildSourceLabel(ProjectPackExporter::PackBuildRecord::Source
     return QString();
 }
 
-void MainWindow::recordPackGenerationResult(const QString& packName, uint32_t objectID,
+void MainWindow::recordPackGenerationResult(const QString& packName, const QUuid& objectGuid,
                                             bool success, const QString& outputPath,
                                             const QString& error, qint64 bytes,
                                             qint64 elapsedMs, const QString& platform,
@@ -4444,7 +4429,7 @@ void MainWindow::recordPackGenerationResult(const QString& packName, uint32_t ob
 {
     PackGenerationRecord row;
     row.packName   = packName;
-    row.objectID   = objectID;
+    row.objectGuid = objectGuid;
     row.source     = source;
     row.platform   = platform;
     row.language   = language;
@@ -4623,7 +4608,7 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
                         updateSelectedOnly || !result.success);
                 if (!window) return;
                 for (const auto& rec : records) {
-                    window->recordPackGenerationResult(rec.packName, rec.objectID, rec.success,
+                    window->recordPackGenerationResult(rec.packName, rec.objectGuid, rec.success,
                         rec.outputPath, rec.error, rec.fileSize, rec.elapsedMs, rec.platform,
                         packBuildSourceLabel(rec.source), rec.warnings.join(QStringLiteral("\n")),
                         rec.omitted ? tr("Skipped") : result.canceled && !rec.success ? tr("Canceled")
@@ -4635,7 +4620,7 @@ void MainWindow::generateProjectPacks(const QStringList& platforms,
                 if (records.empty() || (!result.success
                     && std::none_of(records.begin(), records.end(), [](const auto& record) { return !record.success; }))) {
                     const auto platformJson = definition.toJson();
-                    window->recordPackGenerationResult(tr("All Packs"), 0, result.success,
+                    window->recordPackGenerationResult(tr("All Packs"), QUuid(), result.success,
                         result.outputPath, result.error, result.fileSize, -1, platform,
                         {}, result.globalWarnings.join(QStringLiteral("\n")),
                         result.canceled ? tr("Canceled") : QString(), {}, &platformJson, {}, result.canceled);
@@ -5196,7 +5181,7 @@ void MainWindow::onResetPressed()
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("audition_reset"),
         {{QStringLiteral("authoring_handle"),
-          static_cast<qint64>(selectedItem->objectID)}},
+          static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(selectedItem))}},
         ActionSource::GUI, this);
     if (result.success) {
         setStatusMessage(tr("Reset: %1").arg(selectedItem->name()));
@@ -5571,20 +5556,20 @@ QString MainWindow::getRecentLogs(int count, const QString& levelFilter) const
     return lines.join("\n");
 }
 
-void MainWindow::selectBus(uint32_t busID, bool reveal)
+void MainWindow::selectBus(const QUuid& busGuid, bool reveal)
 {
-    if (auto* item = ProjectManager::instance().findBusItem(busID))
+    if (auto* item = ProjectManager::instance().findBusItem(busGuid))
         selectionRouter_->selectItem(item, reveal);
 }
 
-void MainWindow::loadBusSignalChain(uint32_t busID)
+void MainWindow::loadBusSignalChain(const QUuid& busGuid)
 {
-    busController_->loadBusSignalChain(busID);
+    busController_->loadBusSignalChain(busGuid);
 }
 
-void MainWindow::syncBusSelectionViews(uint32_t busID)
+void MainWindow::syncBusSelectionViews(const QUuid& busGuid)
 {
-    busController_->selectBus(busID);
+    busController_->selectBus(busGuid);
 }
 
 }

@@ -323,7 +323,7 @@ LoadOneBusPackResult loadOneBusPack(const QFileInfo& fileInfo,
                    ProjectItem& scratchRoot,
                    ProjectData& project,
                    ProjectSerializer& serializer,
-                   std::unordered_map<uint32_t, uint32_t>& outParentEdges)
+                   QHash<QUuid, QUuid>& outParentEdges)
 {
     QFile file(fileInfo.absoluteFilePath());
     if (!file.open(QIODevice::ReadOnly)) {
@@ -383,7 +383,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     auto scratchRoot = std::make_shared<ProjectItem>(
         QStringLiteral("__bus_scratch__"), ProjectItem::Type::None);
 
-    std::unordered_map<uint32_t, uint32_t> parentEdges;
+    QHash<QUuid, QUuid> parentEdges;
 
     int loaded = 0;
     int failed = 0;
@@ -404,51 +404,32 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     }
 
     auto isEdgeRoot = [&parentEdges](const ProjectItem* p) -> bool {
-        return p && parentEdges.find(p->objectID) == parentEdges.end();
+        return p && !parentEdges.contains(p->guid());
     };
 
-    std::unordered_map<uint32_t, std::shared_ptr<ProjectItem>> byObjectID;
-    QSet<QString> seenGuids;
+    QHash<QUuid, std::shared_ptr<ProjectItem>> byGuid;
     std::shared_ptr<ProjectItem> masterPtr;
     int rootCount = 0;
     for (const auto& child : scratchRoot->children()) {
         if (!child) continue;
         if (!child->comp<harken::studio::VBus>()) continue;
-        if (child->objectID == 0 || !byObjectID.emplace(child->objectID, child).second) {
-            ++failed;
-            if (errOut)
-                *errOut = QStringLiteral("Busses contains a missing or duplicate object ID");
-            continue;
-        }
-        const QString guid = child->guid().toString(QUuid::WithoutBraces);
-        if (child->guid().isNull() || seenGuids.contains(guid)) {
+        const QUuid guid = child->guid();
+        if (guid.isNull() || byGuid.contains(guid)) {
             ++failed;
             if (errOut)
                 *errOut = QStringLiteral("Busses contains a missing or duplicate guid");
             continue;
         }
-        seenGuids.insert(guid);
+        byGuid.insert(guid, child);
         if (isEdgeRoot(child.get())) {
             ++rootCount;
             if (!masterPtr) masterPtr = child;
         }
     }
 
-    std::function<void(const ProjectItem*)> walkMaxObjId =
-        [&](const ProjectItem* node)
-    {
-        if (!node) return;
-        if (node->objectID >= project.nextObjectID)
-            project.nextObjectID = node->objectID + 1;
-        for (const auto& child : node->children()) walkMaxObjId(child.get());
-    };
-    walkMaxObjId(scratchRoot.get());
-    if (project.nextObjectID == 0) project.nextObjectID = 1;
-
     qDebug() << "[BussesPack] loadBussesPacks scanned" << files.size()
               << "files, loaded" << loaded << "Bus Packs;"
-              << "rootCount=" << rootCount
-              << "; nextObjectID=" << project.nextObjectID;
+              << "rootCount=" << rootCount;
 
     if (loaded != files.size() || failed > 0) {
         if (errOut)
@@ -472,19 +453,18 @@ bool loadBussesPacksImpl(const QString& projectRoot,
             return false;
         for (auto& pack : packs) {
             if (pack.get() == masterPtr.get()) continue;
-            auto eit = parentEdges.find(pack->objectID);
-            const uint32_t parentObjId = (eit != parentEdges.end()) ? eit->second : 0u;
-            auto pit = byObjectID.find(parentObjId);
+            const QUuid parentGuid = parentEdges.value(pack->guid());
+            const auto pit = byGuid.constFind(parentGuid);
             const bool resolved =
-                (pit != byObjectID.end() && pit->second.get() != pack.get());
+                (pit != byGuid.cend() && pit.value().get() != pack.get());
             if (!resolved) {
                 qWarning() << "[BussesPack] Bus" << pack->name()
-                           << "has unresolved parent objectID" << parentObjId;
+                           << "has unresolved parent guid" << parentGuid;
                 if (errOut)
-                    *errOut = QStringLiteral("Busses contains an unresolved parent object ID");
+                    *errOut = QStringLiteral("Busses contains an unresolved parent reference");
                 return false;
             }
-            ProjectItem* parentItem = pit->second.get();
+            ProjectItem* parentItem = pit.value().get();
             if (!DetachedItemBuilder::attachChild(*parentItem, pack))
                 return false;
         }

@@ -1,6 +1,7 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../AttenuationStore.h"
 #include "../AudioEngine.h"
@@ -15,7 +16,7 @@
 #include <vector>
 
 namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
-namespace harken::studio { ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID); }
+namespace harken::studio { ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle); }
 namespace harken::studio { uint32_t itemShortID(const ProjectItem* item); }
 
 namespace harken::studio {
@@ -98,11 +99,11 @@ static QJsonArray attenuationReferences(
 }
 
 static void applyAttenuationDistanceScaling(ProjectManager* projectManager,
-                                            uint32_t objectID, float scaling)
+                                            const QUuid& itemGuid, float scaling)
 {
     auto* project = currentProjectFrom(projectManager);
     if (!project) return;
-    auto* item = findItemByObjectIDInProject(project, objectID);
+    auto* item = project->registry().item(itemGuid);
     if (!item) return;
     auto* spatialComp = item->comp<VSpatial>();
     if (!spatialComp) return;
@@ -853,17 +854,17 @@ void registerSpatialActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT", "No project open"};
 
             const QString path = firstStringArg(args, {"path", "object_path", "target_object"});
-            const uint32_t objectID = static_cast<uint32_t>(args.value("object_id").toInteger(
+            const uint32_t handle = static_cast<uint32_t>(args.value("object_id").toInteger(
                 static_cast<qint64>(args.value("object_id").toDouble(0))));
-            if (path.isEmpty() && objectID == 0)
+            if (path.isEmpty() && handle == 0)
                 return {false, {}, "INVALID_PARAM", "path or object_id required"};
-            auto* item = objectID != 0
-                ? findItemByObjectIDInProject(project, objectID)
+            auto* item = handle != 0
+                ? findItemByLegacyHandle(project, handle)
                 : findItemByPathInProject(project, path);
             if (!item)
                 return {false, {}, "NOT_FOUND",
-                    objectID != 0
-                        ? QString("Item not found: object_id=%1").arg(objectID)
+                    handle != 0
+                        ? QString("Item not found: object_id=%1").arg(handle)
                         : QString("Item not found: %1").arg(path)};
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
@@ -891,9 +892,10 @@ void registerSpatialActions(ActionManager& mgr,
             const harken::studio::types::ObjectId stableId = AttenuationStore::runtimeId(*project, *attenuation);
             if (!previous || harken::studio::types::IsNull(stableId))
                 return {false, {}, "INVALID_STATE", "Attenuation binding has no canonical identity"};
-            const uint32_t capObjectID = item->objectID;
+            const QUuid capGuid = item->guid();
+            const uint32_t capHandle = LegacySessionHandles::handleFor(project, item);
             const PlayablePropertyStateV1 bound{true, objectIdString(stableId)};
-            if (!AttenuationStore::applyBinding(projectManager, capObjectID, bound))
+            if (!AttenuationStore::applyBinding(projectManager, capGuid, bound))
                 return {false, {}, "INVALID_STATE", "Attenuation override could not be written"};
 
             ActionResult r;
@@ -901,16 +903,16 @@ void registerSpatialActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"path", path},
                 {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(capObjectID)},
+                {"authoring_handle", static_cast<qint64>(capHandle)},
                 {"attenuation", resolvedName},
                 {"attenuation_guid", attenuationGuidString(attenuation->hostItem()->guid())}
             };
             r.undoText = QStringLiteral("Bind Attenuation");
-            r.undoFn = [projectManager, capObjectID, previous = *previous]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, previous);
+            r.undoFn = [projectManager, capGuid, previous = *previous]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, previous);
             };
-            r.redoFn = [projectManager, capObjectID, bound]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, bound);
+            r.redoFn = [projectManager, capGuid, bound]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, bound);
             };
             r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
@@ -930,18 +932,18 @@ void registerSpatialActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT", "No project open"};
 
             const QString path = firstStringArg(args, {"path", "object_path", "target_object"});
-            const uint32_t objectID = static_cast<uint32_t>(args.value("object_id").toInteger(
+            const uint32_t handle = static_cast<uint32_t>(args.value("object_id").toInteger(
                 static_cast<qint64>(args.value("object_id").toDouble(0))));
-            if (path.isEmpty() && objectID == 0)
+            if (path.isEmpty() && handle == 0)
                 return {false, {}, "INVALID_PARAM", "path or object_id required"};
 
-            auto* item = objectID != 0
-                ? findItemByObjectIDInProject(project, objectID)
+            auto* item = handle != 0
+                ? findItemByLegacyHandle(project, handle)
                 : findItemByPathInProject(project, path);
             if (!item)
                 return {false, {}, "NOT_FOUND",
-                    objectID != 0
-                        ? QString("Item not found: object_id=%1").arg(objectID)
+                    handle != 0
+                        ? QString("Item not found: object_id=%1").arg(handle)
                         : QString("Item not found: %1").arg(path)};
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
@@ -962,8 +964,9 @@ void registerSpatialActions(ActionManager& mgr,
                 project, spatialComp->attenuationRef);
             const QString oldName = attenuation ? attenuation->hostItem()->name() : QString();
             const QUuid oldGuid = attenuation ? attenuation->hostItem()->guid() : QUuid();
-            const uint32_t capObjectID = item->objectID;
-            if (!AttenuationStore::applyBinding(projectManager, capObjectID, {}))
+            const QUuid capGuid = item->guid();
+            const uint32_t capHandle = LegacySessionHandles::handleFor(project, item);
+            if (!AttenuationStore::applyBinding(projectManager, capGuid, {}))
                 return {false, {}, "INVALID_STATE", "Attenuation override could not be cleared"};
 
             ActionResult r;
@@ -971,16 +974,16 @@ void registerSpatialActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"path", path},
                 {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(capObjectID)},
+                {"authoring_handle", static_cast<qint64>(capHandle)},
                 {"attenuation", oldName},
                 {"attenuation_guid", attenuationGuidString(oldGuid)}
             };
             r.undoText = QStringLiteral("Unbind Attenuation");
-            r.undoFn = [projectManager, capObjectID, previous = *previous]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, previous);
+            r.undoFn = [projectManager, capGuid, previous = *previous]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, previous);
             };
-            r.redoFn = [projectManager, capObjectID]() {
-                AttenuationStore::applyBinding(projectManager, capObjectID, {});
+            r.redoFn = [projectManager, capGuid]() {
+                AttenuationStore::applyBinding(projectManager, capGuid, {});
             };
             r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
@@ -1000,20 +1003,20 @@ void registerSpatialActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT", "No project open"};
 
             const QString path = firstStringArg(args, {"path", "object_path", "target_object"});
-            const uint32_t objectID = static_cast<uint32_t>(args.value("object_id").toInteger(
+            const uint32_t handle = static_cast<uint32_t>(args.value("object_id").toInteger(
                 static_cast<qint64>(args.value("object_id").toDouble(0))));
-            if (path.isEmpty() && objectID == 0)
+            if (path.isEmpty() && handle == 0)
                 return {false, {}, "INVALID_PARAM", "path or object_id required"};
             if (!args.contains("scaling"))
                 return {false, {}, "INVALID_PARAM", "scaling required (0.01-100, 1.0=100%)"};
 
-            auto* item = objectID != 0
-                ? findItemByObjectIDInProject(project, objectID)
+            auto* item = handle != 0
+                ? findItemByLegacyHandle(project, handle)
                 : findItemByPathInProject(project, path);
             if (!item)
                 return {false, {}, "NOT_FOUND",
-                    objectID != 0
-                        ? QString("Item not found: object_id=%1").arg(objectID)
+                    handle != 0
+                        ? QString("Item not found: object_id=%1").arg(handle)
                         : QString("Item not found: %1").arg(path)};
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
@@ -1024,7 +1027,8 @@ void registerSpatialActions(ActionManager& mgr,
                 return {false, {}, "NO_COMPONENT", "Item has no VSpatial"};
             const float clamped = std::clamp(static_cast<float>(args.value("scaling").toDouble(1.0)), 0.01f, 100.0f);
             const float oldScaling = spatialComp->attenuationDistanceScaling;
-            const uint32_t capObjectID = item->objectID;
+            const QUuid capGuid = item->guid();
+            const uint32_t capHandle = LegacySessionHandles::handleFor(project, item);
             spatialComp->attenuationDistanceScaling = clamped;
             item->markDirty();
             ProjectManager::resyncItemToRuntime(item);
@@ -1036,15 +1040,15 @@ void registerSpatialActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"path", path},
                 {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(capObjectID)},
+                {"authoring_handle", static_cast<qint64>(capHandle)},
                 {"attenuation_distance_scaling", static_cast<double>(clamped)}
             };
             r.undoText = QStringLiteral("Set Attenuation Distance Scaling");
-            r.undoFn = [projectManager, capObjectID, oldScaling]() {
-                applyAttenuationDistanceScaling(projectManager, capObjectID, oldScaling);
+            r.undoFn = [projectManager, capGuid, oldScaling]() {
+                applyAttenuationDistanceScaling(projectManager, capGuid, oldScaling);
             };
-            r.redoFn = [projectManager, capObjectID, clamped]() {
-                applyAttenuationDistanceScaling(projectManager, capObjectID, clamped);
+            r.redoFn = [projectManager, capGuid, clamped]() {
+                applyAttenuationDistanceScaling(projectManager, capGuid, clamped);
             };
             r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;

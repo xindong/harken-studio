@@ -92,12 +92,12 @@ void ObjectRefWidget::bindChanged()
 {
     refreshTimer_.stop();
     changeSubscription_.reset();
-    if (objectID_ == 0)
+    if (ref_.isNull())
         return;
     changeSubscription_ = refDomainAdapter(domain_).connectChanged(this, [this] {
         if (!refreshTimer_.isActive())
             refreshTimer_.start(0);
-    }, objectID_);
+    }, ref_);
 }
 
 void ObjectRefWidget::setRefDomain(RefDomain domain)
@@ -106,7 +106,7 @@ void ObjectRefWidget::setRefDomain(RefDomain domain)
         return;
     cancelPendingSelection();
     domain_ = domain;
-    objectID_ = 0;
+    ref_ = RefId{domain_, {}, 0};
     unresolvedReference_.clear();
     validationError_.clear();
     bindChanged();
@@ -187,7 +187,7 @@ void ObjectRefWidget::setDirectChildParentGuid(const QUuid& guid)
     directChildParentGuid_ = guid;
 }
 
-void ObjectRefWidget::setIsSelectable(std::function<bool(uint32_t)> predicate)
+void ObjectRefWidget::setIsSelectable(std::function<bool(const RefId&)> predicate)
 {
     cancelPendingSelection();
     isSelectable_ = std::move(predicate);
@@ -199,7 +199,7 @@ void ObjectRefWidget::setEditGuard(std::function<bool()> guard)
     editGuard_ = std::move(guard);
 }
 
-void ObjectRefWidget::setSelectionError(std::function<QString(uint32_t)> error)
+void ObjectRefWidget::setSelectionError(std::function<QString(const RefId&)> error)
 {
     cancelPendingSelection();
     selectionError_ = std::move(error);
@@ -257,19 +257,18 @@ bool ObjectRefWidget::event(QEvent* e)
 
 void ObjectRefWidget::mousePressEvent(QMouseEvent* e)
 {
-    if (e->button() == Qt::LeftButton && hasItem_ && objectID_ != 0)
-        ObjectRefNavigation::locate(this, domain_, objectID_);
+    if (e->button() == Qt::LeftButton && hasItem_ && !ref_.isNull())
+        ObjectRefNavigation::locate(this, ref_);
     QWidget::mousePressEvent(e);
 }
 
 void ObjectRefWidget::mouseDoubleClickEvent(QMouseEvent* e)
 {
-    if (e->button() == Qt::LeftButton && hasItem_ && objectID_ != 0) {
-        const uint32_t id = objectID_;
-        const RefDomain domain = domain_;
-        QMetaObject::invokeMethod(this, [this, id, domain] {
-            if (domain_ == domain && objectID_ == id && refDomainAdapter(domain).exists(id))
-                ObjectRefNavigation::navigate(this, domain, id);
+    if (e->button() == Qt::LeftButton && hasItem_ && !ref_.isNull()) {
+        const RefId id = ref_;
+        QMetaObject::invokeMethod(this, [this, id] {
+            if (domain_ == id.domain && ref_ == id && refDomainAdapter(id.domain).exists(id))
+                ObjectRefNavigation::navigate(this, id);
         }, Qt::QueuedConnection);
     }
     QWidget::mouseDoubleClickEvent(e);
@@ -292,24 +291,35 @@ void ObjectRefWidget::setHovered(bool hovered)
     QtControlSkin::setSemanticProperty(this, "hovered", hovered);
 }
 
-void ObjectRefWidget::setCurrentObjectID(uint32_t objectID)
+void ObjectRefWidget::setCurrentRef(const RefId& ref)
 {
-    if (!unresolvedReference_.isEmpty() || objectID_ != objectID)
+    const RefId normalized = ref.domain == domain_ ? ref : RefId{domain_, {}, 0};
+    if (!unresolvedReference_.isEmpty() || ref_ != normalized)
         cancelPendingSelection();
     unresolvedReference_.clear();
     validationError_.clear();
-    if (objectID_ != objectID) {
-        objectID_ = objectID;
+    if (ref_ != normalized) {
+        ref_ = normalized;
         bindChanged();
     }
     refreshDisplay();
 }
 
+void ObjectRefWidget::setCurrentGuid(const QUuid& guid)
+{
+    setCurrentRef(RefId::projectObject(guid));
+}
+
+void ObjectRefWidget::setCurrentSourceId(uint32_t sourceId)
+{
+    setCurrentRef(RefId::audioAsset(sourceId));
+}
+
 void ObjectRefWidget::setUnresolvedReference(QString stableId)
 {
-    if (objectID_ != 0 || unresolvedReference_ != stableId)
+    if (!ref_.isNull() || unresolvedReference_ != stableId)
         cancelPendingSelection();
-    objectID_ = 0;
+    ref_ = RefId{domain_, {}, 0};
     validationError_.clear();
     unresolvedReference_ = std::move(stableId);
     bindChanged();
@@ -332,10 +342,10 @@ void ObjectRefWidget::refreshDisplay()
 {
     refreshMetrics();
     const IRefDomainAdapter& adapter = refDomainAdapter(domain_);
-    hasItem_ = adapter.exists(objectID_);
+    hasItem_ = adapter.exists(ref_);
     if (hasItem_)
-        nameLabel_->setText(adapter.displayName(objectID_));
-    else if (!unresolvedReference_.isEmpty() || objectID_ != 0)
+        nameLabel_->setText(adapter.displayName(ref_));
+    else if (!unresolvedReference_.isEmpty() || !ref_.isNull())
         nameLabel_->setText(tr("Missing"));
     else
         nameLabel_->setText(emptyText_);
@@ -352,13 +362,13 @@ void ObjectRefWidget::refreshToolTip()
 {
     QString tip;
     if (hasItem_) {
-        const QString target = refDomainAdapter(domain_).tooltip(objectID_);
+        const QString target = refDomainAdapter(domain_).tooltip(ref_);
         tip = target;
         if (inherited_)
             tip = inheritedTooltip_.isEmpty()
                 ? tr("Inherited routing: %1\nSelect a bus to override.").arg(target)
                 : inheritedTooltip_.arg(target);
-    } else if (!unresolvedReference_.isEmpty() || objectID_ != 0) {
+    } else if (!unresolvedReference_.isEmpty() || !ref_.isNull()) {
         tip = unresolvedReference_.isEmpty()
             ? tr("The referenced object no longer exists.")
             : tr("Missing: %1").arg(unresolvedReference_);
@@ -409,7 +419,7 @@ void ObjectRefWidget::refreshIcon()
     }
     const bool dim = readOnly_ || !selectorEnabled_;
     const auto& adapter = refDomainAdapter(domain_);
-    const QIcon icon = adapter.icon(objectID_, adapter.isAvailable(objectID_)
+    const QIcon icon = adapter.icon(ref_, adapter.isAvailable(ref_)
         ? QColor() : ThemeManager::instance().colors().error);
     iconLabel_->setPixmap(icon.pixmap(iconLabel_->size(), devicePixelRatioF(),
                                      dim ? QIcon::Disabled : QIcon::Normal));
@@ -420,14 +430,14 @@ void ObjectRefWidget::refreshStyle()
     const bool dim = readOnly_ || !selectorEnabled_;
     nameLabel_->setEnabled(!dim);
     const bool invalid = !validationError_.isEmpty()
-        || (hasItem_ && !refDomainAdapter(domain_).isAvailable(objectID_))
-        || (!hasItem_ && (objectID_ != 0 || !unresolvedReference_.isEmpty()
+        || (hasItem_ && !refDomainAdapter(domain_).isAvailable(ref_))
+        || (!hasItem_ && (!ref_.isNull() || !unresolvedReference_.isEmpty()
                          || (required_ && !inherited_)));
     QtControlSkin::setSemanticProperty(this, "inputInvalid", invalid);
     QtControlSkin::setSemanticProperty(this, "dimmed", dim);
     QtControlSkin::setSemanticProperty(nameLabel_, "inherited", inherited_);
     QtControlSkin::setSemanticProperty(nameLabel_, "emptyValue",
-        !hasItem_ && objectID_ == 0 && unresolvedReference_.isEmpty());
+        !hasItem_ && ref_.isNull() && unresolvedReference_.isEmpty());
     QtControlSkin::setSemanticProperty(nameLabel_, "inputInvalid", invalid);
 }
 
@@ -442,40 +452,40 @@ void ObjectRefWidget::openSelector(QWidget* anchor)
     req.filterType = filterType_;
     req.filterTypes = filterTypes_;
     req.directChildParentGuid = directChildParentGuid_;
-    req.currentObjectID = inherited_ ? 0 : objectID_;
+    req.currentRef = inherited_ ? RefId{domain_, {}, 0} : ref_;
     req.isSelectable = isSelectable_;
     req.selectionError = selectionError_;
     QPointer<ObjectRefWidget> self(this);
-    req.onSelected = [self, generation = selectionGeneration_](uint32_t id) {
+    req.onSelected = [self, generation = selectionGeneration_](const RefId& id) {
         if (self && self->selectionGeneration_ == generation)
             self->applySelection(id);
     };
     SelectorWindow::open(req, anchor ? anchor : this);
 }
 
-void ObjectRefWidget::applySelection(uint32_t objectID)
+void ObjectRefWidget::applySelection(const RefId& ref)
 {
-    if (!canAcceptObject(objectID))
+    if (!canAcceptRef(ref))
         return;
     inherited_ = false;
-    setCurrentObjectID(objectID);
-    emit objectChanged(objectID);
+    setCurrentRef(ref);
+    emit refChanged(ref);
 }
 
-bool ObjectRefWidget::canAcceptObject(uint32_t objectID) const
+bool ObjectRefWidget::canAcceptRef(const RefId& ref) const
 {
-    if (!canEdit() || objectID == 0)
+    if (!canEdit() || ref.isNull() || ref.domain != domain_)
         return false;
     const IRefDomainAdapter& adapter = refDomainAdapter(domain_);
-    return adapter.exists(objectID)
-        && adapter.matchesFilter(objectID, {filterType_, filterTypes_, directChildParentGuid_})
-        && (!isSelectable_ || isSelectable_(objectID))
-        && (!selectionError_ || selectionError_(objectID).isEmpty());
+    return adapter.exists(ref)
+        && adapter.matchesFilter(ref, {filterType_, filterTypes_, directChildParentGuid_})
+        && (!isSelectable_ || isSelectable_(ref))
+        && (!selectionError_ || selectionError_(ref).isEmpty());
 }
 
 bool ObjectRefWidget::canAcceptMime(const QMimeData* mime) const
 {
-    return canAcceptObject(RefIdMime::readSingle(mime, domain_));
+    return canAcceptRef(RefIdMime::readSingle(mime, domain_));
 }
 
 void ObjectRefWidget::dragEnterEvent(QDragEnterEvent* e)
@@ -512,10 +522,10 @@ void ObjectRefWidget::dropEvent(QDropEvent* e)
         e->ignore();
         return;
     }
-    const uint32_t id = RefIdMime::readSingle(e->mimeData(), domain_);
+    const RefId id = RefIdMime::readSingle(e->mimeData(), domain_);
     e->setDropAction(Qt::CopyAction);
     e->accept();
-    if (inherited_ || id != objectID_)
+    if (inherited_ || id != ref_)
         applySelection(id);
 }
 
@@ -533,7 +543,7 @@ void ObjectRefWidget::contextMenuEvent(QContextMenuEvent* e)
 {
     const bool canReset = inheritSupport_ && !inherited_;
     const bool canClear = clearSupport_ && !inherited_
-        && (objectID_ != 0 || !unresolvedReference_.isEmpty());
+        && (!ref_.isNull() || !unresolvedReference_.isEmpty());
     if (!canEdit() || (!canReset && !canClear)) {
         QWidget::contextMenuEvent(e);
         return;
@@ -546,7 +556,7 @@ void ObjectRefWidget::contextMenuEvent(QContextMenuEvent* e)
     QAction* chosen = menu.exec(e->globalPos());
     if (self && chosen && (chosen == reset || chosen == clear)
         && self->selectionGeneration_ == generation && self->canEdit())
-        emit self->objectChanged(0);
+        emit self->refChanged(RefId{self->domain_, {}, 0});
 }
 
 }

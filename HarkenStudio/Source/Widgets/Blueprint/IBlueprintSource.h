@@ -6,8 +6,9 @@
 #include "NodeContentInfo.h"
 
 #include <QObject>
-#include <QString>
 #include <QPointF>
+#include <QString>
+#include <QUuid>
 
 #include <cstdint>
 #include <cstddef>
@@ -34,7 +35,7 @@ enum class BlueprintNodeRole : uint8_t {
 
 struct BlueprintNodeDesc {
     BlueprintNodeKind kind         = BlueprintNodeKind::ProjectItem;
-    uint32_t          id           = 0;
+    QUuid             id;
     QString           title;
     QString           subtitle;
     BlueprintNodeRole role         = BlueprintNodeRole::Self;
@@ -55,9 +56,9 @@ struct BlueprintNodeDesc {
 
 struct BlueprintEdgeDesc {
     BlueprintNodeKind fromKind = BlueprintNodeKind::ProjectItem;
-    uint32_t          fromId   = 0;
+    QUuid             fromId;
     BlueprintNodeKind toKind   = BlueprintNodeKind::ProjectItem;
-    uint32_t          toId     = 0;
+    QUuid             toId;
     uint8_t           edgeKind = 0;
     QString           label;
     BlueprintNodeRole styleRole  = BlueprintNodeRole::Self;
@@ -89,20 +90,20 @@ public:
 
     virtual bool supportsEditing() const { return false; }
 
-    virtual bool onConnect(uint32_t , uint32_t ,
-                           const QString& ,
-                           const QString& ,
-                           const QString& , SendType, bool) { return false; }
-    virtual bool onDisconnect(uint32_t , uint32_t ,
-                              const QString& ,
-                              const QString& ,
-                              const QString& , SendType, bool) { return false; }
-    virtual bool onDelete(BlueprintNodeKind , uint32_t ) { return false; }
+    virtual bool onConnect(const QUuid&, const QUuid&,
+                           const QString&,
+                           const QString&,
+                           const QString&, SendType, bool) { return false; }
+    virtual bool onDisconnect(const QUuid&, const QUuid&,
+                              const QString&,
+                              const QString&,
+                              const QString&, SendType, bool) { return false; }
+    virtual bool onDelete(BlueprintNodeKind, const QUuid&) { return false; }
 
-    virtual void contextMenu(QMenu& ,
-                             const QPoint& ,
-                             BlueprintNodeKind ,
-                             uint32_t ) {}
+    virtual void contextMenu(QMenu&,
+                             const QPoint&,
+                             BlueprintNodeKind,
+                             const QUuid&) {}
 
 signals:
     void sourceChanged();

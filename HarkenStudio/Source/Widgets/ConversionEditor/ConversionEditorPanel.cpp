@@ -560,7 +560,7 @@ void ConversionEditorPanel::refreshResults()
         reference->setSelectorEnabled(false);
         reference->setClearSupport(false);
         if (const auto* sound = ProjectManager::instance().findItemByGuid(row.soundGuid))
-            reference->setCurrentObjectID(sound->objectID);
+            reference->setCurrentGuid(sound->guid());
         results_->setItemWidget(item, 0, reference);
         item->setToolTip(1, row.source.name + QLatin1Char('\n') + row.sourcePath);
     }

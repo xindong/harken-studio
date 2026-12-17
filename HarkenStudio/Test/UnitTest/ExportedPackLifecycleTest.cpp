@@ -281,7 +281,6 @@ std::shared_ptr<harken::studio::ProjectItem> makeItem(const QString& name,
     auto item = scratch.create(
         type, name,
         harken::studio::authoringUuid(harkentest::StudioObjectId(objectId + kStableIdBias)));
-    item->objectID = objectId;
     return item;
 }
 
@@ -432,8 +431,7 @@ harken::studio::VActionStep playStep(const harken::studio::ProjectItem& target, 
 {
     harken::studio::VActionStep step;
     step.type = harken::studio::VActionStep::Type::Play;
-    step.targetObjectID = target.objectID;
-    step.targetName = target.name();
+    step.targetGuid = target.guid();
     step.delay = delayMs;
     return step;
 }
@@ -1519,8 +1517,9 @@ void att05PostSpatial(VnActionFiringHandle* firing)
 
 harken::studio::VAttenuation* att05Attenuation(harken::studio::ProjectData& project)
 {
+    const auto expectedId = harkentest::StudioObjectId(kSpatialAttenuationObjectId + kStableIdBias);
     for (auto& binding : project.attenuationItems()) {
-        if (binding.rootItem && binding.rootItem->objectID == kSpatialAttenuationObjectId)
+        if (binding.rootItem && binding.rootItem->runtimeId() == expectedId)
             return binding.rootItem->comp<harken::studio::VAttenuation>();
     }
     return nullptr;

@@ -50,7 +50,7 @@ private:
     {
         if (!name_)
             return;
-        const auto* item = ProjectManager::instance().findItemByObjectID(currentObjectID());
+        const auto* item = ProjectManager::instance().findItemByGuid(currentGuid());
         if (!item) {
             name_->setToolTip(toolTip());
             return;

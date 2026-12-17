@@ -1,6 +1,7 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../AuthoringPolicy.h"
 #include "../ContainerBehaviorSemantics.h"
@@ -19,11 +20,11 @@
 namespace harken::studio {
 
 ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
+ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle);
 uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                         const QString& path,
-                                         uint32_t objectID);
+ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
+                                       const QString& path,
+                                       uint32_t handle);
 QString buildItemFullPath(ProjectData* project, ProjectItem* item);
 QString itemTypeToString(ProjectItem::Type type);
 ActionResult handlePlayableItemProperty(ProjectManager*, ProjectItem*, const QString&,
@@ -68,21 +69,21 @@ void registerContainerActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
             if (!containerPath.isEmpty() && containerID != 0) {
                 ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByObjectIDInProject(project, containerID);
+                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS",
                             "container_path and container_id refer to different items"};
             }
             if (!childPath.isEmpty() && childID != 0) {
                 ProjectItem* byPath = findItemByPathInProject(project, childPath);
-                ProjectItem* byID = findItemByObjectIDInProject(project, childID);
+                ProjectItem* byID = findItemByLegacyHandle(project, childID);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS",
                             "child_path and child_id refer to different items"};
             }
 
-            ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
-            ProjectItem* child = resolveItemByPathOrObjectID(project, childPath, childID);
+            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
+            ProjectItem* child = resolveItemByPathOrHandle(project, childPath, childID);
 
             if (!container)
                 return {false, {},
@@ -116,9 +117,9 @@ void registerContainerActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"success", true},
                 {"container_id", static_cast<qint64>(itemShortID(container))},
-                {"container_authoring_handle", static_cast<qint64>(container->objectID)},
+                {"container_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
                 {"child_id", static_cast<qint64>(itemShortID(child))},
-                {"child_authoring_handle", static_cast<qint64>(child->objectID)},
+                {"child_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child))},
                 {"container_path", buildItemFullPath(project, container)},
                 {"child_path", buildItemFullPath(project, child)}
             };
@@ -162,21 +163,21 @@ void registerContainerActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
             if (!containerPath.isEmpty() && containerID != 0) {
                 ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByObjectIDInProject(project, containerID);
+                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS",
                             "container_path and container_id refer to different items"};
             }
             if (!childPath.isEmpty() && childID != 0) {
                 ProjectItem* byPath = findItemByPathInProject(project, childPath);
-                ProjectItem* byID = findItemByObjectIDInProject(project, childID);
+                ProjectItem* byID = findItemByLegacyHandle(project, childID);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS",
                             "child_path and child_id refer to different items"};
             }
 
-            ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
-            ProjectItem* child = resolveItemByPathOrObjectID(project, childPath, childID);
+            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
+            ProjectItem* child = resolveItemByPathOrHandle(project, childPath, childID);
 
             if (!container)
                 return {false, {},
@@ -228,9 +229,9 @@ void registerContainerActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"success", true},
                 {"container_id", static_cast<qint64>(itemShortID(container))},
-                {"container_authoring_handle", static_cast<qint64>(container->objectID)},
+                {"container_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
                 {"child_id", static_cast<qint64>(itemShortID(child))},
-                {"child_authoring_handle", static_cast<qint64>(child->objectID)},
+                {"child_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child))},
                 {"container_path", buildItemFullPath(project, container)},
                 {"removed_child", buildItemFullPath(project, child)}
             };
@@ -269,13 +270,13 @@ void registerContainerActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
             if (!containerPath.isEmpty() && containerID != 0) {
                 ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByObjectIDInProject(project, containerID);
+                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS",
                             "container_path and container_id refer to different items"};
             }
 
-            ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
+            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
             if (!container)
                 return {false, {},
                         "CONTAINER_NOT_FOUND",
@@ -288,20 +289,20 @@ void registerContainerActions(ActionManager& mgr,
             std::vector<std::shared_ptr<ProjectItem>> newOrder;
             if (!orderIDs.isEmpty()) {
                 for (const auto& val : orderIDs) {
-                    const uint32_t childObjectID = static_cast<uint32_t>(val.toInteger(0));
+                    const uint32_t childHandle = static_cast<uint32_t>(val.toInteger(0));
                     if (std::count_if(container->children().begin(), container->children().end(),
-                            [childObjectID](const auto& child) { return itemShortID(child.get()) == childObjectID; }) > 1)
+                            [childHandle](const auto& child) { return itemShortID(child.get()) == childHandle; }) > 1)
                         return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple children match this name hash; use GUIDs in child_order."};
                     auto cit = std::find_if(container->children().begin(), container->children().end(),
-                        [childObjectID](const std::shared_ptr<ProjectItem>& c) {
-                            return itemShortID(c.get()) == childObjectID;
+                        [childHandle](const std::shared_ptr<ProjectItem>& c) {
+                            return itemShortID(c.get()) == childHandle;
                         });
                     if (cit != container->children().end()) {
                         newOrder.push_back(*cit);
                     } else {
                         return {false, {}, "CHILD_NOT_FOUND",
                                 QString("Child with object_id '%1' not found in container")
-                                    .arg(childObjectID)};
+                                    .arg(childHandle)};
                     }
                 }
             } else {
@@ -342,7 +343,7 @@ void registerContainerActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"success", true},
                 {"container_id", static_cast<qint64>(itemShortID(container))},
-                {"container_authoring_handle", static_cast<qint64>(container->objectID)},
+                {"container_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
                 {"container_path", buildItemFullPath(project, container)},
                 {"new_child_count", static_cast<int>(container->children().size())}
             };
@@ -380,13 +381,13 @@ void registerContainerActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
             if (!containerPath.isEmpty() && containerID != 0) {
                 ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByObjectIDInProject(project, containerID);
+                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS",
                             "container_path and container_id refer to different items"};
             }
 
-            ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
+            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
             if (!container)
                 return {false, {},
                         "CONTAINER_NOT_FOUND",
@@ -418,7 +419,7 @@ void registerContainerActions(ActionManager& mgr,
             if (!result.success) return result;
             result.data.insert(QStringLiteral("success"), true);
             result.data.insert(QStringLiteral("container_id"), static_cast<qint64>(itemShortID(container)));
-            result.data.insert(QStringLiteral("container_authoring_handle"), static_cast<qint64>(container->objectID));
+            result.data.insert(QStringLiteral("container_authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, container)));
             result.data.insert(QStringLiteral("container_path"), buildItemFullPath(project, container));
             return result;
         };

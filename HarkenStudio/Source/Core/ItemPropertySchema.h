@@ -102,6 +102,7 @@ inline QJsonObject setItemPropertySchema()
                     {QStringLiteral("required"), QJsonArray{QStringLiteral("type")}},
                     {QStringLiteral("properties"), QJsonObject{
                         {QStringLiteral("type"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+                        {QStringLiteral("targetGuid"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
                         {QStringLiteral("targetObjectID"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 0}}},
                         {QStringLiteral("targetName"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
                         {QStringLiteral("delay"), QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Delay in milliseconds."}}},
@@ -110,8 +111,9 @@ inline QJsonObject setItemPropertySchema()
                         {QStringLiteral("scope"), QJsonObject{{"enum", QJsonArray{"Emitter", "Global"}}, {"description", "SetVariable scope."}}},
                         {QStringLiteral("resetScope"), QJsonObject{{"enum", QJsonArray{"Emitter", "Global"}}, {"description", "Reset scope."}}},
                         {QStringLiteral("quantize"), QJsonObject{{"type", "object"}, {"description",
-                            "Play, Stop or Post Action timing with referenceObjectID or referenceName, timing and ifSilent."},
-                            {"properties", QJsonObject{{"referenceObjectID", QJsonObject{{"type", "integer"}, {"minimum", 0}}},
+                            "Play, Stop or Post Action timing with referenceGuid, referenceObjectID or referenceName, timing and ifSilent."},
+                            {"properties", QJsonObject{{"referenceGuid", QJsonObject{{"type", "string"}}},
+                                {"referenceObjectID", QJsonObject{{"type", "integer"}, {"minimum", 0}}},
                                 {"referenceName", QJsonObject{{"type", "string"}}},
                                 {"timing", QJsonObject{{"enum", QJsonArray{"Immediate", "NextBeat", "NextBar", "NextMarker", "NaturalEnd", "CurrentLoopEnd", "EntryMarker", "ExitMarker"}}}},
                                 {"ifSilent", QJsonObject{{"enum", QJsonArray{"Immediate", "Drop"}}}}}}}}

@@ -90,7 +90,7 @@ bool stageBusSends(SignalPathConnectPlan& plan, const ProjectItem& bus,
     return true;
 }
 
-bool stageBusOutput(SignalPathConnectPlan& plan, const ProjectItem& bus, uint32_t output)
+bool stageBusOutput(SignalPathConnectPlan& plan, const ProjectItem& bus, const QUuid& output)
 {
     return stageBusSends(plan, bus, [&](BusSendState& state) {
         state = withoutOutputConflicts(std::move(state), output);
@@ -116,7 +116,7 @@ bool applyBusSendStates(const std::vector<BusSendState>& states)
         item->markDirty();
         ProjectManager::syncPlayablePropertyToRuntime(item,
             static_cast<uint8_t>(harkenplayableproperties::PlayablePropertyIdV1::Sends));
-        emit manager.busChanged(item->objectID, QStringLiteral("send"));
+        emit manager.busChanged(item->guid(), QStringLiteral("send"));
     }
     return true;
 }
@@ -516,8 +516,8 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
             if (!stageBusSends(plan, *from, [&](BusSendState& state) {
                     for (const auto& scope : busRoutingScopes(*project))
                         for (const auto& row : state.sends)
-                            duplicate |= row.forPlatform(scope).targetBusID == to->objectID;
-                    if (!duplicate) state.sends.push_back({QUuid::createUuid(), to->objectID, 0.0f, false, {}});
+                            duplicate |= row.forPlatform(scope).targetBusGuid == to->guid();
+                    if (!duplicate) state.sends.push_back({QUuid::createUuid(), to->guid(), 0.0f, false, {}});
                 })) return fail(QObject::tr("The Bus routing is unavailable"));
             if (duplicate) return fail(QObject::tr("Send already exists on this object"));
             plan.busSend = true;
@@ -541,7 +541,7 @@ SignalPathConnectPlan prepareObjectConnections(const SignalPathGraph& graph,
                 groups = *change.rootGroups;
             } else if (!manager.validateMoveConstraints(from, destination, &plan.error)) return plan;
             plan.moves.push_back(std::move(change));
-            if (fromBus && !stageBusOutput(plan, *from, destination->objectID))
+            if (fromBus && !stageBusOutput(plan, *from, destination->guid()))
                 return fail(QObject::tr("The Bus routing is unavailable"));
         }
         if (fromBus || !toBus) continue;
@@ -697,7 +697,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
                 if (!sends) return fail(QObject::tr("The Bus routing is unavailable"));
                 const auto send = std::find_if(sends->begin(), sends->end(),
                     [&](const auto& entry) {
-                        return entry.targetBusID == to->objectID && entry.type == edge.type
+                        return entry.targetBusGuid == to->guid() && entry.type == edge.type
                             && entry.duckTarget == edge.duckTarget;
                     });
                 if (send == sends->end() || !qFuzzyCompare(send->sendLevel, edge.sendLevel))
@@ -706,7 +706,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
                         std::erase_if(edge.type == SendType::Sidechain ? state.sidechains : state.sends,
                             [&](const BusRoute& row) {
                                 const auto route = row.forPlatform(plan.occurrenceScope);
-                                return route.targetBusID == to->objectID && route.duckTarget == edge.duckTarget;
+                                return route.targetBusGuid == to->guid() && route.duckTarget == edge.duckTarget;
                             });
                     })) return fail(QObject::tr("The Bus routing is unavailable"));
             }
@@ -744,7 +744,7 @@ SignalPathConnectPlan prepareSignalPathDisconnect(const SignalPathGraph& graph,
     if (!pathsStillCurrent(*project, graph, affectedPaths, {}))
         return fail(QObject::tr("The signal path changed; select the connection again"));
     for (const auto& reset : plan.busOutputResets)
-        if (!stageBusOutput(plan, *manager.findItemByGuid(reset.definition), master->objectID))
+        if (!stageBusOutput(plan, *manager.findItemByGuid(reset.definition), master->guid()))
             return fail(QObject::tr("The Bus routing is unavailable"));
     for (const auto index : affectedPaths.pathIndices) {
         for (const auto& endpoint : graph.paths[index].computation)

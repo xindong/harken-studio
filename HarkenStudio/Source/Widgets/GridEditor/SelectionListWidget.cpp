@@ -3,6 +3,7 @@
 #include "ActiveSourcePreview.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ContainerBehaviorSemantics.h"
 #include "Core/FontManager.h"
@@ -63,9 +64,9 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
     box_->setRowMoveHandler([this](int from, int to) { moveRow(from, to); },
                            [this](int, int) { return boundItem_ != nullptr; });
     box_->setDropHandler([this](const QMimeData* mime) {
-        return addChildren(ProjectItemMime::readObjectIDs(mime));
+        return addChildren(ProjectItemMime::readGuids(mime));
     }, [this](const QMimeData* mime) {
-        return canAddChildren(ProjectItemMime::readObjectIDs(mime));
+        return canAddChildren(ProjectItemMime::readGuids(mime));
     });
 
     qApp->installEventFilter(this);
@@ -78,14 +79,18 @@ SelectionListWidget::SelectionListWidget(QWidget* parent)
 
     auto* navigation = new ObjectRefNavigation(this);
     connect(navigation, &ObjectRefNavigation::locateRequested, this,
-            [this](RefDomain, uint32_t id) { emit locateItem(id); });
+            [this](const RefId& ref) {
+        if (ref.domain == RefDomain::ProjectObject)
+            emit locateItem(ref.guid);
+    });
     connect(navigation, &ObjectRefNavigation::navigateRequested, this,
-            [this](RefDomain, uint32_t id) {
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
+            [this](const RefId& ref) {
+        if (ref.domain != RefDomain::ProjectObject) return;
+        const auto* item = ProjectManager::instance().findItemByGuid(ref.guid);
         if (GridEditorWidget::acceptsItem(item))
             emit drillRequested(item->guid());
         else
-            emit navigateToItem(id);
+            emit navigateToItem(ref.guid);
     });
 
     auto& manager = ProjectManager::instance();
@@ -255,16 +260,16 @@ QWidget* SelectionListWidget::buildRow(int index, const SelectionEntry& occurren
     reference->setDirectChildParentGuid(boundItem_->guid());
     reference->setEditGuard([this, generation] { return boundItem_ && generation == generation_; });
     reference->setIsSelectable(
-        [this](uint32_t objectId) {
-            return canSelectChild(objectId);
+        [this](const RefId& ref) {
+            return ref.domain == RefDomain::ProjectObject && canSelectChild(ref.guid);
         });
-    reference->setCurrentObjectID(child->objectID);
-    connect(reference, &ObjectRefWidget::objectChanged, this,
+    reference->setCurrentGuid(child->guid());
+    connect(reference, &ObjectRefWidget::refChanged, this,
             [this, ordinal = occurrence.stableOccurrenceOrdinal,
-             reference, oldObjectId = child->objectID, generation](uint32_t objectId) {
+             reference, oldGuid = child->guid(), generation](const RefId& ref) {
         if (generation != generation_) return;
-        if (!replaceOccurrence(ordinal, objectId))
-            reference->setCurrentObjectID(oldObjectId);
+        if (ref.domain != RefDomain::ProjectObject || !replaceOccurrence(ordinal, ref.guid))
+            reference->setCurrentGuid(oldGuid);
     });
     childCell->addWidget(reference);
     layout->addWidget(childCell);
@@ -330,11 +335,11 @@ void SelectionListWidget::selectRow(int index)
         && index < static_cast<int>(rowWidgets_.size()));
 }
 
-bool SelectionListWidget::canSelectChild(uint32_t objectId) const
+bool SelectionListWidget::canSelectChild(const QUuid& childGuid) const
 {
     if (!boundItem_) return false;
     ProjectItem* candidate =
-        ProjectManager::instance().findItemByObjectID(objectId);
+        ProjectManager::instance().findItemByGuid(childGuid);
     if (!candidate || candidate->parent() != boundItem_
         || !ItemTypeCatalog::isUserFacingType(candidate->type)
         || !ItemTypeCatalog::canBeChildOf(
@@ -347,7 +352,7 @@ void SelectionListWidget::showAddSelector()
 {
     if (!boundItem_) return;
     QPointer<SelectionListWidget> self(this);
-    const uint32_t containerObjectId = boundItem_->objectID;
+    const QUuid containerGuid = boundItem_->guid();
     const auto generation = generation_;
     SelectorRequest request;
     request.title = tr("Add Child");
@@ -356,33 +361,33 @@ void SelectionListWidget::showAddSelector()
         ProjectItem::Type::Container);
     if (!request.filterTypes.empty())
         request.filterType = request.filterTypes.front();
-    request.isSelectable = [self](uint32_t objectId) {
-        return self && self->canSelectChild(objectId);
+    request.isSelectable = [self](const RefId& ref) {
+        return self && ref.domain == RefDomain::ProjectObject && self->canSelectChild(ref.guid);
     };
-    request.onSelected = [self, containerObjectId, generation](uint32_t objectId) {
+    request.onSelected = [self, containerGuid, generation](const RefId& ref) {
         if (!self || !self->boundItem_
             || self->generation_ != generation
-            || self->boundItem_->objectID != containerObjectId)
+            || self->boundItem_->guid() != containerGuid
+            || ref.domain != RefDomain::ProjectObject)
             return;
-        self->addChildren({objectId});
+        self->addChildren({ref.guid});
     };
     SelectorWindow::open(request, addButton_);
 }
 
-bool SelectionListWidget::canAddChildren(const QList<uint32_t>& objectIds) const
+bool SelectionListWidget::canAddChildren(const QList<QUuid>& childGuids) const
 {
-    return !objectIds.isEmpty()
-        && std::all_of(objectIds.cbegin(), objectIds.cend(),
-                       [this](uint32_t objectId) { return canSelectChild(objectId); });
+    return !childGuids.isEmpty()
+        && std::all_of(childGuids.cbegin(), childGuids.cend(),
+                       [this](const QUuid& guid) { return canSelectChild(guid); });
 }
 
-bool SelectionListWidget::addChildren(const QList<uint32_t>& objectIds)
+bool SelectionListWidget::addChildren(const QList<QUuid>& childGuids)
 {
-    if (!canAddChildren(objectIds)) return false;
+    if (!canAddChildren(childGuids)) return false;
     SelectionTable table = modeTable();
-    for (uint32_t objectId : objectIds) {
-        const auto* child = ProjectManager::instance().findItemByObjectID(objectId);
-        if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(*boundItem_, table, child->guid()))
+    for (const QUuid& childGuid : childGuids) {
+        if (!PlayablePropertyAuthoringV1::addContainerChildOccurrence(*boundItem_, table, childGuid))
             return false;
     }
     if (!commitOccurrences(table.occurrenceRows())) return false;
@@ -390,11 +395,11 @@ bool SelectionListWidget::addChildren(const QList<uint32_t>& objectIds)
     return true;
 }
 
-bool SelectionListWidget::replaceOccurrence(uint32_t stableOccurrenceOrdinal, uint32_t objectId)
+bool SelectionListWidget::replaceOccurrence(uint32_t stableOccurrenceOrdinal, const QUuid& childGuid)
 {
-    if (!boundItem_ || !canSelectChild(objectId)) return false;
+    if (!boundItem_ || !canSelectChild(childGuid)) return false;
     ProjectItem* child =
-        ProjectManager::instance().findItemByObjectID(objectId);
+        ProjectManager::instance().findItemByGuid(childGuid);
     if (!child) return false;
     SelectionTable table = modeTable();
     if (!PlayablePropertyAuthoringV1::replaceContainerChildOccurrence(
@@ -450,7 +455,7 @@ bool SelectionListWidget::commitOccurrences(const std::vector<SelectionEntry>& e
     selfWriting_ = true;
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+        {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
          {QStringLiteral("property"), QStringLiteral("selections")},
          {QStringLiteral("value"), candidate.toJson()}},
         ActionSource::GUI, this);

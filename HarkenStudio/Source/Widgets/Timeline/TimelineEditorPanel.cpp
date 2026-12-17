@@ -3264,7 +3264,7 @@ void TimelineEditorPanel::rebuild()
     }
 
     if (boundItem_->type == ProjectItem::Type::Track) {
-        lanes_.push_back({boundItem_->guid(), boundItem_->objectID, boundItem_->name(), boundItem_});
+        lanes_.push_back({boundItem_->guid(), boundItem_->name(), boundItem_});
         viewKind_ = ViewKind::Track;
         rebuildTimelinePage();
         return;
@@ -3273,7 +3273,7 @@ void TimelineEditorPanel::rebuild()
     if (boundItem_->type == ProjectItem::Type::Segment) {
         for (const auto& child : boundItem_->children()) {
             if (child && child->type == ProjectItem::Type::Track)
-                lanes_.push_back({child->guid(), child->objectID, child->name(), child.get()});
+                lanes_.push_back({child->guid(), child->name(), child.get()});
         }
         viewKind_ = ViewKind::Segment;
         rebuildTimelinePage();

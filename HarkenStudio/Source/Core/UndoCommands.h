@@ -187,7 +187,6 @@ private:
     QString itemName_;
     ProjectItem::Type itemType_;
     uint32_t sourceID_;
-    uint32_t objectID_;
 
     std::shared_ptr<ProjectItem> parentRef_;
     ProjectItem* parent_;
@@ -416,11 +415,11 @@ class BusPropertyChangeCommand : public UndoCommand
 {
 public:
     BusPropertyChangeCommand(
-        uint32_t busID,
+        const QUuid& busGuid,
         const QString& propertyName,
         const QVariant& oldValue,
         const QVariant& newValue,
-        std::function<void(uint32_t, const QVariant&)> applyFn,
+        std::function<void(const QUuid&, const QVariant&)> applyFn,
         const QString& text = QString(),
         UndoCommand* parent = nullptr
     );
@@ -432,11 +431,11 @@ public:
     bool mergeWith(const UndoCommand* other) override;
 
 private:
-    uint32_t objectID_;
+    QUuid busGuid_;
     QString propertyName_;
     QVariant oldValue_;
     QVariant newValue_;
-    std::function<void(uint32_t, const QVariant&)> applyFn_;
+    std::function<void(const QUuid&, const QVariant&)> applyFn_;
     bool firstRedo_ = true;
 };
 
@@ -444,12 +443,12 @@ class BusSendCommand : public UndoCommand
 {
 public:
     BusSendCommand(
-        uint32_t busID,
-        uint32_t targetBusID,
+        const QUuid& busGuid,
+        const QUuid& targetBusGuid,
         float sendLevel,
         bool isAdd,
-        std::function<void(uint32_t, uint32_t, float)> addFn,
-        std::function<void(uint32_t, uint32_t)> removeFn,
+        std::function<void(const QUuid&, const QUuid&, float)> addFn,
+        std::function<void(const QUuid&, const QUuid&)> removeFn,
         const QString& text = QString(),
         UndoCommand* parent = nullptr
     );
@@ -460,12 +459,12 @@ public:
     int id() const override { return 1012; }
 
 private:
-    uint32_t objectID_;
-    uint32_t targetBusId_;
+    QUuid busGuid_;
+    QUuid targetBusGuid_;
     float sendLevel_;
     bool isAdd_;
-    std::function<void(uint32_t, uint32_t, float)> addFn_;
-    std::function<void(uint32_t, uint32_t)> removeFn_;
+    std::function<void(const QUuid&, const QUuid&, float)> addFn_;
+    std::function<void(const QUuid&, const QUuid&)> removeFn_;
     bool firstRedo_ = true;
 };
 
