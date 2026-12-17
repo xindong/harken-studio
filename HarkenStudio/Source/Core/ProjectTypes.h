@@ -944,6 +944,7 @@ struct ProjectData
 
     ObjectRegistry& registry();
     const ObjectRegistry& registry() const;
+    quint64 fieldGroupDerivedRevision = 0;
 
     const std::vector<ProjectFileBinding>& layers() const { return layers_; }
     const std::vector<ProjectFileBinding>& actions() const { return actions_; }

@@ -194,6 +194,8 @@ protected:
         std::vector<std::function<void()>> rollbackSteps;
         auto rollback = qScopeGuard([&] {
             for (auto it = rollbackSteps.rbegin(); it != rollbackSteps.rend(); ++it) (*it)();
+            for (const auto& snapshot : replacement)
+                project->registry().touch(snapshot.definition);
             refreshFieldGroupDerivedViews(*project);
         });
         if (moves_.empty()) {
@@ -230,6 +232,8 @@ protected:
             movedGroups.push_back({snapshot.definition, manager.findItemByGuid(snapshot.definition)->fieldGroups});
         setGroups(replacement);
         rollbackSteps.push_back([&, movedGroups] { setGroups(movedGroups); });
+        for (const auto& snapshot : replacement)
+            project->registry().touch(snapshot.definition);
         if (!refreshFieldGroupDerivedViews(*project)) return false;
         std::vector<BusSendState> sendsBeforeApply;
         for (const auto& state : replacementSends) {
@@ -356,6 +360,8 @@ protected:
         std::vector<std::function<void()>> rollbackSteps;
         auto rollback = qScopeGuard([&] {
             for (auto it = rollbackSteps.rbegin(); it != rollbackSteps.rend(); ++it) (*it)();
+            for (const auto& snapshot : replacement)
+                project->registry().touch(snapshot.definition);
             refreshFieldGroupDerivedViews(*project);
         });
         const auto changeSends = [&] {
@@ -402,6 +408,8 @@ protected:
             rollbackSteps.push_back([&] { setGroups(expected); });
         }
         setGroups(replacement);
+        for (const auto& snapshot : replacement)
+            project->registry().touch(snapshot.definition);
         if (!refreshFieldGroupDerivedViews(*project)) return false;
         if (!redo && !changeSends()) return false;
         if (redo) {

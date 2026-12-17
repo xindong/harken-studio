@@ -885,14 +885,6 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(&m_fileWatcher, &FileWatcher::filesRemoved, this, &ProjectManager::externalFilesRemoved);
     connect(&m_fileWatcher, &FileWatcher::filesModified, this, &ProjectManager::externalFilesModified);
     connect(&m_fileWatcher, &FileWatcher::packExternallyModified, this, &ProjectManager::packExternallyModified);
-    const auto refreshGroups = [this] {
-        if (m_currentProject) refreshFieldGroupDerivedViews(*m_currentProject);
-    };
-    connect(this, &ProjectManager::itemCreated, this, [refreshGroups](ProjectItem* item) {
-        if (!PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
-            refreshGroups();
-    });
-    connect(this, &ProjectManager::itemMoved, this, refreshGroups);
     initializeRuntimeSync();
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
@@ -4941,6 +4933,12 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
         if (previousSelections)
             log.selections.push_back({parent->guid(), *previousSelections});
         log.containerChildOccurrences = std::move(removedOccurrences);
+        if (!refreshFieldGroupDerivedViews(*project)) {
+            const int index = removedIndex ? *removedIndex : -1;
+            project->registry().attach(std::move(detached), parent->guid(), index);
+            restoreReferencesFromLog(log, project);
+            return false;
+        }
         if (outLog) *outLog = std::move(log);
     }
 
@@ -5568,8 +5566,10 @@ bool ProjectManager::restoreFieldGroupsInternal(
     const bool mediaLoadingOnly = item->fieldGroups == validated;
     if (!mediaLoadingOnly) {
         item->fieldGroups = validated;
+        m_currentProject->registry().touch(item->guid());
         if (!refreshFieldGroupDerivedViews(*m_currentProject)) {
             item->fieldGroups = *prepared.before;
+            m_currentProject->registry().touch(item->guid());
             return false;
         }
     }
