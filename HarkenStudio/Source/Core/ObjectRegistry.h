@@ -66,6 +66,7 @@ struct ObjectReference
 
 enum class RefJsonScope : uint8_t
 {
+    ParentRef,
     Component,
     ActionSteps,
     PlayableProperties,
@@ -76,13 +77,36 @@ struct RefJsonCodec
 {
     std::function<QJsonObject(uint32_t, std::optional<ProjectItem::Type>)> persistentReference;
     std::function<QJsonObject(harken::studio::types::ObjectId, ProjectItem::Type)> persistentRuntimeReference;
-    std::function<QJsonObject(const QUuid&, ProjectItem::Type)> persistentGuidReference;
+    std::function<QJsonObject(const QUuid&, std::optional<ProjectItem::Type>)> persistentGuidReference;
     std::function<bool(const QJsonValue&, std::optional<ProjectItem::Type>, uint32_t*, QString*)>
         transientReference;
     std::function<bool(const QJsonValue&, ProjectItem::Type, harken::studio::types::ObjectId*)>
         transientRuntimeReference;
     std::function<std::optional<ProjectItem::Type>(uint32_t)> targetTypeForObjectId;
     std::function<void(const QString&)> setError;
+};
+
+struct RefDeleteContext
+{
+    const QSet<QUuid>& deletedGuids;
+    const std::set<harken::studio::project_schema::AuthoringGuid>& deletedFieldGroupGuids;
+    const QHash<uint32_t, const ProjectItem*>& deletedObjects;
+    harken::studio::project_schema::AuthoringGuid fallbackBusGuid;
+    uint32_t fallbackBusObjectId = 0;
+    std::function<void(ProjectItem*, uint32_t)> setOutputBus;
+    std::function<void(ProjectItem*, const QString&)> notifyPropertyChanged;
+    std::function<void(ProjectItem*, const QString&)> cancelPropertyEdit;
+    std::function<void(ProjectItem*)> notifyBusSendChanged;
+};
+
+struct RefRestoreContext
+{
+    std::function<ProjectItem*(uint32_t)> findByObjectId;
+    std::function<void(ProjectItem*, uint32_t)> setOutputBus;
+    std::function<void(ProjectItem*, const QString&)> notifyPropertyChanged;
+    std::function<void(ProjectItem*, const QString&)> cancelPropertyEdit;
+    std::function<void(ProjectItem*)> notifyBusSendRestored;
+    std::function<void(const QUuid&)> touch;
 };
 
 struct RefFieldSpec
@@ -94,6 +118,9 @@ struct RefFieldSpec
                     const std::function<QUuid(uint32_t)>&,
                     const std::function<void(const ObjectReference&)>&) = nullptr;
     bool (*rewriteJson)(RefJsonScope, QJsonValue&, bool, const RefJsonCodec&) = nullptr;
+    void (*scrubFieldGroup)(DefinitionFieldGroups&, bool, const RefDeleteContext&) = nullptr;
+    bool (*scrubItem)(ProjectItem&, const RefDeleteContext&, DeletedSubtreeRefLog&) = nullptr;
+    void (*restoreLog)(const DeletedSubtreeRefLog&, const RefRestoreContext&) = nullptr;
 };
 
 std::span<const RefFieldSpec> refFieldSpecs();

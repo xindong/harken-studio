@@ -614,28 +614,21 @@ QJsonObject ProjectSerializer::persistentParentReference(const ProjectItem& item
             ? ParentRef::Kind::Bus : ParentRef::Kind::Item;
         ref.guid = item.parent()->guid();
     }
-    if (ref.hasGuid()) {
-        const auto target = referencesByGuid_.constFind(ref.guid);
-        if (target == referencesByGuid_.cend()) {
-            lastError_ = QStringLiteral("Project object '%1' points to a missing parent")
-                             .arg(item.name());
-            return {};
-        }
-        ref.documentId = target->documentId;
-    }
-    return ref.toJson();
+    QJsonValue value(ref.toJson());
+    if (!rewriteReferences(RefJsonScope::ParentRef, &value, true))
+        return {};
+    return value.toObject();
 }
 
 bool ProjectSerializer::loadParentReference(const QJsonObject& json,
                                             ParentRef* ref) const
 {
     if (!ref) return false;
-    const auto parsed = ParentRef::fromJson(json);
+    QJsonValue value(json);
+    if (!rewriteReferences(RefJsonScope::ParentRef, &value, false))
+        return false;
+    const auto parsed = ParentRef::fromJson(value.toObject());
     if (!parsed) return false;
-    if (parsed->hasGuid()) {
-        uint32_t ignored = 0;
-        if (!transientReference(json, std::nullopt, &ignored)) return false;
-    }
     *ref = *parsed;
     return true;
 }
@@ -651,10 +644,13 @@ RefJsonCodec ProjectSerializer::makeRefJsonCodec() const
                                               ProjectItem::Type expectedType) {
         return persistentRuntimeReference(stableId, expectedType);
     };
-    codec.persistentGuidReference = [this](const QUuid& guid, ProjectItem::Type expectedType) {
+    codec.persistentGuidReference = [this](const QUuid& guid,
+                                           std::optional<ProjectItem::Type> expectedType) {
         const auto target = referencesByGuid_.constFind(guid);
         if (guid.isNull() || target == referencesByGuid_.cend()) {
-            lastError_ = QStringLiteral("Project contains a reference to a missing Effect");
+            lastError_ = expectedType == ProjectItem::Type::Effect
+                ? QStringLiteral("Project contains a reference to a missing Effect")
+                : QStringLiteral("Project contains a reference to a missing object");
             return QJsonObject{};
         }
         return persistentReference(target->objectId, expectedType);

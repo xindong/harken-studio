@@ -2,6 +2,7 @@
 
 #include "ActionStepUtils.h"
 #include "BindingSemantics.h"
+#include "BusRouteGraph.h"
 #include "ComponentCatalog.h"
 #include "Components/VAction.h"
 #include "Components/VMixNode.h"
@@ -262,6 +263,505 @@ void extractParent(const ProjectItem& node, const ResolveObjectIdFn&, const Visi
 {
     if (node.parentRef.hasGuid())
         emitItemRef(node, {}, RefRole::Parent, node.parentRef.guid, visitor);
+}
+
+bool rewriteParentRefJson(RefJsonScope scope, QJsonValue& target, bool encode,
+                          const RefJsonCodec& codec)
+{
+    if (scope != RefJsonScope::ParentRef) return true;
+    if (!target.isObject()) return false;
+    const auto parsed = ParentRef::fromJson(target.toObject());
+    if (!parsed) return false;
+    ParentRef ref = *parsed;
+    if (encode) {
+        if (ref.hasGuid()) {
+            const QJsonObject resolved = codec.persistentGuidReference(ref.guid, std::nullopt);
+            if (resolved.isEmpty()) return false;
+            ref.documentId = QUuid::fromString(
+                resolved.value(QStringLiteral("documentId")).toString());
+        }
+        target = ref.toJson();
+        return true;
+    }
+    if (ref.hasGuid()) {
+        uint32_t ignored = 0;
+        if (!codec.transientReference(target, std::nullopt, &ignored, nullptr))
+            return false;
+    }
+    return true;
+}
+
+template<typename Group, typename Edit>
+void editActiveFieldGroup(Group& group, bool root, const Edit& edit)
+{
+    bool sharedActive = root || group.shared.mode == FieldGroupMode::Local;
+    for (auto& [platform, state] : group.platforms) {
+        const auto local = ResolveFieldGroupLocal(group, platform);
+        if (!root && local.mode != FieldGroupMode::Local) continue;
+        sharedActive = true;
+        if (state.localHistory) {
+            auto value = *state.localHistory;
+            edit(value);
+            CopyFieldGroupFields(*state.localHistory, value, state.localFields);
+        }
+    }
+    if (sharedActive && group.shared.localHistory) edit(*group.shared.localHistory);
+}
+
+void recordSelectionBefore(DeletedSubtreeRefLog& log, uint32_t ownerObjectID,
+                           const SelectionData& before)
+{
+    for (const auto& existing : log.selections) {
+        if (existing.ownerObjectID == ownerObjectID) return;
+    }
+    log.selections.push_back({ownerObjectID, before});
+}
+
+void scrubOutputBusFieldGroup(DefinitionFieldGroups& after, bool root,
+                              const RefDeleteContext& ctx)
+{
+    editActiveFieldGroup(after.output, root, [&](OutputFieldGroup& output) {
+        if (ctx.deletedFieldGroupGuids.contains(output.outputBusRef))
+            output.outputBusRef = ctx.fallbackBusGuid;
+    });
+}
+
+bool scrubOutputBusItem(ProjectItem& item, const RefDeleteContext& ctx,
+                        DeletedSubtreeRefLog& log)
+{
+    auto* mix = item.comp<VMixNode>();
+    if (!mix || PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.type)
+        || !ctx.deletedObjects.contains(mix->outputBusId)) {
+        return false;
+    }
+    log.outputBusRefs.push_back({item.objectID, mix->outputBusId});
+    if (ctx.setOutputBus) ctx.setOutputBus(&item, ctx.fallbackBusObjectId);
+    return true;
+}
+
+void restoreOutputBusLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    for (const auto& ref : log.outputBusRefs) {
+        if (ProjectItem* item = ctx.findByObjectId(ref.itemObjectID)) {
+            if (ctx.setOutputBus) ctx.setOutputBus(item, ref.oldBusID);
+            if (ctx.touch) ctx.touch(item->guid());
+        }
+    }
+}
+
+void scrubSendFieldGroup(DefinitionFieldGroups& after, bool root,
+                         const RefDeleteContext& ctx)
+{
+    editActiveFieldGroup(after.send, root, [&](SendFieldGroup& send) {
+        std::erase_if(send.sends, [&](const auto& row) {
+            return ctx.deletedFieldGroupGuids.contains(row.targetBusID);
+        });
+    });
+}
+
+bool scrubBusRoutesForRole(ProjectItem& item, bool sidechainOnly,
+                           const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
+{
+    if (item.type != ProjectItem::Type::Bus
+        || ctx.deletedObjects.contains(item.objectID)
+        || PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.type)) {
+        return false;
+    }
+    const auto before = captureBusSendState(item);
+    if (!before) return false;
+    BusSendState after = *before;
+    auto& routes = sidechainOnly ? after.sidechains : after.sends;
+    std::erase_if(routes, [&](const BusRoute& row) {
+        return ctx.deletedObjects.contains(row.targetBusID);
+    });
+    if (after == *before || !restoreBusSendState(item, after))
+        return false;
+    auto existing = std::find_if(log.sends.begin(), log.sends.end(),
+                                 [&](const DeletedSubtreeRefLog::SendRef& entry) {
+                                     return entry.ownerObjectID == item.objectID;
+                                 });
+    if (existing != log.sends.end()) {
+        existing->sendsAfter = after.sends;
+        existing->sidechainsAfter = after.sidechains;
+    } else {
+        log.sends.push_back({item.objectID, before->sends, before->sidechains,
+                             after.sends, after.sidechains});
+    }
+    item.markDirty();
+    if (ctx.notifyBusSendChanged) ctx.notifyBusSendChanged(&item);
+    return true;
+}
+
+bool scrubSendItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
+{
+    return scrubBusRoutesForRole(item, false, ctx, log);
+}
+
+bool scrubSidechainItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
+{
+    return scrubBusRoutesForRole(item, true, ctx, log);
+}
+
+void restoreBusRoutesLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    for (const auto& ref : log.sends) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        const auto current = owner ? captureBusSendState(*owner) : std::nullopt;
+        if (!current || current->sends != ref.sendsAfter || current->sidechains != ref.sidechainsAfter
+            || !restoreBusSendState(*owner, {owner->guid(), ref.sendsBefore, ref.sidechainsBefore})) {
+            continue;
+        }
+        owner->markDirty();
+        if (ctx.touch) ctx.touch(owner->guid());
+        if (ctx.notifyBusSendRestored) ctx.notifyBusSendRestored(owner);
+    }
+}
+
+void scrubEffectFieldGroup(DefinitionFieldGroups& after, bool, const RefDeleteContext& ctx)
+{
+    VisitAuthoredEffectChains(after, [&](EffectChainLedger& ledger, FieldGroupScope) {
+        auto effects = ledger.entries();
+        std::erase_if(effects, [&](const auto& row) {
+            return row.mode == EffectMode::Preset
+                && ctx.deletedFieldGroupGuids.contains(toFieldGroupGuid(row.effectGuid));
+        });
+        ledger.replace(std::move(effects));
+    });
+}
+
+bool scrubEffectItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
+{
+    auto* mix = item.comp<VMixNode>();
+    if (!mix) return false;
+    if (ctx.cancelPropertyEdit) ctx.cancelPropertyEdit(&item, QStringLiteral("effects"));
+    const auto cleanLedger = [&](EffectChainLedger& ledger) {
+        auto entries = ledger.entries();
+        const size_t beforeCount = entries.size();
+        std::erase_if(entries, [&](const EffectEntry& row) {
+            return row.mode == EffectMode::Preset && ctx.deletedGuids.contains(row.effectGuid);
+        });
+        if (entries.size() == beforeCount) return false;
+        ledger.replace(std::move(entries));
+        return true;
+    };
+    const EffectChainLedger beforeEffects = mix->effects;
+    const auto beforePlatforms = mix->effectPlatforms;
+    bool changed = cleanLedger(mix->effects);
+    for (auto& [platform, ledger] : mix->effectPlatforms)
+        changed = cleanLedger(ledger) || changed;
+    if (!changed) return false;
+    log.effects.push_back({item.objectID, beforeEffects, beforePlatforms});
+    item.markDirty();
+    if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("effects"));
+    return true;
+}
+
+void restoreEffectLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    for (const auto& ref : log.effects) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* mix = owner ? owner->comp<VMixNode>() : nullptr;
+        if (!mix) continue;
+        if (ctx.cancelPropertyEdit) ctx.cancelPropertyEdit(owner, QStringLiteral("effects"));
+        mix->effects = ref.effectsBefore;
+        mix->effectPlatforms = ref.platformsBefore;
+        owner->markDirty();
+        if (ctx.touch) ctx.touch(owner->guid());
+        if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("effects"));
+    }
+}
+
+void scrubAttenuationFieldGroup(DefinitionFieldGroups& after, bool, const RefDeleteContext& ctx)
+{
+    const auto clearSpatialReference = [&](auto& state) {
+        if (state.localHistory
+            && ctx.deletedFieldGroupGuids.contains(state.localHistory->spatialAttenuationRef)) {
+            state.localHistory->spatialAttenuationRef = {};
+        }
+    };
+    clearSpatialReference(after.spatialRating.shared);
+    for (auto& [platform, state] : after.spatialRating.platforms)
+        clearSpatialReference(state);
+}
+
+void scrubConversionFieldGroup(DefinitionFieldGroups& after, bool, const RefDeleteContext& ctx)
+{
+    const auto clearConversionReference = [&](auto& state) {
+        if (state.localHistory
+            && ctx.deletedFieldGroupGuids.contains(state.localHistory->settingsRef)) {
+            state.localHistory->settingsRef = {};
+        }
+    };
+    clearConversionReference(after.conversion.shared);
+    for (auto& [platform, state] : after.conversion.platforms)
+        clearConversionReference(state);
+}
+
+bool scrubActionStepTargetsForRole(ProjectItem& item, bool variableStepsOnly,
+                                   const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
+{
+    auto* action = item.comp<VAction>();
+    if (!action || ctx.deletedObjects.contains(item.objectID)) return false;
+    bool changed = false;
+    for (size_t index = 0; index < action->steps.size(); ++index) {
+        auto& step = action->steps[index];
+        const bool isVariableStep = (step.type == VActionStep::Type::SetVariable);
+        if (isVariableStep != variableStepsOnly) continue;
+        const ProjectItem* target = ctx.deletedObjects.value(step.targetObjectID, nullptr);
+        if (!target || !EditorUtils::canActionStepReferenceObject(
+                step.type, target->type, target->objectID, item.objectID)) {
+            continue;
+        }
+        log.actionTargetRefs.push_back(
+            {item.objectID, index, step.targetObjectID, step.targetName});
+        step.targetObjectID = 0;
+        step.targetName.clear();
+        changed = true;
+    }
+    if (!changed) return false;
+    item.markDirty();
+    if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("steps"));
+    return true;
+}
+
+bool scrubActionTargetItem(ProjectItem& item, const RefDeleteContext& ctx,
+                           DeletedSubtreeRefLog& log)
+{
+    return scrubActionStepTargetsForRole(item, false, ctx, log);
+}
+
+bool scrubActionVariableItem(ProjectItem& item, const RefDeleteContext& ctx,
+                             DeletedSubtreeRefLog& log)
+{
+    return scrubActionStepTargetsForRole(item, true, ctx, log);
+}
+
+void restoreActionTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    QSet<uint32_t> changedActionIDs;
+    for (const auto& ref : log.actionTargetRefs) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* action = owner ? owner->comp<VAction>() : nullptr;
+        if (!action || ref.stepIndex >= action->steps.size()) continue;
+        auto& step = action->steps[ref.stepIndex];
+        if (step.targetObjectID != 0 || !step.targetName.isEmpty()) continue;
+        step.targetObjectID = ref.targetObjectID;
+        step.targetName = ref.targetName;
+        changedActionIDs.insert(ref.ownerObjectID);
+    }
+    for (uint32_t objectID : changedActionIDs) {
+        if (ProjectItem* owner = ctx.findByObjectId(objectID)) {
+            owner->markDirty();
+            if (ctx.touch) ctx.touch(owner->guid());
+            if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("steps"));
+        }
+    }
+}
+
+bool scrubQuantizeReferenceItem(ProjectItem& item, const RefDeleteContext& ctx,
+                                DeletedSubtreeRefLog& log)
+{
+    auto* action = item.comp<VAction>();
+    if (!action || ctx.deletedObjects.contains(item.objectID)) return false;
+    bool changed = false;
+    for (size_t index = 0; index < action->steps.size(); ++index) {
+        auto& step = action->steps[index];
+        if (!ctx.deletedObjects.contains(step.quantize.referenceObjectID)) continue;
+        log.actionTimingRefs.push_back(
+            {item.objectID, index, step.quantize.referenceObjectID, step.quantize.referenceName});
+        step.quantize.referenceObjectID = 0;
+        step.quantize.referenceName.clear();
+        changed = true;
+    }
+    if (!changed) return false;
+    item.markDirty();
+    if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("steps"));
+    return true;
+}
+
+void restoreQuantizeReferenceLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    QSet<uint32_t> changedActionIDs;
+    for (const auto& ref : log.actionTimingRefs) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* action = owner ? owner->comp<VAction>() : nullptr;
+        if (!action || ref.stepIndex >= action->steps.size()) continue;
+        auto& quantize = action->steps[ref.stepIndex].quantize;
+        if (quantize.referenceObjectID != 0 || !quantize.referenceName.isEmpty()) continue;
+        quantize.referenceObjectID = ref.targetObjectID;
+        quantize.referenceName = ref.targetName;
+        changedActionIDs.insert(ref.ownerObjectID);
+    }
+    for (uint32_t objectID : changedActionIDs) {
+        if (ProjectItem* owner = ctx.findByObjectId(objectID)) {
+            owner->markDirty();
+            if (ctx.touch) ctx.touch(owner->guid());
+            if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("steps"));
+        }
+    }
+}
+
+bool scrubBindingVariableItem(ProjectItem& item, const RefDeleteContext& ctx,
+                              DeletedSubtreeRefLog& log)
+{
+    auto* mix = item.comp<VMixNode>();
+    if (!mix) return false;
+    auto entries = mix->bindings.entries();
+    const size_t beforeCount = entries.size();
+    std::erase_if(entries, [&](const ParameterBindingDef& binding) {
+        return ctx.deletedGuids.contains(binding.variable);
+    });
+    if (entries.size() == beforeCount) return false;
+    log.bindings.push_back({item.objectID, mix->bindings.toJson()});
+    mix->bindings.replace(std::move(entries));
+    item.markDirty();
+    if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("bindings"));
+    return true;
+}
+
+void restoreBindingVariableLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    for (const auto& ref : log.bindings) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* mix = owner ? owner->comp<VMixNode>() : nullptr;
+        if (!mix) continue;
+        mix->bindings = BindingLedger::fromJson(ref.bindingsBefore);
+        owner->markDirty();
+        if (ctx.touch) ctx.touch(owner->guid());
+        if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("bindings"));
+    }
+}
+
+bool scrubSelectionMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
+                              DeletedSubtreeRefLog& log)
+{
+    auto* selection = item.comp<VSelection>();
+    if (!selection) return false;
+    bool touched = false;
+    SelectionData next = selection->selections;
+    for (auto* table : next.tables()) {
+        std::erase_if(table->entries, [&](const SelectionMember& member) {
+            return ctx.deletedGuids.contains(member.childGuid);
+        });
+        for (auto& row : table->matchRows) {
+            if (ctx.deletedGuids.contains(row.target))
+                row.target = QUuid{};
+        }
+    }
+    if (next != selection->selections) {
+        recordSelectionBefore(log, item.objectID, selection->selections);
+        selection->selections = std::move(next);
+        item.markDirty();
+        touched = true;
+        if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
+    }
+    TransitionTableDef nextTransitions = selection->transitions;
+    std::erase_if(nextTransitions.rules, [&](const TransitionRuleDef& rule) {
+        return (rule.source && ctx.deletedGuids.contains(*rule.source))
+            || (rule.target && ctx.deletedGuids.contains(*rule.target));
+    });
+    if (nextTransitions.rules.size() != selection->transitions.rules.size()) {
+        log.transitions.push_back({item.objectID, selection->transitions});
+        selection->transitions = std::move(nextTransitions);
+        item.markDirty();
+        touched = true;
+        if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("transitions"));
+    }
+    return touched;
+}
+
+void restoreSelectionAndTransitionLog(const DeletedSubtreeRefLog& log,
+                                      const RefRestoreContext& ctx)
+{
+    for (const auto& ref : log.selections) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* selection = owner ? owner->comp<VSelection>() : nullptr;
+        if (!selection) continue;
+        selection->selections = ref.selections;
+        owner->markDirty();
+        if (ctx.touch) ctx.touch(owner->guid());
+        if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("selections"));
+    }
+    for (const auto& ref : log.transitions) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* selection = owner ? owner->comp<VSelection>() : nullptr;
+        if (!selection) continue;
+        selection->transitions = ref.table;
+        owner->markDirty();
+        if (ctx.touch) ctx.touch(owner->guid());
+        if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("transitions"));
+    }
+}
+
+bool scrubMixingMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
+                           DeletedSubtreeRefLog& log)
+{
+    auto* selection = item.comp<VSelection>();
+    if (!selection) return false;
+    SelectionData next = selection->selections;
+    std::erase_if(next.matchAxes, [&](const QUuid& axisGuid) {
+        return ctx.deletedGuids.contains(axisGuid);
+    });
+    for (auto& axis : next.blendAxes) {
+        if (ctx.deletedGuids.contains(axis.variable))
+            axis.variable = QUuid{};
+    }
+    for (auto* table : next.tables()) {
+        for (auto& row : table->matchRows) {
+            for (auto it = row.cells.begin(); it != row.cells.end();) {
+                if (ctx.deletedGuids.contains(it->first)) it = row.cells.erase(it);
+                else ++it;
+            }
+        }
+    }
+    if (next == selection->selections) return false;
+    recordSelectionBefore(log, item.objectID, selection->selections);
+    selection->selections = std::move(next);
+    item.markDirty();
+    if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
+    return true;
+}
+
+void restoreClipTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
+{
+    QSet<uint32_t> changedTrackIDs;
+    for (const auto& ref : log.clips) {
+        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        auto* timeline = owner ? owner->comp<VTrack>() : nullptr;
+        if (!timeline) continue;
+        const int index = std::clamp(
+            ref.originalIndex, 0, static_cast<int>(timeline->clips.items.size()));
+        timeline->clips.items.insert(timeline->clips.items.begin() + index, ref.clip);
+        changedTrackIDs.insert(ref.ownerObjectID);
+    }
+    for (uint32_t objectID : changedTrackIDs) {
+        if (ProjectItem* owner = ctx.findByObjectId(objectID)) {
+            owner->markDirty();
+            if (ctx.touch) ctx.touch(owner->guid());
+            if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("clips"));
+        }
+    }
+}
+
+bool scrubLabelItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
+{
+    auto* selection = item.comp<VSelection>();
+    if (!selection) return false;
+    SelectionData next = selection->selections;
+    for (auto* table : next.tables()) {
+        for (auto& row : table->matchRows) {
+            for (auto it = row.cells.begin(); it != row.cells.end();) {
+                if (ctx.deletedGuids.contains(it->first)) it = row.cells.erase(it);
+                else ++it;
+            }
+        }
+    }
+    if (next == selection->selections) return false;
+    recordSelectionBefore(log, item.objectID, selection->selections);
+    selection->selections = std::move(next);
+    item.markDirty();
+    if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
+    return true;
 }
 
 void extractOutputBus(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
@@ -786,21 +1286,21 @@ void extractLabel(const ProjectItem& node, const ResolveObjectIdFn&,
 }
 
 constexpr std::array<RefFieldSpec, 15> kRefFieldSpecs{{
-    {RefRole::Parent,            "parent",             ProjectItem::Type::None,        &extractParent,            nullptr},
-    {RefRole::OutputBus,         "output_bus",         ProjectItem::Type::Bus,         &extractOutputBus,         &rewriteOutputBusJson},
-    {RefRole::Send,              "send",               ProjectItem::Type::Bus,         &extractSend,              &rewriteSendJson},
-    {RefRole::Sidechain,         "sidechain",          ProjectItem::Type::Bus,         &extractSidechain,         &rewriteSidechainJson},
-    {RefRole::Effect,            "effect",             ProjectItem::Type::Effect,      &extractEffect,            &rewriteEffectJson},
-    {RefRole::Attenuation,       "attenuation",        ProjectItem::Type::Attenuation, &extractAttenuation,       &rewriteAttenuationJson},
-    {RefRole::Conversion,        "conversion",         ProjectItem::Type::Conversion,  &extractConversion,        nullptr},
-    {RefRole::ActionTarget,      "action_target",      ProjectItem::Type::None,        &extractActionTarget,      &rewriteActionTargetJson},
-    {RefRole::ActionVariable,    "action_variable",    ProjectItem::Type::Variable,    &extractActionVariable,    &rewriteActionVariableJson},
-    {RefRole::QuantizeReference, "quantize_reference", ProjectItem::Type::None,        &extractQuantizeReference, &rewriteQuantizeReferenceJson},
-    {RefRole::BindingVariable,   "binding_variable",   ProjectItem::Type::Variable,    &extractBindingVariable,   nullptr},
-    {RefRole::SelectionMember,   "selection_member",   ProjectItem::Type::None,        &extractSelectionMember,   nullptr},
-    {RefRole::MixingMember,      "mixing_member",      ProjectItem::Type::Variable,    &extractMixingMember,      nullptr},
-    {RefRole::ClipTarget,        "clip_target",        ProjectItem::Type::None,        &extractClipTarget,        nullptr},
-    {RefRole::Label,             "label",              ProjectItem::Type::Variable,    &extractLabel,             nullptr},
+    {RefRole::Parent,            "parent",             ProjectItem::Type::None,        &extractParent,            &rewriteParentRefJson,         nullptr,                     nullptr,                    nullptr},
+    {RefRole::OutputBus,         "output_bus",         ProjectItem::Type::Bus,         &extractOutputBus,         &rewriteOutputBusJson,         &scrubOutputBusFieldGroup,   &scrubOutputBusItem,        &restoreOutputBusLog},
+    {RefRole::Send,              "send",               ProjectItem::Type::Bus,         &extractSend,              &rewriteSendJson,              &scrubSendFieldGroup,        &scrubSendItem,             &restoreBusRoutesLog},
+    {RefRole::Sidechain,         "sidechain",          ProjectItem::Type::Bus,         &extractSidechain,         &rewriteSidechainJson,         nullptr,                     &scrubSidechainItem,        nullptr},
+    {RefRole::Effect,            "effect",             ProjectItem::Type::Effect,      &extractEffect,            &rewriteEffectJson,            &scrubEffectFieldGroup,      &scrubEffectItem,           &restoreEffectLog},
+    {RefRole::Attenuation,       "attenuation",        ProjectItem::Type::Attenuation, &extractAttenuation,       &rewriteAttenuationJson,       &scrubAttenuationFieldGroup, nullptr,                    nullptr},
+    {RefRole::Conversion,        "conversion",         ProjectItem::Type::Conversion,  &extractConversion,        nullptr,                       &scrubConversionFieldGroup,  nullptr,                    nullptr},
+    {RefRole::ActionTarget,      "action_target",      ProjectItem::Type::None,        &extractActionTarget,      &rewriteActionTargetJson,      nullptr,                     &scrubActionTargetItem,     &restoreActionTargetLog},
+    {RefRole::ActionVariable,    "action_variable",    ProjectItem::Type::Variable,    &extractActionVariable,    &rewriteActionVariableJson,    nullptr,                     &scrubActionVariableItem,   nullptr},
+    {RefRole::QuantizeReference, "quantize_reference", ProjectItem::Type::None,        &extractQuantizeReference, &rewriteQuantizeReferenceJson, nullptr,                     &scrubQuantizeReferenceItem,&restoreQuantizeReferenceLog},
+    {RefRole::BindingVariable,   "binding_variable",   ProjectItem::Type::Variable,    &extractBindingVariable,   nullptr,                       nullptr,                     &scrubBindingVariableItem,  &restoreBindingVariableLog},
+    {RefRole::SelectionMember,   "selection_member",   ProjectItem::Type::None,        &extractSelectionMember,   nullptr,                       nullptr,                     &scrubSelectionMemberItem,  &restoreSelectionAndTransitionLog},
+    {RefRole::MixingMember,      "mixing_member",      ProjectItem::Type::Variable,    &extractMixingMember,      nullptr,                       nullptr,                     &scrubMixingMemberItem,     nullptr},
+    {RefRole::ClipTarget,        "clip_target",        ProjectItem::Type::None,        &extractClipTarget,        nullptr,                       nullptr,                     nullptr,                    &restoreClipTargetLog},
+    {RefRole::Label,             "label",              ProjectItem::Type::Variable,    &extractLabel,             nullptr,                       nullptr,                     &scrubLabelItem,            nullptr},
 }};
 
 const std::vector<ProjectFileBinding>* bucketFor(const ProjectData& project,

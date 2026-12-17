@@ -84,6 +84,7 @@ bool DetachedItemBuilder::setName(ProjectItem& target, const QString& name)
 bool DetachedItemBuilder::setParent(ProjectItem& target, ProjectItem* parent)
 {
     if (!isDetached(target)) return false;
+    if (parent != nullptr && !isDetached(*parent)) return false;
     target.parent_ = parent;
     return true;
 }
@@ -91,6 +92,7 @@ bool DetachedItemBuilder::setParent(ProjectItem& target, ProjectItem* parent)
 bool DetachedItemBuilder::rebindTree(ProjectItem& root, ProjectItem* parent)
 {
     if (!isSubtreeDetached(root)) return false;
+    if (parent != nullptr && !isDetached(*parent)) return false;
     std::function<void(ProjectItem&, ProjectItem*)> rebind =
         [&](ProjectItem& node, ProjectItem* expectedParent) {
             node.parent_ = expectedParent;

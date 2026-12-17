@@ -1,6 +1,6 @@
 #include "../ActionManager.h"
 #include "../CommandSchemas.h"
-#include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
 #include "../FieldGroupEditing.h"
 #include "../FieldGroupJson.h"
@@ -164,20 +164,17 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
     result.success = true;
     result.data.insert(QStringLiteral("changed"), prepared.changed);
     if (!prepared.changed) return result;
-    const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(project);
-    auto* item = source->byQtGuid.at(request.definition);
-    if (!manager->restoreFieldGroupsInternal(item, *prepared.after,
-                                               prepared.before, ActionManager::instance().executeOriginator()))
+    auto* item = project.registry().item(request.definition);
+    if (!item || !manager->restoreFieldGroupsInternal(item, *prepared.after,
+                                                      prepared.before, ActionManager::instance().executeOriginator()))
         return {false, {}, QStringLiteral("FIELD_GROUP_REJECTED"), QStringLiteral("Field group state changed before commit")};
     const auto projectId = project.projectId;
     const auto restore = [manager, projectId, guid = request.definition](
                              const DefinitionFieldGroups& from, const DefinitionFieldGroups& to) {
         auto* current = manager->currentProject();
         if (!current || current->projectId != projectId) return;
-        const auto source = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*current);
-        const auto found = source->byQtGuid.find(guid);
-        if (found != source->byQtGuid.end())
-            manager->restoreFieldGroupsInternal(found->second, to, from);
+        if (auto* target = current->registry().item(guid))
+            manager->restoreFieldGroupsInternal(target, to, from);
     };
     result.undoText = QStringLiteral("Edit Field Group");
     result.undoFn = [restore, before = *prepared.before, after = *prepared.after] { restore(after, before); };

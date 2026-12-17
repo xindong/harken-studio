@@ -1,6 +1,5 @@
 
 #include "PropertyEditorEngine.h"
-#include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "WidgetFactory.h"
 #include "Widgets/Common/InspectorTabContainer.h"
 #include "InspectorLayout.h"
@@ -184,11 +183,6 @@ QVariant playableBaseEditorValue(ProjectItem& owner,
                                  const PlayablePropertyAuthoringV1::Field& property)
 {
     if (PlayablePropertyAuthoringV1::isComponentStored(property.id)) {
-        if (const auto* project = ProjectManager::instance().currentProject()) {
-            const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-            if (index && index->valid)
-                return harken::studio::bridge::resolvedStudioSpatializationMix(owner, *index);
-        }
         const auto source = PlayablePropertyAuthoringV1::resolveSpatializationMix(owner);
         return source ? source->state.value.toVariant() : QVariant(1.0f);
     }
@@ -1500,14 +1494,8 @@ bool PropertyEditorEngine::playablePropertyEventRelated(
     if (!owner || !currentItem_ || !property)
         return false;
     if (PlayablePropertyAuthoringV1::isComponentStored(property->id)) {
-        const auto* project = ProjectManager::instance().currentProject();
-        if (!project) return owner == currentItem_;
-        const auto index = harken::studio::bridge::canonicalRuntimeProjectSourceIndex(*project);
-        if (!index || !index->valid) return false;
-        for (auto* ancestor = currentItem_; ancestor;) {
+        for (auto* ancestor = currentItem_; ancestor; ancestor = ancestor->parent()) {
             if (ancestor == owner) return true;
-            const auto parent = index->parentDefinition.find(ancestor);
-            ancestor = parent == index->parentDefinition.end() ? nullptr : parent->second;
         }
         return false;
     }

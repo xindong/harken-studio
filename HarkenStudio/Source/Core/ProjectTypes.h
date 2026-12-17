@@ -269,10 +269,14 @@ struct DeletedSubtreeRefLog {
         uint32_t targetObjectID = 0;
         QString targetName;
     };
-    struct FolderComponentRef {
+    struct EffectRef {
         uint32_t ownerObjectID = 0;
-        QJsonObject before;
-        QJsonObject after;
+        EffectChainLedger effectsBefore;
+        std::map<ProjectPlatformId, EffectChainLedger> platformsBefore;
+    };
+    struct BindingRef {
+        uint32_t ownerObjectID = 0;
+        QJsonArray bindingsBefore;
     };
     struct SendRef {
         uint32_t ownerObjectID = 0;
@@ -298,7 +302,8 @@ struct DeletedSubtreeRefLog {
     std::vector<ClipRef> clips;
     std::vector<ActionTargetRef> actionTargetRefs;
     std::vector<ActionTargetRef> actionTimingRefs;
-    std::vector<FolderComponentRef> folderComponentRefs;
+    std::vector<EffectRef> effects;
+    std::vector<BindingRef> bindings;
     QJsonObject folderProjectReferencesBefore;
     QJsonObject folderProjectReferencesAfter;
     std::vector<SelectionRef> selections;
@@ -307,7 +312,8 @@ struct DeletedSubtreeRefLog {
     bool empty() const
     {
         return fieldGroups.empty() && sends.empty() && outputBusRefs.empty()
-            && actionTargetRefs.empty() && actionTimingRefs.empty() && folderComponentRefs.empty()
+            && actionTargetRefs.empty() && actionTimingRefs.empty()
+            && effects.empty() && bindings.empty()
             && folderProjectReferencesBefore.isEmpty()
             && clips.empty() && selections.empty()
             && transitions.empty() && containerChildOccurrences.empty();

@@ -6,6 +6,7 @@
 #include "../LanguageContextService.h"
 #include "../PlatformContextService.h"
 #include "../ProjectLanguageSemantics.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
 #include "../ProjectTypes.h"
 #include "../SoundSourceEditing.h"
@@ -90,6 +91,8 @@ void ImportSoundSourcesCommand::notifyChanged(ProjectItem* target) const
         SoundSourceEditing::previewLanguage(
             *target, LanguageContextService::instance().language()));
     target->markDirty();
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(target->guid());
     emit ProjectManager::instance().itemPropertyChanged(
         target, QStringLiteral("sources"));
     ProjectManager::resyncItemToRuntime(target);

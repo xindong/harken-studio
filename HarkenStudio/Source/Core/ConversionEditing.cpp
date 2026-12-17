@@ -2,6 +2,7 @@
 
 #include "FieldGroupEditing.h"
 #include "FieldGroupProjectAdapter.h"
+#include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "PropertyEditSession.h"
 #include "UndoCommands.h"
@@ -40,6 +41,7 @@ private:
             return false;
         conversion->config = replacement;
         item->markDirty();
+        project->registry().touch(item->guid());
         emit manager_.itemPropertyChanged(item, QStringLiteral("conversion"), originator_);
         originator_ = nullptr;
         return true;
