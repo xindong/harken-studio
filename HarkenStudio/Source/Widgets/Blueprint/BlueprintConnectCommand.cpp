@@ -18,26 +18,6 @@ namespace harken::studio {
 
 namespace {
 
-ProjectItem* findItem(uint32_t objectID)
-{
-    auto* project = ProjectManager::instance().currentProject();
-    if (!project || objectID == 0) return nullptr;
-
-    std::function<ProjectItem*(ProjectItem*)> walk = [&](ProjectItem* node) -> ProjectItem* {
-        if (!node) return nullptr;
-        if (node->objectID == objectID) return node;
-        for (auto const& child : node->children()) {
-            if (auto* hit = walk(child.get())) return hit;
-        }
-        return nullptr;
-    };
-    for (const auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        if (auto* hit = walk(binding->rootItem.get())) return hit;
-    }
-    return nullptr;
-}
-
 void emitChanged(ProjectItem* item, const QString& propName)
 {
     if (!item) return;
@@ -53,7 +33,7 @@ harken::studio::project_schema::AuthoringGuid authoringGuid(const QUuid& guid)
             qFromBigEndian<quint64>(bytes.constData() + 8)};
 }
 
-FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
+FieldGroupEditResult prepareRouteEdit(ProjectItem& item, const QUuid& targetBusGuid)
 {
     FieldGroupEditRequest request;
     request.definition = item.guid();
@@ -61,8 +41,8 @@ FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
     request.scopes.shared = true;
     request.expectedBefore = item.fieldGroups;
     harken::studio::project_schema::AuthoringGuid target{};
-    if (targetBusId != 0) {
-        const auto* bus = ProjectManager::instance().findBusItem(targetBusId);
+    if (!targetBusGuid.isNull()) {
+        const auto* bus = ProjectManager::instance().findBusItem(targetBusGuid);
         if (!bus) {
             FieldGroupEditResult result;
             result.diagnostics.push_back({FieldGroupEditDiagnosticCode::InvalidReference,
@@ -76,10 +56,10 @@ FieldGroupEditResult prepareRouteEdit(ProjectItem& item, uint32_t targetBusId)
     return prepareFieldGroupEdit(*ProjectManager::instance().currentProject(), request);
 }
 
-FieldGroupEditResult prepareSendEdit(ProjectItem& item, uint32_t targetBusId, bool connect,
+FieldGroupEditResult prepareSendEdit(ProjectItem& item, const QUuid& targetBusGuid, bool connect,
                                      SendType type, bool duckTarget)
 {
-    const auto* bus = ProjectManager::instance().findBusItem(targetBusId);
+    const auto* bus = ProjectManager::instance().findBusItem(targetBusGuid);
     if (!bus) {
         FieldGroupEditResult result;
         result.diagnostics.push_back({FieldGroupEditDiagnosticCode::InvalidReference,
@@ -155,34 +135,34 @@ bool restoreSendState(const std::optional<BusSendState>& state)
         project->registry().touch(item->guid());
     ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
         harkenplayableproperties::PlayablePropertyIdV1::Sends));
-    emit manager.busChanged(item->objectID, QStringLiteral("send"));
+    emit manager.busChanged(item->guid(), QStringLiteral("send"));
     return true;
 }
 
 }
 
-BlueprintConnectCommand::BlueprintConnectCommand(uint32_t fromItemId,
-                                                 uint32_t toId,
+BlueprintConnectCommand::BlueprintConnectCommand(const QUuid& fromItemGuid,
+                                                 const QUuid& toGuid,
                                                  Effective effectiveType,
                                                  harken::studio::UndoCommand* parent)
     : harken::studio::UndoCommand(QObject::tr("Blueprint Connect"), parent)
-    , fromItemId_(fromItemId)
-    , toId_(toId)
+    , fromItemGuid_(fromItemGuid)
+    , toGuid_(toGuid)
     , effective_(effectiveType)
 {
-    auto* item = findItem(fromItemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromItemGuid_);
     if (!item) return;
 
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         groupDefinition_ = item->guid();
         groupEdit_ = effective_ == Effective::Containment
-            ? FieldGroupEditResult{} : prepareRouteEdit(*item, toId_);
+            ? FieldGroupEditResult{} : prepareRouteEdit(*item, toGuid_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;
     }
 
     const auto* mc = item->comp<VMixNode>();
-    oldOutputBusId_  = mc ? mc->outputBusId : 0;
+    oldOutputBusGuid_ = mc ? mc->outputBusGuid : QUuid();
     const auto* ac = item->comp<VAudio>();
     oldOverrideBits_ = ac ? ac->overrideBits : 0;
     oldOutputBusOverride_ = item->outputBusOverride;
@@ -191,7 +171,7 @@ BlueprintConnectCommand::BlueprintConnectCommand(uint32_t fromItemId,
 
 void BlueprintConnectCommand::redo()
 {
-    auto* item = findItem(fromItemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromItemGuid_);
     if (groupEdit_) {
         if (!restoreGroupEdit(item, groupDefinition_, *groupEdit_, true)) setObsolete(true);
         return;
@@ -204,19 +184,19 @@ void BlueprintConnectCommand::redo()
 
     switch (effective_) {
         case Effective::Containment:
-            item->compOrCreate<VMixNode>()->outputBusId = 0;
+            item->compOrCreate<VMixNode>()->outputBusGuid = QUuid();
             item->setOutputBusOverride(false);
             emitChanged(item, QStringLiteral("outputBus"));
             break;
 
         case Effective::BusRoute:
-            item->compOrCreate<VMixNode>()->outputBusId = toId_;
+            item->compOrCreate<VMixNode>()->outputBusGuid = toGuid_;
             item->setOutputBusOverride(false);
             emitChanged(item, QStringLiteral("outputBus"));
             break;
 
         case Effective::Override:
-            item->compOrCreate<VMixNode>()->outputBusId = toId_;
+            item->compOrCreate<VMixNode>()->outputBusGuid = toGuid_;
             item->setOutputBusOverride(true);
             emitChanged(item, QStringLiteral("outputBus"));
             break;
@@ -225,14 +205,14 @@ void BlueprintConnectCommand::redo()
 
 void BlueprintConnectCommand::undo()
 {
-    auto* item = findItem(fromItemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromItemGuid_);
     if (groupEdit_) {
         if (!restoreGroupEdit(item, groupDefinition_, *groupEdit_, false)) setObsolete(true);
         return;
     }
     if (!item) return;
 
-    item->compOrCreate<VMixNode>()->outputBusId = oldOutputBusId_;
+    item->compOrCreate<VMixNode>()->outputBusGuid = oldOutputBusGuid_;
     if (auto* ac = item->comp<VAudio>()) ac->overrideBits = oldOverrideBits_;
     item->outputBusOverride = oldOutputBusOverride_;
     emitChanged(item, QStringLiteral("outputBus"));
@@ -243,24 +223,24 @@ QString BlueprintConnectCommand::error() const
     return groupEdit_ ? groupEditError(*groupEdit_) : QString{};
 }
 
-BlueprintDisconnectCommand::BlueprintDisconnectCommand(uint32_t fromItemId,
-                                                       uint32_t toId,
+BlueprintDisconnectCommand::BlueprintDisconnectCommand(const QUuid& fromItemGuid,
+                                                       const QUuid& toGuid,
                                                        Kind kind,
                                                        harken::studio::UndoCommand* parent)
     : harken::studio::UndoCommand(QObject::tr("Blueprint Disconnect"), parent)
-    , fromItemId_(fromItemId)
-    , toId_(toId)
+    , fromItemGuid_(fromItemGuid)
+    , toGuid_(toGuid)
     , kind_(kind)
 {
-    auto* item = findItem(fromItemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromItemGuid_);
     if (!item) return;
 
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         groupDefinition_ = item->guid();
         groupEdit_ = kind_ == Kind::Containment
-            ? FieldGroupEditResult{} : prepareRouteEdit(*item, 0);
+            ? FieldGroupEditResult{} : prepareRouteEdit(*item, QUuid());
         if (groupEdit_->ok()) {
-            const auto* bus = ProjectManager::instance().findBusItem(toId_);
+            const auto* bus = ProjectManager::instance().findBusItem(toGuid_);
             const auto& output = groupEdit_->before->output.shared.localHistory;
             if (!bus || !output || output->outputBusRef != authoringGuid(bus->guid())) {
                 groupEdit_->after.reset();
@@ -274,7 +254,7 @@ BlueprintDisconnectCommand::BlueprintDisconnectCommand(uint32_t fromItemId,
 
     oldParentRaw_    = item->parent();
     const auto* mc = item->comp<VMixNode>();
-    oldOutputBusId_  = mc ? mc->outputBusId : 0;
+    oldOutputBusGuid_ = mc ? mc->outputBusGuid : QUuid();
     const auto* ac = item->comp<VAudio>();
     oldOverrideBits_ = ac ? ac->overrideBits : 0;
     oldOutputBusOverride_ = item->outputBusOverride;
@@ -282,7 +262,7 @@ BlueprintDisconnectCommand::BlueprintDisconnectCommand(uint32_t fromItemId,
 
 void BlueprintDisconnectCommand::redo()
 {
-    auto* item = findItem(fromItemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromItemGuid_);
     if (groupEdit_) {
         if (!restoreGroupEdit(item, groupDefinition_, *groupEdit_, true)) setObsolete(true);
         return;
@@ -298,7 +278,7 @@ void BlueprintDisconnectCommand::redo()
             break;
         case Kind::BusRoute:
         case Kind::Override:
-            item->compOrCreate<VMixNode>()->outputBusId = 0;
+            item->compOrCreate<VMixNode>()->outputBusGuid = QUuid();
             item->setOutputBusOverride(false);
             emitChanged(item, QStringLiteral("outputBus"));
             break;
@@ -307,14 +287,14 @@ void BlueprintDisconnectCommand::redo()
 
 void BlueprintDisconnectCommand::undo()
 {
-    auto* item = findItem(fromItemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromItemGuid_);
     if (groupEdit_) {
         if (!restoreGroupEdit(item, groupDefinition_, *groupEdit_, false)) setObsolete(true);
         return;
     }
     if (!item) return;
 
-    item->compOrCreate<VMixNode>()->outputBusId = oldOutputBusId_;
+    item->compOrCreate<VMixNode>()->outputBusGuid = oldOutputBusGuid_;
     if (auto* ac = item->comp<VAudio>()) ac->overrideBits = oldOverrideBits_;
     item->outputBusOverride = oldOutputBusOverride_;
     emitChanged(item, QStringLiteral("outputBus"));
@@ -325,23 +305,23 @@ QString BlueprintDisconnectCommand::error() const
     return groupEdit_ ? groupEditError(*groupEdit_) : QString{};
 }
 
-BlueprintOverrideToggleCommand::BlueprintOverrideToggleCommand(uint32_t itemId,
+BlueprintOverrideToggleCommand::BlueprintOverrideToggleCommand(const QUuid& itemGuid,
                                                                bool newOverride,
-                                                               uint32_t autoRouteToBusId,
+                                                               const QUuid& autoRouteToBusGuid,
                                                                harken::studio::UndoCommand* parent)
     : harken::studio::UndoCommand(QObject::tr("Blueprint Override Toggle"), parent)
-    , itemId_(itemId)
+    , itemGuid_(itemGuid)
     , newOverride_(newOverride)
-    , autoRouteToBusId_(autoRouteToBusId)
+    , autoRouteToBusGuid_(autoRouteToBusGuid)
 {
-    auto* item = findItem(itemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(itemGuid_);
     if (!item) return;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         setObsolete(true);
         return;
     }
     const auto* mc = item->comp<VMixNode>();
-    oldOutputBusId_  = mc ? mc->outputBusId : 0;
+    oldOutputBusGuid_ = mc ? mc->outputBusGuid : QUuid();
     const auto* ac = item->comp<VAudio>();
     oldOverrideBits_ = ac ? ac->overrideBits : 0;
     oldOutputBusOverride_ = item->outputBusOverride;
@@ -349,7 +329,7 @@ BlueprintOverrideToggleCommand::BlueprintOverrideToggleCommand(uint32_t itemId,
 
 void BlueprintOverrideToggleCommand::redo()
 {
-    auto* item = findItem(itemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(itemGuid_);
     if (!item) return;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         setObsolete(true);
@@ -360,41 +340,41 @@ void BlueprintOverrideToggleCommand::redo()
 
     item->setOutputBusOverride(newOverride_);
     const auto* mc = item->comp<VMixNode>();
-    if (newOverride_ && (mc ? mc->outputBusId : 0) == 0 && autoRouteToBusId_ != 0) {
-        item->compOrCreate<VMixNode>()->outputBusId = autoRouteToBusId_;
+    if (newOverride_ && (!mc || mc->outputBusGuid.isNull()) && !autoRouteToBusGuid_.isNull()) {
+        item->compOrCreate<VMixNode>()->outputBusGuid = autoRouteToBusGuid_;
     }
     emitChanged(item, QStringLiteral("outputBus"));
 }
 
 void BlueprintOverrideToggleCommand::undo()
 {
-    auto* item = findItem(itemId_);
+    auto* item = ProjectManager::instance().findItemByGuid(itemGuid_);
     if (!item) return;
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         setObsolete(true);
         return;
     }
 
-    item->compOrCreate<VMixNode>()->outputBusId = oldOutputBusId_;
+    item->compOrCreate<VMixNode>()->outputBusGuid = oldOutputBusGuid_;
     if (auto* ac = item->comp<VAudio>()) ac->overrideBits = oldOverrideBits_;
     item->outputBusOverride = oldOutputBusOverride_;
     emitChanged(item, QStringLiteral("outputBus"));
 }
 
-BlueprintSendConnectCommand::BlueprintSendConnectCommand(uint32_t fromBusId,
-                                                         uint32_t targetBusId,
+BlueprintSendConnectCommand::BlueprintSendConnectCommand(const QUuid& fromBusGuid,
+                                                         const QUuid& targetBusGuid,
                                                          SendType type, bool duckTarget,
                                                          harken::studio::UndoCommand* parent)
     : harken::studio::UndoCommand(QObject::tr("Blueprint Send Connect"), parent)
-    , fromBusId_(fromBusId)
-    , targetBusId_(targetBusId)
+    , fromBusGuid_(fromBusGuid)
+    , targetBusGuid_(targetBusGuid)
     , type_(type)
     , duckTarget_(duckTarget)
 {
-    auto* item = findItem(fromBusId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_);
     if (item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         groupDefinition_ = item->guid();
-        groupEdit_ = prepareSendEdit(*item, targetBusId_, true, type_, duckTarget_);
+        groupEdit_ = prepareSendEdit(*item, targetBusGuid_, true, type_, duckTarget_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;
     }
@@ -405,7 +385,7 @@ BlueprintSendConnectCommand::BlueprintSendConnectCommand(uint32_t fromBusId,
 void BlueprintSendConnectCommand::redo()
 {
     if (groupEdit_) {
-        if (!restoreGroupEdit(findItem(fromBusId_), groupDefinition_, *groupEdit_, true))
+        if (!restoreGroupEdit(ProjectManager::instance().findItemByGuid(fromBusGuid_), groupDefinition_, *groupEdit_, true))
             setObsolete(true);
         return;
     }
@@ -415,11 +395,11 @@ void BlueprintSendConnectCommand::redo()
     }
     firstRedo_ = false;
     if (!before_ || !ProjectManager::instance().upsertSendInternal(
-            fromBusId_, targetBusId_, 1.0f, type_, duckTarget_)) {
+            fromBusGuid_, targetBusGuid_, 1.0f, type_, duckTarget_)) {
         setObsolete(true);
         return;
     }
-    if (auto* item = findItem(fromBusId_)) {
+    if (auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_)) {
         if (auto* project = ProjectManager::instance().currentProject())
             project->registry().touch(item->guid());
         after_ = captureBusSendState(*item);
@@ -429,27 +409,27 @@ void BlueprintSendConnectCommand::redo()
 void BlueprintSendConnectCommand::undo()
 {
     if (groupEdit_) {
-        if (!restoreGroupEdit(findItem(fromBusId_), groupDefinition_, *groupEdit_, false))
+        if (!restoreGroupEdit(ProjectManager::instance().findItemByGuid(fromBusGuid_), groupDefinition_, *groupEdit_, false))
             setObsolete(true);
         return;
     }
     if (!restoreSendState(before_)) setObsolete(true);
 }
 
-BlueprintSendDisconnectCommand::BlueprintSendDisconnectCommand(uint32_t fromBusId,
-                                                               uint32_t targetBusId,
+BlueprintSendDisconnectCommand::BlueprintSendDisconnectCommand(const QUuid& fromBusGuid,
+                                                               const QUuid& targetBusGuid,
                                                                SendType type, bool duckTarget,
                                                                harken::studio::UndoCommand* parent)
     : harken::studio::UndoCommand(QObject::tr("Blueprint Send Disconnect"), parent)
-    , fromBusId_(fromBusId)
-    , targetBusId_(targetBusId)
+    , fromBusGuid_(fromBusGuid)
+    , targetBusGuid_(targetBusGuid)
     , type_(type)
     , duckTarget_(duckTarget)
 {
-    auto* item = findItem(fromBusId_);
+    auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_);
     if (item && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type)) {
         groupDefinition_ = item->guid();
-        groupEdit_ = prepareSendEdit(*item, targetBusId_, false, type_, duckTarget_);
+        groupEdit_ = prepareSendEdit(*item, targetBusGuid_, false, type_, duckTarget_);
         if (!groupEdit_->ok() || !groupEdit_->changed) setObsolete(true);
         return;
     }
@@ -460,7 +440,7 @@ BlueprintSendDisconnectCommand::BlueprintSendDisconnectCommand(uint32_t fromBusI
 void BlueprintSendDisconnectCommand::redo()
 {
     if (groupEdit_) {
-        if (!restoreGroupEdit(findItem(fromBusId_), groupDefinition_, *groupEdit_, true))
+        if (!restoreGroupEdit(ProjectManager::instance().findItemByGuid(fromBusGuid_), groupDefinition_, *groupEdit_, true))
             setObsolete(true);
         return;
     }
@@ -470,11 +450,11 @@ void BlueprintSendDisconnectCommand::redo()
     }
     firstRedo_ = false;
     if (!before_ || !ProjectManager::instance().removeSendInternal(
-            fromBusId_, targetBusId_, type_, duckTarget_)) {
+            fromBusGuid_, targetBusGuid_, type_, duckTarget_)) {
         setObsolete(true);
         return;
     }
-    if (auto* item = findItem(fromBusId_)) {
+    if (auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_)) {
         if (auto* project = ProjectManager::instance().currentProject())
             project->registry().touch(item->guid());
         after_ = captureBusSendState(*item);
@@ -484,7 +464,7 @@ void BlueprintSendDisconnectCommand::redo()
 void BlueprintSendDisconnectCommand::undo()
 {
     if (groupEdit_) {
-        if (!restoreGroupEdit(findItem(fromBusId_), groupDefinition_, *groupEdit_, false))
+        if (!restoreGroupEdit(ProjectManager::instance().findItemByGuid(fromBusGuid_), groupDefinition_, *groupEdit_, false))
             setObsolete(true);
         return;
     }

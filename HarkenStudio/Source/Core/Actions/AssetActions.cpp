@@ -2,6 +2,7 @@
 #include "../CommandSchemas.h"
 #include "../CommandArgumentValidator.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../AudioEngine.h"
 #include "../ProjectManager.h"
@@ -24,7 +25,7 @@
 
 namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
 namespace harken::studio {
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
+ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle);
 uint32_t itemShortID(const ProjectItem* item);
 }
 
@@ -217,7 +218,7 @@ void registerAssetActions(ActionManager& mgr,
                             {"channels", info->metadata.channels},
                             {"duration_sec", info->metadata.durationSec},
                             {"target_parent_id", static_cast<qint64>(rootItem ? itemShortID(rootItem) : 0)},
-                            {"target_parent_authoring_handle", static_cast<qint64>(rootItem ? rootItem->objectID : 0)},
+                            {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, rootItem))},
                             {"target_parent_name", rootItem ? rootItem->name() : QString()},
                             {"is_music_source", asMusicSource}};
                         if (asMusicSource)
@@ -250,7 +251,7 @@ void registerAssetActions(ActionManager& mgr,
             ProjectItem* targetParentByID = nullptr;
             ProjectItem* targetParentByPath = nullptr;
             if (targetParentID != 0) {
-                targetParentByID = findItemByObjectIDInProject(project, targetParentID);
+                targetParentByID = findItemByLegacyHandle(project, targetParentID);
                 if (!targetParentByID)
                     return {false, {}, "PARENT_NOT_FOUND",
                         QString("target_parent_id '%1' not found").arg(targetParentID)};
@@ -312,7 +313,7 @@ void registerAssetActions(ActionManager& mgr,
                             {"channels", info->metadata.channels},
                             {"duration_sec", info->metadata.durationSec},
                             {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-                            {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
+                            {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetParent))},
                             {"target_parent_name", targetParent->name()},
                             {"is_music_source", asMusicSource}};
                         if (asMusicSource) {
@@ -324,7 +325,7 @@ void registerAssetActions(ActionManager& mgr,
                 return {true, QJsonObject{
                     {"success", true}, {"count", successCount},
                     {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-                    {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
+                    {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetParent))},
                     {"target_parent_name", targetParent->name()},
                     {"is_music_source", asMusicSource}}};
             }
@@ -379,7 +380,7 @@ void registerAssetActions(ActionManager& mgr,
 
             ProjectItem* dropContext = nullptr;
             if (targetContainerID != 0) {
-                dropContext = findItemByObjectIDInProject(project, targetContainerID);
+                dropContext = findItemByLegacyHandle(project, targetContainerID);
                 if (!dropContext)
                     return {false, {}, "PARENT_NOT_FOUND",
                         QString("target_container_id '%1' not found").arg(targetContainerID)};
@@ -443,7 +444,7 @@ void registerAssetActions(ActionManager& mgr,
             for (const QUuid& guid : importedGuids) {
                 if (auto* child = ProjectManager::instance().findItemByGuid(guid)) {
                     createdNodeIds.append(static_cast<qint64>(itemShortID(child)));
-                    createdHandles.append(static_cast<qint64>(child->objectID));
+                    createdHandles.append(static_cast<qint64>(LegacySessionHandles::handleFor(project, child)));
                     createdGuids.append(guid.toString(QUuid::WithoutBraces));
                 }
             }
@@ -461,9 +462,9 @@ void registerAssetActions(ActionManager& mgr,
                 {"created_node_guids", createdGuids},
                 {"container_id", 0},
                 {"target_parent_id", targetParent ? static_cast<qint64>(itemShortID(targetParent)) : 0},
-                {"target_parent_authoring_handle", targetParent ? static_cast<qint64>(targetParent->objectID) : 0},
-                {"target_sound_authoring_handle", targetSound ? static_cast<qint64>(targetSound->objectID) : 0},
-                {"target_bus_authoring_handle", targetBus ? static_cast<qint64>(targetBus->objectID) : 0}
+                {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetParent))},
+                {"target_sound_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetSound))},
+                {"target_bus_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetBus))}
             };
             if (successCount == 0)
                 return {false, data, "IMPORT_FAILED", "No audio file was imported"};

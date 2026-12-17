@@ -234,7 +234,7 @@ bool ProjectSerializer::registerWriteItem(const ProjectItem& item,
         return false;
     }
     if (!registerCallableName(item.name(), item.type, item.guid())) return false;
-    if (item.guid().isNull() || item.objectID == 0) {
+    if (item.guid().isNull()) {
         lastError_ = QStringLiteral("Project contains an object without a valid identity");
         return false;
     }
@@ -243,23 +243,8 @@ bool ProjectSerializer::registerWriteItem(const ProjectItem& item,
                          .arg(item.guid().toString(QUuid::WithoutBraces));
         return false;
     }
-    if (referencesByObjectId_.contains(item.objectID)) {
-        lastError_ = QStringLiteral("Project contains a duplicate temporary object handle: %1")
-                         .arg(item.objectID);
-        return false;
-    }
-    const ReferenceTarget target{item.objectID, item.type,
-                                 item.guid(), documentId, item.name()};
+    const ReferenceTarget target{item.type, item.guid(), documentId, item.name()};
     referencesByGuid_.insert(item.guid(), target);
-    referencesByObjectId_.insert(item.objectID, target);
-    if (!harken::studio::types::IsNull(item.runtimeId())) {
-        if (referencesByRuntimeStableId_.contains(item.runtimeId())) {
-            lastError_ = QStringLiteral("Project contains a duplicate runtime identity: %1")
-                             .arg(objectIdString(item.runtimeId()));
-            return false;
-        }
-        referencesByRuntimeStableId_.insert(item.runtimeId(), target);
-    }
     return true;
 }
 
@@ -267,12 +252,9 @@ bool ProjectSerializer::prepareReferenceWrite(const ProjectData& project)
 {
     lastError_.clear();
     strictReferenceRead_ = false;
-    referencesByObjectId_.clear();
-    referencesByRuntimeStableId_.clear();
     referencesByGuid_.clear();
     callableNames_.clear();
     parentOverrides_.clear();
-    nextTransientObjectId_ = 1;
 
     std::function<bool(const ProjectItem*, const QUuid&)> registerTree =
         [&](const ProjectItem* item, const QUuid& documentId) {
@@ -353,29 +335,17 @@ bool ProjectSerializer::registerReadGuid(const QUuid& guid,
                          .arg(guid.toString(QUuid::WithoutBraces));
         return false;
     }
-    if (nextTransientObjectId_ == 0
-        || nextTransientObjectId_ == std::numeric_limits<uint32_t>::max()) {
-        lastError_ = QStringLiteral("Project contains too many objects to open safely");
-        return false;
-    }
-    const uint32_t objectId = nextTransientObjectId_++;
-    const ReferenceTarget target{objectId, type, guid,
-                                 documentId, name};
+    const ReferenceTarget target{type, guid, documentId, name};
     referencesByGuid_.insert(guid, target);
-    referencesByObjectId_.insert(objectId, target);
-    referencesByRuntimeStableId_.insert(runtimeObjectId(guid), target);
     return true;
 }
 
 void ProjectSerializer::resetReferenceReadState()
 {
     strictReferenceRead_ = true;
-    referencesByObjectId_.clear();
-    referencesByRuntimeStableId_.clear();
     referencesByGuid_.clear();
     callableNames_.clear();
     parentOverrides_.clear();
-    nextTransientObjectId_ = 1;
 }
 
 bool ProjectSerializer::registerReferenceReadTree(
@@ -487,40 +457,15 @@ bool ProjectSerializer::prepareStandaloneReferenceRead(
     return true;
 }
 
-uint32_t ProjectSerializer::transientObjectIdForGuid(const QUuid& guid) const
+QJsonObject ProjectSerializer::persistentGuidReference(
+    const QUuid& guid, std::optional<ProjectItem::Type> expectedType) const
 {
+    if (guid.isNull()) return {};
     const auto target = referencesByGuid_.constFind(guid);
-    return target == referencesByGuid_.cend() ? 0 : target->objectId;
-}
-
-harken::studio::types::ObjectId ProjectSerializer::transientRuntimeStableIdForGuid(
-    const QUuid& guid) const
-{
-    const auto target = referencesByGuid_.constFind(guid);
-    return target == referencesByGuid_.cend() ? harken::studio::types::ObjectId{} : target->runtimeId();
-}
-
-uint32_t ProjectSerializer::transientObjectId(const QUuid& guid) const
-{
-    const auto target = referencesByGuid_.constFind(guid);
-    if (target != referencesByGuid_.cend()) return target->objectId;
-    if (strictReferenceRead_) {
-        lastError_ = QStringLiteral("Project references an object that is not registered: %1")
-                         .arg(guid.toString(QUuid::WithoutBraces));
-        return 0;
-    }
-    if (!registerReadGuid(guid, ProjectItem::Type::None, guid, QString()))
-        return 0;
-    return referencesByGuid_.value(guid).objectId;
-}
-
-QJsonObject ProjectSerializer::persistentReference(
-    uint32_t objectId, std::optional<ProjectItem::Type> expectedType) const
-{
-    if (objectId == 0) return {};
-    const auto target = referencesByObjectId_.constFind(objectId);
-    if (target == referencesByObjectId_.cend()) {
-        lastError_ = QStringLiteral("Project contains a reference to a missing object");
+    if (target == referencesByGuid_.cend()) {
+        lastError_ = expectedType == ProjectItem::Type::Effect
+            ? QStringLiteral("Project contains a reference to a missing Effect")
+            : QStringLiteral("Project contains a reference to a missing object");
         return {};
     }
     if (expectedType && target->type != *expectedType) {
@@ -539,28 +484,14 @@ QJsonObject ProjectSerializer::persistentRuntimeReference(
     harken::studio::types::ObjectId runtimeStableId, ProjectItem::Type expectedType) const
 {
     if (harken::studio::types::IsNull(runtimeStableId)) return {};
-    const auto target = referencesByRuntimeStableId_.constFind(runtimeStableId);
-    if (target == referencesByRuntimeStableId_.cend()) {
-        lastError_ = QStringLiteral("Project contains a reference to a missing object");
-        return {};
-    }
-    if (target->type != expectedType) {
-        lastError_ = QStringLiteral("Project contains a reference to the wrong object type");
-        return {};
-    }
-    QJsonObject reference{{QStringLiteral("id"),
-                           target->guid.toString(QUuid::WithoutBraces)}};
-    if (!target->documentId.isNull())
-        reference[QStringLiteral("documentId")] =
-            target->documentId.toString(QUuid::WithoutBraces);
-    return reference;
+    return persistentGuidReference(authoringUuid(runtimeStableId), expectedType);
 }
 
-bool ProjectSerializer::transientReference(
+bool ProjectSerializer::transientGuidReference(
     const QJsonValue& value, std::optional<ProjectItem::Type> expectedType,
-    uint32_t* objectId, QString* targetName) const
+    QUuid* guidOut) const
 {
-    if (!objectId || !value.isObject()) return false;
+    if (!guidOut || !value.isObject()) return false;
     const QJsonObject reference = value.toObject();
     const QUuid guid = QUuid::fromString(reference.value(QStringLiteral("id")).toString());
     const auto target = referencesByGuid_.constFind(guid);
@@ -580,8 +511,7 @@ bool ProjectSerializer::transientReference(
             return false;
         }
     }
-    *objectId = target->objectId;
-    if (targetName) *targetName = target->name;
+    *guidOut = target->guid;
     return true;
 }
 
@@ -594,14 +524,14 @@ bool ProjectSerializer::transientRuntimeReference(
         *runtimeStableId = {};
         return true;
     }
-    uint32_t objectId = 0;
-    if (!transientReference(value, expectedType, &objectId)) return false;
-    const auto target = referencesByObjectId_.constFind(objectId);
-    if (target == referencesByObjectId_.cend() || harken::studio::types::IsNull(target->runtimeId())) {
+    QUuid guid;
+    if (!transientGuidReference(value, expectedType, &guid)) return false;
+    const auto runtimeId = runtimeObjectId(guid);
+    if (harken::studio::types::IsNull(runtimeId)) {
         lastError_ = QStringLiteral("Project reference target has no runtime identity");
         return false;
     }
-    *runtimeStableId = target->runtimeId();
+    *runtimeStableId = runtimeId;
     return true;
 }
 
@@ -636,38 +566,33 @@ bool ProjectSerializer::loadParentReference(const QJsonObject& json,
 RefJsonCodec ProjectSerializer::makeRefJsonCodec() const
 {
     RefJsonCodec codec;
-    codec.persistentReference = [this](uint32_t objectId,
-                                       std::optional<ProjectItem::Type> expectedType) {
-        return persistentReference(objectId, expectedType);
-    };
     codec.persistentRuntimeReference = [this](harken::studio::types::ObjectId stableId,
                                               ProjectItem::Type expectedType) {
         return persistentRuntimeReference(stableId, expectedType);
     };
     codec.persistentGuidReference = [this](const QUuid& guid,
                                            std::optional<ProjectItem::Type> expectedType) {
-        const auto target = referencesByGuid_.constFind(guid);
-        if (guid.isNull() || target == referencesByGuid_.cend()) {
+        if (guid.isNull()) {
             lastError_ = expectedType == ProjectItem::Type::Effect
                 ? QStringLiteral("Project contains a reference to a missing Effect")
                 : QStringLiteral("Project contains a reference to a missing object");
             return QJsonObject{};
         }
-        return persistentReference(target->objectId, expectedType);
+        return persistentGuidReference(guid, expectedType);
     };
-    codec.transientReference = [this](const QJsonValue& value,
-                                      std::optional<ProjectItem::Type> expectedType,
-                                      uint32_t* objectId, QString* targetName) {
-        return transientReference(value, expectedType, objectId, targetName);
+    codec.transientGuidReference = [this](const QJsonValue& value,
+                                          std::optional<ProjectItem::Type> expectedType,
+                                          QUuid* guidOut) {
+        return transientGuidReference(value, expectedType, guidOut);
     };
     codec.transientRuntimeReference = [this](const QJsonValue& value,
                                              ProjectItem::Type expectedType,
                                              harken::studio::types::ObjectId* stableId) {
         return transientRuntimeReference(value, expectedType, stableId);
     };
-    codec.targetTypeForObjectId = [this](uint32_t objectId) -> std::optional<ProjectItem::Type> {
-        const auto it = referencesByObjectId_.constFind(objectId);
-        if (it == referencesByObjectId_.cend()) return std::nullopt;
+    codec.targetTypeForGuid = [this](const QUuid& guid) -> std::optional<ProjectItem::Type> {
+        const auto it = referencesByGuid_.constFind(guid);
+        if (it == referencesByGuid_.cend()) return std::nullopt;
         return it->type;
     };
     codec.setError = [this](const QString& message) {
@@ -887,7 +812,7 @@ QJsonObject ProjectSerializer::projectDocument(const QString& filePath,
             lastError_ = QStringLiteral("Default Conversion does not exist");
             return {};
         }
-        const auto reference = persistentReference(target->objectId, ProjectItem::Type::Conversion);
+        const auto reference = persistentGuidReference(it.value(), ProjectItem::Type::Conversion);
         if (reference.isEmpty()) return {};
         defaultConversions[ProjectPlatformSemantics::idString(it.key())] = reference;
     }
@@ -1254,10 +1179,10 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
             lastError_ = QStringLiteral("Default Conversion references an unknown platform");
             return false;
         }
-        uint32_t objectId = 0;
-        if (!transientReference(it.value(), ProjectItem::Type::Conversion, &objectId))
+        QUuid conversionGuid;
+        if (!transientGuidReference(it.value(), ProjectItem::Type::Conversion, &conversionGuid))
             return false;
-        project.defaultConversionRefs.insert(*platform, QUuid(it.value().toObject().value(QStringLiteral("id")).toString()));
+        project.defaultConversionRefs.insert(*platform, conversionGuid);
     }
     if (audio.contains("renderSampleRate")) {
         project.sampleRate = audio["renderSampleRate"].toInt(project.sampleRate);
@@ -1306,8 +1231,6 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
         warnings_.append(tr("The stored waveform output directory is no longer permitted. "
             "Correct it in Project Settings > Publish before saving. ")
             + PathUtils::packBuildOutputLocationError());
-
-    project.nextObjectID = nextTransientObjectId_;
 
     recordLoadedDocument(resolvedProjectFilePath, data);
     destinationProject = std::move(project);
@@ -1394,7 +1317,6 @@ bool ProjectSerializer::projectItemFromJson(const QJsonObject& json, ProjectItem
     const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
-    item.objectID = registered->objectId;
 
     if (json.contains("parentRef")) {
         if (!loadParentReference(json["parentRef"].toObject(), &item.parentRef)) {
@@ -1446,7 +1368,7 @@ bool ProjectSerializer::projectItemFromJson(const QJsonObject& json, ProjectItem
     }
     if (item.type == ProjectItem::Type::Bus)
         if (auto* mix = item.comp<VMixNode>())
-            mix->outputBusId = 0;
+            mix->outputBusGuid = QUuid();
 
     QJsonArray children = json["children"].toArray();
     for (const QJsonValue& val : children)
@@ -1669,7 +1591,6 @@ bool ProjectSerializer::audioBranchFromJson(
     const auto registered = referencesByGuid_.constFind(node.guid());
     if (registered == referencesByGuid_.cend() || registered->type != node.type)
         return false;
-    node.objectID = registered->objectId;
     if (json.contains("parentRef")) {
         if (!loadParentReference(json["parentRef"].toObject(), &node.parentRef)) {
             qWarning() << "[AudioPack] Invalid parentRef for item"
@@ -1720,7 +1641,7 @@ bool ProjectSerializer::audioBranchFromJson(
     }
     if (node.type == ProjectItem::Type::Bus)
         if (auto* mix = node.comp<VMixNode>())
-            mix->outputBusId = 0;
+            mix->outputBusGuid = QUuid();
 
     const QJsonArray children = json["children"].toArray();
     for (const QJsonValue& val : children)
@@ -1825,7 +1746,6 @@ bool ProjectSerializer::actionPackFromJson(const QJsonObject& json, ProjectItem&
     if (registered == referencesByGuid_.cend()
         || registered->type != ProjectItem::Type::Action)
         return false;
-    event.objectID = registered->objectId;
 
     if (json.contains(QStringLiteral("parentRef")))
     {
@@ -1959,7 +1879,6 @@ bool ProjectSerializer::attenuationPackFromJson(const QJsonObject& json, Project
     const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
-    item.objectID = registered->objectId;
     if (!json.value(QStringLiteral("parentRef")).isObject()
         || !loadParentReference(json.value(QStringLiteral("parentRef")).toObject(),
                                 &item.parentRef))
@@ -2008,7 +1927,6 @@ bool ProjectSerializer::conversionPackFromJson(const QJsonObject& json, ProjectI
         return false;
     const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type) return false;
-    item.objectID = registered->objectId;
     if (!json.value(QStringLiteral("parentRef")).isObject()
         || !loadParentReference(json.value(QStringLiteral("parentRef")).toObject(), &item.parentRef))
         return false;
@@ -2065,7 +1983,6 @@ bool ProjectSerializer::effectPackFromJson(const QJsonObject& json, ProjectItem&
     const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
-    item.objectID = registered->objectId;
     if (!json.value(QStringLiteral("parentRef")).isObject()
         || !loadParentReference(json.value(QStringLiteral("parentRef")).toObject(),
                                 &item.parentRef))
@@ -2130,7 +2047,6 @@ bool ProjectSerializer::variablePackFromJson(const QJsonObject& json, ProjectIte
     const auto registered = referencesByGuid_.constFind(item.guid());
     if (registered == referencesByGuid_.cend() || registered->type != item.type)
         return false;
-    item.objectID = registered->objectId;
     if (!json.value(QStringLiteral("parentRef")).isObject()
         || !loadParentReference(json.value(QStringLiteral("parentRef")).toObject(),
                                 &item.parentRef))
@@ -2203,7 +2119,7 @@ QJsonObject ProjectSerializer::busPackToJson(
 ProjectItem* ProjectSerializer::busPackFromJson(
     const QJsonObject& json,
     ProjectItem& bucketParent,
-    std::unordered_map<uint32_t, uint32_t>& outParentEdges) const
+    QHash<QUuid, QUuid>& outParentEdges) const
 {
     if (!ProjectDocument::validateFieldGroupAuthoring(json, &lastError_)) return nullptr;
     if (json.value(QStringLiteral("type")).toString() != QStringLiteral("Bus"))
@@ -2235,8 +2151,6 @@ ProjectItem* ProjectSerializer::busPackFromJson(
     if (registered == referencesByGuid_.cend()
         || registered->type != ProjectItem::Type::Bus)
         return nullptr;
-    const uint32_t objId = registered->objectId;
-    item->objectID = objId;
 
     const QJsonObject parentRef = json.value(QStringLiteral("parentRef")).toObject();
     ParentRef ref;
@@ -2250,9 +2164,8 @@ ProjectItem* ProjectSerializer::busPackFromJson(
     item->parentRef = ref;
     if (ref.kind == ParentRef::Kind::Bus)
     {
-        const uint32_t parentId = transientObjectId(ref.guid);
-        if (parentId == 0 || parentId == objId) return nullptr;
-        outParentEdges[objId] = parentId;
+        if (ref.guid.isNull() || ref.guid == item->guid_) return nullptr;
+        outParentEdges.insert(item->guid_, ref.guid);
     }
     else if (!ref.isRoot())
     {
@@ -2278,7 +2191,7 @@ ProjectItem* ProjectSerializer::busPackFromJson(
             return nullptr;
     }
     if (auto* mix = item->comp<VMixNode>())
-        mix->outputBusId = 0;
+        mix->outputBusGuid = QUuid();
 
     item->parent_ = &bucketParent;
     bucketParent.children_.push_back(item);

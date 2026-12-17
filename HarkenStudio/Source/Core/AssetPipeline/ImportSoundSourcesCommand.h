@@ -51,7 +51,7 @@ private:
 
     QStringList externalPaths_;
     const ProjectFileBinding* targetBinding_ = nullptr;
-    uint32_t targetObjectID_ = 0;
+    QUuid targetGuid_;
     QString language_;
     QUuid targetEntry_;
     QList<std::shared_ptr<TransactionalUndoCommand>> fileChanges_;

@@ -64,8 +64,6 @@ public:
     QJsonObject projectItemToJson(const ProjectItem& item, bool includeChildren = true) const;
     bool projectItemFromJson(const QJsonObject& json, ProjectItem& item) const;
     bool prepareStandaloneReferenceRead(const QJsonArray& itemRoots);
-    uint32_t transientObjectIdForGuid(const QUuid& guid) const;
-    harken::studio::types::ObjectId transientRuntimeStableIdForGuid(const QUuid& guid) const;
 
     QJsonObject audioItemToJson(const ProjectItem& layer) const;
     bool        audioItemFromJson(const QJsonObject& json, ProjectItem& layer) const;
@@ -91,7 +89,7 @@ public:
 
     ProjectItem* busPackFromJson(const QJsonObject& json,
                                       ProjectItem& bucketParent,
-                                      std::unordered_map<uint32_t, uint32_t>& outParentEdges) const;
+                                      QHash<QUuid, QUuid>& outParentEdges) const;
 
     QString lastError() const { return lastError_; }
     QStringList warnings() const { return warnings_; }
@@ -113,7 +111,6 @@ private:
 
     struct ReferenceTarget
     {
-        uint32_t objectId = 0;
         ProjectItem::Type type = ProjectItem::Type::None;
         QUuid guid;
         harken::studio::types::ObjectId runtimeId() const { return runtimeObjectId(guid); }
@@ -131,14 +128,13 @@ private:
     bool registerCallableName(const QString& name, ProjectItem::Type type, const QUuid& guid) const;
     bool registerReadGuid(const QUuid& guid, ProjectItem::Type type,
                           const QUuid& documentId, const QString& name) const;
-    uint32_t transientObjectId(const QUuid& guid) const;
-    QJsonObject persistentReference(uint32_t objectId,
-                                    std::optional<ProjectItem::Type> expectedType = std::nullopt) const;
+    QJsonObject persistentGuidReference(const QUuid& guid,
+                                        std::optional<ProjectItem::Type> expectedType = std::nullopt) const;
     QJsonObject persistentRuntimeReference(
         harken::studio::types::ObjectId runtimeStableId, ProjectItem::Type expectedType) const;
-    bool transientReference(const QJsonValue& value,
-                            std::optional<ProjectItem::Type> expectedType,
-                            uint32_t* objectId, QString* targetName = nullptr) const;
+    bool transientGuidReference(const QJsonValue& value,
+                                std::optional<ProjectItem::Type> expectedType,
+                                QUuid* guidOut) const;
     bool transientRuntimeReference(const QJsonValue& value,
                                    ProjectItem::Type expectedType,
                                    harken::studio::types::ObjectId* runtimeStableId) const;
@@ -164,12 +160,9 @@ private:
     QJsonObject pendingSaveHeader_;
     ProjectUpgradeResult upgradeResult_;
     QHash<QString, QByteArray> loadedDocuments_;
-    mutable QHash<uint32_t, ReferenceTarget> referencesByObjectId_;
-    mutable QHash<harken::studio::types::ObjectId, ReferenceTarget> referencesByRuntimeStableId_;
     mutable QHash<QUuid, ReferenceTarget> referencesByGuid_;
     mutable QHash<QString, QUuid> callableNames_;
     mutable QHash<QUuid, ParentRef> parentOverrides_;
-    mutable uint32_t nextTransientObjectId_ = 1;
     mutable bool strictReferenceRead_ = false;
 };
 

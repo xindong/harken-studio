@@ -90,7 +90,7 @@ public:
     void pollLocal();
     void setProject(const harken::studio::ProjectData* project);
     void notifyProjectObjectsChanged();
-    quint32 matchingProjectObject(const CapturedEvent& event) const;
+    QUuid matchingProjectObject(const CapturedEvent& event) const;
     QString matchingProjectObjectIconId(const CapturedEvent& event) const;
 
 signals:

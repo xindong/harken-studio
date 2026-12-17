@@ -35,17 +35,10 @@ namespace harken::studio {
 
 namespace {
 
-QUuid busSyntheticGuid(uint32_t busId)
-{
-    QByteArray seed = QByteArray::number(busId);
-    QByteArray hash = QCryptographicHash::hash(seed, QCryptographicHash::Md5);
-    return QUuid::fromRfc4122(hash);
-}
-
 struct LookupTables
 {
-    std::unordered_set<uint32_t>                allObjectIDs;
-    std::unordered_set<uint32_t>                busIDs;
+    QSet<QUuid>                                 allGuids;
+    QSet<QUuid>                                 busGuids;
     std::unordered_set<uint32_t>                sourceIDs;
     std::vector<const ProjectItem*>             buses;
 };
@@ -53,10 +46,10 @@ struct LookupTables
 void collectIdsRecursive(const ProjectItem* item, LookupTables& tbl)
 {
     if (!item) return;
-    if (item->objectID != 0) {
-        tbl.allObjectIDs.insert(item->objectID);
+    if (!item->guid().isNull()) {
+        tbl.allGuids.insert(item->guid());
         if (item->comp<VBus>()) {
-            tbl.busIDs.insert(item->objectID);
+            tbl.busGuids.insert(item->guid());
             tbl.buses.push_back(item);
         }
     }
@@ -84,15 +77,14 @@ void scanItemRecursive(const ProjectItem* item,
 
     if (const auto* mix = item->comp<VMixNode>();
         mix && item->type != ProjectItem::Type::Bus) {
-        if (mix->outputBusId != 0 &&
-            tbl.busIDs.find(mix->outputBusId) == tbl.busIDs.end())
+        if (!mix->outputBusGuid.isNull() && !tbl.busGuids.contains(mix->outputBusGuid))
         {
             IntegrityScanner::Issue iss;
             iss.kind          = IntegrityScanner::RefKind::OutputBus;
             iss.sourceGuid    = item->guid();
             iss.sourceName    = item->name();
             iss.detail        = QStringLiteral("outputBusId");
-            iss.missingTarget = QString::number(mix->outputBusId);
+            iss.missingTarget = mix->outputBusGuid.toString(QUuid::WithoutBraces);
             out.push_back(std::move(iss));
         }
     }
@@ -117,16 +109,15 @@ void scanItemRecursive(const ProjectItem* item,
 
     if (const auto* ev = item->comp<VAction>()) {
         for (const auto& action : ev->steps) {
-            if (action.targetObjectID == 0) continue;
-            if (tbl.allObjectIDs.find(action.targetObjectID)
-                == tbl.allObjectIDs.end())
+            if (action.targetGuid.isNull()) continue;
+            if (!tbl.allGuids.contains(action.targetGuid))
             {
                 IntegrityScanner::Issue iss;
                 iss.kind          = IntegrityScanner::RefKind::ActionStep;
                 iss.sourceGuid    = item->guid();
                 iss.sourceName    = item->name();
                 iss.detail        = action.typeString();
-                iss.missingTarget = QString::number(action.targetObjectID);
+                iss.missingTarget = action.targetGuid.toString(QUuid::WithoutBraces);
                 out.push_back(std::move(iss));
             }
         }
@@ -145,84 +136,75 @@ void scanBuses(const LookupTables& tbl,
         const auto* mix = item->comp<VMixNode>();
         if (!mix) continue;
 
-        if (item->parent() &&
-            tbl.busIDs.find(item->parent()->objectID) == tbl.busIDs.end())
+        if (item->parent() && !tbl.busGuids.contains(item->parent()->guid()))
         {
             IntegrityScanner::Issue iss;
             iss.kind          = IntegrityScanner::RefKind::BusParent;
-            iss.sourceBusId   = item->objectID;
-            iss.sourceGuid    = busSyntheticGuid(item->objectID);
+            iss.sourceGuid    = item->guid();
             iss.sourceName    = item->name();
             iss.detail        = QStringLiteral("parent");
-            iss.missingTarget = QString::number(item->parent()->objectID);
+            iss.missingTarget = item->parent()->guid().toString(QUuid::WithoutBraces);
             out.push_back(std::move(iss));
         }
 
         for (const auto& send : mix->sends) {
-            if (send.targetBusID == 0) continue;
-            if (tbl.busIDs.find(send.targetBusID) == tbl.busIDs.end()) {
+            if (send.targetBusGuid.isNull()) continue;
+            if (!tbl.busGuids.contains(send.targetBusGuid)) {
                 IntegrityScanner::Issue iss;
                 iss.kind          = IntegrityScanner::RefKind::BusSend;
-                iss.sourceBusId   = item->objectID;
-                iss.sourceGuid    = busSyntheticGuid(item->objectID);
+                iss.sourceGuid    = item->guid();
                 iss.sourceName    = item->name();
                 iss.detail        = QStringLiteral("sends.targetBusID");
-                iss.missingTarget = QString::number(send.targetBusID);
+                iss.missingTarget = send.targetBusGuid.toString(QUuid::WithoutBraces);
                 out.push_back(std::move(iss));
             }
         }
 
     }
 
-    // Cycle detection on the merged flow graph (parent chain + send edges).
-    // Dangling send targets are excluded here — they are reported above.
     BusRouteSnapshot g;
-    QHash<uint32_t, QString> busNames;
+    QHash<QUuid, QString> busNames;
     for (const auto* item : tbl.buses) {
-        if (!item || item->objectID == 0) continue;
+        if (!item || item->guid().isNull()) continue;
         const auto* mix = item->comp<VMixNode>();
         if (!mix) continue;
-        busNames.insert(item->objectID, item->name());
-        const bool hasBusParent =
-            item->parent() && tbl.busIDs.find(item->parent()->objectID) != tbl.busIDs.end();
-        g.parentOf.insert(item->objectID, hasBusParent ? item->parent()->objectID : 0u);
-        QVector<uint32_t> targets;
+        busNames.insert(item->guid(), item->name());
+        const bool hasBusParent = item->parent() && tbl.busGuids.contains(item->parent()->guid());
+        g.parentOf.insert(item->guid(), hasBusParent ? item->parent()->guid() : QUuid());
+        QVector<QUuid> targets;
         for (const auto& send : mix->sends) {
-            if (send.targetBusID != 0 && tbl.busIDs.find(send.targetBusID) != tbl.busIDs.end())
-                targets.push_back(send.targetBusID);
+            if (!send.targetBusGuid.isNull() && tbl.busGuids.contains(send.targetBusGuid))
+                targets.push_back(send.targetBusGuid);
         }
-        if (!targets.isEmpty()) g.sendTargets.insert(item->objectID, targets);
+        if (!targets.isEmpty()) g.sendTargets.insert(item->guid(), targets);
     }
 
-    const QVector<uint32_t> cycleNodes = findBusRouteCycle(g);
+    const QVector<QUuid> cycleNodes = findBusRouteCycle(g);
     if (!cycleNodes.isEmpty()) {
-        // Render one readable chain: follow edges inside the cycle set until
-        // the start repeats (A -> B -> C -> A).
-        QSet<uint32_t> inCycle(cycleNodes.begin(), cycleNodes.end());
-        const uint32_t start = cycleNodes.first();
+        QSet<QUuid> inCycle(cycleNodes.begin(), cycleNodes.end());
+        const QUuid start = cycleNodes.first();
         QStringList chain;
-        uint32_t cur = start;
+        QUuid cur = start;
         do {
-            chain << busNames.value(cur, QString::number(cur));
-            uint32_t next = 0;
-            if (inCycle.contains(g.parentOf.value(cur, 0u)))
-                next = g.parentOf.value(cur, 0u);
-            if (next == 0) {
-                for (uint32_t t : g.sendTargets.value(cur)) {
+            chain << busNames.value(cur, cur.toString(QUuid::WithoutBraces));
+            QUuid next;
+            if (inCycle.contains(g.parentOf.value(cur)))
+                next = g.parentOf.value(cur);
+            if (next.isNull()) {
+                for (const QUuid& t : g.sendTargets.value(cur)) {
                     if (inCycle.contains(t)) { next = t; break; }
                 }
             }
             cur = next;
-        } while (cur != 0 && cur != start && chain.size() <= cycleNodes.size());
-        chain << busNames.value(start, QString::number(start));
+        } while (!cur.isNull() && cur != start && chain.size() <= cycleNodes.size());
+        chain << busNames.value(start, start.toString(QUuid::WithoutBraces));
 
         IntegrityScanner::Issue iss;
         iss.kind          = IntegrityScanner::RefKind::BusRouteCycle;
-        iss.sourceBusId   = start;
-        iss.sourceGuid    = busSyntheticGuid(start);
+        iss.sourceGuid    = start;
         iss.sourceName    = busNames.value(start);
         iss.detail        = chain.join(QStringLiteral(" -> "));
-        iss.missingTarget = QString::number(start);
+        iss.missingTarget = start.toString(QUuid::WithoutBraces);
         out.push_back(std::move(iss));
     }
 }
@@ -232,7 +214,6 @@ QJsonObject issueToJson(const IntegrityScanner::Issue& iss)
     QJsonObject o;
     o["kind"]          = static_cast<int>(iss.kind);
     o["sourceGuid"]    = iss.sourceGuid.toString(QUuid::WithoutBraces);
-    o["sourceBusId"]   = static_cast<qint64>(iss.sourceBusId);
     o["sourceName"]    = iss.sourceName;
     o["detail"]        = iss.detail;
     o["missingTarget"] = iss.missingTarget;
@@ -247,7 +228,6 @@ bool issueFromJson(const QJsonObject& o, IntegrityScanner::Issue& iss)
         return false;
     iss.kind          = static_cast<IntegrityScanner::RefKind>(kind);
     iss.sourceGuid    = QUuid::fromString(o["sourceGuid"].toString());
-    iss.sourceBusId   = static_cast<uint32_t>(o["sourceBusId"].toInteger(0));
     iss.sourceName    = o["sourceName"].toString();
     iss.detail        = o["detail"].toString();
     iss.missingTarget = o["missingTarget"].toString();

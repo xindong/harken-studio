@@ -16,6 +16,7 @@
 
 #include <QJsonObject>
 #include <QPointer>
+#include <QSet>
 #include <QSettings>
 #include <QString>
 
@@ -58,26 +59,11 @@ float descHeight(const BlueprintNodeDesc& d)
     return d.height > 0.0f ? d.height : 60.0f;
 }
 
-// Resolves a non-bus project item; the bus bucket shares the objectID space
-// but is edited through the bus branch, so it is skipped here.
-ProjectItem* findNonBusItem(ProjectData* project, uint32_t id)
+ProjectItem* findNonBusItem(const QUuid& guid)
 {
-    if (!project || id == 0) return nullptr;
-    std::function<ProjectItem*(ProjectItem*)> walk = [&](ProjectItem* node) -> ProjectItem* {
-        if (!node) return nullptr;
-        if (node->objectID == id) return node;
-        for (auto const& child : node->children()) {
-            if (auto* hit = walk(child.get())) return hit;
-        }
-        return nullptr;
-    };
-    for (const auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        if (binding->parentFolder ==
-            QLatin1String(ItemTypeCatalog::kBussesFolderName)) continue;
-        if (auto* hit = walk(binding->rootItem.get())) return hit;
-    }
-    return nullptr;
+    if (guid.isNull()) return nullptr;
+    auto* item = ProjectManager::instance().findItemByGuid(guid);
+    return (item && item->type != ProjectItem::Type::Bus) ? item : nullptr;
 }
 
 BlueprintNodeDesc descFromSignalChainNode(const SignalChainNode& n,
@@ -85,7 +71,7 @@ BlueprintNodeDesc descFromSignalChainNode(const SignalChainNode& n,
 {
     BlueprintNodeDesc d;
     d.kind            = BlueprintNodeKind::ProjectItem;
-    d.id              = n.objectID;
+    d.id              = n.guid;
     d.title           = n.name;
     d.role            = role;
     d.itemType        = n.itemType;
@@ -108,7 +94,7 @@ BlueprintNodeDesc descFromBusChainNode(const BusChainNode& b)
 {
     BlueprintNodeDesc d;
     d.kind     = BlueprintNodeKind::Bus;
-    d.id       = b.busID;
+    d.id       = b.busGuid;
     d.title    = b.name;
     d.itemType = ProjectItem::Type::Bus;
     d.role   = (b.type == QLatin1String("Receive")) ? BlueprintNodeRole::ReceiveBus
@@ -119,13 +105,11 @@ BlueprintNodeDesc descFromBusChainNode(const BusChainNode& b)
     return d;
 }
 
-// Send levels are per-connection and cards can be shared by several edges,
-// so the level lives on the edge label, never in the card title.
 BlueprintNodeDesc descSendTarget(const SendViewInfo& send)
 {
     BlueprintNodeDesc d;
     d.kind     = BlueprintNodeKind::Bus;
-    d.id       = send.targetBusID;
+    d.id       = send.targetBusGuid;
     d.title    = send.targetBusName;
     d.itemType = ProjectItem::Type::Bus;
     d.role = BlueprintNodeRole::ReceiveBus;
@@ -149,7 +133,7 @@ composeColumns(const SignalChainView& view, const std::array<bool, 3>& layers)
         cols.push_back(std::move(col));
     }
 
-    if (view.self.objectID != 0) {
+    if (!view.self.guid.isNull()) {
         LayoutColumn col;
         col.role = BlueprintNodeRole::Self;
         col.depth = 1;
@@ -221,12 +205,12 @@ std::vector<BlueprintNodeDesc>
 buildSendTargetNodes(const SignalChainView& view,
                      const std::array<bool, 3>& layers,
                      const std::vector<LayoutColumn>& cols,
-                     std::unordered_set<uint32_t>& usedBusIDs)
+                     QSet<QUuid>& usedBusGuids)
 {
     std::vector<BlueprintNodeDesc> out;
     if (!layerOn(layers, NodeGraphLayer::Bus)) return out;
 
-    std::vector<std::pair<uint32_t, QPointF>> busPositions;
+    std::vector<std::pair<QUuid, QPointF>> busPositions;
     for (auto const& col : cols) {
         if (col.role != BlueprintNodeRole::Bus) continue;
         for (auto const& d : col.nodes) {
@@ -234,7 +218,7 @@ buildSendTargetNodes(const SignalChainView& view,
         }
     }
 
-    auto findBusPos = [&](uint32_t id, QPointF& out) -> bool {
+    auto findBusPos = [&](const QUuid& id, QPointF& out) -> bool {
         for (auto const& kv : busPositions) {
             if (kv.first == id) { out = kv.second; return true; }
         }
@@ -244,11 +228,12 @@ buildSendTargetNodes(const SignalChainView& view,
     for (auto const& busData : view.busChain) {
         if (busData.sends.empty()) continue;
         QPointF busPos;
-        if (!findBusPos(busData.busID, busPos)) continue;
+        if (!findBusPos(busData.busGuid, busPos)) continue;
 
         int sendIndex = 0;
         for (auto const& send : busData.sends) {
-            if (!usedBusIDs.insert(send.targetBusID).second) continue;
+            if (usedBusGuids.contains(send.targetBusGuid)) continue;
+            usedBusGuids.insert(send.targetBusGuid);
             BlueprintNodeDesc d = descSendTarget(send);
             const float sendH = descHeight(d);
             const float sendX = busPos.x() +
@@ -266,10 +251,10 @@ buildSendTargetNodes(const SignalChainView& view,
     return out;
 }
 
-bool busInChain(const SignalChainView& view, uint32_t busID)
+bool busInChain(const SignalChainView& view, const QUuid& busGuid)
 {
     for (auto const& b : view.busChain) {
-        if (b.busID == busID) return true;
+        if (b.busGuid == busGuid) return true;
     }
     return false;
 }
@@ -278,20 +263,20 @@ std::vector<BlueprintNodeDesc>
 buildIncomingSendNodes(const SignalChainView& view,
                        const std::array<bool, 3>& layers,
                        const std::vector<LayoutColumn>& cols,
-                       std::unordered_set<uint32_t>& usedBusIDs)
+                       QSet<QUuid>& usedBusGuids)
 {
     std::vector<BlueprintNodeDesc> out;
     if (!layerOn(layers, NodeGraphLayer::Bus)) return out;
     if (view.incomingSends.empty() || view.busChain.empty()) return out;
 
-    const uint32_t headID = view.busChain.front().busID;
+    const QUuid headGuid = view.busChain.front().busGuid;
     QPointF headPos;
     float headH = 60.0f;
     bool headFound = false;
     for (auto const& col : cols) {
         if (col.role != BlueprintNodeRole::Bus) continue;
         for (auto const& d : col.nodes) {
-            if (d.id == headID) { headPos = d.position; headH = descHeight(d); headFound = true; break; }
+            if (d.id == headGuid) { headPos = d.position; headH = descHeight(d); headFound = true; break; }
         }
         if (headFound) break;
     }
@@ -299,10 +284,11 @@ buildIncomingSendNodes(const SignalChainView& view,
 
     int inIndex = 0;
     for (auto const& in : view.incomingSends) {
-        if (!usedBusIDs.insert(in.fromBusID).second) continue;
+        if (usedBusGuids.contains(in.sourceGuid)) continue;
+        usedBusGuids.insert(in.sourceGuid);
         BlueprintNodeDesc d;
         d.kind      = BlueprintNodeKind::Bus;
-        d.id        = in.fromBusID;
+        d.id        = in.sourceGuid;
         d.title     = in.fromName;
         d.itemType  = ProjectItem::Type::Bus;
         d.role      = BlueprintNodeRole::Bus;
@@ -359,9 +345,8 @@ const SignalChainView& SignalChainSource::cachedView() const
 void SignalChainSource::loadItem(ProjectItem* item)
 {
     currentItem_  = item;
-    currentItemGuid_ = item ? item->guid() : QUuid{};
-    currentBusID_ = 0;
-    currentItemObjectID_ = (item != nullptr) ? item->objectID : 0;
+    currentItemGuid_ = item ? item->guid() : QUuid();
+    currentBusGuid_ = QUuid();
     placementContext_.reset();
     rebuildViewForCurrentTarget();
     emit sourceChanged();
@@ -371,20 +356,18 @@ void SignalChainSource::loadItem(ProjectItem* item,
                                  const PlacementContext& placement)
 {
     currentItem_ = item;
-    currentItemGuid_ = item ? item->guid() : QUuid{};
-    currentBusID_ = 0;
-    currentItemObjectID_ = item ? item->objectID : 0;
+    currentItemGuid_ = item ? item->guid() : QUuid();
+    currentBusGuid_ = QUuid();
     placementContext_ = placement;
     rebuildViewForCurrentTarget();
     emit sourceChanged();
 }
 
-void SignalChainSource::loadBus(uint32_t busID)
+void SignalChainSource::loadBus(const QUuid& busGuid)
 {
     currentItem_         = nullptr;
-    currentItemGuid_     = QUuid{};
-    currentItemObjectID_ = 0;
-    currentBusID_        = busID;
+    currentItemGuid_     = QUuid();
+    currentBusGuid_      = busGuid;
     placementContext_.reset();
     rebuildViewForCurrentTarget();
     emit sourceChanged();
@@ -393,9 +376,8 @@ void SignalChainSource::loadBus(uint32_t busID)
 void SignalChainSource::clear()
 {
     currentItem_         = nullptr;
-    currentItemGuid_     = QUuid{};
-    currentItemObjectID_ = 0;
-    currentBusID_        = 0;
+    currentItemGuid_     = QUuid();
+    currentBusGuid_      = QUuid();
     placementContext_.reset();
     viewCache_->view = SignalChainView{};
     emit sourceChanged();
@@ -406,7 +388,6 @@ void SignalChainSource::rebuildViewForCurrentTarget()
     auto& pm = ProjectManager::instance();
     if (!currentItemGuid_.isNull()) {
         currentItem_ = pm.findItemByGuid(currentItemGuid_);
-        currentItemObjectID_ = currentItem_ ? currentItem_->objectID : 0;
         if (!currentItem_) {
             viewCache_->view = SignalChainView{};
             return;
@@ -416,8 +397,8 @@ void SignalChainSource::rebuildViewForCurrentTarget()
             : pm.buildSignalChainView(currentItem_);
         return;
     }
-    if (currentBusID_ != 0) {
-        viewCache_->view = pm.buildSignalChainViewForBus(currentBusID_);
+    if (!currentBusGuid_.isNull()) {
+        viewCache_->view = pm.buildSignalChainViewForBus(currentBusGuid_);
         return;
     }
     viewCache_->view = SignalChainView{};
@@ -500,11 +481,11 @@ SignalChainSource::nodesFromView(const SignalChainView& view,
             out.push_back(d);
         }
     }
-    std::unordered_set<uint32_t> usedBusIDs;
-    for (auto const& b : view.busChain) usedBusIDs.insert(b.busID);
-    auto sendTargets = buildSendTargetNodes(view, layers, cols, usedBusIDs);
+    QSet<QUuid> usedBusGuids;
+    for (auto const& b : view.busChain) usedBusGuids.insert(b.busGuid);
+    auto sendTargets = buildSendTargetNodes(view, layers, cols, usedBusGuids);
     for (auto const& d : sendTargets) out.push_back(d);
-    auto incoming = buildIncomingSendNodes(view, layers, cols, usedBusIDs);
+    auto incoming = buildIncomingSendNodes(view, layers, cols, usedBusGuids);
     for (auto const& d : incoming) out.push_back(d);
     return out;
 }
@@ -516,22 +497,24 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
     std::vector<BlueprintEdgeDesc> out;
     auto cols = composeColumns(view, layers);
 
-    auto findItemNode = [&cols](uint32_t objectID) -> const BlueprintNodeDesc* {
+    auto findItemNode = [&cols](const QUuid& itemGuid) -> const BlueprintNodeDesc* {
+        if (itemGuid.isNull()) return nullptr;
         for (auto const& col : cols) {
             if (col.role == BlueprintNodeRole::Bus) continue;
             for (auto const& d : col.nodes) {
                 if (d.kind == BlueprintNodeKind::ProjectItem &&
-                    d.id == objectID)
+                    d.id == itemGuid)
                     return &d;
             }
         }
         return nullptr;
     };
-    auto findBusNode = [&cols](uint32_t busID) -> const BlueprintNodeDesc* {
+    auto findBusNode = [&cols](const QUuid& busGuid) -> const BlueprintNodeDesc* {
+        if (busGuid.isNull()) return nullptr;
         for (auto const& col : cols) {
             if (col.role != BlueprintNodeRole::Bus) continue;
             for (auto const& d : col.nodes)
-                if (d.kind == BlueprintNodeKind::Bus && d.id == busID)
+                if (d.kind == BlueprintNodeKind::Bus && d.id == busGuid)
                     return &d;
         }
         return nullptr;
@@ -552,10 +535,10 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
         out.push_back(std::move(edge));
     };
 
-    const BlueprintNodeDesc* self = findItemNode(view.self.objectID);
+    const BlueprintNodeDesc* self = findItemNode(view.self.guid);
     if (self && layerOn(layers, NodeGraphLayer::Children)) {
         for (const auto& child : view.children) {
-            if (const BlueprintNodeDesc* node = findItemNode(child.objectID))
+            if (const BlueprintNodeDesc* node = findItemNode(child.guid))
                 pushEdge(*node, *self, BlueprintEdgeKind::Containment,
                          BlueprintNodeRole::Self);
         }
@@ -566,7 +549,7 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
         const BlueprintNodeDesc* previous = self;
         if (!previous || !layerOn(layers, NodeGraphLayer::Parents)) return;
         for (const SignalChainNode& entry : chain) {
-            const BlueprintNodeDesc* current = findItemNode(entry.objectID);
+            const BlueprintNodeDesc* current = findItemNode(entry.guid);
             if (!current) continue;
             pushEdge(*previous, *current, kind, BlueprintNodeRole::Parent);
             previous = current;
@@ -577,17 +560,17 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
 
     if (layerOn(layers, NodeGraphLayer::Bus) && !view.busChain.empty()) {
         const BlueprintNodeDesc* busSlotOwner =
-            findItemNode(view.busSlotOwnerObjectID);
+            findItemNode(view.busSlotOwnerGuid);
         if (!busSlotOwner) {
-            if (view.busSlotOwnerObjectID == 0) {
+            if (view.busSlotOwnerGuid.isNull()) {
                 if (!view.organizationChain.empty())
-                    busSlotOwner = findItemNode(view.organizationChain.back().objectID);
+                    busSlotOwner = findItemNode(view.organizationChain.back().guid);
                 if (!busSlotOwner && !view.placementChain.empty())
-                    busSlotOwner = findItemNode(view.placementChain.back().objectID);
+                    busSlotOwner = findItemNode(view.placementChain.back().guid);
             }
             if (!busSlotOwner) busSlotOwner = self;
         }
-        const BlueprintNodeDesc* firstBus = findBusNode(view.busChain.front().busID);
+        const BlueprintNodeDesc* firstBus = findBusNode(view.busChain.front().busGuid);
         if (busSlotOwner && firstBus) {
             QString via;
             for (const auto& source : view.slotSources) {
@@ -603,8 +586,8 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
                      firstBus->role, via);
         }
         for (size_t index = 0; index + 1 < view.busChain.size(); ++index) {
-            const BlueprintNodeDesc* from = findBusNode(view.busChain[index].busID);
-            const BlueprintNodeDesc* to = findBusNode(view.busChain[index + 1].busID);
+            const BlueprintNodeDesc* from = findBusNode(view.busChain[index].busGuid);
+            const BlueprintNodeDesc* to = findBusNode(view.busChain[index + 1].busGuid);
             if (from && to)
                 pushEdge(*from, *to, BlueprintEdgeKind::BusRoute, to->role);
         }
@@ -615,9 +598,9 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
             for (auto const& send : busData.sends) {
                 BlueprintEdgeDesc e;
                 e.fromKind   = BlueprintNodeKind::Bus;
-                e.fromId     = busData.busID;
+                e.fromId     = busData.busGuid;
                 e.toKind     = BlueprintNodeKind::Bus;
-                e.toId       = send.targetBusID;
+                e.toId       = send.targetBusGuid;
                 e.edgeKind   = static_cast<uint8_t>(BlueprintEdgeKind::Send);
                 e.sendType   = send.type;
                 e.duckTarget = send.duckTarget;
@@ -628,14 +611,14 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
         }
 
         if (!view.busChain.empty()) {
-            const uint32_t headID = view.busChain.front().busID;
+            const QUuid headGuid = view.busChain.front().busGuid;
             for (auto const& in : view.incomingSends) {
-                if (busInChain(view, in.fromBusID)) continue;
+                if (busInChain(view, in.sourceGuid)) continue;
                 BlueprintEdgeDesc e;
                 e.fromKind  = BlueprintNodeKind::Bus;
-                e.fromId    = in.fromBusID;
+                e.fromId    = in.sourceGuid;
                 e.toKind    = BlueprintNodeKind::Bus;
-                e.toId      = headID;
+                e.toId      = headGuid;
                 e.edgeKind  = static_cast<uint8_t>(BlueprintEdgeKind::Send);
                 e.sendType  = in.type;
                 e.duckTarget = in.duckTarget;
@@ -649,7 +632,7 @@ SignalChainSource::edgesFromView(const SignalChainView& view,
     return out;
 }
 
-bool SignalChainSource::onConnect(uint32_t fromId, uint32_t toId,
+bool SignalChainSource::onConnect(const QUuid& fromId, const QUuid& toId,
                                   const QString& edgeType,
                                   const QString& fromKind,
                                   const QString& toKind, SendType sendType, bool duckTarget)
@@ -662,7 +645,7 @@ bool SignalChainSource::onConnect(uint32_t fromId, uint32_t toId,
     return lastResult_.success;
 }
 
-bool SignalChainSource::onDisconnect(uint32_t fromId, uint32_t toId,
+bool SignalChainSource::onDisconnect(const QUuid& fromId, const QUuid& toId,
                                      const QString& edgeType,
                                      const QString& fromKind,
                                      const QString& toKind, SendType sendType, bool duckTarget)
@@ -679,12 +662,8 @@ bool SignalChainSource::onDisconnect(uint32_t fromId, uint32_t toId,
     return ok;
 }
 
-// Routing semantics mirror the retired topology editor: item->item re-parents
-// (containment), item->bus routes the item's output (bus_route, upgraded
-// to an override when the item already lives in a parent container), bus->bus
-// creates a send. All edits go through the undo stack.
 BlueprintConnectResult
-SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
+SignalChainSource::doConnect(const QUuid& fromId, const QUuid& toId,
                              const QString& edgeType,
                              const QString& fromKind,
                              const QString& toKind, SendType sendType, bool duckTarget)
@@ -694,7 +673,7 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
     auto* project = pm.currentProject();
     if (!project) { r.error = QStringLiteral("no_project"); return r; }
     if (fromId == toId) { r.error = QStringLiteral("self_loop"); return r; }
-    if (fromId == 0 || toId == 0) { r.error = QStringLiteral("invalid_args"); return r; }
+    if (fromId.isNull() || toId.isNull()) { r.error = QStringLiteral("invalid_args"); return r; }
 
     ProjectItem* fromItem = nullptr;
     ProjectItem* fromBus  = nullptr;
@@ -702,9 +681,9 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
     if (fk == QStringLiteral("bus")) {
         fromBus = pm.findBusItem(fromId);
     } else if (fk == QStringLiteral("item")) {
-        fromItem = findNonBusItem(project, fromId);
+        fromItem = findNonBusItem(fromId);
     } else {
-        fromItem = findNonBusItem(project, fromId);
+        fromItem = findNonBusItem(fromId);
         if (!fromItem) fromBus = pm.findBusItem(fromId);
     }
     const bool fromIsBus = (fromItem == nullptr && fromBus != nullptr);
@@ -716,16 +695,18 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
     if (tk == QStringLiteral("bus")) {
         toBus = pm.findBusItem(toId);
     } else if (tk == QStringLiteral("item")) {
-        toItem = findNonBusItem(project, toId);
+        toItem = findNonBusItem(toId);
     } else {
-        toItem = findNonBusItem(project, toId);
+        toItem = findNonBusItem(toId);
         if (!toItem) toBus = pm.findBusItem(toId);
     }
     if (!toItem && !toBus) { r.error = QStringLiteral("to_not_found"); return r; }
 
+    const QUuid fromGuid = fromIsBus ? fromBus->guid() : fromItem->guid();
+    const QUuid toGuid   = toBus ? toBus->guid() : toItem->guid();
+
     QString eff = edgeType.isEmpty() ? QStringLiteral("normal") : edgeType.toLower();
     if (eff == QStringLiteral("normal") && toBus != nullptr) {
-        // Bus->bus defaults to a send; reparenting requires explicit bus_route.
         eff = fromIsBus ? QStringLiteral("send") : QStringLiteral("bus_route");
     }
 
@@ -739,22 +720,22 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
     if (fromIsBus) {
         if (eff == QStringLiteral("send")) {
             if (!toBus) { r.error = QStringLiteral("send_target_not_bus"); return r; }
-            if (pm.sendWouldCycle(fromId, toId)) {
+            if (pm.sendWouldCycle(fromGuid, toGuid)) {
                 r.error = QStringLiteral("send_cycle");
                 return r;
             }
             const auto routes = captureBusSendState(*fromBus);
-            if (routes && findBusRoute(*routes, toId, sendType, duckTarget)) {
+            if (routes && findBusRoute(*routes, toGuid, sendType, duckTarget)) {
                 r.error = QStringLiteral("duplicate");
                 r.effectiveType = QStringLiteral("send");
                 return r;
             }
-            if (!pm.sendTargetSelectable(fromId, toId, sendType, duckTarget)) {
+            if (!pm.sendTargetSelectable(fromGuid, toGuid, sendType, duckTarget)) {
                 r.error = QStringLiteral("send_rejected");
                 return r;
             }
             undoMgr.beginMacro(QStringLiteral("Blueprint Connect (Send)"));
-            undoMgr.push(new BlueprintSendConnectCommand(fromId, toId, sendType, duckTarget));
+            undoMgr.push(new BlueprintSendConnectCommand(fromGuid, toGuid, sendType, duckTarget));
             undoMgr.endMacro();
             r.success = true;
             r.effectiveType = QStringLiteral("send");
@@ -766,11 +747,11 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
                 r.error = QStringLiteral("invalid_bus_target");
                 return r;
             }
-            const uint32_t oldParentId =
-                fromBus->parent() ? fromBus->parent()->objectID : 0;
+            const QUuid oldParentGuid =
+                fromBus->parent() ? fromBus->parent()->guid() : QUuid();
             QString oldParentName;
-            if (oldParentId != 0 && oldParentId != toId) {
-                if (auto* op = pm.findBusItem(oldParentId)) oldParentName = op->name();
+            if (!oldParentGuid.isNull() && oldParentGuid != toGuid) {
+                if (auto* op = pm.findBusItem(oldParentGuid)) oldParentName = op->name();
             }
             undoMgr.beginMacro(QStringLiteral("Blueprint Connect (Bus Route)"));
             const bool moved = pm.moveItem(fromBus, toBus);
@@ -807,7 +788,7 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
         const bool moved = pm.moveItem(fromItem, toItem);
         if (moved && !fieldGroups) {
             undoMgr.push(new BlueprintConnectCommand(
-                fromId, toId, BlueprintConnectCommand::Effective::Containment));
+                fromGuid, toGuid, BlueprintConnectCommand::Effective::Containment));
         }
         if (!fieldGroups) undoMgr.endMacro();
         if (!moved) {
@@ -824,7 +805,7 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
         && (eff == QStringLiteral("bus_route") || eff == QStringLiteral("override"))) {
         if (!toBus) { r.error = QStringLiteral("bus_route_target_not_bus"); return r; }
         auto* command = new BlueprintConnectCommand(
-            fromId, toId, BlueprintConnectCommand::Effective::BusRoute);
+            fromGuid, toGuid, BlueprintConnectCommand::Effective::BusRoute);
         if (command->isObsolete()) {
             r.error = command->error();
             delete command;
@@ -838,37 +819,37 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
 
     if (eff == QStringLiteral("bus_route")) {
         if (!toBus) { r.error = QStringLiteral("bus_route_target_not_bus"); return r; }
-        if (!pm.outputBusSelectable(fromId, toId)) {
+        if (!pm.outputBusSelectable(fromGuid, toGuid)) {
             r.error = QStringLiteral("output_rejected");
             return r;
         }
         const bool hasParent =
-            (fromItem->parent() != nullptr && fromItem->parent()->objectID != 0);
+            (fromItem->parent() != nullptr && !fromItem->parent()->guid().isNull());
         const auto* fromMc = fromItem->comp<VMixNode>();
-        const uint32_t curBusId = fromMc ? fromMc->outputBusId : 0;
+        const QUuid curBusGuid = fromMc ? fromMc->outputBusGuid : QUuid();
         if (hasParent) {
-            if (curBusId == toId && fromItem->isOutputBusOverride()) {
+            if (curBusGuid == toGuid && fromItem->isOutputBusOverride()) {
                 r.error = QStringLiteral("duplicate");
                 r.effectiveType = QStringLiteral("override");
                 return r;
             }
             undoMgr.beginMacro(QStringLiteral("Blueprint Connect (Override Auto-Upgrade)"));
             undoMgr.push(new BlueprintConnectCommand(
-                fromId, toId, BlueprintConnectCommand::Effective::Override));
+                fromGuid, toGuid, BlueprintConnectCommand::Effective::Override));
             undoMgr.endMacro();
             r.feedback = tr("Existing parent container: routing via output override.");
             r.success = true;
             r.effectiveType = QStringLiteral("override");
             return r;
         }
-        if (curBusId == toId && !fromItem->isOutputBusOverride()) {
+        if (curBusGuid == toGuid && !fromItem->isOutputBusOverride()) {
             r.error = QStringLiteral("duplicate");
             r.effectiveType = QStringLiteral("bus_route");
             return r;
         }
         undoMgr.beginMacro(QStringLiteral("Blueprint Connect (Bus Route)"));
         undoMgr.push(new BlueprintConnectCommand(
-            fromId, toId, BlueprintConnectCommand::Effective::BusRoute));
+            fromGuid, toGuid, BlueprintConnectCommand::Effective::BusRoute));
         undoMgr.endMacro();
         r.success = true;
         r.effectiveType = QStringLiteral("bus_route");
@@ -877,19 +858,19 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
 
     if (eff == QStringLiteral("override")) {
         if (!toBus) { r.error = QStringLiteral("override_target_not_bus"); return r; }
-        if (!pm.outputBusSelectable(fromId, toId)) {
+        if (!pm.outputBusSelectable(fromGuid, toGuid)) {
             r.error = QStringLiteral("output_rejected");
             return r;
         }
         const auto* fromMc = fromItem->comp<VMixNode>();
-        if ((fromMc ? fromMc->outputBusId : 0) == toId && fromItem->isOutputBusOverride()) {
+        if ((fromMc ? fromMc->outputBusGuid : QUuid()) == toGuid && fromItem->isOutputBusOverride()) {
             r.error = QStringLiteral("duplicate");
             r.effectiveType = QStringLiteral("override");
             return r;
         }
         undoMgr.beginMacro(QStringLiteral("Blueprint Connect (Override)"));
         undoMgr.push(new BlueprintConnectCommand(
-            fromId, toId, BlueprintConnectCommand::Effective::Override));
+            fromGuid, toGuid, BlueprintConnectCommand::Effective::Override));
         undoMgr.endMacro();
         r.success = true;
         r.effectiveType = QStringLiteral("override");
@@ -905,7 +886,7 @@ SignalChainSource::doConnect(uint32_t fromId, uint32_t toId,
     return r;
 }
 
-bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
+bool SignalChainSource::doDisconnect(const QUuid& fromId, const QUuid& toId,
                                      const QString& edgeType,
                                      const QString& fromKind,
                                      const QString& toKind, SendType sendType, bool duckTarget)
@@ -913,7 +894,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     auto& pm = ProjectManager::instance();
     auto* project = pm.currentProject();
     if (!project) return false;
-    if (fromId == 0 || toId == 0) return false;
+    if (fromId.isNull() || toId.isNull()) return false;
 
     ProjectItem* fromItem = nullptr;
     ProjectItem* fromBus  = nullptr;
@@ -921,9 +902,9 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     if (fk == QStringLiteral("bus")) {
         fromBus = pm.findBusItem(fromId);
     } else if (fk == QStringLiteral("item")) {
-        fromItem = findNonBusItem(project, fromId);
+        fromItem = findNonBusItem(fromId);
     } else {
-        fromItem = findNonBusItem(project, fromId);
+        fromItem = findNonBusItem(fromId);
         if (!fromItem) fromBus = pm.findBusItem(fromId);
     }
     if (!fromItem && !fromBus) return false;
@@ -932,6 +913,9 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     if (toKind.toLower() != QStringLiteral("item")) {
         toBus = pm.findBusItem(toId);
     }
+    ProjectItem* toItem = toBus ? nullptr : findNonBusItem(toId);
+    const QUuid fromGuid = fromItem ? fromItem->guid() : fromBus->guid();
+    const QUuid toGuid = toBus ? toBus->guid() : (toItem ? toItem->guid() : QUuid());
 
     QString kind = edgeType.toLower();
     auto& undoMgr = UndoRedoManager::instance();
@@ -940,9 +924,9 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     if (fromBus != nullptr && fromItem == nullptr) {
         if (kind.isEmpty() || kind == QStringLiteral("send")) {
             const auto routes = captureBusSendState(*fromBus);
-            if (routes && findBusRoute(*routes, toId, sendType, duckTarget)) {
+            if (routes && !toGuid.isNull() && findBusRoute(*routes, toGuid, sendType, duckTarget)) {
                 undoMgr.beginMacro(QStringLiteral("Blueprint Disconnect (Send)"));
-                undoMgr.push(new BlueprintSendDisconnectCommand(fromId, toId, sendType, duckTarget));
+                undoMgr.push(new BlueprintSendDisconnectCommand(fromGuid, toGuid, sendType, duckTarget));
                 undoMgr.endMacro();
                 return true;
             }
@@ -954,7 +938,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(fromItem->type)) {
         if (kind.isEmpty()) {
             if (toBus) kind = QStringLiteral("bus_route");
-            else if (fromItem->parent() && fromItem->parent()->objectID == toId)
+            else if (fromItem->parent() && fromItem->parent()->guid() == toId)
                 kind = QStringLiteral("containment");
         }
         if (kind == QStringLiteral("containment")) {
@@ -966,7 +950,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
         if (kind != QStringLiteral("bus_route") && kind != QStringLiteral("override"))
             return false;
         auto* command = new BlueprintDisconnectCommand(
-            fromId, toId, BlueprintDisconnectCommand::Kind::BusRoute);
+            fromGuid, toGuid, BlueprintDisconnectCommand::Kind::BusRoute);
         if (command->isObsolete()) {
             delete command;
             return false;
@@ -977,10 +961,10 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
 
     if (kind.isEmpty()) {
         const auto* fromMc = fromItem->comp<VMixNode>();
-        if (toBus != nullptr && (fromMc ? fromMc->outputBusId : 0) == toId) {
+        if (toBus != nullptr && (fromMc ? fromMc->outputBusGuid : QUuid()) == toGuid) {
             kind = fromItem->isOutputBusOverride() ? QStringLiteral("override")
                                                    : QStringLiteral("bus_route");
-        } else if (fromItem->parent() && fromItem->parent()->objectID == toId) {
+        } else if (fromItem->parent() && fromItem->parent()->guid() == toId) {
             kind = QStringLiteral("containment");
         }
     }
@@ -991,7 +975,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     else if (kind != QStringLiteral("containment")) return false;
 
     undoMgr.beginMacro(QStringLiteral("Blueprint Disconnect"));
-    undoMgr.push(new BlueprintDisconnectCommand(fromId, toId, k));
+    undoMgr.push(new BlueprintDisconnectCommand(fromGuid, toGuid, k));
     if (k == BlueprintDisconnectCommand::Kind::Containment) {
         if (ProjectItem* packRoot = findPackRoot(fromItem);
             packRoot != nullptr && packRoot != fromItem) {
@@ -1002,7 +986,7 @@ bool SignalChainSource::doDisconnect(uint32_t fromId, uint32_t toId,
     return true;
 }
 
-bool SignalChainSource::onDelete(BlueprintNodeKind , uint32_t )
+bool SignalChainSource::onDelete(BlueprintNodeKind, const QUuid&)
 {
     return false;
 }

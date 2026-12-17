@@ -3,6 +3,7 @@
 #include "ActionStepEditing.h"
 #include "BindingSemantics.h"
 #include "DetachedItemBuilder.h"
+#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
@@ -386,13 +387,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 && attenA && fxA && convA);
 
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(varDiscrete->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, varDiscrete))},
         {QStringLiteral("property"), QStringLiteral("kind")},
         {QStringLiteral("value"), static_cast<int>(VariableKind::Step)}
     }).success);
     const QUuid labelGuid = QUuid::createUuid();
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(varDiscrete->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, varDiscrete))},
         {QStringLiteral("property"), QStringLiteral("labels")},
         {QStringLiteral("value"), QJsonArray{QJsonObject{
             {QStringLiteral("anchor"), 0},
@@ -402,12 +403,12 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
     }).success);
 
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(matchContainer->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, matchContainer))},
         {QStringLiteral("property"), QStringLiteral("mode")},
         {QStringLiteral("value"), static_cast<int>(SelectionMode::Match)}
     }).success);
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(blendContainer->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, blendContainer))},
         {QStringLiteral("property"), QStringLiteral("mode")},
         {QStringLiteral("value"), static_cast<int>(SelectionMode::Blend)}
     }).success);
@@ -418,7 +419,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
     auto pickItem = [&](ProjectItem::Type type, bool excludeMaster = true) -> ProjectItem* {
         std::vector<ProjectItem*> candidates;
         for (ProjectItem* candidate : project->registry().itemsOfType(type)) {
-            if (excludeMaster && candidate->objectID == kMasterBusID) continue;
+            if (excludeMaster && candidate == masterBus) continue;
             candidates.push_back(candidate);
         }
         if (candidates.empty()) return nullptr;
@@ -487,7 +488,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (!data.setMatchGrid(grid)) return;
         }
         actions.execute(QStringLiteral("set_item_property"), {
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(container->objectID)},
+            {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
             {QStringLiteral("property"), QStringLiteral("selections")},
             {QStringLiteral("value"), data.toJson()}
         });
@@ -633,17 +634,14 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (act && target && var) {
                 VActionStep playStep;
                 playStep.type = VActionStep::Type::Play;
-                playStep.targetObjectID = target->objectID;
-                playStep.targetName = target->name();
-                playStep.quantize.referenceObjectID = target->objectID;
-                playStep.quantize.referenceName = target->name();
+                playStep.targetGuid = target->guid();
+                playStep.quantize.referenceGuid = target->guid();
                 VActionStep varStep;
                 varStep.type = VActionStep::Type::SetVariable;
-                varStep.targetObjectID = var->objectID;
-                varStep.targetName = var->name();
+                varStep.targetGuid = var->guid();
                 const QJsonArray steps = ActionStepEditing::stepsToJson({playStep, varStep});
                 actions.execute(QStringLiteral("set_item_property"), {
-                    {QStringLiteral("authoring_handle"), static_cast<qint64>(act->objectID)},
+                    {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, act))},
                     {QStringLiteral("property"), QStringLiteral("steps")},
                     {QStringLiteral("value"), steps}
                 });
@@ -710,7 +708,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 entry.mode = EffectMode::Preset;
                 entry.effectGuid = fx->guid();
                 actions.execute(QStringLiteral("set_item_property"), {
-                    {QStringLiteral("authoring_handle"), static_cast<qint64>(bus->objectID)},
+                    {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, bus))},
                     {QStringLiteral("property"), QStringLiteral("effects")},
                     {QStringLiteral("value"), QJsonArray{entry.toJson()}}
                 });
@@ -721,7 +719,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             const QString name = QStringLiteral("DynBus_%1").arg(nameCounter++);
             actions.execute(QStringLiteral("create_bus"), {
                 {QStringLiteral("name"), name},
-                {QStringLiteral("parent_id"), static_cast<qint64>(masterBus->objectID)}
+                {QStringLiteral("parent_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, masterBus))}
             });
             break;
         }
@@ -759,7 +757,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     {QStringLiteral("name"), name},
                     {QStringLiteral("type"), ItemTypeCatalog::canonicalName(type)}
                 };
-                if (parent) args.insert(QStringLiteral("parent_id"), static_cast<qint64>(parent->objectID));
+                if (parent) args.insert(QStringLiteral("parent_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, parent)));
                 actions.execute(QStringLiteral("create_item"), args);
             }
             break;
@@ -772,8 +770,8 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     manager.moveItem(snd, layer);
                 } else {
                     actions.execute(QStringLiteral("move_item"), {
-                        {QStringLiteral("object_id"), static_cast<qint64>(snd->objectID)},
-                        {QStringLiteral("new_parent_id"), static_cast<qint64>(layer->objectID)}
+                        {QStringLiteral("object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, snd))},
+                        {QStringLiteral("new_parent_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, layer))}
                     });
                 }
             }
@@ -790,7 +788,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     manager.renameItem(target, newName);
                 } else {
                     actions.execute(QStringLiteral("rename_item"), {
-                        {QStringLiteral("object_id"), static_cast<qint64>(target->objectID)},
+                        {QStringLiteral("object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, target))},
                         {QStringLiteral("new_name"), newName}
                     });
                 }
@@ -810,7 +808,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                         manager.deleteItem(target);
                     } else {
                         actions.execute(QStringLiteral("delete_item"), {
-                            {QStringLiteral("object_id"), static_cast<qint64>(target->objectID)}
+                            {QStringLiteral("object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, target))}
                         });
                     }
                 }
@@ -832,7 +830,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 if (auto* layer = pickItem(ProjectItem::Type::Layer)) {
                     manager.setClipboard({snd}, ProjectManager::ClipboardOp::Copy);
                     actions.execute(QStringLiteral("paste_item"), {
-                        {QStringLiteral("target_object_id"), static_cast<qint64>(layer->objectID)}
+                        {QStringLiteral("target_object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, layer))}
                     });
                 }
             }

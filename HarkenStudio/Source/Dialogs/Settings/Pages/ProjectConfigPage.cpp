@@ -78,12 +78,13 @@ ProjectConfigPage::ProjectConfigPage(QWidget* parent)
     defaultConversion_->setClearSupport(true);
     defaultConversion_->setEditGuard([this] { return hasCurrentProject(); });
     platformEditor_->addField(tr("Default conversion:"), defaultConversion_);
-    connect(defaultConversion_, &ObjectRefWidget::objectChanged, this, [this](uint32_t id) {
+    connect(defaultConversion_, &ObjectRefWidget::refChanged, this, [this](const RefId& ref) {
         auto& manager = ProjectManager::instance();
-        const auto* item = manager.findItemByObjectID(id);
+        const auto* item = ref.domain == RefDomain::ProjectObject
+            ? manager.findItemByGuid(ref.guid) : nullptr;
         const auto platform = platformEditor_->platform().id;
         if (hasCurrentProject() && ProjectPlatformSemantics::find(platforms_, platform)
-            && (id == 0 || (item && item->type == ProjectItem::Type::Conversion)))
+            && (ref.isNull() || (item && item->type == ProjectItem::Type::Conversion)))
             manager.setDefaultConversion(platform, item ? item->guid() : QUuid{});
         syncDefaultConversion();
     });
@@ -219,7 +220,7 @@ void ProjectConfigPage::syncDefaultConversion()
     if (!guid.isNull() && !item)
         defaultConversion_->setUnresolvedReference(guid.toString(QUuid::WithoutBraces));
     else
-        defaultConversion_->setCurrentObjectID(item ? item->objectID : 0);
+        defaultConversion_->setCurrentGuid(item ? item->guid() : QUuid());
 }
 
 void ProjectConfigPage::refreshPlatforms(int selectedIndex)

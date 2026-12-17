@@ -1,6 +1,7 @@
 
 #include "Core/ActionManager.h"
 #include "Core/AuthoringPolicy.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectTypes.h"
 
@@ -106,7 +107,7 @@ void registerTemplateActions(ActionManager& mgr, ProjectManager* projectManager)
         };
 
         for (const auto& c : rootJson.value("children").toArray()) {
-            if (auto wr = createTree(c.toObject(), kMasterBusID); !wr.success)
+            if (auto wr = createTree(c.toObject(), LegacySessionHandles::kMasterBusAlias); !wr.success)
                 return wr;
         }
 

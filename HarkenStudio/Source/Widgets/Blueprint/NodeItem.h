@@ -132,8 +132,8 @@ public:
     void setRouteGainMode(bool enabled);
     bool routeGainMode() const { return routeGainMode_; }
 
-    uint32_t objectID() const { return objectID_; }
-    void setObjectID(uint32_t id) { objectID_ = id; }
+    QUuid objectGuid() const { return objectGuid_; }
+    void setObjectGuid(const QUuid& guid) { objectGuid_ = guid; }
 
 
 
@@ -239,7 +239,7 @@ private:
     QGraphicsRectItem* dropOverlay_ = nullptr;
     bool playbackActive_ = false;
     NodeRole role_ = NodeRole::Self;
-    uint32_t objectID_ = 0;
+    QUuid objectGuid_;
 
     NodeContentInfo contentInfo_;
     NodeContentFields contentFields_ = kAllNodeContentFields;

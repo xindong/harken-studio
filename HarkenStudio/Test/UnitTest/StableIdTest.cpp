@@ -13,12 +13,10 @@ namespace {
 std::shared_ptr<harken::studio::ProjectItem> makeItem(
     const QString& name,
     harken::studio::ProjectItem::Type type,
-    uint32_t objectId,
+    uint32_t,
     const QUuid& guid = {})
 {
-    auto item = harken::studio::DetachedItemBuilder::create(type, name, guid);
-    item->objectID = objectId;
-    return item;
+    return harken::studio::DetachedItemBuilder::create(type, name, guid);
 }
 
 void appendChild(const std::shared_ptr<harken::studio::ProjectItem>& parent,
@@ -33,13 +31,11 @@ TEST(EditorStableIds, IndependentBranchesDoNotShareObjectIdentity)
 {
     auto first = makeItem(QStringLiteral("New Sound"), harken::studio::ProjectItem::Type::Sound, 5);
     auto second = makeItem(QStringLiteral("New Sound"), harken::studio::ProjectItem::Type::Sound, 5);
-    EXPECT_EQ(first->objectID, second->objectID);
     EXPECT_NE(first->runtimeId(), second->runtimeId());
     EXPECT_EQ(harken::studio::authoringUuid(first->runtimeId()), first->guid());
     const auto original = first->runtimeId();
     ASSERT_TRUE(harken::studio::DetachedItemBuilder::setName(*first, QStringLiteral("Renamed")));
     first->sourcePath = QStringLiteral("Other/Source.wav");
-    first->objectID = 99;
     EXPECT_EQ(first->runtimeId(), original);
 }
 

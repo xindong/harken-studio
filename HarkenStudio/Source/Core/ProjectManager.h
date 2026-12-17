@@ -217,15 +217,15 @@ public:
     static SignalChainView buildSignalChainView(const ProjectData* project,
                                                 const ProjectItem* item,
                                                 const PlacementContext& placement);
-    SignalChainView buildSignalChainViewForBus(uint32_t busID) const;
+    SignalChainView buildSignalChainViewForBus(const QUuid& busGuid) const;
 
     struct ActionReference {
         QString actionName;
-        uint32_t actionObjectID = 0;
+        QUuid actionGuid;
         QString actionType;
     };
-    std::vector<ActionReference> findReferencingActions(uint32_t objectID) const;
-    static std::vector<ActionReference> findReferencingActions(const ProjectData* project, uint32_t objectID);
+    std::vector<ActionReference> findReferencingActions(const QUuid& targetGuid) const;
+    static std::vector<ActionReference> findReferencingActions(const ProjectData* project, const QUuid& targetGuid);
 
 
     static bool canBeChildOf(ProjectItem::Type childType, ProjectItem::Type parentType);
@@ -300,7 +300,7 @@ public:
     bool applyItemPropertyLive(ProjectItem* item, const QString& propertyName, const QVariant& value);
     bool applyBusPropertyLive(ProjectItem* busItem, const QString& propertyName, const QVariant& value);
 
-    static uint32_t resolveEffectiveOutputBusId(const ProjectItem* item);
+    static QUuid resolveEffectiveOutputBusGuid(const ProjectItem* item);
     float aggregatePitchForItem(const ProjectItem* item) const;
     void pushItemPitchLive(ProjectItem* item);
     void pushItemPitchLive(ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot);
@@ -399,39 +399,34 @@ public:
 
     harken::studio::types::ObjectId busRuntimeHandle(const ProjectItem* item) const;
 
-    harken::studio::types::ObjectId busRuntimeHandleForId(uint32_t objectID) const;
+    harken::studio::types::ObjectId busRuntimeHandleForGuid(const QUuid& busGuid) const;
 
     ProjectItem* findBusItem(const QUuid& guid) const;
-    ProjectItem* findBusItem(uint32_t busID) const;
 
     ProjectItem* findItemByGuid(const QUuid& guid) const;
 
-    ProjectItem* findItemByObjectID(uint32_t objectID) const;
-    std::vector<ProjectItem*> findItemsByObjectID(std::span<const uint32_t> objectIDs) const;
-
     ProjectItem* findItemByRuntimeStableId(harken::studio::types::ObjectId runtimeStableId) const;
 
-    harken::studio::VBus*       findVBus(uint32_t busID);
-    const harken::studio::VBus* findVBus(uint32_t busID) const;
+    harken::studio::VBus*       findVBus(const QUuid& busGuid);
+    const harken::studio::VBus* findVBus(const QUuid& busGuid) const;
 
     std::vector<ProjectItem*> collectBusItems() const;
 
-    uint32_t masterBusID() const;
+    QUuid masterBusGuid() const;
     ProjectItem* findBusItemByName(const QString& name) const;
-    std::vector<ProjectItem*> getChildBusItems(uint32_t parentBusID) const;
-    bool busHasIncomingSends(uint32_t busId) const;
-    std::vector<IncomingSendInfo> collectIncomingSends(uint32_t busId) const;
-    std::vector<MainInputInfo> collectMainInputs(uint32_t busId) const;
-    QString getBusPath(uint32_t busID) const;
-    bool isDescendantOfBus(uint32_t busID, uint32_t ancestorID) const;
+    std::vector<ProjectItem*> getChildBusItems(const QUuid& parentBusGuid) const;
+    bool busHasIncomingSends(const QUuid& busGuid) const;
+    std::vector<IncomingSendInfo> collectIncomingSends(const QUuid& busGuid) const;
+    std::vector<MainInputInfo> collectMainInputs(const QUuid& busGuid) const;
+    QString getBusPath(const QUuid& busGuid) const;
+    bool isDescendantOfBus(const QUuid& busGuid, const QUuid& ancestorGuid) const;
 
-    // Cycle checks on the merged bus flow graph (parent chain + send edges).
-    bool sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const;
-    bool sendTargetStructurallySelectable(uint32_t srcObjectID,
-                                         uint32_t targetBusID, SendType type = SendType::Send, bool duckTarget = false) const;
-    bool sendTargetSelectable(uint32_t srcObjectID, uint32_t targetBusID,
+    bool sendWouldCycle(const QUuid& fromBusGuid, const QUuid& toBusGuid) const;
+    bool sendTargetStructurallySelectable(const QUuid& srcGuid,
+                                         const QUuid& targetBusGuid, SendType type = SendType::Send, bool duckTarget = false) const;
+    bool sendTargetSelectable(const QUuid& srcGuid, const QUuid& targetBusGuid,
                               SendType type = SendType::Send, bool duckTarget = false) const;
-    bool outputBusSelectable(uint32_t srcObjectID, uint32_t candidateBusID) const;
+    bool outputBusSelectable(const QUuid& srcGuid, const QUuid& candidateBusGuid) const;
     bool busMoveWouldCycle(const ProjectItem* moved, const ProjectItem* newParent) const;
     bool validateMoveConstraints(const ProjectItem* item, const ProjectItem* newParent,
                                  QString* reason) const;
@@ -499,7 +494,7 @@ private:
     bool setItemVolumeInternal(ProjectItem* item, float volume, const QObject* originator = nullptr);
     bool setItemPitchInternal(ProjectItem* item, float pitch, const QObject* originator = nullptr);
     bool setItemLoopCountInternal(ProjectItem* item, uint32_t loopCount, const QObject* originator = nullptr);
-    bool setItemOutputBusRefInternal(ProjectItem* item, uint32_t busID, const QObject* originator = nullptr);
+    bool setItemOutputBusRefInternal(ProjectItem* item, const QUuid& busGuid, const QObject* originator = nullptr);
     bool reorderItemChildrenInternal(ProjectItem* parent, const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
 
     // Extension point ④: per-type runtime lifecycle dispatch. The shared
@@ -517,21 +512,21 @@ private:
 
     bool writeBusPropertySilent(ProjectItem* busItem, const QString& propertyName, const QVariant& value);
     void pushBusPropertyLive(ProjectItem* busItem, const QString& propertyName);
-    bool setBusVolumeInternal(uint32_t busID, float volumeDb, const QObject* originator = nullptr);
-    bool setBusPanInternal(uint32_t busID, float pan, const QObject* originator = nullptr);
-    bool setBusChannelConfigInternal(uint32_t busID, uint8_t channelConfig);
-    bool setBusListenerRelativeInternal(uint32_t busID, bool enabled);
-    bool setBusMuteInternal(uint32_t busID, bool mute, const QObject* originator = nullptr);
-    bool setBusSoloInternal(uint32_t busID, bool solo, const QObject* originator = nullptr);
-    bool setBusPitchInternal(uint32_t busID, float cents, const QObject* originator = nullptr);
+    bool setBusVolumeInternal(const QUuid& busGuid, float volumeDb, const QObject* originator = nullptr);
+    bool setBusPanInternal(const QUuid& busGuid, float pan, const QObject* originator = nullptr);
+    bool setBusChannelConfigInternal(const QUuid& busGuid, uint8_t channelConfig);
+    bool setBusListenerRelativeInternal(const QUuid& busGuid, bool enabled);
+    bool setBusMuteInternal(const QUuid& busGuid, bool mute, const QObject* originator = nullptr);
+    bool setBusSoloInternal(const QUuid& busGuid, bool solo, const QObject* originator = nullptr);
+    bool setBusPitchInternal(const QUuid& busGuid, float cents, const QObject* originator = nullptr);
     void propagateBusPitchLive(ProjectItem* busItem);
-    bool setBusOutputBusVolumeInternal(uint32_t busID, float outputBusVolumeDb, const QObject* originator = nullptr);
+    bool setBusOutputBusVolumeInternal(const QUuid& busGuid, float outputBusVolumeDb, const QObject* originator = nullptr);
 
-    bool upsertSendInternal(uint32_t srcObjectID, uint32_t targetBusID, float sendLevel,
+    bool upsertSendInternal(const QUuid& srcGuid, const QUuid& targetBusGuid, float sendLevel,
                             SendType type = SendType::Send, bool duckTarget = false);
-    bool removeSendInternal(uint32_t srcObjectID, uint32_t targetBusID,
+    bool removeSendInternal(const QUuid& srcGuid, const QUuid& targetBusGuid,
                             SendType type = SendType::Send, bool duckTarget = false);
-    ProjectItem* findSendOwnerItem(uint32_t objectID) const;
+    ProjectItem* findSendOwnerItem(const QUuid& guid) const;
     void forEachMixNodeItem(const std::function<void(ProjectItem*, VMixNode*)>& fn) const;
 
 public:
@@ -601,7 +596,7 @@ signals:
     void attenuationCurvePreviewed(const QUuid& guid,
                                   const QUuid& previewId,
                                   const std::optional<AttenuationSnapshot>& attenuation);
-    void busChanged(uint32_t busID, const QString& propertyName,
+    void busChanged(const QUuid& busGuid, const QString& propertyName,
                     const QObject* originator = nullptr);
     void packBuildOutputDirChanged(QString newValue);
     void projectPublishSettingsChanged();

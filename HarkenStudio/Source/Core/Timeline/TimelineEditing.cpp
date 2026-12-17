@@ -8,6 +8,7 @@
 #include "../Components/VTrack.h"
 #include "../DetachedItemBuilder.h"
 #include "../ObjectRegistry.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ProjectManager.h"
 #include "../PhysicalFolderOperations.h"
 #include "../UndoCommands.h"
@@ -38,7 +39,7 @@ QJsonObject propertyResult(const ProjectItem* item,
     return {
         {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
         {QStringLiteral("property"), property},
         {QStringLiteral("value"), value}
     };

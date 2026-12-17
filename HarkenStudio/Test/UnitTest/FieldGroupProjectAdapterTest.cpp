@@ -235,10 +235,8 @@ TEST(FieldGroupProjectAdapter, TemplateInstancesUseDestinationDefaultsThroughout
     auto destination = item(102, ProjectItem::Type::Conversion);
     auto layer = item(1, ProjectItem::Type::Layer);
     auto sound = item(2, ProjectItem::Type::Sound);
-    for (const auto& value : {master, original, destination, layer, sound}) {
+    for (const auto& value : {master, original, destination, layer, sound})
         value->attachDefaultComponents();
-        value->objectID = project.generateObjectID();
-    }
     ASSERT_TRUE(DetachedItemBuilder::setName(*master, QStringLiteral("Master Bus")));
     ASSERT_TRUE(project.registry().attachRoot(master, ItemTypeCatalog::Bucket::Busses));
     const auto platform = project.platforms.front().id;

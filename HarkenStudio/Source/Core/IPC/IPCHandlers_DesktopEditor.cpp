@@ -100,15 +100,16 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                         ProjectItem* c = child.get();
                         if (!c) continue;
                         QJsonObject obj;
-                        obj["id"]    = static_cast<qint64>(c->objectID);
+                        obj["id"]    = static_cast<qint64>(LegacySessionHandles::handleFor(project, c));
                         obj["title"] = c->name();
                         obj["kind"]  = QStringLiteral("project_item");
-                        if (const auto position = bp->nodePosition(c->objectID)) {
+                        if (const auto position = bp->nodePosition(c->guid())) {
                             obj["x"] = position->x();
                             obj["y"] = position->y();
                         }
                         const auto* mc = c->comp<VMixNode>();
-                        obj["output_bus_id"]    = static_cast<qint64>(mc ? mc->outputBusId : 0);
+                        const ProjectItem* outBus = mc ? ProjectManager::instance().findBusItem(mc->outputBusGuid) : nullptr;
+                        obj["output_bus_id"]    = static_cast<qint64>(LegacySessionHandles::handleFor(project, outBus));
                         obj["output_bus_override"] = c->isOutputBusOverride();
                         bpNodes.append(obj);
                         walkNode(c);
@@ -123,11 +124,12 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                     const auto* bc = busItem->comp<VBus>();
                     if (!bc) continue;
                     QJsonObject obj;
-                    obj["id"]    = static_cast<qint64>(busItem->objectID);
+                    obj["id"]    = static_cast<qint64>(LegacySessionHandles::handleFor(project, busItem));
                     obj["title"] = busItem->name();
-                    obj["kind"]  = ProjectManager::instance().busHasIncomingSends(busItem->objectID)
+                    obj["kind"]  = ProjectManager::instance().busHasIncomingSends(busItem->guid())
                                        ? QStringLiteral("receive_bus") : QStringLiteral("bus");
-                    obj["parent_bus_id"] = static_cast<qint64>(busItem->parent() ? busItem->parent()->objectID : busItem->objectID);
+                    obj["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleFor(
+                        project, busItem->parent() ? busItem->parent() : busItem));
                     bpNodes.append(obj);
                 }
 
@@ -135,10 +137,12 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                 auto edges = deriveAllEdges(*project);
                 int connId = 0;
                 for (auto const& e : edges) {
+                    const auto* fromItem = ProjectManager::instance().findItemByGuid(e.fromItemGuid);
+                    const auto* toItem = ProjectManager::instance().findItemByGuid(e.toItemGuid);
                     QJsonObject obj;
                     obj["id"]          = connId++;
-                    obj["source_node"] = static_cast<qint64>(e.fromItemId);
-                    obj["target_node"] = static_cast<qint64>(e.toItemId);
+                    obj["source_node"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, fromItem));
+                    obj["target_node"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, toItem));
                     QString type;
                     switch (e.kind) {
                         case BlueprintEdgeKind::Containment: type = QStringLiteral("containment"); break;

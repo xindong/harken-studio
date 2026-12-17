@@ -48,20 +48,6 @@ namespace harken::studio {
 
 namespace {
 
-inline ProjectItem* findItemByObjectId(ProjectData* project, uint32_t objectId)
-{
-    if (!project || objectId == 0) return nullptr;
-    ProjectItem* hit = nullptr;
-    std::function<void(ProjectItem*)> walk = [&](ProjectItem* pi) {
-        if (!pi || hit) return;
-        if (pi->objectID == objectId) { hit = pi; return; }
-        for (auto& c : pi->children()) walk(c.get());
-    };
-    for (auto* wu : project->allFileBindings())
-        if (wu && wu->rootItem && !hit) walk(wu->rootItem.get());
-    return hit;
-}
-
 QString variableRangeConflictDetails(const QJsonArray& references)
 {
     QStringList lines;
@@ -122,11 +108,11 @@ InspectorPanel::InspectorPanel(QWidget* parent)
         d->refreshBoundPages(item, prop);
     });
     connect(&ProjectManager::instance(), &ProjectManager::busChanged,
-            this, [this](uint32_t busID, const QString& prop, const QObject* origin) {
+            this, [this](const QUuid& busGuid, const QString& prop, const QObject* origin) {
         if ((prop != QLatin1String("sends") && prop != QLatin1String("sidechains")
              && prop != QLatin1String("send") && prop != QLatin1String("outputBusVolume"))
             || (origin && ownsEditorOrigin(origin))) return;
-        auto* item = ProjectManager::instance().findBusItem(busID);
+        auto* item = ProjectManager::instance().findBusItem(busGuid);
         if (!item) return;
         if (prop != QLatin1String("send")) {
             d->refreshBoundPages(item, prop);
@@ -587,7 +573,7 @@ void InspectorPanel::showItemInspectorImpl(ProjectItem* item)
     if (!item) { showEmpty(); return; }
 
     if (item->type == ProjectItem::Type::Bus) {
-        showBusInspector(item->objectID);
+        showBusInspector(item->guid());
         return;
     }
 
@@ -630,28 +616,19 @@ const PlacementContext* InspectorPanel::placementContext() const
     return placementContext_ ? &*placementContext_ : nullptr;
 }
 
-void InspectorPanel::showCanvasNode(uint32_t anchorId)
+void InspectorPanel::showCanvasNode(const QUuid& anchorGuid)
 {
-    if (anchorId == 0) { showEmpty(); return; }
-    auto* project = ProjectManager::instance().currentProject();
-    if (!project) { showEmpty(); return; }
+    if (anchorGuid.isNull()) { showEmpty(); return; }
+    auto& pm = ProjectManager::instance();
+    auto* item = pm.findItemByGuid(anchorGuid);
+    if (!item) { showEmpty(); return; }
 
-    if (auto* item = findItemByObjectId(project, anchorId)) {
-        showItemInspector(item);
+    if (item->type == ProjectItem::Type::Bus && item->comp<harken::studio::VBus>()) {
+        showBusInspector(item->guid());
         return;
     }
 
-    {
-        auto& pm = ProjectManager::instance();
-        if (auto* busItem = pm.findBusItem(anchorId)) {
-            if (auto* bc = busItem->comp<harken::studio::VBus>()) {
-                showBusInspector(busItem->objectID);
-                return;
-            }
-        }
-    }
-
-    showEmpty();
+    showItemInspector(item);
 }
 
 void InspectorPanelPrivate::updateContext(const QString& type, const QString& name)

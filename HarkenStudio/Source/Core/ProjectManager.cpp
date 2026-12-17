@@ -40,6 +40,7 @@
 #include "ProjectUserData.h"
 #include "NameValidator.h"
 #include "DetachedItemBuilder.h"
+#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "PlaybackReferenceValidation.h"
@@ -105,11 +106,8 @@
 
 namespace harken::studio {
 
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
-std::vector<ProjectItem*> findItemsByObjectIDInProject(
-    ProjectData* project, std::span<const uint32_t> objectIDs);
 ProjectItem* findItemByGuidInProject(ProjectData* project, const QUuid& guid);
-void applyStepsList(uint32_t objectID, const std::vector<VActionStep>& target);
+void applyStepsList(const QUuid& actionGuid, const std::vector<VActionStep>& target);
 
 namespace {
 
@@ -590,7 +588,7 @@ bool saveOneBusPack(const QString& projectRoot,
     const QJsonObject content = serializer.busPackToJson(busItem);
     if (content.isEmpty()) {
         qWarning() << "[BussesPack] Serializer returned empty payload for bus:"
-                   << busItem.name() << "id=" << busItem.objectID;
+                   << busItem.name() << "guid=" << busItem.guid();
         return false;
     }
 
@@ -919,9 +917,9 @@ ProjectManager::ProjectManager(QObject* parent)
                 m_itemSaveState->recordChange(*m_currentProject, item);
             }
         });
-    connect(this, &ProjectManager::busChanged, this, [this](uint32_t id) {
+    connect(this, &ProjectManager::busChanged, this, [this](const QUuid& guid) {
         if (m_currentProject && m_itemSaveState)
-            m_itemSaveState->recordChange(*m_currentProject, findBusItem(id));
+            m_itemSaveState->recordChange(*m_currentProject, findBusItem(guid));
     });
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
@@ -1500,11 +1498,8 @@ TimelineValidation validateNewAuthoring(const ProjectManager& manager,
         const auto found = subtree.constFind(guid);
         return found == subtree.cend() ? manager.findItemByGuid(guid) : found.value();
     };
-    const auto resolveObject = [&manager](uint32_t objectID) {
-        return manager.findItemByObjectID(objectID);
-    };
     const auto validity = AuthoringPolicy::validateNewSubtree(
-        item, parent, resolve, resolveObject);
+        item, parent, resolve);
     if (!validity) return validity;
     return TimelineValidation::success();
 }
@@ -1640,7 +1635,6 @@ bool ProjectManager::createMainProjectFile(const ProjectConfig& config, const QS
         && !TemplateApplyService::seedTemplateInto(project, config.templateData, &error))
         return false;
 
-    ensureUniqueObjectIds(project);
     if (!project.registry().loadFromProject(project, &error)) return false;
     if (!serializer.prepareReferenceWrite(project)) {
         error = serializer.lastError();
@@ -2560,6 +2554,7 @@ bool ProjectManager::closeProject()
         PackExportSelectionStore::instance().closeProject();
         PackArtifactCache::instance().closeProject();
         PackGenerationRecordStore::instance().clear();
+        LegacySessionHandles::clear(m_currentProject.get());
         m_pendingDestruction = std::shared_ptr<ProjectData>(std::move(m_currentProject));
         m_pendingRuntimePreparation.reset();
         emit projectClosed();
@@ -2636,17 +2631,6 @@ bool initializeRootFieldGroups(ProjectData& project, ProjectItem& item)
     item.fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
     ConversionDefaults::applyRootDefaults(project, item.fieldGroups.conversion);
     return true;
-}
-
-auto guardFieldGroupIdentities(const std::shared_ptr<ProjectData>& project,
-                                 ProjectItem::Type type)
-{
-    const uint32_t nextObject = project ? project->nextObjectID : 0;
-    return qScopeGuard([project, type, nextObject] {
-        if (project && PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type)) {
-            project->nextObjectID = nextObject;
-        }
-    });
 }
 
 }
@@ -2939,7 +2923,6 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         emit errorOccurred(authoring.message);
         return nullptr;
     }
-    auto identityGuard = guardFieldGroupIdentities(m_currentProject, type);
 
     if (isTopLevelCreate) {
         if (!initializeRootFieldGroups(*m_currentProject, *newItem))
@@ -2983,7 +2966,6 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             return nullptr;
         }
 
-        identityGuard.dismiss();
         m_currentProject->setObjectFileLocation(newItem.get(), parentFolder, {});
         newItem->markDirty();
         emit itemCreated(newItem.get());
@@ -2997,7 +2979,6 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         return nullptr;
     }
     m_currentProject->setObjectFileLocation(newItem.get(), m_currentProject->objectFolder(parent), {});
-    identityGuard.dismiss();
     emit itemCreated(newItem.get());
 
     auto* command = new CreateProjectItemCommand(parent, newItem, undoParent);
@@ -3039,7 +3020,6 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
         emit errorOccurred(authoring.message);
         return nullptr;
     }
-    auto identityGuard = guardFieldGroupIdentities(m_currentProject, ProjectItem::Type::Sound);
     if (auto* sound = newItem->comp<VSound>(); sound && sourceID != 0) {
         const auto source = SoundSourceSemantics::createEntry(sourceID, relativePath);
         sound->sources.plain.entries.push_back(source);
@@ -3054,7 +3034,6 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
         return nullptr;
     }
     m_currentProject->setObjectFileLocation(newItem.get(), m_currentProject->objectFolder(parent), {});
-    identityGuard.dismiss();
 
     QString ownerName = QStringLiteral("NULL");
     if (m_currentProject) {
@@ -3096,7 +3075,6 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
     newItem->sourceID = sourceID;
     if (!initializeRootFieldGroups(*m_currentProject, *newItem))
         return nullptr;
-    auto identityGuard = guardFieldGroupIdentities(m_currentProject, ProjectItem::Type::Sound);
     if (auto* sound = newItem->comp<VSound>(); sound && sourceID != 0) {
         const auto source = SoundSourceSemantics::createEntry(sourceID, relativePath);
         sound->sources.plain.entries.push_back(source);
@@ -3120,7 +3098,6 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
         return nullptr;
     }
 
-    identityGuard.dismiss();
     m_currentProject->setObjectFileLocation(newItem.get(), nullptr, {});
     emit itemCreated(newItem.get());
     return newItem.get();
@@ -3141,78 +3118,6 @@ void ProjectManager::applyRenameSideEffects(ProjectItem* item,
     } else if (hasRuntimePresence(item)) {
         unregisterItemFromRuntime(item);
         resyncItemToRuntime(item);
-    }
-
-    if (fromName != toName)
-    {
-        ProjectData* project = self.currentProject();
-        if (project)
-        {
-            auto leafOf = [](const QString& name) {
-                const QString trimmed = name.trimmed();
-                const int lastSlash = trimmed.lastIndexOf('/');
-                return lastSlash >= 0 ? trimmed.mid(lastSlash + 1) : trimmed;
-            };
-            std::vector<ProjectItem::Type> residualClaimants;
-            std::function<void(ProjectItem*)> collectClaimants = [&](ProjectItem* pi) {
-                if (!pi) return;
-                if (pi != item && pi->name() == fromName)
-                    residualClaimants.push_back(pi->type);
-                for (auto& child : pi->children()) collectClaimants(child.get());
-            };
-            for (auto* binding : project->allFileBindings())
-                if (binding && binding->rootItem)
-                    collectClaimants(binding->rootItem.get());
-            auto nameStillResolvesFor = [&](VActionStep::Type stepType) {
-                for (ProjectItem::Type ct : residualClaimants)
-                    if (harken::studio::EditorUtils::canActionStepReferenceObject(stepType, ct))
-                        return true;
-                return false;
-            };
-            std::function<void(ProjectItem*)> relinkActions = [&](ProjectItem* pi) {
-                if (!pi) return;
-                if (auto* ec = pi->comp<VAction>()) {
-                    bool changed = false;
-                    for (auto& action : ec->steps) {
-                        const auto* stepCatalog =
-                            harken::studio::EditorUtils::actionStepCatalogEntry(action.type);
-                        if (stepCatalog && stepCatalog->supportsQuantize
-                            && ItemTypeCatalog::isContentObject(item->type)
-                            && action.quantize.referenceObjectID == item->objectID
-                            && leafOf(action.quantize.referenceName) == fromName) {
-                            action.quantize.referenceName = toName;
-                            changed = true;
-                        }
-                        if (!harken::studio::EditorUtils::canActionStepReferenceObject(
-                                action.type, item->type, item->objectID,
-                                pi->objectID))
-                            continue;
-                        if (action.targetObjectID == item->objectID) {
-                            if (leafOf(action.targetName) == fromName) {
-                                action.targetName = toName;
-                                changed = true;
-                            }
-                            continue;
-                        }
-                        if (action.targetObjectID != 0 || nameStillResolvesFor(action.type))
-                            continue;
-                        if (leafOf(action.targetName) == fromName) {
-                            action.targetName = toName;
-                            changed = true;
-                        }
-                    }
-                    if (changed) {
-                        pi->markDirty();
-                        if (hasRuntimePresence(pi))
-                            resyncItemToRuntime(pi);
-                    }
-                }
-                for (auto& child : pi->children()) relinkActions(child.get());
-            };
-            for (auto* binding : project->allFileBindings())
-                if (binding && binding->rootItem)
-                    relinkActions(binding->rootItem.get());
-        }
     }
 
     if (item->type == ProjectItem::Type::Attenuation && fromName != toName)
@@ -3268,38 +3173,6 @@ bool ProjectManager::prepareItemRename(ProjectItem* item, const QString& request
 
     if (const ProjectItem* conflict = findNameConflict(newName, item->type, item)) {
         return fail(nameConflictMessage(newName, item->type, *conflict));
-    }
-    if (item->type == ProjectItem::Type::Action) {
-        const auto lookup = EditorUtils::makeProjectTargetLookup(*m_currentProject);
-        auto renamedLookup = lookup;
-        renamedLookup.renameObject(item->objectID, newName);
-        std::vector<const ProjectItem*> pending;
-        for (const auto* binding : m_currentProject->allFileBindings())
-            if (binding && binding->rootItem)
-                pending.push_back(binding->rootItem.get());
-        while (!pending.empty()) {
-            const ProjectItem* current = pending.back();
-            pending.pop_back();
-            const auto& before = lookup.postActionSteps(current->objectID);
-            const auto& after = renamedLookup.postActionSteps(current->objectID);
-            for (size_t index = 0; index < after.size(); ++index) {
-                const auto previousTarget = EditorUtils::resolveActionStepTarget(
-                    before[index].type, before[index].targetObjectID,
-                    before[index].targetName, lookup);
-                const auto target = EditorUtils::resolveActionStepTarget(
-                    after[index].type, after[index].targetObjectID,
-                    after[index].targetName, renamedLookup);
-                if (target.state != EditorUtils::ActionTargetState::Resolved
-                    || (previousTarget.state == EditorUtils::ActionTargetState::Resolved
-                        && previousTarget.objectID == target.objectID))
-                    continue;
-                const QString cycleError = EditorUtils::postActionCycleError(
-                    current->objectID, {after[index]}, renamedLookup);
-                if (!cycleError.isEmpty()) return fail(cycleError);
-            }
-            for (const auto& child : current->children())
-                if (child) pending.push_back(child.get());
-        }
     }
     return true;
 }
@@ -3739,8 +3612,7 @@ bool ProjectManager::canCreateItem(ProjectItem* parent, ProjectItem::Type type,
         || !validateStructuralPlacement(type, parent)) return false;
     if (parent->type == ProjectItem::Type::Track || parent->type == ProjectItem::Type::Segment) {
         return static_cast<bool>(AuthoringPolicy::validateTimeline(*parent,
-            [this](const QUuid& guid) { return findItemByGuid(guid); },
-            [this](uint32_t id) { return findItemByObjectID(id); }));
+            [this](const QUuid& guid) { return findItemByGuid(guid); }));
     }
     return true;
 }
@@ -3816,7 +3688,7 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
                                                   const QString& actionName)
 {
     if (!m_currentProject) { emit errorOccurred("No project loaded."); return nullptr; }
-    if (!target || target->objectID == 0) {
+    if (!target || target->guid().isNull()) {
         emit errorOccurred("Select an object for the new Action to target.");
         return nullptr;
     }
@@ -3829,7 +3701,7 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
     if (target->type == ProjectItem::Type::Action) {
         const auto lookup = EditorUtils::makeProjectTargetLookup(*m_currentProject);
         const QString cycleError = EditorUtils::postActionCycleError(
-            target->objectID, lookup.postActionSteps(target->objectID), lookup);
+            target->guid(), lookup.postActionSteps(target->guid()), lookup);
         if (!cycleError.isEmpty()) {
             emit errorOccurred(cycleError);
             return nullptr;
@@ -3837,7 +3709,7 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
     }
 
     if (!harken::studio::EditorUtils::canActionStepReferenceObject(
-            actionType, target->type, target->objectID)) {
+            actionType, target->type, target->guid())) {
         VActionStep::Type defaultType = VActionStep::Type::Play;
         if (!harken::studio::EditorUtils::defaultActionStepTypeForTarget(target->type, defaultType)) {
             emit errorOccurred("Selected object cannot be targeted by a new Action.");
@@ -3856,18 +3728,17 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
     }
     VActionStep action;
     action.type = actionType;
-    action.targetObjectID = target->objectID;
-    action.targetName = target->name();
+    action.targetGuid = target->guid();
 
-    const uint32_t actionObjectID = actionItem->objectID;
+    const QUuid actionGuid = actionItem->guid();
     const std::vector<VActionStep> newSteps{action};
-    applyStepsList(actionObjectID, newSteps);
+    applyStepsList(actionGuid, newSteps);
 
     UndoRedoManager::instance().push(new RuntimeActionCommand(
         tr("New Action"),
-        [actionObjectID]() { applyStepsList(actionObjectID, {}); },
-        [actionObjectID, newSteps]() { applyStepsList(actionObjectID, newSteps); },
-        0, nullptr, {}, QSet<QUuid>{actionItem->guid()}));
+        [actionGuid]() { applyStepsList(actionGuid, {}); },
+        [actionGuid, newSteps]() { applyStepsList(actionGuid, newSteps); },
+        0, nullptr, {}, QSet<QUuid>{actionGuid}));
     UndoRedoManager::instance().endMacro();
     return actionItem;
 }
@@ -3879,12 +3750,12 @@ bool ProjectManager::canCreateActionsTargeting(const QList<ProjectItem*>& target
     if (unique.isEmpty())
         return false;
     for (ProjectItem* target : unique) {
-        if (!target || target->objectID == 0)
+        if (!target || target->guid().isNull())
             return false;
         if (!ItemTypeCatalog::isUserFacingType(target->type))
             return false;
         if (!harken::studio::EditorUtils::canActionStepReferenceObject(
-                actionType, target->type, target->objectID)) {
+                actionType, target->type, target->guid())) {
             return false;
         }
         if (!validateNewAuthoring(*this, *target, nullptr))
@@ -3892,7 +3763,7 @@ bool ProjectManager::canCreateActionsTargeting(const QList<ProjectItem*>& target
         if (target->type == ProjectItem::Type::Action) {
             const auto lookup = EditorUtils::makeProjectTargetLookup(*m_currentProject);
             if (!EditorUtils::postActionCycleError(
-                    target->objectID, lookup.postActionSteps(target->objectID), lookup).isEmpty())
+                    target->guid(), lookup.postActionSteps(target->guid()), lookup).isEmpty())
                 return false;
         }
     }
@@ -4125,17 +3996,6 @@ ProjectItem* ProjectManager::findItemByGuid(const QUuid& guid) const
     return findItemByGuidInProject(m_currentProject.get(), guid);
 }
 
-ProjectItem* ProjectManager::findItemByObjectID(uint32_t objectID) const
-{
-    return findItemByObjectIDInProject(m_currentProject.get(), objectID);
-}
-
-std::vector<ProjectItem*> ProjectManager::findItemsByObjectID(
-    std::span<const uint32_t> objectIDs) const
-{
-    return findItemsByObjectIDInProject(m_currentProject.get(), objectIDs);
-}
-
 ProjectItem* ProjectManager::findItemByRuntimeStableId(harken::studio::types::ObjectId runtimeStableId) const
 {
     if (!m_currentProject || harken::studio::types::IsNull(runtimeStableId)) return nullptr;
@@ -4277,10 +4137,7 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
     }
 
     QHash<QUuid, QUuid> guidMap;
-    QHash<uint32_t, uint32_t> objectIdMap;
-    if (!DetachedItemBuilder::remintSubtree(
-            *clone, [this]() { return m_currentProject->generateObjectID(); },
-            &guidMap, &objectIdMap)
+    if (!DetachedItemBuilder::remintSubtree(*clone, &guidMap)
         || !DetachedItemBuilder::setName(
             *clone, suggestUniqueName(src->type, src->name(), nullptr, {}, parent, folderPath))) {
         return nullptr;
@@ -4330,11 +4187,11 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
         if (auto* mix = node->comp<VMixNode>()) {
             for (auto& send : mix->sends) {
                 send.id = QUuid::createUuid();
-                send.targetBusID = objectIdMap.value(send.targetBusID, send.targetBusID);
+                send.targetBusGuid = guidMap.value(send.targetBusGuid, send.targetBusGuid);
             }
             for (auto& sidechain : mix->sidechains) {
                 sidechain.id = QUuid::createUuid();
-                sidechain.targetBusID = objectIdMap.value(sidechain.targetBusID, sidechain.targetBusID);
+                sidechain.targetBusGuid = guidMap.value(sidechain.targetBusGuid, sidechain.targetBusGuid);
             }
             auto bindings = mix->bindings.entries();
             for (auto& binding : bindings) {
@@ -4455,13 +4312,11 @@ std::unique_ptr<TransactionalUndoCommand> ProjectManager::makeClipTargetCloneCom
         if (error) *error = authoring.message;
         return {};
     }
-    auto identityGuard = guardFieldGroupIdentities(m_currentProject, source->type);
     auto copy = cloneSubtreeDetached(source, destinationTrack);
     if (!copy) {
         if (error) *error = tr("The clip target could not be copied.");
         return {};
     }
-    identityGuard.dismiss();
     QHash<QUuid, ProjectDocumentBinding> locations;
     std::vector<ProjectItem*> pending{copy.get()};
     while (!pending.empty()) {
@@ -4632,13 +4487,11 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboard(ProjectItem* target)
 
     bool pasteMacroStarted = false;
     for (const PastePair& p : pairs) {
-        auto identityGuard = guardFieldGroupIdentities(m_currentProject, p.src->type);
         auto clone = cloneSubtreeDetached(p.src, p.parent, {}, m_clipboardSerializer.get());
         if (!clone || !restoreItemInternal(p.parent, clone)) {
             emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(p.src->name()));
             break;
         }
-        identityGuard.dismiss();
 
         if (!pasteMacroStarted) {
             UndoRedoManager::instance().beginMacro(tr("Paste"));
@@ -4677,7 +4530,6 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
     bool pasteMacroStarted = false;
     for (const auto& copy : m_clipboardCopies) {
         const ProjectItem* src = copy.item.get();
-        auto identityGuard = guardFieldGroupIdentities(m_currentProject, src->type);
         auto clone = cloneSubtreeDetached(src, nullptr, {}, m_clipboardSerializer.get());
         if (!clone) {
             emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name()));
@@ -4708,7 +4560,6 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
             break;
         }
 
-        identityGuard.dismiss();
         clone->markDirty();
 
         if (!pasteMacroStarted) {
@@ -4884,7 +4735,6 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
         return nullptr;
     }
 
-    auto identityGuard = guardFieldGroupIdentities(m_currentProject, src->type);
     auto clone = cloneSubtreeDetached(src, src->parent(),
                                      m_currentProject->itemFolderPath(src));
     if (!clone) return nullptr;
@@ -4899,7 +4749,6 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
         }
         if (!restoreItemInternal(parent, clone))
             return nullptr;
-        identityGuard.dismiss();
 
         emit itemCreated(clone.get());
         UndoRedoManager::instance().push(new CreateProjectItemCommand(parent, clone));
@@ -4932,7 +4781,6 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
         return nullptr;
     }
 
-    identityGuard.dismiss();
     clone->markDirty();
 
     emit itemCreated(clone.get());
@@ -5032,9 +4880,9 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
     const auto* fallback = effectiveParent && effectiveParent->type == ProjectItem::Type::Bus
         ? effectiveParent : (project.busses().empty() ? nullptr : project.busses().front().rootItem.get());
     const auto fallbackGuid = fallback ? toFieldGroupGuid(fallback->guid()) : harken::studio::project_schema::AuthoringGuid{};
-    const QHash<uint32_t, const ProjectItem*> emptyDeletedObjects;
+    const QHash<QUuid, const ProjectItem*> emptyDeletedByGuid;
     const RefDeleteContext deleteCtx{
-        deletedGuids, deleted, emptyDeletedObjects, fallbackGuid, 0, {}, {}, {}, {}};
+        deletedGuids, emptyDeletedByGuid, deleted, fallbackGuid, QUuid(), {}, {}, {}, {}};
     std::vector<DeletedSubtreeRefLog::FieldGroupRef> result;
     for (auto* item : candidates) {
         ProjectItem* ancestor = item->parent();
@@ -5113,7 +4961,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     {
         DeletedSubtreeRefLog log = cleanupReferencesToDeletedSubtree(detached.get(), project, parent);
         if (previousSelections)
-            log.selections.push_back({parent->objectID, *previousSelections});
+            log.selections.push_back({parent->guid(), *previousSelections});
         log.containerChildOccurrences = std::move(removedOccurrences);
         if (outLog) *outLog = std::move(log);
     }
@@ -5156,7 +5004,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
                 const Clip& clip = timeline->clips.items[i];
                 if (clipTargetIllegal(owner, clip))
                     log.clips.push_back(
-                        {owner->objectID, static_cast<int>(i), clip});
+                        {owner->guid(), static_cast<int>(i), clip});
                 else
                     kept.push_back(clip);
             }
@@ -5171,7 +5019,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
             SelectionData next = selection->selections;
             next.removeMembers([&](const auto& entry) { return gridTargetIllegal(*owner, entry.childGuid); });
             if (next != selection->selections) {
-                log.selections.push_back({owner->objectID, selection->selections});
+                log.selections.push_back({owner->guid(), selection->selections});
                 selection->selections = std::move(next);
                 owner->markDirty();
                 touched = true;
@@ -5184,7 +5032,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
                     || transitionEndpointIllegal(*owner, rule.target);
             });
             if (table.rules.size() != selection->transitions.rules.size()) {
-                log.transitions.push_back({owner->objectID, selection->transitions});
+                log.transitions.push_back({owner->guid(), selection->transitions});
                 selection->transitions = std::move(table);
                 owner->markDirty();
                 touched = true;
@@ -5279,15 +5127,15 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
 
     auto& self = ProjectManager::instance();
 
-    QHash<uint32_t, const ProjectItem*> deletedObjects;
+    QHash<QUuid, const ProjectItem*> deletedItemsByGuid;
     QSet<QUuid> deletedGuids;
     std::set<harken::studio::project_schema::AuthoringGuid> deletedFieldGroupGuids;
     {
         std::function<void(ProjectItem*)> gather = [&](ProjectItem* pi) {
             if (!pi) return;
             deletedGuids.insert(pi->guid());
+            deletedItemsByGuid.insert(pi->guid(), pi);
             deletedFieldGroupGuids.insert(toFieldGroupGuid(pi->guid()));
-            if (pi->objectID != 0) deletedObjects.insert(pi->objectID, pi);
             for (auto& child : pi->children()) gather(child.get());
         };
         gather(deletedRoot);
@@ -5344,26 +5192,25 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
         }
     }
 
-    if (deletedObjects.isEmpty())
+    if (deletedGuids.isEmpty())
         return log;
 
     const ProjectItem* effectiveParent = fallbackParent ? fallbackParent : deletedRoot->parent();
-    const uint32_t fallbackBusID =
-        effectiveParent ? effectiveParent->objectID : kMasterBusID;
     const auto* fallbackBus = effectiveParent && effectiveParent->type == ProjectItem::Type::Bus
         ? effectiveParent : (project->busses().empty() ? nullptr : project->busses().front().rootItem.get());
+    const QUuid fallbackBusItemGuid = fallbackBus ? fallbackBus->guid() : QUuid();
     const auto fallbackBusGuid = fallbackBus
         ? toFieldGroupGuid(fallbackBus->guid())
         : harken::studio::project_schema::AuthoringGuid{};
 
     const RefDeleteContext deleteCtx{
         deletedGuids,
+        deletedItemsByGuid,
         deletedFieldGroupGuids,
-        deletedObjects,
         fallbackBusGuid,
-        fallbackBusID,
-        [&self](ProjectItem* target, uint32_t busId) {
-            self.setItemOutputBusRefInternal(target, busId);
+        fallbackBusItemGuid,
+        [&self](ProjectItem* target, const QUuid& busGuid) {
+            self.setItemOutputBusRefInternal(target, busGuid);
         },
         [&self](ProjectItem* target, const QString& prop) {
             emit self.itemPropertyChanged(target, prop);
@@ -5373,7 +5220,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
         },
         [&self](ProjectItem* target) {
             AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-            emit self.busChanged(target->objectID, QStringLiteral("send"));
+            emit self.busChanged(target->guid(), QStringLiteral("send"));
         }
     };
 
@@ -5399,7 +5246,7 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
         QJsonArray targeting;
         for (const auto& value : after.value(QStringLiteral("actionPackTargeting")).toArray()) {
             const auto entry = ActionPackTargeting::fromJson(value.toObject());
-            const bool removed = std::any_of(deletedObjects.cbegin(), deletedObjects.cend(),
+            const bool removed = std::any_of(deletedItemsByGuid.cbegin(), deletedItemsByGuid.cend(),
                 [&](const auto* item) { return item->runtimeId() == entry.stableId; });
             if (!removed) targeting.append(value);
         }
@@ -5457,12 +5304,11 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
     }
 
     const RefRestoreContext restoreCtx{
-        [project](uint32_t objectID) -> ProjectItem* {
-            if (objectID == 0) return nullptr;
-            return project->registry().item(project->registry().guidForObjectId(objectID));
+        [project](const QUuid& guid) -> ProjectItem* {
+            return project->registry().item(guid);
         },
-        [&self](ProjectItem* target, uint32_t busId) {
-            self.setItemOutputBusRefInternal(target, busId);
+        [&self](ProjectItem* target, const QUuid& busGuid) {
+            self.setItemOutputBusRefInternal(target, busGuid);
         },
         [&self](ProjectItem* target, const QString& prop) {
             emit self.itemPropertyChanged(target, prop);
@@ -5472,7 +5318,7 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
         },
         [&self](ProjectItem* target) {
             self.applyBusRuntimeState(target);
-            emit self.busChanged(target->objectID, QStringLiteral("send"));
+            emit self.busChanged(target->guid(), QStringLiteral("send"));
         },
         [project](const QUuid& guid) {
             project->registry().touch(guid);
@@ -5694,7 +5540,7 @@ bool ProjectManager::moveItemInternal(
     if (installedDestination) *installedDestination = std::move(installed);
     auto playbackLog = cleanupIllegalPlaybackReferences(currentProject());
     if (outLog && oldSelections)
-        playbackLog.selections.push_back({oldParent->objectID, *oldSelections});
+        playbackLog.selections.push_back({oldParent->guid(), *oldSelections});
     if (outLog) *outLog = std::move(playbackLog);
     return true;
 }
@@ -5801,9 +5647,9 @@ bool ProjectManager::writeAudioPropertySilent(ProjectItem* item, const QString& 
     return s->set(spatial, s->coerce ? s->coerce(value) : value);
 }
 
-uint32_t ProjectManager::resolveEffectiveOutputBusId(const ProjectItem* item)
+QUuid ProjectManager::resolveEffectiveOutputBusGuid(const ProjectItem* item)
 {
-    return ReferenceSlotResolution::resolveEffectiveOutputBusId(item);
+    return ReferenceSlotResolution::resolveEffectiveOutputBusGuid(item);
 }
 
 namespace {
@@ -5816,24 +5662,25 @@ FieldGroupEffectiveSnapshot currentFieldGroupSnapshot(const ProjectData* project
         toFieldGroupScope(currentWorldPlatformScope(PlatformContextService::instance().context())));
 }
 
-uint32_t outputBusIdFromSnapshot(
+QUuid outputBusGuidFromSnapshot(
     const ProjectItem* item, const FieldGroupEffectiveSnapshot& snapshot)
 {
-    if (!item || !snapshot.ok()) return 0;
+    if (!item || !snapshot.ok()) return {};
     const auto guid = toFieldGroupGuid(item->guid());
     const auto owner = snapshot.objects.find(guid);
     const auto effective = snapshot.definitions.find(guid);
     if (owner == snapshot.objects.end() || owner->second != item
         || effective == snapshot.definitions.end())
-        return 0;
-    return snapshot.objects.at(effective->second.output.outputBusRef)->objectID;
+        return {};
+    return snapshot.objects.at(effective->second.output.outputBusRef)->guid();
 }
 
 }
 
 float ProjectManager::aggregatePitchForItem(const ProjectItem* item) const
 {
-    return aggregatePitchForItem(item, findBusItem(resolveEffectiveOutputBusId(item)));
+    const QUuid busGuid = resolveEffectiveOutputBusGuid(item);
+    return aggregatePitchForItem(item, busGuid.isNull() ? getMasterBusItem() : findBusItem(busGuid));
 }
 
 float ProjectManager::aggregatePitchForItem(
@@ -5864,7 +5711,7 @@ void ProjectManager::pushItemPitchLive(
 {
     if (!item || item->type != ProjectItem::Type::Sound) return;
     AudioEngine::instance().setVoicePitchByName(
-        item->name(), aggregatePitchForItem(item, findBusItem(outputBusIdFromSnapshot(item, snapshot))));
+        item->name(), aggregatePitchForItem(item, findBusItem(outputBusGuidFromSnapshot(item, snapshot))));
 }
 
 void ProjectManager::propagateItemPitchLive(ProjectItem* item)
@@ -5970,10 +5817,10 @@ std::vector<Send> ProjectManager::aggregateVoiceSendsForItem(
         || effective == snapshot.definitions.end())
         return out;
     for (const auto& send : effective->second.send.sends)
-        out.push_back({snapshot.objects.at(send.targetBusID)->objectID,
+        out.push_back({snapshot.objects.at(send.targetBusID)->guid(),
                        VMixNode::dbToLinear(send.sendLevel), SendType::Send, false});
     for (const auto& sidechain : effective->second.sidechain.sidechains)
-        out.push_back({snapshot.objects.at(sidechain.targetBusID)->objectID,
+        out.push_back({snapshot.objects.at(sidechain.targetBusID)->guid(),
                        VMixNode::dbToLinear(sidechain.sendLevel), SendType::Sidechain, sidechain.duckTarget});
     return out;
 }
@@ -5991,8 +5838,8 @@ void ProjectManager::pushItemSendsLive(
     std::vector<std::pair<harken::studio::types::ObjectId, float>> runtimeSends;
     for (const Send& s : aggregateVoiceSendsForItem(item, snapshot)) {
         if (s.type != SendType::Send) continue;
-        if (!findVBus(s.targetBusID)) continue;
-        runtimeSends.emplace_back(busRuntimeHandleForId(s.targetBusID),
+        if (!findVBus(s.targetBusGuid)) continue;
+        runtimeSends.emplace_back(busRuntimeHandleForGuid(s.targetBusGuid),
                                   VMixNode::linearToDb(s.sendLevel));
     }
     AudioEngine::instance().setVoiceSendsByName(item->name(), runtimeSends);
@@ -6128,9 +5975,12 @@ bool ProjectManager::setItemLoopCountInternal(ProjectItem* item, uint32_t loopCo
         QVariant::fromValue(static_cast<qulonglong>(loopCount)), originator);
 }
 
-bool ProjectManager::setItemOutputBusRefInternal(ProjectItem* item, uint32_t busID, const QObject* originator)
+bool ProjectManager::setItemOutputBusRefInternal(ProjectItem* item, const QUuid& busGuid, const QObject* originator)
 {
-    return setAudioPropertyInternal(item, QStringLiteral("outputBus"), busID, originator);
+    return setAudioPropertyInternal(
+        item, QStringLiteral("outputBus"),
+        busGuid.isNull() ? QVariant(QString()) : QVariant(busGuid.toString(QUuid::WithoutBraces)),
+        originator);
 }
 
 bool ProjectManager::reorderItemChildrenInternal(
@@ -6161,15 +6011,6 @@ ProjectItem* ProjectManager::findBusItem(const QUuid& guid) const
     return (item && item->type == ProjectItem::Type::Bus) ? item : nullptr;
 }
 
-ProjectItem* ProjectManager::findBusItem(uint32_t objectID) const
-{
-    if (!m_currentProject) return nullptr;
-    if (objectID == kMasterBusID) return getMasterBusItem();
-    const auto& registry = m_currentProject->registry();
-    ProjectItem* bus = registry.item(registry.guidForObjectId(objectID));
-    return (bus && bus->type == ProjectItem::Type::Bus) ? bus : nullptr;
-}
-
 harken::studio::types::ObjectId ProjectManager::busRuntimeHandle(const ProjectItem* item) const
 {
     if (!item)
@@ -6177,20 +6018,20 @@ harken::studio::types::ObjectId ProjectManager::busRuntimeHandle(const ProjectIt
     return item->runtimeId();
 }
 
-harken::studio::types::ObjectId ProjectManager::busRuntimeHandleForId(uint32_t objectID) const
+harken::studio::types::ObjectId ProjectManager::busRuntimeHandleForGuid(const QUuid& busGuid) const
 {
-    return busRuntimeHandle(findBusItem(objectID));
+    return busRuntimeHandle(findBusItem(busGuid));
 }
 
-VBus* ProjectManager::findVBus(uint32_t busID)
+VBus* ProjectManager::findVBus(const QUuid& busGuid)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     return item ? item->comp<VBus>() : nullptr;
 }
 
-const VBus* ProjectManager::findVBus(uint32_t busID) const
+const VBus* ProjectManager::findVBus(const QUuid& busGuid) const
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     return item ? item->comp<VBus>() : nullptr;
 }
 
@@ -6209,9 +6050,10 @@ std::vector<ProjectItem*> ProjectManager::collectBusItems() const
 }
 
 
-uint32_t ProjectManager::masterBusID() const
+QUuid ProjectManager::masterBusGuid() const
 {
-    return m_currentProject ? kMasterBusID : 0u;
+    const ProjectItem* master = getMasterBusItem();
+    return master ? master->guid() : QUuid();
 }
 
 ProjectItem* ProjectManager::findBusItemByName(const QString& name) const
@@ -6219,10 +6061,10 @@ ProjectItem* ProjectManager::findBusItemByName(const QString& name) const
     return m_currentProject ? m_currentProject->findItemBySelector(name, ProjectItem::Type::Bus) : nullptr;
 }
 
-std::vector<ProjectItem*> ProjectManager::getChildBusItems(uint32_t parentBusID) const
+std::vector<ProjectItem*> ProjectManager::getChildBusItems(const QUuid& parentBusGuid) const
 {
     std::vector<ProjectItem*> out;
-    ProjectItem* parent = findBusItem(parentBusID);
+    ProjectItem* parent = findBusItem(parentBusGuid);
     if (!parent) return out;
     for (const auto& child : parent->children()) {
         if (child && child->comp<VBus>())
@@ -6247,16 +6089,16 @@ void ProjectManager::forEachMixNodeItem(const std::function<void(ProjectItem*, V
     walk(getMasterBusItem());
 }
 
-bool ProjectManager::busHasIncomingSends(uint32_t busId) const
+bool ProjectManager::busHasIncomingSends(const QUuid& busGuid) const
 {
-    return !collectIncomingSends(busId).empty();
+    return !collectIncomingSends(busGuid).empty();
 }
 
-std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(uint32_t busId) const
+std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(const QUuid& busGuid) const
 {
     std::vector<IncomingSendInfo> out;
     if (!m_currentProject) return out;
-    const ProjectItem* targetBus = findBusItem(busId);
+    const ProjectItem* targetBus = findBusItem(busGuid);
     if (!targetBus) return out;
     const auto& registry = m_currentProject->registry();
     std::vector<ProjectItem*> sources;
@@ -6284,8 +6126,8 @@ std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(uint32_t busI
             const auto sends = effectiveBusSends(*item, scope);
             if (!sends) continue;
             for (const auto& send : *sends) {
-                if (send.targetBusID == busId)
-                    out.push_back({item->objectID, item->guid(), item->name(), send.sendLevel, send.type, send.duckTarget});
+                if (send.targetBusGuid == busGuid)
+                    out.push_back({item->guid(), item->name(), send.sendLevel, send.type, send.duckTarget});
             }
             continue;
         }
@@ -6294,32 +6136,32 @@ std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(uint32_t busI
         if (effective == snapshot->definitions.end()) continue;
         if (effective->second.sendSource.definition == guid)
             for (const auto& send : effective->second.send.sends)
-                if (snapshot->objects.at(send.targetBusID)->objectID == busId)
-                    out.push_back({item->objectID, item->guid(), item->name(),
+                if (snapshot->objects.at(send.targetBusID)->guid() == busGuid)
+                    out.push_back({item->guid(), item->name(),
                                    VMixNode::dbToLinear(send.sendLevel), SendType::Send, false});
         if (effective->second.sidechainSource.definition == guid)
             for (const auto& sidechain : effective->second.sidechain.sidechains)
-                if (snapshot->objects.at(sidechain.targetBusID)->objectID == busId)
-                    out.push_back({item->objectID, item->guid(), item->name(),
+                if (snapshot->objects.at(sidechain.targetBusID)->guid() == busGuid)
+                    out.push_back({item->guid(), item->name(),
                                    VMixNode::dbToLinear(sidechain.sendLevel), SendType::Sidechain, sidechain.duckTarget});
     }
     return out;
 }
 
-std::vector<MainInputInfo> ProjectManager::collectMainInputs(uint32_t busId) const
+std::vector<MainInputInfo> ProjectManager::collectMainInputs(const QUuid& busGuid) const
 {
     std::vector<MainInputInfo> out;
     if (!m_currentProject) return out;
     const auto scope = currentWorldPlatformScope(PlatformContextService::instance().context());
     constexpr auto gain = static_cast<uint8_t>(harkenplayableproperties::PlayablePropertyIdV1::OutputBusVolume);
-    for (auto* bus : getChildBusItems(busId)) {
+    for (auto* bus : getChildBusItems(busGuid)) {
         const auto locator = PlayablePropertyAuthoringV1::definitionLocator(*bus);
         if (!locator) continue;
         const auto state = PlayablePropertyAuthoringV1::readProperty(*bus, *locator, gain, scope);
         if (state && state->value.isDouble())
-            out.push_back({bus->objectID, static_cast<float>(state->value.toDouble()), bus->guid(), bus->name()});
+            out.push_back({static_cast<float>(state->value.toDouble()), bus->guid(), bus->name()});
     }
-    const ProjectItem* targetBus = findBusItem(busId);
+    const ProjectItem* targetBus = findBusItem(busGuid);
     if (!targetBus) return out;
     const auto& registry = m_currentProject->registry();
     std::vector<ProjectItem*> sources;
@@ -6343,17 +6185,17 @@ std::vector<MainInputInfo> ProjectManager::collectMainInputs(uint32_t busId) con
             || effective->second.outputSource.definition != guid)
             continue;
         const auto& output = effective->second.output;
-        if (snapshot.objects.at(output.outputBusRef)->objectID == busId)
-            out.push_back({item->objectID, output.outputBusVolume, item->guid(), item->name()});
+        if (snapshot.objects.at(output.outputBusRef)->guid() == busGuid)
+            out.push_back({output.outputBusVolume, item->guid(), item->name()});
     }
     return out;
 }
 
-QString ProjectManager::getBusPath(uint32_t busID) const
+QString ProjectManager::getBusPath(const QUuid& busGuid) const
 {
     QStringList path;
     ProjectItem* master  = getMasterBusItem();
-    ProjectItem* current = findBusItem(busID);
+    ProjectItem* current = findBusItem(busGuid);
     while (current) {
         path.prepend(current->name());
         if (current == master || !current->parent()) break;
@@ -6362,13 +6204,13 @@ QString ProjectManager::getBusPath(uint32_t busID) const
     return path.join("/");
 }
 
-bool ProjectManager::isDescendantOfBus(uint32_t busID, uint32_t ancestorID) const
+bool ProjectManager::isDescendantOfBus(const QUuid& busGuid, const QUuid& ancestorGuid) const
 {
     ProjectItem* master  = getMasterBusItem();
-    ProjectItem* current = findBusItem(busID);
+    ProjectItem* current = findBusItem(busGuid);
     while (current && current != master && current->parent()) {
         current = current->parent();
-        if (current && current->objectID == ancestorID) return true;
+        if (current && current->guid() == ancestorGuid) return true;
     }
     return false;
 }
@@ -6381,38 +6223,38 @@ BusRouteSnapshot buildBusRouteSnapshot(const ProjectManager& pm, PlatformScope s
     const std::vector<ProjectItem*> buses = pm.collectBusItems();
     const ProjectItem* master = pm.getMasterBusItem();
 
-    QSet<uint32_t> busIDs;
+    QSet<QUuid> busGuids;
     for (const ProjectItem* item : buses) {
-        if (item && item->objectID != 0) busIDs.insert(item->objectID);
+        if (item && !item->guid().isNull()) busGuids.insert(item->guid());
     }
 
     for (const ProjectItem* item : buses) {
-        if (!item || item->objectID == 0) continue;
+        if (!item || item->guid().isNull()) continue;
         const bool hasBusParent =
-            item != master && item->parent() && busIDs.contains(item->parent()->objectID);
-        g.parentOf.insert(item->objectID, hasBusParent ? item->parent()->objectID : 0u);
+            item != master && item->parent() && busGuids.contains(item->parent()->guid());
+        g.parentOf.insert(item->guid(), hasBusParent ? item->parent()->guid() : QUuid());
 
         const auto sends = effectiveBusSends(*item, scope);
         if (!sends) continue;
-        QVector<uint32_t> targets;
+        QVector<QUuid> targets;
         for (const auto& send : *sends) {
-            if (send.targetBusID != 0 && busIDs.contains(send.targetBusID))
-                targets.push_back(send.targetBusID);
+            if (!send.targetBusGuid.isNull() && busGuids.contains(send.targetBusGuid))
+                targets.push_back(send.targetBusGuid);
         }
-        if (!targets.isEmpty()) g.sendTargets.insert(item->objectID, targets);
+        if (!targets.isEmpty()) g.sendTargets.insert(item->guid(), targets);
     }
     return g;
 }
 
 }
 
-bool ProjectManager::sendWouldCycle(uint32_t fromBusID, uint32_t toBusID) const
+bool ProjectManager::sendWouldCycle(const QUuid& fromBusGuid, const QUuid& toBusGuid) const
 {
-    if (fromBusID == 0 || toBusID == 0) return false;
-    if (fromBusID == toBusID) return true;
+    if (fromBusGuid.isNull() || toBusGuid.isNull()) return false;
+    if (fromBusGuid == toBusGuid) return true;
     if (!m_currentProject) return false;
     for (const auto& scope : busRoutingScopes(*m_currentProject))
-        if (busFlowReaches(buildBusRouteSnapshot(*this, scope), toBusID, fromBusID)) return true;
+        if (busFlowReaches(buildBusRouteSnapshot(*this, scope), toBusGuid, fromBusGuid)) return true;
     return false;
 }
 
@@ -6420,13 +6262,9 @@ bool ProjectManager::busMoveWouldCycle(const ProjectItem* moved, const ProjectIt
 {
     if (!moved || !newParent) return false;
     if (moved == newParent) return true;
-    // A cycle exists iff, in the post-move graph, audio from newParent flows
-    // back into moved. Reaching moved terminates the search, so moved's own
-    // (replaced) parent edge is never traversed and the current snapshot is
-    // sufficient.
     if (!m_currentProject) return false;
     for (const auto& scope : busRoutingScopes(*m_currentProject))
-        if (busFlowReaches(buildBusRouteSnapshot(*this, scope), newParent->objectID, moved->objectID)) return true;
+        if (busFlowReaches(buildBusRouteSnapshot(*this, scope), newParent->guid(), moved->guid())) return true;
     return false;
 }
 
@@ -6591,14 +6429,14 @@ void ProjectManager::pushBusPropertyLive(ProjectItem* busItem, const QString& pr
 void ProjectManager::propagateBusPitchLive(ProjectItem* busItem)
 {
     if (!busItem || !m_currentProject) return;
-    const uint32_t changedBusID = busItem->objectID;
+    const QUuid changedBusGuid = busItem->guid();
     const auto snapshot = currentFieldGroupSnapshot(m_currentProject.get());
     std::function<void(ProjectItem*)> visit = [&](ProjectItem* item) {
         if (!item) return;
         if (item->type == ProjectItem::Type::Sound) {
-            const ProjectItem* routed = findBusItem(outputBusIdFromSnapshot(item, snapshot));
+            const ProjectItem* routed = findBusItem(outputBusGuidFromSnapshot(item, snapshot));
             if (routed && (routed == busItem ||
-                           isDescendantOfBus(routed->objectID, changedBusID)))
+                           isDescendantOfBus(routed->guid(), changedBusGuid)))
                 AudioEngine::instance().setVoicePitchByName(
                     item->name(), aggregatePitchForItem(item, routed));
         }
@@ -6619,173 +6457,173 @@ bool ProjectManager::applyBusPropertyLive(ProjectItem* busItem, const QString& p
     return true;
 }
 
-bool ProjectManager::setBusVolumeInternal(uint32_t busID, float volumeDb, const QObject* originator)
+bool ProjectManager::setBusVolumeInternal(const QUuid& busGuid, float volumeDb, const QObject* originator)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("volume"), volumeDb)) return false;
     pushBusPropertyLive(item, QStringLiteral("volume"));
-    emit busChanged(busID, QStringLiteral("volume"), originator);
+    emit busChanged(busGuid, QStringLiteral("volume"), originator);
     return true;
 }
 
-bool ProjectManager::setBusPanInternal(uint32_t busID, float pan, const QObject* originator)
+bool ProjectManager::setBusPanInternal(const QUuid& busGuid, float pan, const QObject* originator)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("pan"), pan)) return false;
-    emit busChanged(busID, QStringLiteral("pan"), originator);
+    emit busChanged(busGuid, QStringLiteral("pan"), originator);
     return true;
 }
 
-bool ProjectManager::setBusChannelConfigInternal(uint32_t busID, uint8_t channelConfig)
+bool ProjectManager::setBusChannelConfigInternal(const QUuid& busGuid, uint8_t channelConfig)
 {
-    auto* bc = findVBus(busID);
+    auto* bc = findVBus(busGuid);
     if (!bc) return false;
     bc->channelConfig = channelConfig;
 
-    emit busChanged(busID, QStringLiteral("channelConfig"));
+    emit busChanged(busGuid, QStringLiteral("channelConfig"));
     return true;
 }
 
-bool ProjectManager::setBusListenerRelativeInternal(uint32_t busID, bool enabled)
+bool ProjectManager::setBusListenerRelativeInternal(const QUuid& busGuid, bool enabled)
 {
-    auto* bc = findVBus(busID);
+    auto* bc = findVBus(busGuid);
     if (!bc) return false;
     bc->listenerRelativeRouting = enabled;
 
-    emit busChanged(busID, QStringLiteral("listenerRelativeRouting"));
+    emit busChanged(busGuid, QStringLiteral("listenerRelativeRouting"));
     return true;
 }
 
-bool ProjectManager::setBusMuteInternal(uint32_t busID, bool mute, const QObject* originator)
+bool ProjectManager::setBusMuteInternal(const QUuid& busGuid, bool mute, const QObject* originator)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     if (!item || !item->comp<VBus>()) return false;
     const harken::studio::types::ObjectId busId = busRuntimeHandle(item);
     m_auditionOverlay.setMuted(busId, mute);
     (void)AudioEngine::instance().applyInstalledBusMuteOverlay(busId, mute, 0);
-    emit busChanged(busID, QStringLiteral("mute"), originator);
+    emit busChanged(busGuid, QStringLiteral("mute"), originator);
     return true;
 }
 
-bool ProjectManager::setBusSoloInternal(uint32_t busID, bool solo, const QObject* originator)
+bool ProjectManager::setBusSoloInternal(const QUuid& busGuid, bool solo, const QObject* originator)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     if (!item || !item->comp<VBus>()) return false;
     const harken::studio::types::ObjectId busId = busRuntimeHandle(item);
     m_auditionOverlay.setSoloed(busId, solo);
     (void)AudioEngine::instance().applyInstalledBusSoloOverlay(busId, solo, 0);
-    emit busChanged(busID, QStringLiteral("solo"), originator);
+    emit busChanged(busGuid, QStringLiteral("solo"), originator);
     return true;
 }
 
-bool ProjectManager::setBusPitchInternal(uint32_t busID, float cents, const QObject* originator)
+bool ProjectManager::setBusPitchInternal(const QUuid& busGuid, float cents, const QObject* originator)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("pitch"), cents)) return false;
     pushBusPropertyLive(item, QStringLiteral("pitch"));
-    emit busChanged(busID, QStringLiteral("pitch"), originator);
+    emit busChanged(busGuid, QStringLiteral("pitch"), originator);
     return true;
 }
 
-bool ProjectManager::setBusOutputBusVolumeInternal(uint32_t busID, float outputBusVolumeDb, const QObject* originator)
+bool ProjectManager::setBusOutputBusVolumeInternal(const QUuid& busGuid, float outputBusVolumeDb, const QObject* originator)
 {
-    ProjectItem* item = findBusItem(busID);
+    ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("outputBusVolume"), outputBusVolumeDb)) return false;
     pushBusPropertyLive(item, QStringLiteral("outputBusVolume"));
-    emit busChanged(busID, QStringLiteral("outputBusVolume"), originator);
+    emit busChanged(busGuid, QStringLiteral("outputBusVolume"), originator);
     return true;
 }
 
-ProjectItem* ProjectManager::findSendOwnerItem(uint32_t objectID) const
+ProjectItem* ProjectManager::findSendOwnerItem(const QUuid& guid) const
 {
-    if (ProjectItem* bus = findBusItem(objectID)) return bus;
-    return findItemByObjectIDInProject(m_currentProject.get(), objectID);
+    return findItemByGuid(guid);
 }
 
-bool ProjectManager::sendTargetSelectable(uint32_t srcObjectID, uint32_t targetBusID, SendType type, bool duckTarget) const
+bool ProjectManager::sendTargetSelectable(const QUuid& srcGuid, const QUuid& targetBusGuid, SendType type, bool duckTarget) const
 {
-    if (!sendTargetStructurallySelectable(srcObjectID, targetBusID, type, duckTarget)) return false;
-    const auto* mix = findSendOwnerItem(srcObjectID)->comp<VMixNode>();
+    if (!sendTargetStructurallySelectable(srcGuid, targetBusGuid, type, duckTarget)) return false;
+    const auto* mix = findSendOwnerItem(srcGuid)->comp<VMixNode>();
     const auto& rows = type == SendType::Sidechain ? mix->sidechains : mix->sends;
     for (const auto& scope : busRoutingScopes(*m_currentProject))
         for (const auto& row : rows) {
             const auto route = row.forPlatform(scope);
-            if (route.targetBusID == targetBusID && route.duckTarget == duckTarget) return false;
+            if (route.targetBusGuid == targetBusGuid && route.duckTarget == duckTarget) return false;
         }
     return true;
 }
 
 bool ProjectManager::sendTargetStructurallySelectable(
-    uint32_t srcObjectID, uint32_t targetBusID, SendType type, bool duckTarget) const
+    const QUuid& srcGuid, const QUuid& targetBusGuid, SendType type, bool duckTarget) const
 {
     if (!project_schema::IsValidSendRoute(type, duckTarget)) return false;
-    if (targetBusID == 0 || targetBusID == srcObjectID) return false;
-    if (!findVBus(targetBusID)) return false;
+    if (targetBusGuid.isNull() || targetBusGuid == srcGuid) return false;
+    if (!findVBus(targetBusGuid)) return false;
 
-    ProjectItem* src = findSendOwnerItem(srcObjectID);
+    ProjectItem* src = findSendOwnerItem(srcGuid);
     const auto* mix = src ? src->comp<VMixNode>() : nullptr;
     if (!mix) return false;
 
+    const QUuid effectiveBusGuid = resolveEffectiveOutputBusGuid(src);
     const ProjectItem* mainOut = src->type == ProjectItem::Type::Bus
         ? src->parent()
-        : findBusItem(resolveEffectiveOutputBusId(src));
-    if ((type == SendType::Send || duckTarget) && mainOut && mainOut->objectID == targetBusID) return false;
+        : (effectiveBusGuid.isNull() ? getMasterBusItem() : findBusItem(effectiveBusGuid));
+    if ((type == SendType::Send || duckTarget) && mainOut && mainOut->guid() == targetBusGuid) return false;
 
-    if (src->type == ProjectItem::Type::Bus && sendWouldCycle(srcObjectID, targetBusID))
+    if (src->type == ProjectItem::Type::Bus && sendWouldCycle(srcGuid, targetBusGuid))
         return false;
     return true;
 }
 
-bool ProjectManager::outputBusSelectable(uint32_t srcObjectID, uint32_t candidateBusID) const
+bool ProjectManager::outputBusSelectable(const QUuid& srcGuid, const QUuid& candidateBusGuid) const
 {
-    if (candidateBusID == 0 || candidateBusID == srcObjectID) return false;
-    if (!findVBus(candidateBusID)) return false;
+    if (candidateBusGuid.isNull() || candidateBusGuid == srcGuid) return false;
+    if (!findVBus(candidateBusGuid)) return false;
 
-    ProjectItem* src = findSendOwnerItem(srcObjectID);
+    ProjectItem* src = findSendOwnerItem(srcGuid);
     const auto* mix = src ? src->comp<VMixNode>() : nullptr;
     if (!mix || !m_currentProject) return true;
 
     for (const auto& scope : busRoutingScopes(*m_currentProject))
         for (const auto& send : mix->effectiveSends(scope))
-            if ((send.type == SendType::Send || send.duckTarget) && send.targetBusID == candidateBusID) return false;
+            if ((send.type == SendType::Send || send.duckTarget) && send.targetBusGuid == candidateBusGuid) return false;
     return true;
 }
 
-bool ProjectManager::upsertSendInternal(uint32_t srcObjectID, uint32_t targetBusID, float sendLevel,
+bool ProjectManager::upsertSendInternal(const QUuid& srcGuid, const QUuid& targetBusGuid, float sendLevel,
                                        SendType type, bool duckTarget)
 {
     if (!project_schema::IsValidSendRoute(type, duckTarget) || !m_currentProject) return false;
-    ProjectItem* srcItem = findBusItem(srcObjectID);
-    if (!srcItem || !findVBus(targetBusID)) return false;
+    ProjectItem* srcItem = findBusItem(srcGuid);
+    if (!srcItem || !findVBus(targetBusGuid)) return false;
     auto next = captureBusSendState(*srcItem);
     if (!next) return false;
     auto& rows = type == SendType::Sidechain ? next->sidechains : next->sends;
     const auto found = std::find_if(rows.begin(), rows.end(), [&](const BusRoute& row) {
-        return row.targetBusID == targetBusID && row.duckTarget == duckTarget;
+        return row.targetBusGuid == targetBusGuid && row.duckTarget == duckTarget;
     });
     if (found != rows.end())
         found->sendLevelDb = VMixNode::linearToDb(sendLevel);
     else
-        rows.push_back({QUuid::createUuid(), targetBusID, VMixNode::linearToDb(sendLevel), duckTarget, {}});
+        rows.push_back({QUuid::createUuid(), targetBusGuid, VMixNode::linearToDb(sendLevel), duckTarget, {}});
     if (!validateBusRouting(*m_currentProject, {*next}).isEmpty() || !restoreBusSendState(*srcItem, *next))
         return false;
     AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-    emit busChanged(srcObjectID, QStringLiteral("send"));
+    emit busChanged(srcGuid, QStringLiteral("send"));
     return true;
 }
 
-bool ProjectManager::removeSendInternal(uint32_t srcObjectID, uint32_t targetBusID, SendType type, bool duckTarget)
+bool ProjectManager::removeSendInternal(const QUuid& srcGuid, const QUuid& targetBusGuid, SendType type, bool duckTarget)
 {
-    ProjectItem* srcItem = findBusItem(srcObjectID);
+    ProjectItem* srcItem = findBusItem(srcGuid);
     auto next = srcItem ? captureBusSendState(*srcItem) : std::nullopt;
     if (!next) return false;
     auto& rows = type == SendType::Sidechain ? next->sidechains : next->sends;
     if (!std::erase_if(rows, [&](const BusRoute& row) {
-            return row.targetBusID == targetBusID && row.duckTarget == duckTarget;
+            return row.targetBusGuid == targetBusGuid && row.duckTarget == duckTarget;
         }) || !restoreBusSendState(*srcItem, *next))
         return false;
     AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-    emit busChanged(srcObjectID, QStringLiteral("send"));
+    emit busChanged(srcGuid, QStringLiteral("send"));
     return true;
 }
 
@@ -6804,7 +6642,7 @@ SignalChainNode itemToChainNode(const ProjectItem* item,
 {
     SignalChainNode node;
     if (!item) return node;
-    node.objectID   = item->objectID;
+    node.guid       = item->guid();
     node.name       = item->name();
     node.type       = projectItemTypeString(item->type);
     node.itemType   = item->type;
@@ -6840,21 +6678,13 @@ SignalChainNode itemToChainNode(const ProjectItem* item,
     return node;
 }
 
-const ProjectItem* findBusItemInProject(const ProjectData* project, uint32_t busID)
+const ProjectItem* findBusItemInProject(const ProjectData* project, const QUuid& busGuid)
 {
-    if (project->busses().empty() || !project->busses()[0].rootItem) return nullptr;
-    const ProjectItem* root = project->busses()[0].rootItem.get();
-    if (busID == 0) return root;
-    std::function<const ProjectItem*(const ProjectItem*)> walk =
-        [&](const ProjectItem* node) -> const ProjectItem* {
-            if (!node) return nullptr;
-            if (node->objectID == busID) return node;
-            for (const auto& child : node->children()) {
-                if (auto* found = walk(child.get())) return found;
-            }
-            return nullptr;
-        };
-    return walk(root);
+    if (!project) return nullptr;
+    if (busGuid.isNull())
+        return project->busses().empty() ? nullptr : project->busses()[0].rootItem.get();
+    const ProjectItem* item = project->registry().item(busGuid);
+    return (item && item->type == ProjectItem::Type::Bus) ? item : nullptr;
 }
 
 void appendBusChain(const ProjectData* project, const ProjectItem* busItem,
@@ -6869,13 +6699,13 @@ void appendBusChain(const ProjectData* project, const ProjectItem* busItem,
         if (!bc || !mix) break;
 
         BusChainNode bNode;
-        bNode.busID  = busItem->objectID;
-        bNode.name   = busItem->name();
-        bNode.volume = mix->volume;
+        bNode.busGuid = busItem->guid();
+        bNode.name    = busItem->name();
+        bNode.volume  = mix->volume;
 
         if (!busItem->parent())
             bNode.type = QStringLiteral("Master");
-        else if (ProjectManager::instance().busHasIncomingSends(busItem->objectID))
+        else if (ProjectManager::instance().busHasIncomingSends(busItem->guid()))
             bNode.type = QStringLiteral("Receive");
         else
             bNode.type = QStringLiteral("Standard");
@@ -6885,11 +6715,11 @@ void appendBusChain(const ProjectData* project, const ProjectItem* busItem,
         if (!sends) break;
         for (const auto& send : *sends) {
             SendViewInfo info;
-            info.targetBusID = send.targetBusID;
-            info.sendLevel   = send.sendLevel;
+            info.targetBusGuid = send.targetBusGuid;
+            info.sendLevel     = send.sendLevel;
             info.type = send.type;
             info.duckTarget = send.duckTarget;
-            const ProjectItem* targetItem = findBusItemInProject(project, send.targetBusID);
+            const ProjectItem* targetItem = findBusItemInProject(project, send.targetBusGuid);
             info.targetBusName = targetItem ? targetItem->name() : QStringLiteral("(unknown)");
             bNode.sends.push_back(info);
         }
@@ -6910,7 +6740,7 @@ void appendSlotSource(SignalChainView& view, const QString& slot,
     if (!owner) return;
     view.slotSources.push_back({
         slot,
-        owner->objectID,
+        owner->guid(),
         owner->name(),
         ReferenceSlotResolution::resolutionSourceName(source),
         via,
@@ -6950,7 +6780,7 @@ SignalChainView buildSignalChainViewFromScope(
 
     const auto output = ReferenceSlotResolution::resolveOutputBusSlot(scope);
     if (output.owner) {
-        view.busSlotOwnerObjectID = output.owner->objectID;
+        view.busSlotOwnerGuid = output.owner->guid();
         appendSlotSource(view, QStringLiteral("outputBus"), output.owner,
                          output.source, output.via);
     }
@@ -6984,7 +6814,7 @@ SignalChainView buildSignalChainViewFromScope(
     appendBusChain(
         project,
         findBusItemInProject(
-            project, ReferenceSlotResolution::resolveEffectiveOutputBusId(scope)),
+            project, ReferenceSlotResolution::resolveEffectiveOutputBusGuid(scope)),
         view);
     return view;
 }
@@ -7026,36 +6856,35 @@ SignalChainView ProjectManager::buildSignalChainView(
     return buildSignalChainViewFromScope(project, item, scope);
 }
 
-SignalChainView ProjectManager::buildSignalChainViewForBus(uint32_t busID) const
+SignalChainView ProjectManager::buildSignalChainViewForBus(const QUuid& busGuid) const
 {
     SignalChainView view;
     const ProjectData* project = m_currentProject.get();
     if (!project) return view;
 
-    const ProjectItem* busItem = findBusItem(busID);
+    const ProjectItem* busItem = findBusItem(busGuid);
     if (!busItem || !busItem->comp<VBus>()) return view;
 
     appendBusChain(project, busItem, view);
-    view.incomingSends = collectIncomingSends(busID);
+    view.incomingSends = collectIncomingSends(busGuid);
     return view;
 }
 
 
 std::vector<ProjectManager::ActionReference>
-ProjectManager::findReferencingActions(uint32_t objectID) const
+ProjectManager::findReferencingActions(const QUuid& targetGuid) const
 {
-    return findReferencingActions(m_currentProject.get(), objectID);
+    return findReferencingActions(m_currentProject.get(), targetGuid);
 }
 
 std::vector<ProjectManager::ActionReference>
-ProjectManager::findReferencingActions(const ProjectData* project, uint32_t objectID)
+ProjectManager::findReferencingActions(const ProjectData* project, const QUuid& targetGuid)
 {
     std::vector<ActionReference> refs;
-    if (!project || objectID == 0) return refs;
+    if (!project || targetGuid.isNull()) return refs;
 
     const auto& registry = project->registry();
-    const QUuid targetGuid = registry.guidForObjectId(objectID);
-    if (targetGuid.isNull()) return refs;
+    if (!registry.item(targetGuid)) return refs;
 
     std::vector<const ProjectItem*> owners;
     QSet<QUuid> seen;
@@ -7074,10 +6903,10 @@ ProjectManager::findReferencingActions(const ProjectData* project, uint32_t obje
         const auto* actionComponent = item->comp<VAction>();
         if (!actionComponent) continue;
         for (const auto& step : actionComponent->steps) {
-            if (step.targetObjectID == objectID) {
+            if (step.targetGuid == targetGuid) {
                 ActionReference ref;
                 ref.actionName = item->name();
-                ref.actionObjectID = item->objectID;
+                ref.actionGuid = item->guid();
                 ref.actionType = step.typeString();
                 refs.push_back(ref);
                 break;

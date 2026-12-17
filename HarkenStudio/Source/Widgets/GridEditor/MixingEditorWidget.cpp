@@ -4,6 +4,7 @@
 #include "ActiveSourcePreview.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VSelection.h"
 #include "Core/PlatformContextService.h"
 #include "Core/Components/VVariable.h"
@@ -79,9 +80,9 @@ MixingChildDef authoredCurve(const MixingChildDef& original, const QVector<Curve
 void setReference(ObjectRefWidget* ref, const QUuid& guid)
 {
     if (guid.isNull())
-        ref->setCurrentObjectID(0);
+        ref->setCurrentGuid(QUuid());
     else if (const auto* item = ProjectManager::instance().findItemByGuid(guid))
-        ref->setCurrentObjectID(item->objectID);
+        ref->setCurrentGuid(item->guid());
     else
         ref->setUnresolvedReference(guid.toString(QUuid::WithoutBraces));
 }
@@ -137,12 +138,16 @@ MixingEditorWidget::MixingEditorWidget(QWidget* parent) : QWidget(parent)
     });
     auto* navigation = new ObjectRefNavigation(this);
     connect(navigation, &ObjectRefNavigation::locateRequested, this,
-        [this](RefDomain, uint32_t id) { emit locateItem(id); });
-    connect(navigation, &ObjectRefNavigation::navigateRequested, this, [this](RefDomain, uint32_t id) {
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
+        [this](const RefId& ref) {
+            if (ref.domain == RefDomain::ProjectObject)
+                emit locateItem(ref.guid);
+        });
+    connect(navigation, &ObjectRefNavigation::navigateRequested, this, [this](const RefId& ref) {
+        if (ref.domain != RefDomain::ProjectObject) return;
+        const auto* item = ProjectManager::instance().findItemByGuid(ref.guid);
         if (GridEditorWidget::acceptsItem(item))
             emit drillRequested(item->guid());
-        else emit navigateToItem(id);
+        else emit navigateToItem(ref.guid);
     });
     auto& manager = ProjectManager::instance();
     connect(&manager, &ProjectManager::itemPropertyChanged, this,
@@ -305,8 +310,9 @@ void MixingEditorWidget::buildRow(int index)
     variable->setSelectorTitle(tr("Select Variable"));
     variable->setRequired(false);
     variable->setClearSupport(true);
-    variable->setIsSelectable([this, index, generation](uint32_t id) {
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
+    variable->setIsSelectable([this, index, generation](const RefId& ref) {
+        if (ref.domain != RefDomain::ProjectObject) return false;
+        const auto* item = ProjectManager::instance().findItemByGuid(ref.guid);
         return isCurrent(generation) && item && item->comp<VVariable>()
             && (mixing_.rowIndexForVariable(item->guid()) < 0 || mixing_.rowIndexForVariable(item->guid()) == index);
     });
@@ -314,12 +320,13 @@ void MixingEditorWidget::buildRow(int index)
     setReference(variable, row.variable);
     connect(&ProjectManager::instance(), &ProjectManager::itemCreated, variable,
         [variable, guid = row.variable](ProjectItem* item) {
-            if (item && item->guid() == guid) variable->setCurrentObjectID(item->objectID);
+            if (item && item->guid() == guid) variable->setCurrentGuid(item->guid());
         });
-    connect(variable, &ObjectRefWidget::objectChanged, this, [this, variable, index, generation](uint32_t id) {
+    connect(variable, &ObjectRefWidget::refChanged, this, [this, variable, index, generation](const RefId& ref) {
         if (!isCurrent(generation)) return;
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
-        if ((id != 0 && !item) || !commitReplaceVariable(index, item ? item->guid() : QUuid{}))
+        const auto* item = ref.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(ref.guid) : nullptr;
+        if ((!ref.isNull() && !item) || !commitReplaceVariable(index, item ? item->guid() : QUuid{}))
             setReference(variable, mixing_.rows[index].variable);
     });
     layout->addWidget(variable);
@@ -363,19 +370,21 @@ void MixingEditorWidget::buildRow(int index)
         ref->setFilterTypes(ItemTypeCatalog::allowedChildTypesOf(ProjectItem::Type::Container));
         ref->setSelectorTitle(tr("Select Child"));
         ref->setDirectChildParentGuid(boundItem_->guid());
-        ref->setIsSelectable([this, index, child, generation](uint32_t id) {
-            const auto* item = ProjectManager::instance().findItemByObjectID(id);
+        ref->setIsSelectable([this, index, child, generation](const RefId& refId) {
+            if (refId.domain != RefDomain::ProjectObject) return false;
+            const auto* item = ProjectManager::instance().findItemByGuid(refId.guid);
             return isCurrent(generation) && item && eligibleChild(index, item->guid(), child);
         });
         ref->setEditGuard([this, generation] { return isCurrent(generation); });
         setReference(ref, target);
         connect(&ProjectManager::instance(), &ProjectManager::itemCreated, ref,
             [ref, target](ProjectItem* item) {
-                if (item && item->guid() == target) ref->setCurrentObjectID(item->objectID);
+                if (item && item->guid() == target) ref->setCurrentGuid(item->guid());
             });
-        connect(ref, &ObjectRefWidget::objectChanged, this, [this, index, child, generation, ref, target](uint32_t id) {
+        connect(ref, &ObjectRefWidget::refChanged, this, [this, index, child, generation, ref, target](const RefId& refId) {
             if (!isCurrent(generation)) return;
-            const auto* item = ProjectManager::instance().findItemByObjectID(id);
+            const auto* item = refId.domain == RefDomain::ProjectObject
+                ? ProjectManager::instance().findItemByGuid(refId.guid) : nullptr;
             if (!item || !commitReplaceChild(index, child, item->guid())) setReference(ref, target);
         });
         cell->addWidget(ref);
@@ -545,7 +554,7 @@ bool MixingEditorWidget::commit(const MixingDef& next, const QString& text)
     if (!candidate.setMixing(next, target))
         return false;
     const auto result = ActionManager::instance().execute(QStringLiteral("set_item_property"), QJsonObject{
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
         {QStringLiteral("property"), QStringLiteral("selections")},
         {QStringLiteral("value"), candidate.toJson()}, {QStringLiteral("undo_text"), text}}, ActionSource::GUI, this);
     return result.success;
@@ -670,12 +679,14 @@ void MixingEditorWidget::openChildSelector(int row, QWidget* anchor)
     ref->setDirectChildParentGuid(boundItem_->guid());
     const auto generation = generation_;
     ref->setEditGuard([this, generation] { return isCurrent(generation); });
-    ref->setIsSelectable([this, row, generation](uint32_t id) {
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
+    ref->setIsSelectable([this, row, generation](const RefId& refId) {
+        if (refId.domain != RefDomain::ProjectObject) return false;
+        const auto* item = ProjectManager::instance().findItemByGuid(refId.guid);
         return isCurrent(generation) && item && eligibleChild(row, item->guid());
     });
-    connect(ref, &ObjectRefWidget::objectChanged, this, [this, row, generation](uint32_t id) {
-        const auto* item = ProjectManager::instance().findItemByObjectID(id);
+    connect(ref, &ObjectRefWidget::refChanged, this, [this, row, generation](const RefId& refId) {
+        const auto* item = refId.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findItemByGuid(refId.guid) : nullptr;
         if (isCurrent(generation) && item) commitAddChild(row, item->guid());
     });
     ref->openSelector(anchor);

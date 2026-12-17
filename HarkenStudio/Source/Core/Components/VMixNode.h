@@ -74,7 +74,7 @@ public:
     float pitch  = 0.0f;
     FilterState filter;
 
-    uint32_t outputBusId     = 0;
+    QUuid    outputBusGuid;
     float    outputBusVolume = 0.0f;
     harken::studio::types::ObjectId outputBusRef{};
 
@@ -86,11 +86,11 @@ public:
         std::vector<Send> result;
         for (const auto& row : sends) {
             const auto route = row.forPlatform(scope);
-            result.push_back({route.targetBusID, dbToLinear(route.sendLevelDb), SendType::Send, false});
+            result.push_back({route.targetBusGuid, dbToLinear(route.sendLevelDb), SendType::Send, false});
         }
         for (const auto& row : sidechains) {
             const auto route = row.forPlatform(scope);
-            result.push_back({route.targetBusID, dbToLinear(route.sendLevelDb), SendType::Sidechain, route.duckTarget});
+            result.push_back({route.targetBusGuid, dbToLinear(route.sendLevelDb), SendType::Sidechain, route.duckTarget});
         }
         return result;
     }
@@ -185,22 +185,21 @@ inline const PropertySchema& VMixNode::schema()
           .get=[](const harken::studio::IComponent* c){
               const auto* m = static_cast<const VMixNode*>(c);
               const ProjectItem* h = m->hostItem();
-              if (h && h->type == ProjectItem::Type::Bus)
-              {
-                  const ProjectItem* p = h->parent();
-                  return QVariant(static_cast<qint64>(p ? p->objectID : 0));
-              }
-              return QVariant(static_cast<qint64>(m->outputBusId));
+              const QUuid guid = (h && h->type == ProjectItem::Type::Bus)
+                  ? (h->parent() ? h->parent()->guid() : QUuid())
+                  : m->outputBusGuid;
+              return QVariant(guid.isNull() ? QString() : guid.toString(QUuid::WithoutBraces));
           },
           .set=[](harken::studio::IComponent* c, const QVariant& v) -> bool {
               auto* m = static_cast<VMixNode*>(c);
               const ProjectItem* h = m->hostItem();
               if (h && (h->type == ProjectItem::Type::Bus
                   || PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(h->type))) return false;
-              m->outputBusId = v.toUInt();
+              m->outputBusGuid = v.metaType().id() == QMetaType::QUuid
+                  ? v.toUuid() : QUuid::fromString(v.toString());
               return true;
           },
-          .serializeWhen=[](const harken::studio::IComponent* c){ return static_cast<const VMixNode*>(c)->outputBusId != 0; } },
+          .serializeWhen=[](const harken::studio::IComponent* c){ return !static_cast<const VMixNode*>(c)->outputBusGuid.isNull(); } },
         { .field="outputBusRef", .type=PropType::ObjectRef, .label="Target", .section=PropertySection::Output,
           .flags={.serialize=false},
           .get=[](const harken::studio::IComponent* c) { return QVariant::fromValue(
@@ -224,7 +223,7 @@ inline const PropertySchema& VMixNode::schema()
           .serializeWhen=[](const harken::studio::IComponent* c){ return static_cast<const VMixNode*>(c)->outputBusVolume != 0.0f; } },
         { .field="sends", .type=PropType::List, .label="Sends", .section=PropertySection::Send,
           .elementSchema={
-              { .field="targetBusID", .type=PropType::ObjectRef, .label="Target", .def=0u,
+              { .field="targetBusID", .type=PropType::ObjectRef, .label="Target", .def=QString(),
                 .refFilter=static_cast<int>(ProjectItem::Type::Bus) },
               { .field="sendLevel", .type=PropType::Float, .label="Volume", .unit=" dB",
                 .min=HK_PACK_PROPERTY_SEND_LEVEL_MIN, .max=HK_PACK_PROPERTY_SEND_LEVEL_MAX, .def=0.0, .decimals=1,
@@ -241,7 +240,7 @@ inline const PropertySchema& VMixNode::schema()
           .serializeWhen=[](const harken::studio::IComponent* c){ return !static_cast<const VMixNode*>(c)->sends.empty(); } },
         { .field="sidechains", .type=PropType::List, .label="Sidechains", .section=PropertySection::Sidechain,
           .elementSchema={
-              { .field="targetBusID", .type=PropType::ObjectRef, .label="Target", .def=0u,
+              { .field="targetBusID", .type=PropType::ObjectRef, .label="Target", .def=QString(),
                 .refFilter=static_cast<int>(ProjectItem::Type::Bus) },
               { .field="sendLevel", .type=PropType::Float, .label="Volume", .unit=" dB",
                 .min=HK_PACK_PROPERTY_SEND_LEVEL_MIN, .max=HK_PACK_PROPERTY_SEND_LEVEL_MAX, .def=0.0, .decimals=1,

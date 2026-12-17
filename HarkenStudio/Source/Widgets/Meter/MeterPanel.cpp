@@ -135,13 +135,17 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
     spectrogramSpeedControl_->hide();
     connect(spectrogramSpeedControl_->binding(), &ParameterBinding::valueUpdated,
         this, &MeterPanel::setSpectrogramSpeed);
-    connect(busSelector_, &ObjectRefWidget::objectChanged, this, &MeterPanel::setBus);
+    connect(busSelector_, &ObjectRefWidget::refChanged, this, [this](const RefId& ref) {
+        const ProjectItem* bus = ref.domain == RefDomain::ProjectObject
+            ? ProjectManager::instance().findBusItem(ref.guid) : nullptr;
+        setBus(bus ? bus->guid() : QUuid());
+    });
     auto& projects = ProjectManager::instance();
-    connect(&projects, &ProjectManager::projectOpened, this, [this] { setBus(0); });
-    connect(&projects, &ProjectManager::projectClosed, this, [this] { setBus(0); });
+    connect(&projects, &ProjectManager::projectOpened, this, [this] { setBus(QUuid()); });
+    connect(&projects, &ProjectManager::projectClosed, this, [this] { setBus(QUuid()); });
     connect(&projects, &ProjectManager::itemDeleted, this, [this] {
-        if (busObjectID_ != 0 && !ProjectManager::instance().findBusItem(busObjectID_))
-            setBus(0);
+        if (!busGuid_.isNull() && !ProjectManager::instance().findBusItem(busGuid_))
+            setBus(QUuid());
     });
     refreshTimer_->setInterval(33);
     connect(refreshTimer_, &QTimer::timeout, this, &MeterPanel::refresh);
@@ -176,7 +180,7 @@ MeterPanel::MeterPanel(QWidget* parent, Presentation presentation)
         update();
     });
     connect(&FontManager::instance(), &FontManager::fontChanged, this, &MeterPanel::updatePresentation);
-    setBus(0);
+    setBus(QUuid());
     setMinimumSize(minimumSizeHint());
 }
 
@@ -235,7 +239,8 @@ void MeterPanel::updatePresentation()
 {
     const bool compact = presentation_ == Presentation::Embedded && !expandButton_->isChecked();
     modeSelector_->setVisible(presentation_ == Presentation::Standalone);
-    busSelector_->setVisible(!compact && ProjectManager::instance().findBusItem(busSelector_->currentObjectID()));
+    const ProjectItem* selectedBus = ProjectManager::instance().findBusItem(busSelector_->currentGuid());
+    busSelector_->setVisible(!compact && selectedBus != nullptr);
     masterLabel_->setVisible(!compact && busSelector_->isHidden());
     if (presentation_ == Presentation::Embedded) {
         auto& theme = ThemeManager::instance();
@@ -267,7 +272,7 @@ void MeterPanel::updatePresentation()
 QVariantMap MeterPanel::saveState() const
 {
     QVariantMap state;
-    if (const auto* bus = ProjectManager::instance().findBusItem(busObjectID_))
+    if (const auto* bus = ProjectManager::instance().findBusItem(busGuid_))
         state["busGuid"] = bus->guid().toString(QUuid::WithoutBraces);
     state["mode"] = static_cast<int>(mode_);
     state["loudnessMeasurement"] = static_cast<int>(loudnessMeasurement_);
@@ -279,8 +284,8 @@ QVariantMap MeterPanel::saveState() const
 
 void MeterPanel::restoreState(const QVariantMap& state)
 {
-    const auto* bus = ProjectManager::instance().findItemByGuid(QUuid::fromString(state.value("busGuid").toString()));
-    setBus(bus && bus->type == ProjectItem::Type::Bus ? bus->objectID : 0);
+    const auto* bus = ProjectManager::instance().findBusItem(QUuid::fromString(state.value("busGuid").toString()));
+    setBus(bus ? bus->guid() : QUuid());
     const auto exponent = [&state](const char* key) {
         const double value = state.value(key, 0.3).toDouble();
         return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0.3;
@@ -292,16 +297,16 @@ void MeterPanel::restoreState(const QVariantMap& state)
     setMode(static_cast<Mode>(state.value("mode", 0).toInt()));
 }
 
-void MeterPanel::setBus(uint32_t objectID)
+void MeterPanel::setBus(const QUuid& busGuid)
 {
     auto& projects = ProjectManager::instance();
-    auto* bus = projects.findBusItem(objectID);
-    if (objectID != 0 && (!bus || bus->type != ProjectItem::Type::Bus))
+    auto* bus = projects.findBusItem(busGuid);
+    if (!busGuid.isNull() && !bus)
         return;
     setDisplayPaused(false);
-    busObjectID_ = bus && bus != projects.getMasterBusItem() ? bus->objectID : 0;
-    busRuntimeId_ = busObjectID_ != 0 ? projects.busRuntimeHandle(bus) : harken::studio::types::ObjectId{};
-    busSelector_->setCurrentObjectID(bus ? bus->objectID : 0);
+    busGuid_ = bus && bus != projects.getMasterBusItem() ? bus->guid() : QUuid();
+    busRuntimeId_ = !busGuid_.isNull() ? projects.busRuntimeHandle(bus) : harken::studio::types::ObjectId{};
+    busSelector_->setCurrentGuid(bus ? bus->guid() : QUuid());
     updatePresentation();
     resetLevels();
     sampleLevels();
@@ -386,7 +391,7 @@ void MeterPanel::sampleLevels()
         return;
     float left = 0.0f;
     float right = 0.0f;
-    if (busObjectID_ == 0) {
+    if (busGuid_.isNull()) {
         engine.getMasterMeterPeak(left, right);
     } else if (engine.getBusMeterPeakById(busRuntimeId_, left, right)
                != harken::studio::bridge::IpcQueryStatus::Ok) {
@@ -456,7 +461,7 @@ void MeterPanel::sampleMeasurements()
             return;
         retryTimer_.start();
     }
-    const auto bus = busObjectID_ == 0 ? harken::studio::bridge::kEngineMasterBusId : busRuntimeId_;
+    const auto bus = busGuid_.isNull() ? harken::studio::bridge::kEngineMasterBusId : busRuntimeId_;
     const auto measurement = mode_ != Mode::Loudness ? harken::studio::bridge::MeterMeasurement::Spectrum
         : loudnessMeasurement_ == LoudnessMeasurement::Rms ? harken::studio::bridge::MeterMeasurement::Rms
         : harken::studio::bridge::MeterMeasurement::LufsMomentary;

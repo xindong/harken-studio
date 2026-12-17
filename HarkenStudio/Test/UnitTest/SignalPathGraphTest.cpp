@@ -64,7 +64,6 @@ protected:
         auto item = project.registry().create(
             type, QString::fromLatin1(name),
             harken::studio::authoringUuid(harkentest::StudioObjectId(id)));
-        item->objectID = id;
         auto* result = item.get();
         if (parent) {
             item->parentRef = {type == T::Bus ? ParentRef::Kind::Bus : ParentRef::Kind::Item,

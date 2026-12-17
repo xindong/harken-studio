@@ -75,25 +75,24 @@ enum class RefJsonScope : uint8_t
 
 struct RefJsonCodec
 {
-    std::function<QJsonObject(uint32_t, std::optional<ProjectItem::Type>)> persistentReference;
     std::function<QJsonObject(harken::studio::types::ObjectId, ProjectItem::Type)> persistentRuntimeReference;
     std::function<QJsonObject(const QUuid&, std::optional<ProjectItem::Type>)> persistentGuidReference;
-    std::function<bool(const QJsonValue&, std::optional<ProjectItem::Type>, uint32_t*, QString*)>
-        transientReference;
+    std::function<bool(const QJsonValue&, std::optional<ProjectItem::Type>, QUuid*)>
+        transientGuidReference;
     std::function<bool(const QJsonValue&, ProjectItem::Type, harken::studio::types::ObjectId*)>
         transientRuntimeReference;
-    std::function<std::optional<ProjectItem::Type>(uint32_t)> targetTypeForObjectId;
+    std::function<std::optional<ProjectItem::Type>(const QUuid&)> targetTypeForGuid;
     std::function<void(const QString&)> setError;
 };
 
 struct RefDeleteContext
 {
     const QSet<QUuid>& deletedGuids;
+    const QHash<QUuid, const ProjectItem*>& deletedItemsByGuid;
     const std::set<harken::studio::project_schema::AuthoringGuid>& deletedFieldGroupGuids;
-    const QHash<uint32_t, const ProjectItem*>& deletedObjects;
     harken::studio::project_schema::AuthoringGuid fallbackBusGuid;
-    uint32_t fallbackBusObjectId = 0;
-    std::function<void(ProjectItem*, uint32_t)> setOutputBus;
+    QUuid fallbackBusItemGuid;
+    std::function<void(ProjectItem*, const QUuid&)> setOutputBus;
     std::function<void(ProjectItem*, const QString&)> notifyPropertyChanged;
     std::function<void(ProjectItem*, const QString&)> cancelPropertyEdit;
     std::function<void(ProjectItem*)> notifyBusSendChanged;
@@ -101,8 +100,8 @@ struct RefDeleteContext
 
 struct RefRestoreContext
 {
-    std::function<ProjectItem*(uint32_t)> findByObjectId;
-    std::function<void(ProjectItem*, uint32_t)> setOutputBus;
+    std::function<ProjectItem*(const QUuid&)> findByGuid;
+    std::function<void(ProjectItem*, const QUuid&)> setOutputBus;
     std::function<void(ProjectItem*, const QString&)> notifyPropertyChanged;
     std::function<void(ProjectItem*, const QString&)> cancelPropertyEdit;
     std::function<void(ProjectItem*)> notifyBusSendRestored;
@@ -115,7 +114,6 @@ struct RefFieldSpec
     const char* name = "";
     ProjectItem::Type targetType = ProjectItem::Type::None;
     void (*extract)(const ProjectItem&,
-                    const std::function<QUuid(uint32_t)>&,
                     const std::function<void(const ObjectReference&)>&) = nullptr;
     bool (*rewriteJson)(RefJsonScope, QJsonValue&, bool, const RefJsonCodec&) = nullptr;
     void (*scrubFieldGroup)(DefinitionFieldGroups&, bool, const RefDeleteContext&) = nullptr;
@@ -151,7 +149,6 @@ public:
     ProjectItem* callable(ProjectItem::Type type, const QString& name) const;
     const std::vector<ObjectReference>& referencesFrom(const QUuid& guid) const;
     const std::vector<ObjectReference>& referencesTo(const QUuid& guid) const;
-    QUuid guidForObjectId(uint32_t objectId) const;
     QString displayName(const QUuid& guid) const;
 
     bool empty() const { return entries_.isEmpty(); }
@@ -171,12 +168,11 @@ public:
     void touch(const QSet<QUuid>& guids);
 
     bool loadFromProject(const ProjectData& project, QString* error = nullptr,
-                         bool strictObjectIds = false, bool buildReferences = true);
+                         bool strictValidation = false, bool buildReferences = true);
     static bool validateProject(const ProjectData& project, QString* error = nullptr,
-                                bool strictObjectIds = false);
+                                bool strictValidation = false);
     static void forEachItemReference(
         const ProjectItem& item,
-        const std::function<QUuid(uint32_t)>& resolveObjectId,
         const std::function<void(const ObjectReference&)>& visitor);
 
     void clear();
@@ -231,7 +227,6 @@ private:
     QHash<QString, QUuid> callableNames_;
     QHash<QUuid, QVector<QUuid>> ownedSubobjects_;
     QHash<QUuid, size_t> rootBindingIndices_;
-    QHash<uint32_t, QUuid> objectIdToGuid_;
     QHash<QUuid, ForwardRefBucket> forwardRefs_;
     QHash<QUuid, ReverseRefBucket> reverseRefs_;
 };

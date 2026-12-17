@@ -1147,8 +1147,7 @@ ActionTargetResolution resolveActionTarget(
     QString* error, const CurrentWorldBuildOptions* options)
 {
     const auto resolved = EditorUtils::resolveActionStepTarget(
-        source.type, source.targetObjectID, source.targetName, lookup,
-        owner.objectID);
+        source.type, source.targetGuid, lookup, owner.guid());
     if (resolved.state != EditorUtils::ActionTargetState::Resolved) {
         if (options && options->skipEmptyActionSteps
             && resolved.state == EditorUtils::ActionTargetState::Empty)
@@ -1156,8 +1155,8 @@ ActionTargetResolution resolveActionTarget(
         setError(error, QStringLiteral("Action step target is unresolved"));
         return ActionTargetResolution::Invalid;
     }
-    const auto item = index.byObjectId.find(resolved.objectID);
-    if (item == index.byObjectId.end() || item->second == nullptr
+    const auto item = index.byQtGuid.find(resolved.guid);
+    if (item == index.byQtGuid.end() || item->second == nullptr
         || harken::studio::types::IsNull(item->second->runtimeId())) {
         setError(error, QStringLiteral("Action step target is invalid"));
         return ActionTargetResolution::Invalid;
@@ -1185,44 +1184,28 @@ ActionTargetResolution resolveActionTarget(
 }
 
 ProjectItem* findActionQuantizeReference(
-    const VActionStep& source, const ProjectIndex& index,
-    const EditorUtils::ActionTargetLookup& lookup)
+    const VActionStep& source, const ProjectIndex& index)
 {
-    ProjectItem* item = nullptr;
-    if (source.quantize.referenceObjectID != 0) {
-        const auto exact = index.byObjectId.find(
-            source.quantize.referenceObjectID);
-        if (exact != index.byObjectId.end())
-            item = exact->second;
-    } else if (!source.quantize.referenceName.isEmpty()) {
-        const auto resolved = EditorUtils::resolveActionStepTarget(
-            VActionStep::Type::Play, 0, source.quantize.referenceName,
-            lookup);
-        if (resolved.state == EditorUtils::ActionTargetState::Resolved) {
-            const auto rebound = index.byObjectId.find(resolved.objectID);
-            if (rebound != index.byObjectId.end())
-                item = rebound->second;
-        }
-    }
-    return item;
+    if (source.quantize.referenceGuid.isNull())
+        return nullptr;
+    const auto exact = index.byQtGuid.find(source.quantize.referenceGuid);
+    return exact != index.byQtGuid.end() ? exact->second : nullptr;
 }
 
 ActionTargetResolution resolveActionQuantizeReference(
     const VActionStep& source, const ProjectIndex& index,
     const std::unordered_set<ProjectItem*>& included,
     const std::unordered_set<ProjectItem*>& languageUnavailable,
-    const EditorUtils::ActionTargetLookup& lookup,
     harkencurrentworldcompiler::ActionObjectRefAuthoringV1* reference,
     QString* error)
 {
     if (source.quantize.timing == QuantizeTiming::Immediate
         || (source.type == VActionStep::Type::Stop
-            && source.quantize.referenceObjectID == 0
-            && source.quantize.referenceName.isEmpty())) {
+            && source.quantize.referenceGuid.isNull())) {
         return ActionTargetResolution::Resolved;
     }
 
-    ProjectItem* item = findActionQuantizeReference(source, index, lookup);
+    ProjectItem* item = findActionQuantizeReference(source, index);
     if (item && included.find(item) == included.end()
         && languageUnavailable.find(item) != languageUnavailable.end())
         return ActionTargetResolution::Skipped;
@@ -1267,17 +1250,14 @@ ActionBuildClosure actionBuildClosure(
                 if (const auto* action = item->comp<VAction>()) {
                     for (const VActionStep& step : action->steps) {
                         const auto target = EditorUtils::resolveActionStepTarget(
-                            step.type, step.targetObjectID, step.targetName,
-                            lookup, item->objectID);
-                        const auto found = index.byObjectId.find(target.objectID);
-                        if (target.state == EditorUtils::ActionTargetState::Resolved
-                            && found != index.byObjectId.end())
-                            self(found->second, true, self);
+                            step.type, step.targetGuid, lookup, item->guid());
+                        if (target.state == EditorUtils::ActionTargetState::Resolved)
+                            self(byGuid(target.guid), true, self);
                         if ((step.type == VActionStep::Type::Play
                              || step.type == VActionStep::Type::Stop
                              || step.type == VActionStep::Type::PostAction)
                             && step.quantize.timing != QuantizeTiming::Immediate)
-                            self(findActionQuantizeReference(step, index, lookup), true, self);
+                            self(findActionQuantizeReference(step, index), true, self);
                     }
                 }
             } else if (item->type == ProjectItem::Type::Variable) {
@@ -1362,9 +1342,9 @@ bool appendActionPrograms(
                 if (targetResolution == ActionTargetResolution::Invalid) {
                     const QString reason = error && !error->isEmpty()
                         ? *error : QStringLiteral("target is invalid");
-                    const QString target = !sourceStep.targetName.isEmpty()
-                        ? sourceStep.targetName
-                        : QString::number(sourceStep.targetObjectID);
+                    const auto* targetRecord = lookup.findByGuid(sourceStep.targetGuid);
+                    const QString target = targetRecord ? targetRecord->name
+                        : sourceStep.targetGuid.toString(QUuid::WithoutBraces);
                     setError(error, QStringLiteral(
                         "Action '%1' step %2 (%3 target '%4'): %5")
                         .arg(item->name()).arg(stepIndex)
@@ -1380,9 +1360,9 @@ bool appendActionPrograms(
                     || sourceStep.type == VActionStep::Type::Stop
                     || sourceStep.type == VActionStep::Type::PostAction;
                 if (hasQuantize && sourceStep.quantize.timing != QuantizeTiming::Immediate) {
-                    const QString target = !sourceStep.targetName.isEmpty()
-                        ? sourceStep.targetName
-                        : QString::number(sourceStep.targetObjectID);
+                    const auto* targetRecord = lookup.findByGuid(sourceStep.targetGuid);
+                    const QString target = targetRecord ? targetRecord->name
+                        : sourceStep.targetGuid.toString(QUuid::WithoutBraces);
                     if (sourceStep.quantize.timing == QuantizeTiming::EntryMarker
                         || (sourceStep.type == VActionStep::Type::Play
                             && sourceStep.quantize.timing == QuantizeTiming::ExitMarker)) {
@@ -1416,16 +1396,16 @@ bool appendActionPrograms(
                     step.quantizeTiming = *timing;
                     step.ifSilent = *ifSilent;
                     const auto referenceResolution = resolveActionQuantizeReference(
-                        sourceStep, index, included, languageUnavailable, lookup,
+                        sourceStep, index, included, languageUnavailable,
                         &step.quantizeReference, error);
                     if (referenceResolution == ActionTargetResolution::Skipped)
                         continue;
                     if (referenceResolution == ActionTargetResolution::Invalid) {
                         const QString reason = error && !error->isEmpty()
                             ? *error : QStringLiteral("quantize reference is invalid");
-                        const QString reference = !sourceStep.quantize.referenceName.isEmpty()
-                            ? sourceStep.quantize.referenceName
-                            : QString::number(sourceStep.quantize.referenceObjectID);
+                        const auto* refRecord = lookup.findByGuid(sourceStep.quantize.referenceGuid);
+                        const QString reference = refRecord ? refRecord->name
+                            : sourceStep.quantize.referenceGuid.toString(QUuid::WithoutBraces);
                         setError(error, QStringLiteral(
                             "Action '%1' step %2 (%3 quantize reference '%4'): %5")
                             .arg(item->name()).arg(stepIndex)
@@ -1561,8 +1541,8 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         ? (options->actionRoot ? options->actionRoot : options->definitionRoot)
         : nullptr;
     if (closureRoot) {
-        const auto root = index.byObjectId.find(closureRoot->objectID);
-        if (root == index.byObjectId.end() || root->second != closureRoot
+        const auto root = index.byQtGuid.find(closureRoot->guid());
+        if (root == index.byQtGuid.end() || root->second != closureRoot
             || (options->actionRoot
                 && closureRoot->type != ProjectItem::Type::Action)) {
             setError(error, QStringLiteral("Current World build root is invalid"));
@@ -1757,11 +1737,9 @@ buildCurrentWorldSyncRequestForContext(ProjectData& project, PlatformScope scope
         for (const auto& authored : mix->sidechains) {
             const auto route = authored.forPlatform(scope);
             if (!route.duckTarget) continue;
-            const auto handle = route.targetBusID;
-            const auto* target = request->identityIndex->findBySourceHandle(
-                harken::studio::project_schema::RuntimeIdentityKindV1::Bus,
-                handle == kMasterBusID ? project.busses().front().rootItem->objectID : static_cast<std::uint32_t>(handle));
-            if (!target) {
+            const auto* target = route.targetBusGuid.isNull() ? nullptr
+                : request->identityIndex->find(runtimeObjectId(route.targetBusGuid));
+            if (!target || target->kind != harken::studio::project_schema::RuntimeIdentityKindV1::Bus) {
                 setError(error, QStringLiteral("Bus Ducking target identity is missing"));
                 return {};
             }

@@ -27,11 +27,11 @@ QJsonObject IPCServer::handleGetContainerInfo(const QJsonObject& args)
     if (!containerPath.isEmpty() && containerID != 0)
     {
         ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-        ProjectItem* byID = findItemByObjectIDInProject(project, containerID);
+        ProjectItem* byID = findItemByLegacyHandle(project, containerID);
         if (byPath && byID && byPath != byID)
             return errorResponse("INVALID_ARGS", "path and object_id refer to different items");
     }
-    ProjectItem* container = resolveItemByPathOrObjectID(project, containerPath, containerID);
+    ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
 
     if (!container)
     {
@@ -48,7 +48,7 @@ QJsonObject IPCServer::handleGetContainerInfo(const QJsonObject& args)
         childObj["name"] = child->name();
         childObj["type"] = itemTypeToString(child->type);
         childObj["object_id"] = static_cast<qint64>(itemShortID(child.get()));
-        childObj["authoring_handle"] = static_cast<qint64>(child->objectID);
+        childObj["authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, child.get()));
         childObj["source_id"] = static_cast<qint64>(child->sourceID);
         childObj["path"] = buildItemFullPath(project, child.get());
         children.append(childObj);
@@ -58,7 +58,7 @@ QJsonObject IPCServer::handleGetContainerInfo(const QJsonObject& args)
     result["name"] = container->name();
     result["type"] = itemTypeToString(container->type);
     result["object_id"] = static_cast<qint64>(itemShortID(container));
-    result["authoring_handle"] = static_cast<qint64>(container->objectID);
+    result["authoring_handle"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, container));
     result["path"] = buildItemFullPath(project, container);
     result["asset_path"] = container->type == ProjectItem::Type::Sound ? container->sourcePath
         : container->parent() ? QString{} : project->itemFolderPath(container);

@@ -79,8 +79,8 @@ TEST(PlatformLocalState, EveryStoreKeepsEqualLocalValuesAndRestoresHistory)
     busEffect.custom.parameters = {0.0f, 20.0f};
     auto layerEffect = busEffect;
     layerEffect.guid = row();
-    ASSERT_TRUE(restoreBusSendState(*bus, {bus->guid(), {{busSend, target->objectID, -6.0f, false, {}}},
-                                           {{busSidechain, target->objectID, -3.0f, true, {}}}}));
+    ASSERT_TRUE(restoreBusSendState(*bus, {bus->guid(), {{busSend, target->guid(), -6.0f, false, {}}},
+                                           {{busSidechain, target->guid(), -3.0f, true, {}}}}));
     ASSERT_TRUE(bus->comp<VMixNode>()->effects.replace({busEffect}));
     const auto targetGuid = toFieldGroupGuid(target->guid());
     layer->fieldGroups.send.shared = {FieldGroupMode::Local,

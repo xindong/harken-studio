@@ -157,7 +157,7 @@ protected:
         ASSERT_NE(sound, nullptr);
         ASSERT_NE(action, nullptr);
         VActionStep step;
-        step.targetObjectID = sound->objectID;
+        step.targetGuid = sound->guid();
         action->comp<VAction>()->steps.push_back(step);
         source = addAsset(101, 0.3f);
         auto* component = sound->comp<VSound>();
@@ -229,7 +229,7 @@ protected:
     QString contentPath(const std::vector<ProjectPackExporter::PackBuildRecord>& records)
     {
         for (const auto& record : records)
-            if (record.objectID == action->objectID) return record.outputPath;
+            if (record.objectGuid == action->guid()) return record.outputPath;
         return {};
     }
 
@@ -259,7 +259,7 @@ TEST_F(ProjectPlatformBuild, LeasedProjectBuildsAfterTheActiveProjectCloses)
     const auto projectLease = manager().currentProjectLease();
     const auto snapshot = ProjectBuildSnapshot::capture(*projectLease);
     ASSERT_TRUE(snapshot);
-    const auto oldActionId = action->objectID;
+    const auto oldActionGuid = action->guid();
     ASSERT_TRUE(manager().closeProject());
     sound = nullptr;
     action = nullptr;
@@ -270,8 +270,8 @@ TEST_F(ProjectPlatformBuild, LeasedProjectBuildsAfterTheActiveProjectCloses)
     std::vector<ProjectPackExporter::PackBuildRecord> records;
     const auto result = exporter.ExportAllPacks(snapshot->project, directory.filePath("Closed"), options, &records);
     ASSERT_TRUE(result.success) << result.error.toStdString();
-    const auto record = std::find_if(records.begin(), records.end(), [oldActionId](const auto& value) {
-        return value.objectID == oldActionId;
+    const auto record = std::find_if(records.begin(), records.end(), [oldActionGuid](const auto& value) {
+        return value.objectGuid == oldActionGuid;
     });
     ASSERT_NE(record, records.end());
     const auto content = bytes(record->outputPath);

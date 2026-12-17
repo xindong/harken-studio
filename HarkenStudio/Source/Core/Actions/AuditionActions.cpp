@@ -1,5 +1,6 @@
 
 #include "../CommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../CommandArgumentValidator.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
@@ -372,7 +373,7 @@ void registerAuditionActions(ActionManager& mgr,
             const qint64 handle = args[QStringLiteral("authoring_handle")].toInteger(0);
             if (handle <= 0)
                 return {false, {}, "INVALID_PARAM", "authoring_handle required"};
-            ProjectItem* item = ProjectManager::instance().findItemByObjectID(
+            ProjectItem* item = LegacySessionHandles::findItemInCurrentProject(
                 static_cast<uint32_t>(handle));
             if (!item || item->type != ProjectItem::Type::Container)
                 return {false, {}, "INVALID_PARAM", "selected item is not a Container"};

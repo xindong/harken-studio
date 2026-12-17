@@ -163,10 +163,11 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
     {
         for (const auto& action : actionComponent->steps)
         {
+            const ProjectItem* target = project ? project->registry().item(action.targetGuid) : nullptr;
             QJsonObject actionObj;
             actionObj["type"] = action.typeString();
-            actionObj["target"] = action.targetName;
-            actionObj["target_object_id"] = static_cast<qint64>(action.targetObjectID);
+            actionObj["target"] = target ? target->name() : QString();
+            actionObj["target_object_id"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, target));
             actionObj["delay"] = static_cast<double>(action.delay);
             actionObj["fade_time"] = static_cast<double>(action.fadeTime);
             actionsArray.append(actionObj);
@@ -179,7 +180,7 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
         {"actions", actionsArray},
         {"steps", actionComponent ? ActionStepEditing::stepsToJson(actionComponent->steps) : QJsonArray{}},
         {"object_id", static_cast<qint64>(itemShortID(actionItem))},
-        {"authoring_handle", static_cast<qint64>(actionItem->objectID)}
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, actionItem))}
     });
 }
 
@@ -391,8 +392,8 @@ QJsonObject IPCServer::handleGetSignalChain(const QJsonObject& args)
     }
 
     QString path = args["path"].toString();
-    uint32_t objectID = static_cast<uint32_t>(args["object_id"].toInteger());
-    ProjectItem* item = resolveItemByPathOrObjectID(project, path, objectID);
+    uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger());
+    ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
     if (!item) {
         result["status"] = "error";
         result["code"] = "HARKEN_ERR_NOT_FOUND";
@@ -427,28 +428,35 @@ QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
         return errorResponse("HARKEN_ERR_NO_PROJECT", "No project is open");
     }
 
-    uint32_t objectID = static_cast<uint32_t>(args["object_id"].toInteger());
-    if (objectID == 0) {
+    uint32_t targetHandle = static_cast<uint32_t>(args["object_id"].toInteger());
+    ProjectItem* targetItem = nullptr;
+    if (targetHandle != 0) {
+        targetItem = findItemByLegacyHandle(project, targetHandle);
+    } else {
         QString path = args["path"].toString();
         if (!path.isEmpty()) {
-            ProjectItem* item = resolveItemByPathOrObjectID(project, path, 0);
-            if (item) objectID = item->objectID;
+            targetItem = resolveItemByPathOrHandle(project, path, 0);
+            if (targetItem)
+                targetHandle = LegacySessionHandles::handleFor(project, targetItem);
         }
     }
 
-    if (objectID == 0) {
+    if (targetHandle == 0) {
         return errorResponse("HARKEN_ERR_MISSING_PARAM",
                              "object_id or path required",
                              "Provide object_id (uint32) or path (string)");
     }
 
-    auto refs = ProjectManager::findReferencingActions(project, objectID);
+    const auto refs = targetItem
+        ? ProjectManager::findReferencingActions(project, targetItem->guid())
+        : std::vector<ProjectManager::ActionReference>{};
 
     QJsonArray actions;
     for (const auto& ref : refs) {
         QJsonObject action;
         action["actionName"] = ref.actionName;
-        action["actionObjectID"] = static_cast<qint64>(ref.actionObjectID);
+        action["actionObjectID"] = static_cast<qint64>(
+            LegacySessionHandles::handleFor(project, ref.actionGuid));
         action["actionType"] = ref.actionType;
         actions.append(action);
     }
@@ -456,7 +464,7 @@ QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
     QJsonObject result;
     result["status"] = "ok";
     result["result"] = QJsonObject{
-        {"objectID", static_cast<qint64>(objectID)},
+        {"objectID", static_cast<qint64>(targetHandle)},
         {"count", static_cast<int>(refs.size())},
         {"actions", actions}
     };

@@ -94,7 +94,7 @@ SignalPathGraph buildProjectSignalPathGraph(const ProjectData& project, FieldGro
 {
     const PlatformScope scope = platform ? PlatformScope{fromFieldGroupGuid(*platform)} : std::nullopt;
     std::vector<SignalPathIdentity> sources;
-    std::vector<uint32_t> busRoots;
+    std::vector<QUuid> busRoots;
     for (const auto* binding : project.allFileBindings()) {
         const auto* root = binding->rootItem.get();
         if (!root) continue;
@@ -102,7 +102,7 @@ SignalPathGraph buildProjectSignalPathGraph(const ProjectData& project, FieldGro
         if (bucket == ItemTypeCatalog::Bucket::Layers) {
             collectPaths(*root, {}, sources, scope);
         } else if (bucket == ItemTypeCatalog::Bucket::Busses) {
-            busRoots.push_back(root->objectID);
+            busRoots.push_back(root->guid());
         }
     }
     return buildSignalPathGraph(project, sources, platform, busRoots, std::move(groups));
@@ -131,13 +131,13 @@ SignalPathGraph buildSignalPathGraphForScopes(
         }
     }
     std::vector<SignalPathIdentity> sources;
-    std::vector<uint32_t> busRoots;
+    std::vector<QUuid> busRoots;
     QSet<QUuid> busGuids;
     for (const auto& scope : scopes) {
         const auto* root = objects.value(scope.objectGuid);
         if (!root) continue;
         if (root->type == ProjectItemType::Bus) {
-            busRoots.push_back(root->objectID);
+            busRoots.push_back(root->guid());
             busGuids.insert(root->guid());
             continue;
         }

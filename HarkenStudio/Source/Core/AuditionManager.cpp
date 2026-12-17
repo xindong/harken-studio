@@ -64,8 +64,7 @@ bool actionHasAuthoredPlayableStep(const harken::studio::ProjectItem& item)
     const auto lookup = harken::studio::EditorUtils::makeProjectTargetLookup(*project);
     for (const auto& step : action->steps) {
         const auto resolved = harken::studio::EditorUtils::resolveActionStepTarget(
-            step.type, step.targetObjectID, step.targetName, lookup,
-            item.objectID);
+            step.type, step.targetGuid, lookup, item.guid());
         if (resolved.state != harken::studio::EditorUtils::ActionTargetState::Empty
             && resolved.state != harken::studio::EditorUtils::ActionTargetState::Dangling)
             return true;

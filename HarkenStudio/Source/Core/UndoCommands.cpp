@@ -478,7 +478,6 @@ DeleteProjectItemCommand::DeleteProjectItemCommand(
     itemName_ = item->name();
     itemType_ = item->type;
     sourceID_ = item->sourceID;
-    objectID_ = item->objectID;
 
     if (parent_) {
         for (size_t i = 0; i < parent_->children().size(); ++i) {
@@ -954,7 +953,7 @@ MoveItemCommand::MoveItemCommand(
     if (item->type == ProjectItem::Type::Bus && newParent
         && newParent->type == ProjectItem::Type::Bus) {
         const auto before = captureBusSendState(*item);
-        const auto after = withoutOutputConflicts(*before, newParent->objectID);
+        const auto after = withoutOutputConflicts(*before, newParent->guid());
         if (after != *before) {
             sendsBeforeMove_.push_back(*before);
             sendsAfterMove_.push_back(after);
@@ -1043,7 +1042,7 @@ bool MoveItemCommand::apply(bool redo)
     if (!replacementSends.empty()) {
         item_->markDirty();
         manager.applyBusRuntimeState(item_);
-        emit manager.busChanged(item_->objectID, QStringLiteral("send"));
+        emit manager.busChanged(item_->guid(), QStringLiteral("send"));
     }
     emit manager.itemMoved(item_, previousParent, item_->parent());
     return true;
@@ -1454,15 +1453,15 @@ bool ContainerPropertyChangeCommand::mergeWith(const UndoCommand* other)
 
 
 BusPropertyChangeCommand::BusPropertyChangeCommand(
-    uint32_t busID,
+    const QUuid& busGuid,
     const QString& propertyName,
     const QVariant& oldValue,
     const QVariant& newValue,
-    std::function<void(uint32_t, const QVariant&)> applyFn,
+    std::function<void(const QUuid&, const QVariant&)> applyFn,
     const QString& text,
     UndoCommand* parent)
     : UndoCommand(text.isEmpty() ? QObject::tr("Change Bus %1").arg(propertyName) : text, parent)
-    , objectID_(busID)
+    , busGuid_(busGuid)
     , propertyName_(propertyName)
     , oldValue_(oldValue)
     , newValue_(newValue)
@@ -1473,9 +1472,9 @@ BusPropertyChangeCommand::BusPropertyChangeCommand(
 void BusPropertyChangeCommand::undo()
 {
     if (applyFn_) {
-        applyFn_(objectID_, oldValue_);
+        applyFn_(busGuid_, oldValue_);
         if (auto* project = ProjectManager::instance().currentProject())
-            project->registry().touch(project->registry().guidForObjectId(objectID_));
+            project->registry().touch(busGuid_);
     }
 }
 
@@ -1486,9 +1485,9 @@ void BusPropertyChangeCommand::redo()
         return;
     }
     if (applyFn_) {
-        applyFn_(objectID_, newValue_);
+        applyFn_(busGuid_, newValue_);
         if (auto* project = ProjectManager::instance().currentProject())
-            project->registry().touch(project->registry().guidForObjectId(objectID_));
+            project->registry().touch(busGuid_);
     }
 }
 
@@ -1498,7 +1497,7 @@ bool BusPropertyChangeCommand::mergeWith(const UndoCommand* other)
         return false;
     
     auto cmd = static_cast<const BusPropertyChangeCommand*>(other);
-    if (cmd->objectID_ != objectID_ || cmd->propertyName_ != propertyName_)
+    if (cmd->busGuid_ != busGuid_ || cmd->propertyName_ != propertyName_)
         return false;
     
     newValue_ = cmd->newValue_;
@@ -1506,13 +1505,13 @@ bool BusPropertyChangeCommand::mergeWith(const UndoCommand* other)
 }
 
 BusSendCommand::BusSendCommand(
-    uint32_t busID, uint32_t targetBusID,
+    const QUuid& busGuid, const QUuid& targetBusGuid,
     float sendLevel, bool isAdd,
-    std::function<void(uint32_t, uint32_t, float)> addFn,
-    std::function<void(uint32_t, uint32_t)> removeFn,
+    std::function<void(const QUuid&, const QUuid&, float)> addFn,
+    std::function<void(const QUuid&, const QUuid&)> removeFn,
     const QString& text, UndoCommand* parent)
     : UndoCommand(text.isEmpty() ? (isAdd ? "Add Send" : "Remove Send") : text, parent)
-    , objectID_(busID), targetBusId_(targetBusID)
+    , busGuid_(busGuid), targetBusGuid_(targetBusGuid)
     , sendLevel_(sendLevel)
     , isAdd_(isAdd)
     , addFn_(std::move(addFn)), removeFn_(std::move(removeFn))
@@ -1522,12 +1521,12 @@ BusSendCommand::BusSendCommand(
 void BusSendCommand::undo()
 {
     if (isAdd_) {
-        removeFn_(objectID_, targetBusId_);
+        removeFn_(busGuid_, targetBusGuid_);
     } else {
-        addFn_(objectID_, targetBusId_, sendLevel_);
+        addFn_(busGuid_, targetBusGuid_, sendLevel_);
     }
     if (auto* project = ProjectManager::instance().currentProject())
-        project->registry().touch(project->registry().guidForObjectId(objectID_));
+        project->registry().touch(busGuid_);
 }
 
 void BusSendCommand::redo()
@@ -1538,12 +1537,12 @@ void BusSendCommand::redo()
     }
 
     if (isAdd_) {
-        addFn_(objectID_, targetBusId_, sendLevel_);
+        addFn_(busGuid_, targetBusGuid_, sendLevel_);
     } else {
-        removeFn_(objectID_, targetBusId_);
+        removeFn_(busGuid_, targetBusGuid_);
     }
     if (auto* project = ProjectManager::instance().currentProject())
-        project->registry().touch(project->registry().guidForObjectId(objectID_));
+        project->registry().touch(busGuid_);
 }
 
 

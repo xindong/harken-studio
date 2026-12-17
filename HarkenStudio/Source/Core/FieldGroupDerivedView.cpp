@@ -21,7 +21,7 @@ bool refreshFieldGroupDerivedViews(ProjectData& project)
     FieldGroupResolver resolver(view.definitions, masterGuid);
     struct Pending {
         ProjectItem* item;
-        uint32_t busId;
+        QUuid busGuid;
         harken::studio::types::ObjectId busRef;
         float outputVolume;
         std::vector<BusRoute> sends;
@@ -59,17 +59,17 @@ bool refreshFieldGroupDerivedViews(ProjectData& project)
                 return false;
             attenuationRef = attenuation->second->runtimeId();
         }
-        Pending row{source->byGuid.at(definition.guid), bus->second->objectID,
+        Pending row{source->byGuid.at(definition.guid), bus->second->guid(),
                     bus->second->runtimeId(), outputFields.outputBusVolume, {}, {}, rating,
                     attenuationRef};
-        const auto busId = [&](harken::studio::project_schema::AuthoringGuid guid) -> std::optional<uint32_t> {
+        const auto busGuid = [&](harken::studio::project_schema::AuthoringGuid guid) -> std::optional<QUuid> {
             const auto target = source->byGuid.find(guid);
             if (target == source->byGuid.end() || target->second->type != ProjectItem::Type::Bus) return std::nullopt;
-            return target->second->objectID;
+            return target->second->guid();
         };
         const auto derive = [&](const auto& rows, std::vector<BusRoute>& routes) {
             for (const auto& authored : rows) {
-                const auto target = busId(authored.targetBusID);
+                const auto target = busGuid(authored.targetBusID);
                 if (!target) return false;
                 BusRoute route{fromFieldGroupGuid(authored.id), *target, authored.sendLevel, false, {}};
                 if constexpr (requires { authored.duckTarget; }) route.duckTarget = authored.duckTarget;
@@ -90,7 +90,7 @@ bool refreshFieldGroupDerivedViews(ProjectData& project)
     }
     for (auto& row : pending) {
         if (auto* mix = row.item->comp<VMixNode>()) {
-            mix->outputBusId = row.busId;
+            mix->outputBusGuid = row.busGuid;
             mix->outputBusRef = row.busRef;
             mix->outputBusVolume = row.outputVolume;
             mix->sends = std::move(row.sends);

@@ -195,8 +195,8 @@ void IPCServer::registerAssetHandlers()
                             : (issue.severity == ProjectPackExporter::ValidationIssue::Warning) ? "warning"
                             : "info";
             obj["message"] = issue.message;
-            if (issue.objectID != 0)
-                obj["objectID"] = QString("0x%1").arg(issue.objectID, 8, 16, QChar('0'));
+            if (!issue.objectGuid.isNull())
+                obj["objectGuid"] = issue.objectGuid.toString(QUuid::WithoutBraces);
             issues.append(obj);
         }
         result["issues"] = issues;
@@ -419,7 +419,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                     break;
                 }
                 generationRecords.push_back({
-                    record.packName, record.objectID, source, record.platform,
+                    record.packName, record.objectGuid, source, record.platform,
                     record.language,
                     record.success,
                     record.omitted ? QStringLiteral("Skipped")
@@ -438,7 +438,7 @@ QJsonObject IPCServer::handleExportPack(const QJsonObject& args)
                 })) {
                 generationRecords.push_back({
                     actionName.isEmpty() ? QStringLiteral("Pack export") : actionName,
-                    0u, actionName.isEmpty() ? QStringLiteral("Export") : QStringLiteral("Action"),
+                    QUuid(), actionName.isEmpty() ? QStringLiteral("Export") : QStringLiteral("Action"),
                     platform, exportOpts.language, false,
                     result.canceled ? QStringLiteral("Canceled") : QStringLiteral("Failed"),
                     platformDir, result.globalWarnings.join(QLatin1Char('\n')),
@@ -708,8 +708,8 @@ QJsonObject IPCServer::handleValidatePack(const QJsonObject& )
                         : (issue.severity == ProjectPackExporter::ValidationIssue::Warning) ? "warning"
                         : "info";
         obj["message"] = issue.message;
-        if (issue.objectID != 0)
-            obj["objectID"] = QString("0x%1").arg(issue.objectID, 8, 16, QChar('0'));
+        if (!issue.objectGuid.isNull())
+            obj["objectGuid"] = issue.objectGuid.toString(QUuid::WithoutBraces);
         issues.append(obj);
     }
     result["issues"] = issues;
@@ -812,7 +812,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
                     {"channels", info->metadata.channels},
                     {"duration_sec", info->metadata.durationSec},
                     {"target_parent_id", static_cast<qint64>(rootItem ? itemShortID(rootItem) : 0)},
-                    {"target_parent_authoring_handle", static_cast<qint64>(rootItem ? rootItem->objectID : 0)},
+                    {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, rootItem))},
                     {"target_parent_name", rootItem ? rootItem->name() : QString()}
                 });
             }
@@ -855,7 +855,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
     ProjectItem* targetParentByPath = nullptr;
     if (targetParentID != 0)
     {
-        targetParentByID = findItemByObjectIDInProject(project, targetParentID);
+        targetParentByID = findItemByLegacyHandle(project, targetParentID);
         if (!targetParentByID)
         {
             return errorResponse("PARENT_NOT_FOUND",
@@ -931,7 +931,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
                     {"channels", info->metadata.channels},
                     {"duration_sec", info->metadata.durationSec},
                     {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-                    {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
+                    {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetParent))},
                     {"target_parent_name", targetParent->name()}
                 });
             }
@@ -941,7 +941,7 @@ QJsonObject IPCServer::handleImportAudio(const QJsonObject& args)
             {"success", true},
             {"count", cmd->successCount()},
             {"target_parent_id", static_cast<qint64>(itemShortID(targetParent))},
-            {"target_parent_authoring_handle", static_cast<qint64>(targetParent->objectID)},
+            {"target_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, targetParent))},
             {"target_parent_name", targetParent->name()}
         });
     }

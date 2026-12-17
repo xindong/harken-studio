@@ -29,7 +29,6 @@ namespace {
 const std::vector<ProjectItem*> kEmptyItems;
 const std::vector<ObjectReference> kEmptyReferences;
 
-using ResolveObjectIdFn = std::function<QUuid(uint32_t)>;
 using VisitReferenceFn = std::function<void(const ObjectReference&)>;
 
 void emitItemRef(const ProjectItem& node, const QUuid& sourceObject, RefRole role,
@@ -53,18 +52,18 @@ bool rewriteRouteRows(QJsonArray& rows, bool encode, const RefJsonCodec& codec)
     const QString ref = QStringLiteral("targetBusRef");
     const auto rewrite = [&](QJsonObject& owner) {
         if (encode) {
-            const auto target = static_cast<uint32_t>(owner.value(id).toInteger(0));
-            const QJsonObject reference = codec.persistentReference(target, ProjectItem::Type::Bus);
-            if (target == 0 || reference.isEmpty()) return false;
+            const QUuid target = QUuid::fromString(owner.value(id).toString());
+            const QJsonObject reference = codec.persistentGuidReference(target, ProjectItem::Type::Bus);
+            if (target.isNull() || reference.isEmpty()) return false;
             owner.remove(id);
             owner[ref] = reference;
             return true;
         }
-        uint32_t target = 0;
-        if (!codec.transientReference(owner.value(ref), ProjectItem::Type::Bus, &target, nullptr))
+        QUuid target;
+        if (!codec.transientGuidReference(owner.value(ref), ProjectItem::Type::Bus, &target))
             return false;
         owner.remove(ref);
-        owner[id] = static_cast<qint64>(target);
+        owner[id] = target.toString(QUuid::WithoutBraces);
         return true;
     };
     for (qsizetype index = 0; index < rows.size(); ++index) {
@@ -129,12 +128,11 @@ bool rewriteEffectRows(QJsonArray& effects, bool encode, const RefJsonCodec& cod
                 return false;
             }
             const QJsonValue reference = effect.value(QStringLiteral("effectRef"));
-            uint32_t id = 0;
-            if (!codec.transientReference(reference, ProjectItem::Type::Effect, &id, nullptr))
+            QUuid targetGuid;
+            if (!codec.transientGuidReference(reference, ProjectItem::Type::Effect, &targetGuid))
                 return false;
             effect.remove(QStringLiteral("effectRef"));
-            effect[QStringLiteral("effectGuid")] =
-                reference.toObject().value(QStringLiteral("id"));
+            effect[QStringLiteral("effectGuid")] = targetGuid.toString(QUuid::WithoutBraces);
             if (!EffectChainSemantics::validate(EffectEntry::fromJson(effect))) {
                 codec.setError(QStringLiteral("Project contains an invalid preset Effect"));
                 return false;
@@ -218,40 +216,38 @@ bool rewriteActionStepTargets(QJsonArray& actions, bool encode, const RefJsonCod
             continue;
         }
         if (encode) {
-            const uint32_t targetId = static_cast<uint32_t>(
-                action.value(QStringLiteral("targetObjectID")).toInteger(0));
-            action.remove(QStringLiteral("targetObjectID"));
-            action.remove(QStringLiteral("targetName"));
-            if (targetId != 0) {
-                const auto targetType = codec.targetTypeForObjectId(targetId);
+            const QUuid targetGuid = QUuid::fromString(
+                action.value(QStringLiteral("targetGuid")).toString());
+            action.remove(QStringLiteral("targetGuid"));
+            if (!targetGuid.isNull()) {
+                const auto targetType = codec.targetTypeForGuid(targetGuid);
                 if (!targetType
                     || !EditorUtils::canActionStepReferenceObject(
-                        *type, *targetType, targetId, 0)) {
+                        *type, *targetType, targetGuid)) {
                     codec.setError(QStringLiteral("Action contains an invalid target reference"));
                     return false;
                 }
-                const QJsonObject reference = codec.persistentReference(targetId, std::nullopt);
+                const QJsonObject reference = codec.persistentGuidReference(targetGuid, std::nullopt);
                 if (reference.isEmpty()) return false;
                 action[QStringLiteral("targetRef")] = reference;
             }
         } else {
-            uint32_t targetId = 0;
-            QString targetName;
+            QUuid targetGuid;
             if (action.contains(QStringLiteral("targetRef"))) {
-                if (!codec.transientReference(action.value(QStringLiteral("targetRef")),
-                                              std::nullopt, &targetId, &targetName))
+                if (!codec.transientGuidReference(action.value(QStringLiteral("targetRef")),
+                                                  std::nullopt, &targetGuid))
                     return false;
-                const auto targetType = codec.targetTypeForObjectId(targetId);
+                const auto targetType = codec.targetTypeForGuid(targetGuid);
                 if (!targetType
                     || !EditorUtils::canActionStepReferenceObject(
-                        *type, *targetType, targetId, 0)) {
+                        *type, *targetType, targetGuid)) {
                     codec.setError(QStringLiteral("Action contains a target of the wrong type"));
                     return false;
                 }
             }
             action.remove(QStringLiteral("targetRef"));
-            action[QStringLiteral("targetObjectID")] = static_cast<qint64>(targetId);
-            action[QStringLiteral("targetName")] = targetName;
+            if (!targetGuid.isNull())
+                action[QStringLiteral("targetGuid")] = targetGuid.toString(QUuid::WithoutBraces);
         }
         rewritten.append(action);
     }
@@ -259,7 +255,7 @@ bool rewriteActionStepTargets(QJsonArray& actions, bool encode, const RefJsonCod
     return true;
 }
 
-void extractParent(const ProjectItem& node, const ResolveObjectIdFn&, const VisitReferenceFn& visitor)
+void extractParent(const ProjectItem& node, const VisitReferenceFn& visitor)
 {
     if (node.parentRef.hasGuid())
         emitItemRef(node, {}, RefRole::Parent, node.parentRef.guid, visitor);
@@ -284,8 +280,8 @@ bool rewriteParentRefJson(RefJsonScope scope, QJsonValue& target, bool encode,
         return true;
     }
     if (ref.hasGuid()) {
-        uint32_t ignored = 0;
-        if (!codec.transientReference(target, std::nullopt, &ignored, nullptr))
+        QUuid ignored;
+        if (!codec.transientGuidReference(target, std::nullopt, &ignored))
             return false;
     }
     return true;
@@ -308,13 +304,13 @@ void editActiveFieldGroup(Group& group, bool root, const Edit& edit)
     if (sharedActive && group.shared.localHistory) edit(*group.shared.localHistory);
 }
 
-void recordSelectionBefore(DeletedSubtreeRefLog& log, uint32_t ownerObjectID,
+void recordSelectionBefore(DeletedSubtreeRefLog& log, const QUuid& ownerGuid,
                            const SelectionData& before)
 {
     for (const auto& existing : log.selections) {
-        if (existing.ownerObjectID == ownerObjectID) return;
+        if (existing.ownerGuid == ownerGuid) return;
     }
-    log.selections.push_back({ownerObjectID, before});
+    log.selections.push_back({ownerGuid, before});
 }
 
 void scrubOutputBusFieldGroup(DefinitionFieldGroups& after, bool root,
@@ -331,19 +327,19 @@ bool scrubOutputBusItem(ProjectItem& item, const RefDeleteContext& ctx,
 {
     auto* mix = item.comp<VMixNode>();
     if (!mix || PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.type)
-        || !ctx.deletedObjects.contains(mix->outputBusId)) {
+        || !ctx.deletedGuids.contains(mix->outputBusGuid)) {
         return false;
     }
-    log.outputBusRefs.push_back({item.objectID, mix->outputBusId});
-    if (ctx.setOutputBus) ctx.setOutputBus(&item, ctx.fallbackBusObjectId);
+    log.outputBusRefs.push_back({item.guid(), mix->outputBusGuid});
+    if (ctx.setOutputBus) ctx.setOutputBus(&item, ctx.fallbackBusItemGuid);
     return true;
 }
 
 void restoreOutputBusLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
     for (const auto& ref : log.outputBusRefs) {
-        if (ProjectItem* item = ctx.findByObjectId(ref.itemObjectID)) {
-            if (ctx.setOutputBus) ctx.setOutputBus(item, ref.oldBusID);
+        if (ProjectItem* item = ctx.findByGuid(ref.itemGuid)) {
+            if (ctx.setOutputBus) ctx.setOutputBus(item, ref.oldBusGuid);
             if (ctx.touch) ctx.touch(item->guid());
         }
     }
@@ -363,7 +359,7 @@ bool scrubBusRoutesForRole(ProjectItem& item, bool sidechainOnly,
                            const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
 {
     if (item.type != ProjectItem::Type::Bus
-        || ctx.deletedObjects.contains(item.objectID)
+        || ctx.deletedGuids.contains(item.guid())
         || PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item.type)) {
         return false;
     }
@@ -372,19 +368,19 @@ bool scrubBusRoutesForRole(ProjectItem& item, bool sidechainOnly,
     BusSendState after = *before;
     auto& routes = sidechainOnly ? after.sidechains : after.sends;
     std::erase_if(routes, [&](const BusRoute& row) {
-        return ctx.deletedObjects.contains(row.targetBusID);
+        return ctx.deletedGuids.contains(row.targetBusGuid);
     });
     if (after == *before || !restoreBusSendState(item, after))
         return false;
     auto existing = std::find_if(log.sends.begin(), log.sends.end(),
                                  [&](const DeletedSubtreeRefLog::SendRef& entry) {
-                                     return entry.ownerObjectID == item.objectID;
+                                     return entry.ownerGuid == item.guid();
                                  });
     if (existing != log.sends.end()) {
         existing->sendsAfter = after.sends;
         existing->sidechainsAfter = after.sidechains;
     } else {
-        log.sends.push_back({item.objectID, before->sends, before->sidechains,
+        log.sends.push_back({item.guid(), before->sends, before->sidechains,
                              after.sends, after.sidechains});
     }
     item.markDirty();
@@ -405,7 +401,7 @@ bool scrubSidechainItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedS
 void restoreBusRoutesLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
     for (const auto& ref : log.sends) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         const auto current = owner ? captureBusSendState(*owner) : std::nullopt;
         if (!current || current->sends != ref.sendsAfter || current->sidechains != ref.sidechainsAfter
             || !restoreBusSendState(*owner, {owner->guid(), ref.sendsBefore, ref.sidechainsBefore})) {
@@ -450,7 +446,7 @@ bool scrubEffectItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubt
     for (auto& [platform, ledger] : mix->effectPlatforms)
         changed = cleanLedger(ledger) || changed;
     if (!changed) return false;
-    log.effects.push_back({item.objectID, beforeEffects, beforePlatforms});
+    log.effects.push_back({item.guid(), beforeEffects, beforePlatforms});
     item.markDirty();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("effects"));
     return true;
@@ -459,7 +455,7 @@ bool scrubEffectItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubt
 void restoreEffectLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
     for (const auto& ref : log.effects) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* mix = owner ? owner->comp<VMixNode>() : nullptr;
         if (!mix) continue;
         if (ctx.cancelPropertyEdit) ctx.cancelPropertyEdit(owner, QStringLiteral("effects"));
@@ -501,21 +497,19 @@ bool scrubActionStepTargetsForRole(ProjectItem& item, bool variableStepsOnly,
                                    const RefDeleteContext& ctx, DeletedSubtreeRefLog& log)
 {
     auto* action = item.comp<VAction>();
-    if (!action || ctx.deletedObjects.contains(item.objectID)) return false;
+    if (!action || ctx.deletedGuids.contains(item.guid())) return false;
     bool changed = false;
     for (size_t index = 0; index < action->steps.size(); ++index) {
         auto& step = action->steps[index];
         const bool isVariableStep = (step.type == VActionStep::Type::SetVariable);
         if (isVariableStep != variableStepsOnly) continue;
-        const ProjectItem* target = ctx.deletedObjects.value(step.targetObjectID, nullptr);
+        const ProjectItem* target = ctx.deletedItemsByGuid.value(step.targetGuid, nullptr);
         if (!target || !EditorUtils::canActionStepReferenceObject(
-                step.type, target->type, target->objectID, item.objectID)) {
+                step.type, target->type, target->guid(), item.guid())) {
             continue;
         }
-        log.actionTargetRefs.push_back(
-            {item.objectID, index, step.targetObjectID, step.targetName});
-        step.targetObjectID = 0;
-        step.targetName.clear();
+        log.actionTargetRefs.push_back({item.guid(), index, step.targetGuid});
+        step.targetGuid = QUuid();
         changed = true;
     }
     if (!changed) return false;
@@ -538,19 +532,18 @@ bool scrubActionVariableItem(ProjectItem& item, const RefDeleteContext& ctx,
 
 void restoreActionTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
-    QSet<uint32_t> changedActionIDs;
+    QSet<QUuid> changedActionGuids;
     for (const auto& ref : log.actionTargetRefs) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* action = owner ? owner->comp<VAction>() : nullptr;
         if (!action || ref.stepIndex >= action->steps.size()) continue;
         auto& step = action->steps[ref.stepIndex];
-        if (step.targetObjectID != 0 || !step.targetName.isEmpty()) continue;
-        step.targetObjectID = ref.targetObjectID;
-        step.targetName = ref.targetName;
-        changedActionIDs.insert(ref.ownerObjectID);
+        if (!step.targetGuid.isNull()) continue;
+        step.targetGuid = ref.targetGuid;
+        changedActionGuids.insert(ref.ownerGuid);
     }
-    for (uint32_t objectID : changedActionIDs) {
-        if (ProjectItem* owner = ctx.findByObjectId(objectID)) {
+    for (const QUuid& guid : changedActionGuids) {
+        if (ProjectItem* owner = ctx.findByGuid(guid)) {
             owner->markDirty();
             if (ctx.touch) ctx.touch(owner->guid());
             if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("steps"));
@@ -562,15 +555,13 @@ bool scrubQuantizeReferenceItem(ProjectItem& item, const RefDeleteContext& ctx,
                                 DeletedSubtreeRefLog& log)
 {
     auto* action = item.comp<VAction>();
-    if (!action || ctx.deletedObjects.contains(item.objectID)) return false;
+    if (!action || ctx.deletedGuids.contains(item.guid())) return false;
     bool changed = false;
     for (size_t index = 0; index < action->steps.size(); ++index) {
         auto& step = action->steps[index];
-        if (!ctx.deletedObjects.contains(step.quantize.referenceObjectID)) continue;
-        log.actionTimingRefs.push_back(
-            {item.objectID, index, step.quantize.referenceObjectID, step.quantize.referenceName});
-        step.quantize.referenceObjectID = 0;
-        step.quantize.referenceName.clear();
+        if (!ctx.deletedGuids.contains(step.quantize.referenceGuid)) continue;
+        log.actionTimingRefs.push_back({item.guid(), index, step.quantize.referenceGuid});
+        step.quantize.referenceGuid = QUuid();
         changed = true;
     }
     if (!changed) return false;
@@ -581,19 +572,18 @@ bool scrubQuantizeReferenceItem(ProjectItem& item, const RefDeleteContext& ctx,
 
 void restoreQuantizeReferenceLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
-    QSet<uint32_t> changedActionIDs;
+    QSet<QUuid> changedActionGuids;
     for (const auto& ref : log.actionTimingRefs) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* action = owner ? owner->comp<VAction>() : nullptr;
         if (!action || ref.stepIndex >= action->steps.size()) continue;
         auto& quantize = action->steps[ref.stepIndex].quantize;
-        if (quantize.referenceObjectID != 0 || !quantize.referenceName.isEmpty()) continue;
-        quantize.referenceObjectID = ref.targetObjectID;
-        quantize.referenceName = ref.targetName;
-        changedActionIDs.insert(ref.ownerObjectID);
+        if (!quantize.referenceGuid.isNull()) continue;
+        quantize.referenceGuid = ref.targetGuid;
+        changedActionGuids.insert(ref.ownerGuid);
     }
-    for (uint32_t objectID : changedActionIDs) {
-        if (ProjectItem* owner = ctx.findByObjectId(objectID)) {
+    for (const QUuid& guid : changedActionGuids) {
+        if (ProjectItem* owner = ctx.findByGuid(guid)) {
             owner->markDirty();
             if (ctx.touch) ctx.touch(owner->guid());
             if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("steps"));
@@ -612,7 +602,7 @@ bool scrubBindingVariableItem(ProjectItem& item, const RefDeleteContext& ctx,
         return ctx.deletedGuids.contains(binding.variable);
     });
     if (entries.size() == beforeCount) return false;
-    log.bindings.push_back({item.objectID, mix->bindings.toJson()});
+    log.bindings.push_back({item.guid(), mix->bindings.toJson()});
     mix->bindings.replace(std::move(entries));
     item.markDirty();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("bindings"));
@@ -622,7 +612,7 @@ bool scrubBindingVariableItem(ProjectItem& item, const RefDeleteContext& ctx,
 void restoreBindingVariableLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
     for (const auto& ref : log.bindings) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* mix = owner ? owner->comp<VMixNode>() : nullptr;
         if (!mix) continue;
         mix->bindings = BindingLedger::fromJson(ref.bindingsBefore);
@@ -649,7 +639,7 @@ bool scrubSelectionMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
         }
     }
     if (next != selection->selections) {
-        recordSelectionBefore(log, item.objectID, selection->selections);
+        recordSelectionBefore(log, item.guid(), selection->selections);
         selection->selections = std::move(next);
         item.markDirty();
         touched = true;
@@ -661,7 +651,7 @@ bool scrubSelectionMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
             || (rule.target && ctx.deletedGuids.contains(*rule.target));
     });
     if (nextTransitions.rules.size() != selection->transitions.rules.size()) {
-        log.transitions.push_back({item.objectID, selection->transitions});
+        log.transitions.push_back({item.guid(), selection->transitions});
         selection->transitions = std::move(nextTransitions);
         item.markDirty();
         touched = true;
@@ -674,7 +664,7 @@ void restoreSelectionAndTransitionLog(const DeletedSubtreeRefLog& log,
                                       const RefRestoreContext& ctx)
 {
     for (const auto& ref : log.selections) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* selection = owner ? owner->comp<VSelection>() : nullptr;
         if (!selection) continue;
         selection->selections = ref.selections;
@@ -683,7 +673,7 @@ void restoreSelectionAndTransitionLog(const DeletedSubtreeRefLog& log,
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("selections"));
     }
     for (const auto& ref : log.transitions) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* selection = owner ? owner->comp<VSelection>() : nullptr;
         if (!selection) continue;
         selection->transitions = ref.table;
@@ -715,7 +705,7 @@ bool scrubMixingMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
         }
     }
     if (next == selection->selections) return false;
-    recordSelectionBefore(log, item.objectID, selection->selections);
+    recordSelectionBefore(log, item.guid(), selection->selections);
     selection->selections = std::move(next);
     item.markDirty();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
@@ -724,18 +714,18 @@ bool scrubMixingMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
 
 void restoreClipTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& ctx)
 {
-    QSet<uint32_t> changedTrackIDs;
+    QSet<QUuid> changedTrackGuids;
     for (const auto& ref : log.clips) {
-        ProjectItem* owner = ctx.findByObjectId(ref.ownerObjectID);
+        ProjectItem* owner = ctx.findByGuid(ref.ownerGuid);
         auto* timeline = owner ? owner->comp<VTrack>() : nullptr;
         if (!timeline) continue;
         const int index = std::clamp(
             ref.originalIndex, 0, static_cast<int>(timeline->clips.items.size()));
         timeline->clips.items.insert(timeline->clips.items.begin() + index, ref.clip);
-        changedTrackIDs.insert(ref.ownerObjectID);
+        changedTrackGuids.insert(ref.ownerGuid);
     }
-    for (uint32_t objectID : changedTrackIDs) {
-        if (ProjectItem* owner = ctx.findByObjectId(objectID)) {
+    for (const QUuid& trackGuid : changedTrackGuids) {
+        if (ProjectItem* owner = ctx.findByGuid(trackGuid)) {
             owner->markDirty();
             if (ctx.touch) ctx.touch(owner->guid());
             if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("clips"));
@@ -757,14 +747,14 @@ bool scrubLabelItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubtr
         }
     }
     if (next == selection->selections) return false;
-    recordSelectionBefore(log, item.objectID, selection->selections);
+    recordSelectionBefore(log, item.guid(), selection->selections);
     selection->selections = std::move(next);
     item.markDirty();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
     return true;
 }
 
-void extractOutputBus(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
+void extractOutputBus(const ProjectItem& node,
                       const VisitReferenceFn& visitor)
 {
     const auto visitGroup = [&](const GroupState<OutputFieldGroup>& state) {
@@ -796,8 +786,8 @@ void extractOutputBus(const ProjectItem& node, const ResolveObjectIdFn& resolveO
     }
     if (const auto* mix = node.comp<VMixNode>();
         mix && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node.type)) {
-        if (mix->outputBusId != 0 && resolveObjectId)
-            emitItemRef(node, {}, RefRole::OutputBus, resolveObjectId(mix->outputBusId), visitor);
+        if (!mix->outputBusGuid.isNull())
+            emitItemRef(node, {}, RefRole::OutputBus, mix->outputBusGuid, visitor);
         if (!harken::studio::types::IsNull(mix->outputBusRef))
             emitItemRef(node, {}, RefRole::OutputBus, authoringUuid(mix->outputBusRef), visitor);
     }
@@ -814,21 +804,22 @@ bool rewriteOutputBusJson(RefJsonScope scope, QJsonValue& target, bool encode,
         QJsonObject mix = components.value(mixKey).toObject();
         if (encode) {
             if (mix.contains(QStringLiteral("outputBusId"))) {
-                const uint32_t id = static_cast<uint32_t>(
-                    mix.value(QStringLiteral("outputBusId")).toInteger(0));
-                const QJsonObject reference = codec.persistentReference(id, ProjectItem::Type::Bus);
-                if (id != 0 && reference.isEmpty()) return false;
+                const QUuid guid = QUuid::fromString(
+                    mix.value(QStringLiteral("outputBusId")).toString());
+                const QJsonObject reference = codec.persistentGuidReference(guid, ProjectItem::Type::Bus);
+                if (!guid.isNull() && reference.isEmpty()) return false;
                 mix.remove(QStringLiteral("outputBusId"));
                 if (!reference.isEmpty())
                     mix[QStringLiteral("outputBusRef")] = reference;
             }
         } else if (mix.contains(QStringLiteral("outputBusRef"))) {
-            uint32_t id = 0;
-            if (!codec.transientReference(mix.value(QStringLiteral("outputBusRef")),
-                                          ProjectItem::Type::Bus, &id, nullptr))
+            QUuid guid;
+            if (!codec.transientGuidReference(mix.value(QStringLiteral("outputBusRef")),
+                                              ProjectItem::Type::Bus, &guid))
                 return false;
             mix.remove(QStringLiteral("outputBusRef"));
-            mix[QStringLiteral("outputBusId")] = static_cast<qint64>(id);
+            if (!guid.isNull())
+                mix[QStringLiteral("outputBusId")] = guid.toString(QUuid::WithoutBraces);
         }
         components[mixKey] = mix;
         target = components;
@@ -846,7 +837,7 @@ bool rewriteOutputBusJson(RefJsonScope scope, QJsonValue& target, bool encode,
     return true;
 }
 
-void extractSend(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
+void extractSend(const ProjectItem& node,
                  const VisitReferenceFn& visitor)
 {
     const auto visitGroup = [&](const GroupState<SendFieldGroup>& state) {
@@ -866,12 +857,12 @@ void extractSend(const ProjectItem& node, const ResolveObjectIdFn& resolveObject
             if (const auto* rows = std::get_if<QJsonArray>(val)) {
                 for (const QJsonValue& rowVal : *rows) {
                     const QJsonObject row = rowVal.toObject();
-                    const auto targetId = static_cast<uint32_t>(
-                        row.value(QStringLiteral("targetBusID")).toInteger(0));
-                    if (targetId != 0 && resolveObjectId) {
+                    const QUuid targetGuid = QUuid::fromString(
+                        row.value(QStringLiteral("targetBusID")).toString());
+                    if (!targetGuid.isNull()) {
                         const QUuid rowId(row.value(QStringLiteral("id")).toString());
                         emitItemRef(node, rowId.isNull() ? sourceObject : rowId,
-                                    RefRole::Send, resolveObjectId(targetId), visitor);
+                                    RefRole::Send, targetGuid, visitor);
                     }
                 }
             }
@@ -888,8 +879,8 @@ void extractSend(const ProjectItem& node, const ResolveObjectIdFn& resolveObject
     if (const auto* mix = node.comp<VMixNode>();
         mix && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node.type)) {
         for (const auto& row : mix->sends) {
-            if (row.targetBusID != 0 && resolveObjectId)
-                emitItemRef(node, row.id, RefRole::Send, resolveObjectId(row.targetBusID), visitor);
+            if (!row.targetBusGuid.isNull())
+                emitItemRef(node, row.id, RefRole::Send, row.targetBusGuid, visitor);
         }
     }
 }
@@ -931,7 +922,7 @@ bool rewriteSendJson(RefJsonScope scope, QJsonValue& target, bool encode,
     return true;
 }
 
-void extractSidechain(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
+void extractSidechain(const ProjectItem& node,
                       const VisitReferenceFn& visitor)
 {
     const auto visitGroup = [&](const GroupState<SidechainFieldGroup>& state) {
@@ -945,8 +936,8 @@ void extractSidechain(const ProjectItem& node, const ResolveObjectIdFn& resolveO
     if (const auto* mix = node.comp<VMixNode>();
         mix && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node.type)) {
         for (const auto& row : mix->sidechains) {
-            if (row.targetBusID != 0 && resolveObjectId)
-                emitItemRef(node, row.id, RefRole::Sidechain, resolveObjectId(row.targetBusID), visitor);
+            if (!row.targetBusGuid.isNull())
+                emitItemRef(node, row.id, RefRole::Sidechain, row.targetBusGuid, visitor);
         }
     }
 }
@@ -971,7 +962,7 @@ bool rewriteSidechainJson(RefJsonScope scope, QJsonValue& target, bool encode,
     return true;
 }
 
-void extractEffect(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractEffect(const ProjectItem& node,
                    const VisitReferenceFn& visitor)
 {
     const auto visitLedger = [&](const EffectChainLedger& ledger) {
@@ -1057,7 +1048,7 @@ bool rewriteEffectJson(RefJsonScope scope, QJsonValue& target, bool encode,
     return true;
 }
 
-void extractAttenuation(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractAttenuation(const ProjectItem& node,
                         const VisitReferenceFn& visitor)
 {
     const auto visitGroup = [&](const GroupState<SpatialRatingFieldGroup>& state) {
@@ -1104,7 +1095,7 @@ bool rewriteAttenuationJson(RefJsonScope scope, QJsonValue& target, bool encode,
     return true;
 }
 
-void extractConversion(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractConversion(const ProjectItem& node,
                        const VisitReferenceFn& visitor)
 {
     const auto visitGroup = [&](const GroupState<ConversionFieldGroup>& state) {
@@ -1116,14 +1107,14 @@ void extractConversion(const ProjectItem& node, const ResolveObjectIdFn&,
         visitGroup(state);
 }
 
-void extractActionTarget(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
+void extractActionTarget(const ProjectItem& node,
                          const VisitReferenceFn& visitor)
 {
     const auto* action = node.comp<VAction>();
-    if (!action || !resolveObjectId) return;
+    if (!action) return;
     for (const auto& step : action->steps) {
-        if (step.targetObjectID != 0 && step.type != VActionStep::Type::SetVariable)
-            emitItemRef(node, {}, RefRole::ActionTarget, resolveObjectId(step.targetObjectID), visitor);
+        if (!step.targetGuid.isNull() && step.type != VActionStep::Type::SetVariable)
+            emitItemRef(node, {}, RefRole::ActionTarget, step.targetGuid, visitor);
     }
 }
 
@@ -1135,14 +1126,14 @@ bool rewriteActionTargetJson(RefJsonScope scope, QJsonValue& target, bool encode
     });
 }
 
-void extractActionVariable(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
+void extractActionVariable(const ProjectItem& node,
                            const VisitReferenceFn& visitor)
 {
     const auto* action = node.comp<VAction>();
-    if (!action || !resolveObjectId) return;
+    if (!action) return;
     for (const auto& step : action->steps) {
-        if (step.targetObjectID != 0 && step.type == VActionStep::Type::SetVariable)
-            emitItemRef(node, {}, RefRole::ActionVariable, resolveObjectId(step.targetObjectID), visitor);
+        if (!step.targetGuid.isNull() && step.type == VActionStep::Type::SetVariable)
+            emitItemRef(node, {}, RefRole::ActionVariable, step.targetGuid, visitor);
     }
 }
 
@@ -1154,15 +1145,15 @@ bool rewriteActionVariableJson(RefJsonScope scope, QJsonValue& target, bool enco
     });
 }
 
-void extractQuantizeReference(const ProjectItem& node, const ResolveObjectIdFn& resolveObjectId,
+void extractQuantizeReference(const ProjectItem& node,
                               const VisitReferenceFn& visitor)
 {
     const auto* action = node.comp<VAction>();
-    if (!action || !resolveObjectId) return;
+    if (!action) return;
     for (const auto& step : action->steps) {
-        if (step.quantize.referenceObjectID != 0)
+        if (!step.quantize.referenceGuid.isNull())
             emitItemRef(node, {}, RefRole::QuantizeReference,
-                        resolveObjectId(step.quantize.referenceObjectID), visitor);
+                        step.quantize.referenceGuid, visitor);
     }
 }
 
@@ -1186,34 +1177,34 @@ bool rewriteQuantizeReferenceJson(RefJsonScope scope, QJsonValue& target, bool e
                             || *targetType == ProjectItem::Type::Segment);
                 };
                 if (encode) {
-                    const uint32_t referenceId = static_cast<uint32_t>(
-                        quantize.value(QStringLiteral("referenceObjectID")).toInteger(0));
-                    quantize.remove(QStringLiteral("referenceObjectID"));
-                    quantize.remove(QStringLiteral("referenceName"));
-                    if (referenceId != 0) {
-                        if (!isValidTimingType(codec.targetTypeForObjectId(referenceId))) {
+                    const QUuid referenceGuid = QUuid::fromString(
+                        quantize.value(QStringLiteral("referenceGuid")).toString());
+                    quantize.remove(QStringLiteral("referenceGuid"));
+                    if (!referenceGuid.isNull()) {
+                        if (!isValidTimingType(codec.targetTypeForGuid(referenceGuid))) {
                             codec.setError(QStringLiteral("Action contains an invalid timing reference"));
                             return false;
                         }
-                        const QJsonObject reference = codec.persistentReference(referenceId, std::nullopt);
+                        const QJsonObject reference = codec.persistentGuidReference(
+                            referenceGuid, std::nullopt);
                         if (reference.isEmpty()) return false;
                         quantize[QStringLiteral("referenceRef")] = reference;
                     }
                 } else {
-                    uint32_t referenceId = 0;
-                    QString referenceName;
+                    QUuid referenceGuid;
                     if (quantize.contains(QStringLiteral("referenceRef"))) {
-                        if (!codec.transientReference(quantize.value(QStringLiteral("referenceRef")),
-                                                      std::nullopt, &referenceId, &referenceName))
+                        if (!codec.transientGuidReference(quantize.value(QStringLiteral("referenceRef")),
+                                                          std::nullopt, &referenceGuid))
                             return false;
-                        if (!isValidTimingType(codec.targetTypeForObjectId(referenceId))) {
+                        if (!isValidTimingType(codec.targetTypeForGuid(referenceGuid))) {
                             codec.setError(QStringLiteral("Action contains a timing target of the wrong type"));
                             return false;
                         }
                     }
                     quantize.remove(QStringLiteral("referenceRef"));
-                    quantize[QStringLiteral("referenceObjectID")] = static_cast<qint64>(referenceId);
-                    quantize[QStringLiteral("referenceName")] = referenceName;
+                    if (!referenceGuid.isNull())
+                        quantize[QStringLiteral("referenceGuid")] =
+                            referenceGuid.toString(QUuid::WithoutBraces);
                 }
                 action[QStringLiteral("quantize")] = quantize;
             }
@@ -1224,7 +1215,7 @@ bool rewriteQuantizeReferenceJson(RefJsonScope scope, QJsonValue& target, bool e
     });
 }
 
-void extractBindingVariable(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractBindingVariable(const ProjectItem& node,
                             const VisitReferenceFn& visitor)
 {
     if (const auto* mix = node.comp<VMixNode>()) {
@@ -1233,7 +1224,7 @@ void extractBindingVariable(const ProjectItem& node, const ResolveObjectIdFn&,
     }
 }
 
-void extractSelectionMember(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractSelectionMember(const ProjectItem& node,
                             const VisitReferenceFn& visitor)
 {
     const auto* selection = node.comp<VSelection>();
@@ -1250,7 +1241,7 @@ void extractSelectionMember(const ProjectItem& node, const ResolveObjectIdFn&,
     }
 }
 
-void extractMixingMember(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractMixingMember(const ProjectItem& node,
                          const VisitReferenceFn& visitor)
 {
     const auto* selection = node.comp<VSelection>();
@@ -1261,7 +1252,7 @@ void extractMixingMember(const ProjectItem& node, const ResolveObjectIdFn&,
         emitItemRef(node, axis.guid, RefRole::MixingMember, axis.variable, visitor);
 }
 
-void extractClipTarget(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractClipTarget(const ProjectItem& node,
                        const VisitReferenceFn& visitor)
 {
     if (const auto* timeline = node.comp<VTrack>()) {
@@ -1270,7 +1261,7 @@ void extractClipTarget(const ProjectItem& node, const ResolveObjectIdFn&,
     }
 }
 
-void extractLabel(const ProjectItem& node, const ResolveObjectIdFn&,
+void extractLabel(const ProjectItem& node,
                   const VisitReferenceFn& visitor)
 {
     const auto* selection = node.comp<VSelection>();
@@ -1361,7 +1352,6 @@ ObjectRegistry::ObjectRegistry(ObjectRegistry&& other) noexcept
     , callableNames_(std::move(other.callableNames_))
     , ownedSubobjects_(std::move(other.ownedSubobjects_))
     , rootBindingIndices_(std::move(other.rootBindingIndices_))
-    , objectIdToGuid_(std::move(other.objectIdToGuid_))
     , forwardRefs_(std::move(other.forwardRefs_))
     , reverseRefs_(std::move(other.reverseRefs_))
 {
@@ -1383,7 +1373,6 @@ ObjectRegistry& ObjectRegistry::operator=(ObjectRegistry&& other) noexcept
     callableNames_ = std::move(other.callableNames_);
     ownedSubobjects_ = std::move(other.ownedSubobjects_);
     rootBindingIndices_ = std::move(other.rootBindingIndices_);
-    objectIdToGuid_ = std::move(other.objectIdToGuid_);
     forwardRefs_ = std::move(other.forwardRefs_);
     reverseRefs_ = std::move(other.reverseRefs_);
     other.project_ = nullptr;
@@ -1474,12 +1463,6 @@ const std::vector<ObjectReference>& ObjectRegistry::referencesTo(const QUuid& gu
     return it == reverseRefs_.cend() ? kEmptyReferences : it->refs;
 }
 
-QUuid ObjectRegistry::guidForObjectId(uint32_t objectId) const
-{
-    if (objectId == 0) return {};
-    return objectIdToGuid_.value(objectId);
-}
-
 QString ObjectRegistry::displayName(const QUuid& guid) const
 {
     const ObjectEntry* found = entry(guid);
@@ -1553,7 +1536,6 @@ void ObjectRegistry::clear()
     callableNames_.clear();
     ownedSubobjects_.clear();
     rootBindingIndices_.clear();
-    objectIdToGuid_.clear();
     forwardRefs_.clear();
     reverseRefs_.clear();
 }
@@ -1608,7 +1590,6 @@ std::shared_ptr<ProjectItem> ObjectRegistry::create(ProjectItem::Type type, cons
     created->guid_ = targetGuid;
     created->parent_ = nullptr;
     created->attachDefaultComponents();
-    if (project_) created->objectID = project_->generateObjectID();
     return created;
 }
 
@@ -1808,8 +1789,6 @@ void ObjectRegistry::touch(const QUuid& guid)
 {
     ProjectItem* node = item(guid);
     if (!node) return;
-    if (node->objectID != 0)
-        objectIdToGuid_.insert(node->objectID, guid);
     unregisterSubobjects(guid);
     registerSubobjectsUnchecked(node);
     refreshReferencesUnchecked(node);
@@ -1823,13 +1802,12 @@ void ObjectRegistry::touch(const QSet<QUuid>& guids)
 
 void ObjectRegistry::forEachItemReference(
     const ProjectItem& node,
-    const std::function<QUuid(uint32_t)>& resolveObjectId,
     const std::function<void(const ObjectReference&)>& visitor)
 {
     if (node.guid_.isNull() || !visitor) return;
     for (const RefFieldSpec& spec : kRefFieldSpecs) {
         if (spec.extract)
-            spec.extract(node, resolveObjectId, visitor);
+            spec.extract(node, visitor);
     }
 }
 
@@ -1991,7 +1969,6 @@ void ObjectRegistry::refreshReferencesUnchecked(const ProjectItem* node)
     std::vector<ObjectReference> extracted;
     forEachItemReference(
         *node,
-        [this](uint32_t objectId) { return guidForObjectId(objectId); },
         [&](const ObjectReference& ref) { extracted.push_back(ref); });
     const auto existing = forwardRefs_.constFind(node->guid_);
     if (existing != forwardRefs_.cend() && existing->refs == extracted)
@@ -2021,8 +1998,6 @@ void ObjectRegistry::registerItemUnchecked(ProjectItem* item, bool extractRefs)
     const auto existing = entries_.constFind(item->guid_);
     if (existing != entries_.cend() && existing->kind == ObjectKind::Item) {
         if (existing->item == item) {
-            if (item->objectID != 0)
-                objectIdToGuid_.insert(item->objectID, item->guid_);
             refreshSubobjects(item);
             if (extractRefs) refreshReferencesUnchecked(item);
             return;
@@ -2033,8 +2008,6 @@ void ObjectRegistry::registerItemUnchecked(ProjectItem* item, bool extractRefs)
     if (project_ != nullptr)
         item->ownerRegistry_ = this;
     addTypeEntry(item);
-    if (item->objectID != 0)
-        objectIdToGuid_.insert(item->objectID, item->guid_);
     if (isCallableType(item->type) && !item->name_.isEmpty())
         callableNames_.insert(callableKey(item->type, item->name_), item->guid_);
     registerSubobjectsUnchecked(item);
@@ -2053,11 +2026,6 @@ void ObjectRegistry::unregisterItemUnchecked(const ProjectItem* item)
         if (existing->item->ownerRegistry_ == this)
             existing->item->ownerRegistry_ = nullptr;
         entries_.erase(existing);
-    }
-    if (item->objectID != 0) {
-        const auto objIt = objectIdToGuid_.constFind(item->objectID);
-        if (objIt != objectIdToGuid_.cend() && objIt.value() == item->guid_)
-            objectIdToGuid_.erase(objIt);
     }
     removeTypeEntry(item);
     if (isCallableType(item->type)) {
@@ -2124,7 +2092,7 @@ std::optional<size_t> ObjectRegistry::rootBindingIndex(const QUuid& guid) const
 }
 
 bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
-                                     bool strictObjectIds, bool buildReferences)
+                                     bool strictValidation, bool buildReferences)
 {
     ObjectRegistry next(project_);
     qsizetype estimatedRoots = 0;
@@ -2136,7 +2104,6 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         next.entries_.reserve(estimatedRoots * 2);
         next.typePositions_.reserve(estimatedRoots * 2);
         next.rootBindingIndices_.reserve(estimatedRoots);
-        next.objectIdToGuid_.reserve(estimatedRoots * 2);
         if (buildReferences) {
             next.forwardRefs_.reserve(estimatedRoots * 2);
             next.reverseRefs_.reserve(estimatedRoots);
@@ -2145,13 +2112,9 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
 
     QSet<const ProjectItem*> visited;
     std::vector<const ProjectItem*> orderedItems;
-    QSet<uint32_t> objectIds;
-    uint32_t maxObjectId = 0;
     if (estimatedRoots > 0) {
         visited.reserve(estimatedRoots * 2);
         orderedItems.reserve(static_cast<size_t>(estimatedRoots * 2));
-        if (strictObjectIds)
-            objectIds.reserve(estimatedRoots * 2);
     }
 
     auto claim = [&](const QUuid& guid, ObjectKind kind, ProjectItem* ownerItem,
@@ -2175,13 +2138,13 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         [&](ProjectItem* item, const ProjectItem* expectedParent,
             ItemTypeCatalog::Bucket expectedBucket) -> bool {
         if (!item || visited.contains(item)) {
-            if (!strictObjectIds) return true;
+            if (!strictValidation) return true;
             if (error) *error = QStringLiteral("Project contains a null or cyclic item");
             return false;
         }
         visited.insert(item);
 
-        if (strictObjectIds) {
+        if (strictValidation) {
             if (item->parent_ != expectedParent) {
                 if (error) *error = QStringLiteral("Project item parent links are inconsistent");
                 return false;
@@ -2198,23 +2161,15 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                     return false;
                 }
             }
-            if (item->objectID == 0 || objectIds.contains(item->objectID)) {
-                if (error) *error = QStringLiteral("Project contains a missing or duplicate object ID");
-                return false;
-            }
-            objectIds.insert(item->objectID);
-            maxObjectId = std::max(maxObjectId, item->objectID);
         }
 
         if (!claim(item->guid_, ObjectKind::Item, item, {}))
             return false;
         next.addTypeEntry(item);
-        if (item->objectID != 0)
-            next.objectIdToGuid_.insert(item->objectID, item->guid_);
         orderedItems.push_back(item);
 
         if (isCallableType(item->type)) {
-            if (strictObjectIds && !NameValidator::validateItemName(item->name_, item->type)) {
+            if (strictValidation && !NameValidator::validateItemName(item->name_, item->type)) {
                 if (error) {
                     *error = QStringLiteral("Project contains an invalid callable object name: %1")
                                  .arg(item->name_);
@@ -2225,7 +2180,7 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                 const QString key = callableKey(item->type, item->name_);
                 const auto existing = next.callableNames_.constFind(key);
                 if (existing != next.callableNames_.cend() && existing.value() != item->guid_) {
-                    if (strictObjectIds) {
+                    if (strictValidation) {
                         if (error) {
                             *error = QStringLiteral("Project contains a duplicate %1 name: %2")
                                          .arg(ItemTypeCatalog::canonicalName(item->type), item->name_);
@@ -2314,13 +2269,13 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
         for (size_t i = 0; i < bindings->size(); ++i) {
             const ProjectFileBinding& binding = (*bindings)[i];
             if (!binding.rootItem) {
-                if (strictObjectIds) {
+                if (strictValidation) {
                     if (error) *error = QStringLiteral("Project contains an empty file binding");
                     return false;
                 }
                 continue;
             }
-            if (strictObjectIds && !binding.parentFolder.isEmpty()
+            if (strictValidation && !binding.parentFolder.isEmpty()
                 && binding.parentFolder != expectedFolder) {
                 if (error) {
                     *error = QStringLiteral("Project object '%1' is in unexpected folder '%2'")
@@ -2332,11 +2287,6 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
                 return false;
             next.rootBindingIndices_.insert(binding.rootItem->guid_, i);
         }
-    }
-
-    if (strictObjectIds && (project.nextObjectID == 0 || project.nextObjectID <= maxObjectId)) {
-        if (error) *error = QStringLiteral("Project identity counters are behind loaded data");
-        return false;
     }
 
     if (buildReferences) {
@@ -2355,10 +2305,10 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
 }
 
 bool ObjectRegistry::validateProject(const ProjectData& project, QString* error,
-                                     bool strictObjectIds)
+                                     bool strictValidation)
 {
     ObjectRegistry probe;
-    return probe.loadFromProject(project, error, strictObjectIds, false);
+    return probe.loadFromProject(project, error, strictValidation, false);
 }
 
 }

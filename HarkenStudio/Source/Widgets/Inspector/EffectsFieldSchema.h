@@ -53,8 +53,9 @@ inline PropertyDescriptor effectsInspectorDescriptor()
                 row.insert(QStringLiteral("effectGuid"), EffectChainSemantics::displayName(entry.custom.type));
             } else {
                 const auto* target = ProjectManager::instance().findItemByGuid(entry.effectGuid);
-                row.insert(QStringLiteral("effectGuid"), target && target->type == ProjectItem::Type::Effect
-                    ? QVariant(target->objectID) : QVariant(entry.effectGuid.toString(QUuid::WithoutBraces)));
+                row.insert(QStringLiteral("effectGuid"), QVariant(
+                    (target && target->type == ProjectItem::Type::Effect ? target->guid() : entry.effectGuid)
+                        .toString(QUuid::WithoutBraces)));
             }
             row.insert(QStringLiteral("active"), !entry.bypass);
             rows.push_back(row);

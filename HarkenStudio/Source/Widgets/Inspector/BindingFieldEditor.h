@@ -47,7 +47,7 @@ private:
     void reload();
     void refreshCurves();
     QWidget* buildRow(int index);
-    void changeVariable(int index, uint32_t objectId);
+    void changeVariable(int index, const QUuid& variableGuid);
     void removeSelected();
     void navigateTo(const QUuid& guid);
     void resizeToRows();

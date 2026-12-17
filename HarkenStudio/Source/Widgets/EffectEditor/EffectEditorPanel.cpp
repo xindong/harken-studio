@@ -1,6 +1,7 @@
 #include "EffectEditorPanel.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VEffect.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/PlatformContextService.h"
@@ -380,7 +381,7 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
     if (!current->presetGuid.isNull()) {
         const auto* preset = ProjectManager::instance().findItemByGuid(current->presetGuid);
         if (!preset) return;
-        args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(preset->objectID)},
+        args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(preset))},
                 {QStringLiteral("property"), VEffect::schema()[index].field},
                 {QStringLiteral("value"), value}};
     } else {
@@ -396,7 +397,7 @@ void EffectEditorPanel::commitParameter(size_t index, double value)
             args = current->groupView.actionArgs(current->editPlatform);
             args.insert(QStringLiteral("effects"), chain.toJson());
         } else {
-            args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem()->objectID)},
+            args = {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem()))},
                     {QStringLiteral("property"), QStringLiteral("effects")},
                     {QStringLiteral("value"), chain.toJson()}};
             if (current->editPlatform)

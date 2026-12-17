@@ -231,15 +231,15 @@ QMimeData* ProjectTreeWidget::mimeData(const QList<QTreeWidgetItem*>& items) con
     auto* mime = new PhysicalFolderMimeData;
     if (!panel_) return mime;
 
-    QList<uint32_t> ids;
+    QList<QUuid> guids;
     for (QTreeWidgetItem* treeItem : items) {
         ProjectItem* pi = panel_->projectItemForTreeItem(treeItem);
-        if (pi && pi->objectID != 0)
-            ids.append(pi->objectID);
+        if (pi && !pi->guid().isNull())
+            guids.append(pi->guid());
         if (auto* folder = panel_->folderForTreeItem(treeItem))
             mime->folders.append(folder);
     }
-    if (!ids.isEmpty()) ProjectItemMime::writeObjectIDs(mime, ids);
+    if (!guids.isEmpty()) ProjectItemMime::writeGuids(mime, guids);
     if (!mime->folders.isEmpty()) mime->setData("application/x-harken-physical-folders", {});
     return mime;
 }
@@ -262,9 +262,9 @@ void ProjectTreeWidget::startDrag(Qt::DropActions)
 QList<ProjectItem*> ProjectTreeWidget::draggedItems() const
 {
     QList<ProjectItem*> items;
-    if (typedDrag_ || !draggedObjectIDs_.isEmpty()) {
-        for (uint32_t id : draggedObjectIDs_) {
-            if (auto* item = ProjectManager::instance().findItemByObjectID(id))
+    if (typedDrag_ || !draggedGuids_.isEmpty()) {
+        for (const QUuid& guid : draggedGuids_) {
+            if (auto* item = ProjectManager::instance().findItemByGuid(guid))
                 items.append(item);
         }
     } else if (panel_) {
@@ -452,14 +452,14 @@ ContextTopic ProjectTreeWidget::contextTopicAt(const QPoint& pos) const
 
 void ProjectTreeWidget::dragEnterEvent(QDragEnterEvent* event)
 {
-    draggedObjectIDs_.clear();
+    draggedGuids_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
     if (const auto* mime = dynamic_cast<const PhysicalFolderMimeData*>(event->mimeData()))
         draggedFolders_ = mime->folders;
-    if (panel_ && (ProjectItemMime::hasObjectIDs(event->mimeData()) || !draggedFolders_.isEmpty())) {
+    if (panel_ && (ProjectItemMime::hasGuids(event->mimeData()) || !draggedFolders_.isEmpty())) {
         typedDrag_ = true;
-        draggedObjectIDs_ = ProjectItemMime::readObjectIDs(event->mimeData());
+        draggedGuids_ = ProjectItemMime::readGuids(event->mimeData());
         if (draggedItems().isEmpty() && draggedFolders().isEmpty()) {
             event->ignore();
         } else {
@@ -608,7 +608,7 @@ void ProjectTreeWidget::dragMoveEvent(QDragMoveEvent* event)
 
 void ProjectTreeWidget::dragLeaveEvent(QDragLeaveEvent* event)
 {
-    draggedObjectIDs_.clear();
+    draggedGuids_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
     clearDropHighlight();
@@ -671,7 +671,7 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
     const auto folders = draggedFolders();
 
     if ((items.isEmpty() && folders.isEmpty()) || !panel_) {
-        draggedObjectIDs_.clear();
+        draggedGuids_.clear();
         draggedFolders_.clear();
         typedDrag_ = false;
         event->ignore();
@@ -685,7 +685,7 @@ void ProjectTreeWidget::dropEvent(QDropEvent* event)
                                  && targetItem->data(0, kBucketRole).toBool();
     const QString bucketKey = bucketRowTarget ? panel_->bucketKeyForTreeItem(targetItem) : QString();
     const bool bucketDropAllowed = !bucketRowTarget || canDropSelectionAtBucketRoot(bucketKey);
-    draggedObjectIDs_.clear();
+    draggedGuids_.clear();
     draggedFolders_.clear();
     typedDrag_ = false;
     if (!bucketDropAllowed) {

@@ -1,6 +1,7 @@
 #include "VQLFieldCatalog.h"
 
 #include "../Core/Component.h"
+#include "../Core/IPC/LegacySessionHandles.h"
 #include "../Core/ItemTypeCatalog.h"
 #include "../Core/ProjectTypes.h"
 #include "../Core/LanguageContextService.h"
@@ -34,7 +35,13 @@ struct FieldDescriptor
 
 VQLValue name(const ProjectItem& item, const ProjectData*) { return item.name(); }
 VQLValue type(const ProjectItem& item, const ProjectData*) { return ItemTypeCatalog::canonicalName(item.type); }
-VQLValue objectId(const ProjectItem& item, const ProjectData*) { return static_cast<double>(item.objectID); }
+VQLValue objectId(const ProjectItem& item, const ProjectData* project)
+{
+    const uint32_t handle = project
+        ? LegacySessionHandles::handleFor(project, &item)
+        : LegacySessionHandles::handleForCurrentProject(&item);
+    return static_cast<double>(handle);
+}
 VQLValue sourceId(const ProjectItem& item, const ProjectData*)
 {
     return static_cast<double>(SoundSourceEditing::activeSourceId(

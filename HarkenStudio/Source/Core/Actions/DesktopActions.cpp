@@ -108,39 +108,33 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 if (project) {
                     QString outputKind = args.value("output_node_kind").toString();
                     QString inputKind  = args.value("input_node_kind").toString();
-                    bool fromIsBlueprint = false, toIsBlueprint = false;
-                    auto resolves = [&](uint32_t id, const QString& kind) -> bool {
-                        if (id == 0) return false;
+                    auto resolveGuid = [&](uint32_t id, const QString& kind) -> QUuid {
+                        if (id == 0) return {};
+                        auto& pm = ProjectManager::instance();
                         const QString k = kind.toLower();
-                        auto walkItems = [&]() -> bool {
-                            std::function<bool(ProjectItem*)> walk = [&](ProjectItem* n) -> bool {
-                                if (!n) return false;
-                                if (n->objectID == id) return true;
-                                for (auto const& c : n->children()) if (walk(c.get())) return true;
-                                return false;
-                            };
-                            for (const auto* wu : project->allFileBindings())
-                                if (wu && wu->rootItem && walk(wu->rootItem.get())) return true;
-                            return false;
+                        auto findBus = [&]() -> QUuid {
+                            ProjectItem* bus = LegacySessionHandles::findBus(project, id);
+                            return bus ? bus->guid() : QUuid();
                         };
-                        auto walkBuses = [&]() -> bool {
-                            return ProjectManager::instance().findBusItem(id) != nullptr;
+                        auto findItem = [&]() -> QUuid {
+                            ProjectItem* item = LegacySessionHandles::findItem(project, id);
+                            return (item && item->type != ProjectItem::Type::Bus) ? item->guid() : QUuid();
                         };
-                        if (k == QStringLiteral("bus"))  return walkBuses();
-                        if (k == QStringLiteral("item")) return walkItems();
-                        return walkItems() || walkBuses();
+                        if (k == QStringLiteral("bus")) return findBus();
+                        if (k == QStringLiteral("item")) return findItem();
+                        const QUuid itemGuid = findItem();
+                        return !itemGuid.isNull() ? itemGuid : findBus();
                     };
-                    fromIsBlueprint = resolves(static_cast<uint32_t>(outputNode), outputKind);
-                    toIsBlueprint   = resolves(static_cast<uint32_t>(inputNode),  inputKind);
+                    const QUuid fromGuid = resolveGuid(static_cast<uint32_t>(outputNode), outputKind);
+                    const QUuid toGuid   = resolveGuid(static_cast<uint32_t>(inputNode), inputKind);
 
-                    if (fromIsBlueprint && toIsBlueprint) {
+                    if (!fromGuid.isNull() && !toGuid.isNull()) {
                         QString edgeType = args.value("edge_type").toString();
                         SendType sendType;
                         bool duckTarget;
                         if (!readBlueprintSendRoute(args, sendType, duckTarget))
                             return {false, {}, "INVALID_ARGS", "Invalid send_type or duck_target"};
-                        auto r = bp->connectNodes(static_cast<uint32_t>(outputNode),
-                                                  static_cast<uint32_t>(inputNode),
+                        auto r = bp->connectNodes(fromGuid, toGuid,
                                                   edgeType, outputKind, inputKind, sendType, duckTarget);
                         if (!r.success) {
                             return {false, {}, "BLUEPRINT_CONNECT_FAILED", r.error};
@@ -173,36 +167,32 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 if (project) {
                     QString outputKind = args.value("output_node_kind").toString();
                     QString inputKind  = args.value("input_node_kind").toString();
-                    auto resolves = [&](uint32_t id, const QString& kind) -> bool {
-                        if (id == 0) return false;
+                    auto resolveGuid = [&](uint32_t id, const QString& kind) -> QUuid {
+                        if (id == 0) return {};
+                        auto& pm = ProjectManager::instance();
                         const QString k = kind.toLower();
-                        auto walkItems = [&]() -> bool {
-                            std::function<bool(ProjectItem*)> walk = [&](ProjectItem* n) -> bool {
-                                if (!n) return false;
-                                if (n->objectID == id) return true;
-                                for (auto const& c : n->children()) if (walk(c.get())) return true;
-                                return false;
-                            };
-                            for (const auto* wu : project->allFileBindings())
-                                if (wu && wu->rootItem && walk(wu->rootItem.get())) return true;
-                            return false;
+                        auto findBus = [&]() -> QUuid {
+                            ProjectItem* bus = LegacySessionHandles::findBus(project, id);
+                            return bus ? bus->guid() : QUuid();
                         };
-                        auto walkBuses = [&]() -> bool {
-                            return ProjectManager::instance().findBusItem(id) != nullptr;
+                        auto findItem = [&]() -> QUuid {
+                            ProjectItem* item = LegacySessionHandles::findItem(project, id);
+                            return (item && item->type != ProjectItem::Type::Bus) ? item->guid() : QUuid();
                         };
-                        if (k == QStringLiteral("bus"))  return walkBuses();
-                        if (k == QStringLiteral("item")) return walkItems();
-                        return walkItems() || walkBuses();
+                        if (k == QStringLiteral("bus")) return findBus();
+                        if (k == QStringLiteral("item")) return findItem();
+                        const QUuid itemGuid = findItem();
+                        return !itemGuid.isNull() ? itemGuid : findBus();
                     };
-                    if (resolves(static_cast<uint32_t>(outputNode), outputKind) &&
-                        resolves(static_cast<uint32_t>(inputNode),  inputKind)) {
+                    const QUuid fromGuid = resolveGuid(static_cast<uint32_t>(outputNode), outputKind);
+                    const QUuid toGuid   = resolveGuid(static_cast<uint32_t>(inputNode), inputKind);
+                    if (!fromGuid.isNull() && !toGuid.isNull()) {
                         QString edgeType = args.value("edge_type").toString();
                         SendType sendType;
                         bool duckTarget;
                         if (!readBlueprintSendRoute(args, sendType, duckTarget))
                             return {false, {}, "INVALID_ARGS", "Invalid send_type or duck_target"};
-                        if (!bp->disconnectNodes(static_cast<uint32_t>(outputNode),
-                                                  static_cast<uint32_t>(inputNode),
+                        if (!bp->disconnectNodes(fromGuid, toGuid,
                                                   edgeType, outputKind, inputKind, sendType, duckTarget)) {
                             return {false, {}, "BLUEPRINT_DISCONNECT_FAILED",
                                     QString("No Blueprint edge for %1 -> %2").arg(outputNode).arg(inputNode)};
@@ -234,7 +224,8 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             auto* bp = findBlueprintCanvas();
             if (!bp)
                 return {false, {}, "BLUEPRINT_NOT_AVAILABLE", "Blueprint not available"};
-            if (!bp->setNodeOverride(static_cast<uint32_t>(nodeId), ov))
+            const ProjectItem* item = LegacySessionHandles::findItemInCurrentProject(static_cast<uint32_t>(nodeId));
+            if (!item || !bp->setNodeOverride(item->guid(), ov))
                 return {false, {}, "BLUEPRINT_SET_OVERRIDE_FAILED",
                         QString("setNodeOverride failed for node %1").arg(nodeId)};
             return {true, QJsonObject{
@@ -292,9 +283,10 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             if (!idValue.isDouble() || id < 0 || id > UINT32_MAX || idValue.toDouble() != id)
                 return {false, {}, "INVALID_ARGS", "bus_id must be an unsigned 32-bit integer"};
             const auto busId = static_cast<uint32_t>(id);
-            if (!pm.findVBus(busId))
+            ProjectItem* busItem = LegacySessionHandles::findBusInCurrentProject(busId);
+            if (!busItem || !busItem->comp<VBus>())
                 return {false, {}, "NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
-            mainWindow->selectBus(busId, true);
+            mainWindow->selectBus(busItem->guid(), true);
             return {true, QJsonObject{{"bus_id", id}, {"selected", true}}};
         });
 

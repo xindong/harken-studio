@@ -46,7 +46,7 @@ private:
     void collectAllItems(const ProjectItem* root,
                          std::vector<const ProjectItem*>& out);
 
-    static QByteArray packObjectMeta(const ProjectItem* item, const QString& searchText);
+    static QByteArray packObjectMeta(uint32_t oid, const ProjectItem* item, const QString& searchText);
     static QByteArray typeKeyForItem(const ProjectItem* item);
     static uint64_t fnv1aHash(const QByteArray& data);
     static uint64_t fnv1aHash(const QString& str);

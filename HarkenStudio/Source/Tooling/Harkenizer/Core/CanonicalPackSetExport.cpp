@@ -2532,7 +2532,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
         record.language = pack.language;
         if (!pack.grouped && !pack.actionStableIds.empty()) {
             const ProjectItem* action = actionFor(pack.actionStableIds.front());
-            if (action) record.objectID = action->objectID;
+            if (action) record.objectGuid = action->guid();
         }
         outRecords->push_back(std::move(record));
     };
@@ -3051,8 +3051,8 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                                     return true;
                                 if (diagnostic.kind != CurrentWorldBuildDiagnosticKind::Definition)
                                     continue;
-                                const auto item = buildOptions.sourceIndex->byObjectId.find(member.objectId);
-                                for (const ProjectItem* ancestor = item == buildOptions.sourceIndex->byObjectId.end()
+                                const auto item = buildOptions.sourceIndex->byQtGuid.find(member.guid);
+                                for (const ProjectItem* ancestor = item == buildOptions.sourceIndex->byQtGuid.end()
                                          ? nullptr : item->second->parent();
                                      ancestor; ancestor = ancestor->parent())
                                     if (ancestor->runtimeId() == diagnostic.stableId)

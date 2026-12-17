@@ -267,15 +267,15 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         QJsonObject definitions, sources, references, embedded, external;
         bool valid = true;
         bool hasSteps = false;
-        uint32_t objectId = 0;
+        QUuid objectGuid;
         const auto addMember = [&](const ActionClosureMember& member) {
-            const auto* item = options.buildContext->closures->findObject(member.objectId);
+            const auto* item = options.buildContext->closures->findObject(member.guid);
             if (!item) { valid = false; return; }
             if (item->type == ProjectItem::Type::Action) {
                 actions.insert(member.stableId);
                 const auto* action = item->comp<VAction>();
                 if (action && !action->steps.empty()) hasSteps = true;
-                if (!unit.grouped && member.stableId == unit.actionStableIds.front()) objectId = item->objectID;
+                if (!unit.grouped && member.stableId == unit.actionStableIds.front()) objectGuid = item->guid();
             } else {
                 objects.insert(member.stableId);
             }
@@ -342,7 +342,7 @@ void PackBuildState::deriveInputs(const QSet<QString>* successfulPaths)
         }
         BuildRecord record;
         record.packName = unit.name;
-        record.objectID = objectId;
+        record.objectGuid = objectGuid;
         record.source = unit.grouped ? BuildRecord::Source::Group : BuildRecord::Source::Action;
         record.outputPath = QDir(outputDirectory_).filePath(path);
         record.language = unit.variant.language;

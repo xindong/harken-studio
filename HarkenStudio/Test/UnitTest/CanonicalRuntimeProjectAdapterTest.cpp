@@ -21,14 +21,12 @@ using namespace harken::studio::bridge;
 
 namespace {
 
-std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, uint32_t objectId,
+std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, uint32_t,
                                       harken::studio::types::ObjectId stableId)
 {
-    auto value = DetachedItemBuilder::create(
+    return DetachedItemBuilder::create(
         type, QStringLiteral("Item"),
         harken::studio::authoringUuid(harkentest::StudioObjectId(stableId)));
-    value->objectID = objectId;
-    return value;
 }
 
 ProjectData projectWithRoot(const std::shared_ptr<ProjectItem>& root)
@@ -93,7 +91,7 @@ TEST(CanonicalRuntimeProjectAdapterTest, SourcePathsPreserveIndependentDocuments
         ASSERT_TRUE(index->valid);
         EXPECT_TRUE(index->structureDiagnostics.empty());
         EXPECT_EQ(index->definitions.size(), 4u);
-        EXPECT_EQ(index->byObjectId.at(first->objectID), first.get());
+        EXPECT_EQ(index->byQtGuid.at(first->guid()), first.get());
         EXPECT_EQ(index->parentDefinition.at(first.get()), layer.get());
         EXPECT_EQ(index->documentPaths.at(layer.get()),
             (location.isEmpty() ? layerPath : QStringLiteral("Layers/Layer.vp")).toStdString());

@@ -7,6 +7,7 @@
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/IPC/IPCServer.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/PlatformContextService.h"
 #include "Widgets/Blueprint/BlueprintConnectCommand.h"
 #include "Widgets/Blueprint/SignalPathEditing.h"
@@ -63,7 +64,7 @@ protected:
     QTemporaryDir tempDir;
 };
 
-harken::studio::BusRoute route(uint32_t target, float sendLevelDb,
+harken::studio::BusRoute route(const QUuid& target, float sendLevelDb,
                                std::map<QUuid, harken::studio::BusRouteCells> platforms = {},
                                bool duckTarget = false)
 {
@@ -104,8 +105,8 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
                                       ProjectItem::Type::Bus);
     ASSERT_NE(source, nullptr);
     ASSERT_NE(target, nullptr);
-    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(), {route(target->objectID, -9.0f)},
-                                              {route(target->objectID, -3.0f)}}));
+    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(), {route(target->guid(), -9.0f)},
+                                              {route(target->guid(), -3.0f)}}));
     const auto before = captureBusSendState(*source);
     ASSERT_TRUE(before);
     auto& actions = ActionManager::instance();
@@ -117,7 +118,7 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
         ASSERT_NE(definition, nullptr);
         const auto result = definition->handler({
             {"src_bus", source->guid().toString(QUuid::WithoutBraces)},
-            {"target_bus_id", static_cast<qint64>(target->objectID)}, {"level", 0.5}});
+            {"target_bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(target))}, {"level", 0.5}});
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
         ASSERT_TRUE(result.undoFn);
         ASSERT_TRUE(result.redoFn);
@@ -131,7 +132,7 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
     }
     actions.clearAllForTesting();
 
-    BlueprintSendDisconnectCommand disconnect(source->objectID, target->objectID);
+    BlueprintSendDisconnectCommand disconnect(source->guid(), target->guid());
     disconnect.redo();
     const auto disconnected = captureBusSendState(*source);
     ASSERT_NE(disconnected, before);
@@ -165,7 +166,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
     undo.clear();
     for (const auto* unsupported : {"unknownProperty", "makeUpGain", "makeup_gain"}) {
         SCOPED_TRACE(unsupported);
-        QJsonObject args{{"bus_id", static_cast<qint64>(bus->objectID)},
+        QJsonObject args{{"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))},
             {"volume", -6.0}, {"pan", 0.5}, {"mute", !muted},
             {QLatin1String(unsupported), 3.0}};
         const auto rejected = actions.execute(QStringLiteral("set_bus_properties"), args);
@@ -183,7 +184,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
         }
     }
     ASSERT_TRUE(actions.execute(QStringLiteral("set_bus_properties"), {
-        {"bus_id", static_cast<qint64>(bus->objectID)}, {"volume", -6.0}}).success);
+        {"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}, {"volume", -6.0}}).success);
     EXPECT_NE(serializer.projectItemToJson(*bus), before);
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(serializer.projectItemToJson(*bus), before);
@@ -206,9 +207,9 @@ TEST_F(OutputSendExclusionTest, RoutingEditsRejectCyclesAtomicallyAcrossLandingS
     ASSERT_NE(other, nullptr);
     const auto windows = manager.currentProject()->platforms[0].id;
     const auto android = manager.currentProject()->platforms[1].id;
-    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(), {route(other->objectID, -6.0f)}, {}}));
+    ASSERT_TRUE(restoreBusSendState(*source, {source->guid(), {route(other->guid(), -6.0f)}, {}}));
     ASSERT_TRUE(restoreBusSendState(*target, {target->guid(),
-        {route(source->objectID, -9.0f)}, {}}));
+        {route(source->guid(), -9.0f)}, {}}));
     ASSERT_TRUE(validateBusRouting(*manager.currentProject()).isEmpty());
     const auto snapshot = [&] {
         std::vector<BusSendState> states;
@@ -220,9 +221,9 @@ TEST_F(OutputSendExclusionTest, RoutingEditsRejectCyclesAtomicallyAcrossLandingS
     registerProjectActions(actions, &manager, nullptr);
     undo.clear();
     const auto rowId = before[0].sends.front().id.toString(QUuid::WithoutBraces);
-    QJsonObject request{{"authoring_handle", static_cast<qint64>(source->objectID)},
+    QJsonObject request{{"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(source))},
         {"property", "sends"}, {"value", QJsonArray{QJsonObject{{"id", rowId},
-            {"targetBusID", static_cast<qint64>(target->objectID)}, {"sendLevel", -3.0}}}}};
+            {"targetBusID", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(target))}, {"sendLevel", -3.0}}}}};
     for (const bool platformLanding : {true, false}) {
         SCOPED_TRACE(platformLanding);
         auto candidate = request;
@@ -238,13 +239,13 @@ TEST_F(OutputSendExclusionTest, RoutingEditsRejectCyclesAtomicallyAcrossLandingS
         EXPECT_TRUE(validateBusRouting(*manager.currentProject()).isEmpty());
     }
     const QJsonArray accepted{QJsonObject{{"id", rowId},
-        {"targetBusID", static_cast<qint64>(other->objectID)}, {"sendLevel", -6.0},
+        {"targetBusID", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(other))}, {"sendLevel", -6.0},
         {"platforms", QJsonObject{{android.toString(QUuid::WithoutBraces),
             QJsonObject{{"sendLevel", -12.0}}}}}}};
     request.insert(QStringLiteral("value"), accepted);
     const auto result = actions.execute(QStringLiteral("set_item_property"), request);
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
-    EXPECT_EQ(effectiveBusSends(*source, android)->front().targetBusID, other->objectID);
+    EXPECT_EQ(effectiveBusSends(*source, android)->front().targetBusGuid, other->guid());
     EXPECT_FLOAT_EQ(effectiveBusSends(*source, android)->front().sendLevel, std::pow(10.0f, -12.0f / 20.0f));
     EXPECT_FLOAT_EQ(effectiveBusSends(*source, windows)->front().sendLevel, std::pow(10.0f, -6.0f / 20.0f));
     EXPECT_TRUE(validateBusRouting(*manager.currentProject()).isEmpty());
@@ -270,22 +271,22 @@ TEST_F(OutputSendExclusionTest, CombinedGraphRouteAndParentEditsReplayCompleteSc
     ASSERT_NE(other, nullptr);
     const auto windows = manager.currentProject()->platforms[0].id;
     ASSERT_TRUE(restoreBusSendState(*source, {source->guid(),
-        {route(master->objectID, -6.0f), route(other->objectID, -9.0f)}, {}}));
+        {route(master->guid(), -6.0f), route(other->guid(), -9.0f)}, {}}));
     PlatformContextService::instance().setPrimary(windows);
     const auto snapshot = [&] { return *captureBusSendState(*source); };
     const auto before = snapshot();
     for (const auto* removedTarget : {master, other}) {
         SCOPED_TRACE(removedTarget->name().toStdString());
         const auto graph = buildSignalPathGraph(*manager.currentProject(), {}, toFieldGroupGuid(windows),
-            {source->objectID, other->objectID});
+            {source->guid(), other->guid()});
         ASSERT_TRUE(graph.ok());
         std::vector<size_t> selected;
         for (size_t index = 0; index < graph.edges.size(); ++index) {
             const auto& edge = graph.edges[index];
-            if (graph.nodes[edge.from.occurrenceIndex].objectID != source->objectID) continue;
+            if (graph.nodes[edge.from.occurrenceIndex].key.objectGuid != source->guid()) continue;
             if (edge.kind == SignalPathEdgeKind::Output
                 || (edge.kind == SignalPathEdgeKind::Send
-                    && graph.nodes[edge.to.occurrenceIndex].objectID == removedTarget->objectID))
+                    && graph.nodes[edge.to.occurrenceIndex].key.objectGuid == removedTarget->guid()))
                 selected.push_back(index);
         }
         ASSERT_EQ(selected.size(), 2u);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IPCServer.h"
+#include "LegacySessionHandles.h"
 #include "ActionManager.h"
 #include "AudioEngine.h"
 #include "RuntimeBridge/IpcBridge.h"
@@ -59,15 +60,15 @@ ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
 ProjectItem* findItemByPath(ProjectItem* root, const QString& path);
 ProjectItem* findItemByNameRecursive(ProjectItem* item, const QString& name);
 const ProjectFileBinding* findBindingByFolder(ProjectData* project, const QString& folder);
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
+ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle);
 uint32_t itemShortID(const ProjectItem* item);
 ProjectItem* findItemByShortID(ProjectItem* root, uint32_t shortID);
 ProjectItem* findItemByShortIDInProject(ProjectData* project, uint32_t shortID);
 bool containsProjectItemPointer(const ProjectItem* root, const ProjectItem* target);
 const ProjectFileBinding* findOwnerBindingForItem(ProjectData* project, ProjectItem* item);
 QString buildItemFullPath(ProjectData* project, ProjectItem* item);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                          const QString& path, uint32_t objectID);
+ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
+                                       const QString& path, uint32_t handle);
 QString itemTypeToString(ProjectItem::Type type);
 std::optional<ProjectItem::Type> stringToItemType(const QString& typeStr);
 

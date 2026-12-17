@@ -5,6 +5,7 @@
 #include "Widgets/Inspector/ActionInspectorSchema.h"
 
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ActionStepEditing.h"
 #include "Core/ActionStepUtils.h"
 #include "Core/Components/VAction.h"
@@ -58,30 +59,6 @@ namespace {
 
 constexpr int kTypeShare = 330;
 constexpr int kDelayShare = 220;
-
-// Per-side horizontal padding carried inside each column. Columns sit flush
-// against one another (no layout spacing between them), so a column boundary is
-// a single clean edge; the breathing room lives inside each column as padding.
-
-ProjectItem* findItemByObjectID(uint32_t objectID)
-{
-    if (objectID == 0) return nullptr;
-    auto* project = ProjectManager::instance().currentProject();
-    if (!project) return nullptr;
-
-    std::function<ProjectItem*(ProjectItem*)> dfs = [&](ProjectItem* it) -> ProjectItem* {
-        if (!it) return nullptr;
-        if (it->objectID == objectID) return it;
-        for (const auto& child : it->children())
-            if (auto* hit = dfs(child.get())) return hit;
-        return nullptr;
-    };
-
-    for (auto* binding : project->allFileBindings())
-        if (binding && binding->rootItem)
-            if (auto* hit = dfs(binding->rootItem.get())) return hit;
-    return nullptr;
-}
 
 const char* typeIconId(VActionStep::Type type)
 {
@@ -148,11 +125,11 @@ public:
                         && property != QLatin1String("rangeMax") && property != QLatin1String("pasteProperties"))) return;
                 for (int index = 0; index < static_cast<int>(steps_.size()); ++index) {
                     if (steps_[index].type != VActionStep::Type::SetVariable
-                        || steps_[index].targetObjectID != item->objectID) continue;
+                        || steps_[index].targetGuid != item->guid()) continue;
                     auto* host = accordionWidgets_[index]->findChild<ParameterControlHost*>(
                         QStringLiteral("stepValueHost_%1").arg(index));
                     if (!host) continue;
-                    applyValueDomain(host->binding(), item->objectID);
+                    applyValueDomain(host->binding(), item->guid());
                     if (!host->binding()->isEditing())
                         host->binding()->setValue(steps_[index].value);
                 }
@@ -279,7 +256,7 @@ private:
         selfWriting_ = true;
         const ActionResult result = ActionManager::instance().execute(
             "set_item_property",
-            {{"authoring_handle", static_cast<qint64>(boundItem_->objectID)},
+            {{"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
              {"property", QStringLiteral("steps")},
              {"value", ActionStepEditing::stepsToJson(steps_)}},
             ActionSource::GUI);
@@ -304,8 +281,8 @@ private:
         const VActionStep& step, const EditorUtils::ActionTargetLookup& lookup) const
     {
         return EditorUtils::resolveActionStepTarget(
-            step.type, step.targetObjectID, step.targetName, lookup,
-            boundItem_ ? boundItem_->objectID : 0);
+            step.type, step.targetGuid, lookup,
+            boundItem_ ? boundItem_->guid() : QUuid{});
     }
 
     void updateTargetValidation(ObjectRefWidget* reference, const VActionStep& step,
@@ -335,41 +312,42 @@ private:
     {
         const VActionStep& step = steps_[index];
         const VActionStep::Type stepType = step.type;
-        const uint32_t currentActionObjectID = boundItem_ ? boundItem_->objectID : 0;
+        const QUuid currentActionGuid = boundItem_ ? boundItem_->guid() : QUuid{};
         const std::vector<ProjectItem::Type> types =
             EditorUtils::userFacingActionStepTargetTypes(stepType);
         orw->setFilterTypes(types);
         if (!types.empty())
             orw->setFilterType(types.front());
-        orw->setEditGuard([this, currentActionObjectID, generation = rowsGeneration_]() {
+        orw->setEditGuard([this, currentActionGuid, generation = rowsGeneration_]() {
             return generation == rowsGeneration_ && boundItem_
-                && boundItem_->objectID == currentActionObjectID;
+                && boundItem_->guid() == currentActionGuid;
         });
-        orw->setIsSelectable([stepType](uint32_t id) {
-            ProjectItem* it = findItemByObjectID(id);
+        orw->setIsSelectable([stepType, currentActionGuid](const RefId& ref) {
+            if (ref.domain != RefDomain::ProjectObject) return false;
+            ProjectItem* it = ProjectManager::instance().findItemByGuid(ref.guid);
             if (!it || !ItemTypeCatalog::isUserFacingType(it->type)) return false;
             return EditorUtils::canActionStepReferenceObject(
-                stepType, it->type, it->objectID);
+                stepType, it->type, it->guid(), currentActionGuid);
         });
         if (stepType == VActionStep::Type::PostAction) {
-            orw->setSelectionError([this, index, currentActionObjectID](uint32_t id) {
+            orw->setSelectionError([this, index, currentActionGuid](const RefId& ref) {
                 auto candidate = steps_;
                 if (index < 0 || index >= static_cast<int>(candidate.size()))
                     return QObject::tr("The action step is no longer available.");
-                candidate[index].targetObjectID = id;
-                const ProjectItem* target = findItemByObjectID(id);
-                candidate[index].targetName = target ? target->name() : QString();
+                const ProjectItem* target = ref.domain == RefDomain::ProjectObject
+                    ? ProjectManager::instance().findItemByGuid(ref.guid) : nullptr;
+                candidate[index].targetGuid = target ? target->guid() : QUuid{};
                 return EditorUtils::postActionCycleError(
-                    currentActionObjectID, candidate, targetLookup());
+                    currentActionGuid, candidate, targetLookup());
             });
         }
         const auto res = resolveStep(step, lookup);
-        orw->setCurrentObjectID(
-            res.state == EditorUtils::ActionTargetState::Resolved ? res.objectID
-                                                                  : step.targetObjectID);
-        if (res.state == EditorUtils::ActionTargetState::Dangling
-            && step.targetObjectID == 0)
-            orw->setUnresolvedReference(step.targetName);
+        const ProjectItem* resolvedItem = res.state == EditorUtils::ActionTargetState::Resolved
+            ? ProjectManager::instance().findItemByGuid(res.guid)
+            : ProjectManager::instance().findItemByGuid(step.targetGuid);
+        orw->setCurrentGuid(resolvedItem ? resolvedItem->guid() : QUuid());
+        if (res.state == EditorUtils::ActionTargetState::Dangling && !step.targetGuid.isNull())
+            orw->setUnresolvedReference(step.targetGuid.toString(QUuid::WithoutBraces));
         updateTargetValidation(orw, step, lookup);
     }
 
@@ -395,7 +373,7 @@ private:
     void stageStepValue(int index, double raw)
     {
         if (index < 0 || index >= static_cast<int>(steps_.size())) return;
-        ProjectItem* target = findItemByObjectID(steps_[index].targetObjectID);
+        ProjectItem* target = ProjectManager::instance().findItemByGuid(steps_[index].targetGuid);
         const auto* variable = target ? target->comp<VVariable>() : nullptr;
         steps_[index].value = variable
             ? ActionStepEditing::normalizeSetVariableValue(static_cast<float>(raw), variable->kind,
@@ -403,9 +381,9 @@ private:
             : static_cast<float>(raw);
     }
 
-    void applyValueDomain(ParameterBinding* value, uint32_t targetObjectID)
+    void applyValueDomain(ParameterBinding* value, const QUuid& targetGuid)
     {
-        ProjectItem* target = findItemByObjectID(targetObjectID);
+        ProjectItem* target = ProjectManager::instance().findItemByGuid(targetGuid);
         const auto* variable = target ? target->comp<VVariable>() : nullptr;
         if (variable) {
             const auto form = VariableSemantics::editFormForKind(variable->kind);
@@ -434,7 +412,7 @@ private:
         auto* host = accordion->findChild<ParameterControlHost*>(
             QStringLiteral("stepValueHost_%1").arg(index));
         if (!host) return;
-        applyValueDomain(host->binding(), steps_[index].targetObjectID);
+        applyValueDomain(host->binding(), steps_[index].targetGuid);
         stageStepValue(index, steps_[index].value);
         host->binding()->setValue(steps_[index].value);
     }
@@ -451,7 +429,7 @@ private:
         valueHost->setValueColumnStretch(7, 3);
 
         ParameterBinding* value = valueHost->binding();
-        applyValueDomain(value, step.targetObjectID);
+        applyValueDomain(value, step.targetGuid);
         value->setValue(step.value);
         addDetailRow(accordion, av, QObject::tr("Value"), valueHost);
 
@@ -641,21 +619,17 @@ private:
                 const auto newType = static_cast<VActionStep::Type>(typeCombo->itemData(idx).toInt());
                 EditorUtils::applyActionStepTypeChange(
                     steps_[index], newType, targetLookup(),
-                    boundItem_ ? boundItem_->objectID : 0);
+                    boundItem_ ? boundItem_->guid() : QUuid{});
                 commit();
                 rebuildRows();
             });
 
-        QObject::connect(orw, &ObjectRefWidget::objectChanged, this,
-            [this, index, orw, accordion](uint32_t id) {
+        QObject::connect(orw, &ObjectRefWidget::refChanged, this,
+            [this, index, orw, accordion](const RefId& ref) {
                 if (index < 0 || index >= static_cast<int>(steps_.size())) return;
-                steps_[index].targetObjectID = id;
-                if (id == 0) {
-                    steps_[index].targetName.clear();
-                } else {
-                    ProjectItem* it = findItemByObjectID(id);
-                    steps_[index].targetName = it ? it->name() : QString();
-                }
+                ProjectItem* it = ref.domain == RefDomain::ProjectObject
+                    ? ProjectManager::instance().findItemByGuid(ref.guid) : nullptr;
+                steps_[index].targetGuid = it ? it->guid() : QUuid{};
                 retargetValueDetail(accordion, index);
                 updateTargetValidation(orw, steps_[index], targetLookup());
                 commit();
@@ -686,8 +660,6 @@ private:
             hay += entry->name + QLatin1Char(' ');
         hay += resolveStep(s, lookup).displayName;
         hay += QLatin1Char(' ');
-        if (!s.targetName.isEmpty())
-            hay += s.targetName + QLatin1Char(' ');
         hay += QStringLiteral("delay ");
         if (s.type == VActionStep::Type::Stop)
             hay += QStringLiteral("fade time ");

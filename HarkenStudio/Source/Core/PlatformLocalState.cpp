@@ -6,6 +6,7 @@
 #include "FieldGroupProjectAdapter.h"
 #include "FilterAuthoring.h"
 #include "PlayablePropertyAuthoringV1.h"
+#include "IPC/LegacySessionHandles.h"
 #include "ProjectTypes.h"
 #include "SoundSourceSemantics.h"
 #include "VariableConsumerSemanticsPrivate.h"
@@ -97,7 +98,7 @@ const SoundSourceSet* sourceSet(const VSound& sound, const QString& language)
 
 QJsonObject itemArgs(const ProjectItem& item, const QString& property)
 {
-    return {{QStringLiteral("authoring_handle"), static_cast<qint64>(item.objectID)},
+    return {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(&item))},
             {QStringLiteral("property"), property}};
 }
 

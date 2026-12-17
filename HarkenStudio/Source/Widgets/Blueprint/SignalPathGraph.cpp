@@ -34,12 +34,12 @@ public:
             graph_.diagnostics.push_back({{}, diagnostic.message});
         for (const auto& [guid, item] : groups_->objects) {
             if (item->type == ProjectItemType::Bus)
-                buses_.emplace(item->objectID, item);
+                buses_.emplace(item->guid(), item);
         }
     }
 
     SignalPathGraph build(const std::vector<SignalPathIdentity>& sources,
-                          const std::vector<uint32_t>& busRoots)
+                          const std::vector<QUuid>& busRoots)
     {
         if (!graph_.ok()) return std::move(graph_);
         for (const auto& source : sources) {
@@ -48,7 +48,7 @@ public:
                 continue;
             appendPath(source);
         }
-        for (uint32_t busRoot : busRoots) {
+        for (const QUuid& busRoot : busRoots) {
             if (graph_.ok()) appendBusHierarchy(busRoot);
         }
         if (!graph_.ok()) {
@@ -60,14 +60,14 @@ public:
     }
 
 private:
-    void appendBusHierarchy(uint32_t id)
+    void appendBusHierarchy(const QUuid& guid)
     {
-        std::set<uint32_t> active;
-        if (!validateBus(id, {}, active)) return;
-        std::set<uint32_t> visited;
-        appendBus(id, {}, visited);
-        for (const auto& child : buses_.at(id)->children()) {
-            if (child->type == ProjectItemType::Bus) appendBusHierarchy(child->objectID);
+        std::set<QUuid> active;
+        if (!validateBus(guid, {}, active)) return;
+        std::set<QUuid> visited;
+        appendBus(guid, {}, visited);
+        for (const auto& child : buses_.at(guid)->children()) {
+            if (child->type == ProjectItemType::Bus) appendBusHierarchy(child->guid());
         }
     }
 
@@ -119,7 +119,7 @@ private:
     {
         const auto [entry, inserted] = nodes_.try_emplace(item.guid(), graph_.nodes.size());
         if (inserted)
-            graph_.nodes.push_back({{item.guid()}, item.objectID, item.type, item.name(), {{{}, {}}}});
+            graph_.nodes.push_back({{item.guid()}, item.type, item.name(), {{{}, {}}}});
         return entry->second;
     }
 
@@ -154,24 +154,24 @@ private:
         }
     }
 
-    bool validateBus(uint32_t id, const std::optional<SignalPathIdentity>& path,
-                     std::set<uint32_t>& active)
+    bool validateBus(const QUuid& guid, const std::optional<SignalPathIdentity>& path,
+                     std::set<QUuid>& active)
     {
-        if (validatedBuses_.contains(id)) return true;
-        const auto found = buses_.find(id);
+        if (validatedBuses_.contains(guid)) return true;
+        const auto found = buses_.find(guid);
         if (found == buses_.end()) {
             graph_.diagnostics.push_back({path,
-                QStringLiteral("Signal path Bus %1 is unavailable.").arg(id)});
+                QStringLiteral("Signal path Bus %1 is unavailable.").arg(guid.toString(QUuid::WithoutBraces))});
             return false;
         }
-        if (!active.insert(id).second) {
+        if (!active.insert(guid).second) {
             graph_.diagnostics.push_back({path,
-                QStringLiteral("Signal path contains a Bus cycle at %1.").arg(id)});
+                QStringLiteral("Signal path contains a Bus cycle at %1.").arg(guid.toString(QUuid::WithoutBraces))});
             return false;
         }
         const auto* bus = found->second;
         if (bus->parent() && bus->parent()->type == ProjectItemType::Bus
-            && !validateBus(bus->parent()->objectID, path, active))
+            && !validateBus(bus->parent()->guid(), path, active))
             return false;
         const auto sends = Slots::resolveEffectiveSends(
             Slots::buildResolutionScope(bus, groups_));
@@ -180,38 +180,38 @@ private:
             return false;
         }
         for (const auto& send : sends.sends) {
-            if (!validateBus(send.targetBusID, path, active)) return false;
+            if (!validateBus(send.targetBusGuid, path, active)) return false;
         }
-        active.erase(id);
-        validatedBuses_.insert(id);
+        active.erase(guid);
+        validatedBuses_.insert(guid);
         return true;
     }
 
-    SignalPathEndpoint busEndpoint(uint32_t id, std::optional<size_t> pathIndex)
+    SignalPathEndpoint busEndpoint(const QUuid& guid, std::optional<size_t> pathIndex)
     {
-        const auto& bus = *buses_.at(id);
+        const auto& bus = *buses_.at(guid);
         return port(node(bus), {}, pathIndex);
     }
 
-    void appendBus(uint32_t id, std::optional<size_t> pathIndex, std::set<uint32_t>& visited)
+    void appendBus(const QUuid& guid, std::optional<size_t> pathIndex, std::set<QUuid>& visited)
     {
-        const auto from = busEndpoint(id, pathIndex);
-        if (!visited.insert(id).second) return;
-        const auto* bus = buses_.at(id);
+        const auto from = busEndpoint(guid, pathIndex);
+        if (!visited.insert(guid).second) return;
+        const auto* bus = buses_.at(guid);
         const SignalPathRoutingSource routingSource{bus->guid(), {}};
         if (bus->parent() && bus->parent()->type == ProjectItemType::Bus) {
-            const auto parentID = bus->parent()->objectID;
-            edge(from, busEndpoint(parentID, pathIndex), SignalPathEdgeKind::Output,
+            const QUuid parentGuid = bus->parent()->guid();
+            edge(from, busEndpoint(parentGuid, pathIndex), SignalPathEdgeKind::Output,
                  pathIndex, 0.0f, routingSource);
-            appendBus(parentID, pathIndex, visited);
+            appendBus(parentGuid, pathIndex, visited);
         }
         const auto sends = Slots::resolveEffectiveSends(
             Slots::buildResolutionScope(bus, groups_));
         for (const auto& send : sends.sends) {
-            edge(from, busEndpoint(send.targetBusID, pathIndex),
+            edge(from, busEndpoint(send.targetBusGuid, pathIndex),
                  SignalPathEdgeKind::Send, pathIndex, send.sendLevel,
                  SignalPathRoutingSource{bus->guid(), sends.authoringScope}, send.type, send.duckTarget);
-            appendBus(send.targetBusID, pathIndex, visited);
+            appendBus(send.targetBusGuid, pathIndex, visited);
         }
     }
 
@@ -231,16 +231,16 @@ private:
             return;
         }
         SignalPathRouting routing;
-        routing.outputBusID = Slots::resolveEffectiveOutputBusId(scope);
+        routing.outputBusGuid = Slots::resolveEffectiveOutputBusGuid(scope);
         for (const auto& send : sends.sends)
-            routing.sends.push_back({send.targetBusID, send.sendLevel, send.type, send.duckTarget});
+            routing.sends.push_back({send.targetBusGuid, send.sendLevel, send.type, send.duckTarget});
         std::sort(routing.sends.begin(), routing.sends.end(), [](const auto& a, const auto& b) {
-            return std::tie(a.targetBusID, a.type, a.duckTarget) < std::tie(b.targetBusID, b.type, b.duckTarget);
+            return std::tie(a.targetBusGuid, a.type, a.duckTarget) < std::tie(b.targetBusGuid, b.type, b.duckTarget);
         });
-        std::set<uint32_t> active;
-        if (!validateBus(routing.outputBusID, identity, active)) return;
+        std::set<QUuid> active;
+        if (!validateBus(routing.outputBusGuid, identity, active)) return;
         for (const auto& send : routing.sends) {
-            if (!validateBus(send.targetBusID, identity, active)) return;
+            if (!validateBus(send.targetBusGuid, identity, active)) return;
         }
 
         const size_t pathIndex = graph_.paths.size();
@@ -262,22 +262,22 @@ private:
             fromFieldGroupGuid(effective.sendSource.definition), effective.sendSource.scope};
         const SignalPathRoutingSource sidechainSource{
             fromFieldGroupGuid(effective.sidechainSource.definition), effective.sidechainSource.scope};
-        edge(terminal, busEndpoint(routing.outputBusID, pathIndex),
+        edge(terminal, busEndpoint(routing.outputBusGuid, pathIndex),
              SignalPathEdgeKind::Output, pathIndex, 0.0f, outputSource);
-        std::set<uint32_t> visited;
-        appendBus(routing.outputBusID, pathIndex, visited);
+        std::set<QUuid> visited;
+        appendBus(routing.outputBusGuid, pathIndex, visited);
         for (const auto& send : routing.sends) {
-            edge(terminal, busEndpoint(send.targetBusID, pathIndex),
+            edge(terminal, busEndpoint(send.targetBusGuid, pathIndex),
                  SignalPathEdgeKind::Send, pathIndex, send.sendLevel,
                  send.type == SendType::Sidechain ? sidechainSource : sendSource, send.type, send.duckTarget);
-            appendBus(send.targetBusID, pathIndex, visited);
+            appendBus(send.targetBusGuid, pathIndex, visited);
         }
     }
 
     std::shared_ptr<const FieldGroupEffectiveSnapshot> groups_;
     SignalPathGraph graph_;
-    std::map<uint32_t, const ProjectItem*> buses_;
-    std::set<uint32_t> validatedBuses_;
+    std::map<QUuid, const ProjectItem*> buses_;
+    std::set<QUuid> validatedBuses_;
     std::map<QUuid, size_t> nodes_;
 };
 
@@ -285,7 +285,7 @@ private:
 
 SignalPathGraph buildSignalPathGraph(
     const ProjectData& project, const std::vector<SignalPathIdentity>& sources,
-    FieldGroupScope platform, const std::vector<uint32_t>& busRoots,
+    FieldGroupScope platform, const std::vector<QUuid>& busRoots,
     std::shared_ptr<const FieldGroupEffectiveSnapshot> groups)
 {
     return Builder(project, platform, std::move(groups)).build(sources, busRoots);

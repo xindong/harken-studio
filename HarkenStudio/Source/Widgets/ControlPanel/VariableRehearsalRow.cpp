@@ -98,7 +98,7 @@ void VariableRehearsalRow::refresh()
 
     const QScopedValueRollback guard(updating_, true);
     setEnabled(true);
-    reference_->setCurrentObjectID(item->objectID);
+    reference_->setCurrentGuid(item->guid());
     VVariable control = *variable;
     if (variable->kind == VariableKind::Step) {
         const auto range = VariableSemantics::stepExactSpinRange(

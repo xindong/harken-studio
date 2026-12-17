@@ -153,13 +153,11 @@ protected:
         auto layer = project->registry().create(
             ProjectItem::Type::Layer, QStringLiteral("Root"),
             harken::studio::authoringUuid(harkentest::StudioObjectId(200010)));
-        layer->objectID = 10010;
         layer->fieldGroups = MakeRootFieldGroups(
             toFieldGroupGuid(project->busses().front().rootItem->guid()));
         auto sound = project->registry().create(
             ProjectItem::Type::Sound, QStringLiteral("Tone"),
             harken::studio::authoringUuid(harkentest::StudioObjectId(200001)));
-        sound->objectID = 10001;
         HarkenTest::setSharedSoundSource(*sound, sourceId);
         if (!project->registry().attachRoot(layer, ItemTypeCatalog::Bucket::Layers)
             || !project->registry().attach(sound, layer->guid()))
@@ -169,7 +167,7 @@ protected:
             return false;
         VActionStep play;
         play.type = VActionStep::Type::Play;
-        play.targetObjectID = sound->objectID;
+        play.targetGuid = sound->guid();
         action_->comp<VAction>()->steps = {play};
         action_->markDirty();
         return action_->runtimeId() != harkentest::StudioObjectId(0);

@@ -1,6 +1,7 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
+#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
 #include "../AttenuationStore.h"
 #include "../AuthoringPolicy.h"
@@ -12,6 +13,7 @@
 #include "../AssetPipeline/PathUtils.h"
 #include "../ProjectLanguageSemantics.h"
 #include "../NameValidator.h"
+#include "../DetachedItemBuilder.h"
 #include "../ObjectRegistry.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "../PlayablePropertyAuthoringV1.h"
@@ -68,11 +70,11 @@ namespace harken::studio {
 
 ProjectItem* findItemByPath(ProjectItem* root, const QString& path);
 ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* findItemByObjectIDInProject(ProjectData* project, uint32_t objectID);
+ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle);
 uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* resolveItemByPathOrObjectID(ProjectData* project,
-                                         const QString& path,
-                                         uint32_t objectID);
+ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
+                                       const QString& path,
+                                       uint32_t handle);
 QString buildItemFullPath(ProjectData* project, ProjectItem* item);
 QString itemTypeToString(ProjectItem::Type type);
 std::optional<ProjectItem::Type> stringToItemType(const QString& typeStr);
@@ -328,8 +330,7 @@ TimelineValidation validateAuthoredReference(ProjectManager* manager,
 {
     if (!item) return TimelineValidation::success();
     return AuthoringPolicy::validateNewSubtree(*item, nullptr,
-        [manager](const QUuid& guid) { return manager->findItemByGuid(guid); },
-        [manager](uint32_t objectID) { return manager->findItemByObjectID(objectID); });
+        [manager](const QUuid& guid) { return manager->findItemByGuid(guid); });
 }
 
 
@@ -345,9 +346,32 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
     const bool sidechain = propertyName == QLatin1String("sidechains");
     const auto before = captureBusSendState(*item);
     auto after = *before;
-    if (!args.value(QStringLiteral("value")).isArray()
-        || !VMixNode::routesFromVariant(args.value(QStringLiteral("value")).toVariant(), sidechain,
-                                        sidechain ? after.sidechains : after.sends))
+    const auto rawValue = args.value(QStringLiteral("value"));
+    if (!rawValue.isArray())
+        return {false, {}, "INVALID_ARGS", QStringLiteral("'value' must be a complete array of %1 rows").arg(propertyName)};
+    QJsonArray normalizedRows;
+    for (const QJsonValue& entry : rawValue.toArray()) {
+        if (!entry.isObject()) {
+            normalizedRows.append(entry);
+            continue;
+        }
+        QJsonObject row = entry.toObject();
+        const QJsonValue targetVal = row.value(QStringLiteral("targetBusID"));
+        if (targetVal.isDouble()) {
+            const double num = targetVal.toDouble(-1.0);
+            if (std::isfinite(num) && std::trunc(num) == num && num > 0.0
+                && num <= static_cast<double>(std::numeric_limits<uint32_t>::max())) {
+                const auto handle = static_cast<uint32_t>(num);
+                const ProjectItem* targetBus = LegacySessionHandles::findBus(
+                    projectManager->currentProject(), handle);
+                if (targetBus)
+                    row[QStringLiteral("targetBusID")] = targetBus->guid().toString(QUuid::WithoutBraces);
+            }
+        }
+        normalizedRows.append(row);
+    }
+    if (!VMixNode::routesFromVariant(normalizedRows.toVariantList(), sidechain,
+                                     sidechain ? after.sidechains : after.sends))
         return {false, {}, "INVALID_ARGS", QStringLiteral("'value' must be a complete array of %1 rows").arg(propertyName)};
     if (const auto error = validateBusRouting(*projectManager->currentProject(), {after}); !error.isEmpty())
         return {false, {}, "INVALID_ARGS", error};
@@ -364,7 +388,7 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
         if (!target || !restoreBusSendState(*target, state)) return;
         target->markDirty();
         manager.applyBusRuntimeState(target);
-        emit manager.busChanged(target->objectID, propertyName, origin);
+        emit manager.busChanged(target->guid(), propertyName, origin);
     };
     apply(after, originator);
     result.undoFn = [apply, state = *before]() { apply(state, nullptr); };
@@ -374,12 +398,12 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
     return result;
 }
 
-void applyStepsList(uint32_t objectID, const std::vector<VActionStep>& target)
+void applyStepsList(const QUuid& actionGuid, const std::vector<VActionStep>& target)
 {
     auto& pm = ProjectManager::instance();
     ProjectData* project = pm.currentProject();
     if (!project) return;
-    ProjectItem* item = findItemByObjectIDInProject(project, objectID);
+    ProjectItem* item = project->registry().item(actionGuid);
     if (!item || item->type != ProjectItem::Type::Action) return;
 
     item->compOrCreate<VAction>()->steps = target;
@@ -401,23 +425,121 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
 
     auto* action = item->compOrCreate<VAction>();
     const std::vector<VActionStep> oldSteps = action->steps;
+    ProjectData* project = projectManager ? projectManager->currentProject() : nullptr;
+    const harken::studio::EditorUtils::ActionTargetLookup lookup = project
+        ? harken::studio::EditorUtils::makeProjectTargetLookup(*project)
+        : harken::studio::EditorUtils::ActionTargetLookup{};
+
+    QJsonArray normalizedArray;
+    const QJsonArray rawArray = value.toArray();
+    for (qsizetype i = 0; i < rawArray.size(); ++i) {
+        if (!rawArray.at(i).isObject()) {
+            normalizedArray.append(rawArray.at(i));
+            continue;
+        }
+        QJsonObject obj = rawArray.at(i).toObject();
+        const auto parsedType = VActionStep::typeFromString(
+            obj.value(QStringLiteral("type")).toString());
+        if (!obj.contains(QStringLiteral("targetGuid"))) {
+            if (obj.contains(QStringLiteral("targetObjectID"))) {
+                const QJsonValue rawId = obj.value(QStringLiteral("targetObjectID"));
+                if (!rawId.isDouble()) {
+                    return {false, {}, "INVALID_ARGS",
+                            QStringLiteral("Action step %1 has an invalid targetObjectID").arg(i)};
+                }
+                const double num = rawId.toDouble();
+                if (!std::isfinite(num) || std::trunc(num) != num || num < 0.0
+                    || num > static_cast<double>(UINT32_MAX)) {
+                    return {false, {}, "INVALID_ARGS",
+                            QStringLiteral("Action step %1 has an invalid targetObjectID").arg(i)};
+                }
+                const uint32_t objId = static_cast<uint32_t>(num);
+                if (objId != 0 && project) {
+                    const QUuid resolved = LegacySessionHandles::guidForHandle(project, objId);
+                    if (!resolved.isNull())
+                        obj[QStringLiteral("targetGuid")] = resolved.toString(QUuid::WithoutBraces);
+                }
+            }
+            if (!obj.contains(QStringLiteral("targetGuid"))
+                && obj.contains(QStringLiteral("targetName"))) {
+                const QJsonValue rawName = obj.value(QStringLiteral("targetName"));
+                if (!rawName.isString()) {
+                    return {false, {}, "INVALID_ARGS",
+                            QStringLiteral("Action step %1 has an invalid targetName").arg(i)};
+                }
+                const QString name = rawName.toString();
+                if (!name.isEmpty() && parsedType && project) {
+                    const auto res = harken::studio::EditorUtils::resolveActionStepTargetByName(
+                        *parsedType, name, lookup, item->guid());
+                    if (res.state == harken::studio::EditorUtils::ActionTargetState::Resolved)
+                        obj[QStringLiteral("targetGuid")] = res.guid.toString(QUuid::WithoutBraces);
+                }
+            }
+        }
+        obj.remove(QStringLiteral("targetObjectID"));
+        obj.remove(QStringLiteral("targetName"));
+
+        if (obj.value(QStringLiteral("quantize")).isObject()) {
+            QJsonObject quantize = obj.value(QStringLiteral("quantize")).toObject();
+            if (!quantize.contains(QStringLiteral("referenceGuid"))) {
+                if (quantize.contains(QStringLiteral("referenceObjectID"))) {
+                    const QJsonValue rawId = quantize.value(QStringLiteral("referenceObjectID"));
+                    if (!rawId.isDouble()) {
+                        return {false, {}, "INVALID_ARGS",
+                                QStringLiteral("Action step %1 has an invalid quantize referenceObjectID").arg(i)};
+                    }
+                    const double num = rawId.toDouble();
+                    if (!std::isfinite(num) || std::trunc(num) != num || num < 0.0
+                        || num > static_cast<double>(UINT32_MAX)) {
+                        return {false, {}, "INVALID_ARGS",
+                                QStringLiteral("Action step %1 has an invalid quantize referenceObjectID").arg(i)};
+                    }
+                    const uint32_t objId = static_cast<uint32_t>(num);
+                    if (objId != 0 && project) {
+                        const QUuid resolved = LegacySessionHandles::guidForHandle(project, objId);
+                        if (!resolved.isNull())
+                            quantize[QStringLiteral("referenceGuid")] =
+                                resolved.toString(QUuid::WithoutBraces);
+                    }
+                }
+                if (!quantize.contains(QStringLiteral("referenceGuid"))
+                    && quantize.contains(QStringLiteral("referenceName"))) {
+                    const QJsonValue rawName = quantize.value(QStringLiteral("referenceName"));
+                    if (!rawName.isString()) {
+                        return {false, {}, "INVALID_ARGS",
+                                QStringLiteral("Action step %1 has an invalid quantize referenceName").arg(i)};
+                    }
+                    const QString name = rawName.toString();
+                    if (!name.isEmpty() && project) {
+                        const auto res = harken::studio::EditorUtils::resolveActionStepTargetByName(
+                            VActionStep::Type::Play, name, lookup);
+                        if (res.state == harken::studio::EditorUtils::ActionTargetState::Resolved)
+                            quantize[QStringLiteral("referenceGuid")] =
+                                res.guid.toString(QUuid::WithoutBraces);
+                    }
+                }
+            }
+            quantize.remove(QStringLiteral("referenceObjectID"));
+            quantize.remove(QStringLiteral("referenceName"));
+            obj[QStringLiteral("quantize")] = quantize;
+        }
+        normalizedArray.append(obj);
+    }
+
     QString parseError;
-    auto parsedSteps = ActionStepEditing::checkedStepsFromJson(
-        value.toArray(), &parseError);
+    auto parsedSteps = ActionStepEditing::checkedStepsFromJson(normalizedArray, &parseError);
     if (!parsedSteps)
         return {false, {}, "INVALID_ARGS", parseError};
     std::vector<VActionStep> newSteps = std::move(*parsedSteps);
     const QJsonArray oldJson = ActionStepEditing::stepsToJson(oldSteps);
     const QJsonArray requestedJson = ActionStepEditing::stepsToJson(newSteps);
     std::vector<bool> retainedSteps(oldSteps.size(), false);
-    ProjectItem authoredAction(item->name(), ProjectItem::Type::Action);
-    authoredAction.objectID = item->objectID;
-    auto* authoredSteps = authoredAction.compOrCreate<VAction>();
+    auto authoredAction = DetachedItemBuilder::create(
+        ProjectItem::Type::Action, item->name(), item->guid());
+    auto* authoredSteps = authoredAction->compOrCreate<VAction>();
 
-    if (ProjectData* project = projectManager ? projectManager->currentProject() : nullptr)
+    if (project)
     {
-        const harken::studio::EditorUtils::ActionTargetLookup lookup =
-            harken::studio::EditorUtils::makeProjectTargetLookup(*project);
         for (size_t index = 0; index < newSteps.size(); ++index)
         {
             VActionStep& step = newSteps[index];
@@ -434,28 +556,24 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
             }
 
             const auto resolution = harken::studio::EditorUtils::resolveActionStepTarget(
-                step.type, step.targetObjectID, step.targetName, lookup,
-                item->objectID);
+                step.type, step.targetGuid, lookup, item->guid());
             const harken::studio::EditorUtils::ActionTargetRecord* resolvedTarget =
                 resolution.state == harken::studio::EditorUtils::ActionTargetState::Resolved
-                    ? lookup.findByObjectID(resolution.objectID) : nullptr;
-            if (!resolvedTarget && step.targetObjectID != 0) {
+                    ? lookup.findByGuid(resolution.guid) : nullptr;
+            if (!resolvedTarget && !step.targetGuid.isNull()) {
                 const harken::studio::EditorUtils::ActionTargetRecord* target =
-                    lookup.findByObjectID(step.targetObjectID);
+                    lookup.findByGuid(step.targetGuid);
                 if (target && !harken::studio::EditorUtils::canActionStepReferenceObject(
-                                  step.type, target->type, target->objectID,
-                                  item->objectID)) {
+                                  step.type, target->type, target->guid, item->guid())) {
                     return {false, {}, "INVALID_TARGET",
                             QStringLiteral("Action step %1 target '%2' is not valid for its step type")
                                 .arg(index).arg(target->name)};
                 }
             }
             if (resolvedTarget) {
-                step.targetObjectID = resolvedTarget->objectID;
-                step.targetName = resolvedTarget->name;
+                step.targetGuid = resolvedTarget->guid;
                 if (step.type == VActionStep::Type::SetVariable) {
-                    ProjectItem* variable = projectManager->findItemByObjectID(
-                        resolvedTarget->objectID);
+                    ProjectItem* variable = project->registry().item(resolvedTarget->guid);
                     const VVariable* declaration = variable
                         ? variable->comp<VVariable>() : nullptr;
                     if (!declaration)
@@ -480,35 +598,24 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
                 harken::studio::EditorUtils::actionStepCatalogEntry(step.type);
             const bool supportsQuantize =
                 catalogEntry && catalogEntry->supportsQuantize;
-            const harken::studio::EditorUtils::ActionTargetRecord* resolvedReference = nullptr;
-            if (supportsQuantize && step.quantize.referenceObjectID != 0) {
+            if (supportsQuantize && !step.quantize.referenceGuid.isNull()) {
                 const harken::studio::EditorUtils::ActionTargetRecord* reference =
-                    lookup.findByObjectID(step.quantize.referenceObjectID);
+                    lookup.findByGuid(step.quantize.referenceGuid);
                 if (reference && !ItemTypeCatalog::isContentObject(reference->type)) {
                     return {false, {}, "INVALID_TARGET",
                             QStringLiteral("Action step %1 quantize reference '%2' is not a content object")
                                 .arg(index).arg(reference->name)};
                 }
-                resolvedReference = reference;
-            } else if (supportsQuantize && !step.quantize.referenceName.isEmpty()) {
-                const auto reference = harken::studio::EditorUtils::resolveActionStepTarget(
-                    VActionStep::Type::Play, 0, step.quantize.referenceName, lookup);
-                if (reference.state == harken::studio::EditorUtils::ActionTargetState::Resolved)
-                    resolvedReference = lookup.findByObjectID(reference.objectID);
-            }
-            if (resolvedReference) {
-                step.quantize.referenceObjectID = resolvedReference->objectID;
-                step.quantize.referenceName = resolvedReference->name;
             }
             authoredSteps->steps.push_back(step);
         }
         const QString cycle = harken::studio::EditorUtils::postActionCycleError(
-            item->objectID, newSteps, lookup);
+            item->guid(), newSteps, lookup);
         if (!cycle.isEmpty())
             return {false, {}, "POST_ACTION_CYCLE", cycle};
     }
 
-    const auto authoring = validateAuthoredReference(projectManager, &authoredAction);
+    const auto authoring = validateAuthoredReference(projectManager, authoredAction.get());
     if (!authoring)
         return {false, {}, "AUTHORING_RESTRICTED", authoring.message};
     const QJsonArray newJson = ActionStepEditing::stepsToJson(newSteps);
@@ -518,7 +625,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
     r.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
         {"property", propertyName},
         {"value", newJson}
     };
@@ -526,13 +633,13 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
     if (oldJson == newJson)
         return r;
 
-    applyStepsList(item->objectID, newSteps);
+    const QUuid actionGuid = item->guid();
+    applyStepsList(actionGuid, newSteps);
 
-    const uint32_t objID = item->objectID;
-    r.undoFn = [objID, oldSteps]() { applyStepsList(objID, oldSteps); };
-    r.redoFn = [objID, newSteps]() { applyStepsList(objID, newSteps); };
+    r.undoFn = [actionGuid, oldSteps]() { applyStepsList(actionGuid, oldSteps); };
+    r.redoFn = [actionGuid, newSteps]() { applyStepsList(actionGuid, newSteps); };
     r.undoText = QObject::tr("Edit Steps");
-    r.authoringWriteSet = QSet<QUuid>{item->guid()};
+    r.authoringWriteSet = QSet<QUuid>{actionGuid};
     return r;
 }
 
@@ -552,7 +659,8 @@ ActionResult handleBusItemProperty(ProjectManager* projectManager, ProjectItem* 
             || args.contains(QStringLiteral("override_operation"))))
         return handlePlayableItemProperty(projectManager, item, propertyName, args, originator);
     QJsonObject busArgs;
-    busArgs.insert(QStringLiteral("bus_id"), static_cast<qint64>(item->objectID));
+    busArgs.insert(QStringLiteral("bus_id"),
+                   static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item)));
     QJsonValue value = args.value(QStringLiteral("value"));
     if (propertyName == QStringLiteral("outputBusVolume")
         && (value.isUndefined() || value.isNull()))
@@ -662,7 +770,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     ActionResult result;
     result.success = true;
     result.data = QJsonObject{
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {QStringLiteral("property"), QString::fromLatin1(field->fieldName)},
         {QStringLiteral("override_operation"), operation},
         {QStringLiteral("value"), reportState.value},
@@ -677,7 +785,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         if (target->type == ProjectItem::Type::Bus) {
             auto& pm = ProjectManager::instance();
             pm.pushBusPropertyLive(target, fieldName);
-            emit pm.busChanged(target->objectID, fieldName, originator);
+            emit pm.busChanged(target->guid(), fieldName, originator);
         } else {
             ProjectManager::syncPlayablePropertyToRuntime(target, propertyId);
             emit ProjectManager::instance().itemPropertyChanged(
@@ -707,7 +815,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         if (owner->type == ProjectItem::Type::Bus) {
             auto& pm = ProjectManager::instance();
             pm.pushBusPropertyLive(owner, fieldName);
-            emit pm.busChanged(owner->objectID, fieldName);
+            emit pm.busChanged(owner->guid(), fieldName);
         } else {
             ProjectManager::syncPlayablePropertyToRuntime(owner, propertyId);
             if (restoredField)
@@ -787,13 +895,28 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         applied = projectManager->writeAudioPropertySilent(item, propertyName, on);
         undoTracked = true;
     } else if (propertyName == "outputBusId" || propertyName == "outputBus" || propertyName == "output_bus") {
-        uint32_t newBusId = static_cast<uint32_t>(value);
-        if (newBusId != 0 && !projectManager->outputBusSelectable(item->objectID, newBusId))
+        QUuid newBusGuid;
+        if (valueArg.isString()) {
+            newBusGuid = QUuid::fromString(valueArg.toString());
+        } else if (valueArg.isDouble()) {
+            const uint32_t handle = static_cast<uint32_t>(value);
+            if (handle != 0) {
+                const ProjectItem* target = LegacySessionHandles::findBus(
+                    projectManager->currentProject(), handle);
+                if (!target)
+                    return {false, {}, "OUTPUT_BUS_REJECTED",
+                            QString("Output bus %1 -> %2 rejected: unknown bus or send conflict")
+                                .arg(item->name()).arg(handle)};
+                newBusGuid = target->guid();
+            }
+        }
+        if (!newBusGuid.isNull() && !projectManager->outputBusSelectable(item->guid(), newBusGuid))
             return {false, {}, "OUTPUT_BUS_REJECTED",
                     QString("Output bus %1 -> %2 rejected: unknown bus or send conflict")
-                        .arg(item->name()).arg(newBusId)};
-        undoOldValue = mix->outputBusId; undoNewValue = newBusId;
-        applied = projectManager->writeAudioPropertySilent(item, propertyName, newBusId);
+                        .arg(item->name(), newBusGuid.toString(QUuid::WithoutBraces))};
+        undoOldValue = mix->outputBusGuid.isNull() ? QString() : mix->outputBusGuid.toString(QUuid::WithoutBraces);
+        undoNewValue = newBusGuid.isNull() ? QString() : newBusGuid.toString(QUuid::WithoutBraces);
+        applied = projectManager->writeAudioPropertySilent(item, propertyName, undoNewValue);
         undoTracked = true;
     } else if (propertyName == "outputBusVolume") {
         undoOldValue = mix->outputBusVolume; undoNewValue = static_cast<float>(value);
@@ -820,7 +943,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
     r.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {"property", propertyName},
         {"value", args["value"]}
     };
@@ -832,18 +955,14 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
             pi->markDirty();
             emit ProjectManager::instance().itemPropertyChanged(pi, propertyName);
         };
-        uint32_t itemObjID = item->objectID;
-        r.undoFn = [applyFn, itemObjID, undoOldValue]() {
-            auto* proj = ProjectManager::instance().currentProject();
-            if (!proj) return;
-            auto* pi = findItemByObjectIDInProject(proj, itemObjID);
+        const QUuid itemGuid = item->guid();
+        r.undoFn = [applyFn, itemGuid, undoOldValue]() {
+            auto* pi = ProjectManager::instance().findItemByGuid(itemGuid);
             if (!pi) return;
             applyFn(pi, undoOldValue);
         };
-        r.redoFn = [applyFn, itemObjID, undoNewValue]() {
-            auto* proj = ProjectManager::instance().currentProject();
-            if (!proj) return;
-            auto* pi = findItemByObjectIDInProject(proj, itemObjID);
+        r.redoFn = [applyFn, itemGuid, undoNewValue]() {
+            auto* pi = ProjectManager::instance().findItemByGuid(itemGuid);
             if (!pi) return;
             applyFn(pi, undoNewValue);
         };
@@ -911,7 +1030,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     ActionResult result;
     result.success = true;
     result.data = QJsonObject{
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {QStringLiteral("property"), propertyName},
         {QStringLiteral("override_operation"), operation},
         {QStringLiteral("value"), reported.value},
@@ -958,12 +1077,12 @@ SoundAuthoringState captureSoundAuthoringState(const VSound& sound)
     return {sound.sources, sound.scheduleOffsetSec, sound.distinguishLanguage};
 }
 
-void applySoundAuthoringState(uint32_t objectID, const SoundAuthoringState& state,
+void applySoundAuthoringState(const QUuid& itemGuid, const SoundAuthoringState& state,
                               const QString& propertyName,
                               const QObject* originator = nullptr)
 {
     auto& manager = ProjectManager::instance();
-    ProjectItem* item = manager.findItemByObjectID(objectID);
+    ProjectItem* item = manager.findItemByGuid(itemGuid);
     auto* sound = item ? item->comp<VSound>() : nullptr;
     if (!sound) return;
     sound->sources = state.sources;
@@ -982,11 +1101,11 @@ void applySoundAuthoringState(uint32_t objectID, const SoundAuthoringState& stat
     ProjectManager::resyncItemToRuntime(item);
 }
 
-void applySoundSourceNames(uint32_t objectID, const SoundSources& sources,
+void applySoundSourceNames(const QUuid& itemGuid, const SoundSources& sources,
                            const QObject* originator = nullptr)
 {
     auto& manager = ProjectManager::instance();
-    ProjectItem* item = manager.findItemByObjectID(objectID);
+    ProjectItem* item = manager.findItemByGuid(itemGuid);
     auto* sound = item ? item->comp<VSound>() : nullptr;
     if (!sound) return;
     for (const auto* set : SoundSourceSemantics::sourceSets(sources))
@@ -1093,28 +1212,28 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
     result.data = QJsonObject{
         {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {QStringLiteral("property"), propertyName},
         {QStringLiteral("value"), canonicalValue}};
     if (newState.sources == oldState.sources
         && newState.scheduleOffsetSec == oldState.scheduleOffsetSec
         && newState.distinguishLanguage == oldState.distinguishLanguage)
         return result;
-    const uint32_t objectID = item->objectID;
-    result.authoringWriteSet = QSet<QUuid>{item->guid()};
+    const QUuid itemGuid = item->guid();
+    result.authoringWriteSet = QSet<QUuid>{itemGuid};
     if (namesOnly) {
-        applySoundSourceNames(objectID, newState.sources, originator);
-        result.undoFn = [objectID, sources = oldState.sources] { applySoundSourceNames(objectID, sources); };
-        result.redoFn = [objectID, sources = newState.sources] { applySoundSourceNames(objectID, sources); };
+        applySoundSourceNames(itemGuid, newState.sources, originator);
+        result.undoFn = [itemGuid, sources = oldState.sources] { applySoundSourceNames(itemGuid, sources); };
+        result.redoFn = [itemGuid, sources = newState.sources] { applySoundSourceNames(itemGuid, sources); };
         result.undoText = QStringLiteral("Rename Source");
         return result;
     }
-    applySoundAuthoringState(objectID, newState, propertyName, originator);
-    result.undoFn = [objectID, oldState, propertyName]() {
-        applySoundAuthoringState(objectID, oldState, propertyName);
+    applySoundAuthoringState(itemGuid, newState, propertyName, originator);
+    result.undoFn = [itemGuid, oldState, propertyName]() {
+        applySoundAuthoringState(itemGuid, oldState, propertyName);
     };
-    result.redoFn = [objectID, newState, propertyName]() {
-        applySoundAuthoringState(objectID, newState, propertyName);
+    result.redoFn = [itemGuid, newState, propertyName]() {
+        applySoundAuthoringState(itemGuid, newState, propertyName);
     };
     result.undoText = QStringLiteral("Set %1").arg(propertyName);
     return result;
@@ -1141,7 +1260,7 @@ ActionResult handleColorItemProperty(ProjectManager* projectManager, ProjectItem
     r.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
         {"property", propertyName},
         {"value", args["value"]}
     };
@@ -1165,7 +1284,7 @@ ActionResult handleNotesItemProperty(ProjectManager* projectManager, ProjectItem
     r.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {"property", propertyName},
         {"value", newNotes}
     };
@@ -1176,20 +1295,17 @@ ActionResult handleNotesItemProperty(ProjectManager* projectManager, ProjectItem
     item->markDirty();
     emit projectManager->itemPropertyChanged(item, propertyName, originator);
 
-    auto applyFn = [](uint32_t objID, const QString& notes) {
+    auto applyFn = [](const QUuid& guid, const QString& notes) {
         auto& pm = ProjectManager::instance();
-        auto* proj = pm.currentProject();
-        if (!proj) return;
-        ProjectItem* pi = findItemByObjectIDInProject(proj, objID);
-        if (!pi) pi = pm.findBusItem(objID);
+        ProjectItem* pi = pm.findItemByGuid(guid);
         if (!pi) return;
         pi->notes = notes;
         pi->markDirty();
         emit pm.itemPropertyChanged(pi, QStringLiteral("notes"));
     };
-    const uint32_t objID = item->objectID;
-    r.undoFn = [applyFn, objID, oldNotes]() { applyFn(objID, oldNotes); };
-    r.redoFn = [applyFn, objID, newNotes]() { applyFn(objID, newNotes); };
+    const QUuid itemGuid = item->guid();
+    r.undoFn = [applyFn, itemGuid, oldNotes]() { applyFn(itemGuid, oldNotes); };
+    r.redoFn = [applyFn, itemGuid, newNotes]() { applyFn(itemGuid, newNotes); };
     r.undoText = QObject::tr("Edit Notes");
     r.authoringWriteSet = QSet<QUuid>{item->guid()};
     return r;
@@ -1277,16 +1393,13 @@ QStringList diffVariableDeclarations(const VariableDeclarationState& a,
     return out;
 }
 
-void applyVariableDeclaration(uint32_t objectID, const VariableDeclarationState& state,
+void applyVariableDeclaration(const QUuid& itemGuid, const VariableDeclarationState& state,
                               const QStringList& changedFields,
                               const VariableRangeConsumerState& consumers,
                               const QObject* originator = nullptr, const QString& propertyName = {})
 {
     auto& pm = ProjectManager::instance();
-    ProjectData* proj = pm.currentProject();
-    if (!proj) return;
-    ProjectItem* pi = findItemByObjectIDInProject(proj, objectID);
-    if (!pi) pi = pm.findBusItem(objectID);
+    ProjectItem* pi = pm.findItemByGuid(itemGuid);
     auto* var = pi ? pi->comp<VVariable>() : nullptr;
     if (!var) return;
 
@@ -1362,7 +1475,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
     r.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {"property", propertyName},
         {"value", args["value"]}
     };
@@ -1443,13 +1556,13 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
         changedFields = diffVariableDeclarations(oldState, newState);
     }
 
-    const uint32_t objID = item->objectID;
-    applyVariableDeclaration(objID, newState, changedFields, rangePlan.after, originator, propertyName);
-    r.undoFn = [objID, oldState, changedFields, consumers = rangePlan.before]() {
-        applyVariableDeclaration(objID, oldState, changedFields, consumers);
+    const QUuid itemGuid = item->guid();
+    applyVariableDeclaration(itemGuid, newState, changedFields, rangePlan.after, originator, propertyName);
+    r.undoFn = [itemGuid, oldState, changedFields, consumers = rangePlan.before]() {
+        applyVariableDeclaration(itemGuid, oldState, changedFields, consumers);
     };
-    r.redoFn = [objID, newState, changedFields, consumers = rangePlan.after]() {
-        applyVariableDeclaration(objID, newState, changedFields, consumers);
+    r.redoFn = [itemGuid, newState, changedFields, consumers = rangePlan.after]() {
+        applyVariableDeclaration(itemGuid, newState, changedFields, consumers);
     };
     r.undoText = QString("Set %1").arg(propertyName);
     r.authoringWriteSet = QSet<QUuid>{item->guid()};
@@ -1598,11 +1711,11 @@ TimelineValidation validateSelectionActivation(const ProjectItem& item, const VS
     return AuthoringPolicy::validateTransitionActivation(item, candidate);
 }
 
-void applySelectionTransitions(uint32_t objectID,
+void applySelectionTransitions(const QUuid& itemGuid,
                                const TransitionTableDef& transitions)
 {
     auto& pm = ProjectManager::instance();
-    ProjectItem* item = pm.findItemByObjectID(objectID);
+    ProjectItem* item = pm.findItemByGuid(itemGuid);
     auto* selection = item ? item->comp<VSelection>() : nullptr;
     if (!selection) return;
     selection->transitions = transitions;
@@ -1666,7 +1779,7 @@ ActionResult handleSelectionTransitionsProperty(
     result.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {"property", QStringLiteral("transitions")},
         {"value", newJson}
     };
@@ -1678,13 +1791,13 @@ ActionResult handleSelectionTransitionsProperty(
     emit projectManager->itemPropertyChanged(
         item, QStringLiteral("transitions"), originator);
 
-    const uint32_t objectID = item->objectID;
+    const QUuid itemGuid = item->guid();
     const TransitionTableDef newTransitions = std::move(*parsed);
-    result.undoFn = [objectID, oldTransitions]() {
-        applySelectionTransitions(objectID, oldTransitions);
+    result.undoFn = [itemGuid, oldTransitions]() {
+        applySelectionTransitions(itemGuid, oldTransitions);
     };
-    result.redoFn = [objectID, newTransitions]() {
-        applySelectionTransitions(objectID, newTransitions);
+    result.redoFn = [itemGuid, newTransitions]() {
+        applySelectionTransitions(itemGuid, newTransitions);
     };
     const QString undoText = args.value(QStringLiteral("undo_text")).toString();
     result.undoText = undoText.isEmpty()
@@ -1696,10 +1809,10 @@ ActionResult handleSelectionTransitionsProperty(
 
 }
 
-void applySelectionBehavior(uint32_t objectID, const SelectionBehaviorDef& behavior)
+void applySelectionBehavior(const QUuid& itemGuid, const SelectionBehaviorDef& behavior)
 {
     auto& manager = ProjectManager::instance();
-    ProjectItem* item = manager.findItemByObjectID(objectID);
+    ProjectItem* item = manager.findItemByGuid(itemGuid);
     auto* selection = item ? item->comp<VSelection>() : nullptr;
     if (!selection) return;
     selection->behavior = behavior;
@@ -1730,19 +1843,19 @@ ActionResult handleSelectionBehaviorProperty(ProjectManager* projectManager,
     result.data = QJsonObject{
         {QStringLiteral("name"), item->name()},
         {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(item->objectID)},
+        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {QStringLiteral("property"), QStringLiteral("behavior")},
         {QStringLiteral("value"), canonical}};
     if (*parsed == oldBehavior) return result;
     selection->behavior = *parsed;
     item->markDirty();
     emit projectManager->itemPropertyChanged(item, QStringLiteral("behavior"), originator);
-    const uint32_t objectID = item->objectID;
-    result.undoFn = [objectID, oldBehavior]() {
-        applySelectionBehavior(objectID, oldBehavior);
+    const QUuid itemGuid = item->guid();
+    result.undoFn = [itemGuid, oldBehavior]() {
+        applySelectionBehavior(itemGuid, oldBehavior);
     };
-    result.redoFn = [objectID, newBehavior = *parsed]() {
-        applySelectionBehavior(objectID, newBehavior);
+    result.redoFn = [itemGuid, newBehavior = *parsed]() {
+        applySelectionBehavior(itemGuid, newBehavior);
     };
     result.undoText = QStringLiteral("Set behavior");
     result.authoringWriteSet = QSet<QUuid>{item->guid()};
@@ -1780,8 +1893,7 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
             if (existing) continue;
             const auto* child = manager->findItemByGuid(row.childGuid);
             const auto authoring = AuthoringPolicy::validateNewSubtree(*child, nullptr,
-                [manager](const QUuid& guid) { return manager->findItemByGuid(guid); },
-                [manager](uint32_t id) { return manager->findItemByObjectID(id); });
+                [manager](const QUuid& guid) { return manager->findItemByGuid(guid); });
             if (!authoring) return {false, {}, "AUTHORING_RESTRICTED", authoring.message};
         }
     }
@@ -1835,9 +1947,9 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
     result.data = {{QStringLiteral("property"), QStringLiteral("selections")},
                    {QStringLiteral("value"), after.toJson()}};
     if (before == after && newLabels.isEmpty()) return result;
-    const auto apply = [manager, id = item->objectID](const SelectionData& value,
+    const auto apply = [manager, guid = item->guid()](const SelectionData& value,
             const QHash<QUuid, std::vector<VariableLabel>>& labels, const QObject* source) {
-        auto* owner = manager->findItemByObjectID(id);
+        auto* owner = manager->findItemByGuid(guid);
         auto* selection = owner ? owner->comp<VSelection>() : nullptr;
         if (!selection) return;
         for (auto it = labels.cbegin(); it != labels.cend(); ++it) {
@@ -1916,7 +2028,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     r.data = QJsonObject{
         {"name", item->name()},
         {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(item->objectID)},
+        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
         {"property", propertyName},
         {"value", args["value"]}
     };
@@ -1926,21 +2038,18 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     item->markDirty();
     emit projectManager->itemPropertyChanged(item, propertyName, originator);
 
-    auto applyFn = [propertyName](uint32_t objectID, const VSelection& value) {
+    auto applyFn = [propertyName](const QUuid& itemGuid, const VSelection& value) {
         auto& pm = ProjectManager::instance();
-        ProjectData* proj = pm.currentProject();
-        if (!proj) return;
-        ProjectItem* pi = findItemByObjectIDInProject(proj, objectID);
-        if (!pi) pi = pm.findBusItem(objectID);
+        ProjectItem* pi = pm.findItemByGuid(itemGuid);
         auto* s = pi ? pi->comp<VSelection>() : nullptr;
         if (!s) return;
         *s = value;
         pi->markDirty();
         emit pm.itemPropertyChanged(pi, propertyName);
     };
-    const uint32_t objID = item->objectID;
-    r.undoFn = [applyFn, objID, previous]() { applyFn(objID, previous); };
-    r.redoFn = [applyFn, objID, candidate]() { applyFn(objID, candidate); };
+    const QUuid itemGuid = item->guid();
+    r.undoFn = [applyFn, itemGuid, previous]() { applyFn(itemGuid, previous); };
+    r.redoFn = [applyFn, itemGuid, candidate]() { applyFn(itemGuid, candidate); };
     r.undoText = QString("Set %1").arg(propertyName);
     r.authoringWriteSet = QSet<QUuid>{item->guid()};
     return r;
@@ -2527,7 +2636,7 @@ void registerProjectActions(ActionManager& mgr,
                     {"name", item->name()},
                     {"type", itemTypeToString(item->type)},
                     {"object_id", static_cast<qint64>(itemShortID(item))},
-                    {"authoring_handle", static_cast<qint64>(item->objectID)},
+                    {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
                     {"guid", item->guid().toString(QUuid::WithoutBraces)},
                     {"path", buildItemFullPath(project, item)}
                 };
@@ -2555,19 +2664,19 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
             QString path = args["guid"].toString(args["path"].toString());
-            uint32_t objectID = static_cast<uint32_t>(args["object_id"].toInteger(
+            uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger(
                                     static_cast<qint64>(args["object_id"].toDouble(0))));
             QString newName = args["new_name"].toString();
 
-            if ((path.isEmpty() && objectID == 0) || newName.isEmpty())
+            if ((path.isEmpty() && handle == 0) || newName.isEmpty())
                 return {false, {}, "INVALID_ARGS", "path/object_id and new_name are required"};
 
             ProjectData* project = projectManager->currentProject();
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            ProjectItem* item = resolveItemByPathOrObjectID(project, path, objectID);
-            if (objectID == 0) {
+            ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
+            if (handle == 0) {
                 const auto selected = resolveProjectSelector(project, path);
                 if (!selected.ok)
                     return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
@@ -2575,7 +2684,7 @@ void registerProjectActions(ActionManager& mgr,
             }
             if (!item)
                 return {false, {}, "ITEM_NOT_FOUND",
-                        QString("Item '%1' (id=%2) not found").arg(path).arg(objectID)};
+                        QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
 
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(newName, item->type, &vr))
@@ -2612,24 +2721,24 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
             QString path = args["path"].toString();
-            uint32_t objectID = static_cast<uint32_t>(args["object_id"].toInteger(0));
+            uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger(0));
 
-            if (path.isEmpty() && objectID == 0)
+            if (path.isEmpty() && handle == 0)
                 return {false, {}, "INVALID_ARGS", "path or object_id is required"};
 
             ProjectData* project = projectManager->currentProject();
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            if (!path.isEmpty() && objectID != 0)
+            if (!path.isEmpty() && handle != 0)
             {
                 ProjectItem* byPath = findItemByPathInProject(project, path);
-                ProjectItem* byID = findItemByObjectIDInProject(project, objectID);
+                ProjectItem* byID = findItemByLegacyHandle(project, handle);
                 if (byPath && byID && byPath != byID)
                     return {false, {}, "INVALID_ARGS", "path and object_id refer to different items"};
             }
 
-            ProjectItem* item = resolveItemByPathOrObjectID(project, path, objectID);
+            ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
             if (!path.isEmpty()) {
                 const auto selected = resolveProjectSelector(project, path);
                 if (!selected.ok)
@@ -2640,8 +2749,8 @@ void registerProjectActions(ActionManager& mgr,
             if (!item)
             {
                 return {false, {}, "ITEM_NOT_FOUND",
-                        objectID != 0
-                            ? QString("Item with object_id '%1' not found").arg(objectID)
+                        handle != 0
+                            ? QString("Item with object_id '%1' not found").arg(handle)
                             : QString("Item '%1' not found").arg(path)};
             }
 
@@ -2653,7 +2762,7 @@ void registerProjectActions(ActionManager& mgr,
 
             const QString deletedPath = buildItemFullPath(project, item);
             const qint64 deletedID = static_cast<qint64>(itemShortID(item));
-            const qint64 deletedHandle = static_cast<qint64>(item->objectID);
+            const qint64 deletedHandle = static_cast<qint64>(LegacySessionHandles::handleFor(project, item));
             if (!projectManager->deleteItem(item)) {
                 ActionResult failed;
                 failed.errorCode = QStringLiteral("DELETE_FAILED");
@@ -2718,19 +2827,19 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
             QString path = args["path"].toString().trimmed();
-            uint32_t objectID = static_cast<uint32_t>(args["object_id"].toDouble(0));
+            uint32_t handle = static_cast<uint32_t>(args["object_id"].toDouble(0));
             QString newParentPath = args["new_parent"].toString().trimmed();
             uint32_t newParentID = static_cast<uint32_t>(args["new_parent_id"].toDouble(0));
 
-            if (path.isEmpty() && objectID == 0)
+            if (path.isEmpty() && handle == 0)
                 return {false, {}, "INVALID_ARGS", "path or object_id is required"};
             if (newParentPath.isEmpty() && newParentID == 0 && !args.contains("folder"))
                 return {false, {}, "INVALID_ARGS", "new_parent, new_parent_id or folder is required"};
 
-            ProjectItem* item = resolveItemByPathOrObjectID(project, path, objectID);
+            ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
             if (!item)
                 return {false, {}, "ITEM_NOT_FOUND",
-                        QString("Item '%1' (id=%2) not found").arg(path).arg(objectID)};
+                        QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
 
             if (args.contains("folder")) {
                 QString bucket, relative;
@@ -2741,7 +2850,7 @@ void registerProjectActions(ActionManager& mgr,
                 return {true, {{"guid", item->guid().toString(QUuid::WithoutBraces)},
                                {"path", project->itemPath(item)}, {"folder", args.value("folder")}}};
             }
-            ProjectItem* newParent = resolveItemByPathOrObjectID(project, newParentPath, newParentID);
+            ProjectItem* newParent = resolveItemByPathOrHandle(project, newParentPath, newParentID);
             if (!newParent)
                 return {false, {}, "PARENT_NOT_FOUND",
                         QString("New parent '%1' (id=%2) not found").arg(newParentPath).arg(newParentID)};
@@ -2756,10 +2865,10 @@ void registerProjectActions(ActionManager& mgr,
             r.data = QJsonObject{
                 {"name", item->name()},
                 {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(item->objectID)},
+                {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
                 {"new_parent", newParent->name()},
                 {"new_parent_id", static_cast<qint64>(itemShortID(newParent))},
-                {"new_parent_authoring_handle", static_cast<qint64>(newParent->objectID)}
+                {"new_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, newParent))}
             };
             return r;
         };
@@ -2781,7 +2890,7 @@ void registerProjectActions(ActionManager& mgr,
             if (!resolved.success) return resolved;
             const auto describe = [project](const ProjectItem* item) {
                 return QJsonObject{{"guid", item->guid().toString(QUuid::WithoutBraces)}, {"name", item->name()},
-                    {"path", project->itemPath(item)}, {"authoring_handle", static_cast<qint64>(item->objectID)}};
+                    {"path", project->itemPath(item)}, {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))}};
             };
             if (id == "create_parent") {
                 const auto type = stringToItemType(args.value("type").toString());
@@ -2830,11 +2939,11 @@ void registerProjectActions(ActionManager& mgr,
                 if (!resolved.success) return resolved;
             } else {
                 const QString path = args.value("path").toString().trimmed();
-                const auto objectID = static_cast<uint32_t>(args.value("object_id").toInteger());
-                auto* item = resolveItemByPathOrObjectID(project, path, objectID);
+                const auto handle = static_cast<uint32_t>(args.value("object_id").toInteger());
+                auto* item = resolveItemByPathOrHandle(project, path, handle);
                 if (!item)
                     return {false, {}, "ITEM_NOT_FOUND",
-                            QString("Item '%1' (id=%2) not found").arg(path).arg(objectID)};
+                            QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
                 items.append(item);
             }
             const int stored = projectManager->setClipboard(items, op);
@@ -2879,7 +2988,7 @@ void registerProjectActions(ActionManager& mgr,
             const QString bucket = args.value("target_bucket").toString();
             if (!bucket.isEmpty() && !project->getBucketForFolder(bucket))
                 return {false, {}, "INVALID_PATH", "Unknown project bucket: " + bucket};
-            ProjectItem* target = bucket.isEmpty() ? resolveItemByPathOrObjectID(project, targetPath, targetID) : nullptr;
+            ProjectItem* target = bucket.isEmpty() ? resolveItemByPathOrHandle(project, targetPath, targetID) : nullptr;
             if (bucket.isEmpty() && !target)
                 return {false, {}, "PARENT_NOT_FOUND",
                         QString("Target '%1' (id=%2) not found").arg(targetPath).arg(targetID)};
@@ -2887,7 +2996,7 @@ void registerProjectActions(ActionManager& mgr,
             QString srcPath = args["source_path"].toString().trimmed();
             uint32_t srcID = static_cast<uint32_t>(args["source_object_id"].toDouble(0));
             if (!srcPath.isEmpty() || srcID != 0) {
-                ProjectItem* src = resolveItemByPathOrObjectID(project, srcPath, srcID);
+                ProjectItem* src = resolveItemByPathOrHandle(project, srcPath, srcID);
                 if (!src)
                     return {false, {}, "SOURCE_NOT_FOUND",
                             QString("Source '%1' (id=%2) not found").arg(srcPath).arg(srcID)};
@@ -2914,7 +3023,7 @@ void registerProjectActions(ActionManager& mgr,
                 items.append(QJsonObject{
                     {"name", it->name()},
                     {"object_id", static_cast<qint64>(itemShortID(it))},
-                    {"authoring_handle", static_cast<qint64>(it->objectID)},
+                    {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, it))},
                     {"guid", it->guid().toString(QUuid::WithoutBraces)},
                     {"path", buildItemFullPath(project, it)}
                 });
@@ -2954,7 +3063,7 @@ void registerProjectActions(ActionManager& mgr,
                 const auto resolved = resolveItemList(project, args.value("targets").toArray(), targets);
                 if (!resolved.success) return resolved;
             } else {
-                auto* target = resolveItemByPathOrObjectID(project, tgtPath, tgtID);
+                auto* target = resolveItemByPathOrHandle(project, tgtPath, tgtID);
                 if (!target)
                     return {false, {}, "ITEM_NOT_FOUND",
                             QString("Target '%1' (id=%2) not found").arg(tgtPath).arg(tgtID)};
@@ -2968,7 +3077,7 @@ void registerProjectActions(ActionManager& mgr,
                     return {false, {}, "PASTE_PROPERTIES_FAILED", "Paste Properties requires one source on the clipboard"};
                 source = sources.front();
             } else {
-                source = resolveItemByPathOrObjectID(project, srcPath, srcID);
+                source = resolveItemByPathOrHandle(project, srcPath, srcID);
                 if (!source)
                     return {false, {}, "SOURCE_NOT_FOUND",
                             QString("Source '%1' (id=%2) not found").arg(srcPath).arg(srcID)};
@@ -3002,13 +3111,13 @@ void registerProjectActions(ActionManager& mgr,
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
             QString path = args["path"].toString().trimmed();
-            uint32_t objectID = static_cast<uint32_t>(args["object_id"].toInteger(
+            uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger(
                                     static_cast<qint64>(args["object_id"].toDouble(0))));
             uint32_t authoringHandle = static_cast<uint32_t>(args["authoring_handle"].toInteger(
                                     static_cast<qint64>(args["authoring_handle"].toDouble(0))));
             QString propertyName = args["property"].toString().trimmed();
 
-            if ((path.isEmpty() && objectID == 0 && authoringHandle == 0) || propertyName.isEmpty())
+            if ((path.isEmpty() && handle == 0 && authoringHandle == 0) || propertyName.isEmpty())
                 return {false, {}, "INVALID_ARGS",
                         "path/object_id/authoring_handle and property are required"};
             const QString overrideOperation = args.value(
@@ -3022,9 +3131,7 @@ void registerProjectActions(ActionManager& mgr,
             ProjectItem* item = nullptr;
             if (authoringHandle != 0)
             {
-                item = findItemByAuthoringHandleInProject(project, authoringHandle);
-                if (!item)
-                    item = projectManager->findBusItem(authoringHandle);
+                item = LegacySessionHandles::findItem(project, authoringHandle);
                 if (!item)
                     return {false, {}, "ITEM_NOT_FOUND",
                             QString("Item with authoring_handle=%1 not found").arg(authoringHandle)};
@@ -3036,10 +3143,10 @@ void registerProjectActions(ActionManager& mgr,
                 item = selected.item;
             }
             if (!item)
-                item = resolveItemByPathOrObjectID(project, path, objectID);
+                item = resolveItemByPathOrHandle(project, path, handle);
             if (!item)
                 return {false, {}, "ITEM_NOT_FOUND",
-                        QString("Item '%1' (id=%2) not found").arg(path).arg(objectID)};
+                        QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
             if (claimsFieldGroupItemProperty(*item, propertyName))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Output, Send, or Spatial Rating"};

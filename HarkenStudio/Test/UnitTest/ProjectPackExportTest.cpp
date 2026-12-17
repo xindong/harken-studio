@@ -173,14 +173,17 @@ void writeWavF32(const QString& path,
     ASSERT_EQ(file.write(bytes), bytes.size());
 }
 
+QUuid guidForId(uint32_t objectID)
+{
+    return harken::studio::authoringUuid(harkentest::StudioObjectId(objectID + 100000));
+}
+
 std::shared_ptr<harken::studio::ProjectItem> makeItem(const QString& name,
                                            harken::studio::ProjectItem::Type type,
                                            uint32_t objectID)
 {
     harken::studio::ObjectRegistry detached;
-    auto item = detached.create(
-        type, name, harken::studio::authoringUuid(harkentest::StudioObjectId(objectID + 100000)));
-    item->objectID = objectID;
+    auto item = detached.create(type, name, guidForId(objectID));
     item->attachDefaultComponents();
     return item;
 }
@@ -291,7 +294,7 @@ void buildProject(harken::studio::ProjectData& project,
         auto action = makeItem(spec.name, harken::studio::ProjectItem::Type::Action, spec.objectID);
         harken::studio::VActionStep play;
         play.type = harken::studio::VActionStep::Type::Play;
-        play.targetObjectID = spec.targetObjectID;
+        play.targetGuid = guidForId(spec.targetObjectID);
         action->comp<harken::studio::VAction>()->steps.push_back(play);
         addChild(project, actionsRoot, action);
     }
@@ -646,7 +649,7 @@ TEST(ProjectPackExport, SharedPlanningPreservesVariantCapabilitiesAndDiagnostics
             }
         }
     }
-    project.actions().front().rootItem->children().back()->comp<harken::studio::VAction>()->steps.front().targetObjectID = 999;
+    project.actions().front().rootItem->children().back()->comp<harken::studio::VAction>()->steps.front().targetGuid = guidForId(999);
     const auto invalidBuild = harken::studio::ProjectPackExporter::createBuildContext(project);
     harken::studio::RuntimeCapabilityContext invalidContext;
     invalidContext.buildSession = invalidBuild->capabilities;
@@ -759,13 +762,13 @@ TEST(ProjectPackExport, OptionalPackMetadataDataFollowsPublicationLifecycle)
     source.trimEndFrame = 48;
     harken::studio::VActionStep post;
     post.type = harken::studio::VActionStep::Type::PostAction;
-    post.targetObjectID = 22;
+    post.targetGuid = guidForId(22);
     project.actions().front().rootItem->children().front()->comp<harken::studio::VAction>()->steps.push_back(post);
     auto variable = makeItem(QStringLiteral("Speed"), harken::studio::ProjectItem::Type::Variable, 50);
     ASSERT_TRUE(project.registry().attachRoot(variable, harken::studio::ItemTypeCatalog::Bucket::Variables));
     harken::studio::VActionStep setVariable;
     setVariable.type = harken::studio::VActionStep::Type::SetVariable;
-    setVariable.targetObjectID = variable->objectID;
+    setVariable.targetGuid = variable->guid();
     project.actions().front().rootItem->children().back()->comp<harken::studio::VAction>()->steps.push_back(setVariable);
     auto bindingVariable = makeItem(QStringLiteral("Volume"), harken::studio::ProjectItem::Type::Variable, 51);
     ASSERT_TRUE(project.registry().attachRoot(bindingVariable, harken::studio::ItemTypeCatalog::Bucket::Variables));
@@ -1184,7 +1187,7 @@ TEST(ProjectPackExport, InvalidActionStepsInSelectedClosurePreservePublication)
     const auto& actions = project.actions().front().rootItem->children();
     harken::studio::VActionStep post;
     post.type = harken::studio::VActionStep::Type::PostAction;
-    post.targetObjectID = actions.back()->objectID;
+    post.targetGuid = actions.back()->guid();
     actions.front()->comp<harken::studio::VAction>()->steps.push_back(post);
     const QString outputDir = dir.filePath(QStringLiteral("published"));
     harken::studio::ProjectPackExporter exporter;
@@ -1212,8 +1215,8 @@ TEST(ProjectPackExport, InvalidActionStepsInSelectedClosurePreservePublication)
                 .arg(static_cast<int>(type)).toStdString());
             harken::studio::VActionStep invalid;
             invalid.type = type;
-            invalid.targetObjectID = type == harken::studio::VActionStep::Type::Play
-                ? 0 : kSharedSoundObjectId;
+            invalid.targetGuid = type == harken::studio::VActionStep::Type::Play
+                ? QUuid() : guidForId(kSharedSoundObjectId);
             auto& steps = action->comp<harken::studio::VAction>()->steps;
             steps.push_back(invalid);
             const auto rejected = exporter.ExportAllPacks(project, outputDir, options);
@@ -1895,8 +1898,7 @@ TEST(ProjectPackExport, ExportsContainerAndVariableProjectDeterministically)
         auto action = makeItem(names[i], harken::studio::ProjectItem::Type::Action, id + 3);
         harken::studio::VActionStep play;
         play.type = harken::studio::VActionStep::Type::Play;
-        play.targetObjectID = container->objectID;
-        play.targetName = container->name();
+        play.targetGuid = container->guid();
         action->comp<harken::studio::VAction>()->steps.push_back(play);
         addChild(project, actions, action);
     }
@@ -2333,7 +2335,7 @@ TEST(ProjectPackExport, SelectedPostActionChainWithoutLanguagesRejectsUnavailabl
     project.projectLanguages.clear();
     harken::studio::VActionStep post;
     post.type = harken::studio::VActionStep::Type::PostAction;
-    post.targetObjectID = 22;
+    post.targetGuid = guidForId(22);
     project.actions().front().rootItem->children().front()->comp<harken::studio::VAction>()->steps = {post};
 
     harken::studio::ProjectPackExporter exporter;
@@ -2512,7 +2514,7 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
     ASSERT_TRUE(project.registry().attachRoot(privateLayer, harken::studio::ItemTypeCatalog::Bucket::Layers));
     auto& actions = project.actions().front().rootItem->children();
     auto privatePlay = actions.back()->comp<harken::studio::VAction>()->steps.front();
-    privatePlay.targetObjectID = kSoloSoundObjectId;
+    privatePlay.targetGuid = guidForId(kSoloSoundObjectId);
     actions.back()->comp<harken::studio::VAction>()->steps.push_back(privatePlay);
     auto variable = makeItem(QStringLiteral("Drive"), harken::studio::ProjectItem::Type::Variable, 50);
     auto* definition = variable->comp<harken::studio::VVariable>();
@@ -2668,7 +2670,7 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
     EXPECT_EQ(findByName(inventory, "Two"), findByName(old, "Two"));
     EXPECT_EQ(findByName(actionPackMetadata(inventory), "Two"),
         findByName(actionPackMetadata(old), "Two"));
-    actions.back()->comp<harken::studio::VAction>()->steps.front().targetObjectID = kSoloSoundObjectId;
+    actions.back()->comp<harken::studio::VAction>()->steps.front().targetGuid = guidForId(kSoloSoundObjectId);
     ASSERT_TRUE(QFile::remove(registry.getAsset(privateTone)->absolutePath));
     const auto unfinishedDraft = buildPersistedPackSet(project, root, opts);
     ASSERT_TRUE(unfinishedDraft.success) << unfinishedDraft.error.toStdString();
@@ -2707,7 +2709,7 @@ TEST(ProjectPackExport, PartialPublicationRefreshesEmbeddedClosureAndKeepsOtherP
         {{QStringLiteral("Provider"), 21, kSharedSoundObjectId}, {QStringLiteral("Consumer"), 22, kSharedSoundObjectId}}));
     harken::studio::VActionStep post;
     post.type = harken::studio::VActionStep::Type::PostAction;
-    post.targetObjectID = 21;
+    post.targetGuid = guidForId(21);
     auto& actions = project.actions().front().rootItem->children();
     actions.back()->comp<harken::studio::VAction>()->steps = {post};
     harken::studio::ProjectPackExporter exporter;
@@ -3884,8 +3886,8 @@ TEST(ProjectPackExport, ProjectBuildReuseRestoresRowsAfterReload)
             *item)) << reader.lastError().toStdString();
         ASSERT_TRUE(reloaded.registry().attachRoot(std::move(item), buckets[index]));
     }
-    ASSERT_NE(reloaded.actions().front().rootItem->objectID,
-        context.project.actions().front().rootItem->objectID);
+    ASSERT_EQ(reloaded.actions().front().rootItem->guid(),
+        context.project.actions().front().rootItem->guid());
     const auto captured = harken::studio::ProjectBuildSnapshot::capture(reloaded, &error);
     ASSERT_TRUE(captured) << error.toStdString();
     auto nextSnapshot = std::make_shared<harken::studio::ProjectBuildSnapshot>(*captured);
@@ -3933,7 +3935,7 @@ TEST(ProjectPackExport, ProjectBuildReuseRestoresRowsAfterReload)
                     return binding.rootItem->name() == record.packName;
                 });
             ASSERT_NE(action, reloaded.actions().end());
-            EXPECT_EQ(record.objectID, action->rootItem->objectID);
+            EXPECT_EQ(record.objectGuid, action->rootItem->guid());
         }
     }
     for (auto it = expected.cbegin(); it != expected.cend(); ++it)
@@ -4171,7 +4173,7 @@ TEST(ProjectPackExport, EffectiveMediaChangesRebuildOnlyTheirConsumers)
     auto secondAction = makeItem(QStringLiteral("Two"), ProjectItem::Type::Action, 22);
     VActionStep play;
     play.type = VActionStep::Type::Play;
-    play.targetObjectID = secondSound->objectID;
+    play.targetGuid = secondSound->guid();
     secondAction->comp<VAction>()->steps.push_back(play);
     addChild(context.project, context.project.actions().front().rootItem, secondAction);
     const auto addPreset = [&](const QString& name, uint32_t id, uint32_t rate) {
@@ -4614,7 +4616,7 @@ TEST(ProjectPackExport, FailedPackDoesNotPreventIndependentPacks)
         auto independent = makeItem(QStringLiteral("Two"), harken::studio::ProjectItem::Type::Action, 22);
         harken::studio::VActionStep play;
         play.type = harken::studio::VActionStep::Type::Play;
-        play.targetObjectID = kSoloSoundObjectId;
+        play.targetGuid = guidForId(kSoloSoundObjectId);
         independent->comp<harken::studio::VAction>()->steps.push_back(play);
         addChild(context.project, actions, independent);
         auto& invalid = actions->children().front()->comp<harken::studio::VAction>()->steps.front();
@@ -4651,7 +4653,7 @@ TEST(ProjectPackExport, FailedPackDoesNotPreventIndependentPacks)
             ASSERT_TRUE(timeline->clips.mintOccurrenceOrdinal(&clip));
             timeline->clips.items.push_back(clip);
             if (failure == Failure::TrackReference)
-                invalid.targetObjectID = 40;
+                invalid.targetGuid = guidForId(40);
         } else if (failure == Failure::InheritedTrackClips) {
             auto layer = context.project.layers().front().rootItem;
             const auto soundGuid = layer->children().front()->guid();
@@ -4673,9 +4675,9 @@ TEST(ProjectPackExport, FailedPackDoesNotPreventIndependentPacks)
                 ASSERT_TRUE(timeline->clips.mintOccurrenceOrdinal(&clip));
                 timeline->clips.items.push_back(clip);
             }
-            invalid.targetObjectID = 40;
+            invalid.targetGuid = guidForId(40);
             invalid.quantize.timing = harken::studio::QuantizeTiming::EntryMarker;
-            independent->comp<harken::studio::VAction>()->steps.front().targetObjectID = kSharedSoundObjectId;
+            independent->comp<harken::studio::VAction>()->steps.front().targetGuid = guidForId(kSharedSoundObjectId);
         } else {
             auto layer = context.project.layers().front().rootItem;
             auto sound = context.project.registry().detach(layer->children().front()->guid());
@@ -4689,9 +4691,9 @@ TEST(ProjectPackExport, FailedPackDoesNotPreventIndependentPacks)
             } else {
                 container->comp<harken::studio::VSelection>()->behavior.avoidRepeat = -1;
             }
-            invalid.targetObjectID = 40;
+            invalid.targetGuid = guidForId(40);
             if (failure == Failure::InheritedContainerBehavior)
-                independent->comp<harken::studio::VAction>()->steps.front().targetObjectID = kSharedSoundObjectId;
+                independent->comp<harken::studio::VAction>()->steps.front().targetGuid = guidForId(kSharedSoundObjectId);
         }
         std::vector<harken::studio::ProjectPackExporter::PackBuildRecord> records;
         const auto result = context.exporter.ExportAllPacks(context.project, {}, context.options, &records);

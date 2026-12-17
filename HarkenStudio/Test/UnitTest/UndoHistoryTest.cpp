@@ -2,6 +2,7 @@
 #include "Core/ActionManager.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/PlatformContextService.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ProjectManager.h"
 #include "Core/PropertyEditSession.h"
 #include "Core/UndoCommands.h"
@@ -213,7 +214,8 @@ protected:
     harken::studio::ActionResult setField(const QString& field, double value,
                               harken::studio::PlatformScope platform = std::nullopt)
     {
-        QJsonObject args{{QStringLiteral("authoring_handle"), static_cast<qint64>(item_->objectID)},
+        QJsonObject args{{QStringLiteral("authoring_handle"),
+            static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(item_))},
             {QStringLiteral("property"), field}, {QStringLiteral("value"), value}};
         if (platform)
             args.insert(QStringLiteral("platform_ids"), QJsonArray{harken::studio::ProjectPlatformSemantics::idString(*platform)});

@@ -7,6 +7,7 @@
 #include "Core/VariableSemantics.h"
 #include "Core/ContainerBehaviorSemantics.h"
 #include "Core/ActionManager.h"
+#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ContextInfo.h"
 #include "Core/FontManager.h"
 #include "Core/ProjectManager.h"
@@ -448,7 +449,7 @@ public:
             if (!boundItem_) return;
             const ActionResult result = ActionManager::instance().execute(
                 QStringLiteral("set_item_property"),
-                {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+                {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
                  {QStringLiteral("property"), QStringLiteral("spliceByMarker")},
                  {QStringLiteral("value"), checked}},
                 ActionSource::GUI, spliceByMarker_);
@@ -564,7 +565,7 @@ private:
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
             {{QStringLiteral("authoring_handle"),
-              static_cast<qint64>(boundItem_->objectID)},
+              static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
              {QStringLiteral("property"), QStringLiteral("mode")},
              {QStringLiteral("value"), mode_->currentData().toInt()}},
             ActionSource::GUI, mode_);
@@ -587,7 +588,7 @@ private:
         if (!boundItem_) return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
              {QStringLiteral("property"), QStringLiteral("playType")},
              {QStringLiteral("value"), playType_->currentData().toInt()}},
             ActionSource::GUI, playType_);
@@ -599,7 +600,7 @@ private:
         if (!boundItem_) return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
              {QStringLiteral("property"), QStringLiteral("variableResponse")},
              {QStringLiteral("value"), variableResponse_->currentData().toInt()}},
             ActionSource::GUI, variableResponse_);
@@ -618,7 +619,7 @@ private:
         behavior.resumeFromLast = resumeFromLast_->isChecked();
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(boundItem_->objectID)},
+            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
              {QStringLiteral("property"), QStringLiteral("behavior")},
              {QStringLiteral("value"), ContainerBehaviorSemantics::toJson(behavior)}},
             ActionSource::GUI, this);
