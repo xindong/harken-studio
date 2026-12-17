@@ -669,8 +669,7 @@ struct WorldCapacitySummaryV1 {
 };
 
 template <class Values, class Visitor>
-void VisitWorldCapacitySummaryV1(Values& values, Visitor& visitor) {
-    visitor.U32(values.maxVariableDefinitions);
+void VisitSharedWorldCapacity(Values& values, Visitor& visitor) {
     visitor.U32(values.maxContainerPrograms);
     visitor.U32(values.maxPlayablePropertyPrograms);
     visitor.U32(values.maxPlayableOccurrencePropertyRows);
@@ -829,7 +828,7 @@ struct CurrentWorldV3PrefixValues {
 };
 
 template <class Values, class Visitor>
-void VisitCurrentWorldV3Prefix(Values& values, Visitor& visitor) {
+void VisitCurrentWorldV3Prefix(Values& values, Visitor& visitor, std::uint32_t bodyVintage) {
     visitor.U32(values.schema);
     visitor.U32(values.compiler);
     visitor.U32(values.selectionAlgorithm);
@@ -838,7 +837,8 @@ void VisitCurrentWorldV3Prefix(Values& values, Visitor& visitor) {
     visitor.U32(values.publicationProtocol);
     visitor.U64(values.runtimeSemanticFingerprint);
     visitor.U64(values.capabilityMask);
-    visitor.U32(values.variableCount);
+    if (bodyVintage != kCurrentWorldBodyVintageV21 || (values.capabilityMask & kWorldCapabilityVariableDefinitions))
+        visitor.U32(values.variableCount);
     visitor.U32(values.playablePropertyProgramCount);
     visitor.U32(values.playableOccurrencePropertyCount);
     visitor.U32(values.playablePropertySendCount);

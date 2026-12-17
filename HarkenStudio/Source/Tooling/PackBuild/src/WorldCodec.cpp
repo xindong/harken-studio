@@ -1127,13 +1127,15 @@ bool EncodeCurrentWorldPartitionBody(const ContainerWorldInstallViewV1& world,
                                      std::vector<std::uint8_t>& out) noexcept {
     if (world.sourceBodyVintage == kCurrentWorldShippingBodyVintage)
         return EncodeCurrentWorldShippingBody(world, out);
-    if (world.sourceBodyVintage != kCurrentWorldBodyVintageV20 ||
+    if ((world.sourceBodyVintage != kCurrentWorldBodyVintageV20 && world.sourceBodyVintage != kCurrentWorldBodyVintageV21) ||
         !CountPointer(world.signalRelationCount, world.signalRelations, UINT32_MAX) ||
         !CountPointer(world.signalReceiverCount, world.signalReceivers, UINT32_MAX) ||
         !ValidateCurrentWorldSectionGroupsV1(world) || !EncodeCurrentWorldBodyImpl(world, out)) {
         out.clear();
         return false;
     }
+    if (world.sourceBodyVintage == kCurrentWorldBodyVintageV21 && !world.signalRelationCount && !world.signalReceiverCount)
+        return true;
     try {
         const auto offset = out.size();
         const auto relations = std::uint64_t{world.signalRelationCount};
@@ -1178,7 +1180,8 @@ CurrentWorldBodyDecodeResult CurrentWorldBodyImage::DecodeWithResult(
         state.bodyVintage = worldTraceVintage;
         PackBodyReadWorld<Impl> visitor{{{}, world}, *decoded, state};
         if (!ReadPackBodyWorldBody(reader, visitor)) return state.result;
-        if (worldTraceVintage == kCurrentWorldBodyVintageV20) {
+        if (worldTraceVintage == kCurrentWorldBodyVintageV20 ||
+            (worldTraceVintage == kCurrentWorldBodyVintageV21 && (world.identity.capabilityMask & kWorldCapabilitySignalRelations))) {
             const auto* counts = reader.Take(kPackBytes<HkPackBodyWorldSignalCounts>);
             if (counts == nullptr ||
                 !ParsePackRow<HkPackBodyWorldSignalCounts>(counts, kPackBytes<HkPackBodyWorldSignalCounts>, &world))
