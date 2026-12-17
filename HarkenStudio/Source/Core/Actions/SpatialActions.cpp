@@ -514,6 +514,7 @@ void registerSpatialActions(ActionManager& mgr,
                 auto* proj = currentProjectFrom(projectManager);
                 upsertAttenuation(proj, name, createdJson, projectManager);
             };
+            r.authoringWriteSet = QSet<QUuid>{attenuation.guid};
             return r;
         };
         mgr.registerAction(def);
@@ -911,6 +912,7 @@ void registerSpatialActions(ActionManager& mgr,
             r.redoFn = [projectManager, capObjectID, bound]() {
                 AttenuationStore::applyBinding(projectManager, capObjectID, bound);
             };
+            r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
         };
         mgr.registerAction(def);
@@ -980,6 +982,7 @@ void registerSpatialActions(ActionManager& mgr,
             r.redoFn = [projectManager, capObjectID]() {
                 AttenuationStore::applyBinding(projectManager, capObjectID, {});
             };
+            r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
         };
         mgr.registerAction(def);
@@ -1043,6 +1046,7 @@ void registerSpatialActions(ActionManager& mgr,
             r.redoFn = [projectManager, capObjectID, clamped]() {
                 applyAttenuationDistanceScaling(projectManager, capObjectID, clamped);
             };
+            r.authoringWriteSet = QSet<QUuid>{item->guid()};
             return r;
         };
         mgr.registerAction(def);

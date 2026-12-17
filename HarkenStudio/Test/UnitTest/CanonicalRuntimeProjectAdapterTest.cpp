@@ -2,6 +2,7 @@
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapter.h"
 #include "Tooling/Harkenizer/Core/CanonicalRuntimeProjectAdapterPrivate.h"
 #include "FieldGroupProjectAdapter.h"
+#include "Core/DetachedItemBuilder.h"
 #include "Core/ObjectRegistry.h"
 #include "Core/ProjectTypes.h"
 #include "Core/Components/VMixNode.h"
@@ -20,11 +21,10 @@ using namespace harken::studio::bridge;
 
 namespace {
 
-std::shared_ptr<ProjectItem> makeItem(ObjectRegistry& registry,
-                                      ProjectItem::Type type, uint32_t objectId,
+std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, uint32_t objectId,
                                       harken::studio::types::ObjectId stableId)
 {
-    auto value = registry.create(
+    auto value = DetachedItemBuilder::create(
         type, QStringLiteral("Item"),
         harken::studio::authoringUuid(harkentest::StudioObjectId(stableId)));
     value->objectID = objectId;
@@ -34,10 +34,10 @@ std::shared_ptr<ProjectItem> makeItem(ObjectRegistry& registry,
 ProjectData projectWithRoot(const std::shared_ptr<ProjectItem>& root)
 {
     ProjectData project;
-    auto master = makeItem(project.registry(), ProjectItem::Type::Bus, 1000, harkentest::StudioObjectId(1000));
+    auto master = makeItem(ProjectItem::Type::Bus, 1000, harkentest::StudioObjectId(1000));
     root->fieldGroups = MakeRootFieldGroups(toFieldGroupGuid(master->guid()));
-    project.registry().appendLoadedRoot(std::move(master), ItemTypeCatalog::Bucket::Busses);
-    project.registry().appendLoadedRoot(root, ItemTypeCatalog::Bucket::Layers);
+    EXPECT_TRUE(project.registry().attachRoot(std::move(master), ItemTypeCatalog::Bucket::Busses));
+    EXPECT_TRUE(project.registry().attachRoot(root, ItemTypeCatalog::Bucket::Layers));
     return project;
 }
 
@@ -45,13 +45,15 @@ ProjectData projectWithRoot(const std::shared_ptr<ProjectItem>& root)
 
 TEST(CanonicalRuntimeProjectAdapterTest, RejectsDuplicateStableIdentity)
 {
-    ObjectRegistry scratch;
-    auto layer = makeItem(scratch, ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
-    auto first = makeItem(scratch, ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
-    auto second = makeItem(scratch, ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(12));
-    scratch.attachDetachedChild(*layer, first);
-    scratch.attachDetachedChild(*layer, second);
-    const auto result = compileStudioProjectInput(projectWithRoot(layer));
+    auto layer = makeItem(ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
+    auto first = makeItem(ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
+    auto second = makeItem(ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(13));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*layer, first));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*layer, second));
+    auto project = projectWithRoot(layer);
+    project.registry().clear();
+    ASSERT_TRUE(DetachedItemBuilder::setIdentity(*second, first->guid(), second->name()));
+    const auto result = compileStudioProjectInput(project);
     ASSERT_FALSE(result.ok());
     EXPECT_EQ(result.diagnostics.front().code,
               ProjectInputDiagnosticCode::DuplicateIdentity);
@@ -61,14 +63,13 @@ TEST(CanonicalRuntimeProjectAdapterTest, SourcePathsPreserveIndependentDocuments
 {
     QTemporaryDir directory(QDir::current().filePath(QStringLiteral("harken-source-index-XXXXXX")));
     ASSERT_TRUE(directory.isValid());
-    ObjectRegistry scratch;
-    auto layer = makeItem(scratch, ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
-    auto first = makeItem(scratch, ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
-    auto relative = makeItem(scratch, ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(13));
-    auto missing = makeItem(scratch, ProjectItem::Type::Sound, 4, harkentest::StudioObjectId(14));
-    scratch.attachDetachedChild(*layer, first);
-    scratch.attachDetachedChild(*layer, relative);
-    scratch.attachDetachedChild(*layer, missing);
+    auto layer = makeItem(ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
+    auto first = makeItem(ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
+    auto relative = makeItem(ProjectItem::Type::Sound, 3, harkentest::StudioObjectId(13));
+    auto missing = makeItem(ProjectItem::Type::Sound, 4, harkentest::StudioObjectId(14));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*layer, first));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*layer, relative));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*layer, missing));
     auto project = projectWithRoot(layer);
     const QDir root(directory.path());
     const QString layerPath = root.filePath(QStringLiteral("Layers/Layer.vp"));
@@ -112,10 +113,9 @@ TEST(CanonicalRuntimeProjectAdapterTest, SourcePathsPreserveIndependentDocuments
 
 TEST(CanonicalRuntimeProjectAdapterTest, EffectiveGroupsShareAuthoringIdentityAcrossPlatformProjections)
 {
-    ObjectRegistry scratch;
-    auto layer = makeItem(scratch, ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
-    auto sound = makeItem(scratch, ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
-    scratch.attachDetachedChild(*layer, sound);
+    auto layer = makeItem(ProjectItem::Type::Layer, 1, harkentest::StudioObjectId(11));
+    auto sound = makeItem(ProjectItem::Type::Sound, 2, harkentest::StudioObjectId(12));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*layer, sound));
     auto project = projectWithRoot(layer);
     project.platforms = HarkenTest::platforms({QStringLiteral("Windows"), QStringLiteral("Android")});
     EffectEntry shared;

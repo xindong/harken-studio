@@ -68,24 +68,97 @@ ProjectData::RegistryHolder::RegistryHolder()
 
 ProjectData::RegistryHolder::~RegistryHolder() = default;
 
-ProjectData::RegistryHolder::RegistryHolder(const RegistryHolder& other)
-    : value(std::make_unique<ObjectRegistry>(*other.value))
-{
-}
-
-ProjectData::RegistryHolder& ProjectData::RegistryHolder::operator=(const RegistryHolder& other)
-{
-    if (this != &other)
-        *value = *other.value;
-    return *this;
-}
-
 ProjectData::RegistryHolder::RegistryHolder(RegistryHolder&& other) noexcept = default;
 ProjectData::RegistryHolder& ProjectData::RegistryHolder::operator=(RegistryHolder&& other) noexcept = default;
 
-ObjectRegistry& ProjectData::registry()
+ProjectData::ProjectData()
 {
     registry_.value->bindProject(this);
+}
+
+ProjectData::~ProjectData() = default;
+
+ProjectData::ProjectData(ProjectData&& other) noexcept
+    : projectId(std::move(other.projectId))
+    , documentHeader(std::move(other.documentHeader))
+    , name(std::move(other.name))
+    , projectPath(std::move(other.projectPath))
+    , sourceAssets(std::move(other.sourceAssets))
+    , folders(std::move(other.folders))
+    , documentBindings(std::move(other.documentBindings))
+    , projectLanguages(std::move(other.projectLanguages))
+    , defaultLanguage(std::move(other.defaultLanguage))
+    , platforms(std::move(other.platforms))
+    , sampleRate(other.sampleRate)
+    , channelConfig(other.channelConfig)
+    , defaultConversionRefs(std::move(other.defaultConversionRefs))
+    , packBuildOutputDir(std::move(other.packBuildOutputDir))
+    , buildAutoCleanRedundantExports(other.buildAutoCleanRedundantExports)
+    , buildExportProjectData(other.buildExportProjectData)
+    , buildExportPackMetadata(other.buildExportPackMetadata)
+    , buildExportWaveforms(other.buildExportWaveforms)
+    , buildWaveformOutputDir(std::move(other.buildWaveformOutputDir))
+    , audioSources(std::move(other.audioSources))
+    , actionNames(std::move(other.actionNames))
+    , audioFiles(std::move(other.audioFiles))
+    , root(std::move(other.root))
+    , nextObjectID(other.nextObjectID)
+    , layers_(std::move(other.layers_))
+    , actions_(std::move(other.actions_))
+    , attenuationItems_(std::move(other.attenuationItems_))
+    , effectItems_(std::move(other.effectItems_))
+    , conversionItems_(std::move(other.conversionItems_))
+    , busses_(std::move(other.busses_))
+    , variables_(std::move(other.variables_))
+    , registry_(std::move(other.registry_))
+{
+    if (!registry_.value) registry_.value = std::make_unique<ObjectRegistry>();
+    registry_.value->bindProject(this);
+}
+
+ProjectData& ProjectData::operator=(ProjectData&& other) noexcept
+{
+    if (this == &other) return *this;
+    if (registry_.value) registry_.value->clear();
+    projectId = std::move(other.projectId);
+    documentHeader = std::move(other.documentHeader);
+    name = std::move(other.name);
+    projectPath = std::move(other.projectPath);
+    sourceAssets = std::move(other.sourceAssets);
+    folders = std::move(other.folders);
+    documentBindings = std::move(other.documentBindings);
+    projectLanguages = std::move(other.projectLanguages);
+    defaultLanguage = std::move(other.defaultLanguage);
+    platforms = std::move(other.platforms);
+    sampleRate = other.sampleRate;
+    channelConfig = other.channelConfig;
+    defaultConversionRefs = std::move(other.defaultConversionRefs);
+    packBuildOutputDir = std::move(other.packBuildOutputDir);
+    buildAutoCleanRedundantExports = other.buildAutoCleanRedundantExports;
+    buildExportProjectData = other.buildExportProjectData;
+    buildExportPackMetadata = other.buildExportPackMetadata;
+    buildExportWaveforms = other.buildExportWaveforms;
+    buildWaveformOutputDir = std::move(other.buildWaveformOutputDir);
+    audioSources = std::move(other.audioSources);
+    actionNames = std::move(other.actionNames);
+    audioFiles = std::move(other.audioFiles);
+    root = std::move(other.root);
+    nextObjectID = other.nextObjectID;
+    layers_ = std::move(other.layers_);
+    actions_ = std::move(other.actions_);
+    attenuationItems_ = std::move(other.attenuationItems_);
+    effectItems_ = std::move(other.effectItems_);
+    conversionItems_ = std::move(other.conversionItems_);
+    busses_ = std::move(other.busses_);
+    variables_ = std::move(other.variables_);
+    registry_ = std::move(other.registry_);
+    if (!registry_.value) registry_.value = std::make_unique<ObjectRegistry>();
+    registry_.value->bindProject(this);
+    return *this;
+}
+
+ObjectRegistry& ProjectData::registry()
+{
     return *registry_.value;
 }
 
@@ -109,7 +182,6 @@ const ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const 
     }
     for (size_t i = 0; i < bucket->size(); ++i) {
         if ((*bucket)[i].rootItem.get() == root) {
-            project.registry().setRootBindingIndex(parsed, i);
             return &(*bucket)[i];
         }
     }

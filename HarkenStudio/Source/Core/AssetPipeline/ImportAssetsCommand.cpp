@@ -1,5 +1,6 @@
 
 #include "ImportAssetsCommand.h"
+#include "../ObjectRegistry.h"
 #include "AssetImporter.h"
 #include "AssetRegistry.h"
 #include "AudioImportGate.h"
@@ -370,6 +371,8 @@ void ImportAssetsCommand::collectRootEntries()
                         ProjectManager::instance().currentProject(), newItem, &discarded))
                     emit ProjectManager::instance().itemDeleted(newItem);
                 newItem = nullptr;
+            } else if (auto* project = ProjectManager::instance().currentProject()) {
+                project->registry().touch(newItem->guid());
             }
         }
 

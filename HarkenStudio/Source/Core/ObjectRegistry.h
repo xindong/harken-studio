@@ -4,6 +4,8 @@
 #include "ProjectTypes.h"
 
 #include <QHash>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QSet>
 #include <QString>
 #include <QStringView>
@@ -52,17 +54,6 @@ enum class RefRole : uint8_t
 const char* refRoleName(RefRole role);
 std::optional<RefRole> parseRefRole(QStringView name);
 
-struct RefFieldDescriptor
-{
-    RefRole role = RefRole::Parent;
-    const char* name = "";
-    const char* component = "";
-    const char* field = "";
-    ProjectItem::Type targetType = ProjectItem::Type::None;
-};
-
-std::span<const RefFieldDescriptor> refFieldDescriptors();
-
 struct ObjectReference
 {
     QUuid source;
@@ -72,6 +63,40 @@ struct ObjectReference
 
     bool operator==(const ObjectReference&) const = default;
 };
+
+enum class RefJsonScope : uint8_t
+{
+    Component,
+    ActionSteps,
+    PlayableProperties,
+    FieldGroups
+};
+
+struct RefJsonCodec
+{
+    std::function<QJsonObject(uint32_t, std::optional<ProjectItem::Type>)> persistentReference;
+    std::function<QJsonObject(harken::studio::types::ObjectId, ProjectItem::Type)> persistentRuntimeReference;
+    std::function<QJsonObject(const QUuid&, ProjectItem::Type)> persistentGuidReference;
+    std::function<bool(const QJsonValue&, std::optional<ProjectItem::Type>, uint32_t*, QString*)>
+        transientReference;
+    std::function<bool(const QJsonValue&, ProjectItem::Type, harken::studio::types::ObjectId*)>
+        transientRuntimeReference;
+    std::function<std::optional<ProjectItem::Type>(uint32_t)> targetTypeForObjectId;
+    std::function<void(const QString&)> setError;
+};
+
+struct RefFieldSpec
+{
+    RefRole role = RefRole::Parent;
+    const char* name = "";
+    ProjectItem::Type targetType = ProjectItem::Type::None;
+    void (*extract)(const ProjectItem&,
+                    const std::function<QUuid(uint32_t)>&,
+                    const std::function<void(const ObjectReference&)>&) = nullptr;
+    bool (*rewriteJson)(RefJsonScope, QJsonValue&, bool, const RefJsonCodec&) = nullptr;
+};
+
+std::span<const RefFieldSpec> refFieldSpecs();
 
 struct ObjectEntry
 {
@@ -85,6 +110,12 @@ class ObjectRegistry
 {
 public:
     explicit ObjectRegistry(ProjectData* project = nullptr);
+    ~ObjectRegistry();
+    ObjectRegistry(const ObjectRegistry&) = delete;
+    ObjectRegistry& operator=(const ObjectRegistry&) = delete;
+    ObjectRegistry(ObjectRegistry&& other) noexcept;
+    ObjectRegistry& operator=(ObjectRegistry&& other) noexcept;
+
     void bindProject(ProjectData* project);
 
     ProjectItem* item(const QUuid& guid) const;
@@ -99,16 +130,16 @@ public:
     bool empty() const { return entries_.isEmpty(); }
     size_t size() const { return static_cast<size_t>(entries_.size()); }
 
-    std::shared_ptr<ProjectItem> create(ProjectItem::Type type, const QString& name,
-                                        const QUuid& guid = {});
-    bool attach(std::shared_ptr<ProjectItem> item, const QUuid& parent, int index = -1);
-    bool attachRoot(std::shared_ptr<ProjectItem> item, ItemTypeCatalog::Bucket bucket,
-                    PhysicalFolder* folder = nullptr, int index = -1);
-    bool move(const QUuid& guid, const QUuid& newParent, int index = -1);
-    bool rename(const QUuid& guid, const QString& name);
-    std::shared_ptr<ProjectItem> detach(const QUuid& guid);
-    bool reorderChildren(const QUuid& parentGuid,
-                         const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
+    [[nodiscard]] std::shared_ptr<ProjectItem> create(ProjectItem::Type type, const QString& name,
+                                                      const QUuid& guid = {});
+    [[nodiscard]] bool attach(std::shared_ptr<ProjectItem> item, const QUuid& parent, int index = -1);
+    [[nodiscard]] bool attachRoot(std::shared_ptr<ProjectItem> item, ItemTypeCatalog::Bucket bucket,
+                                  PhysicalFolder* folder = nullptr, int index = -1);
+    [[nodiscard]] bool move(const QUuid& guid, const QUuid& newParent, int index = -1);
+    [[nodiscard]] bool rename(const QUuid& guid, const QString& name);
+    [[nodiscard]] std::shared_ptr<ProjectItem> detach(const QUuid& guid);
+    [[nodiscard]] bool reorderChildren(const QUuid& parentGuid,
+                                       const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
     void touch(const QUuid& guid);
     void touch(const QSet<QUuid>& guids);
 
@@ -121,32 +152,18 @@ public:
         const std::function<QUuid(uint32_t)>& resolveObjectId,
         const std::function<void(const ObjectReference&)>& visitor);
 
-    bool attachDetachedChild(ProjectItem& parent, std::shared_ptr<ProjectItem> child,
-                             int index = -1);
-    bool clearDetachedChildren(ProjectItem& parent);
-    bool sortDetachedChildren(
-        ProjectItem& parent,
-        const std::function<bool(const std::shared_ptr<ProjectItem>&,
-                                 const std::shared_ptr<ProjectItem>&)>& less);
-    bool setDetachedIdentity(ProjectItem& item, const QUuid& guid, const QString& name);
-    bool setDetachedName(ProjectItem& item, const QString& name);
-    bool setDetachedParent(ProjectItem& item, ProjectItem* parent);
-    bool rebindDetachedTree(ProjectItem& root, ProjectItem* parent = nullptr);
-    bool remintDetachedSubtree(ProjectItem& root,
-                               QHash<QUuid, QUuid>* guidMap = nullptr,
-                               QHash<uint32_t, uint32_t>* objectIdMap = nullptr,
-                               QHash<harken::studio::types::ObjectId,
-                                     harken::studio::types::ObjectId>* stableIdMap = nullptr);
-    bool appendLoadedRoot(std::shared_ptr<ProjectItem> item, ItemTypeCatalog::Bucket bucket);
-    void clearBucket(ItemTypeCatalog::Bucket bucket);
-
     void clear();
     void refreshSubobjects(ProjectItem* item);
-    void setRootBindingIndex(const QUuid& guid, size_t index);
-    void removeRootBindingIndex(const QUuid& guid);
     std::optional<size_t> rootBindingIndex(const QUuid& guid) const;
 
 private:
+    friend struct ProjectLoaderAccess;
+
+    [[nodiscard]] bool appendLoadedRoot(std::shared_ptr<ProjectItem> item, ItemTypeCatalog::Bucket bucket);
+    void clearBucket(ItemTypeCatalog::Bucket bucket);
+    void setRootBindingIndex(const QUuid& guid, size_t index);
+    void removeRootBindingIndex(const QUuid& guid);
+
     static constexpr size_t kTypeCount = 12;
 
     static size_t typeIndex(ProjectItem::Type type);

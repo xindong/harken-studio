@@ -5,6 +5,7 @@
 #include "Tooling/Harkenizer/Core/PackBuildPlan.h"
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 #include "../PackGenerationRecord.h"
+#include "../ObjectRegistry.h"
 #include "../ProjectLanguageSemantics.h"
 #include "../ProjectUpgradeManager.h"
 #include "../ProjectUpgradeMessages.h"
@@ -40,23 +41,6 @@ void setRuntimeStableIdField(QJsonObject& object, const ProjectItem* item)
     object.insert(
         QStringLiteral("runtime_stable_id"),
         objectIdString(item ? item->runtimeId() : harken::studio::types::ObjectId{}));
-}
-
-ProjectItem* findStable(ProjectData* project, harken::studio::types::ObjectId stableId)
-{
-    if (!project || harken::studio::types::IsNull(stableId)) return nullptr;
-    for (auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        std::function<ProjectItem*(ProjectItem*)> visit = [&](ProjectItem* item) -> ProjectItem* {
-            if (!item) return nullptr;
-            if (item->runtimeId() == stableId) return item;
-            for (auto& child : item->children())
-                if (auto* found = visit(child.get())) return found;
-            return nullptr;
-        };
-        if (auto* found = visit(binding->rootItem.get())) return found;
-    }
-    return nullptr;
 }
 
 bool parsePackPlanDimension(const QJsonObject& args, const QString& key,
@@ -99,7 +83,8 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
     if (!parseObjectIdJson(args.value(QStringLiteral("actionStableId")), &stableId) || harken::studio::types::IsNull(stableId))
         return errorResponse(QStringLiteral("INVALID_ARGS"),
                              QStringLiteral("actionStableId must be an object UUID"));
-    const ProjectItem* action = findStable(project, stableId);
+    const ProjectItem* action = project
+        ? project->registry().item(authoringUuid(stableId)) : nullptr;
     if (!action || action->type != ProjectItem::Type::Action)
         return errorResponse(QStringLiteral("ACTION_NOT_FOUND"),
                              QStringLiteral("Action stable identity was not found"));
@@ -182,7 +167,7 @@ QJsonObject IPCServer::handleGetRuntimeCapabilityMatrix(const QJsonObject& args)
         if (!variantJson.isEmpty())
             variant = BuildVariant{variantJson.value(QStringLiteral("platform")).toString(),
                                    variantJson.value(QStringLiteral("language")).toString()};
-        if (auto* item = findStable(project, stableId))
+        if (auto* item = project ? project->registry().item(authoringUuid(stableId)) : nullptr)
             return successResponse(RuntimeCapabilityMatrix::assess(
                 *item, *project, *operation, variant).toJson());
         return errorResponse(QStringLiteral("OBJECT_NOT_FOUND"), QStringLiteral("Runtime stable identity was not found"));

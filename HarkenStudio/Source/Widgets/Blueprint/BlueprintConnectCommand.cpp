@@ -4,6 +4,7 @@
 #include "../../Core/Components/VAudio.h"
 #include "../../Core/Components/VMixNode.h"
 #include "../../Core/Components/VBus.h"
+#include "../../Core/ObjectRegistry.h"
 #include "../../Core/PlayablePropertyAuthoringV1.h"
 #include "../../Core/ProjectManager.h"
 #include "../../Core/ProjectTypes.h"
@@ -40,6 +41,8 @@ ProjectItem* findItem(uint32_t objectID)
 void emitChanged(ProjectItem* item, const QString& propName)
 {
     if (!item) return;
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(item->guid());
     emit ProjectManager::instance().itemPropertyChanged(item, propName);
 }
 
@@ -132,9 +135,13 @@ bool restoreGroupEdit(ProjectItem* item, const QUuid& definition,
                       const FieldGroupEditResult& edit, bool forward)
 {
     if (!item || item->guid() != definition || !edit.ok() || !edit.before) return false;
-    return ProjectManager::instance().restoreFieldGroupsInternal(
-        item, forward ? *edit.after : *edit.before,
-        forward ? edit.before : edit.after);
+    if (!ProjectManager::instance().restoreFieldGroupsInternal(
+            item, forward ? *edit.after : *edit.before,
+            forward ? edit.before : edit.after))
+        return false;
+    if (auto* project = ProjectManager::instance().currentProject())
+        project->registry().touch(item->guid());
+    return true;
 }
 
 bool restoreSendState(const std::optional<BusSendState>& state)
@@ -144,6 +151,8 @@ bool restoreSendState(const std::optional<BusSendState>& state)
     auto* item = manager.findItemByGuid(state->bus);
     if (!item || !restoreBusSendState(*item, *state)) return false;
     item->markDirty();
+    if (auto* project = manager.currentProject())
+        project->registry().touch(item->guid());
     ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
         harkenplayableproperties::PlayablePropertyIdV1::Sends));
     emit manager.busChanged(item->objectID, QStringLiteral("send"));
@@ -410,7 +419,11 @@ void BlueprintSendConnectCommand::redo()
         setObsolete(true);
         return;
     }
-    after_ = captureBusSendState(*findItem(fromBusId_));
+    if (auto* item = findItem(fromBusId_)) {
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(item->guid());
+        after_ = captureBusSendState(*item);
+    }
 }
 
 void BlueprintSendConnectCommand::undo()
@@ -461,7 +474,11 @@ void BlueprintSendDisconnectCommand::redo()
         setObsolete(true);
         return;
     }
-    after_ = captureBusSendState(*findItem(fromBusId_));
+    if (auto* item = findItem(fromBusId_)) {
+        if (auto* project = ProjectManager::instance().currentProject())
+            project->registry().touch(item->guid());
+        after_ = captureBusSendState(*item);
+    }
 }
 
 void BlueprintSendDisconnectCommand::undo()

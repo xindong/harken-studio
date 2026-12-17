@@ -151,6 +151,7 @@ target_include_directories(harken_studio_tests PRIVATE
 target_compile_definitions(harken_studio_tests PRIVATE
     HARKEN_TEMP_DIR="${PROJECT_SOURCE_DIR}/.temp"
     HARKEN_STUDIO_SOURCE_DIR="${CMAKE_SOURCE_DIR}/HarkenStudio"
+    HARKEN_PYTHON_EXECUTABLE="${Python3_EXECUTABLE}"
     HARKEN_MONITOR_EDITOR_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/UnitTest/Monitor/fixtures")
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 add_executable(harken_project_instance_process

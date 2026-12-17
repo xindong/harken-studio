@@ -139,7 +139,9 @@ LMDBBenchmark::runSynthetic(int objectCount)
     ProjectData syntheticProject;
     auto syntheticRoot = syntheticProject.registry().create(ProjectItem::Type::Layer, QStringLiteral("Root"));
     syntheticRoot->objectID = 1;
-    syntheticProject.registry().attachRoot(syntheticRoot, ItemTypeCatalog::Bucket::Layers);
+    const bool rootAttached = syntheticProject.registry().attachRoot(
+        syntheticRoot, ItemTypeCatalog::Bucket::Layers);
+    Q_ASSERT(rootAttached);
 
     std::mt19937 rng(42);
     for (int i = 0; i < objectCount; ++i) {
@@ -151,7 +153,8 @@ LMDBBenchmark::runSynthetic(int objectCount)
                 .arg(suffixes[rng() % nSuf])
                 .arg(i));
         child->objectID = static_cast<uint32_t>(100 + i);
-        syntheticProject.registry().attach(child, syntheticRoot->guid());
+        const bool childAttached = syntheticProject.registry().attach(child, syntheticRoot->guid());
+        Q_ASSERT(childAttached);
     }
 
     QElapsedTimer timer;

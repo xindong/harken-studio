@@ -1,4 +1,5 @@
 #include "SignalPathGainEditing.h"
+#include "../../Core/ObjectRegistry.h"
 
 #include "Core/ActionManager.h"
 #include "Core/AudioEngine.h"
@@ -197,6 +198,7 @@ protected:
         for (const auto& entry : replacement) {
             auto* item = manager.findItemByGuid(entry.definition);
             item->markDirty();
+            project->registry().touch(item->guid());
             emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"), originator_);
         }
         originator_.clear();

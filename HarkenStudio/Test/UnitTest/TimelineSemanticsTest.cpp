@@ -1,5 +1,5 @@
 #include "Core/Components/VTrack.h"
-#include "Core/ObjectRegistry.h"
+#include "Core/DetachedItemBuilder.h"
 #include "Core/ProjectTypes.h"
 #include "Core/Timeline/TimelineSemantics.h"
 
@@ -13,9 +13,9 @@ using namespace harken::studio;
 
 namespace {
 
-std::shared_ptr<ProjectItem> makeItem(ObjectRegistry& registry, ProjectItem::Type type, const QString& name)
+std::shared_ptr<ProjectItem> makeItem(ProjectItem::Type type, const QString& name)
 {
-    return registry.create(type, name);
+    return DetachedItemBuilder::create(type, name);
 }
 
 Clip clipTo(const ProjectItem& target, int64_t start, int64_t duration)
@@ -44,19 +44,18 @@ TimelineItemResolver resolverFor(const std::vector<std::shared_ptr<ProjectItem>>
 
 TEST(TimelineSemantics, SharedNestedSegmentInDagDoesNotLookLikeCycle)
 {
-    ObjectRegistry registry;
-    auto sound = makeItem(registry, ProjectItem::Type::Sound, QStringLiteral("Sound"));
-    auto shared = makeItem(registry, ProjectItem::Type::Segment, QStringLiteral("Shared"));
-    auto sharedTrack = makeItem(registry, ProjectItem::Type::Track, QStringLiteral("SharedTrack"));
+    auto sound = makeItem(ProjectItem::Type::Sound, QStringLiteral("Sound"));
+    auto shared = makeItem(ProjectItem::Type::Segment, QStringLiteral("Shared"));
+    auto sharedTrack = makeItem(ProjectItem::Type::Track, QStringLiteral("SharedTrack"));
     sharedTrack->comp<VTrack>()->clips = makeLedger({clipTo(*sound, 0, 1)});
-    ASSERT_TRUE(registry.attachDetachedChild(*shared, sharedTrack));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*shared, sharedTrack));
 
-    auto root = makeItem(registry, ProjectItem::Type::Segment, QStringLiteral("Root"));
-    auto rootTrack = makeItem(registry, ProjectItem::Type::Track, QStringLiteral("RootTrack"));
+    auto root = makeItem(ProjectItem::Type::Segment, QStringLiteral("Root"));
+    auto rootTrack = makeItem(ProjectItem::Type::Track, QStringLiteral("RootTrack"));
     rootTrack->comp<VTrack>()->clips = makeLedger({
         clipTo(*shared, 0, 1), clipTo(*shared, 2, 1)
     });
-    ASSERT_TRUE(registry.attachDetachedChild(*root, rootTrack));
+    ASSERT_TRUE(DetachedItemBuilder::attachChild(*root, rootTrack));
 
     const TimelineSemanticsResult result = TimelineSemantics::segmentNominalSpan(
         *root, resolverFor({sound, shared, sharedTrack, root, rootTrack}));
@@ -65,16 +64,15 @@ TEST(TimelineSemantics, SharedNestedSegmentInDagDoesNotLookLikeCycle)
 
 TEST(TimelineSemantics, DeepSegmentReferenceGraphIsResolvedIteratively)
 {
-    ObjectRegistry registry;
-    auto sound = makeItem(registry, ProjectItem::Type::Sound, QStringLiteral("Sound"));
+    auto sound = makeItem(ProjectItem::Type::Sound, QStringLiteral("Sound"));
     std::vector<std::shared_ptr<ProjectItem>> items = {sound};
     constexpr int kDepth = 2048;
     for (int i = 0; i < kDepth; ++i) {
-        auto segment = makeItem(registry, ProjectItem::Type::Segment, QStringLiteral("Segment"));
-        auto track = makeItem(registry, ProjectItem::Type::Track, QStringLiteral("Track"));
+        auto segment = makeItem(ProjectItem::Type::Segment, QStringLiteral("Segment"));
+        auto track = makeItem(ProjectItem::Type::Track, QStringLiteral("Track"));
         const ProjectItem& target = i == 0 ? *sound : *items[items.size() - 2];
         track->comp<VTrack>()->clips = makeLedger({clipTo(target, 0, 1)});
-        ASSERT_TRUE(registry.attachDetachedChild(*segment, track));
+        ASSERT_TRUE(DetachedItemBuilder::attachChild(*segment, track));
         items.push_back(segment);
         items.push_back(track);
     }

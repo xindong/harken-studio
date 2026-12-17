@@ -584,18 +584,21 @@ public:
                          int mergeId = 0,
                          UndoCommand* parent = nullptr,
                          std::function<bool()> canReplay = {},
-                         std::optional<QSet<QUuid>> authoringWriteSet = std::nullopt)
+                         QSet<QUuid> authoringWriteSet = {},
+                         bool projectMetadataWrite = false)
         : UndoCommand(text, parent)
         , undoFn_(std::move(undoFn))
         , redoFn_(std::move(redoFn))
         , mergeId_(mergeId)
         , canReplay_(std::move(canReplay))
-        , authoringWriteSet_(std::move(authoringWriteSet)) {}
+        , authoringWriteSet_(std::move(authoringWriteSet))
+        , projectMetadataWrite_(projectMetadataWrite) {}
 
     bool canReplay() const { return !canReplay_ || canReplay_(); }
     const QSet<QUuid>* authoringWriteSet() const {
-        return authoringWriteSet_ ? &*authoringWriteSet_ : nullptr;
+        return projectMetadataWrite_ ? nullptr : &authoringWriteSet_;
     }
+    const QSet<QUuid>& itemWriteSet() const { return authoringWriteSet_; }
 
     void undo() override { undoFn_(); }
     void redo() override {
@@ -607,10 +610,8 @@ public:
         auto* o = dynamic_cast<const RuntimeActionCommand*>(other);
         if (!o || o->mergeId_ != mergeId_ || mergeId_ == 0) return false;
         redoFn_ = o->redoFn_;
-        if (authoringWriteSet_ && o->authoringWriteSet_)
-            *authoringWriteSet_ |= *o->authoringWriteSet_;
-        else
-            authoringWriteSet_.reset();
+        authoringWriteSet_ |= o->authoringWriteSet_;
+        projectMetadataWrite_ = projectMetadataWrite_ || o->projectMetadataWrite_;
         setText(o->text());
         return true;
     }
@@ -621,7 +622,8 @@ private:
     int mergeId_ = 0;
     bool firstRedo_ = true;
     std::function<bool()> canReplay_;
-    std::optional<QSet<QUuid>> authoringWriteSet_;
+    QSet<QUuid> authoringWriteSet_;
+    bool projectMetadataWrite_ = false;
 };
 
 }

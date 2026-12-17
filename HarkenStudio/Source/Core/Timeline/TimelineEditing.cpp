@@ -6,6 +6,7 @@
 #include "../Components/VSelection.h"
 #include "../Components/VMixNode.h"
 #include "../Components/VTrack.h"
+#include "../DetachedItemBuilder.h"
 #include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
 #include "../PhysicalFolderOperations.h"
@@ -569,8 +570,10 @@ private:
                     redo ? target.afterParent : target.beforeParent);
             }
         }
-        for (const auto& state : tracks_)
+        for (const auto& state : tracks_) {
+            project_->registry().touch(state.track->guid());
             emit manager.itemPropertyChanged(state.track, QStringLiteral("clips"));
+        }
         return true;
     }
 
@@ -685,10 +688,12 @@ std::unique_ptr<TransactionalUndoCommand> makeClipMoveCommand(
                     target, destination, &clone, &reason);
                 if (!command) return fail(reason);
                 auto& names = reservedNames[destinationGuid];
-                project->registry().setDetachedName(
-                    *clone,
-                    projectManager->suggestUniqueName(target->type, target->name(),
-                        nullptr, names, destination));
+                if (!DetachedItemBuilder::setName(
+                        *clone,
+                        projectManager->suggestUniqueName(target->type, target->name(),
+                            nullptr, names, destination))) {
+                    return fail(QStringLiteral("Failed to assign cloned clip target name."));
+                }
                 names.insert(clone->name());
                 auto& clips = tracks[trackIndices.value(destinationGuid)].after;
                 for (auto& clip : clips.items)
@@ -883,7 +888,7 @@ ActionResult replaceSegmentTime(ProjectManager* projectManager,
     result.authoringWriteSet = QSet<QUuid>{segmentGuid};
     if (coordinatesChanged)
         for (auto it = newSnapshot.tracks.cbegin(); it != newSnapshot.tracks.cend(); ++it)
-            result.authoringWriteSet->insert(it.key());
+            result.authoringWriteSet.insert(it.key());
     return result;
 }
 

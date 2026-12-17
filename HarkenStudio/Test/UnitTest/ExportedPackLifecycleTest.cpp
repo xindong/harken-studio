@@ -22,6 +22,7 @@
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "Tooling/Harkenizer/Core/CanonicalPackSetExport.h"
 #include "RuntimeSyncCoordinator.h"
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
@@ -287,15 +288,14 @@ std::shared_ptr<harken::studio::ProjectItem> makeItem(const QString& name,
 void addChild(const std::shared_ptr<harken::studio::ProjectItem>& parent,
               const std::shared_ptr<harken::studio::ProjectItem>& child)
 {
-    harken::studio::ObjectRegistry scratch;
-    scratch.attachDetachedChild(*parent, child);
+    EXPECT_TRUE(harken::studio::DetachedItemBuilder::attachChild(*parent, child));
 }
 
 void addBinding(harken::studio::ProjectData& project,
                 harken::studio::ItemTypeCatalog::Bucket bucket,
                 const std::shared_ptr<harken::studio::ProjectItem>& root)
 {
-    project.registry().appendLoadedRoot(root, bucket);
+    EXPECT_TRUE(project.registry().attachRoot(root, bucket));
 }
 
 void addAudioSource(harken::studio::ProjectData& project, uint32_t sourceId)
@@ -524,9 +524,9 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
     auto master = makeItem(QStringLiteral("MasterBus"),
                            harken::studio::ProjectItem::Type::Bus,
                            kMasterBusObjectId);
-    project.registry().setDetachedIdentity(
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(
         *master, harken::studio::authoringUuid(harkentest::StudioObjectId(0x4d4153544552)),
-        master->name());
+        master->name()));
     addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Busses, master);
 
     auto layer = makeItem(QStringLiteral("Root"),
@@ -738,7 +738,6 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
                                                 kInitiallyAudibleSourceId));
     ASSERT_NO_FATAL_FAILURE(attachContainerChild(initiallySilentContainer, initiallySilent));
     ASSERT_NO_FATAL_FAILURE(attachContainerChild(initiallySilentContainer, initiallyAudible));
-    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Layers, layer);
 
     auto attenuation = makeItem(QStringLiteral("ExportedPackSpatialAttenuation"),
                                 harken::studio::ProjectItem::Type::Attenuation,
@@ -769,6 +768,7 @@ void buildExportedPack(harken::studio::ProjectData& project, const QString& proj
     spatialRating.spatialAttenuationRef = harken::studio::toFieldGroupGuid(attenuation->guid());
     spatialSound->fieldGroups.spatialRating.shared = {
         harken::studio::FieldGroupMode::Local, spatialRating};
+    addBinding(project, harken::studio::ItemTypeCatalog::Bucket::Layers, layer);
 
     auto stepVariable = makeItem(QStringLiteral("ExportedPackStepGlobal"),
                                  harken::studio::ProjectItem::Type::Variable,

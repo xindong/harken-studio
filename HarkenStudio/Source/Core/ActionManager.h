@@ -34,7 +34,8 @@ struct ActionResult {
     QString undoText;
     int mergeId = 0;
     std::function<bool()> canReplay;
-    std::optional<QSet<QUuid>> authoringWriteSet;
+    QSet<QUuid> authoringWriteSet;
+    bool projectMetadataWrite = false;
 };
 
 struct ActionDef {

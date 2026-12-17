@@ -9,6 +9,7 @@
 #include "BusPlacementRules.h"
 #include "ConversionDefaults.h"
 #include "ItemTypeCatalog.h"
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "SoundSourceSemantics.h"
@@ -61,8 +62,10 @@ void remintTree(ProjectData& project, ProjectItem* item, ProjectItem* parent,
                 TemplateIdentityMap& identities)
 {
     if (!item) return;
-    project.registry().remintDetachedSubtree(
-        *item, &identities.guids, &identities.objects, &identities.stableIds);
+    const bool ok = DetachedItemBuilder::remintSubtree(
+        *item, [&project]() { return project.generateObjectID(); },
+        &identities.guids, &identities.objects, &identities.stableIds);
+    Q_ASSERT(ok);
     syncParentRefs(item, parent);
 }
 
@@ -252,9 +255,11 @@ bool TemplateApplyService::seedBusBranch(ProjectData& project,
         childItem = std::make_shared<ProjectItem>(name, ProjectItem::Type::Bus);
         childItem->attachDefaultComponents();
     }
-    project.registry().setDetachedName(*childItem, name);
+    if (!DetachedItemBuilder::setName(*childItem, name))
+        return false;
     ProjectItem* childRaw = childItem.get();
-    project.registry().attachDetachedChild(*parentBus, std::move(childItem));
+    if (!DetachedItemBuilder::attachChild(*parentBus, std::move(childItem)))
+        return false;
 
     for (const auto& c : nodeJson.value("children").toArray()) {
         if (!c.isObject()) continue;
@@ -435,7 +440,8 @@ bool TemplateApplyService::seedTemplateInto(
                     : serializer.lastError());
             if (item->type != ProjectItem::Type::Attenuation)
                 return setErr(QStringLiteral("template attenuation type mismatch"));
-            project.registry().setDetachedName(*item, name);
+            if (!DetachedItemBuilder::setName(*item, name))
+                return setErr(QStringLiteral("failed to set template attenuation name"));
             auto* attenuation = item->comp<VAttenuation>();
             if (!attenuation)
                 return setErr(QStringLiteral("template attenuation component missing"));
@@ -550,7 +556,8 @@ bool TemplateApplyService::seedTemplateInto(
     }
     std::vector<std::shared_ptr<ProjectItem>> seededBusses(
         scratchMaster.children().begin(), scratchMaster.children().end());
-    project.registry().clearDetachedChildren(scratchMaster);
+    if (!DetachedItemBuilder::clearChildren(scratchMaster))
+        return setErr(QStringLiteral("failed to prepare template bus tree"));
 
     TemplateIdentityMap identities;
     const QJsonObject masterAuthoring = templateData.bus.authoring;
@@ -583,8 +590,10 @@ bool TemplateApplyService::seedTemplateInto(
 
     std::vector<QUuid> attachedGuids;
     const auto rollbackGroups = [&] {
-        for (auto it = attachedGuids.rbegin(); it != attachedGuids.rend(); ++it)
-            project.registry().detach(*it);
+        for (auto it = attachedGuids.rbegin(); it != attachedGuids.rend(); ++it) {
+            auto detached = project.registry().detach(*it);
+            Q_ASSERT(detached != nullptr);
+        }
         project.nextObjectID = oldObjectId;
     };
     for (auto& branch : seededBusses) {

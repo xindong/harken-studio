@@ -1,3 +1,4 @@
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "ProjectSerializer.h"
 #include "ProjectTypes.h"
@@ -10,36 +11,33 @@
 namespace {
 
 std::shared_ptr<harken::studio::ProjectItem> makeItem(
-    harken::studio::ObjectRegistry& registry,
     const QString& name,
     harken::studio::ProjectItem::Type type,
     uint32_t objectId,
     const QUuid& guid = {})
 {
-    auto item = registry.create(type, name, guid);
+    auto item = harken::studio::DetachedItemBuilder::create(type, name, guid);
     item->objectID = objectId;
     return item;
 }
 
-void appendChild(harken::studio::ObjectRegistry& registry,
-                 const std::shared_ptr<harken::studio::ProjectItem>& parent,
+void appendChild(const std::shared_ptr<harken::studio::ProjectItem>& parent,
                  const std::shared_ptr<harken::studio::ProjectItem>& child)
 {
-    registry.attachDetachedChild(*parent, child);
+    EXPECT_TRUE(harken::studio::DetachedItemBuilder::attachChild(*parent, child));
 }
 
 }
 
 TEST(EditorStableIds, IndependentBranchesDoNotShareObjectIdentity)
 {
-    harken::studio::ObjectRegistry registry;
-    auto first = makeItem(registry, QStringLiteral("New Sound"), harken::studio::ProjectItem::Type::Sound, 5);
-    auto second = makeItem(registry, QStringLiteral("New Sound"), harken::studio::ProjectItem::Type::Sound, 5);
+    auto first = makeItem(QStringLiteral("New Sound"), harken::studio::ProjectItem::Type::Sound, 5);
+    auto second = makeItem(QStringLiteral("New Sound"), harken::studio::ProjectItem::Type::Sound, 5);
     EXPECT_EQ(first->objectID, second->objectID);
     EXPECT_NE(first->runtimeId(), second->runtimeId());
     EXPECT_EQ(harken::studio::authoringUuid(first->runtimeId()), first->guid());
     const auto original = first->runtimeId();
-    registry.setDetachedName(*first, QStringLiteral("Renamed"));
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setName(*first, QStringLiteral("Renamed")));
     first->sourcePath = QStringLiteral("Other/Source.wav");
     first->objectID = 99;
     EXPECT_EQ(first->runtimeId(), original);
@@ -49,28 +47,27 @@ TEST(EditorStableIds, DuplicateIdentityIsRejectedWithoutReminting)
 {
     auto project = HarkenTest::projectWithPlatforms();
     auto& registry = project.registry();
-    project.root = makeItem(registry, QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
-    auto first = makeItem(registry, QStringLiteral("One"), harken::studio::ProjectItem::Type::Sound, 2);
-    auto second = makeItem(registry, QStringLiteral("Two"), harken::studio::ProjectItem::Type::Action, 3);
-    registry.setDetachedIdentity(*second, first->guid(), second->name());
-    appendChild(registry, project.root, first);
-    appendChild(registry, project.root, second);
+    project.root = makeItem(QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
+    auto first = makeItem(QStringLiteral("One"), harken::studio::ProjectItem::Type::Sound, 2);
+    auto second = makeItem(QStringLiteral("Two"), harken::studio::ProjectItem::Type::Action, 3);
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*second, first->guid(), second->name()));
+    appendChild(project.root, first);
+    appendChild(project.root, second);
     QString error;
     EXPECT_FALSE(harken::studio::ObjectRegistry::validateProject(project, &error));
     EXPECT_EQ(first->guid(), second->guid());
     EXPECT_FALSE(registry.loadFromProject(project, &error));
-    registry.setDetachedIdentity(*second, QUuid::createUuid(), second->name());
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*second, QUuid::createUuid(), second->name()));
     EXPECT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
 }
 
 TEST(EditorStableIds, MissingIdentityIsRejectedWithoutAssigningOne)
 {
     auto project = HarkenTest::projectWithPlatforms();
-    auto& registry = project.registry();
-    project.root = makeItem(registry, QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
+    project.root = makeItem(QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
     QString error;
     ASSERT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
-    registry.setDetachedIdentity(*project.root, QUuid{}, project.root->name());
+    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*project.root, QUuid{}, project.root->name()));
     EXPECT_FALSE(harken::studio::ObjectRegistry::validateProject(project, &error));
     EXPECT_TRUE(project.root->guid().isNull());
 }
@@ -78,10 +75,9 @@ TEST(EditorStableIds, MissingIdentityIsRejectedWithoutAssigningOne)
 TEST(EditorStableIds, EmbeddedEntitiesShareTheProjectIdentityDomain)
 {
     auto project = HarkenTest::projectWithPlatforms();
-    auto& registry = project.registry();
-    project.root = makeItem(registry, QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
-    auto sound = makeItem(registry, QStringLiteral("Sound"), harken::studio::ProjectItem::Type::Sound, 2);
-    appendChild(registry, project.root, sound);
+    project.root = makeItem(QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
+    auto sound = makeItem(QStringLiteral("Sound"), harken::studio::ProjectItem::Type::Sound, 2);
+    appendChild(project.root, sound);
     auto binding = harken::studio::BindingSemantics::defaultBinding(
         harken::studio::BindingSemantics::volumeAddress(), QUuid::createUuid());
     binding.guid = sound->guid();
@@ -93,8 +89,8 @@ TEST(EditorStableIds, EmbeddedEntitiesShareTheProjectIdentityDomain)
     binding.guid = QUuid::createUuid();
     ASSERT_TRUE(sound->comp<harken::studio::VMixNode>()->bindings.replace({binding}));
     EXPECT_TRUE(harken::studio::ObjectRegistry::validateProject(project, &error));
-    ASSERT_TRUE(registry.loadFromProject(project, &error));
-    const auto* location = registry.entry(harken::studio::authoringUuid(binding.runtimeId()));
+    ASSERT_TRUE(project.registry().loadFromProject(project, &error));
+    const auto* location = project.registry().entry(harken::studio::authoringUuid(binding.runtimeId()));
     ASSERT_NE(location, nullptr);
     EXPECT_EQ(location->kind, harken::studio::ObjectKind::Binding);
     EXPECT_EQ(location->owner, sound->guid());
@@ -102,10 +98,9 @@ TEST(EditorStableIds, EmbeddedEntitiesShareTheProjectIdentityDomain)
 
 TEST(EditorStableIds, ProjectItemJsonRoundTripHasOneUuidIdentity)
 {
-    harken::studio::ObjectRegistry registry;
-    auto root = makeItem(registry, QStringLiteral("Layer"), harken::studio::ProjectItem::Type::Layer, 100);
-    auto child = makeItem(registry, QStringLiteral("Shot"), harken::studio::ProjectItem::Type::Sound, 101);
-    appendChild(registry, root, child);
+    auto root = makeItem(QStringLiteral("Layer"), harken::studio::ProjectItem::Type::Layer, 100);
+    auto child = makeItem(QStringLiteral("Shot"), harken::studio::ProjectItem::Type::Sound, 101);
+    appendChild(root, child);
     harken::studio::ProjectSerializer serializer;
     const QJsonObject json = serializer.projectItemToJson(*root);
     harken::studio::ProjectItem loaded;
@@ -120,13 +115,13 @@ TEST(EditorStableIds, EqualLowHalvesRemainDistinctInProjectIndex)
 {
     auto project = HarkenTest::projectWithPlatforms();
     auto& registry = project.registry();
-    project.root = makeItem(registry, QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
-    auto first = makeItem(registry, QStringLiteral("One"), harken::studio::ProjectItem::Type::Sound, 2,
+    project.root = makeItem(QStringLiteral("Root"), harken::studio::ProjectItem::Type::None, 1);
+    auto first = makeItem(QStringLiteral("One"), harken::studio::ProjectItem::Type::Sound, 2,
                           QUuid(QStringLiteral("11111111-1111-4111-8111-111111111111")));
-    auto second = makeItem(registry, QStringLiteral("Two"), harken::studio::ProjectItem::Type::Sound, 3,
+    auto second = makeItem(QStringLiteral("Two"), harken::studio::ProjectItem::Type::Sound, 3,
                            QUuid(QStringLiteral("22222222-2222-4222-8111-111111111111")));
-    appendChild(registry, project.root, first);
-    appendChild(registry, project.root, second);
+    appendChild(project.root, first);
+    appendChild(project.root, second);
     ASSERT_EQ(first->runtimeId().low, second->runtimeId().low);
     ASSERT_TRUE(registry.loadFromProject(project));
     ASSERT_NE(registry.entry(harken::studio::authoringUuid(first->runtimeId())), nullptr);
@@ -137,8 +132,7 @@ TEST(EditorStableIds, EqualLowHalvesRemainDistinctInProjectIndex)
 
 TEST(EditorStableIds, JsonWithoutUuidCannotUseDestinationIdentity)
 {
-    harken::studio::ObjectRegistry registry;
-    auto source = makeItem(registry, QStringLiteral("Layer"), harken::studio::ProjectItem::Type::Layer, 100);
+    auto source = makeItem(QStringLiteral("Layer"), harken::studio::ProjectItem::Type::Layer, 100);
     harken::studio::ProjectSerializer serializer;
     auto json = serializer.projectItemToJson(*source);
     harken::studio::ProjectItem valid;

@@ -133,7 +133,7 @@ void validateLegacyGroupState(const ProjectItem& item, Diagnostics& diagnostics)
     }
 }
 
-EditingContext buildContext(ProjectData& project,
+EditingContext buildContext(const ProjectData& project,
                             std::span<const FieldGroupDefinitionSnapshot> replacements = {},
                             std::span<const FieldGroupParentSnapshot> parents = {})
 {
@@ -798,7 +798,7 @@ FieldGroupEditResult prepareFieldGroupRestore(
 }
 
 FieldGroupProjectValidation validateFieldGroupProject(
-    ProjectData& project, std::span<const FieldGroupDefinitionSnapshot> replacements,
+    const ProjectData& project, std::span<const FieldGroupDefinitionSnapshot> replacements,
     std::span<const FieldGroupParentSnapshot> parents,
     std::span<const FieldGroupCopySnapshot> copies)
 {

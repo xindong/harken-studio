@@ -12,6 +12,7 @@
 #include "Core/Components/VSegment.h"
 #include "Core/Components/VSelection.h"
 #include "Core/Components/VVariable.h"
+#include "Core/ObjectRegistry.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectOpenProtocol.h"
@@ -32,6 +33,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QProcess>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 
@@ -1319,5 +1321,103 @@ TEST_F(ProjectDocumentRoundTripTest, OccupiedFilesDoNotDamageCommittedContentWhe
     EXPECT_TRUE(QDir(emptyPath).exists());
 }
 #endif
+
+TEST(ProjectDocumentScaleRoundTripTest, TenThousandObjectProjectRoundTripsByteIdentically)
+{
+    int argc = 1;
+    char appName[] = "harken_studio_tests";
+    char* argv[] = {appName, nullptr};
+    std::unique_ptr<QApplication> ownedApp;
+    if (!QCoreApplication::instance()) {
+        ownedApp = std::make_unique<QApplication>(argc, argv);
+    }
+
+    QTemporaryDir workDir(QStringLiteral(HARKEN_TEMP_DIR "/roundtrip-10k-XXXXXX"));
+    ASSERT_TRUE(workDir.isValid());
+
+    const QString prebuiltDir = QStringLiteral(HARKEN_TEMP_DIR "/scale-projects/scale_10k");
+    QString sourceDir;
+    if (QFileInfo::exists(QDir(prebuiltDir).filePath(QStringLiteral("scale_10k.hsp")))) {
+        sourceDir = prebuiltDir;
+    } else {
+        const QString genOut = workDir.filePath(QStringLiteral("generated"));
+        ASSERT_TRUE(QDir().mkpath(genOut));
+        const QString scriptPath = QDir(QStringLiteral(HARKEN_STUDIO_SOURCE_DIR))
+            .filePath(QStringLiteral("../.scripts/generate_scale_project.py"));
+        QProcess proc;
+        proc.start(QStringLiteral(HARKEN_PYTHON_EXECUTABLE), {
+            scriptPath,
+            QStringLiteral("--cli"), QStringLiteral(HARKEN_STUDIO_CLI_PATH),
+            QStringLiteral("--output-dir"), genOut,
+            QStringLiteral("--scales"), QStringLiteral("10000"),
+            QStringLiteral("--seed"), QStringLiteral("20261215"),
+            QStringLiteral("--skip-verify")
+        });
+        ASSERT_TRUE(proc.waitForFinished(180000)) << proc.readAllStandardError().toStdString();
+        ASSERT_EQ(proc.exitCode(), 0) << proc.readAllStandardError().toStdString();
+        sourceDir = QDir(genOut).filePath(QStringLiteral("scale_10k"));
+    }
+
+    const QString copyDir = workDir.filePath(QStringLiteral("scale_10k_copy"));
+    ASSERT_TRUE(QDir().mkpath(copyDir));
+    const QDir srcRoot(sourceDir);
+    QDirIterator copyIt(sourceDir, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+                        QDirIterator::Subdirectories);
+    while (copyIt.hasNext()) {
+        const QString srcPath = copyIt.next();
+        const QString relPath = srcRoot.relativeFilePath(srcPath);
+        if (relPath.startsWith(QStringLiteral(".cache")) || relPath.startsWith(QStringLiteral(".user")))
+            continue;
+        const QString dstPath = QDir(copyDir).filePath(relPath);
+        if (copyIt.fileInfo().isDir()) {
+            ASSERT_TRUE(QDir().mkpath(dstPath));
+        } else {
+            ASSERT_TRUE(QDir().mkpath(QFileInfo(dstPath).absolutePath()));
+            ASSERT_TRUE(QFile::copy(srcPath, dstPath)) << srcPath.toStdString();
+        }
+    }
+
+    auto snapshotDocs = [](const QString& dir) {
+        QMap<QString, QByteArray> files;
+        const QDir root(dir);
+        QDirIterator it(dir, {QStringLiteral("*.hsp"), QStringLiteral("*.vp")},
+                        QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            files.insert(root.relativeFilePath(path), readFile(path));
+        }
+        return files;
+    };
+
+    const QString hspPath = QDir(copyDir).filePath(QStringLiteral("scale_10k.hsp"));
+    ASSERT_TRUE(QFileInfo::exists(hspPath));
+    const auto initialDocs = snapshotDocs(copyDir);
+    ASSERT_GT(initialDocs.size(), 100);
+
+    auto& manager = ProjectManager::instance();
+    if (manager.isProjectOpen()) manager.closeProject();
+    const auto closeGuard = qScopeGuard([&] {
+        UndoRedoManager::instance().clear();
+        if (manager.isProjectOpen()) manager.closeProject();
+    });
+
+    ASSERT_TRUE(manager.loadProject(hspPath));
+    ASSERT_GE(manager.currentProject()->registry().size(), 10000u);
+    ASSERT_TRUE(manager.saveProject());
+    const auto afterFirstSave = snapshotDocs(copyDir);
+    ASSERT_EQ(afterFirstSave.keys(), initialDocs.keys());
+    for (auto it = initialDocs.cbegin(); it != initialDocs.cend(); ++it) {
+        EXPECT_EQ(afterFirstSave.value(it.key()), it.value()) << it.key().toStdString();
+    }
+
+    ASSERT_TRUE(manager.closeProject());
+    ASSERT_TRUE(manager.loadProject(hspPath));
+    ASSERT_TRUE(manager.saveProject());
+    const auto afterSecondSave = snapshotDocs(copyDir);
+    ASSERT_EQ(afterSecondSave.keys(), initialDocs.keys());
+    for (auto it = initialDocs.cbegin(); it != initialDocs.cend(); ++it) {
+        EXPECT_EQ(afterSecondSave.value(it.key()), it.value()) << it.key().toStdString();
+    }
+}
 
 }

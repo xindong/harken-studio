@@ -274,6 +274,9 @@ ActionResult commitEdit(ProjectManager* manager, EditState before, EditState aft
         : operation == Operation::Base ? QStringLiteral("Change Base Platform")
         : QStringLiteral("Apply Project Platforms");
     result.data.insert("affected_item_count", history->second.owners.size());
+    result.projectMetadataWrite = true;
+    for (const auto& owner : history->second.owners)
+        result.authoringWriteSet.insert(owner.guid);
     return result;
 }
 

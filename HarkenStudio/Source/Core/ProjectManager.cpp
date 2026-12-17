@@ -40,6 +40,7 @@
 #include "ProjectUpgradeMessages.h"
 #include "ProjectUserData.h"
 #include "NameValidator.h"
+#include "DetachedItemBuilder.h"
 #include "ObjectRegistry.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "PlaybackReferenceValidation.h"
@@ -682,11 +683,12 @@ void ensureDefaultMasterBus(ProjectData& project)
     if (!project.busses().empty() && project.busses()[0].rootItem) {
         return;
     }
-    project.registry().clearBucket(ItemTypeCatalog::Bucket::Busses);
-
     auto masterItem = project.registry().create(
         ProjectItem::Type::Bus, QStringLiteral("Master Bus"));
-    project.registry().attachRoot(masterItem, ItemTypeCatalog::Bucket::Busses);
+    Q_ASSERT(masterItem != nullptr);
+    const bool attached = project.registry().attachRoot(
+        masterItem, ItemTypeCatalog::Bucket::Busses);
+    Q_ASSERT(attached);
 }
 
 namespace {
@@ -913,18 +915,14 @@ ProjectManager::ProjectManager(QObject* parent)
     connect(this, &ProjectManager::targetPlatformsChanged, this, invalidateSaveState);
     connect(this, &ProjectManager::itemPropertyChanged, this,
         [this](ProjectItem* item, const QString& property) {
-            if (m_currentProject && item && property != QStringLiteral("dirty")) {
-                m_currentProject->registry().touch(item->guid());
-                if (m_itemSaveState) m_itemSaveState->recordChange(*m_currentProject, item);
+            if (m_currentProject && m_itemSaveState && item
+                && property != QStringLiteral("dirty")) {
+                m_itemSaveState->recordChange(*m_currentProject, item);
             }
         });
     connect(this, &ProjectManager::busChanged, this, [this](uint32_t id) {
-        if (m_currentProject) {
-            ProjectItem* bus = findBusItem(id);
-            if (bus) m_currentProject->registry().touch(bus->guid());
-            if (m_itemSaveState)
-                m_itemSaveState->recordChange(*m_currentProject, bus);
-        }
+        if (m_currentProject && m_itemSaveState)
+            m_itemSaveState->recordChange(*m_currentProject, findBusItem(id));
     });
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
@@ -1344,7 +1342,7 @@ bool ProjectManager::setDefaultConversion(const ProjectPlatformId& platform, con
     UndoRedoManager::instance().push(new RuntimeActionCommand(
         tr("Set Default Conversion"), [apply, before] { apply(before); },
         [apply, guid] { apply(guid); }, 0, nullptr,
-        [this, lease] { return lease.lock() == m_currentProject; }));
+        [this, lease] { return lease.lock() == m_currentProject; }, {}, true));
     return true;
 }
 
@@ -2185,11 +2183,11 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     const bool full = !baseline || m_itemSaveState->requiresFullSave();
     auto& serializer = m_itemSaveState->serializer();
     ProjectSavePlan plan;
-    ProjectData stagedProject = *m_currentProject;
-    stagedProject.sourceAssets.clear();
+    QMap<uint32_t, QString> stagedSourceAssets;
     for (const auto& asset : AssetRegistry::instance().snapshot())
-        stagedProject.sourceAssets.insert(asset.sourceID, asset.relativePath);
-    plan.projectDocument = serializer.projectDocument(m_currentProject->projectPath, stagedProject);
+        stagedSourceAssets.insert(asset.sourceID, asset.relativePath);
+    plan.projectDocument = serializer.projectDocument(
+        m_currentProject->projectPath, *m_currentProject, &stagedSourceAssets);
     if (plan.projectDocument.isEmpty()) return fail(serializer.lastError());
     if (m_saveBaseline) plan.projectDocument = m_saveBaseline->preserveDocument(plan.projectDocument);
 
@@ -2201,25 +2199,30 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     std::unique_ptr<QTemporaryDir> stagedDirectory;
     QHash<QString, QByteArray> completeFiles;
     QSet<QString> replacedDirectories;
+    const auto previousDocumentBindings = full ? m_currentProject->documentBindings
+                                               : QHash<QUuid, ProjectDocumentBinding>{};
+    auto restoreDocumentBindings = qScopeGuard([&] {
+        if (full) m_currentProject->documentBindings = previousDocumentBindings;
+    });
     if (full) {
         stagedDirectory = std::make_unique<QTemporaryDir>();
         if (!stagedDirectory->isValid())
             return fail(QStringLiteral("Cannot prepare project save directory"));
-        if (!ObjectRegistry::validateProject(stagedProject, &saveError)
-            || !validatePlaybackReferences(stagedProject, &saveError)
-            || !ProjectPlatformSemantics::validateProject(stagedProject, &saveError))
+        if (!ObjectRegistry::validateProject(*m_currentProject, &saveError)
+            || !validatePlaybackReferences(*m_currentProject, &saveError)
+            || !ProjectPlatformSemantics::validateProject(*m_currentProject, &saveError))
             return fail(saveError);
-        const auto groupValidation = validateFieldGroupProject(stagedProject);
+        const auto groupValidation = validateFieldGroupProject(*m_currentProject);
         if (!groupValidation.ok()) return fail(groupValidation.diagnostics.front().message);
         const QDir stagedRoot(stagedDirectory->path());
-        if (!m_folderSaveState->stage(stagedProject, stagedRoot.path(), &saveError))
+        if (!m_folderSaveState->stage(*m_currentProject, stagedRoot.path(), &saveError))
             return fail(saveError);
         if (!copyDirectoryTree(projectRoot.filePath(registryDirectory),
                                stagedRoot.filePath(registryDirectory)))
             return fail(QStringLiteral("Cannot prepare the asset registry for saving"));
         ProjectSaveSnapshot snapshot(stagedRoot.path());
         snapshot.prepareDirectoryLayout();
-        if (!saveProjectBuckets(stagedRoot.path(), stagedProject, serializer, saveError, &snapshot, &plan.serializedItems))
+        if (!saveProjectBuckets(stagedRoot.path(), *m_currentProject, serializer, saveError, &snapshot, &plan.serializedItems))
             return fail(saveError);
         QDirIterator entries(stagedRoot.path(),
             QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
@@ -2272,7 +2275,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
                 }
             }
         }
-        for (auto* binding : stagedProject.allDocumentBindings())
+        for (auto* binding : m_currentProject->allDocumentBindings())
             if (!binding->filePath.isEmpty())
                 binding->filePath = projectRoot.filePath(stagedRoot.relativeFilePath(binding->filePath));
     } else {
@@ -2280,29 +2283,29 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         plan.acceptedItems = m_itemSaveState->candidates() | baseline->normalizedDocuments;
         QSet<QUuid> documentItems;
         for (const auto& guid : plan.acceptedItems) {
-            auto* item = m_itemSaveState->findItem(stagedProject, guid);
+            auto* item = m_itemSaveState->findItem(*m_currentProject, guid);
             if (!item) return fail(QStringLiteral("A changed project object no longer exists"));
             const auto serialized = serializer.projectItemToJson(*item, false);
             if (serialized.isEmpty()) return fail(serializer.lastError());
             plan.serializedItems.insert(guid, serialized);
-            while (item && stagedProject.objectFilePath(item).isEmpty()) item = item->parent();
+            while (item && m_currentProject->objectFilePath(item).isEmpty()) item = item->parent();
             if (item) documentItems.insert(item->guid());
         }
         for (const auto& path : m_externalSavePaths) {
             const auto document = baseline->validation.documents().value(path);
             const QUuid guid(document.value(QStringLiteral("harkenDocument")).toObject()
                 .value(QStringLiteral("id")).toString());
-            if (!guid.isNull() && m_itemSaveState->findItem(stagedProject, guid)) documentItems.insert(guid);
+            if (!guid.isNull() && m_itemSaveState->findItem(*m_currentProject, guid)) documentItems.insert(guid);
             else if (baseline->files.contains(path)) plan.files.insert(path, baseline->files.value(path));
             else if (QFileInfo(projectRoot.filePath(path)).isFile()) plan.removed.insert(path);
         }
         for (const auto& guid : documentItems) {
-            const auto* item = m_itemSaveState->findItem(stagedProject, guid);
-            const QString path = projectRoot.relativeFilePath(stagedProject.objectFilePath(item));
+            const auto* item = m_itemSaveState->findItem(*m_currentProject, guid);
+            const QString path = projectRoot.relativeFilePath(m_currentProject->objectFilePath(item));
             const auto previous = baseline->validation.documents().value(path);
             const int order = previous.value(QStringLiteral("content")).toObject()
                 .value(QStringLiteral("order")).toInt();
-            const auto document = serializer.itemDocument(*item, stagedProject.projectId, order,
+            const auto document = serializer.itemDocument(*item, m_currentProject->projectId, order,
                                                           plan.serializedItems.value(guid));
             if (document.isEmpty()) return fail(serializer.lastError());
             addDocument(path, document);
@@ -2332,11 +2335,11 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
             plan.documents, nullptr, &plan.validation, projectFileName);
     if (!errors.isEmpty()) return fail(errors.first());
     if (!full && plan.validationDetails.fullValidation) {
-        if (!ObjectRegistry::validateProject(stagedProject, &saveError)
-            || !validatePlaybackReferences(stagedProject, &saveError)
-            || !ProjectPlatformSemantics::validateProject(stagedProject, &saveError))
+        if (!ObjectRegistry::validateProject(*m_currentProject, &saveError)
+            || !validatePlaybackReferences(*m_currentProject, &saveError)
+            || !ProjectPlatformSemantics::validateProject(*m_currentProject, &saveError))
             return fail(saveError);
-        const auto groupValidation = validateFieldGroupProject(stagedProject);
+        const auto groupValidation = validateFieldGroupProject(*m_currentProject);
         if (!groupValidation.ok()) return fail(groupValidation.diagnostics.front().message);
     }
 
@@ -2400,9 +2403,9 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     QHash<QUuid, QJsonObject> acceptedStates;
     if (full) {
         fullItemState = std::make_unique<ProjectItemSaveState>();
-        if (!fullItemState->markSaved(stagedProject, serializer, plan.serializedItems))
+        if (!fullItemState->markSaved(*m_currentProject, serializer, plan.serializedItems))
             return fail(QStringLiteral("Cannot capture saved project object content"));
-    } else if (!m_itemSaveState->prepareAccepted(stagedProject, plan.acceptedItems,
+    } else if (!m_itemSaveState->prepareAccepted(*m_currentProject, plan.acceptedItems,
                                                 serializer, plan.serializedItems, &acceptedStates)) {
         return fail(QStringLiteral("Cannot capture saved project object content"));
     }
@@ -2430,14 +2433,14 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
                                                  transactionPlan.readSet, &saveError)) {
         return fail(saveError);
     }
+    restoreDocumentBindings.dismiss();
     if (full) {
-        m_currentProject->documentBindings = std::move(stagedProject.documentBindings);
         m_itemSaveState = std::move(fullItemState);
         m_folderSaveState->markSaved(*m_currentProject);
     } else {
         m_itemSaveState->publishAccepted(acceptedStates);
     }
-    m_currentProject->sourceAssets = std::move(stagedProject.sourceAssets);
+    m_currentProject->sourceAssets = std::move(stagedSourceAssets);
     m_currentProject->documentHeader = plan.projectDocument.value(QStringLiteral("harkenDocument")).toObject();
     for (auto it = plan.documents.cbegin(); it != plan.documents.cend(); ++it) {
         const auto header = it->value(QStringLiteral("harkenDocument")).toObject();
@@ -2691,11 +2694,11 @@ bool ProjectManager::hasUnsavedChanges()
         || m_folderSaveState->hasUnsavedChanges(*m_currentProject))
         return true;
     if (!m_itemSaveState->ensurePrepared(*m_currentProject)) return true;
-    ProjectData project = *m_currentProject;
-    project.sourceAssets.clear();
+    QMap<uint32_t, QString> stagedSourceAssets;
     for (const auto& asset : AssetRegistry::instance().snapshot())
-        project.sourceAssets.insert(asset.sourceID, asset.relativePath);
-    const auto document = m_itemSaveState->serializer().projectDocument(project.projectPath, project);
+        stagedSourceAssets.insert(asset.sourceID, asset.relativePath);
+    const auto document = m_itemSaveState->serializer().projectDocument(
+        m_currentProject->projectPath, *m_currentProject, &stagedSourceAssets);
     return m_saveBaseline->preserveDocument(document)
             != m_saveBaseline->validation.projectRoot()
         || AssetRegistry::instance().toJson() != m_saveBaseline->assetRegistry;
@@ -2925,9 +2928,11 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
             emit errorOccurred(targets.message);
             return nullptr;
         }
-        if (m_currentProject) m_currentProject->registry().setDetachedParent(*newItem, parent);
+        const bool boundParent = DetachedItemBuilder::setParent(*newItem, parent);
+        Q_ASSERT(boundParent);
         const auto placement = TimelineEditing::validateClipPlacement(this, newItem.get(), timeline->clips);
-        if (m_currentProject) m_currentProject->registry().setDetachedParent(*newItem, nullptr);
+        const bool clearedParent = DetachedItemBuilder::setParent(*newItem, nullptr);
+        Q_ASSERT(clearedParent);
         if (!placement) {
             emit errorOccurred(placement.message);
             return nullptr;
@@ -2977,7 +2982,8 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(type)
             && (!validateFieldGroupProject(*m_currentProject).ok()
                 || !refreshFieldGroupDerivedViews(*m_currentProject))) {
-            m_currentProject->registry().detach(newItem->guid());
+            auto detached = m_currentProject->registry().detach(newItem->guid());
+            Q_ASSERT(detached != nullptr);
             return nullptr;
         }
 
@@ -3113,7 +3119,8 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
         return nullptr;
     if (!validateFieldGroupProject(*m_currentProject).ok()
         || !refreshFieldGroupDerivedViews(*m_currentProject)) {
-        m_currentProject->registry().detach(newItem->guid());
+        auto detached = m_currentProject->registry().detach(newItem->guid());
+        Q_ASSERT(detached != nullptr);
         return nullptr;
     }
 
@@ -3861,7 +3868,8 @@ ProjectItem* ProjectManager::createActionTargeting(ProjectItem* target,
     UndoRedoManager::instance().push(new RuntimeActionCommand(
         tr("New Action"),
         [actionObjectID]() { applyStepsList(actionObjectID, {}); },
-        [actionObjectID, newSteps]() { applyStepsList(actionObjectID, newSteps); }));
+        [actionObjectID, newSteps]() { applyStepsList(actionObjectID, newSteps); },
+        0, nullptr, {}, QSet<QUuid>{actionItem->guid()}));
     UndoRedoManager::instance().endMacro();
     return actionItem;
 }
@@ -4027,12 +4035,14 @@ bool ProjectManager::restoreItemInternal(
         if (wasRoot) {
             auto detached = m_currentProject->registry().detach(item->guid());
             if (detached) {
-                m_currentProject->registry().attachRoot(
+                const bool restoredRoot = m_currentProject->registry().attachRoot(
                     std::move(detached), ItemTypeCatalog::bucketOf(item->type),
                     oldRootFolder, oldRootIndex ? static_cast<int>(*oldRootIndex) : -1);
+                Q_ASSERT(restoredRoot);
             }
         } else if (!wasRegistered) {
-            m_currentProject->registry().detach(item->guid());
+            auto detached = m_currentProject->registry().detach(item->guid());
+            Q_ASSERT(detached != nullptr);
         }
         if (oldSelections) parent->comp<VSelection>()->selections = *oldSelections;
         item->parentRef = oldParentRef;
@@ -4131,23 +4141,7 @@ std::vector<ProjectItem*> ProjectManager::findItemsByObjectID(
 ProjectItem* ProjectManager::findItemByRuntimeStableId(harken::studio::types::ObjectId runtimeStableId) const
 {
     if (!m_currentProject || harken::studio::types::IsNull(runtimeStableId)) return nullptr;
-    ProjectItem* found = nullptr;
-    bool ambiguous = false;
-    std::function<void(ProjectItem*)> walk = [&](ProjectItem* item) {
-        if (!item || ambiguous) return;
-        if (item->runtimeId() == runtimeStableId) {
-            if (found) {
-                ambiguous = true;
-                return;
-            }
-            found = item;
-        }
-        for (auto& child : item->children()) walk(child.get());
-    };
-    for (auto* binding : m_currentProject->allFileBindings())
-        if (binding && binding->rootItem && !ambiguous)
-            walk(binding->rootItem.get());
-    return ambiguous ? nullptr : found;
+    return m_currentProject->registry().item(authoringUuid(runtimeStableId));
 }
 
 
@@ -4286,9 +4280,13 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
 
     QHash<QUuid, QUuid> guidMap;
     QHash<uint32_t, uint32_t> objectIdMap;
-    m_currentProject->registry().remintDetachedSubtree(*clone, &guidMap, &objectIdMap);
-    m_currentProject->registry().setDetachedName(
-        *clone, suggestUniqueName(src->type, src->name(), nullptr, {}, parent, folderPath));
+    if (!DetachedItemBuilder::remintSubtree(
+            *clone, [this]() { return m_currentProject->generateObjectID(); },
+            &guidMap, &objectIdMap)
+        || !DetachedItemBuilder::setName(
+            *clone, suggestUniqueName(src->type, src->name(), nullptr, {}, parent, folderPath))) {
+        return nullptr;
+    }
     std::function<void(ProjectItem*)> remintInternalEntities = [&](ProjectItem* node) {
         if (!node) return;
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(node->type)) {
@@ -4367,7 +4365,8 @@ std::shared_ptr<ProjectItem> ProjectManager::cloneSubtreeDetached(
         emit errorOccurred(referenceError);
         return nullptr;
     }
-    m_currentProject->registry().setDetachedParent(*clone, nullptr);
+    const bool clearedCloneParent = DetachedItemBuilder::setParent(*clone, nullptr);
+    Q_ASSERT(clearedCloneParent);
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type))
         clone->parentRef = ParentRef{};
     PhysicalFolder* folder = parent ? m_currentProject->objectFolder(parent)
@@ -4705,7 +4704,8 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
         if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type)
             && (!validateFieldGroupProject(*m_currentProject).ok()
                 || !refreshFieldGroupDerivedViews(*m_currentProject))) {
-            m_currentProject->registry().detach(clone->guid());
+            auto detached = m_currentProject->registry().detach(clone->guid());
+            Q_ASSERT(detached != nullptr);
             emit errorOccurred(QString("Failed to paste '%1'; the batch was stopped.").arg(src->name()));
             break;
         }
@@ -4929,7 +4929,8 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
     if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(clone->type)
         && (!validateFieldGroupProject(*m_currentProject).ok()
             || !refreshFieldGroupDerivedViews(*m_currentProject))) {
-        m_currentProject->registry().detach(clone->guid());
+        auto detached = m_currentProject->registry().detach(clone->guid());
+        Q_ASSERT(detached != nullptr);
         return nullptr;
     }
 
@@ -5025,6 +5026,8 @@ std::vector<DeletedSubtreeRefLog::FieldGroupRef> fieldGroupReferenceRemovals(
         }
     }
     if (candidates.empty()) return {};
+    std::sort(candidates.begin(), candidates.end(),
+              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
     const ProjectItem* effectiveParent = fallbackParent ? fallbackParent : deletedRoot->parent();
     const auto* fallback = effectiveParent && effectiveParent->type == ProjectItem::Type::Bus
         ? effectiveParent : (project.busses().empty() ? nullptr : project.busses().front().rootItem.get());
@@ -5140,6 +5143,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     auto detached = project->registry().detach(item->guid());
     if (!detached) return false;
     parent->markDirty();
+    project->registry().touch(parent->guid());
 
     {
         DeletedSubtreeRefLog log = cleanupReferencesToDeletedSubtree(detached.get(), project, parent);
@@ -5241,12 +5245,19 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
                 }
             }
         }
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
         for (ProjectItem* owner : candidates)
             scrubOwner(owner);
     } else {
         const auto& registry = project->registry();
-        const std::vector<ProjectItem*> tracks = registry.itemsOfType(ProjectItem::Type::Track);
-        const std::vector<ProjectItem*> containers = registry.itemsOfType(ProjectItem::Type::Container);
+        std::vector<ProjectItem*> tracks = registry.itemsOfType(ProjectItem::Type::Track);
+        std::vector<ProjectItem*> containers = registry.itemsOfType(ProjectItem::Type::Container);
+        const auto byGuid = [](const ProjectItem* a, const ProjectItem* b) {
+            return a->guid() < b->guid();
+        };
+        std::sort(tracks.begin(), tracks.end(), byGuid);
+        std::sort(containers.begin(), containers.end(), byGuid);
         for (ProjectItem* owner : tracks)
             scrubOwner(owner);
         for (ProjectItem* owner : containers)
@@ -5383,19 +5394,66 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
         gather(deletedRoot);
     }
 
+    struct ReferencerRoles
+    {
+        ProjectItem* item = nullptr;
+        bool outputBus = false;
+        bool actionSteps = false;
+        bool folderComponent = false;
+        bool busRoutes = false;
+    };
+
     auto collectReferencers = [&]() {
-        std::vector<ProjectItem*> candidates;
-        QSet<QUuid> seen;
+        std::vector<ReferencerRoles> candidates;
+        QHash<QUuid, size_t> indexByGuid;
         const auto& registry = project->registry();
         for (const QUuid& targetGuid : deletedGuids) {
             for (const ObjectReference& ref : registry.referencesTo(targetGuid)) {
-                if (deletedGuids.contains(ref.source) || seen.contains(ref.source)) continue;
-                if (ProjectItem* owner = registry.item(ref.source)) {
-                    seen.insert(ref.source);
-                    candidates.push_back(owner);
+                if (deletedGuids.contains(ref.source)) continue;
+                size_t idx = 0;
+                const auto existing = indexByGuid.constFind(ref.source);
+                if (existing == indexByGuid.cend()) {
+                    ProjectItem* owner = registry.item(ref.source);
+                    if (!owner) continue;
+                    idx = candidates.size();
+                    indexByGuid.insert(ref.source, idx);
+                    candidates.push_back(ReferencerRoles{owner});
+                } else {
+                    idx = existing.value();
+                }
+                ReferencerRoles& entry = candidates[idx];
+                switch (ref.role) {
+                case RefRole::Parent:
+                case RefRole::Attenuation:
+                case RefRole::Conversion:
+                case RefRole::ClipTarget:
+                    break;
+                case RefRole::OutputBus:
+                    entry.outputBus = true;
+                    break;
+                case RefRole::Send:
+                case RefRole::Sidechain:
+                    entry.busRoutes = true;
+                    break;
+                case RefRole::ActionTarget:
+                case RefRole::ActionVariable:
+                case RefRole::QuantizeReference:
+                    entry.actionSteps = true;
+                    break;
+                case RefRole::Effect:
+                case RefRole::BindingVariable:
+                case RefRole::SelectionMember:
+                case RefRole::MixingMember:
+                case RefRole::Label:
+                    entry.folderComponent = true;
+                    break;
                 }
             }
         }
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const ReferencerRoles& a, const ReferencerRoles& b) {
+                      return a.item->guid() < b.item->guid();
+                  });
         return candidates;
     };
 
@@ -5422,51 +5480,56 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
     const uint32_t fallbackBusID =
         effectiveParent ? effectiveParent->objectID : kMasterBusID;
 
-    const std::vector<ProjectItem*> referencers = collectReferencers();
+    const std::vector<ReferencerRoles> referencers = collectReferencers();
 
-    for (ProjectItem* pi : referencers) {
+    for (const ReferencerRoles& entry : referencers) {
+        ProjectItem* pi = entry.item;
         if (!pi) continue;
         bool touched = false;
 
-        if (auto* mix = pi->comp<VMixNode>();
-            mix && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(pi->type)
-            && deletedObjects.contains(mix->outputBusId))
-        {
-            log.outputBusRefs.push_back({pi->objectID, mix->outputBusId});
-            self.setItemOutputBusRefInternal(pi, fallbackBusID);
-            touched = true;
+        if (entry.outputBus) {
+            if (auto* mix = pi->comp<VMixNode>();
+                mix && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(pi->type)
+                && deletedObjects.contains(mix->outputBusId))
+            {
+                log.outputBusRefs.push_back({pi->objectID, mix->outputBusId});
+                self.setItemOutputBusRefInternal(pi, fallbackBusID);
+                touched = true;
+            }
         }
 
-        if (auto* action = pi->comp<VAction>();
-            action && !deletedObjects.contains(pi->objectID)) {
-            bool changed = false;
-            for (size_t index = 0; index < action->steps.size(); ++index) {
-                auto& step = action->steps[index];
-                if (deletedObjects.contains(step.quantize.referenceObjectID)) {
-                    log.actionTimingRefs.push_back(
-                        {pi->objectID, index, step.quantize.referenceObjectID, step.quantize.referenceName});
-                    step.quantize.referenceObjectID = 0;
-                    step.quantize.referenceName.clear();
+        if (entry.actionSteps) {
+            if (auto* action = pi->comp<VAction>();
+                action && !deletedObjects.contains(pi->objectID)) {
+                bool changed = false;
+                for (size_t index = 0; index < action->steps.size(); ++index) {
+                    auto& step = action->steps[index];
+                    if (deletedObjects.contains(step.quantize.referenceObjectID)) {
+                        log.actionTimingRefs.push_back(
+                            {pi->objectID, index, step.quantize.referenceObjectID, step.quantize.referenceName});
+                        step.quantize.referenceObjectID = 0;
+                        step.quantize.referenceName.clear();
+                        changed = true;
+                    }
+                    const ProjectItem* target = deletedObjects.value(step.targetObjectID, nullptr);
+                    if (!target || !EditorUtils::canActionStepReferenceObject(
+                            step.type, target->type, target->objectID, pi->objectID))
+                        continue;
+                    log.actionTargetRefs.push_back(
+                        {pi->objectID, index, step.targetObjectID, step.targetName});
+                    step.targetObjectID = 0;
+                    step.targetName.clear();
                     changed = true;
                 }
-                const ProjectItem* target = deletedObjects.value(step.targetObjectID, nullptr);
-                if (!target || !EditorUtils::canActionStepReferenceObject(
-                        step.type, target->type, target->objectID, pi->objectID))
-                    continue;
-                log.actionTargetRefs.push_back(
-                    {pi->objectID, index, step.targetObjectID, step.targetName});
-                step.targetObjectID = 0;
-                step.targetName.clear();
-                changed = true;
-            }
-            if (changed) {
-                pi->markDirty();
-                touched = true;
-                emit self.itemPropertyChanged(pi, QStringLiteral("steps"));
+                if (changed) {
+                    pi->markDirty();
+                    touched = true;
+                    emit self.itemPropertyChanged(pi, QStringLiteral("steps"));
+                }
             }
         }
 
-        {
+        if (entry.folderComponent) {
             if (pi->comp<VMixNode>())
                 PropertyEditSession::cancelActiveFor(pi, QStringLiteral("effects"));
             const auto before = folderComponentReferences(*pi);
@@ -5478,7 +5541,8 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
             }
         }
 
-        if (pi->type == ProjectItem::Type::Bus && !deletedObjects.contains(pi->objectID)
+        if (entry.busRoutes && pi->type == ProjectItem::Type::Bus
+            && !deletedObjects.contains(pi->objectID)
             && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(pi->type)) {
             if (const auto before = captureBusSendState(*pi)) {
                 const auto keep = [&](std::vector<BusRoute> rows) {
@@ -5701,7 +5765,8 @@ bool ProjectManager::attachRootBinding(ProjectData* project, const RootBindingSl
         item->parentRef = ParentRef{};
         if (!validateFieldGroupProject(*project).ok()
             || !refreshFieldGroupDerivedViews(*project)) {
-            project->registry().detach(item->guid());
+            auto detached = project->registry().detach(item->guid());
+            Q_ASSERT(detached != nullptr);
             item->parentRef = oldParentRef;
             return false;
         }
@@ -5827,8 +5892,9 @@ bool ProjectManager::moveItemInternal(
     }
     const auto rollback = [&] {
         itemRef->parentRef = oldParentRef;
-        m_currentProject->registry().move(
+        const bool movedBack = m_currentProject->registry().move(
             item->guid(), oldParent->guid(), static_cast<int>(originalIndex));
+        Q_ASSERT(movedBack);
         if (oldSelections) oldParent->comp<VSelection>()->selections = *oldSelections;
         if (newSelections) newParent->comp<VSelection>()->selections = *newSelections;
         m_currentProject->registry().touch({item->guid(), oldParent->guid(), newParent->guid()});
@@ -5860,6 +5926,8 @@ bool ProjectManager::moveItemInternal(
     oldParent->markDirty();
     newParent->markDirty();
     itemRef->markDirty();
+    if (m_currentProject)
+        m_currentProject->registry().touch({itemRef->guid(), oldParent->guid(), newParent->guid()});
     if (removedSource) removedSource->reset();
     if (installedDestination) installedDestination->reset();
     if (removedSources) removedSources->clear();
@@ -6342,10 +6410,9 @@ ProjectItem* ProjectManager::findBusItem(uint32_t objectID) const
 {
     if (!m_currentProject) return nullptr;
     if (objectID == kMasterBusID) return getMasterBusItem();
-    for (ProjectItem* bus : m_currentProject->registry().itemsOfType(ProjectItem::Type::Bus)) {
-        if (bus && bus->objectID == objectID) return bus;
-    }
-    return nullptr;
+    const auto& registry = m_currentProject->registry();
+    ProjectItem* bus = registry.item(registry.guidForObjectId(objectID));
+    return (bus && bus->type == ProjectItem::Type::Bus) ? bus : nullptr;
 }
 
 harken::studio::types::ObjectId ProjectManager::busRuntimeHandle(const ProjectItem* item) const
@@ -6451,6 +6518,8 @@ std::vector<IncomingSendInfo> ProjectManager::collectIncomingSends(uint32_t busI
         }
     }
     if (sources.empty()) return out;
+    std::sort(sources.begin(), sources.end(),
+              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
     const auto scope = currentWorldPlatformScope(PlatformContextService::instance().context());
     std::optional<FieldGroupEffectiveSnapshot> snapshot;
     if (hasFieldGroupSource)
@@ -6509,6 +6578,8 @@ std::vector<MainInputInfo> ProjectManager::collectMainInputs(uint32_t busId) con
         }
     }
     if (sources.empty()) return out;
+    std::sort(sources.begin(), sources.end(),
+              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
     const auto snapshot = buildFieldGroupEffectiveSnapshot(*m_currentProject, toFieldGroupScope(scope));
     for (ProjectItem* item : sources) {
         const auto guid = toFieldGroupGuid(item->guid());
@@ -7231,6 +7302,7 @@ ProjectManager::findReferencingActions(const ProjectData* project, uint32_t obje
     const QUuid targetGuid = registry.guidForObjectId(objectID);
     if (targetGuid.isNull()) return refs;
 
+    std::vector<const ProjectItem*> owners;
     QSet<QUuid> seen;
     for (const ObjectReference& entry : registry.referencesTo(targetGuid)) {
         if (entry.role != RefRole::ActionTarget && entry.role != RefRole::ActionVariable)
@@ -7238,6 +7310,12 @@ ProjectManager::findReferencingActions(const ProjectData* project, uint32_t obje
         if (seen.contains(entry.source)) continue;
         const ProjectItem* item = registry.item(entry.source);
         if (!item || item->type != ProjectItem::Type::Action) continue;
+        seen.insert(entry.source);
+        owners.push_back(item);
+    }
+    std::sort(owners.begin(), owners.end(),
+              [](const ProjectItem* a, const ProjectItem* b) { return a->guid() < b->guid(); });
+    for (const ProjectItem* item : owners) {
         const auto* actionComponent = item->comp<VAction>();
         if (!actionComponent) continue;
         for (const auto& step : actionComponent->steps) {
@@ -7247,7 +7325,6 @@ ProjectManager::findReferencingActions(const ProjectData* project, uint32_t obje
                 ref.actionObjectID = item->objectID;
                 ref.actionType = step.typeString();
                 refs.push_back(ref);
-                seen.insert(entry.source);
                 break;
             }
         }

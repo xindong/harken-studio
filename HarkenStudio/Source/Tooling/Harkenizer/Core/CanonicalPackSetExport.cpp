@@ -502,75 +502,6 @@ bool isPlayableType(ProjectItem::Type type)
         || type == ProjectItem::Type::Layer;
 }
 
-const ProjectItem* findAction(const ProjectData& project, harken::studio::types::ObjectId stableId)
-{
-    const auto units = ProjectPackExporter::CollectActionPackUnits(project);
-    uint32_t objectId = 0;
-    for (const auto& unit : units) {
-        if (unit.stableId == stableId)
-            objectId = unit.objectID;
-    }
-    if (objectId == 0)
-        return nullptr;
-    const ProjectItem* found = nullptr;
-    for (const auto* binding : project.allFileBindings()) {
-        if (!binding || !binding->rootItem)
-            continue;
-        std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
-            if (!item || found)
-                return;
-            if (item->objectID == objectId)
-                found = item;
-            for (const auto& child : item->children())
-                walk(child.get());
-        };
-        walk(binding->rootItem.get());
-    }
-    return found;
-}
-
-const ProjectItem* findItemByGuid(const ProjectData& project, const QUuid& guid)
-{
-    const ProjectItem* found = nullptr;
-    std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
-        if (!item || found)
-            return;
-        if (item->guid() == guid)
-            found = item;
-        for (const auto& child : item->children())
-            walk(child.get());
-    };
-    if (project.root)
-        walk(project.root.get());
-    for (const auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem)
-            walk(binding->rootItem.get());
-    }
-    return found;
-}
-
-const ProjectItem* findItemByStableId(const ProjectData& project, harken::studio::types::ObjectId stableId)
-{
-    const ProjectItem* found = nullptr;
-    std::function<void(const ProjectItem*)> walk = [&](const ProjectItem* item) {
-        if (!item || found)
-            return;
-        const harken::studio::types::ObjectId itemId =
-            item->runtimeId();
-        if (itemId == stableId)
-            found = item;
-        for (const auto& child : item->children())
-            walk(child.get());
-    };
-    if (project.root)
-        walk(project.root.get());
-    for (const auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem)
-            walk(binding->rootItem.get());
-    }
-    return found;
-}
-
 harken::studio::types::ObjectId itemStableId(const ProjectItem& item)
 {
     return item.runtimeId();
@@ -784,7 +715,7 @@ bool encodeVariablePolicyOverlay(
     rows.reserve(world.variableCount);
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
         const auto& def = world.variables[i];
-        const ProjectItem* item = findItemByStableId(project, def.variableId);
+        const ProjectItem* item = project.registry().item(authoringUuid(def.variableId));
         if (!item || !NameValidator::validateItemName(item->name(), ProjectItem::Type::Variable)) {
             if (error) *error = QStringLiteral("Variable has an invalid callable name");
             return false;
@@ -884,7 +815,7 @@ bool fillInitPackMetadata(const harken::studio::build::ContainerWorldInstallView
     QJsonArray variables;
     QSet<QString> names;
     for (std::uint32_t i = 0; i < world.variableCount; ++i) {
-        const auto* item = findItemByStableId(project, world.variables[i].variableId);
+        const auto* item = project.registry().item(authoringUuid(world.variables[i].variableId));
         if (!item || item->type != ProjectItem::Type::Variable
             || !NameValidator::validateItemName(item->name(), item->type)
             || names.contains(item->name())) {
@@ -1046,7 +977,7 @@ bool fillWaveformPackMetadata(const CanonicalPackSetExportRequest& request,
                 *error = QStringLiteral("Export canceled");
                 return false;
             }
-            const auto* item = findItemByStableId(project, media.soundStableId);
+            const auto* item = project.registry().item(authoringUuid(media.soundStableId));
             const auto* sound = item ? item->comp<VSound>() : nullptr;
             const auto* source = sound ? SoundSourceSemantics::findEntry(*sound, media.sourceEntryId) : nullptr;
             const auto conversion = snapshot.media.request(
@@ -2709,7 +2640,7 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
             for (const ActionClosureDiagnostic& diagnostic : variant.closure.diagnostics) {
                 if (diagnostic.code != ActionClosureDiagnosticCode::AmbiguousSourceSelection)
                     continue;
-                const ProjectItem* item = findItemByStableId(project, diagnostic.objectStableId);
+                const ProjectItem* item = project.registry().item(authoringUuid(diagnostic.objectStableId));
                 const auto* sound = item ? item->comp<VSound>() : nullptr;
                 if (sound && sound->distinguishLanguage)
                     recordFailure(content, QStringLiteral("Pack '%1' on %2/%3: %4")
@@ -3494,14 +3425,14 @@ ProjectPackExporter::ExportResult ExportCanonicalPackSet(
                 for (std::uint32_t i = 0; i < world.variableCount; ++i) {
                     const harken::studio::types::ObjectId variableId = world.variables[i].variableId;
                     const ProjectItem* variable =
-                        findItemByStableId(project, variableId);
+                        project.registry().item(authoringUuid(variableId));
                     if (!variable)
                         continue;
                     for (const auto& consumer :
                          VariableConsumerSemantics::consumersOf(
                              &project, variable->guid())) {
                         const ProjectItem* host =
-                            findItemByGuid(project, consumer.hostGuid);
+                            project.registry().item(consumer.hostGuid);
                         if (host && hostOwnedByPack(*host, pack, owners))
                             referenced.insert(variableId);
                     }

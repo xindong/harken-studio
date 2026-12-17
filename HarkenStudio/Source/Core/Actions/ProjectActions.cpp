@@ -1453,9 +1453,9 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
     };
     r.undoText = QString("Set %1").arg(propertyName);
     r.authoringWriteSet = QSet<QUuid>{item->guid()};
-    for (const auto& guid : rangePlan.after.selections.keys()) r.authoringWriteSet->insert(guid);
-    for (const auto& guid : rangePlan.after.bindings.keys()) r.authoringWriteSet->insert(guid);
-    for (const auto& guid : rangePlan.after.actions.keys()) r.authoringWriteSet->insert(guid);
+    for (const auto& guid : rangePlan.after.selections.keys()) r.authoringWriteSet.insert(guid);
+    for (const auto& guid : rangePlan.after.bindings.keys()) r.authoringWriteSet.insert(guid);
+    for (const auto& guid : rangePlan.after.actions.keys()) r.authoringWriteSet.insert(guid);
     return r;
 }
 
@@ -1860,7 +1860,7 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
     result.undoText = args.value(QStringLiteral("undo_text")).toString(QStringLiteral("Edit Selections"));
     result.authoringWriteSet = QSet<QUuid>{item->guid()};
     for (auto it = newLabels.cbegin(); it != newLabels.cend(); ++it)
-        result.authoringWriteSet->insert(it.key());
+        result.authoringWriteSet.insert(it.key());
     return result;
 }
 
@@ -2034,12 +2034,51 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     result.data = QJsonObject{{"property", QStringLiteral("effects")},
                               {"value", newValue}};
     if (oldChain == newChain && oldPlatforms == newPlatforms) return result;
-    mix->effects = newChain;
-    mix->effectPlatforms = newPlatforms;
+    const auto& registry = project->registry();
+    const QUuid ownerGuid = item->guid();
+    auto validateChain = [&](const EffectChainLedger& ledger, QString* errorOut) {
+        QSet<QUuid> chainGuids;
+        for (const auto& effect : ledger.entries()) {
+            if (!effect.typed || chainGuids.contains(effect.guid)) {
+                if (errorOut) {
+                    *errorOut = QStringLiteral("Project contains an invalid effect in %1")
+                                    .arg(item->name());
+                }
+                return false;
+            }
+            chainGuids.insert(effect.guid);
+            if (runtimeObjectId(effect.guid) == harken::studio::types::kMasterBusObjectId) {
+                if (errorOut) *errorOut = QStringLiteral("The Runtime output root UUID is reserved");
+                return false;
+            }
+            if (effect.guid.isNull()) {
+                if (errorOut) {
+                    *errorOut = QStringLiteral("Project contains a missing or duplicate object UUID: %1")
+                                    .arg(effect.guid.toString(QUuid::WithoutBraces));
+                }
+                return false;
+            }
+            const ObjectEntry* existing = registry.entry(effect.guid);
+            if (existing && !(existing->kind == ObjectKind::Effect && existing->owner == ownerGuid)) {
+                if (errorOut) {
+                    *errorOut = QStringLiteral("Project contains a missing or duplicate object UUID: %1")
+                                    .arg(effect.guid.toString(QUuid::WithoutBraces));
+                }
+                return false;
+            }
+        }
+        return true;
+    };
     QString identityError;
-    const bool valid = ObjectRegistry::validateProject(*project, &identityError);
-    mix->effects = oldChain;
-    mix->effectPlatforms = oldPlatforms;
+    bool valid = validateChain(newChain, &identityError);
+    if (valid) {
+        for (const auto& [platform, ledger] : newPlatforms) {
+            if (!validateChain(ledger, &identityError)) {
+                valid = false;
+                break;
+            }
+        }
+    }
     if (!valid) return {false, {}, "INVALID_ARGS", identityError};
     const QUuid guid = item->guid();
     auto apply = [guid](const EffectChainLedger& chain,
@@ -3146,6 +3185,7 @@ void registerProjectActions(ActionManager& mgr,
                 ProjectManager::instance().setProjectLanguagesInternal(newValue);
             };
             r.undoText = QStringLiteral("Set Target Languages");
+            r.projectMetadataWrite = true;
             return r;
         };
         mgr.registerAction(def);
@@ -3188,6 +3228,7 @@ void registerProjectActions(ActionManager& mgr,
                 ProjectManager::instance().setPackBuildOutputDir(newValue);
             };
             r.undoText = QStringLiteral("Set Pack Build Output Directory");
+            r.projectMetadataWrite = true;
             return r;
         };
         mgr.registerAction(def);
@@ -3220,6 +3261,7 @@ void registerProjectActions(ActionManager& mgr,
                 ProjectManager::instance().setBuildAutoCleanRedundantExportsInternal(nextEnabled);
             };
             result.undoText = QStringLiteral("Set Auto-clean Redundant Exports");
+            result.projectMetadataWrite = true;
             return result;
         };
         mgr.registerAction(def);
@@ -3252,6 +3294,7 @@ void registerProjectActions(ActionManager& mgr,
                 ProjectManager::instance().setBuildProjectDataExportInternal(nextEnabled);
             };
             result.undoText = QStringLiteral("Set Project Data Export");
+            result.projectMetadataWrite = true;
             return result;
         };
         mgr.registerAction(def);
@@ -3284,6 +3327,7 @@ void registerProjectActions(ActionManager& mgr,
                 ProjectManager::instance().setBuildPackMetadataExportInternal(nextEnabled);
             };
             result.undoText = QStringLiteral("Set Pack Metadata Export");
+            result.projectMetadataWrite = true;
             return result;
         };
         mgr.registerAction(def);
@@ -3322,6 +3366,7 @@ void registerProjectActions(ActionManager& mgr,
                 ProjectManager::instance().setBuildWaveformSettingsInternal(nextEnabled, nextPath);
             };
             result.undoText = QStringLiteral("Set Waveform Export Settings");
+            result.projectMetadataWrite = true;
             return result;
         };
         mgr.registerAction(def);

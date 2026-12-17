@@ -9,6 +9,7 @@
 #include "Core/FieldGroupEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/FolderSaveState.h"
+#include "Core/DetachedItemBuilder.h"
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ObjectRegistry.h"
 #include "Core/PlaybackReferenceValidation.h"
@@ -35,6 +36,21 @@
 #include <utility>
 
 namespace harken::studio {
+
+struct ProjectLoaderAccess
+{
+    static bool appendLoadedRoot(ObjectRegistry& registry, std::shared_ptr<ProjectItem> item,
+                                 ItemTypeCatalog::Bucket bucket)
+    {
+        return registry.appendLoadedRoot(std::move(item), bucket);
+    }
+
+    static void clearBucket(ObjectRegistry& registry, ItemTypeCatalog::Bucket bucket)
+    {
+        registry.clearBucket(bucket);
+    }
+};
+
 namespace ProjectLoaderInternal {
 
 constexpr const char* kActionsFolder = ItemTypeCatalog::kActionsFolderName;
@@ -117,8 +133,10 @@ bool loadActions(const QString& projectRoot, ProjectData& project,
         PhysicalFolder* folder = project.findFolderByPath(
             QString::fromLatin1(kActionsFolder), QDir(rootDir).relativeFilePath(fi.absolutePath()));
         project.setObjectFileLocation(ev.get(), folder, fi.absoluteFilePath());
-        project.registry().appendLoadedRoot(std::move(ev), ItemTypeCatalog::Bucket::Actions);
-        ++loaded;
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), std::move(ev), ItemTypeCatalog::Bucket::Actions))
+            ++failed;
+        else
+            ++loaded;
     }
 
     qDebug() << "[ActionLoader] Loaded" << loaded << "actions as bindings under" << rootDir;
@@ -159,9 +177,10 @@ QString s3DocumentType(const SingleObjHierarchySpec& spec)
     }
 }
 
-void rebindOwner(ObjectRegistry& registry, ProjectItem& node, ProjectItem* parent)
+void rebindOwner(ProjectItem& node, ProjectItem* parent)
 {
-    registry.rebindDetachedTree(node, parent);
+    const bool ok = DetachedItemBuilder::rebindTree(node, parent);
+    Q_ASSERT(ok);
 }
 
 bool loadS3PayloadByType(const SingleObjHierarchySpec& spec,
@@ -271,13 +290,15 @@ bool loadS3Hierarchy(const QString& projectRoot,
             ++failed;
             continue;
         }
-        rebindOwner(project.registry(), *top, nullptr);
+        rebindOwner(*top, nullptr);
         top->parentRef = ParentRef{};
         PhysicalFolder* folder = project.findFolderByPath(
             spec.folderName, QDir(rootDir).relativeFilePath(fi.absolutePath()));
         project.setObjectFileLocation(top.get(), folder, fi.absoluteFilePath());
-        project.registry().appendLoadedRoot(std::move(top), targetBucket);
-        ++loaded;
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), std::move(top), targetBucket))
+            ++failed;
+        else
+            ++loaded;
     }
     qDebug() << "[S3Loader]" << spec.folderName << "loaded" << loaded << "top-level objects";
     if (failed > 0) {
@@ -349,7 +370,7 @@ bool loadBussesPacksImpl(const QString& projectRoot,
                               ProjectSerializer& serializer,
                               QString* errOut)
 {
-    project.registry().clearBucket(ItemTypeCatalog::Bucket::Busses);
+    ProjectLoaderAccess::clearBucket(project.registry(), ItemTypeCatalog::Bucket::Busses);
 
     QDir dir(busFolderAbs(projectRoot));
     if (!dir.exists()) {
@@ -447,7 +468,8 @@ bool loadBussesPacksImpl(const QString& projectRoot,
     if (masterPtr) {
         std::vector<std::shared_ptr<ProjectItem>> packs(
             scratchRoot->children().begin(), scratchRoot->children().end());
-        project.registry().clearDetachedChildren(*scratchRoot);
+        if (!DetachedItemBuilder::clearChildren(*scratchRoot))
+            return false;
         for (auto& pack : packs) {
             if (pack.get() == masterPtr.get()) continue;
             auto eit = parentEdges.find(pack->objectID);
@@ -463,9 +485,11 @@ bool loadBussesPacksImpl(const QString& projectRoot,
                 return false;
             }
             ProjectItem* parentItem = pit->second.get();
-            project.registry().attachDetachedChild(*parentItem, pack);
+            if (!DetachedItemBuilder::attachChild(*parentItem, pack))
+                return false;
         }
-        project.registry().appendLoadedRoot(masterPtr, ItemTypeCatalog::Bucket::Busses);
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), masterPtr, ItemTypeCatalog::Bucket::Busses))
+            return false;
     }
 
     return true;
@@ -559,7 +583,8 @@ bool loadOneLayerPack(const QFileInfo& fileInfo,
         return false;
     }
     const QUuid parsedGuid = QUuid::fromString(root.value(QStringLiteral("guid")).toString());
-    registry.setDetachedIdentity(*layer, parsedGuid, layer->name());
+    if (!DetachedItemBuilder::setIdentity(*layer, parsedGuid, layer->name()))
+        return false;
     if (layer->guid().isNull()) {
         qWarning() << "[LayersPack] Invalid Layer guid in"
                    << fileInfo.absoluteFilePath();
@@ -671,7 +696,10 @@ bool loadLayersPacksImpl(const QString& projectRoot,
     int orphanCount = 0;
     for (auto& ll : loaded) {
         if (ll.isRoot) {
-            project.registry().setDetachedParent(*ll.layer, nullptr);
+            if (!DetachedItemBuilder::setParent(*ll.layer, nullptr)) {
+                ++failed;
+                continue;
+            }
             ++rootCount;
             continue;
         }
@@ -679,7 +707,10 @@ bool loadLayersPacksImpl(const QString& projectRoot,
         auto it = guidToItem.find(key);
         if (it != guidToItem.end()) {
             ProjectItem* parent = it.value();
-            project.registry().attachDetachedChild(*parent, ll.layer);
+            if (!DetachedItemBuilder::attachChild(*parent, ll.layer)) {
+                ++failed;
+                continue;
+            }
             ++childCount;
         } else {
             qWarning() << "[LayersPack] Orphan Layer" << ll.layer->name()
@@ -699,11 +730,12 @@ bool loadLayersPacksImpl(const QString& projectRoot,
              < orderOf.value(b.get(), std::numeric_limits<int>::max());
     };
     for (auto& ll : loaded) {
-        project.registry().sortDetachedChildren(*ll.layer, byOrder);
+        const bool sorted = DetachedItemBuilder::sortChildren(*ll.layer, byOrder);
+        Q_ASSERT(sorted);
     }
 
     for (auto& ll : loaded) {
-        rebindOwner(project.registry(), *ll.layer, ll.layer->parent());
+        rebindOwner(*ll.layer, ll.layer->parent());
     }
 
     std::vector<LoadedLayer*> rootPacks;
@@ -716,7 +748,8 @@ bool loadLayersPacksImpl(const QString& projectRoot,
                      });
 
     for (LoadedLayer* ll : rootPacks) {
-        project.registry().appendLoadedRoot(std::move(ll->layer), ItemTypeCatalog::Bucket::Layers);
+        if (!ProjectLoaderAccess::appendLoadedRoot(project.registry(), std::move(ll->layer), ItemTypeCatalog::Bucket::Layers))
+            ++failed;
     }
 
     qDebug() << "[LayersPack] loadLayersPacks scanned" << files.size()
