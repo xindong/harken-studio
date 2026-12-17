@@ -1,20 +1,16 @@
-# Engine 快照
+# Harken Engine
 
-## 分册
-
-| 篇 | 内容 |
+| 查询 | 入口 |
 |---|---|
-| [引擎能力](engine.md) | 渲染、媒体、观测、对象参数与公开能力 |
-| [VnResult](vn-result.md) | 引擎结果码数值与含义 |
-| [VnPreviewResult](preview-result.md) | Preview 结果码与实例类型 |
-| [Studio 日志](studio-logs.md) | 日志含义、Preview 结果映射与反馈边界 |
+| 播放、变量、混音、输出与监测 | [引擎能力](engine.md) |
+| 包内与包外、常驻与流式 | [媒体读取](external-media.md) |
+| 引擎返回的负数 | [运行时结果码](vn-result.md) · [负数和无符号值对照](vn-result.md#同一结果的不同显示方式) |
+| Preview 起播、控制与实例状态 | [试听状态码](preview-result.md) · [实例状态与原因](preview-result.md#实例状态与原因) |
+| 预览内容装载时的正数 | [预览装载状态](preview-result.md#预览装载状态) |
+| Studio 试听排队、拒绝或报错 | [日志与结果码的对应关系](studio-logs.md) |
 
-## 结果码族
-
-| 层 | 类型 | 成功 | 失败范围 | 输出形式 |
-|---|---|---|---|---|
-| Runtime / Integration / 桥接 | `VnResult` / `EngineResult` | `0` | `-1xx` 参数、`-2xx` 身份、`-3xx` 容量与状态、`-4xx` 系统与内容 | `engine result -301` |
-| Preview ABI | `VnPreviewResult` | `0` | `1`…`16` | Preview status `16`；Studio 日志会转换为引擎码 |
-| DirectWorld 预览装载 | `VnCurrentWorldLoadStatus` | `0` | 从 `1` 起的小正整数 | 预览直装报告；独立于前两类结果码 |
-
-表注：DirectWorld 是预览装载信封，游戏加载 `.pack`，不构成另一套磁盘合同。
+| 场景 | 读哪个值 |
+|---|---|
+| 运行时操作 | 结果为 0 表示成功，负数定位错误。异步操作还需区分请求已接受和实际完成 |
+| Studio 试听 | 先按日志判断失败阶段。Preview 请求状态、实例状态和装载状态是三组独立编号，不能只看数字 |
+| 游戏资源 | [Studio 产物](../studio/pack-output.md#交付文件) → [Unity 加载](../integration/integration.md#资源与语言) → [媒体来源](external-media.md#来源与限制) |

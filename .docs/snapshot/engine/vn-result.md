@@ -1,67 +1,119 @@
-# VnResult
+# 引擎运行时结果码
 
-| 值 | 名字 | 含义 |
+直接调用引擎时返回下列结果。Studio 试听日志也会把预览状态和同步失败转换为负数，无法仅凭日志数字确定原始错误。
+
+## 成功、参数与内容身份
+
+| 值 | 名称 | 含义 |
 |---:|---|---|
 | 0 | `VN_OK` | 成功 |
-| -100 | `VN_INVALID_ARG` | 非法参数 |
-| -101 | `VN_INVALID_CONFIG` | 非法配置 |
-| -200 | `VN_UNKNOWN_ID` | 未知 id（对象/声音/总线/包/句柄不在） |
+| -100 | `VN_INVALID_ARG` | 参数无效 |
+| -101 | `VN_INVALID_CONFIG` | 配置无效 |
+| -200 | `VN_UNKNOWN_ID` | 未知对象或句柄 |
 | -201 | `VN_STALE_HANDLE` | 句柄已过期 |
-| -220 | `VN_CONTENT_NOT_LOADED` | catalog 命中，所属 Pack 未激活 |
-| -221 | `VN_AUTHORITY_CONFLICT` | 同一 session 里 Pack 与 DirectWorld 互斥写入 |
-| -222 | `VN_PACK_STALE_REVISION` | 内容修订与句柄配对不一致 |
-| -300 | `VN_NO_VOICE` | voice 容量耗尽 |
-| -301 | `VN_BACKPRESSURE` | 瞬时拒绝，零部分提交；`Vn_Update` 或资源短缺解除后可重试。Studio Preview 日志可能在同步等待超时后合成此码，见 [Studio 日志](studio-logs.md) |
-| -302 | `VN_IN_USE` | 资源占用中 |
-| -303 | `VN_NOT_INITIALIZED` | Runtime 未初始化 |
-| -304 | `VN_ALREADY_INITIALIZED` | Runtime 已初始化 |
-| -305 | `VN_NO_BUS` | 总线表满或总线不存在 |
-| -306 | `VN_NO_VARIABLE` | 变量不存在 / 变量容量 |
-| -307 | `VN_NO_ATTENUATION` | 衰减配置不存在 / 容量 |
-| -308 | `VN_NO_PACK` | Pack 容量耗尽 |
-| -309 | `VN_NO_EFFECT` | 某效果类型的实例池耗尽 |
-| -310 | `VN_NO_STREAM` | stream 槽表耗尽 |
-| -311 | `VN_NO_ACTION` | Action firing 准入容量耗尽 |
-| -312 | `VN_NO_CONTAINER` | 容器注册表或子项池满 |
-| -313 | `VN_NO_EMITTER` | emitter 句柄表耗尽 |
-| -314 | `VN_NO_SEND` | voice 或 bus 的 send 槽表满 |
-| -315 | `VN_SEND_CYCLE` | bus send 边会构成环 |
-| -316 | `VN_EMITTER_ATTACHED` | voice 跟随 emitter，拒绝逐 voice 空间写入 |
-| -317 | `VN_TRIGGER_CYCLE` | Action trigger-step 图成环；零副作用拒绝 |
-| -318 | `VN_TRACE_TOO_LATE` | `Vn_Init` 后已有状态 API，再 `Vn_TraceStart` |
-| -319 | `VN_UNSUPPORTED_LAYOUT` | 本构建不能兑现的混音/设备/下混声道布局 |
-| -320 | `VN_NO_BINDING` | binding 池耗尽；日志会写明哪一个 |
-| -321 | `VN_METER_CYCLE` | 预留的控制图成环拒绝值 |
-| -322 | `VN_NO_DYNAMIC_ROUTE` | dynamic route 不存在 / 容量 |
-| -323 | `VN_DYNAMIC_ROUTE_CYCLE` | dynamic route 成环 |
-| -324 | `VN_DYNAMIC_ROUTE_ORDER` | dynamic route 顺序拒绝 |
+| -220 | `VN_CONTENT_NOT_LOADED` | 对象已登记，所属包未激活 |
+| -221 | `VN_AUTHORITY_CONFLICT` | 同一会话混用 Pack 和预览直装 |
+| -222 | `VN_PACK_STALE_REVISION` | 内容修订与句柄不匹配 |
+
+## 播放、路由与容量
+
+| 值 | 名称 | 含义 |
+|---:|---|---|
+| -300 | `VN_NO_VOICE` | 声部容量耗尽 |
+| -301 | `VN_BACKPRESSURE` | 请求暂未接受，可重试 |
+| -302 | `VN_IN_USE` | 资源被占用 |
+| -303 | `VN_NOT_INITIALIZED` | 运行时未初始化 |
+| -304 | `VN_ALREADY_INITIALIZED` | 运行时已初始化 |
+| -305 | `VN_NO_BUS` | 总线缺失或容量不足 |
+| -306 | `VN_NO_VARIABLE` | 变量缺失或容量不足 |
+| -307 | `VN_NO_ATTENUATION` | 衰减配置缺失或容量不足 |
+| -308 | `VN_NO_PACK` | 包容量耗尽 |
+| -309 | `VN_NO_EFFECT` | 效果实例容量耗尽 |
+| -310 | `VN_NO_STREAM` | 流容量耗尽 |
+| -311 | `VN_NO_ACTION` | Action 容量不足 |
+| -312 | `VN_NO_CONTAINER` | 容器或子项容量不足 |
+| -313 | `VN_NO_EMITTER` | Emitter 容量耗尽 |
+| -314 | `VN_NO_SEND` | 声部或总线的发送槽已满 |
+| -315 | `VN_SEND_CYCLE` | 总线发送形成环路 |
+| -316 | `VN_EMITTER_ATTACHED` | 声部跟随 Emitter，拒绝单独修改空间参数 |
+| -317 | `VN_TRIGGER_CYCLE` | Action 触发关系成环 |
+| -318 | `VN_TRACE_TOO_LATE` | 运行状态已改变，无法开始录制 |
+| -319 | `VN_UNSUPPORTED_LAYOUT` | 不支持所选声道布局 |
+| -320 | `VN_NO_BINDING` | 绑定容量耗尽 |
+| -321 | `VN_METER_CYCLE` | 计量控制成环（预留） |
+| -322 | `VN_NO_DYNAMIC_ROUTE` | 动态路由缺失或容量不足 |
+| -323 | `VN_DYNAMIC_ROUTE_CYCLE` | 动态路由成环 |
+| -324 | `VN_DYNAMIC_ROUTE_ORDER` | 动态路由顺序无效 |
 | -325 | `VN_REVISION_CONFLICT` | 修订冲突 |
 | -326 | `VN_NO_TOPOLOGY_OWNER` | 拓扑所有者不存在 |
-| -327 | `VN_CAPABILITY_UNAVAILABLE` | 当前 Runtime 没有该能力 |
-| -328 | `VN_RUNTIME_RECREATE_REQUIRED` | 必须重建 Runtime |
-| -329 | `VN_CURRENT_WORLD_CAPACITY` | Current World 容量超出 |
+| -327 | `VN_CAPABILITY_UNAVAILABLE` | 所需能力不可用 |
+| -328 | `VN_RUNTIME_RECREATE_REQUIRED` | 运行时需要重建 |
+| -329 | `VN_CURRENT_WORLD_CAPACITY` | 预览内容超出容量 |
+| -348 | `VN_OUT_OF_MEMORY` | 内存分配失败 |
+
+## Monitor
+
+| 值 | 名称 | 含义 |
+|---:|---|---|
+| -330 | `VN_MONITOR_WRONG_THREAD` | 调用线程错误 |
+| -331 | `VN_MONITOR_STALE_SESSION` | 会话已过期 |
+| -332 | `VN_MONITOR_CONCURRENT_POLL` | 同时轮询同一会话 |
+| -333 | `VN_MONITOR_BUFFER_TOO_SMALL` | 缓冲区过小 |
+| -334 | `VN_MONITOR_UNSUPPORTED` | 不支持该监测能力 |
+| -335 | `VN_MONITOR_PERMISSION_DENIED` | 权限不足 |
+| -336 | `VN_MONITOR_STALE_LEASE` | 授权已过期 |
+| -337 | `VN_MONITOR_STALE_PLAN` | 采集计划已过期 |
+| -338 | `VN_MONITOR_STALE_TAP` | 采集点已过期 |
+| -339 | `VN_MONITOR_PLAN_CAPACITY` | 采集计划容量耗尽 |
+| -340 | `VN_MONITOR_SESSION_CAPACITY` | 会话容量耗尽 |
+| -341 | `VN_MONITOR_PRODUCER_CAPACITY` | 数据生产者容量耗尽 |
+| -342 | `VN_MONITOR_STREAM_CAPACITY` | 监测流容量耗尽 |
+| -343 | `VN_MONITOR_BUDGET_EXCEEDED` | 超出监测预算 |
+| -344 | `VN_MONITOR_INCOMPATIBLE` | 监测协议不兼容 |
+| -345 | `VN_MONITOR_SEQUENCE_EXHAUSTED` | 序号耗尽 |
+| -347 | `VN_MONITOR_RESYNC_REQUIRED` | 需要重新同步 |
+
+## 设备与文件
+
+| 值 | 名称 | 含义 |
+|---:|---|---|
 | -400 | `VN_DEVICE_ERROR` | 音频设备错误 |
-| -401 | `VN_BAD_PACK` | 非法 Pack |
-| -402 | `VN_BAD_STREAM_FILE` | `.stream` 不可读、损坏或校验失败 |
-| -403 | `VN_BAD_TRACE_FILE` | trace 文件无法创建或打开写入 |
-| -404 | `VN_CURRENT_WORLD_IO_ERROR` | DirectWorld 预览信封 I/O 错误 |
-| -405 | `VN_BAD_CURRENT_WORLD` | 非法 DirectWorld 预览信封（`VNCWORLD`，不是独立 pack 合同） |
-| -410 | `VN_PACK_INCOMPATIBLE` | Pack 与当前 Runtime 不兼容（含过期目录 vintage、非当前程序段 `bodyVintage`） |
-| -411 | `VN_PACK_PATH_ESCAPE` | Pack 路径逃出允许根 |
-| -412 | `VN_PACK_HASH_MISMATCH` | Pack 哈希不匹配 |
-| -413 | `VN_PACK_CYCLE` | Pack 依赖成环 |
-| -414 | `VN_PACK_CATALOG_CAPACITY` | Pack catalog 容量 |
-| -415 | `VN_PACK_RESIDENT_CAPACITY` | Pack 常驻容量 |
-| -416 | `VN_PACK_PROVIDER_FAILED` | Pack provider 失败 |
-| -417 | `VN_PACK_INIT_LIFECYCLE` | Pack 初始化生命周期拒绝 |
+| -401 | `VN_BAD_PACK` | 包无效 |
+| -402 | `VN_BAD_STREAM_FILE` | 媒体不可读、损坏或校验失败 |
+| -403 | `VN_BAD_TRACE_FILE` | 录制文件无法创建或写入 |
+| -404 | `VN_CURRENT_WORLD_IO_ERROR` | 预览内容读写失败 |
+| -405 | `VN_BAD_CURRENT_WORLD` | 预览内容无效 |
+| -410 | `VN_PACK_INCOMPATIBLE` | 包与运行时不兼容 |
+| -411 | `VN_PACK_PATH_ESCAPE` | 包路径超出允许目录 |
+| -412 | `VN_PACK_HASH_MISMATCH` | 包哈希不匹配 |
+| -413 | `VN_PACK_CYCLE` | 包依赖成环 |
+| -414 | `VN_PACK_CATALOG_CAPACITY` | 包目录容量不足 |
+| -415 | `VN_PACK_RESIDENT_CAPACITY` | 常驻容量不足 |
+| -416 | `VN_PACK_PROVIDER_FAILED` | 包来源读取失败 |
+| -417 | `VN_PACK_INIT_LIFECYCLE` | Init 包当前状态不允许该操作 |
 
-表注：部分结果同时表示对象缺失或容量不足，具体含义取决于操作。
+## 游戏接入、变量与远程连接
 
-## 日志数值表示
+| 值 | 名称 | 含义 |
+|---:|---|---|
+| -1000 | `VN_GAMEPLAY_NAME_RETIRED` | 原名称不再指向预期对象 |
+| -1001 | `VN_GAMEPLAY_WRONG_PROJECT` | 工程不匹配 |
+| -1002 | `VN_GAMEPLAY_CONTRACT_MISMATCH` | 游戏接入约定不匹配 |
+| -1200 | `VN_VARIABLE_SCOPE_MISMATCH` | 变量作用域不匹配（预留） |
+| -1201 | `VN_VARIABLE_WRITER_FORBIDDEN` | 游戏或 Action 没有写入权限 |
+| -1202 | `VN_VARIABLE_EMITTER_SLOT_EXHAUSTED` | Emitter 局部覆盖容量耗尽 |
+| -1203 | `VN_VARIABLE_TRANSACTION_EXHAUSTED` | 待处理变量写入已满 |
+| -1204 | `VN_VARIABLE_POLICY_INCOMPLETE` | 变量策略与 Init 的条目不一致 |
+| -1205 | `VN_VARIABLE_CATALOG_MISMATCH` | 变量目录不匹配 |
+| -1206 | `VN_NO_VARIABLE_LABEL` | 找不到变量 Label |
+| -1300 | `VN_REMOTE_CLIENT_NO_EVENT` | 没有可读的远程事件 |
+| -1301 | `VN_REMOTE_CLIENT_BUFFER_TOO_SMALL` | 远程客户端缓冲区过小 |
 
-| 有符号值 | 无符号值 | 十六进制 | 名称 |
+## 同一结果的不同显示方式
+
+日志按有符号整数显示。若工具把同一个 32 位结果当作无符号数显示，可按下表对照。
+
+| 日志值 | 无符号十进制 | 十六进制 | 含义 |
 |---:|---:|---|---|
-| -301 | 4294966995 | `0xFFFFFED3` | `VN_BACKPRESSURE` |
-| -200 | 4294967096 | `0xFFFFFF38` | `VN_UNKNOWN_ID` |
-
-表注：`EngineResult` 使用 32 位无符号表示，Studio 日志按 32 位有符号值打印。同一位模式的两种十进制表示不构成不同结果码。
+| -301 | 4294966995 | `0xFFFFFED3` | 暂时无法接受请求 |
+| -200 | 4294967096 | `0xFFFFFF38` | 未知对象或句柄 |
