@@ -215,7 +215,7 @@ protected:
         auto* item = manager().createItem(nullptr, QStringLiteral("Rate%1").arg(rate), ProjectItem::Type::Conversion);
         ASSERT_NE(item, nullptr);
         item->comp<VConversion>()->config.rules = {{std::nullopt, rate}};
-        item->markDirty();
+        item->touch();
         ASSERT_TRUE(manager().setDefaultConversion(id, item->guid()));
     }
     ProjectPackExporter::ExportResult exportPlatform(ProjectPlatformId id, const QString& path,

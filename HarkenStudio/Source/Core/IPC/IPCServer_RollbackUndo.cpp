@@ -580,13 +580,12 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
                     return false;
                 }
             }
-            item->markDirty();
             if (item->type == ProjectItem::Type::Bus) {
                 manager.pushBusPropertyLive(item, it.key());
-                emit manager.busChanged(item->guid(), it.key());
+                manager.notifyBusChanged(item->guid(), it.key());
             } else {
                 ProjectManager::syncPlayablePropertyToRuntime(item, field->id);
-                emit manager.itemPropertyChanged(item, it.key());
+                manager.notifyItemPropertyChanged(item, it.key());
             }
         }
         if ((step.contains("pan") && !manager.setBusPanInternal(item->guid(), step.value("pan").toDouble()))
@@ -609,10 +608,9 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
             if (error) *error = "Unable to restore Send configuration.";
             return false;
         }
-        item->markDirty();
         ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
             harkenplayableproperties::PlayablePropertyIdV1::Sends));
-        emit manager.busChanged(item->guid(), QStringLiteral("send"));
+        manager.notifyBusChanged(item->guid(), QStringLiteral("send"));
         return true;
     }
 
@@ -666,7 +664,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
             if (auto* selection = oldParent->comp<VSelection>()) {
                 if (!selection->fromJson(step.value("old_selection").toObject())) return false;
                 for (const auto* property : {"selections", "behavior", "transitions"})
-                    emit ProjectManager::instance().itemPropertyChanged(oldParent, QLatin1String(property));
+                    ProjectManager::instance().notifyItemPropertyChanged(oldParent, QLatin1String(property));
             }
             if (auto* timeline = oldParent->comp<VTrack>()) {
                 auto clips = ClipLedger::fromJson(step.value("old_clips").toObject(), *oldParent,
@@ -675,7 +673,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
                 clips->occurrenceOrdinalHighWater = std::max(
                     clips->occurrenceOrdinalHighWater, timeline->clips.occurrenceOrdinalHighWater);
                 timeline->clips = std::move(*clips);
-                emit ProjectManager::instance().itemPropertyChanged(oldParent, QStringLiteral("clips"));
+                ProjectManager::instance().notifyItemPropertyChanged(oldParent, QStringLiteral("clips"));
             }
             if (currentParent && currentParent != oldParent)
             {
@@ -683,7 +681,7 @@ bool IPCServer::executeRollbackStep(const QJsonObject& step, QString* error)
                     auto* selection = currentParent->comp<VSelection>();
                     if (!selection || !selection->fromJson(step.value("destination_selection").toObject()))
                         return false;
-                    emit ProjectManager::instance().itemPropertyChanged(currentParent, QStringLiteral("selections"));
+                    ProjectManager::instance().notifyItemPropertyChanged(currentParent, QStringLiteral("selections"));
                 }
                 ProjectManager::resyncItemToRuntime(currentParent);
             }

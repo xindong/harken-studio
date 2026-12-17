@@ -2326,7 +2326,7 @@ void ProjectTreePanel::onInternalMoveRequested(ProjectItem* projectItem,
 
 void ProjectTreePanel::updateItemLabel(QTreeWidgetItem* row, const ProjectItem& item) const
 {
-    const bool dirty = item.isDirtyObject();
+    const bool dirty = ProjectManager::instance().isItemDirty(item);
     const QString name = objectLabels_ ? objectLabels_->label(item) : item.name();
     row->setText(0, dirty ? name + QStringLiteral(" *") : name);
     QFont font = row->font(0);

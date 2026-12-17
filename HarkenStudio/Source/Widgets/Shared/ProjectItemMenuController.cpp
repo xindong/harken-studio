@@ -501,9 +501,8 @@ ProjectItem* ProjectItemMenuController::createContainerWithMode(SelectionMode mo
     spec.postCreate = [mode](ProjectItem* created, const Callbacks&) {
         if (auto* sel = created->comp<VSelection>()) {
             sel->mode = mode;
-            created->markDirty();
             ProjectManager::resyncItemToRuntime(created);
-            emit ProjectManager::instance().itemPropertyChanged(
+            ProjectManager::instance().notifyItemPropertyChanged(
                 created, QStringLiteral("mode"));
         }
     };

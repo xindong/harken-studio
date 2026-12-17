@@ -29,28 +29,27 @@ public:
                          const QHash<QUuid, QJsonObject>& serializedItems,
                          QHash<QUuid, QJsonObject>* states);
     void publishAccepted(const QHash<QUuid, QJsonObject>& states);
-    QList<ProjectItem*> refresh(ProjectData& project, const QSet<QUuid>* authoringWriteSet = nullptr);
-    QList<ProjectItem*> refreshPending(ProjectData& project);
+    void sync(const ProjectData& project);
+    QList<ProjectItem*> refresh(const ProjectData& project);
     bool ensurePrepared(const ProjectData& project);
     ProjectSerializer& serializer();
     ProjectItem* findItem(const ProjectData& project, const QUuid& guid) const;
     QJsonObject savedItem(const QUuid& guid) const { return saved_.value(guid); }
     const QSet<QUuid>& candidates() const { return candidates_; }
+    bool isDirty(const QUuid& guid) const { return dirty_.contains(guid); }
+    bool isDirty(const ProjectData& project, const QUuid& guid);
     bool requiresFullSave() const { return requiresFullSave_; }
-    quint64 revision() const { return revision_; }
-    void recordChange(const ProjectData& project, ProjectItem* item);
-    void recordPreview(const QUuid& guid);
-    void invalidate();
+    void requireFullSave();
 
 private:
-    bool rebuildIndex(const ProjectData& project);
+    bool rebuildSerializer(const ProjectData& project);
     QList<ProjectItem*> refreshItems(const QList<ProjectItem*>& items);
     QHash<QUuid, QJsonObject> saved_;
-    QList<ProjectItem*> items_;
     std::unique_ptr<ProjectSerializer> serializer_;
     QSet<QUuid> pending_;
     QSet<QUuid> candidates_;
-    quint64 revision_ = 0;
+    QSet<QUuid> dirty_;
+    quint64 consumedRevision_ = 0;
     bool requiresFullRefresh_ = true;
     bool requiresFullSave_ = true;
 };

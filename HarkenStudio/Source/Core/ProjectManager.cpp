@@ -190,8 +190,7 @@ void clampProjectSourceFades(ProjectData& project, uint32_t sourceId = 0)
             }
         }
         if (!changed) continue;
-        item->markDirty();
-        emit ProjectManager::instance().itemPropertyChanged(item, QStringLiteral("sources"));
+        ProjectManager::instance().notifyItemPropertyChanged(item, QStringLiteral("sources"));
     }
 }
 
@@ -895,32 +894,6 @@ ProjectManager::ProjectManager(QObject* parent)
     });
     connect(this, &ProjectManager::itemMoved, this, refreshGroups);
     initializeRuntimeSync();
-    connect(this, &ProjectManager::itemPropertyPreviewed, this, [this](ProjectItem* item) {
-        if (m_itemSaveState && item) m_itemSaveState->recordPreview(item->guid());
-    });
-    const auto invalidateSaveState = [this] {
-        if (m_itemSaveState) m_itemSaveState->invalidate();
-    };
-    connect(this, &ProjectManager::itemCreated, this, invalidateSaveState);
-    connect(this, &ProjectManager::itemRenamed, this, invalidateSaveState);
-    connect(this, &ProjectManager::itemDeleted, this, invalidateSaveState);
-    connect(this, &ProjectManager::itemMoved, this, invalidateSaveState);
-    connect(this, &ProjectManager::folderCreated, this, invalidateSaveState);
-    connect(this, &ProjectManager::folderRenamed, this, invalidateSaveState);
-    connect(this, &ProjectManager::folderDeleted, this, invalidateSaveState);
-    connect(this, &ProjectManager::folderMoved, this, invalidateSaveState);
-    connect(this, &ProjectManager::targetPlatformsChanged, this, invalidateSaveState);
-    connect(this, &ProjectManager::itemPropertyChanged, this,
-        [this](ProjectItem* item, const QString& property) {
-            if (m_currentProject && m_itemSaveState && item
-                && property != QStringLiteral("dirty")) {
-                m_itemSaveState->recordChange(*m_currentProject, item);
-            }
-        });
-    connect(this, &ProjectManager::busChanged, this, [this](const QUuid& guid) {
-        if (m_currentProject && m_itemSaveState)
-            m_itemSaveState->recordChange(*m_currentProject, findBusItem(guid));
-    });
     connect(this, &ProjectManager::packExternallyModified, this, [this](const QString& path) {
         if (!m_currentProject) return;
         const QDir root(QFileInfo(m_currentProject->projectPath).absolutePath());
@@ -928,16 +901,49 @@ ProjectManager::ProjectManager(QObject* parent)
         if (!ProjectDataPolicy::isSafeRelativePath(relative)) return;
         m_externalSavePaths.insert(relative);
         if (m_itemSaveState && (!m_saveBaseline || m_saveBaseline->directories.contains(relative)
-            || QFileInfo(path).isDir())) m_itemSaveState->invalidate();
+            || QFileInfo(path).isDir())) m_itemSaveState->requireFullSave();
     });
-    connect(&UndoRedoManager::instance(), &UndoRedoManager::indexChanged, this, [this] {
-        if (!m_currentProject || !m_itemSaveState) return;
-        const auto* writes = UndoRedoManager::instance().currentAuthoringWriteSet();
-        if (!writes) m_itemSaveState->invalidate();
-        else for (const auto& guid : *writes) m_itemSaveState->recordPreview(guid);
-        for (auto* item : m_itemSaveState->refreshPending(*m_currentProject))
-            emit itemPropertyChanged(item, QStringLiteral("dirty"));
-    });
+    connect(&UndoRedoManager::instance(), &UndoRedoManager::indexChanged,
+            this, &ProjectManager::refreshSaveState);
+}
+
+void ProjectManager::refreshSaveState()
+{
+    if (!m_currentProject || !m_itemSaveState) return;
+    for (auto* item : m_itemSaveState->refresh(*m_currentProject))
+        emit itemPropertyChanged(item, QStringLiteral("dirty"));
+}
+
+bool ProjectManager::isItemDirty(const ProjectItem& item) const
+{
+    if (!m_currentProject || !m_itemSaveState) return false;
+    return m_itemSaveState->isDirty(*m_currentProject, item.guid());
+}
+
+void ProjectManager::notifyItemPropertyChanged(ProjectItem* item, const QString& propertyName,
+                                               const QObject* originator)
+{
+    if (item && m_currentProject) m_currentProject->registry().touch(item->guid());
+    emit itemPropertyChanged(item, propertyName, originator);
+}
+
+void ProjectManager::notifyItemPropertyPreviewed(ProjectItem* item, const QString& propertyName,
+                                                 const QObject* originator)
+{
+    if (item && m_currentProject) m_currentProject->registry().touch(item->guid());
+    emit itemPropertyPreviewed(item, propertyName, originator);
+}
+
+void ProjectManager::notifyBusChanged(const QUuid& busGuid, const QString& propertyName,
+                                      const QObject* originator)
+{
+    if (m_currentProject) m_currentProject->registry().touch(busGuid);
+    emit busChanged(busGuid, propertyName, originator);
+}
+
+void ProjectManager::notifyAllObjectsChanged()
+{
+    if (m_currentProject) m_currentProject->registry().touchAll();
 }
 
 ProjectManager::~ProjectManager() = default;
@@ -1349,6 +1355,7 @@ void ProjectManager::setProjectPlatformsInternal(const QVector<ProjectPlatform>&
     PropertyEditSession::finishAllActive(true);
     m_currentProject->platforms = value;
     AssetRegistry::instance().setPlatforms(value);
+    notifyAllObjectsChanged();
     emit targetPlatformsChanged(m_currentProject->platformIds());
 }
 
@@ -1370,13 +1377,14 @@ void ProjectManager::notifyProjectPlatformEdits(const QVector<ProjectItem*>& cha
     for (const auto& id : platformIds) {
         emit projectPlatformEdited(id);
     }
+    notifyAllObjectsChanged();
     emit targetPlatformsChanged(m_currentProject->platformIds());
     emit packExportCurrentPlatformChanged(getPackExportCurrentPlatform());
     emit packExportSelectedPlatformsChanged(getPackExportSelectedPlatforms());
     emit actionPackTargetingChanged();
     for (auto* item : changedItems) {
-        emit itemPropertyChanged(item, QStringLiteral("platformOverrides"), nullptr);
-        if (item->comp<VSound>()) emit itemPropertyChanged(item, QStringLiteral("sources"), nullptr);
+        notifyItemPropertyChanged(item, QStringLiteral("platformOverrides"), nullptr);
+        if (item->comp<VSound>()) notifyItemPropertyChanged(item, QStringLiteral("sources"), nullptr);
         resyncItemToRuntime(item);
     }
     AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
@@ -1392,7 +1400,7 @@ void ProjectManager::refreshSoundSourceProjections(ProjectPlatformId primary, co
             changed.append(item);
     }
     for (auto* item : changed) {
-        emit itemPropertyChanged(item, QStringLiteral("sources"), nullptr);
+        notifyItemPropertyChanged(item, QStringLiteral("sources"), nullptr);
     }
 }
 
@@ -1840,7 +1848,7 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
 
     std::unique_ptr<ProjectSaveBaseline> saveBaseline;
     if (prepared.loadedDocuments.isEmpty()) {
-        itemSaveState->invalidate();
+        itemSaveState->requireFullSave();
     } else {
         QString baselineError;
         saveBaseline = captureSaveBaseline(*prepared.project, *itemSaveState,
@@ -2089,7 +2097,7 @@ std::unique_ptr<ProjectSaveBaseline> ProjectManager::captureSaveBaseline(
             if ((*bindings)[i].rootItem
                 && !checkItem(checkItem, *(*bindings)[i].rootItem, static_cast<int>(i))) return {};
     }
-    if (missingDocument) itemSaveState.invalidate();
+    if (missingDocument) itemSaveState.requireFullSave();
     return baseline;
 }
 
@@ -2159,8 +2167,7 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
     if (!SourceFileSystem::recoverDiscard(&saveError)) return fail(saveError);
     PropertyEditSession::finishAllActive(true);
     m_fileWatcher.refreshSources();
-    for (auto* item : m_itemSaveState->refreshPending(*m_currentProject))
-        emit itemPropertyChanged(item, QStringLiteral("dirty"));
+    refreshSaveState();
     if (!m_itemSaveState->ensurePrepared(*m_currentProject))
         return fail(QStringLiteral("Cannot prepare project document references"));
 
@@ -2440,13 +2447,6 @@ bool ProjectManager::saveProjectInternal(bool relocateSources, QString* error)
         auto* item = m_itemSaveState->findItem(*m_currentProject, QUuid(header.value(QStringLiteral("id")).toString()));
         if (item) item->documentHeader = header;
     }
-    if (full) {
-        for (auto* binding : m_currentProject->allFileBindings())
-            if (binding->rootItem) binding->rootItem->clearDirty();
-    } else {
-        for (const auto& guid : plan.acceptedItems)
-            if (auto* item = m_itemSaveState->findItem(*m_currentProject, guid)) item->dirtyBit = false;
-    }
     if (!sameProject) {
         auto next = std::make_unique<ProjectSaveBaseline>();
         if (m_saveBaseline) next->omissionSources = std::move(m_saveBaseline->omissionSources);
@@ -2672,7 +2672,7 @@ bool ProjectManager::hasUnsavedChanges()
 {
     if (!m_currentProject) return false;
     if (!m_saveBaseline || !m_itemSaveState || !m_folderSaveState) return true;
-    m_itemSaveState->refreshPending(*m_currentProject);
+    m_itemSaveState->refresh(*m_currentProject);
     if (!m_itemSaveState->candidates().isEmpty()
         || m_folderSaveState->hasUnsavedChanges(*m_currentProject))
         return true;
@@ -2967,7 +2967,6 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
         }
 
         m_currentProject->setObjectFileLocation(newItem.get(), parentFolder, {});
-        newItem->markDirty();
         emit itemCreated(newItem.get());
         auto* command = new CreateProjectItemCommand(nullptr, newItem, undoParent);
         if (!undoParent)
@@ -3085,7 +3084,6 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
                 *newItem, LanguageContextService::instance().language()));
     }
 
-    newItem->markDirty();
     newItem->parentRef = ParentRef{};
     newItem->parentRef.kind = ParentRef::Kind::Root;
 
@@ -3196,8 +3194,6 @@ bool ProjectManager::renameItemInternal(ProjectItem* item, const QString& reques
         return false;
 
     applyRenameSideEffects(item, oldName, newName);
-
-    item->markDirty();
 
     emit itemRenamed(item, oldName);
 
@@ -3343,21 +3339,9 @@ private:
         auto& manager = ProjectManager::instance();
         if (!project_ || manager.currentProject() != project_) return false;
         if (redo) {
-            std::vector<std::pair<ProjectItem*, bool>> dirtyState;
-            const auto capture = [&](const auto& self, ProjectItem* item) -> void {
-                dirtyState.emplace_back(item, item->dirtyBit);
-                for (const auto& child : item->children()) self(self, child.get());
-            };
-            for (const auto* binding : project_->allFileBindings())
-                capture(capture, binding->rootItem.get());
             size_t applied = 0;
             const auto revert = [&] {
                 while (applied > 0) deletions_[--applied]->undo();
-                for (const auto& [item, dirty] : dirtyState) {
-                    if (item->dirtyBit == dirty) continue;
-                    item->dirtyBit = dirty;
-                    emit manager.itemPropertyChanged(item, QStringLiteral("dirty"));
-                }
             };
             for (size_t index = 0; index < static_cast<size_t>(items_.size()); ++index) {
                 auto* item = items_.at(static_cast<qsizetype>(index));
@@ -3381,6 +3365,7 @@ private:
                     RootFolderSlot ignored;
                     ProjectManager::detachRootFolderBinding(project_, entry.folder.get(), &ignored);
                 }
+                manager.notifyAllObjectsChanged();
                 emit manager.folderDeleted(entry.folder.get());
             }
         } else {
@@ -3391,6 +3376,7 @@ private:
                 } else {
                     ProjectManager::attachRootFolderBinding(project_, entry.root);
                 }
+                manager.notifyAllObjectsChanged();
                 emit manager.folderCreated(entry.folder.get());
             }
             for (auto it = deletions_.rbegin(); it != deletions_.rend(); ++it) (*it)->undo();
@@ -3586,10 +3572,9 @@ bool ProjectManager::setItemsColor(const QList<ProjectItem*>& items, uint32_t co
     for (ProjectItem* item : changed) {
         const uint32_t oldColor = item->color;
         item->color = color;
-        item->markDirty();
         if (m_currentProject)
             m_currentProject->registry().touch(item->guid());
-        emit itemPropertyChanged(item, QStringLiteral("color"));
+        notifyItemPropertyChanged(item, QStringLiteral("color"));
         UndoRedoManager::instance().push(new SetItemColorCommand(item, oldColor, color));
     }
     if (macro)
@@ -3968,8 +3953,6 @@ bool ProjectManager::restoreItemInternal(
         return false;
     }
 
-    item->markDirty();
-    parent->markDirty();
     if (m_currentProject) {
         m_currentProject->registry().touch(item->guid());
         m_currentProject->registry().touch(parent->guid());
@@ -4560,8 +4543,6 @@ std::vector<ProjectItem*> ProjectManager::pasteClipboardAtBucketRoot(const QStri
             break;
         }
 
-        clone->markDirty();
-
         if (!pasteMacroStarted) {
             UndoRedoManager::instance().beginMacro(tr("Paste"));
             pasteMacroStarted = true;
@@ -4781,8 +4762,6 @@ ProjectItem* ProjectManager::duplicateItem(ProjectItem* src)
         return nullptr;
     }
 
-    clone->markDirty();
-
     emit itemCreated(clone.get());
     UndoRedoManager::instance().push(new CreateProjectItemCommand(nullptr, clone));
     requestResync(clone.get());
@@ -4955,7 +4934,6 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
     if (!project) return false;
     auto detached = project->registry().detach(item->guid());
     if (!detached) return false;
-    parent->markDirty();
     project->registry().touch(parent->guid());
 
     {
@@ -5010,9 +4988,8 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
             }
             if (kept.size() != timeline->clips.items.size()) {
                 timeline->clips.items = std::move(kept);
-                owner->markDirty();
                 touched = true;
-                emit self.itemPropertyChanged(owner, QStringLiteral("clips"));
+                self.notifyItemPropertyChanged(owner, QStringLiteral("clips"));
             }
         }
         if (auto* selection = owner->comp<VSelection>()) {
@@ -5021,9 +4998,8 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
             if (next != selection->selections) {
                 log.selections.push_back({owner->guid(), selection->selections});
                 selection->selections = std::move(next);
-                owner->markDirty();
                 touched = true;
-                emit self.itemPropertyChanged(owner, QStringLiteral("selections"));
+                self.notifyItemPropertyChanged(owner, QStringLiteral("selections"));
             }
 
             TransitionTableDef table = selection->transitions;
@@ -5034,9 +5010,8 @@ DeletedSubtreeRefLog ProjectManager::cleanupIllegalPlaybackReferences(
             if (table.rules.size() != selection->transitions.rules.size()) {
                 log.transitions.push_back({owner->guid(), selection->transitions});
                 selection->transitions = std::move(table);
-                owner->markDirty();
                 touched = true;
-                emit self.itemPropertyChanged(owner, QStringLiteral("transitions"));
+                self.notifyItemPropertyChanged(owner, QStringLiteral("transitions"));
             }
         }
         if (touched)
@@ -5182,13 +5157,12 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
             auto* item = project->registry().item(change.definition);
             if (!item) continue;
             item->fieldGroups = change.after;
-            item->markDirty();
             project->registry().touch(item->guid());
         }
         refreshFieldGroupDerivedViews(*project);
         for (const auto& change : log.fieldGroups) {
             if (auto* item = project->registry().item(change.definition))
-                emit self.itemPropertyChanged(item, QStringLiteral("fieldGroups"));
+                self.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
     }
 
@@ -5213,14 +5187,14 @@ DeletedSubtreeRefLog ProjectManager::cleanupReferencesToDeletedSubtree(
             self.setItemOutputBusRefInternal(target, busGuid);
         },
         [&self](ProjectItem* target, const QString& prop) {
-            emit self.itemPropertyChanged(target, prop);
+            self.notifyItemPropertyChanged(target, prop);
         },
         [](ProjectItem* target, const QString& prop) {
             PropertyEditSession::cancelActiveFor(target, prop);
         },
         [&self](ProjectItem* target) {
             AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-            emit self.busChanged(target->guid(), QStringLiteral("send"));
+            self.notifyBusChanged(target->guid(), QStringLiteral("send"));
         }
     };
 
@@ -5292,13 +5266,12 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
                 auto* item = project->registry().item(ref.definition);
                 if (!item) continue;
                 item->fieldGroups = ref.before;
-                item->markDirty();
                 project->registry().touch(item->guid());
             }
             refreshFieldGroupDerivedViews(*project);
             for (const auto& ref : log.fieldGroups) {
                 if (auto* item = project->registry().item(ref.definition))
-                    emit self.itemPropertyChanged(item, QStringLiteral("fieldGroups"));
+                    self.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"));
             }
         }
     }
@@ -5311,14 +5284,14 @@ void ProjectManager::restoreReferencesFromLog(const DeletedSubtreeRefLog& log,
             self.setItemOutputBusRefInternal(target, busGuid);
         },
         [&self](ProjectItem* target, const QString& prop) {
-            emit self.itemPropertyChanged(target, prop);
+            self.notifyItemPropertyChanged(target, prop);
         },
         [](ProjectItem* target, const QString& prop) {
             PropertyEditSession::cancelActiveFor(target, prop);
         },
         [&self](ProjectItem* target) {
             self.applyBusRuntimeState(target);
-            emit self.busChanged(target->guid(), QStringLiteral("send"));
+            self.notifyBusChanged(target->guid(), QStringLiteral("send"));
         },
         [project](const QUuid& guid) {
             project->registry().touch(guid);
@@ -5374,7 +5347,7 @@ bool ProjectManager::attachRootBinding(ProjectData* project, const RootBindingSl
             return false;
         }
     }
-    item->markDirty();
+    item->touch();
     return true;
 }
 
@@ -5526,9 +5499,6 @@ bool ProjectManager::moveItemInternal(
         return false;
     }
 
-    oldParent->markDirty();
-    newParent->markDirty();
-    itemRef->markDirty();
     if (m_currentProject)
         m_currentProject->registry().touch({itemRef->guid(), oldParent->guid(), newParent->guid()});
     if (removedSource) removedSource->reset();
@@ -5552,9 +5522,8 @@ bool ProjectManager::mutateItemInternal(ProjectItem* item, const std::function<v
 
     mutator(item);
 
-    item->markDirty();
     if (!propertyName.isEmpty()) {
-        emit itemPropertyChanged(item, propertyName);
+        notifyItemPropertyChanged(item, propertyName);
     }
     return true;
 }
@@ -5604,8 +5573,7 @@ bool ProjectManager::restoreFieldGroupsInternal(
             return false;
         }
     }
-    item->markDirty();
-    emit itemPropertyChanged(item, mediaLoadingOnly ? QStringLiteral("mediaLoading") : QStringLiteral("fieldGroups"),
+    notifyItemPropertyChanged(item, mediaLoadingOnly ? QStringLiteral("mediaLoading") : QStringLiteral("fieldGroups"),
                             originator);
     return true;
 }
@@ -5953,8 +5921,7 @@ bool ProjectManager::setAudioPropertyInternal(ProjectItem* item, const QString& 
                                               const QObject* originator)
 {
     if (!writeAudioPropertySilent(item, propertyName, value)) return false;
-    item->markDirty();
-    emit itemPropertyChanged(item, propertyName, originator);
+    notifyItemPropertyChanged(item, propertyName, originator);
     return true;
 }
 
@@ -5992,8 +5959,7 @@ bool ProjectManager::reorderItemChildrenInternal(
         return false;
     if (!m_currentProject || !m_currentProject->registry().reorderChildren(parent->guid(), orderedChildren))
         return false;
-    parent->markDirty();
-    emit itemPropertyChanged(parent, QStringLiteral("childOrder"));
+    notifyItemPropertyChanged(parent, QStringLiteral("childOrder"));
     return true;
 }
 
@@ -6462,7 +6428,7 @@ bool ProjectManager::setBusVolumeInternal(const QUuid& busGuid, float volumeDb, 
     ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("volume"), volumeDb)) return false;
     pushBusPropertyLive(item, QStringLiteral("volume"));
-    emit busChanged(busGuid, QStringLiteral("volume"), originator);
+    notifyBusChanged(busGuid, QStringLiteral("volume"), originator);
     return true;
 }
 
@@ -6470,7 +6436,7 @@ bool ProjectManager::setBusPanInternal(const QUuid& busGuid, float pan, const QO
 {
     ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("pan"), pan)) return false;
-    emit busChanged(busGuid, QStringLiteral("pan"), originator);
+    notifyBusChanged(busGuid, QStringLiteral("pan"), originator);
     return true;
 }
 
@@ -6480,7 +6446,7 @@ bool ProjectManager::setBusChannelConfigInternal(const QUuid& busGuid, uint8_t c
     if (!bc) return false;
     bc->channelConfig = channelConfig;
 
-    emit busChanged(busGuid, QStringLiteral("channelConfig"));
+    notifyBusChanged(busGuid, QStringLiteral("channelConfig"));
     return true;
 }
 
@@ -6490,7 +6456,7 @@ bool ProjectManager::setBusListenerRelativeInternal(const QUuid& busGuid, bool e
     if (!bc) return false;
     bc->listenerRelativeRouting = enabled;
 
-    emit busChanged(busGuid, QStringLiteral("listenerRelativeRouting"));
+    notifyBusChanged(busGuid, QStringLiteral("listenerRelativeRouting"));
     return true;
 }
 
@@ -6501,7 +6467,7 @@ bool ProjectManager::setBusMuteInternal(const QUuid& busGuid, bool mute, const Q
     const harken::studio::types::ObjectId busId = busRuntimeHandle(item);
     m_auditionOverlay.setMuted(busId, mute);
     (void)AudioEngine::instance().applyInstalledBusMuteOverlay(busId, mute, 0);
-    emit busChanged(busGuid, QStringLiteral("mute"), originator);
+    notifyBusChanged(busGuid, QStringLiteral("mute"), originator);
     return true;
 }
 
@@ -6512,7 +6478,7 @@ bool ProjectManager::setBusSoloInternal(const QUuid& busGuid, bool solo, const Q
     const harken::studio::types::ObjectId busId = busRuntimeHandle(item);
     m_auditionOverlay.setSoloed(busId, solo);
     (void)AudioEngine::instance().applyInstalledBusSoloOverlay(busId, solo, 0);
-    emit busChanged(busGuid, QStringLiteral("solo"), originator);
+    notifyBusChanged(busGuid, QStringLiteral("solo"), originator);
     return true;
 }
 
@@ -6521,7 +6487,7 @@ bool ProjectManager::setBusPitchInternal(const QUuid& busGuid, float cents, cons
     ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("pitch"), cents)) return false;
     pushBusPropertyLive(item, QStringLiteral("pitch"));
-    emit busChanged(busGuid, QStringLiteral("pitch"), originator);
+    notifyBusChanged(busGuid, QStringLiteral("pitch"), originator);
     return true;
 }
 
@@ -6530,7 +6496,7 @@ bool ProjectManager::setBusOutputBusVolumeInternal(const QUuid& busGuid, float o
     ProjectItem* item = findBusItem(busGuid);
     if (!writeBusPropertySilent(item, QStringLiteral("outputBusVolume"), outputBusVolumeDb)) return false;
     pushBusPropertyLive(item, QStringLiteral("outputBusVolume"));
-    emit busChanged(busGuid, QStringLiteral("outputBusVolume"), originator);
+    notifyBusChanged(busGuid, QStringLiteral("outputBusVolume"), originator);
     return true;
 }
 
@@ -6608,7 +6574,7 @@ bool ProjectManager::upsertSendInternal(const QUuid& srcGuid, const QUuid& targe
     if (!validateBusRouting(*m_currentProject, {*next}).isEmpty() || !restoreBusSendState(*srcItem, *next))
         return false;
     AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-    emit busChanged(srcGuid, QStringLiteral("send"));
+    notifyBusChanged(srcGuid, QStringLiteral("send"));
     return true;
 }
 
@@ -6623,7 +6589,7 @@ bool ProjectManager::removeSendInternal(const QUuid& srcGuid, const QUuid& targe
         }) || !restoreBusSendState(*srcItem, *next))
         return false;
     AudioEngine::instance().runtimeSyncCoordinator().markCurrentWorldMutation();
-    emit busChanged(srcGuid, QStringLiteral("send"));
+    notifyBusChanged(srcGuid, QStringLiteral("send"));
     return true;
 }
 

@@ -66,7 +66,6 @@ public:
     bool redo();
     bool isClean() const;
     void setClean() { undoStack_.setClean(); }
-    const QSet<QUuid>* currentAuthoringWriteSet() const { return authoringWriteSet_; }
 
 signals:
     void canUndoChanged(bool canUndo);
@@ -84,8 +83,7 @@ private:
     
     UndoStack undoStack_;
     bool clean_ = true;
-    const QSet<QUuid>* authoringWriteSet_ = nullptr;
-    std::vector<std::optional<QSet<QUuid>>> macroWriteSets_;
+    int macroDepth_ = 0;
 };
 
 class PropertyChangeCommand : public UndoCommand

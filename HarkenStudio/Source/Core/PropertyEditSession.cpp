@@ -323,21 +323,21 @@ void PropertyEditSession::preview(const QVariant& newValue)
         if (item_->comp<VMixNode>()->setField(propertyName_, newValue)) {
             currentValue_ = newValue;
             ProjectManager::instance().applyBusRuntimeState(item_);
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
     if (effectStartState_) {
         if (previewEffects(newValue)) {
             currentValue_ = newValue;
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
     if (filterStartState_) {
         if (previewFilter(QJsonValue::fromVariant(newValue))) {
             currentValue_ = newValue;
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
@@ -348,14 +348,14 @@ void PropertyEditSession::preview(const QVariant& newValue)
             currentValue_ = newValue;
             if (item_->type == ProjectItem::Type::Bus)
                 ProjectManager::instance().pushBusPropertyLive(item_, propertyName_);
-            emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+            ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         }
         return;
     }
     auto& pm = ProjectManager::instance();
     if (applyValue(newValue, true)) {
         currentValue_ = newValue;
-        emit pm.itemPropertyPreviewed(item_, propertyName_, originator_);
+        pm.notifyItemPropertyPreviewed(item_, propertyName_, originator_);
     }
 }
 
@@ -432,20 +432,20 @@ void PropertyEditSession::cancel()
         item_->comp<VMixNode>()->setField(propertyName_, startValue_);
         currentValue_ = startValue_;
         ProjectManager::instance().applyBusRuntimeState(item_);
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (effectStartState_) {
         restoreEffectStart();
         currentValue_ = startValue_;
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (filterStartState_) {
         if (!filterStateChanged()) return;
         restoreFilterStart();
         currentValue_ = startValue_;
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (playableLocator_ && playableStartState_) {
@@ -453,7 +453,7 @@ void PropertyEditSession::cancel()
         currentValue_ = startValue_;
         if (item_->type == ProjectItem::Type::Bus)
             ProjectManager::instance().pushBusPropertyLive(item_, propertyName_);
-        emit ProjectManager::instance().itemPropertyPreviewed(item_, propertyName_, originator_);
+        ProjectManager::instance().notifyItemPropertyPreviewed(item_, propertyName_, originator_);
         return;
     }
     if (currentValue_ == startValue_) return;
@@ -461,7 +461,7 @@ void PropertyEditSession::cancel()
     auto& pm = ProjectManager::instance();
     applyValue(startValue_, true);
     currentValue_ = startValue_;
-    emit pm.itemPropertyPreviewed(item_, propertyName_, originator_);
+    pm.notifyItemPropertyPreviewed(item_, propertyName_, originator_);
 }
 
 QJsonObject PropertyEditSession::playableActionArgs(

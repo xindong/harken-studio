@@ -108,10 +108,9 @@ static void applyAttenuationDistanceScaling(ProjectManager* projectManager,
     auto* spatialComp = item->comp<VSpatial>();
     if (!spatialComp) return;
     spatialComp->attenuationDistanceScaling = scaling;
-    item->markDirty();
     ProjectManager::resyncItemToRuntime(item);
     if (projectManager)
-        emit projectManager->itemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
+        projectManager->notifyItemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
 }
 
 static QJsonObject attenuationSummary(const VAttenuation& def)
@@ -1030,10 +1029,9 @@ void registerSpatialActions(ActionManager& mgr,
             const QUuid capGuid = item->guid();
             const uint32_t capHandle = LegacySessionHandles::handleFor(project, item);
             spatialComp->attenuationDistanceScaling = clamped;
-            item->markDirty();
             ProjectManager::resyncItemToRuntime(item);
             if (projectManager)
-                emit projectManager->itemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
+                projectManager->notifyItemPropertyChanged(item, QStringLiteral("attenuationDistanceScaling"));
 
             ActionResult r;
             r.success = true;

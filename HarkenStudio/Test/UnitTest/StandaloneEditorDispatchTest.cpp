@@ -534,7 +534,7 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     drainEvents();
     EXPECT_EQ(canvas->nodePosition(guid), moved);
     EXPECT_TRUE(undo.isClean());
-    EXPECT_FALSE(sound->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*sound));
     ASSERT_TRUE(undo.undo());
     drainEvents();
     EXPECT_EQ(canvas->nodePosition(guid), original);
@@ -546,7 +546,7 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
 
     ASSERT_TRUE(manager.renameItem(sound, QStringLiteral("RenamedNode")));
     EXPECT_FALSE(undo.isClean());
-    EXPECT_TRUE(sound->isDirtyObject());
+    EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*sound));
     canvas->resetNodeLayout();
     drainEvents();
     EXPECT_EQ(canvas->nodePosition(guid), original);
@@ -558,7 +558,7 @@ TEST_F(EditorDockLayoutTest, LocalBlueprintLayoutPreservesProjectSavePointsAcros
     ASSERT_TRUE(undo.undo());
     drainEvents();
     EXPECT_TRUE(undo.isClean());
-    EXPECT_FALSE(sound->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*sound));
     canvas->resetNodeLayout();
     drainEvents();
     EXPECT_EQ(canvas->nodePosition(guid), original);

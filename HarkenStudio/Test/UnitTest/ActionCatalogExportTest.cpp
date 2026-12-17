@@ -169,7 +169,7 @@ protected:
         play.type = VActionStep::Type::Play;
         play.targetGuid = sound->guid();
         action_->comp<VAction>()->steps = {play};
-        action_->markDirty();
+        action_->touch();
         return action_->runtimeId() != harkentest::StudioObjectId(0);
     }
 

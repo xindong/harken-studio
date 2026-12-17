@@ -383,7 +383,7 @@ bool scrubBusRoutesForRole(ProjectItem& item, bool sidechainOnly,
         log.sends.push_back({item.guid(), before->sends, before->sidechains,
                              after.sends, after.sidechains});
     }
-    item.markDirty();
+    item.touch();
     if (ctx.notifyBusSendChanged) ctx.notifyBusSendChanged(&item);
     return true;
 }
@@ -407,7 +407,6 @@ void restoreBusRoutesLog(const DeletedSubtreeRefLog& log, const RefRestoreContex
             || !restoreBusSendState(*owner, {owner->guid(), ref.sendsBefore, ref.sidechainsBefore})) {
             continue;
         }
-        owner->markDirty();
         if (ctx.touch) ctx.touch(owner->guid());
         if (ctx.notifyBusSendRestored) ctx.notifyBusSendRestored(owner);
     }
@@ -447,7 +446,7 @@ bool scrubEffectItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubt
         changed = cleanLedger(ledger) || changed;
     if (!changed) return false;
     log.effects.push_back({item.guid(), beforeEffects, beforePlatforms});
-    item.markDirty();
+    item.touch();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("effects"));
     return true;
 }
@@ -461,7 +460,6 @@ void restoreEffectLog(const DeletedSubtreeRefLog& log, const RefRestoreContext& 
         if (ctx.cancelPropertyEdit) ctx.cancelPropertyEdit(owner, QStringLiteral("effects"));
         mix->effects = ref.effectsBefore;
         mix->effectPlatforms = ref.platformsBefore;
-        owner->markDirty();
         if (ctx.touch) ctx.touch(owner->guid());
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("effects"));
     }
@@ -513,7 +511,7 @@ bool scrubActionStepTargetsForRole(ProjectItem& item, bool variableStepsOnly,
         changed = true;
     }
     if (!changed) return false;
-    item.markDirty();
+    item.touch();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("steps"));
     return true;
 }
@@ -544,7 +542,6 @@ void restoreActionTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreCon
     }
     for (const QUuid& guid : changedActionGuids) {
         if (ProjectItem* owner = ctx.findByGuid(guid)) {
-            owner->markDirty();
             if (ctx.touch) ctx.touch(owner->guid());
             if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("steps"));
         }
@@ -565,7 +562,7 @@ bool scrubQuantizeReferenceItem(ProjectItem& item, const RefDeleteContext& ctx,
         changed = true;
     }
     if (!changed) return false;
-    item.markDirty();
+    item.touch();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("steps"));
     return true;
 }
@@ -584,7 +581,6 @@ void restoreQuantizeReferenceLog(const DeletedSubtreeRefLog& log, const RefResto
     }
     for (const QUuid& guid : changedActionGuids) {
         if (ProjectItem* owner = ctx.findByGuid(guid)) {
-            owner->markDirty();
             if (ctx.touch) ctx.touch(owner->guid());
             if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("steps"));
         }
@@ -604,7 +600,7 @@ bool scrubBindingVariableItem(ProjectItem& item, const RefDeleteContext& ctx,
     if (entries.size() == beforeCount) return false;
     log.bindings.push_back({item.guid(), mix->bindings.toJson()});
     mix->bindings.replace(std::move(entries));
-    item.markDirty();
+    item.touch();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("bindings"));
     return true;
 }
@@ -616,7 +612,6 @@ void restoreBindingVariableLog(const DeletedSubtreeRefLog& log, const RefRestore
         auto* mix = owner ? owner->comp<VMixNode>() : nullptr;
         if (!mix) continue;
         mix->bindings = BindingLedger::fromJson(ref.bindingsBefore);
-        owner->markDirty();
         if (ctx.touch) ctx.touch(owner->guid());
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("bindings"));
     }
@@ -641,7 +636,7 @@ bool scrubSelectionMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
     if (next != selection->selections) {
         recordSelectionBefore(log, item.guid(), selection->selections);
         selection->selections = std::move(next);
-        item.markDirty();
+        item.touch();
         touched = true;
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
     }
@@ -653,7 +648,7 @@ bool scrubSelectionMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
     if (nextTransitions.rules.size() != selection->transitions.rules.size()) {
         log.transitions.push_back({item.guid(), selection->transitions});
         selection->transitions = std::move(nextTransitions);
-        item.markDirty();
+        item.touch();
         touched = true;
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("transitions"));
     }
@@ -668,7 +663,6 @@ void restoreSelectionAndTransitionLog(const DeletedSubtreeRefLog& log,
         auto* selection = owner ? owner->comp<VSelection>() : nullptr;
         if (!selection) continue;
         selection->selections = ref.selections;
-        owner->markDirty();
         if (ctx.touch) ctx.touch(owner->guid());
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("selections"));
     }
@@ -677,7 +671,6 @@ void restoreSelectionAndTransitionLog(const DeletedSubtreeRefLog& log,
         auto* selection = owner ? owner->comp<VSelection>() : nullptr;
         if (!selection) continue;
         selection->transitions = ref.table;
-        owner->markDirty();
         if (ctx.touch) ctx.touch(owner->guid());
         if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("transitions"));
     }
@@ -707,7 +700,7 @@ bool scrubMixingMemberItem(ProjectItem& item, const RefDeleteContext& ctx,
     if (next == selection->selections) return false;
     recordSelectionBefore(log, item.guid(), selection->selections);
     selection->selections = std::move(next);
-    item.markDirty();
+    item.touch();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
     return true;
 }
@@ -726,7 +719,6 @@ void restoreClipTargetLog(const DeletedSubtreeRefLog& log, const RefRestoreConte
     }
     for (const QUuid& trackGuid : changedTrackGuids) {
         if (ProjectItem* owner = ctx.findByGuid(trackGuid)) {
-            owner->markDirty();
             if (ctx.touch) ctx.touch(owner->guid());
             if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(owner, QStringLiteral("clips"));
         }
@@ -749,7 +741,7 @@ bool scrubLabelItem(ProjectItem& item, const RefDeleteContext& ctx, DeletedSubtr
     if (next == selection->selections) return false;
     recordSelectionBefore(log, item.guid(), selection->selections);
     selection->selections = std::move(next);
-    item.markDirty();
+    item.touch();
     if (ctx.notifyPropertyChanged) ctx.notifyPropertyChanged(&item, QStringLiteral("selections"));
     return true;
 }
@@ -1356,6 +1348,7 @@ ObjectRegistry::ObjectRegistry(ObjectRegistry&& other) noexcept
     , reverseRefs_(std::move(other.reverseRefs_))
 {
     other.project_ = nullptr;
+    restartJournal(other.revision_);
     for (auto it = entries_.cbegin(); it != entries_.cend(); ++it) {
         if (it->kind == ObjectKind::Item && it->item && it->item->ownerRegistry_ == &other)
             it->item->ownerRegistry_ = this;
@@ -1376,6 +1369,7 @@ ObjectRegistry& ObjectRegistry::operator=(ObjectRegistry&& other) noexcept
     forwardRefs_ = std::move(other.forwardRefs_);
     reverseRefs_ = std::move(other.reverseRefs_);
     other.project_ = nullptr;
+    restartJournal(other.revision_);
     for (auto it = entries_.cbegin(); it != entries_.cend(); ++it) {
         if (it->kind == ObjectKind::Item && it->item && it->item->ownerRegistry_ == &other)
             it->item->ownerRegistry_ = this;
@@ -1538,6 +1532,77 @@ void ObjectRegistry::clear()
     rootBindingIndices_.clear();
     forwardRefs_.clear();
     reverseRefs_.clear();
+    restartJournal(revision_);
+}
+
+bool ObjectChanges::empty() const
+{
+    return complete && created.isEmpty() && removed.isEmpty() && moved.isEmpty()
+        && renamed.isEmpty() && touched.isEmpty();
+}
+
+bool ObjectChanges::structural() const
+{
+    return !complete || !created.isEmpty() || !removed.isEmpty() || !moved.isEmpty()
+        || !renamed.isEmpty();
+}
+
+void ObjectRegistry::beginChange()
+{
+    ++revision_;
+}
+
+void ObjectRegistry::record(ChangeKind kind, const QUuid& guid)
+{
+    if (guid.isNull()) return;
+    journal_.push_back({revision_, kind, guid});
+    while (journal_.size() > kJournalCapacity) {
+        horizon_ = journal_.front().revision;
+        journal_.pop_front();
+    }
+}
+
+void ObjectRegistry::recordSubtree(ChangeKind kind, const ProjectItem* root)
+{
+    if (!root) return;
+    record(kind, root->guid_);
+    for (const auto& child : root->children_)
+        recordSubtree(kind, child.get());
+}
+
+void ObjectRegistry::restartJournal(quint64 floor)
+{
+    revision_ = std::max(revision_, floor) + 1;
+    horizon_ = revision_;
+    journal_.clear();
+}
+
+void ObjectRegistry::touchAll()
+{
+    restartJournal(revision_);
+}
+
+ObjectChanges ObjectRegistry::changesSince(quint64 revision) const
+{
+    ObjectChanges changes;
+    changes.fromRevision = revision;
+    changes.toRevision = revision_;
+    if (revision < horizon_ || revision > revision_) {
+        changes.complete = false;
+        return changes;
+    }
+    const auto first = std::upper_bound(journal_.cbegin(), journal_.cend(), revision,
+        [](quint64 value, const JournalEntry& entry) { return value < entry.revision; });
+    for (auto it = first; it != journal_.cend(); ++it) {
+        switch (it->kind) {
+        case ChangeKind::Created: changes.created.insert(it->guid); break;
+        case ChangeKind::Removed: changes.removed.insert(it->guid); break;
+        case ChangeKind::Moved: changes.moved.insert(it->guid); break;
+        case ChangeKind::Renamed: changes.renamed.insert(it->guid); break;
+        case ChangeKind::Touched: changes.touched.insert(it->guid); break;
+        }
+    }
+    return changes;
 }
 
 void ObjectRegistry::updateBucketIndices(const std::vector<ProjectFileBinding>& bucket,
@@ -1603,6 +1668,9 @@ bool ObjectRegistry::attach(std::shared_ptr<ProjectItem> child, const QUuid& par
     child->parent_ = parent;
     parent->children_.insert(parent->children_.begin() + insertAt, child);
     registerSubtree(child.get());
+    beginChange();
+    recordSubtree(ChangeKind::Created, child.get());
+    record(ChangeKind::Touched, parentGuid);
     return true;
 }
 
@@ -1625,6 +1693,8 @@ bool ObjectRegistry::attachRoot(std::shared_ptr<ProjectItem> root, ItemTypeCatal
     }
     registerSubtree(root.get());
     updateBucketIndices(*targetBucket, static_cast<size_t>(insertAt));
+    beginChange();
+    recordSubtree(ChangeKind::Created, root.get());
     return true;
 }
 
@@ -1679,6 +1749,10 @@ bool ObjectRegistry::move(const QUuid& guid, const QUuid& newParentGuid, int ind
     owned->parent_ = newParent;
     newParent->children_.insert(newParent->children_.begin() + insertAt, std::move(owned));
     refreshReferencesUnchecked(node);
+    beginChange();
+    record(ChangeKind::Moved, guid);
+    if (oldParent) record(ChangeKind::Touched, oldParent->guid_);
+    record(ChangeKind::Touched, newParentGuid);
     return true;
 }
 
@@ -1704,6 +1778,8 @@ bool ObjectRegistry::rename(const QUuid& guid, const QString& name)
             callableNames_.insert(callableKey(node->type, name), guid);
     }
     node->name_ = name;
+    beginChange();
+    record(ChangeKind::Renamed, guid);
     return true;
 }
 
@@ -1713,6 +1789,7 @@ std::shared_ptr<ProjectItem> ObjectRegistry::detach(const QUuid& guid)
     if (!node) return nullptr;
 
     std::shared_ptr<ProjectItem> owned;
+    QUuid parentGuid;
     if (ProjectItem* parent = node->parent_) {
         auto& siblings = parent->children_;
         const auto it = std::find_if(siblings.begin(), siblings.end(),
@@ -1723,6 +1800,7 @@ std::shared_ptr<ProjectItem> ObjectRegistry::detach(const QUuid& guid)
         owned = std::move(*it);
         siblings.erase(it);
         owned->parent_ = nullptr;
+        parentGuid = parent->guid_;
     } else {
         std::vector<ProjectFileBinding>* bucket = mutableBucket(ItemTypeCatalog::bucketOf(node->type));
         size_t foundIndex = 0;
@@ -1761,6 +1839,9 @@ std::shared_ptr<ProjectItem> ObjectRegistry::detach(const QUuid& guid)
     }
 
     unregisterSubtree(owned.get());
+    beginChange();
+    recordSubtree(ChangeKind::Removed, owned.get());
+    record(ChangeKind::Touched, parentGuid);
     return owned;
 }
 
@@ -1782,22 +1863,46 @@ bool ObjectRegistry::reorderChildren(
     }
     if (!remaining.empty()) return false;
     parent->children_ = orderedChildren;
+    beginChange();
+    record(ChangeKind::Touched, parentGuid);
+    return true;
+}
+
+void ProjectItem::touch()
+{
+    if (ownerRegistry_) ownerRegistry_->touch(guid_);
+}
+
+bool ObjectRegistry::touchUnchecked(const QUuid& guid)
+{
+    ProjectItem* node = item(guid);
+    if (!node) return false;
+    unregisterSubobjects(guid);
+    registerSubobjectsUnchecked(node);
+    refreshReferencesUnchecked(node);
     return true;
 }
 
 void ObjectRegistry::touch(const QUuid& guid)
 {
-    ProjectItem* node = item(guid);
-    if (!node) return;
-    unregisterSubobjects(guid);
-    registerSubobjectsUnchecked(node);
-    refreshReferencesUnchecked(node);
+    if (!item(guid)) return;
+    beginChange();
+    touchUnchecked(guid);
+    record(ChangeKind::Touched, guid);
 }
 
 void ObjectRegistry::touch(const QSet<QUuid>& guids)
 {
-    for (const QUuid& guid : guids)
-        touch(guid);
+    bool started = false;
+    for (const QUuid& guid : guids) {
+        if (!item(guid)) continue;
+        if (!started) {
+            beginChange();
+            started = true;
+        }
+        touchUnchecked(guid);
+        record(ChangeKind::Touched, guid);
+    }
 }
 
 void ObjectRegistry::forEachItemReference(

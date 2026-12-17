@@ -113,10 +113,9 @@ bool applyBusSendStates(const std::vector<BusSendState>& states)
     for (const auto& state : states) {
         auto* item = manager.findItemByGuid(state.bus);
         if (!item || !restoreBusSendState(*item, state)) return false;
-        item->markDirty();
         ProjectManager::syncPlayablePropertyToRuntime(item,
             static_cast<uint8_t>(harkenplayableproperties::PlayablePropertyIdV1::Sends));
-        emit manager.busChanged(item->guid(), QStringLiteral("send"));
+        manager.notifyBusChanged(item->guid(), QStringLiteral("send"));
     }
     return true;
 }
@@ -255,9 +254,7 @@ protected:
             project->registry().touch(state.bus);
         for (const auto& snapshot : replacement) {
             auto* item = manager.findItemByGuid(snapshot.definition);
-            item->markDirty();
-            project->registry().touch(item->guid());
-            emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"));
+            manager.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
         return true;
     }
@@ -422,9 +419,7 @@ protected:
             project->registry().touch(state.bus);
         for (const auto& snapshot : replacement) {
             auto* item = manager.findItemByGuid(snapshot.definition);
-            item->markDirty();
-            project->registry().touch(item->guid());
-            emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"));
+            manager.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
         return true;
     }

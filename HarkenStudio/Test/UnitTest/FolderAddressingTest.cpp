@@ -105,7 +105,7 @@ TEST_F(FolderAddressingTest, FailedSaveRestoresEarlierPackWrites)
     firstFile.close();
 
     ASSERT_TRUE(pm.currentProject()->registry().rename(first->guid(), QStringLiteral("Play_First_Changed")));
-    first->markDirty();
+    first->touch();
     auto* folder = pm.currentProject()->findFolderByPath(QStringLiteral("Actions"), QStringLiteral("Blocked"));
     ASSERT_NE(folder, nullptr);
     ASSERT_NE(pm.createFolder(folder, NameValidator::objectFileName(blocked->name(), blocked->guid()),
