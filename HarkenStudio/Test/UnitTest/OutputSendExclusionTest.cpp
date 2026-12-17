@@ -162,7 +162,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
     const auto before = serializer.projectItemToJson(*bus);
     ASSERT_FALSE(before.isEmpty());
     const bool muted = manager.auditionOverlay().isMuted(bus->runtimeId());
-    const bool dirty = bus->isDirtyObject();
+    const bool dirty = harken::studio::ProjectManager::instance().isItemDirty(*bus);
     undo.clear();
     for (const auto* unsupported : {"unknownProperty", "makeUpGain", "makeup_gain"}) {
         SCOPED_TRACE(unsupported);
@@ -178,7 +178,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
             EXPECT_EQ(response.value(QStringLiteral("status")).toString(), QStringLiteral("error"));
             EXPECT_EQ(serializer.projectItemToJson(*bus), before);
             EXPECT_EQ(manager.auditionOverlay().isMuted(bus->runtimeId()), muted);
-            EXPECT_EQ(bus->isDirtyObject(), dirty);
+            EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*bus), dirty);
             EXPECT_EQ(undo.undoStack()->count(), 0);
             EXPECT_EQ(undo.undoStack()->index(), 0);
         }

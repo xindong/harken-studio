@@ -654,16 +654,7 @@ struct ProjectItem
 
     ParentRef parentRef;
 
-    bool dirtyBit = false;
-
-    void markDirty()        { dirtyBit = true;  }
-    void clearDirty()
-    {
-        dirtyBit = false;
-        for (auto& child : children_)
-            if (child) child->clearDirty();
-    }
-    bool isDirtyObject() const { return dirtyBit; }
+    void touch();
 
     bool outputBusOverride = false;
     bool isOutputBusOverride() const { return outputBusOverride; }
@@ -1048,17 +1039,6 @@ private:
     std::vector<ProjectFileBinding> variables_;
     RegistryHolder registry_;
 };
-
-inline void collectDirtyObjects(ProjectItem* root, std::vector<ProjectItem*>& out)
-{
-    if (!root) return;
-    if (root->isDirtyObject()) {
-        out.push_back(root);
-    }
-    for (const auto& child : root->children()) {
-        collectDirtyObjects(child.get(), out);
-    }
-}
 
 const ProjectFileBinding* findFileBindingByRootGuid(ProjectData& project, const QString& guid);
 

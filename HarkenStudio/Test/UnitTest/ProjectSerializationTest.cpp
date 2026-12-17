@@ -433,34 +433,39 @@ TEST_P(ProjectSerializationSavedState, SavedContentTracksValuesAcrossObjectKinds
     for (const auto& item : items) {
         item->notes = QStringLiteral("Authoring change");
         item->color = 0x123456;
+        item->touch();
     }
     saved.refresh(project);
-    for (const auto& item : items) EXPECT_TRUE(item->isDirtyObject());
+    for (const auto& item : items) EXPECT_TRUE(saved.isDirty(item->guid()));
     EXPECT_TRUE(saved.refresh(project).isEmpty());
     for (const auto& item : items) {
         item->notes.clear();
         item->color = 0;
+        item->touch();
     }
     saved.refresh(project);
-    for (const auto& item : items) EXPECT_FALSE(item->isDirtyObject());
+    for (const auto& item : items) EXPECT_FALSE(saved.isDirty(item->guid()));
 
     const auto variable = items[7];
     auto* declaration = variable->comp<harken::studio::VVariable>();
     ASSERT_NE(declaration, nullptr);
     const float initialValue = declaration->defaultValue;
     declaration->defaultValue = 2.5f;
+    variable->touch();
     saved.refresh(project);
-    EXPECT_TRUE(variable->isDirtyObject());
+    EXPECT_TRUE(saved.isDirty(variable->guid()));
     ASSERT_TRUE(markSaved(saved, project));
     ASSERT_TRUE(markSaved(saved, project));
     saved.refresh(project);
-    EXPECT_FALSE(variable->isDirtyObject());
+    EXPECT_FALSE(saved.isDirty(variable->guid()));
     declaration->defaultValue = initialValue;
+    variable->touch();
     saved.refresh(project);
-    EXPECT_TRUE(variable->isDirtyObject());
+    EXPECT_TRUE(saved.isDirty(variable->guid()));
     declaration->defaultValue = 2.5f;
+    variable->touch();
     saved.refresh(project);
-    EXPECT_FALSE(variable->isDirtyObject());
+    EXPECT_FALSE(saved.isDirty(variable->guid()));
     EXPECT_TRUE(saved.refresh(project).isEmpty());
 }
 
@@ -478,18 +483,20 @@ TEST_P(ProjectSerializationSavedState, SavedContentFollowsPersistentIdentityAndH
     step.targetGuid = sound->guid();
     action->comp<harken::studio::VAction>()->steps.push_back(step);
     auto& target = action->comp<harken::studio::VAction>()->steps.front();
+    action->touch();
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
+    const auto dirty = [&](const std::shared_ptr<ProjectItem>& item) { return saved.isDirty(item->guid()); };
 
     ASSERT_TRUE(project.registry().rename(sound->guid(), QStringLiteral("RenamedTone")));
     saved.refresh(project);
-    EXPECT_TRUE(sound->isDirtyObject());
-    EXPECT_FALSE(left->isDirtyObject());
-    EXPECT_FALSE(action->isDirtyObject());
+    EXPECT_TRUE(dirty(sound));
+    EXPECT_FALSE(dirty(left));
+    EXPECT_FALSE(dirty(action));
     ASSERT_TRUE(project.registry().rename(sound->guid(), QStringLiteral("Tone")));
     saved.refresh(project);
-    EXPECT_FALSE(sound->isDirtyObject());
-    EXPECT_FALSE(action->isDirtyObject());
+    EXPECT_FALSE(dirty(sound));
+    EXPECT_FALSE(dirty(action));
 
     harken::studio::ProjectSerializer serializer;
     ASSERT_TRUE(serializer.prepareReferenceWrite(project));
@@ -497,51 +504,53 @@ TEST_P(ProjectSerializationSavedState, SavedContentFollowsPersistentIdentityAndH
     ASSERT_FALSE(content.isEmpty());
     auto restored = std::make_shared<ProjectItem>();
     ASSERT_TRUE(serializer.projectItemFromJson(content, *restored));
-    restored->markDirty();
     ASSERT_NE(project.registry().detach(sound->guid()), nullptr);
     ASSERT_TRUE(project.registry().attach(restored, left->guid(), 0));
     sound = restored;
     saved.refresh(project);
-    EXPECT_FALSE(sound->isDirtyObject());
-    EXPECT_FALSE(left->isDirtyObject());
-    EXPECT_FALSE(action->isDirtyObject());
+    EXPECT_FALSE(dirty(sound));
+    EXPECT_FALSE(dirty(left));
+    EXPECT_FALSE(dirty(action));
 
     ASSERT_TRUE(project.registry().reorderChildren(left->guid(), {sibling, sound}));
     saved.refresh(project);
-    EXPECT_TRUE(left->isDirtyObject());
-    EXPECT_FALSE(sound->isDirtyObject());
-    EXPECT_FALSE(sibling->isDirtyObject());
+    EXPECT_TRUE(dirty(left));
+    EXPECT_FALSE(dirty(sound));
+    EXPECT_FALSE(dirty(sibling));
     ASSERT_TRUE(project.registry().reorderChildren(left->guid(), {sound, sibling}));
     saved.refresh(project);
-    EXPECT_FALSE(left->isDirtyObject());
+    EXPECT_FALSE(dirty(left));
 
     ASSERT_TRUE(project.registry().move(sound->guid(), right->guid()));
     saved.refresh(project);
-    EXPECT_TRUE(left->isDirtyObject());
-    EXPECT_TRUE(right->isDirtyObject());
-    EXPECT_TRUE(sound->isDirtyObject());
-    EXPECT_FALSE(action->isDirtyObject());
+    EXPECT_TRUE(dirty(left));
+    EXPECT_TRUE(dirty(right));
+    EXPECT_TRUE(dirty(sound));
+    EXPECT_FALSE(dirty(action));
     ASSERT_TRUE(project.registry().move(sound->guid(), left->guid(), 0));
     saved.refresh(project);
-    EXPECT_FALSE(left->isDirtyObject());
-    EXPECT_FALSE(right->isDirtyObject());
-    EXPECT_FALSE(sound->isDirtyObject());
+    EXPECT_FALSE(dirty(left));
+    EXPECT_FALSE(dirty(right));
+    EXPECT_FALSE(dirty(sound));
+    EXPECT_FALSE(dirty(action));
 
     target.targetGuid = sibling->guid();
+    action->touch();
     saved.refresh(project);
-    EXPECT_TRUE(action->isDirtyObject());
+    EXPECT_TRUE(dirty(action));
     target.targetGuid = sound->guid();
+    action->touch();
     saved.refresh(project);
-    EXPECT_FALSE(action->isDirtyObject());
+    EXPECT_FALSE(dirty(action));
 
     auto detachedSibling = project.registry().detach(sibling->guid());
     ASSERT_EQ(detachedSibling, sibling);
     saved.refresh(project);
-    EXPECT_TRUE(left->isDirtyObject());
+    EXPECT_TRUE(dirty(left));
     ASSERT_TRUE(project.registry().attach(detachedSibling, left->guid()));
     saved.refresh(project);
-    EXPECT_FALSE(left->isDirtyObject());
-    EXPECT_FALSE(sibling->isDirtyObject());
+    EXPECT_FALSE(dirty(left));
+    EXPECT_FALSE(dirty(sibling));
 }
 
 TEST_P(ProjectSerializationSavedState, FailedContentCapturePreservesTheLastSuccessfulSavePoint)
@@ -553,47 +562,34 @@ TEST_P(ProjectSerializationSavedState, FailedContentCapturePreservesTheLastSucce
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
     sound->notes = QStringLiteral("Pending content");
+    sound->touch();
     saved.refresh(project);
-    EXPECT_TRUE(sound->isDirtyObject());
+    EXPECT_TRUE(saved.isDirty(sound->guid()));
 
-    const QUuid identity = sound->guid();
-    project.registry().clear();
-    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*sound, layer->guid(), sound->name()));
-    layer->notes = QStringLiteral("Pending parent content");
-    EXPECT_TRUE(saved.refresh(project).isEmpty());
-    EXPECT_FALSE(layer->isDirtyObject());
-    EXPECT_TRUE(sound->isDirtyObject());
-    EXPECT_FALSE(markSaved(saved, project));
-    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*sound, identity, sound->name()));
-    ASSERT_TRUE(project.registry().loadFromProject(project));
-    layer->notes.clear();
-    sound->notes.clear();
-    saved.refresh(project);
-    EXPECT_FALSE(layer->isDirtyObject());
-    EXPECT_FALSE(sound->isDirtyObject());
-
-    sound->notes = QStringLiteral("Pending content");
-    saved.refresh(project);
-    EXPECT_TRUE(sound->isDirtyObject());
     const auto groups = sound->fieldGroups;
     sound->fieldGroups.spatialRating.shared.localHistory = harken::studio::SpatialRatingFieldGroup{};
     sound->fieldGroups.spatialRating.shared.localHistory->spatialPanning =
         std::numeric_limits<float>::quiet_NaN();
     sound->notes.clear();
+    sound->touch();
     layer->notes = QStringLiteral("Pending parent content");
+    layer->touch();
     EXPECT_FALSE(markSaved(saved, project));
     saved.refresh(project);
-    EXPECT_TRUE(sound->isDirtyObject());
-    EXPECT_TRUE(layer->isDirtyObject());
+    EXPECT_TRUE(saved.isDirty(sound->guid()));
+    EXPECT_TRUE(saved.isDirty(layer->guid()));
+    EXPECT_TRUE(saved.requiresFullSave());
     sound->fieldGroups = groups;
+    sound->touch();
     layer->notes.clear();
+    layer->touch();
     saved.refresh(project);
-    EXPECT_FALSE(sound->isDirtyObject());
-    EXPECT_FALSE(layer->isDirtyObject());
+    EXPECT_FALSE(saved.isDirty(sound->guid()));
+    EXPECT_FALSE(saved.isDirty(layer->guid()));
     EXPECT_TRUE(saved.refresh(project).isEmpty());
 }
 
-TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAcrossAuthoringChanges)
+TEST_P(ProjectSerializationSavedState, JournalComparisonMatchesFullComparisonAcrossAuthoringChanges)
 {
     ProjectData project = HarkenTest::projectWithPlatforms();
     const auto layer = addSaveStateRoot(project, QStringLiteral("Layer"), ProjectItem::Type::Layer, 1);
@@ -601,20 +597,18 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
     sound->parentRef.kind = harken::studio::ParentRef::Kind::Item;
     const auto other = addSaveStateRoot(project, QStringLiteral("Other"), ProjectItem::Type::Sound, 3);
     const QList<ProjectItem*> items{layer.get(), sound.get(), other.get()};
-    harken::studio::ProjectItemSaveState scoped;
+    harken::studio::ProjectItemSaveState journal;
     harken::studio::ProjectItemSaveState full;
-    ASSERT_TRUE(markSaved(scoped, project));
+    ASSERT_TRUE(markSaved(journal, project));
     ASSERT_TRUE(full.markSaved(project));
-    const QSet<QUuid> writes{sound->guid()};
-    const auto compare = [&](bool exact = true) {
-        QList<bool> before;
-        for (auto* item : items) before.append(item->dirtyBit);
-        const auto scopedChanged = scoped.refresh(project, exact ? &writes : nullptr);
-        QList<bool> actual;
-        for (auto* item : items) actual.append(item->dirtyBit);
-        for (qsizetype i = 0; i < items.size(); ++i) items[i]->dirtyBit = before[i];
-        EXPECT_EQ(scopedChanged, full.refresh(project));
-        for (qsizetype i = 0; i < items.size(); ++i) EXPECT_EQ(actual[i], items[i]->dirtyBit);
+    const auto compare = [&](ProjectItem& changed) {
+        changed.touch();
+        journal.refresh(project);
+        full.requireFullSave();
+        full.refresh(project);
+        for (auto* item : items)
+            EXPECT_EQ(journal.isDirty(item->guid()), full.isDirty(item->guid()));
+        EXPECT_EQ(journal.candidates(), full.candidates());
     };
     using Authoring = harken::studio::PlayablePropertyAuthoringV1;
     const auto locator = Authoring::definitionLocator(*sound);
@@ -628,61 +622,27 @@ TEST_P(ProjectSerializationSavedState, ScopedSavedContentMatchesFullComparisonAc
                 : Authoring::readProperty(*sound, *locator, field->id, scope);
             ASSERT_TRUE(original);
             ASSERT_TRUE(Authoring::setOverride(*sound, *locator, field->id, QJsonValue(2), scope));
-            sound->markDirty();
-            compare();
-            EXPECT_TRUE(sound->dirtyBit);
+            compare(*sound);
+            EXPECT_TRUE(journal.isDirty(sound->guid()));
             ASSERT_TRUE(Authoring::restoreProperty(*sound, *locator, field->id, *original, scope));
-            sound->markDirty();
-            compare();
-            EXPECT_FALSE(sound->dirtyBit);
+            compare(*sound);
+            EXPECT_FALSE(journal.isDirty(sound->guid()));
         }
     }
     other->notes = QStringLiteral("Pending write outside the current command");
-    other->markDirty();
-    compare();
-    EXPECT_TRUE(other->dirtyBit);
+    compare(*other);
+    EXPECT_TRUE(journal.isDirty(other->guid()));
     other->notes.clear();
-    compare();
-    EXPECT_FALSE(other->dirtyBit);
-    other->notes = QStringLiteral("Temporary authoring preview");
-    scoped.recordPreview(other->guid());
-    compare();
-    EXPECT_TRUE(other->dirtyBit);
-    other->notes.clear();
-    scoped.recordPreview(other->guid());
-    compare();
-    EXPECT_FALSE(other->dirtyBit);
-    sound->notes = QStringLiteral("Previously dirty owner");
-    sound->markDirty();
-    compare();
-    const auto* volume = Authoring::fieldByName(QStringLiteral("volume"));
-    const auto original = Authoring::readProperty(*sound, *locator, volume->id, std::nullopt);
-    ASSERT_TRUE(original);
-    ASSERT_TRUE(Authoring::setOverride(*sound, *locator, volume->id, QJsonValue(-3), std::nullopt));
-    compare();
-    ASSERT_TRUE(Authoring::restoreProperty(*sound, *locator, volume->id, *original, std::nullopt));
-    compare();
-    EXPECT_TRUE(sound->dirtyBit);
-    sound->notes.clear();
-    compare();
-    EXPECT_FALSE(sound->dirtyBit);
+    compare(*other);
+    EXPECT_FALSE(journal.isDirty(other->guid()));
     ASSERT_TRUE(project.registry().rename(other->guid(), QStringLiteral("Renamed")));
-    scoped.invalidate();
-    compare();
+    compare(*other);
     ASSERT_TRUE(project.registry().rename(other->guid(), QStringLiteral("Other")));
-    compare(false);
+    compare(*other);
     layer->color = 0x123456;
-    compare(false);
+    compare(*layer);
     layer->color = 0;
-    compare();
-    const auto otherGuid = other->guid();
-    project.registry().clear();
-    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*other, sound->guid(), other->name()));
-    layer->color = 0x654321;
-    compare(false);
-    ASSERT_TRUE(harken::studio::DetachedItemBuilder::setIdentity(*other, otherGuid, other->name()));
-    ASSERT_TRUE(project.registry().loadFromProject(project));
-    compare();
+    compare(*layer);
 }
 
 TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoints)
@@ -693,19 +653,19 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     harken::studio::ProjectItemSaveState saved;
     ASSERT_TRUE(markSaved(saved, project));
     EXPECT_FALSE(saved.requiresFullSave());
-    const auto initialRevision = saved.revision();
+    const auto initialRevision = project.registry().revision();
     action->notes = QStringLiteral("Unsaved action edit");
-    saved.recordChange(project, action.get());
-    EXPECT_GT(saved.revision(), initialRevision);
-    EXPECT_FALSE(saved.refreshPending(project).isEmpty());
-    EXPECT_FALSE(sound->dirtyBit);
-    EXPECT_TRUE(action->dirtyBit);
+    action->touch();
+    EXPECT_GT(project.registry().revision(), initialRevision);
+    EXPECT_FALSE(saved.refresh(project).isEmpty());
+    EXPECT_FALSE(saved.isDirty(sound->guid()));
+    EXPECT_TRUE(saved.isDirty(action->guid()));
     EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid()}));
 
     sound->notes = QStringLiteral("Saved content");
-    saved.recordChange(project, sound.get());
-    saved.refreshPending(project);
-    EXPECT_TRUE(sound->dirtyBit);
+    sound->touch();
+    saved.refresh(project);
+    EXPECT_TRUE(saved.isDirty(sound->guid()));
     const QHash<QUuid, QJsonObject> captured{
         {sound->guid(), saved.serializer().projectItemToJson(*sound, false)}};
     EXPECT_FALSE(saved.acceptSaved(project, {sound->guid(), QUuid::createUuid()},
@@ -714,30 +674,30 @@ TEST_P(ProjectSerializationSavedState, TrackedChangesPreserveIndependentSavePoin
     QHash<QUuid, QJsonObject> accepted;
     ASSERT_TRUE(saved.prepareAccepted(project, {sound->guid()}, saved.serializer(), captured, &accepted));
     EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid(), action->guid()}));
-    EXPECT_TRUE(sound->dirtyBit);
+    EXPECT_TRUE(saved.isDirty(sound->guid()));
     saved.publishAccepted(accepted);
     EXPECT_EQ(saved.candidates(), (QSet<QUuid>{action->guid()}));
-    saved.recordChange(project, sound.get());
-    saved.refreshPending(project);
-    EXPECT_FALSE(sound->dirtyBit);
+    sound->touch();
+    saved.refresh(project);
+    EXPECT_FALSE(saved.isDirty(sound->guid()));
     action->notes.clear();
-    saved.recordChange(project, action.get());
-    saved.refreshPending(project);
+    action->touch();
+    saved.refresh(project);
     EXPECT_TRUE(saved.candidates().isEmpty());
 
     sound->notes.clear();
-    saved.recordPreview(sound->guid());
-    saved.refreshPending(project);
-    EXPECT_TRUE(sound->dirtyBit);
+    sound->touch();
+    saved.refresh(project);
+    EXPECT_TRUE(saved.isDirty(sound->guid()));
     EXPECT_EQ(saved.candidates(), (QSet<QUuid>{sound->guid()}));
     sound->notes = QStringLiteral("Saved content");
-    saved.recordPreview(sound->guid());
-    saved.refreshPending(project);
-    EXPECT_FALSE(sound->dirtyBit);
+    sound->touch();
+    saved.refresh(project);
+    EXPECT_FALSE(saved.isDirty(sound->guid()));
     EXPECT_TRUE(saved.candidates().isEmpty());
 }
 
-TEST_P(ProjectSerializationSavedState, StructuralInvalidationRefreshesIdentityWithoutLosingTheSavePoint)
+TEST_P(ProjectSerializationSavedState, StructuralChangesRefreshIdentityWithoutLosingTheSavePoint)
 {
     ProjectData project = HarkenTest::projectWithPlatforms();
     const auto layer = addSaveStateRoot(project, QStringLiteral("Layer"), ProjectItem::Type::Layer, 1);
@@ -749,17 +709,16 @@ TEST_P(ProjectSerializationSavedState, StructuralInvalidationRefreshesIdentityWi
     const auto content = saved.serializer().projectItemToJson(*sound, false);
     auto restored = std::make_shared<ProjectItem>();
     ASSERT_TRUE(saved.serializer().projectItemFromJson(content, *restored));
-    restored->markDirty();
     ASSERT_NE(project.registry().detach(sound->guid()), nullptr);
     ASSERT_TRUE(project.registry().attach(restored, layer->guid(), 0));
     sound.reset();
-    saved.invalidate();
+    saved.sync(project);
     EXPECT_EQ(saved.findItem(project, identity), nullptr);
     EXPECT_TRUE(saved.requiresFullSave());
     ASSERT_TRUE(saved.ensurePrepared(project));
     EXPECT_EQ(saved.findItem(project, identity), restored.get());
-    saved.refreshPending(project);
-    EXPECT_FALSE(restored->dirtyBit);
+    saved.refresh(project);
+    EXPECT_FALSE(saved.isDirty(identity));
     EXPECT_TRUE(saved.candidates().isEmpty());
     EXPECT_TRUE(saved.requiresFullSave());
     ASSERT_TRUE(markSaved(saved, project));

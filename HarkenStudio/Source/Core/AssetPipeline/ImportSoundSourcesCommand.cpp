@@ -90,10 +90,9 @@ void ImportSoundSourcesCommand::notifyChanged(ProjectItem* target) const
         *target, PlatformContextService::instance().context().primary,
         SoundSourceEditing::previewLanguage(
             *target, LanguageContextService::instance().language()));
-    target->markDirty();
     if (auto* project = ProjectManager::instance().currentProject())
         project->registry().touch(target->guid());
-    emit ProjectManager::instance().itemPropertyChanged(
+    ProjectManager::instance().notifyItemPropertyChanged(
         target, QStringLiteral("sources"));
     ProjectManager::resyncItemToRuntime(target);
 }

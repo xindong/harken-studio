@@ -386,9 +386,8 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
         auto& manager = ProjectManager::instance();
         auto* target = manager.findItemByGuid(state.bus);
         if (!target || !restoreBusSendState(*target, state)) return;
-        target->markDirty();
         manager.applyBusRuntimeState(target);
-        emit manager.busChanged(target->guid(), propertyName, origin);
+        manager.notifyBusChanged(target->guid(), propertyName, origin);
     };
     apply(after, originator);
     result.undoFn = [apply, state = *before]() { apply(state, nullptr); };
@@ -407,9 +406,8 @@ void applyStepsList(const QUuid& actionGuid, const std::vector<VActionStep>& tar
     if (!item || item->type != ProjectItem::Type::Action) return;
 
     item->compOrCreate<VAction>()->steps = target;
-    item->markDirty();
     ProjectManager::resyncItemToRuntime(item);
-    emit pm.itemPropertyChanged(item, QStringLiteral("steps"));
+    pm.notifyItemPropertyChanged(item, QStringLiteral("steps"));
 }
 
 ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem* item,
@@ -781,14 +779,13 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     auto publish = [fieldName = QString::fromLatin1(field->fieldName),
                     propertyId = field->id, originator](
                        ProjectItem* target) {
-        target->markDirty();
         if (target->type == ProjectItem::Type::Bus) {
             auto& pm = ProjectManager::instance();
             pm.pushBusPropertyLive(target, fieldName);
-            emit pm.busChanged(target->guid(), fieldName, originator);
+            pm.notifyBusChanged(target->guid(), fieldName, originator);
         } else {
             ProjectManager::syncPlayablePropertyToRuntime(target, propertyId);
-            emit ProjectManager::instance().itemPropertyChanged(
+            ProjectManager::instance().notifyItemPropertyChanged(
                 target, fieldName, originator);
         }
     };
@@ -808,18 +805,18 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
                     *owner, locator, propertyId, state, it->scope))
                 return;
         }
-        owner->markDirty();
+        owner->touch();
         const auto* restoredField = PlayablePropertyAuthoringV1::fieldById(propertyId);
         const QString fieldName = restoredField
             ? QString::fromLatin1(restoredField->fieldName) : QString();
         if (owner->type == ProjectItem::Type::Bus) {
             auto& pm = ProjectManager::instance();
             pm.pushBusPropertyLive(owner, fieldName);
-            emit pm.busChanged(owner->guid(), fieldName);
+            pm.notifyBusChanged(owner->guid(), fieldName);
         } else {
             ProjectManager::syncPlayablePropertyToRuntime(owner, propertyId);
             if (restoredField)
-                emit ProjectManager::instance().itemPropertyChanged(owner, fieldName);
+                ProjectManager::instance().notifyItemPropertyChanged(owner, fieldName);
         }
     };
     result.undoFn = [restoreAll, snapshots]() { restoreAll(snapshots, true); };
@@ -935,8 +932,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
 
     projectManager->pushAudioPropertyLive(item, propertyName);
 
-    item->markDirty();
-    emit projectManager->itemPropertyChanged(item, propertyName, originator);
+    projectManager->notifyItemPropertyChanged(item, propertyName, originator);
 
     ActionResult r;
     r.success = true;
@@ -952,8 +948,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         auto applyFn = [propertyName, projectManager](ProjectItem* pi, const QVariant& val) {
             projectManager->writeAudioPropertySilent(pi, propertyName, val);
             ProjectManager::resyncItemToRuntime(pi);
-            pi->markDirty();
-            emit ProjectManager::instance().itemPropertyChanged(pi, propertyName);
+            ProjectManager::instance().notifyItemPropertyChanged(pi, propertyName);
         };
         const QUuid itemGuid = item->guid();
         r.undoFn = [applyFn, itemGuid, undoOldValue]() {
@@ -1038,16 +1033,14 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     if (std::all_of(snapshots.begin(), snapshots.end(), [](const Snapshot& snapshot) {
             return snapshot.before == snapshot.after;
         })) return result;
-    item->markDirty();
-    emit projectManager->itemPropertyChanged(item, propertyName, originator);
+    projectManager->notifyItemPropertyChanged(item, propertyName, originator);
     const auto restore = [guid = item->guid(), propertyName, snapshots](bool before) {
         auto& manager = ProjectManager::instance();
         auto* target = manager.findItemByGuid(guid);
         if (!target) return;
         for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it)
             FilterAuthoring::restoreProperty(*target, it->field, before ? it->before : it->after, it->scope);
-        target->markDirty();
-        emit manager.itemPropertyChanged(target, propertyName);
+        manager.notifyItemPropertyChanged(target, propertyName);
     };
     result.undoFn = [restore]() { restore(true); };
     result.redoFn = [restore]() { restore(false); };
@@ -1096,8 +1089,7 @@ void applySoundAuthoringState(const QUuid& itemGuid, const SoundAuthoringState& 
         *item, PlatformContextService::instance().context().primary,
         SoundSourceEditing::previewLanguage(
             *item, LanguageContextService::instance().language()));
-    item->markDirty();
-    emit manager.itemPropertyChanged(item, propertyName, originator);
+    manager.notifyItemPropertyChanged(item, propertyName, originator);
     ProjectManager::resyncItemToRuntime(item);
 }
 
@@ -1112,8 +1104,7 @@ void applySoundSourceNames(const QUuid& itemGuid, const SoundSources& sources,
         for (const auto& source : set->entries)
             if (auto* entry = SoundSourceSemantics::findEntry(sound->sources, source.entryId))
                 entry->name = source.name;
-    item->markDirty();
-    emit manager.itemPropertyChanged(item, QStringLiteral("sourceName"), originator);
+    manager.notifyItemPropertyChanged(item, QStringLiteral("sourceName"), originator);
 }
 
 ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem* item,
@@ -1292,16 +1283,14 @@ ActionResult handleNotesItemProperty(ProjectManager* projectManager, ProjectItem
         return r;
 
     item->notes = newNotes;
-    item->markDirty();
-    emit projectManager->itemPropertyChanged(item, propertyName, originator);
+    projectManager->notifyItemPropertyChanged(item, propertyName, originator);
 
     auto applyFn = [](const QUuid& guid, const QString& notes) {
         auto& pm = ProjectManager::instance();
         ProjectItem* pi = pm.findItemByGuid(guid);
         if (!pi) return;
         pi->notes = notes;
-        pi->markDirty();
-        emit pm.itemPropertyChanged(pi, QStringLiteral("notes"));
+        pm.notifyItemPropertyChanged(pi, QStringLiteral("notes"));
     };
     const QUuid itemGuid = item->guid();
     r.undoFn = [applyFn, itemGuid, oldNotes]() { applyFn(itemGuid, oldNotes); };
@@ -1404,36 +1393,36 @@ void applyVariableDeclaration(const QUuid& itemGuid, const VariableDeclarationSt
     if (!var) return;
 
     assignVariableDeclaration(*var, state);
-    pi->markDirty();
+    pi->touch();
     for (auto it = consumers.selections.cbegin(); it != consumers.selections.cend(); ++it) {
         auto* host = pm.findItemByGuid(it.key());
         auto* selection = host ? host->comp<VSelection>() : nullptr;
         if (!selection) continue;
         selection->selections = it.value();
-        host->markDirty();
+        host->touch();
     }
     for (auto it = consumers.bindings.cbegin(); it != consumers.bindings.cend(); ++it) {
         auto* host = pm.findItemByGuid(it.key());
         auto* mix = host ? host->comp<VMixNode>() : nullptr;
         if (!mix) continue;
         mix->bindings = it.value();
-        host->markDirty();
+        host->touch();
     }
     for (auto it = consumers.actions.cbegin(); it != consumers.actions.cend(); ++it) {
         auto* host = pm.findItemByGuid(it.key());
         auto* action = host ? host->comp<VAction>() : nullptr;
         if (!action) continue;
         action->steps = it.value();
-        host->markDirty();
+        host->touch();
     }
     for (const QString& field : changedFields)
-        emit pm.itemPropertyChanged(pi, field, field == propertyName ? originator : nullptr);
+        pm.notifyItemPropertyChanged(pi, field, field == propertyName ? originator : nullptr);
     for (auto it = consumers.selections.cbegin(); it != consumers.selections.cend(); ++it)
-        emit pm.itemPropertyChanged(pm.findItemByGuid(it.key()), QStringLiteral("selections"));
+        pm.notifyItemPropertyChanged(pm.findItemByGuid(it.key()), QStringLiteral("selections"));
     for (auto it = consumers.bindings.cbegin(); it != consumers.bindings.cend(); ++it)
-        emit pm.itemPropertyChanged(pm.findItemByGuid(it.key()), QStringLiteral("bindings"));
+        pm.notifyItemPropertyChanged(pm.findItemByGuid(it.key()), QStringLiteral("bindings"));
     for (auto it = consumers.actions.cbegin(); it != consumers.actions.cend(); ++it)
-        emit pm.itemPropertyChanged(pm.findItemByGuid(it.key()), QStringLiteral("steps"));
+        pm.notifyItemPropertyChanged(pm.findItemByGuid(it.key()), QStringLiteral("steps"));
 }
 
 }
@@ -1634,8 +1623,7 @@ ActionResult handleEffectParameterItemProperty(ProjectManager* manager, ProjectI
         if (!targetEffect) return;
         PropertyEditSession::cancelActiveFor(target, QStringLiteral("parameters"));
         targetEffect->definition = definition;
-        target->markDirty();
-        emit manager->itemPropertyChanged(target, QStringLiteral("parameters"), origin);
+        manager->notifyItemPropertyChanged(target, QStringLiteral("parameters"), origin);
     };
     apply(after, originator);
     result.undoFn = [apply, before] { apply(before, nullptr); };
@@ -1719,8 +1707,7 @@ void applySelectionTransitions(const QUuid& itemGuid,
     auto* selection = item ? item->comp<VSelection>() : nullptr;
     if (!selection) return;
     selection->transitions = transitions;
-    item->markDirty();
-    emit pm.itemPropertyChanged(item, QStringLiteral("transitions"));
+    pm.notifyItemPropertyChanged(item, QStringLiteral("transitions"));
 }
 
 ActionResult handleSelectionTransitionsProperty(
@@ -1787,8 +1774,7 @@ ActionResult handleSelectionTransitionsProperty(
         return result;
 
     selection->transitions = *parsed;
-    item->markDirty();
-    emit projectManager->itemPropertyChanged(
+    projectManager->notifyItemPropertyChanged(
         item, QStringLiteral("transitions"), originator);
 
     const QUuid itemGuid = item->guid();
@@ -1816,8 +1802,7 @@ void applySelectionBehavior(const QUuid& itemGuid, const SelectionBehaviorDef& b
     auto* selection = item ? item->comp<VSelection>() : nullptr;
     if (!selection) return;
     selection->behavior = behavior;
-    item->markDirty();
-    emit manager.itemPropertyChanged(item, QStringLiteral("behavior"));
+    manager.notifyItemPropertyChanged(item, QStringLiteral("behavior"));
 }
 
 ActionResult handleSelectionBehaviorProperty(ProjectManager* projectManager,
@@ -1848,8 +1833,7 @@ ActionResult handleSelectionBehaviorProperty(ProjectManager* projectManager,
         {QStringLiteral("value"), canonical}};
     if (*parsed == oldBehavior) return result;
     selection->behavior = *parsed;
-    item->markDirty();
-    emit projectManager->itemPropertyChanged(item, QStringLiteral("behavior"), originator);
+    projectManager->notifyItemPropertyChanged(item, QStringLiteral("behavior"), originator);
     const QUuid itemGuid = item->guid();
     result.undoFn = [itemGuid, oldBehavior]() {
         applySelectionBehavior(itemGuid, oldBehavior);
@@ -1957,14 +1941,13 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
             auto* variable = variableItem ? variableItem->comp<VVariable>() : nullptr;
             if (!variable) continue;
             variable->labels = it.value();
-            variableItem->markDirty();
+            variableItem->touch();
         }
         selection->selections = value;
-        owner->markDirty();
-        emit manager->itemPropertyChanged(owner, QStringLiteral("selections"), source);
+        manager->notifyItemPropertyChanged(owner, QStringLiteral("selections"), source);
         for (auto it = labels.cbegin(); it != labels.cend(); ++it)
             if (auto* variableItem = manager->findItemByGuid(it.key()))
-                emit manager->itemPropertyChanged(variableItem, QStringLiteral("labels"));
+                manager->notifyItemPropertyChanged(variableItem, QStringLiteral("labels"));
     };
     apply(after, newLabels, originator);
     result.undoFn = [apply, before, oldLabels] { apply(before, oldLabels, nullptr); };
@@ -2035,8 +2018,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     if (sel->toJson() == previous.toJson())
         return r;
 
-    item->markDirty();
-    emit projectManager->itemPropertyChanged(item, propertyName, originator);
+    projectManager->notifyItemPropertyChanged(item, propertyName, originator);
 
     auto applyFn = [propertyName](const QUuid& itemGuid, const VSelection& value) {
         auto& pm = ProjectManager::instance();
@@ -2044,8 +2026,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
         auto* s = pi ? pi->comp<VSelection>() : nullptr;
         if (!s) return;
         *s = value;
-        pi->markDirty();
-        emit pm.itemPropertyChanged(pi, propertyName);
+        pm.notifyItemPropertyChanged(pi, propertyName);
     };
     const QUuid itemGuid = item->guid();
     r.undoFn = [applyFn, itemGuid, previous]() { applyFn(itemGuid, previous); };
@@ -2199,8 +2180,7 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
         PropertyEditSession::cancelActiveFor(target, QStringLiteral("effects"));
         targetMix->effects = chain;
         targetMix->effectPlatforms = platforms;
-        target->markDirty();
-        emit ProjectManager::instance().itemPropertyChanged(
+        ProjectManager::instance().notifyItemPropertyChanged(
             target, QStringLiteral("effects"), origin);
         ProjectManager::instance().requestResync(target);
     };

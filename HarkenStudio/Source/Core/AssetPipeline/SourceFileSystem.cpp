@@ -88,8 +88,7 @@ void syncSoundPaths()
             const auto* asset = AssetRegistry::instance().getAsset(item->sourceID);
             if (asset && item->sourcePath != asset->relativePath) {
                 item->sourcePath = asset->relativePath;
-                item->markDirty();
-                emit manager.itemPropertyChanged(item, QStringLiteral("path"));
+                manager.notifyItemPropertyChanged(item, QStringLiteral("path"));
                 ProjectManager::resyncItemToRuntime(item);
             }
         }
@@ -154,8 +153,7 @@ void publishChanges(const QList<Change>& changes, bool record)
                     source->fadeIn.durationFrames = saved.fadeIn;
                     source->fadeOut.durationFrames = saved.fadeOut;
                     SoundSourceSemantics::clampFadesToAsset(*source, registry.getAsset(sourceID));
-                    item->markDirty();
-                    emit manager.itemPropertyChanged(item, QStringLiteral("sources"));
+                    manager.notifyItemPropertyChanged(item, QStringLiteral("sources"));
                 }
                 harken::studio::bridge::mediaRegistryRegister(sourceID, path);
                 emit MediaPool::instance().mediaHotSwapped(sourceID, path);
@@ -406,8 +404,7 @@ private:
                         SoundSourceEditing::syncActiveProjection(*item,
                             PlatformContextService::instance().context().primary,
                             SoundSourceEditing::previewLanguage(*item, LanguageContextService::instance().language()));
-                        item->markDirty();
-                        emit manager.itemPropertyChanged(item, QStringLiteral("sources"));
+                        manager.notifyItemPropertyChanged(item, QStringLiteral("sources"));
                         ProjectManager::resyncItemToRuntime(item);
                     }
                     MediaPool::instance().refreshSourceFile(source_.sourceID, absolutePath(to));

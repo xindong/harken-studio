@@ -376,7 +376,7 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
             {"path", project->objectFilePath(binding->rootItem.get())},
             {"parent_folder", binding->parentFolder},
             {"guid", binding->rootItem->guid().toString(QUuid::WithoutBraces)},
-            {"is_dirty", binding->rootItem->isDirtyObject()},
+            {"is_dirty", projectManager_->isItemDirty(*binding->rootItem)},
             {"children_count", childrenCount},
             {"media_count", mediaCount}
         });
@@ -438,7 +438,7 @@ QJsonObject IPCServer::handleListPacks(const QJsonObject& args)
             {"path", project->objectFilePath(binding->rootItem.get())},
             {"parent_folder", binding->parentFolder},
             {"guid", binding->rootItem->guid().toString(QUuid::WithoutBraces)},
-            {"is_dirty", binding->rootItem->isDirtyObject()}
+            {"is_dirty", projectManager_->isItemDirty(*binding->rootItem)}
         });
     }
 

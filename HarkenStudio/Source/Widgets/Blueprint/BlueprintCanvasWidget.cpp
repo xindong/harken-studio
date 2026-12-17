@@ -702,7 +702,7 @@ void BlueprintCanvasWidget::materializeFromSource_()
                         auto& manager = ProjectManager::instance();
                         if (auto* current = manager.findItemByGuid(guid)) {
                             item->setTitle(current->name());
-                            item->setTitleDirty(current->isDirtyObject());
+                            item->setTitleDirty(manager.isItemDirty(*current));
                         }
                         if (pathRefreshPending_) {
                             queuePathRefresh_(pathContentOnlyRefresh_);

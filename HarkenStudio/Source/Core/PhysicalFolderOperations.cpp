@@ -92,10 +92,12 @@ private:
                 || !manager.isFolderNameUniqueAmongSiblings(placement_.parent, placement_.bucket,
                                                             placement_.folder->name)) return false;
             attachFolder(*project, placement_);
+            manager.notifyAllObjectsChanged();
             emit manager.folderCreated(placement_.folder.get());
         } else {
             if (project->folderBucket(placement_.folder.get()) != placement_.bucket) return false;
             detachFolder(*project, placement_.folder.get());
+            manager.notifyAllObjectsChanged();
             emit manager.folderDeleted(placement_.folder.get());
         }
         return true;
@@ -124,6 +126,7 @@ private:
                 folder_->parent, bucket, name, folder_.get())) return false;
         const QString previous = folder_->name;
         folder_->name = name;
+        manager.notifyAllObjectsChanged();
         emit manager.folderRenamed(folder_.get(), previous);
         return true;
     }
@@ -188,6 +191,7 @@ private:
                 return left->index < right->index;
             });
         for (const auto* placement : destinations) attachFolder(*project, *placement);
+        manager.notifyAllObjectsChanged();
         for (const auto& move : folders_) emit manager.folderMoved(move.before.folder.get());
         for (const auto& placement : items_)
             emit manager.itemMoved(placement.item, placement.item->parent(), placement.item->parent());

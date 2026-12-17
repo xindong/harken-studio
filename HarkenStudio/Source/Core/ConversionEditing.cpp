@@ -40,9 +40,7 @@ private:
         if (!conversion || conversion->config != expected || !validateConversionConfig(replacement))
             return false;
         conversion->config = replacement;
-        item->markDirty();
-        project->registry().touch(item->guid());
-        emit manager_.itemPropertyChanged(item, QStringLiteral("conversion"), originator_);
+        manager_.notifyItemPropertyChanged(item, QStringLiteral("conversion"), originator_);
         originator_ = nullptr;
         return true;
     }

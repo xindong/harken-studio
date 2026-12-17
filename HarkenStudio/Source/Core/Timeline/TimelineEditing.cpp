@@ -134,8 +134,7 @@ void applyClips(const QUuid& trackGuid,
     auto* timeline = track ? track->comp<VTrack>() : nullptr;
     if (!timeline) return;
     timeline->clips = clips;
-    track->markDirty();
-    emit manager.itemPropertyChanged(track, QStringLiteral("clips"), originator);
+    manager.notifyItemPropertyChanged(track, QStringLiteral("clips"), originator);
 }
 
 void applyMarkers(const QUuid& segmentGuid,
@@ -147,8 +146,7 @@ void applyMarkers(const QUuid& segmentGuid,
     auto* timeline = segment ? segment->comp<VSegment>() : nullptr;
     if (!timeline) return;
     timeline->markers = markers;
-    segment->markDirty();
-    emit manager.itemPropertyChanged(segment, QStringLiteral("markers"), originator);
+    manager.notifyItemPropertyChanged(segment, QStringLiteral("markers"), originator);
 }
 
 int clipMergeId(const QUuid& clipGuid)
@@ -223,10 +221,9 @@ void applySegmentTime(const QUuid& segmentGuid,
     if (!timeline) return;
     timeline->segmentTime = snapshot.segmentTime;
     timeline->markers = snapshot.markers;
-    segment->markDirty();
-    emit manager.itemPropertyChanged(segment, QStringLiteral("segmentTime"), originator);
+    manager.notifyItemPropertyChanged(segment, QStringLiteral("segmentTime"), originator);
     if (coordinatesChanged)
-        emit manager.itemPropertyChanged(segment, QStringLiteral("markers"), originator);
+        manager.notifyItemPropertyChanged(segment, QStringLiteral("markers"), originator);
     if (coordinatesChanged)
         for (auto it = snapshot.tracks.cbegin(); it != snapshot.tracks.cend(); ++it)
             applyClips(it.key(), it.value(), originator);
@@ -519,15 +516,6 @@ private:
         {
             const QSignalBlocker blocker(&manager);
             const auto bindings = project_->documentBindings;
-            QHash<ProjectItem*, bool> dirty;
-            auto pending = projectRoots(project_);
-            while (!pending.empty()) {
-                auto* item = pending.back();
-                pending.pop_back();
-                dirty.insert(item, item->dirtyBit);
-                for (const auto& child : item->children())
-                    pending.push_back(child.get());
-            }
             const auto install = [&](bool after) {
                 for (const auto& state : tracks_)
                     applyClips(state.track->guid(), after ? state.after : state.before);
@@ -555,8 +543,6 @@ private:
                     blocked_ = true;
                 install(!redo);
                 project_->documentBindings = bindings;
-                for (auto it = dirty.cbegin(); it != dirty.cend(); ++it)
-                    it.key()->dirtyBit = it.value();
             }
         }
         if (!error.isEmpty()) {
@@ -574,8 +560,7 @@ private:
             }
         }
         for (const auto& state : tracks_) {
-            project_->registry().touch(state.track->guid());
-            emit manager.itemPropertyChanged(state.track, QStringLiteral("clips"));
+            manager.notifyItemPropertyChanged(state.track, QStringLiteral("clips"));
         }
         return true;
     }
@@ -921,8 +906,7 @@ ActionResult setSpliceByMarker(ProjectManager* projectManager,
         auto* component = item ? item->comp<VSelection>() : nullptr;
         if (!component) return;
         component->spliceByMarker = value;
-        item->markDirty();
-        emit manager.itemPropertyChanged(item, QStringLiteral("spliceByMarker"), source);
+        manager.notifyItemPropertyChanged(item, QStringLiteral("spliceByMarker"), source);
     };
     apply(containerGuid, spliceByMarker, originator);
     result.undoFn = [apply, containerGuid, oldValue] { apply(containerGuid, oldValue); };

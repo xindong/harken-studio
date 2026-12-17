@@ -298,7 +298,7 @@ void ImportAssetsCommand::collectParentEntries()
     }
 
     if (targetBinding_ && targetBinding_->rootItem) {
-        targetBinding_->rootItem->markDirty();
+        targetBinding_->rootItem->touch();
         qDebug() << "[ImportAssetsCommand] Marked binding root dirty:"
                  << targetBinding_->rootItem->name()
                  << "rootItem children count:" << targetBinding_->rootItem->children().size()
@@ -448,7 +448,7 @@ void ImportAssetsCommand::redoEntries()
     }
 
     if (targetBinding_ && targetBinding_->rootItem) {
-        targetBinding_->rootItem->markDirty();
+        targetBinding_->rootItem->touch();
     }
 }
 
@@ -466,7 +466,7 @@ void ImportAssetsCommand::undoEntries()
     }
 
     if (targetBinding_ && targetBinding_->rootItem) {
-        targetBinding_->rootItem->markDirty();
+        targetBinding_->rootItem->touch();
     }
 
     qDebug() << "Undo import: rolled back" << entries_.size() << "imported entries";
@@ -543,7 +543,7 @@ void DeleteAssetsCommand::redo()
             if (project) {
                 if (auto* binding = findFileBindingByRootGuid(*project, info->ownerObjectGuid)) {
                     if (binding->rootItem) {
-                        binding->rootItem->markDirty();
+                        binding->rootItem->touch();
                     }
                 }
             }
@@ -565,7 +565,7 @@ void DeleteAssetsCommand::undo()
         if (info && project) {
             if (auto* binding = findFileBindingByRootGuid(*project, info->ownerObjectGuid)) {
                 if (binding->rootItem) {
-                    binding->rootItem->markDirty();
+                    binding->rootItem->touch();
                 }
             }
         }

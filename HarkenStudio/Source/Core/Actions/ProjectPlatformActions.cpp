@@ -205,7 +205,7 @@ void apply(ProjectManager& manager, const EditState& state, const QStringList& p
             }
         }
         if (owner.sources) item->comp<VSound>()->sources = *owner.sources;
-        item->markDirty();
+        item->touch();
         changed.append(item);
     }
     if (membershipChanged) {

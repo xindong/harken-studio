@@ -6,6 +6,7 @@
 #include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
+#include "ProjectSerializer.h"
 #include "ProjectTypes.h"
 #include "FieldGroupProjectAdapter.h"
 #include "Components/VAction.h"
@@ -360,6 +361,39 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
         return guid.toString(QUuid::WithoutBraces);
     };
 
+    auto persistedStates = [&]() {
+        QHash<QUuid, QJsonObject> states;
+        harken::studio::ProjectSerializer serializer;
+        const bool prepared = serializer.prepareReferenceWrite(*project);
+        const auto visit = [&](const auto& self, const ProjectItem& item) -> void {
+            QJsonObject state = prepared ? serializer.projectItemToJson(item, false) : QJsonObject{};
+            QJsonArray children;
+            for (const auto& child : item.children())
+                children.append(guidStr(child->guid()));
+            state.insert(QStringLiteral("children"), children);
+            states.insert(item.guid(), state);
+            for (const auto& child : item.children()) self(self, *child);
+        };
+        for (const auto* binding : project->allFileBindings())
+            visit(visit, *binding->rootItem);
+        return states;
+    };
+
+    auto assertJournalCovers = [&](const QHash<QUuid, QJsonObject>& before, quint64 revision, int stepIndex) {
+        const auto changes = project->registry().changesSince(revision);
+        if (!changes.complete) return;
+        const auto after = persistedStates();
+        const QSet<QUuid> journaled = changes.created | changes.removed | changes.moved
+            | changes.renamed | changes.touched;
+        QSet<QUuid> guids;
+        for (auto it = before.cbegin(); it != before.cend(); ++it) guids.insert(it.key());
+        for (auto it = after.cbegin(); it != after.cend(); ++it) guids.insert(it.key());
+        for (const QUuid& guid : guids) {
+            if (before.value(guid) == after.value(guid)) continue;
+            EXPECT_TRUE(journaled.contains(guid)) << "step=" << stepIndex << " guid=" << guidStr(guid).toStdString();
+        }
+    };
+
     auto* masterBus = manager.getMasterBusItem();
     ASSERT_NE(masterBus, nullptr);
     auto* layerA = manager.createItem(nullptr, QStringLiteral("LayerA"), ProjectItem::Type::Layer);
@@ -495,6 +529,8 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
     };
 
     for (int step = 0; step < 500; ++step) {
+        const auto statesBefore = persistedStates();
+        const quint64 revisionBefore = project->registry().revision();
         const int op = step < 15 ? step : static_cast<int>(rng() % 24);
         switch (op) {
         case 0: {
@@ -839,11 +875,15 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
         }
 
         assertFullParity(step);
+        assertJournalCovers(statesBefore, revisionBefore, step);
     }
 
     while (undo.canUndo()) {
+        const auto statesBefore = persistedStates();
+        const quint64 revisionBefore = project->registry().revision();
         undo.undo();
         assertFullParity(999);
+        assertJournalCovers(statesBefore, revisionBefore, 999);
     }
 
     for (size_t roleIdx = 0; roleIdx < seenRoles.size(); ++roleIdx) {

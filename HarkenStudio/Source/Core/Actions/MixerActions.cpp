@@ -45,10 +45,9 @@ void restoreSendState(const BusSendState& state)
     auto& manager = ProjectManager::instance();
     auto* item = manager.findItemByGuid(state.bus);
     if (!item || !restoreBusSendState(*item, state)) return;
-    item->markDirty();
     ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
         harkenplayableproperties::PlayablePropertyIdV1::Sends));
-    emit manager.busChanged(item->guid(), QStringLiteral("send"));
+    manager.notifyBusChanged(item->guid(), QStringLiteral("send"));
 }
 
 }
@@ -171,7 +170,7 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
         auto live = [&](const QString& propertyName) {
             if (ProjectItem* item = pmm.findItemByGuid(busGuid)) {
                 pmm.pushBusPropertyLive(item, propertyName);
-                emit pmm.busChanged(item->guid(), propertyName);
+                pmm.notifyBusChanged(item->guid(), propertyName);
             }
         };
         if (hasVolume) {

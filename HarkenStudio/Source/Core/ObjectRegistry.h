@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -123,6 +124,21 @@ struct RefFieldSpec
 
 std::span<const RefFieldSpec> refFieldSpecs();
 
+struct ObjectChanges
+{
+    quint64 fromRevision = 0;
+    quint64 toRevision = 0;
+    QSet<QUuid> created;
+    QSet<QUuid> removed;
+    QSet<QUuid> moved;
+    QSet<QUuid> renamed;
+    QSet<QUuid> touched;
+    bool complete = true;
+
+    bool empty() const;
+    bool structural() const;
+};
+
 struct ObjectEntry
 {
     QUuid guid;
@@ -166,6 +182,9 @@ public:
                                        const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
     void touch(const QUuid& guid);
     void touch(const QSet<QUuid>& guids);
+    void touchAll();
+    quint64 revision() const { return revision_; }
+    ObjectChanges changesSince(quint64 revision) const;
 
     bool loadFromProject(const ProjectData& project, QString* error = nullptr,
                          bool strictValidation = false, bool buildReferences = true);
@@ -188,6 +207,23 @@ private:
     void removeRootBindingIndex(const QUuid& guid);
 
     static constexpr size_t kTypeCount = 12;
+    static constexpr size_t kJournalCapacity = 65536;
+
+    enum class ChangeKind : uint8_t
+    {
+        Created,
+        Removed,
+        Moved,
+        Renamed,
+        Touched
+    };
+
+    struct JournalEntry
+    {
+        quint64 revision = 0;
+        ChangeKind kind = ChangeKind::Touched;
+        QUuid guid;
+    };
 
     static size_t typeIndex(ProjectItem::Type type);
     static bool isCallableType(ProjectItem::Type type);
@@ -219,6 +255,11 @@ private:
     void refreshReferencesUnchecked(const ProjectItem* item);
     void removeForwardReferences(const QUuid& sourceGuid);
     void updateBucketIndices(const std::vector<ProjectFileBinding>& bucket, size_t fromIndex);
+    void beginChange();
+    void record(ChangeKind kind, const QUuid& guid);
+    void recordSubtree(ChangeKind kind, const ProjectItem* root);
+    void restartJournal(quint64 floor);
+    bool touchUnchecked(const QUuid& guid);
 
     ProjectData* project_ = nullptr;
     QHash<QUuid, ObjectEntry> entries_;
@@ -229,6 +270,9 @@ private:
     QHash<QUuid, size_t> rootBindingIndices_;
     QHash<QUuid, ForwardRefBucket> forwardRefs_;
     QHash<QUuid, ReverseRefBucket> reverseRefs_;
+    quint64 revision_ = 0;
+    quint64 horizon_ = 0;
+    std::deque<JournalEntry> journal_;
 };
 
 }

@@ -233,16 +233,16 @@ TEST_F(VariableRehearsalInspectorTest, RehearsalDoesNotTouchDirtyUndoOrProjectBy
     undo->setClean();
     const int count = undo->count();
     const int index = undo->index();
-    const bool containerDirty = container_->isDirtyObject();
-    const bool variableDirty = smooth_->isDirtyObject();
+    const bool containerDirty = harken::studio::ProjectManager::instance().isItemDirty(*container_);
+    const bool variableDirty = harken::studio::ProjectManager::instance().isItemDirty(*smooth_);
 
     ASSERT_TRUE(projectManager.variableRehearsal().setOverride(smooth_->guid(), 62.5f));
 
     EXPECT_EQ(undo->count(), count);
     EXPECT_EQ(undo->index(), index);
     EXPECT_TRUE(undo->isClean());
-    EXPECT_EQ(container_->isDirtyObject(), containerDirty);
-    EXPECT_EQ(smooth_->isDirtyObject(), variableDirty);
+    EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*container_), containerDirty);
+    EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*smooth_), variableDirty);
     ASSERT_TRUE(projectManager.saveProject());
     EXPECT_EQ(readFile(projectPath), before);
 }
@@ -367,8 +367,8 @@ TEST_F(VariableRehearsalInspectorTest, InspectorCancelIsReadOnlyAndEachChoiceCom
     ASSERT_TRUE(manager.saveProject());
     harken::studio::UndoRedoManager::instance().clear();
     const auto before = selection->selections.toJson();
-    const bool wasDirty = smooth_->isDirtyObject();
-    const bool containerWasDirty = container_->isDirtyObject();
+    const bool wasDirty = harken::studio::ProjectManager::instance().isItemDirty(*smooth_);
+    const bool containerWasDirty = harken::studio::ProjectManager::instance().isItemDirty(*container_);
     harken::studio::InspectorPanel inspector;
     inspector.showItemInspector(smooth_);
     auto* range = inspector.findChild<harken::studio::RangeField*>(QStringLiteral("prop_range"));
@@ -400,8 +400,8 @@ TEST_F(VariableRehearsalInspectorTest, InspectorCancelIsReadOnlyAndEachChoiceCom
         if (choice == QLatin1String("cancel")) {
             EXPECT_EQ(commits, 0);
             EXPECT_EQ(range->highValue(), 100.0);
-            EXPECT_EQ(smooth_->isDirtyObject(), wasDirty);
-            EXPECT_EQ(container_->isDirtyObject(), containerWasDirty);
+            EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*smooth_), wasDirty);
+            EXPECT_EQ(harken::studio::ProjectManager::instance().isItemDirty(*container_), containerWasDirty);
             EXPECT_FALSE(harken::studio::UndoRedoManager::instance().canUndo());
         } else {
             EXPECT_EQ(harken::studio::UndoRedoManager::instance().undoStack()->count(), 1);

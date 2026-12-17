@@ -50,7 +50,7 @@ void BlueprintCanvasWidget::refreshNodeTitles_()
         node->setAuditionTarget(isTarget, isTarget && auditionTargetLocked_);
         if (!item) continue;
         node->setTitle(item->name());
-        node->setTitleDirty(item->isDirtyObject());
+        node->setTitleDirty(manager.isItemDirty(*item));
         QColor color;
         if (item->type == ProjectItemType::Sound) {
             const auto language = SoundSourceEditing::previewLanguage(*item, contextLanguage);

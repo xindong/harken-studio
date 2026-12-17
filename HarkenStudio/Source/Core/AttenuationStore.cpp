@@ -52,7 +52,7 @@ ProjectItem* createItem(ProjectData& project, const AttenuationSnapshot& def)
     auto item = project.registry().create(ProjectItem::Type::Attenuation, def.name, def.guid);
     if (!item || !item->comp<VAttenuation>()->fromJson(def.toJson()))
         return nullptr;
-    item->markDirty();
+    item->touch();
     if (!project.registry().attachRoot(item, ItemTypeCatalog::Bucket::Attenuations))
         return nullptr;
     return item.get();
@@ -217,9 +217,9 @@ VAttenuation* AttenuationStore::upsertJson(ProjectData* project, const QString& 
         {
             if (!project->registry().rename(item->guid(), def.name))
                 return nullptr;
-            item->markDirty();
+            item->touch();
         }
-        item->markDirty();
+        item->touch();
         syncToRuntime(*project, *comp);
         return comp;
     }
@@ -393,7 +393,7 @@ bool AttenuationStore::rename(ProjectData* project,
         const QString previous = item->name();
         if (!project->registry().rename(item->guid(), displayName))
             return false;
-        item->markDirty();
+        item->touch();
         if (projectManager)
             emit projectManager->itemRenamed(item, previous);
     }
@@ -414,11 +414,10 @@ void AttenuationStore::notifyReferencesChanged(ProjectData* project,
     const auto* attenuation = findByGuid(project, guid);
     if (!attenuation) return;
     auto* item = attenuation->hostItem();
-    item->markDirty();
     syncToRuntime(*project, *attenuation);
     if (projectManager)
         for (const auto& propertyName : propertyNames)
-            emit projectManager->itemPropertyChanged(item, propertyName, originator);
+            projectManager->notifyItemPropertyChanged(item, propertyName, originator);
 
     QString error;
     const auto refs = references(project, *item, &error);
@@ -434,7 +433,7 @@ void AttenuationStore::notifyReferencesChanged(ProjectData* project,
     if (projectManager)
         for (auto* owner : owners)
             for (const auto& propertyName : propertyNames)
-                emit projectManager->itemPropertyChanged(owner, propertyName);
+                projectManager->notifyItemPropertyChanged(owner, propertyName);
 }
 
 bool AttenuationStore::applyBinding(ProjectManager* projectManager,
@@ -454,10 +453,9 @@ bool AttenuationStore::applyBinding(ProjectManager* projectManager,
     if (!locator || !PlayablePropertyAuthoringV1::restoreProperty(
             *item, *locator, propertyId, state, std::nullopt))
         return false;
-    item->markDirty();
     ProjectManager::resyncItemToRuntime(item);
     if (projectManager)
-        emit projectManager->itemPropertyChanged(item, QStringLiteral("attenuationRef"));
+        projectManager->notifyItemPropertyChanged(item, QStringLiteral("attenuationRef"));
     return true;
 }
 

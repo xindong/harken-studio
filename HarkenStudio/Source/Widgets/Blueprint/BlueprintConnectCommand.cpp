@@ -23,7 +23,7 @@ void emitChanged(ProjectItem* item, const QString& propName)
     if (!item) return;
     if (auto* project = ProjectManager::instance().currentProject())
         project->registry().touch(item->guid());
-    emit ProjectManager::instance().itemPropertyChanged(item, propName);
+    ProjectManager::instance().notifyItemPropertyChanged(item, propName);
 }
 
 harken::studio::project_schema::AuthoringGuid authoringGuid(const QUuid& guid)
@@ -130,12 +130,11 @@ bool restoreSendState(const std::optional<BusSendState>& state)
     auto& manager = ProjectManager::instance();
     auto* item = manager.findItemByGuid(state->bus);
     if (!item || !restoreBusSendState(*item, *state)) return false;
-    item->markDirty();
     if (auto* project = manager.currentProject())
         project->registry().touch(item->guid());
     ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
         harkenplayableproperties::PlayablePropertyIdV1::Sends));
-    emit manager.busChanged(item->guid(), QStringLiteral("send"));
+    manager.notifyBusChanged(item->guid(), QStringLiteral("send"));
     return true;
 }
 

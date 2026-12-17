@@ -198,9 +198,7 @@ protected:
         }
         for (const auto& entry : replacement) {
             auto* item = manager.findItemByGuid(entry.definition);
-            item->markDirty();
-            project->registry().touch(item->guid());
-            emit manager.itemPropertyChanged(item, QStringLiteral("fieldGroups"), originator_);
+            manager.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"), originator_);
         }
         originator_.clear();
         return true;
@@ -237,10 +235,9 @@ void notifyBusGain(ProjectItem& item, const QString& name, const QObject* origin
     auto& manager = ProjectManager::instance();
     auto& engine = AudioEngine::instance();
     engine.runtimeSyncCoordinator().markCurrentWorldMutation();
-    if (preview) emit manager.itemPropertyPreviewed(&item, name, originator);
+    if (preview) manager.notifyItemPropertyPreviewed(&item, name, originator);
     else {
-        item.markDirty();
-        emit manager.itemPropertyChanged(&item, name, originator);
+        manager.notifyItemPropertyChanged(&item, name, originator);
     }
 }
 

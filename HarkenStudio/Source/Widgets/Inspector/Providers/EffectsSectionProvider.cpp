@@ -394,8 +394,7 @@ private:
                     nullptr, name, ProjectItem::Type::Effect, folderPath, {}, command.get());
                 if (!created) return tr("Failed to create the Effect preset.");
                 created->comp<VEffect>()->definition = found->custom;
-                created->markDirty();
-                emit manager.itemPropertyChanged(created, QStringLiteral("parameters"));
+                manager.notifyItemPropertyChanged(created, QStringLiteral("parameters"));
                 found->mode = EffectMode::Preset;
                 found->effectGuid = created->guid();
                 found->custom = EffectDefinition{};

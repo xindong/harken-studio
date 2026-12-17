@@ -251,7 +251,15 @@ public:
     bool canDeleteEntries(const QList<ProjectItem*>& items,
                             const QList<PhysicalFolder*>& folders) const;
     bool isFolderDirty(const PhysicalFolder* folder) const;
+    bool isItemDirty(const ProjectItem& item) const;
     bool hasUnsavedChanges();
+    void notifyItemPropertyChanged(ProjectItem* item, const QString& propertyName,
+                                   const QObject* originator = nullptr);
+    void notifyItemPropertyPreviewed(ProjectItem* item, const QString& propertyName,
+                                     const QObject* originator = nullptr);
+    void notifyBusChanged(const QUuid& busGuid, const QString& propertyName,
+                          const QObject* originator = nullptr);
+    void notifyAllObjectsChanged();
     QSet<QString> bucketsWithPendingFileChanges() const;
     bool deleteEntries(const QList<ProjectItem*>& items, const QList<PhysicalFolder*>& folders);
 
@@ -616,6 +624,7 @@ signals:
 private:
     explicit ProjectManager(QObject* parent = nullptr);
     bool saveProjectInternal(bool relocateSources, QString* error);
+    void refreshSaveState();
     ~ProjectManager() override;
     void initializeRuntimeSync();
     void bindPreviewMediaContext();

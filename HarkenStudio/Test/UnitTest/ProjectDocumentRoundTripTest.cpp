@@ -987,7 +987,7 @@ TEST_F(ProjectDocumentRoundTripTest, RenamingAnAncestorDoesNotRewriteDescendantD
     for (auto it = pathsById_.cbegin(); it != pathsById_.cend(); ++it)
         modificationTimes.insert(it.key(), QFileInfo(it.value()).lastModified());
     ASSERT_TRUE(manager.renameItem(ancestor, QStringLiteral("RenamedMain")));
-    EXPECT_FALSE(segment->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*segment));
     ASSERT_TRUE(manager.saveProject());
     const auto renamedPaths = documentPathsById(projectDirectory_);
     for (auto it = pathsById_.cbegin(); it != pathsById_.cend(); ++it) {
@@ -1165,12 +1165,12 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
             ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
             ++editCount;
         }
-        EXPECT_TRUE(item->dirtyBit);
+        EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*item));
         edited.append(item->guid());
     }
     ASSERT_FALSE(edited.isEmpty());
     for (qsizetype i = 0; i < editCount; ++i) ASSERT_TRUE(undo.undo());
-    for (const auto& guid : edited) EXPECT_FALSE(manager.findItemByGuid(guid)->dirtyBit);
+    for (const auto& guid : edited) EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*manager.findItemByGuid(guid)));
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), original);
 
@@ -1197,7 +1197,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
     const auto authored = authoredItems();
     EXPECT_NE(saved, original);
     EXPECT_EQ(saved.value(projectPath_), original.value(projectPath_));
-    for (const auto& guid : edited) EXPECT_FALSE(manager.findItemByGuid(guid)->dirtyBit);
+    for (const auto& guid : edited) EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*manager.findItemByGuid(guid)));
     undo.clear();
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), saved);
@@ -1209,7 +1209,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
     for (const auto& guid : edited) {
         const auto* item = manager.findItemByGuid(guid);
         ASSERT_NE(item, nullptr);
-        EXPECT_FALSE(item->dirtyBit);
+        EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     }
     ASSERT_TRUE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), saved);
@@ -1251,16 +1251,16 @@ TEST_F(ProjectDocumentRoundTripTest, FailedObjectSaveRetainsEditsForRetryAndSubs
     EXPECT_FALSE(manager.saveProject());
     EXPECT_EQ(savedDocumentContent(), committed);
     EXPECT_EQ(readFile(projectPath_), committedRoot);
-    EXPECT_TRUE(item->dirtyBit);
+    EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     EXPECT_FALSE(undo.isClean());
     ASSERT_TRUE(CloseHandle(occupied));
     occupied = INVALID_HANDLE_VALUE;
     ASSERT_TRUE(manager.saveProject());
-    EXPECT_FALSE(item->dirtyBit);
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     EXPECT_TRUE(undo.isClean());
     EXPECT_NE(savedDocumentContent(), committed);
     ASSERT_TRUE(undo.undo());
-    EXPECT_TRUE(item->dirtyBit);
+    EXPECT_TRUE(harken::studio::ProjectManager::instance().isItemDirty(*item));
     ASSERT_TRUE(manager.saveProject());
     const auto restored = savedDocumentContent();
     EXPECT_EQ(restored.keys(), committed.keys());

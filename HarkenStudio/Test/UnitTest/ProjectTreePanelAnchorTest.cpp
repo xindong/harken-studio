@@ -203,7 +203,7 @@ TEST_F(ProjectTreePanelAnchorTest, RefreshedPresentationMatchesFreshRowsAcrossAu
 
     ASSERT_TRUE(pm.saveProject());
     verify("saved");
-    EXPECT_FALSE(container->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*container));
     EXPECT_FALSE(explorer.treeItemForProjectItem(container)->font(0).italic());
     ASSERT_TRUE(pm.setItemsColor({selectedLayer_, container}, 0));
     selection->mode = SelectionMode::Random;
@@ -249,8 +249,8 @@ TEST_F(ProjectTreePanelAnchorTest, ViewStateRemainsLocalAcrossSaveAndReopen)
     panel_->rebuildTree();
     EXPECT_FALSE(panel_->treeItemForProjectItem(contextLayer_)->isExpanded());
     EXPECT_TRUE(panel_->treeItemForProjectItem(nested)->isExpanded());
-    EXPECT_FALSE(contextLayer_->isDirtyObject());
-    EXPECT_FALSE(nested->isDirtyObject());
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*contextLayer_));
+    EXPECT_FALSE(harken::studio::ProjectManager::instance().isItemDirty(*nested));
     ASSERT_TRUE(pm.saveProject());
     EXPECT_EQ(documents(), saved);
 

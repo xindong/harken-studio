@@ -96,9 +96,11 @@ ActionResult ActionManager::execute(const QString& actionId,
                    << result.errorCode << result.errorMessage;
     }
 
-    if (result.success && !result.authoringWriteSet.isEmpty()) {
-        if (auto* project = ProjectManager::instance().currentProject())
-            project->registry().touch(result.authoringWriteSet);
+    if (result.success) {
+        if (auto* project = ProjectManager::instance().currentProject()) {
+            if (result.projectMetadataWrite) project->registry().touchAll();
+            else if (!result.authoringWriteSet.isEmpty()) project->registry().touch(result.authoringWriteSet);
+        }
     }
 
     if (result.success && def->undoable && result.undoFn) {
