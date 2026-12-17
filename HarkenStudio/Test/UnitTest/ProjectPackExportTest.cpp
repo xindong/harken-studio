@@ -826,7 +826,8 @@ TEST(ProjectPackExport, OptionalPackMetadataDataFollowsPublicationLifecycle)
                 EXPECT_NE(object.value(QStringLiteral("type")).toString(), QStringLiteral("Bus"));
         }
         EXPECT_TRUE(guids.contains(harken::studio::objectIdString(variable->runtimeId())));
-        EXPECT_TRUE(guids.contains(harken::studio::objectIdString(bindingVariable->runtimeId())));
+        EXPECT_EQ(guids.contains(harken::studio::objectIdString(bindingVariable->runtimeId())),
+                  row.value(QStringLiteral("name")) == QStringLiteral("Init"));
         if (row.value(QStringLiteral("name")) == QStringLiteral("Init")) {
             EXPECT_TRUE(guids.contains(harken::studio::objectIdString(project.busses.front().rootItem->runtimeId())));
             EXPECT_TRUE(guids.contains(harken::studio::objectIdString(unusedVariable->runtimeId())));
@@ -2627,8 +2628,18 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
         ASSERT_NO_FATAL_FAILURE(verifyActivation(live.path()));
     }
     const auto one = readFileBytes(live.filePath("One.bytes"));
+    const auto oneTime = QFileInfo(live.filePath("One.bytes")).lastModified();
+    opts.forceReexport = false;
     binding.curve.front().value = -12.0f;
     ASSERT_TRUE(mix->bindings.upsert(binding));
+    const auto layerChange = buildPersistedPackSet(project, root, opts);
+    ASSERT_TRUE(layerChange.success) << layerChange.error.toStdString();
+    EXPECT_EQ(layerChange.builtPackCount, 1);
+    EXPECT_NE(readFileBytes(live.filePath("Init.bytes")), oldInit);
+    EXPECT_EQ(readFileBytes(live.filePath("One.bytes")), one);
+    EXPECT_EQ(QFileInfo(live.filePath("One.bytes")).lastModified(), oneTime);
+    EXPECT_EQ(QFileInfo(live.filePath("Two.bytes")).lastModified(), oldTime);
+    opts.forceReexport = true;
     auto* master = project.busses.front().rootItem.get();
     master->comp<harken::studio::VMixNode>()->volume = -6.0f;
     master->playablePropertyPresence.Set(harkenplayableproperties::PlayablePropertyIdV1::Volume);
@@ -2636,7 +2647,7 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
     ASSERT_TRUE(sharedChange.success) << sharedChange.error.toStdString();
     for (const auto& warning : sharedChange.warnings)
         EXPECT_TRUE(initial.warnings.contains(warning)) << warning.toStdString();
-    EXPECT_EQ(sharedChange.builtPackCount, 1);
+    EXPECT_EQ(sharedChange.builtPackCount, 2);
     EXPECT_EQ(sharedChange.removedPackCount, 0);
     EXPECT_NE(readFileBytes(live.filePath("One.bytes")), one);
     EXPECT_EQ(readFileBytes(live.filePath("Two.bytes")), oldTwo);
@@ -2645,10 +2656,11 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
     EXPECT_EQ(readFileBytes(live.filePath("Init.json")), oldInitPackMetadata);
     EXPECT_EQ(QFileInfo(live.filePath("Init.json")).lastModified(), oldInitPackMetadataTime);
     EXPECT_EQ(QFileInfo(live.filePath("Two.bytes")).lastModified(), oldTime);
-    EXPECT_EQ(readFileBytes(live.filePath("Init.bytes")), oldInit);
-    EXPECT_EQ(QFileInfo(live.filePath("Init.bytes")).lastModified(), oldInitTime);
+    const auto updatedInit = readFileBytes(live.filePath("Init.bytes"));
+    EXPECT_NE(updatedInit, oldInit);
+    EXPECT_NE(QFileInfo(live.filePath("Init.bytes")).lastModified(), oldInitTime);
     const auto packs = readPublication(live.path(), {}, true, sharedChange.artifacts);
-    EXPECT_EQ(findByName(packs, "Init"), findByName(old, "Init"));
+    EXPECT_NE(findByName(packs, "Init"), findByName(old, "Init"));
     EXPECT_TRUE(findByName(packs, "Two").isEmpty());
     const auto inventory = readPublication(live.path(), {}, false);
     EXPECT_EQ(findByName(inventory, "Two"), findByName(old, "Two"));
@@ -2667,7 +2679,7 @@ void verifyPartialPublication(const QString& directory, void (*verifyActivation)
     EXPECT_EQ(readFileBytes(live.filePath("Init.json")), oldInitPackMetadata);
     EXPECT_EQ(QFileInfo(live.filePath("Init.json")).lastModified(), oldInitPackMetadataTime);
     EXPECT_EQ(QFileInfo(live.filePath("Two.bytes")).lastModified(), oldTime);
-    EXPECT_EQ(readFileBytes(live.filePath("Init.bytes")), oldInit);
+    EXPECT_EQ(readFileBytes(live.filePath("Init.bytes")), updatedInit);
     registry.clear();
 }
 

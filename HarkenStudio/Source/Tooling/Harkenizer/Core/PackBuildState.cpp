@@ -141,7 +141,7 @@ void PackBuildState::select(const ProjectPackExporter::ExportOptions& options, c
     objectCount_ = mediaCount_ = residentMediaCount_ = actionCount_ = 0;
     inputsReady_ = false;
     reusable_ = false;
-    retainedInitUpdated_ = false;
+    writtenPaths_.clear();
     deriveInputs();
     for (auto pack = publicationInputs_.cbegin(); pack != publicationInputs_.cend(); ++pack) {
         savedPackMatches(pack.key());
@@ -483,16 +483,11 @@ void PackBuildState::applyCounts(ExportResult& result) const
     result.actionCount = actionCount_;
 }
 
-void PackBuildState::planPackMetadata(const QString& path, const QJsonObject& metadata)
+void PackBuildState::planPack(const QString& path, const QJsonObject& metadata, bool writePack, bool writeMetadata)
 {
     metadataInputs_.insert(path, digest(metadata));
-}
-
-void PackBuildState::planRetainedInitUpdate(const QString& path, quint64 revision, const QJsonObject& metadata)
-{
-    retainedInitUpdated_ = true;
-    publicationInputs_.insert(path, digest({{QStringLiteral("retainedInitRevision"), QString::number(revision)}}));
-    metadataInputs_.insert(path, digest(metadata));
+    if (writePack) writtenPaths_.insert(path);
+    if (writeMetadata) writtenPaths_.insert(packMetadataPath(path));
 }
 
 QJsonObject PackBuildState::publicationPlan() const
@@ -504,20 +499,16 @@ QJsonObject PackBuildState::publicationPlan() const
         if (fingerprint.isEmpty()) continue;
         const bool selectedInit = options_.updateSelectedOnly && packPath == QStringLiteral("Init.bytes");
         if (selectedInit && !metadataInputs_.contains(packPath)) continue;
-        const bool retainedInit = selectedInit && retainedInitUpdated_;
-        const auto previousPack = packs_.value(packPath).toObject();
-        const bool inputChanged = previousPack.value(QStringLiteral("publicationInput")).toString() != fingerprint;
-        const auto previousMetadata = previousPack.value(QStringLiteral("publicationMetadataInput")).toString();
+        const auto previousMetadata = packs_.value(packPath).toObject().value(QStringLiteral("publicationMetadataInput")).toString();
         const auto metadataInput = metadataInputs_.value(packPath, previousMetadata);
         const auto external = externalByPack_.value(packPath);
         QJsonObject pack{
             {QStringLiteral("input"), fingerprint},
-            {QStringLiteral("needsWrite"), retainedInit || options_.forceReexport || inputChanged || !savedPackMatches(packPath)},
+            {QStringLiteral("needsWrite"), writtenPaths_.contains(packPath)},
             {QStringLiteral("companion"), QJsonObject{
                 {QStringLiteral("path"), packMetadataPath(packPath)},
                 {QStringLiteral("input"), metadataInput},
-                {QStringLiteral("needsWrite"), !retainedInit && (options_.forceReexport || metadataInput.isEmpty()
-                    || metadataInput != previousMetadata || !savedPackMetadataMatches(packPath))}}},
+                {QStringLiteral("needsWrite"), writtenPaths_.contains(packMetadataPath(packPath))}}},
             {QStringLiteral("embeddedMedia"), embeddedByPack_.value(packPath)},
             {QStringLiteral("externalMedia"), QJsonArray::fromStringList(external.keys())}};
         QJsonArray paths;

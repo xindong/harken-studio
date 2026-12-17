@@ -998,7 +998,7 @@ harken::studio::build::PackResult ValidateCanonicalInitDependency(
         }
         if (found || edge.required01 != 1 ||
             edge.prerequisitePackStableId != expectedInitPackStableId ||
-            edge.expectedPrerequisiteContentRevision == 0 || edge.reserved0 != 0) {
+            edge.reserved0 != 0) {
             return harken::studio::build::kPackInvalid;
         }
         found = true;
@@ -1098,6 +1098,9 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
                            ? harken::studio::build::kPackResidentCapacity
                            : harken::studio::build::kPackInvalid;
             }
+            if (partitionHeader.bodyVintage == kCurrentWorldBodyVintageV21 &&
+                header.packKind != HK_PACK_KIND_INIT && body.ProductionView()->variableCount != 0)
+                return kPackInvalid;
             const WorldInstallStatus validation =
                 detail::ValidateCurrentWorldPartitionLocalV1(*body.ProductionView());
             if (validation == WorldInstallStatus::InvalidFormat ||
@@ -1359,9 +1362,7 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
                 return harken::studio::build::kPackInvalid;
             }
             if (header.packKind == HK_PACK_KIND_INIT &&
-                (definition.desc.targetScopeKind == harken::studio::types::kTargetScopeVoice ||
-                 definition.desc.targetScopeKind ==
-                     harken::studio::types::kTargetScopeVoiceEffectParam)) {
+                definition.desc.targetScopeKind == harken::studio::types::kTargetScopeVoiceEffectParam) {
                 return harken::studio::build::kPackInvalid;
             }
             image.bindingDefinitions.push_back(definition);
@@ -1378,12 +1379,6 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
             if (attachment.scopeKind ==
                     harken::studio::types::kTargetScopeVoiceEffectParam ||
                 attachment.scopeKind >
-                    harken::studio::types::kTargetScopeBusEffectParam) {
-                return harken::studio::build::kPackInvalid;
-            }
-            if (header.packKind == HK_PACK_KIND_INIT &&
-                attachment.scopeKind != harken::studio::types::kTargetScopeBus &&
-                attachment.scopeKind !=
                     harken::studio::types::kTargetScopeBusEffectParam) {
                 return harken::studio::build::kPackInvalid;
             }
@@ -1423,29 +1418,6 @@ harken::studio::build::PackResult ParsePackCanonicalImage(const std::uint8_t* by
     }
     if (!image.hasRequirement) {
         return harken::studio::build::kPackInvalid;
-    }
-    const std::uint32_t maxBindingScope = harken::studio::types::kTargetScopeBusEffectParam;
-    for (const auto& definition : image.bindingDefinitions) {
-        if (definition.desc.targetScopeKind > maxBindingScope) {
-            return harken::studio::build::kPackInvalid;
-        }
-        if (header.packKind == HK_PACK_KIND_INIT &&
-            (definition.desc.targetScopeKind == harken::studio::types::kTargetScopeVoice ||
-             definition.desc.targetScopeKind ==
-                 harken::studio::types::kTargetScopeVoiceEffectParam)) {
-            return harken::studio::build::kPackInvalid;
-        }
-    }
-    for (const auto& attachment : image.bindingAttachments) {
-        if (attachment.scopeKind > maxBindingScope ||
-            attachment.scopeKind == harken::studio::types::kTargetScopeVoiceEffectParam) {
-            return harken::studio::build::kPackInvalid;
-        }
-        if (header.packKind == HK_PACK_KIND_INIT &&
-            attachment.scopeKind != harken::studio::types::kTargetScopeBus &&
-            attachment.scopeKind != harken::studio::types::kTargetScopeBusEffectParam) {
-            return harken::studio::build::kPackInvalid;
-        }
     }
     const bool sharedResidentOwner =
         header.packKind == HK_PACK_KIND_CANONICAL_CONTENT &&
