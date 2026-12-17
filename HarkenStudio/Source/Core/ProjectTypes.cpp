@@ -35,6 +35,8 @@ const PhysicalFolder* findFolderChild(const PhysicalFolder* parent, const QStrin
     return nullptr;
 }
 
+}
+
 std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item)
 {
     std::vector<MediaFileRef> result;
@@ -57,8 +59,6 @@ std::vector<MediaFileRef> mediaFilesForItem(const ProjectItem& item)
     for (auto it = sound->sources.localized.cbegin(); it != sound->sources.localized.cend(); ++it)
         append(it.value(), it.key());
     return result;
-}
-
 }
 
 ProjectData::RegistryHolder::RegistryHolder()

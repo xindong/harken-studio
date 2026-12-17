@@ -165,6 +165,10 @@ public:
     ProjectItem* callable(ProjectItem::Type type, const QString& name) const;
     const std::vector<ObjectReference>& referencesFrom(const QUuid& guid) const;
     const std::vector<ObjectReference>& referencesTo(const QUuid& guid) const;
+    const std::vector<uint32_t>& mediaReferencesFrom(const QUuid& guid) const;
+    const std::vector<QUuid>& mediaOwners(uint32_t sourceId) const;
+    bool isMediaReferenced(uint32_t sourceId) const;
+    quint64 mediaRevision() const { return mediaRevision_; }
     QString displayName(const QUuid& guid) const;
 
     bool empty() const { return entries_.isEmpty(); }
@@ -254,6 +258,7 @@ private:
     void unregisterSubobjects(const QUuid& ownerGuid);
     void refreshReferencesUnchecked(const ProjectItem* item);
     void removeForwardReferences(const QUuid& sourceGuid);
+    void setMediaReferences(const QUuid& guid, const std::vector<uint32_t>& sourceIds);
     void updateBucketIndices(const std::vector<ProjectFileBinding>& bucket, size_t fromIndex);
     void beginChange();
     void record(ChangeKind kind, const QUuid& guid);
@@ -270,6 +275,9 @@ private:
     QHash<QUuid, size_t> rootBindingIndices_;
     QHash<QUuid, ForwardRefBucket> forwardRefs_;
     QHash<QUuid, ReverseRefBucket> reverseRefs_;
+    QHash<QUuid, std::vector<uint32_t>> mediaFrom_;
+    QHash<uint32_t, std::vector<QUuid>> mediaOwners_;
+    quint64 mediaRevision_ = 0;
     quint64 revision_ = 0;
     quint64 horizon_ = 0;
     std::deque<JournalEntry> journal_;

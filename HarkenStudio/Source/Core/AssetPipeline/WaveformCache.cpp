@@ -8,6 +8,7 @@
 #include "WaveformAnalysis.h"
 #include "Utils/AudioFileReader.h"
 
+#include "../ObjectRegistry.h"
 #include "../ProjectTypes.h"
 
 #include <QFile>
@@ -1280,10 +1281,13 @@ QFuture<int> WaveformCache::rebuildAllAsync(const ProjectData* project,
 
     QStringList audioPaths;
     QSet<uint32_t> sourceIDs;
-    for (const auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        for (uint32_t sourceID : getOwnedMedia(binding->rootItem.get()))
-            sourceIDs.insert(sourceID);
+    const ObjectRegistry& registry = project->registry();
+    for (const ProjectItem* item : registry.itemsOfType(ProjectItem::Type::Sound)) {
+        if (!item) continue;
+        for (uint32_t sourceID : registry.mediaReferencesFrom(item->guid())) {
+            if (sourceID != 0)
+                sourceIDs.insert(sourceID);
+        }
     }
     for (uint32_t sourceID : sourceIDs) {
         const AssetInfo* asset = AssetRegistry::instance().getAsset(sourceID);

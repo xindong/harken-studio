@@ -154,11 +154,7 @@ private:
 
     bool isSourceFileMissing(const AssetInfo& info) const;
     bool isReferencedByAnyObject(uint32_t sourceID) const;
-
-    void rebuildReferenceCache() const;
-    void invalidateReferenceCache();
-    mutable QHash<uint32_t, bool> referenceCache_;
-    mutable bool referenceCacheValid_ = false;
+    quint64 currentMediaRevision() const;
 
     MediaStatus computeStatusInternal(uint32_t sourceID, ProjectPlatformId platform) const;
     void rebuildStatusCache(ProjectPlatformId platform = {}) const;
@@ -166,6 +162,7 @@ private:
     mutable QHash<uint32_t, MediaStatus> statusCache_;
     mutable bool statusCacheValid_ = false;
     mutable ProjectPlatformId statusCachePlatform_ = {};
+    mutable quint64 statusCacheMediaRevision_ = 0;
 
     std::atomic<bool> asyncRefreshRunning_{false};
     QFutureWatcherBase* sourceRefreshWatcher_ = nullptr;

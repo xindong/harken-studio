@@ -2,6 +2,7 @@
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
 #include "IPCServerInternal.h"
+#include "../ObjectRegistry.h"
 #include "AudioEngine.h"
 #include "AssetPipeline/PathUtils.h"
 #include "AssetPipeline/WaveformCache.h"
@@ -740,8 +741,20 @@ QJsonObject IPCServer::handleGetUnusedAssets(const QJsonObject& )
     if (!project)
         return errorResponse("NO_PROJECT", "No project is open");
 
-    ProjectPackExporter exporter;
-    QJsonArray unused = exporter.FindUnusedAssetsJson(*project);
+    const ObjectRegistry& registry = project->registry();
+    const auto media = AssetRegistry::instance().buildSnapshot(
+        QFileInfo(project->projectPath).absolutePath(), project->platforms);
+    QJsonArray unused;
+    for (const auto& asset : media.assets) {
+        if (registry.isMediaReferenced(asset.sourceID))
+            continue;
+        unused.append(QJsonObject{
+            {QStringLiteral("sourceID"),
+             QStringLiteral("0x%1").arg(asset.sourceID, 8, 16, QChar('0'))},
+            {QStringLiteral("name"), asset.relativePath},
+            {QStringLiteral("path"), asset.relativePath}
+        });
+    }
 
     QJsonObject result;
     result["unusedAssets"] = unused;

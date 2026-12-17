@@ -8,6 +8,7 @@
 #include "WaveformCache.h"
 #include "Core/Build/PackagingBridge.h"
 #include "../ProjectManager.h"
+#include "../ObjectRegistry.h"
 #include "../PlatformContextService.h"
 #include <QFutureWatcher>
 
@@ -95,25 +96,10 @@ MediaPool::MediaPool(QObject* parent)
     connect(&pm, &ProjectManager::externalFilesAdded, this, &MediaPool::synchronizeSourceFiles);
     connect(&pm, &ProjectManager::externalFilesRemoved, this, &MediaPool::synchronizeSourceFiles);
     connect(&pm, &ProjectManager::externalFilesModified, this, &MediaPool::synchronizeSourceFiles);
-    connect(&pm, &ProjectManager::itemCreated, this, [this](ProjectItem*) {
-        invalidateReferenceCache();
-    });
-    connect(&pm, &ProjectManager::itemDeleted, this, [this](ProjectItem*) {
-        invalidateReferenceCache();
-    });
-    connect(&pm, &ProjectManager::itemMoved, this, [this](ProjectItem*, ProjectItem*, ProjectItem*) {
-        invalidateReferenceCache();
-    });
-    connect(&pm, &ProjectManager::itemPropertyChanged, this,
-            [this](ProjectItem*, const QString& propertyName) {
-        if (propertyName == QStringLiteral("sources"))
-            invalidateReferenceCache();
-    });
     connect(&pm, &ProjectManager::projectOpened, this, [this](ProjectData*) {
-        referenceCache_.clear();
-        referenceCacheValid_ = false;
         statusCache_.clear();
         statusCacheValid_ = false;
+        statusCacheMediaRevision_ = 0;
         ++cacheGeneration_;
         synchronizeSourceFilesAsync(ProjectManager::instance().fileWatcher()->sourceFiles());
         refreshStatusCacheAsync();
@@ -130,10 +116,9 @@ MediaPool::MediaPool(QObject* parent)
         deferredStatusRefresh_ = false;
         ++sourceFileGeneration_;
         ++sourceRefreshGeneration_;
-        referenceCache_.clear();
-        referenceCacheValid_ = false;
         statusCache_.clear();
         statusCacheValid_ = false;
+        statusCacheMediaRevision_ = 0;
         ++cacheGeneration_;
     });
 
@@ -226,6 +211,8 @@ QVector<MediaInfo> MediaPool::getMediaByStatus(MediaStatus status) const
 MediaStatus MediaPool::computeStatus(uint32_t sourceID, ProjectPlatformId platform) const
 {
     if (platform.isNull()) platform = PlatformContextService::instance().context().primary;
+    if (statusCacheMediaRevision_ != currentMediaRevision())
+        ensureStatusCacheValid(platform);
     if (statusCacheValid_ && statusCachePlatform_ == platform) {
         auto it = statusCache_.find(sourceID);
         if (it != statusCache_.end())
@@ -252,6 +239,8 @@ MediaStatus MediaPool::computeStatusInternal(uint32_t sourceID, ProjectPlatformI
 
 MediaStatus MediaPool::cachedStatus(uint32_t sourceID) const
 {
+    if (statusCacheMediaRevision_ != currentMediaRevision())
+        ensureStatusCacheValid(PlatformContextService::instance().context().primary);
     auto it = statusCache_.find(sourceID);
     if (statusCachePlatform_ == PlatformContextService::instance().context().primary
         && it != statusCache_.end())
@@ -272,7 +261,8 @@ QMap<uint32_t, MediaStatus> MediaPool::batchGetStatus(
 int MediaPool::rescan(ProjectPlatformId platform)
 {
     if (platform.isNull()) platform = PlatformContextService::instance().context().primary;
-    invalidateReferenceCache();
+    statusCacheValid_ = false;
+    ++cacheGeneration_;
     const int queued = AssetRegistry::instance().getAllSourceIDs().size();
     refreshStatusCacheAsync(platform);
     return queued;
@@ -429,43 +419,22 @@ bool MediaPool::isSourceFileMissing(const AssetInfo& info) const
 
 bool MediaPool::isReferencedByAnyObject(uint32_t sourceID) const
 {
-    if (!referenceCacheValid_)
-        rebuildReferenceCache();
-
-    return referenceCache_.value(sourceID, false);
+    const ProjectData* project = ProjectManager::instance().currentProject();
+    if (!project || sourceID == 0)
+        return false;
+    return project->registry().isMediaReferenced(sourceID);
 }
 
-
-void MediaPool::rebuildReferenceCache() const
+quint64 MediaPool::currentMediaRevision() const
 {
-    referenceCache_.clear();
-
-    ProjectData* project = ProjectManager::instance().currentProject();
-    if (!project) {
-        referenceCacheValid_ = true;
-        return;
-    }
-
-    for (const auto* binding : project->allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        for (uint32_t sourceID : getOwnedMedia(binding->rootItem.get()))
-            referenceCache_[sourceID] = true;
-    }
-
-    referenceCacheValid_ = true;
-    qDebug() << "[MediaPool] Reference cache rebuilt:" << referenceCache_.size() << "referenced sourceIDs";
-}
-
-void MediaPool::invalidateReferenceCache()
-{
-    referenceCacheValid_ = false;
-    statusCacheValid_ = false;
-    ++cacheGeneration_;
+    const ProjectData* project = ProjectManager::instance().currentProject();
+    return project ? project->registry().mediaRevision() : 0;
 }
 
 
 void MediaPool::rebuildStatusCache(ProjectPlatformId platform) const
 {
+    const quint64 mediaRevision = currentMediaRevision();
     statusCache_.clear();
     QList<uint32_t> ids = AssetRegistry::instance().getAllSourceIDs();
     statusCache_.reserve(ids.size());
@@ -475,12 +444,14 @@ void MediaPool::rebuildStatusCache(ProjectPlatformId platform) const
     }
 
     statusCachePlatform_ = platform;
+    statusCacheMediaRevision_ = mediaRevision;
     statusCacheValid_ = true;
 }
 
 void MediaPool::ensureStatusCacheValid(ProjectPlatformId platform) const
 {
-    if (!statusCacheValid_ || statusCachePlatform_ != platform) {
+    if (!statusCacheValid_ || statusCachePlatform_ != platform
+        || statusCacheMediaRevision_ != currentMediaRevision()) {
         rebuildStatusCache(platform);
     }
 }
@@ -498,11 +469,12 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
     if (!asyncRefreshRunning_.compare_exchange_strong(expected, true))
         return;
 
-    if (!referenceCacheValid_)
-        rebuildReferenceCache();
-
-    QHash<uint32_t, bool> refCacheSnapshot = referenceCache_;
+    const quint64 mediaRevision = currentMediaRevision();
     QList<uint32_t> ids = AssetRegistry::instance().getAllSourceIDs();
+    QHash<uint32_t, bool> refCacheSnapshot;
+    refCacheSnapshot.reserve(ids.size());
+    for (uint32_t id : ids)
+        refCacheSnapshot.insert(id, isReferencedByAnyObject(id));
     QString projRoot = projectRoot();
 
     auto mediaSnapshot = AssetRegistry::instance().buildSnapshot(false);
@@ -512,7 +484,7 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
 
     const auto future = QtConcurrent::run([this, platform, ids, refCacheSnapshot,
                        mediaSnapshot = std::move(mediaSnapshot), projRoot, startGeneration,
-                       sourceGeneration](QPromise<void>& promise) mutable {
+                       sourceGeneration, mediaRevision](QPromise<void>& promise) mutable {
         bool publicationQueued = false;
         const auto finish = qScopeGuard([&] {
             if (!publicationQueued)
@@ -551,16 +523,17 @@ void MediaPool::refreshStatusCacheAsync(ProjectPlatformId platform)
         }
 
         QMetaObject::invokeMethod(this, [this, platform, startGeneration, sourceGeneration,
-                                       cache = std::move(newCache)]() {
+                                       mediaRevision, cache = std::move(newCache)]() {
             if (sourceGeneration != sourceFileGeneration_)
                 return;
-            if (cacheGeneration_ != startGeneration) {
+            if (cacheGeneration_ != startGeneration || mediaRevision != currentMediaRevision()) {
                 asyncRefreshRunning_.store(false);
                 refreshStatusCacheAsync();
                 return;
             }
             statusCache_ = std::move(cache);
             statusCachePlatform_ = platform;
+            statusCacheMediaRevision_ = mediaRevision;
             statusCacheValid_ = true;
             asyncRefreshRunning_.store(false);
             emit statusCacheRefreshed();
