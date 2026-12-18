@@ -223,7 +223,7 @@ struct SignalPackProvider {
     static void Release(void*, std::uint64_t, VnPackByteSpan) {}
 };
 
-std::vector<std::uint8_t> SignalContentPack(std::uint64_t revision, float sendDb) {
+std::vector<std::uint8_t> SignalContentPack(std::uint64_t revision, float sendDb, float attackMs = kDuckingDefaultAttackMs) {
     using namespace harkentest::packfoundation;
     const auto bus = Bus2RuntimeBusFixture();
     SignalRelationV1 relation;
@@ -232,6 +232,7 @@ std::vector<std::uint8_t> SignalContentPack(std::uint64_t revision, float sendDb
     relation.target.stableId = VN_OBJECT_ID(0, 2);
     relation.sendGainDb = sendDb;
     SignalReceiverV1 receiver;
+    receiver.attackMs = attackMs;
     receiver.target = relation.target;
     ContainerWorldInstallViewV1 world;
     world.sourceBodyVintage = kCurrentWorldBodyVintageV20;
@@ -262,6 +263,113 @@ std::vector<std::uint8_t> SignalContentPack(std::uint64_t revision, float sendDb
     builder.AddEntry(HK_PACK_ENTRY_KIND_PACK_DEPENDENCY_EDGE, VnObjectId{},
         DependencyPayload(kInitPackStableId, 1, bus.triple), HK_PACK_PACK_DEPENDENCY_EDGE_VINTAGE);
     return builder.Build();
+}
+
+struct SignalPackSet {
+    static constexpr std::uint32_t capacity = 7;
+    std::array<SignalPackProvider, capacity> providers{};
+    std::array<VnPackHandle, capacity> handles{};
+    std::uint64_t revision = 0;
+
+    SignalPackSet() {
+        providers[0].bytes = harkentest::BuildMasterBus2InitBytes();
+        providers[1].bytes = SignalContentPack(1, 0);
+    }
+
+    VnResult Publish(std::uint32_t count) {
+        using namespace harkentest::packfoundation;
+        if (count > capacity) return VN_INVALID_ARG;
+        std::array<VnCanonicalPackSetMemberV2, capacity> members{};
+        std::array<VnCanonicalPackSetMemberResultV1, capacity> rows{};
+        for (std::uint32_t i = 0; i < count; ++i) {
+            auto& member = members[i];
+            member.structSize = sizeof(member);
+            auto& source = member.source;
+            source.structSize = sizeof(source);
+            source.packKind = i == 0 ? VN_CANONICAL_PACK_SET_MEMBER_INIT : VN_CANONICAL_PACK_SET_MEMBER_CONTENT;
+            source.packStableId = i == 0 ? kInitPackStableId : kResidentPackStableId + i - 1;
+            source.expectedHandle = handles[i];
+            rows[i].structSize = sizeof(rows[i]);
+            if (i >= 2 && !handles[i]) {
+                std::uint64_t bodyBytes{};
+                providers[i].bytes = BuildContentWithInitDependency(source.packStableId, 1,
+                    kInitPackStableId, 1, Bus2RuntimeBusFixture().triple, &bodyBytes);
+            }
+            member.operation = providers[i].bytes.empty() ? VN_PACK_MEMBER_KEEP : VN_PACK_MEMBER_CONTENT;
+            if (member.operation == VN_PACK_MEMBER_KEEP) continue;
+            source.flags = VN_CANONICAL_PACK_SET_MEMBER_PROVIDER;
+            source.providerUserData = &providers[i];
+            source.provide = SignalPackProvider::Read;
+            source.release = SignalPackProvider::Release;
+        }
+        VnCanonicalPackSetActivationDescV2 desc{};
+        desc.structSize = sizeof(desc);
+        desc.expectedCurrentInitHandle = handles[0];
+        desc.baseSetRevision = revision;
+        desc.setRevision = revision + 1;
+        desc.memberCount = desc.outputMemberCapacity = count;
+        desc.memberStructSize = sizeof(members[0]);
+        desc.members = members.data();
+        desc.outputMemberStructSize = sizeof(rows[0]);
+        desc.outputMembers = rows.data();
+        VnCanonicalPackSetActivationReportV1 report{};
+        report.structSize = sizeof(report);
+        const auto result = Vn_ActivateCanonicalPackSetV2(&desc, &report);
+        if (result == VN_OK) {
+            ++revision;
+            for (std::uint32_t i = 0; i < capacity; ++i) {
+                handles[i] = rows[i].handle;
+                providers[i].bytes.clear();
+            }
+        }
+        return result;
+    }
+};
+
+TEST(PackSignalRelation, UnrelatedPackBurstDoesNotExhaustBusTopologyBeforeRender) {
+    auto config = harkentest::MakeNullConfig(2, 64, 48000);
+    config.maxPacks = 16;
+    config.topologyPlanPoolCapacity = 4;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    SignalPackSet packs;
+    ASSERT_EQ(packs.Publish(2), VN_OK);
+    session.Engine()->nullBackend.Pump(1);
+    for (std::uint32_t count = 3; count <= SignalPackSet::capacity; ++count)
+        ASSERT_EQ(packs.Publish(count), VN_OK) << count;
+    for (std::uint32_t count = SignalPackSet::capacity - 1; count > 0; --count)
+        ASSERT_EQ(packs.Publish(count), VN_OK) << count;
+    session.Engine()->nullBackend.Pump(1);
+    EXPECT_EQ(session.Engine()->buses.InstalledSignals(), nullptr);
+}
+
+TEST(PackSignalRelation, ReceiverChangesStillRequireCapacityAndRetryAfterRender) {
+    auto config = harkentest::MakeNullConfig(2, 64, 48000);
+    config.topologyPlanPoolCapacity = 2;
+    harkentest::EngineSession session(config);
+    ASSERT_EQ(session.InitResult(), VN_OK);
+    auto& engine = *session.Engine();
+    SignalPackSet packs;
+    ASSERT_EQ(packs.Publish(2), VN_OK);
+    engine.nullBackend.Pump(1);
+    packs.providers[1].bytes = SignalContentPack(2, 0, 10);
+    ASSERT_EQ(packs.Publish(2), VN_OK);
+    ASSERT_NE(engine.acceptedSignalPlan, nullptr);
+    const auto world = engine.acceptedSignalPlan->WorldIdentity();
+    ASSERT_EQ(packs.Publish(3), VN_OK);
+    packs.providers[1].bytes = SignalContentPack(3, 0, 20);
+    EXPECT_EQ(packs.Publish(3), VN_BACKPRESSURE);
+    const auto checkAttack = [&](float expected) {
+        const auto& plan = engine.acceptedSignalPlan;
+        ASSERT_NE(plan, nullptr);
+        ASSERT_EQ(plan->RelationCount(), 1u);
+        EXPECT_FLOAT_EQ(plan->NodeDefinition(plan->Relations().front().target).attackMs, expected);
+    };
+    checkAttack(10);
+    engine.nullBackend.Pump(1);
+    ASSERT_EQ(packs.Publish(3), VN_OK);
+    checkAttack(20);
+    EXPECT_EQ(engine.acceptedSignalPlan->WorldIdentity(), world);
 }
 
 TEST(PackSignalRelation, FullSetAndContentOnlyPublicationUseOneCommandAndClearOnUnload) {
