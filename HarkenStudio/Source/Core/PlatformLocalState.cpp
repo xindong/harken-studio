@@ -9,6 +9,7 @@
 #include "ProjectTypes.h"
 #include "SoundSourceSemantics.h"
 #include "VariableConsumerSemanticsPrivate.h"
+#include "CommandErrors.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -138,7 +139,7 @@ ActionResult commitSources(const ProjectItem& item, const SoundSources& sources,
 
 ActionResult unavailable()
 {
-    return {false, {}, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Platform value is unavailable")};
+    return {false, {}, CommandError::kInvalidArguments, QStringLiteral("Platform value is unavailable")};
 }
 
 template <typename Payload>

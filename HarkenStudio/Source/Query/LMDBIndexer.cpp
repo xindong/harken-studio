@@ -1,7 +1,6 @@
 
 #include "LMDBIndexer.h"
 #include "LMDBService.h"
-#include "../Core/IPC/LegacySessionHandles.h"
 #include "../Core/ItemTypeCatalog.h"
 #include "../Core/ProjectTypes.h"
 
@@ -87,12 +86,11 @@ QStringList LMDBIndexer::generateTrigrams(const QString& word)
 }
 
 
-static uint32_t legacyHandle(const ProjectItem* item, const ProjectData* project)
+static uint32_t legacyHandle(const ProjectItem* item, const ProjectData*)
 {
     if (!item) return 0;
-    return project
-        ? LegacySessionHandles::handleFor(project, item)
-        : LegacySessionHandles::handleForCurrentProject(item);
+    const uint32_t hash = static_cast<uint32_t>(qHash(item->guid()));
+    return hash ? hash : 1u;
 }
 
 QByteArray LMDBIndexer::packObjectMeta(uint32_t oid, const ProjectItem* item, const QString& searchText)

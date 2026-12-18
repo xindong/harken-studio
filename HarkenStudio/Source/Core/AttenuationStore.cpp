@@ -10,6 +10,7 @@
 #include "ProjectManager.h"
 #include "NameValidator.h"
 #include "RuntimeBridge/ProjectSyncBridge.h"
+#include "CommandErrors.h"
 
 #include <algorithm>
 #include <map>
@@ -42,8 +43,18 @@ ProjectItem* findAttenuationItemByGuid(ProjectData& project, const QUuid& guid)
 
 ProjectItem* findAttenuationItemByName(ProjectData& project, const QString& name)
 {
-    ProjectItem* item = project.findItemBySelector(name, ProjectItem::Type::Attenuation);
-    return (item && item->type == ProjectItem::Type::Attenuation) ? item : nullptr;
+    const QString key = trimmedName(name).normalized(QString::NormalizationForm_C);
+    if (key.isEmpty())
+        return nullptr;
+    ProjectItem* match = nullptr;
+    for (ProjectItem* item : project.registry().itemsOfType(ProjectItem::Type::Attenuation)) {
+        if (!item) continue;
+        if (item->name().normalized(QString::NormalizationForm_C).compare(key, Qt::CaseInsensitive) != 0)
+            continue;
+        if (match) return nullptr;
+        match = item;
+    }
+    return match;
 }
 
 ProjectItem* createItem(ProjectData& project, const AttenuationSnapshot& def)
@@ -466,14 +477,14 @@ ActionResult AttenuationStore::edit(ProjectManager* projectManager, VAttenuation
                                    const QObject* originator)
 {
     if (!projectManager || !attenuation.hostItem())
-        return {false, {}, "INVALID_PROJECT", "Attenuation has no project owner"};
+        return {false, {}, CommandError::kInvalidProject, "Attenuation has no project owner"};
     const QJsonObject before = attenuation.toJson();
     VAttenuation candidate;
     if (!candidate.fromJson(before))
-        return {false, {}, "INVALID_PROJECT", "Invalid stored Attenuation fields"};
+        return {false, {}, CommandError::kInvalidProject, "Invalid stored Attenuation fields"};
     for (auto field = fields.begin(); field != fields.end(); ++field)
         if (!candidate.setField(field.key(), field.value().toVariant()))
-            return {false, {}, "INVALID_PARAM", "Invalid Attenuation field: " + field.key()};
+            return {false, {}, CommandError::kInvalidArguments, "Invalid Attenuation field: " + field.key()};
     const QJsonObject after = candidate.toJson();
     const QUuid guid = attenuation.hostItem()->guid();
     ActionResult result;

@@ -139,6 +139,8 @@ struct ObjectChanges
     QSet<QUuid> moved;
     QSet<QUuid> renamed;
     QSet<QUuid> touched;
+    bool project = false;
+    bool folders = false;
     bool complete = true;
 
     bool empty() const;
@@ -174,6 +176,7 @@ public:
     const std::vector<uint32_t>& mediaReferencesFrom(const QUuid& guid) const;
     const std::vector<QUuid>& mediaOwners(uint32_t sourceId) const;
     bool isMediaReferenced(uint32_t sourceId) const;
+    QList<uint32_t> referencedMedia() const { return mediaOwners_.keys(); }
     quint64 mediaRevision() const { return mediaRevision_; }
     QString displayName(const QUuid& guid) const;
     QString path(const QUuid& guid) const;
@@ -194,6 +197,8 @@ public:
                                        const std::vector<std::shared_ptr<ProjectItem>>& orderedChildren);
     void touch(const QUuid& guid);
     void touch(const QSet<QUuid>& guids);
+    void touchProject();
+    void touchFolders(const QSet<QUuid>& movedRoots);
     void touchAll();
     quint64 revision() const { return revision_; }
     ObjectChanges changesSince(quint64 revision) const;
@@ -227,7 +232,9 @@ private:
         Removed,
         Moved,
         Renamed,
-        Touched
+        Touched,
+        Project,
+        Folders
     };
 
     struct JournalEntry
@@ -268,6 +275,10 @@ private:
     void removeForwardReferences(const QUuid& sourceGuid);
     void setMediaReferences(const QUuid& guid, const std::vector<uint32_t>& sourceIds);
     void updateBucketIndices(const std::vector<ProjectFileBinding>& bucket, size_t fromIndex);
+    void indexRootName(const ProjectItem* root);
+    void unindexRootName(const ProjectItem* root);
+    void collectPathMatches(const ProjectItem* node, const QStringList& segments, qsizetype index,
+                            QVector<QUuid>& matches) const;
     void beginChange();
     void record(ChangeKind kind, const QUuid& guid);
     void recordSubtree(ChangeKind kind, const ProjectItem* root);
@@ -281,6 +292,7 @@ private:
     QHash<QString, QUuid> callableNames_;
     QHash<QUuid, QVector<QUuid>> ownedSubobjects_;
     QHash<QUuid, size_t> rootBindingIndices_;
+    QHash<QString, QVector<QUuid>> rootsByName_;
     QHash<QUuid, ForwardRefBucket> forwardRefs_;
     QHash<QUuid, ReverseRefBucket> reverseRefs_;
     QHash<QUuid, std::vector<uint32_t>> mediaFrom_;

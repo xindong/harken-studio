@@ -24,6 +24,7 @@ public:
 
     void undo() override;
     void redo() override;
+    harken::studio::UndoWriteSet writeSet() const override { return {{fromItemGuid_}}; }
     QString error() const;
 
 private:
@@ -53,6 +54,7 @@ public:
 
     void undo() override;
     void redo() override;
+    harken::studio::UndoWriteSet writeSet() const override { return {{fromItemGuid_}}; }
     QString error() const;
 
 private:
@@ -80,6 +82,7 @@ public:
 
     void undo() override;
     void redo() override;
+    harken::studio::UndoWriteSet writeSet() const override { return {{itemGuid_}}; }
 
 private:
     QUuid itemGuid_;
@@ -103,6 +106,7 @@ public:
 
     void undo() override;
     void redo() override;
+    harken::studio::UndoWriteSet writeSet() const override { return {{fromBusGuid_}}; }
 
 private:
     QUuid groupDefinition_;
@@ -127,6 +131,7 @@ public:
 
     void undo() override;
     void redo() override;
+    harken::studio::UndoWriteSet writeSet() const override { return {{fromBusGuid_}}; }
 
 private:
     QUuid groupDefinition_;

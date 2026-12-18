@@ -14,6 +14,7 @@
 #include "Core/ItemTypeCatalog.h"
 #include "Core/ItemTypeIcons.h"
 #include "Core/NameValidator.h"
+#include "Core/ObjectCommand.h"
 #include "Core/LanguageContextService.h"
 #include "Core/PlatformContextService.h"
 #include "Core/ProjectManager.h"
@@ -1860,7 +1861,7 @@ void ProjectTreePanel::batchMove(const QString& targetFolder)
 
     ProjectItem* targetParent = nullptr;
     if (auto* project = ProjectManager::instance().currentProject()) {
-        targetParent = project->findItemBySelector(targetFolder);
+        targetParent = resolveObject(project, targetFolder).item;
     }
     if (!targetParent || targetParent->parent())
     {

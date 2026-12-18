@@ -160,7 +160,6 @@ BindingFieldEditor::BindingFieldEditor(QWidget* parent)
         selectRow(from);
         auto args = BindingEditing::reorderArgs(item_, address_, from, to,
                                                 editText(address_, tr("Reorder")));
-        args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
         ActionManager::instance().execute(QStringLiteral("reorder_bindings"), args,
             ActionSource::GUI, this);
     }, [this](int from, int to) {
@@ -347,7 +346,6 @@ void BindingFieldEditor::changeVariable(int index, const QUuid& variableGuid)
     ParameterBindingDef binding = *stored;
     binding.variable = variable->guid();
     auto args = BindingEditing::upsertArgs(item_, binding, editText(address_, tr("Change")));
-    args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
     ActionManager::instance().execute(QStringLiteral("set_binding"), args,
         ActionSource::GUI, this);
 }
@@ -357,11 +355,6 @@ void BindingFieldEditor::removeSelected()
     if (!item_ || selected_ < 0) return;
     table_->removeSelectedRow([this] {
         auto args = BindingEditing::removeArgs(item_, selectedId_, editText(address_, tr("Remove")));
-        args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
-        args.remove(QStringLiteral("runtime_stable_id"));
-        if (selected_ >= 0)
-            args.insert(QStringLiteral("binding_id"),
-                entries_[selected_].binding.guid.toString(QUuid::WithoutBraces));
         return ActionManager::instance().execute(QStringLiteral("remove_binding"), args,
             ActionSource::GUI, this).success;
     });

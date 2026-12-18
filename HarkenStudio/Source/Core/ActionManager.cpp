@@ -5,6 +5,7 @@
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "UndoCommands.h"
+#include "CommandErrors.h"
 #include <QCoreApplication>
 #include <QDebug>
 
@@ -65,24 +66,23 @@ ActionResult ActionManager::execute(const QString& actionId,
 
     auto* def = findAction(actionId);
     if (!def) {
-        return {false, {}, "UNKNOWN_ACTION",
+        return {false, {}, CommandError::kUnknownAction,
                 QString("Action not found: %1").arg(actionId)};
     }
 
     if (def->requiresDesktop && (!desktopAvailable_ || !def->handler))
-        return {false, {}, "DESKTOP_REQUIRED", "This action requires the desktop editor."};
+        return {false, {}, CommandError::kDesktopRequired, "This action requires the desktop editor."};
 
-    if ((source == ActionSource::IPC || source == ActionSource::Remote)
-        && def->paramSchema.value("type") == "object") {
+    if (def->paramSchema.value("type") == "object") {
         QString error;
         if (!validateCommandArguments(args, def->paramSchema, &error))
-            return {false, {}, "INVALID_ARGUMENTS", error};
+            return {false, {}, CommandError::kInvalidArguments, error};
     }
 
     if (def->validate) {
         QString err = def->validate(args);
         if (!err.isEmpty()) {
-            return {false, {}, "VALIDATION_ERROR", err};
+            return {false, {}, CommandError::kValidationError, err};
         }
     }
 
@@ -98,11 +98,13 @@ ActionResult ActionManager::execute(const QString& actionId,
 
     if (result.success) {
         if (auto* project = ProjectManager::instance().currentProject()) {
-            if (result.projectMetadataWrite) project->registry().touchAll();
-            else if (!result.authoringWriteSet.isEmpty()) project->registry().touch(result.authoringWriteSet);
+            if (!result.authoringWriteSet.isEmpty()) project->registry().touch(result.authoringWriteSet);
+            if (result.projectMetadataWrite) project->registry().touchProject();
         }
     }
 
+    Q_ASSERT(!result.success || !def->undoable || !result.undoFn
+             || !result.authoringWriteSet.isEmpty() || result.projectMetadataWrite);
     if (result.success && def->undoable && result.undoFn) {
         auto* command = new RuntimeActionCommand(
             result.undoText.isEmpty() ? def->displayName : result.undoText,

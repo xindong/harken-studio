@@ -116,7 +116,7 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
         const auto* definition = actions.findAction(QLatin1String(action));
         ASSERT_NE(definition, nullptr);
         const auto result = definition->handler({
-            {"src_bus", source->guid().toString(QUuid::WithoutBraces)},
+            {"id", source->guid().toString(QUuid::WithoutBraces)},
             {"bus_id", target->guid().toString(QUuid::WithoutBraces)}, {"level", 0.5}});
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
         ASSERT_TRUE(result.undoFn);
@@ -170,7 +170,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
             {QLatin1String(unsupported), 3.0}};
         const auto rejected = actions.execute(QStringLiteral("set_bus_properties"), args);
         EXPECT_FALSE(rejected.success);
-        EXPECT_EQ(rejected.errorCode, QStringLiteral("PROPERTY_NOT_SUPPORTED"));
+        EXPECT_EQ(rejected.errorCode, QStringLiteral("INVALID_ARGUMENTS"));
         for (const bool preview : {false, true}) {
             args.insert(QStringLiteral("preview"), preview);
             const auto response = server.dispatchCommand(QStringLiteral("set_bus_properties"), args);

@@ -64,13 +64,16 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("enum"), QJsonArray{
                     QStringLiteral("track_clip"),
                     QStringLiteral("container_child")}}}},
-            {QStringLiteral("occurrence_guid"), QJsonObject{
+            {QStringLiteral("occurrence_id"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("string")}}},
-            {QStringLiteral("occurrence_target_guid"), QJsonObject{
+            {QStringLiteral("occurrence_target_id"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("string")}}},
             {QStringLiteral("occurrence_ordinal"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("integer")},
                 {QStringLiteral("minimum"), 0}, {QStringLiteral("maximum"), 4294967295.0}}},
+            {QStringLiteral("undo_text"), QJsonObject{
+                {QStringLiteral("type"), QStringLiteral("string")},
+                {QStringLiteral("minLength"), 1}}},
             {QStringLiteral("value"), QJsonObject{}}
         }},
         {QStringLiteral("required"), QJsonArray{QStringLiteral("id"), QStringLiteral("property")}},
@@ -91,25 +94,22 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("description"), QStringLiteral("Container play type: 0 Single, 1 Queue. Queue applies to Random and Sequence modes.")}}},
             {QStringLiteral("steps"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("array")},
-                {QStringLiteral("description"), QStringLiteral("Ordered Action steps. Use targetObjectID (authoring handle) or an unambiguous targetName. get_action_definition.steps returns the editable array.")},
+                {QStringLiteral("description"), QStringLiteral("Ordered Action steps. Use target_id (object reference: GUID or project path). get_action_definition.steps returns the editable array.")},
                 {QStringLiteral("items"), QJsonObject{
                     {QStringLiteral("type"), QStringLiteral("object")},
+                    {QStringLiteral("additionalProperties"), false},
                     {QStringLiteral("required"), QJsonArray{QStringLiteral("type")}},
                     {QStringLiteral("properties"), QJsonObject{
                         {QStringLiteral("type"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-                        {QStringLiteral("targetGuid"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-                        {QStringLiteral("targetObjectID"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 0}}},
-                        {QStringLiteral("targetName"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
+                        {QStringLiteral("target_id"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
                         {QStringLiteral("delay"), QJsonObject{{"type", "number"}, {"minimum", 0}, {"description", "Delay in milliseconds."}}},
                         {QStringLiteral("fadeTime"), QJsonObject{{"type", "number"}, {"description", "Stop fade time in milliseconds."}}},
                         {QStringLiteral("value"), QJsonObject{{"type", "number"}, {"description", "SetVariable value."}}},
                         {QStringLiteral("scope"), QJsonObject{{"enum", QJsonArray{"Emitter", "Global"}}, {"description", "SetVariable scope."}}},
                         {QStringLiteral("resetScope"), QJsonObject{{"enum", QJsonArray{"Emitter", "Global"}}, {"description", "Reset scope."}}},
-                        {QStringLiteral("quantize"), QJsonObject{{"type", "object"}, {"description",
-                            "Play, Stop or Post Action timing with referenceGuid, referenceObjectID or referenceName, timing and ifSilent."},
-                            {"properties", QJsonObject{{"referenceGuid", QJsonObject{{"type", "string"}}},
-                                {"referenceObjectID", QJsonObject{{"type", "integer"}, {"minimum", 0}}},
-                                {"referenceName", QJsonObject{{"type", "string"}}},
+                        {QStringLiteral("quantize"), QJsonObject{{"type", "object"}, {"additionalProperties", false}, {"description",
+                            "Play, Stop or Post Action timing with reference_id (object reference), timing and ifSilent."},
+                            {"properties", QJsonObject{{"reference_id", QJsonObject{{"type", "string"}}},
                                 {"timing", QJsonObject{{"enum", QJsonArray{"Immediate", "NextBeat", "NextBar", "NextMarker", "NaturalEnd", "CurrentLoopEnd", "EntryMarker", "ExitMarker"}}}},
                                 {"ifSilent", QJsonObject{{"enum", QJsonArray{"Immediate", "Drop"}}}}}}}}
                     }}

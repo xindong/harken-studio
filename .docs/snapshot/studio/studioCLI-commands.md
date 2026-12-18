@@ -151,7 +151,7 @@ harken> help exit
 | 字段组 | `definition_id` 加 `scope:"Shared"` 或 `platform_ids`；根定义直接编辑字段，继承模式使用共享字段组命令 |
 | 总线 | `set_bus_volume_db/get_bus_volume_db` 使用创作 dB。`set_output_bus_gain/get_output_bus_gain` 读写 Bus 的 Shared 输出增益。用 `set_item_property` 设置 `outputBusVolume` 时，传入 `platform_ids` 可按平台写入 dB，传入同一组 ID 和 `override_operation="clear_platform_override"` 可恢复 Shared 值。父 Bus 的 `get_bus_properties.inputs[].level_db` 返回当前试听平台的有效增益。路由目的地使用 Bus 层级或可播放定义字段组。 |
 | Send / Sidechain | `set_send`、`set_send_level` 和 `remove_send` 通过共享目标、`type`（`Send` 或 `Sidechain`）及布尔值 `duckTarget` 定位 Bus 的路由行，并修改共享值。默认操作 Send。Bus 命令的 `level` 是非负线性增益，1 为单位增益。完整路由行通过 Bus 的 `set_item_property(property=sends|sidechains)` 或可播放定义的 `replace_field_group_sends`／`replace_field_group_sidechains`（`scope:"Shared"`）提交；每行带 `id`、`targetBusID`、dB 单位的 `sendLevel`，Sidechain 另有 `duckTarget`。`targetBusID` 由所有平台共享；按平台不同的 `sendLevel`、`duckTarget` 写在 `platforms.<平台 ID>`，其中出现 `targetBusID` 会被拒绝。可播放定义的 Output `outputBusRef` 同样只能以 `scope:"Shared"` 修改，`outputBusVolume` 可按平台写入 |
-| Input / Receive 来源 | 在目标 Bus 上调用 `get_bus_properties {"bus_id":"<Bus GUID>"}`。`inputs` 列出子 Bus 和向该 Bus 主输出的可播放定义，`receives` 列出有效的 Send 和 Sidechain 来源。两组均使用当前试听平台，每行包含 `source_guid`、`source_name`、`source_authoring_handle` 和 `level_db`。`receives` 还包含 `type` 和 `duckTarget`。工程重开后可用 `source_guid` 定位同一来源 |
+| Input / Receive 来源 | 在目标 Bus 上调用 `get_bus_properties {"bus_id":"<Bus GUID>"}`。`inputs` 列出子 Bus 和向该 Bus 主输出的可播放定义，`receives` 列出有效的 Send 和 Sidechain 来源。两组均使用当前试听平台，每行是来源对象的 `id`、`name`、`type`、`path`，另有 `level_db`。`receives` 还包含 `type` 和 `duckTarget`。工程重开后可用来源的 `id` 定位同一来源 |
 | 试听上下文 | `set_preview_context` 接受 `platform_id`、`language` 和 `media_mode` 中的一项或多项，`get_preview_context` 读回完整选择。`platform_id` 选择当前编辑与试听平台。平台 ID 和语言取自 `list_project_platforms` 和 `list_project_languages`。媒体模式使用 `Original` 或 `Converted`。选择按工程保存在本机，无需 `--save` |
 | 播放 | 在同一会话调用 `init_engine`、所需输出启动及 `post_action/audition_play`；播放前等待当前工程运行时同步。`device_mode` 默认为 `real`；无物理设备的自动化会话可使用 `null`（只在显式推进时前进）或 `null_realtime`（输出启动后按真实时间推进，电平与预览可观测） |
 | 试听定位 | `audition_set_position` 等待所返回请求的实际 `applied/failed` 结果；`audition_get_seek_status` 使用 `audition_seek_request_id` 查询相同请求 |
@@ -213,18 +213,18 @@ Conversion 是 Conversions 桶内的独立预设，按源文件大小为每条�
 | `get_effective_conversion` | `object`；可选 `platform_id` |
 | `get_conversion_results` / `convert` | `conversion`；可选 `platform_id` |
 
-对象与预设选择器接受 GUID、无歧义路径或名称。查询与转换命令省略 `platform_id` 时使用当前主平台。`set_conversion_fields` 的 `rules` 完整替换规则表。每项包含 `max_bytes`、`sample_rate` 和 `format`。Vorbis 行还需要 `quality`（0–10 的整数，默认档位为 4），PCM 行省略质量。有限字节上限严格递增，最后一行的上限为 `null`（`Inf`）。每个 Source 按原始文件大小匹配首个包含该大小的上限，取该行的全部设置。格式和质量一致的预设也接受旧命令参数 `format/quality/sample_rate_tiers`。采样率为 `0/8000/11025/16000/22050/24000/32000/44100/48000`，`0` 或不低于原始采样率的目标保留原始采样率。
+对象与预设引用接受 guid 或工程路径（如 `Conversions/PreviewPCM`）；Action 与 Variable 还可写作 `Action:名称`、`Variable:名称`。查询与转换命令省略 `platform_id` 时使用当前主平台。`set_conversion_fields` 的 `rules` 完整替换规则表。每项包含 `max_bytes`、`sample_rate` 和 `format`。Vorbis 行还需要 `quality`（0–10 的整数，默认档位为 4），PCM 行省略质量。有限字节上限严格递增，最后一行的上限为 `null`（`Inf`）。每个 Source 按原始文件大小匹配首个包含该大小的上限，取该行的全部设置。格式和质量一致的预设也接受旧命令参数 `format/quality/sample_rate_tiers`。采样率为 `0/8000/11025/16000/22050/24000/32000/44100/48000`，`0` 或不低于原始采样率的目标保留原始采样率。
 
-`set_object_conversion` 的 `inherit:true` 不接受 `settings`；`inherit:false,settings:null` 明确选择不转换，省略 `settings` 沿用字段组本地历史。预设与引用编辑共用工程撤销栈。一次 `set_conversion_rule_range` 可同时移动两个边界，并保留各行的编码设置。`convert` 只产生缓存，不进入撤销历史。以下流程在已导入 Sound 的工程会话执行，将 `<Sound selector>` 替换为目标对象身份：
+`set_object_conversion` 的 `inherit:true` 不接受 `conversion_id`；`inherit:false,conversion_id:null` 明确选择不转换，省略 `conversion_id` 沿用字段组本地历史。预设与引用编辑共用工程撤销栈。一次 `set_conversion_rule_range` 可同时移动两个边界，并保留各行的编码设置。`convert` 只产生缓存，不进入撤销历史。以下流程在已导入 Sound 的工程会话执行，将 `<Sound id>` 替换为目标 Sound 的 `id`：
 
 ```text
 harken> create_conversion {"name":"PreviewPCM"}
-harken> set_conversion_fields {"conversion":"PreviewPCM","rules":[{"max_bytes":1048576,"sample_rate":0,"format":"PCM"},{"max_bytes":null,"sample_rate":24000,"format":"Vorbis","quality":4}]}
-harken> set_object_conversion {"object":"<Sound selector>","inherit":false,"settings":"PreviewPCM"}
-harken> set_default_conversion {"platform_id":"<Platform ID>","conversion":"PreviewPCM"}
-harken> get_effective_conversion {"object":"<Sound selector>"}
-harken> get_conversion_results {"conversion":"PreviewPCM"}
-harken> convert {"conversion":"PreviewPCM"}
+harken> set_conversion_fields {"id":"Conversions/PreviewPCM","rules":[{"max_bytes":1048576,"sample_rate":0,"format":"PCM"},{"max_bytes":null,"sample_rate":24000,"format":"Vorbis","quality":4}]}
+harken> set_object_conversion {"id":"<Sound id>","inherit":false,"conversion_id":"Conversions/PreviewPCM"}
+harken> set_default_conversion {"platform_id":"<Platform ID>","conversion_id":"Conversions/PreviewPCM"}
+harken> get_effective_conversion {"id":"<Sound id>"}
+harken> get_conversion_results {"id":"Conversions/PreviewPCM"}
+harken> convert {"id":"Conversions/PreviewPCM"}
 harken> set_preview_context {"platform_id":"<Platform ID>","media_mode":"Converted"}
 harken> save_project
 ```
@@ -237,7 +237,7 @@ harken> save_project
 
 ## 可播放对象、容器和时间线
 
-`create_item` 支持 Sound、Container、Track、Segment 和 Layer。`parent_id` 可填写父对象 GUID、路径或无歧义名称，父子类型沿用 Studio 工程树的约束。`get_inspector_schema` 可查询各类型的 Inspector 字段。`set_item_property` 编辑 `notes` 后，可用 `get_item_info.notes` 读回。可播放定义的 `playableProperties` 包含已设置的属性及按平台写入的覆盖，`fieldGroups` 包含输出、发送、空间、效果和转换设置。
+`create_item` 支持 Sound、Container、Track、Segment 和 Layer。`parent_id` 可填写父对象 guid 或工程路径，父子类型沿用 Studio 工程树的约束。`create_item`、`create_action`、`create_bus`、`create_attenuation`、`create_conversion`、`create_parent` 和 `import_audio` 可用 `id` 指定新对象的 guid，格式错误返回 `INVALID_REFERENCE`，已被占用返回 `ID_IN_USE`；`import_audio` 导入到已有 Sound 时不新建对象，不接受 `id`。`import_audio_files` 可用 `ids` 按 `files` 顺序逐一指定新 Sound 的 guid，此时 `files` 必须是互不重复的文件路径（不接受文件夹），导入到已有 Sound 时不接受 `ids`。`duplicate_items`、`paste_item` 的副本总是分配新 guid，响应按输入顺序返回副本。`get_inspector_schema` 可查询各类型的 Inspector 字段。`set_item_property` 编辑 `notes` 后，可用 `get_item_info.notes` 读回。可播放定义的 `playableProperties` 包含已设置的属性及按平台写入的覆盖，`fieldGroups` 包含输出、发送、空间、效果和转换设置。
 
 | 编辑内容 | CLI 写入与读回 |
 |---|---|

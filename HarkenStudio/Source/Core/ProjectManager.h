@@ -257,7 +257,8 @@ public:
                                      const QObject* originator = nullptr);
     void notifyBusChanged(const QUuid& busGuid, const QString& propertyName,
                           const QObject* originator = nullptr);
-    void notifyAllObjectsChanged();
+    void notifyProjectChanged();
+    void notifyFoldersChanged(const std::vector<const PhysicalFolder*>& folders, QSet<QUuid> movedRoots = {});
     QSet<QString> bucketsWithPendingFileChanges() const;
     bool deleteEntries(const QList<ProjectItem*>& items, const QList<PhysicalFolder*>& folders);
 
@@ -268,9 +269,11 @@ public:
                             VariableKind variableKind = VariableKind::Smooth,
                             const QUuid& guid = {});
     ProjectItem* createTrackWithClip(ProjectItem* segment, const QString& name, Clip clip);
-    ProjectItem* createAudioItem(ProjectItem* parent, const QString& name, const QString& relativePath, uint32_t sourceID);
+    ProjectItem* createAudioItem(ProjectItem* parent, const QString& name, const QString& relativePath, uint32_t sourceID,
+                                 const QUuid& guid = {});
     // Root-level counterpart of createAudioItem: does not push an undo command.
-    ProjectItem* createRootAudioItem(const QString& name, const QString& relativePath, uint32_t sourceID);
+    ProjectItem* createRootAudioItem(const QString& name, const QString& relativePath, uint32_t sourceID,
+                                     const QUuid& guid = {});
     bool renameItem(ProjectItem* item, const QString& newName, QString* error = nullptr);
     bool validateItemRename(ProjectItem* item, const QString& newName,
                              QString* error = nullptr) const;
@@ -421,7 +424,6 @@ public:
     std::vector<ProjectItem*> collectBusItems() const;
 
     QUuid masterBusGuid() const;
-    ProjectItem* findBusItemByName(const QString& name) const;
     std::vector<ProjectItem*> getChildBusItems(const QUuid& parentBusGuid) const;
     bool busHasIncomingSends(const QUuid& busGuid) const;
     std::vector<IncomingSendInfo> collectIncomingSends(const QUuid& busGuid) const;

@@ -320,7 +320,7 @@ bool rebuildFieldGroupDerivedViews(ProjectData& project)
 bool refreshFieldGroupDerivedViews(ProjectData& project)
 {
     const ObjectChanges changes = project.registry().changesSince(project.fieldGroupDerivedRevision);
-    if (!changes.complete)
+    if (!changes.complete || changes.project)
         return rebuildFieldGroupDerivedViews(project);
     const QSet<ProjectItem*> affected = affectedDefinitions(project, changes);
     if (affected.isEmpty()) {

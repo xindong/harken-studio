@@ -17,7 +17,10 @@
 #include "Components/VSegment.h"
 #include "Components/VVariable.h"
 #include "Timeline/TimelineEditing.h"
+#include "IPC/IPCServer.h"
+#include "PhysicalFolderOperations.h"
 #include "UndoCommands.h"
+#include "Widgets/Blueprint/BlueprintConnectCommand.h"
 
 #include "Support/AITestSupport.h"
 
@@ -305,6 +308,10 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
     registerContainerActions(actions, &manager);
     registerSpatialActions(actions, nullptr, &manager);
 
+    IPCServer server(nullptr, nullptr, CommandHost::Cli);
+    server.setProjectManager(&manager);
+    server.setAppState(IPCServer::AppState::Ready);
+
     auto* project = manager.currentProject();
     ASSERT_NE(project, nullptr);
 
@@ -355,6 +362,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             ProjectItem::Type::Attenuation, ProjectItem::Type::Effect,
             ProjectItem::Type::Conversion
         };
+        QHash<QString, QVector<QUuid>> objectsByPath;
         for (ProjectItem::Type type : kTypes) {
             auto collectSorted = [](const std::vector<ProjectItem*>& items) {
                 QVector<QUuid> guids;
@@ -381,6 +389,16 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                               rebuilt.callable(type, rebuiltEntry->item->name()))
                         << "step=" << stepIndex;
                 }
+                objectsByPath[live.path(guid)].append(guid);
+            }
+        }
+
+        for (auto it = objectsByPath.cbegin(); it != objectsByPath.cend(); ++it) {
+            const auto resolved = live.resolve(it.key());
+            if (it->size() == 1) {
+                EXPECT_EQ(resolved.guid, it->front()) << "step=" << stepIndex;
+            } else {
+                EXPECT_EQ(resolved.errorCode, QStringLiteral("AMBIGUOUS_REFERENCE")) << "step=" << stepIndex;
             }
         }
 
@@ -486,6 +504,85 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 && blendContainer && blendChild && segment && track && trackSound
                 && busA && busB && actA && varDiscrete && varContinuous
                 && attenA && fxA && convA);
+
+    {
+        ASSERT_NE(manager.createItem(layerA, QStringLiteral("SavedBeforeFail_1"), ProjectItem::Type::Sound), nullptr);
+        ASSERT_NE(manager.createItem(layerA, QStringLiteral("SavedBeforeFail_2"), ProjectItem::Type::Sound), nullptr);
+        ASSERT_TRUE(undo.undo());
+        ASSERT_TRUE(undo.canRedo());
+        ASSERT_TRUE(manager.saveProject());
+        ASSERT_TRUE(undo.isClean());
+        ASSERT_FALSE(manager.hasUnsavedChanges());
+        const QString redoTextBefore = undo.undoStack()->redoText();
+        const auto statesBefore = persistedStates();
+
+        const bool prevAutoClean = project->buildAutoCleanRedundantExports;
+        const QJsonArray metaFailCommands{
+            QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("set_build_auto_clean_redundant_exports")},
+                {QStringLiteral("args"), QJsonObject{
+                    {QStringLiteral("enabled"), !prevAutoClean}
+                }}
+            },
+            QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("delete_item")},
+                {QStringLiteral("args"), QJsonObject{
+                    {QStringLiteral("id"), guidStr(QUuid::createUuid())}
+                }}
+            }
+        };
+        const QJsonObject metaResp = server.dispatchCommand(QStringLiteral("batch"), {
+            {QStringLiteral("commands"), metaFailCommands},
+            {QStringLiteral("label"), QStringLiteral("CleanRedoFailingMetaBatch")}
+        });
+        ASSERT_EQ(metaResp.value(QStringLiteral("status")).toString(), QStringLiteral("error"));
+        ASSERT_EQ(metaResp.value(QStringLiteral("code")).toString(), QStringLiteral("BATCH_FAILED"));
+        EXPECT_EQ(project->buildAutoCleanRedundantExports, prevAutoClean);
+        EXPECT_EQ(persistedStates(), statesBefore);
+        assertFullParity(-2);
+        EXPECT_TRUE(undo.canRedo());
+        EXPECT_EQ(undo.undoStack()->redoText(), redoTextBefore);
+        EXPECT_TRUE(undo.isClean());
+        EXPECT_FALSE(manager.hasUnsavedChanges());
+
+        undo.beginMacro(QStringLiteral("CancelTouchesWrites"));
+        ASSERT_TRUE(actions.execute(QStringLiteral("set_build_auto_clean_redundant_exports"), {
+            {QStringLiteral("enabled"), !prevAutoClean}
+        }).success);
+        const quint64 revBeforeCancelMeta = project->registry().revision();
+        undo.cancelMacro();
+        EXPECT_EQ(project->buildAutoCleanRedundantExports, prevAutoClean);
+        EXPECT_GT(project->registry().revision(), revBeforeCancelMeta);
+        EXPECT_TRUE(undo.canRedo());
+        EXPECT_TRUE(undo.isClean());
+        EXPECT_FALSE(manager.hasUnsavedChanges());
+
+        undo.beginMacro(QStringLiteral("CancelTouchesReferenceWrite"));
+        auto* actionComp = actA->comp<VAction>();
+        ASSERT_NE(actionComp, nullptr);
+        const auto savedSteps = actionComp->steps;
+        VActionStep directStep;
+        directStep.type = VActionStep::Type::Play;
+        directStep.targetGuid = soundA->guid();
+        actionComp->steps.push_back(directStep);
+        undo.push(new RuntimeActionCommand(
+            QStringLiteral("DirectStep"),
+            [actA, savedSteps]() { actA->comp<VAction>()->steps = savedSteps; },
+            [actA, directStep, savedSteps]() {
+                auto next = savedSteps;
+                next.push_back(directStep);
+                actA->comp<VAction>()->steps = next;
+            },
+            0, nullptr, {}, QSet<QUuid>{actA->guid()}));
+        const quint64 revBeforeCancelRef = project->registry().revision();
+        undo.cancelMacro();
+        EXPECT_GT(project->registry().revision(), revBeforeCancelRef);
+        EXPECT_TRUE(project->registry().changesSince(revBeforeCancelRef).touched.contains(actA->guid()));
+        assertFullParity(-3);
+        EXPECT_TRUE(undo.canRedo());
+        EXPECT_TRUE(undo.isClean());
+        EXPECT_FALSE(manager.hasUnsavedChanges());
+    }
 
     const auto addSource = [](SoundSourceSet& set, uint32_t sourceId) {
         SoundSourceDef entry;
@@ -615,10 +712,144 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
         });
     };
 
+    auto buildBatchWriteCommand = [&](bool requireReferenceWrite) -> QJsonObject {
+        if (requireReferenceWrite) {
+            if (auto* act = pickItem(ProjectItem::Type::Action)) {
+                if (auto* target = pickItem(ProjectItem::Type::Sound)) {
+                    VActionStep playStep;
+                    playStep.type = VActionStep::Type::Play;
+                    playStep.targetGuid = target->guid();
+                    return QJsonObject{
+                        {QStringLiteral("cmd"), QStringLiteral("set_item_property")},
+                        {QStringLiteral("args"), QJsonObject{
+                            {QStringLiteral("id"), guidStr(act->guid())},
+                            {QStringLiteral("property"), QStringLiteral("steps")},
+                            {QStringLiteral("value"), ActionStepEditing::stepsToJson({playStep})}
+                        }}
+                    };
+                }
+            }
+        }
+        switch (rng() % 5) {
+        case 0: {
+            if (auto* act = pickItem(ProjectItem::Type::Action)) {
+                if (auto* target = pickItem(ProjectItem::Type::Sound)) {
+                    VActionStep playStep;
+                    playStep.type = VActionStep::Type::Play;
+                    playStep.targetGuid = target->guid();
+                    return QJsonObject{
+                        {QStringLiteral("cmd"), QStringLiteral("set_item_property")},
+                        {QStringLiteral("args"), QJsonObject{
+                            {QStringLiteral("id"), guidStr(act->guid())},
+                            {QStringLiteral("property"), QStringLiteral("steps")},
+                            {QStringLiteral("value"), ActionStepEditing::stepsToJson({playStep})}
+                        }}
+                    };
+                }
+            }
+            break;
+        }
+        case 1: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* var = pickItem(ProjectItem::Type::Variable)) {
+                    auto binding = BindingSemantics::defaultBinding(
+                        BindingSemantics::volumeAddress(), var->guid());
+                    binding.guid = QUuid::createUuid();
+                    return QJsonObject{
+                        {QStringLiteral("cmd"), QStringLiteral("set_binding")},
+                        {QStringLiteral("args"), QJsonObject{
+                            {QStringLiteral("id"), guidStr(host->guid())},
+                            {QStringLiteral("binding"), binding.toJson()}
+                        }}
+                    };
+                }
+            }
+            break;
+        }
+        case 2: {
+            if (auto* layer = pickItem(ProjectItem::Type::Layer)) {
+                return QJsonObject{
+                    {QStringLiteral("cmd"), QStringLiteral("create_item")},
+                    {QStringLiteral("args"), QJsonObject{
+                        {QStringLiteral("id"), guidStr(QUuid::createUuid())},
+                        {QStringLiteral("name"), QStringLiteral("BatchCreated_%1").arg(nameCounter++)},
+                        {QStringLiteral("type"), QStringLiteral("Sound")},
+                        {QStringLiteral("parent_id"), guidStr(layer->guid())}
+                    }}
+                };
+            }
+            break;
+        }
+        case 3: {
+            if (auto* snd = pickItem(ProjectItem::Type::Sound)) {
+                return QJsonObject{
+                    {QStringLiteral("cmd"), QStringLiteral("rename_item")},
+                    {QStringLiteral("args"), QJsonObject{
+                        {QStringLiteral("id"), guidStr(snd->guid())},
+                        {QStringLiteral("new_name"), QStringLiteral("BatchRenamed_%1").arg(nameCounter++)}
+                    }}
+                };
+            }
+            break;
+        }
+        default: {
+            if (auto* snd = pickItem(ProjectItem::Type::Sound)) {
+                const double vol = -12.0 + static_cast<double>(rng() % 13);
+                return QJsonObject{
+                    {QStringLiteral("cmd"), QStringLiteral("set_item_property")},
+                    {QStringLiteral("args"), QJsonObject{
+                        {QStringLiteral("id"), guidStr(snd->guid())},
+                        {QStringLiteral("property"), QStringLiteral("volume")},
+                        {QStringLiteral("value"), vol}
+                    }}
+                };
+            }
+            break;
+        }
+        }
+        return {};
+    };
+
+    auto buildFailingBatchCommand = [&]() -> QJsonObject {
+        if ((rng() & 1u) == 0u) {
+            return QJsonObject{
+                {QStringLiteral("cmd"), QStringLiteral("delete_item")},
+                {QStringLiteral("args"), QJsonObject{
+                    {QStringLiteral("id"), guidStr(QUuid::createUuid())}
+                }}
+            };
+        }
+        if (auto* existing = pickItem(ProjectItem::Type::Sound)) {
+            if (auto* layer = pickItem(ProjectItem::Type::Layer)) {
+                return QJsonObject{
+                    {QStringLiteral("cmd"), QStringLiteral("create_item")},
+                    {QStringLiteral("args"), QJsonObject{
+                        {QStringLiteral("id"), guidStr(existing->guid())},
+                        {QStringLiteral("name"), QStringLiteral("BatchDuplicateId_%1").arg(nameCounter++)},
+                        {QStringLiteral("type"), QStringLiteral("Sound")},
+                        {QStringLiteral("parent_id"), guidStr(layer->guid())}
+                    }}
+                };
+            }
+        }
+        return QJsonObject{
+            {QStringLiteral("cmd"), QStringLiteral("delete_item")},
+            {QStringLiteral("args"), QJsonObject{
+                {QStringLiteral("id"), guidStr(QUuid::createUuid())}
+            }}
+        };
+    };
+
+    const QString variableBucket = ItemTypeCatalog::folderNameOf(
+        ItemTypeCatalog::bucketOf(ProjectItem::Type::Variable));
+    ASSERT_TRUE(ItemTypeCatalog::bucketAllowsFolder(variableBucket));
+    std::vector<std::shared_ptr<PhysicalFolder>> variableFolders;
+    int folderCounter = 0;
+
     for (int step = 0; step < 500; ++step) {
         const auto statesBefore = persistedStates();
         const quint64 revisionBefore = project->registry().revision();
-        const int op = step < 15 ? step : static_cast<int>(rng() % 24);
+        const int op = step < 15 ? step : (step == 15 ? 24 : (step == 16 ? 25 : static_cast<int>(rng() % 31)));
         switch (op) {
         case 0: {
             if (auto* host = pickFieldGroupHost()) {
@@ -957,6 +1188,102 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     });
                 }
             }
+            break;
+        }
+        case 24: {
+            const int count = 2 + static_cast<int>(rng() % 3);
+            QJsonArray commands;
+            for (int i = 0; i < count; ++i) {
+                const QJsonObject cmd = buildBatchWriteCommand(false);
+                if (!cmd.isEmpty()) commands.append(cmd);
+            }
+            if (!commands.isEmpty()) {
+                const QJsonObject response = server.dispatchCommand(QStringLiteral("batch"), {
+                    {QStringLiteral("commands"), commands},
+                    {QStringLiteral("label"), QStringLiteral("MixedSuccessBatch")}
+                });
+                ASSERT_EQ(response.value(QStringLiteral("status")).toString(), QStringLiteral("ok"))
+                    << "step=" << step << " " << QJsonDocument(response).toJson(QJsonDocument::Compact).toStdString();
+            }
+            break;
+        }
+        case 25: {
+            const int count = 1 + static_cast<int>(rng() % 3);
+            QJsonArray commands;
+            for (int i = 0; i < count; ++i) {
+                const QJsonObject cmd = buildBatchWriteCommand(i == 0);
+                if (!cmd.isEmpty()) commands.append(cmd);
+            }
+            commands.append(buildFailingBatchCommand());
+            const bool canRedoBefore = undo.canRedo();
+            const QString redoTextBefore = undo.undoStack()->redoText();
+            const bool cleanBefore = undo.isClean();
+            const bool modifiedBefore = manager.hasUnsavedChanges();
+            const QJsonObject response = server.dispatchCommand(QStringLiteral("batch"), {
+                {QStringLiteral("commands"), commands},
+                {QStringLiteral("label"), QStringLiteral("MixedFailingBatch")}
+            });
+            ASSERT_EQ(response.value(QStringLiteral("status")).toString(), QStringLiteral("error")) << "step=" << step;
+            ASSERT_EQ(response.value(QStringLiteral("code")).toString(), QStringLiteral("BATCH_FAILED")) << "step=" << step;
+            EXPECT_EQ(persistedStates(), statesBefore) << "step=" << step;
+            EXPECT_EQ(undo.canRedo(), canRedoBefore) << "step=" << step;
+            EXPECT_EQ(undo.undoStack()->redoText(), redoTextBefore) << "step=" << step;
+            EXPECT_EQ(undo.isClean(), cleanBefore) << "step=" << step;
+            EXPECT_EQ(manager.hasUnsavedChanges(), modifiedBefore) << "step=" << step;
+            break;
+        }
+        case 26: {
+            if (auto* host = pickFieldGroupHost()) {
+                if (auto* bus = pickItem(ProjectItem::Type::Bus))
+                    undo.push(new BlueprintConnectCommand(host->guid(), bus->guid(),
+                        BlueprintConnectCommand::Effective::BusRoute));
+            }
+            break;
+        }
+        case 27: {
+            if (auto* host = pickFieldGroupHost()) {
+                const auto& output = host->fieldGroups.output.shared.localHistory;
+                if (output) {
+                    if (const auto* bus = manager.findItemByGuid(fromFieldGroupGuid(output->outputBusRef)))
+                        undo.push(new BlueprintDisconnectCommand(host->guid(), bus->guid(),
+                            BlueprintDisconnectCommand::Kind::BusRoute));
+                }
+            }
+            break;
+        }
+        case 28: {
+            if (rng() & 1u) undo.push(new BlueprintSendConnectCommand(busA->guid(), busB->guid()));
+            else undo.push(new BlueprintSendDisconnectCommand(busA->guid(), busB->guid()));
+            break;
+        }
+        case 29: {
+            if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
+                if (bus != masterBus)
+                    undo.push(new BlueprintOverrideToggleCommand(bus->guid(), (rng() & 1u) != 0u, masterBus->guid()));
+            }
+            break;
+        }
+        case 30: {
+            std::vector<PhysicalFolder*> attached;
+            for (const auto& folder : variableFolders)
+                if (project->folderBucket(folder.get()) == variableBucket) attached.push_back(folder.get());
+            const unsigned choice = attached.empty() ? 0u : rng() % 3u;
+            if (choice == 0u) {
+                auto folder = std::make_shared<PhysicalFolder>();
+                folder->name = QStringLiteral("VarFolder%1").arg(folderCounter++);
+                PhysicalFolder* parent = attached.empty() || (rng() & 1u) ? nullptr : attached[rng() % attached.size()];
+                ASSERT_TRUE(createPhysicalFolder(parent, folder, variableBucket)) << "step=" << step;
+                variableFolders.push_back(std::move(folder));
+            } else if (choice == 1u) {
+                ASSERT_TRUE(renamePhysicalFolder(attached[rng() % attached.size()],
+                    QStringLiteral("VarFolder%1").arg(folderCounter++))) << "step=" << step;
+            } else if (auto* variable = pickItem(ProjectItem::Type::Variable)) {
+                PhysicalFolder* destination = (rng() & 1u) ? nullptr : attached[rng() % attached.size()];
+                executePhysicalMoves({{variable, destination}}, {});
+            }
+            const auto changes = project->registry().changesSince(revisionBefore);
+            EXPECT_TRUE(changes.complete) << "step=" << step;
+            EXPECT_FALSE(changes.project) << "step=" << step;
             break;
         }
         }

@@ -245,9 +245,7 @@ bool ProjectSerializer::takeCachedDocument(const QString& path, QByteArray* byte
 QByteArray ProjectSerializer::hashLoadedDocuments(const QHash<QString, QByteArray>& documents)
 {
     QStringList keys = documents.keys();
-    std::sort(keys.begin(), keys.end(), [](const QString& left, const QString& right) {
-        return left.compare(right, Qt::CaseInsensitive) < 0;
-    });
+    std::sort(keys.begin(), keys.end());
     QCryptographicHash hash(QCryptographicHash::Sha256);
     for (const QString& key : keys) {
         hash.addData(documentKey(key).toUtf8());

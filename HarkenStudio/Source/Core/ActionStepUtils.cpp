@@ -9,16 +9,6 @@
 
 namespace harken::studio::EditorUtils {
 
-namespace {
-
-QString leafOf(const QString& name)
-{
-    const int lastSlash = name.lastIndexOf('/');
-    return lastSlash >= 0 ? name.mid(lastSlash + 1) : name;
-}
-
-}
-
 const std::vector<ActionStepCatalogEntry>& actionStepCatalog()
 {
     using PT = ProjectItem::Type;
@@ -210,36 +200,6 @@ ActionStepTargetResolution resolveActionStepTarget(
         }
     }
     res.state = ActionTargetState::Dangling;
-    return res;
-}
-
-ActionStepTargetResolution resolveActionStepTargetByName(
-    VActionStep::Type stepType,
-    const QString& targetName,
-    const ActionTargetLookup& lookup,
-    const QUuid& currentActionGuid)
-{
-    ActionStepTargetResolution res;
-    res.displayName = targetName;
-    if (targetName.isEmpty()) {
-        res.state = ActionTargetState::Empty;
-        return res;
-    }
-    std::vector<const ActionTargetRecord*> compatible;
-    for (const ActionTargetRecord& candidate : lookup.findByLeafName(leafOf(targetName))) {
-        if (canActionStepReferenceObject(stepType, candidate.type,
-                                         candidate.guid, currentActionGuid)) {
-            compatible.push_back(&candidate);
-        }
-    }
-    if (compatible.size() == 1) {
-        res.state = ActionTargetState::Resolved;
-        res.guid = compatible.front()->guid;
-        res.displayName = compatible.front()->name;
-        return res;
-    }
-    res.state = ActionTargetState::Dangling;
-    res.ambiguous = compatible.size() > 1;
     return res;
 }
 

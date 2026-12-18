@@ -1,20 +1,9 @@
-#include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/FieldGroupDerivedView.h"
-#include "Core/FieldGroupEditing.h"
-#include "Core/FieldGroupProjectAdapter.h"
-#include "Core/FolderSaveState.h"
-#include "Core/IntegrityScanner.h"
+#include "Core/IPC/IPCServer.h"
 #include "Core/ObjectRegistry.h"
-#include "Core/PlaybackReferenceValidation.h"
-#include "Core/ProjectContract.h"
-#include "Core/ProjectItemSaveState.h"
+#include "Core/PhysicalFolderOperations.h"
 #include "Core/ProjectManager.h"
-#include "Core/ProjectPlatform.h"
-#include "Core/ProjectSerializer.h"
 #include "Core/UndoCommands.h"
-#include "Core/VariableSemantics.h"
-#include "Core/ProjectLoader.h"
-#include "Core/ProjectLoaderPrivate.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -71,6 +60,8 @@ MemorySnapshot currentMemoryMb()
     return snap;
 }
 
+constexpr int kPathResolutions = 1000;
+
 double elapsedMs(const QElapsedTimer& timer)
 {
     return static_cast<double>(timer.nsecsElapsed()) / 1e6;
@@ -105,172 +96,6 @@ ProjectItem* findFirstOfType(const ProjectData& project, ProjectItem::Type type)
             break;
     }
     return found;
-}
-
-PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& stages)
-{
-    PreparedProject prepared;
-    prepared.project = std::make_unique<ProjectData>();
-    ProjectSerializer serializer;
-    QElapsedTimer totalTimer;
-    QElapsedTimer stageTimer;
-    totalTimer.start();
-
-    stageTimer.start();
-    if (!serializer.loadProject(projectPath, *prepared.project, false, {}, {},
-                                &prepared.validationContext,
-                                ProjectSerializer::LoadMode::RecoverTransactions)) {
-        prepared.error = serializer.lastError();
-        prepared.project.reset();
-        return prepared;
-    }
-    const double parseHspMs = elapsedMs(stageTimer);
-    prepared.upgrade = serializer.upgradeResult();
-    prepared.upgradePending = prepared.upgrade.ok && prepared.upgrade.changed;
-
-    const QString projectRoot = QFileInfo(prepared.project->projectPath).absolutePath();
-    stageTimer.restart();
-    const bool registryLoaded = (!prepared.upgradePending || prepared.upgrade.migratedAssetRegistry) &&
-        AssetRegistry::loadSnapshotFromFile(projectRoot, prepared.assets);
-    prepared.rebuildAssetRegistry = AssetRegistry::reconcileSnapshot(
-        projectRoot, prepared.project->sourceAssets, prepared.assets, true) || !registryLoaded;
-    const double assetReconcileMs = elapsedMs(stageTimer);
-
-    const double projectIndexMs = 0.0;
-
-    stageTimer.restart();
-    QString bucketErr;
-    if (!ProjectLoaderInternal::loadBussesPacksImpl(projectRoot, *prepared.project, serializer, &bucketErr)) {
-        prepared.error = bucketErr;
-        prepared.project.reset();
-        return prepared;
-    }
-    if (!ProjectLoaderInternal::loadActions(projectRoot, *prepared.project, serializer, &bucketErr)) {
-        prepared.error = bucketErr;
-        prepared.project.reset();
-        return prepared;
-    }
-    for (const auto& spec : ProjectLoaderInternal::s3Specs()) {
-        if (!ProjectLoaderInternal::loadS3Hierarchy(projectRoot, spec, *prepared.project, serializer, &bucketErr)) {
-            prepared.error = bucketErr;
-            prepared.project.reset();
-            return prepared;
-        }
-    }
-    ProjectLoaderInternal::loadLayersPacksImpl(projectRoot, *prepared.project, serializer,
-                                               &bucketErr, &prepared.audioLoadFailures);
-    prepared.diagnostics.append(serializer.warnings());
-    if (!serializer.lastError().isEmpty() || !bucketErr.isEmpty() || prepared.audioLoadFailures > 0) {
-        prepared.error = !serializer.lastError().isEmpty() ? serializer.lastError() : bucketErr;
-        prepared.project.reset();
-        return prepared;
-    }
-    const double parseBucketsMs = elapsedMs(stageTimer);
-
-    stageTimer.restart();
-    if (!prepared.project->registry().loadFromProject(*prepared.project, &prepared.error, true)
-        || !ProjectPlatformSemantics::validateProject(*prepared.project, &prepared.error)) {
-        prepared.project.reset();
-        return prepared;
-    }
-    const double validateIdentitiesMs = elapsedMs(stageTimer);
-
-    stageTimer.restart();
-    prepared.diagnostics.append(VariableSemantics::restoreLoadedLabelReferences(*prepared.project));
-    const double restoreLabelsMs = elapsedMs(stageTimer);
-
-    stageTimer.restart();
-    if (!validatePlaybackReferences(*prepared.project, &prepared.error)) {
-        prepared.project.reset();
-        return prepared;
-    }
-    const double validatePlaybackMs = elapsedMs(stageTimer);
-
-    stageTimer.restart();
-    const auto fieldGroupValidation = validateFieldGroupProject(*prepared.project);
-    if (!fieldGroupValidation.ok()) {
-        prepared.error = fieldGroupValidation.diagnostics.front().message;
-        prepared.project.reset();
-        return prepared;
-    }
-    const double validateFieldGroupsMs = elapsedMs(stageTimer);
-
-    prepared.loadedDocuments = serializer.loadedDocuments();
-
-    stageTimer.restart();
-    prepared.folderSaveState = FolderSaveState::capture(*prepared.project, &prepared.error);
-    if (!prepared.folderSaveState) {
-        prepared.project.reset();
-        return prepared;
-    }
-    refreshFieldGroupDerivedViews(*prepared.project);
-    for (AssetInfo& asset : prepared.assets) {
-        if (asset.metadata.fileSize == 0 && !asset.absolutePath.isEmpty())
-            asset.metadata.fileSize = static_cast<uint64_t>(QFileInfo(asset.absolutePath).size());
-    }
-    {
-        QHash<uint32_t, AssetInfo*> assetsById;
-        for (auto& asset : prepared.assets)
-            assetsById.insert(asset.sourceID, &asset);
-        const ObjectRegistry& registry = prepared.project->registry();
-        for (const ProjectItem* sound : registry.itemsOfType(ProjectItem::Type::Sound)) {
-            if (!sound) continue;
-            const ProjectItem* root = sound;
-            while (root->parent()) root = root->parent();
-            const QString ownerGuid = root->guid().toString(QUuid::WithoutBraces);
-            for (const uint32_t sourceId : registry.mediaReferencesFrom(sound->guid())) {
-                if (sourceId == 0) continue;
-                auto* asset = assetsById.value(sourceId);
-                if (asset && asset->ownerObjectGuid.isEmpty())
-                    asset->ownerObjectGuid = ownerGuid;
-            }
-        }
-    }
-    const double folderAndViewsMs = elapsedMs(stageTimer);
-
-    stageTimer.restart();
-    prepared.integrityScanner = std::make_unique<IntegrityScanner>();
-    IntegrityScanner::Report cached;
-    const bool hasCached = !prepared.upgradePending
-        && prepared.integrityScanner->loadFromCache(projectRoot, cached);
-    const QByteArray indexHash = ProjectSerializer::hashLoadedDocuments(prepared.loadedDocuments);
-    if (!prepared.rebuildAssetRegistry && hasCached
-        && !indexHash.isEmpty() && cached.indexHash == indexHash) {
-        prepared.integrityReport = std::move(cached);
-    } else {
-        prepared.integrityReport =
-            prepared.integrityScanner->scan(*prepared.project, prepared.assets);
-        prepared.integrityReport.indexHash = indexHash;
-    }
-    const double integrityScanMs = elapsedMs(stageTimer);
-
-    const double prepareTotalMs = elapsedMs(totalTimer);
-
-    double saveBaselineMs = 0.0;
-    {
-        ProjectItemSaveState probeSaveState;
-        stageTimer.restart();
-        probeSaveState.markSaved(*prepared.project);
-        saveBaselineMs = elapsedMs(stageTimer);
-    }
-
-    stages.insert(QStringLiteral("parse_hsp_ms"), parseHspMs);
-    stages.insert(QStringLiteral("parse_buckets_ms"), parseBucketsMs);
-    stages.insert(QStringLiteral("parse_total_ms"), parseHspMs + parseBucketsMs);
-    stages.insert(QStringLiteral("asset_reconcile_ms"), assetReconcileMs);
-    stages.insert(QStringLiteral("project_index_ms"), projectIndexMs);
-    stages.insert(QStringLiteral("validate_identities_ms"), validateIdentitiesMs);
-    stages.insert(QStringLiteral("restore_labels_ms"), restoreLabelsMs);
-    stages.insert(QStringLiteral("validate_playback_ms"), validatePlaybackMs);
-    stages.insert(QStringLiteral("validate_field_groups_ms"), validateFieldGroupsMs);
-    stages.insert(QStringLiteral("validate_total_ms"),
-                  validateIdentitiesMs + restoreLabelsMs + validatePlaybackMs + validateFieldGroupsMs);
-    stages.insert(QStringLiteral("folder_and_views_ms"), folderAndViewsMs);
-    stages.insert(QStringLiteral("integrity_scan_ms"), integrityScanMs);
-    stages.insert(QStringLiteral("save_baseline_ms"), saveBaselineMs);
-    stages.insert(QStringLiteral("prepare_total_ms"), prepareTotalMs);
-    stages.insert(QStringLiteral("integrity_issues"), static_cast<int>(prepared.integrityReport.issues.size()));
-    return prepared;
 }
 
 constexpr double kCreateSoundRefreshCalls = 1.0;
@@ -321,6 +146,22 @@ bool measureFieldGroupOps(ProjectManager& pm, ProjectData& project, QJsonObject&
     }
     const double moveMs = elapsedMs(timer);
 
+    const QString bucket = ItemTypeCatalog::folderNameOf(ItemTypeCatalog::bucketOf(ProjectItem::Type::Variable));
+    auto folder = std::make_shared<PhysicalFolder>();
+    folder->name = QStringLiteral("ScaleBenchmarkFolder");
+    if (!createPhysicalFolder(nullptr, folder, bucket)
+        || !renamePhysicalFolder(folder.get(), QStringLiteral("ScaleBenchmarkFolderRenamed"))) {
+        QTextStream(stderr) << "Folder rename failed for field group benchmark\n";
+        return false;
+    }
+    timer.restart();
+    if (!pm.setItemColor(moving, moving->color == 0xFF336699u ? 0xFF669933u : 0xFF336699u)
+        || !refreshFieldGroupDerivedViews(project)) {
+        QTextStream(stderr) << "Edit after folder rename failed\n";
+        return false;
+    }
+    const double editAfterFolderRenameMs = elapsedMs(timer);
+
     const auto ratio = [](double part, double total) {
         return total > 0.0 ? part / total : 0.0;
     };
@@ -333,6 +174,7 @@ bool measureFieldGroupOps(ProjectManager& pm, ProjectData& project, QJsonObject&
     out.insert(QStringLiteral("move_sound_refresh_ms"), kMoveSoundRefreshCalls * refreshMs);
     out.insert(QStringLiteral("move_sound_refresh_ratio"),
                ratio(kMoveSoundRefreshCalls * refreshMs, moveMs));
+    out.insert(QStringLiteral("edit_after_folder_rename_ms"), editAfterFolderRenameMs);
     return true;
 }
 
@@ -367,17 +209,16 @@ int main(int argc, char* argv[])
     const int lookups = std::max(1, parser.value(lookupsOption).toInt());
     const bool fieldGroupOnly = parser.value(scenarioOption) == QLatin1String("field-group");
 
-    QJsonObject stages;
-    PreparedProject prepared = prepareProjectMeasured(projectPath, stages);
-    if (!prepared.project) {
-        QTextStream(stderr) << "prepareProjectMeasured failed: " << prepared.error << "\n";
-        return 1;
-    }
-    const double prepareProjectMs = stages.value(QStringLiteral("prepare_total_ms")).toDouble();
-
     auto& pm = ProjectManager::instance();
     QElapsedTimer timer;
     timer.start();
+    PreparedProject prepared = ProjectManager::prepareProject(projectPath);
+    const double prepareProjectMs = elapsedMs(timer);
+    if (!prepared.project) {
+        QTextStream(stderr) << "prepareProject failed: " << prepared.error << "\n";
+        return 1;
+    }
+    timer.restart();
     if (!pm.commitPreparedProject(std::move(prepared))) {
         QTextStream(stderr) << "commitPreparedProject failed\n";
         return 1;
@@ -404,6 +245,9 @@ int main(int argc, char* argv[])
     uintptr_t checksum = 0;
     double saveAfterPropertyMs = 0.0;
     double saveAfterStructureMs = 0.0;
+    double resolvePathTotalMs = 0.0;
+    int resolvePathHits = 0;
+    double listItemsFirstPageMs = 0.0;
     if (!fieldGroupOnly) {
         std::mt19937_64 rng(20261215ULL);
         std::uniform_int_distribution<size_t> dist(0, guids.size() - 1);
@@ -422,6 +266,30 @@ int main(int argc, char* argv[])
         }
         findGuidTotalMs = elapsedMs(timer);
         findGuidAvgUs = (findGuidTotalMs * 1000.0) / static_cast<double>(lookups);
+
+        const auto& registry = project->registry();
+        std::vector<std::pair<QString, QUuid>> samplePaths;
+        samplePaths.reserve(kPathResolutions);
+        for (int i = 0; i < kPathResolutions; ++i) {
+            const QUuid guid = guids[dist(rng)];
+            samplePaths.emplace_back(registry.path(guid), guid);
+        }
+        timer.restart();
+        for (const auto& [path, guid] : samplePaths) {
+            if (registry.resolve(path).guid == guid)
+                ++resolvePathHits;
+        }
+        resolvePathTotalMs = elapsedMs(timer);
+
+        IPCServer server(nullptr);
+        server.setProjectManager(&pm);
+        timer.restart();
+        const QJsonObject listed = server.dispatchCommand(QStringLiteral("list_items"), QJsonObject{});
+        listItemsFirstPageMs = elapsedMs(timer);
+        if (listed.value(QStringLiteral("status")).toString() != QStringLiteral("ok")) {
+            QTextStream(stderr) << "list_items failed\n";
+            return 1;
+        }
 
         ProjectItem* targetSound = findFirstOfType(*project, ProjectItem::Type::Sound);
         if (!targetSound) {
@@ -475,7 +343,6 @@ int main(int argc, char* argv[])
     result.insert(QStringLiteral("project"), projectPath);
     result.insert(QStringLiteral("configuration"), QStringLiteral(HARKEN_BENCHMARK_CONFIGURATION));
     result.insert(QStringLiteral("object_count"), static_cast<int>(guids.size()));
-    result.insert(QStringLiteral("open_stages"), stages);
     result.insert(QStringLiteral("prepare_project_ms"), prepareProjectMs);
     result.insert(QStringLiteral("commit_prepared_ms"), commitPreparedMs);
     result.insert(QStringLiteral("open_total_ms"), prepareProjectMs + commitPreparedMs);
@@ -489,6 +356,10 @@ int main(int argc, char* argv[])
     if (!fieldGroupOnly) {
         result.insert(QStringLiteral("save_after_property_ms"), saveAfterPropertyMs);
         result.insert(QStringLiteral("save_after_structure_ms"), saveAfterStructureMs);
+        result.insert(QStringLiteral("resolve_path_count"), kPathResolutions);
+        result.insert(QStringLiteral("resolve_path_hits"), resolvePathHits);
+        result.insert(QStringLiteral("resolve_path_total_ms"), resolvePathTotalMs);
+        result.insert(QStringLiteral("list_items_first_page_ms"), listItemsFirstPageMs);
     }
     for (auto it = fieldGroup.begin(); it != fieldGroup.end(); ++it)
         result.insert(it.key(), it.value());

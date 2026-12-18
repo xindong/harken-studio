@@ -747,41 +747,19 @@ bool reviewRegisteredProject(ProjectData& project, QString* error, QStringList* 
         return left->name().localeAwareCompare(right->name()) < 0;
     });
 
-    QHash<QUuid, const ProjectItem*> targets;
     std::vector<const ProjectItem*> owners;
     QMap<QString, QJsonObject> platformDocuments;
     QStringList labelDiagnostics;
-    QSet<const ProjectItem*> visited;
-    const auto visit = [&](auto&& self, ProjectItem* item) -> bool {
-        if (!item || visited.contains(item)) {
-            if (error) {
-                *error = QStringLiteral("Invalid candidate object tree at '%1' (%2)")
-                             .arg(item ? item->name() : QStringLiteral("<null>"),
-                                  item ? item->guid().toString(QUuid::WithoutBraces) : QString());
-            }
-            return false;
-        }
-        visited.insert(item);
-        if (!item->guid().isNull() && !targets.contains(item->guid()))
-            targets.insert(item->guid(), item);
+    const auto visit = [&](auto&& self, ProjectItem* item) -> void {
         owners.push_back(item);
         VariableSemantics::restoreItemLabelReferences(*item, variables, labelDiagnostics);
         ProjectPlatformSemantics::collectPlatformReferenceDocument(*item, platformDocuments);
-        for (const auto& child : item->children()) {
-            if (!child) continue;
-            if (!self(self, child.get())) return false;
-        }
-        return true;
+        for (const auto& child : item->children()) self(self, child.get());
     };
-    if (project.root && !visit(visit, project.root.get())) return false;
-    for (const auto* binding : project.allFileBindings()) {
-        if (binding && binding->rootItem && !visited.contains(binding->rootItem.get())
-            && !visit(visit, binding->rootItem.get()))
-            return false;
-    }
+    for (const auto* binding : project.allFileBindings()) visit(visit, binding->rootItem.get());
     VariableSemantics::appendVariableLabelDiagnostics(variableItems, labelDiagnostics);
     if (diagnostics) diagnostics->append(labelDiagnostics);
-    if (!validatePlaybackIndex(owners, targets, error, nullptr)) {
+    if (!validatePlaybackIndex(owners, project.registry(), error, nullptr)) {
         if (error) {
             *error = projectIssueCode(ProjectIssue::InvalidPlaybackReference)
                 + QStringLiteral(": ") + *error;
@@ -981,24 +959,26 @@ PreparedProject ProjectLoader::prepareProject(const QString& filePath,
         QHash<uint32_t, AssetInfo*> assets;
         for (auto& asset : prepared.assets) assets.insert(asset.sourceID, &asset);
         const ObjectRegistry& registry = prepared.project->registry();
-        QSet<uint32_t> referenced;
-        for (const ProjectItem* sound : registry.itemsOfType(ProjectItem::Type::Sound)) {
-            if (!sound) continue;
-            const ProjectItem* root = sound;
-            while (root->parent()) root = root->parent();
-            const QString ownerGuid = root->guid().toString(QUuid::WithoutBraces);
-            for (const uint32_t sourceId : registry.mediaReferencesFrom(sound->guid())) {
-                if (sourceId == 0) continue;
-                referenced.insert(sourceId);
-                auto* asset = assets.value(sourceId);
-                if (asset && asset->ownerObjectGuid.isEmpty())
-                    asset->ownerObjectGuid = ownerGuid;
-            }
-        }
-        QList<uint32_t> sourceIds = referenced.values();
+        const auto& buckets = ItemTypeCatalog::allBuckets();
+        const auto bindingOrder = [&](const ProjectItem* root) {
+            const auto bucket = std::find(buckets.begin(), buckets.end(),
+                                          ItemTypeCatalog::bucketOf(root->type)) - buckets.begin();
+            return std::pair{bucket, *registry.rootBindingIndex(root->guid())};
+        };
+        QList<uint32_t> sourceIds = registry.referencedMedia();
         std::sort(sourceIds.begin(), sourceIds.end());
         for (const uint32_t sourceId : sourceIds) {
-            if (!assets.contains(sourceId))
+            auto* asset = assets.value(sourceId);
+            if (asset && asset->ownerObjectGuid.isEmpty()) {
+                const ProjectItem* owner = nullptr;
+                for (const QUuid& guid : registry.mediaOwners(sourceId)) {
+                    const ProjectItem* root = registry.item(guid);
+                    while (root->parent()) root = root->parent();
+                    if (!owner || bindingOrder(root) < bindingOrder(owner)) owner = root;
+                }
+                asset->ownerObjectGuid = owner->guid().toString(QUuid::WithoutBraces);
+            }
+            if (!asset)
                 prepared.diagnostics.append(QStringLiteral(
                     "No persisted file reference for audio source %1. "
                     "Its reference and audio files were preserved.").arg(sourceId));

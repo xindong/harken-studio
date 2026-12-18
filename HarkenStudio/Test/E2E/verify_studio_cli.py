@@ -263,7 +263,7 @@ def verify_bus_inputs(call, project, child_name, child_id, parent_id) -> None:
     alternate_preview = {"cmd": "set_preview_context", "args": {"platform_id": alternate}}
     main_preview = {"cmd": "set_preview_context", "args": {"platform_id": platforms[0]["id"]}}
     edits = [
-        {"cmd": "set_output_bus_gain", "args": {"bus_name": child_name, "db": -3}},
+        {"cmd": "set_output_bus_gain", "args": {"id": child_id, "db": -3}},
         {"cmd": "set_item_property", "args": {**scoped, "value": -12}},
         {"cmd": "set_item_property", "args": {**gain, "value": -6}},
         main_preview, inputs, alternate_preview, inputs,
@@ -379,7 +379,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
             "name": "FromTemplate", "location": str(root), "template_id": "Mixer", "template_data": template})["result"]
         buses = call("exec", "list_buses", "--project", created["path"])["result"]["items"]
         by_name = {bus["name"]: bus for bus in buses}
-        assert by_name["Ambience"]["owner_id"] == by_name["Master Bus"]["id"], buses
+        assert by_name["Ambience"]["path"] == by_name["Master Bus"]["path"] + "/Ambience", buses
         verify_bus_inputs(call, created["path"], "Ambience", by_name["Ambience"]["id"], by_name["Master Bus"]["id"])
         for invalid_request in ({"cmd": "not_a_registered_command"},
                                 {"cmd": "save_project", "args": {"typo": True}}):
@@ -444,9 +444,10 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
             stream.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
             stream.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * i / 48000)))
                                        for i in range(24000)))
-        imported = execute("import_audio", {"path": str(audio)}, save=True)["result"]
-        tone_guid = imported["parent"]["id"]
-        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "settings": None}, save=True)
+        tone_guid = "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70"
+        imported = execute("import_audio", {"path": str(audio), "id": tone_guid}, save=True)["result"]
+        assert imported["parent"]["id"] == tone_guid, imported
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": None}, save=True)
         assert "items" in execute("list_project_languages")["result"]
         states = call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "get_project_state"},
@@ -464,15 +465,15 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         execute("create_folder", {"path": "Conversions/CLI"}, save=True)
         preset = execute("create_conversion", {"name": "CLIConversion", "folder": "Conversions/CLI"}, save=True)["result"]
         conversion = preset["id"]
-        execute("set_conversion_fields", {"conversion": conversion,
+        execute("set_conversion_fields", {"id": conversion,
             "format": "PCM", "sample_rate_tiers": [{"max_bytes": None, "sample_rate": 24000}]}, save=True)
-        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "settings": conversion,
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": conversion,
                                           "platform_id": platform}, save=True)
         effective = execute("get_effective_conversion", {"id": tone_guid, "platform_id": platform})["result"]
-        assert effective["conversion"] == conversion and effective["sample_rate"] == 24000, effective
+        assert effective["conversion_id"] == conversion and effective["sample_rate"] == 24000, effective
         readback = execute("get_item_info", {"id": tone_guid})["result"]
         assert readback["fieldGroups"]["platforms"][platform]["conversion"]["values"]["settingsRef"] == conversion, readback
-        conversion_args = {"conversion": conversion, "platform_id": platform}
+        conversion_args = {"id": conversion, "platform_id": platform}
         before_convert = authored_contents()
         queried = execute("get_conversion_results", conversion_args)["result"]["sources"]
         assert len(queried) == 1 and queried[0]["converted"] is None, queried
@@ -480,11 +481,11 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert pcm["sources"][0]["converted"]["format"] == "PCM", pcm
         assert pcm["sources"][0]["converted"]["sample_rate"] == 24000, pcm
         assert authored_contents() == before_convert
-        execute("set_conversion_fields", {"conversion": conversion}, exit_code=2)
-        execute("set_conversion_fields", {"conversion": conversion, "rules": [
+        execute("set_conversion_fields", {"id": conversion}, exit_code=2)
+        execute("set_conversion_fields", {"id": conversion, "rules": [
             {"max_bytes": 1, "sample_rate": 0, "format": "PCM"},
             {"max_bytes": None, "sample_rate": 24000, "format": "Vorbis", "quality": 6}]}, save=True)
-        preset_args = {"conversion": conversion}
+        preset_args = {"id": conversion}
         saved_rules = execute("get_conversion_fields", preset_args)["result"]["rules"]
         preview = execute("set_preview_context", {"platform_id": platform, "media_mode": "Converted"})["result"]
         assert preview["platform_id"] == platform
@@ -513,15 +514,15 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         repeated = execute("convert", conversion_args)["result"]
         assert repeated["conversion_result"]["cached"] == 1, repeated
         assert repeated["sources"] == encoded["sources"], (repeated, encoded)
-        execute("set_default_conversion", {"platform_id": platform, "conversion": conversion}, save=True)
+        execute("set_default_conversion", {"platform_id": platform, "conversion_id": conversion}, save=True)
         defaults = call("run", "--project", str(project), "--input", "-", data=[
-            {"cmd": "set_default_conversion", "args": {"platform_id": platform, "conversion": None}},
+            {"cmd": "set_default_conversion", "args": {"platform_id": platform, "conversion_id": None}},
             {"cmd": "get_project_info"}, {"cmd": "undo"}, {"cmd": "get_project_info"},
             {"cmd": "redo"}, {"cmd": "get_project_info"}])["results"]
         assert [defaults[index]["result"]["default_conversions"].get(platform)
                 for index in (1, 3, 5)] == [None, conversion, None], defaults
-        execute("set_default_conversion", {"platform_id": platform, "conversion": previous_default}, save=True)
-        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "settings": None}, save=True)
+        execute("set_default_conversion", {"platform_id": platform, "conversion_id": previous_default}, save=True)
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "conversion_id": None}, save=True)
         saved = authored_contents()
         targets = call("list-targets", "--project", str(project))["result"]
         assert any(value["id"] == platform for value in targets["platforms"]), targets
@@ -538,7 +539,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         workflow.write_text(json.dumps([
             {"cmd": "create_action", "args": {"name": "PlayTone"}},
             {"cmd": "set_item_property", "args": {"id": "Action:PlayTone", "property": "steps",
-                "value": [{"type": "Play", "targetName": "tone"}]}}
+                "value": [{"type": "Play", "target_id": tone_guid}]}}
         ]), encoding="utf-8")
         call("run", "--project", str(project), "--input", str(workflow), "--save")
         execute("get_item_info", {"id": "Action:PlayTone"})
@@ -558,7 +559,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
                 {"cmd": "stop_all"}])["results"]
             assert playback[3]["result"]["action_handle"] != 0, playback
             assert playback[4]["result"]["audition_id"] != 0, playback
-            assert playback[5]["result"]["activeCount"] > 0, playback
+            assert playback[5]["result"]["active_count"] > 0, playback
             assert playback[7]["result"]["position"] == [1, 2, 3], playback
             buffer = playback[9]["result"]
             assert math.isclose(playback[8]["result"]["output_latency_ms"],
@@ -620,7 +621,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "create_action", "args": {"name": "TransientTone"}},
             {"cmd": "set_item_property", "args": {"id": "Action:TransientTone", "property": "steps",
-                "value": [{"type": "Play", "targetName": "tone"}]}},
+                "value": [{"type": "Play", "target_id": tone_guid}]}},
             {"cmd": "export_pack", "args": {"output_path": str(transient),
                 "platform_ids": [platform], "all": True, "force": True, "clean_redundant": False}}
         ])
@@ -727,7 +728,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         execute("set_item_property", {"id": "Variable:Intensity", "property": "defaultValue", "value": 40}, save=True)
         execute("create_action", {"name": "PlayArrangement"}, save=True)
         execute("set_item_property", {"id": "Action:PlayArrangement", "property": "steps",
-            "value": [{"type": "Play", "targetName": "Arrangement"}]}, save=True)
+            "value": [{"type": "Play", "target_id": segment["id"]}]}, save=True)
         lead = execute("get_item_info", {"id": lead_item["id"]})["result"]
         clip = lead["components"]["tracktimeline"]["clips"][0]
         clip_id = clip.get("id", clip.get("clipGuid"))

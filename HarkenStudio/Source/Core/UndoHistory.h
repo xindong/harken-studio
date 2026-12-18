@@ -1,12 +1,26 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 #include <QString>
+#include <QUuid>
 
 #include <memory>
 #include <vector>
 
 namespace harken::studio {
+
+struct UndoWriteSet
+{
+    QSet<QUuid> objects;
+    bool project = false;
+
+    void merge(const UndoWriteSet& other)
+    {
+        objects |= other.objects;
+        project = project || other.project;
+    }
+};
 
 class UndoCommand
 {
@@ -22,6 +36,7 @@ public:
     virtual void redo();
     virtual int id() const { return -1; }
     virtual bool mergeWith(const UndoCommand*) { return false; }
+    virtual UndoWriteSet writeSet() const;
 
     QString text() const { return text_; }
     QString actionText() const { return actionText_; }
@@ -73,6 +88,7 @@ public:
     QString redoText() const;
     QString text(int index) const;
     const UndoCommand* command(int index) const;
+    const UndoCommand* activeMacro() const { return macros_.empty() ? nullptr : macros_.back(); }
 
 signals:
     void canUndoChanged(bool available);
@@ -99,6 +115,7 @@ private:
     void remove(int index);
 
     std::vector<std::unique_ptr<UndoCommand>> commands_;
+    std::unique_ptr<UndoCommand> pendingMacro_;
     std::vector<UndoCommand*> macros_;
     int index_ = 0;
     int cleanIndex_ = 0;

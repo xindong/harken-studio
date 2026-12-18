@@ -143,7 +143,7 @@ void ProjectItemSaveState::sync(const ProjectData& project)
     if (registry.revision() == consumedRevision_) return;
     const ObjectChanges changes = registry.changesSince(consumedRevision_);
     consumedRevision_ = changes.toRevision;
-    if (!changes.complete) {
+    if (!changes.complete || changes.project) {
         requireFullSave();
         return;
     }

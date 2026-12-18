@@ -34,6 +34,7 @@ public:
     int successCount() const { return successCount_; }
     int failCount() const { return failCount_; }
     int duplicateCount() const { return duplicateCount_; }
+    UndoWriteSet writeSet() const override { return {{targetGuid_}}; }
 
 private:
     struct ImportedEntry {

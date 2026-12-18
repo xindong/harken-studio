@@ -13,6 +13,7 @@
 #include "../../Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "../../Widgets/Blueprint/SignalChainSource.h"
 #include "../../Widgets/Blueprint/NodeGraphLayer.h"
+#include "../CommandErrors.h"
 #include <QElapsedTimer>
 #include <QDateTime>
 #include <QPlainTextEdit>
@@ -53,7 +54,7 @@ void IPCServer::registerDesktopEditorHandlers()
         if (id.isEmpty()) {
             QJsonObject err;
             err["status"] = "error";
-            err["code"] = "MISSING_PARAM";
+            err["code"] = CommandError::kInvalidArguments;
             err["message"] = "id is required";
             return err;
         }
@@ -63,12 +64,12 @@ void IPCServer::registerDesktopEditorHandlers()
         if (!dismissed) {
             QJsonObject err;
             err["status"] = "error";
-            err["code"] = "DIALOG_NOT_FOUND";
+            err["code"] = CommandError::kDialogNotFound;
             err["message"] = QString("No open dialog with id '%1'").arg(id);
             return err;
         }
         if (dialog && dialog->isVisible())
-            return QJsonObject{{"status", "error"}, {"code", "DIALOG_NOT_CLOSED"},
+            return QJsonObject{{"status", "error"}, {"code", CommandError::kDialogNotClosed},
                 {"message", "The dialog did not accept the requested result."}};
         QJsonObject result;
         result["status"] = "ok";
@@ -83,7 +84,7 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
 
     if (projectManager_ && !projectManager_->isProjectOpen())
     {
-        return errorResponse("NO_PROJECT_OPEN",
+        return errorResponse(CommandError::kNoProjectOpen,
                              "No project is currently open");
     }
 
@@ -100,8 +101,7 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                     for (auto const& child : node->children()) {
                         ProjectItem* c = child.get();
                         if (!c) continue;
-                        QJsonObject obj;
-                        obj["id"]    = static_cast<qint64>(LegacySessionHandles::handleFor(project, c));
+                        QJsonObject obj = objectIdentity(project, c);
                         obj["title"] = c->name();
                         obj["kind"]  = QStringLiteral("project_item");
                         if (const auto position = bp->nodePosition(c->guid())) {
@@ -110,7 +110,9 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                         }
                         const auto* mc = c->comp<VMixNode>();
                         const ProjectItem* outBus = mc ? ProjectManager::instance().findBusItem(mc->outputBusGuid) : nullptr;
-                        obj["output_bus_id"]    = static_cast<qint64>(LegacySessionHandles::handleFor(project, outBus));
+                        obj["output_bus_id"] = outBus
+                            ? QJsonValue(outBus->guid().toString(QUuid::WithoutBraces).toLower())
+                            : QJsonValue(QJsonValue::Null);
                         obj["output_bus_override"] = c->isOutputBusOverride();
                         bpNodes.append(obj);
                         walkNode(c);
@@ -135,12 +137,10 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                 auto edges = deriveAllEdges(*project);
                 int connId = 0;
                 for (auto const& e : edges) {
-                    const auto* fromItem = ProjectManager::instance().findItemByGuid(e.fromItemGuid);
-                    const auto* toItem = ProjectManager::instance().findItemByGuid(e.toItemGuid);
                     QJsonObject obj;
                     obj["id"]          = connId++;
-                    obj["source_node"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, fromItem));
-                    obj["target_node"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, toItem));
+                    obj["source_node"] = e.fromItemGuid.toString(QUuid::WithoutBraces).toLower();
+                    obj["target_node"] = e.toItemGuid.toString(QUuid::WithoutBraces).toLower();
                     QString type;
                     switch (e.kind) {
                         case BlueprintEdgeKind::Containment: type = QStringLiteral("containment"); break;
@@ -169,7 +169,7 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
         }
     }
 
-    return errorResponse("NO_ACTIVE_GRAPH",
+    return errorResponse(CommandError::kNoActiveGraph,
                          "Blueprint canvas is not available; no node graph to expose.");
 }
 
@@ -346,7 +346,7 @@ QJsonObject IPCServer::handleSetBlueprintLayer(const QJsonObject& args)
     auto* bp = mainWindow_ ? mainWindow_->blueprintCanvas() : nullptr;
     auto* chain = bp ? bp->activeSignalChainSource() : nullptr;
     if (!chain) {
-        return errorResponse("HARKEN_ERR_NO_CHAIN",
+        return errorResponse(CommandError::kNoSignalChain,
                              "No active signal-chain to toggle layer on.");
     }
 
@@ -361,7 +361,7 @@ QJsonObject IPCServer::handleSetBlueprintLayer(const QJsonObject& args)
     } else if (layerName == "bus") {
         layer = NodeGraphLayer::Bus;
     } else {
-        return errorResponse("INVALID_ARGUMENTS",
+        return errorResponse(CommandError::kInvalidArguments,
                              "Invalid layer name. Use: children, parents, bus",
                              "Valid layers: 'children', 'parents', 'bus'");
     }
@@ -380,7 +380,7 @@ QJsonObject IPCServer::handleGetBlueprintLayers(const QJsonObject& args)
     auto* bp = mainWindow_ ? mainWindow_->blueprintCanvas() : nullptr;
     auto* chain = bp ? bp->activeSignalChainSource() : nullptr;
     if (!chain) {
-        return errorResponse("HARKEN_ERR_NO_CHAIN",
+        return errorResponse(CommandError::kNoSignalChain,
                              "No active signal-chain to query layers on.");
     }
 

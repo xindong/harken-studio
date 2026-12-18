@@ -8,6 +8,7 @@
 #include "../CurveSemantics.h"
 #include "../ProjectManager.h"
 #include "../Components/VMixNode.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -119,16 +120,16 @@ QString undoTextOf(const QJsonObject& args, const QString& fallback)
 ActionResult replaceLedger(ProjectItem* item, const QJsonArray& input, const QString& undoText)
 {
     auto* mix = BindingEditing::ledgerHost(item, BindingEditing::hostClassOf(item));
-    if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
+    if (!mix) return {false, {}, CommandError::kNoComponent, "No MixNode on binding host"};
     auto* projectManager = &ProjectManager::instance();
     for (const QJsonValue& binding : input)
         if (!validBindingJson(projectManager, binding))
-            return {false, {}, "INVALID_ARGUMENTS", "Invalid binding ledger"};
+            return {false, {}, CommandError::kInvalidArguments, "Invalid binding ledger"};
     const BindingLedger oldLedger = mix->bindings;
     BindingLedger replacement = BindingLedger::fromJson(input);
     if (!BindingEditing::apply(
             item, replacement, ActionManager::instance().executeOriginator()))
-        return {false, {}, "INVALID_ARGUMENTS", "Invalid binding ledger"};
+        return {false, {}, CommandError::kInvalidArguments, "Invalid binding ledger"};
     return snapshotResult(item, oldLedger, undoText);
 }
 
@@ -148,16 +149,16 @@ void registerBindingActions(ActionManager& mgr)
             const auto host = resolveBindingHost(args, item);
             if (!host.success) return host;
             auto* mix = BindingEditing::ledgerHost(item, BindingEditing::hostClassOf(item));
-            if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
+            if (!mix) return {false, {}, CommandError::kNoComponent, "No MixNode on binding host"};
             ParameterBindingDef binding = ParameterBindingDef::fromJson(
                 args.value(QStringLiteral("binding")));
             if (!binding.typed || !isBindableAddress(binding.address))
-                return {false, {}, "INVALID_ARGUMENTS", "Invalid binding"};
+                return {false, {}, CommandError::kInvalidArguments, "Invalid binding"};
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::upsert(
                     item, std::move(binding),
                     ActionManager::instance().executeOriginator()))
-                return {false, {}, "INVALID_ARGUMENTS", "Invalid binding"};
+                return {false, {}, CommandError::kInvalidArguments, "Invalid binding"};
             return snapshotResult(item, oldLedger, undoTextOf(args, QStringLiteral("Set Binding")));
         };
         mgr.registerAction(def);
@@ -175,19 +176,17 @@ void registerBindingActions(ActionManager& mgr)
             const auto host = resolveBindingHost(args, item);
             if (!host.success) return host;
             auto* mix = BindingEditing::ledgerHost(item, BindingEditing::hostClassOf(item));
-            if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
+            if (!mix) return {false, {}, CommandError::kNoComponent, "No MixNode on binding host"};
             auto* project = ProjectManager::instance().currentProject();
-            const auto bindingRef = project->registry().resolve(args.value(QStringLiteral("binding_id")).toString());
-            const auto* entry = bindingRef.errorCode.isEmpty() ? project->registry().entry(bindingRef.guid) : nullptr;
-            if (!entry || entry->kind != ObjectKind::Binding || entry->item != item)
-                return {false, {}, bindingRef.errorCode.isEmpty() ? QStringLiteral("OBJECT_NOT_FOUND") : bindingRef.errorCode,
-                        bindingRef.errorCode.isEmpty() ? QStringLiteral("Binding not found") : QStringLiteral("Invalid binding reference")};
+            const auto bindingRef = resolveChild(project, args.value(QStringLiteral("binding_id")).toString(), ObjectKind::Binding, item);
+            if (bindingRef.guid.isNull())
+                return {false, {}, bindingRef.code, bindingRef.message};
             harken::studio::types::ObjectId runtimeStableId = runtimeObjectId(bindingRef.guid);
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::remove(
                     item, runtimeStableId,
                     ActionManager::instance().executeOriginator()))
-                return {false, {}, "NOT_FOUND", "Binding not found"};
+                return {false, {}, CommandError::kObjectNotFound, "Binding not found"};
             return snapshotResult(item, oldLedger, undoTextOf(args, QStringLiteral("Remove Binding")));
         };
         mgr.registerAction(def);
@@ -206,14 +205,14 @@ void registerBindingActions(ActionManager& mgr)
             if (!host.success) return host;
             const auto address = BindingSemantics::parseAddress(args);
             if (!address)
-                return {false, {}, "INVALID_ARGUMENTS", "address is required"};
+                return {false, {}, CommandError::kInvalidArguments, "address is required"};
             auto* mix = BindingEditing::ledgerHost(item, *address);
-            if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
+            if (!mix) return {false, {}, CommandError::kNoComponent, "No MixNode on binding host"};
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::removeAll(
                     item, *address,
                     ActionManager::instance().executeOriginator()))
-                return {false, {}, "NOT_FOUND", "No bindings at address"};
+                return {false, {}, CommandError::kNotFound, "No bindings at address"};
             return snapshotResult(item, oldLedger, undoTextOf(args, QStringLiteral("Clear Bindings")));
         };
         mgr.registerAction(def);
@@ -232,16 +231,16 @@ void registerBindingActions(ActionManager& mgr)
             if (!host.success) return host;
             const auto address = BindingSemantics::parseAddress(args);
             if (!address)
-                return {false, {}, "INVALID_ARGUMENTS", "address is required"};
+                return {false, {}, CommandError::kInvalidArguments, "address is required"};
             auto* mix = BindingEditing::ledgerHost(item, *address);
-            if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
+            if (!mix) return {false, {}, CommandError::kNoComponent, "No MixNode on binding host"};
             const int fromLocal = args.value(QStringLiteral("from")).toInt(-1);
             const int toLocal = args.value(QStringLiteral("to")).toInt(-1);
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::reorder(
                     item, *address, fromLocal, toLocal,
                     ActionManager::instance().executeOriginator()))
-                return {false, {}, "INVALID_ARGUMENTS", "Invalid binding reorder"};
+                return {false, {}, CommandError::kInvalidArguments, "Invalid binding reorder"};
             return snapshotResult(item, oldLedger, undoTextOf(args, QStringLiteral("Reorder Bindings")));
         };
         mgr.registerAction(def);

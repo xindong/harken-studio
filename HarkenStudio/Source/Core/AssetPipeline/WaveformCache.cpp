@@ -24,7 +24,6 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSemaphore>
-#include <QSet>
 #include <QWaitCondition>
 
 #include <atomic>
@@ -1280,16 +1279,7 @@ QFuture<int> WaveformCache::rebuildAllAsync(const ProjectData* project,
     }
 
     QStringList audioPaths;
-    QSet<uint32_t> sourceIDs;
-    const ObjectRegistry& registry = project->registry();
-    for (const ProjectItem* item : registry.itemsOfType(ProjectItem::Type::Sound)) {
-        if (!item) continue;
-        for (uint32_t sourceID : registry.mediaReferencesFrom(item->guid())) {
-            if (sourceID != 0)
-                sourceIDs.insert(sourceID);
-        }
-    }
-    for (uint32_t sourceID : sourceIDs) {
+    for (uint32_t sourceID : project->registry().referencedMedia()) {
         const AssetInfo* asset = AssetRegistry::instance().getAsset(sourceID);
         if (!asset) continue;
         QString absPath = asset->absolutePath;

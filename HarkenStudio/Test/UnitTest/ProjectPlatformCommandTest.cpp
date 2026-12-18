@@ -2,7 +2,6 @@
 #include "Core/Components/VConversion.h"
 #include "Core/ConversionEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/IPC/IPCServer.h"
 #include "Core/ObjectRegistry.h"
 #include "Core/PlayablePropertyAuthoringV1.h"
@@ -116,7 +115,7 @@ TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWith
     ASSERT_NE(preset, nullptr);
     const auto initial = preset->comp<VConversion>()->config;
     const auto platform = Platforms::idString(project().platforms.front().id);
-    const QJsonObject edit{{"conversion", guid.toString(QUuid::WithoutBraces)},
+    const QJsonObject edit{{"id", guid.toString(QUuid::WithoutBraces)},
         {"rules", QJsonArray{QJsonObject{{"max_bytes", 1024}, {"sample_rate", 0}, {"format", "PCM"}},
                              QJsonObject{{"max_bytes", QJsonValue::Null}, {"sample_rate", 24000}, {"format", "Vorbis"}, {"quality", 6}}}}};
     undo().clear();
@@ -182,11 +181,11 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
     auto& actions = ActionManager::instance();
     const auto effective = actions.execute("get_effective_conversion", {{"id", first->guid().toString(QUuid::WithoutBraces)}});
     ASSERT_TRUE(effective.success) << effective.errorMessage.toStdString();
-    EXPECT_EQ(effective.data.value("conversion").toString(), preset->guid().toString(QUuid::WithoutBraces));
+    EXPECT_EQ(effective.data.value("conversion_id").toString(), preset->guid().toString(QUuid::WithoutBraces));
     const auto platform = project().platforms.front().id;
     const auto previousDefault = project().defaultConversionFor(platform);
     ASSERT_TRUE(actions.execute("set_default_conversion", {{"platform_id", Platforms::idString(platform)},
-        {"conversion", preset->guid().toString(QUuid::WithoutBraces)}}).success);
+        {"conversion_id", preset->guid().toString(QUuid::WithoutBraces)}}).success);
     ASSERT_TRUE(undo().undo());
     EXPECT_EQ(project().defaultConversionFor(platform), previousDefault);
     ASSERT_TRUE(undo().redo());

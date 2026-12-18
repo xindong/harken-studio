@@ -1,4 +1,5 @@
 #include "AIConversationSessionStore.h"
+#include "../CommandErrors.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -18,9 +19,9 @@
 namespace harken::studio {
 namespace {
 
-constexpr auto kInvalidCode = "AI_CONVERSATION_SESSIONS_INVALID";
-constexpr auto kIoCode = "AI_CONVERSATION_SESSIONS_IO_ERROR";
-constexpr auto kBusyCode = "AI_CONVERSATION_SESSIONS_BUSY";
+constexpr auto kInvalidCode = CommandError::kAiConversationSessionsInvalid;
+constexpr auto kIoCode = CommandError::kAiConversationSessionsIoError;
+constexpr auto kBusyCode = CommandError::kAiConversationSessionsBusy;
 constexpr qint64 kMaximumExactJsonInteger = 9007199254740991LL;
 constexpr int kLockTimeoutMs = 5000;
 

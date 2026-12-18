@@ -372,17 +372,17 @@ QJsonObject RuntimeCapabilityLocator::toJson() const
     for (uint64_t id : referencePath)
         path.append(static_cast<qint64>(id));
     QJsonObject result{
-        {QStringLiteral("objectStableId"), objectIdString(objectStableId)},
-        {QStringLiteral("itemGuid"), itemGuid.toString(QUuid::WithoutBraces)},
-        {QStringLiteral("entityGuid"), entityGuid.toString(QUuid::WithoutBraces)},
-        {QStringLiteral("stepIndex"), stepIndex},
+        {QStringLiteral("target_id"), objectIdString(objectStableId)},
+        {QStringLiteral("item_id"), itemGuid.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("entity_id"), entityGuid.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("step_index"), stepIndex},
         {QStringLiteral("field"), field},
-        {QStringLiteral("referencePath"), path}};
-    if (itemGuid.isNull()) result.remove(QStringLiteral("itemGuid"));
-    if (entityGuid.isNull()) result.remove(QStringLiteral("entityGuid"));
-    if (stepIndex < 0) result.remove(QStringLiteral("stepIndex"));
+        {QStringLiteral("reference_path"), path}};
+    if (itemGuid.isNull()) result.remove(QStringLiteral("item_id"));
+    if (entityGuid.isNull()) result.remove(QStringLiteral("entity_id"));
+    if (stepIndex < 0) result.remove(QStringLiteral("step_index"));
     if (field.isEmpty()) result.remove(QStringLiteral("field"));
-    if (referencePath.empty()) result.remove(QStringLiteral("referencePath"));
+    if (referencePath.empty()) result.remove(QStringLiteral("reference_path"));
     return result;
 }
 
@@ -417,7 +417,7 @@ QJsonObject RuntimeCapabilityAssessment::toJson() const
         issuesJson.append(issue.toJson());
     QJsonObject result{
         {QStringLiteral("operation"), RuntimeCapabilityMatrix::operationName(operation)},
-        {QStringLiteral("rootStableId"), objectIdString(rootStableId)},
+        {QStringLiteral("id"), objectIdString(rootStableId)},
         {QStringLiteral("state"), RuntimeCapabilityMatrix::stateName(state)},
         {QStringLiteral("backend"), RuntimeCapabilityMatrix::backendName(backend)},
         {QStringLiteral("issues"), issuesJson},
@@ -432,7 +432,7 @@ QJsonObject RuntimeCapabilityAssessment::toJson() const
 
 QJsonObject RuntimeCapabilityEntry::toJson() const
 {
-    return {{QStringLiteral("objectType"), ItemTypeCatalog::canonicalName(objectType)},
+    return {{QStringLiteral("object_type"), ItemTypeCatalog::canonicalName(objectType)},
             {QStringLiteral("operation"), RuntimeCapabilityMatrix::operationName(operation)},
             {QStringLiteral("feature"), RuntimeCapabilityMatrix::featureName(feature)},
             {QStringLiteral("state"), RuntimeCapabilityMatrix::stateName(state)},

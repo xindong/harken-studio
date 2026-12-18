@@ -9,6 +9,7 @@
 #include "../../Query/LMDBService.h"
 #include "../../Query/LMDBQueryPipeline.h"
 #include "../../Query/LMDBBenchmark.h"
+#include "../CommandErrors.h"
 #include <QElapsedTimer>
 #include <QDateTime>
 #include <algorithm>
@@ -39,22 +40,22 @@ void IPCServer::registerEditorHandlers()
     commandHandlers_["search_fulltext"] = [this](const QJsonObject& args) -> QJsonObject {
         QString query = args["query"].toString();
         if (query.isEmpty())
-            return errorResponse("INVALID_ARGUMENTS", "query is required");
+            return errorResponse(CommandError::kInvalidArguments, "query is required");
         int maxResults = args["max_results"].toInt(100);
 
         auto* project = ProjectManager::instance().currentProject();
         if (!project)
-            return errorResponse("NO_PROJECT_OPEN", "No project open");
+            return errorResponse(CommandError::kNoProjectOpen, "No project open");
 
         if (!vqlEngine_)
-            return errorResponse("NO_ENGINE", "VQL engine not available");
+            return errorResponse(CommandError::kNoEngine, "VQL engine not available");
 
         vqlEngine_->setProject(project);
 
 #ifdef HARKEN_HAS_LMDB
         auto* svc = vqlEngine_->lmdbService();
         if (!svc || !svc->isOpen())
-            return errorResponse("SEARCH_UNAVAILABLE", "The project search index could not be initialized or rebuilt");
+            return errorResponse(CommandError::kSearchUnavailable, "The project search index could not be initialized or rebuilt");
 
         LMDBQueryPipeline pipeline(svc);
         pipeline.setQuery(query);
@@ -62,7 +63,7 @@ void IPCServer::registerEditorHandlers()
         while (!pipeline.isFinished()) {
             auto status = pipeline.step(256);
             if (status == PipelineStatus::Error)
-                return errorResponse("SEARCH_ERROR", "Pipeline error at stage: " + pipeline.stageName());
+                return errorResponse(CommandError::kSearchError, "Pipeline error at stage: " + pipeline.stageName());
         }
 
         QJsonArray items;
@@ -81,13 +82,13 @@ void IPCServer::registerEditorHandlers()
             {"query", query}
         });
 #else
-        return errorResponse("SEARCH_UNAVAILABLE", "This build does not include the full-text search backend");
+        return errorResponse(CommandError::kSearchUnavailable, "This build does not include the full-text search backend");
 #endif
     };
 
     commandHandlers_["search_status"] = [this](const QJsonObject&) -> QJsonObject {
         if (!vqlEngine_)
-            return errorResponse("NO_ENGINE", "VQL engine not available");
+            return errorResponse(CommandError::kNoEngine, "VQL engine not available");
         bool searching = vqlEngine_->isSearching();
         return successResponse(QJsonObject{
             {"searching", searching}
@@ -102,7 +103,7 @@ void IPCServer::registerEditorHandlers()
 
         auto benchResult = LMDBBenchmark::runSynthetic(count);
         if (!benchResult.complete) {
-            auto response = errorResponse("SEARCH_BENCHMARK_FAILED", "The search benchmark could not complete");
+            auto response = errorResponse(CommandError::kSearchBenchmarkFailed, "The search benchmark could not complete");
             response.insert("result", benchResult.toJson());
             return response;
         }
@@ -127,26 +128,26 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
 
     if (!projectManager_ || !projectManager_->isProjectOpen())
     {
-        return errorResponse("NO_PROJECT_OPEN",
+        return errorResponse(CommandError::kNoProjectOpen,
                              "No project is currently open");
     }
 
     QString name = args["name"].toString();
     if (name.isEmpty())
     {
-        return errorResponse("INVALID_ARGUMENTS",
+        return errorResponse(CommandError::kInvalidArguments,
                              "Action name is required",
                              "Provide a 'name' parameter with the action path or name.");
     }
 
     ProjectData* project = projectManager_->currentProject();
-    if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
+    if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
 
     ProjectItem* actionItem = nullptr;
     const auto resolved = resolveObject(project, name);
     if (resolved.item)
         actionItem = resolved.item;
-    else if (resolved.code == QLatin1String("INVALID_REFERENCE"))
+    else if (resolved.code == CommandError::kInvalidReference)
         actionItem = const_cast<ProjectItem*>(project->registry().callable(ProjectItem::Type::Action, name));
     else
         return errorResponse(resolved.code, resolved.message);
@@ -190,18 +191,18 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
     
     if (!projectManager_ || !projectManager_->isProjectOpen())
     {
-        return errorResponse("NO_PROJECT_OPEN", 
+        return errorResponse(CommandError::kNoProjectOpen, 
                              "No project is currently open");
     }
     
     ProjectData* project = projectManager_->currentProject();
-    if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
+    if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
     
-    QJsonArray actions;
+    std::vector<const ProjectItem*> actions;
     std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
         if (!item) return;
         if (item->type == ProjectItem::Type::Action)
-            actions.append(objectIdentity(project, item));
+            actions.push_back(item);
         for (const auto& child : item->children())
             collect(child.get());
     };
@@ -212,8 +213,10 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
     const quint64 revision = project->registry().revision();
     const auto page = readPage(args, revision);
     if (page.revisionChanged)
-        return errorResponse(QStringLiteral("REVISION_CHANGED"), QStringLiteral("The project revision changed"));
-    return successResponse(paginateItems(actions, page, revision));
+        return errorResponse(CommandError::kRevisionChanged, QStringLiteral("The project revision changed"));
+    return successResponse(paginateItems(actions, page, revision, [project](const ProjectItem* item) {
+        return objectIdentity(project, item);
+    }));
 }
 
 
@@ -228,7 +231,7 @@ QJsonObject IPCServer::handleUndo(const QJsonObject& args)
     
     if (!undoManager.undo())
     {
-        return errorResponse("CANNOT_UNDO", 
+        return errorResponse(CommandError::kCannotUndo, 
                              undoManager.undoStack()->canUndo()
                                  ? "Undo is blocked by active work or a changed project"
                                  : "Nothing to undo");
@@ -249,7 +252,7 @@ QJsonObject IPCServer::handleRedo(const QJsonObject& args)
     
     if (!undoManager.redo())
     {
-        return errorResponse("CANNOT_REDO", 
+        return errorResponse(CommandError::kCannotRedo, 
                              undoManager.undoStack()->canRedo()
                                  ? "Redo is blocked by active work or a changed project"
                                  : "Nothing to redo");
@@ -295,12 +298,12 @@ QJsonObject IPCServer::handleQuery(const QJsonObject& args)
 {
     QString vql = args["vql"].toString();
     if (vql.isEmpty())
-        return errorResponse("INVALID_QUERY", "Missing 'vql' parameter",
+        return errorResponse(CommandError::kInvalidQuery, "Missing 'vql' parameter",
                              "Provide a VQL query string, e.g. $ type:Sound where volume < -6");
 
     auto* project = ProjectManager::instance().currentProject();
     if (!project)
-        return errorResponse("NO_PROJECT_OPEN", "No project is loaded");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is loaded");
 
     vqlEngine_->setProject(project);
 
@@ -313,7 +316,7 @@ QJsonObject IPCServer::handleQuery(const QJsonObject& args)
     QJsonArray results = vqlEngine_->queryJson(vql, returnFields, &error);
 
     if (error.isError())
-        return errorResponse("QUERY_ERROR", error.toString());
+        return errorResponse(CommandError::kQueryError, error.toString());
 
     QJsonObject result;
     result["items"]  = results;
@@ -328,27 +331,27 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
 {
     const QJsonArray commands = args.value(QStringLiteral("commands")).toArray();
     if (commands.isEmpty())
-        return errorResponse("INVALID_ARGUMENTS", "commands must contain at least one command");
+        return errorResponse(CommandError::kInvalidArguments, "commands must contain at least one command");
 
     for (qsizetype index = 0; index < commands.size(); ++index) {
         const auto request = commands.at(index).toObject();
         const auto name = request.value(QStringLiteral("cmd")).toString();
         if (name == QLatin1String("batch"))
-            return errorResponse("NOT_BATCHABLE", QStringLiteral("Nested batch is not allowed"));
+            return errorResponse(CommandError::kNotBatchable, QStringLiteral("Nested batch is not allowed"));
         const auto description = describeEditorCommand(name, this);
         if (!description.value(QStringLiteral("registered")).toBool())
-            return errorResponse("INVALID_ARGUMENTS",
+            return errorResponse(CommandError::kInvalidArguments,
                 QStringLiteral("Unknown command '%1'").arg(name));
         const bool readOnly = isReadOnlyCommand(name);
         const ActionDef* action = ActionManager::instance().findAction(name);
         if (!readOnly && !(action && action->undoable))
-            return errorResponse("NOT_BATCHABLE",
+            return errorResponse(CommandError::kNotBatchable,
                 QStringLiteral("Command '%1' cannot run inside a batch").arg(name));
         const auto schema = description.value(QStringLiteral("inputSchema")).toObject();
         QString error;
         if (!schema.isEmpty()
             && !validateCommandArguments(request.value(QStringLiteral("args")).toObject(), schema, &error))
-            return errorResponse("INVALID_ARGUMENTS", error);
+            return errorResponse(CommandError::kInvalidArguments, error);
     }
 
     const QString label = args.value(QStringLiteral("label")).toString(QStringLiteral("Batch"));
@@ -364,7 +367,7 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
         if (response.value(QStringLiteral("status")) == QLatin1String("ok"))
             continue;
         UndoRedoManager::instance().cancelMacro();
-        QJsonObject failure = errorResponse("BATCH_FAILED",
+        QJsonObject failure = errorResponse(CommandError::kBatchFailed,
             QStringLiteral("Command %1 failed").arg(index));
         failure.insert(QStringLiteral("index"), static_cast<int>(index));
         failure.insert(QStringLiteral("command"), name);
@@ -380,24 +383,13 @@ QJsonObject IPCServer::handleBatch(const QJsonObject& args)
     });
 }
 
-
-
-
-
-
-
-
-
-
-
-
 QJsonObject IPCServer::handleGetSignalChain(const QJsonObject& args)
 {
     QJsonObject result;
     auto* project = ProjectManager::instance().currentProject();
     if (!project) {
         result["status"] = "error";
-        result["code"] = "NO_PROJECT_OPEN";
+        result["code"] = CommandError::kNoProjectOpen;
         result["message"] = "No project is open";
         return result;
     }
@@ -435,7 +427,7 @@ QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
 {
     auto* project = ProjectManager::instance().currentProject();
     if (!project) {
-        return errorResponse("NO_PROJECT_OPEN", "No project is open");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is open");
     }
 
     const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());

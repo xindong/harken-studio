@@ -14,6 +14,7 @@
 #include "ItemTypeCatalog.h"
 #include "NameValidator.h"
 #include "PlayablePropertyAuthoringV1.h"
+#include "CommandErrors.h"
 
 #include <QDir>
 #include <QJsonArray>
@@ -220,8 +221,8 @@ bool rewriteActionStepTargets(QJsonArray& actions, bool encode, const RefJsonCod
         }
         if (encode) {
             const QUuid targetGuid = QUuid::fromString(
-                action.value(QStringLiteral("targetGuid")).toString());
-            action.remove(QStringLiteral("targetGuid"));
+                action.value(QStringLiteral("target_id")).toString());
+            action.remove(QStringLiteral("target_id"));
             if (!targetGuid.isNull()) {
                 const auto targetType = codec.targetTypeForGuid(targetGuid);
                 if (!targetType
@@ -250,7 +251,7 @@ bool rewriteActionStepTargets(QJsonArray& actions, bool encode, const RefJsonCod
             }
             action.remove(QStringLiteral("targetRef"));
             if (!targetGuid.isNull())
-                action[QStringLiteral("targetGuid")] = targetGuid.toString(QUuid::WithoutBraces);
+                action[QStringLiteral("target_id")] = targetGuid.toString(QUuid::WithoutBraces);
         }
         rewritten.append(action);
     }
@@ -353,6 +354,16 @@ void scrubSendFieldGroup(DefinitionFieldGroups& after, bool root,
 {
     editActiveFieldGroup(after.send, root, [&](SendFieldGroup& send) {
         std::erase_if(send.sends, [&](const auto& row) {
+            return ctx.deletedFieldGroupGuids.contains(row.targetBusID);
+        });
+    });
+}
+
+void scrubSidechainFieldGroup(DefinitionFieldGroups& after, bool root,
+                              const RefDeleteContext& ctx)
+{
+    editActiveFieldGroup(after.sidechain, root, [&](SidechainFieldGroup& sidechain) {
+        std::erase_if(sidechain.sidechains, [&](const auto& row) {
             return ctx.deletedFieldGroupGuids.contains(row.targetBusID);
         });
     });
@@ -1173,8 +1184,8 @@ bool rewriteQuantizeReferenceJson(RefJsonScope scope, QJsonValue& target, bool e
                 };
                 if (encode) {
                     const QUuid referenceGuid = QUuid::fromString(
-                        quantize.value(QStringLiteral("referenceGuid")).toString());
-                    quantize.remove(QStringLiteral("referenceGuid"));
+                        quantize.value(QStringLiteral("reference_id")).toString());
+                    quantize.remove(QStringLiteral("reference_id"));
                     if (!referenceGuid.isNull()) {
                         if (!isValidTimingType(codec.targetTypeForGuid(referenceGuid))) {
                             codec.setError(QStringLiteral("Action contains an invalid timing reference"));
@@ -1198,7 +1209,7 @@ bool rewriteQuantizeReferenceJson(RefJsonScope scope, QJsonValue& target, bool e
                     }
                     quantize.remove(QStringLiteral("referenceRef"));
                     if (!referenceGuid.isNull())
-                        quantize[QStringLiteral("referenceGuid")] =
+                        quantize[QStringLiteral("reference_id")] =
                             referenceGuid.toString(QUuid::WithoutBraces);
                 }
                 action[QStringLiteral("quantize")] = quantize;
@@ -1275,7 +1286,7 @@ constexpr std::array<RefFieldSpec, 15> kRefFieldSpecs{{
     {RefRole::Parent,            "parent",             ProjectItem::Type::None,        &extractParent,            &rewriteParentRefJson,         nullptr,                     nullptr,                    nullptr},
     {RefRole::OutputBus,         "output_bus",         ProjectItem::Type::Bus,         &extractOutputBus,         &rewriteOutputBusJson,         &scrubOutputBusFieldGroup,   &scrubOutputBusItem,        &restoreOutputBusLog},
     {RefRole::Send,              "send",               ProjectItem::Type::Bus,         &extractSend,              &rewriteSendJson,              &scrubSendFieldGroup,        &scrubSendItem,             &restoreBusRoutesLog},
-    {RefRole::Sidechain,         "sidechain",          ProjectItem::Type::Bus,         &extractSidechain,         &rewriteSidechainJson,         nullptr,                     &scrubSidechainItem,        nullptr},
+    {RefRole::Sidechain,         "sidechain",          ProjectItem::Type::Bus,         &extractSidechain,         &rewriteSidechainJson,         &scrubSidechainFieldGroup,   &scrubSidechainItem,        nullptr},
     {RefRole::Effect,            "effect",             ProjectItem::Type::Effect,      &extractEffect,            &rewriteEffectJson,            &scrubEffectFieldGroup,      &scrubEffectItem,           &restoreEffectLog},
     {RefRole::Attenuation,       "attenuation",        ProjectItem::Type::Attenuation, &extractAttenuation,       &rewriteAttenuationJson,       &scrubAttenuationFieldGroup, nullptr,                    nullptr},
     {RefRole::Conversion,        "conversion",         ProjectItem::Type::Conversion,  &extractConversion,        nullptr,                       &scrubConversionFieldGroup,  nullptr,                    nullptr},
@@ -1347,6 +1358,7 @@ ObjectRegistry::ObjectRegistry(ObjectRegistry&& other) noexcept
     , callableNames_(std::move(other.callableNames_))
     , ownedSubobjects_(std::move(other.ownedSubobjects_))
     , rootBindingIndices_(std::move(other.rootBindingIndices_))
+    , rootsByName_(std::move(other.rootsByName_))
     , forwardRefs_(std::move(other.forwardRefs_))
     , reverseRefs_(std::move(other.reverseRefs_))
     , mediaFrom_(std::move(other.mediaFrom_))
@@ -1373,6 +1385,7 @@ ObjectRegistry& ObjectRegistry::operator=(ObjectRegistry&& other) noexcept
     callableNames_ = std::move(other.callableNames_);
     ownedSubobjects_ = std::move(other.ownedSubobjects_);
     rootBindingIndices_ = std::move(other.rootBindingIndices_);
+    rootsByName_ = std::move(other.rootsByName_);
     forwardRefs_ = std::move(other.forwardRefs_);
     reverseRefs_ = std::move(other.reverseRefs_);
     mediaFrom_ = std::move(other.mediaFrom_);
@@ -1501,27 +1514,24 @@ ResolveResult ObjectRegistry::resolve(QStringView reference) const
     if (text.size() >= 2 && text.front() == QLatin1Char('{') && text.back() == QLatin1Char('}'))
         text = text.mid(1, text.size() - 2);
     if (text.isEmpty())
-        return {{}, QStringLiteral("INVALID_REFERENCE")};
+        return {{}, CommandError::kInvalidReference};
 
-    if (text.contains(QLatin1Char('/')) || text.contains(QLatin1Char('\\'))) {
-        const QString normalized = QDir::fromNativeSeparators(text);
-        QUuid found;
-        int matches = 0;
-        for (ProjectItem::Type type : {ProjectItem::Type::Layer, ProjectItem::Type::Sound,
-                                        ProjectItem::Type::Container, ProjectItem::Type::Track,
-                                        ProjectItem::Type::Segment, ProjectItem::Type::Bus,
-                                        ProjectItem::Type::Action, ProjectItem::Type::Variable,
-                                        ProjectItem::Type::Attenuation, ProjectItem::Type::Effect,
-                                        ProjectItem::Type::Conversion}) {
-            for (const ProjectItem* item : itemsOfType(type)) {
-                if (!item || path(item->guid()) != normalized) continue;
-                found = item->guid();
-                ++matches;
+    if (text.contains(QLatin1Char('/'))) {
+        const QStringList segments = text.split(QLatin1Char('/'));
+        QVector<QUuid> matches;
+        for (qsizetype rootIndex = 1; rootIndex < segments.size(); ++rootIndex) {
+            const auto roots = rootsByName_.constFind(segments[rootIndex]);
+            if (roots == rootsByName_.cend()) continue;
+            const QString prefix = segments.first(rootIndex).join(QLatin1Char('/'));
+            for (const QUuid& rootGuid : *roots) {
+                const ProjectItem* root = item(rootGuid);
+                if (root && project_ && project_->rootPathPrefix(root) == prefix)
+                    collectPathMatches(root, segments, rootIndex + 1, matches);
             }
         }
-        if (matches == 0) return {{}, QStringLiteral("OBJECT_NOT_FOUND")};
-        if (matches > 1) return {{}, QStringLiteral("AMBIGUOUS_REFERENCE")};
-        return {found, {}};
+        if (matches.isEmpty()) return {{}, CommandError::kObjectNotFound};
+        if (matches.size() > 1) return {{}, CommandError::kAmbiguousReference};
+        return {matches.front(), {}};
     }
 
     const int colon = text.indexOf(QLatin1Char(':'));
@@ -1531,17 +1541,17 @@ ResolveResult ObjectRegistry::resolve(QStringView reference) const
         ProjectItem::Type type = ProjectItem::Type::None;
         if (typeName == QLatin1String("Action")) type = ProjectItem::Type::Action;
         else if (typeName == QLatin1String("Variable")) type = ProjectItem::Type::Variable;
-        else return {{}, QStringLiteral("INVALID_REFERENCE")};
-        if (name.isEmpty()) return {{}, QStringLiteral("INVALID_REFERENCE")};
+        else return {{}, CommandError::kInvalidReference};
+        if (name.isEmpty()) return {{}, CommandError::kInvalidReference};
         const ProjectItem* item = callable(type, name);
-        if (!item) return {{}, QStringLiteral("OBJECT_NOT_FOUND")};
+        if (!item) return {{}, CommandError::kObjectNotFound};
         return {item->guid(), {}};
     }
 
     const QUuid guid = QUuid::fromString(text);
     if (guid.isNull() || text.compare(guid.toString(QUuid::WithoutBraces), Qt::CaseInsensitive) != 0)
-        return {{}, QStringLiteral("INVALID_REFERENCE")};
-    if (!entry(guid)) return {{}, QStringLiteral("OBJECT_NOT_FOUND")};
+        return {{}, CommandError::kInvalidReference};
+    if (!entry(guid)) return {{}, CommandError::kObjectNotFound};
     return {guid, {}};
 }
 
@@ -1618,6 +1628,7 @@ void ObjectRegistry::clear()
     callableNames_.clear();
     ownedSubobjects_.clear();
     rootBindingIndices_.clear();
+    rootsByName_.clear();
     forwardRefs_.clear();
     reverseRefs_.clear();
     mediaRevision_ += static_cast<quint64>(mediaOwners_.size());
@@ -1628,14 +1639,14 @@ void ObjectRegistry::clear()
 
 bool ObjectChanges::empty() const
 {
-    return complete && created.isEmpty() && removed.isEmpty() && moved.isEmpty()
-        && renamed.isEmpty() && touched.isEmpty();
+    return complete && !project && !folders && created.isEmpty() && removed.isEmpty()
+        && moved.isEmpty() && renamed.isEmpty() && touched.isEmpty();
 }
 
 bool ObjectChanges::structural() const
 {
-    return !complete || !created.isEmpty() || !removed.isEmpty() || !moved.isEmpty()
-        || !renamed.isEmpty();
+    return !complete || project || folders || !created.isEmpty() || !removed.isEmpty()
+        || !moved.isEmpty() || !renamed.isEmpty();
 }
 
 void ObjectRegistry::beginChange()
@@ -1645,7 +1656,7 @@ void ObjectRegistry::beginChange()
 
 void ObjectRegistry::record(ChangeKind kind, const QUuid& guid)
 {
-    if (guid.isNull()) return;
+    if (guid.isNull() && kind != ChangeKind::Project && kind != ChangeKind::Folders) return;
     journal_.push_back({revision_, kind, guid});
     while (journal_.size() > kJournalCapacity) {
         horizon_ = journal_.front().revision;
@@ -1666,6 +1677,19 @@ void ObjectRegistry::restartJournal(quint64 floor)
     revision_ = std::max(revision_, floor) + 1;
     horizon_ = revision_;
     journal_.clear();
+}
+
+void ObjectRegistry::touchProject()
+{
+    beginChange();
+    record(ChangeKind::Project, {});
+}
+
+void ObjectRegistry::touchFolders(const QSet<QUuid>& movedRoots)
+{
+    beginChange();
+    record(ChangeKind::Folders, {});
+    for (const QUuid& guid : movedRoots) record(ChangeKind::Moved, guid);
 }
 
 void ObjectRegistry::touchAll()
@@ -1691,6 +1715,8 @@ ObjectChanges ObjectRegistry::changesSince(quint64 revision) const
         case ChangeKind::Moved: changes.moved.insert(it->guid); break;
         case ChangeKind::Renamed: changes.renamed.insert(it->guid); break;
         case ChangeKind::Touched: changes.touched.insert(it->guid); break;
+        case ChangeKind::Project: changes.project = true; break;
+        case ChangeKind::Folders: changes.folders = true; break;
         }
     }
     return changes;
@@ -1700,9 +1726,37 @@ void ObjectRegistry::updateBucketIndices(const std::vector<ProjectFileBinding>& 
                                          size_t fromIndex)
 {
     for (size_t i = fromIndex; i < bucket.size(); ++i) {
-        if (bucket[i].rootItem && !bucket[i].rootItem->guid().isNull())
+        if (bucket[i].rootItem && !bucket[i].rootItem->guid().isNull()) {
             rootBindingIndices_.insert(bucket[i].rootItem->guid(), i);
+            indexRootName(bucket[i].rootItem.get());
+        }
     }
+}
+
+void ObjectRegistry::indexRootName(const ProjectItem* root)
+{
+    auto& roots = rootsByName_[root->name_];
+    if (!roots.contains(root->guid_)) roots.append(root->guid_);
+}
+
+void ObjectRegistry::unindexRootName(const ProjectItem* root)
+{
+    const auto it = rootsByName_.find(root->name_);
+    if (it == rootsByName_.end()) return;
+    it->removeOne(root->guid_);
+    if (it->isEmpty()) rootsByName_.erase(it);
+}
+
+void ObjectRegistry::collectPathMatches(const ProjectItem* node, const QStringList& segments,
+                                        qsizetype index, QVector<QUuid>& matches) const
+{
+    if (index == segments.size()) {
+        if (node->type != ProjectItem::Type::None) matches.append(node->guid_);
+        return;
+    }
+    for (const auto& child : node->children_)
+        if (child && child->name_ == segments[index])
+            collectPathMatches(child.get(), segments, index + 1, matches);
 }
 
 bool ObjectRegistry::canRegisterSubtree(const ProjectItem* root) const
@@ -1831,6 +1885,7 @@ bool ObjectRegistry::move(const QUuid& guid, const QUuid& newParentGuid, int ind
         if (foundIndex == bucket->size()) return false;
         owned = std::move((*bucket)[foundIndex].rootItem);
         bucket->erase(bucket->begin() + static_cast<std::ptrdiff_t>(foundIndex));
+        unindexRootName(node);
         rootBindingIndices_.remove(guid);
         updateBucketIndices(*bucket, foundIndex);
     }
@@ -1868,7 +1923,10 @@ bool ObjectRegistry::rename(const QUuid& guid, const QString& name)
         if (!name.isEmpty())
             callableNames_.insert(callableKey(node->type, name), guid);
     }
+    const bool root = rootBindingIndices_.contains(guid);
+    if (root) unindexRootName(node);
     node->name_ = name;
+    if (root) indexRootName(node);
     beginChange();
     record(ChangeKind::Renamed, guid);
     return true;
@@ -1925,6 +1983,7 @@ std::shared_ptr<ProjectItem> ObjectRegistry::detach(const QUuid& guid)
         if (!found || !bucket) return nullptr;
         owned = std::move((*bucket)[foundIndex].rootItem);
         bucket->erase(bucket->begin() + static_cast<std::ptrdiff_t>(foundIndex));
+        unindexRootName(node);
         rootBindingIndices_.remove(guid);
         updateBucketIndices(*bucket, foundIndex);
     }
@@ -2289,7 +2348,7 @@ void ObjectRegistry::unregisterItemUnchecked(const ProjectItem* item)
         if (callableIt != callableNames_.cend() && callableIt.value() == item->guid_)
             callableNames_.erase(callableIt);
     }
-    rootBindingIndices_.remove(item->guid_);
+    if (rootBindingIndices_.remove(item->guid_)) unindexRootName(item);
 }
 
 void ObjectRegistry::registerSubtree(ProjectItem* root)
@@ -2542,6 +2601,7 @@ bool ObjectRegistry::loadFromProject(const ProjectData& project, QString* error,
             if (!visit(binding.rootItem.get(), nullptr, bucket))
                 return false;
             next.rootBindingIndices_.insert(binding.rootItem->guid_, i);
+            next.indexRootName(binding.rootItem.get());
         }
     }
 

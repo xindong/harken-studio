@@ -147,15 +147,18 @@ def verify_playback_completion(execute, run, probe, source: Path):
     execute("init_engine", {"device_mode": "real", "sample_rate": 48000})
     execute("set_master_volume", {"volume": 0})
     execute("start_output", {})
-    execute("import_audio_files", {"files": [str(source)]})
+    sound_id = "0b7e6a52-91c4-4d3e-8f25-6a1d9c3e7b40"
+    imported = execute("import_audio_files", {"files": [str(source)], "ids": [sound_id]})
+    assert imported["result"]["items"][0]["id"] == sound_id, imported
     action = "RuntimeCompletionAction"
+    action_ref = f"Action:{action}"
     responses = run([
         {"cmd": "create_action", "args": {"name": action}},
-        {"cmd": "set_item_property", "args": {"id": action, "property": "steps",
-            "value": [{"type": "Play", "targetName": source.stem}]}},
+        {"cmd": "set_item_property", "args": {"id": action_ref, "property": "steps",
+            "value": [{"type": "Play", "target_id": sound_id}]}},
         {"cmd": "post_action", "args": {"name": action}},
         {"cmd": "post_action_3d", "args": {"name": action}},
-        {"cmd": "audition_play", "args": {"id": action}},
+        {"cmd": "audition_play", "args": {"id": action_ref}},
     ])
     for index in (2, 3):
         assert responses[index]["result"]["action_handle"] != 0, responses
@@ -170,15 +173,15 @@ def verify_playback_completion(execute, run, probe, source: Path):
         time.sleep(0.01)
     deadline = time.monotonic() + 10
     while True:
-        ready = probe("audition_set_position", {"audition_id": audition, "samplePosition": 4800})
+        ready = probe("audition_set_position", {"audition_id": audition, "sample_position": 4800})
         if ready["status"] == "ok":
             assert ready["result"]["state"] == "applied", ready
             break
         assert ready["code"] == "NOT_AVAILABLE" and ready["result"]["state"] == "rejected", ready
         assert ready["result"]["audition_seek_request_id"] == "0" and time.monotonic() < deadline, ready
         time.sleep(0.01)
-    first = execute("audition_set_position", {"audition_id": audition, "samplePosition": 9600})
-    second = execute("audition_set_position", {"audition_id": audition, "samplePosition": 14400})
+    first = execute("audition_set_position", {"audition_id": audition, "sample_position": 9600})
+    second = execute("audition_set_position", {"audition_id": audition, "sample_position": 14400})
     for response in (first, second):
         assert response["result"]["state"] == "applied" and not response["result"].get("async"), response
         retained = execute("audition_get_seek_status", {
@@ -295,15 +298,14 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         assert execute(first_id, "get_project_state")["result"]["is_dirty"] is False
         execute(first_id, "create_action", {"name": "LiveUnsavedAction"})
         assert execute(first_id, "get_project_state")["result"]["is_dirty"] is True
-        execute(first_id, "get_item_info", {"id": "LiveUnsavedAction"})
-        execute(second_id, "get_item_info", {"id": "LiveUnsavedAction"}, success=False)
+        execute(first_id, "get_item_info", {"id": "Action:LiveUnsavedAction"})
+        execute(second_id, "get_item_info", {"id": "Action:LiveUnsavedAction"}, success=False)
         assert execute(second_id, "get_project_state")["result"]["is_dirty"] is False
         assert execute(first_id, "close_project", success=False)["code"] == "UNSAVED_CHANGES"
         assert execute(first_id, "open_project", {"path": str(projects[1])}, success=False)["code"] == "UNSAVED_CHANGES"
         nested = execute(first_id, "batch", {"commands": [{"cmd": "close_project"}]}, success=False)
-        assert nested["code"] == "BATCH_FAILED", nested
-        assert nested["result"]["results"][0]["code"] == "UNSAVED_CHANGES", nested
-        execute(first_id, "get_item_info", {"id": "LiveUnsavedAction"})
+        assert nested["code"] == "NOT_BATCHABLE", nested
+        execute(first_id, "get_item_info", {"id": "Action:LiveUnsavedAction"})
         call("exec", "get_project_info", "--instance", first_id, "--project", str(projects[0]), success=False)
         call("exec", "get_project_info", "--project", str(projects[0]), success=False)
         check("Attached commands use desktop contracts and preserve unsaved state across target isolation and refused project switching")
@@ -326,9 +328,9 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         attached_shell(first_id, ["commands list_ui_windows", "close_project", "exit"],
                        errors={1: "UNSAVED_CHANGES"})
         assert all(process.poll() is None for process in processes)
-        execute(first_id, "get_item_info", {"id": "AttachedEofAction"})
+        execute(first_id, "get_item_info", {"id": "Action:AttachedEofAction"})
         assert execute(first_id, "get_project_state")["result"]["is_dirty"] is True
-        execute(second_id, "get_item_info", {"id": "AttachedEofAction"}, success=False)
+        execute(second_id, "get_item_info", {"id": "Action:AttachedEofAction"}, success=False)
         check("Attached shell EOF and exit detach while preserving the GUI session and its unsaved edits")
 
         verify_playback_completion(
@@ -364,7 +366,7 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
             rejected = json.loads(stream.readline())
             assert rejected["code"] == "VERSION_MISMATCH", rejected
             assert rejected["request_id"] == request["request_id"], rejected
-        execute(first_id, "get_item_info", {"id": "VersionRejectedAction"}, success=False)
+        execute(first_id, "get_item_info", {"id": "Action:VersionRejectedAction"}, success=False)
         for mismatched in (False, True):
             fixture_id = str(uuid.uuid4())
             fixture = {**first, "id": fixture_id}
@@ -386,7 +388,7 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         processes[1].wait(timeout=30)
         assert second_id not in {entry["id"] for entry in instances()}
         execute(second_id, "get_project_info", success=False)
-        execute(first_id, "get_item_info", {"id": "LiveUnsavedAction"})
+        execute(first_id, "get_item_info", {"id": "Action:LiveUnsavedAction"})
         call("run", "--instance", first_id, "--input", "-", "--save", data=[
             {"cmd": "get_project_info"}, {"cmd": "get_project_state"}])
         assert execute(first_id, "get_project_state")["result"]["is_dirty"] is False

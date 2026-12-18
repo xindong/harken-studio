@@ -245,7 +245,7 @@ struct ActionSpec
 {
     QString name;
     uint32_t objectID;
-    uint32_t targetObjectID;
+    uint32_t targetItemIndex;
 };
 
 void buildProject(harken::studio::ProjectData& project,
@@ -294,7 +294,7 @@ void buildProject(harken::studio::ProjectData& project,
         auto action = makeItem(spec.name, harken::studio::ProjectItem::Type::Action, spec.objectID);
         harken::studio::VActionStep play;
         play.type = harken::studio::VActionStep::Type::Play;
-        play.targetGuid = guidForId(spec.targetObjectID);
+        play.targetGuid = guidForId(spec.targetItemIndex);
         action->comp<harken::studio::VAction>()->steps.push_back(play);
         addChild(project, actionsRoot, action);
     }

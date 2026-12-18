@@ -246,16 +246,6 @@ public:
     std::vector<DependencyNode> GetDependencyTree(const ProjectData& project);
     QJsonArray GetDependencyTreeJson(const ProjectData& project);
 
-    struct UnusedAsset
-    {
-        uint32_t sourceID = 0;
-        QString  name;
-        QString  path;
-    };
-
-    std::vector<UnusedAsset> FindUnusedAssets(const ProjectData& project);
-    QJsonArray FindUnusedAssetsJson(const ProjectData& project);
-
 signals:
     void progressChanged(int percent, const QString& message);
     void unitProgressChanged(int done, int total, const QString& unitName);
@@ -341,8 +331,6 @@ private:
                               const std::set<harken::studio::types::ObjectId>* allowedRuntimeObjectIds = nullptr,
                               QString* errorOut = nullptr,
                               PackBuildContext* buildContext = nullptr);
-    void CollectReferencedMedia(const ProjectData& project,
-                                 std::set<uint32_t>& referencedMedia);
 
     static uint32_t FNVHash(const QString& str);
 

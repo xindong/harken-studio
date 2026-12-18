@@ -6,8 +6,8 @@
 #include "../ProjectManager.h"
 #include "../AudioEngine.h"
 #include "../AuditionManager.h"
-#include "ActionSelectors.h"
 #include "Core/HarkenMath.h"
+#include "../CommandErrors.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QDir>
@@ -28,7 +28,7 @@ namespace harken::studio {
 
 static ActionResult engineNotAvailable()
 {
-    return {false, {}, "ENGINE_NOT_AVAILABLE", "AudioEngine is not available"};
+    return {false, {}, CommandError::kEngineNotAvailable, "AudioEngine is not available"};
 }
 
 static bool listenerVector(const QJsonObject& args, const QString& key,
@@ -52,7 +52,7 @@ static ActionResult playbackResult(const AudioEngine::PlaybackStartResult& resul
 {
     data.insert(QStringLiteral("engine_result"), static_cast<qint32>(result.engineResult));
     if (result.engineResult != harken::studio::bridge::kEngineOk)
-        return {false, data, "PLAY_FAILED", "The runtime rejected the playback request"};
+        return {false, data, CommandError::kPlayFailed, "The runtime rejected the playback request"};
     return {true, data};
 }
 
@@ -76,10 +76,10 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             if (engine->isInitialized()) {
                 if (engine->isSimulationMode())
-                    return {false, {{"initialized", false}}, "ENGINE_UNAVAILABLE",
+                    return {false, {{"initialized", false}}, CommandError::kEngineNotAvailable,
                             "The audio runtime is unavailable. Call shutdown_engine before retrying init_engine."};
                 if (!args.isEmpty())
-                    return {false, {{"initialized", true}}, "ALREADY_INITIALIZED",
+                    return {false, {{"initialized", true}}, CommandError::kAlreadyInitialized,
                             "The audio runtime is already initialized. Call shutdown_engine before changing initialization settings."};
                 return {true, {{"initialized", true}, {"already_initialized", true}}};
             }
@@ -89,15 +89,15 @@ void registerSystemActions(ActionManager& mgr,
             config.maxVoices = args["max_voices"].toInt(64);
             const QString deviceMode = args.value("device_mode").toString("real");
             if (deviceMode != "real" && deviceMode != "null" && deviceMode != "null_realtime")
-                return {false, {}, "INVALID_ARGUMENTS", "device_mode must be real, null or null_realtime"};
+                return {false, {}, CommandError::kInvalidArguments, "device_mode must be real, null or null_realtime"};
             config.deviceMode = deviceMode == "null" ? harken::studio::bridge::EngineDeviceMode::Null
                 : deviceMode == "null_realtime" ? harken::studio::bridge::EngineDeviceMode::NullRealtime
                                                 : harken::studio::bridge::EngineDeviceMode::Real;
             if (!engine->initialize(config))
-                return {false, {{"initialized", false}}, "INIT_FAILED", "Failed to initialize audio engine"};
+                return {false, {{"initialized", false}}, CommandError::kInitFailed, "Failed to initialize audio engine"};
             if (engine->isSimulationMode()) {
                 engine->shutdown();
-                return {false, {{"initialized", false}}, "ENGINE_UNAVAILABLE",
+                return {false, {{"initialized", false}}, CommandError::kEngineNotAvailable,
                         "The audio runtime could not initialize. Check the audio device or use device_mode null for silent execution."};
             }
             return {true, {{"initialized", true}, {"device_mode", deviceMode}}};
@@ -130,11 +130,11 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject&) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized())
-                return {false, {}, "NOT_INITIALIZED", "Audio engine is not initialized"};
+                return {false, {}, CommandError::kNotInitialized, "Audio engine is not initialized"};
             bool success = engine->startOutput();
             if (success)
                 return {true, QJsonObject{{"playing", true}}};
-            return {false, {}, "START_OUTPUT_FAILED", "Failed to start audio output"};
+            return {false, {}, CommandError::kStartOutputFailed, "Failed to start audio output"};
         };
         mgr.registerAction(def);
     }
@@ -170,12 +170,12 @@ void registerSystemActions(ActionManager& mgr,
             if (reference) {
                 const auto resolved = resolveObject(ProjectManager::instance().currentProject(), name);
                 if (!resolved.item || resolved.item->type != ProjectItem::Type::Action)
-                    return {false, {}, resolved.item ? QStringLiteral("OBJECT_NOT_FOUND") : resolved.code,
+                    return {false, {}, resolved.item ? CommandError::kInvalidArguments : resolved.code,
                             resolved.item ? QStringLiteral("Object is not an Action") : resolved.message};
                 name = resolved.item->name();
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "Action name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Action name is required"};
             auto result = engine->playByNameDetailed(name);
             if (auditionGuard && result.playbackHandle != 0)
                 auditionGuard->registerExternalPlayback(name, result.playbackHandle);
@@ -203,12 +203,12 @@ void registerSystemActions(ActionManager& mgr,
             if (reference) {
                 const auto resolved = resolveObject(ProjectManager::instance().currentProject(), name);
                 if (!resolved.item || resolved.item->type != ProjectItem::Type::Action)
-                    return {false, {}, resolved.item ? QStringLiteral("OBJECT_NOT_FOUND") : resolved.code,
+                    return {false, {}, resolved.item ? CommandError::kInvalidArguments : resolved.code,
                             resolved.item ? QStringLiteral("Object is not an Action") : resolved.message};
                 name = resolved.item->name();
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "Action name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Action name is required"};
             float x = args["x"].toDouble(0.0);
             float y = args["y"].toDouble(0.0);
             float z = args["z"].toDouble(0.0);
@@ -244,14 +244,14 @@ void registerSystemActions(ActionManager& mgr,
             qint64 handle = args["handle"].toInteger(0);
             float fadeMs = static_cast<float>(args["fade_ms"].toDouble(0.0));
             if (handle == 0)
-                return {false, {}, "INVALID_ARGUMENTS",
+                return {false, {}, CommandError::kInvalidArguments,
                         "handle is required"};
             const auto result = engine->stopPlayback(static_cast<quintptr>(handle), fadeMs);
             QJsonObject data{{"engine_result", static_cast<int32_t>(result)}};
             if (result != harken::studio::bridge::kEngineOk
                 && result != harken::studio::bridge::kEngineStaleHandle) {
                 data.insert("state", "rejected");
-                return {false, data, "STOP_ACTION_FAILED", "The runtime rejected the playback stop"};
+                return {false, data, CommandError::kStopActionFailed, "The runtime rejected the playback stop"};
             }
             data.insert("state", result == harken::studio::bridge::kEngineStaleHandle
                 ? "stopped" : "stopping");
@@ -271,7 +271,7 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             float fadeMs = static_cast<float>(args["fade_ms"].toDouble(0.0));
             if (!engine->stopAll(fadeMs))
-                return {false, {}, "STOP_ALL_FAILED", "The runtime rejected the stop request"};
+                return {false, {}, CommandError::kStopAllFailed, "The runtime rejected the stop request"};
             if (activePlaybacks) activePlaybacks->clear();
             if (auditionGuard)
                 auditionGuard->stopAll(fadeMs);
@@ -294,9 +294,9 @@ void registerSystemActions(ActionManager& mgr,
             if (!listenerVector(args, "pos", &pos, true)
                 || !listenerVector(args, "forward", &forward)
                 || !listenerVector(args, "up", &up))
-                return {false, {}, "INVALID_PARAM", "Listener vectors must contain three finite numbers"};
+                return {false, {}, CommandError::kInvalidArguments, "Listener vectors must contain three finite numbers"};
             if (!engine->setListenerTransform(pos, forward, up))
-                return {false, {}, "SET_LISTENER_FAILED", "The runtime rejected the listener transform"};
+                return {false, {}, CommandError::kSetListenerFailed, "The runtime rejected the listener transform"};
             return {true, QJsonObject{
                 {"position", QJsonArray{pos.x, pos.y, pos.z}},
                 {"forward", QJsonArray{forward.x, forward.y, forward.z}},
@@ -320,11 +320,11 @@ void registerSystemActions(ActionManager& mgr,
             float y = args["y"].toDouble(0.0);
             float z = args["z"].toDouble(0.0);
             if (handle == 0)
-                return {false, {}, "INVALID_ARGUMENTS",
+                return {false, {}, CommandError::kInvalidArguments,
                         "handle is required"};
             harken::studio::Vec3 position(x, y, z);
             if (!engine->setPlaybackPosition(static_cast<quintptr>(handle), position))
-                return {false, {}, "SET_ACTION_POSITION_FAILED", "The runtime rejected the playback position"};
+                return {false, {}, CommandError::kSetActionPositionFailed, "The runtime rejected the playback position"};
             if (activePlaybacks && activePlaybacks->contains(static_cast<quintptr>(handle)))
                 (*activePlaybacks)[static_cast<quintptr>(handle)]["position"] = QJsonArray{x, y, z};
             return {true, QJsonObject{
@@ -345,7 +345,7 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             uint32_t id = engine->addListener();
             if (id == UINT32_MAX)
-                return {false, {}, "CAPABILITY_UNAVAILABLE", "The runtime supports only the primary listener"};
+                return {false, {}, CommandError::kCapabilityUnavailable, "The runtime supports only the primary listener"};
             return {true, QJsonObject{{"listener_id", static_cast<int>(id)}}};
         };
         mgr.registerAction(def);
@@ -377,20 +377,20 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             const auto requestedId = args.value("listener_id").toInteger(-1);
             if (requestedId < 0 || requestedId > UINT32_MAX)
-                return {false, {}, "INVALID_PARAM", "listener_id must be an unsigned integer"};
+                return {false, {}, CommandError::kInvalidArguments, "listener_id must be an unsigned integer"};
             const auto listenerId = static_cast<uint32_t>(requestedId);
             if (!engine->isListenerActive(listenerId))
-                return {false, {}, "LISTENER_NOT_ACTIVE",
+                return {false, {}, CommandError::kListenerNotActive,
                     QString("listener_id %1 is not active").arg(listenerId)};
             harken::studio::Vec3 pos, forward(0, 0, -1), up(0, 1, 0);
             if (!listenerVector(args, "pos", &pos, true)
                 || !listenerVector(args, "forward", &forward)
                 || !listenerVector(args, "up", &up))
-                return {false, {}, "INVALID_PARAM", "Listener vectors must contain three finite numbers"};
+                return {false, {}, CommandError::kInvalidArguments, "Listener vectors must contain three finite numbers"};
             if (!engine->setListenerPositionById(listenerId, pos.x, pos.y, pos.z,
                                                 forward.x, forward.y, forward.z,
                                                 up.x, up.y, up.z))
-                return {false, {}, "SET_LISTENER_FAILED", "The runtime rejected the listener transform"};
+                return {false, {}, CommandError::kSetListenerFailed, "The runtime rejected the listener transform"};
             return {true, QJsonObject{}};
         };
         mgr.registerAction(def);
@@ -544,12 +544,12 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             QString path = args["path"].toString();
             if (path.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "Pack path is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Pack path is required"};
             harken::studio::bridge::EngineResult result = harken::studio::bridge::kEngineOk;
             bool success = engine->loadPack(path, &result);
             if (success)
                 return {true, QJsonObject{{"path", path}, {"loaded", true}}};
-            return {false, QJsonObject{{"runtime_result", static_cast<qint32>(result)}}, "LOAD_PACK_FAILED",
+            return {false, QJsonObject{{"runtime_result", static_cast<qint32>(result)}}, CommandError::kLoadPackFailed,
                     QString("Failed to load pack: %1").arg(path)};
         };
         mgr.registerAction(def);
@@ -566,10 +566,10 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             QString path = args["path"].toString();
             if (path.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "Pack path is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Pack path is required"};
             harken::studio::bridge::EngineResult result = harken::studio::bridge::kEngineOk;
             if (!engine->unloadPack(path, &result))
-                return {false, QJsonObject{{"runtime_result", static_cast<qint32>(result)}}, "UNLOAD_PACK_FAILED", QString("Failed to unload pack: %1").arg(path)};
+                return {false, QJsonObject{{"runtime_result", static_cast<qint32>(result)}}, CommandError::kUnloadPackFailed, QString("Failed to unload pack: %1").arg(path)};
             return {true, QJsonObject{{"path", path}, {"unloaded", true}}};
         };
         mgr.registerAction(def);
@@ -585,18 +585,13 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "ENGINE_NOT_AVAILABLE", "PackManager not available"};
-            QString packName = args["pack_name"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(packName);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                packName = sel.name;
-            }
+                return {false, {}, CommandError::kEngineNotAvailable, "PackManager not available"};
+            const QString packName = args["pack_name"].toString();
             if (packName.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "pack_name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "pack_name is required"};
             int priority = args["priority"].toInt(0);
             if (!engine->setPackRoutingPriority(packName, priority))
-                return {false, {}, "ENGINE_NOT_AVAILABLE", "PackManager not available"};
+                return {false, {}, CommandError::kEngineNotAvailable, "PackManager not available"};
             return {true, QJsonObject{{"pack_name", packName}, {"priority", priority}}};
         };
         mgr.registerAction(def);
@@ -613,13 +608,13 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "ENGINE_NOT_INITIALIZED", "Engine not initialized"};
+                return {false, {}, CommandError::kEngineNotInitialized, "Engine not initialized"};
             float escalation = static_cast<float>(args.value("escalation_pct").toDouble(80.0));
             float recovery = static_cast<float>(args.value("recovery_pct").toDouble(60.0));
             if (escalation <= recovery || escalation > 100.0f || recovery < 0.0f)
-                return {false, {}, "INVALID_PARAM", "escalation_pct must be > recovery_pct, both in [0,100]"};
+                return {false, {}, CommandError::kInvalidArguments, "escalation_pct must be > recovery_pct, both in [0,100]"};
             if (!engine->setCpuBudgetConfig(escalation, recovery))
-                return {false, {}, "NOT_AVAILABLE", "MixerThread not available"};
+                return {false, {}, CommandError::kNotAvailable, "MixerThread not available"};
             return {true, QJsonObject{
                 {"escalation_pct", static_cast<double>(escalation)},
                 {"recovery_pct", static_cast<double>(recovery)}
@@ -638,14 +633,14 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "ENGINE_NOT_INITIALIZED", "Engine not initialized"};
+                return {false, {}, CommandError::kEngineNotInitialized, "Engine not initialized"};
             uint32_t category = static_cast<uint32_t>(args.value("category").toInt(-1));
             double maxBytesD = args.value("max_bytes").toDouble(0.0);
             if (category >= 8)
-                return {false, {}, "INVALID_PARAM", "category must be 0-7"};
+                return {false, {}, CommandError::kInvalidArguments, "category must be 0-7"};
             uint64_t maxBytes = static_cast<uint64_t>(maxBytesD);
             if (engine->setMemoryBudgetLimit(category, maxBytes) != harken::studio::bridge::kEngineOk)
-                return {false, {}, "SET_FAILED", "Failed to set memory budget limit"};
+                return {false, {}, CommandError::kSetFailed, "Failed to set memory budget limit"};
             return {true, QJsonObject{
                 {"category", static_cast<int>(category)},
                 {"max_bytes", static_cast<double>(maxBytes)}
@@ -664,14 +659,14 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "ENGINE_NOT_INITIALIZED", "Engine not initialized"};
+                return {false, {}, CommandError::kEngineNotInitialized, "Engine not initialized"};
             uint32_t listenerId = static_cast<uint32_t>(args.value("listener_id").toInt(-1));
             const auto resolved = resolveObject(ProjectManager::instance().currentProject(), args.value(QStringLiteral("bus_id")).toString());
             if (!resolved.item || resolved.item->type != ProjectItem::Type::Bus)
-                return {false, {}, resolved.item ? QStringLiteral("BUS_NOT_FOUND") : resolved.code,
+                return {false, {}, resolved.item ? CommandError::kInvalidArguments : resolved.code,
                         resolved.item ? QStringLiteral("bus_id must identify a Bus") : resolved.message};
             if (engine->setListenerOutputBus(listenerId, resolved.item->runtimeId()) != harken::studio::bridge::kEngineOk)
-                return {false, {}, "SET_FAILED", "Failed to set listener output bus"};
+                return {false, {}, CommandError::kSetFailed, "Failed to set listener output bus"};
             QJsonObject data = objectIdentity(ProjectManager::instance().currentProject(), resolved.item);
             data.insert(QStringLiteral("listener_id"), static_cast<int>(listenerId));
             return {true, data};
@@ -689,20 +684,15 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!args.contains("policy"))
-                return {false, {}, "INVALID_ARGUMENTS", "Required: policy"};
-            QString policyStr = args["policy"].toString().toLower();
-            {
-                auto sel = harken::studio::resolveSelector(policyStr);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                policyStr = sel.name;
-            }
+                return {false, {}, CommandError::kInvalidArguments, "Required: policy"};
+            const QString policyStr = args["policy"].toString().toLower();
             uint8_t policy;
             if (policyStr == "retry") policy = 0;
             else if (policyStr == "channel_fallback") policy = 1;
             else if (policyStr == "silent") policy = 2;
-            else return {false, {}, "INVALID_ARGUMENTS", "Unknown policy: " + policyStr};
+            else return {false, {}, CommandError::kInvalidArguments, "Unknown policy: " + policyStr};
             if (!engine->setSpatialFallbackPolicy(policy))
-                return {false, {}, "OBJECT_ROUTER_UNAVAILABLE", "ObjectRouter not initialized"};
+                return {false, {}, CommandError::kObjectRouterUnavailable, "ObjectRouter not initialized"};
             static const char* policyNames[] = {"retry", "channel_fallback", "silent"};
             return {true, QJsonObject{{"policy", policyNames[policy]}}};
         };
@@ -727,16 +717,16 @@ void registerSystemActions(ActionManager& mgr,
         def.id = "watch_parameter";
         def.displayName = "Watch Parameter";
         def.category = "system";
-        def.paramSchema = QJsonObject{{"object_id", "uint32"}, {"param_id", "uint32"}, {"watch_type", "uint8"}};
+        def.paramSchema = QJsonObject{{"runtime_object_id", "uint32"}, {"param_id", "uint32"}, {"watch_type", "uint8"}};
         def.undoable = false;
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
-            uint32_t objectId = args["object_id"].toInt(0);
+            uint32_t objectId = args["runtime_object_id"].toInt(0);
             uint32_t paramId = args["param_id"].toInt(0);
             uint8_t type = static_cast<uint8_t>(args["watch_type"].toInt(0));
             int32_t slot = engine->watchParameter(objectId, paramId, type);
             if (slot == INT32_MIN)
-                return {false, {}, "NOT_INIT", "LiveParameterInspector not available"};
+                return {false, {}, CommandError::kNotInit, "LiveParameterInspector not available"};
             if (slot < 0) return {false, {}, "FULL", "Watch list full (max 64)"};
             return {true, QJsonObject{{"slot", slot}}};
         };
@@ -748,13 +738,13 @@ void registerSystemActions(ActionManager& mgr,
         def.id = "unwatch_parameter";
         def.displayName = "Unwatch Parameter";
         def.category = "system";
-        def.paramSchema = QJsonObject{{"object_id", "uint32"}, {"param_id", "uint32"}};
+        def.paramSchema = QJsonObject{{"runtime_object_id", "uint32"}, {"param_id", "uint32"}};
         def.undoable = false;
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "NOT_INIT", "LiveParameterInspector not available"};
-            uint32_t objectId = args["object_id"].toInt(0);
+                return {false, {}, CommandError::kNotInit, "LiveParameterInspector not available"};
+            uint32_t objectId = args["runtime_object_id"].toInt(0);
             uint32_t paramId = args["param_id"].toInt(0);
             engine->unwatchParameter(objectId, paramId);
             return {true, QJsonObject{{"removed", true}}};
@@ -772,12 +762,12 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "NOT_INIT", "HarkenSystem not available"};
+                return {false, {}, CommandError::kNotInit, "HarkenSystem not available"};
             uint64_t mask = 0;
             if (args.contains("mask_hex")) {
                 bool ok = false;
                 mask = args["mask_hex"].toString().toULongLong(&ok, 16);
-                if (!ok) return {false, {}, "INVALID_PARAM", "Invalid hex mask"};
+                if (!ok) return {false, {}, CommandError::kInvalidArguments, "Invalid hex mask"};
             } else {
                 mask = static_cast<uint64_t>(args["mask"].toDouble(0xFFFFFFFFFFFFFFFF));
             }
@@ -797,7 +787,7 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!engine->isInitialized() || engine->isSimulationMode())
-                return {false, {}, "NOT_INIT", "HarkenSystem not available"};
+                return {false, {}, CommandError::kNotInit, "HarkenSystem not available"};
             uint32_t intervalMs = static_cast<uint32_t>(args["interval_ms"].toInt(16));
             engine->setMeteringInterval(intervalMs);
             return {true, QJsonObject{{"interval_ms", static_cast<int>(intervalMs)}}};

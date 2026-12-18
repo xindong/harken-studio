@@ -86,19 +86,23 @@ ImportAssetsCommand::~ImportAssetsCommand() = default;
 
 ImportAssetsCommand* ImportAssetsCommand::pushImport(const QStringList& externalPaths,
                                                      const ProjectFileBinding* targetBinding,
-                                                     ProjectItem* targetParent)
+                                                     ProjectItem* targetParent,
+                                                     const QList<QUuid>& itemGuids)
 {
     auto command = std::make_unique<ImportAssetsCommand>(
         externalPaths, targetBinding, targetParent);
+    command->itemGuids_ = itemGuids;
     command->collectParentEntries();
     return pushCollected(std::move(command));
 }
 
 ImportAssetsCommand* ImportAssetsCommand::pushImportAtRoot(const QStringList& externalPaths,
-                                                        const QUuid& outputBusGuid)
+                                                        const QUuid& outputBusGuid,
+                                                        const QList<QUuid>& itemGuids)
 {
     auto command = std::make_unique<ImportAssetsCommand>(externalPaths);
     command->rootOutputBusGuid_ = outputBusGuid;
+    command->itemGuids_ = itemGuids;
     command->collectRootEntries();
     return pushCollected(std::move(command));
 }
@@ -159,6 +163,14 @@ QList<uint32_t> ImportAssetsCommand::importedIDs() const
     return ids;
 }
 
+UndoWriteSet ImportAssetsCommand::writeSet() const
+{
+    UndoWriteSet writes;
+    for (const ImportedEntry& entry : entries_) writes.objects.insert(entry.itemGuid);
+    if (!targetParentGuid_.isNull()) writes.objects.insert(targetParentGuid_);
+    return writes;
+}
+
 QList<QUuid> ImportAssetsCommand::importedItemGuids() const
 {
     QList<QUuid> guids;
@@ -211,7 +223,8 @@ void ImportAssetsCommand::collectParentEntries()
     successCount_ = 0;
     failCount_ = 0;
     duplicateCount_ = 0;
-    for (const QString& path : externalPaths_) {
+    for (qsizetype index = 0; index < externalPaths_.size(); ++index) {
+        const QString& path = externalPaths_[index];
         qDebug() << "[ImportAssetsCommand] Importing file:" << path;
 
         if (importParent) {
@@ -251,7 +264,8 @@ void ImportAssetsCommand::collectParentEntries()
                 importParent,
                 entry.itemName,
                 entry.relativePath,
-                entry.sourceID
+                entry.sourceID,
+                itemGuids_.value(index)
             );
 
             if (!newItem) {
@@ -330,7 +344,8 @@ void ImportAssetsCommand::collectRootEntries()
     failCount_ = 0;
     duplicateCount_ = 0;
 
-    for (const QString& path : externalPaths_) {
+    for (qsizetype index = 0; index < externalPaths_.size(); ++index) {
+        const QString& path = externalPaths_[index];
         NameValidator::Result vr;
         if (!NameValidator::validateDisplayName(QFileInfo(path).completeBaseName(), &vr)) {
             ++failCount_;
@@ -358,7 +373,7 @@ void ImportAssetsCommand::collectRootEntries()
             QFileInfo(result.absolutePath).completeBaseName());
 
         ProjectItem* newItem = ProjectManager::instance().createRootAudioItem(
-            entry.itemName, entry.relativePath, entry.sourceID);
+            entry.itemName, entry.relativePath, entry.sourceID, itemGuids_.value(index));
 
         if (newItem && !rootOutputBusGuid_.isNull()) {
             auto groups = newItem->fieldGroups;
@@ -370,8 +385,6 @@ void ImportAssetsCommand::collectRootEntries()
                         ProjectManager::instance().currentProject(), newItem, &discarded))
                     emit ProjectManager::instance().itemDeleted(newItem);
                 newItem = nullptr;
-            } else if (auto* project = ProjectManager::instance().currentProject()) {
-                project->registry().touch(newItem->guid());
             }
         }
 

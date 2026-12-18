@@ -40,7 +40,6 @@
 #include "ProjectUserData.h"
 #include "NameValidator.h"
 #include "DetachedItemBuilder.h"
-#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "PlayablePropertyAuthoringV1.h"
 #include "PlaybackReferenceValidation.h"
@@ -932,9 +931,25 @@ void ProjectManager::notifyBusChanged(const QUuid& busGuid, const QString& prope
     emit busChanged(busGuid, propertyName, originator);
 }
 
-void ProjectManager::notifyAllObjectsChanged()
+void ProjectManager::notifyProjectChanged()
 {
-    if (m_currentProject) m_currentProject->registry().touchAll();
+    if (m_currentProject) m_currentProject->registry().touchProject();
+}
+
+void ProjectManager::notifyFoldersChanged(const std::vector<const PhysicalFolder*>& folders,
+                                          QSet<QUuid> movedRoots)
+{
+    if (!m_currentProject) return;
+    const QSet<const PhysicalFolder*> changed(folders.begin(), folders.end());
+    for (const auto* binding : m_currentProject->allDocumentBindings()) {
+        for (const PhysicalFolder* owner = binding->folder; owner; owner = owner->parent) {
+            if (changed.contains(owner)) {
+                movedRoots.insert(binding->guid);
+                break;
+            }
+        }
+    }
+    m_currentProject->registry().touchFolders(movedRoots);
 }
 
 ProjectManager::~ProjectManager() = default;
@@ -1044,11 +1059,13 @@ QString ProjectManager::nameConflictMessage(const QString& name,
                                             ProjectItem::Type type,
                                             const ProjectItem& conflict)
 {
+    const auto* project = ProjectManager::instance().currentProject();
+    const QString location = project ? project->registry().path(conflict.guid()) : QString();
     return QStringLiteral("The name \"%1\" is already used by the %2 \"%3\". "
                           "%4 must all have different names.")
                .arg(name,
                     ItemTypeCatalog::displayName(conflict.type),
-                    conflict.objectPath(),
+                    location.isEmpty() ? conflict.name() : location,
                     ItemTypeCatalog::nameNamespaceDisplayName(namespaceForType(type)));
 }
 
@@ -1346,7 +1363,7 @@ void ProjectManager::setProjectPlatformsInternal(const QVector<ProjectPlatform>&
     PropertyEditSession::finishAllActive(true);
     m_currentProject->platforms = value;
     AssetRegistry::instance().setPlatforms(value);
-    notifyAllObjectsChanged();
+    notifyProjectChanged();
     emit targetPlatformsChanged(m_currentProject->platformIds());
 }
 
@@ -1368,7 +1385,7 @@ void ProjectManager::notifyProjectPlatformEdits(const QVector<ProjectItem*>& cha
     for (const auto& id : platformIds) {
         emit projectPlatformEdited(id);
     }
-    notifyAllObjectsChanged();
+    notifyProjectChanged();
     emit targetPlatformsChanged(m_currentProject->platformIds());
     emit packExportCurrentPlatformChanged(getPackExportCurrentPlatform());
     emit packExportSelectedPlatformsChanged(getPackExportSelectedPlatforms());
@@ -2537,7 +2554,6 @@ bool ProjectManager::closeProject()
         PackExportSelectionStore::instance().closeProject();
         PackArtifactCache::instance().closeProject();
         PackGenerationRecordStore::instance().clear();
-        LegacySessionHandles::clear(m_currentProject.get());
         m_pendingDestruction = std::shared_ptr<ProjectData>(std::move(m_currentProject));
         m_pendingRuntimePreparation.reset();
         emit projectClosed();
@@ -2973,7 +2989,8 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
 }
 
 ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString& name,
-                                              const QString& relativePath, uint32_t sourceID)
+                                              const QString& relativePath, uint32_t sourceID,
+                                              const QUuid& guid)
 {
     if (!parent) return nullptr;
 
@@ -2993,7 +3010,7 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
 
     const QString createName = suggestUniqueName(ProjectItem::Type::Sound, name, nullptr, {}, parent);
     auto newItem = m_currentProject
-        ? m_currentProject->registry().create(ProjectItem::Type::Sound, createName)
+        ? m_currentProject->registry().create(ProjectItem::Type::Sound, createName, guid)
         : std::make_shared<ProjectItem>(createName, ProjectItem::Type::Sound, relativePath, sourceID);
     if (!newItem) return nullptr;
     newItem->sourcePath = relativePath;
@@ -3037,7 +3054,8 @@ ProjectItem* ProjectManager::createAudioItem(ProjectItem* parent, const QString&
 
 ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
                                                   const QString& relativePath,
-                                                  uint32_t sourceID)
+                                                  uint32_t sourceID,
+                                                  const QUuid& guid)
 {
     if (!m_currentProject) return nullptr;
 
@@ -3053,7 +3071,7 @@ ProjectItem* ProjectManager::createRootAudioItem(const QString& name,
     if (!targetBucket) return nullptr;
 
     const QString createName = suggestUniqueName(ProjectItem::Type::Sound, name);
-    auto newItem = m_currentProject->registry().create(ProjectItem::Type::Sound, createName);
+    auto newItem = m_currentProject->registry().create(ProjectItem::Type::Sound, createName, guid);
     if (!newItem) return nullptr;
     newItem->sourcePath = relativePath;
     newItem->sourceID = sourceID;
@@ -3350,7 +3368,7 @@ private:
                     RootFolderSlot ignored;
                     ProjectManager::detachRootFolderBinding(project_, entry.folder.get(), &ignored);
                 }
-                manager.notifyAllObjectsChanged();
+                manager.notifyFoldersChanged({entry.folder.get()});
                 emit manager.folderDeleted(entry.folder.get());
             }
         } else {
@@ -3361,7 +3379,7 @@ private:
                 } else {
                     ProjectManager::attachRootFolderBinding(project_, entry.root);
                 }
-                manager.notifyAllObjectsChanged();
+                manager.notifyFoldersChanged({entry.folder.get()});
                 emit manager.folderCreated(entry.folder.get());
             }
             for (auto it = deletions_.rbegin(); it != deletions_.rend(); ++it) (*it)->undo();
@@ -3557,8 +3575,6 @@ bool ProjectManager::setItemsColor(const QList<ProjectItem*>& items, uint32_t co
     for (ProjectItem* item : changed) {
         const uint32_t oldColor = item->color;
         item->color = color;
-        if (m_currentProject)
-            m_currentProject->registry().touch(item->guid());
         notifyItemPropertyChanged(item, QStringLiteral("color"));
         UndoRedoManager::instance().push(new SetItemColorCommand(item, oldColor, color));
     }
@@ -4898,23 +4914,7 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
                 *parent, item->guid());
     }
 
-    if (removedIndex) {
-        *removedIndex = static_cast<int>(std::distance(parent->children().begin(), it));
-    }
-
-    // Extension point ④: detach the bus subtree from the engine BusTree while
-    // the items are still valid and parented. removeBus does not cascade to
-    // child buses, so tear the whole subtree down post-order. Non-bus types are
-    // removed from the runtime via the itemDeleted signal path instead.
-    if (item->type == ProjectItem::Type::Bus) {
-        std::function<void(ProjectItem*)> demat = [&](ProjectItem* node) {
-            if (!node) return;
-            for (auto& child : node->children()) demat(child.get());
-            if (node->type == ProjectItem::Type::Bus)
-                dematerializeRuntime(node);
-        };
-        demat(item.get());
-    }
+    const int originalIndex = static_cast<int>(std::distance(parent->children().begin(), it));
 
     ProjectData* project = currentProject();
     if (!project) return false;
@@ -4928,12 +4928,26 @@ bool ProjectManager::deleteItemInternal(ProjectItem* parent, const std::shared_p
             log.selections.push_back({parent->guid(), *previousSelections});
         log.containerChildOccurrences = std::move(removedOccurrences);
         if (!refreshFieldGroupDerivedViews(*project)) {
-            const int index = removedIndex ? *removedIndex : -1;
-            project->registry().attach(std::move(detached), parent->guid(), index);
+            const bool reattached = project->registry().attach(std::move(detached), parent->guid(), originalIndex);
+            Q_ASSERT(reattached);
             restoreReferencesFromLog(log, project);
             return false;
         }
         if (outLog) *outLog = std::move(log);
+    }
+
+    if (removedIndex) {
+        *removedIndex = originalIndex;
+    }
+
+    if (item->type == ProjectItem::Type::Bus) {
+        std::function<void(ProjectItem*)> demat = [&](ProjectItem* node) {
+            if (!node) return;
+            for (auto& child : node->children()) demat(child.get());
+            if (node->type == ProjectItem::Type::Bus)
+                dematerializeRuntime(node);
+        };
+        demat(item.get());
     }
 
     return true;
@@ -5321,7 +5335,7 @@ bool ProjectManager::attachRootBinding(ProjectData* project, const RootBindingSl
     const auto& root = *slot.binding.rootItem;
     if (root.type == ProjectItem::Type::Action || root.type == ProjectItem::Type::Variable) {
         if (!NameValidator::validateItemName(root.name(), root.type)
-            || !project->findItemsBySelector(root.name(), root.type).empty())
+            || project->registry().callable(root.type, root.name()) != nullptr)
             return false;
     }
     ProjectItem* item = slot.binding.rootItem.get();
@@ -6014,11 +6028,6 @@ QUuid ProjectManager::masterBusGuid() const
 {
     const ProjectItem* master = getMasterBusItem();
     return master ? master->guid() : QUuid();
-}
-
-ProjectItem* ProjectManager::findBusItemByName(const QString& name) const
-{
-    return m_currentProject ? m_currentProject->findItemBySelector(name, ProjectItem::Type::Bus) : nullptr;
 }
 
 std::vector<ProjectItem*> ProjectManager::getChildBusItems(const QUuid& parentBusGuid) const

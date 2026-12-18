@@ -1,6 +1,7 @@
 #include "AIDispatchPolicy.h"
 
 #include "AICommandValidator.h"
+#include "../CommandErrors.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -92,43 +93,43 @@ AIDispatchPolicy::Decision AIDispatchPolicy::evaluate(const Request& request,
     const auto it = catalog_.constFind(request.cmd);
     const AICommandSpec* spec = it == catalog_.constEnd() ? nullptr : &it.value();
     if (!spec || spec->availability != AICommandSpec::Availability::Enabled)
-        return denied(QStringLiteral("AI_COMMAND_UNAVAILABLE"),
+        return denied(CommandError::kAiCommandUnavailable,
                       QStringLiteral("The requested AI command is unavailable."));
 
     const AIPermissionMode permission = parsePermissionMode(request.permissionProfile);
     if (spec->effect != AICommandSpec::Effect::Query && !allowsWrites(permission))
     {
-        return denied(QStringLiteral("AI_PROFILE_DENIED"),
+        return denied(CommandError::kAiProfileDenied,
                       QStringLiteral("The active AI permission does not allow this command."));
     }
 
     QString schemaError;
     if (!AICommandValidator::validateArguments(request.args, spec->argumentSchema, &schemaError))
-        return denied(QStringLiteral("INVALID_ARGUMENTS"), schemaError);
+        return denied(CommandError::kInvalidArguments, schemaError);
 
     if (!requiresConfirmation(permission, spec->confirmation))
         return {true, {}, {}};
     if (request.grantId.isEmpty())
-        return denied(QStringLiteral("AI_CONFIRMATION_REQUIRED"),
+        return denied(CommandError::kAiConfirmationRequired,
                       QStringLiteral("The requested AI command requires confirmation."));
 
     const auto consumedIt = consumed_.find(request.grantId);
     if (consumedIt != consumed_.end())
-        return denied(QStringLiteral("AI_GRANT_REPLAYED"),
+        return denied(CommandError::kAiGrantReplayed,
                       QStringLiteral("The AI confirmation grant was already consumed."));
     auto grantIt = grants_.find(request.grantId);
     if (grantIt == grants_.end())
-        return denied(QStringLiteral("AI_GRANT_INVALID"),
+        return denied(CommandError::kAiGrantInvalid,
                       QStringLiteral("The AI confirmation grant is invalid."));
     if (grantIt->expiresAtMs <= now)
     {
         grants_.erase(grantIt);
-        return denied(QStringLiteral("AI_GRANT_EXPIRED"),
+        return denied(CommandError::kAiGrantExpired,
                       QStringLiteral("The AI confirmation grant expired."));
     }
     const QByteArray binding = bindingFor(request);
     if (grantIt->binding != binding || grantIt->requestId != request.requestId)
-        return denied(QStringLiteral("AI_GRANT_INVALID"),
+        return denied(CommandError::kAiGrantInvalid,
                       QStringLiteral("The AI confirmation grant does not match this command."));
     if (consumeGrant)
     {

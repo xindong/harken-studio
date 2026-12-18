@@ -80,7 +80,7 @@ HarkenStudioCLI build --project <project.hsp> --all --platform-id <UUID> [--plat
 | 参数边界 | 已保存工程入口不接受编辑输入、`--save` 或 `--timeout`；多次 `--platform-id` 必须合法、无重复且属于当前工程 |
 | 输出目录 | 默认使用工程配置；覆盖参数中的相对路径以工程目录为基准。CLI `--output` 与 IPC `output_path` 等同于把工程导出目录改到该处后导出，不写回工程；波形仍使用工程设置的波形目录。开启清理时，原导出目录中的包可能失去波形，重新导出该目录即可恢复 |
 | 只读范围 | 不改写创作文件；打包仍写出包体、伴随文件、`.cache/pack`、资产源状态及临时锁，不保证整个工程目录无写入 |
-| 目标发现 | JSON 提供 projectId、平台 id/name/basePlatform、语言、Action stableId/name |
+| 目标发现 | JSON 提供 project_id、平台 id/name/base_platform、语言、Action id/name |
 | JSON 输出 | `--json` 使用 CLI 的 `protocolVersion: 1` 与 `status` 外层结果；目标信息或构建结果位于 `result` |
 | 返回值 | 成功 0；失败 1；用法错误 2；取消 130 |
 | 取消边界 | Ctrl+C 请求取消。已完成的包保留，已完成的清理不回滚 |
@@ -175,7 +175,7 @@ GUI、IPC、CLI 会话导出和 CLI 已保存工程构建使用同一个 `Projec
 
 ### 构建期共享与并行
 
-主计划只收集依赖闭包和媒体选择，不逐 Action 预编译播放逻辑。每种语言中的定义、Container 执行语义和 Action 各转换一次，局部错误按 stableId 归属到实际使用它的包；继承结构错误影响子定义使用者，Container 执行错误只影响执行该 Container 的闭包。选中 Track clip／Container row 的直属子项约束在依赖解析处校验；binding 在实际闭包与结构祖先上转换，宿主跨语言去重，错误按定义使用者分配。剔除失败范围后仅做一次共享编译，不按包重复编译或失败后重试。采样率、总线／身份、全局变量、总容量等平台公共结构错误仍使该平台失败，Bus binding 属于 Init 共享失败范围。
+主计划只收集依赖闭包和媒体选择，不逐 Action 预编译播放逻辑。每种语言中的定义、Container 执行语义和 Action 各转换一次，局部错误按对象 guid 归属到实际使用它的包；继承结构错误影响子定义使用者，Container 执行错误只影响执行该 Container 的闭包。选中 Track clip／Container row 的直属子项约束在依赖解析处校验；binding 在实际闭包与结构祖先上转换，宿主跨语言去重，错误按定义使用者分配。剔除失败范围后仅做一次共享编译，不按包重复编译或失败后重试。采样率、总线／身份、全局变量、总容量等平台公共结构错误仍使该平台失败，Bus binding 属于 Init 共享失败范围。
 
 正式 Pack 链的 ExportAllPacks、Init 和规范运行时上下文不再执行全工程 playback 门禁；未选中的非法 binding／playback 不通过这些门禁阻断构建。全工程 playback 校验仍属于完整编译／预览入口。树结构与稳定身份、Bus 投影、共享字段组快照、共享容量及无法归属的共享编译错误仍保留平台公共失败边界。
 

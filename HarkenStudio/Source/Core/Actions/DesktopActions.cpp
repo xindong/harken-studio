@@ -2,12 +2,11 @@
 #include "../IPC/IPCServerInternal.h"
 #include "../BuiltinLayouts.h"
 #include "../CurveSelection.h"
-#include "../AttenuationStore.h"
-#include "ActionSelectors.h"
 #include "../ObjectCommand.h"
 #include "../../MainWindow.h"
 #include "../../Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "../../Widgets/ProjectExplorer/ProjectExplorer.h"
+#include "../CommandErrors.h"
 
 #include <QApplication>
 #include <QJsonArray>
@@ -30,7 +29,7 @@ static BlueprintCanvasWidget* findBlueprintCanvas()
 
 static ActionResult mainWindowNotAvailable()
 {
-    return {false, {}, "MAIN_WINDOW_NOT_AVAILABLE", "MainWindow is not available"};
+    return {false, {}, CommandError::kMainWindowNotAvailable, "MainWindow is not available"};
 }
 
 static bool readBlueprintSendRoute(const QJsonObject& args, SendType& type, bool& duckTarget)
@@ -60,19 +59,19 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
     auto selectHandler = [projectManager, projectExplorer](const QJsonObject& args) -> ActionResult {
         if (!projectManager)
-            return {false, {}, "PROJECT_MANAGER_NOT_AVAILABLE", "ProjectManager is not available"};
+            return {false, {}, CommandError::kProjectManagerNotAvailable, "ProjectManager is not available"};
         if (!projectManager->isProjectOpen())
-            return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+            return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
         if (!projectExplorer)
-            return {false, {}, "PROJECT_EXPLORER_NOT_AVAILABLE", "Explorer is not available"};
+            return {false, {}, CommandError::kProjectExplorerNotAvailable, "Explorer is not available"};
 
         QString path = args["path"].toString().trimmed();
         if (path.isEmpty())
-            return {false, {}, "INVALID_ARGUMENTS", "path is required"};
+            return {false, {}, CommandError::kInvalidArguments, "path is required"};
 
         ProjectData* project = projectManager->currentProject();
         if (!project)
-            return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
 
         const auto resolved = resolveObject(project, path);
         ProjectItem* item = resolved.item;
@@ -83,7 +82,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
         if (!projectExplorer->selectProjectItem(item))
         {
-            return {false, {}, "ITEM_NOT_VISIBLE",
+            return {false, {}, CommandError::kItemNotVisible,
                     QString("Item '%1' exists but is not visible in Explorer").arg(path)};
         }
 
@@ -99,139 +98,103 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
     };
 
     manager.setActionHandler("connect_nodes", [blueprintCanvas](const QJsonObject& args) -> ActionResult {
-            qint64 outputNode = args["output_node"].toInteger(-1);
-            qint64 inputNode = args["input_node"].toInteger(-1);
-            if (outputNode < 0 || inputNode < 0)
-                return {false, {}, "INVALID_ARGUMENTS", "output_node and input_node are required"};
-
-            if (auto* bp = findBlueprintCanvas()) {
-                auto* project = ProjectManager::instance().currentProject();
-                if (project) {
-                    QString outputKind = args.value("output_node_kind").toString();
-                    QString inputKind  = args.value("input_node_kind").toString();
-                    auto resolveGuid = [&](uint32_t id, const QString& kind) -> QUuid {
-                        if (id == 0) return {};
-                        auto& pm = ProjectManager::instance();
-                        const QString k = kind.toLower();
-                        auto findBus = [&]() -> QUuid {
-                            ProjectItem* bus = LegacySessionHandles::findBus(project, id);
-                            return bus ? bus->guid() : QUuid();
-                        };
-                        auto findItem = [&]() -> QUuid {
-                            ProjectItem* item = LegacySessionHandles::findItem(project, id);
-                            return (item && item->type != ProjectItem::Type::Bus) ? item->guid() : QUuid();
-                        };
-                        if (k == QStringLiteral("bus")) return findBus();
-                        if (k == QStringLiteral("item")) return findItem();
-                        const QUuid itemGuid = findItem();
-                        return !itemGuid.isNull() ? itemGuid : findBus();
-                    };
-                    const QUuid fromGuid = resolveGuid(static_cast<uint32_t>(outputNode), outputKind);
-                    const QUuid toGuid   = resolveGuid(static_cast<uint32_t>(inputNode), inputKind);
-
-                    if (!fromGuid.isNull() && !toGuid.isNull()) {
-                        QString edgeType = args.value("edge_type").toString();
-                        SendType sendType;
-                        bool duckTarget;
-                        if (!readBlueprintSendRoute(args, sendType, duckTarget))
-                            return {false, {}, "INVALID_ARGUMENTS", "Invalid send_type or duck_target"};
-                        auto r = bp->connectNodes(fromGuid, toGuid,
-                                                  edgeType, outputKind, inputKind, sendType, duckTarget);
-                        if (!r.success) {
-                            return {false, {}, "BLUEPRINT_CONNECT_FAILED", r.error};
-                        }
-                        return {true, QJsonObject{
-                            {"success", true},
-                            {"output_node", outputNode},
-                            {"input_node", inputNode},
-                            {"effective_type", r.effectiveType}
-                        }};
-                    }
-                }
+            auto* bp = findBlueprintCanvas();
+            if (!bp) {
+                if (!blueprintCanvas)
+                    return {false, {}, CommandError::kBlueprintCanvasNotAvailable, "Blueprint is not available"};
+                return {false, {}, CommandError::kBlueprintConnectFailed, "Blueprint canvas is not active"};
             }
+            auto* project = ProjectManager::instance().currentProject();
+            if (!project)
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
-            if (!blueprintCanvas)
-                return {false, {}, "BLUEPRINT_CANVAS_NOT_AVAILABLE", "Blueprint is not available"};
-            return {false, {}, "BLUEPRINT_CONNECT_FAILED",
-                    QString("No Blueprint object resolved for %1 -> %2")
-                        .arg(outputNode).arg(inputNode)};
+            const auto fromResolved = resolveObject(project, args.value(QStringLiteral("output_node")).toString());
+            if (!fromResolved.item)
+                return {false, {}, fromResolved.code, fromResolved.message};
+            const auto toResolved = resolveObject(project, args.value(QStringLiteral("input_node")).toString());
+            if (!toResolved.item)
+                return {false, {}, toResolved.code, toResolved.message};
+
+            const QString outputKind = fromResolved.item->type == ProjectItem::Type::Bus
+                ? QStringLiteral("bus") : QStringLiteral("item");
+            const QString inputKind = toResolved.item->type == ProjectItem::Type::Bus
+                ? QStringLiteral("bus") : QStringLiteral("item");
+            QString edgeType = args.value("edge_type").toString();
+            SendType sendType;
+            bool duckTarget;
+            if (!readBlueprintSendRoute(args, sendType, duckTarget))
+                return {false, {}, CommandError::kInvalidArguments, "Invalid send_type or duck_target"};
+            auto r = bp->connectNodes(fromResolved.item->guid(), toResolved.item->guid(),
+                                      edgeType, outputKind, inputKind, sendType, duckTarget);
+            if (!r.success)
+                return {false, {}, CommandError::kBlueprintConnectFailed, r.error};
+            return {true, QJsonObject{
+                {"success", true},
+                {"output_node", fromResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
+                {"input_node", toResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
+                {"effective_type", r.effectiveType}
+            }};
         });
 
     manager.setActionHandler("disconnect_nodes", [blueprintCanvas](const QJsonObject& args) -> ActionResult {
-            qint64 outputNode = args["output_node"].toInteger(-1);
-            qint64 inputNode = args["input_node"].toInteger(-1);
-            if (outputNode < 0 || inputNode < 0)
-                return {false, {}, "INVALID_ARGUMENTS", "output_node and input_node are required"};
-
-            if (auto* bp = findBlueprintCanvas()) {
-                auto* project = ProjectManager::instance().currentProject();
-                if (project) {
-                    QString outputKind = args.value("output_node_kind").toString();
-                    QString inputKind  = args.value("input_node_kind").toString();
-                    auto resolveGuid = [&](uint32_t id, const QString& kind) -> QUuid {
-                        if (id == 0) return {};
-                        auto& pm = ProjectManager::instance();
-                        const QString k = kind.toLower();
-                        auto findBus = [&]() -> QUuid {
-                            ProjectItem* bus = LegacySessionHandles::findBus(project, id);
-                            return bus ? bus->guid() : QUuid();
-                        };
-                        auto findItem = [&]() -> QUuid {
-                            ProjectItem* item = LegacySessionHandles::findItem(project, id);
-                            return (item && item->type != ProjectItem::Type::Bus) ? item->guid() : QUuid();
-                        };
-                        if (k == QStringLiteral("bus")) return findBus();
-                        if (k == QStringLiteral("item")) return findItem();
-                        const QUuid itemGuid = findItem();
-                        return !itemGuid.isNull() ? itemGuid : findBus();
-                    };
-                    const QUuid fromGuid = resolveGuid(static_cast<uint32_t>(outputNode), outputKind);
-                    const QUuid toGuid   = resolveGuid(static_cast<uint32_t>(inputNode), inputKind);
-                    if (!fromGuid.isNull() && !toGuid.isNull()) {
-                        QString edgeType = args.value("edge_type").toString();
-                        SendType sendType;
-                        bool duckTarget;
-                        if (!readBlueprintSendRoute(args, sendType, duckTarget))
-                            return {false, {}, "INVALID_ARGUMENTS", "Invalid send_type or duck_target"};
-                        if (!bp->disconnectNodes(fromGuid, toGuid,
-                                                  edgeType, outputKind, inputKind, sendType, duckTarget)) {
-                            return {false, {}, "BLUEPRINT_DISCONNECT_FAILED",
-                                    QString("No Blueprint edge for %1 -> %2").arg(outputNode).arg(inputNode)};
-                        }
-                        return {true, QJsonObject{
-                            {"success", true},
-                            {"output_node", outputNode},
-                            {"input_node", inputNode}
-                        }};
-                    }
-                }
+            auto* bp = findBlueprintCanvas();
+            if (!bp) {
+                if (!blueprintCanvas)
+                    return {false, {}, CommandError::kBlueprintCanvasNotAvailable, "Blueprint is not available"};
+                return {false, {}, CommandError::kBlueprintDisconnectFailed, "Blueprint canvas is not active"};
             }
+            auto* project = ProjectManager::instance().currentProject();
+            if (!project)
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
-            if (!blueprintCanvas)
-                return {false, {}, "BLUEPRINT_CANVAS_NOT_AVAILABLE", "Blueprint is not available"};
-            return {false, {}, "BLUEPRINT_DISCONNECT_FAILED",
-                    QString("No Blueprint object resolved for %1 -> %2")
-                        .arg(outputNode).arg(inputNode)};
+            const auto fromResolved = resolveObject(project, args.value(QStringLiteral("output_node")).toString());
+            if (!fromResolved.item)
+                return {false, {}, fromResolved.code, fromResolved.message};
+            const auto toResolved = resolveObject(project, args.value(QStringLiteral("input_node")).toString());
+            if (!toResolved.item)
+                return {false, {}, toResolved.code, toResolved.message};
+
+            const QString outputKind = fromResolved.item->type == ProjectItem::Type::Bus
+                ? QStringLiteral("bus") : QStringLiteral("item");
+            const QString inputKind = toResolved.item->type == ProjectItem::Type::Bus
+                ? QStringLiteral("bus") : QStringLiteral("item");
+            QString edgeType = args.value("edge_type").toString();
+            SendType sendType;
+            bool duckTarget;
+            if (!readBlueprintSendRoute(args, sendType, duckTarget))
+                return {false, {}, CommandError::kInvalidArguments, "Invalid send_type or duck_target"};
+            if (!bp->disconnectNodes(fromResolved.item->guid(), toResolved.item->guid(),
+                                     edgeType, outputKind, inputKind, sendType, duckTarget)) {
+                return {false, {}, CommandError::kBlueprintDisconnectFailed,
+                        QString("No Blueprint edge for %1 -> %2")
+                            .arg(fromResolved.item->name(), toResolved.item->name())};
+            }
+            return {true, QJsonObject{
+                {"success", true},
+                {"output_node", fromResolved.item->guid().toString(QUuid::WithoutBraces).toLower()},
+                {"input_node", toResolved.item->guid().toString(QUuid::WithoutBraces).toLower()}
+            }};
         });
 
     manager.setActionHandler("set_node_override", [](const QJsonObject& args) -> ActionResult {
-            qint64 nodeId = args["node_id"].toInteger(-1);
-            if (nodeId < 0)
-                return {false, {}, "INVALID_ARGUMENTS", "node_id is required"};
             if (!args.contains("override"))
-                return {false, {}, "INVALID_ARGUMENTS", "override (bool) is required"};
+                return {false, {}, CommandError::kInvalidArguments, "override (bool) is required"};
             const bool ov = args["override"].toBool();
 
             auto* bp = findBlueprintCanvas();
             if (!bp)
-                return {false, {}, "BLUEPRINT_NOT_AVAILABLE", "Blueprint not available"};
-            const ProjectItem* item = LegacySessionHandles::findItemInCurrentProject(static_cast<uint32_t>(nodeId));
-            if (!item || !bp->setNodeOverride(item->guid(), ov))
-                return {false, {}, "BLUEPRINT_SET_OVERRIDE_FAILED",
-                        QString("setNodeOverride failed for node %1").arg(nodeId)};
-            return {true, QJsonObject{
-                {"success", true}, {"node_id", nodeId}, {"override", ov}
-            }};
+                return {false, {}, CommandError::kBlueprintNotAvailable, "Blueprint not available"};
+            auto* project = ProjectManager::instance().currentProject();
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!resolved.item)
+                return {false, {}, resolved.code, resolved.message};
+            if (!bp->setNodeOverride(resolved.item->guid(), ov))
+                return {false, {}, CommandError::kBlueprintSetOverrideFailed,
+                        QString("setNodeOverride failed for node %1").arg(resolved.item->name())};
+            QJsonObject data = objectIdentity(project, resolved.item);
+            data.insert(QStringLiteral("success"), true);
+            data.insert(QStringLiteral("override"), ov);
+            return {true, data};
         });
 
     manager.setActionHandler("set_canvas_flow", [](const QJsonObject& args) -> ActionResult {
@@ -242,12 +205,12 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             else if (d == QLatin1String("TB")) dir = CanvasFlowDirection::TB;
             else if (d == QLatin1String("BT")) dir = CanvasFlowDirection::BT;
             else {
-                return {false, {}, "INVALID_ARGUMENTS",
+                return {false, {}, CommandError::kInvalidArguments,
                         "direction must be one of LR/RL/TB/BT"};
             }
             auto* bp = findBlueprintCanvas();
             if (!bp)
-                return {false, {}, "BLUEPRINT_NOT_AVAILABLE",
+                return {false, {}, CommandError::kBlueprintNotAvailable,
                         "Blueprint canvas is not available"};
             bp->setFlowDirection(dir);
             return {true, QJsonObject{
@@ -259,7 +222,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
     manager.setActionHandler("get_canvas_flow", [](const QJsonObject& ) -> ActionResult {
             auto* bp = findBlueprintCanvas();
             if (!bp)
-                return {false, {}, "BLUEPRINT_NOT_AVAILABLE",
+                return {false, {}, CommandError::kBlueprintNotAvailable,
                         "Blueprint canvas is not available"};
             const char* dStr = "LR";
             switch (bp->flowDirection()) {
@@ -277,18 +240,16 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
     manager.setActionHandler("select_bus", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
             auto& pm = ProjectManager::instance();
-            if (!pm.isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
-            const auto idValue = args.value("bus_id");
-            const qint64 id = idValue.toInteger(-1);
-            if (!idValue.isDouble() || id < 0 || id > UINT32_MAX || idValue.toDouble() != id)
-                return {false, {}, "INVALID_ARGUMENTS", "bus_id must be an unsigned 32-bit integer"};
-            const auto busId = static_cast<uint32_t>(id);
-            ProjectItem* busItem = LegacySessionHandles::findBusInCurrentProject(busId);
-            if (!busItem || !busItem->comp<VBus>())
-                return {false, {}, "NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
-            mainWindow->selectBus(busItem->guid(), true);
-            return {true, QJsonObject{{"bus_id", id}, {"selected", true}}};
+            auto* project = pm.currentProject();
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("bus_id")).toString());
+            if (!resolved.item)
+                return {false, {}, resolved.code, resolved.message};
+            if (!resolved.item->comp<VBus>())
+                return {false, {}, CommandError::kInvalidArguments, "bus_id must identify a Bus"};
+            mainWindow->selectBus(resolved.item->guid(), true);
+            QJsonObject data = objectIdentity(project, resolved.item);
+            data.insert(QStringLiteral("selected"), true);
+            return {true, data};
         });
 
     manager.setActionHandler("select_project_item", selectHandler);
@@ -303,56 +264,41 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
     manager.setActionHandler("switch_layout", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
-            QString layoutName = args["layout"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(layoutName);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                layoutName = sel.name;
-            }
+            const QString layoutName = args["layout"].toString();
             if (layoutName.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "Layout name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Layout name is required"};
             const auto* builtin = harken::studio::BuiltinLayouts::findByToken(layoutName);
             if (!builtin)
-                return {false, {}, "INVALID_LAYOUT", QString("Unknown layout: %1").arg(layoutName)};
+                return {false, {}, CommandError::kInvalidLayout, QString("Unknown layout: %1").arg(layoutName)};
             bool success = mainWindow->switchToView(builtin->id);
             if (success)
                 return {true, QJsonObject{{"layout", builtin->id}, {"switched", true}}};
-            return {false, {}, "SWITCH_LAYOUT_FAILED",
+            return {false, {}, CommandError::kSwitchLayoutFailed,
                     QString("Failed to switch to layout: %1").arg(layoutName)};
         });
 
     manager.setActionHandler("reset_layout", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
-            QString target = args["layout"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(target);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                target = sel.name;
-            }
+            const QString target = args["layout"].toString();
             const auto resolved = harken::studio::BuiltinLayouts::resolveResetTarget(
                 target, mainWindow->currentView());
             if (resolved.kind == harken::studio::BuiltinLayouts::ResetTargetKind::Invalid)
-                return {false, {}, "INVALID_LAYOUT",
+                return {false, {}, CommandError::kInvalidLayout,
                         QString("Unknown layout: %1").arg(resolved.canonical)};
             if (resolved.kind == harken::studio::BuiltinLayouts::ResetTargetKind::Builtin
                 && resolved.canonical != mainWindow->currentView())
                 mainWindow->switchToView(resolved.canonical);
             if (!mainWindow->resetCurrentLayout())
-                return {false, {}, "RESET_FAILED",
+                return {false, {}, CommandError::kResetFailed,
                         QString("Failed to reset layout: %1").arg(resolved.canonical)};
             return {true, QJsonObject{{"layout", resolved.canonical}, {"reset", true}}};
         });
 
     manager.setActionHandler("toggle_panel", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
-            QString panelName = args["name"].toString().trimmed();
-            {
-                auto sel = harken::studio::resolveSelector(panelName);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                panelName = sel.name;
-            }
+            const QString panelName = args["name"].toString().trimmed();
             if (panelName.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "name is required (panel objectName)"};
+                return {false, {}, CommandError::kInvalidArguments, "name is required (panel objectName)"};
             QVariantMap current;
             for (const QVariantMap& summary : mainWindow->workspaceWindowSummaries()) {
                 if (workspaceWindowSelectorMatches(
@@ -362,12 +308,12 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                         summary.value(QStringLiteral("title")).toString(),
                         summary.value(QStringLiteral("instanceId")).toInt())) {
                     if (!current.isEmpty())
-                        return {false, {}, "AMBIGUOUS_PANEL", "Several panels match. Use a unique name from list_panels."};
+                        return {false, {}, CommandError::kAmbiguousPanel, "Several panels match. Use a unique name from list_panels."};
                     current = summary;
                 }
             }
             if (current.isEmpty())
-                return {false, {}, "PANEL_NOT_FOUND", QString("Panel '%1' not found").arg(panelName)};
+                return {false, {}, CommandError::kPanelNotFound, QString("Panel '%1' not found").arg(panelName)};
             bool newState;
             if (args.contains("visible"))
                 newState = args["visible"].toBool();
@@ -376,15 +322,12 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
             QVariantMap updated;
             if (!mainWindow->setWorkspaceWindowVisible(panelName, newState, &updated))
-                return {false, {}, "PANEL_TOGGLE_FAILED",
+                return {false, {}, CommandError::kPanelToggleFailed,
                         QString("Failed to set panel '%1' visible=%2").arg(panelName).arg(newState)};
             return {true, QJsonObject::fromVariantMap(updated)};
         });
 
     manager.setActionHandler("open_curve_editor", [mainWindow](const QJsonObject& args) -> ActionResult {
-            QString attenuationName = args.value("name").toString().trimmed();
-            QString guidText = args.value("guid").toString().trimmed();
-
             AttenuationDimension dimension = AttenuationDimension::Volume;
             const QJsonValue dimensionValue = args.value("dimension");
             if (!dimensionValue.isUndefined()) {
@@ -392,7 +335,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 if (!dimensionValue.isString()
                     || (!dimensionName.isEmpty()
                         && !attenuationDimensionFromName(dimensionName, &dimension))) {
-                    return {false, {}, "DIMENSION_REQUIRED",
+                    return {false, {}, CommandError::kDimensionRequired,
                             "A valid curve dimension is required."};
                 }
             }
@@ -401,71 +344,51 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
             auto* project = ProjectManager::instance().currentProject();
             if (!project)
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
-            const QUuid guid = QUuid::fromString(guidText);
-            if (!guidText.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_ARGUMENTS", "guid must be a valid UUID"};
-            if (guid.isNull() && attenuationName.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "name or guid is required"};
-            const auto* attenuation = AttenuationStore::find(project, guid, attenuationName);
-            if (!attenuation)
-                return {false, {}, "NOT_FOUND", "Attenuation not found"};
-            const auto* item = attenuation->hostItem();
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
+            const auto resolved = resolveObject(project, args.value("id").toString());
+            if (!resolved.item)
+                return {false, {}, resolved.code, resolved.message};
+            if (resolved.item->type != ProjectItem::Type::Attenuation)
+                return {false, {}, CommandError::kInvalidArguments, "id must reference an Attenuation"};
+            const auto* item = resolved.item;
             const CurveSelection selection = CurveSelection::attenuation(
                 item->guid(), item->name(), dimension);
             if (!mainWindow->openCurveEditor(selection))
-                return {false, {}, "OPEN_EDITOR_FAILED", "Failed to open the curve editor"};
-            return {true, QJsonObject{
-                {"opened", true},
-                {"name", item->name()},
-                {"guid", item->guid().toString(QUuid::WithoutBraces)},
-                {"dimension", QLatin1String(attenuationDimensionName(dimension))}
-            }};
+                return {false, {}, CommandError::kOpenEditorFailed, "Failed to open the curve editor"};
+            QJsonObject data = objectIdentity(project, item);
+            data.insert("opened", true);
+            data.insert("dimension", QLatin1String(attenuationDimensionName(dimension)));
+            return {true, data};
         });
 
     manager.setActionHandler("save_named_layout", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
-            QString name = args["name"].toString().trimmed();
-            {
-                auto sel = harken::studio::resolveSelector(name);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                name = sel.name;
-            }
+            const QString name = args["name"].toString().trimmed();
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "name is required"};
             QString filePath;
             if (!mainWindow->saveNamedLayout(name, &filePath))
-                return {false, {}, "FILE_WRITE_ERROR", "Cannot write layout file"};
+                return {false, {}, CommandError::kFileWriteError, "Cannot write layout file"};
             return {true, QJsonObject{{"name", name}, {"path", filePath}}};
         });
 
     manager.setActionHandler("load_named_layout", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
-            QString name = args["name"].toString().trimmed();
-            {
-                auto sel = harken::studio::resolveSelector(name);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                name = sel.name;
-            }
+            const QString name = args["name"].toString().trimmed();
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "name is required"};
             if (!mainWindow->loadNamedLayout(name))
-                return {false, {}, "LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name)};
+                return {false, {}, CommandError::kLayoutNotFound, QString("Named layout '%1' not found").arg(name)};
             return {true, QJsonObject{{"name", name}, {"loaded", true}}};
         });
 
     manager.setActionHandler("delete_named_layout", [mainWindow](const QJsonObject& args) -> ActionResult {
             if (!mainWindow) return mainWindowNotAvailable();
-            QString name = args["name"].toString().trimmed();
-            {
-                auto sel = harken::studio::resolveSelector(name);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                name = sel.name;
-            }
+            const QString name = args["name"].toString().trimmed();
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "name is required"};
             if (!mainWindow->deleteNamedLayout(name))
-                return {false, {}, "LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name)};
+                return {false, {}, CommandError::kLayoutNotFound, QString("Named layout '%1' not found").arg(name)};
             return {true, QJsonObject{{"name", name}, {"deleted", true}}};
         });
 }

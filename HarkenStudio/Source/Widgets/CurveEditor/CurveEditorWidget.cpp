@@ -490,7 +490,6 @@ void CurveEditorWidget::onOutputRangeCommitted(float low, float high)
         std::swap(low, high);
     BindingSemantics::remapOutputDomain(binding, low, high);
     auto args = BindingEditing::upsertArgs(host, binding, tr("Edit Binding Output"));
-    args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
     ActionManager::instance().execute(
         QStringLiteral("set_binding"),
         args,
@@ -539,7 +538,6 @@ bool CurveEditorWidget::executeBindingUpdate(
     if (!binding) return false;
     ProjectItem* host = ProjectManager::instance().findItemByGuid(selection_.hostGuid);
     auto args = BindingEditing::upsertArgs(host, *binding, undoText);
-    args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
     return ActionManager::instance().execute(
         QStringLiteral("set_binding"),
         args,

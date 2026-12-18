@@ -43,6 +43,7 @@
 
 #include "Core/Components/VAudio.h"
 #include "Core/Components/VBus.h"
+#include "Core/CommandErrors.h"
 
 namespace harken::studio {
 
@@ -299,7 +300,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
             ActionResult result = ActionManager::instance().execute(
                 "set_item_property", actionArgs, ActionSource::Internal, engine);
             if (!result.success
-                && result.errorCode == QLatin1String("VARIABLE_RANGE_POLICY_REQUIRED")) {
+                && result.errorCode == CommandError::kVariableRangePolicyRequired) {
                 if (const auto choice = chooseVariableRangePolicy(q_ptr, result.data)) {
                     actionArgs[QStringLiteral("range_policy")] = *choice;
                     result = ActionManager::instance().execute(
@@ -307,7 +308,7 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
                 }
             }
             if (!result.success
-                && result.errorCode == QLatin1String("VARIABLE_RANGE_CONFLICT")) {
+                && result.errorCode == CommandError::kVariableRangeConflict) {
                 const QJsonArray references = result.data.value(
                     QStringLiteral("invalid_references")).toArray();
                 const QString summary = result.errorMessage
@@ -327,8 +328,8 @@ void InspectorPanelPrivate::wireAuthoringCommit(PropertyEditorEngine* engine)
                 }
             }
             if (!result.success
-                && (result.errorCode == QLatin1String("VARIABLE_RANGE_CURVE_CONFLICT")
-                    || result.errorCode == QLatin1String("INVALID_VARIABLE_RANGE")))
+                && (result.errorCode == CommandError::kVariableRangeCurveConflict
+                    || result.errorCode == CommandError::kInvalidVariableRange))
                 showWarningMessage(q_ptr, QObject::tr("Cannot Change Variable Range"), result.errorMessage);
             if (!result.success || field == QLatin1String("outputBusId")
                 || field == QLatin1String("range")

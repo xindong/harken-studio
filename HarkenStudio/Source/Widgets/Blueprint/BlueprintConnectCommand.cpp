@@ -21,8 +21,6 @@ namespace {
 void emitChanged(ProjectItem* item, const QString& propName)
 {
     if (!item) return;
-    if (auto* project = ProjectManager::instance().currentProject())
-        project->registry().touch(item->guid());
     ProjectManager::instance().notifyItemPropertyChanged(item, propName);
 }
 
@@ -119,8 +117,6 @@ bool restoreGroupEdit(ProjectItem* item, const QUuid& definition,
             item, forward ? *edit.after : *edit.before,
             forward ? edit.before : edit.after))
         return false;
-    if (auto* project = ProjectManager::instance().currentProject())
-        project->registry().touch(item->guid());
     return true;
 }
 
@@ -130,8 +126,6 @@ bool restoreSendState(const std::optional<BusSendState>& state)
     auto& manager = ProjectManager::instance();
     auto* item = manager.findItemByGuid(state->bus);
     if (!item || !restoreBusSendState(*item, *state)) return false;
-    if (auto* project = manager.currentProject())
-        project->registry().touch(item->guid());
     ProjectManager::syncPlayablePropertyToRuntime(item, static_cast<uint8_t>(
         harkenplayableproperties::PlayablePropertyIdV1::Sends));
     manager.notifyBusChanged(item->guid(), QStringLiteral("send"));
@@ -398,11 +392,8 @@ void BlueprintSendConnectCommand::redo()
         setObsolete(true);
         return;
     }
-    if (auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_)) {
-        if (auto* project = ProjectManager::instance().currentProject())
-            project->registry().touch(item->guid());
+    if (auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_))
         after_ = captureBusSendState(*item);
-    }
 }
 
 void BlueprintSendConnectCommand::undo()
@@ -453,11 +444,8 @@ void BlueprintSendDisconnectCommand::redo()
         setObsolete(true);
         return;
     }
-    if (auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_)) {
-        if (auto* project = ProjectManager::instance().currentProject())
-            project->registry().touch(item->guid());
+    if (auto* item = ProjectManager::instance().findItemByGuid(fromBusGuid_))
         after_ = captureBusSendState(*item);
-    }
 }
 
 void BlueprintSendDisconnectCommand::undo()

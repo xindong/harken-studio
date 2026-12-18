@@ -40,6 +40,13 @@ void UndoCommand::redo()
     for (auto* command : children_) command->redo();
 }
 
+UndoWriteSet UndoCommand::writeSet() const
+{
+    UndoWriteSet writes;
+    for (const auto* command : children_) writes.merge(command->writeSet());
+    return writes;
+}
+
 void UndoCommand::setText(const QString& text)
 {
     const auto separator = text.indexOf(QLatin1Char('\n'));
@@ -153,9 +160,10 @@ void UndoStack::redo()
 
 void UndoStack::clear()
 {
-    if (commands_.empty()) return;
+    if (commands_.empty() && !pendingMacro_) return;
     const auto before = state();
     macros_.clear();
+    pendingMacro_.reset();
     commands_.clear();
     index_ = 0;
     cleanIndex_ = 0;
@@ -167,9 +175,8 @@ void UndoStack::beginMacro(const QString& text)
     const auto before = state();
     UndoCommand* macro;
     if (macros_.empty()) {
-        discardRedo();
-        commands_.push_back(std::make_unique<UndoCommand>(text));
-        macro = commands_.back().get();
+        pendingMacro_ = std::make_unique<UndoCommand>(text);
+        macro = pendingMacro_.get();
     } else {
         macro = new UndoCommand(text, macros_.back());
     }
@@ -183,6 +190,8 @@ void UndoStack::endMacro()
     const auto before = state();
     macros_.pop_back();
     if (macros_.empty()) {
+        discardRedo();
+        commands_.push_back(std::move(pendingMacro_));
         ++index_;
         trim();
     }
@@ -197,8 +206,7 @@ void UndoStack::cancelMacro()
     macro->undo();
     macros_.pop_back();
     if (macros_.empty()) {
-        if (!commands_.empty() && commands_.back().get() == macro && index_ == count() - 1)
-            commands_.pop_back();
+        pendingMacro_.reset();
     } else {
         delete macro;
     }
