@@ -15529,10 +15529,18 @@ TEST(ActionFiringApi, TermWhileVariableControlPlaysClosesItsPendingGroups) {
     ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
     VnActionFiringHandle firing = 0;
     ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
-    for (std::uint32_t block = 0; block < 8; ++block) ASSERT_EQ(VN_OK, Vn_Update());
+    bool heard = false;
+    for (std::uint32_t block = 0; block < 16 && !heard; ++block) {
+        ASSERT_EQ(VN_OK, Vn_Update());
+        engine->nullBackend.Pump(1);
+        const auto* output = engine->nullBackend.LastBlock();
+        heard = std::any_of(output, output + 256,
+            [](float sample) { return sample > 0.01f; });
+    }
+    ASSERT_TRUE(heard);
 
-    // A playing voice still reads its group's variable cut, so the group
-    // cannot close on its own before Term.
+    // A group keeps its variable cut until shortly after its voice starts,
+    // so Term here meets an audible voice whose group cannot close on its own.
     std::uint32_t heldGroups = 0;
     const auto countHeld = [&](const auto& groups) {
         for (const auto& group : groups)
