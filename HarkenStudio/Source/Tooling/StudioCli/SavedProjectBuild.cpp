@@ -8,7 +8,7 @@
 #include "Core/ProjectLocator.h"
 #include "Core/SchemaArchive.h"
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
-#include "Tooling/Harkenizer/Core/ProjectLoader.h"
+#include "Core/ProjectLoader.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
 
 #include <QCommandLineParser>

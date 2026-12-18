@@ -111,7 +111,7 @@ TEST_F(ProjectPlatformCommand, ConversionCommandsValidateAtomicallyAndReplayWith
     auto& actions = ActionManager::instance();
     const auto created = actions.execute("create_conversion", {{"name", "CommandPreset"}}, ActionSource::IPC);
     ASSERT_TRUE(created.success) << created.errorMessage.toStdString();
-    const auto guid = QUuid(created.data.value("guid").toString());
+    const auto guid = QUuid(created.data.value("id").toString());
     auto* preset = manager().findItemByGuid(guid);
     ASSERT_NE(preset, nullptr);
     const auto initial = preset->comp<VConversion>()->config;
@@ -180,7 +180,7 @@ TEST_F(ProjectPlatformCommand, ConversionBatchEditsRejectStaleMembersWithoutPart
         QUuid{}, {}, {}, nullptr, &error));
     EXPECT_EQ(authoredState(), changed);
     auto& actions = ActionManager::instance();
-    const auto effective = actions.execute("get_effective_conversion", {{"object", first->guid().toString(QUuid::WithoutBraces)}});
+    const auto effective = actions.execute("get_effective_conversion", {{"id", first->guid().toString(QUuid::WithoutBraces)}});
     ASSERT_TRUE(effective.success) << effective.errorMessage.toStdString();
     EXPECT_EQ(effective.data.value("conversion").toString(), preset->guid().toString(QUuid::WithoutBraces));
     const auto platform = project().platforms.front().id;
@@ -356,8 +356,8 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
     server.setAppState(IPCServer::AppState::Ready);
     const auto created = server.dispatchCommand("create_bus", {{"name", "TransactionBus"}});
     ASSERT_EQ(created.value("status"), "ok") << QJsonDocument(created).toJson().toStdString();
-    auto* bus = LegacySessionHandles::findItemInCurrentProject(static_cast<uint32_t>(
-        created.value("result").toObject().value("bus_id").toInteger()));
+    auto* bus = manager().findItemByGuid(QUuid::fromString(
+        created.value("result").toObject().value("id").toString()));
     auto* container = manager().createItem(nullptr, "TransactionContainer", ProjectItem::Type::Container);
     ASSERT_NE(bus, nullptr);
     ASSERT_NE(container, nullptr);
@@ -391,23 +391,23 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
             }
         }
         const auto initialized = server.dispatchCommand("set_bus_properties", {
-            {"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}, {"pan", initial ? -0.25 : 0.0},
+            {"bus_id", bus->guid().toString(QUuid::WithoutBraces)}, {"pan", initial ? -0.25 : 0.0},
             {"mute", initial != 0}, {"solo", initial != 0}});
         ASSERT_EQ(initialized.value("status"), "ok") << QJsonDocument(initialized).toJson().toStdString();
         QVector<QJsonArray> cases;
         QJsonArray combined;
-        QJsonObject allBusFields{{"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}};
+        QJsonObject allBusFields{{"bus_id", bus->guid().toString(QUuid::WithoutBraces)}};
         for (auto it = busPatch.begin(); it != busPatch.end(); ++it) {
             const QJsonValue value = it.value().isBool() ? QJsonValue(initial == 0) : it.value();
             const QJsonObject request{{"cmd", "set_bus_properties"},
-                {"args", QJsonObject{{"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}, {it.key(), value}}}};
+                {"args", QJsonObject{{"bus_id", bus->guid().toString(QUuid::WithoutBraces)}, {it.key(), value}}}};
             cases.append(QJsonArray{request});
             allBusFields.insert(it.key(), value);
         }
         combined.append(QJsonObject{{"cmd", "set_bus_properties"}, {"args", allBusFields}});
         for (auto it = containerPatch.begin(); it != containerPatch.end(); ++it) {
             const QJsonObject request{{"cmd", "set_container_property"},
-                {"args", QJsonObject{{"container_path", container->guid().toString(QUuid::WithoutBraces)},
+                {"args", QJsonObject{{"id", container->guid().toString(QUuid::WithoutBraces)},
                     {"property", it.key()}, {"value", it.value()}}}};
             cases.append(QJsonArray{request});
             combined.append(request);
@@ -416,27 +416,28 @@ TEST_F(ProjectPlatformCommand, TransactionRollbackPreservesAuthoredPropertiesAcr
         for (const auto& requests : cases) {
             SCOPED_TRACE(QJsonDocument(requests).toJson(QJsonDocument::Compact).toStdString());
             const auto before = snapshot();
-            const auto preview = server.dispatchCommand("preview_actions", {{"actions", requests}});
-            ASSERT_EQ(preview.value("status"), "ok") << QJsonDocument(preview).toJson().toStdString();
+            QJsonArray failing = requests;
+            failing.append(QJsonObject{{"cmd", "set_container_property"},
+                {"args", QJsonObject{{"id", container->guid().toString(QUuid::WithoutBraces)},
+                    {"property", "spatializationMix"}, {"value", 0.5}}}});
+            const auto rejected = server.dispatchCommand("batch", {{"commands", failing}, {"label", "reject"}});
+            ASSERT_EQ(rejected.value("status"), "error") << QJsonDocument(rejected).toJson().toStdString();
             EXPECT_EQ(snapshot(), before);
-            const QJsonObject transaction{{"tx_id", preview.value("result").toObject().value("tx_id")}};
-            const auto confirmed = server.dispatchCommand("confirm_actions", transaction);
-            ASSERT_EQ(confirmed.value("status"), "ok") << QJsonDocument(confirmed).toJson().toStdString();
-            const auto applied = server.dispatchCommand("apply_actions", transaction);
+            const auto applied = server.dispatchCommand("batch", {{"commands", requests}, {"label", "apply"}});
             ASSERT_EQ(applied.value("status"), "ok") << QJsonDocument(applied).toJson().toStdString();
             EXPECT_NE(snapshot(), before);
-            const auto rolledBack = server.dispatchCommand("rollback_actions", transaction);
-            ASSERT_EQ(rolledBack.value("status"), "ok") << QJsonDocument(rolledBack).toJson().toStdString();
+            const auto undone = server.dispatchCommand("undo", {});
+            ASSERT_EQ(undone.value("status"), "ok") << QJsonDocument(undone).toJson().toStdString();
             EXPECT_EQ(snapshot(), before);
         }
     }
     const QJsonObject unavailable{{"spatializationMix", 0.5}, {"attenuationDistanceScaling", 2.0}, {"is3DEnabled", true}};
     for (auto it = unavailable.begin(); it != unavailable.end(); ++it) {
-        const QJsonObject args{{"container_path", container->guid().toString(QUuid::WithoutBraces)},
+        const QJsonObject args{{"id", container->guid().toString(QUuid::WithoutBraces)},
             {"property", it.key()}, {"value", it.value()}};
         const auto before = snapshot();
         EXPECT_EQ(server.dispatchCommand("set_container_property", args).value("status"), "error");
-        EXPECT_EQ(server.dispatchCommand("preview_actions", {{"actions", QJsonArray{
+        EXPECT_EQ(server.dispatchCommand("batch", {{"commands", QJsonArray{
             QJsonObject{{"cmd", "set_container_property"}, {"args", args}}}}}).value("status"), "error");
         EXPECT_EQ(snapshot(), before);
     }

@@ -1,6 +1,7 @@
 
 #include "ActionSelectors.h"
 
+#include "../ObjectCommand.h"
 #include "../ProjectManager.h"
 
 #include <QLatin1Char>
@@ -15,7 +16,7 @@ ResolvedSelector resolveProjectSelector(ProjectData* project, const QString& sel
     result.name = selector;
     if (!project) {
         result.ok = false;
-        result.errorCode = QStringLiteral("NO_PROJECT");
+        result.errorCode = QStringLiteral("NO_PROJECT_OPEN");
         result.errorMessage = QStringLiteral("No project open");
         return result;
     }
@@ -31,9 +32,7 @@ ResolvedSelector resolveProjectSelector(ProjectData* project, const QString& sel
         ? QStringLiteral("Object not found: %1").arg(selector)
         : QStringLiteral("Multiple objects match '%1'; select an object by GUID.").arg(selector);
     for (const auto* item : matches)
-        result.candidates.append(QJsonObject{{QStringLiteral("guid"), item->guid().toString(QUuid::WithoutBraces)},
-                                            {QStringLiteral("name"), item->name()},
-                                            {QStringLiteral("path"), project->itemPath(item)}});
+        result.candidates.append(objectIdentity(project, item));
     return result;
 }
 
@@ -62,7 +61,7 @@ ResolvedSelector resolveSelector(const QString& selector)
     auto* project = ProjectManager::instance().currentProject();
     if (!project) {
         r.ok = false;
-        r.errorCode = QStringLiteral("NO_PROJECT");
+        r.errorCode = QStringLiteral("NO_PROJECT_OPEN");
         r.errorMessage = QStringLiteral("No project open for path selector: ") + selector;
         return r;
     }

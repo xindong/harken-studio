@@ -202,6 +202,8 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/HubClient/HubIntake.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandSchemas.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandSchemas.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/ObjectCommand.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/ObjectCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandArgumentValidator.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/CommandArgumentValidator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/DesktopCommandSchemas.h
@@ -225,7 +227,6 @@ set(HARKEN_STUDIO_COMMAND_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/AI/AIResultNormalizer.h
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/AI/AIResultNormalizer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServerInternal.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCServer_RollbackUndo.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCHandlers_Advanced.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCHandlers_Asset.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Core/IPC/IPCHandlers_Container.cpp

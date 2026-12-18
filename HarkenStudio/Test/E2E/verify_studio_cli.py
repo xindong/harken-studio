@@ -95,15 +95,15 @@ def verify_shell(cli: Path, environment: dict, root: Path, audio_output: bool) -
     responses = shell([
         "help", "commands create_action", "create_action [", "create_action []",
         "not_a_registered_command", 'create_action {"name":"SessionAction"}',
-        'get_item_info {"path":"SessionAction"}', "exit", "close_project",
+        'get_item_info {"id":"Action:SessionAction"}', "exit", "close_project",
         "open_project " + json.dumps({"path": str(project)}), "save_project", "exit"])
     assert responses[0]["status"] == "ok" and responses[1]["result"]["command"] == "create_action"
     assert [response.get("code") for response in responses[2:5]] == [
-        "INVALID_JSON", "INVALID_ARGS", "UNKNOWN_COMMAND"], responses
+        "INVALID_JSON", "INVALID_ARGUMENTS", "UNKNOWN_COMMAND"], responses
     assert responses[6]["result"]["name"] == "SessionAction", responses
     assert all(response["code"] == "UNSAVED_CHANGES" for response in responses[7:10]), responses
     assert all(response["status"] == "ok" for response in responses[10:]), responses
-    persisted = shell(['get_item_info {"path":"SessionAction"}'])
+    persisted = shell(['get_item_info {"id":"Action:SessionAction"}'])
     assert persisted[0]["result"]["name"] == "SessionAction", persisted
     assert shell([]) == []
     piped = shell(["get_project_state", "commands save_project", "exit"], json_output=False)
@@ -112,7 +112,7 @@ def verify_shell(cli: Path, environment: dict, root: Path, audio_output: bool) -
     assert refused[-1]["code"] == "UNSAVED_CHANGES", refused
     discarded = shell(['create_action {"name":"Discarded"}', "exit --discard"])
     assert discarded[-1]["result"]["discarded"] is True, discarded
-    absent = shell(['get_item_info {"path":"UnsavedEof"}', 'get_item_info {"path":"Discarded"}'])
+    absent = shell(['get_item_info {"id":"Action:UnsavedEof"}', 'get_item_info {"id":"Action:Discarded"}'])
     assert all(response["status"] == "error" for response in absent), absent
 
     seeded = shell(['create_folder {"path":"Layers/Destination"}', "save_project", "exit"])
@@ -138,14 +138,14 @@ def verify_shell(cli: Path, environment: dict, root: Path, audio_output: bool) -
         assert [edited[index]["result"]["is_dirty"] for index in (0, 2, 5, 9, 11)] == [
             False, True, False, True, False], (mutation, edited)
         restored = {folder["path"] for index in (6, 7)
-                    for folder in edited[index]["result"]["folders"]}
+                    for folder in edited[index]["result"]["items"]}
         assert restored == expected_folders, (mutation, restored, expected_folders)
         reopened = shell(["get_project_state", 'list_folders {"path":"Layers"}',
                           'list_folders {"path":"Layers/Destination"}'])
         assert all(response["status"] == "ok" for response in reopened), reopened
         assert reopened[0]["result"]["is_dirty"] is False, (mutation, reopened)
         persisted = {folder["path"] for response in reopened[1:]
-                     for folder in response["result"]["folders"]}
+                     for folder in response["result"]["items"]}
         assert persisted == saved_folders, (mutation, persisted, saved_folders)
         expected_folders = saved_folders
 
@@ -232,14 +232,14 @@ def verify_shell(cli: Path, environment: dict, root: Path, audio_output: bool) -
         request("save_project")
 
         initialize = "init_engine " + json.dumps({"device_mode": "real" if audio_output else "null"})
-        for line in ['get_item_info {"path":"SessionAction"}', "commands save_project", initialize,
+        for line in ['get_item_info {"id":"Action:SessionAction"}', "commands save_project", initialize,
                      *(["start_output"] if audio_output else []), "close_project"]:
             response = send(line)
             assert response["status"] == "ok", response
         released = run(cli, ["list-targets", "--project", str(project), "--json"], environment)
         assert released.returncode == 0, (released.stdout, released.stderr)
         for line in ("open_project " + json.dumps({"path": str(project)}),
-                     'get_item_info {"path":"SessionAction"}', "exit"):
+                     'get_item_info {"id":"Action:SessionAction"}', "exit"):
             response = send(line)
             assert response["status"] == "ok", response
         assert process.wait(timeout=30) == 0
@@ -253,17 +253,17 @@ def verify_shell(cli: Path, environment: dict, root: Path, audio_output: bool) -
     assert not reader.is_alive()
 
 
-def verify_bus_inputs(call, project, child, parent) -> None:
+def verify_bus_inputs(call, project, child_name, child_id, parent_id) -> None:
     platforms = call("exec", "list_project_platforms", "--project", project)["result"]["platforms"]
     alternate = call("exec", "create_project_platform", "--project", project, "--input", "-", "--save",
                      data={"name": "Alternate", "base_platform": "Windows"})["result"]["platform_id"]
-    gain = {"path": child, "property": "outputBusVolume"}
+    gain = {"id": child_id, "property": "outputBusVolume"}
     scoped = {**gain, "platform_ids": [alternate]}
-    inputs = {"cmd": "get_bus_properties", "args": {"bus_id": parent}}
+    inputs = {"cmd": "get_bus_properties", "args": {"bus_id": parent_id}}
     alternate_preview = {"cmd": "set_preview_context", "args": {"platform_id": alternate}}
     main_preview = {"cmd": "set_preview_context", "args": {"platform_id": platforms[0]["id"]}}
     edits = [
-        {"cmd": "set_output_bus_gain", "args": {"bus_name": child, "db": -3}},
+        {"cmd": "set_output_bus_gain", "args": {"bus_name": child_name, "db": -3}},
         {"cmd": "set_item_property", "args": {**scoped, "value": -12}},
         {"cmd": "set_item_property", "args": {**gain, "value": -6}},
         main_preview, inputs, alternate_preview, inputs,
@@ -273,7 +273,7 @@ def verify_bus_inputs(call, project, child, parent) -> None:
                                ([main_preview, inputs, alternate_preview, inputs], [-6, -12])):
         results = call("run", "--project", project, "--input", "-", "--save", data=commands)["results"]
         levels = [row["level_db"] for result in results for row in result["result"].get("inputs", [])
-                  if row["source_guid"] == child]
+                  if row.get("id") == child_id]
         assert levels == expected, levels
 
 
@@ -346,7 +346,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
     rejected = call("exec", "save_project", "--project", "missing.hsp", "--input", "-",
                     data={"typo": True}, exit_code=2)
     assert rejected["code"] == "INVALID_ARGUMENTS" and "typo" in rejected["message"], rejected
-    for excluded in ("get_theme", "click_widget", "batch", "add_listener", "audition_get_speed",
+    for excluded in ("get_theme", "click_widget", "add_listener", "audition_get_speed",
                      "transcode_asset", "batch_convert_media", "get_transcode_status", "cancel_transcode",
                      "get_conversion_settings", "set_conversion_settings", "get_platform_profile",
                      "set_project_platform_profile"):
@@ -377,10 +377,10 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
                     "bus": {"name": "Master Bus", "children": [{"name": "Ambience"}]}}
         created = call("exec", "create_project", "--input", "-", data={
             "name": "FromTemplate", "location": str(root), "template_id": "Mixer", "template_data": template})["result"]
-        buses = call("exec", "list_buses", "--project", created["path"])["result"]["buses"]
+        buses = call("exec", "list_buses", "--project", created["path"])["result"]["items"]
         by_name = {bus["name"]: bus for bus in buses}
-        assert by_name["Ambience"]["parent_bus_ref"] == by_name["Master Bus"]["bus_id"], buses
-        verify_bus_inputs(call, created["path"], by_name["Ambience"]["bus_id"], by_name["Master Bus"]["bus_id"])
+        assert by_name["Ambience"]["owner_id"] == by_name["Master Bus"]["id"], buses
+        verify_bus_inputs(call, created["path"], "Ambience", by_name["Ambience"]["id"], by_name["Master Bus"]["id"])
         for invalid_request in ({"cmd": "not_a_registered_command"},
                                 {"cmd": "save_project", "args": {"typo": True}}):
             rejected = call("run", "--input", "-", data=[
@@ -420,20 +420,20 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         for invalid_request in ({"cmd": "list_items", "args": []}, {"cmd": "list_items", "arguments": {}}):
             call("run", "--project", str(project), "--input", "-", "--save", data=[
                 {"cmd": "create_action", "args": {"name": "ShouldNotExist"}}, invalid_request], exit_code=2)
-        execute("get_item_info", {"path": "ShouldNotExist"}, exit_code=1)
+        execute("get_item_info", {"id": "Action:ShouldNotExist"}, exit_code=1)
         execute("create_action", {"name": "Unsaved"})
-        execute("get_item_info", {"path": "Unsaved"}, exit_code=1)
+        execute("get_item_info", {"id": "Action:Unsaved"}, exit_code=1)
         stopped = call("run", "--project", str(project), "--input", "-", "--save", data=[
             {"cmd": "create_action", "args": {"name": "BeforeFailure"}},
-            {"cmd": "get_item_info", "args": {"path": "NotAnExistingObject"}},
+            {"cmd": "get_item_info", "args": {"id": "Action:NotAnExistingObject"}},
             {"cmd": "create_action", "args": {"name": "AfterFailure"}}], exit_code=1)
         assert stopped["index"] == 1 and len(stopped["results"]) == 2, stopped
-        execute("get_item_info", {"path": "BeforeFailure"}, exit_code=1)
-        execute("get_item_info", {"path": "AfterFailure"}, exit_code=1)
+        execute("get_item_info", {"id": "Action:BeforeFailure"}, exit_code=1)
+        execute("get_item_info", {"id": "Action:AfterFailure"}, exit_code=1)
         call("run", "--project", str(project), "--input", "-", "--save", data=[
             {"cmd": "close_project"},
             {"cmd": "create_action", "args": {"name": "AfterClose"}}], exit_code=1)
-        execute("get_item_info", {"path": "AfterClose"}, exit_code=1)
+        execute("get_item_info", {"id": "Action:AfterClose"}, exit_code=1)
         call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "close_project"},
             {"cmd": "open_project", "args": {"path": str(project)}},
@@ -445,12 +445,12 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
             stream.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * 440 * i / 48000)))
                                        for i in range(24000)))
         imported = execute("import_audio", {"path": str(audio)}, save=True)["result"]
-        tone_guid = execute("get_item_info", {"path": "tone"})["result"]["runtime_stable_id"]
-        execute("set_object_conversion", {"object": tone_guid, "inherit": False, "settings": None}, save=True)
-        assert "languages" in execute("list_project_languages")["result"]
+        tone_guid = imported["parent"]["id"]
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "settings": None}, save=True)
+        assert "items" in execute("list_project_languages")["result"]
         states = call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "get_project_state"},
-            {"cmd": "set_item_property", "args": {"path": "tone", "property": "volume", "value": -6}},
+            {"cmd": "set_item_property", "args": {"id": tone_guid, "property": "volume", "value": -6}},
             {"cmd": "get_project_state"},
             {"cmd": "undo"},
             {"cmd": "get_project_state"},
@@ -463,14 +463,14 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         previous_default = execute("get_project_info")["result"]["default_conversions"].get(platform)
         execute("create_folder", {"path": "Conversions/CLI"}, save=True)
         preset = execute("create_conversion", {"name": "CLIConversion", "folder": "Conversions/CLI"}, save=True)["result"]
-        conversion = preset["guid"]
+        conversion = preset["id"]
         execute("set_conversion_fields", {"conversion": conversion,
             "format": "PCM", "sample_rate_tiers": [{"max_bytes": None, "sample_rate": 24000}]}, save=True)
-        execute("set_object_conversion", {"object": tone_guid, "inherit": False, "settings": conversion,
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "settings": conversion,
                                           "platform_id": platform}, save=True)
-        effective = execute("get_effective_conversion", {"object": tone_guid, "platform_id": platform})["result"]
+        effective = execute("get_effective_conversion", {"id": tone_guid, "platform_id": platform})["result"]
         assert effective["conversion"] == conversion and effective["sample_rate"] == 24000, effective
-        readback = execute("get_item_info", {"path": "tone"})["result"]
+        readback = execute("get_item_info", {"id": tone_guid})["result"]
         assert readback["fieldGroups"]["platforms"][platform]["conversion"]["values"]["settingsRef"] == conversion, readback
         conversion_args = {"conversion": conversion, "platform_id": platform}
         before_convert = authored_contents()
@@ -492,19 +492,19 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         boundary = call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "set_conversion_rule_range", "args": {
                 **preset_args, "rule_index": 1, "min_bytes": audio.stat().st_size}},
-            {"cmd": "get_effective_conversion", "args": {"object": tone_guid}},
+            {"cmd": "get_effective_conversion", "args": {"id": tone_guid}},
             {"cmd": "undo"},
             {"cmd": "get_conversion_fields", "args": preset_args},
-            {"cmd": "get_effective_conversion", "args": {"object": tone_guid}}])["results"]
+            {"cmd": "get_effective_conversion", "args": {"id": tone_guid}}])["results"]
         assert boundary[1]["result"]["format"] == "PCM", boundary
         assert boundary[3]["result"]["rules"] == saved_rules, boundary
         effective = boundary[4]["result"]
         assert (effective["format"], effective["quality"], effective["sample_rate"]) == ("Vorbis", 6, 24000), effective
         audition = call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "init_engine", "args": {"device_mode": "null_realtime"}},
-            {"cmd": "audition_play", "args": {"object_path": "tone"}},
+            {"cmd": "audition_play", "args": {"id": tone_guid}},
             {"cmd": "get_conversion_results", "args": conversion_args}])["results"]
-        assert audition[1]["result"]["auditionID"] > 0, audition
+        assert audition[1]["result"]["audition_id"] > 0, audition
         assert audition[2]["result"]["sources"][0]["converted"]["format"] == "Vorbis", audition
         execute("set_preview_context", {"media_mode": "Original"})
         encoded = execute("convert", conversion_args)["result"]
@@ -521,7 +521,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         assert [defaults[index]["result"]["default_conversions"].get(platform)
                 for index in (1, 3, 5)] == [None, conversion, None], defaults
         execute("set_default_conversion", {"platform_id": platform, "conversion": previous_default}, save=True)
-        execute("set_object_conversion", {"object": tone_guid, "inherit": False, "settings": None}, save=True)
+        execute("set_object_conversion", {"id": tone_guid, "inherit": False, "settings": None}, save=True)
         saved = authored_contents()
         targets = call("list-targets", "--project", str(project))["result"]
         assert any(value["id"] == platform for value in targets["platforms"]), targets
@@ -537,11 +537,11 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         workflow = root / "workflow.json"
         workflow.write_text(json.dumps([
             {"cmd": "create_action", "args": {"name": "PlayTone"}},
-            {"cmd": "set_item_property", "args": {"path": "PlayTone", "property": "steps",
+            {"cmd": "set_item_property", "args": {"id": "Action:PlayTone", "property": "steps",
                 "value": [{"type": "Play", "targetName": "tone"}]}}
         ]), encoding="utf-8")
         call("run", "--project", str(project), "--input", str(workflow), "--save")
-        execute("get_item_info", {"path": "PlayTone"})
+        execute("get_item_info", {"id": "Action:PlayTone"})
         execute("get_action_definition", {"name": "PlayTone"})
         if audio_output:
             playback = call("run", "--project", str(project), "--input", "-", data=[
@@ -549,7 +549,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
                 {"cmd": "set_master_volume", "args": {"volume": 0}},
                 {"cmd": "start_output"},
                 {"cmd": "post_action", "args": {"name": "PlayTone"}},
-                {"cmd": "audition_play", "args": {"object_path": "PlayTone"}},
+                {"cmd": "audition_play", "args": {"id": "Action:PlayTone"}},
                 {"cmd": "audition_get_state"},
                 {"cmd": "set_listener", "args": {"pos": [1, 2, 3], "forward": [0, 0, 1], "up": [0, 1, 0]}},
                 {"cmd": "get_listener_info"},
@@ -557,7 +557,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
                 {"cmd": "get_buffer_config"},
                 {"cmd": "stop_all"}])["results"]
             assert playback[3]["result"]["action_handle"] != 0, playback
-            assert playback[4]["result"]["auditionID"] != 0, playback
+            assert playback[4]["result"]["audition_id"] != 0, playback
             assert playback[5]["result"]["activeCount"] > 0, playback
             assert playback[7]["result"]["position"] == [1, 2, 3], playback
             buffer = playback[9]["result"]
@@ -582,7 +582,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
                 {"cmd": "export_pack", "args": {"output_path": str(rejected_output), "platform_id": platform}}
             ]}, save=True, exit_code=1)
             assert not rejected_output.exists()
-            execute("get_item_info", {"path": "HiddenBatch"}, exit_code=1)
+            execute("get_item_info", {"id": "Action:HiddenBatch"}, exit_code=1)
         finally:
             source.write_bytes(original)
         exported = execute("export_pack", {"output_path": str(destination), "platform_id": platform})
@@ -619,7 +619,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         transient = root / "unsaved-export"
         call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "create_action", "args": {"name": "TransientTone"}},
-            {"cmd": "set_item_property", "args": {"path": "TransientTone", "property": "steps",
+            {"cmd": "set_item_property", "args": {"id": "Action:TransientTone", "property": "steps",
                 "value": [{"type": "Play", "targetName": "tone"}]}},
             {"cmd": "export_pack", "args": {"output_path": str(transient),
                 "platform_ids": [platform], "all": True, "force": True, "clean_redundant": False}}
@@ -719,26 +719,24 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
             assert not recovery_output.exists()
         journal.unlink()
 
-        arrangement = [
-            {"cmd": "create_item", "args": {"type": "Segment", "name": "Arrangement"}},
-            {"cmd": "create_item", "args": {"type": "Track", "parent": "Arrangement", "name": "Lead"}},
-            {"cmd": "create_item", "args": {"type": "Track", "parent": "Arrangement", "name": "AlternateLead"}},
-            {"cmd": "move_item", "args": {"path": "tone", "new_parent": "Lead"}},
-            {"cmd": "create_item", "args": {"type": "Variable", "name": "Intensity"}},
-            {"cmd": "set_item_property", "args": {"path": "Intensity", "property": "defaultValue", "value": 40}},
-            {"cmd": "create_action", "args": {"name": "PlayArrangement"}},
-            {"cmd": "set_item_property", "args": {"path": "PlayArrangement", "property": "steps",
-                "value": [{"type": "Play", "targetName": "Arrangement"}]}}
-        ]
-        call("run", "--project", str(project), "--input", "-", "--save", data=arrangement)
-        lead = execute("get_item_info", {"path": "Lead"})["result"]
+        segment = execute("create_item", {"type": "Segment", "name": "Arrangement"}, save=True)["result"]
+        lead_item = execute("create_item", {"type": "Track", "parent_id": segment["id"], "name": "Lead"}, save=True)["result"]
+        alternate_lead = execute("create_item", {"type": "Track", "parent_id": segment["id"], "name": "AlternateLead"}, save=True)["result"]
+        execute("move_item", {"id": tone_guid, "parent_id": lead_item["id"]}, save=True)
+        execute("create_item", {"type": "Variable", "name": "Intensity"}, save=True)
+        execute("set_item_property", {"id": "Variable:Intensity", "property": "defaultValue", "value": 40}, save=True)
+        execute("create_action", {"name": "PlayArrangement"}, save=True)
+        execute("set_item_property", {"id": "Action:PlayArrangement", "property": "steps",
+            "value": [{"type": "Play", "targetName": "Arrangement"}]}, save=True)
+        lead = execute("get_item_info", {"id": lead_item["id"]})["result"]
         clip = lead["components"]["tracktimeline"]["clips"][0]
-        execute("move_track_clips", {"moves": [{"source_track": "Lead", "destination_track": "AlternateLead",
-            "clip_guid": clip["clipGuid"], "start": 480}]}, save=True)
-        moved = execute("get_item_info", {"path": "AlternateLead"})["result"]["components"]["tracktimeline"]["clips"]
-        assert len(moved) == 1 and moved[0]["clipGuid"] == clip["clipGuid"] and moved[0]["targetGuid"] == tone_guid
+        clip_id = clip.get("id", clip.get("clipGuid"))
+        execute("move_track_clips", {"moves": [{"source_track_id": lead_item["id"],
+            "destination_track_id": alternate_lead["id"], "clip_id": clip_id, "start": 480}]}, save=True)
+        moved = execute("get_item_info", {"id": alternate_lead["id"]})["result"]["components"]["tracktimeline"]["clips"]
+        assert len(moved) == 1 and moved[0].get("id", moved[0].get("clipGuid")) == clip_id and moved[0]["targetGuid"] == tone_guid
         assert moved[0]["start"] == 480
-        assert execute("get_item_info", {"path": "Intensity"})["result"]["components"]["variable"]["defaultValue"] == 40
+        assert execute("get_item_info", {"id": "Variable:Intensity"})["result"]["components"]["variable"]["defaultValue"] == 40
         arrangement_output = root / "arrangement-build"
         call(*build_flags, "--output", str(arrangement_output))
         assert any(artifact.stem == "PlayArrangement" for artifact in arrangement_output.rglob("*.bytes"))
@@ -757,7 +755,7 @@ def verify(cli: Path, work: Path, audio_output: bool = True) -> None:
         call("run", "--project", str(project), "--input", "-", data=[
             {"cmd": "rename_audio_resource", "args": {"path": source.relative_to(project.parent / "AudioSources").as_posix(),
                                                       "name": "alternate-tone.wav"}},
-            {"cmd": "rename_item", "args": {"path": "PlayArrangement", "new_name": "PlayAlternate"}},
+            {"cmd": "rename_item", "args": {"id": "Action:PlayArrangement", "new_name": "PlayAlternate"}},
             {"cmd": "save_project_as", "args": {"path": str(alternate)}}])
         assert authored_contents() == saved
         assert source.read_bytes() == original and not source.with_name("alternate-tone.wav").exists()

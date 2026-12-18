@@ -2,7 +2,6 @@
 #include "../../Core/ObjectRegistry.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AudioEngine.h"
 #include "Core/BusRouteGraph.h"
 #include "Core/Components/VMixNode.h"
@@ -608,7 +607,7 @@ void SignalPathGainEditSession::commit()
         if (*state.routesAfter == *state.routesBefore || !restoreBusSendState(*item, *state.routesBefore)) return;
         const bool sidechain = state.type == SendType::Sidechain;
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            QJsonObject{{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
+            QJsonObject{{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
                         {QStringLiteral("property"), sidechain ? QStringLiteral("sidechains") : QStringLiteral("sends")},
                         {QStringLiteral("value"), VMixNode::routesToVariant(
                              sidechain ? state.routesAfter->sidechains : state.routesAfter->sends, sidechain).toJsonArray()}},

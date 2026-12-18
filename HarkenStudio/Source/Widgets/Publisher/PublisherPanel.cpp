@@ -1154,7 +1154,9 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
                 }
                 if (!changed) continue;
                 const bool all = platforms.size() == allPlatforms.size();
-                const QJsonObject payload{{QStringLiteral("stableId"), objectIdString(target.first)},
+                const auto* action = ProjectManager::instance().findItemByRuntimeStableId(target.first);
+                if (!action) continue;
+                const QJsonObject payload{{QStringLiteral("id"), action->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("language"), target.second},
                     {QStringLiteral("allPlatforms"), all},
                     {QStringLiteral("platform_ids"), all ? QJsonArray() : platforms}};

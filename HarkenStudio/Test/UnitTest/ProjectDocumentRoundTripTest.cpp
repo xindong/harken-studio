@@ -13,7 +13,6 @@
 #include "Core/Components/VSelection.h"
 #include "Core/Components/VVariable.h"
 #include "Core/ObjectRegistry.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectContract.h"
 #include "Core/ProjectOpenProtocol.h"
@@ -1107,7 +1106,7 @@ TEST_F(ProjectDocumentRoundTripTest, UnchangedDocumentsPreserveBytesAndModificat
     const auto clearActions = qScopeGuard([&] { actions.clearAllForTesting(); });
     registerProjectActions(actions, &manager, nullptr);
     const auto edit = actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(container))},
+        {QStringLiteral("id"), container->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("filterLowPassFrequency")},
         {QStringLiteral("value"), 4812.0}});
     ASSERT_TRUE(edit.success) << edit.errorMessage.toStdString();
@@ -1160,7 +1159,7 @@ TEST_F(ProjectDocumentRoundTripTest, OrdinaryEditsAndUndoPreserveTheSameDocument
         }
         for (const auto& [property, value] : properties) {
             const auto result = actions.execute(QStringLiteral("set_item_property"), {
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
+                {QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
                 {QStringLiteral("property"), property}, {QStringLiteral("value"), value}});
             ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
             ++editCount;
@@ -1244,7 +1243,7 @@ TEST_F(ProjectDocumentRoundTripTest, FailedObjectSaveRetainsEditsForRetryAndSubs
         if (occupied != INVALID_HANDLE_VALUE) CloseHandle(occupied);
     });
     const auto result = actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
+        {QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("notes")},
         {QStringLiteral("value"), QStringLiteral("Retained after failed save")}});
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();

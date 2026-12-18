@@ -3,6 +3,7 @@
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../AudioEngine.h"
 #include "../BusRouteGraph.h"
 #include "../PlayablePropertyAuthoringV1.h"
@@ -40,6 +41,17 @@ ProjectItem* findBusByLegacyHandle(ProjectManager& pm, uint32_t handle)
     return LegacySessionHandles::findBus(pm.currentProject(), handle);
 }
 
+ActionResult resolveBus(const QJsonValue& reference, ProjectItem*& item)
+{
+    const auto resolved = resolveObject(ProjectManager::instance().currentProject(), reference.toString());
+    if (!resolved.item)
+        return {false, {}, resolved.code, resolved.message};
+    if (!resolved.item->comp<VBus>())
+        return {false, {}, QStringLiteral("BUS_NOT_FOUND"), QStringLiteral("Object is not a Bus")};
+    item = resolved.item;
+    return {true, {}};
+}
+
 void restoreSendState(const BusSendState& state)
 {
     auto& manager = ProjectManager::instance();
@@ -68,24 +80,21 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
 {
     auto& pm = ProjectManager::instance();
     if (!pm.currentProject())
-        return {false, {}, "NO_PROJECT", "No project open"};
+        return {false, {}, "NO_PROJECT_OPEN", "No project open"};
     const QString unsupportedKey = unsupportedBusPropertiesKey(args);
     if (!unsupportedKey.isEmpty())
         return {false, {}, "PROPERTY_NOT_SUPPORTED",
                 QString("Bus property '%1' is not supported by set_bus_properties")
                     .arg(unsupportedKey)};
 
-    const auto busIdValue = args.value("bus_id");
-    const double busIdNumber = busIdValue.toDouble();
-    if (!busIdValue.isDouble() || busIdNumber < 1.0 || busIdNumber > 4294967295.0
-        || std::trunc(busIdNumber) != busIdNumber)
-        return {false, {}, "INVALID_ARGS", "bus_id must be a positive uint32 integer"};
-    const auto busId = static_cast<uint32_t>(busIdNumber);
-    auto* busItem = findBusByLegacyHandle(pm, busId);
-    auto* bus = busItem ? busItem->comp<VBus>() : nullptr;
-    auto* mix = busItem ? busItem->comp<VMixNode>() : nullptr;
+    const auto resolved = resolveObject(pm.currentProject(), args.value("bus_id").toString());
+    if (!resolved.item)
+        return {false, {}, resolved.code, resolved.message};
+    auto* busItem = resolved.item;
+    auto* bus = busItem->comp<VBus>();
+    auto* mix = busItem->comp<VMixNode>();
     if (!bus || !mix)
-        return {false, {}, "BUS_NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
+        return {false, {}, "BUS_NOT_FOUND", "bus_id must identify a Bus"};
 
     const bool hasVolume = args.contains("volume");
     const bool hasPitch  = args.contains("pitch");
@@ -95,19 +104,19 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
     const bool hasObv    = args.contains("outputBusVolume");
     if (!hasVolume && !hasPitch && !hasPan
         && !hasMute && !hasSolo && !hasObv)
-        return {false, {}, "INVALID_ARGS",
+        return {false, {}, "INVALID_ARGUMENTS",
                 "At least one of volume/pitch/pan/mute/solo/outputBusVolume is required"};
 
     for (const auto* name : {"volume", "pitch", "pan", "outputBusVolume"}) {
         const auto value = args.value(QLatin1String(name));
         if (!value.isUndefined() && (!value.isDouble()
             || !std::isfinite(static_cast<float>(value.toDouble()))))
-            return {false, {}, "INVALID_ARGS", QString("%1 must be a finite number").arg(QLatin1String(name))};
+            return {false, {}, "INVALID_ARGUMENTS", QString("%1 must be a finite number").arg(QLatin1String(name))};
     }
     for (const auto* name : {"mute", "solo"}) {
         const auto value = args.value(QLatin1String(name));
         if (!value.isUndefined() && !value.isBool())
-            return {false, {}, "INVALID_ARGS", QString("%1 must be a boolean").arg(QLatin1String(name))};
+            return {false, {}, "INVALID_ARGUMENTS", QString("%1 must be a boolean").arg(QLatin1String(name))};
     }
 
     const float oldPan = bus->pan;
@@ -135,19 +144,22 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"bus_id", static_cast<qint64>(busId)},
-        {"message", "Properties updated"}
-    };
+    r.data = objectIdentity(pm.currentProject(), busItem);
+    r.data.insert(QStringLiteral("message"), QStringLiteral("Properties updated"));
 
+    const bool newMute = hasMute ? args["mute"].toBool() : oldMute;
+    const bool newSolo = hasSolo ? args["solo"].toBool() : oldSolo;
     int changedCount = (hasVolume ? 1 : 0) + (hasPitch ? 1 : 0)
-        + (hasPan ? 1 : 0) + (hasObv ? 1 : 0);
+        + (hasPan ? 1 : 0) + (hasObv ? 1 : 0)
+        + (hasMute ? 1 : 0) + (hasSolo ? 1 : 0);
     QString propKey;
     if (changedCount == 1) {
         if (hasVolume) propKey = "volume";
         else if (hasPitch) propKey = "pitch";
         else if (hasPan) propKey = "pan";
         else if (hasObv) propKey = "outputBusVolume";
+        else if (hasMute) propKey = "mute";
+        else if (hasSolo) propKey = "solo";
     }
 
     const QUuid busGuid = busItem->guid();
@@ -163,8 +175,8 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
     };
 
     auto undoFn = [busGuid,
-                   hasVolume, hasPitch, hasPan, hasObv,
-                   oldVolume, oldPitch, oldPan, oldObv,
+                   hasVolume, hasPitch, hasPan, hasObv, hasMute, hasSolo,
+                   oldVolume, oldPitch, oldPan, oldObv, oldMute, oldSolo,
                    restorePlayable]() {
         auto& pmm = ProjectManager::instance();
         auto live = [&](const QString& propertyName) {
@@ -192,22 +204,26 @@ ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* orig
             else
                 live(QStringLiteral("outputBusVolume"));
         }
+        if (hasMute) pmm.setBusMuteInternal(busGuid, oldMute);
+        if (hasSolo) pmm.setBusSoloInternal(busGuid, oldSolo);
     };
     auto redoFn = [busGuid,
-                   hasVolume, hasPitch, hasPan, hasObv,
-                   newVolume, newPitch, newPan, newObv]() {
+                   hasVolume, hasPitch, hasPan, hasObv, hasMute, hasSolo,
+                   newVolume, newPitch, newPan, newObv, newMute, newSolo]() {
         auto& pmm = ProjectManager::instance();
         if (hasVolume) pmm.setBusVolumeInternal(busGuid, newVolume);
         if (hasPitch) pmm.setBusPitchInternal(busGuid, newPitch);
         if (hasPan) pmm.setBusPanInternal(busGuid, newPan);
         if (hasObv) pmm.setBusOutputBusVolumeInternal(busGuid, newObv);
+        if (hasMute) pmm.setBusMuteInternal(busGuid, newMute);
+        if (hasSolo) pmm.setBusSoloInternal(busGuid, newSolo);
     };
 
     const bool applied = (!hasVolume || pm.setBusVolumeInternal(busGuid, newVolume, originator))
         && (!hasPitch || pm.setBusPitchInternal(busGuid, newPitch, originator))
         && (!hasPan || pm.setBusPanInternal(busGuid, newPan, originator))
-        && (!hasMute || pm.setBusMuteInternal(busGuid, args["mute"].toBool(), originator))
-        && (!hasSolo || pm.setBusSoloInternal(busGuid, args["solo"].toBool(), originator))
+        && (!hasMute || pm.setBusMuteInternal(busGuid, newMute, originator))
+        && (!hasSolo || pm.setBusSoloInternal(busGuid, newSolo, originator))
         && (!hasObv || pm.setBusOutputBusVolumeInternal(busGuid, newObv, originator));
     if (!applied) {
         undoFn();
@@ -244,7 +260,7 @@ void registerMixerActions(ActionManager& mgr,
                 ProjectManager::instance().currentProject(), args["bus_name"].toString(), ProjectItem::Type::Bus);
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             if (!args["mute"].isBool())
-                return {false, {}, "INVALID_ARGS", "mute is required and must be a boolean"};
+                return {false, {}, "INVALID_ARGUMENTS", "mute is required and must be a boolean"};
             bool mute = args["mute"].toBool();
             const QUuid busGuid = selected.item->guid();
 
@@ -253,8 +269,10 @@ void registerMixerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"bus", selected.name}, {"bus_guid", selected.item->guid().toString(QUuid::WithoutBraces)},
-                                 {"mute", mute}, {"success", true}};
+            QJsonObject data = objectIdentity(ProjectManager::instance().currentProject(), selected.item);
+            data.insert(QStringLiteral("mute"), mute);
+            data.insert(QStringLiteral("success"), true);
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -272,7 +290,7 @@ void registerMixerActions(ActionManager& mgr,
                 ProjectManager::instance().currentProject(), args["bus_name"].toString(), ProjectItem::Type::Bus);
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             if (!args["solo"].isBool())
-                return {false, {}, "INVALID_ARGS", "solo is required and must be a boolean"};
+                return {false, {}, "INVALID_ARGUMENTS", "solo is required and must be a boolean"};
             bool solo = args["solo"].toBool();
             const QUuid busGuid = selected.item->guid();
 
@@ -281,8 +299,10 @@ void registerMixerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{{"bus", selected.name}, {"bus_guid", selected.item->guid().toString(QUuid::WithoutBraces)},
-                                 {"solo", solo}, {"success", true}};
+            QJsonObject data = objectIdentity(ProjectManager::instance().currentProject(), selected.item);
+            data.insert(QStringLiteral("solo"), solo);
+            data.insert(QStringLiteral("success"), true);
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -295,41 +315,40 @@ void registerMixerActions(ActionManager& mgr,
         def.displayName = "Create Bus";
         def.category = "mixer";
         def.paramSchema = commandInputSchema(def.id);
-        def.undoable = false;
+        def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, "NO_PROJECT_OPEN", "No project open"};
 
             QString name = args["name"].toString("New Bus");
-            uint32_t parentBusId = static_cast<uint32_t>(args["parent_bus_id"].toInteger(
-                static_cast<qint64>(LegacySessionHandles::kMasterBusAlias)));
-
-            ProjectItem* parent = findBusByLegacyHandle(pm, parentBusId);
+            const auto requested = readCreateGuid(pm.currentProject(), args.value(QStringLiteral("id")));
+            if (!requested.code.isEmpty())
+                return {false, {}, requested.code, requested.message};
+            ProjectItem* parent = nullptr;
+            if (args.contains(QStringLiteral("parent_id"))) {
+                const auto parentResult = resolveBus(args.value(QStringLiteral("parent_id")), parent);
+                if (!parentResult.success)
+                    return parentResult;
+            } else {
+                parent = findBusByLegacyHandle(pm, LegacySessionHandles::kMasterBusAlias);
+            }
             if (!parent)
-                return {false, {}, "CREATE_FAILED",
-                        QString("Parent bus ID %1 not found").arg(parentBusId)};
+                return {false, {}, "CREATE_FAILED", "Parent bus was not found"};
 
-            // Surface the specific validation reason (e.g. ASCII-only) in the
-            // result so an AI caller can correct the name; createItem otherwise
-            // reports it only via errorOccurred, which never reaches the caller.
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(name, ProjectItem::Type::Bus, &vr))
                 return {false, {}, "INVALID_NAME", NameValidator::resultMessage(vr)};
 
-            ProjectItem* busItem = pm.createItem(parent, name, ProjectItem::Type::Bus);
+            ProjectItem* busItem = pm.createItem(parent, name, ProjectItem::Type::Bus, {}, {}, nullptr,
+                                                 VariableKind::Smooth, requested.present ? requested.guid : QUuid{});
             if (!busItem)
                 return {false, {}, "CREATE_FAILED",
                         QString("Failed to create bus '%1'").arg(name)};
 
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{
-                {"bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(pm.currentProject(), busItem))},
-                {"name", busItem->name()},
-                {"parent_bus_id", static_cast<qint64>(parentBusId)}
-            };
-            return r;
+            QJsonObject data = objectIdentity(pm.currentProject(), busItem);
+            data.insert(QStringLiteral("success"), true);
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -344,20 +363,17 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, "NO_PROJECT_OPEN", "No project open"};
 
-            uint32_t busId = static_cast<uint32_t>(args["bus_id"].toInteger());
-            ProjectItem* busItem = findBusByLegacyHandle(pm, busId);
-            if (!busItem)
-                return {false, {}, "DELETE_FAILED", QString("Bus ID %1 not found").arg(busId)};
-
+            ProjectItem* busItem = nullptr;
+            const auto resolved = resolveBus(args.value(QStringLiteral("bus_id")), busItem);
+            if (!resolved.success)
+                return resolved;
+            QJsonObject data = objectIdentity(pm.currentProject(), busItem);
+            data.insert(QStringLiteral("message"), QStringLiteral("Bus deleted"));
             if (!pm.deleteItem(busItem))
-                return {false, {}, "DELETE_FAILED", QString("Failed to delete bus ID %1").arg(busId)};
-
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{{"bus_id", static_cast<qint64>(busId)}, {"message", "Bus deleted"}};
-            return r;
+                return {false, {}, "DELETE_FAILED", "Failed to delete bus"};
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -372,26 +388,23 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, "NO_PROJECT_OPEN", "No project open"};
 
-            uint32_t busId = static_cast<uint32_t>(args["bus_id"].toInteger());
-            uint32_t newParentId = static_cast<uint32_t>(args["new_parent_bus_id"].toInteger());
-
-            auto* busItem = findBusByLegacyHandle(pm, busId);
-            if (!busItem) return {false, {}, "BUS_NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
-            auto* newParent = findBusByLegacyHandle(pm, newParentId);
-            if (!newParent) return {false, {}, "BUS_NOT_FOUND", QString("Parent bus ID %1 not found").arg(newParentId)};
+            ProjectItem* busItem = nullptr;
+            const auto resolved = resolveBus(args.value(QStringLiteral("bus_id")), busItem);
+            if (!resolved.success)
+                return resolved;
+            ProjectItem* newParent = nullptr;
+            const auto parentResult = resolveBus(args.value(QStringLiteral("parent_id")), newParent);
+            if (!parentResult.success)
+                return parentResult;
 
             if (!pm.moveItem(busItem, newParent))
-                return {false, {}, "MOVE_FAILED", QString("Failed to move bus ID %1").arg(busId)};
+                return {false, {}, "MOVE_FAILED", "Failed to move bus"};
 
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{
-                {"bus_id", static_cast<qint64>(busId)},
-                {"new_parent_bus_id", static_cast<qint64>(newParentId)}
-            };
-            return r;
+            QJsonObject data = objectIdentity(pm.currentProject(), busItem);
+            data.insert(QStringLiteral("parent"), objectIdentity(pm.currentProject(), newParent));
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -406,26 +419,26 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, "NO_PROJECT_OPEN", "No project open"};
 
-            uint32_t busId = static_cast<uint32_t>(args["bus_id"].toInteger());
             QString newName = args["new_name"].toString();
-
-            auto* busItem = findBusByLegacyHandle(pm, busId);
-            if (!busItem) return {false, {}, "BUS_NOT_FOUND", QString("Bus ID %1 not found").arg(busId)};
+            ProjectItem* busItem = nullptr;
+            const auto resolved = resolveBus(args.value(QStringLiteral("bus_id")), busItem);
+            if (!resolved.success)
+                return resolved;
 
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(newName, ProjectItem::Type::Bus, &vr))
                 return {false, {}, "INVALID_NAME", NameValidator::resultMessage(vr)};
 
+            const QString oldName = busItem->name();
             if (!pm.renameItem(busItem, newName))
                 return {false, {}, "RENAME_FAILED",
-                        QString("Failed to rename bus ID %1 to '%2'").arg(busId).arg(newName)};
+                        QString("Failed to rename bus '%1' to '%2'").arg(oldName, newName)};
 
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{{"bus_id", static_cast<qint64>(busId)}, {"new_name", busItem->name()}};
-            return r;
+            QJsonObject data = objectIdentity(pm.currentProject(), busItem);
+            data.insert(QStringLiteral("old_name"), oldName);
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -443,9 +456,6 @@ void registerMixerActions(ActionManager& mgr,
                 ProjectManager::instance().currentProject(), args.value("src_bus").toString());
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             const QString srcBusName = selected.name;
-            if (!args.contains("target_bus_id"))
-                return {false, {}, "INVALID_ARGS", "target_bus_id is required"};
-
             auto* srcBusItem = selected.item;
             if (!srcBusItem->comp<VMixNode>())
                 return {false, {}, "BUS_NOT_FOUND", QString("Send source '%1' not found").arg(srcBusName)};
@@ -453,22 +463,21 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Send"};
 
-            const uint32_t targetBusId = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
+            ProjectItem* targetBusItem = nullptr;
+            const auto targetResolved = resolveBus(args.value(QStringLiteral("bus_id")), targetBusItem);
+            if (!targetResolved.success)
+                return targetResolved;
             SendType type;
             bool duckTarget;
             if (!readSendRoute(args, type, duckTarget))
-                return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
+                return {false, {}, "INVALID_ARGUMENTS", "Invalid send type or duckTarget"};
             auto& pm = ProjectManager::instance();
-            auto* targetBusItem = findBusByLegacyHandle(pm, targetBusId);
-            if (!targetBusItem || !targetBusItem->comp<VBus>())
-                return {false, {}, "BUS_NOT_FOUND", QString("Send target bus %1 not found").arg(targetBusId)};
             if (srcBusItem->guid() == targetBusItem->guid())
-                return {false, {}, "INVALID_ARGS", "src_bus and target_bus_id cannot be the same bus"};
+                return {false, {}, "INVALID_ARGUMENTS", "src_bus and bus_id cannot be the same bus"};
 
             const auto level = readSendLevel(args);
             if (!level)
-                return {false, {}, "INVALID_ARGS", "level must be a finite, non-negative linear gain"};
-            const uint32_t srcBusId = LegacySessionHandles::handleFor(pm.currentProject(), srcBusItem);
+                return {false, {}, "INVALID_ARGUMENTS", "level must be a finite, non-negative linear gain"};
             const auto before = captureBusSendState(*srcBusItem);
             if (!before)
                 return {false, {}, "INVALID_SEND_STATE", "Unable to read Send configuration"};
@@ -476,18 +485,16 @@ void registerMixerActions(ActionManager& mgr,
             if (!pm.upsertSendInternal(srcBusItem->guid(), targetBusItem->guid(), *level, type, duckTarget))
                 return {false, {}, "SEND_REJECTED",
                         QString("Send %1 -> %2 rejected: invalid volume, target, output conflict, or routing cycle")
-                            .arg(srcBusName).arg(targetBusId)};
+                            .arg(srcBusName, targetBusItem->name())};
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"src_bus", srcBusName},
-                {"src_bus_guid", srcBusItem->guid().toString(QUuid::WithoutBraces)},
-                {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
-                {"src_bus_id", static_cast<qint64>(srcBusId)},
-                {"target_bus_id", static_cast<qint64>(targetBusId)},
-                {"level", *level}
-            };
+            QJsonObject data = objectIdentity(pm.currentProject(), srcBusItem);
+            data.insert(QStringLiteral("target"), objectIdentity(pm.currentProject(), targetBusItem));
+            data.insert(QStringLiteral("type"), sendTypeName(type));
+            data.insert(QStringLiteral("duckTarget"), duckTarget);
+            data.insert(QStringLiteral("level"), *level);
+            r.data = data;
             r.undoFn = [state = *before]() { restoreSendState(state); };
             r.redoFn = [state = *captureBusSendState(*srcBusItem)]() { restoreSendState(state); };
             r.undoText = QObject::tr("Add Send");
@@ -509,9 +516,6 @@ void registerMixerActions(ActionManager& mgr,
                 ProjectManager::instance().currentProject(), args.value("src_bus").toString());
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             const QString srcBusName = selected.name;
-            if (!args.contains("target_bus_id"))
-                return {false, {}, "INVALID_ARGS", "target_bus_id is required"};
-
             auto* srcBusItem = selected.item;
             if (!srcBusItem->comp<VMixNode>())
                 return {false, {}, "BUS_NOT_FOUND", QString("Send source '%1' not found").arg(srcBusName)};
@@ -519,35 +523,34 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Send"};
 
-            const uint32_t targetBusId = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
+            ProjectItem* targetBusItem = nullptr;
+            const auto targetResolved = resolveBus(args.value(QStringLiteral("bus_id")), targetBusItem);
+            if (!targetResolved.success)
+                return targetResolved;
             SendType type;
             bool duckTarget;
             if (!readSendRoute(args, type, duckTarget))
-                return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
+                return {false, {}, "INVALID_ARGUMENTS", "Invalid send type or duckTarget"};
 
             auto& pm = ProjectManager::instance();
-            auto* targetBusItem = findBusByLegacyHandle(pm, targetBusId);
-            const QUuid targetBusGuid = targetBusItem ? targetBusItem->guid() : QUuid();
-            const uint32_t srcBusId = LegacySessionHandles::handleFor(pm.currentProject(), srcBusItem);
+            const QUuid targetBusGuid = targetBusItem->guid();
             const auto before = captureBusSendState(*srcBusItem);
             if (!before)
                 return {false, {}, "INVALID_SEND_STATE", "Unable to read Send configuration"};
-            if (targetBusGuid.isNull() || !findBusRoute(*before, targetBusGuid, type, duckTarget))
+            if (!findBusRoute(*before, targetBusGuid, type, duckTarget))
                 return {false, {}, "SEND_NOT_FOUND",
-                        QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
+                        QString("Send %1 -> %2 not found").arg(srcBusName, targetBusItem->name())};
             if (!pm.removeSendInternal(srcBusItem->guid(), targetBusGuid, type, duckTarget))
                 return {false, {}, "SEND_REJECTED", "Unable to remove Send"};
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"src_bus", srcBusName},
-                {"src_bus_guid", srcBusItem->guid().toString(QUuid::WithoutBraces)},
-                {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
-                {"src_bus_id", static_cast<qint64>(srcBusId)},
-                {"target_bus_id", static_cast<qint64>(targetBusId)},
-                {"removed", true}
-            };
+            QJsonObject data = objectIdentity(pm.currentProject(), srcBusItem);
+            data.insert(QStringLiteral("target"), objectIdentity(pm.currentProject(), targetBusItem));
+            data.insert(QStringLiteral("type"), sendTypeName(type));
+            data.insert(QStringLiteral("duckTarget"), duckTarget);
+            data.insert(QStringLiteral("removed"), true);
+            r.data = data;
             r.undoFn = [state = *before]() { restoreSendState(state); };
             r.redoFn = [state = *captureBusSendState(*srcBusItem)]() { restoreSendState(state); };
             r.undoText = QObject::tr("Remove Send");
@@ -569,9 +572,6 @@ void registerMixerActions(ActionManager& mgr,
                 ProjectManager::instance().currentProject(), args.value("src_bus").toString());
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             const QString srcBusName = selected.name;
-            if (!args.contains("target_bus_id"))
-                return {false, {}, "INVALID_ARGS", "target_bus_id is required"};
-
             auto* srcBusItem = selected.item;
             if (!srcBusItem->comp<VMixNode>())
                 return {false, {}, "BUS_NOT_FOUND", QString("Send source '%1' not found").arg(srcBusName)};
@@ -579,27 +579,28 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Send"};
 
-            const uint32_t targetBusId = static_cast<uint32_t>(args.value("target_bus_id").toInteger());
+            ProjectItem* targetBusItem = nullptr;
+            const auto targetResolved = resolveBus(args.value(QStringLiteral("bus_id")), targetBusItem);
+            if (!targetResolved.success)
+                return targetResolved;
             SendType type;
             bool duckTarget;
             if (!readSendRoute(args, type, duckTarget))
-                return {false, {}, "INVALID_ARGS", "Invalid send type or duckTarget"};
+                return {false, {}, "INVALID_ARGUMENTS", "Invalid send type or duckTarget"};
             const auto level = readSendLevel(args);
             if (!level)
-                return {false, {}, "INVALID_ARGS", "level must be a finite, non-negative linear gain"};
+                return {false, {}, "INVALID_ARGUMENTS", "level must be a finite, non-negative linear gain"};
 
             auto& pm = ProjectManager::instance();
-            auto* targetBusItem = findBusByLegacyHandle(pm, targetBusId);
-            const QUuid targetBusGuid = targetBusItem ? targetBusItem->guid() : QUuid();
+            const QUuid targetBusGuid = targetBusItem->guid();
             const auto state = captureBusSendState(*srcBusItem);
-            const auto route = (state && !targetBusGuid.isNull())
+            const auto route = state
                 ? findBusRoute(*state, targetBusGuid, type, duckTarget) : std::nullopt;
             if (!route)
                 return {false, {}, "SEND_NOT_FOUND",
-                        QString("Send %1 -> %2 not found").arg(srcBusName).arg(targetBusId)};
+                        QString("Send %1 -> %2 not found").arg(srcBusName, targetBusItem->name())};
             const float oldLevel = VMixNode::dbToLinear(route->sendLevelDb);
 
-            const uint32_t srcBusId = LegacySessionHandles::handleFor(pm.currentProject(), srcBusItem);
             const QUuid srcBusGuid = srcBusItem->guid();
             if (!pm.upsertSendInternal(srcBusGuid, targetBusGuid, *level, type, duckTarget))
                 return {false, {}, "SEND_REJECTED", "Unable to update Send"};
@@ -617,14 +618,12 @@ void registerMixerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"src_bus", srcBusName},
-                {"src_bus_guid", srcBusItem->guid().toString(QUuid::WithoutBraces)},
-                {"type", sendTypeName(type)}, {"duckTarget", duckTarget},
-                {"src_bus_id", static_cast<qint64>(srcBusId)},
-                {"target_bus_id", static_cast<qint64>(targetBusId)},
-                {"level", *level}
-            };
+            QJsonObject data = objectIdentity(pm.currentProject(), srcBusItem);
+            data.insert(QStringLiteral("target"), objectIdentity(pm.currentProject(), targetBusItem));
+            data.insert(QStringLiteral("type"), sendTypeName(type));
+            data.insert(QStringLiteral("duckTarget"), duckTarget);
+            data.insert(QStringLiteral("level"), *level);
+            r.data = data;
             r.authoringWriteSet = QSet<QUuid>{srcBusItem->guid()};
             return r;
         };
@@ -655,24 +654,26 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, "NO_PROJECT_OPEN", "No project open"};
             const QJsonValue centsValue = args.value("cents");
             const float cents = static_cast<float>(centsValue.toDouble());
             if (!centsValue.isDouble() || !std::isfinite(cents))
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         "cents is required and must be a finite number"};
             const auto selected = resolveProjectSelector(
                 pm.currentProject(), args["bus_name"].toString(), ProjectItem::Type::Bus);
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             auto* busItem = selected.item;
             QJsonObject busArgs;
-            busArgs.insert("bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(pm.currentProject(), busItem)));
+            busArgs.insert("bus_id", busItem->guid().toString(QUuid::WithoutBraces));
             busArgs.insert("pitch", cents);
             ActionResult r = applyBusPropertiesArgs(
                 busArgs, ActionManager::instance().executeOriginator());
-            if (r.success)
-                r.data = QJsonObject{{"bus", busItem->name()}, {"bus_guid", busItem->guid().toString(QUuid::WithoutBraces)},
-                                     {"cents", cents}};
+            if (r.success) {
+                QJsonObject data = objectIdentity(pm.currentProject(), busItem);
+                data.insert(QStringLiteral("cents"), cents);
+                r.data = data;
+            }
             return r;
         };
         mgr.registerAction(def);
@@ -688,7 +689,7 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             auto& pm = ProjectManager::instance();
             if (!pm.currentProject())
-                return {false, {}, "NO_PROJECT", "No project open"};
+                return {false, {}, "NO_PROJECT_OPEN", "No project open"};
             const auto selected = resolveProjectSelector(
                 pm.currentProject(), args["bus_name"].toString(), ProjectItem::Type::Bus);
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
@@ -696,13 +697,14 @@ void registerMixerActions(ActionManager& mgr,
             const auto dbValue = args.value("db");
             const float db = static_cast<float>(dbValue.toDouble());
             if (!dbValue.isDouble() || !std::isfinite(db))
-                return {false, {}, "INVALID_ARGS", "db is required and must be a finite number"};
+                return {false, {}, "INVALID_ARGUMENTS", "db is required and must be a finite number"};
             ActionResult r = applyBusPropertiesArgs(
-                {{"bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(pm.currentProject(), busItem))}, {"volume", db}},
+                {{"bus_id", busItem->guid().toString(QUuid::WithoutBraces)}, {"volume", db}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
-            r.data = QJsonObject{{"bus", busItem->name()}, {"bus_guid", busItem->guid().toString(QUuid::WithoutBraces)},
-                                 {"bus_volume_db", busItem->comp<VMixNode>()->volume}};
+            QJsonObject data = objectIdentity(pm.currentProject(), busItem);
+            data.insert(QStringLiteral("bus_volume_db"), busItem->comp<VMixNode>()->volume);
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -718,23 +720,23 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [](const QJsonObject& args) -> ActionResult {
             const QString srcBus = args.value("src_bus").toString().trimmed();
             if (srcBus.isEmpty())
-                return {false, {}, "INVALID_ARGS", "src_bus is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "src_bus is required"};
             const auto selected = resolveProjectSelector(
                 ProjectManager::instance().currentProject(),
                 srcBus, ProjectItem::Type::Bus);
             if (!selected.ok) return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
             if (!args.contains("slot"))
-                return {false, {}, "INVALID_ARGS", "slot (0-3) is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "slot (0-3) is required"};
 
             const int32_t slot = args.value("slot").toInt(-1);
             if (slot < 0 || slot > 3)
-                return {false, {}, "INVALID_ARGS", "slot must be 0-3"};
+                return {false, {}, "INVALID_ARGUMENTS", "slot must be 0-3"};
 
             for (const auto& field : {"lpf_hz", "hpf_hz"}) {
                 const QJsonValue value = args.value(QLatin1String(field));
                 if (!value.isUndefined() && (!value.isDouble()
                     || !std::isfinite(value.toDouble()) || value.toDouble() <= 0.0))
-                    return {false, {}, "INVALID_ARGS",
+                    return {false, {}, "INVALID_ARGUMENTS",
                         QString("%1 must be a positive finite number").arg(QLatin1String(field))};
             }
             return {false, {}, "PROPERTY_NOT_SUPPORTED",
@@ -768,17 +770,17 @@ void registerMixerActions(ActionManager& mgr,
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             for (auto it = args.begin(); it != args.end(); ++it)
                 if (it.key() != QLatin1String("bus_name") && it.key() != QLatin1String("db"))
-                    return {false, {}, "INVALID_ARGS", QString("Unknown parameter: %1").arg(it.key())};
+                    return {false, {}, "INVALID_ARGUMENTS", QString("Unknown parameter: %1").arg(it.key())};
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
             const QString busName = args.value("bus_name").toString();
             if (busName.isEmpty())
-                return {false, {}, "INVALID_ARGS", "bus_name is required (bus GUID, path, or name)"};
+                return {false, {}, "INVALID_ARGUMENTS", "bus_name is required (bus GUID, path, or name)"};
             const auto volumeValue = args.value("db");
             const float volume = static_cast<float>(volumeValue.toDouble());
             if (!volumeValue.isDouble() || !std::isfinite(volume))
-                return {false, {}, "INVALID_ARGS", "db is required and must be a finite number"};
+                return {false, {}, "INVALID_ARGUMENTS", "db is required and must be a finite number"};
 
             ProjectData* project = projectManager->currentProject();
             const auto selected = resolveProjectSelector(project, busName, ProjectItem::Type::Bus);
@@ -789,13 +791,15 @@ void registerMixerActions(ActionManager& mgr,
                 return {false, {}, "NO_AUDIO_COMPONENT", "Item has no VMixNode"};
 
             ActionResult r = applyBusPropertiesArgs(
-                {{"bus_id", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))}, {"outputBusVolume", volume}},
+                {{"bus_id", item->guid().toString(QUuid::WithoutBraces)}, {"outputBusVolume", volume}},
                 ActionManager::instance().executeOriginator());
             if (!r.success) return r;
 
             QJsonObject result;
             result["bus_name"] = item->name();
-            result["bus_guid"] = item->guid().toString(QUuid::WithoutBraces);
+            const auto identity = objectIdentity(project, item);
+            for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
+                result.insert(it.key(), it.value());
             result["db"] = mcomp->outputBusVolume;
             r.data = result;
             return r;

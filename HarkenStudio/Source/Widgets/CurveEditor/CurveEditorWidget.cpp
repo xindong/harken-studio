@@ -489,9 +489,11 @@ void CurveEditorWidget::onOutputRangeCommitted(float low, float high)
     if (binding.outputMin > binding.outputMax)
         std::swap(low, high);
     BindingSemantics::remapOutputDomain(binding, low, high);
+    auto args = BindingEditing::upsertArgs(host, binding, tr("Edit Binding Output"));
+    args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
     ActionManager::instance().execute(
         QStringLiteral("set_binding"),
-        BindingEditing::upsertArgs(host, binding, tr("Edit Binding Output")),
+        args,
         ActionSource::GUI, this);
 }
 
@@ -517,8 +519,7 @@ bool CurveEditorWidget::executeCurveUpdate(const QVector<CurvePointDef>& points,
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_attenuation_curve"),
         QJsonObject{
-            {"name", attenuation_.name},
-            {"attenuation_guid", attenuation_.guid.toString(QUuid::WithoutBraces)},
+            {"id", attenuation_.guid.toString(QUuid::WithoutBraces)},
             {"curve", QLatin1String(attenuationDimensionName(dimension_))},
             {"points", pointsToJson(points, QStringLiteral("distance"))},
             {"handles", handlesToJson(handles)},
@@ -537,9 +538,11 @@ bool CurveEditorWidget::executeBindingUpdate(
     const auto binding = bindingWithCurve(displayPoints, displayHandles);
     if (!binding) return false;
     ProjectItem* host = ProjectManager::instance().findItemByGuid(selection_.hostGuid);
+    auto args = BindingEditing::upsertArgs(host, *binding, undoText);
+    args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
     return ActionManager::instance().execute(
         QStringLiteral("set_binding"),
-        BindingEditing::upsertArgs(host, *binding, undoText),
+        args,
         ActionSource::GUI, this).success;
 }
 

@@ -2,7 +2,6 @@
 #include "TransitionFadeButton.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ActionStepUtils.h"
 #include "Core/AuthoringPolicy.h"
 #include "Core/Components/VSelection.h"
@@ -473,7 +472,7 @@ bool TransitionTableWidget::commit(const TransitionTableDef& candidate, const QS
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
         QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
+            {QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("transitions")},
             {QStringLiteral("value"), candidate.toJson()},
             {QStringLiteral("undo_text"), undoText}},

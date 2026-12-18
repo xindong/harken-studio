@@ -189,6 +189,22 @@ void UndoStack::endMacro()
     publish(before);
 }
 
+void UndoStack::cancelMacro()
+{
+    if (macros_.empty()) return;
+    const auto before = state();
+    UndoCommand* macro = macros_.back();
+    macro->undo();
+    macros_.pop_back();
+    if (macros_.empty()) {
+        if (!commands_.empty() && commands_.back().get() == macro && index_ == count() - 1)
+            commands_.pop_back();
+    } else {
+        delete macro;
+    }
+    publish(before);
+}
+
 void UndoStack::setClean()
 {
     if (!macros_.empty()) return;

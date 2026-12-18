@@ -2,7 +2,6 @@
 #include "Core/ThemeLayout.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/BindingContract.h"
 #include "Core/AttenuationStore.h"
@@ -297,7 +296,7 @@ void ExternalEditorPanel::commitSource(const SoundSourceDef& replacement)
     source->fadeOut = replacement.fadeOut;
     source->rangeContentHash = replacement.rangeContentHash;
     ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
+        {{QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("sources")},
          {QStringLiteral("value"), SoundSourceSemantics::toJson(sources)}},
         ActionSource::GUI, this);

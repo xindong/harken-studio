@@ -23,7 +23,6 @@
 #include "Widgets/FilterEditor/FilterPreviewField.h"
 #include "Core/BindingContract.h"
 #include "Core/BindingEditing.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ProjectManager.h"
 #include "Core/Component.h"
 #include "Core/Components/VAction.h"
@@ -296,8 +295,7 @@ QJsonObject PropertyEditorEngine::buildSetItemPropertyArgs(const QString& field,
         ? editablePlayableLocator(field, &owner)
         : std::nullopt;
     QJsonObject args{
-        {QStringLiteral("authoring_handle"),
-         static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(owner))},
+        {QStringLiteral("id"), owner ? owner->guid().toString(QUuid::WithoutBraces) : QString()},
         {QStringLiteral("property"), field},
         {QStringLiteral("value"), QJsonValue::fromVariant(value)}};
     if (const auto platform = fieldEditScope(field))

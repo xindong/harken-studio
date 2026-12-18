@@ -1,3 +1,4 @@
+#include "../ObjectCommand.h"
 #include "TimelineEditing.h"
 
 #include "TimelineCoordinates.h"
@@ -8,7 +9,6 @@
 #include "../Components/VTrack.h"
 #include "../DetachedItemBuilder.h"
 #include "../ObjectRegistry.h"
-#include "../IPC/LegacySessionHandles.h"
 #include "../ProjectManager.h"
 #include "../PhysicalFolderOperations.h"
 #include "../UndoCommands.h"
@@ -22,8 +22,6 @@
 
 namespace harken::studio {
 
-uint32_t itemShortID(const ProjectItem* item);
-
 namespace TimelineEditing {
 namespace {
 
@@ -36,13 +34,10 @@ QJsonObject propertyResult(const ProjectItem* item,
                            const QString& property,
                            const QJsonValue& value)
 {
-    return {
-        {QStringLiteral("name"), item->name()},
-        {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
-        {QStringLiteral("property"), property},
-        {QStringLiteral("value"), value}
-    };
+    QJsonObject data = objectIdentity(ProjectManager::instance().currentProject(), item);
+    data.insert(QStringLiteral("property"), property);
+    data.insert(QStringLiteral("value"), value);
+    return data;
 }
 
 std::vector<ProjectItem*> projectRoots(ProjectData* project)
@@ -350,16 +345,16 @@ ActionResult replaceClips(ProjectManager* projectManager,
     }
     if (clips.occurrenceOrdinalHighWater
         < timeline->clips.occurrenceOrdinalHighWater)
-        return failure(QStringLiteral("INVALID_ARGS"),
+        return failure(QStringLiteral("INVALID_ARGUMENTS"),
                        QStringLiteral("Clip occurrence high-water must not decrease"));
     const TimelineValidation placement = validateClipPlacement(
         projectManager, track, clips);
     if (!placement)
-        return failure(QStringLiteral("INVALID_ARGS"), placement.message);
+        return failure(QStringLiteral("INVALID_ARGUMENTS"), placement.message);
     const TimelineValidation identities = validateEntityIdentities(
         project, track, &clips, nullptr);
     if (!identities)
-        return failure(QStringLiteral("INVALID_ARGS"), identities.message);
+        return failure(QStringLiteral("INVALID_ARGUMENTS"), identities.message);
 
     ClipLedger normalized = clips;
     const ClipLedger oldClips = timeline->clips;
@@ -733,11 +728,11 @@ ActionResult replaceMarkers(ProjectManager* projectManager,
         return failure(QStringLiteral("AUTHORING_RESTRICTED"), authoring.message);
     const TimelineValidation validity = markers.validate();
     if (!validity)
-        return failure(QStringLiteral("INVALID_ARGS"), validity.message);
+        return failure(QStringLiteral("INVALID_ARGUMENTS"), validity.message);
     const TimelineValidation identities = validateEntityIdentities(
         project, segment, nullptr, &markers);
     if (!identities)
-        return failure(QStringLiteral("INVALID_ARGS"), identities.message);
+        return failure(QStringLiteral("INVALID_ARGUMENTS"), identities.message);
 
     MarkerLedger normalized = markers;
     const MarkerLedger oldMarkers = timeline->markers;
@@ -832,7 +827,7 @@ ActionResult replaceSegmentTime(ProjectManager* projectManager,
     }
     const TimelineValidation validity = TimelineCoordinates::validate(segmentTime);
     if (!validity)
-        return failure(QStringLiteral("INVALID_ARGS"), validity.message);
+        return failure(QStringLiteral("INVALID_ARGUMENTS"), validity.message);
 
     const SegmentTimeSnapshot oldSnapshot = captureSegmentTime(segment);
     SegmentTimeSnapshot newSnapshot = oldSnapshot;
@@ -843,7 +838,7 @@ ActionResult replaceSegmentTime(ProjectManager* projectManager,
             const CoordinateResult converted = TimelineCoordinates::convert(
                 marker.position, oldSnapshot.segmentTime, segmentTime);
             if (!converted)
-                return failure(QStringLiteral("INVALID_ARGS"), converted.validation.message);
+                return failure(QStringLiteral("INVALID_ARGUMENTS"), converted.validation.message);
             marker.position = converted.value;
         }
         for (auto it = newSnapshot.tracks.begin(); it != newSnapshot.tracks.end(); ++it) {
@@ -851,12 +846,12 @@ ActionResult replaceSegmentTime(ProjectManager* projectManager,
             auto converted = convertClipLedger(
                 it.value(), oldSnapshot.segmentTime, segmentTime, &error);
             if (!converted)
-                return failure(QStringLiteral("INVALID_ARGS"), error);
+                return failure(QStringLiteral("INVALID_ARGUMENTS"), error);
             it.value() = std::move(*converted);
         }
         const TimelineValidation markerValidity = newSnapshot.markers.validate();
         if (!markerValidity)
-            return failure(QStringLiteral("INVALID_ARGS"), markerValidity.message);
+            return failure(QStringLiteral("INVALID_ARGUMENTS"), markerValidity.message);
     }
 
     ActionResult result;

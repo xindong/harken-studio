@@ -124,6 +124,12 @@ struct RefFieldSpec
 
 std::span<const RefFieldSpec> refFieldSpecs();
 
+struct ResolveResult
+{
+    QUuid guid;
+    QString errorCode;
+};
+
 struct ObjectChanges
 {
     quint64 fromRevision = 0;
@@ -170,6 +176,8 @@ public:
     bool isMediaReferenced(uint32_t sourceId) const;
     quint64 mediaRevision() const { return mediaRevision_; }
     QString displayName(const QUuid& guid) const;
+    QString path(const QUuid& guid) const;
+    ResolveResult resolve(QStringView reference) const;
 
     bool empty() const { return entries_.isEmpty(); }
     size_t size() const { return static_cast<size_t>(entries_.size()); }

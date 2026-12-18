@@ -33,6 +33,7 @@
 #include "Components/VConversion.h"
 #include "Components/VEffect.h"
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -221,9 +222,38 @@ ProjectSerializer::ProjectSerializer(QObject* parent)
 
 ProjectSerializer::~ProjectSerializer() = default;
 
+QString ProjectSerializer::documentKey(const QString& path)
+{
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
+
 void ProjectSerializer::recordLoadedDocument(const QString& path, const QByteArray& bytes)
 {
-    loadedDocuments_.insert(QDir::cleanPath(QFileInfo(path).absoluteFilePath()), bytes);
+    loadedDocuments_.insert(documentKey(path), bytes);
+}
+
+bool ProjectSerializer::takeCachedDocument(const QString& path, QByteArray* bytes, QJsonObject* object)
+{
+    const auto it = ingestedDocuments_.find(documentKey(path));
+    if (it == ingestedDocuments_.end()) return false;
+    if (bytes) *bytes = it->bytes;
+    if (object) *object = std::move(it->object);
+    ingestedDocuments_.erase(it);
+    return true;
+}
+
+QByteArray ProjectSerializer::hashLoadedDocuments(const QHash<QString, QByteArray>& documents)
+{
+    QStringList keys = documents.keys();
+    std::sort(keys.begin(), keys.end(), [](const QString& left, const QString& right) {
+        return left.compare(right, Qt::CaseInsensitive) < 0;
+    });
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    for (const QString& key : keys) {
+        hash.addData(documentKey(key).toUtf8());
+        hash.addData(documents.value(key));
+    }
+    return hash.result().toHex();
 }
 
 bool ProjectSerializer::registerWriteItem(const ProjectItem& item,
@@ -385,6 +415,7 @@ bool ProjectSerializer::registerReferenceReadTree(
 bool ProjectSerializer::prepareReferenceRead(const QString& projectFilePath)
 {
     resetReferenceReadState();
+    ingestedDocuments_.clear();
 
     QStringList paths{QFileInfo(projectFilePath).absoluteFilePath()};
     const QDir projectDirectory(QFileInfo(projectFilePath).absolutePath());
@@ -408,13 +439,16 @@ bool ProjectSerializer::prepareReferenceRead(const QString& projectFilePath)
             lastError_ = QStringLiteral("Cannot read project data file: %1").arg(path);
             return false;
         }
+        const QByteArray bytes = file.readAll();
+        file.close();
         QJsonParseError parseError;
-        const QJsonDocument json = QJsonDocument::fromJson(file.readAll(), &parseError);
+        const QJsonDocument json = QJsonDocument::fromJson(bytes, &parseError);
         if (parseError.error != QJsonParseError::NoError || !json.isObject()) {
             lastError_ = QStringLiteral("Project data file contains invalid JSON: %1")
                              .arg(path);
             return false;
         }
+        ingestedDocuments_.insert(documentKey(path), IngestedDocument{bytes, json.object()});
         const QJsonObject envelope = json.object()
                                          .value(QStringLiteral("harkenDocument"))
                                          .toObject();
@@ -1005,6 +1039,7 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
     warnings_.clear();
     lastError_.clear();
     loadedDocuments_.clear();
+    ingestedDocuments_.clear();
     upgradeResult_ = {};
     emit progressChanged(0, tr("Reading project file..."));
 
@@ -1117,31 +1152,19 @@ bool ProjectSerializer::loadProject(const QString& filePath, ProjectData& destin
         return false;
     }
 
-    QFile file(resolvedProjectFilePath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        lastError_ = tr("Cannot open file for reading: %1").arg(file.errorString());
+    QByteArray data;
+    QJsonObject documentObject;
+    if (!takeCachedDocument(resolvedProjectFilePath, &data, &documentObject)) {
+        lastError_ = tr("Cannot open file for reading: %1").arg(resolvedProjectFilePath);
         emit errorOccurred(ProjectUpgradeMessages::userMessage(lastError_, true));
         return false;
     }
-
-    QByteArray data = file.readAll();
-    file.close();
 
     emit progressChanged(20, tr("Parsing JSON..."));
 
-    QJsonParseError parseError;
-    QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
-    {
-        lastError_ = tr("JSON parse error: %1").arg(parseError.errorString());
-        emit errorOccurred(ProjectUpgradeMessages::userMessage(lastError_, true));
-        return false;
-    }
-
     ProjectDocumentData projectDocument;
     QString documentError;
-    if (!ProjectDocument::parse(doc.object(), QStringLiteral("project.root"),
+    if (!ProjectDocument::parse(documentObject, QStringLiteral("project.root"),
                                 &projectDocument, &documentError)) {
         lastError_ = documentError;
         emit errorOccurred(ProjectUpgradeMessages::userMessage(lastError_, true));

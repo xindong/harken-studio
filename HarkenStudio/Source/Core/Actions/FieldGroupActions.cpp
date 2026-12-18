@@ -1,4 +1,5 @@
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../CommandSchemas.h"
 #include "../ObjectRegistry.h"
 #include "../ProjectManager.h"
@@ -23,14 +24,13 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
                               const QJsonObject& args)
 {
     if (!manager || !manager->currentProject())
-        return {false, {}, QStringLiteral("NO_PROJECT"), QStringLiteral("No project open")};
+        return {false, {}, QStringLiteral("NO_PROJECT_OPEN"), QStringLiteral("No project open")};
     auto& project = *manager->currentProject();
+    const auto resolved = resolveObject(&project, args.value(QStringLiteral("definition_id")).toString());
+    if (!resolved.item)
+        return {false, {}, resolved.code, resolved.message};
     FieldGroupEditRequest request;
-    Guid definition;
-    if (!parseFieldGroupGuid(args.value(QStringLiteral("definition_guid")), definition)
-        || harken::studio::project_schema::IsNull(definition))
-        return invalid(QStringLiteral("definition_guid must identify an object definition"));
-    request.definition = fromFieldGroupGuid(definition);
+    request.definition = resolved.item->guid();
     const auto groupName = args.value(QStringLiteral("group")).toString();
     if (groupName == QStringLiteral("output")) request.group = FieldGroupId::Output;
     else if (groupName == QStringLiteral("send")) request.group = FieldGroupId::Send;
@@ -146,7 +146,7 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
         QJsonArray diagnostics;
         for (const auto& error : prepared.diagnostics) {
             QJsonObject detail{
-                {"definition_guid", error.definition.toString(QUuid::WithoutBraces)},
+                {"id", error.definition.toString(QUuid::WithoutBraces).toLower()},
                 {"message", error.message}, {"field", error.field},
                 {"scope", error.scope ? ProjectPlatformSemantics::idString(fromFieldGroupGuid(*error.scope))
                                        : QStringLiteral("Shared")}};

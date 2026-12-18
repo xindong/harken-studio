@@ -1,4 +1,5 @@
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
 #include "FieldGroupProjectAdapter.h"
 
 namespace harken::studio {
@@ -19,13 +20,14 @@ void IPCServer::registerSpatialHandlers()
 
     commandHandlers_["get_attenuation_distance_scaling"] = [this](const QJsonObject& args) {
         auto* project = ProjectManager::instance().currentProject();
-        if (!project) return errorResponse("NO_PROJECT", "No project open");
+        if (!project) return errorResponse("NO_PROJECT_OPEN", "No project open");
 
         QString path = args["path"].toString();
         if (path.isEmpty()) return errorResponse("INVALID_PARAM", "path required");
 
-        auto* item = findItemByPathInProject(project, path);
-        if (!item) return errorResponse("NOT_FOUND", "Item not found: " + path);
+        const auto resolved = resolveObject(project, path);
+        auto* item = resolved.item;
+        if (!item) return errorResponse(resolved.code, resolved.message);
 
         FieldGroupScope scope;
         if (args.contains("platform_id")) {

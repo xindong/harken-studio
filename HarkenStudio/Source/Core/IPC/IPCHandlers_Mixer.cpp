@@ -1,4 +1,5 @@
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
 #include "../RuntimeU64Json.h"
 #include "../Actions/ActionSelectors.h"
 
@@ -12,7 +13,7 @@ void IPCServer::registerMixerHandlers()
     commandHandlers_["get_bus_pitch"] = [this](const QJsonObject& args) {
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen())
-            return errorResponse("NO_PROJECT", "No project open");
+            return errorResponse("NO_PROJECT_OPEN", "No project open");
         const QString busName = args.value(QStringLiteral("bus_name"))
                                     .toString().trimmed();
         auto* item = pm.findBusItemByName(busName);
@@ -29,7 +30,7 @@ void IPCServer::registerMixerHandlers()
 
     commandHandlers_["get_bus_volume_db"] = [this](const QJsonObject& args) {
         auto& pm = ProjectManager::instance();
-        if (!pm.isProjectOpen()) return errorResponse("NO_PROJECT", "No project open");
+        if (!pm.isProjectOpen()) return errorResponse("NO_PROJECT_OPEN", "No project open");
         QString busName = args["bus_name"].toString().trimmed();
         auto* item = pm.findBusItemByName(busName);
         const auto* mix = item ? item->comp<VMixNode>() : nullptr;
@@ -44,16 +45,16 @@ void IPCServer::registerMixerHandlers()
     commandHandlers_["get_send_filter"] = [this](const QJsonObject& args) {
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen())
-            return errorResponse("NO_PROJECT", "No project open");
+            return errorResponse("NO_PROJECT_OPEN", "No project open");
         const QString srcBusName = args.value("src_bus").toString().trimmed();
         if (srcBusName.isEmpty())
-            return errorResponse("INVALID_ARGS", "src_bus is required");
+            return errorResponse("INVALID_ARGUMENTS", "src_bus is required");
         if (!args.contains("slot"))
-            return errorResponse("INVALID_ARGS", "slot (0-3) is required");
+            return errorResponse("INVALID_ARGUMENTS", "slot (0-3) is required");
 
         const int32_t slot = args.value("slot").toInt(-1);
         if (slot < 0 || slot > 3)
-            return errorResponse("INVALID_ARGS", "slot must be 0-3");
+            return errorResponse("INVALID_ARGUMENTS", "slot must be 0-3");
 
         const auto selected = resolveProjectSelector(
             pm.currentProject(), srcBusName, ProjectItem::Type::Bus);
@@ -72,13 +73,13 @@ void IPCServer::registerMixerHandlers()
     commandHandlers_["get_output_bus_gain"] = [this](const QJsonObject& args) {
         for (auto it = args.begin(); it != args.end(); ++it)
             if (it.key() != QLatin1String("bus_name"))
-                return errorResponse("INVALID_ARGS", QString("Unknown parameter: %1").arg(it.key()));
+                return errorResponse("INVALID_ARGUMENTS", QString("Unknown parameter: %1").arg(it.key()));
         if (!projectManager_ || !projectManager_->isProjectOpen())
             return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
 
         const QString busName = args.value("bus_name").toString().trimmed();
         if (busName.isEmpty())
-            return errorResponse("INVALID_ARGS", "bus_name is required (bus GUID, path, or name)");
+            return errorResponse("INVALID_ARGUMENTS", "bus_name is required (bus GUID, path, or name)");
 
         ProjectData* project = projectManager_->currentProject();
         const auto selected = resolveProjectSelector(project, busName, ProjectItem::Type::Bus);
@@ -102,63 +103,38 @@ void IPCServer::registerMixerHandlers()
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen()) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "NO_PROJECT"}, {"message", "No project open"}};
+            result["result"] = QJsonObject{{"code", "NO_PROJECT_OPEN"}, {"message", "No project open"}};
             return result;
         }
 
-        const QJsonValue busValue = args.value(QStringLiteral("bus_id"));
-        harken::studio::types::ObjectId busId{};
-        ProjectItem* item = nullptr;
-        if (parseObjectIdJson(busValue, &busId) && !harken::studio::types::IsNull(busId)) {
-            item = pm.findItemByRuntimeStableId(busId);
-        } else if (busValue.isDouble()) {
-            const qint64 rawHandle = busValue.toInteger(-1);
-            if (rawHandle > 0 && rawHandle <= UINT32_MAX) {
-                item = LegacySessionHandles::findBusInCurrentProject(
-                    static_cast<uint32_t>(rawHandle));
-            }
-        }
-        if (!item) {
+        const auto resolved = resolveObject(pm.currentProject(), args.value(QStringLiteral("bus_id")).toString());
+        ProjectItem* item = resolved.item;
+        if (!item || !item->comp<VBus>()) {
             result["status"] = "error";
             result["result"] = QJsonObject{
-                {"code", "INVALID_ARGS"},
-                {"message", "bus_id must identify an existing Bus"}};
+                {"code", item ? QStringLiteral("BUS_NOT_FOUND") : resolved.code},
+                {"message", item ? QStringLiteral("bus_id must identify a Bus") : resolved.message}};
             return result;
         }
         const auto* bc   = item ? item->comp<VBus>() : nullptr;
         const auto* mix  = item ? item->comp<VMixNode>() : nullptr;
         if (bc && mix) {
-            QJsonObject props;
-            props["id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item));
-            props["bus_id"] =
-                objectIdString(item->runtimeId());
-            props["name"] = item->name();
-            const ProjectItem* parentBus = item->parent()
-                    && item->parent()->type == ProjectItem::Type::Bus
-                ? item->parent() : item;
-            props["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(parentBus));
-            props["parent_bus_ref"] = objectIdString(
-                parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
+            QJsonObject props = objectIdentity(pm.currentProject(), item);
             QJsonArray inputs;
             for (const auto& input : pm.collectMainInputs(item->guid())) {
                 const ProjectItem* src = pm.findItemByGuid(input.sourceGuid);
-                inputs.append(QJsonObject{
-                    {"source_guid", input.sourceGuid.toString(QUuid::WithoutBraces)},
-                    {"source_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(src))},
-                    {"source_name", input.sourceName},
-                    {"level_db", input.levelDb}
-                });
+                QJsonObject row = src ? objectIdentity(pm.currentProject(), src)
+                    : QJsonObject{{"name", input.sourceName}};
+                row.insert(QStringLiteral("level_db"), input.levelDb);
+                inputs.append(row);
             }
             props["inputs"] = inputs;
             QJsonArray receives;
             for (const auto& incoming : pm.collectIncomingSends(item->guid())) {
                 const ProjectItem* src = pm.findItemByGuid(incoming.sourceGuid);
-                QJsonObject row{
-                    {"source_guid", incoming.sourceGuid.toString(QUuid::WithoutBraces)},
-                    {"source_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(src))},
-                    {"source_name", incoming.fromName},
-                    {"level_db", VMixNode::linearToDb(incoming.level)}
-                };
+                QJsonObject row = src ? objectIdentity(pm.currentProject(), src)
+                    : QJsonObject{{"name", incoming.fromName}};
+                row.insert(QStringLiteral("level_db"), VMixNode::linearToDb(incoming.level));
                 writeSendRoute(row, incoming.type, incoming.duckTarget);
                 receives.append(row);
             }
@@ -175,17 +151,16 @@ void IPCServer::registerMixerHandlers()
         }
 
         result["status"] = "error";
-        result["result"] = QJsonObject{{"code", "BUS_NOT_FOUND"}, {"message", QString("Bus ID %1 not found").arg(objectIdString(busId))}};
+        result["result"] = QJsonObject{{"code", "BUS_NOT_FOUND"}, {"message", "Bus was not found"}};
         return result;
     };
 
     commandHandlers_["list_buses"] = [](const QJsonObject& args) {
-        Q_UNUSED(args);
         QJsonObject result;
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen()) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "NO_PROJECT"}, {"message", "No project open"}};
+            result["result"] = QJsonObject{{"code", "NO_PROJECT_OPEN"}, {"message", "No project open"}};
             return result;
         }
 
@@ -195,17 +170,7 @@ void IPCServer::registerMixerHandlers()
             if (!item) continue;
             const auto* mix = item->comp<VMixNode>();
             if (!item->comp<VBus>() || !mix) continue;
-            QJsonObject busObj;
-            busObj["id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item));
-            busObj["bus_id"] =
-                objectIdString(item->runtimeId());
-            busObj["name"] = item->name();
-            const ProjectItem* parentBus = item->parent()
-                    && item->parent()->type == ProjectItem::Type::Bus
-                ? item->parent() : item;
-            busObj["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(parentBus));
-            busObj["parent_bus_ref"] = objectIdString(
-                parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
+            QJsonObject busObj = objectIdentity(pm.currentProject(), item);
             busObj["has_receives"] = pm.busHasIncomingSends(item->guid());
             busObj["volume"] = mix->volume;
             busObj["mute"] = pm.auditionOverlay().isMuted(item->runtimeId());
@@ -213,8 +178,16 @@ void IPCServer::registerMixerHandlers()
             busArray.append(busObj);
         }
 
+        auto* project = pm.currentProject();
+        const quint64 revision = project ? project->registry().revision() : 0;
+        const auto page = readPage(args, revision);
+        if (page.revisionChanged) {
+            result["status"] = "error";
+            result["result"] = QJsonObject{{"code", "REVISION_CHANGED"}, {"message", "The project revision changed"}};
+            return result;
+        }
         result["status"] = "ok";
-        result["result"] = QJsonObject{{"buses", busArray}, {"count", busArray.size()}};
+        result["result"] = paginateItems(busArray, page, revision);
         return result;
     };
 
@@ -225,7 +198,7 @@ void IPCServer::registerMixerHandlers()
         auto* project = ProjectManager::instance().currentProject();
         if (!project) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "NO_PROJECT"}, {"message", "No project open"}};
+            result["result"] = QJsonObject{{"code", "NO_PROJECT_OPEN"}, {"message", "No project open"}};
             return result;
         }
 
@@ -235,16 +208,7 @@ void IPCServer::registerMixerHandlers()
             const auto* bc = item->comp<VBus>();
             const auto* mix = item->comp<VMixNode>();
             if (!bc || !mix) return busObj;
-            busObj["id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item));
-            busObj["bus_id"] =
-                objectIdString(item->runtimeId());
-            busObj["name"] = item->name();
-            const ProjectItem* parentBus = item->parent()
-                    && item->parent()->type == ProjectItem::Type::Bus
-                ? item->parent() : item;
-            busObj["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(parentBus));
-            busObj["parent_bus_ref"] = objectIdString(
-                parentBus == item ? harken::studio::types::ObjectId{} : parentBus->runtimeId());
+            busObj = objectIdentity(project, item);
             busObj["has_receives"] = ProjectManager::instance().busHasIncomingSends(item->guid());
             busObj["volume"] = mix->volume;
             busObj["pan"] = bc->pan;

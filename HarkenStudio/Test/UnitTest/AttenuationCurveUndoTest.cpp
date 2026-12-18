@@ -52,14 +52,8 @@ protected:
         ASSERT_TRUE(harken::studio::ProjectManager::instance().createProject(config));
 
         const auto seeded = harken::studio::ActionManager::instance().execute(
-            QStringLiteral("set_attenuation_curve"),
-            QJsonObject{
-                {"name", QStringLiteral("TestAtt")},
-                {"curve", QStringLiteral("volume")},
-                {"points", makePoints({{0.0, 0.0}, {100.0, -96.0}})},
-                {"create_if_missing", true},
-                {"max_distance", 100.0}
-            });
+            QStringLiteral("create_attenuation"),
+            QJsonObject{{"name", QStringLiteral("TestAtt")}, {"max_distance", 100.0}});
         ASSERT_TRUE(seeded.success);
         harken::studio::UndoRedoManager::instance().clear();
     }

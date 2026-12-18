@@ -5,7 +5,6 @@
 #include "Widgets/Inspector/ActionInspectorSchema.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/ActionStepEditing.h"
 #include "Core/ActionStepUtils.h"
 #include "Core/Components/VAction.h"
@@ -256,7 +255,7 @@ private:
         selfWriting_ = true;
         const ActionResult result = ActionManager::instance().execute(
             "set_item_property",
-            {{"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
+            {{"id", boundItem_->guid().toString(QUuid::WithoutBraces)},
              {"property", QStringLiteral("steps")},
              {"value", ActionStepEditing::stepsToJson(steps_)}},
             ActionSource::GUI);

@@ -2,7 +2,7 @@
 #include "Core/FileWatcher.h"
 #include "Core/ProjectTransaction.h"
 #include "Core/ProjectSaveSnapshot.h"
-#include "Tooling/Harkenizer/Core/ProjectLoader.h"
+#include "Core/ProjectLoader.h"
 #include "Core/FieldGroupJson.h"
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/SelectionData.h"

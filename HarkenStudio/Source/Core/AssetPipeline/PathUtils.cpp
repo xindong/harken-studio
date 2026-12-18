@@ -242,11 +242,6 @@ bool PathUtils::ensureDirectory(const QString& path)
     return QDir(path).exists() || QDir().mkpath(path);
 }
 
-QString PathUtils::getProjectIndexCacheDir(const QString& projectRoot)
-{
-    return QDir(getDotCacheDir(projectRoot)).absoluteFilePath(PROJECT_INDEX_SUBDIR);
-}
-
 QString PathUtils::getAssetRegistryCacheDir(const QString& projectRoot)
 {
     return QDir(getDotCacheDir(projectRoot)).absoluteFilePath(ASSET_REGISTRY_SUBDIR);

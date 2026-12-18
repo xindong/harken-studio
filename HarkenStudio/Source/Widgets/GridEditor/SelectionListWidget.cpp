@@ -3,7 +3,6 @@
 #include "ActiveSourcePreview.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VSelection.h"
 #include "Core/ContainerBehaviorSemantics.h"
 #include "Core/FontManager.h"
@@ -455,7 +454,7 @@ bool SelectionListWidget::commitOccurrences(const std::vector<SelectionEntry>& e
     selfWriting_ = true;
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
+        {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("selections")},
          {QStringLiteral("value"), candidate.toJson()}},
         ActionSource::GUI, this);

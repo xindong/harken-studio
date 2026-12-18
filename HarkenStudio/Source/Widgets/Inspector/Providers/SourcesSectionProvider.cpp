@@ -4,7 +4,6 @@
 #include "Widgets/Inspector/SoundInspectorSchema.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/AssetTypes.h"
 #include "Core/AssetPipeline/AudioFormatCatalog.h"
@@ -599,7 +598,7 @@ private:
             return;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("distinguishLanguage")},
              {QStringLiteral("value"), enabled}},
             ActionSource::GUI, this);
@@ -668,7 +667,7 @@ private:
         if (!boundItem_) return false;
         const ActionResult result = ActionManager::instance().execute(
             QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
+            {{QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("sources")},
              {QStringLiteral("value"), SoundSourceSemantics::toJson(sources)}},
             ActionSource::GUI, this);

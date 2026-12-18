@@ -2,7 +2,6 @@
 #include "PropertyEditSession.h"
 #include "ProjectManager.h"
 #include "ActionManager.h"
-#include "IPC/LegacySessionHandles.h"
 #include "Components/VBus.h"
 #include "Components/VEffect.h"
 #include "Components/VMixNode.h"
@@ -369,7 +368,7 @@ void PropertyEditSession::commit()
         if (currentValue_ == startValue_) return;
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
             QJsonObject{
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item_))},
+                {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {QStringLiteral("property"), propertyName_},
                 {QStringLiteral("value"), QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
@@ -410,13 +409,13 @@ void PropertyEditSession::commit()
     if (isBusEdit()) {
         ActionManager::instance().execute(QStringLiteral("set_bus_properties"),
             QJsonObject{
-                {QStringLiteral("bus_id"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item_))},
+                {QStringLiteral("bus_id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {propertyName_, QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
     } else {
         ActionManager::instance().execute(QStringLiteral("set_item_property"),
             QJsonObject{
-                {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item_))},
+                {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
                 {QStringLiteral("property"), propertyName_},
                 {QStringLiteral("value"), QJsonValue::fromVariant(currentValue_)}},
             ActionSource::Internal, originator_);
@@ -468,8 +467,7 @@ QJsonObject PropertyEditSession::playableActionArgs(
     const QString& operation, const QJsonValue& value) const
 {
     QJsonObject args{
-        {QStringLiteral("authoring_handle"),
-         static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item_))},
+        {QStringLiteral("id"), item_->guid().toString(QUuid::WithoutBraces).toLower()},
         {QStringLiteral("property"), propertyName_},
         {QStringLiteral("override_operation"), operation},
         {QStringLiteral("value"), value}};

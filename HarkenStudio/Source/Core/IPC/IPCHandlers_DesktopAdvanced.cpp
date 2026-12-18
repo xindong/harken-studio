@@ -66,7 +66,7 @@ void IPCServer::registerDesktopAdvancedHandlers()
         else
             position = receiver->rect().center();
         if (!receiver->rect().contains(position))
-            return errorResponse("INVALID_ARGS", "Context menu coordinates must be inside the widget.");
+            return errorResponse("INVALID_ARGUMENTS", "Context menu coordinates must be inside the widget.");
         const QPointer<QWidget> safeReceiver = receiver;
         return queueDesktopOperation(target, [position, safeReceiver](QWidget*) {
             if (!safeReceiver)
@@ -279,7 +279,7 @@ QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
     const QString name = target->objectName();
     QString buttonStr = args["button"].toString("left").toLower();
     if (buttonStr != "left" && buttonStr != "right" && buttonStr != "middle")
-        return errorResponse("INVALID_ARGS", "button must be left, right or middle");
+        return errorResponse("INVALID_ARGUMENTS", "button must be left, right or middle");
     Qt::MouseButton button = Qt::LeftButton;
     if (buttonStr == "right")
         button = Qt::RightButton;
@@ -292,7 +292,7 @@ QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
     const QPoint position = args.contains("x") && args.contains("y")
         ? QPoint(args.value("x").toInt(), args.value("y").toInt()) : receiver->rect().center();
     if (!receiver->rect().contains(position))
-        return errorResponse("INVALID_ARGS", "Click coordinates must be inside the widget or scroll area viewport.");
+        return errorResponse("INVALID_ARGUMENTS", "Click coordinates must be inside the widget or scroll area viewport.");
     const QPointer<QWidget> safeReceiver = receiver;
     return queueDesktopOperation(target, [button, doubleClick, position, safeReceiver](QWidget*) {
         const QPointer<QWidget> safe = safeReceiver;
@@ -300,7 +300,7 @@ QJsonObject IPCServer::handleClickWidget(const QJsonObject& args)
             return QJsonObject{{"status", "error"}, {"code", "STALE_WIDGET"},
                 {"message", "The click receiver no longer exists."}};
         if (!safe->rect().contains(position))
-            return QJsonObject{{"status", "error"}, {"code", "INVALID_ARGS"},
+            return QJsonObject{{"status", "error"}, {"code", "INVALID_ARGUMENTS"},
                 {"message", "Click coordinates are outside the current widget or scroll area viewport."}};
         const QPointF local(position);
         const QPointF global = safe->mapToGlobal(position);
@@ -337,7 +337,7 @@ QJsonObject IPCServer::handleKeyPress(const QJsonObject& args)
     const auto keyValue = args.value("key");
     const qint64 keyNumber = keyValue.toInteger(-1);
     if (!keyValue.isDouble() || keyNumber <= 0 || keyNumber > INT_MAX || keyValue.toDouble() != keyNumber)
-        return errorResponse("INVALID_ARGS", "key must be a positive Qt key integer");
+        return errorResponse("INVALID_ARGUMENTS", "key must be a positive Qt key integer");
     const int key = static_cast<int>(keyNumber);
     Qt::KeyboardModifiers modifiers = Qt::NoModifier;
     if (args.contains("modifiers")) {
@@ -345,7 +345,7 @@ QJsonObject IPCServer::handleKeyPress(const QJsonObject& args)
         const qint64 number = value.toInteger(-1);
         if (!value.isDouble() || number < 0 || number > INT_MAX || value.toDouble() != number
             || (number & ~static_cast<qint64>(Qt::KeyboardModifierMask)) != 0)
-            return errorResponse("INVALID_ARGS", "modifiers must contain only Qt keyboard modifier flags");
+            return errorResponse("INVALID_ARGUMENTS", "modifiers must contain only Qt keyboard modifier flags");
         modifiers = static_cast<Qt::KeyboardModifiers>(static_cast<int>(number));
     }
 
@@ -604,17 +604,17 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
     if (!modal)
         return errorResponse("NO_ACTIVE_DIALOG", "No active modal dialog");
     if (args.contains("response") && !args.value("response").isString())
-        return errorResponse("INVALID_ARGS", "response must be a string");
+        return errorResponse("INVALID_ARGUMENTS", "response must be a string");
     const QString response = args.value("response").toString(QStringLiteral("accept")).trimmed().toLower();
     const bool reject = response == "reject" || response == "cancel";
     const bool accept = response == "accept" || response == "ok";
     if (args.contains("text")) {
         auto* input = qobject_cast<QInputDialog*>(modal);
         if (reject || !input || input->inputMode() != QInputDialog::TextInput)
-            return errorResponse("INVALID_ARGS", "text is only supported when accepting a text input dialog.");
+            return errorResponse("INVALID_ARGUMENTS", "text is only supported when accepting a text input dialog.");
     }
     if (args.contains("path") && (reject || !qobject_cast<QFileDialog*>(modal)))
-        return errorResponse("INVALID_ARGS", "path is only supported when accepting a file dialog.");
+        return errorResponse("INVALID_ARGUMENTS", "path is only supported when accepting a file dialog.");
     const QString dialogType = QString::fromLatin1(modal->metaObject()->className());
     const QPointer<QWidget> safe = modal;
     QString applied;
@@ -645,7 +645,7 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
         if (auto* input = qobject_cast<QInputDialog*>(modal)) {
             if (!reject && args.contains("text")) {
                 if (!args.value("text").isString() || input->inputMode() != QInputDialog::TextInput)
-                    return errorResponse("INVALID_ARGS", "text requires a text input dialog and a string value");
+                    return errorResponse("INVALID_ARGUMENTS", "text requires a text input dialog and a string value");
                 input->setTextValue(args.value("text").toString());
             }
             reject ? input->reject() : input->accept();
@@ -653,7 +653,7 @@ QJsonObject IPCServer::handleAnswerDialog(const QJsonObject& args)
         } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
             if (!reject && args.contains("path")) {
                 if (!args.value("path").isString() || args.value("path").toString().isEmpty())
-                    return errorResponse("INVALID_ARGS", "path must be a non-empty string");
+                    return errorResponse("INVALID_ARGUMENTS", "path must be a non-empty string");
                 const QString path = args.value("path").toString();
                 file->setDirectory(file->fileMode() == QFileDialog::Directory ? path : QFileInfo(path).absolutePath());
                 file->selectFile(path);

@@ -1,7 +1,10 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <QUuid>
+
+#include <vector>
 
 namespace harken::studio {
 
@@ -17,5 +20,9 @@ bool validateDirectPlaybackTarget(const ProjectItem& owner, const QUuid& guid,
 bool validatePlaybackReferences(const ProjectData& project, QString* error = nullptr,
                                 PlaybackReferenceError* code = nullptr);
 bool validatePlaybackReferences(const ProjectItem& root, QString* error = nullptr);
+bool validatePlaybackIndex(const std::vector<const ProjectItem*>& owners,
+                           const QHash<QUuid, const ProjectItem*>& targets,
+                           QString* error = nullptr,
+                           PlaybackReferenceError* code = nullptr);
 
 }

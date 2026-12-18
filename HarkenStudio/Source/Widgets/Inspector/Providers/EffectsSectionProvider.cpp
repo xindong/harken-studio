@@ -1,7 +1,6 @@
 #include "EffectsSectionProvider.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VEffect.h"
 #include "Core/Components/VMixNode.h"
 #include "Core/ItemTypeCatalog.h"
@@ -250,7 +249,7 @@ private:
         const auto platform = PlatformLocalState::editScope(
             *ProjectManager::instance().currentProject(), *item, chainAddress(), context_);
         auto args = grouped_ ? groupView_.actionArgs(platform) : QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
+            {QStringLiteral("id"), item->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("effects")}};
         args.insert(grouped_ ? QStringLiteral("effects") : QStringLiteral("value"), ledger.toJson());
         if (!grouped_ && platform)

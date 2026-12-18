@@ -49,7 +49,6 @@
 #include "Core/WorkspaceWindowManager.h"
 #include "Core/WorkspaceDockFactory.h"
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AppSettings.h"
 #include "Core/Components/VAudio.h"
 #include "Core/Components/VBus.h"
@@ -2483,7 +2482,7 @@ void MainWindow::connectWorkspaceWindowSignals()
         ipcServer_->broadcastEvent(
             QStringLiteral("audition_seek_finished"),
             QJsonObject{
-                {QStringLiteral("auditionID"), static_cast<int>(playingId)},
+                {QStringLiteral("audition_id"), static_cast<int>(playingId)},
                 {QStringLiteral("audition_seek_request_id"),
                  QString::number(requestId)},
                 {QStringLiteral("engine_result"), engineResult},
@@ -5180,8 +5179,7 @@ void MainWindow::onResetPressed()
         return;
     const ActionResult result = ActionManager::instance().execute(
         QStringLiteral("audition_reset"),
-        {{QStringLiteral("authoring_handle"),
-          static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(selectedItem))}},
+        {{QStringLiteral("id"), selectedItem->guid().toString(QUuid::WithoutBraces)}},
         ActionSource::GUI, this);
     if (result.success) {
         setStatusMessage(tr("Reset: %1").arg(selectedItem->name()));

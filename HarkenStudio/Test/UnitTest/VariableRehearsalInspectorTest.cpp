@@ -3,7 +3,6 @@
 #include "Components/VMixNode.h"
 #include "Components/VSelection.h"
 #include "Components/VVariable.h"
-#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
@@ -165,7 +164,7 @@ TEST_F(VariableRehearsalInspectorTest, RangeChangesPreserveConsumerShapeAndUndoA
     editor.selectChild(0, 0);
     harken::studio::UndoRedoManager::instance().clear();
     const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        QJsonObject{{"authoring_handle", static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(smooth_))},
+        QJsonObject{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                     {"property", "range"}, {"value", QJsonArray{10.0, 10.01}},
                     {"range_policy", "stretch"}});
     ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
@@ -213,7 +212,7 @@ TEST_F(VariableRehearsalInspectorTest, UnrepresentableRangeChangesLeaveNoPartial
     const auto declaration = smooth_->comp<harken::studio::VVariable>()->toJson();
     harken::studio::UndoRedoManager::instance().clear();
     const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        QJsonObject{{"authoring_handle", static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(smooth_))},
+        QJsonObject{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                     {"property", "range"}, {"value", QJsonArray{16777216.0, 16777218.0}},
                     {"range_policy", "stretch"}});
     EXPECT_FALSE(result.success);
@@ -301,7 +300,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesPreserveConsumerFunctionsAnd
     const auto connection = QObject::connect(&manager, &harken::studio::ProjectManager::itemPropertyChanged,
         &manager, [&](harken::studio::ProjectItem*, const QString&, const QObject*) { observations.push_back(snapshot()); });
     const auto disconnect = qScopeGuard([&] { QObject::disconnect(connection); });
-    QJsonObject args{{"authoring_handle", static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(smooth_))},
+    QJsonObject args{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                      {"property", "range"}, {"value", QJsonArray{20.0, 60.0}}};
     const auto pending = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"), args);
     EXPECT_FALSE(pending.success);
@@ -433,7 +432,7 @@ TEST_F(VariableRehearsalInspectorTest, FixedBindingDomainsPreserveEndpointExtens
     const auto original = *mix->bindings.find(binding.runtimeId());
     for (const auto bounds : {QJsonArray{0.0, 300.0}, QJsonArray{10.0, 20.0}, QJsonArray{250.0, 300.0}}) {
         const auto result = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            QJsonObject{{"authoring_handle", static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(smooth_))},
+            QJsonObject{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                          {"property", "range"}, {"value", bounds}, {"range_policy", "fix"}});
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
         const auto* updated = mix->bindings.find(binding.runtimeId());
@@ -457,7 +456,7 @@ TEST_F(VariableRehearsalInspectorTest, FixedBindingDomainsPreserveEndpointExtens
     ASSERT_TRUE(mix->bindings.upsert(binding));
     const auto before = mix->bindings.toJson();
     const auto declaration = variable->toJson();
-    QJsonObject args{{"authoring_handle", static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(smooth_))},
+    QJsonObject args{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                      {"property", "range"}, {"value", QJsonArray{0.0, 300.0}}};
     const auto pending = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"), args);
     EXPECT_EQ(pending.errorCode, QStringLiteral("VARIABLE_RANGE_POLICY_REQUIRED"));
@@ -491,7 +490,7 @@ TEST_F(VariableRehearsalInspectorTest, RangePoliciesKeepDiscreteWritesLegalWitho
     harken::studio::UndoRedoManager::instance().clear();
     for (const auto& policy : {QStringLiteral("stretch"), QStringLiteral("fix")}) {
         const auto declaration = variable->toJson();
-        QJsonObject args{{"authoring_handle", static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(smooth_))},
+        QJsonObject args{{"id", smooth_->guid().toString(QUuid::WithoutBraces)},
                          {"property", "range"}, {"value", QJsonArray{1.0, 8.0}}, {"range_policy", policy}};
         const auto blocked = harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"), args);
         EXPECT_EQ(blocked.errorCode, QStringLiteral("VARIABLE_RANGE_CONFLICT"));

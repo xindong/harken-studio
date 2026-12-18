@@ -64,9 +64,8 @@ bool validatePlaybackRoots(const std::vector<const ProjectItem*>& roots, QString
     QSet<const ProjectItem*> visited;
     std::vector<const ProjectItem*> owners;
     const auto collect = [&](auto&& self, const ProjectItem* item,
-                             const ProjectItem* parent) -> bool {
-        if (!item || visited.contains(item) || item->parent() != parent
-            || item->guid().isNull() || targets.contains(item->guid())) {
+                             const ProjectItem*) -> bool {
+        if (!item || visited.contains(item)) {
             if (error)
                 *error = QStringLiteral("Invalid candidate object tree at '%1' (%2)")
                              .arg(item ? item->name() : QStringLiteral("<null>"),
@@ -74,7 +73,8 @@ bool validatePlaybackRoots(const std::vector<const ProjectItem*>& roots, QString
             return false;
         }
         visited.insert(item);
-        targets.insert(item->guid(), item);
+        if (!item->guid().isNull() && !targets.contains(item->guid()))
+            targets.insert(item->guid(), item);
         owners.push_back(item);
         for (const auto& child : item->children())
             if (!self(self, child.get(), item)) return false;
@@ -83,7 +83,16 @@ bool validatePlaybackRoots(const std::vector<const ProjectItem*>& roots, QString
     for (const auto* root : roots)
         if (!collect(collect, root, root->parent()))
             return false;
+    return validatePlaybackIndex(owners, targets, error, code);
+}
 
+}
+
+bool validatePlaybackIndex(const std::vector<const ProjectItem*>& owners,
+                           const QHash<QUuid, const ProjectItem*>& targets,
+                           QString* error, PlaybackReferenceError* code)
+{
+    if (code) *code = PlaybackReferenceError::InvalidStructure;
     for (const ProjectItem* owner : owners) {
         const auto check = [&](const QUuid& guid, const QString& record) {
             QString reason;
@@ -130,8 +139,6 @@ bool validatePlaybackRoots(const std::vector<const ProjectItem*>& roots, QString
         }
     }
     return true;
-}
-
 }
 
 bool validatePlaybackReferences(const ProjectData& project, QString* error,

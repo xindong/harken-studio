@@ -59,6 +59,8 @@ public:
     const ProjectUpgradeResult& upgradeResult() const { return upgradeResult_; }
     void recordLoadedDocument(const QString& path, const QByteArray& bytes);
     const QHash<QString, QByteArray>& loadedDocuments() const { return loadedDocuments_; }
+    bool takeCachedDocument(const QString& path, QByteArray* bytes, QJsonObject* object);
+    static QByteArray hashLoadedDocuments(const QHash<QString, QByteArray>& documents);
 
 
     QJsonObject projectItemToJson(const ProjectItem& item, bool includeChildren = true) const;
@@ -158,8 +160,16 @@ private:
     QString pendingSaveFilePath_;
     QByteArray pendingSaveBytes_;
     QJsonObject pendingSaveHeader_;
+    struct IngestedDocument
+    {
+        QByteArray bytes;
+        QJsonObject object;
+    };
+
+    static QString documentKey(const QString& path);
     ProjectUpgradeResult upgradeResult_;
     QHash<QString, QByteArray> loadedDocuments_;
+    QHash<QString, IngestedDocument> ingestedDocuments_;
     mutable QHash<QUuid, ReferenceTarget> referencesByGuid_;
     mutable QHash<QString, QUuid> callableNames_;
     mutable QHash<QUuid, ParentRef> parentOverrides_;

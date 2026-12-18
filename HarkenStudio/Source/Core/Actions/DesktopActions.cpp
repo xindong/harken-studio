@@ -4,6 +4,7 @@
 #include "../CurveSelection.h"
 #include "../AttenuationStore.h"
 #include "ActionSelectors.h"
+#include "../ObjectCommand.h"
 #include "../../MainWindow.h"
 #include "../../Widgets/Blueprint/BlueprintCanvasWidget.h"
 #include "../../Widgets/ProjectExplorer/ProjectExplorer.h"
@@ -67,16 +68,16 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
 
         QString path = args["path"].toString().trimmed();
         if (path.isEmpty())
-            return {false, {}, "INVALID_ARGS", "path is required"};
+            return {false, {}, "INVALID_ARGUMENTS", "path is required"};
 
         ProjectData* project = projectManager->currentProject();
         if (!project)
             return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-        ProjectItem* item = findItemByPathInProject(project, path);
+        const auto resolved = resolveObject(project, path);
+        ProjectItem* item = resolved.item;
         if (!item)
-            return {false, {}, "ITEM_NOT_FOUND",
-                    QString("Item '%1' not found").arg(path)};
+            return {false, {}, resolved.code, resolved.message};
 
         Q_ASSERT(QThread::currentThread() == projectExplorer->thread());
 
@@ -101,7 +102,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             qint64 outputNode = args["output_node"].toInteger(-1);
             qint64 inputNode = args["input_node"].toInteger(-1);
             if (outputNode < 0 || inputNode < 0)
-                return {false, {}, "INVALID_ARGS", "output_node and input_node are required"};
+                return {false, {}, "INVALID_ARGUMENTS", "output_node and input_node are required"};
 
             if (auto* bp = findBlueprintCanvas()) {
                 auto* project = ProjectManager::instance().currentProject();
@@ -133,7 +134,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                         SendType sendType;
                         bool duckTarget;
                         if (!readBlueprintSendRoute(args, sendType, duckTarget))
-                            return {false, {}, "INVALID_ARGS", "Invalid send_type or duck_target"};
+                            return {false, {}, "INVALID_ARGUMENTS", "Invalid send_type or duck_target"};
                         auto r = bp->connectNodes(fromGuid, toGuid,
                                                   edgeType, outputKind, inputKind, sendType, duckTarget);
                         if (!r.success) {
@@ -160,7 +161,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             qint64 outputNode = args["output_node"].toInteger(-1);
             qint64 inputNode = args["input_node"].toInteger(-1);
             if (outputNode < 0 || inputNode < 0)
-                return {false, {}, "INVALID_ARGS", "output_node and input_node are required"};
+                return {false, {}, "INVALID_ARGUMENTS", "output_node and input_node are required"};
 
             if (auto* bp = findBlueprintCanvas()) {
                 auto* project = ProjectManager::instance().currentProject();
@@ -191,7 +192,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                         SendType sendType;
                         bool duckTarget;
                         if (!readBlueprintSendRoute(args, sendType, duckTarget))
-                            return {false, {}, "INVALID_ARGS", "Invalid send_type or duck_target"};
+                            return {false, {}, "INVALID_ARGUMENTS", "Invalid send_type or duck_target"};
                         if (!bp->disconnectNodes(fromGuid, toGuid,
                                                   edgeType, outputKind, inputKind, sendType, duckTarget)) {
                             return {false, {}, "BLUEPRINT_DISCONNECT_FAILED",
@@ -216,9 +217,9 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
     manager.setActionHandler("set_node_override", [](const QJsonObject& args) -> ActionResult {
             qint64 nodeId = args["node_id"].toInteger(-1);
             if (nodeId < 0)
-                return {false, {}, "INVALID_ARGS", "node_id is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "node_id is required"};
             if (!args.contains("override"))
-                return {false, {}, "INVALID_ARGS", "override (bool) is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "override (bool) is required"};
             const bool ov = args["override"].toBool();
 
             auto* bp = findBlueprintCanvas();
@@ -241,7 +242,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             else if (d == QLatin1String("TB")) dir = CanvasFlowDirection::TB;
             else if (d == QLatin1String("BT")) dir = CanvasFlowDirection::BT;
             else {
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         "direction must be one of LR/RL/TB/BT"};
             }
             auto* bp = findBlueprintCanvas();
@@ -281,7 +282,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
             const auto idValue = args.value("bus_id");
             const qint64 id = idValue.toInteger(-1);
             if (!idValue.isDouble() || id < 0 || id > UINT32_MAX || idValue.toDouble() != id)
-                return {false, {}, "INVALID_ARGS", "bus_id must be an unsigned 32-bit integer"};
+                return {false, {}, "INVALID_ARGUMENTS", "bus_id must be an unsigned 32-bit integer"};
             const auto busId = static_cast<uint32_t>(id);
             ProjectItem* busItem = LegacySessionHandles::findBusInCurrentProject(busId);
             if (!busItem || !busItem->comp<VBus>())
@@ -309,7 +310,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 layoutName = sel.name;
             }
             if (layoutName.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Layout name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "Layout name is required"};
             const auto* builtin = harken::studio::BuiltinLayouts::findByToken(layoutName);
             if (!builtin)
                 return {false, {}, "INVALID_LAYOUT", QString("Unknown layout: %1").arg(layoutName)};
@@ -351,7 +352,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 panelName = sel.name;
             }
             if (panelName.isEmpty())
-                return {false, {}, "INVALID_ARGS", "name is required (panel objectName)"};
+                return {false, {}, "INVALID_ARGUMENTS", "name is required (panel objectName)"};
             QVariantMap current;
             for (const QVariantMap& summary : mainWindow->workspaceWindowSummaries()) {
                 if (workspaceWindowSelectorMatches(
@@ -403,9 +404,9 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
             const QUuid guid = QUuid::fromString(guidText);
             if (!guidText.isEmpty() && guid.isNull())
-                return {false, {}, "INVALID_ARGS", "guid must be a valid UUID"};
+                return {false, {}, "INVALID_ARGUMENTS", "guid must be a valid UUID"};
             if (guid.isNull() && attenuationName.isEmpty())
-                return {false, {}, "INVALID_ARGS", "name or guid is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "name or guid is required"};
             const auto* attenuation = AttenuationStore::find(project, guid, attenuationName);
             if (!attenuation)
                 return {false, {}, "NOT_FOUND", "Attenuation not found"};
@@ -431,7 +432,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 name = sel.name;
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGS", "name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "name is required"};
             QString filePath;
             if (!mainWindow->saveNamedLayout(name, &filePath))
                 return {false, {}, "FILE_WRITE_ERROR", "Cannot write layout file"};
@@ -447,7 +448,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 name = sel.name;
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGS", "name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "name is required"};
             if (!mainWindow->loadNamedLayout(name))
                 return {false, {}, "LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name)};
             return {true, QJsonObject{{"name", name}, {"loaded", true}}};
@@ -462,7 +463,7 @@ void registerDesktopEditorCommands(const DesktopEditorCommandContext& context)
                 name = sel.name;
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGS", "name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "name is required"};
             if (!mainWindow->deleteNamedLayout(name))
                 return {false, {}, "LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name)};
             return {true, QJsonObject{{"name", name}, {"deleted", true}}};

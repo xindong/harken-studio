@@ -15,7 +15,6 @@
 #include "Core/AssetPipeline/AudioImportTarget.h"
 #include "SignalChainSource.h"
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AssetPipeline/AudioImportGate.h"
 #include "Core/AssetPipeline/AssetRegistry.h"
 #include "Core/AssetPipeline/MediaPool.h"
@@ -1332,8 +1331,8 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
     args.insert(QStringLiteral("files"),  filesJson);
     if (const auto* targetItem = targetContainerGuid.isNull()
             ? nullptr : ProjectManager::instance().findItemByGuid(targetContainerGuid)) {
-        args.insert(QStringLiteral("target_container_id"),
-                    static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(targetItem)));
+        args.insert(QStringLiteral("parent_id"),
+                    targetItem->guid().toString(QUuid::WithoutBraces));
     }
     const ActionResult result =
         ActionManager::instance().execute(QStringLiteral("import_audio_files"), args);
@@ -1347,9 +1346,9 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
         .arg(result.data.value(QStringLiteral("success_count")).toInt()).arg(failed));
 
     QList<ProjectItem*> created;
-    for (const auto& value : result.data.value(QStringLiteral("created_authoring_handles")).toArray()) {
-        if (auto* item = LegacySessionHandles::findItemInCurrentProject(
-                static_cast<uint32_t>(value.toInteger())))
+    for (const auto& value : result.data.value(QStringLiteral("items")).toArray()) {
+        const QString id = value.toObject().value(QStringLiteral("id")).toString();
+        if (auto* item = ProjectManager::instance().findItemByGuid(QUuid::fromString(id)))
             created.push_back(item);
     }
     if (!created.isEmpty()) {

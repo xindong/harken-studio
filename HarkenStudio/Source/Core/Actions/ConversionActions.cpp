@@ -1,4 +1,5 @@
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../CommandArgumentValidator.h"
 #include "../CommandSchemas.h"
 #include "../ConversionEditing.h"
@@ -70,9 +71,9 @@ QJsonObject describeConfig(const ConversionConfig& config)
 QJsonObject describePreset(const ProjectData& project, const ProjectItem& item)
 {
     auto result = describeConfig(item.comp<VConversion>()->config);
-    result.insert("guid", item.guid().toString(QUuid::WithoutBraces));
-    result.insert("name", item.name());
-    result.insert("path", project.itemPath(&item));
+    const auto identity = objectIdentity(&project, &item);
+    for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
+        result.insert(it.key(), it.value());
     return result;
 }
 
@@ -101,7 +102,11 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         else if (folder.startsWith(QStringLiteral("Conversions/"))) folder.remove(0, 12);
         if (!folder.isEmpty() && !project->findFolderByPath(QStringLiteral("Conversions"), folder))
             return invalid(QStringLiteral("folder must identify an existing Conversions directory"));
-        auto* item = manager.createItem(nullptr, requestedName, ProjectItem::Type::Conversion, folder);
+        const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
+        if (!requested.code.isEmpty())
+            return failure(requested.code, requested.message);
+        auto* item = manager.createItem(nullptr, requestedName, ProjectItem::Type::Conversion, folder, {}, nullptr,
+            VariableKind::Smooth, requested.present ? requested.guid : QUuid{});
         if (!item) return failure(QStringLiteral("CREATE_CONVERSION_FAILED"), QStringLiteral("Cannot create Conversion preset"));
         return success(describePreset(*project, *item));
     }
@@ -114,12 +119,19 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
     }
     const bool objectCommand = name == QStringLiteral("set_object_conversion")
         || name == QStringLiteral("get_effective_conversion");
-    const auto selected = resolveProjectSelector(project,
-        args.value(objectCommand ? QStringLiteral("object") : QStringLiteral("conversion")).toString(),
-        objectCommand ? std::nullopt : std::optional{ProjectItem::Type::Conversion});
-    if (!selected.ok)
-        return failure(selected.errorCode, selected.errorMessage, {{"candidates", selected.candidates}});
-    auto* item = selected.item;
+    ProjectItem* item = nullptr;
+    if (objectCommand) {
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+        if (!resolved.item)
+            return failure(resolved.code, resolved.message);
+        item = resolved.item;
+    } else {
+        const auto selected = resolveProjectSelector(project, args.value(QStringLiteral("conversion")).toString(),
+            ProjectItem::Type::Conversion);
+        if (!selected.ok)
+            return failure(selected.errorCode, selected.errorMessage, {{"candidates", selected.candidates}});
+        item = selected.item;
+    }
     if (objectCommand && !PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(item->type))
         return invalid(QStringLiteral("Object does not support Conversion settings"));
     if (name == QStringLiteral("get_conversion_fields"))
@@ -177,10 +189,10 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         const auto* group = platform ? (found == groups.platforms.end() ? nullptr : &found->second) : &groups.shared;
         const auto local = group && group->localHistory
             ? group->localHistory->settingsRef : harken::studio::project_schema::AuthoringGuid{};
-        QJsonObject result{{"object", item->guid().toString(QUuid::WithoutBraces)},
-            {"inherit", group && group->mode == FieldGroupMode::Inherit},
-            {"settings", harken::studio::project_schema::IsNull(local) ? QJsonValue(QJsonValue::Null)
-                : QJsonValue(fromFieldGroupGuid(local).toString(QUuid::WithoutBraces))}};
+        QJsonObject result = objectIdentity(project, item);
+        result.insert(QStringLiteral("inherit"), group && group->mode == FieldGroupMode::Inherit);
+        result.insert(QStringLiteral("settings"), harken::studio::project_schema::IsNull(local) ? QJsonValue(QJsonValue::Null)
+            : QJsonValue(fromFieldGroupGuid(local).toString(QUuid::WithoutBraces)));
         if (platform) result.insert(QStringLiteral("platform_id"), ProjectPlatformSemantics::idString(*platform));
         return success(result);
     }
@@ -218,12 +230,13 @@ ActionResult execute(ProjectManager& manager, const QString& name, const QJsonOb
         const auto resolved = ReferenceSlotResolution::resolveEffectiveConversion(
             ReferenceSlotResolution::buildResolutionScope(*project, item, toFieldGroupGuid(*platform)));
         if (!resolved.valid) return invalid(resolved.error);
-        QJsonObject result{{"object", item->guid().toString(QUuid::WithoutBraces)},
-            {"platform_id", ProjectPlatformSemantics::idString(*platform)},
-            {"conversion", resolved.target ? QJsonValue(resolved.target->guid().toString(QUuid::WithoutBraces))
-                : QJsonValue(QJsonValue::Null)},
-            {"owner", resolved.owner ? QJsonValue(resolved.owner->guid().toString(QUuid::WithoutBraces))
-                : QJsonValue(QJsonValue::Null)}, {"sample_rate", QJsonValue(QJsonValue::Null)}};
+        QJsonObject result = objectIdentity(project, item);
+        result.insert(QStringLiteral("platform_id"), ProjectPlatformSemantics::idString(*platform));
+        result.insert(QStringLiteral("conversion"), resolved.target ? QJsonValue(resolved.target->guid().toString(QUuid::WithoutBraces))
+            : QJsonValue(QJsonValue::Null));
+        result.insert(QStringLiteral("owner"), resolved.owner ? QJsonValue(resolved.owner->guid().toString(QUuid::WithoutBraces))
+            : QJsonValue(QJsonValue::Null));
+        result.insert(QStringLiteral("sample_rate"), QJsonValue(QJsonValue::Null));
         if (resolved.target) result.insert(QStringLiteral("preset"), describePreset(*project, *resolved.target));
         if (item->type == ProjectItem::Type::Sound) {
             const auto* source = SoundSourceEditing::activeSource(*item, *platform,

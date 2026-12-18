@@ -3,7 +3,6 @@
 #include "Widgets/Inspector/TrackInspectorSchema.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/AuthoringPolicy.h"
 #include "Core/Components/VSegment.h"
 #include "Core/Components/VTrack.h"
@@ -187,7 +186,7 @@ private:
         auto* track = boundItem();
         if (!track) return false;
         return ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(track))},
+            {{QStringLiteral("id"), track->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("clips")},
              {QStringLiteral("value"), clips.toJsonObject()}}, ActionSource::GUI, this).success;
     }

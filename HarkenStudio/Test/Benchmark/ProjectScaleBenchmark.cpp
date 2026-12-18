@@ -1,5 +1,4 @@
 #include "Core/AssetPipeline/AssetRegistry.h"
-#include "Core/Components/VSound.h"
 #include "Core/FieldGroupDerivedView.h"
 #include "Core/FieldGroupEditing.h"
 #include "Core/FieldGroupProjectAdapter.h"
@@ -8,16 +7,14 @@
 #include "Core/ObjectRegistry.h"
 #include "Core/PlaybackReferenceValidation.h"
 #include "Core/ProjectContract.h"
-#include "Core/ProjectIndex.h"
 #include "Core/ProjectItemSaveState.h"
 #include "Core/ProjectManager.h"
 #include "Core/ProjectPlatform.h"
 #include "Core/ProjectSerializer.h"
-#include "Core/SoundSourceSemantics.h"
 #include "Core/UndoCommands.h"
 #include "Core/VariableSemantics.h"
-#include "Tooling/Harkenizer/Core/ProjectLoader.h"
-#include "Tooling/Harkenizer/Core/ProjectLoaderPrivate.h"
+#include "Core/ProjectLoader.h"
+#include "Core/ProjectLoaderPrivate.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -139,12 +136,7 @@ PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& 
         projectRoot, prepared.project->sourceAssets, prepared.assets, true) || !registryLoaded;
     const double assetReconcileMs = elapsedMs(stageTimer);
 
-    stageTimer.restart();
-    prepared.index = std::make_unique<ProjectIndex>();
-    if (!prepared.upgradePending)
-        prepared.index->loadFromCache(projectRoot);
-    prepared.index->scanProjectRoot(projectRoot);
-    const double projectIndexMs = elapsedMs(stageTimer);
+    const double projectIndexMs = 0.0;
 
     stageTimer.restart();
     QString bucketErr;
@@ -220,29 +212,18 @@ PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& 
         QHash<uint32_t, AssetInfo*> assetsById;
         for (auto& asset : prepared.assets)
             assetsById.insert(asset.sourceID, &asset);
-        std::function<void(const ProjectItem*, const QString&)> collect =
-            [&](const ProjectItem* item, const QString& ownerGuid) {
-                if (!item)
-                    return;
-                if (const auto* sound = item->type == ProjectItem::Type::Sound ? item->comp<VSound>() : nullptr) {
-                    for (const auto* set : SoundSourceSemantics::sourceSets(sound->sources)) {
-                        for (const SoundSourceDef& source : set->entries) {
-                            if (source.sourceId == 0)
-                                continue;
-                            auto* asset = assetsById.value(source.sourceId);
-                            if (asset && asset->ownerObjectGuid.isEmpty())
-                                asset->ownerObjectGuid = ownerGuid;
-                        }
-                    }
-                }
-                for (const auto& child : item->children())
-                    collect(child.get(), ownerGuid);
-            };
-        for (const auto* binding : prepared.project->allFileBindings()) {
-            if (!binding || !binding->rootItem)
-                continue;
-            collect(binding->rootItem.get(),
-                    binding->rootItem->guid().toString(QUuid::WithoutBraces));
+        const ObjectRegistry& registry = prepared.project->registry();
+        for (const ProjectItem* sound : registry.itemsOfType(ProjectItem::Type::Sound)) {
+            if (!sound) continue;
+            const ProjectItem* root = sound;
+            while (root->parent()) root = root->parent();
+            const QString ownerGuid = root->guid().toString(QUuid::WithoutBraces);
+            for (const uint32_t sourceId : registry.mediaReferencesFrom(sound->guid())) {
+                if (sourceId == 0) continue;
+                auto* asset = assetsById.value(sourceId);
+                if (asset && asset->ownerObjectGuid.isEmpty())
+                    asset->ownerObjectGuid = ownerGuid;
+            }
         }
     }
     const double folderAndViewsMs = elapsedMs(stageTimer);
@@ -252,7 +233,7 @@ PreparedProject prepareProjectMeasured(const QString& projectPath, QJsonObject& 
     IntegrityScanner::Report cached;
     const bool hasCached = !prepared.upgradePending
         && prepared.integrityScanner->loadFromCache(projectRoot, cached);
-    const QByteArray indexHash = prepared.index->contentHash();
+    const QByteArray indexHash = ProjectSerializer::hashLoadedDocuments(prepared.loadedDocuments);
     if (!prepared.rebuildAssetRegistry && hasCached
         && !indexHash.isEmpty() && cached.indexHash == indexHash) {
         prepared.integrityReport = std::move(cached);

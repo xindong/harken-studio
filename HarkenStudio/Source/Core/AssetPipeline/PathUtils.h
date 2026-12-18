@@ -29,8 +29,6 @@ public:
 
     static QString getDotCacheDir(const QString& projectRoot);
 
-    static QString getProjectIndexCacheDir(const QString& projectRoot);
-
     static QString getAssetRegistryCacheDir(const QString& projectRoot);
     static QString assetRegistryFilePath(const QString& projectRoot);
 
@@ -59,7 +57,6 @@ public:
     static constexpr const char* AUDIO_SOURCES_DIR = "AudioSources";
 
     static constexpr const char* DOT_CACHE_DIR = ".cache";
-    static constexpr const char* PROJECT_INDEX_SUBDIR = "project_index";
     static constexpr const char* ASSET_REGISTRY_SUBDIR = "asset_registry";
     static constexpr const char* MEDIA_CACHE_SUBDIR = "media";
     static constexpr const char* WAVEFORM_CACHE_SUBDIR = "waveforms";

@@ -1,6 +1,8 @@
 #include "CommandArgumentValidator.h"
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
 #include "ActionManager.h"
+#include "../UndoCommands.h"
 #include "../ActionStepEditing.h"
 #include "../Components/VAudio.h"
 #include "../Components/VMixNode.h"
@@ -31,24 +33,18 @@ void IPCServer::registerEditorHandlers()
     commandHandlers_["redo"] = [this](const QJsonObject& args) { return handleRedo(args); };
     commandHandlers_["can_undo"] = [this](const QJsonObject& args) { return handleCanUndo(args); };
     commandHandlers_["can_redo"] = [this](const QJsonObject& args) { return handleCanRedo(args); };
-    commandHandlers_["preview_actions"] = [](const QJsonObject& args) { return ActionManager::instance().preview(args); };
-    commandHandlers_["confirm_actions"] = [](const QJsonObject& args) { return ActionManager::instance().confirm(args); };
-    commandHandlers_["apply_actions"] = [](const QJsonObject& args) { return ActionManager::instance().apply(args); };
-    commandHandlers_["rollback_actions"] = [](const QJsonObject& args) { return ActionManager::instance().rollback(args); };
-    commandHandlers_["get_action_tx"] = [](const QJsonObject& args) { return ActionManager::instance().getTransaction(args); };
-
     commandHandlers_["query"] = [this](const QJsonObject& args) { return handleQuery(args); };
     commandHandlers_["batch"] = [this](const QJsonObject& args) { return handleBatch(args); };
 
     commandHandlers_["search_fulltext"] = [this](const QJsonObject& args) -> QJsonObject {
         QString query = args["query"].toString();
         if (query.isEmpty())
-            return errorResponse("INVALID_ARGS", "query is required");
+            return errorResponse("INVALID_ARGUMENTS", "query is required");
         int maxResults = args["max_results"].toInt(100);
 
         auto* project = ProjectManager::instance().currentProject();
         if (!project)
-            return errorResponse("NO_PROJECT", "No project open");
+            return errorResponse("NO_PROJECT_OPEN", "No project open");
 
         if (!vqlEngine_)
             return errorResponse("NO_ENGINE", "VQL engine not available");
@@ -138,7 +134,7 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
     QString name = args["name"].toString();
     if (name.isEmpty())
     {
-        return errorResponse("INVALID_ARGS",
+        return errorResponse("INVALID_ARGUMENTS",
                              "Action name is required",
                              "Provide a 'name' parameter with the action path or name.");
     }
@@ -146,7 +142,14 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
     ProjectData* project = projectManager_->currentProject();
     if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
 
-    ProjectItem* actionItem = findItemByPathInProject(project, name);
+    ProjectItem* actionItem = nullptr;
+    const auto resolved = resolveObject(project, name);
+    if (resolved.item)
+        actionItem = resolved.item;
+    else if (resolved.code == QLatin1String("INVALID_REFERENCE"))
+        actionItem = const_cast<ProjectItem*>(project->registry().callable(ProjectItem::Type::Action, name));
+    else
+        return errorResponse(resolved.code, resolved.message);
     if (!actionItem ||
         actionItem->type != ProjectItem::Type::Action)
     {
@@ -166,28 +169,24 @@ QJsonObject IPCServer::handleGetActionDefinition(const QJsonObject& args)
             const ProjectItem* target = project ? project->registry().item(action.targetGuid) : nullptr;
             QJsonObject actionObj;
             actionObj["type"] = action.typeString();
-            actionObj["target"] = target ? target->name() : QString();
-            actionObj["target_object_id"] = static_cast<qint64>(LegacySessionHandles::handleFor(project, target));
+            if (target)
+                actionObj["target"] = objectIdentity(project, target);
             actionObj["delay"] = static_cast<double>(action.delay);
             actionObj["fade_time"] = static_cast<double>(action.fadeTime);
             actionsArray.append(actionObj);
         }
     }
 
-    return successResponse(QJsonObject{
-        {"name", actionItem->name()},
-        {"found", true},
-        {"actions", actionsArray},
-        {"steps", actionComponent ? ActionStepEditing::stepsToJson(actionComponent->steps) : QJsonArray{}},
-        {"object_id", static_cast<qint64>(itemShortID(actionItem))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, actionItem))}
-    });
+    QJsonObject info = objectIdentity(project, actionItem);
+    info.insert(QStringLiteral("found"), true);
+    info.insert(QStringLiteral("actions"), actionsArray);
+    info.insert(QStringLiteral("steps"), actionComponent ? ActionStepEditing::stepsToJson(actionComponent->steps) : QJsonArray{});
+    return successResponse(info);
 }
 
 
 QJsonObject IPCServer::handleListActions(const QJsonObject& args)
 {
-    Q_UNUSED(args);
     
     if (!projectManager_ || !projectManager_->isProjectOpen())
     {
@@ -202,7 +201,7 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
     std::function<void(const ProjectItem*)> collect = [&](const ProjectItem* item) {
         if (!item) return;
         if (item->type == ProjectItem::Type::Action)
-            actions.append(item->name());
+            actions.append(objectIdentity(project, item));
         for (const auto& child : item->children())
             collect(child.get());
     };
@@ -210,7 +209,11 @@ QJsonObject IPCServer::handleListActions(const QJsonObject& args)
         if (binding && binding->rootItem) collect(binding->rootItem.get());
     }
 
-    return successResponse(QJsonObject{{"actions", actions}});
+    const quint64 revision = project->registry().revision();
+    const auto page = readPage(args, revision);
+    if (page.revisionChanged)
+        return errorResponse(QStringLiteral("REVISION_CHANGED"), QStringLiteral("The project revision changed"));
+    return successResponse(paginateItems(actions, page, revision));
 }
 
 
@@ -297,7 +300,7 @@ QJsonObject IPCServer::handleQuery(const QJsonObject& args)
 
     auto* project = ProjectManager::instance().currentProject();
     if (!project)
-        return errorResponse("NO_PROJECT", "No project is loaded");
+        return errorResponse("NO_PROJECT_OPEN", "No project is loaded");
 
     vqlEngine_->setProject(project);
 
@@ -323,50 +326,58 @@ QJsonObject IPCServer::handleQuery(const QJsonObject& args)
 
 QJsonObject IPCServer::handleBatch(const QJsonObject& args)
 {
-    QJsonArray commands = args["commands"].toArray();
+    const QJsonArray commands = args.value(QStringLiteral("commands")).toArray();
     if (commands.isEmpty())
-        return errorResponse("INVALID_BATCH", "Missing or empty 'commands' array");
+        return errorResponse("INVALID_ARGUMENTS", "commands must contain at least one command");
 
     for (qsizetype index = 0; index < commands.size(); ++index) {
-        const auto request = commands[index].toObject();
-        const auto name = request.value("cmd").toString();
-        if (name == "batch")
-            return errorResponse("INVALID_ARGUMENTS", QString("args.commands[%1]: nested batches are not supported; flatten the command list.").arg(index));
+        const auto request = commands.at(index).toObject();
+        const auto name = request.value(QStringLiteral("cmd")).toString();
+        if (name == QLatin1String("batch"))
+            return errorResponse("NOT_BATCHABLE", QStringLiteral("Nested batch is not allowed"));
         const auto description = describeEditorCommand(name, this);
-        if (!description.value("registered").toBool())
-            return errorResponse("UNKNOWN_COMMAND", QString("args.commands[%1].cmd: unknown command '%2'; no commands were executed.").arg(index).arg(name));
-        const auto schema = description.value("inputSchema").toObject();
-        if (schema.isEmpty())
-            return errorResponse("COMMAND_CONTRACT_MISSING", QString("Command '%1' has no argument contract.").arg(name));
+        if (!description.value(QStringLiteral("registered")).toBool())
+            return errorResponse("INVALID_ARGUMENTS",
+                QStringLiteral("Unknown command '%1'").arg(name));
+        const bool readOnly = isReadOnlyCommand(name);
+        const ActionDef* action = ActionManager::instance().findAction(name);
+        if (!readOnly && !(action && action->undoable))
+            return errorResponse("NOT_BATCHABLE",
+                QStringLiteral("Command '%1' cannot run inside a batch").arg(name));
+        const auto schema = description.value(QStringLiteral("inputSchema")).toObject();
         QString error;
-        if (!validateCommandArguments(request.value("args").toObject(), schema, &error))
-            return errorResponse("INVALID_ARGUMENTS", QString("args.commands[%1] (%2): %3; no commands were executed.").arg(index).arg(name, error));
+        if (!schema.isEmpty()
+            && !validateCommandArguments(request.value(QStringLiteral("args")).toObject(), schema, &error))
+            return errorResponse("INVALID_ARGUMENTS", error);
     }
 
-    const bool stopOnError = args.value("stop_on_error").toBool(true);
+    const QString label = args.value(QStringLiteral("label")).toString(QStringLiteral("Batch"));
+    UndoRedoManager::instance().beginMacro(label);
     QJsonArray results;
-    int succeeded = 0, failed = 0;
-    for (const auto& value : commands) {
-        const auto request = value.toObject();
-        const auto name = request.value("cmd").toString();
-        auto response = handleCommand(name, request.value("args").toObject());
-        response.insert("command", name);
-        response.insert("index", results.size());
+    for (qsizetype index = 0; index < commands.size(); ++index) {
+        const auto request = commands.at(index).toObject();
+        const auto name = request.value(QStringLiteral("cmd")).toString();
+        auto response = handleCommand(name, request.value(QStringLiteral("args")).toObject());
+        response.insert(QStringLiteral("command"), name);
+        response.insert(QStringLiteral("index"), static_cast<int>(index));
         results.append(response);
-        if (response.value("status") == "ok") ++succeeded;
-        else {
-            ++failed;
-            if (stopOnError) break;
-        }
+        if (response.value(QStringLiteral("status")) == QLatin1String("ok"))
+            continue;
+        UndoRedoManager::instance().cancelMacro();
+        QJsonObject failure = errorResponse("BATCH_FAILED",
+            QStringLiteral("Command %1 failed").arg(index));
+        failure.insert(QStringLiteral("index"), static_cast<int>(index));
+        failure.insert(QStringLiteral("command"), name);
+        failure.insert(QStringLiteral("error"), response);
+        failure.insert(QStringLiteral("results"), results);
+        return failure;
     }
-    const QJsonObject result{
-        {"results", results}, {"succeeded", succeeded}, {"failed", failed},
-        {"skipped", commands.size() - results.size()}, {"total", commands.size()}
-    };
-    if (failed == 0) return successResponse(result);
-    auto response = errorResponse("BATCH_FAILED", "One or more commands failed. Completed operations are retained; inspect results before retrying.");
-    response.insert("result", result);
-    return response;
+    UndoRedoManager::instance().endMacro();
+    const ProjectData* project = projectManager_ ? projectManager_->currentProject() : nullptr;
+    return successResponse(QJsonObject{
+        {QStringLiteral("results"), results},
+        {QStringLiteral("revision"), project ? static_cast<qint64>(project->registry().revision()) : 0}
+    });
 }
 
 
@@ -386,18 +397,17 @@ QJsonObject IPCServer::handleGetSignalChain(const QJsonObject& args)
     auto* project = ProjectManager::instance().currentProject();
     if (!project) {
         result["status"] = "error";
-        result["code"] = "HARKEN_ERR_NO_PROJECT";
+        result["code"] = "NO_PROJECT_OPEN";
         result["message"] = "No project is open";
         return result;
     }
 
-    QString path = args["path"].toString();
-    uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger());
-    ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
+    const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+    ProjectItem* item = resolved.item;
     if (!item) {
         result["status"] = "error";
-        result["code"] = "HARKEN_ERR_NOT_FOUND";
-        result["message"] = "Item not found";
+        result["code"] = resolved.code;
+        result["message"] = resolved.message;
         return result;
     }
 
@@ -425,27 +435,13 @@ QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
 {
     auto* project = ProjectManager::instance().currentProject();
     if (!project) {
-        return errorResponse("HARKEN_ERR_NO_PROJECT", "No project is open");
+        return errorResponse("NO_PROJECT_OPEN", "No project is open");
     }
 
-    uint32_t targetHandle = static_cast<uint32_t>(args["object_id"].toInteger());
-    ProjectItem* targetItem = nullptr;
-    if (targetHandle != 0) {
-        targetItem = findItemByLegacyHandle(project, targetHandle);
-    } else {
-        QString path = args["path"].toString();
-        if (!path.isEmpty()) {
-            targetItem = resolveItemByPathOrHandle(project, path, 0);
-            if (targetItem)
-                targetHandle = LegacySessionHandles::handleFor(project, targetItem);
-        }
-    }
-
-    if (targetHandle == 0) {
-        return errorResponse("HARKEN_ERR_MISSING_PARAM",
-                             "object_id or path required",
-                             "Provide object_id (uint32) or path (string)");
-    }
+    const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+    ProjectItem* targetItem = resolved.item;
+    if (!targetItem)
+        return errorResponse(resolved.code, resolved.message);
 
     const auto refs = targetItem
         ? ProjectManager::findReferencingActions(project, targetItem->guid())
@@ -455,8 +451,8 @@ QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
     for (const auto& ref : refs) {
         QJsonObject action;
         action["actionName"] = ref.actionName;
-        action["actionObjectID"] = static_cast<qint64>(
-            LegacySessionHandles::handleFor(project, ref.actionGuid));
+        if (const auto* actionItem = project->registry().item(ref.actionGuid))
+            action["action"] = objectIdentity(project, actionItem);
         action["actionType"] = ref.actionType;
         actions.append(action);
     }
@@ -464,7 +460,7 @@ QJsonObject IPCServer::handleGetReferencingActions(const QJsonObject& args)
     QJsonObject result;
     result["status"] = "ok";
     result["result"] = QJsonObject{
-        {"objectID", static_cast<qint64>(targetHandle)},
+        {"id", targetItem->guid().toString(QUuid::WithoutBraces).toLower()},
         {"count", static_cast<int>(refs.size())},
         {"actions", actions}
     };

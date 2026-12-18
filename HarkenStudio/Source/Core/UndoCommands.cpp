@@ -263,6 +263,12 @@ void UndoRedoManager::endMacro()
     undoStack_.endMacro();
 }
 
+void UndoRedoManager::cancelMacro()
+{
+    if (macroDepth_ > 0) --macroDepth_;
+    undoStack_.cancelMacro();
+}
+
 void UndoRedoManager::clear()
 {
     macroDepth_ = 0;
@@ -810,9 +816,10 @@ std::unique_ptr<TransactionalUndoCommand> makeMoveCommand(
 }
 
 CreateParentContainerCommand::CreateParentContainerCommand(
-    const QList<ProjectItem*>& items, ProjectItem::Type type, const QString& name)
+    const QList<ProjectItem*>& items, ProjectItem::Type type, const QString& name,
+    const QUuid& guid)
     : TransactionalUndoCommand(QObject::tr("New Parent"), nullptr, false)
-    , items_(items), type_(type), name_(name)
+    , items_(items), type_(type), name_(name), guid_(guid)
     , parent_(items.isEmpty() ? nullptr : items.front()->parent())
 {}
 
@@ -825,7 +832,8 @@ bool CreateParentContainerCommand::apply(bool redo)
         const bool first = !creation_;
         if (first) {
             creation_ = std::make_unique<UndoCommand>();
-            container_ = manager.createItem(parent_, name_, type_, {}, {}, creation_.get());
+            container_ = manager.createItem(parent_, name_, type_, {}, {}, creation_.get(),
+                                            VariableKind::Smooth, guid_);
             if (!container_) {
                 creation_.reset();
                 return false;

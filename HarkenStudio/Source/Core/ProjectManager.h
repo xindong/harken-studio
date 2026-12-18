@@ -16,7 +16,6 @@
 #include "BindingSemantics.h"
 #include "AssetPipeline/AssetTypes.h"
 #include "IntegrityScanner.h"
-#include "ProjectIndex.h"
 #include "TransitionRehearsal.h"
 #include "VariableRehearsal.h"
 #include "ItemTypeCatalog.h"
@@ -24,7 +23,7 @@
 #include "Tooling/Harkenizer/Core/PackExportSelection.h"
 #include "Components/VBus.h"
 #include "ProjectSerializer.h"
-#include "Tooling/Harkenizer/Core/ProjectLoader.h"
+#include "Core/ProjectLoader.h"
 #include "ProjectContract.h"
 #include "FileWatcher.h"
 #include "StartupProgress.h"
@@ -44,7 +43,6 @@ namespace harken::studio {
 
 class UndoCommand;
 
-class ProjectIndex;
 class ProjectInstance;
 class FolderSaveState;
 class ProjectItemSaveState;
@@ -267,7 +265,8 @@ public:
                             const QString& path = QString(),
                             const QString& bucketFolderHint = QString(),
                             UndoCommand* undoParent = nullptr,
-                            VariableKind variableKind = VariableKind::Smooth);
+                            VariableKind variableKind = VariableKind::Smooth,
+                            const QUuid& guid = {});
     ProjectItem* createTrackWithClip(ProjectItem* segment, const QString& name, Clip clip);
     ProjectItem* createAudioItem(ProjectItem* parent, const QString& name, const QString& relativePath, uint32_t sourceID);
     // Root-level counterpart of createAudioItem: does not push an undo command.
@@ -331,7 +330,8 @@ public:
 
     ProjectItem* createParentContainer(const QList<ProjectItem*>& selection,
                                        ProjectItem::Type containerType,
-                                       const QString& name);
+                                       const QString& name,
+                                       const QUuid& guid = {});
 
     ProjectItem* createActionTargeting(ProjectItem* target,
                                       VActionStep::Type actionType,
@@ -637,7 +637,8 @@ private:
                                 ProjectItem::Type type, const QString& path,
                                 const QString& bucketFolderHint, UndoCommand* undoParent,
                                 const Clip* initialClip,
-                                VariableKind variableKind = VariableKind::Smooth);
+                                VariableKind variableKind = VariableKind::Smooth,
+                                const QUuid& guid = {});
     static std::unique_ptr<ProjectSaveBaseline> captureSaveBaseline(
         ProjectData& project, ProjectItemSaveState& itemSaveState,
         const QHash<QString, QByteArray>& loadedDocuments,
@@ -662,7 +663,6 @@ private:
     std::unique_ptr<ProjectSerializer> m_clipboardSerializer;
 
     bool isMonoRootBucketRoot(const ProjectItem* item) const;
-    std::unique_ptr<harken::studio::ProjectIndex> m_projectIndex;
     std::unique_ptr<harken::studio::IntegrityScanner> m_integrityScanner;
     FileWatcher m_fileWatcher;
     AuditionOverlay m_auditionOverlay;

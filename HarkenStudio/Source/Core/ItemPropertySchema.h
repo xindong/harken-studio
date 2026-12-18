@@ -37,9 +37,8 @@ inline QJsonObject setItemPropertySchema()
     QJsonObject schema{
         {QStringLiteral("type"), QStringLiteral("object")},
         {QStringLiteral("properties"), QJsonObject{
-            {QStringLiteral("path"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("minLength"), 1}}},
-            {QStringLiteral("object_id"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), 4294967295.0}}},
-            {QStringLiteral("authoring_handle"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}, {QStringLiteral("minimum"), 1}, {QStringLiteral("maximum"), 4294967295.0}}},
+            {QStringLiteral("id"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}, {QStringLiteral("minLength"), 1},
+                {QStringLiteral("description"), QStringLiteral("Object reference: guid, project path, Action:Name, or Variable:Name.")}}},
             {QStringLiteral("property"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("string")},
                 {QStringLiteral("enum"), propertyNames}}},
@@ -74,11 +73,7 @@ inline QJsonObject setItemPropertySchema()
                 {QStringLiteral("minimum"), 0}, {QStringLiteral("maximum"), 4294967295.0}}},
             {QStringLiteral("value"), QJsonObject{}}
         }},
-        {QStringLiteral("required"), QJsonArray{QStringLiteral("property")}},
-        {QStringLiteral("anyOf"), QJsonArray{
-            QJsonObject{{QStringLiteral("required"), QJsonArray{QStringLiteral("path")}}},
-            QJsonObject{{QStringLiteral("required"), QJsonArray{QStringLiteral("object_id")}}},
-            QJsonObject{{QStringLiteral("required"), QJsonArray{QStringLiteral("authoring_handle")}}}}},
+        {QStringLiteral("required"), QJsonArray{QStringLiteral("id"), QStringLiteral("property")}},
         {QStringLiteral("additionalProperties"), false},
         {QStringLiteral("propertyValues"), QJsonObject{
             {QStringLiteral("notes"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},

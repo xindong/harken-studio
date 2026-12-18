@@ -1,4 +1,5 @@
 #include "IPCDesktopInternal.h"
+#include "../ObjectCommand.h"
 #include "DesktopWidgetTargets.h"
 #include "ThemeManager.h"
 #include "RuntimeBridge/RemoteConnection.h"
@@ -21,7 +22,7 @@ void IPCServer::registerDesktopSystemHandlers()
         if (themeId == QStringLiteral("dark"))
             themeId = builtinThemeId();
         if (themeId.isEmpty())
-            return errorResponse("INVALID_ARGS", "theme is required");
+            return errorResponse("INVALID_ARGUMENTS", "theme is required");
 
         ThemeManager& manager = ThemeManager::instance();
         ThemeManagerOperationResult result;
@@ -96,9 +97,10 @@ void IPCServer::registerDesktopSystemHandlers()
         int panelId = 0;
         if (!path.isEmpty()) {
             auto* project = ProjectManager::instance().currentProject();
-            if (!project) return errorResponse("NO_PROJECT", "No project open");
-            auto* item = findItemByPathInProject(project, path);
-            if (!item) return errorResponse("NOT_FOUND", "Object not found: " + path);
+            if (!project) return errorResponse("NO_PROJECT_OPEN", "No project open");
+            const auto resolved = resolveObject(project, path);
+            auto* item = resolved.item;
+            if (!item) return errorResponse(resolved.code, resolved.message);
             mainWindow_->openItemInNewInspector(item, MainWindow::PreferredOpenArea::CentralTab);
             panelId = mainWindow_->lastFocusedInspectorPanelId();
         } else {
@@ -124,7 +126,7 @@ void IPCServer::registerDesktopSystemHandlers()
 
         const QString want = args.value("type").toString().trimmed();
         if (want.isEmpty())
-            return errorResponse("INVALID_ARGS", "type is required",
+            return errorResponse("INVALID_ARGUMENTS", "type is required",
                 "Pass a creatable editor type string or label, e.g. \"ExternalEditor\" or \"External Editor\".");
 
         QString resolved;
@@ -177,7 +179,7 @@ void IPCServer::registerDesktopSystemHandlers()
         if (!mainWindow_)
             return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
         if (!args.contains("panel_id"))
-            return errorResponse("INVALID_ARGS", "panel_id required");
+            return errorResponse("INVALID_ARGUMENTS", "panel_id required");
         const int panelId = args["panel_id"].toInt();
         const bool pinned = args.value("pinned").toBool(true);
 
@@ -209,7 +211,7 @@ void IPCServer::registerDesktopSystemHandlers()
         if (!mainWindow_)
             return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
         if (!args.contains("panel_id"))
-            return errorResponse("INVALID_ARGS", "panel_id required");
+            return errorResponse("INVALID_ARGUMENTS", "panel_id required");
         const int panelId = args["panel_id"].toInt();
         if (!mainWindow_->findInspectorPanel(panelId))
             return errorResponse("PANEL_NOT_FOUND", QString("No Inspector panel with panel_id=%1").arg(panelId));
@@ -226,7 +228,7 @@ QJsonObject IPCServer::handleGetPanelRect(const QJsonObject& args)
         return errorResponse("NO_MAIN_WINDOW", "MainWindow not available");
     const QString name = args.value("name").toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required; use list_panels to discover panel names");
+        return errorResponse("INVALID_ARGUMENTS", "name is required; use list_panels to discover panel names");
     QWidget* panel = nullptr;
     for (const auto& summary : mainWindow_->workspaceWindowSummaries()) {
         if (!workspaceWindowSelectorMatches(name,
@@ -253,7 +255,7 @@ QJsonObject IPCServer::handleSwitchView(const QJsonObject& args)
 
     if (viewName.isEmpty())
     {
-        return errorResponse("INVALID_ARGS",
+        return errorResponse("INVALID_ARGUMENTS",
                              "View name is required",
                              QStringLiteral("Valid views: %1")
                                  .arg(BuiltinLayouts::ids().join(QStringLiteral(", "))));
@@ -403,7 +405,7 @@ QJsonObject IPCServer::handleSaveNamedLayout(const QJsonObject& args)
 
     QString name = args["name"].toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required");
+        return errorResponse("INVALID_ARGUMENTS", "name is required");
 
     QString filePath;
     if (!mainWindow_->saveNamedLayout(name, &filePath))
@@ -419,7 +421,7 @@ QJsonObject IPCServer::handleLoadNamedLayout(const QJsonObject& args)
 
     QString name = args["name"].toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required");
+        return errorResponse("INVALID_ARGUMENTS", "name is required");
 
     if (!mainWindow_->loadNamedLayout(name))
         return errorResponse("LAYOUT_NOT_FOUND", QString("Named layout '%1' not found").arg(name));
@@ -431,7 +433,7 @@ QJsonObject IPCServer::handleDeleteNamedLayout(const QJsonObject& args)
 {
     QString name = args["name"].toString().trimmed();
     if (name.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required");
+        return errorResponse("INVALID_ARGUMENTS", "name is required");
 
     if (mainWindow_ && mainWindow_->deleteNamedLayout(name))
         return successResponse(QJsonObject{{"name", name}, {"deleted", true}});
@@ -462,7 +464,7 @@ QJsonObject IPCServer::handleTogglePanel(const QJsonObject& args)
 
     QString panelName = args["name"].toString().trimmed();
     if (panelName.isEmpty())
-        return errorResponse("INVALID_ARGS", "name is required (panel objectName)");
+        return errorResponse("INVALID_ARGUMENTS", "name is required (panel objectName)");
 
     QVariantMap current;
     for (const QVariantMap& summary : mainWindow_->workspaceWindowSummaries()) {

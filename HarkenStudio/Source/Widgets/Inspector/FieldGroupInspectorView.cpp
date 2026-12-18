@@ -73,7 +73,7 @@ QJsonObject FieldGroupInspectorView::actionArgs(PlatformScope platform) const
     std::string error;
     if (!WriteFieldGroupsJson(expectedBefore, json, error)) return {};
     QJsonObject result{
-        {QStringLiteral("definition_guid"), definition.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("definition_id"), definition.toString(QUuid::WithoutBraces)},
         {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(group).data())},
         {QStringLiteral("expected_before"), QJsonDocument::fromJson(QByteArray::fromStdString(json)).object()}};
     if (platform)

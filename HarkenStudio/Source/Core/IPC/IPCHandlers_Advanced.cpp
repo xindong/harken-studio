@@ -39,16 +39,16 @@ void IPCServer::registerAdvancedHandlers()
     };
     commandHandlers_["get_exec_errors"] = [this, execErrorDomain](const QJsonObject& args) {
         if (args.contains("clear"))
-            return errorResponse("INVALID_ARGS", "Use clear_exec_errors to clear execution errors");
+            return errorResponse("INVALID_ARGUMENTS", "Use clear_exec_errors to clear execution errors");
         if (!engine_) return errorResponse("NOT_INIT", "Audio engine not initialized");
         const auto domain = execErrorDomain(args);
         if (!domain)
-            return errorResponse("INVALID_ARGS", "domain must be Music, Stop, Lifecycle, Dispatch or Gate");
+            return errorResponse("INVALID_ARGUMENTS", "domain must be Music, Stop, Lifecycle, Dispatch or Gate");
         const auto countValue = args.value("max_count");
         const qint64 count = args.contains("max_count") ? countValue.toInteger(-1) : 50;
         if (count < 0 || count > INT_MAX
             || (args.contains("max_count") && (!countValue.isDouble() || countValue.toDouble() != count)))
-            return errorResponse("INVALID_ARGS", "max_count must be a non-negative integer");
+            return errorResponse("INVALID_ARGUMENTS", "max_count must be a non-negative integer");
         static const char* const names[] = {"Music", "Stop", "Lifecycle", "Dispatch", "Gate"};
         const auto errors = engine_->recentExecErrors(static_cast<int>(count), *domain);
         QJsonArray entries;
@@ -67,10 +67,10 @@ void IPCServer::registerAdvancedHandlers()
     commandHandlers_["clear_exec_errors"] = [this, execErrorDomain](const QJsonObject& args) {
         if (!engine_) return errorResponse("NOT_INIT", "Audio engine not initialized");
         if (args.size() != args.contains("domain"))
-            return errorResponse("INVALID_ARGS", "Only the optional domain argument is supported");
+            return errorResponse("INVALID_ARGUMENTS", "Only the optional domain argument is supported");
         const auto domain = execErrorDomain(args);
         if (!domain)
-            return errorResponse("INVALID_ARGS", "domain must be Music, Stop, Lifecycle, Dispatch or Gate");
+            return errorResponse("INVALID_ARGUMENTS", "domain must be Music, Stop, Lifecycle, Dispatch or Gate");
         engine_->clearExecErrors(*domain);
         return successResponse(QJsonObject{{"cleared", true}});
     };
@@ -122,7 +122,7 @@ QJsonObject IPCServer::handleAIResponse(const QJsonObject& args)
     
     if (text.isEmpty())
     {
-        return errorResponse("INVALID_ARGS", "Response text is required");
+        return errorResponse("INVALID_ARGUMENTS", "Response text is required");
     }
     
     emit aiResponseReceived(text);
@@ -136,7 +136,7 @@ QJsonObject IPCServer::handleAIEvent(const QJsonObject& args)
 {
     const QString kind = args.value("kind").toString();
     if (kind.isEmpty())
-        return errorResponse("INVALID_ARGS", "ai_event requires a 'kind' field");
+        return errorResponse("INVALID_ARGUMENTS", "ai_event requires a 'kind' field");
 
     emit aiAgentEvent(args);
     qDebug() << "AI Event received:" << kind;

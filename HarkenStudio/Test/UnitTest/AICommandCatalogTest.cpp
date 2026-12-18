@@ -233,18 +233,14 @@ TEST(CommandArgumentValidatorTest, BatchPreflightAndFailureCountsReflectActualEx
     EXPECT_EQ(preflight.value("code"), "INVALID_ARGUMENTS");
     EXPECT_EQ(executions, 0);
     const QJsonObject failure{{"cmd", action.id}, {"args", QJsonObject{{"fail", true}}}};
-    for (const bool stop : {true, false}) {
-        executions = 0;
-        const auto response = server.dispatchCommand("batch", {
-            {"commands", QJsonArray{step, failure, step}}, {"stop_on_error", stop}});
-        EXPECT_EQ(response.value("status"), "error");
-        EXPECT_EQ(response.value("code"), "BATCH_FAILED");
-        const auto result = response.value("result").toObject();
-        EXPECT_EQ(result.value("failed"), 1);
-        EXPECT_EQ(result.value("succeeded"), stop ? 1 : 2);
-        EXPECT_EQ(result.value("skipped"), stop ? 1 : 0);
-        EXPECT_EQ(executions, stop ? 2 : 3);
-    }
+    executions = 0;
+    const auto response = server.dispatchCommand("batch", {
+        {"commands", QJsonArray{step, failure, step}}, {"label", "contract"}});
+    EXPECT_EQ(response.value("status"), "error");
+    EXPECT_EQ(response.value("code"), "BATCH_FAILED");
+    EXPECT_EQ(response.value("index").toInt(), 1);
+    EXPECT_EQ(response.value("error").toObject().value("code").toString(), "DOMAIN_ERROR");
+    EXPECT_EQ(executions, 2);
     manager.clearAllForTesting();
 }
 

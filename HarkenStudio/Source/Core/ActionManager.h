@@ -50,22 +50,6 @@ struct ActionDef {
     bool requiresDesktop = false;
 };
 
-struct TransactionExecutionContext {
-    std::shared_ptr<const void> token;
-};
-
-struct TransactionCallbacks {
-    std::function<QJsonObject(const QString& cmd, const QJsonObject& args,
-                              const TransactionExecutionContext& context)> commandExecutor;
-    std::function<bool(const QString& cmd, const QJsonObject& args,
-                       QJsonObject* rollbackStep, QJsonObject* previewEntry, QString* error,
-                       const TransactionExecutionContext& context)> rollbackPreparer;
-    std::function<bool(const QJsonObject& step, QString* error,
-                       const TransactionExecutionContext& context)> rollbackExecutor;
-    std::function<bool(const QString& cmd)> isPreviewSupported;
-    std::function<bool(const QString& cmd)> isKnownCommand;
-};
-
 class ActionManager : public QObject {
     Q_OBJECT
 
@@ -95,15 +79,6 @@ public:
     QStringList actionsInCategory(const QString& category) const;
     QJsonObject actionCatalog() const;
 
-    void setTransactionCallbacks(const TransactionCallbacks& callbacks);
-    TransactionExecutionContext transactionExecutionContext() const;
-    void setTransactionExecutionContext(const TransactionExecutionContext& context);
-    QJsonObject preview(const QJsonObject& args);
-    QJsonObject confirm(const QJsonObject& args);
-    QJsonObject apply(const QJsonObject& args);
-    QJsonObject rollback(const QJsonObject& args);
-    QJsonObject getTransaction(const QJsonObject& args);
-
     void clearAllForTesting();
 
 signals:
@@ -116,21 +91,10 @@ private:
     ActionManager();
     ~ActionManager() override = default;
 
-    QString nextTransactionId();
-    QJsonObject buildTransactionSummary(const QJsonObject& tx) const;
-    static QJsonObject txSuccess(const QJsonObject& result);
-    static QJsonObject txError(const QString& code, const QString& msg,
-                               const QString& suggestion = {});
-
     QMap<QString, ActionDef> actions_;
     CommandHost commandHost_ = CommandHost::Desktop;
     bool desktopAvailable_ = false;
     const QObject* executeOriginator_ = nullptr;
-
-    QMap<QString, QJsonObject> transactions_;
-    quint64 txCounter_ = 0;
-    TransactionCallbacks txCallbacks_;
-    TransactionExecutionContext txExecutionContext_;
 };
 
 class AudioEngine;
@@ -184,7 +148,5 @@ void registerSystemActions(ActionManager& mgr,
                            harken::studio::AuditionManager* audition,
                            QMap<quintptr, QJsonObject>* activePlaybacks);
 void registerReadonlyActions(ActionManager& mgr, IPCServer* ipcServer);
-
-void setupTransactionCallbacks(IPCServer* ipcServer);
 
 }
