@@ -15508,6 +15508,42 @@ TEST(ActionFiringApi, StartedImmediateSourceRejectsPrivateCancelAndReusesRetired
     ExpectOriginalSourceRetiresAfterLaterBlock(*engine, secondSource);
 }
 
+TEST(ActionFiringApi, TermWhileVariableControlPlaysClosesItsPendingGroups) {
+    (void)Vn_Term();
+    harkentest::EngineSession session(harkentest::MakeNullConfig(8, 256, 48000));
+    ASSERT_EQ(VN_OK, session.InitResult());
+    auto* engine = session.Engine();
+    std::vector<float> samples(48000, 0.25f);
+    const auto pcm = harkentest::MonoDesc(samples, 48000);
+    ASSERT_EQ(VN_OK, Vn_RegisterPCM(CanonicalActionWorld::kFirstSound, &pcm));
+    CanonicalActionWorld image(
+        engine->registry.Lookup(CanonicalActionWorld::kFirstSound).contentRevision);
+    image.MakeImmediateVariableControlPlayAction();
+    ASSERT_EQ(harken::WorldInstallStatus::Ok,
+        harken::InstallContainerWorldV1(*engine, image.world).status);
+    auto post = ValidPostDesc();
+    post.actionId = image.actions[9].actionStableId;
+    ASSERT_EQ(VN_OK, Vn_CreateEmitter(&post.emitter));
+    VnActionFiringHandle firing = 0;
+    ASSERT_EQ(VN_OK, Vn_PostAction(&post, &firing));
+    for (std::uint32_t block = 0; block < 8; ++block) ASSERT_EQ(VN_OK, Vn_Update());
+
+    // A playing voice still reads its group's variable cut, so the group
+    // cannot close on its own before Term.
+    std::uint32_t heldGroups = 0;
+    const auto countHeld = [&](const auto& groups) {
+        for (const auto& group : groups)
+            if (!group.Empty() && !engine->variables.CanReleaseReadCut(group.cut)) ++heldGroups;
+    };
+    countHeld(engine->preparedPendingVariableGroups);
+    countHeld(engine->acceptedPendingVariableGroups);
+    ASSERT_GT(heldGroups, 0u);
+
+    // Teardown asserts that every pending group closes before the Source
+    // registry it borrows from is destroyed.
+    EXPECT_EQ(VN_OK, Vn_Term());
+}
+
 TEST(ActionFiringApi, PublishedNestedVariableControlStartsSoundWithNormalUpdate) {
     for (const std::uint32_t blockFrames : {64u, 256u}) {
         SCOPED_TRACE(blockFrames);
