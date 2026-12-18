@@ -6,6 +6,7 @@
 
 #include "ProjectTypes.h"
 #include "Components/VTrack.h"
+#include "Components/VSound.h"
 #include "SoundSourceSemantics.h"
 
 #include <QRegularExpression>
@@ -348,6 +349,40 @@ QVector<ProjectItem*> referenceOwners(const ProjectData& project)
     return owners;
 }
 
+void collectPlatformReferenceDocument(const ProjectItem& item, QMap<QString, QJsonObject>& documents)
+{
+    QJsonObject json{{QStringLiteral("platformOverrides"), PlayablePropertyAuthoringV1::platformOverridesToJson(item.platformOverrides)}};
+    QJsonObject fieldGroupPlatforms;
+    const auto addGroups = [&](const auto& group) {
+        for (const auto& [platform, state] : group.platforms)
+            fieldGroupPlatforms.insert(idString(fromFieldGroupGuid(platform)), QJsonObject{});
+    };
+    addGroups(item.fieldGroups.output);
+    addGroups(item.fieldGroups.send);
+    addGroups(item.fieldGroups.spatialRating);
+    addGroups(item.fieldGroups.effects);
+    addGroups(item.fieldGroups.conversion);
+    addGroups(item.fieldGroups.mediaLoading);
+    json.insert(QStringLiteral("fieldGroups"), QJsonObject{{QStringLiteral("platforms"), fieldGroupPlatforms}});
+    if (const auto* mix = item.comp<VMixNode>()) {
+        QJsonObject platforms;
+        for (const auto& [platform, effects] : mix->effectPlatforms)
+            platforms.insert(idString(platform), QJsonArray{});
+        json.insert(QStringLiteral("effectsPlatforms"), platforms);
+    }
+    QJsonArray occurrences;
+    if (const auto* selection = item.comp<VSelection>())
+        json.insert(QStringLiteral("selections"), selection->selections.toJson());
+    if (const auto* timeline = item.comp<VTrack>()) {
+        for (const auto& clip : timeline->clips.items)
+            occurrences.append(QJsonObject{{QStringLiteral("platformOverrides"), PlayablePropertyAuthoringV1::platformOverridesToJson(clip.platformOverrides)}});
+    }
+    json.insert(QStringLiteral("occurrences"), occurrences);
+    if (const auto* sound = item.comp<VSound>())
+        json.insert(QStringLiteral("sound"), sound->toJson());
+    documents.insert(item.guid().toString() + QChar('/') + item.name(), json);
+}
+
 bool validateProject(const ProjectData& project, QString* error)
 {
     if (!validatePlatforms(project.platforms, error)) return false;
@@ -356,39 +391,8 @@ bool validateProject(const ProjectData& project, QString* error)
             return fail(error, QStringLiteral("Default Conversion references an unknown platform"));
     QJsonObject root{{QStringLiteral("deployPlatforms"), platformsToJson(project.platforms)}};
     QMap<QString, QJsonObject> documents;
-    for (const auto* item : referenceOwners(project)) {
-        QJsonObject json{{QStringLiteral("platformOverrides"), PlayablePropertyAuthoringV1::platformOverridesToJson(item->platformOverrides)}};
-        QJsonObject fieldGroupPlatforms;
-        const auto addGroups = [&](const auto& group) {
-            for (const auto& [platform, state] : group.platforms)
-                fieldGroupPlatforms.insert(idString(fromFieldGroupGuid(platform)), QJsonObject{});
-        };
-        addGroups(item->fieldGroups.output);
-        addGroups(item->fieldGroups.send);
-        addGroups(item->fieldGroups.spatialRating);
-        addGroups(item->fieldGroups.effects);
-        addGroups(item->fieldGroups.conversion);
-        addGroups(item->fieldGroups.mediaLoading);
-        json.insert(QStringLiteral("fieldGroups"), QJsonObject{{QStringLiteral("platforms"), fieldGroupPlatforms}});
-        if (const auto* mix = item->comp<VMixNode>()) {
-            QJsonObject platforms;
-            for (const auto& [platform, effects] : mix->effectPlatforms)
-                platforms.insert(idString(platform), QJsonArray{});
-            json.insert(QStringLiteral("effectsPlatforms"), platforms);
-        }
-        QJsonArray occurrences;
-        if (const auto* selection = item->comp<VSelection>())
-            json.insert(QStringLiteral("selections"), selection->selections.toJson());
-        if (const auto* timeline = item->comp<VTrack>()) {
-            for (const auto& clip : timeline->clips.items)
-                occurrences.append(QJsonObject{{QStringLiteral("platformOverrides"), PlayablePropertyAuthoringV1::platformOverridesToJson(clip.platformOverrides)}});
-        }
-        json.insert(QStringLiteral("occurrences"), occurrences);
-        if (const auto* sound = item->comp<VSound>()) {
-            json.insert(QStringLiteral("sound"), sound->toJson());
-        }
-        documents.insert(item->guid().toString() + QChar('/') + item->name(), json);
-    }
+    for (const auto* item : referenceOwners(project))
+        if (item) collectPlatformReferenceDocument(*item, documents);
     if (error) error->clear();
     const auto errors = validateDocuments(root, documents);
     return errors.isEmpty() || fail(error, errors.first());

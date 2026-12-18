@@ -2729,10 +2729,10 @@ bool TimelineEditorPanel::reorderLane(int from, int to)
     order.erase(moving);
     order.insert(order.begin() + target, track);
     QJsonArray guids;
-    for (const auto& child : order) guids.append(child->guid().toString());
+    for (const auto& child : order) guids.append(child->guid().toString(QUuid::WithoutBraces));
     const auto result = ActionManager::instance().execute(QStringLiteral("reorder_container_children"),
-        {{QStringLiteral("container_path"), boundGuid_.toString()},
-         {QStringLiteral("child_order"), guids}}, ActionSource::Internal, this);
+        {{QStringLiteral("id"), boundGuid_.toString(QUuid::WithoutBraces)},
+         {QStringLiteral("child_ids"), guids}}, ActionSource::Internal, this);
     if (!result.success) {
         rejectInteraction(result.errorMessage);
         return false;

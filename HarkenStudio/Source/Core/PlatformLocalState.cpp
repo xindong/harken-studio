@@ -6,7 +6,6 @@
 #include "FieldGroupProjectAdapter.h"
 #include "FilterAuthoring.h"
 #include "PlayablePropertyAuthoringV1.h"
-#include "IPC/LegacySessionHandles.h"
 #include "ProjectTypes.h"
 #include "SoundSourceSemantics.h"
 #include "VariableConsumerSemanticsPrivate.h"
@@ -98,7 +97,7 @@ const SoundSourceSet* sourceSet(const VSound& sound, const QString& language)
 
 QJsonObject itemArgs(const ProjectItem& item, const QString& property)
 {
-    return {{QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(&item))},
+    return {{QStringLiteral("id"), item.guid().toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("property"), property}};
 }
 
@@ -113,7 +112,7 @@ QJsonObject overrideArgs(const ProjectItem& item, const QString& property,
 
 QJsonObject groupArgs(const ProjectItem& item, FieldGroupId group, const ProjectPlatformId& platform)
 {
-    return {{QStringLiteral("definition_guid"), item.guid().toString(QUuid::WithoutBraces)},
+    return {{QStringLiteral("definition_id"), item.guid().toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(group).data())},
             {QStringLiteral("platform_ids"), QJsonArray{ProjectPlatformSemantics::idString(platform)}}};
 }
@@ -139,7 +138,7 @@ ActionResult commitSources(const ProjectItem& item, const SoundSources& sources,
 
 ActionResult unavailable()
 {
-    return {false, {}, QStringLiteral("INVALID_ARGS"), QStringLiteral("Platform value is unavailable")};
+    return {false, {}, QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Platform value is unavailable")};
 }
 
 template <typename Payload>
@@ -190,7 +189,7 @@ ActionResult commitRows(const ProjectItem& item, const PlatformLocalAddress& add
     }
     const auto action = address.field == QLatin1String("sidechains") ? QStringLiteral("replace_field_group_sidechains")
         : QStringLiteral("replace_field_group_sends");
-    return execute(action, {{QStringLiteral("definition_guid"), item.guid().toString(QUuid::WithoutBraces)},
+    return execute(action, {{QStringLiteral("definition_id"), item.guid().toString(QUuid::WithoutBraces).toLower()},
                             {QStringLiteral("group"), QString::fromLatin1(FieldGroupName(address.group).data())},
                             {QStringLiteral("scope"), QStringLiteral("Shared")},
                             {address.field, rows}}, originator);

@@ -1,5 +1,6 @@
 
 #include "AuditionManager.h"
+#include "ObjectCommand.h"
 #include "ActionStepUtils.h"
 #include "AudioEngine.h"
 #include "Components/VAction.h"
@@ -16,8 +17,6 @@
 #include <limits>
 #include <optional>
 #include <vector>
-
-namespace harken::studio { ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path); }
 
 namespace {
 
@@ -200,11 +199,9 @@ AuditionManager::~AuditionManager()
 
 uint32_t AuditionManager::play(const QString& objectPath, uint64_t gameObjectId)
 {
-    harken::studio::ProjectItem* item = nullptr;
     auto* project = harken::studio::ProjectManager::instance().currentProject();
-    if (project)
-        item = harken::studio::findItemByPathInProject(project, objectPath);
-    return playResolved(objectPath, item, gameObjectId);
+    const auto resolved = harken::studio::resolveObject(project, objectPath);
+    return playResolved(resolved.item ? resolved.item->name() : objectPath, resolved.item, gameObjectId);
 }
 
 uint32_t AuditionManager::playItem(const harken::studio::ProjectItem& item,

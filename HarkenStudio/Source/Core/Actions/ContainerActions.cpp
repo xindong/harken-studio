@@ -1,8 +1,8 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
-#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../AuthoringPolicy.h"
 #include "../ContainerBehaviorSemantics.h"
 #include "../ItemTypeCatalog.h"
@@ -11,7 +11,6 @@
 #include "../ProjectManager.h"
 #include "../UndoCommands.h"
 #include "../Components/VSelection.h"
-#include "ActionSelectors.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -19,12 +18,6 @@
 
 namespace harken::studio {
 
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle);
-uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
-                                       const QString& path,
-                                       uint32_t handle);
 QString buildItemFullPath(ProjectData* project, ProjectItem* item);
 QString itemTypeToString(ProjectItem::Type type);
 ActionResult handlePlayableItemProperty(ProjectManager*, ProjectItem*, const QString&,
@@ -45,58 +38,16 @@ void registerContainerActions(ActionManager& mgr,
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString containerPath = args["container_path"].toString();
-            if (!containerPath.isEmpty()) {
-                const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
-                if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
-            }
-            uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
-            QString childPath = args["child_path"].toString();
-            if (!childPath.isEmpty()) {
-                const auto sel = resolveProjectSelector(projectManager->currentProject(), childPath);
-                if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                childPath = sel.item->guid().toString(QUuid::WithoutBraces);
-            }
-            uint32_t childID = static_cast<uint32_t>(args["child_id"].toInteger(0));
-
-            if ((containerPath.isEmpty() && containerID == 0) ||
-                (childPath.isEmpty() && childID == 0))
-                return {false, {}, "INVALID_ARGS",
-                        "container_path/container_id and child_path/child_id are required"};
-
             ProjectData* project = projectManager->currentProject();
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
-            if (!containerPath.isEmpty() && containerID != 0) {
-                ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS",
-                            "container_path and container_id refer to different items"};
-            }
-            if (!childPath.isEmpty() && childID != 0) {
-                ProjectItem* byPath = findItemByPathInProject(project, childPath);
-                ProjectItem* byID = findItemByLegacyHandle(project, childID);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS",
-                            "child_path and child_id refer to different items"};
-            }
-
-            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
-            ProjectItem* child = resolveItemByPathOrHandle(project, childPath, childID);
-
-            if (!container)
-                return {false, {},
-                        "CONTAINER_NOT_FOUND",
-                        containerID != 0
-                            ? QString("Container with object_id '%1' not found").arg(containerID)
-                            : QString("Container '%1' not found").arg(containerPath)};
-            if (!child)
-                return {false, {},
-                        "CHILD_NOT_FOUND",
-                        childID != 0
-                            ? QString("Child with object_id '%1' not found").arg(childID)
-                            : QString("Child '%1' not found").arg(childPath)};
+            const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            const auto childResolved = resolveObject(project, args.value(QStringLiteral("child_id")).toString());
+            if (!containerResolved.item)
+                return {false, {}, containerResolved.code, containerResolved.message};
+            if (!childResolved.item)
+                return {false, {}, childResolved.code, childResolved.message};
+            ProjectItem* container = containerResolved.item;
+            ProjectItem* child = childResolved.item;
             if (container->type == ProjectItem::Type::Bus)
                 return {false, {}, "USE_BUS_API",
                         "Use bus commands (move_bus / create_bus) for bus topology, not container commands"};
@@ -114,15 +65,10 @@ void registerContainerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"success", true},
-                {"container_id", static_cast<qint64>(itemShortID(container))},
-                {"container_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
-                {"child_id", static_cast<qint64>(itemShortID(child))},
-                {"child_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child))},
-                {"container_path", buildItemFullPath(project, container)},
-                {"child_path", buildItemFullPath(project, child)}
-            };
+            QJsonObject data = objectIdentity(project, container);
+            data.insert(QStringLiteral("success"), true);
+            data.insert(QStringLiteral("child"), objectIdentity(project, child));
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -139,58 +85,16 @@ void registerContainerActions(ActionManager& mgr,
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString containerPath = args["container_path"].toString();
-            if (!containerPath.isEmpty()) {
-                const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
-                if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
-            }
-            uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
-            QString childPath = args["child_path"].toString();
-            if (!childPath.isEmpty()) {
-                const auto sel = resolveProjectSelector(projectManager->currentProject(), childPath);
-                if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                childPath = sel.item->guid().toString(QUuid::WithoutBraces);
-            }
-            uint32_t childID = static_cast<uint32_t>(args["child_id"].toInteger(0));
-
-            if ((containerPath.isEmpty() && containerID == 0) ||
-                (childPath.isEmpty() && childID == 0))
-                return {false, {}, "INVALID_ARGS",
-                        "container_path/container_id and child_path/child_id are required"};
-
             ProjectData* project = projectManager->currentProject();
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
-            if (!containerPath.isEmpty() && containerID != 0) {
-                ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS",
-                            "container_path and container_id refer to different items"};
-            }
-            if (!childPath.isEmpty() && childID != 0) {
-                ProjectItem* byPath = findItemByPathInProject(project, childPath);
-                ProjectItem* byID = findItemByLegacyHandle(project, childID);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS",
-                            "child_path and child_id refer to different items"};
-            }
-
-            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
-            ProjectItem* child = resolveItemByPathOrHandle(project, childPath, childID);
-
-            if (!container)
-                return {false, {},
-                        "CONTAINER_NOT_FOUND",
-                        containerID != 0
-                            ? QString("Container with object_id '%1' not found").arg(containerID)
-                            : QString("Container '%1' not found").arg(containerPath)};
-            if (!child)
-                return {false, {},
-                        "CHILD_NOT_FOUND",
-                        childID != 0
-                            ? QString("Child with object_id '%1' not found").arg(childID)
-                            : QString("Child '%1' not found").arg(childPath)};
+            const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            const auto childResolved = resolveObject(project, args.value(QStringLiteral("child_id")).toString());
+            if (!containerResolved.item)
+                return {false, {}, containerResolved.code, containerResolved.message};
+            if (!childResolved.item)
+                return {false, {}, childResolved.code, childResolved.message};
+            ProjectItem* container = containerResolved.item;
+            ProjectItem* child = childResolved.item;
             if (container->type == ProjectItem::Type::Bus)
                 return {false, {}, "USE_BUS_API",
                         "Use bus commands (move_bus / create_bus) for bus topology, not container commands"};
@@ -226,15 +130,10 @@ void registerContainerActions(ActionManager& mgr,
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"success", true},
-                {"container_id", static_cast<qint64>(itemShortID(container))},
-                {"container_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
-                {"child_id", static_cast<qint64>(itemShortID(child))},
-                {"child_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child))},
-                {"container_path", buildItemFullPath(project, container)},
-                {"removed_child", buildItemFullPath(project, child)}
-            };
+            QJsonObject data = objectIdentity(project, container);
+            data.insert(QStringLiteral("success"), true);
+            data.insert(QStringLiteral("child"), objectIdentity(project, child));
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -251,78 +150,26 @@ void registerContainerActions(ActionManager& mgr,
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString containerPath = args["container_path"].toString();
-            if (!containerPath.isEmpty()) {
-                const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
-                if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
-            }
-            uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
-            QJsonArray orderArray = args["child_order"].toArray();
-            QJsonArray orderIDs = args["child_order_ids"].toArray();
-
-            if ((containerPath.isEmpty() && containerID == 0) ||
-                (orderArray.isEmpty() && orderIDs.isEmpty()))
-                return {false, {}, "INVALID_ARGS",
-                        "container_path/container_id and child_order/child_order_ids are required"};
-
             ProjectData* project = projectManager->currentProject();
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
-            if (!containerPath.isEmpty() && containerID != 0) {
-                ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS",
-                            "container_path and container_id refer to different items"};
-            }
-
-            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
-            if (!container)
-                return {false, {},
-                        "CONTAINER_NOT_FOUND",
-                        containerID != 0
-                            ? QString("Container with object_id '%1' not found").arg(containerID)
-                            : QString("Container '%1' not found").arg(containerPath)};
+            const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!containerResolved.item)
+                return {false, {}, containerResolved.code, containerResolved.message};
+            ProjectItem* container = containerResolved.item;
+            const QJsonArray childIds = args.value(QStringLiteral("child_ids")).toArray();
 
             const std::vector<std::shared_ptr<ProjectItem>> oldOrder = container->children();
-
             std::vector<std::shared_ptr<ProjectItem>> newOrder;
-            if (!orderIDs.isEmpty()) {
-                for (const auto& val : orderIDs) {
-                    const uint32_t childHandle = static_cast<uint32_t>(val.toInteger(0));
-                    if (std::count_if(container->children().begin(), container->children().end(),
-                            [childHandle](const auto& child) { return itemShortID(child.get()) == childHandle; }) > 1)
-                        return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple children match this name hash; use GUIDs in child_order."};
-                    auto cit = std::find_if(container->children().begin(), container->children().end(),
-                        [childHandle](const std::shared_ptr<ProjectItem>& c) {
-                            return itemShortID(c.get()) == childHandle;
-                        });
-                    if (cit != container->children().end()) {
-                        newOrder.push_back(*cit);
-                    } else {
-                        return {false, {}, "CHILD_NOT_FOUND",
-                                QString("Child with object_id '%1' not found in container")
-                                    .arg(childHandle)};
-                    }
-                }
-            } else {
-                for (const auto& val : orderArray) {
-                    const QString childRef = val.toString();
-                    auto matches = project->findItemsBySelector(childRef);
-                    std::erase_if(matches, [container](const auto* child) { return child->parent() != container; });
-                    if (matches.size() > 1)
-                        return {false, {}, "AMBIGUOUS_SELECTOR", "Multiple children match this name or path; use GUIDs in child_order."};
-                    auto cit = std::find_if(container->children().begin(), container->children().end(),
-                        [&matches](const std::shared_ptr<ProjectItem>& c) {
-                            return matches.size() == 1 && c.get() == matches.front();
-                        });
-                    if (cit != container->children().end()) {
-                        newOrder.push_back(*cit);
-                    } else {
-                        return {false, {}, "CHILD_NOT_FOUND",
-                                QString("Child '%1' not found in container").arg(childRef)};
-                    }
-                }
+            for (const auto& val : childIds) {
+                const auto childResolved = resolveObject(project, val.toString());
+                if (!childResolved.item || childResolved.item->parent() != container)
+                    return {false, {}, childResolved.item ? QStringLiteral("CHILD_NOT_FOUND") : childResolved.code,
+                            childResolved.item ? QStringLiteral("Child is not in the container") : childResolved.message};
+                auto cit = std::find_if(container->children().begin(), container->children().end(),
+                    [&](const std::shared_ptr<ProjectItem>& child) { return child.get() == childResolved.item; });
+                if (cit == container->children().end())
+                    return {false, {}, "CHILD_NOT_FOUND", "Child is not in the container"};
+                newOrder.push_back(*cit);
             }
 
             for (auto& ch : container->children()) {
@@ -333,20 +180,17 @@ void registerContainerActions(ActionManager& mgr,
 
             if (!projectManager->reorderItemChildrenInternal(container, newOrder))
                 return {false, {}, "REORDER_FAILED",
-                        QString("Failed to reorder children for '%1'").arg(containerPath)};
+                        QString("Failed to reorder children for '%1'").arg(container->name())};
 
             UndoRedoManager::instance().push(
                 new SequenceReorderCommand(container, oldOrder, newOrder));
 
             ActionResult r;
             r.success = true;
-            r.data = QJsonObject{
-                {"success", true},
-                {"container_id", static_cast<qint64>(itemShortID(container))},
-                {"container_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
-                {"container_path", buildItemFullPath(project, container)},
-                {"new_child_count", static_cast<int>(container->children().size())}
-            };
+            QJsonObject data = objectIdentity(project, container);
+            data.insert(QStringLiteral("success"), true);
+            data.insert(QStringLiteral("new_child_count"), static_cast<int>(container->children().size()));
+            r.data = data;
             return r;
         };
         mgr.registerAction(def);
@@ -364,36 +208,16 @@ void registerContainerActions(ActionManager& mgr,
             if (!projectManager || !projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString containerPath = args["container_path"].toString();
-            if (!containerPath.isEmpty()) {
-                const auto sel = resolveProjectSelector(projectManager->currentProject(), containerPath);
-                if (!sel.ok) return {false, {{"candidates", sel.candidates}}, sel.errorCode, sel.errorMessage};
-                containerPath = sel.item->guid().toString(QUuid::WithoutBraces);
-            }
-            uint32_t containerID = static_cast<uint32_t>(args["container_id"].toInteger(0));
             QString propertyName = args["property"].toString();
-
-            if ((containerPath.isEmpty() && containerID == 0) || propertyName.isEmpty())
-                return {false, {}, "INVALID_ARGS",
-                        "container_path/container_id and property are required"};
+            if (propertyName.isEmpty())
+                return {false, {}, "INVALID_ARGUMENTS", "property is required"};
 
             ProjectData* project = projectManager->currentProject();
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
-            if (!containerPath.isEmpty() && containerID != 0) {
-                ProjectItem* byPath = findItemByPathInProject(project, containerPath);
-                ProjectItem* byID = findItemByLegacyHandle(project, containerID);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS",
-                            "container_path and container_id refer to different items"};
-            }
-
-            ProjectItem* container = resolveItemByPathOrHandle(project, containerPath, containerID);
-            if (!container)
-                return {false, {},
-                        "CONTAINER_NOT_FOUND",
-                        containerID != 0
-                            ? QString("Container with object_id '%1' not found").arg(containerID)
-                            : QString("Container '%1' not found").arg(containerPath)};
+            const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!containerResolved.item)
+                return {false, {}, containerResolved.code, containerResolved.message};
+            ProjectItem* container = containerResolved.item;
             if (PlayablePropertyAuthoringV1::isFieldGroupDefinitionType(container->type)) {
                 const auto* field = PlayablePropertyAuthoringV1::fieldByName(propertyName);
                 if ((field && FieldGroupForProperty(
@@ -418,9 +242,9 @@ void registerContainerActions(ActionManager& mgr,
                 args, ActionManager::instance().executeOriginator());
             if (!result.success) return result;
             result.data.insert(QStringLiteral("success"), true);
-            result.data.insert(QStringLiteral("container_id"), static_cast<qint64>(itemShortID(container)));
-            result.data.insert(QStringLiteral("container_authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, container)));
-            result.data.insert(QStringLiteral("container_path"), buildItemFullPath(project, container));
+            const auto identity = objectIdentity(project, container);
+            for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
+                result.data.insert(it.key(), it.value());
             return result;
         };
         mgr.registerAction(def);

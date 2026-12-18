@@ -104,7 +104,6 @@ protected:
         EXPECT_TRUE(TestSupport::spinUntil([&] { return !manager.isClosing(); }, 3000));
         QObject::disconnect(&UndoRedoManager::instance(), nullptr, window_.get(), nullptr);
         window_.reset();
-        ActionManager::instance().setTransactionCallbacks({});
         ActionManager::instance().clearAllForTesting();
         UndoRedoManager::instance().clear();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

@@ -2,6 +2,8 @@
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
+#include "../ProjectManager.h"
 #include "../AudioEngine.h"
 #include "../AuditionManager.h"
 #include "ActionSelectors.h"
@@ -87,7 +89,7 @@ void registerSystemActions(ActionManager& mgr,
             config.maxVoices = args["max_voices"].toInt(64);
             const QString deviceMode = args.value("device_mode").toString("real");
             if (deviceMode != "real" && deviceMode != "null" && deviceMode != "null_realtime")
-                return {false, {}, "INVALID_ARGS", "device_mode must be real, null or null_realtime"};
+                return {false, {}, "INVALID_ARGUMENTS", "device_mode must be real, null or null_realtime"};
             config.deviceMode = deviceMode == "null" ? harken::studio::bridge::EngineDeviceMode::Null
                 : deviceMode == "null_realtime" ? harken::studio::bridge::EngineDeviceMode::NullRealtime
                                                 : harken::studio::bridge::EngineDeviceMode::Real;
@@ -163,13 +165,17 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine, auditionGuard](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             QString name = args["name"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(name);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                name = sel.name;
+            const bool reference = name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
+                || name.contains(QLatin1Char(':')) || !QUuid::fromString(name).isNull();
+            if (reference) {
+                const auto resolved = resolveObject(ProjectManager::instance().currentProject(), name);
+                if (!resolved.item || resolved.item->type != ProjectItem::Type::Action)
+                    return {false, {}, resolved.item ? QStringLiteral("OBJECT_NOT_FOUND") : resolved.code,
+                            resolved.item ? QStringLiteral("Object is not an Action") : resolved.message};
+                name = resolved.item->name();
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Action name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "Action name is required"};
             auto result = engine->playByNameDetailed(name);
             if (auditionGuard && result.playbackHandle != 0)
                 auditionGuard->registerExternalPlayback(name, result.playbackHandle);
@@ -192,13 +198,17 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine, activePlaybacks](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             QString name = args["name"].toString();
-            {
-                auto sel = harken::studio::resolveSelector(name);
-                if (!sel.ok) return {false, {}, sel.errorCode, sel.errorMessage};
-                name = sel.name;
+            const bool reference = name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
+                || name.contains(QLatin1Char(':')) || !QUuid::fromString(name).isNull();
+            if (reference) {
+                const auto resolved = resolveObject(ProjectManager::instance().currentProject(), name);
+                if (!resolved.item || resolved.item->type != ProjectItem::Type::Action)
+                    return {false, {}, resolved.item ? QStringLiteral("OBJECT_NOT_FOUND") : resolved.code,
+                            resolved.item ? QStringLiteral("Object is not an Action") : resolved.message};
+                name = resolved.item->name();
             }
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Action name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "Action name is required"};
             float x = args["x"].toDouble(0.0);
             float y = args["y"].toDouble(0.0);
             float z = args["z"].toDouble(0.0);
@@ -234,7 +244,7 @@ void registerSystemActions(ActionManager& mgr,
             qint64 handle = args["handle"].toInteger(0);
             float fadeMs = static_cast<float>(args["fade_ms"].toDouble(0.0));
             if (handle == 0)
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         "handle is required"};
             const auto result = engine->stopPlayback(static_cast<quintptr>(handle), fadeMs);
             QJsonObject data{{"engine_result", static_cast<int32_t>(result)}};
@@ -310,7 +320,7 @@ void registerSystemActions(ActionManager& mgr,
             float y = args["y"].toDouble(0.0);
             float z = args["z"].toDouble(0.0);
             if (handle == 0)
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         "handle is required"};
             harken::studio::Vec3 position(x, y, z);
             if (!engine->setPlaybackPosition(static_cast<quintptr>(handle), position))
@@ -534,7 +544,7 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             QString path = args["path"].toString();
             if (path.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Pack path is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "Pack path is required"};
             harken::studio::bridge::EngineResult result = harken::studio::bridge::kEngineOk;
             bool success = engine->loadPack(path, &result);
             if (success)
@@ -556,7 +566,7 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine) return engineNotAvailable();
             QString path = args["path"].toString();
             if (path.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Pack path is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "Pack path is required"};
             harken::studio::bridge::EngineResult result = harken::studio::bridge::kEngineOk;
             if (!engine->unloadPack(path, &result))
                 return {false, QJsonObject{{"runtime_result", static_cast<qint32>(result)}}, "UNLOAD_PACK_FAILED", QString("Failed to unload pack: %1").arg(path)};
@@ -583,7 +593,7 @@ void registerSystemActions(ActionManager& mgr,
                 packName = sel.name;
             }
             if (packName.isEmpty())
-                return {false, {}, "INVALID_ARGS", "pack_name is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "pack_name is required"};
             int priority = args["priority"].toInt(0);
             if (!engine->setPackRoutingPriority(packName, priority))
                 return {false, {}, "ENGINE_NOT_AVAILABLE", "PackManager not available"};
@@ -656,15 +666,15 @@ void registerSystemActions(ActionManager& mgr,
             if (!engine->isInitialized() || engine->isSimulationMode())
                 return {false, {}, "ENGINE_NOT_INITIALIZED", "Engine not initialized"};
             uint32_t listenerId = static_cast<uint32_t>(args.value("listener_id").toInt(-1));
-            harken::studio::types::ObjectId busId{};
-            if (!parseObjectIdJson(args.value("bus_id"), &busId))
-                return {false, {}, "INVALID_ARGS", "bus_id must be an object UUID"};
-            if (engine->setListenerOutputBus(listenerId, busId) != harken::studio::bridge::kEngineOk)
+            const auto resolved = resolveObject(ProjectManager::instance().currentProject(), args.value(QStringLiteral("bus_id")).toString());
+            if (!resolved.item || resolved.item->type != ProjectItem::Type::Bus)
+                return {false, {}, resolved.item ? QStringLiteral("BUS_NOT_FOUND") : resolved.code,
+                        resolved.item ? QStringLiteral("bus_id must identify a Bus") : resolved.message};
+            if (engine->setListenerOutputBus(listenerId, resolved.item->runtimeId()) != harken::studio::bridge::kEngineOk)
                 return {false, {}, "SET_FAILED", "Failed to set listener output bus"};
-            return {true, QJsonObject{
-                {"listener_id", static_cast<int>(listenerId)},
-                {"bus_id", objectIdString(busId)}
-            }};
+            QJsonObject data = objectIdentity(ProjectManager::instance().currentProject(), resolved.item);
+            data.insert(QStringLiteral("listener_id"), static_cast<int>(listenerId));
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -679,7 +689,7 @@ void registerSystemActions(ActionManager& mgr,
         def.handler = [engine](const QJsonObject& args) -> ActionResult {
             if (!engine) return engineNotAvailable();
             if (!args.contains("policy"))
-                return {false, {}, "INVALID_ARGS", "Required: policy"};
+                return {false, {}, "INVALID_ARGUMENTS", "Required: policy"};
             QString policyStr = args["policy"].toString().toLower();
             {
                 auto sel = harken::studio::resolveSelector(policyStr);
@@ -690,7 +700,7 @@ void registerSystemActions(ActionManager& mgr,
             if (policyStr == "retry") policy = 0;
             else if (policyStr == "channel_fallback") policy = 1;
             else if (policyStr == "silent") policy = 2;
-            else return {false, {}, "INVALID_ARGS", "Unknown policy: " + policyStr};
+            else return {false, {}, "INVALID_ARGUMENTS", "Unknown policy: " + policyStr};
             if (!engine->setSpatialFallbackPolicy(policy))
                 return {false, {}, "OBJECT_ROUTER_UNAVAILABLE", "ObjectRouter not initialized"};
             static const char* policyNames[] = {"retry", "channel_fallback", "silent"};

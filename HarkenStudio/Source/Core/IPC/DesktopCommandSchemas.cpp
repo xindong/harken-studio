@@ -128,9 +128,6 @@ const QMap<QString, QJsonObject>& schemas()
         result["set_node_override"] = object({{"node_id", integer(1, 4294967295.0)},
             {"override", QJsonObject{{"type", "boolean"}}}}, {"node_id", "override"});
         result["set_canvas_flow"] = object({{"direction", choice({"LR", "RL", "TB", "BT"})}}, {"direction"});
-        result["batch"] = object({{"commands", QJsonObject{{"type", "array"}, {"minItems", 1},
-            {"items", object({{"cmd", text()}, {"args", QJsonObject{{"type", "object"}}}}, {"cmd"})}}},
-            {"stop_on_error", flag(true)}}, {"commands"});
         return result;
     }();
     return values;

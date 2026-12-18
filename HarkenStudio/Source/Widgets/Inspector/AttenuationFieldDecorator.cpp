@@ -113,7 +113,7 @@ void AttenuationFieldDecorator::activate()
         refreshPresentation();
         if (isReadOnly() || attenuationGuid_ != target) return;
         ActionManager::instance().execute(QStringLiteral("add_attenuation_dimension"),
-            {{QStringLiteral("attenuation_guid"), target.toString(QUuid::WithoutBraces)},
+            {{QStringLiteral("id"), target.toString(QUuid::WithoutBraces)},
              {QStringLiteral("dimension"), QLatin1String(attenuationDimensionName(dimension_))}},
             ActionSource::GUI, this);
         refreshPresentation();

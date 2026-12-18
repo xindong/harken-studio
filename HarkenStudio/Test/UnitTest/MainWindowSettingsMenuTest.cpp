@@ -43,7 +43,6 @@ TEST(MainWindowSettingsMenu, ExternalChangeChoiceKeepsOrDiscardsTheWholePendingP
         }
         QObject::disconnect(&UndoRedoManager::instance(), nullptr, window.get(), nullptr);
         window.reset();
-        ActionManager::instance().setTransactionCallbacks({});
         ActionManager::instance().clearAllForTesting();
         UndoRedoManager::instance().clear();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

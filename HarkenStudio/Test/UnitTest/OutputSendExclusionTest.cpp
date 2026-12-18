@@ -7,7 +7,6 @@
 #include "Core/FieldGroupProjectAdapter.h"
 #include "Core/MemorySettingsStorage.h"
 #include "Core/IPC/IPCServer.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/PlatformContextService.h"
 #include "Widgets/Blueprint/BlueprintConnectCommand.h"
 #include "Widgets/Blueprint/SignalPathEditing.h"
@@ -118,7 +117,7 @@ TEST_F(OutputSendExclusionTest, RouteCommandsRestoreCompleteAuthoredProperty)
         ASSERT_NE(definition, nullptr);
         const auto result = definition->handler({
             {"src_bus", source->guid().toString(QUuid::WithoutBraces)},
-            {"target_bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(target))}, {"level", 0.5}});
+            {"bus_id", target->guid().toString(QUuid::WithoutBraces)}, {"level", 0.5}});
         ASSERT_TRUE(result.success) << result.errorMessage.toStdString();
         ASSERT_TRUE(result.undoFn);
         ASSERT_TRUE(result.redoFn);
@@ -166,7 +165,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
     undo.clear();
     for (const auto* unsupported : {"unknownProperty", "makeUpGain", "makeup_gain"}) {
         SCOPED_TRACE(unsupported);
-        QJsonObject args{{"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))},
+        QJsonObject args{{"bus_id", bus->guid().toString(QUuid::WithoutBraces)},
             {"volume", -6.0}, {"pan", 0.5}, {"mute", !muted},
             {QLatin1String(unsupported), 3.0}};
         const auto rejected = actions.execute(QStringLiteral("set_bus_properties"), args);
@@ -184,7 +183,7 @@ TEST_F(OutputSendExclusionTest, UnsupportedCommandFieldsRejectBeforeAuthoringOrA
         }
     }
     ASSERT_TRUE(actions.execute(QStringLiteral("set_bus_properties"), {
-        {"bus_id", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(bus))}, {"volume", -6.0}}).success);
+        {"bus_id", bus->guid().toString(QUuid::WithoutBraces)}, {"volume", -6.0}}).success);
     EXPECT_NE(serializer.projectItemToJson(*bus), before);
     ASSERT_TRUE(undo.undo());
     EXPECT_EQ(serializer.projectItemToJson(*bus), before);
@@ -221,9 +220,9 @@ TEST_F(OutputSendExclusionTest, RoutingEditsRejectCyclesAtomicallyAcrossLandingS
     registerProjectActions(actions, &manager, nullptr);
     undo.clear();
     const auto rowId = before[0].sends.front().id.toString(QUuid::WithoutBraces);
-    QJsonObject request{{"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(source))},
+    QJsonObject request{{"id", source->guid().toString(QUuid::WithoutBraces)},
         {"property", "sends"}, {"value", QJsonArray{QJsonObject{{"id", rowId},
-            {"targetBusID", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(target))}, {"sendLevel", -3.0}}}}};
+            {"targetBusID", target->guid().toString(QUuid::WithoutBraces)}, {"sendLevel", -3.0}}}}};
     for (const bool platformLanding : {true, false}) {
         SCOPED_TRACE(platformLanding);
         auto candidate = request;
@@ -239,7 +238,7 @@ TEST_F(OutputSendExclusionTest, RoutingEditsRejectCyclesAtomicallyAcrossLandingS
         EXPECT_TRUE(validateBusRouting(*manager.currentProject()).isEmpty());
     }
     const QJsonArray accepted{QJsonObject{{"id", rowId},
-        {"targetBusID", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(other))}, {"sendLevel", -6.0},
+        {"targetBusID", other->guid().toString(QUuid::WithoutBraces)}, {"sendLevel", -6.0},
         {"platforms", QJsonObject{{android.toString(QUuid::WithoutBraces),
             QJsonObject{{"sendLevel", -12.0}}}}}}};
     request.insert(QStringLiteral("value"), accepted);

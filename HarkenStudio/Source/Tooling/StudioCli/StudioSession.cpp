@@ -83,7 +83,7 @@ QJsonObject StudioSession::open(const QString& path, int timeoutMs, const std::f
     if (isAttached()) return execute(QStringLiteral("open_project"),
         {{QStringLiteral("path"), path}}, timeoutMs, canceled);
     if (path.trimmed().isEmpty())
-        return failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("Project path is required."));
+        return failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Project path is required."));
     const auto location = harken::studio::ProjectLocator::locate(path);
     if (!location.ok())
         return failure(harken::studio::projectIssueCode(location.issue), QStringLiteral("Cannot locate a unique Harken project: %1").arg(path));
@@ -221,10 +221,10 @@ QJsonObject StudioSession::executeOnce(const QString& name, const QJsonObject& a
         const QString projectName = args.value(QStringLiteral("name")).toString();
         const QString location = args.value(QStringLiteral("location")).toString();
         if (projectName.isEmpty() || location.isEmpty())
-            return failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("name and location are required."));
+            return failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("name and location are required."));
         if (projectName == QStringLiteral(".") || projectName == QStringLiteral("..")
             || projectName.contains('/') || projectName.contains('\\'))
-            return failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("name must be a single directory name."));
+            return failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("name must be a single directory name."));
         const QString root = QDir(location).filePath(projectName);
         if (QFileInfo::exists(root))
             return failure(QStringLiteral("PROJECT_EXISTS"), QStringLiteral("The project directory already exists: %1").arg(root));

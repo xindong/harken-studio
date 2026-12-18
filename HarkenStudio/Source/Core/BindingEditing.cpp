@@ -66,7 +66,7 @@ QJsonObject hostArgs(const ProjectItem* item, const QString& text)
 {
     QJsonObject args;
     if (item)
-        args[QStringLiteral("guid")] = item->guid().toString(QUuid::WithoutBraces);
+        args[QStringLiteral("id")] = item->guid().toString(QUuid::WithoutBraces).toLower();
     if (!text.isEmpty())
         args[QStringLiteral("undo_text")] = text;
     return args;
@@ -86,7 +86,10 @@ QJsonObject removeArgs(const ProjectItem* item, harken::studio::types::ObjectId 
                        const QString& text)
 {
     QJsonObject args = hostArgs(item, text);
-    args[QStringLiteral("runtime_stable_id")] = objectIdString(runtimeStableId);
+    if (const auto* mix = ledgerHost(item, hostClassOf(item))) {
+        if (const auto* binding = mix->bindings.find(runtimeStableId))
+            args[QStringLiteral("binding_id")] = binding->guid.toString(QUuid::WithoutBraces).toLower();
+    }
     return args;
 }
 

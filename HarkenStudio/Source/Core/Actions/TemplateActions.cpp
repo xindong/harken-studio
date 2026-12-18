@@ -36,11 +36,11 @@ void registerTemplateActions(ActionManager& mgr, ProjectManager* projectManager)
     def.handler = [&mgr, projectManager](const QJsonObject& args) -> ActionResult {
         auto* project = projectManager ? projectManager->currentProject() : nullptr;
         if (!project)
-            return {false, {}, "NO_PROJECT",
+            return {false, {}, "NO_PROJECT_OPEN",
                     "No active project — call create_project first"};
 
         if (!args.contains("template_data") || !args.value("template_data").isObject())
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "Missing 'template_data' object in args"};
         const QJsonObject td = args.value("template_data").toObject();
         const auto authoring = AuthoringPolicy::validateTemplate(td);
@@ -65,7 +65,7 @@ void registerTemplateActions(ActionManager& mgr, ProjectManager* projectManager)
                             sub);
             const auto vol = a.value("volume").toObject();
             auto cv = mgr.execute("set_attenuation_curve", QJsonObject{
-                {"name",              name},
+                {"id",                sub.data.value(QStringLiteral("id")).toString()},
                 {"curve",             QStringLiteral("volume")},
                 {"points",            vol.value("points")},
                 {"max_distance",      maxD},
@@ -84,20 +84,19 @@ void registerTemplateActions(ActionManager& mgr, ProjectManager* projectManager)
             return {false, {}, "NO_MASTER_BUS",
                     "Project has no master bus (ensureDefaultMasterBus did not run?)"};
 
-        std::function<ActionResult(const QJsonObject&, uint32_t)> createTree;
-        createTree = [&](const QJsonObject& node, uint32_t parentBusId) -> ActionResult {
+        std::function<ActionResult(const QJsonObject&, const QString&)> createTree;
+        createTree = [&](const QJsonObject& node, const QString& parentId) -> ActionResult {
             const QString name = node.value("name").toString();
             auto cb = mgr.execute("create_bus", QJsonObject{
-                {"name",          name},
-                {"parent_bus_id", static_cast<qint64>(parentBusId)}
+                {"name", name},
+                {"parent_id", parentId}
             }, ActionSource::Internal);
             if (!cb.success)
                 return fail("BUS_CREATE_FAILED",
                             QStringLiteral("create_bus(%1)").arg(name),
                             cb);
-            const uint32_t busId = static_cast<uint32_t>(
-                cb.data.value("bus_id").toInteger());
-            createdBusIds.append(static_cast<qint64>(busId));
+            const QString busId = cb.data.value(QStringLiteral("id")).toString();
+            createdBusIds.append(busId);
 
             for (const auto& c : node.value("children").toArray()) {
                 if (auto sub = createTree(c.toObject(), busId); !sub.success)
@@ -107,7 +106,7 @@ void registerTemplateActions(ActionManager& mgr, ProjectManager* projectManager)
         };
 
         for (const auto& c : rootJson.value("children").toArray()) {
-            if (auto wr = createTree(c.toObject(), LegacySessionHandles::kMasterBusAlias); !wr.success)
+            if (auto wr = createTree(c.toObject(), masterItem->guid().toString(QUuid::WithoutBraces).toLower()); !wr.success)
                 return wr;
         }
 

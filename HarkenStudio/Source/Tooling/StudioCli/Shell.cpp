@@ -650,7 +650,7 @@ int runShell(StudioSession& session, int timeoutMs, bool json,
                 response = failure(QStringLiteral("INVALID_JSON"),
                     QStringLiteral("Invalid JSON at byte %1: %2").arg(error.offset).arg(error.errorString()));
             else if (!document.isObject())
-                response = failure(QStringLiteral("INVALID_ARGS"), QStringLiteral("Command arguments must be a JSON object."));
+                response = failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Command arguments must be a JSON object."));
             else if ((command == QStringLiteral("open_project") || command == QStringLiteral("close_project")
                       || command == QStringLiteral("create_project")) && dirty())
                 response = failure(QStringLiteral("UNSAVED_CHANGES"),

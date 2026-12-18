@@ -177,7 +177,7 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         request_gui_close(instance["id"])
         wait_for_dialog(process, instance["id"])
         execute(instance["id"], "answer_dialog", {"response": "cancel"})
-        send(process, responses, 'get_item_info {"path":"PreservedAfterCancel"}')
+        send(process, responses, 'get_item_info {"id":"PreservedAfterCancel"}')
         assert send(process, responses, "get_project_state")["result"]["is_dirty"] is True
         send(process, responses, "save_project")
         close_gui(process, instance["id"])
@@ -194,9 +194,9 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         info = send(process, responses, "get_project_info")
         assert Path(info["result"]["path"]).resolve() == project.resolve(), info
         send(process, responses, 'create_action {"name":"FromDirectShell"}')
-        execute(instance_id, "get_item_info", {"path": "FromDirectShell"})
+        execute(instance_id, "get_item_info", {"id": "FromDirectShell"})
         execute(instance_id, "create_action", {"name": "FromAttachedCli"})
-        send(process, responses, 'get_item_info {"path":"FromAttachedCli"}')
+        send(process, responses, 'get_item_info {"id":"FromAttachedCli"}')
         unicode_name = "Shell_\u58f0\u97f3_\u03a9"
         created = send(process, responses, "create_bus " + json.dumps({"name": unicode_name}, ensure_ascii=False))
         assert created["result"]["name"] == unicode_name, created
@@ -213,8 +213,8 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         process.stdin.close()
         wait_for_dialog(process, instance_id)
         execute(instance_id, "answer_dialog", {"response": "cancel"})
-        execute(instance_id, "get_item_info", {"path": "FromDirectShell"})
-        execute(instance_id, "get_item_info", {"path": "FromAttachedCli"})
+        execute(instance_id, "get_item_info", {"id": "FromDirectShell"})
+        execute(instance_id, "get_item_info", {"id": "FromAttachedCli"})
         assert execute(instance_id, "get_project_state")["result"]["is_dirty"] is True
         assert process.poll() is None
         execute(instance_id, "save_project")
@@ -250,12 +250,12 @@ def verify(cli: Path, studio: Path, work: Path) -> None:
         send(process, responses, 'create_action {"name":"SavedBeforeExit"}')
         send(process, responses, "exit", error="UNSAVED_CHANGES")
         assert process.poll() is None
-        send(process, responses, 'get_item_info {"path":"SavedBeforeExit"}')
+        send(process, responses, 'get_item_info {"id":"SavedBeforeExit"}')
         send(process, responses, "save_project")
         send(process, responses, "exit")
         assert process.wait(timeout=20) == 0, process.returncode
         call("exec", "get_item_info", "--project", str(exit_project), "--input", "-",
-             data={"path": "SavedBeforeExit"})
+             data={"id": "SavedBeforeExit"})
         check("Direct exit refuses unsaved edits; saving then exiting terminates Studio and persists the project")
 
         process, responses, instance, discard_project = launch("DirectShellDiscard")

@@ -29,10 +29,10 @@
 | 搭建环节 | 独立 CLI 入口 |
 |---|---|
 | 模板与工程设置 | `list_project_templates` 列出已安装模板。给 `create_project` 传 `template_id` 使用该模板，也可同时传 `template_data` 使用自带的模板内容。首次创建即保存模板的总线层级、对象及对象间引用。平台、语言、默认转换、发布目录及导出选项均可在工程会话配置 |
-| 物理目录与对象层级 | `create_folder` 创建桶内目录。`create_item` 的 `folder` 接受已有目录（如 `Layers/Ambience`），`parent` 用于业务父对象。`move_item` 的 `folder` 可将对象移入目录或移回桶根，`new_parent` 用于调整父对象 |
+| 物理目录与对象层级 | `create_folder` 创建桶内目录。`create_item` 的 `folder` 接受已有目录（如 `Layers/Ambience`），`parent_id` 用于业务父对象。`move_item` 的 `folder` 可将对象移入目录或移回桶根，`parent_id` 用于调整父对象 |
 | 分组与复制 | `create_parent {"items":["Footstep","Landing"],"type":"Container","name":"Movement"}` 将已有同级对象放入新父对象。`duplicate_items {"items":["Movement"]}` 在原位置复制整棵子树，两者均返回新对象的 GUID |
-| 工程内剪贴板 | 在同一次 `shell` 或 `run` 中使用 `copy_item`、`cut_item` 和 `paste_item`。`items` 可指定多个对象。`paste_item {"target_bucket":"Variables"}` 将复制时的快照粘贴到 Variables 桶根，`target_path` 可将复制或剪切的对象粘贴到兼容的父对象 |
-| 粘贴属性 | 复制单个来源后，`paste_properties {"targets":["Walk","Run"]}` 将剪贴板中的属性应用到多个兼容目标。显式传 `source_path` 时使用该来源此刻的属性 |
+| 工程内剪贴板 | 在同一次 `shell` 或 `run` 中使用 `copy_item`、`cut_item` 和 `paste_item`。`items` 可指定多个对象。`paste_item {"target_bucket":"Variables"}` 将复制时的快照粘贴到 Variables 桶根，`target_id` 可将复制或剪切的对象粘贴到兼容的父对象 |
+| 粘贴属性 | 复制单个来源后，`paste_properties {"targets":["Walk","Run"]}` 将剪贴板中的属性应用到多个兼容目标。显式传 `source_item_id` 时使用该来源此刻的属性 |
 | 另存工程 | `save_project_as {"path":"../Variant/Variant.hsp"}` 保存当前会话中的工程和已登记的音频原件。目标可以是当前工程文件，制作副本时须选择尚无 `.hsp` 工程的目录。成功后同一会话的查询与后续编辑都使用目标工程 |
 | Action | `create_action` 创建对象，`set_item_property(property=steps)` 编辑有序步骤。`get_action_definition.steps` 返回可直接写回的步骤数组，包括目标、延迟、Stop 淡出、SetVariable 值与作用域、Reset 作用域及适用的量化参数 |
 | 播放和发布 | 工程内可试听并查询电平，`export_pack` 导出当前会话，`build` 按已保存的工程构建。下文列出资源、转换、总线、字段组与时间线的具体参数 |
@@ -71,7 +71,7 @@ HarkenStudioCLI run --project ./GameAudio/GameAudio.hsp --input edit.json --save
 ```json
 [
   {"cmd":"create_action","args":{"name":"PlayFootstep"}},
-  {"cmd":"rename_item","args":{"path":"PlayFootstep","new_name":"PlayPlayerFootstep"}}
+  {"cmd":"rename_item","args":{"id":"PlayFootstep","new_name":"PlayPlayerFootstep"}}
 ]
 ```
 
@@ -142,13 +142,13 @@ harken> help exit
 |---|---|
 | 业务发现 | `list_commands`、`get_command_schema {"command":"..."}`；与顶层 `commands` 完全相同 |
 | 内容与身份 | 对象查询/编辑显式指定 GUID、路径或命令声明的对象身份；创作句柄与运行时 short ID 不可混用 |
-| 批量导入 | `import_audio_files {"files":[...],"target_container_id":...}`；目标可为容器、Sound 或输出 Bus，省略则导入根；部分失败返回错误及成功项，不吞掉非法数组元素 |
+| 批量导入 | `import_audio_files {"files":[...],"parent_id":...}`；目标可为容器、Sound 或输出 Bus，省略则导入根；部分失败返回错误及成功项，不吞掉非法数组元素 |
 | 属性定义 | `get_inspector_schema` 使用 `schema_id`，无需 Inspector 面板 |
 | Variable | `create_item` 按 `Step` 或 `Smooth` 创建变量。`set_item_property` 支持 `kind`（0 为 Step，1 为 Smooth）、`range`、`defaultValue` 和 `labels`。修改范围时以 `range_policy` 指定 `stretch` 或 `fix`。标签使用 `anchor` 和 `name`，可从 `get_item_info` 读回并保留标签的 `id` |
 | 变量绑定 | `get_inspector_schema` 的可绑定属性行提供 `binding`，包含地址、默认输出范围、过渡时长和曲线点及手柄。填入 `variable` 的 GUID 后可直接交给 `set_binding`。用 `get_modulator_binding` 读回，用 `reorder_bindings`、`remove_binding` 或 `clear_bindings` 调整顺序或移除绑定 |
 | 效果链 | Studio 当前提供 Limiter。内联行使用 `custom.type="limiter"` 和 `custom.parameters=[ceilingDb,releaseMs]`，预设行使用 `effectGuid`。Bus 通过 `set_item_property` 写入 `effects`，可播放定义通过 `replace_field_group_effects` 写入 Shared 或平台效果链 |
 | 衰减 | `set_attenuation_curve` 编辑 `volume` 或 `pitch` 的 `points` 与贝塞尔 `handles`，`get_attenuation` 读回完整定义。对象通过空间字段组的 `spatial.attenuationRef` 引用衰减预设 |
-| 字段组 | `definition_guid` 加 `scope:"Shared"` 或 `platform_ids`；根定义直接编辑字段，继承模式使用共享字段组命令 |
+| 字段组 | `definition_id` 加 `scope:"Shared"` 或 `platform_ids`；根定义直接编辑字段，继承模式使用共享字段组命令 |
 | 总线 | `set_bus_volume_db/get_bus_volume_db` 使用创作 dB。`set_output_bus_gain/get_output_bus_gain` 读写 Bus 的 Shared 输出增益。用 `set_item_property` 设置 `outputBusVolume` 时，传入 `platform_ids` 可按平台写入 dB，传入同一组 ID 和 `override_operation="clear_platform_override"` 可恢复 Shared 值。父 Bus 的 `get_bus_properties.inputs[].level_db` 返回当前试听平台的有效增益。路由目的地使用 Bus 层级或可播放定义字段组。 |
 | Send / Sidechain | `set_send`、`set_send_level` 和 `remove_send` 通过共享目标、`type`（`Send` 或 `Sidechain`）及布尔值 `duckTarget` 定位 Bus 的路由行，并修改共享值。默认操作 Send。Bus 命令的 `level` 是非负线性增益，1 为单位增益。完整路由行通过 Bus 的 `set_item_property(property=sends|sidechains)` 或可播放定义的 `replace_field_group_sends`／`replace_field_group_sidechains`（`scope:"Shared"`）提交；每行带 `id`、`targetBusID`、dB 单位的 `sendLevel`，Sidechain 另有 `duckTarget`。`targetBusID` 由所有平台共享；按平台不同的 `sendLevel`、`duckTarget` 写在 `platforms.<平台 ID>`，其中出现 `targetBusID` 会被拒绝。可播放定义的 Output `outputBusRef` 同样只能以 `scope:"Shared"` 修改，`outputBusVolume` 可按平台写入 |
 | Input / Receive 来源 | 在目标 Bus 上调用 `get_bus_properties {"bus_id":"<Bus GUID>"}`。`inputs` 列出子 Bus 和向该 Bus 主输出的可播放定义，`receives` 列出有效的 Send 和 Sidechain 来源。两组均使用当前试听平台，每行包含 `source_guid`、`source_name`、`source_authoring_handle` 和 `level_db`。`receives` 还包含 `type` 和 `duckTarget`。工程重开后可用 `source_guid` 定位同一来源 |
@@ -171,7 +171,7 @@ Studio 的对象试听、Action 播放与容器重置统一使用 AudioEngine �
 
 旧名称直接迁移，无兼容别名；完整映射见 [Studio 命令迁移表](studio-commands.md#命令迁移)。
 
-`apply_template_from_data` 的旧入口只合并部分模板内容，已从公开命令移除；需要模板工程时使用 `create_project` 的模板输入。桌面 `batch` 的中止选项改为 `stop_on_error`（默认 true），不再用 `atomic` 暗示事务；与 CLI `run` 一样，执行前校验全部请求，运行时失败会让父响应失败，且不回滚先前的外部写入。CLI 会话不公开桌面 `batch`，顺序脚本使用顶层 `run`。
+`apply_template_from_data` 的旧入口只合并部分模板内容，已从公开命令移除；需要模板工程时使用 `create_project` 的模板输入。`batch` 接受 `commands` 和可选 `label`。它在执行前校验全部子命令；全部成功时作为一个撤销宏提交，任一步失败则撤销本批次并返回 `BATCH_FAILED`。
 
 ## 音频资源与 Sound 引用
 
@@ -183,7 +183,7 @@ Resources 命令的 `folder`、`path` 和 `paths` 均相对工程的 `AudioSourc
 | 导入原件 | `import_audio_resources {files,folder?,replace?}` 将文件放入 Resources。相同内容复用，同路径不同内容需要显式传 `replace:true`。同一批次多个不同版本竞争同一文件名时，先选择一个版本再提交。 |
 | 移动与改名 | `move_audio_resources {paths,folder?}` 批量移动文件或目录。`rename_audio_resource {path,name}` 返回实际改名后的路径，音频文件名须含原扩展名。已有 Sound 引用跟随资源 ID。 |
 | 修复丢失文件 | `relink_audio_resource {source_id,file}` 使用外部文件补回或替换指定资源，保留原路径与 ID，支持撤销。`restore_audio_resource {source_id,missing_id}` 将同目录中的现有资源改名为缺失资源的文件名，并将缺失资源的全部引用转到保留的 `source_id`。 |
-| 导入 Sound 引用行 | `import_audio_files {files,target_container_id,language?,entry_id?}` 的目标使用 Sound 的 `authoring_handle`。`language` 选定已配置的语言组，`entry_id` 选定具体行，可消除同名缺失引用的歧义。两者同时提供时必须指向同组。 |
+| 导入 Sound 引用行 | `import_audio_files {files,parent_id,language?,entry_id?}` 的目标使用 Sound 的 `id`。`language` 选定已配置的语言组，`entry_id` 选定具体行，可消除同名缺失引用的歧义。两者同时提供时必须指向同组。 |
 | 编辑引用 | `get_item_info` 返回 `components.sound.sources`。`set_item_property(property=sources)` 提交完整的普通组和语言组，可以增删、排序、换源、指定共享或分平台 Active，以及编辑每行的裁剪、循环、淡入淡出。 |
 
 ```text
@@ -237,7 +237,7 @@ harken> save_project
 
 ## 可播放对象、容器和时间线
 
-`create_item` 支持 Sound、Container、Track、Segment 和 Layer。`parent` 可填写父对象 GUID、路径或无歧义名称，父子类型沿用 Studio 工程树的约束。`get_inspector_schema` 可查询各类型的 Inspector 字段。`set_item_property` 编辑 `notes` 后，可用 `get_item_info.notes` 读回。可播放定义的 `playableProperties` 包含已设置的属性及按平台写入的覆盖，`fieldGroups` 包含输出、发送、空间、效果和转换设置。
+`create_item` 支持 Sound、Container、Track、Segment 和 Layer。`parent_id` 可填写父对象 GUID、路径或无歧义名称，父子类型沿用 Studio 工程树的约束。`get_inspector_schema` 可查询各类型的 Inspector 字段。`set_item_property` 编辑 `notes` 后，可用 `get_item_info.notes` 读回。可播放定义的 `playableProperties` 包含已设置的属性及按平台写入的覆盖，`fieldGroups` 包含输出、发送、空间、效果和转换设置。
 
 | 编辑内容 | CLI 写入与读回 |
 |---|---|
@@ -248,8 +248,8 @@ harken> save_project
 用 `move_track_clips` 整体移动一个或多个片段。每行指定源 Track、目标 Track、片段 GUID 和目标起点，跨轨移动要求两个 Track 属于同一 Segment。移动后片段保留原 GUID。若源 Track 还有其他片段使用同一目标对象，Studio 会在目标 Track 创建副本，否则将该对象一同移入目标 Track。一条命令对应一次撤销。以下命令在已打开工程的 shell 中执行，片段 GUID 来自第一条查询。
 
 ```text
-harken> get_item_info {"path":"Lead"}
-harken> move_track_clips {"moves":[{"source_track":"Lead","destination_track":"AlternateLead","clip_guid":"<clipGuid>","start":480}]}
+harken> get_item_info {"id":"Lead"}
+harken> move_track_clips {"moves":[{"source_track_id":"Lead","destination_track_id":"AlternateLead","clip_id":"<clipGuid>","start":480}]}
 harken> save_project
 ```
 

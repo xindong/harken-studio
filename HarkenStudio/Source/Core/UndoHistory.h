@@ -56,6 +56,7 @@ public:
     void clear();
     void beginMacro(const QString& text);
     void endMacro();
+    void cancelMacro();
     void setClean();
     void resetClean();
     void setUndoLimit(int limit);

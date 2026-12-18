@@ -1,8 +1,9 @@
 
 #include "../CommandSchemas.h"
 #include "../IPC/DesktopCommandSchemas.h"
-#include "../IPC/LegacySessionHandles.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
+#include "../ObjectRegistry.h"
 #include "../BindingEditing.h"
 #include "../CurveSemantics.h"
 #include "../ProjectManager.h"
@@ -15,12 +16,6 @@
 #include <cmath>
 
 namespace harken::studio {
-
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
-                                       const QString& path,
-                                       uint32_t handle);
-uint32_t itemShortID(const ProjectItem* item);
 
 namespace {
 
@@ -76,30 +71,19 @@ bool validBindingJson(ProjectManager* projectManager, const QJsonValue& value)
         && handles.toArray().size() == points.toArray().size() - 1;
 }
 
-ProjectItem* resolveBindingHost(const QJsonObject& args)
+ActionResult resolveBindingHost(const QJsonObject& args, ProjectItem*& item)
 {
     auto* project = ProjectManager::instance().currentProject();
-    if (!project) return nullptr;
-    const QUuid guid = QUuid::fromString(args.value(QStringLiteral("guid")).toString());
-    if (!guid.isNull())
-        return ProjectManager::instance().findItemByGuid(guid);
-    const QString path = args.value(QStringLiteral("path")).toString().trimmed();
-    const uint32_t objectId = static_cast<uint32_t>(
-        args.value(QStringLiteral("object_id")).toInteger(
-            static_cast<qint64>(args.value(QStringLiteral("object_id")).toDouble(0))));
-    if (!path.isEmpty() || objectId != 0)
-        return resolveItemByPathOrHandle(project, path, objectId);
-    return nullptr;
+    const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+    if (!resolved.item)
+        return {false, {}, resolved.code, resolved.message};
+    item = resolved.item;
+    return {true, {}};
 }
 
 QJsonObject hostData(const ProjectItem* item)
 {
-    return QJsonObject{
-        {QStringLiteral("guid"), item->guid().toString(QUuid::WithoutBraces)},
-        {QStringLiteral("name"), item->name()},
-        {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))}
-    };
+    return objectIdentity(ProjectManager::instance().currentProject(), item);
 }
 
 ActionResult snapshotResult(ProjectItem* item, const BindingLedger& oldLedger,
@@ -132,11 +116,6 @@ QString undoTextOf(const QJsonObject& args, const QString& fallback)
     return text.isEmpty() ? fallback : text;
 }
 
-ActionResult missingHost()
-{
-    return {false, {}, "NOT_FOUND", "Binding host not found"};
-}
-
 ActionResult replaceLedger(ProjectItem* item, const QJsonArray& input, const QString& undoText)
 {
     auto* mix = BindingEditing::ledgerHost(item, BindingEditing::hostClassOf(item));
@@ -144,12 +123,12 @@ ActionResult replaceLedger(ProjectItem* item, const QJsonArray& input, const QSt
     auto* projectManager = &ProjectManager::instance();
     for (const QJsonValue& binding : input)
         if (!validBindingJson(projectManager, binding))
-            return {false, {}, "INVALID_ARGS", "Invalid binding ledger"};
+            return {false, {}, "INVALID_ARGUMENTS", "Invalid binding ledger"};
     const BindingLedger oldLedger = mix->bindings;
     BindingLedger replacement = BindingLedger::fromJson(input);
     if (!BindingEditing::apply(
             item, replacement, ActionManager::instance().executeOriginator()))
-        return {false, {}, "INVALID_ARGS", "Invalid binding ledger"};
+        return {false, {}, "INVALID_ARGUMENTS", "Invalid binding ledger"};
     return snapshotResult(item, oldLedger, undoText);
 }
 
@@ -165,19 +144,20 @@ void registerBindingActions(ActionManager& mgr)
         def.paramSchema = commandInputSchema(def.id);
         def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            ProjectItem* item = resolveBindingHost(args);
-            if (!item) return missingHost();
+            ProjectItem* item = nullptr;
+            const auto host = resolveBindingHost(args, item);
+            if (!host.success) return host;
             auto* mix = BindingEditing::ledgerHost(item, BindingEditing::hostClassOf(item));
             if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
             ParameterBindingDef binding = ParameterBindingDef::fromJson(
                 args.value(QStringLiteral("binding")));
             if (!binding.typed || !isBindableAddress(binding.address))
-                return {false, {}, "INVALID_ARGS", "Invalid binding"};
+                return {false, {}, "INVALID_ARGUMENTS", "Invalid binding"};
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::upsert(
                     item, std::move(binding),
                     ActionManager::instance().executeOriginator()))
-                return {false, {}, "INVALID_ARGS", "Invalid binding"};
+                return {false, {}, "INVALID_ARGUMENTS", "Invalid binding"};
             return snapshotResult(item, oldLedger, undoTextOf(args, QStringLiteral("Set Binding")));
         };
         mgr.registerAction(def);
@@ -191,14 +171,18 @@ void registerBindingActions(ActionManager& mgr)
         def.paramSchema = commandInputSchema(def.id);
         def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            ProjectItem* item = resolveBindingHost(args);
-            if (!item) return missingHost();
+            ProjectItem* item = nullptr;
+            const auto host = resolveBindingHost(args, item);
+            if (!host.success) return host;
             auto* mix = BindingEditing::ledgerHost(item, BindingEditing::hostClassOf(item));
             if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
-            harken::studio::types::ObjectId runtimeStableId{};
-            if (!parseObjectIdJson(args.value(QStringLiteral("runtime_stable_id")), &runtimeStableId) ||
-                harken::studio::types::IsNull(runtimeStableId))
-                return {false, {}, "INVALID_ARGS", "runtime_stable_id is required"};
+            auto* project = ProjectManager::instance().currentProject();
+            const auto bindingRef = project->registry().resolve(args.value(QStringLiteral("binding_id")).toString());
+            const auto* entry = bindingRef.errorCode.isEmpty() ? project->registry().entry(bindingRef.guid) : nullptr;
+            if (!entry || entry->kind != ObjectKind::Binding || entry->item != item)
+                return {false, {}, bindingRef.errorCode.isEmpty() ? QStringLiteral("OBJECT_NOT_FOUND") : bindingRef.errorCode,
+                        bindingRef.errorCode.isEmpty() ? QStringLiteral("Binding not found") : QStringLiteral("Invalid binding reference")};
+            harken::studio::types::ObjectId runtimeStableId = runtimeObjectId(bindingRef.guid);
             const BindingLedger oldLedger = mix->bindings;
             if (!BindingEditing::remove(
                     item, runtimeStableId,
@@ -217,11 +201,12 @@ void registerBindingActions(ActionManager& mgr)
         def.paramSchema = commandInputSchema(def.id);
         def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            ProjectItem* item = resolveBindingHost(args);
-            if (!item) return missingHost();
+            ProjectItem* item = nullptr;
+            const auto host = resolveBindingHost(args, item);
+            if (!host.success) return host;
             const auto address = BindingSemantics::parseAddress(args);
             if (!address)
-                return {false, {}, "INVALID_ARGS", "address is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "address is required"};
             auto* mix = BindingEditing::ledgerHost(item, *address);
             if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
             const BindingLedger oldLedger = mix->bindings;
@@ -242,11 +227,12 @@ void registerBindingActions(ActionManager& mgr)
         def.paramSchema = commandInputSchema(def.id);
         def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            ProjectItem* item = resolveBindingHost(args);
-            if (!item) return missingHost();
+            ProjectItem* item = nullptr;
+            const auto host = resolveBindingHost(args, item);
+            if (!host.success) return host;
             const auto address = BindingSemantics::parseAddress(args);
             if (!address)
-                return {false, {}, "INVALID_ARGS", "address is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "address is required"};
             auto* mix = BindingEditing::ledgerHost(item, *address);
             if (!mix) return {false, {}, "NO_COMPONENT", "No MixNode on binding host"};
             const int fromLocal = args.value(QStringLiteral("from")).toInt(-1);
@@ -255,7 +241,7 @@ void registerBindingActions(ActionManager& mgr)
             if (!BindingEditing::reorder(
                     item, *address, fromLocal, toLocal,
                     ActionManager::instance().executeOriginator()))
-                return {false, {}, "INVALID_ARGS", "Invalid binding reorder"};
+                return {false, {}, "INVALID_ARGUMENTS", "Invalid binding reorder"};
             return snapshotResult(item, oldLedger, undoTextOf(args, QStringLiteral("Reorder Bindings")));
         };
         mgr.registerAction(def);
@@ -269,8 +255,9 @@ void registerBindingActions(ActionManager& mgr)
         def.paramSchema = commandInputSchema(def.id);
         def.undoable = true;
         def.handler = [](const QJsonObject& args) -> ActionResult {
-            ProjectItem* item = resolveBindingHost(args);
-            if (!item) return missingHost();
+            ProjectItem* item = nullptr;
+            const auto host = resolveBindingHost(args, item);
+            if (!host.success) return host;
             const QJsonArray input = args.contains(QStringLiteral("bindings"))
                 ? args.value(QStringLiteral("bindings")).toArray()
                 : args.value(QStringLiteral("modulators")).toArray();

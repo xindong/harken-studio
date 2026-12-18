@@ -3,7 +3,6 @@
 #include "ActiveSourcePreview.h"
 
 #include "Core/ActionManager.h"
-#include "Core/IPC/LegacySessionHandles.h"
 #include "Core/Components/VSelection.h"
 #include "Core/Components/VVariable.h"
 #include "Core/ItemTypeCatalog.h"
@@ -612,7 +611,7 @@ bool DiscreteGridWidget::commitGrid(const DiscreteGridDef& next, const QString& 
     const auto result = ActionManager::instance().execute(
         QStringLiteral("set_item_property"),
         QJsonObject{
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(boundItem_))},
+            {QStringLiteral("id"), boundItem_->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("selections")},
             {QStringLiteral("value"), candidate.toJson()},
             {QStringLiteral("undo_text"), undoText}

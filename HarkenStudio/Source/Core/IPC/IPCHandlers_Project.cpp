@@ -1,4 +1,5 @@
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
 #include "ComponentCatalog.h"
 #include "ItemTypeCatalog.h"
 #include "../FieldGroupJson.h"
@@ -49,13 +50,6 @@ int indexedMediaCount(const ObjectRegistry& registry, const ProjectItem* root)
     return count;
 }
 
-void setRuntimeStableIdField(QJsonObject& object, const ProjectItem* item)
-{
-    object.insert(
-        QStringLiteral("runtime_stable_id"),
-        objectIdString(item ? item->runtimeId() : harken::studio::types::ObjectId{}));
-}
-
 bool parsePackPlanDimension(const QJsonObject& args, const QString& key,
                             const QStringList& allowed, QStringList* values,
                             QString* error)
@@ -94,7 +88,7 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
     auto* project = projectManager_->currentProject();
     harken::studio::types::ObjectId stableId{};
     if (!parseObjectIdJson(args.value(QStringLiteral("actionStableId")), &stableId) || harken::studio::types::IsNull(stableId))
-        return errorResponse(QStringLiteral("INVALID_ARGS"),
+        return errorResponse(QStringLiteral("INVALID_ARGUMENTS"),
                              QStringLiteral("actionStableId must be an object UUID"));
     const ProjectItem* action = project
         ? project->registry().item(authoringUuid(stableId)) : nullptr;
@@ -103,7 +97,7 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
                              QStringLiteral("Action stable identity was not found"));
 
     if (args.contains("platforms") || args.contains("platform"))
-        return errorResponse("INVALID_ARGS", "Use platform_ids with project platform UUIDs");
+        return errorResponse("INVALID_ARGUMENTS", "Use platform_ids with project platform UUIDs");
     const QStringList allowedPlatforms = project->platformIds();
     const QStringList allowedLanguages =
         ProjectLanguageSemantics::buildLanguages(*project);
@@ -114,7 +108,7 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
                                 &platforms, &dimensionError)
         || !parsePackPlanDimension(args, QStringLiteral("languages"), allowedLanguages,
                                    &languages, &dimensionError))
-        return errorResponse(QStringLiteral("INVALID_ARGS"), dimensionError);
+        return errorResponse(QStringLiteral("INVALID_ARGUMENTS"), dimensionError);
 
     const qsizetype platformCount = platforms.isEmpty()
         ? allowedPlatforms.size() : platforms.size();
@@ -162,15 +156,16 @@ QJsonObject IPCServer::handleGetActionPackPlan(const QJsonObject& args)
 
 QJsonObject IPCServer::handleGetRuntimeCapabilityMatrix(const QJsonObject& args)
 {
-    harken::studio::types::ObjectId stableId{};
-    const auto value = args.contains(QStringLiteral("rootStableId"))
-        ? args.value(QStringLiteral("rootStableId")) : args.value(QStringLiteral("actionStableId"));
-    if (!value.isUndefined() && !parseObjectIdJson(value, &stableId))
-        return errorResponse(QStringLiteral("INVALID_ARGS"), QStringLiteral("Expected an object UUID"));
-    if (!harken::studio::types::IsNull(stableId)) {
+    const QString reference = args.contains(QStringLiteral("root_id"))
+        ? args.value(QStringLiteral("root_id")).toString()
+        : args.value(QStringLiteral("action_id")).toString();
+    if (!reference.isEmpty()) {
         if (!projectManager_ || !projectManager_->isProjectOpen())
             return errorResponse(QStringLiteral("NO_PROJECT_OPEN"), QStringLiteral("No project is currently open"));
         auto* project = projectManager_->currentProject();
+        const auto resolved = resolveObject(project, reference);
+        if (!resolved.item)
+            return errorResponse(resolved.code, resolved.message);
         const auto operation = RuntimeCapabilityMatrix::parseOperation(
             args.value(QStringLiteral("operation")).toString(QStringLiteral("packBuild")));
         if (!operation)
@@ -180,10 +175,8 @@ QJsonObject IPCServer::handleGetRuntimeCapabilityMatrix(const QJsonObject& args)
         if (!variantJson.isEmpty())
             variant = BuildVariant{variantJson.value(QStringLiteral("platform")).toString(),
                                    variantJson.value(QStringLiteral("language")).toString()};
-        if (auto* item = project ? project->registry().item(authoringUuid(stableId)) : nullptr)
-            return successResponse(RuntimeCapabilityMatrix::assess(
-                *item, *project, *operation, variant).toJson());
-        return errorResponse(QStringLiteral("OBJECT_NOT_FOUND"), QStringLiteral("Runtime stable identity was not found"));
+        return successResponse(RuntimeCapabilityMatrix::assess(
+            *resolved.item, *project, *operation, variant).toJson());
     }
     return successResponse(RuntimeCapabilityMatrix::toJson());
 }
@@ -216,7 +209,7 @@ QJsonObject IPCServer::handleCreateProject(const QJsonObject& args)
         config.name = args.value("name").toString();
         config.location = args.value("location").toString();
         if (config.name.isEmpty() || config.location.isEmpty())
-            return errorResponse("INVALID_ARGS", "Required: name, location");
+            return errorResponse("INVALID_ARGUMENTS", "Required: name, location");
 
         config.sampleRate = args.value("sample_rate").toInt(48000);
 
@@ -237,7 +230,7 @@ QJsonObject IPCServer::handleCreateProject(const QJsonObject& args)
         QString platformError;
         if (args.contains("platforms")
             && !ProjectPlatformSemantics::platformsFromJson(args.value("platforms"), &config.platforms, &platformError))
-            return errorResponse("INVALID_ARGS", platformError);
+            return errorResponse("INVALID_ARGUMENTS", platformError);
 
         config.templateId = args.value("template_id").toString();
         if (args.value("template_data").isObject())
@@ -309,7 +302,7 @@ QJsonObject IPCServer::handleOpenProject(const QJsonObject& args)
     QString path = args["path"].toString();
     if (path.isEmpty())
     {
-        return errorResponse("INVALID_ARGS", "Project path is required");
+        return errorResponse("INVALID_ARGUMENTS", "Project path is required");
     }
     
     if (!projectOpener_) {
@@ -416,6 +409,7 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
         {"platforms", platformsArr},
         {"default_conversions", defaultConversions},
         {"sample_rate", project->sampleRate},
+        {"revision", static_cast<qint64>(project->registry().revision())},
         {"channel_config", static_cast<int>(project->channelConfig)}
     });
 }
@@ -425,7 +419,6 @@ QJsonObject IPCServer::handleGetProjectInfo(const QJsonObject& args)
 
 QJsonObject IPCServer::handleListPacks(const QJsonObject& args)
 {
-    Q_UNUSED(args);
     
     if (!projectManager_)
     {
@@ -446,16 +439,17 @@ QJsonObject IPCServer::handleListPacks(const QJsonObject& args)
     for (const auto* binding : project->allFileBindings())
     {
         if (!binding || !binding->rootItem) continue;
-        packs.append(QJsonObject{
-            {"name", binding->rootItem->name()},
-            {"path", project->objectFilePath(binding->rootItem.get())},
-            {"parent_folder", binding->parentFolder},
-            {"guid", binding->rootItem->guid().toString(QUuid::WithoutBraces)},
-            {"is_dirty", projectManager_->isItemDirty(*binding->rootItem)}
-        });
+        QJsonObject row = objectIdentity(project, binding->rootItem.get());
+        row.insert(QStringLiteral("parent_folder"), binding->parentFolder);
+        row.insert(QStringLiteral("is_dirty"), projectManager_->isItemDirty(*binding->rootItem));
+        packs.append(row);
     }
 
-    return successResponse(QJsonObject{{"packs", packs}});
+    const quint64 revision = project->registry().revision();
+    const auto page = readPage(args, revision);
+    if (page.revisionChanged)
+        return errorResponse(QStringLiteral("REVISION_CHANGED"), QStringLiteral("The project revision changed"));
+    return successResponse(paginateItems(packs, page, revision));
 }
 
 ProjectItem* findItemByPath(ProjectItem* root, const QString& path)
@@ -651,76 +645,39 @@ QJsonObject IPCServer::handleListItems(const QJsonObject& args)
                              "No project is currently open");
     }
     
-    QString parentPath = args["parent"].toString();
-    uint32_t parentID = static_cast<uint32_t>(args["parent_id"].toInteger(0));
-
     ProjectData* project = projectManager_->currentProject();
     if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
 
-    if (!parentPath.isEmpty() && parentID != 0)
-    {
-        ProjectItem* byPath = findItemByPathInProject(project, parentPath);
-        ProjectItem* byID = findItemByShortIDInProject(project, parentID);
-        if (byPath && byID && byPath != byID)
-        {
-            return errorResponse("INVALID_ARGS",
-                                 "parent and parent_id refer to different items");
-        }
-    }
-
-    if (parentPath.isEmpty() && parentID == 0) {
-        QJsonArray items;
-        for (const auto* binding : project->allFileBindings()) {
-            if (binding && binding->rootItem) {
-                const QString fullPath = buildItemFullPath(project, binding->rootItem.get());
-                QJsonObject listed{
-                    {"name", binding->rootItem->name()},
-                    {"type", itemTypeToString(binding->rootItem->type)},
-                    {"path", fullPath},
-                    {"full_path", fullPath},
-                    {"has_children", !binding->rootItem->children().empty()},
-                    {"source_id", static_cast<qint64>(binding->rootItem->sourceID)},
-                    {"object_id", static_cast<qint64>(itemShortID(binding->rootItem.get()))},
-                    {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, binding->rootItem.get()))}
-                };
-                setRuntimeStableIdField(listed, binding->rootItem.get());
-                items.append(listed);
-            }
-        }
-        return successResponse(QJsonObject{{"items", items}});
-    }
-
-    ProjectItem* parent = resolveItemByPathOrHandle(project, parentPath, parentID);
-
-    if (!parent)
-    {
-        return errorResponse("PARENT_NOT_FOUND",
-                             parentID != 0
-                                 ? QString("Parent item with object_id '%1' not found").arg(parentID)
-                                 : QString("Parent item '%1' not found").arg(parentPath));
+    const ProjectItem* parent = nullptr;
+    if (args.contains(QStringLiteral("parent_id"))) {
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("parent_id")).toString());
+        if (!resolved.item)
+            return errorResponse(resolved.code, resolved.message);
+        parent = resolved.item;
     }
 
     QJsonArray items;
-    for (const auto& child : parent->children())
-    {
-        const QString fullPath = buildItemFullPath(project, child.get());
-        QJsonObject listed{
-            {"name", child->name()},
-            {"type", itemTypeToString(child->type)},
-            {"path", fullPath},
-            {"full_path", fullPath},
-            {"asset_path", child->type == ProjectItem::Type::Sound
-                               ? child->sourcePath : QString{}},
-            {"has_children", !child->children().empty()},
-            {"source_id", static_cast<qint64>(child->sourceID)},
-            {"object_id", static_cast<qint64>(itemShortID(child.get()))},
-            {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child.get()))}
-        };
-        setRuntimeStableIdField(listed, child.get());
+    const auto append = [&](const ProjectItem* item) {
+        if (!item) return;
+        QJsonObject listed = objectIdentity(project, item);
+        listed.insert(QStringLiteral("has_children"), !item->children().empty());
+        listed.insert(QStringLiteral("source_id"), static_cast<qint64>(item->sourceID));
+        if (item->type == ProjectItem::Type::Sound)
+            listed.insert(QStringLiteral("asset_path"), item->sourcePath);
         items.append(listed);
+    };
+    if (!parent) {
+        for (const auto* binding : project->allFileBindings())
+            if (binding) append(binding->rootItem.get());
+    } else {
+        for (const auto& child : parent->children())
+            append(child.get());
     }
-
-    return successResponse(QJsonObject{{"items", items}});
+    const quint64 revision = project->registry().revision();
+    const auto page = readPage(args, revision);
+    if (page.revisionChanged)
+        return errorResponse(QStringLiteral("REVISION_CHANGED"), QStringLiteral("The project revision changed"));
+    return successResponse(paginateItems(items, page, revision));
 }
 
 
@@ -745,66 +702,28 @@ QJsonObject IPCServer::handleGetItemInfo(const QJsonObject& args)
                              "No project is currently open");
     }
     
-    QString path = args["path"].toString();
-    uint32_t targetHandle = static_cast<uint32_t>(args["object_id"].toInteger(0));
-
-    if (path.isEmpty() && targetHandle == 0)
-    {
-        return errorResponse("INVALID_ARGS", "path or object_id is required");
-    }
-    if (!path.isEmpty() && targetHandle != 0)
-    {
-        ProjectItem* byPath = findItemByPathInProject(projectManager_->currentProject(), path);
-        ProjectItem* byID = findItemByShortIDInProject(projectManager_->currentProject(), targetHandle);
-        if (byPath && byID && byPath != byID)
-        {
-            return errorResponse("INVALID_ARGS", "path and object_id refer to different items");
-        }
-    }
-    
     ProjectData* project = projectManager_->currentProject();
     if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
-
-    ProjectItem* item = resolveItemByPathOrHandle(project, path, targetHandle);
-
-    if (!item)
-    {
-        return errorResponse("ITEM_NOT_FOUND",
-                             targetHandle != 0
-                                 ? QString("Item with object_id '%1' not found").arg(targetHandle)
-                                 : QString("Item '%1' not found").arg(path));
-    }
+    const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+    if (!resolved.item)
+        return errorResponse(resolved.code, resolved.message);
+    ProjectItem* item = resolved.item;
 
     QJsonArray children;
     for (const auto& child : item->children())
     {
-        const QString childFullPath = buildItemFullPath(project, child.get());
-        QJsonObject listed{
-            {"name", child->name()},
-            {"type", itemTypeToString(child->type)},
-            {"source_id", static_cast<qint64>(child->sourceID)},
-            {"object_id", static_cast<qint64>(itemShortID(child.get()))},
-            {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, child.get()))},
-            {"path", childFullPath}
-        };
-        setRuntimeStableIdField(listed, child.get());
+        QJsonObject listed = objectIdentity(project, child.get());
+        listed.insert(QStringLiteral("source_id"), static_cast<qint64>(child->sourceID));
         children.append(listed);
     }
 
-    QJsonObject info{
-        {"name", item->name()},
-        {"notes", item->notes},
-        {"type", itemTypeToString(item->type)},
-        {"path", buildItemFullPath(project, item)},
-        {"asset_path", item->type == ProjectItem::Type::Sound
-                           ? item->sourcePath
-                           : item->parent() ? QString{} : project->itemFolderPath(item)},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
-        {"source_id", static_cast<qint64>(item->sourceID)},
-        {"children", children}
-    };
-    setRuntimeStableIdField(info, item);
+    QJsonObject info = objectIdentity(project, item);
+    info.insert(QStringLiteral("notes"), item->notes);
+    info.insert(QStringLiteral("asset_path"), item->type == ProjectItem::Type::Sound
+        ? item->sourcePath
+        : item->parent() ? QString{} : project->itemFolderPath(item));
+    info.insert(QStringLiteral("source_id"), static_cast<qint64>(item->sourceID));
+    info.insert(QStringLiteral("children"), children);
 
     QJsonObject components;
     item->components.forEach([&](const IComponent& c) {

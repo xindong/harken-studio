@@ -1,9 +1,8 @@
 #include "FieldGroupProjectAdapter.h"
 #include "AttenuationStore.h"
+#include "ObjectCommand.h"
 #include "ObjectRegistry.h"
 #include "ActionManager.h"
-#include "IPC/LegacySessionHandles.h"
-
 #include "Components/VSpatial.h"
 #include "Components/VAttenuation.h"
 #include "Components/VTrack.h"
@@ -350,14 +349,10 @@ QJsonArray AttenuationStore::referencesJson(
     for (const auto& reference : references(project, attenuation, error))
     {
         const auto* item = reference.item;
-        refs.append(QJsonObject{
-            {"object_id", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
-            {"name", item->name()},
-            {"object_path", item->objectPath()},
-            {"binding", reference.binding},
-            {"attenuation", reference.attenuationName},
-            {"attenuation_guid", guidString(reference.attenuationGuid)}
-        });
+        QJsonObject row = objectIdentity(project, item);
+        row.insert(QStringLiteral("binding"), reference.binding);
+        row.insert(QStringLiteral("attenuation"), reference.attenuationName);
+        refs.append(row);
     }
     return refs;
 }
@@ -461,11 +456,9 @@ bool AttenuationStore::applyBinding(ProjectManager* projectManager,
 
 QJsonObject AttenuationStore::summaryJson(const VAttenuation& def)
 {
-    return QJsonObject{
-        {"guid", guidString(def.hostItem()->guid())},
-        {"name", def.hostItem()->name()},
-        {"max_distance", static_cast<double>(def.maxDistance)}
-    };
+    QJsonObject result = objectIdentity(ProjectManager::instance().currentProject(), def.hostItem());
+    result.insert(QStringLiteral("max_distance"), static_cast<double>(def.maxDistance));
+    return result;
 }
 
 ActionResult AttenuationStore::edit(ProjectManager* projectManager, VAttenuation& attenuation,

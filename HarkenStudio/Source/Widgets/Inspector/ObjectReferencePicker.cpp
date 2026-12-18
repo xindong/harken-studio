@@ -78,7 +78,7 @@ void ObjectReferencePicker::onObjectPicked(const QUuid& guid)
     const QString argKey = camelToSnake(actionFieldName_);
 
     QJsonObject args;
-    args.insert(QStringLiteral("guid"), boundObjectGuid_.toString(QUuid::WithoutBraces));
+    args.insert(QStringLiteral("id"), boundObjectGuid_.toString(QUuid::WithoutBraces));
     args.insert(argKey, guid.isNull() ? QString() : guid.toString(QUuid::WithoutBraces));
 
     ActionManager::instance().execute(

@@ -15,6 +15,7 @@
 #include "NameValidator.h"
 #include "PlayablePropertyAuthoringV1.h"
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
@@ -1484,6 +1485,64 @@ const std::vector<QUuid>& ObjectRegistry::mediaOwners(uint32_t sourceId) const
 bool ObjectRegistry::isMediaReferenced(uint32_t sourceId) const
 {
     return sourceId != 0 && mediaOwners_.contains(sourceId);
+}
+
+QString ObjectRegistry::path(const QUuid& guid) const
+{
+    const ObjectEntry* found = entry(guid);
+    const ProjectItem* item = found ? found->item : nullptr;
+    if (!item || !project_) return {};
+    return project_->itemPath(item);
+}
+
+ResolveResult ObjectRegistry::resolve(QStringView reference) const
+{
+    QString text = reference.trimmed().toString();
+    if (text.size() >= 2 && text.front() == QLatin1Char('{') && text.back() == QLatin1Char('}'))
+        text = text.mid(1, text.size() - 2);
+    if (text.isEmpty())
+        return {{}, QStringLiteral("INVALID_REFERENCE")};
+
+    if (text.contains(QLatin1Char('/')) || text.contains(QLatin1Char('\\'))) {
+        const QString normalized = QDir::fromNativeSeparators(text);
+        QUuid found;
+        int matches = 0;
+        for (ProjectItem::Type type : {ProjectItem::Type::Layer, ProjectItem::Type::Sound,
+                                        ProjectItem::Type::Container, ProjectItem::Type::Track,
+                                        ProjectItem::Type::Segment, ProjectItem::Type::Bus,
+                                        ProjectItem::Type::Action, ProjectItem::Type::Variable,
+                                        ProjectItem::Type::Attenuation, ProjectItem::Type::Effect,
+                                        ProjectItem::Type::Conversion}) {
+            for (const ProjectItem* item : itemsOfType(type)) {
+                if (!item || path(item->guid()) != normalized) continue;
+                found = item->guid();
+                ++matches;
+            }
+        }
+        if (matches == 0) return {{}, QStringLiteral("OBJECT_NOT_FOUND")};
+        if (matches > 1) return {{}, QStringLiteral("AMBIGUOUS_REFERENCE")};
+        return {found, {}};
+    }
+
+    const int colon = text.indexOf(QLatin1Char(':'));
+    if (colon >= 0) {
+        const QString typeName = text.left(colon);
+        const QString name = text.mid(colon + 1);
+        ProjectItem::Type type = ProjectItem::Type::None;
+        if (typeName == QLatin1String("Action")) type = ProjectItem::Type::Action;
+        else if (typeName == QLatin1String("Variable")) type = ProjectItem::Type::Variable;
+        else return {{}, QStringLiteral("INVALID_REFERENCE")};
+        if (name.isEmpty()) return {{}, QStringLiteral("INVALID_REFERENCE")};
+        const ProjectItem* item = callable(type, name);
+        if (!item) return {{}, QStringLiteral("OBJECT_NOT_FOUND")};
+        return {item->guid(), {}};
+    }
+
+    const QUuid guid = QUuid::fromString(text);
+    if (guid.isNull() || text.compare(guid.toString(QUuid::WithoutBraces), Qt::CaseInsensitive) != 0)
+        return {{}, QStringLiteral("INVALID_REFERENCE")};
+    if (!entry(guid)) return {{}, QStringLiteral("OBJECT_NOT_FOUND")};
+    return {guid, {}};
 }
 
 QString ObjectRegistry::displayName(const QUuid& guid) const

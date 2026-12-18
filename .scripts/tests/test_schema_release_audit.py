@@ -626,7 +626,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
                         "HarkenStudio/Source/Core/MigrationManager.cpp",
                         "HarkenStudio/Source/Core/ProjectMigration.cpp",
                         "HarkenStudio/Source/Core/ProjectMigration.h",
-                        "HarkenStudio/Source/Tooling/Harkenizer/Core/ProjectLoader.cpp"]
+                        "HarkenStudio/Source/Core/ProjectLoader.cpp"]
         pack_paths = ["HarkenIntegration/Unity/Harken/Runtime/API/PackMetadata.cs",
                       "HarkenStudio/Source/Tooling/Harkenizer/Core/CanonicalPackSetExport.cpp",
                       "HarkenStudio/Source/Tooling/Harkenizer/Core/ProjectPackExporter.cpp"]

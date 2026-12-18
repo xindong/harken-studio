@@ -133,7 +133,6 @@ protected:
         if (window_)
             QObject::disconnect(&harken::studio::UndoRedoManager::instance(), nullptr, window_.get(), nullptr);
         window_.reset();
-        harken::studio::ActionManager::instance().setTransactionCallbacks({});
         harken::studio::ActionManager::instance().clearAllForTesting();
         auto& pm = harken::studio::ProjectManager::instance();
         if (pm.isProjectOpen()) pm.closeProject();
@@ -1174,7 +1173,7 @@ TEST_F(EditorDockLayoutTest, UndoRedoRestoresObjectsWithoutRestoringActiveContex
         QStringLiteral("create_attenuation"),
         QJsonObject{{QStringLiteral("name"), QStringLiteral("ActiveAttenuation")}});
     ASSERT_TRUE(created.success) << created.errorMessage.toStdString();
-    const QUuid guid(created.data.value(QStringLiteral("guid")).toString());
+    const QUuid guid(created.data.value(QStringLiteral("id")).toString());
     ASSERT_FALSE(guid.isNull());
     auto* active = manager.findItemByGuid(guid);
     ASSERT_NE(active, nullptr);
@@ -1328,7 +1327,6 @@ TEST(StandaloneEditorIpcEventTest,
             projects.closeProject();
         QObject::disconnect(&harken::studio::UndoRedoManager::instance(), nullptr, window.get(), nullptr);
         window.reset();
-        harken::studio::ActionManager::instance().setTransactionCallbacks({});
         harken::studio::ActionManager::instance().clearAllForTesting();
         QApplication::processEvents();
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);

@@ -95,7 +95,7 @@ QWidget* resolveDesktopWidget(const QJsonObject& args, QJsonObject* error,
     const QString id = args.value("widget_id").toString();
     const QString name = args.value("name").toString();
     if (args.contains("widget_id") && args.contains("name"))
-        return fail("INVALID_ARGS", "Use exactly one of widget_id or name to identify a widget.");
+        return fail("INVALID_ARGUMENTS", "Use exactly one of widget_id or name to identify a widget.");
     QWidget* scope = nullptr;
     if (args.contains("scope_widget_id")) {
         scope = targets().widgets.value(args.value("scope_widget_id").toString());
@@ -125,7 +125,7 @@ QWidget* resolveDesktopWidget(const QJsonObject& args, QJsonObject* error,
         }
     } else {
         selected = defaultTarget;
-        if (!selected) return fail("INVALID_ARGS", "Provide widget_id or a unique widget name.");
+        if (!selected) return fail("INVALID_ARGUMENTS", "Provide widget_id or a unique widget name.");
         if (scope && scope != selected && !scope->isAncestorOf(selected))
             return fail("WIDGET_OUTSIDE_SCOPE", "The default target widget is outside scope_widget_id.");
     }

@@ -3,7 +3,6 @@
 #include "ActionStepEditing.h"
 #include "BindingSemantics.h"
 #include "DetachedItemBuilder.h"
-#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectSerializer.h"
@@ -509,13 +508,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
     ASSERT_FALSE(project->registry().isMediaReferenced(0));
 
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, varDiscrete))},
+        {QStringLiteral("id"), varDiscrete->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("kind")},
         {QStringLiteral("value"), static_cast<int>(VariableKind::Step)}
     }).success);
     const QUuid labelGuid = QUuid::createUuid();
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, varDiscrete))},
+        {QStringLiteral("id"), varDiscrete->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("labels")},
         {QStringLiteral("value"), QJsonArray{QJsonObject{
             {QStringLiteral("anchor"), 0},
@@ -525,12 +524,12 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
     }).success);
 
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, matchContainer))},
+        {QStringLiteral("id"), matchContainer->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("mode")},
         {QStringLiteral("value"), static_cast<int>(SelectionMode::Match)}
     }).success);
     ASSERT_TRUE(actions.execute(QStringLiteral("set_item_property"), {
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, blendContainer))},
+        {QStringLiteral("id"), blendContainer->guid().toString(QUuid::WithoutBraces)},
         {QStringLiteral("property"), QStringLiteral("mode")},
         {QStringLiteral("value"), static_cast<int>(SelectionMode::Blend)}
     }).success);
@@ -610,7 +609,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (!data.setMatchGrid(grid)) return;
         }
         actions.execute(QStringLiteral("set_item_property"), {
-            {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, container))},
+            {QStringLiteral("id"), container->guid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("property"), QStringLiteral("selections")},
             {QStringLiteral("value"), data.toJson()}
         });
@@ -625,13 +624,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (auto* host = pickFieldGroupHost()) {
                 if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
                     actions.execute(QStringLiteral("set_field_group_mode"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("output")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("mode"), QStringLiteral("Local")}
                     });
                     actions.execute(QStringLiteral("set_field_group_field"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("output")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("field"), QStringLiteral("outputBusRef")},
@@ -645,13 +644,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (auto* host = pickFieldGroupHost()) {
                 if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
                     actions.execute(QStringLiteral("set_field_group_mode"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("send")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("mode"), QStringLiteral("Local")}
                     });
                     actions.execute(QStringLiteral("replace_field_group_sends"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("send")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("sends"), QJsonArray{QJsonObject{
@@ -668,13 +667,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (auto* host = pickFieldGroupHost()) {
                 if (auto* bus = pickItem(ProjectItem::Type::Bus)) {
                     actions.execute(QStringLiteral("set_field_group_mode"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("sidechain")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("mode"), QStringLiteral("Local")}
                     });
                     actions.execute(QStringLiteral("replace_field_group_sidechains"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("sidechain")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("sidechains"), QJsonArray{QJsonObject{
@@ -696,13 +695,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     entry.mode = EffectMode::Preset;
                     entry.effectGuid = fx->guid();
                     actions.execute(QStringLiteral("set_field_group_mode"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("effect")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("mode"), QStringLiteral("Local")}
                     });
                     actions.execute(QStringLiteral("replace_field_group_effects"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("effect")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("effects"), QJsonArray{entry.toJson()}}
@@ -715,13 +714,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (auto* host = pickFieldGroupHost()) {
                 if (auto* atten = pickItem(ProjectItem::Type::Attenuation)) {
                     actions.execute(QStringLiteral("set_field_group_mode"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("spatialRating")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("mode"), QStringLiteral("Local")}
                     });
                     actions.execute(QStringLiteral("set_field_group_field"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("spatialRating")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("field"), QStringLiteral("spatial.attenuationRef")},
@@ -735,13 +734,13 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             if (auto* host = pickFieldGroupHost()) {
                 if (auto* conv = pickItem(ProjectItem::Type::Conversion)) {
                     actions.execute(QStringLiteral("set_field_group_mode"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("conversion")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("mode"), QStringLiteral("Local")}
                     });
                     actions.execute(QStringLiteral("set_field_group_field"), {
-                        {QStringLiteral("definition_guid"), guidStr(host->guid())},
+                        {QStringLiteral("definition_id"), guidStr(host->guid())},
                         {QStringLiteral("group"), QStringLiteral("conversion")},
                         {QStringLiteral("scope"), QStringLiteral("Shared")},
                         {QStringLiteral("field"), QStringLiteral("settingsRef")},
@@ -765,7 +764,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 varStep.targetGuid = var->guid();
                 const QJsonArray steps = ActionStepEditing::stepsToJson({playStep, varStep});
                 actions.execute(QStringLiteral("set_item_property"), {
-                    {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, act))},
+                    {QStringLiteral("id"), act->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("property"), QStringLiteral("steps")},
                     {QStringLiteral("value"), steps}
                 });
@@ -780,7 +779,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     BindingSemantics::volumeAddress(), var->guid());
                 binding.guid = QUuid::createUuid();
                 actions.execute(QStringLiteral("set_binding"), {
-                    {QStringLiteral("guid"), guidStr(host->guid())},
+                    {QStringLiteral("id"), guidStr(host->guid())},
                     {QStringLiteral("binding"), binding.toJson()}
                 });
             }
@@ -832,7 +831,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 entry.mode = EffectMode::Preset;
                 entry.effectGuid = fx->guid();
                 actions.execute(QStringLiteral("set_item_property"), {
-                    {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(project, bus))},
+                    {QStringLiteral("id"), bus->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("property"), QStringLiteral("effects")},
                     {QStringLiteral("value"), QJsonArray{entry.toJson()}}
                 });
@@ -843,7 +842,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
             const QString name = QStringLiteral("DynBus_%1").arg(nameCounter++);
             actions.execute(QStringLiteral("create_bus"), {
                 {QStringLiteral("name"), name},
-                {QStringLiteral("parent_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, masterBus))}
+                {QStringLiteral("parent_id"), masterBus->guid().toString(QUuid::WithoutBraces)}
             });
             break;
         }
@@ -881,7 +880,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     {QStringLiteral("name"), name},
                     {QStringLiteral("type"), ItemTypeCatalog::canonicalName(type)}
                 };
-                if (parent) args.insert(QStringLiteral("parent_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, parent)));
+                if (parent) args.insert(QStringLiteral("parent_id"), parent->guid().toString(QUuid::WithoutBraces));
                 actions.execute(QStringLiteral("create_item"), args);
             }
             break;
@@ -894,8 +893,8 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     manager.moveItem(snd, layer);
                 } else {
                     actions.execute(QStringLiteral("move_item"), {
-                        {QStringLiteral("object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, snd))},
-                        {QStringLiteral("new_parent_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, layer))}
+                        {QStringLiteral("id"), snd->guid().toString(QUuid::WithoutBraces)},
+                        {QStringLiteral("parent_id"), layer->guid().toString(QUuid::WithoutBraces)}
                     });
                 }
             }
@@ -912,7 +911,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                     manager.renameItem(target, newName);
                 } else {
                     actions.execute(QStringLiteral("rename_item"), {
-                        {QStringLiteral("object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, target))},
+                        {QStringLiteral("id"), target->guid().toString(QUuid::WithoutBraces)},
                         {QStringLiteral("new_name"), newName}
                     });
                 }
@@ -932,7 +931,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                         manager.deleteItem(target);
                     } else {
                         actions.execute(QStringLiteral("delete_item"), {
-                            {QStringLiteral("object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, target))}
+                            {QStringLiteral("id"), target->guid().toString(QUuid::WithoutBraces)}
                         });
                     }
                 }
@@ -954,7 +953,7 @@ TEST_F(ActionIdentityTest, RegistryMatchesRebuildAcross500MixedOperations)
                 if (auto* layer = pickItem(ProjectItem::Type::Layer)) {
                     manager.setClipboard({snd}, ProjectManager::ClipboardOp::Copy);
                     actions.execute(QStringLiteral("paste_item"), {
-                        {QStringLiteral("target_object_id"), static_cast<qint64>(LegacySessionHandles::handleFor(project, layer))}
+                        {QStringLiteral("target_id"), layer->guid().toString(QUuid::WithoutBraces)}
                     });
                 }
             }

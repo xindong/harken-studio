@@ -14,6 +14,7 @@
 #include "../ProjectLanguageSemantics.h"
 #include "../NameValidator.h"
 #include "../DetachedItemBuilder.h"
+#include "../ObjectCommand.h"
 #include "../ObjectRegistry.h"
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "../PlayablePropertyAuthoringV1.h"
@@ -68,28 +69,54 @@
 
 namespace harken::studio {
 
-ProjectItem* findItemByPath(ProjectItem* root, const QString& path);
-ProjectItem* findItemByPathInProject(ProjectData* project, const QString& path);
-ProjectItem* findItemByLegacyHandle(ProjectData* project, uint32_t handle);
-uint32_t itemShortID(const ProjectItem* item);
-ProjectItem* resolveItemByPathOrHandle(ProjectData* project,
-                                       const QString& path,
-                                       uint32_t handle);
-QString buildItemFullPath(ProjectData* project, ProjectItem* item);
 QString itemTypeToString(ProjectItem::Type type);
 std::optional<ProjectItem::Type> stringToItemType(const QString& typeStr);
 ActionResult applyBusPropertiesArgs(const QJsonObject& args, const QObject* originator);
 
 namespace {
 
+QJsonObject propertyPayload(ProjectManager* projectManager, const ProjectItem* item,
+                            const QString& property, const QJsonValue& value)
+{
+    QJsonObject data = objectIdentity(projectManager ? projectManager->currentProject() : nullptr, item);
+    data.insert(QStringLiteral("property"), property);
+    data.insert(QStringLiteral("value"), value);
+    return data;
+}
+
+ActionResult requireObject(ProjectData* project, const QJsonValue& reference, ProjectItem*& item)
+{
+    const auto resolved = resolveObject(project, reference.toString());
+    if (!resolved.item)
+        return {false, {}, resolved.code, resolved.message};
+    item = resolved.item;
+    return {true, {}};
+}
+
+ActionResult paginatedList(const ProjectData* project, const QJsonObject& args, const QJsonArray& items)
+{
+    const quint64 revision = project ? project->registry().revision() : 0;
+    const PageWindow page = readPage(args, revision);
+    if (page.revisionChanged)
+        return {false, {}, QStringLiteral("REVISION_CHANGED"), QStringLiteral("The project revision changed")};
+    return {true, paginateItems(items, page, revision)};
+}
+
 ActionResult resolveItemList(ProjectData* project, const QJsonArray& selectors, QList<ProjectItem*>& items)
 {
     for (const auto& selector : selectors) {
-        const auto selected = resolveProjectSelector(project, selector.toString());
-        if (!selected.ok)
-            return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-        if (!items.contains(selected.item))
-            items.append(selected.item);
+        const QString text = selector.toString();
+        auto resolved = resolveObject(project, text);
+        if (!resolved.item && resolved.code == QLatin1String("INVALID_REFERENCE")) {
+            const auto selected = resolveProjectSelector(project, text);
+            if (!selected.ok)
+                return {false, {{QStringLiteral("candidates"), selected.candidates}}, selected.errorCode, selected.errorMessage};
+            resolved.item = selected.item;
+        }
+        if (!resolved.item)
+            return {false, {}, resolved.code, resolved.message};
+        if (!items.contains(resolved.item))
+            items.append(resolved.item);
     }
     return {true, {}};
 }
@@ -342,13 +369,13 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
 {
     if (args.contains(QStringLiteral("platform_ids")) || (args.contains(QStringLiteral("override_operation"))
             && args.value(QStringLiteral("override_operation")) != QJsonValue(QStringLiteral("set_override"))))
-        return {false, {}, "INVALID_ARGS", "Rows are shared by every platform; platform values live inside each row"};
+        return {false, {}, "INVALID_ARGUMENTS", "Rows are shared by every platform; platform values live inside each row"};
     const bool sidechain = propertyName == QLatin1String("sidechains");
     const auto before = captureBusSendState(*item);
     auto after = *before;
     const auto rawValue = args.value(QStringLiteral("value"));
     if (!rawValue.isArray())
-        return {false, {}, "INVALID_ARGS", QStringLiteral("'value' must be a complete array of %1 rows").arg(propertyName)};
+        return {false, {}, "INVALID_ARGUMENTS", QStringLiteral("'value' must be a complete array of %1 rows").arg(propertyName)};
     QJsonArray normalizedRows;
     for (const QJsonValue& entry : rawValue.toArray()) {
         if (!entry.isObject()) {
@@ -372,9 +399,9 @@ ActionResult handleBusRoutesItemProperty(ProjectManager* projectManager, Project
     }
     if (!VMixNode::routesFromVariant(normalizedRows.toVariantList(), sidechain,
                                      sidechain ? after.sidechains : after.sends))
-        return {false, {}, "INVALID_ARGS", QStringLiteral("'value' must be a complete array of %1 rows").arg(propertyName)};
+        return {false, {}, "INVALID_ARGUMENTS", QStringLiteral("'value' must be a complete array of %1 rows").arg(propertyName)};
     if (const auto error = validateBusRouting(*projectManager->currentProject(), {after}); !error.isEmpty())
-        return {false, {}, "INVALID_ARGS", error};
+        return {false, {}, "INVALID_ARGUMENTS", error};
     PropertyEditSession::cancelActiveFor(item, propertyName);
     ActionResult result;
     result.success = true;
@@ -418,7 +445,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
 
     const QJsonValue value = args.value(QStringLiteral("value"));
     if (!value.isArray())
-        return {false, {}, "INVALID_ARGS",
+        return {false, {}, "INVALID_ARGUMENTS",
                 QStringLiteral("Property 'steps' value must be a JSON array")};
 
     auto* action = item->compOrCreate<VAction>();
@@ -442,13 +469,13 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
             if (obj.contains(QStringLiteral("targetObjectID"))) {
                 const QJsonValue rawId = obj.value(QStringLiteral("targetObjectID"));
                 if (!rawId.isDouble()) {
-                    return {false, {}, "INVALID_ARGS",
+                    return {false, {}, "INVALID_ARGUMENTS",
                             QStringLiteral("Action step %1 has an invalid targetObjectID").arg(i)};
                 }
                 const double num = rawId.toDouble();
                 if (!std::isfinite(num) || std::trunc(num) != num || num < 0.0
                     || num > static_cast<double>(UINT32_MAX)) {
-                    return {false, {}, "INVALID_ARGS",
+                    return {false, {}, "INVALID_ARGUMENTS",
                             QStringLiteral("Action step %1 has an invalid targetObjectID").arg(i)};
                 }
                 const uint32_t objId = static_cast<uint32_t>(num);
@@ -462,7 +489,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
                 && obj.contains(QStringLiteral("targetName"))) {
                 const QJsonValue rawName = obj.value(QStringLiteral("targetName"));
                 if (!rawName.isString()) {
-                    return {false, {}, "INVALID_ARGS",
+                    return {false, {}, "INVALID_ARGUMENTS",
                             QStringLiteral("Action step %1 has an invalid targetName").arg(i)};
                 }
                 const QString name = rawName.toString();
@@ -483,13 +510,13 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
                 if (quantize.contains(QStringLiteral("referenceObjectID"))) {
                     const QJsonValue rawId = quantize.value(QStringLiteral("referenceObjectID"));
                     if (!rawId.isDouble()) {
-                        return {false, {}, "INVALID_ARGS",
+                        return {false, {}, "INVALID_ARGUMENTS",
                                 QStringLiteral("Action step %1 has an invalid quantize referenceObjectID").arg(i)};
                     }
                     const double num = rawId.toDouble();
                     if (!std::isfinite(num) || std::trunc(num) != num || num < 0.0
                         || num > static_cast<double>(UINT32_MAX)) {
-                        return {false, {}, "INVALID_ARGS",
+                        return {false, {}, "INVALID_ARGUMENTS",
                                 QStringLiteral("Action step %1 has an invalid quantize referenceObjectID").arg(i)};
                     }
                     const uint32_t objId = static_cast<uint32_t>(num);
@@ -504,7 +531,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
                     && quantize.contains(QStringLiteral("referenceName"))) {
                     const QJsonValue rawName = quantize.value(QStringLiteral("referenceName"));
                     if (!rawName.isString()) {
-                        return {false, {}, "INVALID_ARGS",
+                        return {false, {}, "INVALID_ARGUMENTS",
                                 QStringLiteral("Action step %1 has an invalid quantize referenceName").arg(i)};
                     }
                     const QString name = rawName.toString();
@@ -527,7 +554,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
     QString parseError;
     auto parsedSteps = ActionStepEditing::checkedStepsFromJson(normalizedArray, &parseError);
     if (!parsedSteps)
-        return {false, {}, "INVALID_ARGS", parseError};
+        return {false, {}, "INVALID_ARGUMENTS", parseError};
     std::vector<VActionStep> newSteps = std::move(*parsedSteps);
     const QJsonArray oldJson = ActionStepEditing::stepsToJson(oldSteps);
     const QJsonArray requestedJson = ActionStepEditing::stepsToJson(newSteps);
@@ -620,13 +647,7 @@ ActionResult handleStepsItemProperty(ProjectManager* projectManager, ProjectItem
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
-        {"property", propertyName},
-        {"value", newJson}
-    };
+    r.data = propertyPayload(projectManager, item, propertyName, newJson);
 
     if (oldJson == newJson)
         return r;
@@ -657,8 +678,7 @@ ActionResult handleBusItemProperty(ProjectManager* projectManager, ProjectItem* 
             || args.contains(QStringLiteral("override_operation"))))
         return handlePlayableItemProperty(projectManager, item, propertyName, args, originator);
     QJsonObject busArgs;
-    busArgs.insert(QStringLiteral("bus_id"),
-                   static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item)));
+    busArgs.insert(QStringLiteral("bus_id"), item->guid().toString(QUuid::WithoutBraces));
     QJsonValue value = args.value(QStringLiteral("value"));
     if (propertyName == QStringLiteral("outputBusVolume")
         && (value.isUndefined() || value.isNull()))
@@ -680,7 +700,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         return {false, {}, "UNKNOWN_PROPERTY", "Playable property is unavailable"};
     const auto locator = playableLocatorFromArgs(*item, args);
     if (!locator)
-        return {false, {}, "INVALID_ARGS", "Playable property occurrence identity is invalid"};
+        return {false, {}, "INVALID_ARGUMENTS", "Playable property occurrence identity is invalid"};
     if (locator->kind != PlayablePropertyTargetKindV1::Definition)
         return {false, {}, "UNKNOWN_PROPERTY", "Playback properties belong to the child object"};
     const QString operation = args.value(QStringLiteral("override_operation"))
@@ -688,17 +708,17 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     if (operation != QLatin1String("set_override")
         && operation != QLatin1String("clear_override")
         && operation != QLatin1String("clear_platform_override"))
-        return {false, {}, "INVALID_ARGS", "Unknown playable property operation"};
+        return {false, {}, "INVALID_ARGUMENTS", "Unknown playable property operation"};
     const PlayableLandingPlan plan = parsePlayableLandingPlan(
         args, projectManager->getTargetPlatforms());
     if (!plan.error.isEmpty())
-        return {false, {}, "INVALID_ARGS", plan.error};
+        return {false, {}, "INVALID_ARGUMENTS", plan.error};
     const bool sharedComponent = PlayablePropertyAuthoringV1::isComponentStored(field->id);
     if (sharedComponent && args.contains(QStringLiteral("platform_ids")))
-        return {false, {}, "INVALID_ARGS", "Spatialization Mix is shared across platforms"};
+        return {false, {}, "INVALID_ARGUMENTS", "Spatialization Mix is shared across platforms"};
     if (operation == QLatin1String("clear_platform_override")
         && !args.contains(QStringLiteral("platform_ids")))
-        return {false, {}, "INVALID_ARGS",
+        return {false, {}, "INVALID_ARGUMENTS",
                 "clear_platform_override requires platform_ids"};
     if (operation == QLatin1String("clear_override")
         || operation == QLatin1String("clear_platform_override"))
@@ -707,16 +727,16 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     QJsonValue value;
     if (operation == QLatin1String("set_override")) {
         if (!args.contains(QStringLiteral("value")))
-            return {false, {}, "INVALID_ARGS", "Set Override requires a value"};
+            return {false, {}, "INVALID_ARGUMENTS", "Set Override requires a value"};
         value = args.value(QStringLiteral("value"));
         if (!validatePlayableReference(*projectManager, *field, value))
-            return {false, {}, "INVALID_ARGS", "Playable property reference is invalid"};
+            return {false, {}, "INVALID_ARGUMENTS", "Playable property reference is invalid"};
     }
 
     const QVector<PlatformScope> scopes = sharedComponent
         ? QVector<PlatformScope>{std::nullopt} : playableLandingScopes(plan);
     if (scopes.isEmpty())
-        return {false, {}, "INVALID_ARGS", "Playable property landing is empty"};
+        return {false, {}, "INVALID_ARGUMENTS", "Playable property landing is empty"};
 
     struct ScopeSnapshot {
         PlatformScope scope;
@@ -729,7 +749,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         const auto oldState = readLandingState(
             *item, *locator, field->id, scope);
         if (!oldState)
-            return {false, {}, "INVALID_ARGS", "Playable property target is unavailable"};
+            return {false, {}, "INVALID_ARGUMENTS", "Playable property target is unavailable"};
         snapshots.push_back({scope, *oldState, {}});
     }
 
@@ -744,7 +764,7 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
         if (!applyPlayableLanding(*item, *locator, field->id, operation, value,
                                   snap.scope)) {
             restoreSnapshots(snapshots);
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "Playable property value has invalid wire type"};
         }
         const auto newState = readLandingState(
@@ -767,12 +787,9 @@ ActionResult handlePlayableItemProperty(ProjectManager* projectManager,
     const auto& reportState = snapshots.front().newState;
     ActionResult result;
     result.success = true;
-    result.data = QJsonObject{
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {QStringLiteral("property"), QString::fromLatin1(field->fieldName)},
-        {QStringLiteral("override_operation"), operation},
-        {QStringLiteral("value"), reportState.value},
-        {QStringLiteral("present"), reportState.present}};
+    result.data = propertyPayload(projectManager, item, QString::fromLatin1(field->fieldName), reportState.value);
+    result.data.insert(QStringLiteral("override_operation"), operation);
+    result.data.insert(QStringLiteral("present"), reportState.present);
     if (!changed)
         return result;
 
@@ -864,7 +881,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
         const double raw = loopValue.toDouble(-1.0);
         if (!loopValue.isDouble() || !std::isfinite(raw) || raw != std::trunc(raw)
             || raw < 0.0 || raw > std::numeric_limits<uint32_t>::max())
-            return {false, {}, "INVALID_ARGS", "loopCount must be an unsigned 32-bit integer"};
+            return {false, {}, "INVALID_ARGUMENTS", "loopCount must be an unsigned 32-bit integer"};
         undoOldValue = QVariant::fromValue(static_cast<qulonglong>(audio->loopCount));
         undoNewValue = QVariant::fromValue(static_cast<qulonglong>(raw));
         applied = projectManager->writeAudioPropertySilent(item, propertyName, undoNewValue);
@@ -936,13 +953,7 @@ ActionResult handleAudioItemProperty(ProjectManager* projectManager, ProjectItem
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {"property", propertyName},
-        {"value", args["value"]}
-    };
+    r.data = propertyPayload(projectManager, item, propertyName, args["value"]);
 
     if (undoTracked) {
         auto applyFn = [propertyName, projectManager](ProjectItem* pi, const QVariant& val) {
@@ -984,17 +995,17 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     if (operation != QLatin1String("set_override")
         && operation != QLatin1String("clear_override")
         && operation != QLatin1String("clear_platform_override"))
-        return {false, {}, "INVALID_ARGS", "Unknown filter property operation"};
+        return {false, {}, "INVALID_ARGUMENTS", "Unknown filter property operation"};
     const auto plan = parsePlayableLandingPlan(args, projectManager->getTargetPlatforms());
-    if (!plan.error.isEmpty()) return {false, {}, "INVALID_ARGS", plan.error};
+    if (!plan.error.isEmpty()) return {false, {}, "INVALID_ARGUMENTS", plan.error};
     if (operation == QLatin1String("clear_platform_override")
         && !args.contains(QStringLiteral("platform_ids")))
-        return {false, {}, "INVALID_ARGS", "clear_platform_override requires platform_ids"};
+        return {false, {}, "INVALID_ARGUMENTS", "clear_platform_override requires platform_ids"};
     if (operation != QLatin1String("set_override"))
         PropertyEditSession::cancelActiveFor(item, propertyName);
     if (FilterSemantics::fieldInfo(propertyName) && plan.kind == PlayableLandingKind::Overlay
         && operation != QLatin1String("set_override"))
-        return {false, {}, "INVALID_ARGS",
+        return {false, {}, "INVALID_ARGUMENTS",
                 "Filter platform overrides cover the whole filter; clear the platform override of 'filter' instead"};
     const auto scopes = playableLandingScopes(plan);
     struct Snapshot {
@@ -1007,7 +1018,7 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
     for (const auto& scope : scopes) {
         const QString field = scope ? QStringLiteral("filter") : propertyName;
         const auto before = FilterAuthoring::readProperty(*item, field, scope, true);
-        if (!before) return {false, {}, "INVALID_ARGS", "Filter property target is unavailable"};
+        if (!before) return {false, {}, "INVALID_ARGUMENTS", "Filter property target is unavailable"};
         snapshots.push_back({scope, field, *before, {}});
     }
     for (auto& snapshot : snapshots) {
@@ -1017,19 +1028,16 @@ ActionResult handleFilterItemProperty(ProjectManager* projectManager, ProjectIte
         if (!applied) {
             for (auto it = snapshots.rbegin(); it != snapshots.rend(); ++it)
                 FilterAuthoring::restoreProperty(*item, it->field, it->before, it->scope);
-            return {false, {}, "INVALID_ARGS", "Filter value has an invalid type or range"};
+            return {false, {}, "INVALID_ARGUMENTS", "Filter value has an invalid type or range"};
         }
         snapshot.after = *FilterAuthoring::readProperty(*item, snapshot.field, snapshot.scope, true);
     }
     const auto reported = *FilterAuthoring::readProperty(*item, propertyName, scopes.front(), true);
     ActionResult result;
     result.success = true;
-    result.data = QJsonObject{
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {QStringLiteral("property"), propertyName},
-        {QStringLiteral("override_operation"), operation},
-        {QStringLiteral("value"), reported.value},
-        {QStringLiteral("present"), reported.present}};
+    result.data = propertyPayload(projectManager, item, propertyName, reported.value);
+    result.data.insert(QStringLiteral("override_operation"), operation);
+    result.data.insert(QStringLiteral("present"), reported.present);
     if (std::all_of(snapshots.begin(), snapshots.end(), [](const Snapshot& snapshot) {
             return snapshot.before == snapshot.after;
         })) return result;
@@ -1123,24 +1131,24 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
         const QJsonValue value = args.value(QStringLiteral("value"));
         if (!value.isDouble() || !std::isfinite(value.toDouble())
             || value.toDouble() < 0.0)
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "scheduleOffsetSec must be a finite non-negative number"};
         newState.scheduleOffsetSec = value.toDouble();
         canonicalValue = newState.scheduleOffsetSec;
     } else if (propertyName == QStringLiteral("distinguishLanguage")) {
         const QJsonValue value = args.value(QStringLiteral("value"));
         if (!value.isBool())
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "distinguishLanguage must be a boolean"};
         newState.distinguishLanguage = value.toBool();
         canonicalValue = newState.distinguishLanguage;
     } else {
         const QJsonValue value = args.value(QStringLiteral("value"));
         if (!value.isObject())
-            return {false, {}, "INVALID_ARGS", "sources value must be an object"};
+            return {false, {}, "INVALID_ARGUMENTS", "sources value must be an object"};
         QString error;
         const auto parsed = SoundSourceSemantics::fromJson(value.toObject(), &error);
-        if (!parsed) return {false, {}, "INVALID_ARGS", error};
+        if (!parsed) return {false, {}, "INVALID_ARGUMENTS", error};
         for (const auto* set : SoundSourceSemantics::sourceSets(*parsed)) {
             for (const auto& source : set->entries) {
                 if (!AssetRegistry::instance().contains(source.sourceId))
@@ -1149,7 +1157,7 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
             }
             if (!ProjectPlatformSemantics::validateIds(
                     set->platforms.keys(), projectManager->currentProject()->platforms, &error))
-                return {false, {}, "INVALID_ARGS", error};
+                return {false, {}, "INVALID_ARGUMENTS", error};
         }
         const QStringList languages = ProjectLanguageSemantics::buildLanguages(
             *projectManager->currentProject());
@@ -1157,7 +1165,7 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
             if (!languages.contains(it.key())
                 && (!oldState.sources.localized.contains(it.key())
                     || oldState.sources.localized.value(it.key()) != it.value()))
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         QStringLiteral("source language is not a project language")};
         }
         newState.sources = *parsed;
@@ -1178,7 +1186,7 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
                 NameValidator::Result nameResult;
                 if (source.name != previousName
                     && !NameValidator::validateDisplayName(source.name, &nameResult))
-                    return {false, {}, "INVALID_ARGS", NameValidator::resultMessage(nameResult)};
+                    return {false, {}, "INVALID_ARGUMENTS", NameValidator::resultMessage(nameResult)};
             }
         }
         const auto prepareSet = [&](SoundSourceSet& set, const SoundSourceSet& before) {
@@ -1200,12 +1208,7 @@ ActionResult handleSoundItemProperty(ProjectManager* projectManager, ProjectItem
 
     ActionResult result;
     result.success = true;
-    result.data = QJsonObject{
-        {QStringLiteral("name"), item->name()},
-        {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {QStringLiteral("property"), propertyName},
-        {QStringLiteral("value"), canonicalValue}};
+    result.data = propertyPayload(projectManager, item, propertyName, canonicalValue);
     if (newState.sources == oldState.sources
         && newState.scheduleOffsetSec == oldState.scheduleOffsetSec
         && newState.distinguishLanguage == oldState.distinguishLanguage)
@@ -1248,13 +1251,7 @@ ActionResult handleColorItemProperty(ProjectManager* projectManager, ProjectItem
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleForCurrentProject(item))},
-        {"property", propertyName},
-        {"value", args["value"]}
-    };
+    r.data = propertyPayload(projectManager, item, propertyName, args["value"]);
     return r;
 }
 
@@ -1272,13 +1269,7 @@ ActionResult handleNotesItemProperty(ProjectManager* projectManager, ProjectItem
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {"property", propertyName},
-        {"value", newNotes}
-    };
+    r.data = propertyPayload(projectManager, item, propertyName, newNotes);
     if (newNotes == oldNotes)
         return r;
 
@@ -1461,13 +1452,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {"property", propertyName},
-        {"value", args["value"]}
-    };
+    r.data = propertyPayload(projectManager, item, propertyName, args["value"]);
 
     QStringList changedFields = diffVariableDeclarations(oldState, newState);
     if (changedFields.isEmpty())
@@ -1510,7 +1495,7 @@ ActionResult handleVariableItemProperty(ProjectManager* projectManager, ProjectI
         if (!requestedPolicy.isUndefined()
             && requestedPolicy != QJsonValue(QStringLiteral("stretch"))
             && requestedPolicy != QJsonValue(QStringLiteral("fix")))
-            return {false, {}, "INVALID_ARGS", "range_policy must be stretch or fix"};
+            return {false, {}, "INVALID_ARGUMENTS", "range_policy must be stretch or fix"};
         if (requestedPolicy.isUndefined())
             return {false, r.data, "VARIABLE_RANGE_POLICY_REQUIRED",
                 QObject::tr("Choose Stretch or Fix to change the Variable range.")};
@@ -1599,13 +1584,13 @@ ActionResult handleEffectParameterItemProperty(ProjectManager* manager, ProjectI
 {
     if (args.contains(QStringLiteral("platform_ids"))
         || args.contains(QStringLiteral("override_operation")))
-        return {false, {}, "INVALID_ARGS", "Effect preset parameters are shared across platforms"};
+        return {false, {}, "INVALID_ARGUMENTS", "Effect preset parameters are shared across platforms"};
     PropertyEditSession::cancelActiveFor(item, QStringLiteral("parameters"));
     auto* effect = item->comp<VEffect>();
     auto candidate = *effect;
     if (!args.value(QStringLiteral("value")).isDouble()
         || !candidate.setField(propertyName, args.value(QStringLiteral("value")).toVariant()))
-        return {false, {}, "INVALID_ARGS", "Effect parameter is outside its valid range"};
+        return {false, {}, "INVALID_ARGUMENTS", "Effect parameter is outside its valid range"};
     ActionResult result;
     result.success = true;
     result.data = QJsonObject{{"property", propertyName},
@@ -1716,13 +1701,13 @@ ActionResult handleSelectionTransitionsProperty(
 {
     const QJsonValue value = args.value(QStringLiteral("value"));
     if (!value.isObject())
-        return {false, {}, "INVALID_ARGS",
+        return {false, {}, "INVALID_ARGUMENTS",
                 "Property 'transitions' value must be a JSON object"};
 
     QString parseError;
     auto parsed = TransitionTableDef::fromJson(value.toObject(), &parseError);
     if (!parsed)
-        return {false, {}, "INVALID_ARGS", parseError};
+        return {false, {}, "INVALID_ARGUMENTS", parseError};
 
     auto* selection = item->comp<VSelection>();
     const TransitionTableDef oldTransitions = selection->transitions;
@@ -1763,13 +1748,7 @@ ActionResult handleSelectionTransitionsProperty(
 
     ActionResult result;
     result.success = true;
-    result.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {"property", QStringLiteral("transitions")},
-        {"value", newJson}
-    };
+    result.data = propertyPayload(projectManager, item, QStringLiteral("transitions"), newJson);
     if (newJson == oldJson)
         return result;
 
@@ -1812,25 +1791,20 @@ ActionResult handleSelectionBehaviorProperty(ProjectManager* projectManager,
 {
     const QJsonValue value = args.value(QStringLiteral("value"));
     if (!value.isObject())
-        return {false, {}, "INVALID_ARGS", "Property 'behavior' value must be an object"};
+        return {false, {}, "INVALID_ARGUMENTS", "Property 'behavior' value must be an object"};
     auto* selection = item->comp<VSelection>();
     QString error;
     const auto parsed = ContainerBehaviorSemantics::fromJson(value.toObject(), &error);
-    if (!parsed) return {false, {}, "INVALID_ARGS", error};
+    if (!parsed) return {false, {}, "INVALID_ARGUMENTS", error};
     VSelection candidate = *selection;
     candidate.behavior = *parsed;
     if (!ContainerBehaviorSemantics::validateSelections(candidate, &error))
-        return {false, {}, "INVALID_ARGS", error};
+        return {false, {}, "INVALID_ARGUMENTS", error};
     const SelectionBehaviorDef oldBehavior = selection->behavior;
     const QJsonObject canonical = ContainerBehaviorSemantics::toJson(*parsed);
     ActionResult result;
     result.success = true;
-    result.data = QJsonObject{
-        {QStringLiteral("name"), item->name()},
-        {QStringLiteral("object_id"), static_cast<qint64>(itemShortID(item))},
-        {QStringLiteral("authoring_handle"), static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {QStringLiteral("property"), QStringLiteral("behavior")},
-        {QStringLiteral("value"), canonical}};
+    result.data = propertyPayload(projectManager, item, QStringLiteral("behavior"), canonical);
     if (*parsed == oldBehavior) return result;
     selection->behavior = *parsed;
     projectManager->notifyItemPropertyChanged(item, QStringLiteral("behavior"), originator);
@@ -1850,7 +1824,7 @@ ActionResult handleSelectionsProperty(ProjectManager* manager, ProjectItem* item
                                       const QJsonObject& args, const QObject* originator)
 {
     if (!args.value(QStringLiteral("value")).isObject())
-        return {false, {}, "INVALID_ARGS", "Selections value must be an object"};
+        return {false, {}, "INVALID_ARGUMENTS", "Selections value must be an object"};
     QString error;
     auto parsed = SelectionData::fromJson(args.value(QStringLiteral("value")).toObject(), &error);
     if (!parsed) return {false, {}, "INVALID_SELECTIONS", error};
@@ -1975,7 +1949,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
             return {false, {}, "INVALID_TIMELINE_OWNER",
                     "spliceByMarker requires a Queue Container"};
         if (!value.isBool())
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "Property 'spliceByMarker' value must be a boolean"};
         return TimelineEditing::setSpliceByMarker(
             projectManager, item, value.toBool(), originator,
@@ -1987,7 +1961,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
     auto* sel = item->comp<VSelection>();
     if (propertyName == QStringLiteral("variableResponse")
         && sel->mode != SelectionMode::Match && sel->mode != SelectionMode::Blend)
-        return {false, {}, "INVALID_ARGS", "Variable response requires Match or Blend mode"};
+        return {false, {}, "INVALID_ARGUMENTS", "Variable response requires Match or Blend mode"};
     const VSelection previous = *sel;
     VSelection candidate = *sel;
 
@@ -2008,13 +1982,7 @@ ActionResult handleSelectionItemProperty(ProjectManager* projectManager, Project
 
     ActionResult r;
     r.success = true;
-    r.data = QJsonObject{
-        {"name", item->name()},
-        {"object_id", static_cast<qint64>(itemShortID(item))},
-        {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(projectManager->currentProject(), item))},
-        {"property", propertyName},
-        {"value", args["value"]}
-    };
+    r.data = propertyPayload(projectManager, item, propertyName, args["value"]);
     if (sel->toJson() == previous.toJson())
         return r;
 
@@ -2044,33 +2012,33 @@ ActionResult handleTimelineItemProperty(ProjectManager* projectManager, ProjectI
     const QString undoText = args.value(QStringLiteral("undo_text")).toString();
     if (propertyName == QStringLiteral("clips")) {
         if (!value.isObject())
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "Property 'clips' value must be an exact ClipLedger object"};
         QString error;
         auto clips = ClipLedger::fromJson(value.toObject(), &error);
         if (!clips)
-            return {false, {}, "INVALID_ARGS", error};
+            return {false, {}, "INVALID_ARGUMENTS", error};
         return TimelineEditing::replaceClips(
             projectManager, item, *clips, originator, undoText);
     }
     if (propertyName == QStringLiteral("markers")) {
         if (!value.isArray())
-            return {false, {}, "INVALID_ARGS",
+            return {false, {}, "INVALID_ARGUMENTS",
                     "Property 'markers' value must be a JSON array"};
         QString error;
         auto markers = MarkerLedger::fromJson(value.toArray(), &error);
         if (!markers)
-            return {false, {}, "INVALID_ARGS", error};
+            return {false, {}, "INVALID_ARGUMENTS", error};
         return TimelineEditing::replaceMarkers(
             projectManager, item, *markers, originator, undoText);
     }
     if (!value.isObject())
-        return {false, {}, "INVALID_ARGS",
+        return {false, {}, "INVALID_ARGUMENTS",
                 "Property 'segmentTime' value must be a JSON object"};
     QString error;
     auto segmentTime = SegmentTimeSpec::fromJson(value.toObject(), &error);
     if (!segmentTime)
-        return {false, {}, "INVALID_ARGS", error};
+        return {false, {}, "INVALID_ARGUMENTS", error};
     return TimelineEditing::replaceSegmentTime(
         projectManager, item, *segmentTime, originator, undoText);
 }
@@ -2084,9 +2052,9 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
     const auto operation = args.value(QStringLiteral("override_operation")).toString(QStringLiteral("set_override"));
     const bool reset = operation == QStringLiteral("clear_platform_override");
     if (!reset && operation != QStringLiteral("set_override"))
-        return {false, {}, "INVALID_ARGS", "Unsupported effect override operation"};
+        return {false, {}, "INVALID_ARGUMENTS", "Unsupported effect override operation"};
     if (!reset && !args.value(QStringLiteral("value")).isArray())
-        return {false, {}, "INVALID_ARGS", "'value' must be an effects array"};
+        return {false, {}, "INVALID_ARGUMENTS", "'value' must be an effects array"};
     EffectChainLedger parsed = EffectChainLedger::fromJson(
         args.value(QStringLiteral("value")).toArray());
     std::vector<EffectEntry> entries = parsed.entries();
@@ -2095,15 +2063,15 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
         if (effect.typed && harken::studio::types::IsNull(effect.runtimeId()))
             effect.guid = QUuid::createUuid();
         if (!project || !EffectChainSemantics::resolve(effect, *project))
-            return {false, {}, "INVALID_ARGS", "Effect reference does not resolve"};
+            return {false, {}, "INVALID_ARGUMENTS", "Effect reference does not resolve"};
     }
     EffectChainLedger checked;
     if (!checked.replace(std::move(entries)))
-        return {false, {}, "INVALID_ARGS", "Invalid typed effect chain"};
+        return {false, {}, "INVALID_ARGUMENTS", "Invalid typed effect chain"};
     const auto plan = parsePlayableLandingPlan(args, ProjectPlatformSemantics::ids(project->platforms));
-    if (!plan.error.isEmpty()) return {false, {}, "INVALID_ARGS", plan.error};
+    if (!plan.error.isEmpty()) return {false, {}, "INVALID_ARGUMENTS", plan.error};
     if (reset && plan.kind != PlayableLandingKind::Overlay)
-        return {false, {}, "INVALID_ARGS", "clear_platform_override requires platform_ids"};
+        return {false, {}, "INVALID_ARGUMENTS", "clear_platform_override requires platform_ids"};
     PropertyEditSession::cancelActiveFor(item, QStringLiteral("effects"));
     auto* mix = item->comp<VMixNode>();
     const auto oldChain = mix->effects;
@@ -2169,7 +2137,7 @@ ActionResult handleEffectsItemProperty(ProjectManager* projectManager, ProjectIt
             }
         }
     }
-    if (!valid) return {false, {}, "INVALID_ARGS", identityError};
+    if (!valid) return {false, {}, "INVALID_ARGUMENTS", identityError};
     const QUuid guid = item->guid();
     auto apply = [guid](const EffectChainLedger& chain,
                         const std::map<ProjectPlatformId, EffectChainLedger>& platforms,
@@ -2254,11 +2222,9 @@ void registerProjectActions(ActionManager& mgr,
         def.category = "project";
         def.undoable = false;
         def.paramSchema = commandInputSchema(def.id);
-        def.handler = [](const QJsonObject&) -> ActionResult {
-            ActionResult result{};
-            result.success = true;
-            result.data = {{"templates", ProjectTemplateLoader::catalog()}};
-            return result;
+        def.handler = [](const QJsonObject& args) -> ActionResult {
+            auto* openProject = ProjectManager::instance().currentProject();
+            return paginatedList(openProject, args, ProjectTemplateLoader::catalog());
         };
         mgr.registerAction(def);
     }
@@ -2274,14 +2240,23 @@ void registerProjectActions(ActionManager& mgr,
             std::vector<TimelineEditing::ClipMove> moves;
             for (const auto& value : args.value("moves").toArray()) {
                 const auto row = value.toObject();
-                const auto source = resolveProjectSelector(project, row.value("source_track").toString(), ProjectItem::Type::Track);
-                if (!source.ok) return {false, {{"candidates", source.candidates}}, source.errorCode, source.errorMessage};
-                const auto destination = resolveProjectSelector(project, row.value("destination_track").toString(), ProjectItem::Type::Track);
-                if (!destination.ok) return {false, {{"candidates", destination.candidates}}, destination.errorCode, destination.errorMessage};
+                const auto source = resolveObject(project, row.value("source_track_id").toString());
+                if (!source.item || source.item->type != ProjectItem::Type::Track)
+                    return {false, {}, source.item ? QStringLiteral("INVALID_ARGUMENTS") : source.code,
+                            source.item ? QStringLiteral("source_track_id must identify a Track") : source.message};
+                const auto destination = resolveObject(project, row.value("destination_track_id").toString());
+                if (!destination.item || destination.item->type != ProjectItem::Type::Track)
+                    return {false, {}, destination.item ? QStringLiteral("INVALID_ARGUMENTS") : destination.code,
+                            destination.item ? QStringLiteral("destination_track_id must identify a Track") : destination.message};
                 if (source.item != destination.item && (!source.item->parent() || source.item->parent() != destination.item->parent()
                         || source.item->parent()->type != ProjectItem::Type::Segment))
                     return {false, {}, "INVALID_ARGUMENTS", "A cross-track move requires tracks of the same Segment"};
-                moves.push_back({source.item->guid(), destination.item->guid(), QUuid(row.value("clip_guid").toString()),
+                const auto clip = project->registry().resolve(row.value("clip_id").toString());
+                const auto* clipEntry = clip.errorCode.isEmpty() ? project->registry().entry(clip.guid) : nullptr;
+                if (!clipEntry || clipEntry->kind != ObjectKind::Clip || clipEntry->item != source.item)
+                    return {false, {}, clip.errorCode.isEmpty() ? QStringLiteral("OBJECT_NOT_FOUND") : clip.errorCode,
+                            clip.errorCode.isEmpty() ? QStringLiteral("Clip not found on the source track") : QStringLiteral("Invalid clip reference")};
+                moves.push_back({source.item->guid(), destination.item->guid(), clip.guid,
                                  row.value("start").toInteger(-1)});
             }
             QString error;
@@ -2340,11 +2315,11 @@ void registerProjectActions(ActionManager& mgr,
             config.name        = args.value("name").toString();
             config.location    = args.value("location").toString();
             if (config.name.isEmpty() || config.location.isEmpty())
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         "Required: name, location"};
             if (config.name == QStringLiteral(".") || config.name == QStringLiteral("..")
                 || config.name.contains('/') || config.name.contains('\\'))
-                return {false, {}, "INVALID_ARGS", "name must be a single directory name"};
+                return {false, {}, "INVALID_ARGUMENTS", "name must be a single directory name"};
             const QString projectRoot = QDir::cleanPath(QDir(config.location).absoluteFilePath(config.name));
             if (QFileInfo::exists(projectRoot))
                 return {false, {}, "PROJECT_EXISTS", QString("The project directory already exists: %1").arg(projectRoot)};
@@ -2354,10 +2329,10 @@ void registerProjectActions(ActionManager& mgr,
                 && (!args.value("sample_rate").isDouble()
                     || args.value("sample_rate").toDouble() != config.sampleRate
                     || config.sampleRate <= 0))
-                return {false, {}, "INVALID_ARGS", "sample_rate must be a positive integer"};
+                return {false, {}, "INVALID_ARGUMENTS", "sample_rate must be a positive integer"};
 
             if (args.contains("channel_config") && !args.value("channel_config").isString())
-                return {false, {}, "INVALID_ARGS", "channel_config must be a string"};
+                return {false, {}, "INVALID_ARGUMENTS", "channel_config must be a string"};
             const QString cc = args.value("channel_config").toString("stereo").toLower();
             if      (cc == QStringLiteral("mono"))           config.channelConfig = AudioChannelConfig::Mono;
             else if (cc == QStringLiteral("stereo"))         config.channelConfig = AudioChannelConfig::Stereo_2_0;
@@ -2365,18 +2340,18 @@ void registerProjectActions(ActionManager& mgr,
             else if (cc == QStringLiteral("7_1"))            config.channelConfig = AudioChannelConfig::Surround_7_1;
             else if (cc == QStringLiteral("atmos_7_1_4"))    config.channelConfig = AudioChannelConfig::Atmos_7_1_4;
             else
-                return {false, {}, "INVALID_ARGS", "channel_config must be mono, stereo, 5_1, 7_1, or atmos_7_1_4"};
+                return {false, {}, "INVALID_ARGUMENTS", "channel_config must be mono, stereo, 5_1, 7_1, or atmos_7_1_4"};
 
             if (args.contains("target_platforms"))
                 return {false, {}, "UNSUPPORTED_PLATFORM_FORMAT", "Use platform instance definitions in 'platforms'"};
             QString platformError;
             if (args.contains("platforms")
                 && !ProjectPlatformSemantics::platformsFromJson(args.value("platforms"), &config.platforms, &platformError))
-                return {false, {}, "INVALID_ARGS", platformError};
+                return {false, {}, "INVALID_ARGUMENTS", platformError};
 
             config.templateId   = args.value("template_id").toString();
             if (args.contains("template_data") && !args.value("template_data").isObject())
-                return {false, {}, "INVALID_ARGS", "template_data must be a JSON object"};
+                return {false, {}, "INVALID_ARGUMENTS", "template_data must be a JSON object"};
             config.templateData = args.value("template_data").toObject();
             if (!config.templateId.isEmpty() && !args.contains("template_data")) {
                 ProjectTemplateLoader::ensureUserTemplatesSeeded();
@@ -2474,7 +2449,7 @@ void registerProjectActions(ActionManager& mgr,
                     for (const PhysicalFolder* root : project->folderRootsForBucket(bucket))
                         children.append(describe(root));
                 }
-                return {true, {{"folders", children}}};
+                return paginatedList(project, args, children);
             }
             if (command == QLatin1String("get_folder_info")) {
                 QJsonObject info = describe(folder);
@@ -2484,7 +2459,7 @@ void registerProjectActions(ActionManager& mgr,
                 for (const auto* binding : project->allDocumentBindings()) {
                     const auto* item = projectManager->findItemByGuid(binding->guid);
                     if (binding->folder == folder && item)
-                        items.append(project->itemPath(item));
+                        items.append(objectIdentity(project, item));
                 }
                 info.insert("folders", children);
                 info.insert("items", items);
@@ -2534,7 +2509,7 @@ void registerProjectActions(ActionManager& mgr,
         def.id = "create_item";
         def.displayName = "Create Item";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         def.paramSchema = commandInputSchema(def.id);
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2542,23 +2517,21 @@ void registerProjectActions(ActionManager& mgr,
             if (!projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString parentPath = args["parent"].toString();
             QString name = args["name"].toString();
             QString typeStr = args["type"].toString();
 
             if (name.isEmpty() || typeStr.isEmpty())
-                return {false, {}, "INVALID_ARGS", "Item name and type are required"};
+                return {false, {}, "INVALID_ARGUMENTS", "Item name and type are required"};
 
             ProjectData* project = projectManager->currentProject();
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
             ProjectItem* parent = nullptr;
-            if (!parentPath.isEmpty()) {
-                const auto selected = resolveProjectSelector(project, parentPath);
-                if (!selected.ok)
-                    return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-                parent = selected.item;
+            if (args.contains(QStringLiteral("parent_id"))) {
+                const auto parentResult = requireObject(project, args.value(QStringLiteral("parent_id")), parent);
+                if (!parentResult.success)
+                    return parentResult;
             }
 
             const auto parsedType = stringToItemType(typeStr);
@@ -2571,8 +2544,6 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "USE_BUS_API",
                         "Use create_bus / harken_create_bus for bus creation, not create_item"};
 
-            // create_item covers every menu-creatable type except Bus, which is
-            // split off to create_bus by the guard above.
             static const QSet<ProjectItem::Type> kCreatableTypes = [] {
                 QSet<ProjectItem::Type> types;
                 for (const ItemTypeCatalog::CreationSpec& spec : ItemTypeCatalog::creationSpecs()) {
@@ -2595,9 +2566,13 @@ void registerProjectActions(ActionManager& mgr,
                 const QString kind = args.value(QStringLiteral("kind")).toString();
                 if (type != ProjectItem::Type::Variable
                     || (kind != QStringLiteral("Step") && kind != QStringLiteral("Smooth")))
-                    return {false, {}, "INVALID_ARGS", "Variable kind must be Step or Smooth"};
+                    return {false, {}, "INVALID_ARGUMENTS", "Variable kind must be Step or Smooth"};
                 variableKind = kind == QStringLiteral("Step") ? VariableKind::Step : VariableKind::Smooth;
             }
+            const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
+            if (!requested.code.isEmpty())
+                return {false, {}, requested.code, requested.message};
+            const QUuid requestedId = requested.present ? requested.guid : QUuid{};
             QString folder;
             if (args.contains("folder")) {
                 QString bucket;
@@ -2606,20 +2581,16 @@ void registerProjectActions(ActionManager& mgr,
                     || (!folder.isEmpty() && !project->findFolderByPath(bucket, folder)))
                     return {false, {}, "INVALID_FOLDER", "folder must identify an existing directory in the item's bucket"};
             }
-            ProjectItem* item = projectManager->createItem(parent, name, type, folder, {}, nullptr, variableKind);
+            ProjectItem* item = projectManager->createItem(parent, name, type, folder, {}, nullptr, variableKind, requestedId);
             if (item)
             {
                 ActionResult r;
                 r.success = true;
-                r.data = QJsonObject{
-                    {"success", true},
-                    {"name", item->name()},
-                    {"type", itemTypeToString(item->type)},
-                    {"object_id", static_cast<qint64>(itemShortID(item))},
-                    {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
-                    {"guid", item->guid().toString(QUuid::WithoutBraces)},
-                    {"path", buildItemFullPath(project, item)}
-                };
+                QJsonObject data = objectIdentity(project, item);
+                data.insert(QStringLiteral("success"), true);
+                if (item->sourceID != 0)
+                    data.insert(QStringLiteral("source_id"), static_cast<qint64>(item->sourceID));
+                r.data = data;
                 return r;
             }
             else
@@ -2635,7 +2606,7 @@ void registerProjectActions(ActionManager& mgr,
         def.id = "rename_item";
         def.displayName = "Rename Item";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         def.paramSchema = commandInputSchema(def.id);
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2643,28 +2614,18 @@ void registerProjectActions(ActionManager& mgr,
             if (!projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString path = args["guid"].toString(args["path"].toString());
-            uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger(
-                                    static_cast<qint64>(args["object_id"].toDouble(0))));
             QString newName = args["new_name"].toString();
-
-            if ((path.isEmpty() && handle == 0) || newName.isEmpty())
-                return {false, {}, "INVALID_ARGS", "path/object_id and new_name are required"};
+            if (newName.isEmpty())
+                return {false, {}, "INVALID_ARGUMENTS", "new_name is required"};
 
             ProjectData* project = projectManager->currentProject();
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
-            if (handle == 0) {
-                const auto selected = resolveProjectSelector(project, path);
-                if (!selected.ok)
-                    return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-                item = selected.item;
-            }
-            if (!item)
-                return {false, {}, "ITEM_NOT_FOUND",
-                        QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
+            ProjectItem* item = nullptr;
+            const auto resolved = requireObject(project, args.value(QStringLiteral("id")), item);
+            if (!resolved.success)
+                return resolved;
 
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(newName, item->type, &vr))
@@ -2675,14 +2636,10 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "RENAME_FAILED",
                         QString("Failed to rename '%1' to '%2'").arg(oldName, newName)};
 
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{
-                {"success", true},
-                {"old_name", oldName},
-                {"new_name", item->name()}
-            };
-            return r;
+            QJsonObject data = objectIdentity(project, item);
+            data.insert(QStringLiteral("success"), true);
+            data.insert(QStringLiteral("old_name"), oldName);
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -2692,7 +2649,7 @@ void registerProjectActions(ActionManager& mgr,
         def.id = "delete_item";
         def.displayName = "Delete Item";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         def.paramSchema = commandInputSchema(def.id);
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2700,65 +2657,29 @@ void registerProjectActions(ActionManager& mgr,
             if (!projectManager->isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
-            QString path = args["path"].toString();
-            uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger(0));
-
-            if (path.isEmpty() && handle == 0)
-                return {false, {}, "INVALID_ARGS", "path or object_id is required"};
-
             ProjectData* project = projectManager->currentProject();
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            if (!path.isEmpty() && handle != 0)
-            {
-                ProjectItem* byPath = findItemByPathInProject(project, path);
-                ProjectItem* byID = findItemByLegacyHandle(project, handle);
-                if (byPath && byID && byPath != byID)
-                    return {false, {}, "INVALID_ARGS", "path and object_id refer to different items"};
-            }
-
-            ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
-            if (!path.isEmpty()) {
-                const auto selected = resolveProjectSelector(project, path);
-                if (!selected.ok)
-                    return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-                item = selected.item;
-            }
-
-            if (!item)
-            {
-                return {false, {}, "ITEM_NOT_FOUND",
-                        handle != 0
-                            ? QString("Item with object_id '%1' not found").arg(handle)
-                            : QString("Item '%1' not found").arg(path)};
-            }
-
+            ProjectItem* item = nullptr;
+            const auto resolved = requireObject(project, args.value(QStringLiteral("id")), item);
+            if (!resolved.success)
+                return resolved;
 
             QString attenuationReferenceError;
             ProjectManager::isReferencedAttenuation(item, nullptr, &attenuationReferenceError);
             if (!attenuationReferenceError.isEmpty())
                 return {false, {}, "INVALID_PROJECT", attenuationReferenceError};
 
-            const QString deletedPath = buildItemFullPath(project, item);
-            const qint64 deletedID = static_cast<qint64>(itemShortID(item));
-            const qint64 deletedHandle = static_cast<qint64>(LegacySessionHandles::handleFor(project, item));
+            QJsonObject data = objectIdentity(project, item);
+            data.insert(QStringLiteral("success"), true);
             if (!projectManager->deleteItem(item)) {
                 ActionResult failed;
                 failed.errorCode = QStringLiteral("DELETE_FAILED");
                 failed.errorMessage = QStringLiteral("The item could not be deleted");
                 return failed;
             }
-
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{
-                {"success", true},
-                {"deleted_object_id", deletedID},
-                {"deleted_authoring_handle", deletedHandle},
-                {"deleted_path", deletedPath}
-            };
-            return r;
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -2794,7 +2715,7 @@ void registerProjectActions(ActionManager& mgr,
         def.id = "move_item";
         def.displayName = "Move Item";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         def.paramSchema = commandInputSchema(def.id);
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2806,51 +2727,35 @@ void registerProjectActions(ActionManager& mgr,
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            QString path = args["path"].toString().trimmed();
-            uint32_t handle = static_cast<uint32_t>(args["object_id"].toDouble(0));
-            QString newParentPath = args["new_parent"].toString().trimmed();
-            uint32_t newParentID = static_cast<uint32_t>(args["new_parent_id"].toDouble(0));
-
-            if (path.isEmpty() && handle == 0)
-                return {false, {}, "INVALID_ARGS", "path or object_id is required"};
-            if (newParentPath.isEmpty() && newParentID == 0 && !args.contains("folder"))
-                return {false, {}, "INVALID_ARGS", "new_parent, new_parent_id or folder is required"};
-
-            ProjectItem* item = resolveItemByPathOrHandle(project, path, handle);
-            if (!item)
-                return {false, {}, "ITEM_NOT_FOUND",
-                        QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
+            ProjectItem* item = nullptr;
+            const auto resolved = requireObject(project, args.value(QStringLiteral("id")), item);
+            if (!resolved.success)
+                return resolved;
+            if (!args.contains(QStringLiteral("parent_id")) && !args.contains(QStringLiteral("folder")))
+                return {false, {}, "INVALID_ARGUMENTS", "parent_id or folder is required"};
 
             if (args.contains("folder")) {
                 QString bucket, relative;
-                if (!newParentPath.isEmpty() || newParentID != 0
+                if (args.contains(QStringLiteral("parent_id"))
                     || !parseFolderPath(args.value("folder").toString(), &bucket, &relative)
                     || !projectManager->moveEntriesToFolder({item}, {}, bucket, relative))
                     return {false, {}, "MOVE_FAILED", "Cannot move the item into the requested project directory"};
-                return {true, {{"guid", item->guid().toString(QUuid::WithoutBraces)},
-                               {"path", project->itemPath(item)}, {"folder", args.value("folder")}}};
+                QJsonObject data = objectIdentity(project, item);
+                data.insert(QStringLiteral("folder"), args.value(QStringLiteral("folder")));
+                return {true, data};
             }
-            ProjectItem* newParent = resolveItemByPathOrHandle(project, newParentPath, newParentID);
-            if (!newParent)
-                return {false, {}, "PARENT_NOT_FOUND",
-                        QString("New parent '%1' (id=%2) not found").arg(newParentPath).arg(newParentID)};
+            ProjectItem* newParent = nullptr;
+            const auto parentResult = requireObject(project, args.value(QStringLiteral("parent_id")), newParent);
+            if (!parentResult.success)
+                return parentResult;
 
-            bool success = projectManager->moveItem(item, newParent);
-            if (!success)
+            if (!projectManager->moveItem(item, newParent))
                 return {false, {}, "MOVE_FAILED",
                         QString("Failed to move '%1' to '%2'").arg(item->name(), newParent->name())};
 
-            ActionResult r;
-            r.success = true;
-            r.data = QJsonObject{
-                {"name", item->name()},
-                {"object_id", static_cast<qint64>(itemShortID(item))},
-                {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))},
-                {"new_parent", newParent->name()},
-                {"new_parent_id", static_cast<qint64>(itemShortID(newParent))},
-                {"new_parent_authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, newParent))}
-            };
-            return r;
+            QJsonObject data = objectIdentity(project, item);
+            data.insert(QStringLiteral("parent"), objectIdentity(project, newParent));
+            return {true, data};
         };
         mgr.registerAction(def);
     }
@@ -2869,15 +2774,18 @@ void registerProjectActions(ActionManager& mgr,
             const auto resolved = resolveItemList(project, args.value("items").toArray(), items);
             if (!resolved.success) return resolved;
             const auto describe = [project](const ProjectItem* item) {
-                return QJsonObject{{"guid", item->guid().toString(QUuid::WithoutBraces)}, {"name", item->name()},
-                    {"path", project->itemPath(item)}, {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, item))}};
+                return objectIdentity(project, item);
             };
             if (id == "create_parent") {
+                const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
+                if (!requested.code.isEmpty())
+                    return {false, {}, requested.code, requested.message};
                 const auto type = stringToItemType(args.value("type").toString());
                 QString error;
                 if (!type || !projectManager->canCreateParentContainer(items, *type, &error))
                     return {false, {}, "INVALID_PARENT", error};
-                auto* parent = projectManager->createParentContainer(items, *type, args.value("name").toString());
+                auto* parent = projectManager->createParentContainer(items, *type, args.value("name").toString(),
+                    requested.present ? requested.guid : QUuid{});
                 if (!parent) return {false, {}, "CREATE_FAILED", "Cannot create the requested parent"};
                 return {true, describe(parent)};
             }
@@ -2902,7 +2810,7 @@ void registerProjectActions(ActionManager& mgr,
         def.paramSchema = commandInputSchema(def.id);
         def.displayName = (kind.second == ProjectManager::ClipboardOp::Copy) ? "Copy Item" : "Cut Item";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         const ProjectManager::ClipboardOp op = kind.second;
         def.handler = [projectManager, op](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2918,12 +2826,10 @@ void registerProjectActions(ActionManager& mgr,
                 const auto resolved = resolveItemList(project, args.value("items").toArray(), items);
                 if (!resolved.success) return resolved;
             } else {
-                const QString path = args.value("path").toString().trimmed();
-                const auto handle = static_cast<uint32_t>(args.value("object_id").toInteger());
-                auto* item = resolveItemByPathOrHandle(project, path, handle);
-                if (!item)
-                    return {false, {}, "ITEM_NOT_FOUND",
-                            QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
+                ProjectItem* item = nullptr;
+                const auto resolved = requireObject(project, args.value(QStringLiteral("id")), item);
+                if (!resolved.success)
+                    return resolved;
                 items.append(item);
             }
             const int stored = projectManager->setClipboard(items, op);
@@ -2937,10 +2843,9 @@ void registerProjectActions(ActionManager& mgr,
                 {"op", (op == ProjectManager::ClipboardOp::Copy) ? "copy" : "cut"}
             };
             if (items.size() == 1) {
-                const auto* item = items.front();
-                r.data["name"] = item->name();
-                r.data["object_id"] = static_cast<qint64>(itemShortID(item));
-                r.data["type"] = itemTypeToString(item->type);
+                const auto identity = objectIdentity(project, items.front());
+                for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
+                    r.data.insert(it.key(), it.value());
             }
             return r;
         };
@@ -2952,7 +2857,7 @@ void registerProjectActions(ActionManager& mgr,
         def.id = "paste_item";
         def.displayName = "Paste Item";
         def.category = "project";
-        def.undoable = false;
+        def.undoable = true;
         def.paramSchema = commandInputSchema(def.id);
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager)
@@ -2963,23 +2868,21 @@ void registerProjectActions(ActionManager& mgr,
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            QString targetPath = args["target_path"].toString().trimmed();
-            uint32_t targetID = static_cast<uint32_t>(args["target_object_id"].toDouble(0));
             const QString bucket = args.value("target_bucket").toString();
             if (!bucket.isEmpty() && !project->getBucketForFolder(bucket))
                 return {false, {}, "INVALID_PATH", "Unknown project bucket: " + bucket};
-            ProjectItem* target = bucket.isEmpty() ? resolveItemByPathOrHandle(project, targetPath, targetID) : nullptr;
-            if (bucket.isEmpty() && !target)
-                return {false, {}, "PARENT_NOT_FOUND",
-                        QString("Target '%1' (id=%2) not found").arg(targetPath).arg(targetID)};
+            ProjectItem* target = nullptr;
+            if (bucket.isEmpty()) {
+                const auto resolved = requireObject(project, args.value(QStringLiteral("target_id")), target);
+                if (!resolved.success)
+                    return resolved;
+            }
 
-            QString srcPath = args["source_path"].toString().trimmed();
-            uint32_t srcID = static_cast<uint32_t>(args["source_object_id"].toDouble(0));
-            if (!srcPath.isEmpty() || srcID != 0) {
-                ProjectItem* src = resolveItemByPathOrHandle(project, srcPath, srcID);
-                if (!src)
-                    return {false, {}, "SOURCE_NOT_FOUND",
-                            QString("Source '%1' (id=%2) not found").arg(srcPath).arg(srcID)};
+            if (args.contains(QStringLiteral("source_item_id"))) {
+                ProjectItem* src = nullptr;
+                const auto resolved = requireObject(project, args.value(QStringLiteral("source_item_id")), src);
+                if (!resolved.success)
+                    return resolved;
                 const QString opStr = args["op"].toString().trimmed().toLower();
                 const ProjectManager::ClipboardOp op = (opStr == "cut")
                     ? ProjectManager::ClipboardOp::Cut : ProjectManager::ClipboardOp::Copy;
@@ -2999,15 +2902,8 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "PASTE_FAILED", "Nothing was pasted (empty clipboard or incompatible target)"};
 
             QJsonArray items;
-            for (ProjectItem* it : created) {
-                items.append(QJsonObject{
-                    {"name", it->name()},
-                    {"object_id", static_cast<qint64>(itemShortID(it))},
-                    {"authoring_handle", static_cast<qint64>(LegacySessionHandles::handleFor(project, it))},
-                    {"guid", it->guid().toString(QUuid::WithoutBraces)},
-                    {"path", buildItemFullPath(project, it)}
-                });
-            }
+            for (ProjectItem* it : created)
+                items.append(objectIdentity(project, it));
             ActionResult r;
             r.success = true;
             r.data = QJsonObject{ {"pasted", static_cast<int>(created.size())}, {"items", items} };
@@ -3034,45 +2930,37 @@ void registerProjectActions(ActionManager& mgr,
             if (!project)
                 return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            QString srcPath = args["source_path"].toString().trimmed();
-            uint32_t srcID = static_cast<uint32_t>(args["source_object_id"].toDouble(0));
-            QString tgtPath = args["target_path"].toString().trimmed();
-            uint32_t tgtID = static_cast<uint32_t>(args["target_object_id"].toDouble(0));
             QList<ProjectItem*> targets;
             if (args.contains("targets")) {
                 const auto resolved = resolveItemList(project, args.value("targets").toArray(), targets);
                 if (!resolved.success) return resolved;
             } else {
-                auto* target = resolveItemByPathOrHandle(project, tgtPath, tgtID);
-                if (!target)
-                    return {false, {}, "ITEM_NOT_FOUND",
-                            QString("Target '%1' (id=%2) not found").arg(tgtPath).arg(tgtID)};
+                ProjectItem* target = nullptr;
+                const auto resolved = requireObject(project, args.value(QStringLiteral("target_id")), target);
+                if (!resolved.success)
+                    return resolved;
                 targets.append(target);
             }
 
             const ProjectItem* source = nullptr;
-            if (srcPath.isEmpty() && srcID == 0) {
+            if (!args.contains(QStringLiteral("source_item_id"))) {
                 const auto sources = projectManager->resolveClipboardSources();
                 if (sources.size() != 1)
                     return {false, {}, "PASTE_PROPERTIES_FAILED", "Paste Properties requires one source on the clipboard"};
                 source = sources.front();
             } else {
-                source = resolveItemByPathOrHandle(project, srcPath, srcID);
-                if (!source)
-                    return {false, {}, "SOURCE_NOT_FOUND",
-                            QString("Source '%1' (id=%2) not found").arg(srcPath).arg(srcID)};
+                ProjectItem* resolvedSource = nullptr;
+                const auto resolved = requireObject(project, args.value(QStringLiteral("source_item_id")), resolvedSource);
+                if (!resolved.success)
+                    return resolved;
+                source = resolvedSource;
             }
             if (!projectManager->pasteProperties(source, targets))
                 return {false, {}, "PASTE_PROPERTIES_FAILED", "Cannot paste properties to the selected objects"};
-            QJsonArray guids;
+            QJsonArray pasted;
             for (const auto* target : targets)
-                guids.append(target->guid().toString(QUuid::WithoutBraces));
-            QJsonObject result{{"source", source->name()}, {"targets", guids}};
-            if (targets.size() == 1) {
-                result["target"] = targets.front()->name();
-                result["target_object_id"] = static_cast<qint64>(itemShortID(targets.front()));
-            }
-            return {true, result};
+                pasted.append(objectIdentity(project, target));
+            return {true, QJsonObject{{"source", objectIdentity(project, source)}, {"targets", pasted}}};
         };
         mgr.registerAction(def);
     }
@@ -3090,43 +2978,21 @@ void registerProjectActions(ActionManager& mgr,
             ProjectData* project = projectManager->currentProject();
             if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
 
-            QString path = args["path"].toString().trimmed();
-            uint32_t handle = static_cast<uint32_t>(args["object_id"].toInteger(
-                                    static_cast<qint64>(args["object_id"].toDouble(0))));
-            uint32_t authoringHandle = static_cast<uint32_t>(args["authoring_handle"].toInteger(
-                                    static_cast<qint64>(args["authoring_handle"].toDouble(0))));
             QString propertyName = args["property"].toString().trimmed();
-
-            if ((path.isEmpty() && handle == 0 && authoringHandle == 0) || propertyName.isEmpty())
-                return {false, {}, "INVALID_ARGS",
-                        "path/object_id/authoring_handle and property are required"};
+            if (propertyName.isEmpty())
+                return {false, {}, "INVALID_ARGUMENTS", "property is required"};
             const QString overrideOperation = args.value(
                 QStringLiteral("override_operation")).toString();
             const bool clearOverride =
                 overrideOperation == QLatin1String("clear_override")
                 || overrideOperation == QLatin1String("clear_platform_override");
             if (!args.contains(QStringLiteral("value")) && !clearOverride)
-                return {false, {}, "INVALID_ARGS", "value is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "value is required"};
 
             ProjectItem* item = nullptr;
-            if (authoringHandle != 0)
-            {
-                item = LegacySessionHandles::findItem(project, authoringHandle);
-                if (!item)
-                    return {false, {}, "ITEM_NOT_FOUND",
-                            QString("Item with authoring_handle=%1 not found").arg(authoringHandle)};
-            }
-            if (!item && !path.isEmpty()) {
-                const auto selected = resolveProjectSelector(project, path);
-                if (!selected.ok)
-                    return {false, {{"candidates", selected.candidates}}, selected.errorCode, selected.errorMessage};
-                item = selected.item;
-            }
-            if (!item)
-                item = resolveItemByPathOrHandle(project, path, handle);
-            if (!item)
-                return {false, {}, "ITEM_NOT_FOUND",
-                        QString("Item '%1' (id=%2) not found").arg(path).arg(handle)};
+            const auto resolved = requireObject(project, args.value(QStringLiteral("id")), item);
+            if (!resolved.success)
+                return resolved;
             if (claimsFieldGroupItemProperty(*item, propertyName))
                 return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
                         "Use field group commands to edit Output, Send, or Spatial Rating"};
@@ -3138,7 +3004,7 @@ void registerProjectActions(ActionManager& mgr,
                 const bool busEffects = item->type == ProjectItem::Type::Bus
                     && propertyName == QStringLiteral("effects");
                 if (!busOutputVolume && !busEffects)
-                    return {false, {}, "INVALID_ARGS",
+                    return {false, {}, "INVALID_ARGUMENTS",
                             "Clear Override is only valid for generated playable properties"};
             }
 
@@ -3165,12 +3031,12 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
             if (args.contains("platform") || !args.value("platform_id").isString())
-                return {false, {}, "INVALID_ARGS", "Use the 'platform_id' string argument"};
+                return {false, {}, "INVALID_ARGUMENTS", "Use the 'platform_id' string argument"};
 
             const QString newValue = args.value("platform_id").toString();
             QString platformError;
             if (!ProjectPlatformSemantics::validateIds({newValue}, projectManager->currentProject()->platforms, &platformError))
-                return {false, {}, "INVALID_ARGS", platformError};
+                return {false, {}, "INVALID_ARGUMENTS", platformError};
             const QString oldValue = projectManager->getPackExportCurrentPlatform();
 
             ActionResult r;
@@ -3200,14 +3066,14 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
             if (args.contains("platforms") || !args.value("platform_ids").isArray())
-                return {false, {}, "INVALID_ARGS", "Use the 'platform_ids' array argument"};
+                return {false, {}, "INVALID_ARGUMENTS", "Use the 'platform_ids' array argument"};
 
             QStringList newValue;
             for (const auto& v : args.value("platform_ids").toArray())
                 newValue.append(v.toString());
             QString platformError;
             if (!ProjectPlatformSemantics::validateIds(newValue, projectManager->currentProject()->platforms, &platformError))
-                return {false, {}, "INVALID_ARGS", platformError};
+                return {false, {}, "INVALID_ARGUMENTS", platformError};
 
             const QStringList oldValue = projectManager->getPackExportSelectedPlatforms();
 
@@ -3240,7 +3106,7 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
 
             if (!args.contains("languages") || !args.value("languages").isArray())
-                return {false, {}, "INVALID_ARGS", "'languages' array argument is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "'languages' array argument is required"};
 
             QStringList requested;
             for (const auto& v : args.value("languages").toArray())
@@ -3248,7 +3114,7 @@ void registerProjectActions(ActionManager& mgr,
 
             const auto normalized = ProjectLanguageSemantics::normalize(requested);
             if (!normalized.ok())
-                return {false, {}, "INVALID_ARGS", normalized.error};
+                return {false, {}, "INVALID_ARGUMENTS", normalized.error};
 
             const QStringList newValue = normalized.value;
             const QStringList oldValue = projectManager->getProjectLanguages();
@@ -3291,7 +3157,7 @@ void registerProjectActions(ActionManager& mgr,
 
             const QJsonValue path = args.value("path");
             if (!path.isString() || !PathUtils::isValidPackBuildOutputDir(path.toString(), projectManager->currentProject()->projectPath))
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                         QStringLiteral("Pack output must use a valid directory path. ")
                             + PathUtils::packBuildOutputLocationError()};
             const QString newValue = PathUtils::normalizePackBuildOutputDir(
@@ -3333,7 +3199,7 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
             const QJsonValue enabled = args.value("enabled");
             if (!enabled.isBool())
-                return {false, {}, "INVALID_ARGS", "'enabled' boolean argument is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "'enabled' boolean argument is required"};
             const bool nextEnabled = enabled.toBool();
             const bool previousEnabled = projectManager->currentProject()->buildAutoCleanRedundantExports;
             ActionResult result;
@@ -3366,7 +3232,7 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
             const QJsonValue enabled = args.value("enabled");
             if (!enabled.isBool())
-                return {false, {}, "INVALID_ARGS", "'enabled' boolean argument is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "'enabled' boolean argument is required"};
             const bool nextEnabled = enabled.toBool();
             const bool previousEnabled = projectManager->currentProject()->buildExportProjectData;
             ActionResult result;
@@ -3399,7 +3265,7 @@ void registerProjectActions(ActionManager& mgr,
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
             const QJsonValue enabled = args.value("enabled");
             if (!enabled.isBool())
-                return {false, {}, "INVALID_ARGS", "'enabled' boolean argument is required"};
+                return {false, {}, "INVALID_ARGUMENTS", "'enabled' boolean argument is required"};
             const bool nextEnabled = enabled.toBool();
             const bool previousEnabled = projectManager->currentProject()->buildExportPackMetadata;
             ActionResult result;
@@ -3435,7 +3301,7 @@ void registerProjectActions(ActionManager& mgr,
             const QJsonValue path = args.value("path");
             if (!enabled.isBool() || !path.isString()
                 || !PathUtils::isValidWaveformBuildOutputDir(path.toString(), project->projectPath))
-                return {false, {}, "INVALID_ARGS",
+                return {false, {}, "INVALID_ARGUMENTS",
                     "Waveform output must use a valid directory outside the project root and object directories."};
             const bool nextEnabled = enabled.toBool();
             const QString nextPath = PathUtils::normalizePackBuildOutputDir(path.toString(), project->projectPath);
@@ -3472,25 +3338,25 @@ void registerProjectActions(ActionManager& mgr,
 
             if (args.contains("platforms")
                 || (args.contains("platform_ids") && !args.value("platform_ids").isArray()))
-                return {false, {}, "INVALID_ARGS", "Use the 'platform_ids' array argument"};
+                return {false, {}, "INVALID_ARGUMENTS", "Use the 'platform_ids' array argument"};
 
-            harken::studio::types::ObjectId stableId{};
-            if (!parseObjectIdJson(args.value("stableId"), &stableId) || harken::studio::types::IsNull(stableId))
-                return {false, {}, "INVALID_ARGS", "'stableId' argument is required"};
-
+            auto* project = projectManager->currentProject();
+            ProjectItem* action = nullptr;
+            const auto resolved = requireObject(project, args.value(QStringLiteral("id")), action);
+            if (!resolved.success)
+                return resolved;
+            const auto stableId = action->runtimeId();
             const std::set<harken::studio::types::ObjectId> validIds =
-                ProjectPackExporter::CollectActionStableIds(*projectManager->currentProject());
-            if (!validIds.count(stableId))
-                return {false, {}, "ACTION_NOT_FOUND",
-                        QStringLiteral("Stable id %1 does not resolve to an Action")
-                            .arg(objectIdString(stableId))};
+                ProjectPackExporter::CollectActionStableIds(*project);
+            if (action->type != ProjectItem::Type::Action || !validIds.count(stableId))
+                return {false, {}, "ACTION_NOT_FOUND", "id does not resolve to an Action"};
 
             QStringList platforms;
             for (const auto& v : args.value("platform_ids").toArray())
                 platforms.append(v.toString());
             QString platformError;
             if (!ProjectPlatformSemantics::validateIds(platforms, projectManager->currentProject()->platforms, &platformError))
-                return {false, {}, "INVALID_ARGS", platformError};
+                return {false, {}, "INVALID_ARGUMENTS", platformError};
 
             const bool allPlatforms = args.contains("allPlatforms")
                 ? args.value("allPlatforms").toBool()
@@ -3499,11 +3365,11 @@ void registerProjectActions(ActionManager& mgr,
             std::optional<QString> language;
             if (args.contains("language")) {
                 if (!args.value("language").isString())
-                    return {false, {}, "INVALID_ARGS", "'language' must be a string"};
+                    return {false, {}, "INVALID_ARGUMENTS", "'language' must be a string"};
                 language = args.value("language").toString();
                 if (!language->isEmpty() && !ProjectLanguageSemantics::buildLanguages(
                         *projectManager->currentProject()).contains(*language))
-                    return {false, {}, "INVALID_ARGS", "Unknown project language"};
+                    return {false, {}, "INVALID_ARGUMENTS", "Unknown project language"};
             }
 
             std::vector<ActionPackTargeting> before = projectManager->getActionPackTargeting();
@@ -3526,9 +3392,9 @@ void registerProjectActions(ActionManager& mgr,
             r.success = true;
             QJsonArray echo;
             for (const auto& p : platforms) echo.append(p);
-            r.data = QJsonObject{{"stableId", objectIdString(stableId)},
-                                 {"allPlatforms", allPlatforms},
-                                 {"platform_ids", echo}};
+            r.data = objectIdentity(project, action);
+            r.data.insert(QStringLiteral("allPlatforms"), allPlatforms);
+            r.data.insert(QStringLiteral("platform_ids"), echo);
 
             if (language) r.data.insert("language", *language);
 

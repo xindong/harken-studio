@@ -671,8 +671,7 @@ const EditorUtils::ActionTargetLookup& ActionClosureBuildContext::targetLookup()
 
 QJsonObject ActionClosureMember::toJson() const
 {
-    return {{QStringLiteral("stableId"), objectIdString(stableId)},
-            {QStringLiteral("guid"), guid.toString(QUuid::WithoutBraces)},
+    return {{QStringLiteral("id"), guid.toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("type"), itemTypeName(type)},
             {QStringLiteral("name"), name},
             {QStringLiteral("referencePath"), pathJson(referencePath)}};

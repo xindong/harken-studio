@@ -1,4 +1,5 @@
 #include "IPCDesktopInternal.h"
+#include "../ObjectCommand.h"
 #include "DesktopWidgetTargets.h"
 #include "ActionManager.h"
 #include "DialogManager.h"
@@ -123,13 +124,10 @@ QJsonObject IPCServer::handleGetNodeGraph(const QJsonObject& args)
                     if (!busItem) continue;
                     const auto* bc = busItem->comp<VBus>();
                     if (!bc) continue;
-                    QJsonObject obj;
-                    obj["id"]    = static_cast<qint64>(LegacySessionHandles::handleFor(project, busItem));
+                    QJsonObject obj = objectIdentity(project, busItem);
                     obj["title"] = busItem->name();
                     obj["kind"]  = ProjectManager::instance().busHasIncomingSends(busItem->guid())
                                        ? QStringLiteral("receive_bus") : QStringLiteral("bus");
-                    obj["parent_bus_id"] = static_cast<qint64>(LegacySessionHandles::handleFor(
-                        project, busItem->parent() ? busItem->parent() : busItem));
                     bpNodes.append(obj);
                 }
 
@@ -363,7 +361,7 @@ QJsonObject IPCServer::handleSetBlueprintLayer(const QJsonObject& args)
     } else if (layerName == "bus") {
         layer = NodeGraphLayer::Bus;
     } else {
-        return errorResponse("HARKEN_ERR_INVALID_ARG",
+        return errorResponse("INVALID_ARGUMENTS",
                              "Invalid layer name. Use: children, parents, bus",
                              "Valid layers: 'children', 'parents', 'bus'");
     }

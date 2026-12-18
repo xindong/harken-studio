@@ -3,7 +3,7 @@
 #include "FieldGroupDerivedView.h"
 
 #include "ProjectManager.h"
-#include "Tooling/Harkenizer/Core/ProjectLoaderPrivate.h"
+#include "Core/ProjectLoaderPrivate.h"
 #include "ProjectInstance.h"
 #include "AssetPipeline/SourceFileSystem.h"
 #include "AuthoringPolicy.h"
@@ -47,7 +47,6 @@
 #include "Tooling/Harkenizer/Core/ProjectPackExporter.h"
 #include "PackGenerationRecord.h"
 #include "PackArtifactCache.h"
-#include "ProjectIndex.h"
 #include "PropertyEditSession.h"
 #include "ReferenceSlotResolution.h"
 #include "TemplateApplyService.h"
@@ -1832,12 +1831,6 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
         return false;
     }
 
-    QString referenceError;
-    if (!validatePlaybackReferences(*prepared.project, &referenceError)) {
-        emit errorOccurred(referenceError);
-        return false;
-    }
-
     std::unique_ptr<ProjectSaveBaseline> saveBaseline;
     if (prepared.loadedDocuments.isEmpty()) {
         itemSaveState->requireFullSave();
@@ -1896,7 +1889,6 @@ bool ProjectManager::commitPreparedProject(PreparedProject&& prepared)
     m_projectInstance = std::move(prepared.instance);
     m_folderSaveState = std::move(prepared.folderSaveState);
     m_itemSaveState = std::move(itemSaveState);
-    m_projectIndex = std::move(prepared.index);
     m_integrityScanner = std::move(prepared.integrityScanner);
     m_closing = false;
     m_runtimePrepared = false;
@@ -2532,7 +2524,6 @@ bool ProjectManager::closeProject()
         AssetRegistry::instance().clear();
         qDebug() << "[ProjectManager] AssetRegistry cleared.";
 
-        m_projectIndex.reset();
         m_integrityScanner.reset();
 
         m_pendingResyncs.clear();
@@ -2777,9 +2768,10 @@ bool ProjectManager::moveEntriesToFolder(const QList<ProjectItem*>& items,
 
 ProjectItem* ProjectManager::createItem(ProjectItem* parent, const QString& name, ProjectItem::Type type,
                                         const QString& path, const QString& bucketFolderHint,
-                                        UndoCommand* undoParent, VariableKind variableKind)
+                                        UndoCommand* undoParent, VariableKind variableKind,
+                                        const QUuid& guid)
 {
-    return createItemImpl(parent, name, type, path, bucketFolderHint, undoParent, nullptr, variableKind);
+    return createItemImpl(parent, name, type, path, bucketFolderHint, undoParent, nullptr, variableKind, guid);
 }
 
 ProjectItem* ProjectManager::createTrackWithClip(ProjectItem* segment, const QString& name, Clip clip)
@@ -2796,7 +2788,8 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
                                             ProjectItem::Type type, const QString& path,
                                             const QString& bucketFolderHint,
                                             UndoCommand* undoParent,
-                                            const Clip* initialClip, VariableKind variableKind)
+                                            const Clip* initialClip, VariableKind variableKind,
+                                            const QUuid& guid)
 {
     if (type == ProjectItem::Type::Bus && !parent)
     {
@@ -2872,7 +2865,7 @@ ProjectItem* ProjectManager::createItemImpl(ProjectItem* parent, const QString& 
     if (createName.isEmpty()) return nullptr;
 
     auto newItem = m_currentProject
-        ? m_currentProject->registry().create(type, createName)
+        ? m_currentProject->registry().create(type, createName, guid)
         : std::make_shared<ProjectItem>(createName, type);
     if (!newItem) return nullptr;
     if (!m_currentProject) newItem->attachDefaultComponents();
@@ -3636,7 +3629,8 @@ bool ProjectManager::canCreateParentContainer(const QList<ProjectItem*>& selecti
 
 ProjectItem* ProjectManager::createParentContainer(const QList<ProjectItem*>& selection,
                                                    ProjectItem::Type containerType,
-                                                   const QString& name)
+                                                   const QString& name,
+                                                   const QUuid& guid)
 {
     QString error;
     if (!canCreateParentContainer(selection, containerType, &error)) {
@@ -3654,7 +3648,7 @@ ProjectItem* ProjectManager::createParentContainer(const QList<ProjectItem*>& se
     for (auto* item : targets)
         if (ItemTypeCatalog::isFolderAddressable(item->type))
             physicalMoves.push_back({item, m_currentProject->objectFolder(commonParent)});
-    auto command = std::make_unique<CreateParentContainerCommand>(targets, containerType, name);
+    auto command = std::make_unique<CreateParentContainerCommand>(targets, containerType, name, guid);
     const auto* creation = command.get();
     if (!executePhysicalMoves(physicalMoves, {}, std::move(command))) return nullptr;
     return creation->container();

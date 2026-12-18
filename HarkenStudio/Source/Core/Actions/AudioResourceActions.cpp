@@ -1,4 +1,5 @@
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../AssetPipeline/AssetImporter.h"
 #include "../AssetPipeline/AssetRegistry.h"
 #include "../AssetPipeline/AudioImportGate.h"
@@ -19,8 +20,9 @@ QString childPath(const QString& folder, const QString& name)
     return folder.isEmpty() ? name : folder + QLatin1Char('/') + name;
 }
 
-ActionResult listResources(const QString& folder)
+ActionResult listResources(const QJsonObject& args)
 {
+    const QString folder = args.value(QStringLiteral("folder")).toString();
     const QString directory = SourceFileSystem::absolutePath(folder);
     if (directory.isEmpty() || !QFileInfo(directory).isDir())
         return {false, {}, "INVALID_ARGUMENTS", "folder must identify an existing Resources folder"};
@@ -40,7 +42,21 @@ ActionResult listResources(const QString& folder)
             files.append(file);
         }
     }
-    return {true, {{"folder", folder}, {"folders", folders}, {"files", files}}};
+    QJsonArray items;
+    for (const auto& value : folders) {
+        QJsonObject row{{"path", value.toString()}, {"kind", "folder"}};
+        items.append(row);
+    }
+    for (const auto& value : files)
+        items.append(value);
+    auto* project = ProjectManager::instance().currentProject();
+    const quint64 revision = project ? project->registry().revision() : 0;
+    const auto page = readPage(args, revision);
+    if (page.revisionChanged)
+        return {false, {}, "REVISION_CHANGED", "The project revision changed"};
+    QJsonObject data = paginateItems(items, page, revision);
+    data.insert("folder", folder);
+    return {true, data};
 }
 
 ActionResult importResources(const QJsonObject& args)
@@ -169,7 +185,7 @@ void registerAudioResourceActions(ActionManager& manager)
                 return {false, {}, "INVALID_ARGUMENTS", error};
             if (!ProjectManager::instance().isProjectOpen())
                 return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
-            if (id == "list_audio_resources") return listResources(args.value("folder").toString());
+            if (id == "list_audio_resources") return listResources(args);
             if (id == "import_audio_resources") return importResources(args);
             return editResources(id, args);
         };

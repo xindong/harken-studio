@@ -22,7 +22,6 @@
 #include "Widgets/Common/ParameterBinding.h"
 #include "Components/VAudio.h"
 #include "IPC/IPCServer.h"
-#include "IPC/LegacySessionHandles.h"
 #include "ObjectRegistry.h"
 #include "ProjectManager.h"
 #include "ProjectTypes.h"
@@ -673,7 +672,7 @@ TEST_F(AudioPlaybackRegression, EffectEditorExternalPresetEditEndsDragBeforeTaki
     slider->binding()->beginEdit();
     slider->binding()->previewEdit(-24);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
+        {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -12.0}}, harken::studio::ActionSource::IPC).success);
     QCoreApplication::processEvents();
@@ -1298,7 +1297,7 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
     effect.bypass = true;
     const auto replace = [&](const QJsonArray& effects) {
         return harken::studio::ActionManager::instance().execute(QStringLiteral("replace_field_group_effects"),
-            {{QStringLiteral("definition_guid"), layer->guid().toString(QUuid::WithoutBraces)},
+            {{QStringLiteral("definition_id"), layer->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("group"), QStringLiteral("effect")},
              {QStringLiteral("scope"), QStringLiteral("Shared")},
              {QStringLiteral("effects"), effects}}, harken::studio::ActionSource::GUI).success;
@@ -1350,7 +1349,7 @@ TEST_F(AudioPlaybackRegression, LimiterEditsPreserveRunningInstancesAndApplyStru
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
+        {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -24.0}}, harken::studio::ActionSource::GUI).success);
     EXPECT_NEAR(settledPeak(), limited, 0.002f);
@@ -1376,7 +1375,7 @@ TEST_F(AudioPlaybackRegression, LimiterSourceReplacementBeforeFirstLiveTickAdopt
     effect.custom.parameters = {-24.0f, 1.0f};
     const auto replace = [&] {
         return harken::studio::ActionManager::instance().execute(QStringLiteral("replace_field_group_effects"),
-            {{QStringLiteral("definition_guid"), layer->guid().toString(QUuid::WithoutBraces)},
+            {{QStringLiteral("definition_id"), layer->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("group"), QStringLiteral("effect")},
              {QStringLiteral("scope"), QStringLiteral("Shared")},
              {QStringLiteral("effects"), QJsonArray{effect.toJson()}}}, harken::studio::ActionSource::GUI).success;
@@ -1415,7 +1414,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
                                       harken::studio::ProjectItem::Type::Effect);
     ASSERT_NE(preset, nullptr);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
+        {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("releaseMs")},
          {QStringLiteral("value"), 1.0}}, harken::studio::ActionSource::GUI).success);
     harken::studio::EffectEntry effect;
@@ -1431,7 +1430,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
         QJsonArray effects{effect.toJson()};
         if (includeAdded) effects.append(added.toJson());
         return harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-            {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(bus))},
+            {{QStringLiteral("id"), bus->guid().toString(QUuid::WithoutBraces)},
              {QStringLiteral("property"), QStringLiteral("effects")},
              {QStringLiteral("value"), effects}},
             harken::studio::ActionSource::GUI).success;
@@ -1475,7 +1474,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     EXPECT_NEAR(settledPeak(), dry, 0.002f);
 
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
+        {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), -24.0}}, harken::studio::ActionSource::GUI).success);
     ASSERT_TRUE(serviceUntilCurrentWorldReady(engine));
@@ -1485,7 +1484,7 @@ TEST_F(AudioPlaybackRegression, BusLimiterSourceReplacementAppliesDuringPlayback
     engine.runtimeSyncCoordinator().flushPendingMutationNow();
     EXPECT_NEAR(settledPeak(), limited, 0.002f);
     ASSERT_TRUE(harken::studio::ActionManager::instance().execute(QStringLiteral("set_item_property"),
-        {{QStringLiteral("authoring_handle"), static_cast<qint64>(harken::studio::LegacySessionHandles::handleForCurrentProject(preset))},
+        {{QStringLiteral("id"), preset->guid().toString(QUuid::WithoutBraces)},
          {QStringLiteral("property"), QStringLiteral("ceilingDb")},
          {QStringLiteral("value"), 0.0}}, harken::studio::ActionSource::GUI).success);
     engine.runtimeSyncCoordinator().flushPendingMutationNow();

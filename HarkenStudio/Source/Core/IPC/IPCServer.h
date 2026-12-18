@@ -123,7 +123,6 @@ private slots:
     void onClientDisconnected();
     void onClientError();
 
-    friend void setupTransactionCallbacks(IPCServer* ipcServer);
     friend void registerReadonlyActions(ActionManager& mgr, IPCServer* ipcServer);
 
 private:
@@ -131,11 +130,6 @@ private:
     std::optional<QJsonObject> enforceAIPolicyGate(const QString& cmd, const QJsonObject& args,
                                                    const IPCDispatchContext& context,
                                                    bool consumeGrant);
-    TransactionExecutionContext transactionContextFor(
-        const IPCDispatchContext& context) const;
-    IPCDispatchContext dispatchContextFrom(
-        const TransactionExecutionContext& context) const;
-
     using CommandHandler = std::function<QJsonObject(const QJsonObject&)>;
     void registerDesktopHandler(const QString& name, CommandHandler handler = {});
     void registerDesktopSystemHandlers();
@@ -172,13 +166,6 @@ private:
     bool isJsonCommandAvailableInCurrentState(const QString& cmd) const;
     bool isBinaryCommandAvailableInCurrentState(IPCBinaryCommandType cmd) const;
     QJsonObject commandUnavailableInCurrentStateResponse(const QString& cmd);
-    bool isPreviewSupportedCommand(const QString& cmd) const;
-    VBus* resolveBusByNameForTx(const QString& rawName) const;
-    bool prepareRollbackStepForAction(const QString& cmd, const QJsonObject& args,
-                                      QJsonObject* rollbackStep, QJsonObject* previewEntry, QString* error);
-    bool executeRollbackStep(const QJsonObject& step, QString* error);
-
-    
     QJsonObject handlePing(const QJsonObject& args);
     QJsonObject handleGetVersion(const QJsonObject& args);
     QJsonObject handleGetStatus(const QJsonObject& args);

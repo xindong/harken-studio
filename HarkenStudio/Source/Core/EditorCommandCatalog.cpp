@@ -42,9 +42,7 @@ bool commandSupportedByHost(CommandHost host, const QString& name, bool requires
         "get_binaural_status"
     };
     if (unavailable.contains(name)) return false;
-    static const QSet<QString> desktopOnly{
-        "batch"
-    };
+    static const QSet<QString> desktopOnly{};
     return host == CommandHost::Desktop || !desktopOnly.contains(name);
 }
 

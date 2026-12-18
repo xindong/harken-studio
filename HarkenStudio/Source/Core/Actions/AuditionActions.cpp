@@ -4,6 +4,7 @@
 #include "../CommandArgumentValidator.h"
 #include "../IPC/DesktopCommandSchemas.h"
 #include "../ActionManager.h"
+#include "../ObjectCommand.h"
 #include "../AudioEngine.h"
 #include "AdvancedActionResult.h"
 
@@ -124,7 +125,7 @@ void registerAuditionActions(ActionManager& mgr,
             QJsonArray auditions;
             for (const auto& info : auditionManager->getActiveAuditions()) {
                 QJsonObject entry = auditionManager->previewIpcSnapshot(info.playingId);
-                entry.insert(QStringLiteral("auditionID"), static_cast<int>(info.playingId));
+                entry.insert(QStringLiteral("audition_id"), static_cast<int>(info.playingId));
                 entry.insert(QStringLiteral("objectName"), info.objectName);
                 entry.insert(QStringLiteral("gameObjectId"), static_cast<double>(info.gameObjId));
                 auditions.append(entry);
@@ -140,13 +141,13 @@ void registerAuditionActions(ActionManager& mgr,
         def.id = "audition_get_position";
         def.displayName = "Get Audition Position";
         def.category = "audition";
-        def.paramSchema = QJsonObject{{"auditionID", "uint32"}};
+        def.paramSchema = QJsonObject{{"audition_id", "uint32"}};
         def.undoable = false;
         def.handler = [auditionManager](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
             uint32_t id = 0;
-            if (!parsePositiveUint32(args["auditionID"], id))
-                return {false, {}, "INVALID_PARAM", "auditionID must be a positive uint32 integer"};
+            if (!parsePositiveUint32(args["audition_id"], id))
+                return {false, {}, "INVALID_ARGUMENTS", "audition_id must be a positive uint32 integer"};
             const auto position = auditionManager->getPositionSamples(id);
             return {true, QJsonObject{
                 {"samplePosition", static_cast<double>(position.samplePosition)},
@@ -164,14 +165,14 @@ void registerAuditionActions(ActionManager& mgr,
         def.id = "audition_get_speed";
         def.displayName = "Get Audition Speed";
         def.category = "audition";
-        def.paramSchema = QJsonObject{{"auditionID", "uint32"}};
+        def.paramSchema = QJsonObject{{"audition_id", "uint32"}};
         def.undoable = false;
         def.handler = [auditionManager](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
             uint32_t id = 0;
-            if (!parsePositiveUint32(args["auditionID"], id))
-                return {false, {}, "INVALID_PARAM", "auditionID must be a positive uint32 integer"};
-            return {true, QJsonObject{{"auditionID", static_cast<int>(id)},
+            if (!parsePositiveUint32(args["audition_id"], id))
+                return {false, {}, "INVALID_ARGUMENTS", "audition_id must be a positive uint32 integer"};
+            return {true, QJsonObject{{"audition_id", static_cast<int>(id)},
                 {"speed", static_cast<double>(auditionManager->getPlaybackSpeed(id))}}};
         };
         mgr.registerAction(def);
@@ -186,14 +187,17 @@ void registerAuditionActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [auditionManager](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
-            QString objectPath = args["object_path"].toString();
-            if (objectPath.isEmpty())
-                return {false, {}, "INVALID_PARAM", "object_path required"};
+            auto* project = ProjectManager::instance().currentProject();
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            if (!resolved.item)
+                return {false, {}, resolved.code, resolved.message};
             uint64_t gameObjId = static_cast<uint64_t>(args["game_object_id"].toDouble(0));
-            uint32_t id = auditionManager->play(objectPath, gameObjId);
+            uint32_t id = auditionManager->playItem(*resolved.item, gameObjId);
             QJsonObject data = auditionManager->previewIpcSnapshot(id);
-            data.insert(QStringLiteral("auditionID"), static_cast<int>(id));
-            data.insert(QStringLiteral("object_path"), objectPath);
+            data.insert(QStringLiteral("audition_id"), static_cast<int>(id));
+            const auto identity = objectIdentity(project, resolved.item);
+            for (auto it = identity.constBegin(); it != identity.constEnd(); ++it)
+                data.insert(it.key(), it.value());
             const bool pending = data.value(QStringLiteral("pending")).toBool();
             if (pending)
                 data.insert(QStringLiteral("state"), QStringLiteral("queued"));
@@ -203,7 +207,7 @@ void registerAuditionActions(ActionManager& mgr,
                 data.insert(QStringLiteral("state"), QStringLiteral("idle"));
             if (id == 0)
                 return {false, data, "PLAY_FAILED",
-                        "Failed to start playback for: " + objectPath};
+                        "Failed to start playback for: " + resolved.item->name()};
             return {true, data};
         };
         mgr.registerAction(def);
@@ -218,7 +222,7 @@ void registerAuditionActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [auditionManager](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
-            uint32_t tid = static_cast<uint32_t>(args["auditionID"].toInteger(0));
+            uint32_t tid = static_cast<uint32_t>(args["audition_id"].toInteger(0));
             float fadeMs = static_cast<float>(args["fade_ms"].toDouble(0));
             if (tid == 0) {
                 auditionManager->stopAll(fadeMs);
@@ -226,7 +230,7 @@ void registerAuditionActions(ActionManager& mgr,
                 auditionManager->stop(tid, fadeMs);
             }
             QJsonObject data = auditionManager->stopIpcSnapshot(tid);
-            data.insert("auditionID", static_cast<qint64>(tid));
+            data.insert("audition_id", static_cast<qint64>(tid));
             data.insert("action", tid == 0 ? "stop_all" : "stop");
             data.insert("fade_ms", static_cast<double>(fadeMs));
             if (data.value("failed_count").toInt() != 0)
@@ -247,16 +251,16 @@ void registerAuditionActions(ActionManager& mgr,
         def.handler = [auditionManager, engine](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
             uint32_t tid = 0;
-            if (!parsePositiveUint32(args["auditionID"], tid)) {
+            if (!parsePositiveUint32(args["audition_id"], tid)) {
                 return {false,
                         QJsonObject{{"state", "rejected"}},
-                        "INVALID_PARAM",
-                        "auditionID must be a positive uint32 integer"};
+                        "INVALID_ARGUMENTS",
+                        "audition_id must be a positive uint32 integer"};
             }
             int64_t samplePos = 0;
             if (!parseNonNegativeExactInt64(args["samplePosition"], samplePos)) {
                 return {false,
-                        QJsonObject{{"auditionID", static_cast<int>(tid)},
+                        QJsonObject{{"audition_id", static_cast<int>(tid)},
                                     {"state", "rejected"}},
                         "INVALID_PARAM",
                         "samplePosition must be a non-negative exact integer"};
@@ -268,7 +272,7 @@ void registerAuditionActions(ActionManager& mgr,
                 : QStringLiteral("rejected");
             auto response = AdvancedActionDetail::fromEngineResult(
                 engine && engine->isInitialized(), result.result,
-                QJsonObject{{"auditionID", static_cast<int>(tid)},
+                QJsonObject{{"audition_id", static_cast<int>(tid)},
                             {"samplePosition", static_cast<double>(samplePos)},
                             {"audition_seek_request_id",
                              QString::number(result.requestId)},
@@ -307,7 +311,7 @@ void registerAuditionActions(ActionManager& mgr,
             if (!status->inProgress) {
                 QJsonObject completed{{"status", status->applied ? "ok" : "error"},
                     {"result", QJsonObject{
-                        {"auditionID", static_cast<qint64>(status->playingId)},
+                        {"audition_id", static_cast<qint64>(status->playingId)},
                         {"audition_seek_request_id", id},
                         {"samplePosition", static_cast<qint64>(status->samplePosition)},
                         {"engine_result", static_cast<int32_t>(status->result)},
@@ -328,16 +332,16 @@ void registerAuditionActions(ActionManager& mgr,
         def.id = "audition_set_speed";
         def.displayName = "Audition Set Speed";
         def.category = "audition";
-        def.paramSchema = QJsonObject{{"auditionID", "uint32"}, {"speed", "float"}};
+        def.paramSchema = QJsonObject{{"audition_id", "uint32"}, {"speed", "float"}};
         def.undoable = false;
         def.handler = [auditionManager](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
-            uint32_t tid = static_cast<uint32_t>(args["auditionID"].toInteger(0));
+            uint32_t tid = static_cast<uint32_t>(args["audition_id"].toInteger(0));
             float speed = static_cast<float>(args["speed"].toDouble(1.0));
             if (tid == 0)
-                return {false, {}, "INVALID_PARAM", "auditionID required"};
+                return {false, {}, "INVALID_ARGUMENTS", "audition_id required"};
             auditionManager->setPlaybackSpeed(tid, speed);
-            return {true, QJsonObject{{"auditionID", static_cast<int>(tid)}, {"speed", static_cast<double>(speed)}}};
+            return {true, QJsonObject{{"audition_id", static_cast<int>(tid)}, {"speed", static_cast<double>(speed)}}};
         };
         mgr.registerAction(def);
     }
@@ -351,11 +355,11 @@ void registerAuditionActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [auditionManager](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
-            uint32_t tid = static_cast<uint32_t>(args["auditionID"].toInteger(0));
+            uint32_t tid = static_cast<uint32_t>(args["audition_id"].toInteger(0));
             if (tid == 0)
-                return {false, {}, "INVALID_PARAM", "auditionID required"};
+                return {false, {}, "INVALID_ARGUMENTS", "audition_id required"};
             auditionManager->closeAudition(tid);
-            return {true, QJsonObject{{"auditionID", static_cast<int>(tid)}, {"action", "closed"}}};
+            return {true, QJsonObject{{"audition_id", static_cast<int>(tid)}, {"action", "closed"}}};
         };
         mgr.registerAction(def);
     }
@@ -370,12 +374,12 @@ void registerAuditionActions(ActionManager& mgr,
         def.handler = [auditionManager, engine](const QJsonObject& args) -> ActionResult {
             if (!auditionManager) return auditionNotAvailable();
             if (!engine) return {false, {}, "ENGINE_NOT_AVAILABLE", "AudioEngine is not available"};
-            const qint64 handle = args[QStringLiteral("authoring_handle")].toInteger(0);
-            if (handle <= 0)
-                return {false, {}, "INVALID_PARAM", "authoring_handle required"};
-            ProjectItem* item = LegacySessionHandles::findItemInCurrentProject(
-                static_cast<uint32_t>(handle));
-            if (!item || item->type != ProjectItem::Type::Container)
+            auto* project = ProjectManager::instance().currentProject();
+            const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+            ProjectItem* item = resolved.item;
+            if (!item)
+                return {false, {}, resolved.code, resolved.message};
+            if (item->type != ProjectItem::Type::Container)
                 return {false, {}, "INVALID_PARAM", "selected item is not a Container"};
             const auto* selection = item->comp<VSelection>();
             if (!selection || selection->mode == SelectionMode::Match || selection->mode == SelectionMode::Blend)

@@ -99,7 +99,7 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 | 工程生命周期 | `create_project`、`open_project`、`save_project`、`close_project`；创建要求目标目录不存在，不覆盖现有工程 |
 | 工程状态 | `get_project_info`；包含 `project_open`、`closing`，打开成功返回相同工程信息 |
 | 内容创作 | 对象、容器、Action、字段组、平台、语言命令共用工程模型与校验 |
-| 批量音频导入 | `import_audio_files`；接收 `files` 和可选 `target_container_id`，不接收画布坐标；部分失败返回错误并保留成功项和计数 |
+| 批量音频导入 | `import_audio_files`；接收 `files` 和可选 `parent_id`，不接收画布坐标；部分失败返回错误并保留成功项和计数 |
 | 总线增益 | `set_bus_volume_db(bus_name, db)` 修改总线增益；`set_output_bus_gain(bus_name, db)` 修改总线输出增益，`get_output_bus_gain` 读回；不更换目的地 |
 | 总线静音与独奏 | `set_bus_mute(bus_name, mute)`、`set_bus_solo(bus_name, solo)`；布尔参数须显式提供 |
 | 总线 Receive | `get_bus_properties(bus_id)` 的 `receives` 返回当前试听平台的有效来源、创作句柄、dB 电平、Send 类型与 `duckTarget` |
@@ -178,7 +178,7 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 
 `open_context_menu` 发送真正的上下文菜单事件，滚动控件使用其 viewport 的坐标；可省略 `x/y` 使用中心，也可同时指定两者。禁止上下文菜单的控件会报错。`trigger_menu_action` 只负责触发菜单项，参数为 `action_text` 和可选统一控件目标；省略目标时使用当前弹出菜单。重复菜单文字或重复表格匹配行会明确报错，不猜测第一项。
 
-`batch` 在任何子命令执行前校验所有子命令名称及参数；不支持嵌套批次。`stop_on_error` 默认 `true`，遇到业务错误后停止；设为 `false` 可继续其余命令。任一子命令失败时父响应为 `BATCH_FAILED`，并保留逐项结果、成功/失败/跳过计数。批次不会回滚已成功的操作，需要可回滚流程时使用 `preview_actions` 等事务命令。
+`batch` 在任何子命令执行前校验所有子命令名称及参数；不支持嵌套批次。子命令必须是只读命令，或已登记且可撤销的动作。任一子命令失败时撤销本批次已执行的动作，父响应为 `BATCH_FAILED`，并带有失败下标、失败命令、原始错误和已产生的结果。全部成功时作为一个撤销宏提交，响应包含 `results` 与 `revision`。
 
 ## 命令迁移
 
@@ -203,7 +203,7 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | `key_press(widget)` / `get_ui_tree(root)` | 使用统一的 `name` 或 `widget_id`；可用 `scope_widget_id` 限定作用域 |
 | `trigger_menu_action(emit_context)` | 使用 `open_context_menu`；原 `pos_x/pos_y` 改为 `x/y` |
 | `trigger_menu_action(button)` | 使用统一控件目标 `name` 或 `widget_id` |
-| `batch(atomic)` | 使用 `stop_on_error`，明确停止后续而非原子回滚 |
+| `batch` | 全部成功后一次撤销；任一步失败则撤销本批次 |
 | `open_curve_editor(attenuation/attenuation_guid)` | 使用 `name/guid`，二选一 |
 | `observe` / `unobserve` | 删除未投递观测结果的空接口；需要当前结果时使用 `query` |
 | `ai_event` / `ai_response` | 删除没有接收端的旧注入入口 |

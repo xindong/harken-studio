@@ -63,7 +63,6 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDataPolicy.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectUserData.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDocument.cpp
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIndex.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectInstance.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIssue.cpp
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectItemComponents.cpp
@@ -104,7 +103,7 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/PackMediaPreparation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PackOutputIndex.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectBuildSnapshot.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/ProjectLoader.cpp
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLoader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackBuildService.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackExporter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/SoundSourceDerivative.cpp
@@ -162,7 +161,6 @@ add_library(harkenizer_core STATIC
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDataPolicy.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectUserData.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectDocument.h
-    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIndex.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectInstance.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectIssue.h
     ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLanguageSemantics.h
@@ -199,7 +197,8 @@ add_library(harkenizer_core STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/PackExportSelection.h
     ${CMAKE_CURRENT_SOURCE_DIR}/PackMediaPreparation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectBuildSnapshot.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/ProjectLoader.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLoader.h
+    ${HARKENIZER_SHARED_SOURCE_DIR}/Core/ProjectLoaderPrivate.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackBuildService.h
     ${CMAKE_CURRENT_SOURCE_DIR}/ProjectPackExporter.h
     ${CMAKE_CURRENT_SOURCE_DIR}/SoundSourceDerivative.h

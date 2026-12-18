@@ -1,4 +1,5 @@
 #include "IPCServerInternal.h"
+#include "../ObjectCommand.h"
 #include "Widgets/Inspector/PropertySchemaJson.h"
 #include <QCoreApplication>
 #include <QStandardPaths>
@@ -27,13 +28,13 @@ void IPCServer::registerSystemHandlers()
 {
     commandHandlers_["list_commands"] = [this](const QJsonObject& args) {
         if (!args.isEmpty())
-            return errorResponse("INVALID_ARGS", "list_commands does not accept arguments.");
+            return errorResponse("INVALID_ARGUMENTS", "list_commands does not accept arguments.");
         return successResponse(listEditorCommands(this));
     };
     commandHandlers_["get_command_schema"] = [this](const QJsonObject& args) {
         const QString name = args.value("command").toString();
         if (args.size() != 1 || name.isEmpty())
-            return errorResponse("INVALID_ARGS", "command must be a non-empty string.");
+            return errorResponse("INVALID_ARGUMENTS", "command must be a non-empty string.");
         const auto description = describeEditorCommand(name, this);
         if (!description.value("registered").toBool())
             return errorResponse("UNKNOWN_COMMAND", QString("Unknown command: %1").arg(name));
@@ -168,11 +169,12 @@ void IPCServer::registerSystemHandlers()
 
     commandHandlers_["get_modulator_binding"] = [this](const QJsonObject& args) -> QJsonObject {
         auto* project = ProjectManager::instance().currentProject();
-        if (!project) return errorResponse("NO_PROJECT", "No project open");
+        if (!project) return errorResponse("NO_PROJECT_OPEN", "No project open");
         QString path = args["path"].toString();
         if (path.isEmpty()) return errorResponse("MISSING_PARAM", "Missing 'path' parameter");
-        auto* item = findItemByPathInProject(project, path);
-        if (!item) return errorResponse("NOT_FOUND", "Object not found: " + path);
+        const auto resolved = resolveObject(project, path);
+        auto* item = resolved.item;
+        if (!item) return errorResponse(resolved.code, resolved.message);
         const auto* mix = item->comp<VMixNode>();
         return successResponse(QJsonObject{
             {"modulators", mix ? mix->bindings.toJson() : QJsonArray{}}
@@ -419,7 +421,7 @@ QJsonObject IPCServer::handleLoadPack(const QJsonObject& args)
     QString path = args["path"].toString();
     if (path.isEmpty())
     {
-        return errorResponse("INVALID_ARGS", "Pack path is required");
+        return errorResponse("INVALID_ARGUMENTS", "Pack path is required");
     }
     
     bool success = engine_->loadPack(path);
@@ -450,7 +452,7 @@ QJsonObject IPCServer::handleUnloadPack(const QJsonObject& args)
     QString path = args["path"].toString();
     if (path.isEmpty())
     {
-        return errorResponse("INVALID_ARGS", "Pack path is required");
+        return errorResponse("INVALID_ARGUMENTS", "Pack path is required");
     }
     
     engine_->unloadPack(path);
@@ -485,7 +487,7 @@ QJsonObject IPCServer::handleSetPackRoutingPriority(const QJsonObject& args)
 
     QString packName = args["pack_name"].toString();
     if (packName.isEmpty())
-        return errorResponse("INVALID_ARGS", "pack_name is required");
+        return errorResponse("INVALID_ARGUMENTS", "pack_name is required");
 
     int priority = args["priority"].toInt(0);
     if (!engine_->setPackRoutingPriority(packName, priority))
@@ -1068,7 +1070,7 @@ QJsonObject IPCServer::handleSetSpatialFallbackPolicy(const QJsonObject& args)
         return errorResponse("ENGINE_NOT_AVAILABLE", "AudioEngine not available");
 
     if (!args.contains("policy"))
-        return errorResponse("INVALID_ARGS",
+        return errorResponse("INVALID_ARGUMENTS",
             "Required: policy",
             "hint: valid policies: retry, channel_fallback, silent");
 
@@ -1079,7 +1081,7 @@ QJsonObject IPCServer::handleSetSpatialFallbackPolicy(const QJsonObject& args)
     else if (policyStr == "channel_fallback") policy = 1;
     else if (policyStr == "silent") policy = 2;
     else
-        return errorResponse("INVALID_ARGS",
+        return errorResponse("INVALID_ARGUMENTS",
             "Unknown policy: " + policyStr,
             "hint: valid policies: retry, channel_fallback, silent");
 
@@ -1449,7 +1451,7 @@ QJsonObject IPCServer::handleSetListenerOutputBus(const QJsonObject& args)
     uint32_t listenerId = static_cast<uint32_t>(args.value("listener_id").toInt(-1));
     harken::studio::types::ObjectId busId{};
     if (!parseObjectIdJson(args.value("bus_id"), &busId))
-        return errorResponse("INVALID_ARGS", "bus_id must be an object UUID");
+        return errorResponse("INVALID_ARGUMENTS", "bus_id must be an object UUID");
 
     if (engine_->setListenerOutputBus(listenerId, busId) != harken::studio::bridge::kEngineOk)
         return errorResponse("SET_FAILED", "Failed to set listener output bus");

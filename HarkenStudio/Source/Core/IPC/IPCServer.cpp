@@ -40,22 +40,6 @@ struct DispatchContextGuard
     }
 };
 
-struct TransactionContextGuard
-{
-    ActionManager& actionManager;
-    TransactionExecutionContext previous;
-    TransactionContextGuard(ActionManager& manager,
-                            const TransactionExecutionContext& context)
-        : actionManager(manager),
-          previous(manager.transactionExecutionContext())
-    {
-        actionManager.setTransactionExecutionContext(context);
-    }
-    ~TransactionContextGuard()
-    {
-        actionManager.setTransactionExecutionContext(previous);
-    }
-};
 }
 
 
@@ -370,7 +354,6 @@ void IPCServer::registerCommandHandlers()
         else ++it;
     }
 
-    harken::studio::setupTransactionCallbacks(this);
 }
 
 QJsonObject IPCServer::handleCommand(const QString& cmd, const QJsonObject& args)
@@ -403,8 +386,6 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
     IpcDispatchDepthGuard dispatchGuard(ipcDispatchDepth_);
     DispatchContextGuard contextGuard(dispatchContextStack_, context);
     ActionManager& actionManager = ActionManager::instance();
-    TransactionContextGuard transactionContextGuard(
-        actionManager, transactionContextFor(context));
     const auto withRequestId = [&](QJsonObject response) {
         if (response.value("status") == "error") {
             const auto details = response.value("result").toObject();
@@ -492,53 +473,6 @@ QJsonObject IPCServer::dispatchCommand(const QString& cmd, const QJsonObject& ar
             cmd == QLatin1String("create_project")
                 ? "CREATE_PROJECT_FAILED" : "OPEN_PROJECT_FAILED",
             "Another project is already being opened. Please try again when it finishes."));
-    }
-
-    const bool previewRequested = context.preview || args.value("preview").toBool(false);
-    if (previewRequested &&
-        cmd != QLatin1String("preview_actions") &&
-        cmd != QLatin1String("confirm_actions") &&
-        cmd != QLatin1String("apply_actions") &&
-        cmd != QLatin1String("rollback_actions") &&
-        cmd != QLatin1String("get_action_tx"))
-    {
-        QJsonObject normalizedArgs = args;
-        normalizedArgs.remove("preview");
-
-        if (isReadOnlyCommand(cmd))
-        {
-            if (ActionManager::instance().hasAction(cmd))
-                return withRequestId(executeActionManagerCommand(
-                    cmd, normalizedArgs, context.source));
-            auto legacyIt = commandHandlers_.find(cmd);
-            if (legacyIt != commandHandlers_.end())
-            {
-                try { return withRequestId(legacyIt.value()(normalizedArgs)); }
-                catch (const std::exception& e) { return withRequestId(errorResponse("COMMAND_EXCEPTION", e.what())); }
-                catch (...) { return withRequestId(errorResponse("COMMAND_EXCEPTION", "Command handler threw an unknown exception.")); }
-            }
-            return withRequestId(errorResponse("UNKNOWN_COMMAND", QString("Unknown command: %1").arg(cmd)));
-        }
-
-        if (!isPreviewSupportedCommand(cmd))
-        {
-            return withRequestId(errorResponse(
-                "PREVIEW_NOT_SUPPORTED",
-                QString("Command '%1' does not support preview mode yet").arg(cmd),
-                "Use preview_actions with supported commands, or execute command directly without preview."));
-        }
-
-        QJsonArray actions;
-        actions.append(QJsonObject{
-            {"cmd", cmd},
-            {"args", normalizedArgs}
-        });
-
-        QJsonObject previewArgs;
-        previewArgs["actions"] = actions;
-        previewArgs["label"] = QString("inline_preview:%1").arg(cmd);
-        previewArgs["source"] = "inline_preview";
-        return withRequestId(ActionManager::instance().preview(previewArgs));
     }
 
     if (!context.expectedProjectSession.isEmpty()
@@ -639,20 +573,6 @@ void IPCServer::revokeAIGrants(const QString& requestId)
 void IPCServer::assertAIPolicyThread() const
 {
     Q_ASSERT(QThread::currentThread() == QCoreApplication::instance()->thread());
-}
-
-TransactionExecutionContext IPCServer::transactionContextFor(
-    const IPCDispatchContext& context) const
-{
-    return {std::make_shared<const IPCDispatchContext>(context)};
-}
-
-IPCServer::IPCDispatchContext IPCServer::dispatchContextFrom(
-    const TransactionExecutionContext& context) const
-{
-    if (!context.token)
-        return {};
-    return *std::static_pointer_cast<const IPCDispatchContext>(context.token);
 }
 
 QJsonObject IPCServer::executeActionManagerCommand(const QString& cmd, const QJsonObject& args,
@@ -776,27 +696,6 @@ bool IPCServer::isReadOnlyCommand(const QString& cmd) const
 {
     return commandIsReadOnly(cmd) || desktopCommandIsReadOnly(cmd);
 }
-
-bool IPCServer::isPreviewSupportedCommand(const QString& cmd) const
-{
-    static const QSet<QString> kSupported = {
-        QStringLiteral("set_bus_properties"),
-        QStringLiteral("set_bus_lpf"),
-        QStringLiteral("set_bus_hpf"),
-        QStringLiteral("create_bus"),
-        QStringLiteral("set_send"),
-        QStringLiteral("remove_send"),
-        QStringLiteral("set_send_level"),
-        QStringLiteral("set_send_filter"),
-        QStringLiteral("get_send_filter"),
-        QStringLiteral("add_child_to_container"),
-        QStringLiteral("remove_child_from_container"),
-        QStringLiteral("set_container_property"),
-        QStringLiteral("reorder_container_children"),
-    };
-    return kSupported.contains(cmd);
-}
-
 
 void IPCServer::sendResponse(QTcpSocket* client, const QJsonObject& response)
 {
@@ -1020,56 +919,6 @@ void IPCServer::sendBinaryResponse(QTcpSocket* client, IPCBinaryStatus status,
     if (!payload.isEmpty())
         client->write(payload);
     client->flush();
-}
-
-
-void setupTransactionCallbacks(IPCServer* ipc)
-{
-    TransactionCallbacks cb;
-
-    cb.commandExecutor = [ipc](const QString& cmd, const QJsonObject& args,
-                               const TransactionExecutionContext& context) -> QJsonObject {
-        return ipc->dispatchCommand(cmd, args, ipc->dispatchContextFrom(context));
-    };
-
-    cb.rollbackPreparer = [ipc](const QString& cmd, const QJsonObject& args,
-                                QJsonObject* rollbackStep, QJsonObject* previewEntry,
-                                QString* error,
-                                const TransactionExecutionContext&) -> bool {
-        return ipc->prepareRollbackStepForAction(cmd, args, rollbackStep, previewEntry, error);
-    };
-
-    cb.rollbackExecutor = [ipc](const QJsonObject& step, QString* error,
-                                const TransactionExecutionContext& context) -> bool {
-        if (step.value("kind").toString() == QLatin1String("command"))
-        {
-            const QString cmd = step.value("cmd").toString();
-            QJsonObject args = step.value("args").toObject();
-            args.remove("preview");
-            const QJsonObject response = ipc->dispatchCommand(
-                cmd, args, ipc->dispatchContextFrom(context));
-            if (response.value("status").toString() == QLatin1String("ok"))
-                return true;
-            if (error)
-            {
-                *error = QString("Rollback command '%1' failed: [%2] %3")
-                             .arg(cmd, response.value("code").toString(),
-                                  response.value("message").toString());
-            }
-            return false;
-        }
-        return ipc->executeRollbackStep(step, error);
-    };
-
-    cb.isPreviewSupported = [ipc](const QString& cmd) -> bool {
-        return ipc->isPreviewSupportedCommand(cmd);
-    };
-
-    cb.isKnownCommand = [ipc](const QString& cmd) -> bool {
-        return ActionManager::instance().hasAction(cmd) || ipc->commandHandlers_.contains(cmd);
-    };
-
-    ActionManager::instance().setTransactionCallbacks(cb);
 }
 
 }

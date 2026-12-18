@@ -57,6 +57,7 @@ public:
     
     void beginMacro(const QString& text);
     void endMacro();
+    void cancelMacro();
     void clear();
     void clearHistory();
     
@@ -349,7 +350,8 @@ class CreateParentContainerCommand : public TransactionalUndoCommand
 {
 public:
     CreateParentContainerCommand(const QList<ProjectItem*>& items,
-                                 ProjectItem::Type type, const QString& name);
+                                 ProjectItem::Type type, const QString& name,
+                                 const QUuid& guid = {});
     ProjectItem* container() const { return container_; }
 
 private:
@@ -357,6 +359,7 @@ private:
     QList<ProjectItem*> items_;
     ProjectItem::Type type_;
     QString name_;
+    QUuid guid_;
     ProjectItem* parent_ = nullptr;
     ProjectItem* container_ = nullptr;
     std::unique_ptr<UndoCommand> creation_;
