@@ -89,7 +89,6 @@ QString BindingAddMenu::addBinding(const QUuid& variableGuid, harken::studio::Un
     const auto generation = generation_;
     QPointer<BindingAddMenu> self(this);
     auto args = BindingEditing::upsertArgs(item, binding, tr("Add %1 Binding").arg(label));
-    args.insert(QStringLiteral("id"), args.take(QStringLiteral("guid")));
     const auto result = ActionManager::instance().execute(QStringLiteral("set_binding"), args,
         ActionSource::GUI, anchor_, undoParent);
     if (self && generation == self->generation_ && result.success)

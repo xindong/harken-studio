@@ -6,6 +6,7 @@
 #include "../FieldGroupEditing.h"
 #include "../FieldGroupJson.h"
 #include "../FieldGroupProjectAdapter.h"
+#include "../CommandErrors.h"
 
 #include <QJsonDocument>
 
@@ -17,14 +18,14 @@ using Guid = harken::studio::project_schema::AuthoringGuid;
 
 ActionResult invalid(const QString& message)
 {
-    return {false, {}, QStringLiteral("INVALID_PARAM"), message};
+    return {false, {}, CommandError::kInvalidArguments, message};
 }
 
 ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
                               const QJsonObject& args)
 {
     if (!manager || !manager->currentProject())
-        return {false, {}, QStringLiteral("NO_PROJECT_OPEN"), QStringLiteral("No project open")};
+        return {false, {}, CommandError::kNoProjectOpen, QStringLiteral("No project open")};
     auto& project = *manager->currentProject();
     const auto resolved = resolveObject(&project, args.value(QStringLiteral("definition_id")).toString());
     if (!resolved.item)
@@ -55,9 +56,6 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
             request.scopes.platforms.push_back(toFieldGroupGuid(*platform));
         }
     }
-    if (args.contains(QStringLiteral("occurrence_target"))
-        || args.contains(QStringLiteral("clip_guid")))
-        return invalid(QStringLiteral("Field groups only edit definitions"));
     if (args.contains(QStringLiteral("expected_before"))) {
         if (!args.value(QStringLiteral("expected_before")).isObject())
             return invalid(QStringLiteral("expected_before must contain field groups"));
@@ -154,10 +152,10 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
                 detail.insert(QStringLiteral("group"), QString::fromLatin1(FieldGroupName(*error.group).data()));
             if (error.row) detail.insert(QStringLiteral("row"), static_cast<qint64>(*error.row));
             if (!harken::studio::project_schema::IsNull(error.relatedGuid))
-                detail.insert(QStringLiteral("reference_guid"), fromFieldGroupGuid(error.relatedGuid).toString(QUuid::WithoutBraces));
+                detail.insert(QStringLiteral("reference_id"), fromFieldGroupGuid(error.relatedGuid).toString(QUuid::WithoutBraces));
             diagnostics.append(detail);
         }
-        return {false, {{"diagnostics", diagnostics}}, QStringLiteral("FIELD_GROUP_REJECTED"),
+        return {false, {{"diagnostics", diagnostics}}, CommandError::kFieldGroupRejected,
                 prepared.diagnostics.front().message};
     }
     ActionResult result;
@@ -167,7 +165,7 @@ ActionResult executeGroupEdit(ProjectManager* manager, const QString& action,
     auto* item = project.registry().item(request.definition);
     if (!item || !manager->restoreFieldGroupsInternal(item, *prepared.after,
                                                       prepared.before, ActionManager::instance().executeOriginator()))
-        return {false, {}, QStringLiteral("FIELD_GROUP_REJECTED"), QStringLiteral("Field group state changed before commit")};
+        return {false, {}, CommandError::kFieldGroupRejected, QStringLiteral("Field group state changed before commit")};
     const auto projectId = project.projectId;
     const auto restore = [manager, projectId, guid = request.definition](
                              const DefinitionFieldGroups& from, const DefinitionFieldGroups& to) {

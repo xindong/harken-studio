@@ -920,6 +920,14 @@ std::set<harken::studio::types::ObjectId> packMetadataObjectIds(
     return ids;
 }
 
+QString packMetadataObjectPath(const ProjectItem& item)
+{
+    QStringList names;
+    for (const ProjectItem* current = &item; current; current = current->parent())
+        names.prepend(current->name());
+    return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
+}
+
 bool fillPackMetadata(const ProjectData& project, const PackMeta& pack,
                       const std::set<harken::studio::types::ObjectId>& ids,
                       const std::unordered_map<harken::studio::types::ObjectId, const ProjectItem*>& items,
@@ -943,7 +951,7 @@ bool fillPackMetadata(const ProjectData& project, const PackMeta& pack,
             {QStringLiteral("guid"), objectIdString(id)},
             {QStringLiteral("name"), item.name()},
             {QStringLiteral("type"), ItemTypeCatalog::canonicalName(item.type)},
-            {QStringLiteral("path"), item.objectPath()}});
+            {QStringLiteral("path"), packMetadataObjectPath(item)}});
     }
     packMetadata->insert(QStringLiteral("metadata"), QJsonObject{
         {QStringLiteral("packStableId"), QString::number(pack.packStableId)},

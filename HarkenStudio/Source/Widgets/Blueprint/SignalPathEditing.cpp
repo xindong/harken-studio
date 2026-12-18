@@ -120,6 +120,20 @@ bool applyBusSendStates(const std::vector<BusSendState>& states)
     return true;
 }
 
+UndoWriteSet signalPathWriteSet(const SignalPathConnectPlan& plan)
+{
+    UndoWriteSet writes;
+    for (const auto& snapshot : plan.before) writes.objects.insert(snapshot.definition);
+    for (const auto& snapshot : plan.after) writes.objects.insert(snapshot.definition);
+    for (const auto& state : plan.busSendsBefore) writes.objects.insert(state.bus);
+    for (const auto& state : plan.busSendsAfter) writes.objects.insert(state.bus);
+    for (const auto& move : plan.moves) writes.objects |= {move.object, move.beforeParent, move.afterParent};
+    for (const auto& detach : plan.detachments) writes.objects |= {detach.object, detach.parent};
+    for (const auto& reset : plan.busOutputResets) writes.objects |= {reset.definition, reset.parent};
+    writes.objects.remove(QUuid{});
+    return writes;
+}
+
 class SignalPathConnectCommand : public TransactionalUndoCommand
 {
 public:
@@ -254,14 +268,15 @@ protected:
             }
         }
         rollback.dismiss();
-        for (const auto& state : replacementSends)
-            project->registry().touch(state.bus);
         for (const auto& snapshot : replacement) {
             auto* item = manager.findItemByGuid(snapshot.definition);
             manager.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
         return true;
     }
+
+public:
+    UndoWriteSet writeSet() const override { return signalPathWriteSet(plan_); }
 
 private:
     SignalPathConnectPlan plan_;
@@ -423,14 +438,15 @@ protected:
             }
         }
         rollback.dismiss();
-        for (const auto& state : replacementSends)
-            project->registry().touch(state.bus);
         for (const auto& snapshot : replacement) {
             auto* item = manager.findItemByGuid(snapshot.definition);
             manager.notifyItemPropertyChanged(item, QStringLiteral("fieldGroups"));
         }
         return true;
     }
+
+public:
+    UndoWriteSet writeSet() const override { return signalPathWriteSet(plan_); }
 
 private:
     SignalPathConnectPlan plan_;

@@ -4,6 +4,7 @@
 #include "CommandHelp.h"
 #include "Core/IPC/StudioInstanceTransport.h"
 #include "harken_buildinfo.h"
+#include "Core/CommandErrors.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -63,7 +64,7 @@ int output(QJsonObject response, bool json, int errorExit = 1)
         print((response.value(QStringLiteral("suggestion")).toString() + QLatin1Char('\n')).toUtf8(), stderr);
     if (code == QStringLiteral("CANCELED")) return 130;
     if (code == QStringLiteral("TIMEOUT")) return 124;
-    if (code == QStringLiteral("INVALID_ARGUMENTS")) return 2;
+    if (code == harken::studio::CommandError::kInvalidArguments) return 2;
     return errorExit;
 }
 
@@ -506,7 +507,7 @@ int main(int argc, char* argv[])
         const auto saved = session.save();
         if (!harken::studio::cli::succeeded(saved)) {
             response.insert(QStringLiteral("status"), QStringLiteral("error"));
-            response.insert(QStringLiteral("code"), QStringLiteral("SAVE_FAILED"));
+            response.insert(QStringLiteral("code"), harken::studio::CommandError::kSaveFailed);
             response.insert(QStringLiteral("message"), QStringLiteral("Execution completed, but saving the project failed."));
             response.insert(QStringLiteral("save"), saved);
         } else {

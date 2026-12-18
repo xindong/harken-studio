@@ -98,12 +98,6 @@ ActionStepTargetResolution resolveActionStepTarget(
     const ActionTargetLookup& lookup,
     const QUuid& currentActionGuid = {});
 
-ActionStepTargetResolution resolveActionStepTargetByName(
-    harken::studio::VActionStep::Type stepType,
-    const QString& targetName,
-    const ActionTargetLookup& lookup,
-    const QUuid& currentActionGuid = {});
-
 QString postActionCycleError(
     const QUuid& currentActionGuid,
     const std::vector<harken::studio::VActionStep>& replacementSteps,

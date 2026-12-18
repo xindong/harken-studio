@@ -1,7 +1,7 @@
 #include "IPCServerInternal.h"
 #include "../ObjectCommand.h"
 #include "../RuntimeU64Json.h"
-#include "../Actions/ActionSelectors.h"
+#include "../CommandErrors.h"
 
 namespace harken::studio {
 
@@ -13,57 +13,52 @@ void IPCServer::registerMixerHandlers()
     commandHandlers_["get_bus_pitch"] = [this](const QJsonObject& args) {
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen())
-            return errorResponse("NO_PROJECT_OPEN", "No project open");
-        const QString busName = args.value(QStringLiteral("bus_name"))
-                                    .toString().trimmed();
-        auto* item = pm.findBusItemByName(busName);
-        const auto* mix = item ? item->comp<VMixNode>() : nullptr;
-        if (!item || !item->comp<VBus>() || !mix)
-            return errorResponse(
-                "BUS_NOT_FOUND", "Bus not found: " + busName);
-        return successResponse(QJsonObject{
-            {"bus_id", objectIdString(item->runtimeId())},
-            {"bus", busName},
-            {"cents", mix->pitch}
-        });
+            return errorResponse(CommandError::kNoProjectOpen, "No project open");
+        const auto resolved = resolveObject(pm.currentProject(), args.value(QStringLiteral("id")).toString());
+        if (!resolved.item)
+            return errorResponse(resolved.code, resolved.message);
+        const auto* item = resolved.item;
+        const auto* mix = item->comp<VMixNode>();
+        if (!item->comp<VBus>() || !mix)
+            return errorResponse(CommandError::kInvalidArguments, "Object is not a Bus");
+        QJsonObject data = objectIdentity(pm.currentProject(), item);
+        data.insert(QStringLiteral("cents"), mix->pitch);
+        return successResponse(data);
     };
 
     commandHandlers_["get_bus_volume_db"] = [this](const QJsonObject& args) {
         auto& pm = ProjectManager::instance();
-        if (!pm.isProjectOpen()) return errorResponse("NO_PROJECT_OPEN", "No project open");
-        QString busName = args["bus_name"].toString().trimmed();
-        auto* item = pm.findBusItemByName(busName);
-        const auto* mix = item ? item->comp<VMixNode>() : nullptr;
-        if (!item || !item->comp<VBus>() || !mix)
-            return errorResponse("BUS_NOT_FOUND", "Bus not found: " + busName);
-        return successResponse(QJsonObject{
-            {"bus_id", objectIdString(item->runtimeId())},
-            {"bus", busName}, {"bus_volume_db", mix->volume}
-        });
+        if (!pm.isProjectOpen()) return errorResponse(CommandError::kNoProjectOpen, "No project open");
+        const auto resolved = resolveObject(pm.currentProject(), args.value(QStringLiteral("id")).toString());
+        if (!resolved.item)
+            return errorResponse(resolved.code, resolved.message);
+        const auto* item = resolved.item;
+        const auto* mix = item->comp<VMixNode>();
+        if (!item->comp<VBus>() || !mix)
+            return errorResponse(CommandError::kInvalidArguments, "Object is not a Bus");
+        QJsonObject data = objectIdentity(pm.currentProject(), item);
+        data.insert(QStringLiteral("bus_volume_db"), mix->volume);
+        return successResponse(data);
     };
 
     commandHandlers_["get_send_filter"] = [this](const QJsonObject& args) {
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen())
-            return errorResponse("NO_PROJECT_OPEN", "No project open");
-        const QString srcBusName = args.value("src_bus").toString().trimmed();
-        if (srcBusName.isEmpty())
-            return errorResponse("INVALID_ARGUMENTS", "src_bus is required");
+            return errorResponse(CommandError::kNoProjectOpen, "No project open");
         if (!args.contains("slot"))
-            return errorResponse("INVALID_ARGUMENTS", "slot (0-3) is required");
+            return errorResponse(CommandError::kInvalidArguments, "slot (0-3) is required");
 
         const int32_t slot = args.value("slot").toInt(-1);
         if (slot < 0 || slot > 3)
-            return errorResponse("INVALID_ARGUMENTS", "slot must be 0-3");
+            return errorResponse(CommandError::kInvalidArguments, "slot must be 0-3");
 
-        const auto selected = resolveProjectSelector(
-            pm.currentProject(), srcBusName, ProjectItem::Type::Bus);
-        if (!selected.ok)
-            return errorResponse(selected.errorCode == QLatin1String("PATH_NOT_FOUND")
-                ? QStringLiteral("BUS_NOT_FOUND") : selected.errorCode,
-                selected.errorMessage);
-        const auto* item = selected.item;
-        return errorResponse("PROPERTY_NOT_SUPPORTED",
+        const auto resolved = resolveObject(pm.currentProject(), args.value(QStringLiteral("id")).toString());
+        if (!resolved.item)
+            return errorResponse(resolved.code, resolved.message);
+        const auto* item = resolved.item;
+        if (item->type != ProjectItem::Type::Bus)
+            return errorResponse(CommandError::kInvalidArguments, "Object is not a Bus");
+        return errorResponse(CommandError::kPropertyNotSupported,
             QString("Send Filter on Bus '%1' (%2), slot %3 is not supported")
                 .arg(item->name(), item->guid().toString(QUuid::WithoutBraces))
                 .arg(slot));
@@ -72,28 +67,24 @@ void IPCServer::registerMixerHandlers()
 
     commandHandlers_["get_output_bus_gain"] = [this](const QJsonObject& args) {
         for (auto it = args.begin(); it != args.end(); ++it)
-            if (it.key() != QLatin1String("bus_name"))
-                return errorResponse("INVALID_ARGUMENTS", QString("Unknown parameter: %1").arg(it.key()));
+            if (it.key() != QLatin1String("id"))
+                return errorResponse(CommandError::kInvalidArguments, QString("Unknown parameter: %1").arg(it.key()));
         if (!projectManager_ || !projectManager_->isProjectOpen())
-            return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
-
-        const QString busName = args.value("bus_name").toString().trimmed();
-        if (busName.isEmpty())
-            return errorResponse("INVALID_ARGUMENTS", "bus_name is required (bus GUID, path, or name)");
+            return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
 
         ProjectData* project = projectManager_->currentProject();
-        const auto selected = resolveProjectSelector(project, busName, ProjectItem::Type::Bus);
-        if (!selected.ok)
-            return errorResponse(selected.errorCode, selected.errorMessage);
-        const auto* item = selected.item;
+        const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
+        if (!resolved.item)
+            return errorResponse(resolved.code, resolved.message);
+        const auto* item = resolved.item;
+        if (item->type != ProjectItem::Type::Bus)
+            return errorResponse(CommandError::kInvalidArguments, "Object is not a Bus");
 
         const auto* mcomp = item->comp<VMixNode>();
         if (!mcomp)
-            return errorResponse("NO_AUDIO_COMPONENT", "Item has no VMixNode");
+            return errorResponse(CommandError::kNoAudioComponent, "Item has no VMixNode");
 
-        QJsonObject result;
-        result["bus_name"] = item->name();
-        result["bus_guid"] = item->guid().toString(QUuid::WithoutBraces);
+        QJsonObject result = objectIdentity(project, item);
         result["db"] = mcomp->outputBusVolume;
         return successResponse(result);
     };
@@ -103,7 +94,7 @@ void IPCServer::registerMixerHandlers()
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen()) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "NO_PROJECT_OPEN"}, {"message", "No project open"}};
+            result["result"] = QJsonObject{{"code", CommandError::kNoProjectOpen}, {"message", "No project open"}};
             return result;
         }
 
@@ -112,7 +103,7 @@ void IPCServer::registerMixerHandlers()
         if (!item || !item->comp<VBus>()) {
             result["status"] = "error";
             result["result"] = QJsonObject{
-                {"code", item ? QStringLiteral("BUS_NOT_FOUND") : resolved.code},
+                {"code", item ? CommandError::kInvalidArguments : resolved.code},
                 {"message", item ? QStringLiteral("bus_id must identify a Bus") : resolved.message}};
             return result;
         }
@@ -151,7 +142,7 @@ void IPCServer::registerMixerHandlers()
         }
 
         result["status"] = "error";
-        result["result"] = QJsonObject{{"code", "BUS_NOT_FOUND"}, {"message", "Bus was not found"}};
+        result["result"] = QJsonObject{{"code", CommandError::kNoComponent}, {"message", "Bus has no mix node"}};
         return result;
     };
 
@@ -160,34 +151,31 @@ void IPCServer::registerMixerHandlers()
         auto& pm = ProjectManager::instance();
         if (!pm.isProjectOpen()) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "NO_PROJECT_OPEN"}, {"message", "No project open"}};
+            result["result"] = QJsonObject{{"code", CommandError::kNoProjectOpen}, {"message", "No project open"}};
             return result;
         }
 
-        QJsonArray busArray;
-        const auto items = pm.collectBusItems();
-        for (auto* item : items) {
-            if (!item) continue;
-            const auto* mix = item->comp<VMixNode>();
-            if (!item->comp<VBus>() || !mix) continue;
-            QJsonObject busObj = objectIdentity(pm.currentProject(), item);
-            busObj["has_receives"] = pm.busHasIncomingSends(item->guid());
-            busObj["volume"] = mix->volume;
-            busObj["mute"] = pm.auditionOverlay().isMuted(item->runtimeId());
-            busObj["solo"] = pm.auditionOverlay().isSoloed(item->runtimeId());
-            busArray.append(busObj);
-        }
+        std::vector<const ProjectItem*> buses;
+        for (const auto* item : pm.collectBusItems())
+            if (item && item->comp<VBus>() && item->comp<VMixNode>()) buses.push_back(item);
 
         auto* project = pm.currentProject();
         const quint64 revision = project ? project->registry().revision() : 0;
         const auto page = readPage(args, revision);
         if (page.revisionChanged) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "REVISION_CHANGED"}, {"message", "The project revision changed"}};
+            result["result"] = QJsonObject{{"code", CommandError::kRevisionChanged}, {"message", "The project revision changed"}};
             return result;
         }
         result["status"] = "ok";
-        result["result"] = paginateItems(busArray, page, revision);
+        result["result"] = paginateItems(buses, page, revision, [&pm](const ProjectItem* item) {
+            QJsonObject busObj = objectIdentity(pm.currentProject(), item);
+            busObj["has_receives"] = pm.busHasIncomingSends(item->guid());
+            busObj["volume"] = item->comp<VMixNode>()->volume;
+            busObj["mute"] = pm.auditionOverlay().isMuted(item->runtimeId());
+            busObj["solo"] = pm.auditionOverlay().isSoloed(item->runtimeId());
+            return busObj;
+        });
         return result;
     };
 
@@ -198,7 +186,7 @@ void IPCServer::registerMixerHandlers()
         auto* project = ProjectManager::instance().currentProject();
         if (!project) {
             result["status"] = "error";
-            result["result"] = QJsonObject{{"code", "NO_PROJECT_OPEN"}, {"message", "No project open"}};
+            result["result"] = QJsonObject{{"code", CommandError::kNoProjectOpen}, {"message", "No project open"}};
             return result;
         }
 
@@ -242,7 +230,7 @@ QJsonObject IPCServer::handleGetMixerLevels(const QJsonObject& args)
     Q_UNUSED(args);
 
     if (!engine_ || !engine_->isInitialized() || engine_->isSimulationMode())
-        return errorResponse("NO_ENGINE", "Engine not initialized");
+        return errorResponse(CommandError::kNoEngine, "Engine not initialized");
 
     auto linearToDb = [](float linear) -> double {
         if (linear <= 0.0f) return -96.0;

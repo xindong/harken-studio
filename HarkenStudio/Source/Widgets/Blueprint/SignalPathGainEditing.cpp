@@ -174,6 +174,13 @@ public:
 
     bool execute() { return apply(true); }
 
+    UndoWriteSet writeSet() const override
+    {
+        UndoWriteSet writes;
+        for (const auto& entry : after_) writes.objects.insert(entry.definition);
+        return writes;
+    }
+
 protected:
     bool apply(bool redo) override
     {
@@ -255,6 +262,8 @@ public:
           originator_(originator) {}
 
     bool execute() { return apply(true); }
+
+    UndoWriteSet writeSet() const override { return {{bus_}}; }
 
 protected:
     bool apply(bool redo) override

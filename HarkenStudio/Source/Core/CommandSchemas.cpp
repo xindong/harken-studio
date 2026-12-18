@@ -218,7 +218,7 @@ const QMap<QString, Contract>& contracts()
             "Bus", "Action", "Variable", "Attenuation", "Effect"})}}, {"schema_id"}), true);
         put({"get_asset_info"}, object({{"source_id", uint32()}}, {"source_id"}), true);
         put({"get_bus_properties"}, object({{"bus_id", objectReference()}}, {"bus_id"}), true);
-        put({"get_bus_pitch", "get_bus_volume_db", "get_output_bus_gain"}, object({{"bus_name", text()}}, {"bus_name"}), true);
+        put({"get_bus_pitch", "get_bus_volume_db", "get_output_bus_gain"}, itemSelector(), true);
         put({"get_action_definition"}, object({{"name", text()}}, {"name"}), true);
         put({"get_listener_info"}, object({{"listener_id", withDefault(uint32(false), 1)}}), true);
         put({"compare_files"}, object({{"reference_path", text()}, {"candidate_path", text()}}, {"reference_path", "candidate_path"}), true);
@@ -230,9 +230,9 @@ const QMap<QString, Contract>& contracts()
         put({"run_search_benchmark"}, object({{"object_count", withDefault(integer(1, 500000), 1000)}}));
         put({"query"}, object({{"vql", text()}, {"return", array(text(), 0, true)}}, {"vql"}), true);
         const auto operation = choice({"packBuild", "liveSync", "actionRegistration", "projectInputCompile", "compiledPreview", "auditionPlay", "delete"});
-        auto capability = object({{"root_id", objectReference()}, {"action_id", objectReference()}, {"operation", operation},
+        auto capability = object({{"id", objectReference()}, {"action_id", objectReference()}, {"operation", operation},
             {"variant", object({{"platform", projectPlatformIdSchema()}, {"language", text(false)}})}});
-        capability.insert("not", QJsonObject{{"required", QJsonArray{"root_id", "action_id"}}});
+        capability.insert("not", QJsonObject{{"required", QJsonArray{"id", "action_id"}}});
         put({"get_runtime_capability_matrix"}, capability, true);
 
         for (const auto* name : {"list_project_platforms", "get_action_pack_plan",
@@ -244,9 +244,9 @@ const QMap<QString, Contract>& contracts()
                                 "rescan_media_sources"})
             put({name}, projectPlatformCommandSchema(QLatin1String(name)));
 
-        const auto conversionSelector = described(text(), "Conversion preset GUID or unambiguous project path or name.");
-        const auto nullableConversion = QJsonObject{{"anyOf", QJsonArray{conversionSelector, QJsonObject{{"type", "null"}}}}};
-        put({"get_conversion_fields"}, object({{"conversion", conversionSelector}}, {"conversion"}), true);
+        const auto conversionRef = objectReference();
+        const auto nullableConversion = QJsonObject{{"anyOf", QJsonArray{conversionRef, QJsonObject{{"type", "null"}}}}};
+        put({"get_conversion_fields"}, itemSelector(), true);
         put({"create_conversion"}, object({{"id", uuid()}, {"name", text()}, {"folder", described(text(),
             "Existing directory in Conversions, relative to that bucket or prefixed with Conversions/.")}}, {"name"}));
         const QJsonObject nonnegativeInt64{{"type", "integer"}, {"minimum", 0}, {"maximum", std::numeric_limits<qint64>::max()}};
@@ -265,25 +265,25 @@ const QMap<QString, Contract>& contracts()
             return object(properties, required);
         };
         const QJsonObject rule{{"oneOf", QJsonArray{ruleSchema(false), ruleSchema(true)}}};
-        auto conversionFields = object({{"conversion", conversionSelector},
+        auto conversionFields = itemSelector({
             {"rules", described(array(rule, 1), "Complete size-ordered encoding rules. The last max_bytes is null. Vorbis requires an integer quality from 0 to 10.")},
-            {"format", choice({"PCM", "Vorbis"})}, {"quality", quality}, {"sample_rate_tiers", array(tier, 1)}}, {"conversion"});
+            {"format", choice({"PCM", "Vorbis"})}, {"quality", quality}, {"sample_rate_tiers", array(tier, 1)}});
         conversionFields.insert("oneOf", QJsonArray{QJsonObject{{"required", QJsonArray{"rules"}}},
             alternatives({"format", "quality", "sample_rate_tiers"})});
         put({"set_conversion_fields"}, conversionFields);
-        put({"set_conversion_rule_range"}, requireAny(object({{"conversion", conversionSelector},
+        put({"set_conversion_rule_range"}, requireAny(itemSelector({
             {"rule_index", described(integer(), "Zero-based index in the preset's ordered rules.")},
             {"min_bytes", described(nonnegativeInt64, "Exclusive lower boundary in original file bytes, shared with the preceding rule. Omit for the first rule.")},
             {"max_bytes", described(nonnegativeInt64, "Inclusive upper boundary in original file bytes, shared with the following rule. Omit for the final rule.")}},
-            {"conversion", "rule_index"}), {"min_bytes", "max_bytes"}));
+            {"rule_index"}), {"min_bytes", "max_bytes"}));
         put({"set_object_conversion"}, object({{"id", objectReference()}, {"inherit", boolean()},
-            {"settings", described(nullableConversion, "Local preset reference, or null for no conversion. Omit to retain local history; unavailable when inherit is true.")},
+            {"conversion_id", described(nullableConversion, "Local preset reference, or null for no conversion. Omit to retain local history; unavailable when inherit is true.")},
             {"platform_id", described(projectPlatformIdSchema(), "Platform override to edit. Omit to edit Shared.")}},
             {"id", "inherit"}));
-        put({"set_default_conversion"}, object({{"platform_id", projectPlatformIdSchema()}, {"conversion", nullableConversion}},
-            {"platform_id", "conversion"}));
+        put({"set_default_conversion"}, object({{"platform_id", projectPlatformIdSchema()}, {"conversion_id", nullableConversion}},
+            {"platform_id", "conversion_id"}));
         put({"get_effective_conversion"}, object({{"id", objectReference()}, {"platform_id", projectPlatformIdSchema()}}, {"id"}), true);
-        const auto conversionQuery = object({{"conversion", conversionSelector}, {"platform_id", projectPlatformIdSchema()}}, {"conversion"});
+        const auto conversionQuery = itemSelector({{"platform_id", projectPlatformIdSchema()}});
         put({"get_conversion_results"}, conversionQuery, true);
         put({"convert"}, conversionQuery);
 
@@ -307,7 +307,7 @@ const QMap<QString, Contract>& contracts()
             {"kind", choice({"Step", "Smooth"})}}, {"name", "type"});
         createItem.insert("not", QJsonObject{{"required", QJsonArray{"folder", "parent_id"}}});
         put({"create_item"}, createItem);
-        const auto itemList = described(array(text(), 1, true), "Project item GUIDs or unambiguous paths or names.");
+        const auto itemList = array(objectReference(), 1, true);
         put({"duplicate_items"}, object({{"items", itemList}}, {"items"}));
         put({"create_parent"}, object({{"id", uuid()}, {"items", itemList}, {"type", choice({"Container", "Track", "Segment", "Layer", "Bus"})},
             {"name", text()}}, {"items", "type", "name"}));
@@ -371,7 +371,7 @@ const QMap<QString, Contract>& contracts()
         put({"set_build_auto_clean_redundant_exports", "set_build_project_data_export", "set_build_pack_metadata_export"},
             object({{"enabled", boolean()}}, {"enabled"}));
         put({"set_build_waveform_settings"}, object({{"enabled", boolean()}, {"path", text(false)}}, {"enabled", "path"}));
-        put({"set_action_pack_targeting"}, object({{"id", objectReference()}, {"allPlatforms", boolean()},
+        put({"set_action_pack_targeting"}, object({{"id", objectReference()}, {"all_platforms", boolean()},
             {"platform_ids", array(projectPlatformIdSchema(), 0, true)}, {"language", text(false)}}, {"id"}));
         put({"add_project_language", "remove_project_language", "set_default_language"}, object({{"name", text()}}, {"name"}));
 
@@ -380,9 +380,9 @@ const QMap<QString, Contract>& contracts()
         put({"move_bus"}, object({{"bus_id", objectReference()}, {"parent_id", objectReference()}}, {"bus_id", "parent_id"}));
         put({"rename_bus"}, object({{"bus_id", objectReference()}, {"new_name", text()}}, {"bus_id", "new_name"}));
         for (const auto* flag : {"mute", "solo"})
-            result.insert(QStringLiteral("set_bus_") + QLatin1String(flag), {object({{"bus_name", text()}, {QLatin1String(flag), boolean()}}, {"bus_name", QLatin1String(flag)}), false});
-        put({"set_bus_pitch"}, object({{"bus_name", text()}, {"cents", number()}}, {"bus_name", "cents"}));
-        put({"set_bus_volume_db", "set_output_bus_gain"}, object({{"bus_name", text()}, {"db", number()}}, {"bus_name", "db"}));
+            result.insert(QStringLiteral("set_bus_") + QLatin1String(flag), {itemSelector({{QLatin1String(flag), boolean()}}, {QLatin1String(flag)}), false});
+        put({"set_bus_pitch"}, itemSelector({{"cents", number()}}, {"cents"}));
+        put({"set_bus_volume_db", "set_output_bus_gain"}, itemSelector({{"db", number()}}, {"db"}));
         put({"set_bus_properties"}, requireAny(object({{"bus_id", objectReference()}, {"volume", number()}, {"pitch", number()},
             {"pan", number()}, {"mute", boolean()}, {"solo", boolean()}, {"outputBusVolume", number()}}, {"bus_id"}),
             {"volume", "pitch", "pan", "mute", "solo", "outputBusVolume"}));
@@ -399,10 +399,10 @@ const QMap<QString, Contract>& contracts()
             });
             return schema;
         };
-        const auto send = sendRoute({{"src_bus", text()}, {"bus_id", objectReference()},
-            {"level", described(withDefault(nonnegative(), 1), "Linear gain: 0 is silence (-96 dB), 1 is unity, 0.5 is approximately -6.02 dB.")}}, {"src_bus", "bus_id"});
+        const auto send = sendRoute({{"id", objectReference()}, {"bus_id", objectReference()},
+            {"level", described(withDefault(nonnegative(), 1), "Linear gain: 0 is silence (-96 dB), 1 is unity, 0.5 is approximately -6.02 dB.")}}, {"id", "bus_id"});
         put({"set_send", "set_send_level"}, send);
-        put({"remove_send"}, sendRoute({{"src_bus", text()}, {"bus_id", objectReference()}}, {"src_bus", "bus_id"}));
+        put({"remove_send"}, sendRoute({{"id", objectReference()}, {"bus_id", objectReference()}}, {"id", "bus_id"}));
 
         const auto container = [&](QJsonObject properties, const QJsonArray& required = {}) {
             properties.insert("id", objectReference());
@@ -503,20 +503,19 @@ const QMap<QString, Contract>& contracts()
         put({"audition_stop"}, object({{"audition_id", described(withDefault(uint32(false), 0), "Audition ID. Zero or omission stops all auditions.")}, {"fade_ms", withDefault(nonnegative(), 0)}}));
         put({"audition_close"}, object({{"audition_id", uint32()}}, {"audition_id"}));
         put({"audition_reset"}, object({{"id", objectReference()}}, {"id"}));
-        put({"audition_set_position"}, object({{"audition_id", uint32()}, {"samplePosition", integer(0, 9007199254740991.0)}}, {"audition_id", "samplePosition"}));
+        put({"audition_set_position"}, object({{"audition_id", uint32()}, {"sample_position", integer(0, 9007199254740991.0)}}, {"audition_id", "sample_position"}));
         put({"audition_get_seek_status"}, described(object({{"audition_seek_request_id", text()}}, {"audition_seek_request_id"}),
             "Query a pending audition seek or one of the latest 128 completed requests."), true);
 
-        auto importAudio = object({{"path", text()}, {"pack", text()}, {"parent_id", objectReference()},
-            {"as_music_source", withDefault(boolean(), false)}}, {"path"});
-        importAudio.insert("anyOf", QJsonArray{QJsonObject{{"required", QJsonArray{"pack"}}},
-            QJsonObject{{"not", alternatives({"parent_id"})}}});
-        put({"import_audio"}, importAudio);
+        put({"import_audio"}, object({{"path", text()}, {"parent_id", objectReference()},
+            {"id", described(uuid(), "Id for the created Sound. Not accepted when parent_id is a Sound.")},
+            {"as_music_source", withDefault(boolean(), false)}}, {"path"}));
         const auto importPaths = described(array(text(), 1), "Audio files or folders to scan recursively for supported audio files.");
         auto importFiles = object({{"files", importPaths}, {"parent_id", described(objectReference(),
             "Target container, sound or output bus. Omit to import at the project root.")},
             {"language", described(text(), "Project language group of the target Sound. Defaults to the preview language.")},
-            {"entry_id", described(uuid(), "Target Sound source row. Its group determines the language and resolves ambiguous missing files.")}}, {"files"});
+            {"entry_id", described(uuid(), "Target Sound source row. Its group determines the language and resolves ambiguous missing files.")},
+            {"ids", described(array(uuid(), 1, true), "Ids for the created Sounds, one per files entry in order. Requires distinct file paths without folders; not accepted when parent_id is a Sound.")}}, {"files"});
         importFiles.insert("anyOf", QJsonArray{QJsonObject{{"required", QJsonArray{"parent_id"}}},
             QJsonObject{{"not", alternatives({"language", "entry_id"})}}});
         put({"import_audio_files"}, importFiles);

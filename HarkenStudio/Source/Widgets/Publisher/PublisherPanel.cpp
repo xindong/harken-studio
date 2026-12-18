@@ -1158,7 +1158,7 @@ void PublisherPanel::toggleUnitPlatforms(const QList<QTreeWidgetItem*>& items, b
                 if (!action) continue;
                 const QJsonObject payload{{QStringLiteral("id"), action->guid().toString(QUuid::WithoutBraces)},
                     {QStringLiteral("language"), target.second},
-                    {QStringLiteral("allPlatforms"), all},
+                    {QStringLiteral("all_platforms"), all},
                     {QStringLiteral("platform_ids"), all ? QJsonArray() : platforms}};
                 const auto result = ActionManager::instance().execute(
                     QStringLiteral("set_action_pack_targeting"), payload, ActionSource::GUI);

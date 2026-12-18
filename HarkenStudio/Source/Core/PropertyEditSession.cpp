@@ -480,9 +480,9 @@ QJsonObject PropertyEditSession::playableActionArgs(
     args[QStringLiteral("occurrence_kind")] = playableLocator_->kind
             == PlayablePropertyTargetKindV1::TrackClip
         ? QStringLiteral("track_clip") : QStringLiteral("container_child");
-    args[QStringLiteral("occurrence_guid")] =
+    args[QStringLiteral("occurrence_id")] =
         playableLocator_->occurrenceGuid.toString(QUuid::WithoutBraces);
-    args[QStringLiteral("occurrence_target_guid")] =
+    args[QStringLiteral("occurrence_target_id")] =
         playableLocator_->targetGuid.toString(QUuid::WithoutBraces);
     args[QStringLiteral("occurrence_ordinal")] = static_cast<qint64>(
         playableLocator_->stableOccurrenceOrdinal);

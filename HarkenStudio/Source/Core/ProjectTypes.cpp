@@ -197,69 +197,20 @@ QString ProjectData::itemPath(const ProjectItem* item) const
         segments.prepend(current->name());
         rootItem = current;
     }
-    for (const auto* binding : allFileBindings()) {
-        if (binding && binding->rootItem.get() == rootItem) {
-            const QString folderPath = folderRelPath(objectFolder(rootItem));
-            if (!folderPath.isEmpty()) segments.prepend(folderPath);
-            segments.prepend(binding->parentFolder);
-            break;
-        }
-    }
+    const QString prefix = rootPathPrefix(rootItem);
+    if (!prefix.isEmpty()) segments.prepend(prefix);
     return segments.join(QLatin1Char('/'));
 }
 
-std::vector<ProjectItem*> ProjectData::findItemsBySelector(
-    const QString& selector, std::optional<ProjectItem::Type> type) const
+QString ProjectData::rootPathPrefix(const ProjectItem* root) const
 {
-    std::vector<ProjectItem*> matches;
-    if (selector.isEmpty()) return matches;
-    QString key = selector.normalized(QString::NormalizationForm_C);
-    if (key.startsWith(QStringLiteral("Pack://"))) key.remove(0, 7);
-    const bool explicitGuid = key.startsWith(QStringLiteral("guid:"));
-    const QUuid guid = QUuid::fromString(explicitGuid ? key.mid(5) : key);
-    if (explicitGuid && guid.isNull()) return matches;
-    const bool isPath = key.contains(QLatin1Char('/')) || key.contains(QLatin1Char('\\'));
-    const QStringList segments = isPath
-        ? QDir::fromNativeSeparators(key).split(QLatin1Char('/'), Qt::SkipEmptyParts) : QStringList{};
-    const auto visit = [&](auto&& self, ProjectItem* item, qsizetype depth, bool parentMatches) -> void {
-        if (!item) return;
-        const auto sensitivity = (item->type == ProjectItem::Type::Attenuation
-            || item->type == ProjectItem::Type::Effect
-            || item->type == ProjectItem::Type::Conversion) ? Qt::CaseInsensitive : Qt::CaseSensitive;
-        const QString name = item->name().normalized(QString::NormalizationForm_C);
-        const bool pathMatches = parentMatches && depth < segments.size()
-            && name.compare(segments[depth], sensitivity) == 0;
-        if ((!type || item->type == *type)
-            && (!guid.isNull() ? item->guid() == guid
-                : (isPath ? pathMatches && depth + 1 == segments.size()
-                          : name.compare(key, sensitivity) == 0)))
-            matches.push_back(item);
-        for (const auto& child : item->children()) self(self, child.get(), depth + 1, pathMatches);
-    };
-    const auto visitRoot = [&](ProjectItem* root, const QString& parentPath) {
-        const auto folders = parentPath.normalized(QString::NormalizationForm_C)
-            .split(QLatin1Char('/'), Qt::SkipEmptyParts);
-        bool parentMatches = folders.size() < segments.size();
-        for (qsizetype i = 0; parentMatches && i < folders.size(); ++i)
-            parentMatches = folders[i].compare(segments[i], Qt::CaseInsensitive) == 0;
-        visit(visit, root, folders.size(), parentMatches);
-    };
-    for (const auto* binding : allFileBindings()) {
-        if (!binding || !binding->rootItem) continue;
-        QString parentPath = binding->parentFolder;
-        const QString folderPath = folderRelPath(objectFolder(binding->rootItem.get()));
-        if (!folderPath.isEmpty())
-            parentPath += QLatin1Char('/') + folderPath;
-        visitRoot(binding->rootItem.get(), parentPath);
-    }
-    return matches;
-}
-
-ProjectItem* ProjectData::findItemBySelector(
-    const QString& selector, std::optional<ProjectItem::Type> type) const
-{
-    const auto matches = findItemsBySelector(selector, type);
-    return matches.size() == 1 ? matches.front() : nullptr;
+    const auto* bucket = getBucketForType(root->type);
+    const auto index = registry().rootBindingIndex(root->guid());
+    if (!bucket || !index || *index >= bucket->size() || (*bucket)[*index].rootItem.get() != root)
+        return {};
+    const QString& parentFolder = (*bucket)[*index].parentFolder;
+    const QString folderPath = folderRelPath(objectFolder(root));
+    return folderPath.isEmpty() ? parentFolder : parentFolder + QLatin1Char('/') + folderPath;
 }
 
 std::vector<const PhysicalFolder*> ProjectData::folderRootsForBucket(
@@ -365,15 +316,10 @@ QString ProjectData::folderRelPath(const PhysicalFolder* folder) const
 QString ProjectData::folderBucket(const PhysicalFolder* folder) const
 {
     if (!folder) return {};
-    const auto contains = [&](auto&& self, const PhysicalFolder* current) -> bool {
-        if (!current) return false;
-        if (current == folder) return true;
-        for (const auto& child : current->children)
-            if (self(self, child.get())) return true;
-        return false;
-    };
+    const PhysicalFolder* top = folder;
+    while (top->parent) top = top->parent;
     for (const ProjectFolderBinding& binding : folders)
-        if (contains(contains, binding.rootFolder.get())) return binding.parentFolder;
+        if (binding.rootFolder.get() == top) return binding.parentFolder;
     return {};
 }
 
@@ -518,14 +464,6 @@ const MediaFileRef* getMediaRef(const ProjectItem* root, uint32_t sourceID)
     for (const MediaFileRef& ref : cachedMediaFiles)
         if (ref.sourceID == sourceID) return &ref;
     return nullptr;
-}
-
-QString ProjectItem::objectPath() const
-{
-    QStringList names;
-    for (const auto* item = this; item; item = item->parent_)
-        names.prepend(item->name_);
-    return QLatin1Char('\\') + names.join(QLatin1Char('\\'));
 }
 
 }

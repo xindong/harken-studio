@@ -14,10 +14,10 @@ TEST(ActionStepEditing, TargetAndQuantizeGuidsArePreserved)
     const QUuid referenceGuid = QUuid::createUuid();
     QJsonObject quantize;
     quantize[QStringLiteral("timing")] = QStringLiteral("NextBeat");
-    quantize[QStringLiteral("referenceGuid")] = referenceGuid.toString(QUuid::WithoutBraces);
+    quantize[QStringLiteral("reference_id")] = referenceGuid.toString(QUuid::WithoutBraces);
     QJsonObject o{
         {QStringLiteral("type"), QStringLiteral("Play")},
-        {QStringLiteral("targetGuid"), targetGuid.toString(QUuid::WithoutBraces)},
+        {QStringLiteral("target_id"), targetGuid.toString(QUuid::WithoutBraces)},
         {QStringLiteral("quantize"), quantize}
     };
     const auto steps = Edit::stepsFromJson(QJsonArray{o});

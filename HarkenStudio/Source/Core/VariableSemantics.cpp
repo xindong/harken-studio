@@ -209,27 +209,6 @@ NormalizedDeclaration normalizeDeclarationForKind(VariableKind kind,
     return { rangeMin, rangeMax, resolveDefaultValue(defaultValue, rangeMin, rangeMax) };
 }
 
-std::vector<ProjectItem*> fileBoundVariables(ProjectData* project)
-{
-    std::vector<ProjectItem*> variables;
-    if (!project) return variables;
-    std::function<void(ProjectItem*)> visit = [&](ProjectItem* item) {
-        if (!item) return;
-        if (item->comp<VVariable>())
-            variables.push_back(item);
-        for (auto& child : item->children())
-            visit(child.get());
-    };
-    for (const ProjectFileBinding* binding : project->allFileBindings())
-        if (binding && binding->rootItem)
-            visit(binding->rootItem.get());
-    std::sort(variables.begin(), variables.end(),
-        [](ProjectItem* a, ProjectItem* b) {
-            return a->name().localeAwareCompare(b->name()) < 0;
-        });
-    return variables;
-}
-
 void restoreItemLabelReferences(ProjectItem& item, const QHash<QUuid, VVariable*>& variables,
                                 QStringList& diagnostics)
 {
@@ -273,24 +252,6 @@ void appendVariableLabelDiagnostics(const std::vector<ProjectItem*>& variables, 
         if (!validateLabels(variable->labels, &error))
             diagnostics.append(QStringLiteral("Variable '%1': %2").arg(item->name(), error));
     }
-}
-
-QStringList restoreLoadedLabelReferences(ProjectData& project)
-{
-    QStringList diagnostics;
-    QHash<QUuid, VVariable*> variables;
-    const auto variableItems = fileBoundVariables(&project);
-    for (auto* item : variableItems)
-        variables.insert(item->guid(), item->comp<VVariable>());
-    const auto restore = [&](auto&& self, ProjectItem* item) -> void {
-        if (!item) return;
-        restoreItemLabelReferences(*item, variables, diagnostics);
-        for (const auto& child : item->children()) self(self, child.get());
-    };
-    for (const auto* binding : project.allFileBindings())
-        if (binding) restore(restore, binding->rootItem.get());
-    appendVariableLabelDiagnostics(variableItems, diagnostics);
-    return diagnostics;
 }
 
 }

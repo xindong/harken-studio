@@ -1138,18 +1138,18 @@ QJsonObject AuditionManager::previewIpcSnapshot(uint32_t playingId) const
     snapshot.insert(QStringLiteral("reason"), reason);
     snapshot.insert(QStringLiteral("pending"), pending);
     snapshot.insert(
-        QStringLiteral("playbackHandle"), static_cast<qint64>(handle));
+        QStringLiteral("playback_handle"), static_cast<qint64>(handle));
     snapshot.insert(
         QStringLiteral("lifecycle"),
         static_cast<int>(have ? info.previewLifecycle : 0));
     snapshot.insert(
-        QStringLiteral("childLiveCount"),
+        QStringLiteral("child_live_count"),
         static_cast<int>(have ? info.childLiveCount : 0));
     snapshot.insert(
-        QStringLiteral("childAudibleRetiringCount"),
+        QStringLiteral("child_audible_retiring_count"),
         static_cast<int>(have ? info.childAudibleRetiringCount : 0));
     snapshot.insert(
-        QStringLiteral("pendingFutureCount"),
+        QStringLiteral("pending_future_count"),
         static_cast<int>(have ? info.pendingFutureCount : 0));
     snapshot.insert(
         QStringLiteral("state"), have ? info.state : 0);

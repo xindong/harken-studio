@@ -10,6 +10,7 @@ namespace harken::studio {
 
 struct ProjectItem;
 struct ProjectData;
+class ObjectRegistry;
 
 enum class PlaybackReferenceError { MissingTarget, InvalidTargetType, InvalidOwnership, InvalidStructure };
 
@@ -21,7 +22,7 @@ bool validatePlaybackReferences(const ProjectData& project, QString* error = nul
                                 PlaybackReferenceError* code = nullptr);
 bool validatePlaybackReferences(const ProjectItem& root, QString* error = nullptr);
 bool validatePlaybackIndex(const std::vector<const ProjectItem*>& owners,
-                           const QHash<QUuid, const ProjectItem*>& targets,
+                           const ObjectRegistry& registry,
                            QString* error = nullptr,
                            PlaybackReferenceError* code = nullptr);
 

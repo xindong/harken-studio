@@ -10,6 +10,7 @@
 #include "Tooling/Harkenizer/Core/ProjectBuildSnapshot.h"
 #include "Core/ProjectLoader.h"
 #include "Tooling/Harkenizer/Core/ProjectPackBuildService.h"
+#include "Core/CommandErrors.h"
 
 #include <QCommandLineParser>
 #include <QFileInfo>
@@ -50,15 +51,15 @@ QJsonObject listTargets(const harken::studio::ProjectData& project)
         platforms.append(QJsonObject{
             {QStringLiteral("id"), harken::studio::ProjectPlatformSemantics::idString(platform.id)},
             {QStringLiteral("name"), platform.name},
-            {QStringLiteral("basePlatform"), harken::studio::ProjectPlatformSemantics::basePlatformName(platform.basePlatform)}});
+            {QStringLiteral("base_platform"), harken::studio::ProjectPlatformSemantics::basePlatformName(platform.basePlatform)}});
     }
     QJsonArray actions;
     for (const auto& action : harken::studio::ProjectPackExporter::CollectActionPackUnits(project)) {
         actions.append(QJsonObject{
-            {QStringLiteral("stableId"), harken::studio::objectIdString(action.stableId)},
+            {QStringLiteral("id"), harken::studio::objectIdString(action.stableId)},
             {QStringLiteral("name"), action.name}});
     }
-    return {{QStringLiteral("projectId"), project.projectId},
+    return {{QStringLiteral("project_id"), project.projectId},
         {QStringLiteral("platforms"), platforms},
         {QStringLiteral("languages"), QJsonArray::fromStringList(harken::studio::ProjectLanguageSemantics::buildLanguages(project))},
         {QStringLiteral("actions"), actions}};
@@ -105,7 +106,7 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     }
     const QFileInfo projectFile(parser.value(QStringLiteral("project")));
     if (!projectFile.isFile() || projectFile.suffix().compare(QStringLiteral("hsp"), Qt::CaseInsensitive) != 0)
-        return failure(QStringLiteral("INVALID_PROJECT"), QStringLiteral("Project must be an existing .hsp file: %1")
+        return failure(CommandError::kInvalidProject, QStringLiteral("Project must be an existing .hsp file: %1")
             .arg(parser.value(QStringLiteral("project"))));
     const auto location = harken::studio::ProjectLocator::locate(projectFile.absoluteFilePath());
     if (!location.ok())
@@ -113,14 +114,14 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
             .arg(projectFile.absoluteFilePath()));
     const auto instance = harken::studio::ProjectInstance::acquire(location.projectFilePath, harken::studio::ProjectInstance::ActivationPolicy::Deny);
     if (instance.status != harken::studio::ProjectInstance::Status::Acquired)
-        return failure(QStringLiteral("PROJECT_IN_USE"), instance.error);
+        return failure(CommandError::kProjectInUse, instance.error);
     QString schemaError;
     if (!harken::studio::SchemaArchive::instance().verifyBuildSnapshot(&schemaError))
-        return failure(QStringLiteral("SCHEMA_UNAVAILABLE"), schemaError);
+        return failure(CommandError::kSchemaUnavailable, schemaError);
     auto prepared = harken::studio::ProjectLoader::prepareProject(location.projectFilePath, false, {}, {}, canceled,
         nullptr, harken::studio::ProjectSerializer::LoadMode::ReadOnly);
     if (canceled()) return failure(QStringLiteral("CANCELED"), QStringLiteral("Canceled."));
-    if (!prepared.project) return failure(QStringLiteral("OPEN_PROJECT_FAILED"), prepared.error);
+    if (!prepared.project) return failure(CommandError::kOpenProjectFailed, prepared.error);
     for (const auto& diagnostic : prepared.diagnostics) QTextStream(stderr) << diagnostic << Qt::endl;
     if (listing)
         return {{QStringLiteral("status"), QStringLiteral("ok")}, {QStringLiteral("result"), listTargets(*prepared.project)}};
@@ -128,7 +129,7 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     auto& project = *prepared.project;
     for (const auto& platform : platforms) {
         if (!harken::studio::ProjectPlatformSemantics::find(project.platforms, QUuid(platform)))
-            return failure(QStringLiteral("INVALID_PLATFORM"), QStringLiteral("Unknown project platform UUID: %1").arg(platform));
+            return failure(CommandError::kInvalidPlatform, QStringLiteral("Unknown project platform UUID: %1").arg(platform));
     }
     const QString projectRoot = QFileInfo(project.projectPath).absolutePath();
     auto& assets = harken::studio::AssetRegistry::instance();
@@ -136,16 +137,16 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     assets.setPlatforms(project.platforms);
     QString snapshotError;
     const auto snapshot = harken::studio::ProjectBuildSnapshot::capture(project, &snapshotError);
-    if (!snapshot) return failure(QStringLiteral("BUILD_SNAPSHOT_FAILED"), snapshotError);
+    if (!snapshot) return failure(CommandError::kBuildSnapshotFailed, snapshotError);
     const QString outputRoot = parser.isSet(QStringLiteral("output"))
         ? harken::studio::PathUtils::toAbsolutePath(parser.value(QStringLiteral("output")), projectRoot)
         : harken::studio::PathUtils::packBuildOutputRoot(project.projectPath, project.packBuildOutputDir);
     if (harken::studio::PathUtils::isProtectedPackOutputPath(outputRoot, project.projectPath))
-        return failure(QStringLiteral("INVALID_OUTPUT"), harken::studio::PathUtils::packBuildOutputLocationError());
+        return failure(CommandError::kInvalidOutput, harken::studio::PathUtils::packBuildOutputLocationError());
     const QFileInfo outputInfo(outputRoot);
     if (outputInfo.isFile() || outputInfo.fileName().endsWith(QStringLiteral(".bytes"), Qt::CaseInsensitive)
         || outputInfo.fileName().endsWith(QStringLiteral(".pack"), Qt::CaseInsensitive))
-        return failure(QStringLiteral("INVALID_OUTPUT"), QStringLiteral("Output must be a directory, not a pack file."));
+        return failure(CommandError::kInvalidOutput, QStringLiteral("Output must be a directory, not a pack file."));
 
     harken::studio::ProjectPackBuildService::Request request;
     request.outputRoot = outputRoot;
@@ -160,7 +161,7 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     request.options.cancelCheck = canceled;
     QString lockError;
     request.outputLock = harken::studio::ProjectPackExporter::LockPackOutputRoot(outputRoot, &lockError);
-    if (!request.outputLock) return failure(QStringLiteral("OUTPUT_LOCK_FAILED"), lockError);
+    if (!request.outputLock) return failure(CommandError::kOutputLockFailed, lockError);
     QString lastProgress;
     request.options.observationCallback = [&lastProgress, &project](const harken::studio::PackBuildObservation& observation) {
         const auto message = progressMessage(observation, project);
@@ -248,8 +249,8 @@ QJsonObject runSavedProjectBuild(const QCommandLineParser& parser,
     } else if (wasCanceled) {
         response = failure(QStringLiteral("CANCELED"), QStringLiteral("Canceled."));
     } else {
-        response = failure(built.preflightSucceeded ? QStringLiteral("BUILD_FAILED")
-                                                   : QStringLiteral("PACK_BUILD_PREFLIGHT_FAILED"), firstError);
+        response = failure(built.preflightSucceeded ? CommandError::kBuildFailed
+                                                   : CommandError::kPackBuildPreflightFailed, firstError);
     }
     response.insert(QStringLiteral("result"), result);
     return response;

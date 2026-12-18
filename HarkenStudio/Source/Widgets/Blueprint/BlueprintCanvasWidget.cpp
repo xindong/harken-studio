@@ -62,6 +62,7 @@
 #include <QLabel>
 #include <QLineF>
 #include "Core/ToolTip.h"
+#include "Core/CommandErrors.h"
 #include <QTextDocument>
 #include <QPainter>
 #include <QPointer>
@@ -1336,8 +1337,8 @@ void BlueprintCanvasWidget::dropEvent(QDropEvent* event)
     }
     const ActionResult result =
         ActionManager::instance().execute(QStringLiteral("import_audio_files"), args);
-    if (!result.success && result.errorCode != QStringLiteral("IMPORT_PARTIAL_FAILURE")) {
-        if (result.errorCode != QStringLiteral("IMPORT_FAILED"))
+    if (!result.success && result.errorCode != CommandError::kImportPartialFailure) {
+        if (result.errorCode != CommandError::kImportFailed)
             LogPanel::logError(LogCategory::Import, result.errorMessage);
         return;
     }

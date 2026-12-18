@@ -100,8 +100,8 @@ HarkenStudioCLI --instance <id> exec list_ui_windows --json
 | 工程状态 | `get_project_info`；包含 `project_open`、`closing`，打开成功返回相同工程信息 |
 | 内容创作 | 对象、容器、Action、字段组、平台、语言命令共用工程模型与校验 |
 | 批量音频导入 | `import_audio_files`；接收 `files` 和可选 `parent_id`，不接收画布坐标；部分失败返回错误并保留成功项和计数 |
-| 总线增益 | `set_bus_volume_db(bus_name, db)` 修改总线增益；`set_output_bus_gain(bus_name, db)` 修改总线输出增益，`get_output_bus_gain` 读回；不更换目的地 |
-| 总线静音与独奏 | `set_bus_mute(bus_name, mute)`、`set_bus_solo(bus_name, solo)`；布尔参数须显式提供 |
+| 总线增益 | `set_bus_volume_db(id, db)` 修改总线增益；`set_output_bus_gain(id, db)` 修改总线输出增益，`get_output_bus_gain` 读回；不更换目的地 |
+| 总线静音与独奏 | `set_bus_mute(id, mute)`、`set_bus_solo(id, solo)`；布尔参数须显式提供 |
 | 总线 Receive | `get_bus_properties(bus_id)` 的 `receives` 返回当前试听平台的有效来源、创作句柄、dB 电平、Send 类型与 `duckTarget` |
 | 可播放定义输出 | 使用字段组 `outputBusRef`、`outputBusVolume`；Bus 层级使用 `move_bus` 与层级查询 |
 | 引擎与播放 | `init_engine`、`shutdown_engine`、`start_output`、`stop_output`、`post_action`；与 CLI 顶层创建工程的 `init` 区分 |
@@ -135,7 +135,7 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | `get_conversion_results` | `conversion`，可选 `platform_id`；列出实际引用该预设的各语言有效 Source、原始属性及已有转换产物 | 只读 |
 | `convert` | `conversion`，可选 `platform_id`；转换相同范围的 Source，返回 `conversion_result` 计数、错误与 `sources` 结果 | 否 |
 
-对象和预设选择器接受 GUID、无歧义工程路径或名称。查询与转换命令的可选 `platform_id` 缺省为当前主平台。预设只保存一份配置；平台差异由对象的 Conversion 字段组平台覆写承担，与其他字段组一致。
+对象和预设引用接受 guid 或工程路径；Action 与 Variable 还可写作 `Action:名称`、`Variable:名称`。查询与转换命令的可选 `platform_id` 缺省为当前主平台。预设只保存一份配置；平台差异由对象的 Conversion 字段组平台覆写承担，与其他字段组一致。
 
 `rules` 按源文件字节数匹配第一条包含该大小的规则。每行包含 `max_bytes`、`sample_rate` 和 `format`，Vorbis 行还需要 0–10 的整数 `quality`，PCM 行省略该字段。有限上限严格递增，末行使用 `null`（`Inf`）。采样率可选 `0/8000/11025/16000/22050/24000/32000/44100/48000`；`0` 保留原始采样率，目标不低于原始采样率时也保持原样，不升采样。
 
@@ -204,7 +204,7 @@ Studio、CLI、IPC 与 AI 使用同一组命令、参数校验和创作入口：
 | `trigger_menu_action(emit_context)` | 使用 `open_context_menu`；原 `pos_x/pos_y` 改为 `x/y` |
 | `trigger_menu_action(button)` | 使用统一控件目标 `name` 或 `widget_id` |
 | `batch` | 全部成功后一次撤销；任一步失败则撤销本批次 |
-| `open_curve_editor(attenuation/attenuation_guid)` | 使用 `name/guid`，二选一 |
+| `open_curve_editor(attenuation/attenuation_guid)` | 使用 `id`（Attenuation 对象引用） |
 | `observe` / `unobserve` | 删除未投递观测结果的空接口；需要当前结果时使用 `query` |
 | `ai_event` / `ai_response` | 删除没有接收端的旧注入入口 |
 | `apply_template_from_data` | 删除仅完成部分行为的旧入口；创建时使用 `create_project`，成对传入 `template_id` 和 `template_data` |

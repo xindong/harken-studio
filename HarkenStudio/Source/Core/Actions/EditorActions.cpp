@@ -5,16 +5,15 @@
 #include "../ObjectCommand.h"
 #include "../ProjectManager.h"
 #include "../NameValidator.h"
-#include "ActionSelectors.h"
 #include "../IPC/IPCServer.h"
 #include "../AudioEngine.h"
 #include "../AudioEngine.h"
 #include "../UndoCommands.h"
 #include "../ActionStepUtils.h"
-#include "ActionSelectors.h"
 #include "../Components/VAction.h"
 #include "../Components/VBus.h"
 #include "../ProjectTypes.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QMetaObject>
@@ -104,21 +103,21 @@ void registerEditorActions(ActionManager& mgr,
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             QString name = args["name"].toString();
             if (name.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "Action name is required"};
+                return {false, {}, CommandError::kInvalidArguments, "Action name is required"};
 
             ProjectData* project = projectManager->currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
 
             // Surface the specific validation reason (e.g. ASCII-only) so an AI
             // caller can correct the name; createItem otherwise reports it only
             // via errorOccurred, which never reaches the caller.
             NameValidator::Result vr;
             if (!NameValidator::validateItemName(name, ProjectItem::Type::Action, &vr))
-                return {false, {}, "INVALID_NAME", NameValidator::resultMessage(vr)};
+                return {false, {}, CommandError::kInvalidName, NameValidator::resultMessage(vr)};
 
             const auto requested = readCreateGuid(project, args.value(QStringLiteral("id")));
             if (!requested.code.isEmpty())
@@ -133,7 +132,7 @@ void registerEditorActions(ActionManager& mgr,
             ProjectItem* actionItem = projectManager->createItem(parent, name, ProjectItem::Type::Action, {}, {}, nullptr,
                 VariableKind::Smooth, requested.present ? requested.guid : QUuid{});
             if (!actionItem)
-                return {false, {}, "CREATE_FAILED", "Failed to create Action item"};
+                return {false, {}, CommandError::kCreateFailed, "Failed to create Action item"};
 
             QJsonObject data = objectIdentity(project, actionItem);
             data.insert(QStringLiteral("success"), true);

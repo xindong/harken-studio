@@ -253,6 +253,7 @@ public:
 
     void undo() override;
     void redo() override;
+    UndoWriteSet writeSet() const override { return item_ ? UndoWriteSet{{item_->guid()}} : UndoWriteSet{}; }
 
 private:
     ProjectItem* item_;
@@ -377,6 +378,7 @@ public:
     void redo() override;
 
     int appliedCount() const { return static_cast<int>(snaps_.size()); }
+    UndoWriteSet writeSet() const override;
 
 private:
     struct Snap { ProjectItem* item = nullptr; QJsonObject before; QJsonObject after; };
@@ -400,6 +402,7 @@ public:
     void redo() override;
     
     int id() const override { return 1010; }
+    UndoWriteSet writeSet() const override { return item_ ? UndoWriteSet{{item_->guid()}} : UndoWriteSet{}; }
     bool mergeWith(const UndoCommand* other) override;
 
 private:
@@ -429,6 +432,7 @@ public:
     void redo() override;
     
     int id() const override { return 1011; }
+    UndoWriteSet writeSet() const override { return {{busGuid_}}; }
     bool mergeWith(const UndoCommand* other) override;
 
 private:
@@ -458,6 +462,7 @@ public:
     void redo() override;
 
     int id() const override { return 1012; }
+    UndoWriteSet writeSet() const override { return {{busGuid_}}; }
 
 private:
     QUuid busGuid_;
@@ -509,6 +514,7 @@ public:
     void undo() override;
     void redo() override;
     int id() const override { return 1050; }
+    UndoWriteSet writeSet() const override { return item_ ? UndoWriteSet{{item_->guid()}} : UndoWriteSet{}; }
     bool mergeWith(const UndoCommand* other) override;
 
 private:
@@ -598,7 +604,13 @@ public:
     const QSet<QUuid>* authoringWriteSet() const {
         return projectMetadataWrite_ ? nullptr : &authoringWriteSet_;
     }
-    const QSet<QUuid>& itemWriteSet() const { return authoringWriteSet_; }
+    UndoWriteSet writeSet() const override
+    {
+        UndoWriteSet writes = UndoCommand::writeSet();
+        writes.objects |= authoringWriteSet_;
+        writes.project = writes.project || projectMetadataWrite_;
+        return writes;
+    }
 
     void undo() override { undoFn_(); }
     void redo() override {

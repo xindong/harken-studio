@@ -161,8 +161,6 @@ private:
     QJsonObject errorResponse(const QString& code, const QString& message, 
                               const QString& suggestion = QString());
 
-    VBus* resolveBusByName(const QString& rawName) const;
-
     bool isJsonCommandAvailableInCurrentState(const QString& cmd) const;
     bool isBinaryCommandAvailableInCurrentState(IPCBinaryCommandType cmd) const;
     QJsonObject commandUnavailableInCurrentStateResponse(const QString& cmd);
@@ -294,7 +292,6 @@ private:
     QJsonObject handleAIResponse(const QJsonObject& args);
     QJsonObject handleAIEvent(const QJsonObject& args);
 
-    QJsonObject handleImportAudio(const QJsonObject& args);
     QJsonObject handleGetAssetInfo(const QJsonObject& args);
     QJsonObject handleCleanupCache(const QJsonObject& args);
     QJsonObject handleListAssets(const QJsonObject& args);
@@ -326,7 +323,6 @@ private:
     QSet<QTcpSocket*> commandOnlyClients_;
     int port_ = DEFAULT_PORT;
     AppState appState_ = AppState::Starting;
-    quint64 actionCounter_ = 0;
     int ipcDispatchDepth_ = 0;
     QVector<IPCDispatchContext> dispatchContextStack_;
     AIDispatchPolicy aiDispatchPolicy_;

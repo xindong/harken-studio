@@ -90,7 +90,7 @@ QString resetScopeName(ResetScope scope)
 ActionQuantizeDef quantizeFromJson(const QJsonObject& obj)
 {
     ActionQuantizeDef quantize;
-    quantize.referenceGuid = parseOptionalGuid(obj.value(QStringLiteral("referenceGuid")));
+    quantize.referenceGuid = parseOptionalGuid(obj.value(QStringLiteral("reference_id")));
     quantize.timing = timingFromName(obj.value(QStringLiteral("timing")).toString());
     quantize.ifSilent = obj.value(QStringLiteral("ifSilent")).toString()
             == QLatin1String("Drop")
@@ -138,9 +138,9 @@ bool validateCheckedStep(const QJsonValue& entry, qsizetype index, QString* erro
     }
     const VActionStep::Type type = *VActionStep::typeFromString(
         obj.value(QStringLiteral("type")).toString());
-    if (obj.contains(QStringLiteral("targetGuid"))
-        && !validOptionalGuid(obj.value(QStringLiteral("targetGuid")))) {
-        if (error) *error = checkedStepError(index, QStringLiteral("has an invalid targetGuid"));
+    if (obj.contains(QStringLiteral("target_id"))
+        && !validOptionalGuid(obj.value(QStringLiteral("target_id")))) {
+        if (error) *error = checkedStepError(index, QStringLiteral("has an invalid target_id"));
         return false;
     }
     if (obj.contains(QStringLiteral("delay"))
@@ -191,7 +191,7 @@ bool validateCheckedStep(const QJsonValue& entry, qsizetype index, QString* erro
     }
     const QJsonObject quantize = obj.value(QStringLiteral("quantize")).toObject();
     for (auto field = quantize.begin(); field != quantize.end(); ++field) {
-        if (field.key() != QLatin1String("referenceGuid")
+        if (field.key() != QLatin1String("reference_id")
             && field.key() != QLatin1String("timing")
             && field.key() != QLatin1String("ifSilent")) {
             if (error) *error = checkedStepError(index,
@@ -199,9 +199,9 @@ bool validateCheckedStep(const QJsonValue& entry, qsizetype index, QString* erro
             return false;
         }
     }
-    if (quantize.contains(QStringLiteral("referenceGuid"))
-        && !validOptionalGuid(quantize.value(QStringLiteral("referenceGuid")))) {
-        if (error) *error = checkedStepError(index, QStringLiteral("has an invalid quantize referenceGuid"));
+    if (quantize.contains(QStringLiteral("reference_id"))
+        && !validOptionalGuid(quantize.value(QStringLiteral("reference_id")))) {
+        if (error) *error = checkedStepError(index, QStringLiteral("has an invalid quantize reference_id"));
         return false;
     }
     if (quantize.contains(QStringLiteral("timing"))) {
@@ -234,7 +234,7 @@ QJsonObject quantizeToJson(const ActionQuantizeDef& quantize)
 {
     QJsonObject obj;
     if (!quantize.referenceGuid.isNull())
-        obj[QStringLiteral("referenceGuid")] = quantize.referenceGuid.toString(QUuid::WithoutBraces);
+        obj[QStringLiteral("reference_id")] = quantize.referenceGuid.toString(QUuid::WithoutBraces);
     obj[QStringLiteral("timing")] = timingName(quantize.timing);
     obj[QStringLiteral("ifSilent")] = ifSilentName(quantize.ifSilent);
     return obj;
@@ -255,7 +255,7 @@ std::vector<VActionStep> stepsFromJson(const QJsonArray& value)
 
         VActionStep step;
         step.type = type;
-        step.targetGuid = parseOptionalGuid(obj.value(QStringLiteral("targetGuid")));
+        step.targetGuid = parseOptionalGuid(obj.value(QStringLiteral("target_id")));
         step.delay = clampToDomain(obj.value(QStringLiteral("delay")).toDouble(0.0),
                                    kMaxDelayMs);
 
@@ -313,7 +313,7 @@ QJsonArray stepsToJson(const std::vector<VActionStep>& steps)
         QJsonObject obj;
         obj[QStringLiteral("type")] = typeName;
         if (!step.targetGuid.isNull())
-            obj[QStringLiteral("targetGuid")] = step.targetGuid.toString(QUuid::WithoutBraces);
+            obj[QStringLiteral("target_id")] = step.targetGuid.toString(QUuid::WithoutBraces);
         obj[QStringLiteral("delay")] = clampToDomain(step.delay, kMaxDelayMs);
 
         if (step.type == VActionStep::Type::Stop)

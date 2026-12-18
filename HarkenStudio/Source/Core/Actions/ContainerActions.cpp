@@ -11,6 +11,7 @@
 #include "../ProjectManager.h"
 #include "../UndoCommands.h"
 #include "../Components/VSelection.h"
+#include "../CommandErrors.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -18,7 +19,6 @@
 
 namespace harken::studio {
 
-QString buildItemFullPath(ProjectData* project, ProjectItem* item);
 QString itemTypeToString(ProjectItem::Type type);
 ActionResult handlePlayableItemProperty(ProjectManager*, ProjectItem*, const QString&,
                                        const QJsonObject&, const QObject*);
@@ -36,10 +36,10 @@ void registerContainerActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             ProjectData* project = projectManager->currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
             const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             const auto childResolved = resolveObject(project, args.value(QStringLiteral("child_id")).toString());
             if (!containerResolved.item)
@@ -49,19 +49,19 @@ void registerContainerActions(ActionManager& mgr,
             ProjectItem* container = containerResolved.item;
             ProjectItem* child = childResolved.item;
             if (container->type == ProjectItem::Type::Bus)
-                return {false, {}, "USE_BUS_API",
+                return {false, {}, CommandError::kUseBusApi,
                         "Use bus commands (move_bus / create_bus) for bus topology, not container commands"};
             if (!ItemTypeCatalog::canBeChildOf(child->type, container->type))
-                return {false, {}, "NOT_A_CONTAINER",
+                return {false, {}, CommandError::kNotAContainer,
                         QString("'%1' cannot contain '%2'")
-                            .arg(buildItemFullPath(project, container),
-                                 buildItemFullPath(project, child))};
+                            .arg(project->registry().path(container->guid()),
+                                 project->registry().path(child->guid()))};
 
             if (!projectManager->moveItem(child, container))
-                return {false, {}, "MOVE_ITEM_FAILED",
+                return {false, {}, CommandError::kMoveItemFailed,
                         QString("Failed to move '%1' under container '%2'")
-                            .arg(buildItemFullPath(project, child),
-                                 buildItemFullPath(project, container))};
+                            .arg(project->registry().path(child->guid()),
+                                 project->registry().path(container->guid()))};
 
             ActionResult r;
             r.success = true;
@@ -83,10 +83,10 @@ void registerContainerActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             ProjectData* project = projectManager->currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
             const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             const auto childResolved = resolveObject(project, args.value(QStringLiteral("child_id")).toString());
             if (!containerResolved.item)
@@ -96,34 +96,34 @@ void registerContainerActions(ActionManager& mgr,
             ProjectItem* container = containerResolved.item;
             ProjectItem* child = childResolved.item;
             if (container->type == ProjectItem::Type::Bus)
-                return {false, {}, "USE_BUS_API",
+                return {false, {}, CommandError::kUseBusApi,
                         "Use bus commands (move_bus / create_bus) for bus topology, not container commands"};
             if (!ItemTypeCatalog::canBeChildOf(child->type, container->type))
-                return {false, {}, "NOT_A_CONTAINER",
+                return {false, {}, CommandError::kNotAContainer,
                         QString("'%1' cannot contain '%2'")
-                            .arg(buildItemFullPath(project, container),
-                                 buildItemFullPath(project, child))};
+                            .arg(project->registry().path(container->guid()),
+                                 project->registry().path(child->guid()))};
 
             auto& children = container->children();
             auto it = std::find_if(children.begin(), children.end(),
                 [child](const std::shared_ptr<ProjectItem>& c) { return c.get() == child; });
             if (it == children.end())
-                return {false, {}, "CHILD_NOT_IN_CONTAINER",
+                return {false, {}, CommandError::kChildNotInContainer,
                         QString("'%1' is not a child of '%2'")
-                            .arg(buildItemFullPath(project, child),
-                                 buildItemFullPath(project, container))};
+                            .arg(project->registry().path(child->guid()),
+                                 project->registry().path(container->guid()))};
 
             ProjectItem* fallbackParent = container->parent();
             if (!fallbackParent)
-                return {false, {}, "INVALID_CONTAINER_STATE",
+                return {false, {}, CommandError::kInvalidContainerState,
                         QString("Container '%1' has no parent to receive detached child")
-                            .arg(buildItemFullPath(project, container))};
+                            .arg(project->registry().path(container->guid()))};
 
             if (!projectManager->moveItem(child, fallbackParent))
-                return {false, {}, "MOVE_ITEM_FAILED",
+                return {false, {}, CommandError::kMoveItemFailed,
                         QString("Failed to detach '%1' from '%2'")
-                            .arg(buildItemFullPath(project, child),
-                                 buildItemFullPath(project, container))};
+                            .arg(project->registry().path(child->guid()),
+                                 project->registry().path(container->guid()))};
 
             ProjectManager::instance().requestResync(container);
             ProjectManager::instance().requestResync(fallbackParent);
@@ -148,10 +148,10 @@ void registerContainerActions(ActionManager& mgr,
         def.undoable = false;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             ProjectData* project = projectManager->currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
             const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             if (!containerResolved.item)
                 return {false, {}, containerResolved.code, containerResolved.message};
@@ -163,12 +163,10 @@ void registerContainerActions(ActionManager& mgr,
             for (const auto& val : childIds) {
                 const auto childResolved = resolveObject(project, val.toString());
                 if (!childResolved.item || childResolved.item->parent() != container)
-                    return {false, {}, childResolved.item ? QStringLiteral("CHILD_NOT_FOUND") : childResolved.code,
+                    return {false, {}, childResolved.item ? CommandError::kChildNotInContainer : childResolved.code,
                             childResolved.item ? QStringLiteral("Child is not in the container") : childResolved.message};
                 auto cit = std::find_if(container->children().begin(), container->children().end(),
                     [&](const std::shared_ptr<ProjectItem>& child) { return child.get() == childResolved.item; });
-                if (cit == container->children().end())
-                    return {false, {}, "CHILD_NOT_FOUND", "Child is not in the container"};
                 newOrder.push_back(*cit);
             }
 
@@ -179,7 +177,7 @@ void registerContainerActions(ActionManager& mgr,
             }
 
             if (!projectManager->reorderItemChildrenInternal(container, newOrder))
-                return {false, {}, "REORDER_FAILED",
+                return {false, {}, CommandError::kReorderFailed,
                         QString("Failed to reorder children for '%1'").arg(container->name())};
 
             UndoRedoManager::instance().push(
@@ -206,14 +204,14 @@ void registerContainerActions(ActionManager& mgr,
         def.undoable = true;
         def.handler = [projectManager](const QJsonObject& args) -> ActionResult {
             if (!projectManager || !projectManager->isProjectOpen())
-                return {false, {}, "NO_PROJECT_OPEN", "No project is currently open"};
+                return {false, {}, CommandError::kNoProjectOpen, "No project is currently open"};
 
             QString propertyName = args["property"].toString();
             if (propertyName.isEmpty())
-                return {false, {}, "INVALID_ARGUMENTS", "property is required"};
+                return {false, {}, CommandError::kInvalidArguments, "property is required"};
 
             ProjectData* project = projectManager->currentProject();
-            if (!project) return {false, {}, "NO_PROJECT_OPEN", "Project closed during command"};
+            if (!project) return {false, {}, CommandError::kNoProjectOpen, "Project closed during command"};
             const auto containerResolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
             if (!containerResolved.item)
                 return {false, {}, containerResolved.code, containerResolved.message};
@@ -225,7 +223,7 @@ void registerContainerActions(ActionManager& mgr,
                     || propertyName == QStringLiteral("outputBusId")
                     || propertyName == QStringLiteral("outputBus")
                     || propertyName == QStringLiteral("output_bus"))
-                    return {false, {}, "FIELD_GROUP_COMMAND_REQUIRED",
+                    return {false, {}, CommandError::kFieldGroupCommandRequired,
                             "Use field group commands to edit Output, Send, or Spatial Rating"};
             }
 
@@ -235,7 +233,7 @@ void registerContainerActions(ActionManager& mgr,
                 QStringLiteral("attenuationDistanceScaling"),
                 QStringLiteral("is3DEnabled")};
             if (!properties.contains(propertyName))
-                return {false, {}, "UNKNOWN_PROPERTY",
+                return {false, {}, CommandError::kUnknownProperty,
                         QString("Unknown container property '%1'").arg(propertyName)};
 
             auto result = handlePlayableItemProperty(projectManager, container, propertyName,

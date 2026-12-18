@@ -2,6 +2,7 @@
 #include "StudioSession.h"
 #include "CommandHelp.h"
 #include "Core/ProjectManager.h"
+#include "Core/CommandErrors.h"
 
 #include <QCoreApplication>
 #include <QCommandLineParser>
@@ -484,7 +485,7 @@ DesktopShellResult runDesktopShell(harken::studio::IPCServer& dispatcher, bool j
             }
             auto bytes = shellResponseBytes(response, jsonOutput);
             if (bytes.size() > 64 * 1024 * 1024) {
-                auto error = failure(QStringLiteral("RESPONSE_TOO_LARGE"),
+                auto error = failure(CommandError::kResponseTooLarge,
                     QStringLiteral("Shell response exceeds 64 MiB. Narrow the query."));
                 error.insert(QStringLiteral("command"), response.value(QStringLiteral("command")));
                 bytes = shellResponseBytes(error, jsonOutput);
@@ -516,7 +517,7 @@ int runShell(StudioSession& session, int timeoutMs, bool json,
         || !SetConsoleMode(consoleInput,
             (consoleMode | ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)
                 & ~ENABLE_VIRTUAL_TERMINAL_INPUT))) {
-        writeResponse(failure(QStringLiteral("INPUT_FAILED"),
+        writeResponse(failure(CommandError::kInputFailed,
             QStringLiteral("Cannot configure the terminal for command input.")));
         return 1;
     }
@@ -558,12 +559,12 @@ int runShell(StudioSession& session, int timeoutMs, bool json,
     });
     const auto dirty = [&] { return !session.isRemote() && harken::studio::ProjectManager::instance().hasUnsavedChanges(); };
     const auto unsaved = [] {
-        return failure(QStringLiteral("UNSAVED_CHANGES"),
+        return failure(CommandError::kUnsavedChanges,
             QStringLiteral("Save with save_project before exiting, or use exit --discard."));
     };
     const auto respond = [&](QJsonObject response, const QString& command) {
         response.insert(QStringLiteral("command"), command);
-        if (response.value(QStringLiteral("code")) == QStringLiteral("UNKNOWN_COMMAND"))
+        if (response.value(QStringLiteral("code")) == CommandError::kUnknownCommand)
             response.insert(QStringLiteral("suggestion"), QStringLiteral("Use help to list commands, or help --search <text> to find one."));
         writeResponse(std::move(response));
         if (std::ferror(stdout) || (outputFailed && outputFailed())) {
@@ -576,7 +577,7 @@ int runShell(StudioSession& session, int timeoutMs, bool json,
         if (stopping.load()) return;
         if (input.state == InputState::End || input.state == InputState::Error) {
             if (input.state == InputState::Error)
-                writeResponse(failure(QStringLiteral("INPUT_FAILED"), QStringLiteral("Cannot read standard input.")));
+                writeResponse(failure(CommandError::kInputFailed, QStringLiteral("Cannot read standard input.")));
             else if (dirty() && !exitRequest)
                 writeResponse(unsaved());
             if (input.state == InputState::End && exitRequest) {
@@ -647,13 +648,13 @@ int runShell(StudioSession& session, int timeoutMs, bool json,
             const auto document = QJsonDocument::fromJson(
                 arguments.isEmpty() ? QByteArray("{}") : arguments.toUtf8(), &error);
             if (error.error != QJsonParseError::NoError)
-                response = failure(QStringLiteral("INVALID_JSON"),
+                response = failure(CommandError::kInvalidJson,
                     QStringLiteral("Invalid JSON at byte %1: %2").arg(error.offset).arg(error.errorString()));
             else if (!document.isObject())
-                response = failure(QStringLiteral("INVALID_ARGUMENTS"), QStringLiteral("Command arguments must be a JSON object."));
+                response = failure(CommandError::kInvalidArguments, QStringLiteral("Command arguments must be a JSON object."));
             else if ((command == QStringLiteral("open_project") || command == QStringLiteral("close_project")
                       || command == QStringLiteral("create_project")) && dirty())
-                response = failure(QStringLiteral("UNSAVED_CHANGES"),
+                response = failure(CommandError::kUnsavedChanges,
                     QStringLiteral("Save with save_project before switching projects, or use exit --discard."));
             else
                 response = session.execute(command, document.object(), timeoutMs,

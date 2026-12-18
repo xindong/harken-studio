@@ -642,8 +642,6 @@ struct ProjectItem
 
     QJsonObject documentHeader;
 
-    QString objectPath() const;
-
     QString  notes;
 
     uint32_t color = 0;
@@ -976,10 +974,7 @@ struct ProjectData
     std::vector<ProjectDocumentBinding*> documentBindingsUnderFolder(const PhysicalFolder* folder);
     std::vector<const ProjectDocumentBinding*> documentBindingsUnderFolder(const PhysicalFolder* folder) const;
     QString itemPath(const ProjectItem* item) const;
-    std::vector<ProjectItem*> findItemsBySelector(
-        const QString& selector, std::optional<ProjectItem::Type> type = std::nullopt) const;
-    ProjectItem* findItemBySelector(
-        const QString& selector, std::optional<ProjectItem::Type> type = std::nullopt) const;
+    QString rootPathPrefix(const ProjectItem* root) const;
     const std::vector<ProjectFileBinding>* getBucketForType(ProjectItem::Type t) const;
     const std::vector<ProjectFileBinding>* getBucketForFolder(const QString& parentFolder) const;
 

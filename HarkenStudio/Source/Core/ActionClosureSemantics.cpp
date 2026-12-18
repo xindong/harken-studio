@@ -674,44 +674,44 @@ QJsonObject ActionClosureMember::toJson() const
     return {{QStringLiteral("id"), guid.toString(QUuid::WithoutBraces).toLower()},
             {QStringLiteral("type"), itemTypeName(type)},
             {QStringLiteral("name"), name},
-            {QStringLiteral("referencePath"), pathJson(referencePath)}};
+            {QStringLiteral("reference_path"), pathJson(referencePath)}};
 }
 
 QJsonObject ActionClosureMedia::toJson() const
 {
-    return {{QStringLiteral("soundStableId"), objectIdString(soundStableId)},
-            {QStringLiteral("sourceEntryId"), sourceEntryId.toString(QUuid::WithoutBraces)},
-            {QStringLiteral("authoringSourceId"), static_cast<qint64>(authoringSourceId)},
+    return {{QStringLiteral("sound_id"), objectIdString(soundStableId)},
+            {QStringLiteral("source_entry_id"), sourceEntryId.toString(QUuid::WithoutBraces)},
+            {QStringLiteral("source_id"), static_cast<qint64>(authoringSourceId)},
             {QStringLiteral("platform_id"), platform},
             {QStringLiteral("language"), language},
-            {QStringLiteral("artifactId"), artifactId}};
+            {QStringLiteral("artifact_id"), artifactId}};
 }
 
 QJsonObject ActionClosureEdge::toJson() const
 {
-    return {{QStringLiteral("fromStableId"), objectIdString(fromStableId)},
-            {QStringLiteral("toStableId"), objectIdString(toStableId)},
+    return {{QStringLiteral("from_id"), objectIdString(fromStableId)},
+            {QStringLiteral("to_id"), objectIdString(toStableId)},
             {QStringLiteral("reason"), ActionClosureSemantics::edgeReasonName(reason)},
             {QStringLiteral("field"), field},
-            {QStringLiteral("referencePath"), pathJson(referencePath)}};
+            {QStringLiteral("reference_path"), pathJson(referencePath)}};
 }
 
 QJsonObject ActionClosureDiagnostic::toJson() const
 {
     return {{QStringLiteral("code"), ActionClosureSemantics::diagnosticCodeName(code)},
             {QStringLiteral("message"), message},
-            {QStringLiteral("actionStableId"), objectIdString(actionStableId)},
-            {QStringLiteral("stepIndex"), stepIndex},
-            {QStringLiteral("objectStableId"), objectIdString(objectStableId)},
+            {QStringLiteral("action_id"), objectIdString(actionStableId)},
+            {QStringLiteral("step_index"), stepIndex},
+            {QStringLiteral("target_id"), objectIdString(objectStableId)},
             {QStringLiteral("field"), field},
-            {QStringLiteral("referencePath"), pathJson(referencePath)}};
+            {QStringLiteral("reference_path"), pathJson(referencePath)}};
 }
 
 QJsonObject ActionClosureCapabilityRequirement::toJson() const
 {
     return {{QStringLiteral("feature"), RuntimeCapabilityMatrix::featureName(feature)},
             {QStringLiteral("state"), RuntimeCapabilityMatrix::stateName(state)},
-            {QStringLiteral("objectStableId"), objectIdString(objectStableId)},
+            {QStringLiteral("target_id"), objectIdString(objectStableId)},
             {QStringLiteral("field"), field}};
 }
 
@@ -731,8 +731,8 @@ QJsonObject ActionClosurePlan::toJson(const ProjectData& project) const
         QJsonArray result;
         for (const auto& member : source) {
             auto value = member.toJson();
-            if (const ProjectItem* found = registry.item(member.guid))
-                value.insert(QStringLiteral("objectPath"), found->objectPath());
+            if (registry.item(member.guid))
+                value.insert(QStringLiteral("path"), registry.path(member.guid));
             result.append(value);
         }
         return result;
@@ -746,12 +746,12 @@ QJsonObject ActionClosurePlan::toJson(const ProjectData& project) const
     return {{QStringLiteral("variant"), QJsonObject{
                 {QStringLiteral("platform_id"), variant.platform},
                 {QStringLiteral("language"), variant.language}}},
-            {QStringLiteral("rootActionStableId"), objectIdString(rootActionStableId)},
+            {QStringLiteral("action_id"), objectIdString(rootActionStableId)},
             {QStringLiteral("actions"), members(actions)},
             {QStringLiteral("objects"), members(objects)},
             {QStringLiteral("media"), values(media)},
-            {QStringLiteral("controlObjects"), members(controlObjects)},
-            {QStringLiteral("controlMedia"), values(controlMedia)},
+            {QStringLiteral("control_objects"), members(controlObjects)},
+            {QStringLiteral("control_media"), values(controlMedia)},
             {QStringLiteral("edges"), values(edges)},
             {QStringLiteral("diagnostics"), values(diagnostics)},
             {QStringLiteral("capabilities"), values(capabilities)},

@@ -42,17 +42,20 @@ public:
     // module until process exit; do not delete it.
     static ImportAssetsCommand* pushImport(const QStringList& externalPaths,
                                            const ProjectFileBinding* targetBinding,
-                                           ProjectItem* targetParent = nullptr);
+                                           ProjectItem* targetParent = nullptr,
+                                           const QList<QUuid>& itemGuids = {});
 
     // Same chokepoint for root-level imports (no target binding/parent).
     static ImportAssetsCommand* pushImportAtRoot(const QStringList& externalPaths,
-                                                const QUuid& outputBusGuid = {});
+                                                const QUuid& outputBusGuid = {},
+                                                const QList<QUuid>& itemGuids = {});
     static ImportAssetsCommand* pushImportResources(const QStringList& externalPaths,
                                                     const QString& resourceFolder = {},
                                                     const QMap<QString, QString>& replacements = {});
 
     QList<uint32_t> importedIDs() const;
     QList<QUuid> importedItemGuids() const;
+    UndoWriteSet writeSet() const override;
 
     int successCount() const { return successCount_; }
 
@@ -85,6 +88,7 @@ private:
     void undoRootMode();
 
     QStringList externalPaths_;
+    QList<QUuid> itemGuids_;
     const ProjectFileBinding* targetBinding_ = nullptr;
     QUuid targetParentGuid_;
     bool rootMode_ = false;

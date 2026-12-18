@@ -1,5 +1,6 @@
 #include "IPCServerInternal.h"
 #include "../ObjectCommand.h"
+#include "../CommandErrors.h"
 
 namespace harken::studio {
 
@@ -12,11 +13,11 @@ QJsonObject IPCServer::handleGetContainerInfo(const QJsonObject& args)
 {
     if (!projectManager_ || !projectManager_->isProjectOpen())
     {
-        return errorResponse("NO_PROJECT_OPEN", "No project is currently open");
+        return errorResponse(CommandError::kNoProjectOpen, "No project is currently open");
     }
 
     ProjectData* project = projectManager_->currentProject();
-    if (!project) return errorResponse("NO_PROJECT_OPEN", "Project closed during command");
+    if (!project) return errorResponse(CommandError::kNoProjectOpen, "Project closed during command");
     const auto resolved = resolveObject(project, args.value(QStringLiteral("id")).toString());
     if (!resolved.item)
         return errorResponse(resolved.code, resolved.message);

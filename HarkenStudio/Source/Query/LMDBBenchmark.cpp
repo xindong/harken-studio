@@ -3,7 +3,6 @@
 #include "LMDBService.h"
 #include "LMDBIndexer.h"
 #include "LMDBQueryPipeline.h"
-#include "../Core/IPC/LegacySessionHandles.h"
 #include "../Core/ObjectRegistry.h"
 #include "../Core/ProjectTypes.h"
 
@@ -202,7 +201,6 @@ LMDBBenchmark::runSynthetic(int objectCount)
     result.boundedBatchCount = batchOk ? kBoundedBatchCount : 0;
     result.complete = batchOk;
 
-    LegacySessionHandles::clear(&syntheticProject);
     service->close();
     QDir(tmpPath).removeRecursively();
 
