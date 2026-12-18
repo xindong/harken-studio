@@ -592,19 +592,21 @@ BusCompileOutcomeV1 CompileBusProjectV1(const BusCompilerInputV1& input)
             BusDiagnosticCodeV1::TargetCapabilityUnavailable, {}, {},
             input.projectGeneration));
     }
-    if (input.buses.size() >= input.capacity.maxBusesIncludingOutputRoot) {
-        outcome.diagnostics.push_back(numericDiagnostic(
-            BusDiagnosticCodeV1::BusCapacity,
-            static_cast<std::uint64_t>(input.buses.size()) + 1,
-            input.capacity.maxBusesIncludingOutputRoot,
-            input.projectGeneration));
-    }
     if (input.capacity.maxCompiledBytes == 0
         || input.capacity.maxCompiledBytes > kHardMaximumCompiledBytes) {
         outcome.diagnostics.push_back(numericDiagnostic(
             BusDiagnosticCodeV1::CompiledByteCapacity,
             input.capacity.maxCompiledBytes, kHardMaximumCompiledBytes,
             input.projectGeneration));
+    }
+    // Every compiled Bus carries one 8 x 8 float matrix, including default layouts.
+    constexpr std::uint64_t matrixBytesPerBus = 64 * sizeof(float);
+    if (input.buses.size() > input.capacity.maxCompiledBytes / matrixBytesPerBus) {
+        outcome.diagnostics.push_back(numericDiagnostic(
+            BusDiagnosticCodeV1::CompiledByteCapacity,
+            static_cast<std::uint64_t>(input.buses.size()) * matrixBytesPerBus,
+            input.capacity.maxCompiledBytes, input.projectGeneration));
+        return outcome;
     }
     if (input.buses.size() > UINT32_MAX || input.sends.size() > UINT32_MAX
         || input.effects.size() > UINT32_MAX
@@ -704,12 +706,6 @@ BusCompileOutcomeV1 CompileBusProjectV1(const BusCompilerInputV1& input)
                 input.projectGeneration, bus.source));
         }
     }
-    if (byId.size() >= input.capacity.maxBusesIncludingOutputRoot)
-        outcome.diagnostics.push_back(numericDiagnostic(
-            BusDiagnosticCodeV1::BusCapacity,
-            static_cast<std::uint64_t>(byId.size()) + 1,
-            input.capacity.maxBusesIncludingOutputRoot, input.projectGeneration));
-
     std::map<std::pair<harken::studio::types::ObjectId, harken::studio::types::ObjectId>, BusSendAuthoringV1> sendRows;
     std::map<harken::studio::types::ObjectId, std::uint32_t> sendsPerBus;
     if (input.sends.size() > input.capacity.maxTotalSends)
@@ -932,9 +928,9 @@ BusCompileOutcomeV1 CompileBusProjectV1(const BusCompilerInputV1& input)
             BusDiagnosticCodeV1::UnsupportedAuthoredProperty, {}, {},
             input.projectGeneration));
 
-    if (input.downmix.size() > input.capacity.maxDownmixRows
+    if (input.downmix.size() > byId.size()
         || input.downmixCoefficients.size()
-            > input.capacity.maxDownmixCoefficients)
+            > byId.size() * UINT64_C(64))
         outcome.diagnostics.push_back(numericDiagnostic(
             BusDiagnosticCodeV1::InvalidLayoutDownmix,
             static_cast<std::uint64_t>(input.downmix.size()), 0,
@@ -1153,15 +1149,6 @@ BusCompileOutcomeV1 CompileBusProjectV1(const BusCompilerInputV1& input)
             - bus.downmixFirst;
     }
 
-    std::uint64_t canonicalCoefficientCount = 0;
-    if (!checkedMultiply(result->downmix.size(), 64, canonicalCoefficientCount)
-        || result->downmix.size() > input.capacity.maxDownmixRows
-        || canonicalCoefficientCount > input.capacity.maxDownmixCoefficients) {
-        outcome.diagnostics.push_back(numericDiagnostic(
-            BusDiagnosticCodeV1::InvalidLayoutDownmix,
-            static_cast<std::uint64_t>(result->downmix.size()), 0,
-            input.projectGeneration));
-    }
     if (!outcome.diagnostics.empty()) {
         std::sort(outcome.diagnostics.begin(), outcome.diagnostics.end(),
                   [](const auto& left, const auto& right) {

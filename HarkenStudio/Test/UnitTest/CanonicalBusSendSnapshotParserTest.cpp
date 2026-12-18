@@ -24,7 +24,8 @@ std::uint64_t AlignPackPayload(std::uint64_t value) {
 std::vector<std::uint8_t> MakeBusSendSnapshotPack(
     std::uint32_t capability, bool destinationIsChildOfSource,
     std::initializer_list<std::pair<harken::studio::types::ObjectId, harken::studio::types::ObjectId>> sends,
-    const std::function<void(harken::studio::build::PackCanonicalImage&)>& edit = {}) {
+    const std::function<void(harken::studio::build::PackCanonicalImage&)>& edit = {},
+    std::uint32_t busCount = 3) {
     const harken::studio::types::ObjectId source = harkentest::StudioObjectId(801);
     const harken::studio::types::ObjectId destination = harkentest::StudioObjectId(802);
     harken::studio::build::PackCanonicalImage image;
@@ -48,12 +49,14 @@ std::vector<std::uint8_t> MakeBusSendSnapshotPack(
     const harken::studio::types::ObjectId ids[] = {harken::studio::types::kMasterBusObjectId, source, destination};
     const harken::studio::types::ObjectId parents[] = {harken::studio::types::ObjectId{}, harken::studio::types::kMasterBusObjectId,
         destinationIsChildOfSource ? source : harken::studio::types::kMasterBusObjectId};
-    for (std::uint32_t i = 0; i < 3; ++i) {
-        image.busDefinitionBusesV2.push_back({ids[i], parents[i], i,
+    for (std::uint32_t i = 0; i < busCount; ++i) {
+        const auto id = i < 3 ? ids[i] : harkentest::StudioObjectId(1000 + i);
+        const auto parent = i < 3 ? parents[i] : harken::studio::types::kMasterBusObjectId;
+        image.busDefinitionBusesV2.push_back({id, parent, i,
             0.0f, 0.0f,
             harken::studio::build::busfingerprint::kNeutralFaderAfterSlotV1,
             VN_CHANNEL_LAYOUT_STEREO, 0, 0, i, 1});
-        image.busDefinitionDownmixesV2.push_back({ids[i],
+        image.busDefinitionDownmixesV2.push_back({id,
             VN_CHANNEL_LAYOUT_STEREO, VN_CHANNEL_LAYOUT_STEREO, i * 64, 64});
         for (std::uint32_t coefficient = 0; coefficient < 64; ++coefficient) {
             image.busDefinitionCoefficients.push_back(
@@ -63,10 +66,10 @@ std::vector<std::uint8_t> MakeBusSendSnapshotPack(
     for (const auto& [from, to] : sends) {
         image.busDefinitionSendsV2.push_back({from, to, 0.0f});
     }
-    snapshot.busCount = 3;
+    snapshot.busCount = busCount;
     snapshot.sendCount = static_cast<std::uint32_t>(sends.size());
-    snapshot.downmixCount = 3;
-    snapshot.coefficientCount = 192;
+    snapshot.downmixCount = busCount;
+    snapshot.coefficientCount = busCount * 64;
     snapshot.busRowBytes = harken::studio::build::kPackBytes<HkPackBusDefinitionBus>;
     snapshot.sendRowBytes = harken::studio::build::kPackBytes<HkPackBusDefinitionSend>;
     snapshot.downmixRowBytes = harken::studio::build::kPackBytes<HkPackBusDefinitionDownmix>;
@@ -174,6 +177,10 @@ void ExpectParser(const std::vector<std::uint8_t>& bytes, bool accepted) {
     harken::studio::build::PackCanonicalImage image;
     EXPECT_EQ(accepted ? harken::studio::build::kPackOk : harken::studio::build::kPackInvalid,
         harken::studio::build::ParsePackCanonicalImage(bytes.data(), bytes.size(), &image));
+}
+
+TEST(CanonicalBusSendSnapshotParser, Reads4096ProjectBusesAndTheOutputRoot) {
+    ExpectParser(MakeBusSendSnapshotPack(4, false, {}, {}, 4097), true);
 }
 
 TEST(CanonicalBusSendSnapshotParser, CapabilityFourRejectsCombinedGraphCycles) {
