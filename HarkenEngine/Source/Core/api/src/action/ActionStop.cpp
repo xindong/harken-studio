@@ -814,6 +814,48 @@ bool CaptureDeferredActionStopRoots(
     }
 
     const std::uint32_t captureStart = plan.deferredPreparedCount;
+    // Reserve one observer for each earlier cold Play. The owning Play
+    // record already pins the original definition, including grouped roots.
+    if (planned.deferred && planned.deferredPlayCaptures) {
+        for (std::uint32_t i = 0; i < plannedStepIndex; ++i) {
+            const auto& play = engine.actionStepPlanScratch[i];
+            if (play.followingStopIndex != plannedStepIndex) continue;
+            if (plan.deferredPreparedCount == UINT32_MAX ||
+                !engine.actionDeferredScratch.ConstructThrough(plan.deferredPreparedCount + 1u)) {
+                plan.result = VN_BACKPRESSURE;
+                return false;
+            }
+            auto& scratch = engine.actionDeferredScratch[plan.deferredPreparedCount++];
+            if (scratch.originalPackLease.Valid()) {
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+                plan.result = VN_RUNTIME_RECREATE_REQUIRED;
+                return false;
+            }
+            scratch = {};
+            scratch.plannedStepIndex = plannedStepIndex;
+            scratch.pendingPlayStepIndex = play.step->authoredEventIndex;
+            if (plan.deferredParentFiring != 0) continue;
+            const harken::PackPartitionLease* sourceLease = nullptr;
+            for (std::uint32_t j = 0; j < captureStart; ++j) {
+                const auto& candidate = engine.actionDeferredScratch[j];
+                if (candidate.plannedStepIndex == i ||
+                    (play.deferredSoundGroup != UINT32_MAX &&
+                     engine.actionStepPlanScratch[candidate.plannedStepIndex].deferredSoundGroup ==
+                         play.deferredSoundGroup)) {
+                    sourceLease = &candidate.targetPackLease;
+                    break;
+                }
+            }
+            if (!sourceLease) {
+                plan.result = VN_DEVICE_ERROR;
+                return false;
+            }
+            std::uint32_t unusedPlayableRows = 0;
+            plan.result = CountDeferredInstanceRows(plan, authored, *sourceLease, planned.depth,
+                unusedPlayableRows, futureTrees, true);
+            if (plan.result != VN_OK) return false;
+        }
+    }
     for (harken::EnginePlayableServiceRow& row : engine.playableServices) {
         if ((row.phase == harken::EnginePlayableStartPhase::Free && !row.actionPrepared) ||
             row.parentService.Valid()) continue;

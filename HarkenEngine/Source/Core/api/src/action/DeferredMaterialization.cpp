@@ -193,7 +193,7 @@ bool TransitionActionDeferredStep(
             // A refused or cancelled root never gets a completion callback.
             // Release only that root's reservation on the later Stop.
             for (const auto& stop : record.playInputs->stops) {
-                if (stop.playOrdinal == record.executionOrdinal &&
+                if (!stop.separatelyScheduled && stop.playOrdinal == record.executionOrdinal &&
                     !engine.actionFirings.SettleDeferredStopLeaf(record.firing,
                         stop.step.authoredEventIndex, false, VN_OK, ActionTerminalReason::None)) return false;
             }
@@ -217,11 +217,12 @@ bool TransitionActionDeferredStep(
 static VnResult PrepareSoundGroupSources(Engine& engine, ImmediateActionPlan& plan,
                                         const ActionDeferredRecord& record) noexcept try {
     bool waiting = false;
-    for (const auto& member : *record.soundGroup) {
-        if (member.step.target.kind != ActionTargetKindV1::Sound) continue;
+    for (std::uint32_t i = 0; i < plan.playCount; ++i) {
+        const auto& step = *engine.actionStepPlanScratch[i].step;
+        if (step.target.kind != ActionTargetKindV1::Sound) continue;
         PCMRegistry::PackReference reference;
         const auto found = engine.packs.LookupExactClosureReference(record.owner.pack.resourceClosureToken,
-            member.step.target.stableId, engine.registry, &reference);
+            step.target.stableId, engine.registry, &reference);
         if (found != VN_OK) return found;
         const auto range = reference.Range();
         if (!range) continue;
@@ -286,19 +287,55 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
     firingScratch.handle = record.firing;
     firingScratch.owner = record.owner;
     firingScratch.parentIndex = UINT32_MAX;
-    for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
-        auto& row = engine.actionStepPlanScratch[i];
+    const auto memberCount = plan.stepCount;
+    const auto earliest = record.playInputs ? ActionImmediateStartFrame(engine) : 0;
+    bool selectionChanged = false;
+    plan.stepCount = 0;
+    for (std::uint32_t i = 0; i < memberCount; ++i) {
+        const auto& step = record.soundGroup ? (*record.soundGroup)[i].step : record.step;
+        const auto ordinal = record.soundGroup ? (*record.soundGroup)[i].executionOrdinal : record.executionOrdinal;
+        // A fixed Stop can outlive the open. Retire only its own Play
+        // before considering any further reads or publishing a late onset.
+        if (record.playInputs && std::any_of(record.playInputs->stops.begin(), record.playInputs->stops.end(),
+            [&](const auto& stop) {
+                return stop.separatelyScheduled && stop.playOrdinal == ordinal && earliest >= stop.deferredFrame;
+            })) {
+            ActionFiringStepResult play{};
+            if (!engine.actionFirings.CaptureStep(record.firing, step.authoredEventIndex, &play))
+                return TimelineDeferredMaterializeStatus::NotOwned;
+            if (play.state == ActionStepState::AwaitingMaterialization) {
+                engine.actionFirings.ObserveStepExecution(record.firing, step.authoredEventIndex);
+                play.state = ActionStepState::Succeeded;
+                play.result = VN_OK;
+                play.terminalReason = ActionTerminalReason::None;
+                if (!engine.actionFirings.TransitionStep(record.firing, step.authoredEventIndex,
+                        ActionStepState::AwaitingMaterialization, play))
+                    return TimelineDeferredMaterializeStatus::NotOwned;
+                selectionChanged = true;
+            }
+            --plan.playCount;
+            continue;
+        }
+        auto& row = engine.actionStepPlanScratch[plan.stepCount++];
         row = {};
-        row.step = record.soundGroup ? &(*record.soundGroup)[i].step : &record.step;
+        row.step = &step;
         row.firingIndex = 0;
-        row.executionOrdinal = record.soundGroup ? (*record.soundGroup)[i].executionOrdinal : record.executionOrdinal;
+        row.executionOrdinal = ordinal;
         row.depth = record.depth;
         row.deferredFrame = record.intendedBoundaryFrame;
         row.capturedFadeStartFrame = record.firstRowFrame;
     }
+    if (!plan.stepCount)
+        return FinalizeOrRetainActionDeferredClaim(engine, claim.token, recordToken, record);
+    if (selectionChanged) {
+        if (record.playInputs->prebuffer) record.playInputs->prebuffer->Reselect();
+        if (auto* worker = detail::ActionTimelineWorker::CurrentService())
+            worker->PruneUnselectedOpens(recordToken, record.owner.pack, plan.playCount);
+    }
     plan.deferredPlayInputs = record.playInputs.get();
     if (record.playInputs) {
         for (const auto& stop : record.playInputs->stops) {
+            if (stop.separatelyScheduled) continue;
             bool added = false;
             for (std::uint32_t i = plan.playCount; i < plan.stepCount; ++i)
                 added |= engine.actionStepPlanScratch[i].executionOrdinal == stop.executionOrdinal;
@@ -325,9 +362,10 @@ TimelineDeferredMaterializeStatus MaterializeActionDeferredPlayOrStop(
         }
         ActionDeferredRecord member = record;
         for (std::uint32_t i = 0; i < plan.playCount; ++i) {
-            member.step = (*record.soundGroup)[i].step;
+            const auto& source = engine.actionStepPlanScratch[i];
+            member.step = *source.step;
             member.stepIndex = member.step.authoredEventIndex;
-            member.executionOrdinal = (*record.soundGroup)[i].executionOrdinal;
+            member.executionOrdinal = source.executionOrdinal;
             visit(member, i);
         }
     };
@@ -466,8 +504,25 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                  ActionTerminalReason::GenerationExhausted);
         return finalize();
     };
+    if (record.pendingPlayStepIndex != UINT32_MAX) {
+        ActionFiringStepResult play{};
+        if (!engine.actionFirings.CaptureStep(record.firing, record.pendingPlayStepIndex, &play))
+            return TimelineDeferredMaterializeStatus::NotOwned;
+        if (play.state == ActionStepState::AwaitingMaterialization) return retry();
+        if (!play.producedPlayableInstance) {
+            engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
+            const bool stoppedBeforeOnset = play.state == ActionStepState::Succeeded;
+            settleStopLeaf(stoppedBeforeOnset, VN_OK, ActionTerminalReason::None);
+            if (stoppedBeforeOnset &&
+                !engine.actionFirings.CompleteAuthoredStop(record.firing, record.executionOrdinal))
+                engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
+            return finalize();
+        }
+        plan.deferredStopRoot = play.producedPlayableInstance;
+        plan.deferredStopScheduleEpoch = engine.playableInstances.Classify(plan.deferredStopRoot).scheduleEpoch;
+    }
     if (record.step.opcode == ActionOpcodeV1::Stop &&
-        record.rootPlayable == 0) {
+        plan.deferredStopRoot == 0) {
         engine.actionFirings.ObserveStepExecution(record.firing, record.stepIndex);
         return finalize();
     }

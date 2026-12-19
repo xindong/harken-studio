@@ -37,6 +37,8 @@ public:
     }
 
     bool OpenCompleted(ActionDeferredRecordToken record) const noexcept;
+    void PruneUnselectedOpens(ActionDeferredRecordToken record,
+                              const PackPartitionLease& lease, std::uint32_t playCount) noexcept;
 
     struct ServiceScope {
         explicit ServiceScope(ActionTimelineWorker* worker) : previous(currentService_) {

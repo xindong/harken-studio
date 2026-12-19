@@ -23,6 +23,7 @@ struct RuntimeMediaReferenceFixture {
     enum class Pair { None, ResidentFirst, ResidentLast, Streams };
     Pair pair = Pair::None;
     std::uint64_t nextPairDelayNs = 0;
+    std::uint64_t stopDelayNs = 0;
 };
 
 // Content pack whose action plays one Sound backed by its own stereo media.
@@ -118,13 +119,28 @@ inline std::vector<std::uint8_t> BuildSoundContent(VnObjectId project, VnObjectI
         }
         programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
     }
+    const bool timedStop = runtimeMedia && runtimeMedia->stopDelayNs;
+    if (timedStop) {
+        EXPECT_EQ(0u, runtimeMedia->nextPairDelayNs);
+        const auto index = pair == Pair::None ? 1u : 2u;
+        pairedSteps[index] = step;
+        pairedSteps[index].opcode = ActionOpcodeV1::Stop;
+        pairedSteps[index].authoredEventIndex = index;
+        pairedSteps[index].delay.numerator = runtimeMedia->stopDelayNs;
+        programs[0].steps = pairedSteps.data();
+        programs[0].expandedStepOccurrenceCount = programs[0].stepCount = index + 1;
+        programs[0].directFeatureMask = programs[0].transitiveFeatureMask = 1u;
+        programs[0].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[0]);
+        programs[1].actionStableId = runtimeMedia->secondAction;
+        programs[1].programSemanticFingerprint = ComputeActionProgramFingerprintV1(programs[1]);
+    }
     ContainerWorldInstallViewV1 world{};
     world.identity.projectId = project;
     world.identity.capabilityMask = kWorldCapabilityActionDefinitions | kWorldCapabilityPlayableProperties;
     world.actions = programs.data();
-    world.actionCount = twoSounds ? 2 : 1;
+    world.actionCount = twoSounds || timedStop ? 2 : 1;
     world.playableProperties = properties.data();
-    world.playablePropertyCount = world.actionCount;
+    world.playablePropertyCount = twoSounds ? 2 : 1;
     world.identity.runtimeSemanticFingerprint = ComputeCurrentWorldFingerprintV4(world);
     std::vector<std::uint8_t> body;
     EXPECT_TRUE(EncodeCurrentWorldShippingBody(world, body));

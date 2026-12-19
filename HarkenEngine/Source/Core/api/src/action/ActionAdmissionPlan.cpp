@@ -507,8 +507,10 @@ static VnResult DeferColdPlayGroups(ImmediateActionPlan& plan) noexcept try {
     };
     using Key = std::pair<std::uint32_t, std::uint64_t>;
     std::map<Key, std::vector<std::uint32_t>> cold;
+    bool hasStop = false;
     for (std::uint32_t i = 0; i < plan.stepCount; ++i) {
         auto& row = steps[i];
+        hasStop |= row.step && row.step->opcode == harken::ActionOpcodeV1::Stop;
         if (!audible(row)) continue;
         const auto& owner = engine.actionFiringPlanScratch[row.firingIndex].owner;
         if (row.step->target.kind != harken::ActionTargetKindV1::Sound) {
@@ -578,12 +580,13 @@ static VnResult DeferColdPlayGroups(ImmediateActionPlan& plan) noexcept try {
             }
             // A Stop accepted after this Play must also observe the root
             // that is not yet installed. Never capture a later replay.
-            if (plan.stopCount != 0 && !row.deferredFrame) {
+            if (hasStop && !row.deferredFrame) {
                 for (std::uint32_t j = i + 1; j < plan.stepCount; ++j) {
                     auto& stop = steps[j];
-                    if (stop.firingIndex != row.firingIndex || !stop.step || stop.deferred ||
+                    if (stop.firingIndex != row.firingIndex || !stop.step ||
                         stop.cooldownSuppressed || stop.quantizeSuppressed ||
                         stop.step->opcode != harken::ActionOpcodeV1::Stop ||
+                        (stop.deferred && ActionStopTimingIsLocal(*stop.step)) ||
                         stop.step->target.kind != row.step->target.kind ||
                         stop.step->target.stableId != row.step->target.stableId ||
                         stop.step->target.expectedProgramSemanticFingerprint !=
@@ -2427,7 +2430,8 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
         inputs = std::make_shared<harken::DeferredPlayInputs>();
         inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
     }
-    if (steps[leader].deferredFrame != 0 || (plan.variableWriteCount == 0 && plan.stopCount == 0)) {
+    if (steps[leader].deferredFrame != 0 || (plan.variableWriteCount == 0 &&
+        !record.soundGroup && steps[leader].followingStopIndex == UINT32_MAX)) {
         record.playInputs = std::move(inputs);
         return VN_OK;
     }
@@ -2438,8 +2442,13 @@ static VnResult CaptureDeferredPlayInputs(ImmediateActionPlan& plan, std::uint32
         if (play.followingStopIndex != UINT32_MAX) {
             const auto& stop = steps[play.followingStopIndex];
             if (!inputs) inputs = std::make_shared<harken::DeferredPlayInputs>();
+            // A fixed Stop needs either a controllable root or a still
+            // cancellable request, never a half-published cold start.
+            if (stop.deferred && !inputs->prebuffer)
+                inputs->prebuffer = std::make_shared<harken::DeferredStreamBatch>(engine.streams);
             inputs->stops.push_back({play.executionOrdinal, *stop.step, stop.executionOrdinal,
-                                     stop.fadeFrames, stop.deferredFrame, stop.quantizeBaseFrame});
+                                     stop.fadeFrames, stop.deferredFrame, stop.quantizeBaseFrame,
+                                     stop.deferred});
         }
         if (plan.variableWriteCount == 0 ||
             play.step->target.kind == harken::ActionTargetKindV1::Sound) continue;
@@ -2680,6 +2689,7 @@ engine.RequireRecreation(VN_RUNTIME_FAULT_INTERNAL_STATE);
                                        : UINT64_MAX;
             record.rootPlayable = scratch.rootPlayable;
             record.rootScheduleEpoch = scratch.rootScheduleEpoch;
+            record.pendingPlayStepIndex = scratch.pendingPlayStepIndex;
             record.authoredExecutionFrame = planned.deferredFrame;
             record.authoredQuantizeBaseFrame = planned.quantizeBaseFrame;
             record.waitingForImmediateEntry =

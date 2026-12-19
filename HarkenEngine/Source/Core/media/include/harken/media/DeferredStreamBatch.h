@@ -76,8 +76,16 @@ public:
     }
 
     VnResult Borrow(const Request& request, Stream* result) noexcept try {
-        if (cursor_ < entries_.size() && !Matches(entries_[cursor_].request, request))
-            RetireFrom(cursor_);
+        if (cursor_ < entries_.size() && !Matches(entries_[cursor_].request, request)) {
+            // An authored Stop can remove a preceding Play while its
+            // siblings still own prepared streams. Keep those exact reads
+            // even if there is no spare slot for another replacement.
+            const auto next = entries_.begin() + cursor_;
+            const auto found = std::find_if(next + 1, entries_.end(),
+                [&](const Entry& entry) { return Matches(entry.request, request); });
+            if (found != entries_.end()) std::iter_swap(next, found);
+            else RetireFrom(cursor_);
+        }
         if (cursor_ == entries_.size()) {
             if (streams_.FreeSlotCount() <= request.pendingSlotReservations) return VN_NO_STREAM;
             entries_.push_back({request, {}});
@@ -100,6 +108,10 @@ public:
     }
 
     bool Waiting() const noexcept { return waiting_; }
+
+    // The next reservation has to match the remaining requests before
+    // readiness can be tested again. Borrow keeps their existing streams.
+    void Reselect() noexcept { waiting_ = false; }
 
     VnResult Readiness() noexcept {
         RetireFrom(cursor_);

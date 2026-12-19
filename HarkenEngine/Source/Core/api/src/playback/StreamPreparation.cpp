@@ -70,6 +70,24 @@ bool ActionTimelineWorker::OpenCompleted(ActionDeferredRecordToken record) const
     return found;
 }
 
+void ActionTimelineWorker::PruneUnselectedOpens(ActionDeferredRecordToken record,
+    const PackPartitionLease& lease, std::uint32_t playCount) noexcept {
+    // The surviving direct Sounds can share a source, including the
+    // stopped Sound's range. A composite can still select it on retry.
+    std::erase_if(opens_, [&](const PendingOpen& entry) {
+        if (entry.record.slot != record.slot || entry.record.generation != record.generation) return false;
+        for (std::uint32_t i = 0; i < playCount; ++i) {
+            const auto& target = engine_.actionStepPlanScratch[i].step->target;
+            PCMRegistry::PackReference reference;
+            if (target.kind != ActionTargetKindV1::Sound ||
+                engine_.packs.LookupExactClosureReference(lease.resourceClosureToken, target.stableId,
+                    engine_.registry, &reference) != VN_OK || reference.Range() == entry.job->input) return false;
+        }
+        entry.job->cancelled.store(true, std::memory_order_release);
+        return true;
+    });
+}
+
 void ActionTimelineWorker::CancelOpens() noexcept {
     for (auto& entry : opens_) entry.job->cancelled.store(true, std::memory_order_release);
     opens_.clear();
